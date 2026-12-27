@@ -1,13 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import { ErrorRegistry, isCodedError, shellCommand, t, terminalSafeText, type ExitCode, type Locale } from '#platform/index.js';
-import type { DeliverySummary, EffectConfirmationView, QueueConsent, TargetQueueView } from '#engine/index.js';
+import type { DeliverySummary, EffectAnswer, EffectConfirmationView, QueueConsent, TargetQueueView } from '#engine/index.js';
 import { consentSummaryLines, renderDeliverySummary, ticketSummaryBlock } from '#surfaces/core/delivery-summary/index.js';
-import { askedCard, type DeliveryCard, recordedDelivery, submitDelivery, ticketOf, type DeliveryOutcome, type DeliveryPreview, type DeliveryTarget, type TerminalDeliveryPort } from '#surfaces/core/delivery-port/index.js';
-import { consentCarriesText, deliveryCardText, deliveryOperationLabel, permitBehindText, permitCarriesText, permitHeldText, renderQueueConsent, renderQueueExecution, renderQueueStatus } from '#surfaces/core/effect-confirmation/index.js';
+import { askedCard, type DeliveryCard, leftTicket, recordedDelivery, submitDelivery, ticketOf, type DeliveryOutcome, type DeliveryPreview, type DeliveryTarget, type TerminalDeliveryPort } from '#surfaces/core/delivery-port/index.js';
+import { consentCarriesText, deliveryCardText, deliveryOperationLabel, permitBehindText, permitCarriesText, permitHeldText, permitLeftText, renderQueueConsent, renderQueueExecution, renderQueueStatus } from '#surfaces/core/effect-confirmation/index.js';
 import { answerRanOut, formatDuration, requestTargetPermission, directoryPermissionCard, type CliCardRequest } from '#surfaces/core/cli-human/index.js';
 
 /** The person's answer on one card (the CLI card launcher in production): an option id, or null when cancelled. */
 export type TaskCardAsk = (request: CliCardRequest) => Promise<string | null>;
+/** A card that closed by itself or was left (null) has no answer; `ask` already said when its time ran out. */
+const answerOf = (choice: string | null): EffectAnswer => choice === 'yes' || choice === 'no' ? choice : 'closed';
 export type TaskDeliveryIo = Readonly<{ locale: Locale; explicitLanguage?: boolean; ask: TaskCardAsk; print: (text: string) => void;
   canPrintExactCommand?: ((command: string) => boolean) | undefined;
   active?: (() => boolean) | undefined; decisionTtlMs?: number | undefined }>;
@@ -32,7 +34,7 @@ function deliveryReconciliationCommand(io: TaskDeliveryIo, identity: DeliveryPre
 
 /**
  * The confirmation port's exact card (the same `cli.task.delivery.card` text the plain `task integration-*` commands print), answered on
- * the CLI card: only an explicit yes writes; Enter alone, Esc, cancellation and silence decline (the caller's bounded signal).
+ * the CLI card: only an explicit yes writes and only an explicit no is a No; Enter alone, Esc, cancellation and silence give no answer (the caller's bounded signal).
  */
 export function deliveryConsentCard(view: EffectConfirmationView, locale: Locale, choice?: string): CliCardRequest {
   const [title = deliveryOperationLabel(view.operation, locale), ...body] = deliveryCardText(view, locale, view.files, 0, value => value).split('\n');
@@ -90,7 +92,7 @@ export async function deliverTask(port: TerminalDeliveryPort, target: DeliveryTa
     return active() ? choice : null;
   };
   let verificationChoice: string | undefined;
-  const answer = async (view: EffectConfirmationView) => await ask(deliveryConsentCard(view, locale, verificationChoice)) === 'yes';
+  const answer = async (view: EffectConfirmationView) => answerOf(await ask(deliveryConsentCard(view, locale, verificationChoice)));
   await port.assertAvailable();
   if (target.recovery) {
     const request = target.recovery;
@@ -196,7 +198,7 @@ export async function deliverTask(port: TerminalDeliveryPort, target: DeliveryTa
     const expires = io.decisionTtlMs === undefined ? Infinity : performance.now() + io.decisionTtlMs;
     const fresh = () => performance.now() < expires;
     const choice = await ask(previewCard(preview, locale));
-    if (choice !== 'yes' || !fresh()) { if (!await declined()) print(t('cli.task.menu.deliver.left', {}, locale)); return 1; }
+    if (choice !== 'yes' || !fresh()) { if (choice !== 'no' || !await declined()) print(t('cli.task.menu.deliver.left', {}, locale)); return 1; }
     if (preview.queueTarget && port.queue) return deliverByQueue(port.queue, preview, { ...io, ask }, asked.permit ? declined : undefined);
     await port.checkFresh?.(preview);
     if (!active() || !fresh()) return 1;
@@ -291,11 +293,14 @@ async function confirmTicket(queue: NonNullable<TerminalDeliveryPort['queue']>, 
   const delivered = (view: TargetQueueView) => view.state === 'settled' && (view.outcome === 'adopted' || view.outcome === 're-prepared+adopted');
   await status(view);
   if (view.state !== 'awaiting-confirmation') return delivered(view) ? undefined : 1 as const;
-  let answer: boolean | undefined, execution;
-  try { execution = await queue.confirm(scopeId, view.commandId, async (consent, summaries) => { const yes = await ask(queueConsentCard(consent, locale, summaries)) === 'yes'; answer = yes; return yes; }); }
+  let answer: EffectAnswer | undefined, execution;
+  try { execution = await queue.confirm(scopeId, view.commandId, async (consent, summaries) => answer = answerOf(await ask(queueConsentCard(consent, locale, summaries)))); }
   catch (error) {
-    if (answer === false && declined) { await declined(true); return 1 as const; }
-    if (['QUEUE_CONFLICT', 'QUEUE_TARGET_BUSY', 'QUEUE_CONFIRMATION_REQUIRED'].some(code => isCodedError(error, code))) print([...answer ? [t('terminal.permit.yesLost', {}, locale)] : [], t('cli.permit.stale', {}, locale)].join(' '));
+    if (answer === 'no' && declined) { await declined(true); return 1 as const; }
+    if (answer === 'closed') { // nothing was sent: how the part stands comes only from a read made now
+      const left = await leftTicket(queue, scopeId, commandId); if (typeof left === 'object') await status(left); else print(permitLeftText(view.identity, left, locale)); return 1 as const;
+    }
+    if (['QUEUE_CONFLICT', 'QUEUE_TARGET_BUSY', 'QUEUE_CONFIRMATION_REQUIRED'].some(code => isCodedError(error, code))) print([...answer === 'yes' ? [t('terminal.permit.yesLost', {}, locale)] : [], t('cli.permit.stale', {}, locale)].join(' '));
     throw error;
   }
   print(renderQueueExecution(execution, locale));

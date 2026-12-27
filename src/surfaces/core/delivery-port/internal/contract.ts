@@ -1,5 +1,5 @@
 import { sameAttemptIdentity, type AttemptIdentity } from '#domain/index.js';
-import { queueDeliveryCommandId, unchangedCommandId, queueTargetConfigRefusal, type AskedDelivery, type DeliveryAsk, type DeliveryDecline, type DeliveryRecoveryRequest, type IntegrationDeliveryCommand, type IntegrationAdoptionCommand, type DeliverySummary, type EffectConfirmationView, type RunView, type TargetQueueView, type QueueConsent, type TargetBatchExecution } from '#engine/index.js';
+import { queueDeliveryCommandId, unchangedCommandId, queueTargetConfigRefusal, type AskedDelivery, type DeliveryAsk, type DeliveryDecline, type EffectAnswer, type DeliveryRecoveryRequest, type IntegrationDeliveryCommand, type IntegrationAdoptionCommand, type DeliverySummary, type EffectConfirmationView, type RunView, type TargetQueueView, type QueueConsent, type TargetBatchExecution } from '#engine/index.js';
 import { ErrorRegistry } from '#platform/index.js';
 import PORT from './deliver-port.json' with { type: 'json' };
 
@@ -77,7 +77,7 @@ export const ticketOf = (view: TargetQueueView, commandId: string, request: Queu
  * `sent(kind)` names it right before the command is sent. */
 export type AdoptionSend = Readonly<{ kind?: string | undefined; sent?(kind: string | undefined): void }>;
 /** The answer the confirmation port asks for; only the window that showed the card supplies it (never a command field, model or SDK). */
-export type DeliveryAnswer = (view: EffectConfirmationView) => Promise<boolean>;
+export type DeliveryAnswer = (view: EffectConfirmationView) => Promise<EffectAnswer>;
 export type DeliveryIds = Readonly<{ candidate: string; delivery: string }>;
 export type LocalCommand = IntegrationDeliveryCommand | IntegrationAdoptionCommand;
 export type CommandStatus = Readonly<{ state: 'started' | 'unapplied' | 'absent' }> | (CommandRecord & { state: 'completed' });
@@ -101,7 +101,9 @@ export interface TerminalDeliveryPort {
     blocked?(): Promise<Error | null>;
     inspect(scopeId: string, commandId: string): Promise<TargetQueueView | null>;
     /** `ask` also receives each asked ticket's summary, read when the card is asked: shown ABOVE the exact card, never in its place. */
-    confirm(scopeId: string, commandId: string, ask: (view: Omit<QueueConsent, 'capability'>, summaries: readonly (DeliverySummary | null)[]) => Promise<boolean>): Promise<TargetBatchExecution>;
+    confirm(scopeId: string, commandId: string, ask: (view: Omit<QueueConsent, 'capability'>, summaries: readonly (DeliverySummary | null)[]) => Promise<EffectAnswer>): Promise<TargetBatchExecution>;
+    /** Read-only: whether other open tickets of this branch stand behind this one. */
+    behind?(view: TargetQueueView): Promise<boolean>;
     summary?(view: TargetQueueView): Promise<DeliverySummary | null>;
   };
   preview(target: DeliveryTarget): Promise<DeliveryPreview>;
@@ -151,10 +153,15 @@ export function consumeDeliveryConsent(consent: DeliveryConsent | null, active: 
   return async view => {
     const shown = consent;
     consent = null;
-    if (!active()) return false;
-    if (shown && fresh() && consentMatches(shown, view)) return true;
-    return await ask(view) && active();
+    if (!active()) return 'closed';
+    if (shown && fresh() && consentMatches(shown, view)) return 'yes';
+    const said = await ask(view); return said === 'yes' && !active() ? 'closed' : said;
   };
+}
+
+/** A part whose card was left without an answer, as the service reads it now: it waits (and others behind it), its read failed, or it no longer asks. Never guessed. */
+export async function leftTicket(queue: Pick<NonNullable<TerminalDeliveryPort['queue']>, 'inspect' | 'behind'>, scopeId: string, commandId: string): Promise<'waits' | 'holds' | 'unread' | TargetQueueView> {
+  const view = await queue.inspect(scopeId, commandId).catch(() => null); if (!view) return 'unread'; return view.state !== 'awaiting-confirmation' ? view : await queue.behind?.(view).catch(() => false) ? 'holds' : 'waits';
 }
 
 /** The preview itself carries the exact Attempt and proposal. Only the effect shown on the card can reuse its answer. */
@@ -167,12 +174,10 @@ export function submitDelivery(port: TerminalDeliveryPort, preview: DeliveryCard
   const answer = consumeDeliveryConsent({ operation: 'deliver-integration', scopeId, runId, taskId, commandId: ids.delivery,
     files: preview.files.map(file => file.path), from: input.shown?.from ?? preview.base, changes: preview.changes, carries: (input.shown ?? preview.asked).carries,
     ...(input.shown ? { resource: input.shown.resource, to: input.shown.to } : {}) }, input.active, input.ask, input.fresh);
-  if (!input.active()) return Promise.reject(ErrorRegistry.createError('DELIVERY_CONFIRMATION_DECLINED'));
+  if (!input.active()) return Promise.reject(ErrorRegistry.createError('DELIVERY_CONFIRMATION_UNANSWERED'));
   const permission = input.permission;
   return port.deliver(preview, ids, async view => {
-    if (!await answer(view)) return false;
-    input.answered?.(view);
-    return true;
+    const said = await answer(view); if (said === 'yes') input.answered?.(view); return said;
   }, permission && (async (...args) => input.active() && await permission(...args) && input.active()), input.active);
 }
 

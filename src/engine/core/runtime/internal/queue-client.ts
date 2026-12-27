@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { ErrorRegistry } from '#platform/index.js';
 import { askCurrent, declineBound, queueRollbackSchema, queueEnqueueSchema, queueQuerySchema, queueListSchema, queueChallengeSchema, queueAnswerSchema, queueExecuteSchema,
   queueConsentSchema, queueExecutionSchema, queueInspectionSchema, queuePageSchema, targetQueueViewSchema, type QueueReadClient,
-  type QueueSubmitClient, type QueueChallenge, type QueueAnswer, type QueueExecute, type QueueQuery, type QueueConsent } from '#engine/core/effect/index.js';
+  type QueueSubmitClient, type QueueChallenge, type QueueAnswer, type QueueExecute, type QueueQuery, type QueueConsent, type EffectAnswer } from '#engine/core/effect/index.js';
 import type { RuntimeValidationCall, RuntimeFailureMapper } from './client-validation.js';
 /** Human CLI/Terminal submission only (DESIGN §6): the SDK runtime client below never carries it, and the service refuses MCP submission. */
 export function runtimeTargetQueueSubmission(call: RuntimeValidationCall, mapFailure: RuntimeFailureMapper): QueueSubmitClient {
@@ -42,16 +42,16 @@ export function runtimeTargetQueueTerminal(call: RuntimeValidationCall, interact
     return result;
   };
   const answer = async (input: QueueAnswer) => {
-    const command = queueAnswerSchema.parse(input), result = z.strictObject({ schemaVersion: z.literal(1), digest: z.literal(command.digest), allowed: z.literal(true) })
-      .parse(await call('answerTargetQueue', command, undefined, command.answer === 'decline' ? declineBound() : undefined)); return result; // a closing terminal answers no too
+    const command = queueAnswerSchema.parse(input), result = z.strictObject({ schemaVersion: z.literal(1), digest: z.literal(command.digest), allowed: z.literal(true) }).parse(await call('answerTargetQueue', command, undefined, command.answer === 'decline' ? declineBound() : undefined)); return result;
   };
   const execute = async (input: QueueExecute) => queueExecutionSchema.parse(await call('executeTargetQueue', queueExecuteSchema.parse(input)));
-  return async (input: QueueQuery, ask: (view: Omit<QueueConsent, 'capability'>) => Promise<boolean>) => {
+  return async (input: QueueQuery, ask: (view: Omit<QueueConsent, 'capability'>) => Promise<EffectAnswer>) => {
     await interactive(); // a human at a verified terminal, never the MCP channel, before any challenge is requested
     const query = queueQuerySchema.parse(input), inspection = queueInspectionSchema.parse(await call('inspectTargetQueue', query));
     const card = async (input: QueueChallenge) => {
-      const { capability, ...view } = await challenge(input);
-      await answer({ schemaVersion: 1, scopeId: query.scopeId, digest: view.digest, capability, answer: await ask(view) ? 'allow' : 'decline' }); return view.digest;
+      const { capability, ...view } = await challenge(input), said = await ask(view);
+      if (said !== 'yes' && said !== 'no') throw ErrorRegistry.createError('DELIVERY_CONFIRMATION_UNANSWERED'); // nothing is sent: the challenge ends by itself, the ticket stays
+      await answer({ schemaVersion: 1, scopeId: query.scopeId, digest: view.digest, capability, answer: said === 'yes' ? 'allow' : 'decline' }); return view.digest;
     };
     if (inspection.record?.operation === 'rollback') return execute({ ...query, rollbackDigest: await card({ ...query, operation: 'rollback' }) });
     return askCurrent(async () => {

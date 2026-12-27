@@ -450,7 +450,7 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
   DELIVERY_REATTEMPT_FAILED: 'error', WORKER_INACTIVITY_STOPPED: 'error', TASK_STALL_RETRY_EXHAUSTED: 'error', WORKER_INACTIVITY_POLICY_INVALID: 'error',
   // D2b (owner 2026-10-18): a Run's delivery intent is admitted only from a verified human with an approved card; the service re-queue is bounded.
   WORK_PERMIT_HOLD: 'error', START_PERMIT_REFUSED: 'error', DELIVERY_INTENT_NOT_ADMITTED: 'error', QUEUE_REQUEUE_EXHAUSTED: 'error', CANDIDATE_MISMATCH: 'error', CANDIDATE_NOT_ACCEPTED: 'error',
-  DELIVERY_INTERACTIVE_REQUIRED: 'error', DELIVERY_CONFIRMATION_DECLINED: 'error', PATCH_INTEGRATION_PENDING: 'error', PATCH_CONFLICT: 'error',
+  DELIVERY_INTERACTIVE_REQUIRED: 'error', DELIVERY_CONFIRMATION_DECLINED: 'error', DELIVERY_CONFIRMATION_UNANSWERED: 'error', PATCH_INTEGRATION_PENDING: 'error', PATCH_CONFLICT: 'error',
   PATCH_BASE_ADVANCED: 'error',
   // K6 (owner 2026-09-30 A): the work target enforces task scope; params count, paths (first 16, repository-relative), omitted.
   PATCH_SCOPE_VIOLATION: 'error', PATCH_WORKING_TREE_BUSY: 'error', PATCH_WORKING_TREE_PARTIAL: 'error',

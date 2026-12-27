@@ -1,6 +1,6 @@
 import { resolve } from 'node:path';
 import { emit, ErrorRegistry, loadConfig, resolveLocale, t, type Locale } from '#platform/index.js';
-import { type QueueSubmitClient, type QueueQuery, type QueueConsent, type TargetBatchExecution, type TargetQueueView, queueRollbackSchema, queueEnqueueSchema, queueQuerySchema, queueListSchema } from '#engine/index.js';
+import { type EffectAnswer, type QueueSubmitClient, type QueueQuery, type QueueConsent, type TargetBatchExecution, type TargetQueueView, queueRollbackSchema, queueEnqueueSchema, queueQuerySchema, queueListSchema } from '#engine/index.js';
 import { consentSummaryLines, queueSummaryRequest, readConsentSummaries, DELIVERY_RENDER_LIMITS, type AutonomyShadowReader, type DeliverySummaryReader } from '#surfaces/core/delivery-summary/index.js';
 import { askQueueConfirmation, renderQueueExecution } from '#surfaces/core/effect-confirmation/index.js';
 import { readJsonInput } from '#surfaces/core/cli-kit/index.js';
@@ -17,7 +17,7 @@ function parseFlags<T>(command: string, locale: Locale, parse: () => T): T {
     throw ErrorRegistry.createError('CLI_USAGE', { params: { command, usage: t('queue.cli.help', {}, locale), flag: typeof path === 'string' ? FLAG_OF[path] ?? path : '--input' } });
   }
 }
-interface QueueCommandContext extends CliBaseContext, Pick<Parameters<typeof scopeLister>[0], 'configChoiceSources'> { deliveryQueue?: QueueSubmitClient; confirmDeliveryQueue?: (query: QueueQuery, ask: (view: Omit<QueueConsent, 'capability'>) => Promise<boolean>) => Promise<TargetBatchExecution>;
+interface QueueCommandContext extends CliBaseContext, Pick<Parameters<typeof scopeLister>[0], 'configChoiceSources'> { deliveryQueue?: QueueSubmitClient; confirmDeliveryQueue?: (query: QueueQuery, ask: (view: Omit<QueueConsent, 'capability'>) => Promise<EffectAnswer>) => Promise<TargetBatchExecution>;
   describeDeliverySummaries?: DeliverySummaryReader; readAutonomyShadow?: AutonomyShadowReader }
 /** Queue admission is non-interactive; the exact publish and adoption batch each need the verified TTY. */
 export async function queueCommand(argv: readonly string[], context: QueueCommandContext) {

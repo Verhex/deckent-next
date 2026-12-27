@@ -8,18 +8,18 @@ describe('delivery consent — pure rules', () => {
       runId: 'r', taskId: 't', title: 'x', files: ['b', 'a'], added: 1, removed: 1 } as const;
     const consent = { operation: 'deliver-integration', scopeId: 's', runId: 'r', taskId: 't', commandId: 'd', files: ['a', 'b'], from: BASE } as const;
     expect(consentMatches(consent, view)).toBe(true);
-    const ask = vi.fn(async () => false);
+    const ask = vi.fn(async () => 'no' as const);
     const once = consumeDeliveryConsent(consent, () => true, ask);
-    expect(await once(view)).toBe(true);
+    expect(await once(view)).toBe('yes');
     expect(ask).not.toHaveBeenCalled();
-    expect(await once(view)).toBe(false);
+    expect(await once(view)).toBe('no');
     expect(ask).toHaveBeenCalledWith(view);
-    expect(await consumeDeliveryConsent(consent, () => true, ask, () => false)(view)).toBe(false);
-    let finish!: (yes: boolean) => void, open = true;
+    expect(await consumeDeliveryConsent(consent, () => true, ask, () => false)(view)).toBe('no');
+    let finish!: (said: 'yes') => void, open = true;
     const different = { ...view, from: 'changed' };
     const waiting = consumeDeliveryConsent(consent, () => open, () => new Promise(resolve => { finish = resolve; }))(different);
-    open = false; finish(true);
-    expect(await waiting).toBe(false);
+    open = false; finish('yes');
+    expect(await waiting).toBe('closed');
     for (const changed of [{ files: ['a'] }, { files: ['a', 'b', 'c'] }, { from: 'e'.repeat(40) }, { commandId: 'other' }, { runId: 'x' }, { operation: 'adopt-integration' as const }])
       expect(consentMatches(consent, { ...view, ...changed })).toBe(false);
     const adopt = { operation: 'adopt-integration', scopeId: 's', runId: 'r', taskId: 't', commandId: 'a', resource: 'refs/heads/main', to: COMMIT } as const;

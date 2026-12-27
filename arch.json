@@ -1391,7 +1391,8 @@
         "src/engine/core/runs",
         "src/platform/core/redaction",
         "src/engine/core/delivery-summary",
-        "src/surfaces/core/delivery-port"
+        "src/surfaces/core/delivery-port",
+        "src/surfaces/core/terminal-approval"
       ],
       "plan": "SURFACES",
       "ink": true

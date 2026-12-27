@@ -57,6 +57,6 @@ export function configuredTargetQueueTerminal(projectRoot: string, options: Conf
   return { deliveryQueue: createRuntimeQueueSubmission(ports), permitDeliveryQueue: permitDeliveryClient(ports.attempt, interactive), waitingDeliveries: waitingDeliveriesClient(ports.attempt, interactive),
     askDelivery: deliveryAskClient({ carriesPermit: part => configuredRunCarriesPermit(projectRoot, part, options), queued: async () => Boolean((await loadComposedConfig(projectRoot, { ...options, heal: false })).execution?.workTargets?.targets[0]), interactive, direct: (part, ask) => recordDirectDeliveryAsked(projectRoot, part, options, ask), call: ports.attempt }),
     confirmDeliveryQueue: (query: Parameters<typeof confirm>[0], ask: Parameters<typeof confirm>[1]) => confirm(query, async view => {
-      await interactive(); const yes = await ask(view); await interactive(); return yes;
+      await interactive(); const said = await ask(view); if (said === 'yes' || said === 'no') await interactive(); return said;
     }) };
 }

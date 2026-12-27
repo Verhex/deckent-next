@@ -20,12 +20,12 @@ async function ask(operation: 'publish' | 'adopt', locale: 'en' | 'tr', answer: 
 describe('queue confirmation questions', () => {
   it('the adoption card asks whether the branch moves to the verified commit, in English and Turkish; publication keeps its question', async () => {
     const adopt = await ask('adopt', 'en', 'y\r');
-    expect(adopt).toMatchObject({ decision: true }); expect(adopt.written).toContain(`Move ${TARGET} to the verified commit? y/N: `);
+    expect(adopt).toMatchObject({ decision: 'yes' }); expect(adopt.written).toContain(`Move ${TARGET} to the verified commit? y/N: `);
     expect(adopt.written).not.toContain('Write this reference?');
     const turkish = await ask('adopt', 'tr', 'y\r');
-    expect(turkish).toMatchObject({ decision: true }); expect(turkish.written).toContain(`${TARGET} doğrulanmış commit'e taşınsın mı? y/N: `);
+    expect(turkish).toMatchObject({ decision: 'yes' }); expect(turkish.written).toContain(`${TARGET} doğrulanmış commit'e taşınsın mı? y/N: `);
     const publish = await ask('publish', 'en', 'y\r');
-    expect(publish).toMatchObject({ decision: true }); expect(publish.written).toContain('Write this reference? y/N: ');
+    expect(publish).toMatchObject({ decision: 'yes' }); expect(publish.written).toContain('Write this reference? y/N: ');
     expect(publish.written).not.toContain('to the verified commit');
     { // F2-9: a working-tree rollback card says it puts the files back, asks that, and shows short generated ids
     const input = Object.assign(new PassThrough(), { isTTY: true }), output = new PassThrough(); let written = '';
@@ -34,7 +34,7 @@ describe('queue confirmation questions', () => {
       runId: '0ab01bb5'.padEnd(64, 'c'), taskId: 'notlar-satiri-ekle', title: 'Add a line', files: ['notlar.txt'], added: 0, removed: 1, changes: [{ path: 'notlar.txt', before: 'x', after: 'y' }] };
     const decision = askDeliveryConfirmation(view, 'tr', input, output, { timeoutMs: 5_000 });
     setTimeout(() => input.write('n\r'), 20);
-    expect(await decision).toBe(false);
+    expect(await decision).toBe('no');
     expect(written).toContain('Dosyalarınızı teslimden önceki hâline geri getir: Add a line'); expect(written).toContain('Koşum 0ab01bb5 · Görev notlar-satiri-ekle');
     expect(written).toContain(`${'a'.repeat(8)} → ${'b'.repeat(8)}`); expect(written).toContain('Bu dosyalar teslimden önceki hâline geri yüklensin mi? y/N: ');
     expect(written).not.toMatch(/referans|Benimseme|c{56}/u);
@@ -46,13 +46,15 @@ describe('queue confirmation questions', () => {
     output.on('data', chunk => { written += String(chunk); });
     const publish = card('publish'), decision = askQueueConfirmation(publish, 'en', input, output, { timeoutMs: 5_000, summary: ['Summary (your yes approves the exact card below, nothing else):', 'Work: \u001b[31mfix'] });
     setTimeout(() => input.write('n\r'), 20);
-    expect(await decision).toBe(false);
+    expect(await decision).toBe('no');
     expect(written.startsWith('Summary (your yes approves the exact card below, nothing else):\nWork:  [31mfix\n' + renderQueueConsent(publish, 'en') + '\n')).toBe(true);
     expect((await ask('publish', 'en', 'n\r')).written.startsWith(renderQueueConsent(publish, 'en').split('\nExpires')[0]!)).toBe(true);
   });
 
-  it('every answer but an explicit y declines, and no controlling terminal is refused before any question', async () => {
-    for (const answer of ['\r', 'n\r', 'yes please\r']) expect((await ask('adopt', 'en', answer)).decision).toBe(false);
+  it('only n is a No and only y a yes: a blank line, other text, the end of input, an abort and the time running out are no answer; and no controlling terminal is refused before any question', async () => {
+    for (const [answer, said] of [['\r', 'closed'], ['n\r', 'no'], ['N\r', 'no'], ['yes please\r', 'closed'], ['no way\r', 'closed'], ['\u0003', 'closed'], ['\u0004', 'closed']] as const) expect((await ask('adopt', 'en', answer)).decision, answer).toBe(said);
+    const quiet = (control: object) => askQueueConfirmation(card('adopt'), 'en', Object.assign(new PassThrough(), { isTTY: true }), new PassThrough(), control);
+    expect(await quiet({ timeoutMs: 20 })).toBe('expired'); expect(await quiet({ timeoutMs: 5_000, signal: AbortSignal.timeout(20) })).toBe('closed'); expect(await quiet({ signal: AbortSignal.abort() })).toBe('closed');
     await expect(ask('adopt', 'en', 'y\r', false)).rejects.toMatchObject({ code: 'DELIVERY_INTERACTIVE_REQUIRED' });
   });
 });
