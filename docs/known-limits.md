@@ -1340,6 +1340,15 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
 
 ## ERP and operations
 
+- **A yes starts a job proposed over MCP only while the service that recorded it runs.** After your yes the service checks the job again
+  and starts it once; the proposing client may be closed. A changed policy, budget or catalog, or withdrawn authority of the proposer, stops
+  it: you read that the approval is recorded and the job did not start, or a new card opens. If the service stops between your yes and the
+  start, no later service starts that job: ask for it again with a new command id. A Run created directly with MCP `create_run` stores no
+  proposal, so its client still repeats the same command after your yes. When the service could not finish the start, its reason is in the
+  service log, not in the answer you read. Your surface waits, without a time limit, until the service has recorded your yes
+  and finished that one start; the service's answer timeout counts only the sending of its answer. If the connection breaks while you wait, your
+  yes reads as unconfirmed although it may be recorded: look at the approval before you answer again. A yes accepts the job; it runs only if the AI
+  has permission to run work, which a new installation does not give. You then read that the job was accepted but cannot progress, and the command for it.
 - **Starting jobs inside a limit you drew is off by default and narrow.** With `approvals.startPermit` on, `deckent permit draw` at your terminal
   seals one limit per scope: work classes, folders, jobs in all, per day and open at once, parts per job, and a last day in a named time zone. A job that an AI
   tool, a script or another caller without a person at a terminal proposes inside it starts with that one call and opens no start card. Bounds: 200 jobs, 16 at

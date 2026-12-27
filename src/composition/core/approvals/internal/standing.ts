@@ -1,8 +1,8 @@
 import { ErrorRegistry, getConfigKnownSecrets, inspectProductFile, isCodedError, SystemTrustedClock, resolveLocale, type ConfigLoadOptions } from '#platform/index.js';
-import { executionPermissionCoverage, verifiedPrincipal, ApprovalApplication, AuditApplication, resolveAuditedApprovalAssurance, FIRST_RUN_TOOL_NAMES, McpToolGrants, PersistentStanding, PolicyAdministrationApplication,
+import { executionPermissionCoverage, requesterExecutionGap, verifiedPrincipal, ApprovalApplication, AuditApplication, resolveAuditedApprovalAssurance, FIRST_RUN_TOOL_NAMES, McpToolGrants, PersistentStanding, PolicyAdministrationApplication,
   PolicyAdministrationInspection, PolicyTemplateUpgrade, assertAuthorityWitness, StandingGrantsInspection, firstRunServiceIdentity, type StandingGrantsPage, type PolicyAdministrationQuery, type PolicyAdministrationStatus, type McpToolGrantOutcome, type McpToolGrantTarget, type TemplateUpgradeResult,
   type PersistentStandingDependencies, type StandingReview, type StandingGrantView } from '#engine/index.js';
-import { attestLocalInteractiveTerminal, localPrincipalChannel, localPrincipalPeer, LocalOsSessionAuthority, openLocalIntegrityAuthority, openReadOnlyAuditStore, openSqliteApprovalStore, openSqliteAuditStore, readLocalOsIdentity, type LocalPeerIdentity } from '#adapters/index.js';
+import { attestLocalInteractiveTerminal, localPrincipalChannel, localPrincipalPeer, withLocalPrincipalChannel, LocalOsSessionAuthority, openLocalIntegrityAuthority, openReadOnlyAuditStore, openSqliteApprovalStore, openSqliteAuditStore, readLocalOsIdentity, type LocalPeerIdentity } from '#adapters/index.js';
 import { contextPolicySource } from '#composition/core/policy/index.js';
 import { openConfiguredLedger, loadConfiguredScopeAuthority, loadConfiguredScopeContext, personWitness, unmarkedCaller } from '#composition/core/scoped-request/index.js';
 import { loadComposedConfig } from '#composition/core/root/index.js';
@@ -147,6 +147,13 @@ async function runConfiguredPolicyTemplateUpgrade(root: string, scopeId: string,
   return withPolicyAdministration(root, scopeId, options, input.mode === 'preview' ? 'read' : 'write', (deps, person) =>
     new PolicyTemplateUpgrade(deps, { ...FIRST_RUN_TOOL_NAMES, serviceId: firstRunServiceIdentity(scopeId, deps.serviceIdentity ?? null).serviceId }, reviewedRules)
       .run({ scopeId, principal: person, mode: input.mode, reason: input.reason, ...(input.previewRollback ? { previewRollback: true } : {}), ...(input.expect === undefined ? {} : { expect: input.expect }), ...(input.only ? { only: input.only } : {}) }, input.mode === 'preview' ? verifiedRoot : null));
+}
+/** Whether this installation's AI, as the requester of an accepted job, may run it under the policy of now. A read; it grants nothing. */
+export function inspectConfiguredRequesterExecution(root: string, job: Parameters<typeof requesterExecutionGap>[2], options: ConfigLoadOptions) {
+  return withLocalPrincipalChannel('mcp', async () => {
+    const { document, principal } = await loadConfiguredScopeContext(root, job.scopeId, options, 'read');
+    return requesterExecutionGap(document, principal, job);
+  });
 }
 /** Standing coverage across resource ids in this scope. A concrete Run may have narrower permissions. */
 export async function inspectConfiguredExecutionPermission(root: string, scopeId: string, options: ConfigLoadOptions) {

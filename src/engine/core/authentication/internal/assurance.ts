@@ -82,6 +82,10 @@ export class DecisionCapabilityRing implements ApprovalAssuranceProducer {
   }
   attests(evidence: ApprovalAssuranceEvidence): boolean { return this.find(evidence) !== null; }
   settle(evidence: ApprovalAssuranceEvidence): void { const key = this.find(evidence); if (key) this.entries.delete(key); }
+  /** Whether a running turn waits for this approval on its own card. */
+  holds(scopeId: string, approvalId: string): boolean {
+    return [...this.entries.values()].some(entry => entry.scopeId === scopeId && entry.approvalId === approvalId);
+  }
   /** Revokes every capability of one approval (the card settled, the turn ended). */
   revoke(scopeId: string, approvalId: string): void {
     for (const [key, entry] of this.entries) if (entry.scopeId === scopeId && entry.approvalId === approvalId) this.entries.delete(key);

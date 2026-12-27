@@ -17,7 +17,7 @@ import { prepareConfiguredCancellationRuntime, prepareConfiguredReconciliationRu
 import { queryFailure } from '#composition/core/query-errors/index.js';
 import { releaseSettledModelSlots } from '#composition/core/model-invocation/index.js';
 import { loadConfiguredInstallationIdentity, loadConfiguredProjectIdentity, personWitness, registerConfiguredScopesAtStart, withScopeAudit } from '#composition/core/scoped-request/index.js';
-import { sweepConfiguredAttemptCustody, sweepConfiguredRunBases } from '#composition/core/runs/index.js';
+import { startApprovedRunProposal, sweepConfiguredAttemptCustody, sweepConfiguredRunBases } from '#composition/core/runs/index.js';
 import { releaseConfiguredPreflightProbes } from '#composition/core/execution/index.js';
 import { startToolchainRefresh, type ToolchainRefreshDependencies, type ToolchainRefreshObserver } from '#composition/core/toolchains/index.js';
 import { executeConfiguredRuntimeOperation } from './operations.js';
@@ -162,6 +162,11 @@ async function startUnderCustody(projectRoot: string, observer: ConfiguredRuntim
   });
   const subscriptions = createSurfaceSubscriptions(projectRoot, config, options, controller.signal);
   const reportFailure = (failure: DeckentError) => reportQueryError(failure, async () => getConfigKnownSecrets(await loadComposedConfig(projectRoot, { ...options, heal: false })), observer.onQueryFailure);
+  /* A refused start after a person's yes is a job that did not move on: the same log line as any other, with its reason. */
+  const reportStart = async (request: Parameters<typeof startApprovedRunProposal>[1]['request'], failure: DeckentError) => {
+    await reportFailure(failure);
+    await observer.onRunProgressionError?.('subject' in request && request.subject.kind === 'run-create' ? { scopeId: request.scopeId, runId: request.subject.runId } : null, failure);
+  };
   const preparedRunRuntime = await prepareConfiguredRunRuntime(projectRoot, {
     ...(observer.onRunProgression ? { onRun: observer.onRunProgression } : {}),
     onError: async (query, failure, reconcile) => { await reportFailure(failure); await observer.onRunProgressionError?.(query, failure, reconcile); },
@@ -192,7 +197,8 @@ async function startUnderCustody(projectRoot: string, observer: ConfiguredRuntim
         : request.operation === 'listRuns' ? listPeerRuns(projectRoot, admitted, config.service.responseMaxBytes, selected, peer, () => lifecycle.hasConcurrentRequests)
         : request.operation === 'inspectWorkers' ? inspectConfiguredPeerWorkers(projectRoot, admitted, config.service.responseMaxBytes, selected)
         : request.operation === 'renewApproval' || request.operation === 'listApprovals' || request.operation === 'inspectApproval' || request.operation === 'decideApproval' || request.operation === 'clearSessionStanding'
-        ? executeRuntimeApproval(projectRoot, admitted, peer, config.service.responseMaxBytes, selected, chatTurnHost.decisions, chatTurnHost.answers)
+        ? executeRuntimeApproval(projectRoot, admitted, peer, config.service.responseMaxBytes, selected, chatTurnHost.decisions, chatTurnHost.answers,
+          record => startApprovedRunProposal(projectRoot, record, { ...options, signal: controller.signal }).catch(error => reportStart(record.request, queryFailure(error))).catch(() => undefined))
         : request.operation === 'inspectProviderSpendAccount' || request.operation === 'auditProviderSpendAccount' || request.operation === 'manageProviderSpend'
         ? executeConfiguredRuntimeProviderSpendOperation(projectRoot, admitted, peer, config.service.responseMaxBytes, selected)
         : request.operation === 'invokeModel' || request.operation === 'invokeModelStream' || request.operation === 'inspectModelInvocation' || request.operation === 'purgeModelInvocationContent' || request.operation === 'cancelModelInvocation'

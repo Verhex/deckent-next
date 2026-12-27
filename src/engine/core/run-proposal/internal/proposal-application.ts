@@ -1,4 +1,4 @@
-import { resolveTaskWorkClass, encodeCommandProjection, isAiPrincipal, type ModelInvocationBillingAxis, type ProposalPermission, type RecordedTaskAgent, type RunProposal, type RunProposalBinding, type RunWorkPermit, type VerifiedPrincipal, type WorkClassRegistry } from '#domain/index.js';
+import { approvalSubject, samePrincipalRef, resolveTaskWorkClass, encodeCommandProjection, isAiPrincipal, type ApprovalRecord, type ModelInvocationBillingAxis, type ProposalPermission, type RecordedTaskAgent, type RunProposal, type RunProposalBinding, type RunWorkPermit, type VerifiedPrincipal, type WorkClassRegistry } from '#domain/index.js';
 import { DeckentError, ErrorRegistry, isUnconfirmedAdmission, isUnconfirmedOutcome, type TrustedClock } from '#platform/index.js';
 import { authenticate, type PrincipalVerifier } from '#engine/core/authentication/index.js';
 import type { ProviderSpendCheckpoint } from '#engine/core/provider-spend/index.js';
@@ -186,6 +186,15 @@ export class RunProposalApplication {
   }
 }
 
+/** The stored proposal a person's fresh yes lets the service send again, unchanged, as its own requester; null when only the requester can continue: a
+ * direct `create_run` stores none, another requester or decider class is not this one, or the proposal no longer waits for this approval. */
+export async function approvedRunProposal({ request, decision }: ApprovalRecord, requester: VerifiedPrincipal, load: RunProposalStore['loadProposal']): Promise<RunProposal | null> {
+  const subject = approvalSubject(request), actor = { id: requester.id, issuer: requester.issuer, subject: requester.subject };
+  if (subject.kind !== 'run-create' || decision?.decision !== 'allow' || !('deciderClass' in decision) || decision.deciderClass !== 'human-tty'
+    || !isAiPrincipal(requester) || !samePrincipalRef(actor, request.requester)) return null;
+  const stored = await load(request.scopeId, subject.commandId);
+  return stored && !isRunIntent(stored) && stored.status === 'pending' && stored.proposal.runId === subject.runId && stored.approval?.approvalId === request.approvalId ? stored.proposal : null;
+}
 export class RunProposalInspectionApplication {
   constructor(private readonly store: Pick<RunProposalStore, 'loadProposal'>, private readonly verifier: PrincipalVerifier, private readonly inspection: RunAuthorization,
     private readonly registry?: WorkClassRegistry) {}
