@@ -123,6 +123,10 @@ jobs:
       - run: node scripts/ci-temporary-environment.mjs
       - run: npm ci --prefer-offline --no-audit --no-fund
       - run: npm run lint:checks
+      # The tests shards check out one commit. The one case that reads this repository's own history (hardcode admission) runs here, where it must not skip.
+      - name: Prove the hardcode admission against the full history
+        run: npx vitest run --configLoader runner tests/contracts/tooling/hardcode-ratchet.test.ts
+        env: { DECKENT_TEST_GIT_HISTORY: required }
   tests:
     needs: prepare
     # Check before expanding the shard matrix. A skipped prepare has no outputs.
@@ -138,8 +142,9 @@ jobs:
         node: ['24', '26']
         shard: ${{ fromJSON(needs.prepare.outputs.shards) }}
     steps:
+      # One commit only: all branches and history in 48 parallel jobs made single fetches take 5 to 7.5 minutes. The lint job holds the history case.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false, fetch-depth: 0 }
+        with: { persist-credentials: false }
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with: { node-version: '${{ matrix.node }}', check-latest: true, cache: npm }
       - run: node scripts/ci-temporary-environment.mjs
@@ -166,6 +171,7 @@ jobs:
           node scripts/ci-shard.mjs '${{ matrix.shard }}' 2>&1 | tee .pack/ci-evidence/verify.log
         env:
           DECKENT_TEST_STARTUP_COST: '1'
+          DECKENT_TEST_GIT_HISTORY: delegated
           DECKENT_TEST_TIMEOUT_MS: '30000'
           VITEST_MAX_FORKS: '${{ needs.prepare.outputs.max-forks }}'
           K16_PROOF_DIR: '${{ github.workspace }}/.pack/ci-evidence'

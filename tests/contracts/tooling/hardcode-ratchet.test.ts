@@ -50,7 +50,12 @@ describe('hardcode ratchet admission', () => {
   const history = spawnSync('git', ['rev-parse', '--is-shallow-repository'], { encoding: 'utf8' });
   // Export/shallow checks below exercise the warning; they cannot prove admission history.
   it('matches the first admission exactly to the detector inventory of the introduction base tree (requires full Git history)', context => {
-    if (history.status !== 0 || history.stdout.trim() !== 'false') context.skip('GIT_ADMISSION_HISTORY_UNAVAILABLE: full first-parent history required');
+    if (history.status !== 0 || history.stdout.trim() !== 'false') {
+      // CI may skip only where the workflow says another job owns this case (DECKENT_TEST_GIT_HISTORY=delegated); anywhere else it fails.
+      const owner = process.env.DECKENT_TEST_GIT_HISTORY;
+      if (owner === 'delegated' || (owner === undefined && !process.env.CI)) context.skip('GIT_ADMISSION_HISTORY_UNAVAILABLE: full first-parent history required');
+      expect.fail('GIT_ADMISSION_HISTORY_UNAVAILABLE: this job must check out the full history (fetch-depth: 0)');
+    }
     const base = '19a6bb42c8eefb0985287f91adeea487e4fc616f';
     const list = 'scripts/hardcode-allowlist.json';
     const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf8' }).trim();
