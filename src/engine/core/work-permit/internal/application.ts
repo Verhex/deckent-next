@@ -1,4 +1,4 @@
-import { AUDIT_EVENT_SCHEMA_VERSION, AuditError, encodeCommandProjection, evaluatePolicy, isAiPrincipal, queueRequeueCause, readRunHold, type ApprovalRecord, type AuditEvent, type Policy, type RunSnapshot,
+import { AUDIT_EVENT_SCHEMA_VERSION, AuditError, encodeCommandProjection, evaluatePolicy, isAiPrincipal, queueRequeueBound, queueRequeueCause, readRunHold, type ApprovalRecord, type AuditEvent, type Policy, type RunSnapshot,
   type TargetQueueRecord, type VerifiedPrincipal, type WorkClassRegistry } from '#domain/index.js';
 import { ErrorRegistry, sha256, type IntegrityAuthority } from '#platform/index.js';
 import { partDismissal, type AuditApplication } from '#engine/core/audit/index.js';
@@ -26,7 +26,7 @@ export interface WorkPermitPorts {
   loadApproval(scopeId: string, approvalId: string): ApprovalRecord | null;
   /** Whether this person may see the Run: one they may not answers like one that is not there. */
   visible(run: Readonly<{ scopeId: string; runId: string }>, principal: VerifiedPrincipal): Promise<boolean>;
-  /** How often the service itself submits a stopped ticket again. */ readonly requeueMax: number;
+  /** How often the service itself submits a stopped ticket again (`queueRequeueBound`). */ readonly requeueMax: number; readonly revalidations?: number;
   /** Every ticket of this Run; it throws when it cannot return all of them. */
   tickets(scopeId: string, runId: string): readonly TargetQueueRecord[];
   /** The delivery summary under the grantor's own read authority (never the shadow's system read), with every path the patch changes on its candidate's base, the size of that
@@ -231,7 +231,7 @@ export class WorkPermitApplication {
     }
     if (last && BEFORE_EFFECT.includes(last.state)) return null;
     if (retry !== undefined) return ['waiting-base', 'awaiting-approval', 'running'].includes(retry) ? null : 'ended';
-    const comes = !last || queueRequeueCause(last) !== null && (last.request.delegation?.requeue?.count ?? 0) < this.ports.requeueMax;
+    const comes = !last || queueRequeueCause(last) !== null && (last.request.delegation?.requeue?.count ?? 0) < queueRequeueBound(last, this.ports, id => this.ports.tickets(run.identity.scopeId, run.identity.runId).find(row => row.request.commandId === id));
     return comes && queue.preparing() ? null : 'ended';
   }
   /** SEC-001: every part whose change this one carries is covered and is on this target now (its accepted Attempt adopted there, not taken back). */

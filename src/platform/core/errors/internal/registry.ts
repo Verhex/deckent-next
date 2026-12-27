@@ -442,7 +442,7 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
     : p['reason'] === 'not-allowed' ? t('remedy.QUEUE_TARGET_BRANCH.notAllowed', p, l) : t('remedy.QUEUE_TARGET_BRANCH.invalid', p, l) } : { message: t('error.QUEUE_AUTHORITY_REQUIRED', p, l) } },
 }, plainErrors('error.', {
   QUEUE_WORK_TARGET_REQUIRED: 'error', QUEUE_RECOVERY_REQUIRED: 'error', QUEUE_CONFIRMATION_REQUIRED: 'error', QUEUE_ASK_NOT_RECORDED: 'error', DELIVERY_UNDER_PERMIT: 'error', DELIVERY_CARD_CHANGED: 'error', QUEUE_EXPIRED: 'error',
-  QUEUE_VERIFICATION_NOT_ADMITTED: 'error', QUEUE_PREPARATION_REFUSED: 'error',
+  QUEUE_VERIFICATION_NOT_ADMITTED: 'error', QUEUE_BASE_MOVED: 'error', QUEUE_PREPARATION_REFUSED: 'error',
   // OTONOM-TESLIM shadow (alpha.53): the advice record of a ticket could not be written; diagnosis only, the queue is unaffected.
   AUTONOMY_SHADOW_NOT_RECORDED: 'error',
   // D1a (owner 2026-10-18): typed reasons of the service's bounded delivery re-attempt (queue view `reattempt.reason`, ticket `reason`).

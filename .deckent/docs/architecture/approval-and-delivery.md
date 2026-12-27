@@ -1234,7 +1234,8 @@ workspace-delivering Attempt once through `TargetQueueApplication.submitDelegate
 'service-reattempt'` (so a base-advanced conflict goes to the bounded re-attempt above), `delegation { intentRef: {runId, proposalId,
 digest}, grantedBy, requeue? }`. Every admission re-proves the intent on the Run (`assertRunDeliveryIntent`: intent, target, grantor,
 proposal digest, consumed card). A delegated ticket that stopped before any effect (`parked` with no batch digest, or `expired`) is
-re-queued under a new command id with `requeue {sourceCommandId, count, cause, reason?}` up to `targetQueue.requeueMax` (default 2);
+re-queued under a new command id with `requeue {sourceCommandId, count, cause, reason?}` up to `targetQueue.requeueMax` (default 2),
+plus one for each stop in its lineage as `QUEUE_BASE_MOVED` (the target moved before the yes), at most `targetQueue.revalidations` (default 2) of those;
 past it the view reads `QUEUE_REQUEUE_EXHAUSTED` (human, `prepare-current`) and the application refuses a forged hop. Refusals
 (`verification-failed`, `stale-refused`, `target-protected`), started effects, cancelled tickets and the human's own tickets are never
 re-queued. The view carries `delegation {grantedBy, runId, requeues}`; the terminal status adds "Submitted for <human> by the delivery
