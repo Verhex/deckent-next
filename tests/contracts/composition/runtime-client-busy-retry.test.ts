@@ -3,12 +3,14 @@ import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { DeckentError } from '#platform/index.js';
+import { proposalFixture } from '../support/run-proposal.js';
 
-const mocked = vi.hoisted(() => ({ busy: 0, calls: 0, retryAfterMs: 5, versions: [] as number[], skew: 0 }));
+const mocked = vi.hoisted(() => ({ busy: 0, calls: 0, retryAfterMs: 5, versions: [] as number[], skew: 0, sent: [] as string[], build: null as string | null }));
+vi.mock('#platform/index.js', async importOriginal => ({ ...await importOriginal<object>(), readBuildIdentity: () => mocked.build === null ? null : { sourceTreeSha256: mocked.build, sourceCommit: null, sourceDirty: null } }));
 vi.mock('#adapters/index.js', async importOriginal => {
   const actual = await importOriginal<typeof import('#adapters/index.js')>();
   return { ...actual, requestLocalRuntime: async (...args: Parameters<typeof actual.requestLocalRuntime>) => {
-    mocked.calls++;
+    mocked.calls++; mocked.sent.push(args[1].operation);
     if (mocked.skew) {
       mocked.versions.push(args[1].schemaVersion);
       // The last published service (v32) closes a newer envelope unanswered; v33 and v34 name their version.
@@ -27,12 +29,13 @@ vi.mock('#adapters/index.js', async importOriginal => {
   } };
 });
 const { createConfiguredRuntimeClient, startConfiguredRuntimeService } = await import('../../../src/index.js');
+const { configuredTargetQueueTerminal } = await import('#composition/core/runtime-service/index.js');
 const { ensureConfiguredRuntimeService } = await import('#composition/core/cli/index.js');
 const { prepareProviderSecret } = await import('#composition/core/model-connect/index.js');
 const { clearConfigCache } = await import('#platform/index.js');
 
 const roots: string[] = [];
-afterEach(async () => { clearConfigCache(); mocked.busy = 0; mocked.calls = 0; mocked.skew = 0; mocked.versions = []; await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
+afterEach(async () => { clearConfigCache(); mocked.busy = 0; mocked.calls = 0; mocked.skew = 0; mocked.versions = []; mocked.sent = []; mocked.build = null; await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
 async function fixture(busyRetryLimit: number) {
   const project = await mkdtemp(join(tmpdir(), 'dk-busy-')); roots.push(project);
   await mkdir(join(project, '.deckent'), { recursive: true });
@@ -94,3 +97,22 @@ it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket] a
     expect(mocked.calls).toBe(1);
   } finally { await second.stop(); await second.done; }
 }, 10000);
+
+it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket] what a service may do unasked is sent only to this program\'s own build, asked right before each send; everything else goes through', async () => {
+  const f = await fixture(1), options = { env: f.env }, own = 'a'.repeat(64), ticket = { schemaVersion: 1, scopeId: 's', commandId: 'c' } as const;
+  const client = createConfiguredRuntimeClient(f.project, options), permit = configuredTargetQueueTerminal(f.project, options, { attest: async () => true }).permitDeliveryQueue;
+  const requests = { proposeRun: () => client.proposeRun(proposalFixture()), executeTargetQueue: () => permit(ticket) }, mismatch = { code: 'RUNTIME_SERVICE_BUILD_MISMATCH' };
+  const start = (build: string | null) => { mocked.build = build; return startConfiguredRuntimeService(f.project, observer, options); };
+  let service = await start('b'.repeat(64));
+  try {
+    for (const [running, asking] of [['b'.repeat(64), own], [null, own], [own, null]] as const) {
+      await service.stop(); await service.done; service = await start(running); mocked.build = asking;
+      for (const request of Object.values(requests)) { mocked.sent = []; await expect(request()).rejects.toMatchObject(mismatch); expect(mocked.sent).toEqual(['describeService']); }
+      mocked.sent = []; const refused = await client.decideApproval({ schemaVersion: 1, scopeId: 's', approvalId: 'a', commandId: 'yes', expectedRevision: 0, decision: 'allow', reason: 'go' }).catch((error: unknown) => error); expect(refused).not.toMatchObject(mismatch); await client.inspectRun({ schemaVersion: 1, scopeId: 's', runId: 'r' }).catch(() => undefined); expect(mocked.sent).toEqual(['decideApproval', 'inspectRun']);
+    }
+    await service.stop(); await service.done; service = await start(own);
+    for (const [operation, request] of Object.entries(requests)) { mocked.sent = []; expect(await request().catch((error: unknown) => error)).not.toMatchObject(mismatch); expect(mocked.sent).toEqual(['describeService', operation]); }
+    // The service was exchanged after an earlier request went through: nothing is remembered.
+    await service.stop(); await service.done; service = await start('b'.repeat(64)); mocked.build = own; await expect(requests.proposeRun()).rejects.toMatchObject(mismatch);
+  } finally { await service.stop(); await service.done; }
+}, 20000);

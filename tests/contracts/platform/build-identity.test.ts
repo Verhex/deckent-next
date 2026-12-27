@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { readBuildIdentity } from '../../../src/platform/core/host/index.js';
+import { matchRuntimeBuild, readBuildIdentity } from '../../../src/platform/core/host/index.js';
 
 vi.mock('node:fs', async importOriginal => ({ ...await importOriginal<typeof import('node:fs')>(), readFileSync: vi.fn() }));
 const identity = { schemaVersion: 1, sourceTreeSha256: 'a'.repeat(64), sourceCommit: 'b'.repeat(40), sourceDirty: false };
@@ -23,5 +23,10 @@ describe('build identity optional source repository provenance', () => {
   it('returns null when identity cannot be read', () => {
     vi.mocked(readFileSync).mockImplementation(() => { throw new Error('EACCES'); });
     expect(readBuildIdentity()).toBeNull();
+  });
+  it('two programs are the same build only when both name it; without a name only two runs from source are', () => {
+    const own = { sourceTreeSha256: 'a'.repeat(64) }, other = { sourceTreeSha256: 'b'.repeat(64) };
+    expect([matchRuntimeBuild(own, own), matchRuntimeBuild(own, other), matchRuntimeBuild(own, undefined), matchRuntimeBuild(null, own)]).toEqual(['same', 'other', 'unknown', 'unknown']);
+    expect([matchRuntimeBuild(null, null, true), matchRuntimeBuild(null, null)]).toEqual(['unknown', 'same']);
   });
 });

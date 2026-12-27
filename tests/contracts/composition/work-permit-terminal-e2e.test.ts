@@ -1,10 +1,12 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { BEAT, CARD, closeJobs, CTRL_O, job, stateModelEvidence, until } from '../support/work-permit-job.js';
+import { OTHER_BUILD, service } from '../support/service-build.js';
+import { BEAT, CARD, closeJobs, CTRL_O, job, LIST, stateModelEvidence, until } from '../support/work-permit-job.js';
 
 // Owner 373 end to end (walk finding: a card that opened by itself did not end the permit): the real service, queue, policy, approval, Git and Docker
 // worker, and the built terminal on its own PTY with its production permit wiring. Two stand-ins only: the coding template compiles to a container command
 // instead of a provider's CLI, and the model evidence such a command cannot give is stated.
+vi.mock('#platform/index.js', async original => (await import('../support/service-build.js')).withServiceBuild(original as () => Promise<object>));
 vi.mock('#adapters/index.js', async original => (await import('../support/container-coding-worker.js')).withContainerCodingWorker(original as () => Promise<object>));
 beforeAll(stateModelEvidence); afterEach(closeJobs, 60_000);
 
@@ -14,6 +16,13 @@ describe.skipIf(process.platform !== 'linux' || !process.env['DECKENT_TEST_DOCKE
     await tty.type('/do ship it\r'); await until(f.head, head => head !== f.base, 'the permit delivers', f.notes); await tty.shows('Delivered: Ship the part', 10_000).catch(() => tty.shows('Delivered under your permit: part t'));
     await tty.type('/deliver\r'); await tty.shows('No task awaits delivery');
     expect(tty.output()).not.toContain(CARD); expect(await f.audit('work-permit-refused')).toEqual([]); expect(await f.audit('work-permit-decision')).toHaveLength(1);
+  });
+  it('a service left running from another build delivers nothing by itself for this terminal, which says why; the person\'s own card still delivers there, and a renewed service delivers by itself', async () => {
+    service.build = OTHER_BUILD; const f = await job(['note.txt', 'next.txt']), stop = await f.start(); await f.ready('t'); const tty = await f.terminal(BEAT);
+    await sleep(BEAT * 8); expect(await f.head()).toBe(f.base); expect(await f.audit('work-permit-decision')).toEqual([]);
+    await tty.shows('not the same build'); await tty.type('/deliver\r'); await tty.shows(LIST); await tty.type('\r'); await tty.shows('Awaiting human confirmation'); await tty.type('y'); await tty.shows('y write this'); await tty.type('y'); await tty.shows('Adopt the verified'); await tty.type('y');
+    await f.arrive('note.txt'); expect(await f.audit('work-permit-decision')).toEqual([]);
+    await f.standing('u'); await stop(); service.build = undefined; await f.start(); await f.arrive('next.txt'); expect(await f.audit('work-permit-decision')).toHaveLength(1);
   });
   it('a sensitive part opens its card after the question is recorded; no ends the permit for it across beats and a service restart, a later yes delivers', async () => {
     const f = await job(['package.json']), stop = await f.start(), tty = await f.terminal(BEAT);

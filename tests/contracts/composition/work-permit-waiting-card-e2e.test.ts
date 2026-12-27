@@ -7,6 +7,7 @@ import { git, TARGET } from '../support/delivery-queue-fixture.js';
 import { BEAT, CARD, closeJobs, CTRL_O, job, LIST, stateModelEvidence, until } from '../support/work-permit-job.js';
 
 // BeUser R3 (2026-12-26), findings 1 to 3 and 8: a question that waits is seen, whatever happened to the terminal or the card that asked it. Same fixture and stand-ins as work-permit-terminal-e2e.
+vi.mock('#platform/index.js', async original => (await import('../support/service-build.js')).withServiceBuild(original as () => Promise<object>));
 vi.mock('#adapters/index.js', async original => (await import('../support/container-coding-worker.js')).withContainerCodingWorker(original as () => Promise<object>));
 beforeAll(stateModelEvidence); afterEach(closeJobs, 60_000);
 const WAITS = 'Part t (job r1) waits for your answer';

@@ -393,7 +393,7 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
 }), {
   DOCTOR_SOCKET_HEALABLE: { category: 'config', render: (_p, l) => ({ message: t('error.LOCAL_RUNTIME_ENDPOINT_UNSAFE.parentMode', {}, l) }) },
 }, plainErrors('error.', {
-  DOCTOR_SOCKET_UNAVAILABLE: 'config', DOCTOR_POLICY_UNREADABLE: 'config', DOCTOR_BUBBLEWRAP_NOT_STAGED: 'config', INSTALLATION_NOT_STARTABLE: 'config',
+  RUNTIME_SERVICE_BUILD_MISMATCH: 'error', DOCTOR_SOCKET_UNAVAILABLE: 'config', DOCTOR_POLICY_UNREADABLE: 'config', DOCTOR_BUBBLEWRAP_NOT_STAGED: 'config', INSTALLATION_NOT_STARTABLE: 'config',
   LOCAL_RUNTIME_OPTIONS: 'error', RUNTIME_SHUTDOWN_UNAVAILABLE: 'error',
 }), {
   RUNTIME_SERVICE_EXTERNALLY_MANAGED: { category: 'error', render: (p, l) => ({ message: p['action'] === 'stop' ? t('error.RUNTIME_SERVICE_EXTERNALLY_MANAGED.stop', p, l)

@@ -15,6 +15,12 @@ export function readBuildIdentity(): BuildIdentity | null {
       ...(commonDir ? { sourceCommonDir: commonDir } : {}) };
   } catch { return null; }
 }
+/** Whether a service runs this program's own build. `unknown`: one side does not name its build, so nothing it does unasked may be relied on. Only two
+ * runs straight from TypeScript source, which have no build at all, count as the same without naming one. */
+export type RuntimeBuildMatch = 'same' | 'other' | 'unknown';
+export const matchRuntimeBuild = (own: Pick<BuildIdentity, 'sourceTreeSha256'> | null, service: Pick<BuildIdentity, 'sourceTreeSha256'> | null | undefined,
+  compiled = !import.meta.url.endsWith('.ts')): RuntimeBuildMatch =>
+  own && service ? own.sourceTreeSha256 === service.sourceTreeSha256 ? 'same' : 'other' : !own && !service && !compiled ? 'same' : 'unknown';
 /** A developer checkout (a `.git` beside the built package), not an installed package: only there does `--version` name the source repository
  * folder (FIX9: a packaged binary never prints developer paths; the identity file itself keeps it for the self-source floor). */
 export const isSourceCheckout = (): boolean => existsSync(new URL('../../../../../.git', import.meta.url));

@@ -11,7 +11,7 @@ import { lstat } from 'node:fs/promises';
 import { SIWC_INFERENCE, SIWC_USAGE_SUMMARY, providerDiscoveryChannel, workingTreeChanges } from '#adapters/index.js';
 import { executeConfiguredHub } from '#composition/core/hub/index.js';
 import { inspectConfiguredBrainModels, inspectConfiguredRefusedRequests, planRuntimeRun } from '#composition/core/run-planner/index.js';
-import { inspectInstallationStartability, readAutonomyShadow, createConfiguredRuntimeClient, admitConfiguredSecretSet, checkConfiguredGlobalFolder, setConfiguredSecret, switchConfiguredSecretStore, configuredTargetQueueTerminal, invokeRuntimeModel, runRuntimeChatTurn, cancelRuntimeChatTurn, steerRuntimeChatTurn, findRuntimeWorkspaceFiles, attachRuntimeWorkspaceFile, inspectRuntimeModelInvocation, purgeRuntimeModelInvocationContent, cancelRuntimeModelInvocation, inspectRuntimeProviderSpendAccount, auditRuntimeProviderSpendAccount, manageRuntimeProviderSpend } from '#composition/core/runtime-service/index.js';
+import { inspectRuntimeServiceBuild, inspectInstallationStartability, readAutonomyShadow, createConfiguredRuntimeClient, admitConfiguredSecretSet, checkConfiguredGlobalFolder, setConfiguredSecret, switchConfiguredSecretStore, configuredTargetQueueTerminal, invokeRuntimeModel, runRuntimeChatTurn, cancelRuntimeChatTurn, steerRuntimeChatTurn, findRuntimeWorkspaceFiles, attachRuntimeWorkspaceFile, inspectRuntimeModelInvocation, purgeRuntimeModelInvocationContent, cancelRuntimeModelInvocation, inspectRuntimeProviderSpendAccount, auditRuntimeProviderSpendAccount, manageRuntimeProviderSpend } from '#composition/core/runtime-service/index.js';
 import { configuredProjectInstructions, inspectLegacyProjectInstructions } from '#composition/core/project-instructions/index.js';
 import { executeConfiguredBackup, inspectConfiguredBackupSets, inspectConfiguredRecoveryFiles } from '#composition/core/backup/index.js';
 import { inspectConfiguredAdminPaths } from './admin-paths.js';
@@ -139,7 +139,7 @@ export function createCliHost(base: CliHostBase, serviceEntry?: string): Paramet
     listRefusedRequests: (root, scopeId, limit, options) => inspectConfiguredRefusedRequests(root, scopeId, limit, options), // BeUser D-08
     changeDeliveryDismissal: changeConfiguredDeliveryDismissal, // BeUser M-33
     withdrawWorkPermit: (root, input, options) => withdrawConfiguredWorkPermit(root, input, options, person()), // owner 373
-    startPermit: { status: inspectConfiguredStartPermit, preview: (root, input, options) => previewConfiguredStartPermit(root, input, options, person()), // owner 375
+    startPermit: { status: inspectConfiguredStartPermit, serviceBuild: inspectRuntimeServiceBuild, preview: (root, input, options) => previewConfiguredStartPermit(root, input, options, person()), // owner 375
       draw: (root, input, options) => drawConfiguredStartPermit(root, input, options, person()), withdraw: (root, input, options) => withdrawConfiguredStartPermit(root, input, options, person()) },
     openConfigPanel: openConfigWindow, // C-SETUP: `deckent config` on a terminal = the `/config` window (lazy view)
     inspectToolchainRefresh, inspectToolchainImagePins: inspectConfiguredToolchainImagePins,
