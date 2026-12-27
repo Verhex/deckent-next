@@ -719,7 +719,7 @@
   "error.MODEL_INVOCATION_RESULT_LIMIT": "The complete invocation result exceeds this surface's configured capacity. An existing call is not sent again.",
   "error.MODEL_INVOCATION_DELIVERY_UNAVAILABLE": "The invocation adapter cannot establish a bounded result for this surface.",
   "error.MODEL_INVOCATION_QUOTA_EXHAUSTED": "The explicit invocation call allocation is exhausted.",
-  "error.MODEL_INVOCATION_CAPACITY_EXHAUSTED": "No free model call slot was found. Running jobs and chat turns hold these slots until they finish; /runs in the terminal shows the jobs.",
+  "error.MODEL_INVOCATION_CAPACITY_EXHAUSTED": "No slot could be reserved for the model call. Running jobs and chats may be using the capacity. /runs in the terminal shows the jobs.",
   "error.OPENAI_CHAT_DEFINITION_INVALID": "The native HTTP definition is unsupported or invalid.",
   "error.OPENAI_CHAT_REQUEST_INVALID": "The native text request contains unsupported or invalid fields.",
   "error.OPENAI_CHAT_REQUEST_TOO_LARGE": "The native request exceeds its configured byte limit.",
