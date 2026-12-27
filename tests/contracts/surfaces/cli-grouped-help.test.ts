@@ -259,7 +259,7 @@ it('keeps exactly the reviewed planned names out of dispatch and help until thei
 });
 
 /** The reviewed read-only defaults (owner 2026-10-19 CLI review): a new default needs the same review (stop: a default would mutate). */
-const READ_DEFAULTS = { audit: 'verify', workers: 'list', pool: 'status', policy: 'status', approval: 'list', secret: 'list', runtime: 'describe' };
+const READ_DEFAULTS = { audit: 'verify', workers: 'list', pool: 'status', policy: 'status', approval: 'list', secret: 'list', runtime: 'describe', permit: 'status' };
 
 it('runs only the reviewed read action when a family is called without one', async () => {
   const reads = Object.fromEntries((CLI_CATALOG as readonly CliCommandSpec[]).flatMap(spec => spec.bare && spec.bare !== 'handler' && spec.bare.read ? [[spec.name, spec.bare.read]] : []));

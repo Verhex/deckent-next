@@ -1,6 +1,8 @@
-import { openSqliteLedgerReadOnly, openLedgerSurfaceTail, waitForLedger, type LedgerSurfaceKind } from '#adapters/core/sqlite-ledger/index.js';
+import { CURRENT_LEDGER_VERSION, openSqliteLedgerReadOnly, openLedgerSurfaceTail, waitForLedger, type LedgerSurfaceKind } from '#adapters/core/sqlite-ledger/index.js';
 import type { ResolvedConfig } from '#platform/index.js';
-import type { SurfaceFollowEvent } from '#engine/index.js';
+import { attemptIdentitySchema, sameAttemptIdentity, type AttemptIdentity } from '#domain/index.js';
+import { runWorkspaceCustodySchema, workingTreeSource, type SurfaceFollowEvent } from '#engine/index.js';
+import type { DatabaseSync } from 'node:sqlite';
 
 type RuntimeSurfaceEvent = SurfaceFollowEvent;
 interface AuthorizedSurfaceRead {
@@ -52,11 +54,71 @@ export async function* followLedgerSurface(initial: AuthorizedSurfaceRead, autho
   } finally { close(); }
 }
 
-/** Collection membership only; composition admits the scope and run kind before this read. */
-export function listSurfaceRunIds(read: AuthorizedSurfaceRead): readonly string[] {
+/** `waiting`: parked Runs. `unfinished`: every Run except a closed one that provably owes nothing (no accepted task with work input or a delivery, or all of them reached their target). */
+export type SurfaceRunSelection = 'all' | 'waiting' | 'unfinished';
+/** Collection membership only, newest first; composition admits the scope and run kind before this read and names in `visible` the Runs the person may
+ * inspect, so neither the ids nor their count and bound tell of another one. A selection only spares the caller a full inspection of Runs it would not
+ * show: the ids are among those of `all`, and each Run is still authorized and verified when it is inspected. */
+export function listSurfaceRunIds(read: AuthorizedSurfaceRead, select: SurfaceRunSelection = 'all', visible: (runId: string) => boolean = () => true): readonly string[] {
   if (!read.kinds.includes('run')) return [];
-  const db = openSqliteLedgerReadOnly(read.ledger, read.config.storage.sqlite);
-  try { return db.prepare('SELECT run_id FROM runs WHERE scope_id=? ORDER BY rowid DESC LIMIT ?')
-    .all(read.scopeId, read.config.inspection.workers.maxEntries).map(row => String(row.run_id)); }
-  finally { db.close(); }
+  const db = openSqliteLedgerReadOnly(read.ledger, read.config.storage.sqlite), limit = read.config.inspection.workers.maxEntries, ids: string[] = [];
+  try {
+    const keep = select === 'all' ? () => true : select === 'waiting' ? (run: StoredRun | null) => run?.state?.kind === 'parked' : owesWork(db, read.scopeId);
+    const snapshot = db.prepare('SELECT snapshot FROM runs WHERE scope_id=? AND run_id=?');
+    let seen = 0;
+    for (const row of db.prepare('SELECT run_id FROM runs WHERE scope_id=? ORDER BY rowid DESC').iterate(read.scopeId)) {
+      const runId = String(row.run_id);
+      if (!visible(runId)) continue;
+      if (++seen > limit) break;
+      if (keep(select === 'all' ? null : parsed<StoredRun>(snapshot.get(read.scopeId, runId)?.snapshot), runId)) ids.push(runId);
+    }
+    return ids;
+  } finally { db.close(); }
+}
+type StoredRun = { identity?: { scopeId?: unknown; runId?: unknown }; state?: { kind?: string }; progress?: { taskId: string; phase: string }[]; bindings?: { identity?: unknown }[]; graph?: { tasks?: { id: string; workInput?: unknown }[] } };
+const parsed = <T>(value: unknown) => { try { return JSON.parse(String(value)) as T; } catch { return null; } };
+/** Whether a stored Run may still change or owe a delivery; anything unreadable or unproven does. */
+function owesWork(db: DatabaseSync, scopeId: string) {
+  // An older ledger, before its upgrade, proves nothing here.
+  if (db.prepare('PRAGMA user_version').get()?.user_version !== CURRENT_LEDGER_VERSION) return () => true;
+  const working = new Set(db.prepare('SELECT run_id,record FROM run_workspace_custody WHERE scope_id=?').all(scopeId).filter(row => {
+    const custody = runWorkspaceCustodySchema.safeParse(parsed(row.record));
+    return custody.success && custody.data.scopeId === scopeId && custody.data.runId === row.run_id && workingTreeSource(custody.data.source); }).map(row => row.run_id));
+  // Steps are kept by Attempt id. The producer each record names must be the Run's own Attempt in full; one doubtful record keeps the Run listed,
+  // and one that names no Attempt at all could belong to any Run.
+  const producers = new Map<string, AttemptIdentity>(), doubtful = new Set<string>(); let unnamed = false;
+  const rows = (table: string, columns: string, rest = '') => db.prepare(`SELECT CASE WHEN json_valid(intent) THEN json_extract(intent,'$.command.identity') END AS producer,${columns} FROM ${table} WHERE scope_id=?${rest}`)
+    .all(scopeId).flatMap(row => {
+      const named = parsed<{ attemptId?: unknown }>(row.producer), producer = attemptIdentitySchema.safeParse(named);
+      if (!producer.success) { if (typeof named?.attemptId === 'string') doubtful.add(named.attemptId); else unnamed = true; return []; }
+      const { attemptId } = producer.data, known = producers.get(attemptId);
+      if (producer.data.scopeId !== scopeId || (known && !sameAttemptIdentity(known, producer.data))) { doubtful.add(attemptId); return []; }
+      producers.set(attemptId, producer.data);
+      return [{ row, attemptId }];
+    });
+  // An Attempt's last settled step decides; an open step keeps the Run listed.
+  const open = new Set<string>(), delivered = new Set<string>(), adopted = new Set<string>();
+  for (const { row, attemptId } of rows('workspace_integrations', 'manifest IS NULL AS open')) if (row.open) open.add(attemptId);
+  for (const { row, attemptId } of rows('workspace_deliveries', 'delivered')) (row.delivered === 1 ? delivered : open).add(attemptId);
+  for (const { row, attemptId } of rows('workspace_adoptions', 'kind,settled', ' AND settled<2 ORDER BY sequence')) {
+    if (row.settled !== 1) open.add(attemptId); else if (row.kind === 'adopt') adopted.add(attemptId); else adopted.delete(attemptId);
+  }
+  return (run: StoredRun | null, runId: string) => {
+    if (unnamed || run?.state?.kind !== 'terminal' || run.identity?.scopeId !== scopeId || run.identity.runId !== runId
+      || !Array.isArray(run.progress) || !Array.isArray(run.bindings) || !Array.isArray(run.graph?.tasks)) return true;
+    const attempts = new Map<string, string>();
+    for (const binding of run.bindings) {
+      const own = attemptIdentitySchema.safeParse(binding?.identity);
+      if (!own.success || own.data.scopeId !== scopeId || own.data.runId !== runId) return true;
+      const { taskId, attemptId } = own.data, producer = producers.get(attemptId);
+      if (open.has(attemptId) || doubtful.has(attemptId) || (producer && !sameAttemptIdentity(producer, own.data))) return true;
+      attempts.set(taskId, attemptId);
+    }
+    const input = new Set(run.graph.tasks.filter(task => task.workInput).map(task => task.id));
+    return run.progress.some(({ taskId, phase }) => {
+      const id = attempts.get(taskId);
+      if (phase !== 'accepted') return false;
+      return id === undefined ? input.has(taskId) : (input.has(taskId) || delivered.has(id)) && !adopted.has(id) && !(working.has(runId) && delivered.has(id));
+    });
+  };
 }

@@ -47,7 +47,9 @@ export class SqliteTargetQueue implements TargetQueueStore {
   /** D2b work list: Runs whose approved proposal carries a delivery intent or (owner 373) a job permit, newest first, with the granting human (a pass per
    * lease). A permit's human is read from the Run's approval row only to pick who the pass acts as; the sealed grant is verified before anything is queued. */
   intentRuns(limit: number) {
-    const permitActor = `(SELECT json_object('id',json_extract(a.snapshot,'$.decision.actor.id'),'issuer',json_extract(a.snapshot,'$.decision.actor.issuer'),'subject',json_extract(a.snapshot,'$.decision.actor.subject'))
+    // Owner 375: a start under a standing limit names the person who drew it, not the system that applied it.
+    const who = (field: string) => `coalesce(json_extract(a.snapshot,'$.decision.grantedBy.${field}'),json_extract(a.snapshot,'$.decision.actor.${field}'))`;
+    const permitActor = `(SELECT json_object('id',${who('id')},'issuer',${who('issuer')},'subject',${who('subject')})
       FROM approvals a WHERE a.scope_id=runs.scope_id AND a.approval_id=json_extract(runs.snapshot,'$.authority.approval.approvalId') AND json_extract(a.snapshot,'$.decision.actor.id') IS NOT NULL)`;
     return this.db.prepare(`SELECT scope_id,run_id,granted FROM (SELECT rowid AS ordinal,scope_id,run_id,CASE WHEN json_extract(snapshot,'$.proposal.delivery') IS NOT NULL
       THEN json_extract(snapshot,'$.proposal.delivery.grantedBy') ELSE ${permitActor} END AS granted FROM runs

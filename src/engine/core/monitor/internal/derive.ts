@@ -316,12 +316,12 @@ export function projectMonitorRun(e: MonitorRunEvidence): MonitorRun {
 }
 /**
  * BeUser M-33: one inspected Run's projection and which of its tasks a person set aside (task ids from `dismissed`, the latest-record rule): only a task of an
- * awaiting Run is set aside; the outlook keeps its value. A failed read sets nothing aside and returns its typed code.
+ * awaiting Run is set aside (no other Run reads the records); the outlook keeps its value. A failed read sets nothing aside and returns its typed code.
  */
 export async function projectRunWithDismissals(e: MonitorRunEvidence, dismissed?: (limit: number) => Promise<ReadonlySet<string>>) {
-  let aside: ReadonlySet<string> = new Set(), unread: string | undefined;
-  if (dismissed) try { aside = await dismissed(MONITOR_DISMISSED_READ); } catch (error) { const code = (error as { code?: unknown } | null)?.code; unread = typeof code === 'string' ? code : 'AUDIT_UNAVAILABLE'; }
   const projected = projectMonitorRun(e), awaiting = projected.deliveryOutlook === 'awaiting-delivery' || !!e.run.snapshot.proposal?.permit; // a permit's part is delivered before its Run ends
+  let aside: ReadonlySet<string> = new Set(), unread: string | undefined;
+  if (dismissed && awaiting) try { aside = await dismissed(MONITOR_DISMISSED_READ); } catch (error) { const code = (error as { code?: unknown } | null)?.code; unread = typeof code === 'string' ? code : 'AUDIT_UNAVAILABLE'; }
   return { projected, setAside: (taskId: string) => awaiting && aside.has(taskId), ...(unread && awaiting ? { unread } : {}) };
 }
 /** BeUser DR2-05: the current project's newest Runs that still owe delivery or adoption (awaiting and not set aside, or delivered and not adopted), at most the dismissal read bound. */

@@ -5,7 +5,7 @@ import { t, type Locale } from '#platform/index.js';
 export function permitHeldText(reason: string, locale: Locale): string {
   const why = reason === 'sensitive' ? t('terminal.permit.held.sensitive', {}, locale) : reason === 'size' ? t('terminal.permit.held.size', {}, locale)
     : reason === 'scope' ? t('terminal.permit.held.scope', {}, locale) : reason === 'ask-each' ? t('terminal.permit.held.askEach', {}, locale)
-    : reason === 'task' ? t('terminal.permit.held.task', {}, locale) : reason === 'rule' ? t('terminal.permit.held.rule', {}, locale)
+    : reason === 'limit' ? t('terminal.permit.held.limit', {}, locale) : reason === 'task' ? t('terminal.permit.held.task', {}, locale) : reason === 'rule' ? t('terminal.permit.held.rule', {}, locale)
     : reason === 'withdrawn' ? t('terminal.permit.held.withdrawn', {}, locale) : reason === 'expired' ? t('terminal.permit.held.expired', {}, locale)
     : reason === 'ended' ? t('terminal.permit.held.ended', {}, locale) : reason === 'predecessor' ? t('terminal.permit.held.predecessor', {}, locale)
     : reason === 'job-stopped' ? t('terminal.permit.held.stopped', {}, locale) : ['off', 'target', 'policy', 'rule-changed'].includes(reason) ? t('terminal.permit.held.setting', {}, locale)

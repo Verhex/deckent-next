@@ -65,7 +65,7 @@ export async function withConfiguredRunAdmission<T>(projectRoot: string, context
   // A withheld snapshot is reported only when this admission compiled a worker prompt; a replay or a template-free Run says nothing.
   return work(app, authority, run => [...(compiled && instructions.withheld ? [instructions.withheld] : []), ...warnings,
     ...recordedCliWarnings(run.tasks.map(task => task.taskBrief?.workerCli)), ...memory.warnings()], agents, versions);
-  }, record => { if (sessionPin) session?.request(sessionPin, record); });
+  }, record => { if (sessionPin) session?.[record.status === 'decided' ? 'decision' : 'request'](sessionPin, record); }); // decided at once = a start inside a standing limit (owner 375)
 }
 async function admitConfiguredRun(projectRoot: string, command: RunAdmission, options: ConfigLoadOptions,
   pin?: (context: ScopeContext, replay: boolean) => Promise<RunWorkspaceCustody>, deliveryCommandId?: string) {

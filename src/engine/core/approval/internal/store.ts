@@ -3,6 +3,7 @@ export type ApprovalSubjectKind = ApprovalSubject['kind'];
 export interface ApprovalReceipt { readonly operation?: 'decide' | 'renew'; readonly scopeId: string; readonly commandId: string; readonly fingerprint: string; readonly record: ApprovalRecord }
 /** Producer metadata from the atomic record/receipt/outbox transaction, never inferred from a preflight receipt read. */
 export interface ApprovalSettlement { readonly record: ApprovalRecord; readonly commit: 'fresh' | 'replay' }
+export interface StandingStart { readonly runId: string; readonly admittedAt: number; readonly open: boolean }
 /** All mutations atomically persist record, command receipt (when present) and outbox event. */
 export interface ApprovalStore {
   findRunCreate(scopeId: string, commandId: string): ApprovalRecord | null;
@@ -24,6 +25,8 @@ export interface ApprovalStore {
   receipt(scopeId: string, commandId: string): ApprovalReceipt | null;
   renew(previous: ApprovalRecord, next: ApprovalRecord, receipt: ApprovalReceipt): ApprovalRecord;
   supersedeRunCreate(previous: ApprovalRecord, next: ApprovalRecord, members?: readonly string[]): ApprovalRecord; // L1c: an unused (expired or allowed) Run-create card whose basis changed → its pending successor, one transaction
+  /** Owner 375: the pending request and the standing permit's decision on it in one transaction, so no card is ever open. The command's current record, if it has one, wins. */
+  createStanding(pending: ApprovalRecord, decided: ApprovalRecord): ApprovalRecord;
   transition(previous: ApprovalRecord, next: ApprovalRecord, receipt?: ApprovalReceipt): ApprovalRecord;
   transitionWithSettlement(previous: ApprovalRecord, next: ApprovalRecord, receipt?: ApprovalReceipt): ApprovalSettlement;
 }

@@ -134,6 +134,7 @@
   "terminal.permit.held.size": "plan kartında yazan parça başına boyut sınırını (dosya, satır ya da bayt) aşıyor.",
   "terminal.permit.held.scope": "planın saydığı yerlerin dışında bir dosyayı değiştiriyor.",
   "terminal.permit.held.askEach": "her teslimde sorulmasını seçtiniz.",
+  "terminal.permit.held.limit": "iş başlatma sınırınızın içinde başladı ve o sınır bu teslimi kapsamıyor.",
   "terminal.permit.held.task": "izin bu parçayı kapsamıyor.",
   "terminal.permit.held.rule": "kanıtı izin kuralını karşılamıyor.",
   "terminal.permit.held.withdrawn": "izni geri aldınız.",

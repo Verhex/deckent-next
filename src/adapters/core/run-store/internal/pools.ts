@@ -1,5 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
-import { decodeLedgerRunSnapshot, requireLedgerVersion, POOL_CAPACITY_LEDGER_VERSION } from '#adapters/core/sqlite-ledger/index.js';
+import { decodeLedgerRunSnapshot, requireLedgerVersion, POOL_CAPACITY_LEDGER_VERSION, PREVIOUS_WORK_LEDGER_VERSION } from '#adapters/core/sqlite-ledger/index.js';
 import { poolCapacityReceiptSchema, type PoolCapacityReceipt, executionPoolSchema, poolHoldRecordSchema, RunStoreError, measureTaskOccupancy, remainingCapacity, type ExecutionPool, type PoolHoldRecord } from '#engine/index.js';
 /** Called within the caller's existing write transaction. Run progress is the sole occupancy truth;
  * no expiring lease or second mutable counter can silently release uncertain work.
@@ -53,10 +53,13 @@ export class SqliteExecutionPools {
   assertNotHeld(poolId: string): void {
     if (this.hold(poolId)?.state === 'held') throw new RunStoreError('RUN_POOL_HELD');
   }
-  /** Run progress is the sole occupancy truth, summed over every scope's Runs of the pool. */
-  occupancy(poolId: string): { execution: number; inFlight: number } {
+  /** Run progress is the sole occupancy truth, summed over every scope's Runs of the pool. `observe` (a read that only shows the numbers, never an
+   * admission) skips closed Runs, which hold no open task by the Run contract; a Run whose list class is unreadable ('!') is still decoded and refused. */
+  occupancy(poolId: string, observe = false): { execution: number; inFlight: number } {
     let execution = 0; let inFlight = 0;
-    const rows = this.db.prepare("SELECT scope_id,run_id,revision,snapshot,(CASE WHEN json_valid(policy) THEN json_extract(policy,'$.poolId') END) AS assigned_pool FROM runs WHERE (CASE WHEN json_valid(policy) THEN json_extract(policy,'$.poolId') END)=? OR (CASE WHEN json_valid(policy) THEN json_extract(policy,'$.poolId') END) IS NULL").all(poolId);
+    const open = observe && requireLedgerVersion(this.db, 0) >= PREVIOUS_WORK_LEDGER_VERSION;
+    const rows = this.db.prepare("SELECT scope_id,run_id,revision,snapshot,(CASE WHEN json_valid(policy) THEN json_extract(policy,'$.poolId') END) AS assigned_pool FROM runs" + (open ? " INDEXED BY work_active WHERE substr(list_v1,1,instr(list_v1,':')-1) NOT IN ('closed','failed') AND (" : ' WHERE (')
+      + "(CASE WHEN json_valid(policy) THEN json_extract(policy,'$.poolId') END)=? OR (CASE WHEN json_valid(policy) THEN json_extract(policy,'$.poolId') END) IS NULL)").all(poolId);
     for (const row of rows) {
       const run = decodeLedgerRunSnapshot(row.snapshot, String(row.scope_id), String(row.run_id));
       if (run.revision !== row.revision) throw new RunStoreError('RUN_STORE_CORRUPT');

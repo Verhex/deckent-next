@@ -15,7 +15,7 @@ export async function readRunPoolEvidence(db: DatabaseSync, scopeId: string, run
       let policy; try { policy = runExecutionPolicySchema.parse(JSON.parse(String(row.policy))); } catch { throw new RunStoreError('RUN_STORE_CORRUPT'); }
       const pools = new SqliteExecutionPools(db), current = pools.require(policy.poolId);
       const admitted = requireLedgerVersion(db, 0) >= 25 && !!db.prepare('SELECT 1 FROM run_execution_intents WHERE scope_id=? AND run_id=?').get(scopeId, runId);
-      pool = { poolId: current.poolId, capacity: current.capacity, runCapacity: policy.capacity, occupancy: pools.occupancy(current.poolId), hold: requireLedgerVersion(db, 0) >= POOL_HOLD_LEDGER_VERSION ? pools.hold(current.poolId) : null, admitted };
+      pool = { poolId: current.poolId, capacity: current.capacity, runCapacity: policy.capacity, occupancy: pools.occupancy(current.poolId, true), hold: requireLedgerVersion(db, 0) >= POOL_HOLD_LEDGER_VERSION ? pools.hold(current.poolId) : null, admitted };
     }
     // Occupancy is pool-wide. Check this Run's current active bindings in the same transaction, without reading worker output.
     // Lost attempts belong to previousBindings. Keep only the last current identity per active task.

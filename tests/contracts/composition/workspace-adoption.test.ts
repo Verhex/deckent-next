@@ -8,8 +8,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { evaluateTask, prepareConfiguredWorkspaceIntegration,
   rollbackConfiguredWorkspaceIntegration } from '../../../src/index.js';
 import { adoptionFenceRef, deliveryAskClient } from '#engine/index.js';
-import { GitIntegrationAdoption, openSqliteLedger } from '#adapters/index.js';
-import { clearConfigCache, ErrorRegistry, productResourcePath } from '#platform/index.js';
+import { inspectConfiguredRun } from '#composition/core/runs/index.js';
+import { deliveredTargets, recoveryTargets } from '#surfaces/core/delivery-port/index.js';
+import { GitIntegrationAdoption, listSurfaceRunIds, openSqliteLedger } from '#adapters/index.js';
+import { clearConfigCache, ErrorRegistry, loadConfig, productResourcePath } from '#platform/index.js';
 import { readyDeliveryFixture, type FixtureTracker } from '../support/workspace-patch-fixture.js';
 
 const track: FixtureTracker = { roots: [], cleanup: [] };
@@ -140,6 +142,20 @@ describe.skipIf(process.platform !== 'linux' || !process.env.DECKENT_TEST_DOCKER
     await f.policy(actions.filter(action => action !== 'adopt-integration'));
     await expect(f.adopt('adopt-3')).rejects.toMatchObject({ code: 'POLICY_DENIED' });
     expect(await f.tip()).toBe(f.plan.commit);
+  });
+
+  it('keeps a Run among the unfinished ones exactly while /deliver would offer one of its results', async () => {
+    const f = await delivered(); await f.git('branch', 'adopted', f.base);
+    const config = await loadConfig(f.project, f.options), read = { ledger: productResourcePath(f.runtime.layout, 'ledger'), scopeId: 's', kinds: ['run' as const], config, binding: '' };
+    const check = async (offered: boolean) => {
+      const { run } = await inspectConfiguredRun(f.project, { schemaVersion: 1, scopeId: 's', runId: 'r' }, f.options);
+      expect([...deliveredTargets([run!], 'T'), ...recoveryTargets([run!], 'T')].length > 0).toBe(offered);
+      return listSurfaceRunIds(read, 'unfinished');
+    };
+    expect(listSurfaceRunIds(read, 'unfinished')).toEqual(['r']); await f.evaluate();
+    expect(await check(true)).toEqual(['r']); // delivered, adopted nowhere
+    await f.adopt('adopt'); expect(await check(false)).toEqual([]);
+    await f.rollback('rollback', 'adopt'); expect(await check(false)).toEqual(['r']); // taken back: kept, it may be adopted again
   });
 
   it('refuses unaccepted, undelivered, unlisted, missing, checked-out and moved targets without changing any reference', async () => {

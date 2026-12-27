@@ -2253,5 +2253,9 @@ Source: the K05 review rounds (Astra 4202–4204, 4213), the Desktop S1a BeUser 
 - **375, second point: feature parts on N1 (2026-12-25)**
   On N1 only, parts of class `feature` may also be delivered to `dogfood/adopted` without asking, under the same limits as 373: at most 10 files and
   300 lines, in folders named in the plan. The installation must choose this in its own configuration; the default stays small parts only, and no
-  setting can choose a high-risk class. Nothing else in 373 changes, including its opening conditions. The first point of 375 (starting jobs inside a
-  limit the person draws once) is separate work.
+  setting can choose a high-risk class. Nothing else in 373 changes, including its opening conditions. The first point follows.
+- **375, first point: jobs inside a limit start without the start card on N1 (2026-12-25, answer "ikisine de evet, işi de onayladım")**
+  On N1 only, jobs inside a limit the person draws once at a terminal (work classes, counts, end date, one scope) start without the start card. For N1 only
+  this changes S4/S6 (an AI proposal always needs the start card), 160 (low-risk classes only) and 159 (verified chat proposals only). Accepted risk:
+  another program running under the same account can start jobs inside the limit. High-risk classes cannot be named, policy denials stand, and secrets,
+  money, policy, `main`, publication and the live installation stay the person's. The product default is off; merging the code switches it on nowhere.

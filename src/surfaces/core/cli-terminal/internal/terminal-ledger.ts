@@ -5,7 +5,7 @@ import { type RunView, type SurfaceSnapshotAccess, parseApprovalAnswer, acceptSe
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { cancellationRecovery, unconfirmedWrite, optionalField, shortId, t, type ConfigLoadOptions, type Locale } from '#platform/index.js';
-import { approvalDecisionClass, approvalFacts, approvalRecordSchema, approvalSubject, requiresPersonRunInputDecision, type ApprovalFacts, type ApprovalRecord } from '#domain/index.js';
+import { approvalDecisionClass, approvalFacts, approvalRecordSchema, approvalSubject, requiresPersonRunInputDecision, standingDecision, type ApprovalFacts, type ApprovalRecord } from '#domain/index.js';
 import type { StandingScope } from '#surfaces/core/terminal/index.js';
 import type { PersonRunLifecycleHandler, RunCancellationDeliveryHandler, RunCancellationRenderer, RunLifecycleHandler, RunQueryHandler } from './context.js';
 import { acceptedLabel, renderWorkerTranscript, type WorkerObservationHandler, type InventoryQueryHandler, type WorkerTranscriptHandler } from '#surfaces/core/monitor/index.js';
@@ -21,6 +21,7 @@ const approvalPageSchema = z.array(approvalRecordSchema);
 const riskWord = (risk: ApprovalFacts['risk']) => !risk ? null : risk.source === 'cell' ? risk.cell : `${risk.effectClass}${risk.authority ? ' · authority' : ''}`;
 const undoWord = (undo: ApprovalFacts['reversibility']) => !undo ? null : undo.kind === 'compensation' ? `${undo.operation.id}@${undo.operation.version}` : undo.kind;
 function approvalDeciderLabel(record: ApprovalRecord, locale?: Locale): string {
+  if (standingDecision(record.decision)) return t('approval.decider.standing-permit', {}, locale);
   const kind = record.decision ? approvalDecisionClass(record.decision) : 'unknown';
   if (kind === 'human-tty') return t('approval.decider.human-tty', {}, locale);
   if (kind === 'ai-policy') return t('approval.decider.ai-policy', {}, locale);
@@ -71,7 +72,7 @@ export function createWorklineLedgerPorts(input: {
   readonly clearSessionStanding?: (input: { schemaVersion: 1; scopeId: string; sessionId: string }) => Promise<unknown>;
   readonly followEvents?: WorklineLedgerPorts['followEvents'];
   readonly inspectSurfaceAccess?: () => Promise<SurfaceSnapshotAccess | null>;
-  readonly inspectSurfaceRunIds?: () => Promise<readonly string[]>;
+  readonly inspectSurfaceRunIds?: NonNullable<WorklineLedgerPorts['listRunIds']>;
   readonly deliverRunCancellation?: RunCancellationDeliveryHandler;
   /** Owner 266: `deckent task patch-preview`'s own handlers, so the accept card shows the retained patch; absent: no accept key. */
   readonly previewWorkspacePatch?: (...args: Parameters<NonNullable<DeliveryPortHost['previewWorkspacePatch']>>) => Promise<Awaited<ReturnType<NonNullable<DeliveryPortHost['previewWorkspacePatch']>>>

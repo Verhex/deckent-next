@@ -21,7 +21,7 @@ export const runHoldsUnknownAttempt = (run: RunView): boolean => run.state.kind 
  * Every Run is read through the person's own authorized inspection, so one they may not see is never named; none visible: only that, without an id. */
 export async function capacityHolderLines(ports: Pick<WorklineLedgerPorts, 'listRunIds' | 'inspectRun'>, locale: Locale): Promise<string[]> {
   const holders: RunView[] = [];
-  for (const id of await ports.listRunIds?.().catch(() => []) ?? []) {
+  for (const id of await ports.listRunIds?.('unfinished').catch(() => []) ?? []) {
     const run = await ports.inspectRun(id).catch(() => null);
     // Doctor's own rule for a held slot (cli-observe `slotHolders`), task by task.
     if (run && run.state?.kind !== 'terminal' && (run.tasks ?? []).some(task => (task.phase === 'active' || task.phase === 'reconciling') && task.custodyDisposition !== 'released')) holders.push(run);

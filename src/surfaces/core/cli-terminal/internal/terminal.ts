@@ -465,7 +465,7 @@ export async function terminalCommand(argv: readonly string[], context: Terminal
       withdraw: (runId, commandId) => context.withdrawWorkPermit!(root, { scopeId, runId, ...(commandId ? { commandId } : {}) }, options) } } : {}),
     ...(context.applyRunLifecycle ? { applyRunLifecycle: context.applyRunLifecycle } : {}), ...(context.applyPersonRunLifecycle ? { applyPersonRunLifecycle: context.applyPersonRunLifecycle } : {}),
     ...(context.inspectSurfaceAccess ? { inspectSurfaceAccess: () => context.inspectSurfaceAccess!(root, scopeId, options) } : {}),
-    ...(context.inspectSurfaceRunIds ? { inspectSurfaceRunIds: () => context.inspectSurfaceRunIds!(root, scopeId, options) } : {}),
+    ...(context.inspectSurfaceRunIds ? { inspectSurfaceRunIds: select => context.inspectSurfaceRunIds!(root, scopeId, options, undefined, select) } : {}),
     ...(context.followSurfaceEvents ? { followEvents: signal => context.followSurfaceEvents!(root, scopeId, options, signal) } : {}) });
   // BeUser DR3-02: the configured pool's hold, read with each plan, so the card says before y that an approved Run will wait.
   let poolHold: PlanningPoolHold | null = null;

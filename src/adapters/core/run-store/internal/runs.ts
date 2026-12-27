@@ -317,7 +317,7 @@ export class SqliteRunJournal {
       return this.record({ commandId: parsed.commandId, command, snapshot });
     });
   }
-  async createRun(input: RunCreate, workspace?: RunWorkspaceCustody, assertAuthority?: () => void, resources: readonly RunCapacityBinding[] = [], committed?: (receipt: RunReceipt, commit: 'fresh' | 'replay') => void): Promise<RunReceipt> {
+  async createRun(input: RunCreate, workspace?: RunWorkspaceCustody, assertAuthority?: () => number | void, resources: readonly RunCapacityBinding[] = [], committed?: (receipt: RunReceipt, commit: 'fresh' | 'replay') => void): Promise<RunReceipt> {
     const parsed = runCreateSchema.parse(input); assertRunExecution(parsed.graph, parsed.execution); const command = JSON.stringify({ action: 'create-run', ...parsed });
     const { scopeId, runId } = parsed.identity;
     if (workspace && (workspace.scopeId !== scopeId || workspace.runId !== runId)) throw new RunStoreError('RUN_COMMAND_CONFLICT');
@@ -327,7 +327,7 @@ export class SqliteRunJournal {
       const replay = this.receipt(scopeId, runId, parsed.commandId, command);
       if (replay) { if (workspace && !custody.matchesWithin(workspace)) throw new RunStoreError('RUN_COMMAND_CONFLICT'); return replay; }
       const proposals = new SqliteRunProposals(this.db), proposal = proposals.requireWithin(parsed);
-      assertAuthority?.();
+      const admittedAt = assertAuthority?.() ?? parsed.now;
       const snapshot = { ...createRun(parsed.identity, parsed.graph, parsed.now, parsed.execution, parsed.branch), ...(parsed.proposal ? { proposal: parsed.proposal } : {}), ...(parsed.authority ? { authority: parsed.authority } : {}) };
       new SqliteExecutionPools(this.db).require(parsed.policy.poolId);
       planSchedulingWave(snapshot.graph, { schemaVersion: 2, capacity: parsed.policy.capacity, ordering: parsed.policy.ordering, snapshot: { graphRevision: snapshot.graph.revision, now: parsed.now, progress: snapshot.progress } });
@@ -336,7 +336,7 @@ export class SqliteRunJournal {
       if (row.changes !== 1) throw new RunStoreError('RUN_STORE_CONFLICT');
       // Admission and automatic progression intent commit together. Migration never retroactively opts in old Runs.
       this.db.prepare('INSERT INTO run_execution_intents(scope_id,run_id,actor_id,issuer,subject,admitted_at,command_id) VALUES(?,?,?,?,?,?,?)')
-        .run(scopeId, runId, parsed.actor.id, parsed.actor.issuer, parsed.actor.subject, parsed.now, parsed.commandId);
+        .run(scopeId, runId, parsed.actor.id, parsed.actor.issuer, parsed.actor.subject, admittedAt, parsed.commandId);
       // A pinned workspace is durable before any progression turn can observe the Run (never sampled from a moving HEAD later).
       if (workspace) custody.admitWithin(workspace);
       const receipt = this.record({ commandId: parsed.commandId, command, snapshot });

@@ -7,11 +7,15 @@ type Receipt = NonNullable<MonitorLedgerRun['deliveryReceipts']>[number];
 const INTEGRATION_VERSION = 30, DELIVERY_VERSION = 32, ADOPTION_VERSION = 33;
 export const monitorRunKey = (scopeId: string, runId: string) => JSON.stringify([scopeId, runId]);
 /** Retain the command's full producer identity alongside every receipt, including historical Attempts. */
-export function readDeliveryReceipts(db: DatabaseSync, version: number, scopeIds?: readonly string[]) {
+export function readDeliveryReceipts(db: DatabaseSync, version: number, scopeIds?: readonly string[], run?: { scopeId: string; runId: string }) {
   // M-VIS: receipts of other scopes are not read when the monitor read is scoped (same `IN (json_each)` form as the reader).
-  const within = scopeIds ? { sql: ' scope_id IN (SELECT value FROM json_each(?))', args: [JSON.stringify(scopeIds)] } : { sql: '', args: [] as string[] };
+  const of = scopeIds ? { sql: ['scope_id IN (SELECT value FROM json_each(?))'], args: [JSON.stringify(scopeIds)] } : { sql: [], args: [] };
+  // One inspected Run reads its own receipts only; `put` still checks the producer identity of every row.
+  const where = (runOf: string) => { const sql = [...of.sql, ...(run ? ['scope_id=?', runOf + '=?'] : [])]; return sql.length ? ' ' + sql.join(' AND ') : ''; };
+  const within = { sql: where("(CASE WHEN json_valid(intent) THEN json_extract(intent,'$.command.identity.runId') END)"), args: [...of.args, ...(run ? [run.scopeId, run.runId] : [])] };
+  const custodyOf = where('run_id');
   const histories = new Map<string, Receipt[]>(), modes = new Map<string, 'working-tree' | 'reference-only'>();
-  for (const row of db.prepare(`SELECT scope_id,run_id,record FROM run_workspace_custody${within.sql ? ' WHERE' + within.sql : ''}`).all(...within.args)) {
+  for (const row of db.prepare(`SELECT scope_id,run_id,record FROM run_workspace_custody${custodyOf ? ' WHERE' + custodyOf : ''}`).all(...within.args)) {
     let custody;
     try { custody = runWorkspaceCustodySchema.parse(JSON.parse(String(row.record))); } catch { throw new RunWorkspaceCustodyError('RUN_WORKSPACE_CUSTODY_CORRUPT'); }
     if (custody.scopeId !== row.scope_id || custody.runId !== row.run_id) throw new RunWorkspaceCustodyError('RUN_WORKSPACE_CUSTODY_CORRUPT');

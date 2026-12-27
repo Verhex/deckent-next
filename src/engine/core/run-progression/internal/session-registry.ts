@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { z } from 'zod';
-import { isAiPrincipal, isWorkloadPrincipalRef, approvalSubject, encodeCommandProjection, identitySchema, type ApprovalActor, type ApprovalRecord, type RunSnapshot } from '#domain/index.js';
+import { isAiPrincipal, isWorkloadPrincipalRef, approvalSubject, encodeCommandProjection, standingDecision, identitySchema, type ApprovalActor, type ApprovalRecord, type RunSnapshot } from '#domain/index.js';
 import { ErrorRegistry, isCodedError, sha256 } from '#platform/index.js';
 import { approvalRequestDigest, decidedRefusal } from '#engine/core/approval/index.js';
 import data from './session-registry.json' with { type: 'json' };
@@ -118,7 +118,7 @@ export class RunSessionRegistry {
     const same = approval.request.approvalId === basis.approvalId && approvalRequestDigest(approval.request) === basis.requestDigest;
     if (!same || approval.status === 'expired' || approval.decision?.decision === 'deny'
       || approval.status === 'pending' && state.now >= approval.request.expiresAt
-      || approval.status === 'decided' && decidedRefusal(approval, { now: state.now, window: state.admissionWindowMs }) === 'APPROVAL_EXPIRED') { this.slots.delete(key); return; }
+      || approval.status === 'decided' && decidedRefusal(approval, { now: state.now, window: state.admissionWindowMs }, standingDecision(approval.decision) ? 'standing-permit' : true) === 'APPROVAL_EXPIRED') { this.slots.delete(key); return; }
     // The reader checks existing TTL/window rules using its trusted clock; it never changes startup eligibility.
     slot.unknown = false;
   }

@@ -7,13 +7,15 @@ const sqlList = (values: Iterable<string>) => `(${[...values].map(value => `'${v
 /** Trusted local host discovery. Actor selection is identity matching, not an execution grant. */
 export class SqliteRunProgression {
   constructor(private readonly db: DatabaseSync) {}
+  // Both discoveries run on every service poll: `runs_nonterminal` keeps them off closed Runs' snapshots (the planner prefers the primary key).
   async listRunProgression(input: ProgressionQuery) {
     const query = progressionQuerySchema.parse(input);
     try {
       const rows = this.db.prepare(`SELECT i.scope_id,i.run_id FROM run_execution_intents i
-        JOIN runs r ON r.scope_id=i.scope_id AND r.run_id=i.run_id
+        JOIN runs r INDEXED BY runs_nonterminal ON r.scope_id=i.scope_id AND r.run_id=i.run_id
         WHERE i.actor_id=? AND i.issuer=? AND i.subject=?
           AND (? IS NULL OR (i.scope_id,i.run_id)>(?,?)) AND (? IS NULL OR EXISTS (SELECT 1 FROM scope_registry s WHERE s.scope_id=i.scope_id AND s.company_id=?))
+          AND (CASE WHEN json_valid(r.snapshot) THEN json_extract(r.snapshot,'$.state.kind') END)!='terminal'
           AND json_extract(r.snapshot,'$.cancelRequested')=0
           AND (json_extract(r.snapshot,'$.state.kind')='running'
             OR (json_extract(r.snapshot,'$.state.kind')='parked' AND json_extract(r.snapshot,'$.state.reason') IN ${sqlList(RUN_PARKS.turn)}
@@ -32,7 +34,7 @@ export class SqliteRunProgression {
     const query = progressionQuerySchema.parse(queryInput), time = counterSchema.parse(now);
     try {
       const rows = this.db.prepare(`SELECT i.scope_id,i.run_id FROM run_execution_intents i
-        JOIN runs r ON r.scope_id=i.scope_id AND r.run_id=i.run_id
+        JOIN runs r INDEXED BY runs_nonterminal ON r.scope_id=i.scope_id AND r.run_id=i.run_id
         WHERE i.actor_id=? AND i.issuer=? AND i.subject=?
           AND (? IS NULL OR (i.scope_id,i.run_id)>(?,?)) AND (? IS NULL OR EXISTS (SELECT 1 FROM scope_registry s WHERE s.scope_id=i.scope_id AND s.company_id=?))
           AND (CASE WHEN json_valid(r.snapshot) THEN json_extract(r.snapshot,'$.state.kind') END)!='terminal'

@@ -375,7 +375,7 @@ it.skipIf(process.platform === 'win32')('119-C4 rev2 point 3: failed maintaining
     return load(...args);
   });
   const inspected = await inspectSession(f, 'a');
-  expect(personReads).toBe(3);
+  expect(personReads).toBe(2); // the caller and the maintaining person; a Run that awaits no delivery reads no set-aside records
   expect(inspected.progression).toMatchObject({ state: 'unknown', actorClass: 'person', reason: 'POLICY_DENIED', missing: [] });
   expect(inspected.progression).not.toHaveProperty('actor'); expect(inspected.progression).not.toHaveProperty('policyRevision');
   for (const locale of ['en', 'tr'] as const) {

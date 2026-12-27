@@ -101,8 +101,13 @@ export const scopeLine = (scope: ScopeResolution, locale: Locale): string[] => s
  * The scope's Runs as the terminal's `/runs` window reads them: the same id query (`listRunIds`), each Run read through the same inspect application,
  * then waiting Runs first and newest first (the id query is newest first). One query for both surfaces; a Run that is gone is skipped.
  */
-export async function readScopeRuns(context: RunCommandContext, scopeId: string, observed?: (data: Awaited<ReturnType<NonNullable<RunCommandContext['inspectRun']>>>) => void,
-  answerTaskId?: string): Promise<readonly RunView[]> {
+export async function readScopeRuns(context: RunCommandContext, scopeId: string, observed?: RunObserver, answerTaskId?: string): Promise<readonly RunView[]> {
+  return (await readScopeRunPage(context, scopeId, Infinity, observed, answerTaskId)).runs;
+}
+type RunObserver = (data: Awaited<ReturnType<NonNullable<RunCommandContext['inspectRun']>>>) => void;
+/** The first `limit` Runs of that order. Only these are inspected (each inspection is a full authorized read); `ids` names every Run of the scope found. */
+export async function readScopeRunPage(context: RunCommandContext, scopeId: string, limit: number, observed?: RunObserver,
+  answerTaskId?: string): Promise<Readonly<{ runs: readonly RunView[]; ids: readonly string[] }>> {
   if (!context.inspectRun) throw ErrorRegistry.createError('INVENTORY_UNAVAILABLE');
   const root = context.root ?? process.cwd(), options = { env: context.env ?? process.env }, repaired = context.repairedRunControlBinding, bound = context.inspectRunControl;
   // After an entry repair the list and each Run are read only under the repaired binding (owner decision on the picker), each Run checked
@@ -114,13 +119,21 @@ export async function readScopeRuns(context: RunCommandContext, scopeId: string,
     return data;
   };
   const ids = repaired === undefined ? await listRunIds(context, root, scopeId, options) : await context.inspectSurfaceRunIds!(root, scopeId, options, repaired);
-  const views = await mapBounded(ids, HOST_LIMITS_REGISTRY.observationConcurrency, async id => {
-    const data = await inspect(root, runQuerySchema.parse({ schemaVersion: 1, scopeId, runId: id }), options, answerTaskId);
-    observed?.(data);
-    return data.run;
-  });
-  const order = new Map(ids.map((id, index) => [id, index]));
-  return orderPendingFirst(views.filter((view): view is RunView => view !== null), { pending: runWaits, time: view => -(order.get(view.runId) ?? 0) });
+  const order = new Map(ids.map((id, index) => [id, index])), gone = new Set<string>(), views: RunView[] = [];
+  // Without the waiting ids the order is known only once every Run is read.
+  const some = limit < ids.length && !!context.inspectSurfaceRunIds;
+  const waiting = some ? (await context.inspectSurfaceRunIds!(root, scopeId, options, repaired, 'waiting')).filter(id => order.has(id)) : [];
+  const queue = [...new Set([...waiting, ...ids])];
+  while (queue.length && (!some || views.length < limit)) {
+    const part = queue.splice(0, some ? limit - views.length : queue.length);
+    const read = await mapBounded(part, HOST_LIMITS_REGISTRY.observationConcurrency, async id => {
+      const data = await inspect(root, runQuerySchema.parse({ schemaVersion: 1, scopeId, runId: id }), options, answerTaskId);
+      observed?.(data);
+      return data.run;
+    });
+    read.forEach((view, index) => { if (view) views.push(view); else gone.add(part[index]!); });
+  }
+  return { runs: orderPendingFirst(views, { pending: runWaits, time: view => -(order.get(view.runId) ?? 0) }).slice(0, limit), ids: ids.filter(id => !gone.has(id)) };
 }
 
 /** The id a person sees: git-like short form of an opaque id, long enough to tell it from the others listed; any other id unchanged. */
