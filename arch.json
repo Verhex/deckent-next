@@ -4107,6 +4107,7 @@
     },
     "src/surfaces/core/run-planning": {
       "dependencies": [
+        "src/surfaces/core/recovery-text",
         "src/domain/core/approval",
         "src/domain/core/principal",
         "src/platform/core/config",
@@ -4430,6 +4431,7 @@
     },
     "src/engine/core/run-proposal": {
       "dependencies": [
+        "src/domain/core/approval",
         "src/domain/core/agent-catalog",
         "src/domain/core/command",
         "src/domain/core/principal",

@@ -1,9 +1,9 @@
 import { resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { ErrorRegistry, EXIT_CODES, unconfirmedWrite, shellCommand, emit, getConfigKnownSecrets, loadConfig, t, type ExitCode, type Locale } from '#platform/index.js';
+import { ErrorRegistry, EXIT_CODES, unconfirmedWrite, shellCommand, emit, loadConfig, t, type ExitCode, type Locale } from '#platform/index.js';
 import { matchesApprovalDecision, approvalCommandSchema, approvalListSchema, approvalQuerySchema, approvalRenewalSchema } from '#engine/index.js';
 import { approvalRecordSchema, approvalSubject, requiresPersonRunInputDecision, type ApprovalRecord } from '#domain/index.js';
-import { approvedWorkRemains, startApprovedWork } from '#surfaces/core/run-planning/index.js';
+import { readApprovedWork, startApprovedWork } from '#surfaces/core/run-planning/index.js';
 import { commandLocale, readJsonInput } from '#surfaces/core/cli-kit/index.js';
 import { cliMode, cliTableStyle, resolveCommandScope, scopeLister, scopeNotice, standingCardOptions, type CliTableStyle, type ScopeResolution } from '#surfaces/core/cli-human/index.js';
 import type { ApprovalCommandContext } from './context.js';
@@ -64,10 +64,8 @@ export async function approvalsCommand(argv: readonly string[], context: Approva
   const sent = args.action === 'decide' && input !== null && typeof input === 'object' && !Array.isArray(input) && !('channel' in input) ? { ...input, channel: 'local-cli' } : input;
   assertInputFields(`${registry.command} ${args.action}`, SCHEMAS[args.action], sent, JSON.stringify(registry.examples[args.action]));
   const result = await handler(sent);
-  emit(result, { ...sinks, json: args.json, render: value => {
-    const record = args.action === 'decide' ? approvalResultRecord(value) : null, remains = record?.success ? approvedWorkRemains(record.data, locale, getConfigKnownSecrets(config)) : null;
-    return [renderResult(value, locale, args.verbose, cliTableStyle(context)), ...(remains ? [remains] : [])].join('\n');
-  } });
+  const decided = args.action === 'decide' && !args.json ? approvalResultRecord(result) : null, work = decided?.success ? await readApprovedWork(decided.data, context, root, { env }, locale) : null;
+  emit(result, { ...sinks, json: args.json, render: value => [renderResult(value, locale, args.verbose, cliTableStyle(context)), ...(work ? [work.text] : [])].join('\n') });
 }
 
 /** A result as a person reads it: a page as the table, one record (or a decision answer's record) as lines. */

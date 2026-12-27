@@ -1,5 +1,6 @@
+import { readRunProgressionDiagnostic, runStandReason, runStandSteps } from '#surfaces/core/recovery-text/index.js';
 import { isRunIntentResult, type RunPlanningResult, type RunIntentResult, type RunProposalQuery, type RunProposalResult } from '#engine/index.js';
-import { advisoryProposalPermissions, approvalSubject, deriveProposalPermissions, samePrincipalRef, type ApprovalRecord, type RunProposal } from '#domain/index.js';
+import { advisoryProposalPermissions, approvalSubject, deriveProposalPermissions, isWorkloadPrincipalRef, samePrincipalRef, type ApprovalRecord, type RunProposal } from '#domain/index.js';
 import { getConfigKnownSecrets, isUnconfirmedAdmission, loadConfig, unconfirmedWrite, type KnownSecretSnapshot, type ConfigLoadOptions, currencyAmountText, terminalSafeText, redactForRecord, shortId, t, ErrorRegistry, type Locale } from '#platform/index.js';
 const permissionText = (rows: ReturnType<typeof deriveProposalPermissions>) => terminalSafeText(rows.map(row => `${row.kind}/${row.action}/${row.resourceId}`).join(', ')) || '-';
 /** BeUser DR3-02: the configured pool's hold as read for the card (`deckent pool status`'s view); a held pool never refuses the Run, it waits. */
@@ -102,6 +103,10 @@ export interface ApprovedWorkPorts {
   readonly inspectRunProposal?: (root: string, query: RunProposalQuery, options: ConfigLoadOptions) => Promise<RunPlanningResult | null>;
   /** The configured pool's hold, so a job that waits for it is not called started; absent or unreadable: nothing is said about the pool. */
   readonly inspectPoolHold?: ((root: string, query: { schemaVersion: 1; scopeId: string }, options: ConfigLoadOptions) => Promise<PlanningPoolHold>) | undefined;
+  /** The plan card's own permission check for the accepted job of an AI requester, and the service's current reading of that Run; absent or unreadable: only
+   * the acceptance is said. */
+  readonly inspectRequesterExecution?: ((root: string, job: Readonly<{ scopeId: string; runId: string; requester: ApprovalRecord['request']['requester'] }>, options: ConfigLoadOptions) => Promise<'missing' | 'restricted' | null | undefined>) | undefined;
+  readonly inspectRun?: ((root: string, query: { schemaVersion: 1; scopeId: string; runId: string }, options: ConfigLoadOptions) => Promise<Readonly<{ run: RunProposalResult['run']; progression?: unknown }>>) | undefined;
 }
 /** What the person reads after the yes, and the started Run its surface follows from here on. */
 export type ApprovedWorkStart = Readonly<{ text: string; run?: NonNullable<RunProposalResult['run']> }>;
@@ -115,39 +120,81 @@ const safeText = (text: string, known: KnownSecretSnapshot) => redactForRecord(t
 export function reusableCommandText(id: string, known: KnownSecretSnapshot | null, locale: Locale): string {
   return known && safeText(id, known) === id ? t('cli.do.command', { command: id }, locale) : t('cli.do.commandHidden', {}, locale);
 }
-/** What is left after an approved start this caller does not carry through; null when the record is no approved start. */
-export function approvedWorkRemains(record: ApprovalRecord, locale: Locale, known: KnownSecretSnapshot | null): string | null {
-  const start = approvedStart(record);
-  return start && `${t('approval.start.remains', {}, locale)} ${reusableCommandText(start.commandId, known, locale)}`;
+/** What is left while an approved job has not started: its requester sends it again. An AI requester's approval counts only in the service session that recorded it. */
+function approvedWorkRemains(record: ApprovalRecord, commandId: string, locale: Locale, known: KnownSecretSnapshot | null): string {
+  return [t('approval.start.remains', {}, locale), reusableCommandText(commandId, known, locale), ...(isWorkloadPrincipalRef(record.request.requester) ? [t('approval.start.restarted', {}, locale)] : [])].join(' ');
+}
+const refusedStart = (reason: string, next: string, locale: Locale): ApprovedWorkStart => ({ text: `${t('approval.start.refused', { reason }, locale)}\n${next}` });
+/** Accepted is not started: a job an AI asked for runs under that AI's own permissions, and the plan card's check says what is missing; null when nothing is known to be. */
+async function missingExecution(record: ApprovalRecord, runId: string, ports: ApprovedWorkPorts, root: string, options: ConfigLoadOptions, locale: Locale): Promise<string | null> {
+  const { requester, scopeId } = record.request;
+  if (!isWorkloadPrincipalRef(requester)) return null;
+  const gap = await ports.inspectRequesterExecution?.(root, { scopeId, runId, requester }, options).catch(() => undefined);
+  return gap ? [t('approval.start.noPermission', {}, locale), ...(gap === 'missing' ? [t('run.progression.stalledGrant', { scope: scopeId }, locale), t('run.progression.stalledNext', { scope: scopeId, run: runId }, locale)]
+    : [t('run.progression.adminReview', {}, locale)])].join('\n') : null;
+}
+/** Whether an AI's accepted job goes on, by the service's own reading of the Run; null when it does. That reading does not count a held pool, so a waiting
+ * job counts as started only when the pool was read too (`poolRead`). */
+async function acceptedStand(record: ApprovalRecord, runId: string, poolRead: boolean, ports: ApprovedWorkPorts, root: string, options: ConfigLoadOptions, locale: Locale): Promise<string | null> {
+  const { requester, scopeId } = record.request, query = { schemaVersion: 1 as const, scopeId, runId };
+  if (!isWorkloadPrincipalRef(requester)) return null;
+  // The service moves the Run while it is read: a reading of an older revision is taken again, a few times.
+  for (let left = 3; left > 0; left--) {
+    const { run, progression } = await ports.inspectRun?.(root, query, options).catch(() => null) ?? { run: null };
+    if (!run) break;
+    if (run.tasks.some(task => task.phase !== 'pending')) return null;
+    const value = readRunProgressionDiagnostic(run, progression), observed = { ...run, progression: value };
+    if (run.pool?.waiting.some(row => row.reason.code === 'pool-held')) return t('approval.start.stands', { reason: t('monitor.blocker.poolHeld', {}, locale) }, locale);
+    if (value?.state === 'eligible') { if (poolRead) return null; break; }
+    if (value && value.state !== 'unknown') return [t('approval.start.stands', { reason: runStandReason(observed, locale) }, locale), ...runStandSteps(observed, locale)].join('\n');
+    if (value && value.reason !== 'RUN_STORE_CONFLICT') break;
+  }
+  return t('approval.start.accepted', { scope: scopeId, run: runId }, locale);
+}
+/** The one wording of a stored proposal's outcome after its approval, whoever sent it. */
+async function approvedOutcome(record: ApprovalRecord, result: RunProposalResult, sent: boolean, remains: string, ports: ApprovedWorkPorts, root: string, options: ConfigLoadOptions, locale: Locale): Promise<ApprovedWorkStart> {
+  const { status, reason, approval, proposal: { scopeId, runId } } = result.proposal;
+  if (status === 'accepted') {
+    const run = result.run ? { run: result.run } : {}, missing = await missingExecution(record, runId, ports, root, options, locale);
+    if (missing) return { text: missing, ...run };
+    const pool = await ports.inspectPoolHold?.(root, { schemaVersion: 1, scopeId }, options).catch(() => null), held = heldPool(pool);
+    if (held) return { text: t('brain.nextHeld', { run: shortId(runId), ...held }, locale), ...run };
+    return { text: await acceptedStand(record, runId, Boolean(pool), ports, root, options, locale) ?? t('approval.start.started', { scope: scopeId, run: runId }, locale), ...run };
+  }
+  const same = approval?.approvalId === record.request.approvalId;
+  if (approval) return same && !sent ? { text: remains }
+    : refusedStart(t('proposal.approval', { id: approval.approvalId, expiry: new Date(approval.expiresAt).toISOString() }, locale), same ? remains : t('approval.start.newCard', {}, locale), locale);
+  const text = reason ? ErrorRegistry.createError(reason, { locale, ...(result.reasonParams ? { params: result.reasonParams } : {}) }).message : status;
+  return refusedStart(text, status === 'rejected' ? t('proposal.next.rejected', {}, locale) : status === 'parked' ? t('proposal.next.parked', {}, locale) : remains, locale);
 }
 /**
- * An approval records a decision; the Run is created when its requester sends the same proposal. When the person who said yes is that requester,
- * their own surface sends the stored proposal, as `/do` does after its card: same principal, same command id, every admission check runs again.
- * Another requester keeps its own turn, and the text names what is left. Null when the record is no approved start.
+ * What became of the job after its approval. The service starts an AI requester's stored proposal before it answers the decision, so this only reads that
+ * proposal. When the person who said yes is the requester, `send` makes their own surface send the stored proposal, as `/do` does after its card: same
+ * principal, same command id, every admission check runs again. Null when the record is no approved start.
  */
-export async function startApprovedWork(record: ApprovalRecord, ports: ApprovedWorkPorts, root: string, options: ConfigLoadOptions, locale: Locale): Promise<ApprovedWorkStart | null> {
+async function approvedWork(send: boolean, record: ApprovalRecord, ports: ApprovedWorkPorts, root: string, options: ConfigLoadOptions, locale: Locale): Promise<ApprovedWorkStart | null> {
   const start = approvedStart(record);
   if (!start) return null;
   // The decision is already recorded: a configuration that cannot be read hides the texts below, it never fails the answer.
-  const known = await loadConfig(root, { ...options, heal: false }).then(getConfigKnownSecrets, () => null), remains = approvedWorkRemains(record, locale, known);
-  if (!remains || !ports.proposeRun || !ports.inspectRunProposal || !samePrincipalRef(record.decision!.actor, record.request.requester)) return remains === null ? null : { text: remains };
-  const refused = (reason: string, next: string) => ({ text: `${t('approval.start.refused', { reason }, locale)}\n${next}` });
+  const known = await loadConfig(root, { ...options, heal: false }).then(getConfigKnownSecrets, () => null), remains = approvedWorkRemains(record, start.commandId, locale, known);
+  const own = samePrincipalRef(record.decision!.actor, record.request.requester);
+  if (!ports.inspectRunProposal || own && !ports.proposeRun) return { text: remains };
   let sent = false;
   try {
     const stored = await ports.inspectRunProposal(root, { schemaVersion: 1, scopeId: record.request.scopeId, runId: start.runId, commandId: start.commandId }, options);
     if (!stored || isRunIntentResult(stored)) return { text: remains };
+    if (!own || !send) return await approvedOutcome(record, stored, false, remains, ports, root, options, locale);
     sent = true;
-    const result = await ports.proposeRun(root, stored.proposal.proposal, options), { status, reason, approval } = result.proposal;
-    if (status === 'accepted') {
-      const held = heldPool(await ports.inspectPoolHold?.(root, { schemaVersion: 1, scopeId: record.request.scopeId }, options).catch(() => null));
-      return { text: held ? t('brain.nextHeld', { run: shortId(start.runId), ...held }, locale) : t('approval.start.started', { scope: record.request.scopeId, run: start.runId }, locale), ...(result.run ? { run: result.run } : {}) };
-    }
-    if (approval) return refused(t('proposal.approval', { id: approval.approvalId, expiry: new Date(approval.expiresAt).toISOString() }, locale), remains);
-    const text = reason ? ErrorRegistry.createError(reason, { locale, ...(result.reasonParams ? { params: result.reasonParams } : {}) }).message : status;
-    return refused(text, status === 'rejected' ? t('proposal.next.rejected', {}, locale) : status === 'parked' ? t('proposal.next.parked', {}, locale) : remains);
+    return await approvedOutcome(record, await ports.proposeRun!(root, stored.proposal.proposal, options), true, remains, ports, root, options, locale);
   } catch (error) {
     const code = (error as { code?: unknown } | null)?.code;
+    if (!own) return { text: t('approval.start.unread', { scope: record.request.scopeId, run: start.runId }, locale) };
     if (sent && (unconfirmedWrite(error) || typeof code === 'string' && isUnconfirmedAdmission(code))) return { text: `${t('error.RUN_PROPOSAL_OUTCOME_UNKNOWN', {}, locale)} ${reusableCommandText(start.commandId, known, locale)}` };
-    return refused(known ? safeText(error instanceof Error ? error.message : String(error), known) : typeof code === 'string' ? terminalSafeText(redactForRecord(code)) : '', remains);
+    return refusedStart(known ? safeText(error instanceof Error ? error.message : String(error), known) : typeof code === 'string' ? terminalSafeText(redactForRecord(code)) : '', remains, locale);
   }
 }
+type ApprovedWorkArgs = [record: ApprovalRecord, ports: ApprovedWorkPorts, root: string, options: ConfigLoadOptions, locale: Locale];
+/** After a person's yes on a card: their own job is sent from here, anyone else's is read. */
+export const startApprovedWork = (...args: ApprovedWorkArgs) => approvedWork(true, ...args);
+/** The same words without sending anything (`approval decide --input`). */
+export const readApprovedWork = (...args: ApprovedWorkArgs) => approvedWork(false, ...args);

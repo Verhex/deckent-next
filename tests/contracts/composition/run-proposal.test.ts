@@ -10,7 +10,7 @@ import { createProviderSpendAccount, createProviderSpendCheckpoint } from '#engi
 import { approvalRecordSchema, CORE_WORK_CLASSES } from '#domain/index.js';
 import { clearConfigCache, ErrorRegistry, resolveGlobalConfigPaths } from '#platform/index.js';
 import { fixtureDockerRegistry } from '../support/execution-registry.js';
-import { brainProposalLines, startApprovedWork } from '#surfaces/core/run-planning/index.js';
+import { brainProposalLines, readApprovedWork, startApprovedWork } from '#surfaces/core/run-planning/index.js';
 import { proposalFixture } from '../support/run-proposal.js';
 import { unsetRunnerMarkers } from '../support/person-env.js';
 
@@ -130,18 +130,23 @@ it.skipIf(process.platform !== 'linux')('after the requester\'s own yes in a ter
   expect(await read()).toBeNull();
   const ports = { proposeRun, inspectRunProposal }, start = async (value: typeof record, locale: 'en' | 'tr' = 'en') => (await startApprovedWork(value, ports, f.project, f.options, locale))?.text ?? null;
   const other = { ...record, request: { ...record.request, requester: { ...record.request.requester, subject: 'someone-else' } } } as typeof record;
-  expect(await start(other)).toBe('This approval alone does not start the job. The job starts when whoever asked for it sends the same request with the same command id. Command id: propose');
-  expect(await start(other, 'tr')).toBe('Bu onay işi tek başına başlatmaz. İsteyen taraf aynı isteği aynı komut kimliğiyle verince iş başlar. Komut kimliği: propose');
+  expect(await start(other)).toBe('The approval is recorded, but the job has not started yet. It starts when whoever asked for it sends the same request with the same command id, if the permissions of that moment allow it. Command id: propose');
+  expect(await start(other, 'tr')).toBe('Onay kaydedildi ama iş henüz başlamadı. İsteyen taraf aynı isteği aynı komut kimliğiyle verince, o andaki izinler elveriyorsa iş başlar. Komut kimliği: propose');
   expect(await start({ ...record, decision: { ...record.decision!, decision: 'deny' } } as typeof record)).toBeNull();
   expect(await read()).toBeNull();
+  // `approval decide --input` only reads; an unreadable outcome claims neither a start nor its absence.
+  expect((await readApprovedWork(record, ports, f.project, f.options, 'en'))?.text).toContain('the job has not started yet'); expect(await read()).toBeNull();
+  expect((await startApprovedWork(other, { ...ports, inspectRunProposal: async () => { throw ErrorRegistry.createError('RUNTIME_SERVICE_TRANSPORT'); } }, f.project, f.options, 'en'))?.text)
+    .toBe('The approval is recorded, but whether the job started could not be read. Check first: deckent run inspect --scope s --id r');
   for (const text of ['first', 'repeat']) expect(await start(record), text).toBe('The job has started. Follow it with: deckent run inspect --scope s --id r');
   expect(await read()).toMatchObject({ runId: 'r' });
   expect((await startApprovedWork(record, ports, f.project, f.options, 'en'))?.run).toMatchObject({ scopeId: 's', runId: 'r', state: { kind: 'running' } }); // what the terminal follows
+  expect(await start(other)).toBe('The job has started. Follow it with: deckent run inspect --scope s --id r'); // another requester's job reads as started too, with no send
   // A command id that holds a configured secret (as `do` masks it) is neither shown nor offered as an id to copy.
   const { platformPath } = resolveGlobalConfigPaths(f.options.env); await mkdir(dirname(platformPath), { recursive: true });
   await writeFile(platformPath, JSON.stringify({ service: { identity: { scopeId: 's', serviceId: '$DECK:START_FIXTURE' } } }));
   for (const [locale, advice] of [['en', 'Use the original command id'], ['tr', 'o özgün kimliği kullanın']] as const) {
-    const text = (await startApprovedWork(other, ports, f.project, { ...f.options, secretResolver: async () => 'propose' }, locale))!.text;
+    const text = (await startApprovedWork(other, { proposeRun }, f.project, { ...f.options, secretResolver: async () => 'propose' }, locale))!.text;
     expect(text).toContain(advice); expect(text).not.toContain('propose'); expect(text).not.toContain('secret:');
   }
 });
