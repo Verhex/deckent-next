@@ -64,7 +64,7 @@ it.skipIf(process.platform === 'win32').concurrent('12 rows: one readable line i
     const card = await openCard(12);
     try {
       const said = () => card.screen().replace(/[│\s]+/gu, ' ');
-      expect(said()).toContain('Pencereyi en az 13 satır yapın; Hayır (n) ve Esc çalışır.');
+      expect(said()).toContain('Pencereyi en az 13 satır yapın; Hayır (n) ve Esc reddeder.');
       for (const yes of ['y', '\u001b[A', '\r']) { await card.type(yes); await pause(780); expect(said()).not.toContain(QUICK); expect(said()).toContain('en az 13 satır'); }
       expect(card.text()).not.toContain('CLOSED');
       await card.type(key); await card.waitFor(`CLOSED ${end}`);

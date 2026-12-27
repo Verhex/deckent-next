@@ -1,6 +1,6 @@
 import { resolve } from 'node:path';
 import { emit, ErrorRegistry, isCodedError, loadConfig, resolveLocale, t, type Locale } from '#platform/index.js';
-import { type EffectAnswer, type QueueSubmitClient, type QueueQuery, type QueueConsent, type TargetBatchExecution, type TargetQueueView, queueRollbackSchema, queueEnqueueSchema, queueQuerySchema, queueListSchema } from '#engine/index.js';
+import { declineBound, type EffectAnswer, type QueueSubmitClient, type QueueQuery, type QueueConsent, type TargetBatchExecution, type TargetQueueView, queueRollbackSchema, queueEnqueueSchema, queueQuerySchema, queueListSchema } from '#engine/index.js';
 import { consentSummaryLines, queueSummaryRequest, readConsentSummaries, DELIVERY_RENDER_LIMITS, type AutonomyShadowReader, type DeliverySummaryReader } from '#surfaces/core/delivery-summary/index.js';
 import { askQueueConfirmation, renderQueueExecution } from '#surfaces/core/effect-confirmation/index.js';
 import { readJsonInput } from '#surfaces/core/cli-kit/index.js';
@@ -83,7 +83,7 @@ export async function queueCommand(argv: readonly string[], context: QueueComman
       context.stdin ?? process.stdin, process.stderr, { timeoutMs: config.approvals.sessionTtlMs, ...(context.signal ? { signal: context.signal } : {}),
         summary: await consentLines(view, query.scopeId) }); }).catch(async (error: unknown) => {
       // A recorded no: only a delivery ticket that is read as waiting is said to wait (a job with a permit loses it).
-      const left = !json && isCodedError(error, 'DELIVERY_CONFIRMATION_DECLINED') ? (await client.inspectTargetQueue(query).catch(() => null))?.record : null;
+      const left = !json && isCodedError(error, 'DELIVERY_CONFIRMATION_DECLINED') ? (await client.inspectTargetQueue(query, declineBound()).catch(() => null))?.record : null;
       if (left?.operation !== 'delivery' || left.state !== 'awaiting-confirmation') throw error; declined = true; });
     else throw ErrorRegistry.createError('CLI_USAGE');
   }

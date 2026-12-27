@@ -22,8 +22,8 @@ export function runtimeTargetQueueSubmission(call: RuntimeValidationCall, mapFai
 /** Normal SDK/MCP methods: inspect and list only, with no submission and no answer producer. The trusted terminal host owns those. */
 export function runtimeTargetQueueMethods(call: RuntimeValidationCall, mapFailure: RuntimeFailureMapper): QueueReadClient {
   return {
-    async inspectTargetQueue(input) {
-      try { const query = queueQuerySchema.parse(input), result = queueInspectionSchema.parse(await call('inspectTargetQueue', query));
+    async inspectTargetQueue(input, signal) {
+      try { const query = queueQuerySchema.parse(input), result = queueInspectionSchema.parse(await call('inspectTargetQueue', query, undefined, signal));
         if (result.record && (result.record.commandId !== query.commandId || result.record.identity.scopeId !== query.scopeId)) throw ErrorRegistry.createError('RUNTIME_SERVICE_TRANSPORT'); return result;
       } catch (error) { throw mapFailure(error); }
     },

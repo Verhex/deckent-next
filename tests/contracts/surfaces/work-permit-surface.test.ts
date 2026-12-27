@@ -222,6 +222,18 @@ it.each([['n', 'DELIVERY_CONFIRMATION_DECLINED', NO_KEPT], ['n', 'QUEUE_CONFIRMA
     } finally { shown.instance.unmount(); }
   }
 });
+// REV-356: the target can move while the card is open: the no is recorded, but its ticket may have stopped, and its state may be unreadable or never come.
+it.each([['stopped', 'The ticket no longer waits for an answer', 'Next:'], ['unreadable', 'could not be read', ''], ['silent', 'could not be read', '']] as const)('a recorded no without a permit whose ticket is %s never says that it waits', async (how, text, next) => {
+  let sent: string[] = []; const timeout = vi.spyOn(AbortSignal, 'timeout').mockImplementation(ms => { expect(ms).toBeLessThanOrEqual(5000); return AbortSignal.abort(new Error('bound')); });
+  const shown = await openCard(true, async () => 'dropped', f => { sent = serviceCards(f); const queue = f.port.queue as unknown as { inspect(scope?: string, id?: string, signal?: AbortSignal): Promise<object> }, { inspect } = queue;
+    queue.inspect = async (_scope, _id, signal) => { if (!sent.includes('decline:publish')) return inspect(); if (how === 'stopped') return { ...await inspect(), state: 'parked', position: null, responsibility: 'human', nextAction: 'prepare-current' };
+      if (how === 'silent') { if (!signal) return new Promise(() => {}); signal.throwIfAborted(); } throw ErrorRegistry.createError('LOCAL_RUNTIME_UNAVAILABLE'); }; }, { permit: false });
+  try {
+    await settle(40); shown.stdin.write('y'); await until(() => bare(shown.stdout.frame).includes(bare(CARDS.publish)), 'the card'); await settle(40); shown.stdin.write('n');
+    await until(() => bare(shown.stdout.text).includes(bare(text)), text); const said = bare(shown.stdout.text);
+    expect(said).toContain(bare('Your No was recorded.')); expect(said).toContain(bare(next)); expect(said).not.toContain(bare('still waiting')); expect(said).not.toContain(bare(NOT_TAKEN)); expect(shown.stdout.frame).not.toContain(title);
+  } finally { shown.instance.unmount(); timeout.mockRestore(); }
+});
 it.each([0, 1, 2, 3])('one y as soon as an exact card is on the screen counts: starting its clock changes nothing the person answers (%i)', async turns => {
   let sent: string[] = [], pressed = ''; const shown = await openCard(true, async () => 'dropped', f => { sent = serviceCards(f); }), write = shown.stdout.write.bind(shown.stdout);
   const press = (left: number) => { if (left) setImmediate(press, left - 1); else shown.stdin.write('y'); };

@@ -170,7 +170,7 @@ it('111: j and k are ordinary letters on the real approval card: k then Enter, k
     mounted.push(instance);
     try {
       await until(() => stdout.frame.includes('JK-CARD'), `${rows} rows: drawn`);
-      expect(stdout.frame.replace(/[│\s]+/gu, ' ').includes('The terminal is too short to show this card (33 lines). Make the window at least 12 rows tall; No (n) and Esc work. You can also open the card later with /approvals.'), `${rows} rows`).toBe(cramped);
+      expect(stdout.frame.replace(/[│\s]+/gu, ' ').includes('The terminal is too short to show this card (33 lines). Make the window at least 12 rows tall; No (n) and Esc deny. You can also open the card later with /approvals.'), `${rows} rows`).toBe(cramped);
       expect(/rows 1–\d+ of 33/u.test(stdout.frame), `${rows} rows`).toBe(!cramped); expect(stdout.frame.includes('line 0')).toBe(!cramped);
     } finally { instance.unmount(); }
   }

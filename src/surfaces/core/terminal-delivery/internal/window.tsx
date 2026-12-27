@@ -39,7 +39,7 @@ export interface DeliveryWindowLabels {
   /** Owner 373: a part its job's permit delivers (no card), and why a card asks although the job has a permit. */
   readonly permit?: Readonly<{ delivering: string; delivered: string; held(reason: string): string;
     /** The part whose answer this one stands behind; what a no does to this part's ticket, that it did, and that its delivery had already started. */
-    behind?(after: PartAhead, asked: boolean): string; /** The refused parts whose change this one carries. */ carries?(carries: CarriedRefusals): readonly string[]; no?: string; keys?: string; readyKeys?(queued: boolean): string; /** What became of a part whose card was left without an answer, only as read then. */ left?(part: Pick<DeliveryTarget, 'scopeId' | 'runId' | 'taskId'>, state: 'waits' | 'holds' | 'unread'): string; declined?: string; /** The no is kept, and no ticket of the part was in the queue. */ unqueued?: string; started?: string; /** The queue refused the card, and how to reach the current one; `yesLost`: said first when a yes was given. */ noRecorded?: string; stale?: string; yesLost?: string; /** The open window shows an earlier state, and `r` opens the card that waits now. */ waitsNow?: string }>;
+    behind?(after: PartAhead, asked: boolean): string; /** The refused parts whose change this one carries. */ carries?(carries: CarriedRefusals): readonly string[]; no?: string; keys?: string; readyKeys?(queued: boolean): string; /** What became of a part whose card was left without an answer, only as read then. */ left?(part: Pick<DeliveryTarget, 'scopeId' | 'runId' | 'taskId'>, state: 'waits' | 'holds' | 'unread'): string; declined?: string; /** The no is kept, and no ticket of the part was in the queue. */ unqueued?: string; started?: string; /** The queue refused the card, and how to reach the current one; `yesLost`: said first when a yes was given. */ /** A recorded no, with how its ticket stands as read then: it waits, it stopped (its status follows), or its read failed. */ noRecorded?: Readonly<Record<'waits' | 'ended' | 'unread', string>>; stale?: string; yesLost?: string; /** The open window shows an earlier state, and `r` opens the card that waits now. */ waitsNow?: string }>;
   readonly recovery: Readonly<Record<'title' | 'pending' | 'check' | 'keys' | 'queue' | 'masked' | 'missing' | 'actor' | 'unknown' | 'publisherBusy' | 'reference' | 'unpublished', string>>;
   readonly unavailableId: string; readonly candidateTitle?: string; readonly deliveredTitle: string; readonly adoptNone: string;
   /** R9p working-tree mode: where the yes writes, the confirm line, the result row and summary, and the next step of a file conflict. */
@@ -489,9 +489,11 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
       const item = result.items.find(one => one.commandId === commandId);
       if (item && words) { entry.queueResult = [entry.queueResult, words.result(result)].filter(Boolean).join('\n'); entry.settled ||= item.state === 'settled'; }
       if (isOpen()) refreshQueue(entry); else reconcile(entry); }, async error => { if (answer === 'no' && await declineTicket(entry).catch(() => false)) return;
-      // Without a permit the ticket stays in the queue; only the service's own word says that the no was recorded.
+      // Only the service's own word says that the no was recorded. Without a permit the no leaves the ticket as it is, but it may have stopped while the card was open.
       const kept = latest.current.labels?.permit?.noRecorded;
-      if (kept && !entry.asked?.permit && codeOf(error) === 'DELIVERY_CONFIRMATION_DECLINED') { latest.current.summary(kept); endDeclined(entry); return; }
+      if (kept && !entry.asked?.permit && codeOf(error) === 'DELIVERY_CONFIRMATION_DECLINED') {
+        endDeclined(entry); const left = await leftTicket({ inspect: (...of) => queue.inspect(...of) }, entry.target.scopeId, commandId);
+        latest.current.summary(typeof left === 'object' ? `${kept.ended}\n${words?.status(left) ?? ''}` : left === 'unread' ? kept.unread : kept.waits); return; }
       // No answer: nothing was sent. A card that ran out stays readable; a closed one gives way to its ticket as the service reads it now.
       if (answer === 'expired' || answer === 'closed') { if (!isOpen()) reconcile(entry); else if (!ranOut(entry)) refreshQueue(entry); return; }
       // The refusal does not say why (the branch, the ticket, the queue's order or the policy), so the text does not either.

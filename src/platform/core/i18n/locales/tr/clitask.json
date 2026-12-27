@@ -125,6 +125,7 @@
   "cli.permit.expired": "Süre ({duration}) doldu, yanıt gelmedi.",
   "cli.permit.stale": "Kuyruk bu kartı bu hâliyle kabul etmedi: dal, parçanın bileti, kuyruktaki sıra ya da kurallar değişmiş olabilir. Güncel kart için aynı komutu yeniden çalıştırın.",
   "cli.permit.noRecorded": "Hayır kaydedildi. Teslim yapılmadı. Bilet bekliyor; yeniden değerlendirmek için: deckent task deliver --scope {sh_scope} --run {sh_run} --task {sh_task}",
+  "cli.permit.noUnread": "Hayır kaydedildi. Biletin durumu şu an okunamadı; görmek için: deckent task deliver --scope {sh_scope} --run {sh_run} --task {sh_task}",
   "cli.permit.kept": "İzin geri alınmadı: kapsam seçilmedi. Kapsamı yazmak için: deckent permit withdraw --scope <kapsam> --run {sh_run}",
   "cli.permit.unanswered": "Süre ({duration}) doldu, yanıt gelmedi: kart kapandı. Bu Hayır sayılmaz ve kaydedilmedi.",
   "cli.permit.withdrawn": "İzin geri alındı: {run} işinin bundan sonraki her teslimi size sorulur. Teslim edilmiş olan yerinde kalır.",
