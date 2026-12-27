@@ -265,7 +265,7 @@ describe('delivery card summaries in the window and its port (alpha.53 A3)', () 
       previewWorkspacePatch: async () => ({ patch: { changes: [] } }), checkWorkspaceIntegration: async () => ({ observation: { source: 'SRC', head: BASE }, proposal: 'PROP', scope: { status: 'in-scope' } }),
       prepareWorkspaceIntegration: async () => ({}), renderUnifiedDiff: () => '', interactiveDelivery: () => ({}), askDelivery: unpermittedAsk,
       deliveryQueue: { inspectTargetQueue: async () => ({ schemaVersion: 1, record: ticket }) },
-      confirmDeliveryQueue: async (_query: unknown, ask: (view: unknown) => Promise<boolean>) => { await ask(consent); return { settledPrefix: 0, items: [] }; },
+      confirmDeliveryQueue: async (_query: unknown, ask: (view: unknown) => Promise<string>) => { await ask(consent); return { settledPrefix: 0, items: [] }; },
       ...(describe ? { describeDeliverySummaries: describe } : {}) });
     const options = { env: homeEnv(join(root, 'home')) }, bound = terminalDeliveryPort(root, handlers(reader) as never, options)!, unbound = terminalDeliveryPort(root, handlers() as never, options)!;
     expect((await bound.preview(target)).summary).toMatchObject({ title: { text: 'Login banner fix' } });

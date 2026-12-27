@@ -17,6 +17,11 @@ export function permitBehindText({ scopeId, runId, taskId }: PartAhead, asked: b
   const params = { task: taskId, run: runId, scope: scopeId };
   return asked ? t('terminal.permit.behind.asked', params, locale) : t('terminal.permit.behind', params, locale);
 }
+/** A card that was left without an answer: the part waits (and others behind it), or its state could not be read, and then nothing is claimed. */
+export function permitLeftText({ scopeId, runId, taskId }: Pick<PartAhead, 'scopeId' | 'runId' | 'taskId'>, state: 'waits' | 'holds' | 'unread', locale: Locale): string {
+  const params = { task: taskId, run: runId, scope: scopeId };
+  return state === 'holds' ? t('terminal.permit.unanswered', params, locale) : state === 'waits' ? t('terminal.permit.left', params, locale) : t('terminal.permit.leftUnread', params, locale);
+}
 /** Before the yes: this part's patch carries the change of parts the person said no to or set aside. An unreadable record is said too. */
 export function permitCarriesText(carries: CarriedRefusals | undefined, locale: Locale): string[] {
   if (!carries) return [];

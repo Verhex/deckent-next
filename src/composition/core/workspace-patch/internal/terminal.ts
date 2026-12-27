@@ -3,7 +3,7 @@ import { isCodedError, ErrorRegistry, inspectProductDirectory, type ConfigLoadOp
 import type { AttemptIdentity } from '#domain/index.js';
 import { askCurrent, type DeliveryRecoveryRequest, resolveDeliveryRecovery, inspectDeliveryCommand, queueDeliveryCommandId } from '#engine/index.js';
 import { openSqliteInventoryReader, GitIntegrationDelivery, resolveGitWorkTarget, localPrincipalChannel, localPrincipalPeer } from '#adapters/index.js';
-import type { AskedDelivery, AuthorityWitness, DeliveryAskPort, EffectConfirmation, EffectConfirmationView, IntegrationDeliveryCommand, IntegrationAdoptionCommand, IntegrationRollbackCommand, WorkingTreeRollbackCommand } from '#engine/index.js';
+import type { AskedDelivery, AuthorityWitness, DeliveryAskPort, EffectAnswer, EffectConfirmation, EffectConfirmationView, IntegrationDeliveryCommand, IntegrationAdoptionCommand, IntegrationRollbackCommand, WorkingTreeRollbackCommand } from '#engine/index.js';
 import { type ReferenceTarget, deliverWorkspaceIntegrationWithConfirmation, rollbackWorkingTreeDeliveryWithConfirmation } from './delivery.js';
 import { adoptWorkspaceIntegrationWithConfirmation, rollbackWorkspaceIntegrationWithConfirmation } from './adoption.js';
 import { loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
@@ -17,13 +17,14 @@ const reservedDeliveryConfirmation: EffectConfirmation = { assertAvailable: refu
 /** Only the trusted CLI/Terminal composition calls this. The answer function is local surface I/O,
  * never a command field. Neither the exported SDK producers nor MCP install this capability.
  * `person` (M1, owner 618/691): the host's witness — a controlling terminal and none of the installation's AI-agent or CI markers. */
-export function verifiedDeliveryConfirmation(answer: (view: EffectConfirmationView) => Promise<boolean>, person: AuthorityWitness): EffectConfirmation {
+export function verifiedDeliveryConfirmation(answer: (view: EffectConfirmationView) => Promise<EffectAnswer>, person: AuthorityWitness): EffectConfirmation {
   const assertAvailable = async () => {
     if (localPrincipalChannel() === 'mcp' || localPrincipalPeer() || !await person.attest()) throw ErrorRegistry.createError('DELIVERY_INTERACTIVE_REQUIRED');
   };
   return { assertAvailable, async confirm(view) {
     await assertAvailable();
-    if (!await answer(view)) throw ErrorRegistry.createError('DELIVERY_CONFIRMATION_DECLINED');
+    const said = await answer(view);
+    if (said !== 'yes') throw ErrorRegistry.createError(said === 'no' ? 'DELIVERY_CONFIRMATION_DECLINED' : 'DELIVERY_CONFIRMATION_UNANSWERED');
     await assertAvailable(); return assertAvailable;
   } };
 }
@@ -36,7 +37,7 @@ async function readDelivery(root: string, identity: AttemptIdentity, options: Co
   try { return await inspectDeliveryCommand(store, identity, c.principal, command); } finally { store.close(); }
 }
 /** `ask`: the service's record that this person is asked about the part. `card` cannot be drawn for a delivery or adoption without what it returned; a rollback asks about no delivery. */
-export function interactiveDeliveryHandlers(answer: (view: EffectConfirmationView) => Promise<boolean>, person: AuthorityWitness, ask: DeliveryAskPort) {
+export function interactiveDeliveryHandlers(answer: (view: EffectConfirmationView) => Promise<EffectAnswer>, person: AuthorityWitness, ask: DeliveryAskPort) {
   const witness = verifiedDeliveryConfirmation(answer, person);
   const card = async (view: EffectConfirmationView, asked: AskedDelivery | 'rollback') => {
     if (asked === 'rollback') return witness.confirm(view);
@@ -46,7 +47,7 @@ export function interactiveDeliveryHandlers(answer: (view: EffectConfirmationVie
       const last = async () => { if (JSON.stringify((await recorded(asked)).carries) !== JSON.stringify(asked.carries)) throw ErrorRegistry.createError('DELIVERY_CARD_CHANGED'); };
       return !asked.permit ? guard : Object.assign(async () => { await guard(); await last(); }, { last });
     }
-    catch (error) { if (asked.permit && isCodedError(error, 'DELIVERY_CONFIRMATION_DECLINED')) await ask.decline(asked); throw error; } // the no is kept like one on any other card
+    catch (error) { if (asked.permit && isCodedError(error, 'DELIVERY_CONFIRMATION_DECLINED')) await ask.decline(asked); throw error; } // the no is kept like one on any other card; a card without an answer keeps nothing
   };
   const recorded = async (identity: Pick<AttemptIdentity, 'scopeId' | 'runId' | 'taskId'>): Promise<AskedDelivery> => {
     const result = await ask(identity, 'person');

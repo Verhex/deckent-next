@@ -784,7 +784,7 @@ it.skipIf(process.platform !== 'linux')('D1 refuses writable Git metadata with t
     } }),
   } as never, { env: homeEnv(join(f.sourceRoot, 'home')) })!;
   const asked = await port.ask(target!, 'person'); if (asked.state !== 'asked') throw new Error(asked.state);
-  await port.deliver(askedCard(await port.preview(target!), asked.asked), { candidate: 'new-candidate', delivery: 'retry-delivery' }, async () => true);
+  await port.deliver(askedCard(await port.preview(target!), asked.asked), { candidate: 'new-candidate', delivery: 'retry-delivery' }, async () => 'yes');
   expect(prepared).toBe(0); expect(reopened).toBe(candidate.manifest.command.commandId);
   const uid = process.getuid!(); vi.spyOn(process, 'getuid').mockReturnValue(uid + 1);
   await expect(inspectGitDeliveryDirectory(f.options)).rejects.toMatchObject({ code: 'PATCH_UNSAFE' }); vi.restoreAllMocks();

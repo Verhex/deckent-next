@@ -61,14 +61,14 @@ describe.skipIf(process.platform !== 'linux')('delivery/adoption verified human 
     expect(result.output.includes('y/N: ')).toBe(tty.endsWith('-at-answer'));
     expect(await f.refs()).toBe(before); await expect(readFile(join(f.root, 'delivery.json'))).rejects.toMatchObject({ code: 'ENOENT' });
   });
-  it('declines silence at the configured bounded wait without writing a reference', async () => {
+  it('silence at the configured bounded wait is no answer and writes no reference', async () => {
     const f = await fixture(), before = await f.refs();
-    expect(await f.execute('timeout', '')).toMatchObject({ ok: false, error: { code: 'DELIVERY_CONFIRMATION_DECLINED' } });
+    expect(await f.execute('timeout', '')).toMatchObject({ ok: false, error: { code: 'DELIVERY_CONFIRMATION_UNANSWERED' } });
     expect(await f.refs()).toBe(before);
   });
   it.each(['n', 'EOF', 'yes', ' '])('refuses %s after showing the exact card and keeps refs untouched', async answer => {
     const f = await fixture(), before = await f.refs(), result = await f.execute('deliver', answer);
-    expect(result).toMatchObject({ ok: false, error: { code: 'DELIVERY_CONFIRMATION_DECLINED' } });
+    expect(result).toMatchObject({ ok: false, error: { code: answer === 'n' ? 'DELIVERY_CONFIRMATION_DECLINED' : 'DELIVERY_CONFIRMATION_UNANSWERED' } });
     expect(result.output).toContain('Ship useful change'); expect(result.output).toContain('note.txt'); expect(result.output).toContain(f.base.slice(0, 8));
     expect(await f.refs()).toBe(before); await expect(readFile(join(f.root, 'delivery.json'))).rejects.toMatchObject({ code: 'ENOENT' });
   });
@@ -130,7 +130,7 @@ describe.skipIf(process.platform !== 'linux')('delivery/adoption verified human 
   it.each(['n', 'EOF', 'y'])('adoption %s writes only after explicit human consent; replay retains its result', async answer => {
     const f = await fixture(), delivered = await f.execute(); expect(delivered.ok).toBe(true);
     const before = await f.refs(), result = await f.execute('adopt', answer);
-    if (answer !== 'y') { expect(result.error.code).toBe('DELIVERY_CONFIRMATION_DECLINED'); expect(await f.refs()).toBe(before); }
+    if (answer !== 'y') { expect(result.error.code).toBe(answer === 'n' ? 'DELIVERY_CONFIRMATION_DECLINED' : 'DELIVERY_CONFIRMATION_UNANSWERED'); expect(await f.refs()).toBe(before); }
     else { expect(result.ok, result.output).toBe(true); expect(await f.git('rev-parse', f.target)).toBe(delivered.result.plan.commit);
       const replay = await f.execute('adopt-sdk', '', 'piped-input'); expect(replay.result).toEqual(result.result); expect(replay.output).not.toContain('y/N: '); }
   });
@@ -147,7 +147,7 @@ describe.skipIf(process.platform !== 'linux')('delivery/adoption verified human 
   }
   it.each(['n', 'EOF'])('rollback %s after the shown card keeps the branch, its fence and the journal unchanged', async answer => {
     const { f, commit } = await adopted(), before = await f.refs(), result = await f.execute('rollback', answer);
-    expect(result).toMatchObject({ ok: false, error: { code: 'DELIVERY_CONFIRMATION_DECLINED' } });
+    expect(result).toMatchObject({ ok: false, error: { code: answer === 'n' ? 'DELIVERY_CONFIRMATION_DECLINED' : 'DELIVERY_CONFIRMATION_UNANSWERED' } });
     expect(result.output).toContain('Move the branch back: Ship useful change'); expect(result.output).toContain(`${commit.slice(0, 8)} → ${f.base.slice(0, 8)}`); // F2-9: short commits on the card
     expect(await f.git('rev-parse', f.target)).toBe(commit); expect(await f.refs()).toBe(before);
     await expect(readFile(join(f.root, 'rollback.json'))).rejects.toMatchObject({ code: 'ENOENT' });
@@ -183,6 +183,6 @@ describe.skipIf(process.platform !== 'linux')('delivery/adoption verified human 
 });
 
 it.skipIf(process.platform === 'linux')('refuses the unavailable verified-terminal capability before effects on other platforms', async () => {
-  const port = verifiedDeliveryConfirmation(async () => true, { attest: () => attestLocalInteractiveTerminal() });
+  const port = verifiedDeliveryConfirmation(async () => 'yes', { attest: () => attestLocalInteractiveTerminal() });
   await expect(port.assertAvailable()).rejects.toMatchObject({ code: 'DELIVERY_INTERACTIVE_REQUIRED' });
 });

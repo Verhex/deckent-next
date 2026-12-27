@@ -274,8 +274,8 @@ describe('delivery queue CLI card summaries (alpha.53 A3)', () => {
       items: [{ commandId: 'q1', from: 'a'.repeat(40), to: 'b'.repeat(40), candidateDigest: 'c'.repeat(64), verificationReceipt: 'e'.repeat(64), changes: ['note.txt'] }] };
     const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(chunk => { written += String(chunk); return true; });
     try {
-      Object.assign(p.context as object, { stdin: input, confirmDeliveryQueue: async (_query: unknown, ask: (view: unknown) => Promise<boolean>) => {
-        setTimeout(() => input.write('n\r'), 20); expect(await ask(consent)).toBe(false); return { settledPrefix: 0, items: [] }; } });
+      Object.assign(p.context as object, { stdin: input, confirmDeliveryQueue: async (_query: unknown, ask: (view: unknown) => Promise<string>) => {
+        setTimeout(() => input.write('n\r'), 20); expect(await ask(consent)).toBe('no'); return { settledPrefix: 0, items: [] }; } });
       await queueCommand(['task', 'integration-queue-confirm', '--scope', 's', '--command-id', 'q1'], p.context);
     } finally { stderr.mockRestore(); }
     const above = written.indexOf('Summary (your yes approves the exact card below, nothing else):'), card = written.indexOf(renderQueueConsent(consent as never, 'en').split('\n')[0]!);
@@ -285,13 +285,13 @@ describe('delivery queue CLI card summaries (alpha.53 A3)', () => {
     expect(p.requests).toMatchObject([{ operation: 'deliver', topPaths: 0 }]);
     // Review REV-322: a card asked again says what the service answers now, by the refused part's name.
     let first = ''; written = ''; const spoken = vi.spyOn(process.stderr, 'write').mockImplementation(chunk => { written += String(chunk); return true; });
-    Object.assign(p.context as object, { confirmDeliveryQueue: async (_query: unknown, ask: (view: unknown) => Promise<boolean>) => { setTimeout(() => input.write('y\r'), 20); expect(await ask(consent)).toBe(true); first = written; written = '';
-      setTimeout(() => input.write('n\r'), 20); expect(await ask({ ...consent, items: [{ ...consent.items[0], carries: [{ taskId: 'part-a', how: 'declined' }] }] })).toBe(false); return { settledPrefix: 0, items: [] }; } });
+    Object.assign(p.context as object, { confirmDeliveryQueue: async (_query: unknown, ask: (view: unknown) => Promise<string>) => { setTimeout(() => input.write('y\r'), 20); expect(await ask(consent)).toBe('yes'); first = written; written = '';
+      setTimeout(() => input.write('n\r'), 20); expect(await ask({ ...consent, items: [{ ...consent.items[0], carries: [{ taskId: 'part-a', how: 'declined' }] }] })).toBe('no'); return { settledPrefix: 0, items: [] }; } });
     try { await queueCommand(['task', 'integration-queue-confirm', '--scope', 's', '--command-id', 'q1'], p.context); } finally { spoken.mockRestore(); }
     expect(first).not.toContain('said No to'); expect(written).toContain('contains the change of part-a, which you said No to');
     // B22-8 (g): a rollback item's publication flag is always false; its line says the rollback's state tells the result instead.
     const rollback = { ...consent, operation: 'rollback' }, before = p.output.join('').length;
-    Object.assign(p.context as object, { confirmDeliveryQueue: async (_query: unknown, ask: (view: unknown) => Promise<boolean>) => {
+    Object.assign(p.context as object, { confirmDeliveryQueue: async (_query: unknown, ask: (view: unknown) => Promise<string>) => {
       setTimeout(() => input.write('n\r'), 20); await ask(rollback); return { settledPrefix: 1, items: [{ commandId: 'q1', published: false, state: 'settled' }] }; } });
     const quiet = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
     try { await queueCommand(['task', 'integration-queue-confirm', '--scope', 's', '--command-id', 'q1'], p.context); } finally { quiet.mockRestore(); }

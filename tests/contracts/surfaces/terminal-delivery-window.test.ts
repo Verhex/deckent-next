@@ -231,7 +231,7 @@ describe('delivery intent on the queue enqueue (cli-terminal port)', () => {
     for (const different of [{ ...expected, identity: held.identity }, { ...expected, target: held.target }, { ...expected, reattempt: false }]) {
       await expect(checked.subject.queue!.prepareCurrent(target, 'q-drift', { expected: different })).rejects.toMatchObject({ code: 'RUN_STORE_CONFLICT' });
     }
-    await expect(checked.subject.queue!.prepareCurrent(target, 'q-closed', { expected, active: () => false })).rejects.toMatchObject({ code: 'DELIVERY_CONFIRMATION_DECLINED' });
+    await expect(checked.subject.queue!.prepareCurrent(target, 'q-closed', { expected, active: () => false })).rejects.toMatchObject({ code: 'DELIVERY_CONFIRMATION_UNANSWERED' });
     checked.state.run = awaiting('different-run');
     await expect(checked.subject.queue!.prepareCurrent(target, 'q-stale', { expected })).rejects.toMatchObject({ code: 'RUN_STORE_CONFLICT' });
     expect(checked.enqueued).toEqual([]);
@@ -1122,7 +1122,7 @@ it('routes a registered target into the queue and asks each exact batch card wit
       for (const operation of ['publish', 'adopt'] as const) {
         const card: Omit<QueueConsent, 'capability'> = { schemaVersion: 1, digest: 'd'.repeat(64), operation, expiresAt: Date.now() + 60000,
           target: { kind: 'git-ref', id: 'refs/heads/integration' }, display, items: [{ commandId, from: BASE, to: COMMIT, candidateDigest: 'c'.repeat(64), verificationReceipt: 'e'.repeat(64), changes: ['note.txt'] }] };
-        if (!await ask(card)) throw new Error('declined'); phase++;
+        if (await ask(card) !== 'yes') throw new Error('declined'); phase++;
       }
       state = 'settled'; h.calls.push('queue-settled'); return { settledPrefix: 1, items: [{ commandId, published: true, state: 'settled' }] };
     },
@@ -1179,8 +1179,8 @@ it('routes a registered target into the queue and asks each exact batch card wit
     const lost = harness({ scopeRuns: [awaiting()] }), previewOf = lost.port.preview; state = 'awaiting-confirmation'; phase = 0; let statusReads = 0;
     lost.port.preview = async target => ({ ...await previewOf(target), queueTarget: 'refs/heads/integration' });
     lost.port.queue = { async reattempt() { return false; }, async prepareCurrent(_target, id) { commandId = id; return view(); }, async inspect() { return view(); }, async confirm(_scope, _command, ask) {
-        if (!await ask({ schemaVersion: 1, digest: 'd'.repeat(64), operation: 'publish', expiresAt: Date.now() + 60000, target: { kind: 'git-ref', id: 'refs/heads/integration' }, display,
-          items: [commandId, 'terminal-queue-second', 'terminal-queue-third'].map(id => ({ commandId: id, from: BASE, to: COMMIT, candidateDigest: 'c'.repeat(64), verificationReceipt: 'e'.repeat(64), changes: ['note.txt'] })) })) throw new Error('declined');
+        if (await ask({ schemaVersion: 1, digest: 'd'.repeat(64), operation: 'publish', expiresAt: Date.now() + 60000, target: { kind: 'git-ref', id: 'refs/heads/integration' }, display,
+          items: [commandId, 'terminal-queue-second', 'terminal-queue-third'].map(id => ({ commandId: id, from: BASE, to: COMMIT, candidateDigest: 'c'.repeat(64), verificationReceipt: 'e'.repeat(64), changes: ['note.txt'] })) }) !== 'yes') throw new Error('declined');
         lost.port.queue!.inspect = async () => { if (++statusReads === 1) return view(); throw Object.assign(new Error('STATUS-READ-LOST'), { code: 'QUEUE_UNAVAILABLE' }); };
         state = combo.state; return combo.result(commandId); } };
     await until(() => frame(lost).includes('READY'), 'workline ready'); await type(lost, '/deliver\r', () => frame(lost).includes(WORDS.queueHints), 'delivery ready');
@@ -1195,8 +1195,8 @@ it('routes a registered target into the queue and asks each exact batch card wit
   const shut = harness({ scopeRuns: [awaiting()] }), shutPreview = shut.port.preview; state = 'awaiting-confirmation'; phase = 0;
   shut.port.preview = async target => ({ ...await shutPreview(target), queueTarget: 'refs/heads/integration' });
   shut.port.queue = { async reattempt() { return false; }, async prepareCurrent(_target, id) { commandId = id; return view(); }, async inspect() { return view(); }, async confirm(_scope, _command, ask) {
-    if (!await ask({ schemaVersion: 1, digest: 'd'.repeat(64), operation: 'publish', expiresAt: Date.now() + 60000, target: { kind: 'git-ref', id: 'refs/heads/integration' }, display,
-      items: [{ commandId, from: BASE, to: COMMIT, candidateDigest: 'c'.repeat(64), verificationReceipt: 'e'.repeat(64), changes: ['note.txt'] }] })) throw new Error('declined');
+    if (await ask({ schemaVersion: 1, digest: 'd'.repeat(64), operation: 'publish', expiresAt: Date.now() + 60000, target: { kind: 'git-ref', id: 'refs/heads/integration' }, display,
+      items: [{ commandId, from: BASE, to: COMMIT, candidateDigest: 'c'.repeat(64), verificationReceipt: 'e'.repeat(64), changes: ['note.txt'] }] }) !== 'yes') throw new Error('declined');
     return combos[1]!.result(commandId); } };
   await until(() => frame(shut).includes('READY'), 'workline ready'); await type(shut, '/deliver\r', () => frame(shut).includes(WORDS.queueHints), 'delivery ready');
   await type(shut, 'y', () => frame(shut).includes(WORDS.queue!.hints), 'ticket shown'); await type(shut, 'y', () => frame(shut).includes('Publish delivery references'), 'publication card');

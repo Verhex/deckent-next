@@ -348,7 +348,7 @@ describe.skipIf(process.platform !== 'linux' || !process.env.DECKENT_TEST_DOCKER
     const before = await f.runtime.store.loadDelivery(command);
     expect(before).toMatchObject({ delivered: false, intent: { command, plan: paused.marker } });
     const { binding } = await f.preview();
-    const { readDelivery } = interactiveDeliveryHandlers(async () => false, { attest: async () => false }, unpermittedAsk);
+    const { readDelivery } = interactiveDeliveryHandlers(async () => 'closed', { attest: async () => false }, unpermittedAsk);
     const durations: number[] = [];
     const check = async (input?: typeof command, expected = binding) => {
       const start = performance.now();

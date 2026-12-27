@@ -30,7 +30,7 @@ export function recordingPort(options: PortOptions = {}) {
     runId: preview.identity.runId, taskId: preview.identity.taskId, title: 'Ship order', files: options.viewFiles ?? ['note.txt'], added: 1, removed: 1, ...extra });
   const ask = async (answer: DeliveryAnswer, view: EffectConfirmationView) => {
     views.push(view);
-    if (!await answer(view)) throw Object.assign(new Error('declined'), { code: 'DELIVERY_CONFIRMATION_DECLINED' });
+    const said = await answer(view); if (said !== 'yes') throw Object.assign(new Error(said === 'no' ? 'declined' : 'unanswered'), { code: said === 'no' ? 'DELIVERY_CONFIRMATION_DECLINED' : 'DELIVERY_CONFIRMATION_UNANSWERED' });
   };
   const port: TerminalDeliveryPort = {
     async assertAvailable() {
