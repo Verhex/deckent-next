@@ -48,7 +48,7 @@ it('a held ticket is named from the beat after the first refusal, and only when 
   const f = watch(Object.keys(reasons).map(id => row(id)), async id => { const reason = reasons[id]; throw ErrorRegistry.createError('WORK_PERMIT_HOLD', reason === undefined ? {} : { params: { reason } }); });
   await f.tick(); expect(f.waits).toEqual([]); await f.tick(); expect(f.waits).toEqual([['waits mine', { runId: 'r', taskId: 'mine' }, 'mine']]);
   // Every reason the service knows is decided here, so a new one is named only on purpose.
-  const all = watch(WORK_PERMIT_HOLD_REASONS.map(id => row(id)), async reason => { throw ErrorRegistry.createError('WORK_PERMIT_HOLD', { params: { reason } }); }), silent = ['no-permit', 'grant-invalid', 'off', 'target', 'policy', 'job-stopped', 'ended', 'rule-changed', 'rule', 'unreadable'];
+  const all = watch(WORK_PERMIT_HOLD_REASONS.map(id => row(id)), async reason => { throw ErrorRegistry.createError('WORK_PERMIT_HOLD', { params: { reason } }); }), silent = ['no-permit', 'limit', 'grant-invalid', 'off', 'target', 'policy', 'job-stopped', 'ended', 'rule-changed', 'rule', 'unreadable'];
   await all.tick(); await all.tick(); expect(all.waits.map(said => (said as string[])[2])).toEqual(WORK_PERMIT_HOLD_REASONS.filter(reason => !silent.includes(reason)));
 });
 it.each([['en', 'every further delivery of job run-1 asks you'], ['tr', 'run-1 işinin bundan sonraki her teslimi size sorulur']] as const)('deckent permit withdraw takes one job\'s permit back at a terminal only (%s)', async (lang, text) => {
