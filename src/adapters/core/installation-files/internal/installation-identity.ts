@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { readControl, readMovePermission } from './relocation-control.js';
 import { randomUUID } from 'node:crypto';
-import { stat, open, readFile } from 'node:fs/promises';
+import { lstat, stat, open, readFile } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { verifyMove, BEUSER_GENESIS_PATH, parseBeuserRealmSeal, assertUnsealedInstallation, type BeuserRealmSeal } from '#engine/index.js';
@@ -10,6 +10,7 @@ import { boundInstallationIdentitySchema, installationIdentityChoiceSchema, inst
 import { auditRebind, type RebindAudit, assessInstallationBinding, classifyInstallationRebinding, InstallationIdentityError, PolicyAuthorizationError, ProjectAttachmentError, type RegisteredInstallationBinding, type InstallationIdentityResolutionInput, type RebindAdmission, type InstallationBindingCapability, type InstallationIdentityStore,
   type InstallationBindingSource, type InstallationIdentityRead } from '#engine/index.js';
 import { productResourcePath, HOST_LIMITS_REGISTRY, sha256, type ProductLayout } from '#platform/index.js';
+import { renewLocalPermitEpoch } from '#adapters/core/local-keyring/index.js';
 import { IdentityFile } from './identity-file.js';
 import { localInstallationBindingSource, type InstallationBindingSettings } from './installation-binding.js';
 
@@ -79,6 +80,8 @@ export class FileInstallationIdentityStore implements InstallationIdentityStore 
       assertUnsealedInstallation(JSON.parse(await file.readFile('utf8')));
     } finally { await file.close(); }
   }
+  /** Before an identity is written: a permit epoch that is already here came with older or copied data, so the permits it kept end. If that fails, no identity is written. */
+  private closePermits() { return renewLocalPermitEpoch(this.layout).catch(() => { throw new InstallationIdentityError('INSTALLATION_IDENTITY_UNAVAILABLE'); }); }
   private source() { return this.bindingSource ?? localInstallationBindingSource(this.layout, this.settings); }
   /** Required machine binding refuses every installation-bound write without machine-strength evidence; reads only report it. */
   private requireMachine(captured: InstallationBindingCapability) {
@@ -167,7 +170,12 @@ export class FileInstallationIdentityStore implements InstallationIdentityStore 
   async loadOrCreate(reservedId?: string) {
     const source = this.source(); let prepared: InstallationBindingCapability | undefined;
     // A refused first use (required machine binding) stops before the record directory exists; nothing is left that reads as lost.
-    const file = this.file(async () => { prepared = await source.capture(); this.requireMachine(prepared); return prepared; }, reservedId);
+    const file = this.file(async () => {
+      prepared = await source.capture(); this.requireMachine(prepared);
+      // Under the writer lock and before the record directory: only a first publication, never a record another writer has just made.
+      if (!await lstat(productResourcePath(this.layout, 'installationIdentity')).catch(error => { if (error.code === 'ENOENT') return null; throw error; })) await this.closePermits();
+      return prepared;
+    }, reservedId);
     const record = await file.loadOrCreate(); await this.checkSeal(record);
     // Relocation first, as on the read path, so the operator sees the `--keep` / `--new` choice before the required-binding refusal.
     const captured = prepared ?? await source.capture(), outcome = assessInForce(record, captured);
@@ -293,7 +301,7 @@ export class FileInstallationIdentityStore implements InstallationIdentityStore 
     const choice = input?.choice;
     if (!installationIdentityChoiceSchema.safeParse(choice).success) throw new InstallationIdentityError('INSTALLATION_IDENTITY_RESOLUTION_INVALID');
     const source = this.source();
-    let targetVerified = false, change: RebindClass | null = null, basis: RebindAdmission['basis'] = 'open-class';
+    let targetVerified = false, permitsClosed = false, change: RebindClass | null = null, basis: RebindAdmission['basis'] = 'open-class';
     // Refuse before creating a lock companion; repeat under the lock against a concurrent newer writer.
     const file = this.file(() => source.capture());
     if (!plain) refuseNewerBindingWrite(await file.load());
@@ -333,12 +341,17 @@ export class FileInstallationIdentityStore implements InstallationIdentityStore 
         admission: input.choice === 'new' ? null : change === null ? { class: REBIND_CLASS.deviceOnly, basis: 'open-class' } : input.admission },
       async publishing => {
         if (binding.schemaVersion === 3 && !hasFilesystemBinding(current)) await retain();
-        await replace(next, async () => { await assertPlain?.(); publishing(); });
+        await replace(next, async () => {
+          await assertPlain?.();
+          // A folder copied by hand brings the permit epoch along: the automatic start and delivery permits end before this identity counts, or it does not count.
+          permitsClosed = await this.closePermits();
+          publishing();
+        });
       }, verify);
       return next;
     });
     if (record.schemaVersion !== 2 || !record.lastResolution) throw new InstallationIdentityError('INSTALLATION_IDENTITY_INVALID');
-    return { ...record.lastResolution, ...(choice === 'keep' ? { class: change, basis, ...(targetVerified ? { targetVerified: true as const } : {}) } : {}) };
+    return { ...record.lastResolution, ...(permitsClosed ? { permitsClosed: true as const } : {}), ...(choice === 'keep' ? { class: change, basis, ...(targetVerified ? { targetVerified: true as const } : {}) } : {}) };
   }
 }
 

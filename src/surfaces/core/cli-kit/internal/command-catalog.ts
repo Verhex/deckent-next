@@ -29,11 +29,12 @@ export interface CliCommandSpec { readonly name: string; readonly group: HelpGro
    * its default and refusal belong to the scope rule (CLI_SCOPE_REQUIRED).
    */
   readonly requires?: readonly string[];
+  /** One full call, shown when such an argument is missing. */ readonly example?: string;
   /** A person on a real terminal picks or fills what `requires` lists (the handler's picker or form); help says the list holds off a terminal. */
   readonly picks?: true | readonly string[] }
 
 function action(name: string, group: HelpGroup, summary: MessageKey, detail: MessageKey,
-  more: Pick<CliCommandSpec, 'installation' | 'requires' | 'picks'> = {}): CliCommandSpec {
+  more: Pick<CliCommandSpec, 'installation' | 'requires' | 'picks' | 'example'> = {}): CliCommandSpec {
   return { name, group, summary, detail, ...more };
 }
 const INPUT = ['--input <file|-> | --schema'], RUN_CHANGE = ['--id <id>', '--command-id <id>', '--expected-revision <n>'];
@@ -135,7 +136,8 @@ export const CLI_CATALOG = [
     action('transcript', 'work', 'cli.help.action.transcript', 'cli.help.task', { requires: TASK, picks: true }),
   ] },
   { name: 'permit', group: 'work', summary: 'cli.help.summary.permit', detail: 'cli.help.permit', bare: { read: 'status' }, children: [
-    action('draw', 'work', 'cli.help.action.permit.draw', 'cli.help.permit', { requires: ['--class <id,id>', '--total <n>', '--day <n>', '--at-once <n>', '--tasks <n>', '--until <YYYY-MM-DD>'] }),
+    action('draw', 'work', 'cli.help.action.permit.draw', 'cli.help.permit', { requires: ['--class <id,id>', '--path <folder>', '--total <n>', '--day <n>', '--at-once <n>', '--tasks <n>', '--until <YYYY-MM-DD>'],
+      example: 'deckent permit draw --path src/ui --class small,feature --total 9 --day 3 --at-once 2 --tasks 2 --until <YYYY-MM-DD>' }),
     action('status', 'work', 'cli.help.action.permit.status', 'cli.help.permit'),
     action('withdraw', 'work', 'cli.help.action.permit.withdraw', 'cli.help.permit'),
   ] },
