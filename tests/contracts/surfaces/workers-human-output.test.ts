@@ -98,6 +98,14 @@ it('C-DOCTOR: the default view lists only open workers with a summary first; --a
     async inspectWorkers() { return lost; } } as never);
   expect(out.join('')).toContain('Task t9: no process and no result. Look at its Run (recovery decides what happens next): deckent run inspect --scope s --run run1');
   expect(JSON.parse((await run(['list', '--json'])).text)).toEqual(report);
+  // State n has 2^n workers, so "7 running · 56 unknown" holds only when the first three states are active and the last three unknown.
+  const states = ['running', 'created', 'paused', 'unknown', 'present-unverified', 'denied'];
+  const counted = states.flatMap((state, index) => Array.from({ length: 2 ** index }, (_, copy) => ({
+    ...base, taskId: `k${index}-${copy}`, identity: id(`k${index}-${copy}`, `${index}-${copy}`), provider: 'codex', process: state, terminal: null })));
+  const classified: string[] = [];
+  await main(['workers', 'list', '--lang', 'en'], { root, env: { HOME: join(root, 'h') }, initialize() {}, stdout: { write(v: string) { classified.push(v); } }, stderr: { write() {} },
+    async inspectWorkers() { return { ...report, sources: [{ ...report.sources[0]!, workers: counted }] }; } } as never);
+  expect(classified.join('').split('\n')[0]).toBe('scope: s (default) · 7 running · 56 unknown · 56 need attention · 0 in history');
   const receipt = { schemaVersion: 1, approximate: true, source: 'proc-tree', userCpuUsec: 750000, systemCpuUsec: 250000,
     peakMemoryBytes: 64000000, peakKind: 'sampled', durationMs: 2000 };
   const unavailable = { ...receipt, source: null, userCpuUsec: null, systemCpuUsec: null, peakMemoryBytes: null, peakKind: null };

@@ -453,6 +453,21 @@ describe('SW-2 job windows', () => {
     view.stdin.write(ESC); await until(() => captured.entries.length === 2, 'close summary');
     expect(captured.entries.every(entry => entry.kind === 'notice' && entry.id === 'system-summary')).toBe(true);
   });
+  it('the opening line counts only running, created and paused processes as active workers', async () => {
+    const report = await ports().listWorkers(), source = report.sources[0]!, worker = source.workers[0]!;
+    // State n has 2^n workers, so the totals 7 and 56 hold only when the first three states are active and the last three are not.
+    const states = ['running', 'created', 'paused', 'unknown', 'present-unverified', 'denied'] as const;
+    const rows = states.flatMap((state, index) => Array.from({ length: 2 ** index }, (_, copy) => ({
+      ...worker, process: state, identity: { ...worker.identity!, attemptId: `${index}${copy}-${attemptId}` } })));
+    const workers = { ...report, sources: [{ ...source, workers: rows }] };
+    const ledger = ports({ followEvents: async function* (signal) {
+      yield { control: 'start', scopeId: 'scope-a', cursors: { worker: 0, run: 0, approval: 0 } };
+      await new Promise<void>(resolve => { if (signal.aborted) resolve(); else signal.addEventListener('abort', () => resolve(), { once: true }); });
+    }, readSurfaceSnapshot: async () => ({ scopeId: 'scope-a', denied: [], runs: [run], workers, approvals: [] }) });
+    const view = mountWorkline({ labels: { ...WORKLINE_TEST_LABELS, work: EN }, ledger, pollMs: 60_000 }); mounted.push(view);
+    await until(() => captured.entries.length > 0, 'opening line');
+    expect(captured.entries[0]).toMatchObject({ kind: 'notice', id: 'system-summary', text: 'Work: 1 unfinished runs, 7 active workers, 56 workers unknown · /runs /workers' });
+  });
   it('keeps policy refusal inside a transcript window and leaves only one summary after close', async () => {
     await checkClippedTranscriptPickerHeightAndRefusal();
     for (const presentation of ['resize-hidden', 'editor', 'accessible'] as const) await checkTranscriptNumber(presentation);
