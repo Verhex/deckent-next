@@ -32,6 +32,17 @@ it('v2 is accepted by the existing execution registry without a second registry'
   });
   expect(registry.workClasses?.schemaVersion).toBe(2);
 });
+it('an additive registry may carry only bindings; empty classes never stand alone and v1 stays a complete policy', () => {
+  const only = (schemaVersion: number, bindings: readonly object[], more: object = {}) => ({ schemaVersion, revision: 'kinds', classes: [], bindings, ...more });
+  const row = { kind: 'claude-coding', classId: 'feature' }, v4 = { evidenceExtensions: [], candidatePolicies: [] };
+  for (const value of [only(2, [row]), only(3, [row], { evidenceExtensions: [] }), only(4, [row], v4), only(5, [row], v4)]) {
+    const parsed = workClassRegistrySchema.parse(value), merged = mergeWorkClassRegistries(CORE_WORK_CLASSES, [parsed]);
+    expect(merged.classes).toEqual(CORE_WORK_CLASSES.classes); expect(merged.bindings).toEqual([...CORE_WORK_CLASSES.bindings, row]); expect(merged.revision).not.toBe(CORE_WORK_CLASSES.revision);
+  }
+  for (const value of [only(2, []), only(5, [], v4), only(1, [row]), only(1, [])]) expect(workClassRegistrySchema.safeParse(value).success).toBe(false);
+  expect(() => mergeWorkClassRegistries(CORE_WORK_CLASSES, [workClassRegistrySchema.parse(only(2, [{ kind: 'x', classId: 'unknown' }]))])).toThrow('WORK_CLASS_NOT_REGISTERED');
+  expect(() => mergeWorkClassRegistries(CORE_WORK_CLASSES, [workClassRegistrySchema.parse(only(2, [{ kind: 'coding', classId: 'small' }]))])).toThrow('WORK_CLASS_OVERRIDE_DENIED');
+});
 it('refuses class redefinition even when it repeats exactly the Core entry', () => {
   expect(() => mergeWorkClassRegistries(core('general'), [core('general')])).toThrow('WORK_CLASS_OVERRIDE_DENIED');
   try { mergeWorkClassRegistries(core('general'), [core('general')]); } catch (error) { expect(error).toBeInstanceOf(WorkClassRegistryError); }

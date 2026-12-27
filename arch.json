@@ -660,6 +660,7 @@
     },
     "src/composition/core/runs": {
       "dependencies": [
+        "src/engine/core/toolchain-currency",
         "src/engine/core/permit-card",
         "src/domain/core/task-graph",
         "src/engine/core/installation",
@@ -1585,6 +1586,7 @@
     },
     "src/surfaces/core/doctor": {
       "dependencies": [
+        "src/engine/core/permit-card",
         "src/domain/core/project-attachment",
         "src/engine/core/provider-spend",
         "src/engine/core/secret-store",
@@ -3559,6 +3561,10 @@
     },
     "src/surfaces/core/config": {
       "dependencies": [
+        "src/platform/core/redaction",
+        "src/engine/core/work-permit",
+        "src/domain/core/run",
+        "src/engine/core/permit-card",
         "src/engine/core/config",
         "src/platform/core/config",
         "src/platform/core/errors",
@@ -3594,6 +3600,7 @@
     },
     "src/engine/core/config": {
       "dependencies": [
+        "src/domain/core/run",
         "src/engine/core/audit",
         "src/domain/core/provider-catalog",
         "src/domain/core/model-invocation",
@@ -4361,6 +4368,8 @@
     },
     "src/surfaces/core/cli-admin": {
       "dependencies": [
+        "src/platform/core/redaction",
+        "src/surfaces/core/config",
         "src/domain/core/attempt",
         "src/domain/core/audit",
         "src/surfaces/core/doctor",

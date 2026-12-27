@@ -48,7 +48,7 @@ const currentBindingsSchema = z.array(z.strictObject({ kind: identitySchema, cla
   override: z.strictObject({ previousClassId: identitySchema }).readonly().optional(),
 }).readonly()).max(1024).readonly();
 const currentRegistrySchema = z.strictObject({ schemaVersion: z.literal(2), revision: identitySchema,
-  classes: z.array(z.strictObject(currentClassShape).readonly()).min(1).max(256).readonly(),
+  classes: z.array(z.strictObject(currentClassShape).readonly()).max(256).readonly(),
   bindings: currentBindingsSchema,
   proposalPermissions: proposalPermissions.optional(),
 });
@@ -95,15 +95,17 @@ export const WORK_CLASS_WORKER_ROLE: string = identitySchema.parse(assignmentDat
 /** Bounds of candidate lists and their selector expansion (`work-class-limits.json`). */
 export const WORK_CLASS_LIMITS = Object.freeze({ ...limits });
 const assignedRegistrySchema = extendedRegistrySchema.extend({ schemaVersion: z.literal(4),
-  classes: z.array(z.strictObject({ ...currentClassShape, candidatePolicyId: identitySchema.optional() }).readonly()).min(1).max(256).readonly(),
+  classes: z.array(z.strictObject({ ...currentClassShape, candidatePolicyId: identitySchema.optional() }).readonly()).max(256).readonly(),
   candidatePolicies: z.array(exactCandidatePolicySchema).max(limits.candidatePolicies).readonly(),
 });
 const selectorRegistrySchema = assignedRegistrySchema.extend({ schemaVersion: z.literal(5),
   candidatePolicies: z.array(candidatePolicySchema).max(limits.candidatePolicies).readonly(),
 });
-/** V1 is an immutable historical complete policy. V2 may refer to Core parents/bindings; resolution validates the complete graph. */
+/** V1 is an immutable historical complete policy. V2 may refer to Core parents/bindings; resolution validates the complete graph.
+ * From v2 on a registry may only bind task kinds to Core classes: `classes` is then empty and `bindings` is not. */
 export const workClassRegistrySchema = z.discriminatedUnion('schemaVersion', [legacyRegistrySchema, currentRegistrySchema, extendedRegistrySchema, assignedRegistrySchema, selectorRegistrySchema])
   .refine(value => unique(value.classes.map(row => row.id)) && unique(value.bindings.map(row => row.kind))
+    && (value.classes.length > 0 || value.bindings.length > 0)
     && (value.schemaVersion !== 1 || value.bindings.every(row => value.classes.some(entry => entry.id === row.classId)))
     && (value.schemaVersion < 3 || ('evidenceExtensions' in value && unique(value.evidenceExtensions.map(row => row.id))))
     && (value.schemaVersion < 4 || ('candidatePolicies' in value && unique(value.candidatePolicies.map(row => row.id))))

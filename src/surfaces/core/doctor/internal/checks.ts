@@ -7,7 +7,7 @@ import registry from './doctor.json' with { type: 'json' };
 export const DOCTOR_NATIVE_PLUGIN_SCAN = Object.freeze(registry.nativePluginScan);
 import { workerReadinessText, workerReadinessNext, firstJobKind, firstJobStages, firstJobSteps, firstJobTitle, onboardingNext } from './first-job.js';
 import { isWorkerActivationGap } from '#domain/index.js';
-import { activeModelNames, imageProvidersBehind, type RecoveryModeState, type ProviderSpendAccountInspection } from '#engine/index.js';
+import { permitCoverageRows, activeModelNames, imageProvidersBehind, type RecoveryModeState, type ProviderSpendAccountInspection } from '#engine/index.js';
 import type { RecoveryRolloutView } from '#domain/index.js';
 import { mismatchedAttachments } from '#domain/index.js';
 import { runProgressionLines, readRunProgressionDiagnostic, recoveryRolloutSummary, recoveryStateLines } from '#surfaces/core/recovery-text/index.js';
@@ -59,6 +59,8 @@ export interface DoctorCheckFacts {
     owned?: boolean; connection?: string; profileId?: string; governedUse?: 'outside-installation'; consent: readonly string[]; isolation?: Readonly<{ launcher: string; version: string }> | 'unavailable' | null;
     /** f5: the realm gateway's cumulative refusals (host names most refused first, `other` without a valid name); null: none recorded. */
     egress?: Readonly<{ refused: number; hosts: readonly string[]; other: number }> | null }>[] | null;
+  /** The task kinds the turned-on job delivery permit reaches; null: off or not read. */
+  readonly permitCoverage?: import('#engine/index.js').PermitCoverage | null;
   /** `missing`: the admission names a pool whose ledger row does not exist yet (`deckent init pool` provisions it). */
   readonly poolStatus: 'ready' | 'drift' | 'unavailable' | 'unconfigured' | 'missing';
   readonly poolHeld?: boolean | undefined;
@@ -222,6 +224,7 @@ function workerKindCheck(kind: import('#engine/index.js').WorkerKindAvailability
 function workChecks(r: DoctorRenderInput, f: DoctorCheckFacts, l: Locale): DoctorCheck[] {
   const rows: DoctorCheck[] = [];
   for (const kind of f.workerKinds ?? []) if (kind.reason || kind.notRunnable) rows.push(workerKindCheck(kind, l));
+  for (const entry of f.permitCoverage ? permitCoverageRows(f.permitCoverage, l) : []) rows.push(row('work', `work.permit.${entry.id}`, entry.id === 'target' || entry.id === 'unbound' ? 'warning' : 'ok', entry.text, entry.next));
   if (f.budgetPeriodText) rows.push(row('work', 'work.budgetPeriod', f.providerSpending?.checkpoint ? 'ok' : 'warning', f.budgetPeriodText, f.providerSpending?.checkpoint ? undefined : scoped('deckent models create-budget --usd <amount>', f)));
   const first = firstJobSteps(firstJobStages({ execution: f.firstJob?.execution ?? true, registry: f.firstJob?.registry ?? f.poolStatus !== 'unconfigured', pool: false }, f.scopeId))[0];
   rows.push(f.poolStatus === 'unconfigured' && f.codingRepository && f.codingRepository.state !== 'done' ? row('work', 'work.pool', f.codingRepository.state === 'skipped' ? 'ok' : 'untested', messageText(f.codingRepository.reason.code, l, f.codingRepository.reason.params) ?? f.codingRepository.reason.code)
