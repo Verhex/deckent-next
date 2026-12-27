@@ -89,6 +89,9 @@ describe.skipIf(process.platform !== 'linux' || !sandbox)('S3-2 headless native 
     const c = await connection({ steps: happy() });
     await c.call(); await c.call();
     expect((await c.log()).filter(entry => entry.mode === 'version')).toHaveLength(1);
+    // The same file touched in place (same inode, content and size) counts as changed too.
+    const before = await stat(c.executable); await utimes(c.executable, new Date(), new Date(Date.now() + 2000)); expect((await stat(c.executable)).ino).toBe(before.ino);
+    await c.call(); expect((await c.log()).filter(entry => entry.mode === 'version')).toHaveLength(2);
     await c.write({ version: '8.9.9', steps: happy() }); await utimes(c.executable, new Date(), new Date(Date.now() + 5000));
     await expect(c.port.preflight(c.profile)).rejects.toMatchObject({ code: 'HEADLESS_PREFLIGHT_FAILED', params: { check: 'version' } });
     expect(JSON.parse(await readFile(join(c.root, 'state', 'preflight.json'), 'utf8'))).toMatchObject({ state: 'closed', check: 'version' });
