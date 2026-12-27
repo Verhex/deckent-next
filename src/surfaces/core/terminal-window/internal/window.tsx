@@ -224,8 +224,6 @@ interface WindowProps {
   readonly decision?: boolean;
   /** B5 F10: a window that only shows a result (its keys just close it); default: no choices, no decision, no keys of its own. */
   readonly readOnly?: boolean;
-  /** Told once these rows, not only the "make the window larger" line, have stood on the screen for the time a drawn decision needs. */
-  readonly onShown?: (() => void) | undefined;
   /** Told when this window starts or stops owning the keyboard (a question arms from that moment). */
   readonly onFocusChange?: (focused: boolean) => void;
 }
@@ -235,7 +233,7 @@ interface WindowProps {
  * that scrolls by keyboard, a key-hint row, widths measured in display cells. It owns input only while it is the top layer.
  */
 export function Window({ title, status = [], body = [], footer, footerRows = 0, hints, notice, consent, selection, navigationOnly, nonCommit, answers = (input, key) => !nonCommit?.(input, key) && (key.return || decisionKey(input, key) === 'yes'), scrollHint: suppliedHint, position, priority = WINDOW_PRIORITY.window, onInput, onClose, reveal, interactive = true, maxColumns, readOnly: readOnlyGiven, decision = !!onInput && !readOnlyGiven, cramped, briefHints,
-  onFocusChange, onShown, onPaste, inputRevision, burstText = false, copyOptions = [] }: WindowProps) {
+  onFocusChange, onPaste, inputRevision, burstText = false, copyOptions = [] }: WindowProps) {
   personAsked(); // every terminal card and list is this Window: whatever was selected for it is closed before these rows are visible
   const palette = useWorklinePalette(), glyphs = useRenderGlyphs(), size = useTerminalSize();
   const columns = Math.min(size.columns || FALLBACK_COLUMNS, maxColumns ?? Number.MAX_SAFE_INTEGER), terminalRows = size.rows || FALLBACK_ROWS;
@@ -487,9 +485,6 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
   }, { isActive: focused && (guarded || onPaste !== undefined) });
   // Body rows start under the top border, the title row and the note row.
   geometry.current = { first, visible, above: 2 + (noteText === null ? 0 : 1), hidden: queue.hidden || tooShort || (answering !== null && answering !== id), rows: rows.map(row => plainText(row)), rowLines };
-  const drawn = !resize && !geometry.current.hidden, telling = onShown !== undefined, shownNow = useRef(onShown); shownNow.current = onShown;
-  const drawnMs = useContext(DecisionArmContext) <= 0 ? 0 : DECISION_DRAWN_MS;
-  useEffect(() => { if (!drawn || !telling) return undefined; const timer = setTimeout(() => shownNow.current?.(), drawnMs); return () => clearTimeout(timer); }, [drawn, telling, drawnMs]);
   // A decision waiting behind the shown one draws nothing (its layer and keys stay registered); the shown one says "1/3".
   // So does any other window beside one that takes answers: that one is drawn alone (window-stack.tsx useAnsweringWindow).
   if (queue.hidden || (answering !== null && answering !== id)) return null;

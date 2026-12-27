@@ -151,6 +151,7 @@
   "terminal.permit.unanswered": "Part {task} (job {run}) waits for your answer, and the parts behind it wait with it. Open its card: deckent task deliver --scope {sh_scope} --run {sh_run} --task {sh_task} (or /deliver).",
   "terminal.permit.stale": "The queue did not take this card as it stands: the branch, the part's ticket, the queue's order or the rules may have changed. Press r here, or open /deliver, for the current card and answer that one. Closing this window is no answer: the part keeps waiting for you.",
   "terminal.permit.yesLost": "This yes does not count.",
+  "terminal.permit.waitsNow": "This part now waits for your answer: press r to open the current card.",
   "terminal.permit.keys": "r: refresh queue · y: inspect and confirm exact batch · n: no, leave the queue",
   "terminal.permit.no": "No (n or Esc) takes this part out of the queue so that the parts behind it go on; /deliver asks you again.",
   "terminal.permit.declined": "Not delivered: {title}. It left the delivery queue and the parts behind it go on. /deliver asks you again.",
