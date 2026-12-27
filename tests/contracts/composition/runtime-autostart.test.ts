@@ -146,7 +146,9 @@ async function stubbornPeer(data: string, answerDescribe: boolean, answers?: (fr
     const decoder = new ServiceFrameDecoder(65_536);
     socket.on('data', chunk => decoder.push(chunk));
     socket.on('end', () => {
-      const frame = decoder.finish() as { schemaVersion: number; requestId: string; operation: string };
+      let frame: { schemaVersion: number; requestId: string; operation: string };
+      // A client whose limit ended can hang up before its whole request is out: not a request, and not a test failure either.
+      try { frame = decoder.finish() as typeof frame; } catch (error) { if ((error as { code?: unknown }).code !== 'SERVICE_FRAME_TRUNCATED') throw error; socket.destroy(); return; }
       seen.push(frame.operation);
       const answer = answers?.(frame, seen.filter(name => name === 'describeService').length);
       if (answer === null) { socket.end(); return; } // like a published older host: a version it does not know is closed unanswered
