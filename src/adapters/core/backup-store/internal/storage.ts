@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { CATALOG_PROJECT_GUARD, CATALOG_UNPROVEN_FLAG, FileInstallationIdentityStore, FileProjectIdentityStore, catalogProjectGuardBytes, parseCatalogProjectGuard, parseCatalogUnprovenFlag,
   parseProjectIdentityRecord, readCatalogProjectGuard, type CatalogProjectGuard } from '#adapters/core/installation-files/index.js';
 import { runtimeSocketLocation } from '#adapters/core/local-runtime-socket/index.js';
-import { KEY_TEMP_INFIX, PERMIT_EPOCH_FILE, replacePermitEpoch } from '#adapters/core/local-keyring/index.js';
+import { KEY_TEMP_INFIX, PERMIT_EPOCH_DIRECTORY, PERMIT_EPOCH_FILE, replacePermitEpoch } from '#adapters/core/local-keyring/index.js';
 import { withExclusiveFileLock } from '#adapters/core/file-lock/index.js';
 import { PRODUCT_LAYOUT_REGISTRY, ConfigValidationError, pathWithin, configSections, deepMerge, getConfigFieldDefault, isRecord, readJsonFile, sha256, validateConfig, versionedConfig, productResourcePath, resolveProductLayout, restoreHoldPath, writeConfig, type ProductLayout } from '#platform/index.js';
 import type { BackupCommand, BackupResult, BackupStoragePort } from '#engine/index.js';
@@ -33,7 +33,7 @@ export async function restoreLeftovers(projectRoot: string, approvals: string, k
   };
   await scan(area, stagePattern, 'directory'); await scan(resolve(projectRoot), stagePattern, 'directory');
   await scan(area, new RegExp(`^${escape(basename(restoreHoldPath(projectRoot)))}\\.${UUID}$`), 'file');
-  for (const name of [keyFile, PERMIT_EPOCH_FILE]) await scan(approvals, new RegExp(`^\\.${escape(name)}${escape(KEY_TEMP_INFIX)}${UUID}$`), 'file');
+  for (const [folder, name] of [[approvals, keyFile], [join(approvals, PERMIT_EPOCH_DIRECTORY), PERMIT_EPOCH_FILE]] as const) await scan(folder, new RegExp(`^\\.${escape(name)}${escape(KEY_TEMP_INFIX)}${UUID}$`), 'file');
   return found;
 }
 
@@ -96,7 +96,6 @@ export class FileBackupStorage implements BackupStoragePort {
   }
   private async restore(command: Extract<BackupCommand, { action: 'restore' }>, verified: VerifiedBackup, finish?: () => Promise<void>): Promise<BackupResult> {
     const target = await safePath(command.target), state = verified.state;
-    if (state.keyFile === PERMIT_EPOCH_FILE) return refuse('BACKUP_SET_INVALID'); // the epoch would replace the authority key
     verified.assertInstallation(this.source.installationId, () => refuse('BACKUP_TARGET_IDENTITY_MISMATCH'));
     if (pathWithin(target, verified.set) || pathWithin(verified.set, target)) return refuse('BACKUP_PATH_UNSAFE');
     const exists = await lstat(target).catch(error => { if (error.code === 'ENOENT') return null; throw error; });

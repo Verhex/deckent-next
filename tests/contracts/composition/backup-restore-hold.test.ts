@@ -32,19 +32,19 @@ vi.mock('node:fs/promises', async importOriginal => {
 });
 const roots: string[] = [], phrase = 'CANARY-restore-hold-passphrase';
 afterEach(async () => { gate.failAt = 0; gate.failOn = ''; clearConfigCache(); for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true }); });
-async function fixture() {
+async function fixture(keyFile = 'authority.key') {
   const base = await mkdtemp(join(tmpdir(), 'deckent-restore-hold-')); roots.push(base);
   const root = join(base, 'project'), data = join(base, 'data'), env = { HOME: join(base, 'home'), DECKENT_GLOBAL_HOME: join(base, 'global'), NO_COLOR: '1' };
   const layout = resolveProductLayout({ projectRoot: root, root: data });
   for (const dir of [root, join(root, '.deckent'), data, join(data, 'state'), join(data, 'artifacts')]) await mkdir(dir, { recursive: true, mode: 0o700 });
   const file = (path: string, value: unknown) => writeFile(path, typeof value === 'string' ? value : JSON.stringify(value), { mode: 0o600 });
-  await file(join(root, '.deckent/config.json'), { layout: { root: data }, backup: { schedule: 'off' },
+  await file(join(root, '.deckent/config.json'), { layout: { root: data }, backup: { schedule: 'off' }, approvals: { keyFile },
     cancellation: { maxConcurrentDeliveries: 1 }, cancellationRuntime: { scopeIds: ['scope'], pollIntervalMs: 1000, failureBackoffMs: 1000 },
     service: { identity: { scopeId: 'scope', serviceId: 'restore-hold-host' } }, toolchains: { update: { atStartup: false, intervalMs: 0 } } });
   await new FileInstallationIdentityStore(layout, 2000).loadOrCreate();
   // KC-R4: a complete set (it carries the project identity), so a retried in-place restore recovers the exact project.
   await new FileProjectIdentityStore(root, 2000).loadOrCreate();
-  await openLocalIntegrityAuthority(layout, 'authority.key', true);
+  await openLocalIntegrityAuthority(layout, keyFile, true);
   const template = firstRunPolicyTemplate({ scopeId: 'scope', principal: readLocalOsIdentity(), readToolNames: ['read_file'], scratchToolNames: ['write_scratch'],
     scratchWriteOperationId: 'workspace.scratch.write', editShellToolNames: ['edit_file', 'run_shell'], writeOperationId: 'workspace.file.write', shellOperationId: 'shell.execute',
     proposeMcpToolName: 'propose_mcp_server', mcpCallOperationId: 'mcp.tool.call', policyAdministerOperationId: 'policy.administer' });
@@ -198,9 +198,14 @@ it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket: b
 }, 60_000);
 
 it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket: backup and restore coordinate with the runtime service] a restore that cannot write the new permit epoch stays closed; the next one completes with an epoch the backup never held', async () => {
-  const f = await fixture(), layout = resolveProductLayout({ projectRoot: f.root, root: f.data }), epoch = () => localPermitEpoch(layout, 'authority.key'), old = await localPermitEpoch(layout, 'authority.key', true);
-  gate.failOn = '/permit-epoch.key'; await expect(restore(f)).rejects.toMatchObject({ code: 'BACKUP_RESTORE_INCOMPLETE' }); gate.failOn = '';
+  const f = await fixture(), layout = resolveProductLayout({ projectRoot: f.root, root: f.data }), epoch = () => localPermitEpoch(layout), old = await localPermitEpoch(layout, true);
+  gate.failOn = '/.permit-epoch/epoch.key'; await expect(restore(f)).rejects.toMatchObject({ code: 'BACKUP_RESTORE_INCOMPLETE' }); gate.failOn = '';
   await heldAgainstNormalAdmission(f); await restore(f); clearConfigCache();
   const next = await epoch(); expect(next).toMatch(/^[a-f0-9]{64}$/u); expect(next).not.toBe(old); await startsAndStops(f); expect(await epoch()).toBe(next); // a service start is no return
-  expect((await readdir(join(f.data, 'approvals'))).filter(name => name.includes('permit-epoch'))).toEqual(['permit-epoch.key']); // no older one is kept, no temporary one left
+  expect(await readdir(join(f.data, 'approvals/.permit-epoch'))).toEqual(['epoch.key']); // no older one is kept, no temporary one left
+});
+it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket: backup and restore coordinate with the runtime service] a set whose authority key has the name permit-epoch.key is restored with that key, and the epoch stays out of the set', async () => {
+  const f = await fixture('permit-epoch.key'), path = join(f.data, 'approvals/permit-epoch.key'), key = await readFile(path), layout = resolveProductLayout({ projectRoot: f.root, root: f.data }), old = await localPermitEpoch(layout, true);
+  await rm(path); await restore(f); clearConfigCache(); expect(await readFile(path)).toEqual(key);
+  const next = await localPermitEpoch(layout); expect(next).toMatch(/^[a-f0-9]{64}$/u); expect(next).not.toBe(old); await startsAndStops(f); expect(await readFile(path)).toEqual(key);
 });

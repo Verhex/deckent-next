@@ -34,7 +34,7 @@ export function configuredConfigChoiceSources(root: string, options: ConfigLoadO
     if (source === 'paths') return values(keyPath.startsWith('execution.workTargets') ? [] : [...new Set([root, dirname(root), config.productLayout.root])], basename); // D-03: browse to a clone
     // /etc holds one `machine-id` at most: once it is found the list is complete, whatever cut the listing.
     if (source === 'machine-files') { const found = await discoverConfigFiles('/etc', limits), id = found.values.filter(path => basename(path) === 'machine-id'); return values({ values: id, partial: !id.length && found.partial }, basename); }
-    if (source === 'key-files') { const found = await discoverConfigFiles(await inspectProductDirectory(config.productLayout, 'approvals'), limits); return values({ ...found, values: found.values.filter(path => /\.key$/u.test(path) && !['prefix-cache-salt.key', 'permit-epoch.key'].includes(basename(path))).map(path => basename(path)) }); }
+    if (source === 'key-files') { const found = await discoverConfigFiles(await inspectProductDirectory(config.productLayout, 'approvals'), limits); return values({ ...found, values: found.values.filter(path => /\.key$/u.test(path) && basename(path) !== 'prefix-cache-salt.key').map(path => basename(path)) }); }
     if (source === 'branches') {
       const found = await discoverConfigExecutables('git', env, limits), git = found.values[0]; if (!git) return values(found);
       const index = /\.targets\.(\d+)\.baseRef$/u.exec(keyPath)?.[1];

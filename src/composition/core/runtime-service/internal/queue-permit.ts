@@ -18,7 +18,7 @@ function permitReads(root: string, c: Pick<PermitContext, 'config' | 'layout' | 
     return { config, policy: await contextPolicySource({ layout: c.layout, config }).load() }; };
   return { current, integrity: c.integrity, audit: new AuditApplication(new SqliteAuditStore(c.db), c.integrity), now: Date.now,
     async conditions() { const { config, policy } = await current(), ref = workPermitTargetRef(config.execution);
-      return { workClasses: permitWorkClasses(workPermitSetting(config.execution)), alwaysAskPaths: workPermitSetting(config.execution)?.alwaysAskPaths ?? [], registry: workPermitRegistry(config), limits: permitLimits(), targetAllowed: value => value === ref, policy, permitEpoch: await localPermitEpoch(c.layout, c.config.approvals.keyFile) }; },
+      return { workClasses: permitWorkClasses(workPermitSetting(config.execution)), alwaysAskPaths: workPermitSetting(config.execution)?.alwaysAskPaths ?? [], registry: workPermitRegistry(config), limits: permitLimits(), targetAllowed: value => value === ref, policy, permitEpoch: await localPermitEpoch(c.layout) }; },
     requeueMax: c.config.targetQueue.requeueMax, revalidations: c.config.targetQueue.revalidations, visible: (run, principal) => new RunPolicyAuthorization(contextPolicySource({ layout: c.layout, config: c.config })).mayInspect(run, principal),
     tickets(scopeId, runId) { const { capacity } = c.config.targetQueue, rows = c.queue.forRun(scopeId, runId, capacity);
       if (rows.length >= capacity) throw new TargetQueueError('QUEUE_CAPACITY'); return rows; }, // a missing row could be the one that took a part back

@@ -600,6 +600,10 @@ describe('owner 373: one yes covers the delivery of a job\'s small parts', () =>
     expect((await still(f)).waiting).toEqual(['a', 'b', 'c'].map(taskId => ({ scopeId: 's', runId: 'r2', taskId, commandId: null, reason: 'restored' })));
     f.state.principal = other; expect((await still(f)).waiting).toEqual([]); expect(counts(f)).toEqual(before);
   });
+  it.each([['cancelled', { cancelRequested: true }], ['on hold', { state: { kind: 'parked', reason: 'operator-hold', note: 'wait', since: 1, deadline: 2 } }]])('a job permitted before a restore that is %s names nothing to anybody and delivers nothing', async (_why, stopped) => {
+    const f = await behind(false, false, true); f.runs.set('r2', { ...f.runs.get('r2')!, ...stopped } as unknown as RunSnapshot); expect(await f.permit.active(f.runs.get('r2')!, person)).toBe('job-stopped'); expect((await still(f)).waiting).toEqual([]);
+    const g = await delivery(), next = g.front(); g.state.epoch = 'a'.repeat(64); g.runs.set('r', { ...g.runs.get('r')!, ...stopped } as unknown as RunSnapshot); await expect(g.move(next)).rejects.toMatchObject(held('job-stopped')); nothingMoved(g); expect((await still(g)).waiting).toEqual([]);
+  });
   it('a card that would open by itself: none while the permit delivers the part; otherwise the question is recorded before its reason and ticket are given', async () => {
     const f = await delivery({ tasks: [task('a')] }); expect(await question(f, 'offer')).toEqual({ state: 'delivering' }); expect(f.refusals()).toEqual([]);
     expect(await underPermit(f)).toMatchObject({ settledPrefix: 1 }); expect([await question(f, 'offer'), await question(f, 'person')]).toEqual([{ state: 'delivered' }, { state: 'delivered' }]); expect(f.refusals()).toEqual([]);

@@ -12,7 +12,7 @@ const enabled = (c: Context) => c.config.approvals.startPermit?.enabled === true
 async function drawing(c: Context, scopeId: string, ask: StartPermitAsk) {
   authorizeApproval(c.document, 'inspect', scopeId, 'standing-permit', c.principal);
   const { execution } = c.config, registry = workPermitRegistry(c.config), locale = resolveLocale(undefined, {}, c.config.language);
-  const terms = composeStartPermitTerms(ask, { epoch: (await localPermitEpoch(c.layout, c.config.approvals.keyFile, true))!, known: getConfigKnownSecrets(c.config), registry, setting: workPermitSetting(execution), targetRef: workPermitTargetRef(execution), reattempts: c.config.targetQueue.reattempts, locale });
+  const terms = composeStartPermitTerms(ask, { epoch: (await localPermitEpoch(c.layout, true))!, known: getConfigKnownSecrets(c.config), registry, setting: workPermitSetting(execution), targetRef: workPermitTargetRef(execution), reattempts: c.config.targetQueue.reattempts, locale });
   return { scopeId, principal: c.principal, policyRevision: c.document.revision, atMs: Date.now(), terms, enabled: enabled(c), policy: c.document, registry, locale };
 }
 /** What the installation would seal for this request; refuses whatever the drawing itself would refuse. Writes no permit; the installation's first permit epoch is made here, because the terms name it. */
@@ -36,7 +36,7 @@ export async function drawConfiguredStartPermit(root: string, input: Readonly<{ 
 async function status(c: Context, scopeId: string): Promise<StartPermitStatus | null> {
   authorizeApproval(c.document, 'inspect', scopeId, 'standing-permit', c.principal);
   const approvals = openReadOnlyApprovalStore(await c.path(), c.config.storage.sqlite);
-  try { return await withScopeAudit(c, async audit => startPermitStatus(audit, (scope, permitId) => approvals.store.standingStarts(scope, permitId), scopeId, Date.now(), await localPermitEpoch(c.layout, c.config.approvals.keyFile)), false, 'read'); } finally { approvals.close(); }
+  try { return await withScopeAudit(c, async audit => startPermitStatus(audit, (scope, permitId) => approvals.store.standingStarts(scope, permitId), scopeId, Date.now(), await localPermitEpoch(c.layout)), false, 'read'); } finally { approvals.close(); }
 }
 /** The newest limit of the scope and its counts now; whoever may read the scope's approvals may read it. */
 export async function inspectConfiguredStartPermit(root: string, scopeId: string, options: ConfigLoadOptions): Promise<Readonly<{ enabled: boolean; status: StartPermitStatus | null }>> {

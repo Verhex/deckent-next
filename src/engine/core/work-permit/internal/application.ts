@@ -125,12 +125,13 @@ export class WorkPermitApplication {
     if (drawer && !isAiPrincipal(principal) && samePerson(drawer, principal)) return 'limit';
     if (!grant || grant === 'limit' || isAiPrincipal(principal) || principal.id !== grant.grantedBy.id || principal.issuer !== grant.grantedBy.issuer || principal.subject !== grant.grantedBy.subject) return 'grant-invalid';
     const now = await this.ports.conditions();
-    if (!now.permitEpoch || grant.permit.epoch !== now.permitEpoch || grant.standing && grant.standing.epoch !== now.permitEpoch) return 'restored';
     // The sealed classes bound the permit; a later setting or registry can only narrow it (owner 375).
     if (!permitClassesCovered(grant.permit, run.graph, now)) return 'off';
     if (!now.targetAllowed(grant.permit.target.id)) return 'target';
     if (run.cancelRequested || readRunHold(run.state)) return 'job-stopped';
     const { standing } = grant;
+    // After the stop: a stopped or held job asks its person nothing, whichever permits have ended.
+    if (!now.permitEpoch || grant.permit.epoch !== now.permitEpoch || standing && standing.epoch !== now.permitEpoch) return 'restored';
     const withdrawn = this.ports.audit.load(scopeId, withdrawalId(scopeId, runId));
     // The plan card's "ask me at each delivery" is sealed before the start itself is decided; a later one took the permit back.
     if (withdrawn) return withdrawn.event.atMs <= (this.ports.loadApproval(scopeId, grant.approvalId)?.decision?.decidedAt ?? -1) ? 'ask-each' : 'withdrawn';

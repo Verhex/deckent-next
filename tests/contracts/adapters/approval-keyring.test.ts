@@ -1,9 +1,9 @@
 import { it, expect } from 'vitest';
-import { mkdtemp, rm, chmod, link, symlink, lstat, writeFile, readFile } from 'node:fs/promises';
+import { mkdtemp, rm, chmod, link, symlink, lstat, writeFile, readFile, rename } from 'node:fs/promises';
 import { withConfigWriteLock } from '../../../src/platform/core/config/index.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { derivePrefixCacheSalt, ensureLocalPrefixCacheSaltKey, localPermitEpoch, localPrefixCacheSalt, openLocalIntegrityAuthority, PERMIT_EPOCH_FILE, PREFIX_CACHE_SALT_KEY_FILE } from '../../../src/adapters/core/local-keyring/index.js';
+import { derivePrefixCacheSalt, ensureLocalPrefixCacheSaltKey, localPermitEpoch, localPrefixCacheSalt, openLocalIntegrityAuthority, PERMIT_EPOCH_DIRECTORY, PERMIT_EPOCH_FILE, PREFIX_CACHE_SALT_KEY_FILE, renewLocalPermitEpoch } from '../../../src/adapters/core/local-keyring/index.js';
 import { resolveProductLayout, productResourcePath } from '../../../src/platform/core/host/index.js';
 import { constantTimeDigestEqual, createHmacIntegrity } from '../../../src/platform/core/integrity/index.js';
 import { encodeCommandProjection } from '../../../src/domain/core/command/index.js';
@@ -107,12 +107,15 @@ it.skipIf(process.platform === 'win32')('requires POSIX private keyring; keeps t
   } finally { await rm(root, { recursive: true, force: true }); await rm(other, { recursive: true, force: true }); }
 });
 it.skipIf(process.platform === 'win32')('requires POSIX private keyring; the permit epoch is made once, stays the same, and is null whenever it cannot be read', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'deckent-epoch-')), layout = resolveProductLayout({ projectRoot: root }), path = join(productResourcePath(layout, 'approvals'), PERMIT_EPOCH_FILE);
+  const root = await mkdtemp(join(tmpdir(), 'deckent-epoch-')), layout = resolveProductLayout({ projectRoot: root }), folder = join(productResourcePath(layout, 'approvals'), PERMIT_EPOCH_DIRECTORY), path = join(folder, PERMIT_EPOCH_FILE);
   try {
-    expect(await localPermitEpoch(layout, 'authority.key')).toBeNull(); await expect(lstat(path)).rejects.toMatchObject({ code: 'ENOENT' }); // reading makes none
-    const made = await localPermitEpoch(layout, 'authority.key', true); expect(made).toMatch(/^[a-f0-9]{64}$/u); expect(made).not.toBe((await readFile(path)).toString('hex')); // the records hold a digest, never the bytes
-    for (const create of [true, false]) expect(await localPermitEpoch(layout, 'authority.key', create)).toBe(made);
-    expect(await localPermitEpoch(layout, PERMIT_EPOCH_FILE)).toBeNull(); await expect(localPermitEpoch(layout, PERMIT_EPOCH_FILE, true)).rejects.toMatchObject({ code: 'INTEGRITY_KEY_UNAVAILABLE' });
-    await chmod(path, 0o644); expect(await localPermitEpoch(layout, 'authority.key')).toBeNull(); await expect(localPermitEpoch(layout, 'authority.key', true)).rejects.toMatchObject({ code: 'INTEGRITY_KEY_UNAVAILABLE' });
+    expect(await localPermitEpoch(layout)).toBeNull(); await expect(lstat(path)).rejects.toMatchObject({ code: 'ENOENT' }); // reading makes none
+    const firsts = await Promise.all(Array.from({ length: 4 }, () => localPermitEpoch(layout, true))), made = firsts[0]; expect(new Set(firsts).size).toBe(1); // first makers at the same moment meet in one epoch
+    expect((await lstat(folder)).mode & 0o777).toBe(0o700); expect((await lstat(path)).mode & 0o777).toBe(0o600); expect(made).toMatch(/^[a-f0-9]{64}$/u); expect(made).not.toBe((await readFile(path)).toString('hex')); // the records hold a digest, never the bytes
+    for (const create of [true, false]) expect(await localPermitEpoch(layout, create)).toBe(made);
+    await chmod(path, 0o644); expect(await localPermitEpoch(layout)).toBeNull(); await expect(localPermitEpoch(layout, true)).rejects.toMatchObject({ code: 'INTEGRITY_KEY_UNAVAILABLE' });
+    await chmod(path, 0o600); await chmod(folder, 0o755); expect(await localPermitEpoch(layout)).toBeNull(); await chmod(folder, 0o700); expect(await localPermitEpoch(layout)).toBe(made);
+    await rename(folder, folder + '-aside'); await symlink(folder + '-aside', folder); expect(await localPermitEpoch(layout)).toBeNull(); // never through a link
+    await expect(localPermitEpoch(layout, true)).rejects.toMatchObject({ code: 'INTEGRITY_KEY_UNAVAILABLE' }); await expect(renewLocalPermitEpoch(layout)).rejects.toBeTruthy();
   } finally { await rm(root, { recursive: true, force: true }); }
 });

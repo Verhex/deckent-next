@@ -109,7 +109,7 @@ describe.skipIf(process.platform !== 'linux' || !process.env['DECKENT_TEST_DOCKE
   it.each(['the job permit of the plan card', 'the start limit'] as const)('backup, take back, restore over the same folder (waiting delivery from %s): no job starts and nothing is delivered by itself, not even after the settings go off and on; a new limit works and a service restart keeps it', async source => {
     const f = await installation(), phrase = 'CANARY-start-limit', set = join(f.root, 'set'), command = { schemaVersion: 1, scopeId: SCOPE } as const, yes = { attest: async () => true }, limit = async () => (await inspectConfiguredStartPermit(f.project, SCOPE, f.options)).status!;
     const drawIt = async () => { const draw = f.command(...DRAW, '--delivery'); await draw.shows('Let jobs start without asking you'); await draw.shows('- jobs'); await draw.type('y'); await draw.shows('The limit is drawn.'); };
-    const epoch = () => localPermitEpoch(f.layout, 'authority.key'), waiting = (runId: string) => until(f.tickets, rows => rows.some(row => row.identity.runId === runId && row.state === 'awaiting-confirmation'), `${runId} waits`, f.notes);
+    const epoch = () => localPermitEpoch(f.layout), waiting = (runId: string) => until(f.tickets, rows => rows.some(row => row.identity.runId === runId && row.state === 'awaiting-confirmation'), `${runId} waits`, f.notes);
     let stop = await f.start(); await drawIt(); const held = source === 'the start limit' ? 'm1' : 'r1';
     if (held === 'm1') { const open = await f.terminal(BEAT); await until(f.head, head => head !== f.base, 'r1 is delivered', f.notes); await open.close(); } // the same way in delivers by itself before the backup
     expect((await f.propose(1)).proposal.status).toBe('accepted'); await waiting(held); await until(() => f.run('m1'), run => run?.state.kind === 'terminal', 'm1 ends', f.notes); await stop();
@@ -132,7 +132,7 @@ describe.skipIf(process.platform !== 'linux' || !process.env['DECKENT_TEST_DOCKE
   });
 
   it('the data folder put back by hand from an older copy, without its identity folder: the new identity starts and delivers nothing by itself', async () => {
-    const f = await installation(), stop = await f.start(), yes = { attest: async () => true }, aside = `${f.data}-aside`, identity = productResourcePath(f.layout, 'installationIdentity'), epoch = () => localPermitEpoch(f.layout, 'authority.key');
+    const f = await installation(), stop = await f.start(), yes = { attest: async () => true }, aside = `${f.data}-aside`, identity = productResourcePath(f.layout, 'installationIdentity'), epoch = () => localPermitEpoch(f.layout);
     const ask = { workClasses: ['small', 'feature'], maxJobs: 3, maxJobsPerDay: 3, maxJobsAtOnce: 3, tasksPerJob: 1, paths: ['jobs'], until: until_, timeZone: 'UTC', delivery: true }, shown = await previewConfiguredStartPermit(f.project, { scopeId: SCOPE, ask }, f.options, yes);
     await drawConfiguredStartPermit(f.project, { scopeId: SCOPE, ask, shown }, f.options, yes); await until(f.tickets, rows => rows.some(row => row.state === 'awaiting-confirmation'), 'r1 waits', f.notes); await stop();
     await cp(f.data, aside, { recursive: true }); const head = await f.head(), old = await epoch(), id = async () => JSON.parse(await readFile(join(identity, 'identity.json'), 'utf8')).installationId as string, first = await id();
@@ -156,7 +156,7 @@ describe.skipIf(process.platform !== 'linux' || !process.env['DECKENT_TEST_DOCKE
       await withdrawConfiguredStartPermit(f.project, { scopeId: SCOPE, shown: (await inspectConfiguredStartPermit(f.project, SCOPE, f.options)).status!.permit }, f.options, yes);
       await executeBackup(f.project, { ...command, action: 'restore', set, target: copy, confirmTarget: copy }, phrase, f.options);
     }
-    const layout = (await loadConfig(copy, { ...f.options, heal: false })).productLayout, epoch = () => localPermitEpoch(layout, 'authority.key'), brought = await epoch(); expect(brought === await localPermitEpoch(f.layout, 'authority.key')).toBe(way === 'a folder copied by hand');
+    const layout = (await loadConfig(copy, { ...f.options, heal: false })).productLayout, epoch = () => localPermitEpoch(layout), brought = await epoch(); expect(brought === await localPermitEpoch(f.layout)).toBe(way === 'a folder copied by hand');
     const identity = livePty([process.execPath, resolve('dist/composition/core/cli/internal/entry.js'), 'init', 'identity', `--${choice}`, '--lang', 'en'], copy, { ...f.options.env, TERM: 'xterm-256color' });
     await identity.shows('Current installationId'); await identity.shows('earlier automatic start and delivery permits are closed'); await identity.close(); clearConfigCache();
     const settled = await epoch(); expect(settled).toMatch(/^[a-f0-9]{64}$/u); expect(settled).not.toBe(brought);
