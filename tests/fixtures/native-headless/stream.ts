@@ -1,5 +1,5 @@
 // Neutral stream-json lines with the shapes measured in HEADLESS-0 (2026-10-23): no real model id, path, account or plugin source.
-import { chmod, writeFile } from 'node:fs/promises';
+import { chmod, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import registry from '../../../assets/native-coding/commands.json' with { type: 'json' };
 
@@ -140,6 +140,7 @@ const chunks = []; process.stdin.on('data', chunk => chunks.push(chunk)); proces
   }
 });
 `;
-  await writeFile(path, script, { mode: 0o700 }); await chmod(path, 0o700);
+  // A test may replace the CLI while an earlier run of it still executes: a new file is moved into place, because Linux refuses to write a running one (ETXTBSY).
+  const next = `${path}.next`; await writeFile(next, script, { mode: 0o700 }); await chmod(next, 0o700); await rename(next, path);
   return path;
 }
