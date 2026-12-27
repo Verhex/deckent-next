@@ -26,10 +26,12 @@ export class LayoutError extends CodedError {
   constructor(override readonly code: 'LAYOUT_VERSION_UNSUPPORTED' | 'LAYOUT_ROOT_INVALID' | 'LAYOUT_RESOURCE_INVALID' | 'LAYOUT_RESOURCE_UNKNOWN' | 'LAYOUT_PATH_UNEXPRESSIBLE') { super(code); }
 }
 const hasControl = (value: string) => [...value].some(char => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127);
+/** The folder of the permit epoch, under `approvals`. No configured resource may name it: it would be overwritten there, or carried into a backup. */
+export const PERMIT_EPOCH_DIRECTORY = '.permit-epoch';
 const isFixedResource = (resource: string) => registry.fixedResources.includes(resource);
 function relativeResource(value: unknown): asserts value is string {
   if (typeof value !== 'string' || !value || value.includes('\\') || value.includes(':') || hasControl(value) || /[<>|?*]/.test(value)
-    || value.split('/').some(segment => !segment || segment === '.' || segment === '..' || /[. ]$/.test(segment)
+    || value.split('/').some(segment => !segment || segment === '.' || segment === '..' || segment.toLowerCase() === PERMIT_EPOCH_DIRECTORY || /[. ]$/.test(segment)
       || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(segment))) throw new LayoutError('LAYOUT_RESOURCE_INVALID');
 }
 /** Pure location resolution: no mkdir, migration, environment reads or implicit cwd. */

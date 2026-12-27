@@ -4,8 +4,9 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SqliteTargetQueue, openSqliteAttemptStore, openSqliteRunProposalStore } from '#adapters/index.js';
 import { createProviderSpendAccount, createProviderSpendCheckpoint, ApprovalApplication, RunAdmissionApplication, RunProposalApplication, WorkPermitApplication, admitDecided, approvalRequestDigest, assertStartPermitDrawable, composeRunWorkPermit, composeStartPermitTerms, drawStartPermit, loadStartPermit,
-  sealApproval, startPermitStatus, verifyApproval, withdrawStartPermit, withdrawWorkPermit, witnessedPersonDecision, type StartPermit, type StartPermitAsk, type WorkPermitConditions } from '#engine/index.js';
-import { approvalDecisionClass, approvalRecordSchema, mcpPrincipalRef, resolvePolicyBindings, standingDecision, type ApprovalRecord, type RunProposal, type VerifiedPrincipal } from '#domain/index.js';
+  sealApproval, workspacePatchChangeFacts, startPermitStatus, verifyApproval, withdrawStartPermit, withdrawWorkPermit, witnessedPersonDecision, type StartPermit, type StartPermitAsk, type WorkPermitConditions } from '#engine/index.js';
+import { auditEventSchema, encodeCommandProjection, approvalDecisionClass, approvalRecordSchema, mcpPrincipalRef, resolvePolicyBindings, standingDecision, type ApprovalRecord, type RunProposal, type VerifiedPrincipal } from '#domain/index.js';
+import { sha256 } from '#platform/index.js';
 import { fitStartPermit, workClassRegistryDigest } from '#engine/core/work-permit/index.js';
 import { fixtureExecution } from '../support/execution-registry.js';
 import { fixtureRunAuthority } from '../support/run-authority.js';
@@ -15,7 +16,7 @@ const person: VerifiedPrincipal = { id: 'owner', issuer: 'local-test', subject: 
 const ai: VerifiedPrincipal = { ...person, ...mcpPrincipalRef(person), id: 'mcp', assurance: 'workload-verified' };
 const DAY = 86_400_000, START = Date.parse('2027-01-04T10:00:00Z'), ref = 'refs/heads/dogfood/adopted';
 const setting = { schemaVersion: 1, enabled: true, validityMs: 60_000, coveredClasses: 'small-and-feature' } as const;
-const limit = (over: Partial<StartPermitAsk> = {}): StartPermitAsk => ({ workClasses: ['small', 'feature'], maxJobs: 5, maxJobsPerDay: 5, maxJobsAtOnce: 5, tasksPerJob: 2, until: '2027-01-10', timeZone: 'Europe/Istanbul', delivery: false, ...over });
+const limit = (over: Partial<StartPermitAsk> = {}): StartPermitAsk => ({ workClasses: ['small', 'feature'], maxJobs: 5, maxJobsPerDay: 5, maxJobsAtOnce: 5, tasksPerJob: 2, paths: ['src'], until: '2027-01-10', timeZone: 'Europe/Istanbul', delivery: false, ...over });
 const closers: (() => void)[] = [];
 afterEach(() => { for (const close of closers.splice(0).reverse()) close(); });
 const task = (id: string, workClass = 'small', kind = workClass) => ({ id, kind, workClass, dependencies: [], acceptanceCriteria: ['exit'],
@@ -26,7 +27,7 @@ const packaged = (kind: 'allowed' | 'sealed' | 'declared') => ({ schemaVersion: 
 const BUDGET = createProviderSpendCheckpoint(createProviderSpendAccount({ schemaVersion: 1, scopeId: 's', budgetId: 'b', revision: 1, currency: 'USD', limitMinorUnits: 1000 }), 1, 0);
 async function installation(options: { metered?: boolean; delivery?: boolean; /** The job's worker carries packages a person allowed for reuse, sealed or only declared. */ packages?: 'allowed' | 'sealed' | 'declared' } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'deckent-start-permit-')), path = join(root, 'ledger.db'), sqlite = { busyTimeoutMs: 2000, journalMode: 'wal', durability: 'full' } as const;
-  const state = { now: START, on: { on: true }, origin: 'no-person-witness' as 'person-witnessed' | 'marked-automation' | 'no-person-witness' | undefined, rules: [] as object[], sod: [] as object[], assurance: [] as object[], revision: 1, idle: false, principal: ai, beforeRun: undefined as (() => void) | undefined };
+  const state = { now: START, on: { on: true, epoch: 'e'.repeat(64) as string | null }, origin: 'no-person-witness' as 'person-witnessed' | 'marked-automation' | 'no-person-witness' | undefined, rules: [] as object[], sod: [] as object[], assurance: [] as object[], revision: 1, idle: false, principal: ai, beforeRun: undefined as (() => void) | undefined };
   const all = (id: string, kind: string, effect = 'allow') => ({ id, effect, actions: 'all', scopes: ['s'], principals: 'all', resource: { kind, ids: 'all' } });
   const source = { async load() { return resolvePolicyBindings({ schemaVersion: 2, revision: `p${state.revision}`, restrictions: [], roles: [], separationOfDuties: state.sod, ...(state.assurance.length ? { approvalAssurance: state.assurance } : {}), grants: [{ ...all('run', 'run', 'require-approval'), actions: ['create'] }, { ...all('progress', 'run'), actions: ['inspect', 'reserve', 'cancel'], principals: [ai, person].map(({ issuer, subject }) => ({ issuer, subject })) }, ...(state.idle ? [] : [{ ...all('attempt', 'attempt'), actions: ['execute', 'evaluate', 'read-output', 'recover-output'], principals: [ai, person].map(({ issuer, subject }) => ({ issuer, subject })) }]), all('task', 'task'), all('approve', 'approval'), ...state.rules] }, { schemaVersion: 1, revision: 'b1', bindings: [] }); } };
   const cards: ApprovalRecord[] = [], store = await openSqliteAttemptStore(path, sqlite, { now: () => state.now, timeoutMs: 1000 });
@@ -42,17 +43,17 @@ async function installation(options: { metered?: boolean; delivery?: boolean; /*
       modelUse: { pin: async (execution: unknown) => { state.beforeRun?.(); return execution; }, async recheck() {} } } as never);
     return new RunProposalApplication(approvals, { verify: async () => state.principal }, authority, runs, { registry: undefined, clock: f.clock, loadBudget: async () => options.metered ? BUDGET : null, origin: async () => state.origin,
       classifySpending: async () => ({ semantics: options.metered ? 'admission-check-only' : 'not-metered', digest: 'd'.repeat(64) }), verifySource: async () => {},
-      permit: async (value: RunProposal, binding: never, now: number) => options.delivery ? composeRunWorkPermit({ setting, targetRef: ref, runId: value.runId, graph: value.graph, binding, reattempts: 1, now }) : null } as never);
+      permit: async (value: RunProposal, binding: never, now: number) => options.delivery ? composeRunWorkPermit({ epoch: state.on.epoch, setting, targetRef: ref, runId: value.runId, graph: value.graph, binding, reattempts: 1, now }) : null } as never);
   };
   const app = process_();
   const proposal = (n: number, tasks: readonly ReturnType<typeof task>[] = [task('a')], over: object = {}) => ({ schemaVersion: 1, commandId: `propose-${n}`, proposalId: `plan-${n}`, scopeId: 's', runId: `r${n}`, proposer: { id: state.principal.id, issuer: state.principal.issuer, subject: state.principal.subject },
     source: { kind: 'human' }, budgetCeiling: { currency: 'USD', limitMinorUnits: 0 }, requiredPermissions: [], graph: { schemaVersion: 4, revision: 1, tasks, criterionDefinitions: [{ id: 'exit', version: 1, description: 'Zero exit', evaluator: { id: 'process-exit', version: 1 }, parameters: {} }] }, ...over }) as unknown as RunProposal;
   const propose = async (n: number, tasks?: readonly ReturnType<typeof task>[], over?: object) => (await app.propose(proposal(n, tasks, over))).proposal;
   const drawing = async (ask: Partial<StartPermitAsk> = {}, by = person) => ({ scopeId: 's', principal: by, policyRevision: 'p1', atMs: state.now, enabled: state.on.on, policy: await source.load() as never,
-    terms: composeStartPermitTerms(limit(ask), { setting, targetRef: ref, reattempts: 1 }) });
+    terms: composeStartPermitTerms(limit(ask), { epoch: state.on.epoch!, setting, targetRef: ref, reattempts: 1 }) });
   const draw = async (ask?: Partial<StartPermitAsk>, by?: VerifiedPrincipal) => drawStartPermit(f.audit, await drawing(ask, by));
   const withdraw = (by = person, shown: Pick<StartPermit, 'permitId' | 'digest'> = status()?.permit ?? { permitId: '0'.repeat(64), digest: '0'.repeat(64) }) => withdrawStartPermit(f.audit, { scopeId: 's', principal: by, policyRevision: 'p1', atMs: state.now, shown });
-  const card = (n: number) => f.approvals.findRunCreate('s', `propose-${n}`)!, status = () => startPermitStatus(f.audit, (scope, id) => f.approvals.standingStarts(scope, id), 's', state.now)!;
+  const card = (n: number) => f.approvals.findRunCreate('s', `propose-${n}`)!, status = () => startPermitStatus(f.audit, (scope, id) => f.approvals.standingStarts(scope, id), 's', state.now, state.on.epoch)!;
   const count = (table: string) => Number(f.db.prepare(`SELECT count(*) AS n FROM ${table}`).get()!.n);
   const sessions = { verifySession: async () => ({ principal: person, session: { schemaVersion: 1, sessionId: 'human', authorityRef: 'verified-test-authority', kind: 'os-user', principalRef: { id: person.id, issuer: person.issuer, subject: person.subject }, scopeIds: ['s'], authenticatedAt: 0, expiresAt: START + 9 * DAY } }), isSessionActive: async () => true, revoke: async () => {} };
   const decide = async (n: number) => new ApprovalApplication(f.approvals, { verify: async () => person }, sessions as never, source as never, f.integrity, f.clock, 'local-terminal-card', 100, undefined, undefined, { interactive: async () => true })
@@ -109,7 +110,7 @@ describe('outside the limit every job gets the ordinary card', () => {
     const f = await installation(), policy = await f.source.load(), registry = { schemaVersion: 2, revision: 'kinds', classes: [], bindings: [{ kind: 'claude-coding', classId: 'feature' }] } as const;
     const job = (digest: string) => ({ runId: 'r', graph: { tasks: [task('a', 'small', 'claude-coding')] }, principal: ai, policy, asked: false, unresolved: false, sealedInputs: false, agentsChanged: false,
       proposal: { admission: { budgetSemantics: 'not-metered', registryDigest: digest } } }) as never;
-    const before = await f.draw({ workClasses: ['small'] }), now = { atMs: f.state.now, withdrawn: false, starts: [], registry };
+    const before = await f.draw({ workClasses: ['small'] }), now = { atMs: f.state.now, epoch: f.state.on.epoch, withdrawn: false, starts: [], registry };
     expect(fitStartPermit(before, job(before.registryDigest), now)).toBe('registry');
     const digest = workClassRegistryDigest(registry); expect(digest).not.toBe(before.registryDigest);
     expect(fitStartPermit({ ...before, registryDigest: digest }, job(digest), now)).toBe('class');
@@ -224,8 +225,56 @@ it('no reader but a Run start accepts the record, and a changed one is no record
   f.db.prepare('UPDATE approvals SET snapshot=? WHERE approval_id=?').run(JSON.stringify(forged), record.request.approvalId); await expect(f.propose(1)).rejects.toMatchObject({ code: 'RUN_PROPOSAL_COMMAND_CONFLICT' });
 });
 
+describe('the folders the person drew', () => {
+  const at = (id: string, ...paths: string[]) => ({ ...task(id), workInput: { ...task(id).workInput, scope: { paths } } });
+  it.each<[string, ReturnType<typeof task>[]]>([['a plan that also names another folder', [at('a', 'src/ui/a.ts'), at('b', 'docs/b.md')]], ['one part with a place outside beside one inside', [at('a', 'src/ui/**', 'src/app.ts')]], ['a folder that only begins with the same letters', [at('a', 'src/ui2/**')]],
+    ['a pattern wider than the folder', [at('a', 'src/**')]], ['a pattern that is only partly inside', [at('a', 'src/ui*/x.ts')]], ['a pattern that starts anywhere', [at('a', '**/ui/x.ts')]], ['the folder name as a file', [at('a', 'src/ui')]], ['other letters', [at('a', 'src/UI/x.ts')]]])('%s asks, and the card says why', async (_name, tasks) => {
+    const f = await installation(); await f.draw({ paths: ['src/ui'] }); expect((await f.propose(1, tasks)).status).toBe('pending'); expect(f.count('runs')).toBe(0); expect(f.card(1).request.summary).toContain('a part of it names a place outside the folders of the limit');
+  });
+  it('a job inside starts, also over two folders; the sealed list is whole, sorted and without repeats', async () => {
+    const f = await installation(), drawn = await f.draw({ paths: ['tests/ui', 'src/ui/', 'src/ui'] }); expect(drawn.folders).toEqual({ matcher: 1, paths: ['src/ui', 'tests/ui'] }); expect(f.status().permit.folders).toEqual(drawn.folders);
+    expect((await f.propose(1, [at('a', 'src/ui/**', 'tests/ui/a.test.ts'), at('b', 'src/ui/deep/*.ts')])).status).toBe('accepted');
+  });
+  it('a part that names no place is not known to stay inside', async () => {
+    const f = await installation(), permit = await f.draw(); await f.propose(1); const run = (await f.store.loadRun('s', 'r1'))!, job = { runId: 'r2', graph: { ...run.graph, tasks: [{ ...run.graph.tasks[0]!, workInput: undefined }] }, proposal: run.proposal!, principal: ai, policy: await f.source.load(), asked: false, unresolved: false, sealedInputs: false, agentsChanged: false };
+    const now = { atMs: f.state.now, epoch: f.state.on.epoch, withdrawn: false, starts: [] }; expect(fitStartPermit(permit, job as never, now)).toBe('outside'); expect(fitStartPermit(permit, { ...job, graph: { ...run.graph, tasks: [at('a', 'src/../docs/x.md')] } } as never, now)).toBe('outside'); expect(fitStartPermit(permit, { ...job, graph: run.graph } as never, now)).toBeNull();
+  });
+  it.each(['/etc', '..', 'src/../etc', '.', './src', '', '/', 'src//ui', 'src/**', 'src/u?', 'src/{a,b}', 'src/[ab]', '!src', '~/x', 'C:/x', 'src\\ui', 'src/\u202eiu', `src/${'x'.repeat(160)}`])('%j is no folder to draw', async path => {
+    const f = await installation(); await expect(f.draw({ paths: ['src', path] })).rejects.toMatchObject({ code: 'START_PERMIT_REFUSED', message: expect.stringMatching(/1 to 12 folders .*--path.*at most 160 characters/u) }); expect(f.count('audit_events')).toBe(0);
+  });
+  it('no folder, or more than the card holds, draws no limit; a list changed after the card is refused as well', async () => {
+    const f = await installation(); for (const paths of [[], Array.from({ length: 13 }, (_, n) => `src/${n}`)]) await expect(f.draw({ paths })).rejects.toMatchObject({ code: 'START_PERMIT_REFUSED' });
+    const input = await f.drawing(); for (const paths of [['src', '../x'], []]) expect(() => drawStartPermit(f.audit, { ...input, terms: { ...input.terms, folders: { matcher: 1, paths } } })).toThrow(expect.objectContaining({ code: 'START_PERMIT_REFUSED' }) as never); expect(f.count('audit_events')).toBe(0);
+  });
+});
+
+describe('a new permit epoch, as every restore from a backup leaves', () => {
+  it('ends the limit for good, says why, and does not stand in the way of a new one', async () => {
+    const f = await installation(), first = await f.draw(); expect((await f.propose(1)).status).toBe('accepted');
+    f.state.on.epoch = 'a'.repeat(64); expect(f.status()).toMatchObject({ state: 'restored', permit: { permitId: first.permitId } });
+    expect((await f.propose(2)).status).toBe('pending'); expect(f.card(2).request.summary).toContain('deckent was restored from a backup, or its identity was settled in a moved or copied folder, after the limit was drawn');
+    f.state.on.on = false; await f.propose(3); f.state.on.on = true; expect((await f.propose(4)).status).toBe('pending'); expect(f.count('runs')).toBe(1); // off and on again revives nothing
+    expect((await f.draw()).epoch).toBe('a'.repeat(64)); expect((await f.propose(5)).status).toBe('accepted'); expect((await f.propose(2)).status).toBe('pending');
+    f.state.on.epoch = null; expect((await f.propose(6)).status).toBe('pending'); // unreadable is never the same
+  });
+  it('a start already allowed by the old limit, whose Run was not written, asks', async () => {
+    const f = await installation(); await f.draw(); vi.spyOn(f.store, 'createRun').mockRejectedValueOnce(Object.assign(new Error('disk'), { code: 'ATTEMPT_STORE_BUSY' })); await expect(f.propose(1)).rejects.toThrow(); expect(standingDecision(f.card(1).decision)).not.toBeNull();
+    f.state.on.epoch = 'a'.repeat(64); expect((await f.propose(1)).status).toBe('pending'); expect(f.count('runs')).toBe(0); expect(f.card(1).status).toBe('pending');
+  });
+  it('a limit of the older record shape stays readable with the same digest, carries nothing and lets a new one be drawn', async () => {
+    const f = await installation({ delivery: true }), { terms } = await f.drawing({ delivery: true }), { epoch: _epoch, folders: _folders, ...old } = terms; void _epoch; void _folders;
+    const permitId = sha256(encodeCommandProjection('standing-permit-id:1', { scopeId: 's', ordinal: 1 })), subject = { ...old, kind: 'work-permit-granted', permitId, witness: 'interactive-terminal', grantedBy: { id: person.id, issuer: person.issuer, subject: person.subject } };
+    const event = { schemaVersion: 1, eventId: `permit-granted:${permitId}`, scopeId: 's', principal: { issuer: person.issuer, subject: person.subject }, policyRevision: 'p1', atMs: START, subject }; f.audit.record(event as never);
+    expect(loadStartPermit(f.audit, 's', permitId)!.digest).toBe(sha256(encodeCommandProjection('standing-permit:1', { scopeId: 's', subject: subject as never })));
+    expect(f.status().state).toBe('no-folders'); expect((await f.propose(1)).status).toBe('pending'); expect(f.card(1).request.summary).toContain('drawn by an older version and names no folders'); expect((await f.draw()).permitId).not.toBe(permitId);
+    // The version names the shape, and half a bound is no record.
+    for (const bad of [{ ...event, schemaVersion: 4 }, { ...event, schemaVersion: 4, subject: { ...subject, epoch: terms.epoch } }, { ...event, subject: { ...subject, epoch: terms.epoch, folders: terms.folders } }]) expect(auditEventSchema.safeParse(bad).success).toBe(false);
+    expect(auditEventSchema.safeParse({ ...event, schemaVersion: 4, subject: { ...subject, epoch: terms.epoch, folders: terms.folders } }).success).toBe(true);
+  });
+});
+
 describe('deliveries of a job the limit started', () => {
-  const conditions = (over: Partial<WorkPermitConditions> = {}) => async () => ({ workClasses: ['small', 'feature'], alwaysAskPaths: [], limits: { maxFiles: 10, maxLines: 300, maxBytes: 1_000_000 }, targetAllowed: () => true, policy: { schemaVersion: 1, revision: 'p1', restrictions: [], grants: [] } as never, ...over });
+  const conditions = (over: Partial<WorkPermitConditions> = {}) => async () => ({ permitEpoch: 'e'.repeat(64), workClasses: ['small', 'feature'], alwaysAskPaths: [], limits: { maxFiles: 10, maxLines: 300, maxBytes: 1_000_000 }, targetAllowed: () => true, policy: { schemaVersion: 1, revision: 'p1', restrictions: [], grants: [] } as never, ...over });
   const deliveries = (f: Awaited<ReturnType<typeof installation>>, over?: Partial<WorkPermitConditions>) => new WorkPermitApplication({ visible: async () => true, requeueMax: 0, integrity: f.integrity, audit: f.audit, now: () => f.state.now, conditions: conditions(over), loadRun: (scope, run) => f.store.loadRun(scope, run),
     tickets: () => [], loadApproval: (scope, id) => f.approvals.load(scope, id), summarize: async () => null });
   it('stand on the person who drew it, only inside the delivery terms they saw, and end with it', async () => {
@@ -236,7 +285,19 @@ describe('deliveries of a job the limit started', () => {
     expect(await active(deliveries(f, { alwaysAskPaths: ['secret/**'] }))).toBe('rule-changed');
     expect(await active(deliveries(f, { policy: { schemaVersion: 1, revision: 'p2', restrictions: [], grants: [{ id: 'no', effect: 'deny', actions: ['use'], scopes: ['s'], principals: 'all', resource: { kind: 'work-permit', ids: [f.status().permit.permitId] } }] } as never }))).toBe('policy');
     expect(new SqliteTargetQueue(f.db).intentRuns(5)).toEqual([{ scopeId: 's', runId: 'r1', grantedBy: { id: 'owner', issuer: person.issuer, subject: person.subject } }]); // the pass acts as the person, never as the system
+    expect(await active(deliveries(f, { permitEpoch: 'a'.repeat(64) }))).toBe('restored'); expect(await active(deliveries(f, { permitEpoch: null }))).toBe('restored');
     f.withdraw(); expect(await active()).toBe('withdrawn');
+  });
+  it('hold a real patch to the folders as well: every changed file, both ends of a rename', async () => {
+    const f = await installation({ delivery: true }); await f.draw({ delivery: true, paths: ['src/a'] }); expect((await f.propose(1)).status).toBe('accepted'); const run = (await f.store.loadRun('s', 'r1'))!, base = conditions();
+    const reason = async (...changedPaths: string[]) => { const app = new WorkPermitApplication({ visible: async () => true, requeueMax: 0, integrity: f.integrity, audit: f.audit, now: () => f.state.now, conditions: base, loadRun: async () => run, tickets: () => [], loadApproval: (scope, id) => f.approvals.load(scope, id),
+      // The summary itself says that everything stayed in the plan: only the folders are left to refuse.
+      summarize: async () => ({ summary: null as never, changedPaths, changedBytes: 1, startsProven: true }) });
+      return app.assert({ revision: 1, candidate: {}, verification: {}, request: { commandId: 'c', operation: 'delivery', identity: { scopeId: 's', runId: 'r1', taskId: 'a' }, target: { target: { kind: 'git-ref', id: ref } }, delegation: { intentRef: { runId: 'r1', digest: run.proposal!.digest } } } } as never, person).then(() => null, (error: { params?: { reason?: string } }) => error.params?.reason); };
+    expect(await reason('src/a/x.ts')).toBe('unreadable'); // past the folders, at the summary this test leaves out
+    for (const paths of [['docs/x.md'], ['src/a/x.ts', 'src/b/x.ts'], ['src/ab/x.ts']]) expect(await reason(...paths)).toBe('scope');
+    const row = (path: string, before: string | null, after: string | null) => ({ path, before: before === null ? null : { mode: '100644', text: before, digest: 'x' }, after: after === null ? null : { mode: '100644', text: after, digest: 'x' } });
+    for (const [from, to] of [['docs/x.md', 'src/a/x.md'], ['src/a/x.md', 'docs/x.md']] as const) expect(await reason(...workspacePatchChangeFacts({ changes: [row(from, 'a', null), row(to, null, 'a')] } as never, { status: 'in-scope', declared: [], outOfScope: [] } as never).paths)).toBe('scope');
   });
   it.each([[-1, 'ask-each'], [1, 'withdrawn']] as const)('a job set to ask before its start was decided says so, one taken back later says that (%i ms), and the limit taken back changes neither', async (offset, reason) => {
     const f = await installation({ delivery: true }); await f.draw({ delivery: true }); f.state.now += 10; await f.propose(1); const run = (await f.store.loadRun('s', 'r1'))!, app = deliveries(f), decided = standingDecision(f.card(1).decision)!.decidedAt;

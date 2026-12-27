@@ -9,7 +9,7 @@ export type PermitDeliveryPort = (query: QueueQuery) => Promise<TargetBatchExecu
 export type PermitListener = (text: string | null, part?: Pick<DeliveryTarget, 'scopeId' | 'runId' | 'taskId'>, waits?: string | null) => void;
 /** The holds that name a question of this person: the service gives them only after it verified that the permit is theirs, and only the answer to its card ends them.
  * Every other one stays silent: no proof of whose it is (`unreadable`, `off`, none given, one added later), or the permit may deliver the part again by itself (`job-stopped`; a setting, policy or rule put back: `target`, `policy`, `rule`, `rule-changed`). */
-const THEIRS: readonly unknown[] = ['withdrawn', 'ask-each', 'expired', 'task', 'refused', 'predecessor', 'size', 'scope', 'sensitive'];
+const THEIRS: readonly unknown[] = ['withdrawn', 'ask-each', 'expired', 'restored', 'task', 'refused', 'predecessor', 'size', 'scope', 'sensitive'];
 type Row = Awaited<ReturnType<QueueReadClient['listTargetQueue']>>['records'][number];
 /** Owner 373, slice 1: while a person's terminal is open it asks the service, one ticket per beat, to deliver what the person's job permit covers. It
  * decides nothing: the service refuses anything outside the permit (`WORK_PERMIT_HOLD`) and that ticket keeps its card; it is asked for again after a growing pause, because a job on hold or an unreadable condition passes. Until a permit can exist here

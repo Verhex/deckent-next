@@ -139,6 +139,7 @@
   "terminal.permit.held.rule": "kanıtı izin kuralını karşılamıyor.",
   "terminal.permit.held.withdrawn": "izni geri aldınız.",
   "terminal.permit.held.expired": "iznin süresi bitti.",
+  "terminal.permit.held.restored": "izin yedekten dönüşten, taşımadan ya da kopyalamadan önce ya da eski bir sürümle verilmiş; artık geçerli değil.",
   "terminal.permit.held.ended": "teslim bileti durdu ya da hiç hazırlanamadı. Tabanı değiştiyse bu işi /do ile yeniden isteyin.",
   "terminal.permit.held.predecessor": "dayandığı parça henüz dala girmedi.",
   "terminal.permit.held.stopped": "iş durduruldu ya da bekletiliyor.",

@@ -11,6 +11,9 @@ const shown = (raw: string, max: number, known?: KnownSecretSnapshot): string =>
 const targetName = (permit: Pick<RunWorkPermit, 'target'>) => permit.target.id.replace(/^refs\/heads\//u, '');
 /** Whether the plan card names the target whole. If not, there is no permit. */
 export const permitTargetFitsCard = (permit: Pick<RunWorkPermit, 'target'>, known?: KnownSecretSnapshot): boolean => shown(targetName(permit), limits.targetChars, known) === targetName(permit) && !/[\p{Cc}\p{Cf}]/u.test(targetName(permit));
+/** Whether a card names this path whole: uncut, unredacted and without an invisible character. */
+export const pathFitsCard = (path: string, known?: KnownSecretSnapshot): boolean => shown(path, limits.pathChars, known) === path && !/[\p{Cc}\p{Cf}]/u.test(path);
+export const cardPathLimits = Object.freeze({ paths: limits.paths, pathChars: limits.pathChars });
 const permitPaths = ({ graph, permit }: PermitCard) => [...new Set(graph.tasks.filter(task => permit.tasks.includes(task.id)).flatMap(task => task.workInput?.scope.paths ?? []))].sort();
 
 /** The sealed package list a worker profile carries (one or none); the plan card names it. */
@@ -22,7 +25,7 @@ export function sealedPackages(profile: Pick<ExecutionProfileDefinition, 'adapte
  * packages). If not, there is no permit. */
 export function permitFitsCard(card: PermitCard, packages: boolean, known?: KnownSecretSnapshot): boolean {
   const paths = permitPaths(card), room = packages ? limits.packageCardChars : limits.cardChars;
-  return paths.length <= limits.paths && paths.every(path => shown(path, limits.pathChars, known) === path && !/[\p{Cc}\p{Cf}]/u.test(path))
+  return paths.length <= limits.paths && paths.every(path => pathFitsCard(path, known))
     && (['en', 'tr'] as const).every(locale => permitLines(card, packages, locale, known).join('\n').length < room);
 }
 /** Why the card shows no permit although the setting is on. */

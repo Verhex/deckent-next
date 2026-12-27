@@ -4,20 +4,20 @@ import { ErrorRegistry, sha256, type IntegrityAuthority } from '#platform/index.
 import { partDismissal, type AuditApplication } from '#engine/core/audit/index.js';
 import { AUTONOMY_RULE, autonomyFacts, autonomyRuleDigest, deliverySummaryDigest, evaluateAutonomy, type DeliverySummary } from '#engine/core/delivery-summary/index.js';
 import { sensitivePaths } from '#engine/core/permit-card/index.js';
-import { loadStartPermit, standingRuleDigest, startPermitWithdrawn } from './start-permit.js';
+import { insideFolders, loadStartPermit, standingRuleDigest, startPermitWithdrawn } from './start-permit.js';
 import { patchPredecessors, permitClassesCovered, permitRiskData, readWorkPermitGrant, type WorkPermitGrant, type WorkPermitLimits } from './permit.js';
 
 /** Why a delivery asks its person instead of moving under the permit. `refused` = the person was asked about this part or set it aside; `predecessor` = a part whose change it
  * carries is not on the target; `ended` = its ticket stopped, or never came, and the service will not try again by itself; `sensitive` = the patch touches a place that always asks; `scope` = it changes a file outside the places the plan named;
- * `limit` = the standing limit the job started under does not include this delivery; `ask-each` = on the plan card the person chose to be asked at each delivery; `rule` = another unmet `autonomy@1` condition; `unreadable` = a fact could not be read. */
-export const WORK_PERMIT_HOLD_REASONS = ['no-permit', 'grant-invalid', 'limit', 'off', 'target', 'withdrawn', 'ask-each', 'expired', 'policy', 'job-stopped', 'task', 'refused', 'ended', 'predecessor', 'rule-changed', 'rule', 'size', 'scope', 'sensitive', 'unreadable'] as const;
+ * `restored` = the permit is from before a restore from a backup, or from a version that did not tie it to this installation's epoch; `limit` = the standing limit the job started under does not include this delivery; `ask-each` = on the plan card the person chose to be asked at each delivery; `rule` = another unmet `autonomy@1` condition; `unreadable` = a fact could not be read. */
+export const WORK_PERMIT_HOLD_REASONS = ['no-permit', 'grant-invalid', 'limit', 'restored', 'off', 'target', 'withdrawn', 'ask-each', 'expired', 'policy', 'job-stopped', 'task', 'refused', 'ended', 'predecessor', 'rule-changed', 'rule', 'size', 'scope', 'sensitive', 'unreadable'] as const;
 export type WorkPermitHoldReason = typeof WORK_PERMIT_HOLD_REASONS[number];
 type Withdrawal = Extract<AuditEvent['subject'], { kind: 'work-permit-withdrawn' }>;
 type Refusal = Extract<AuditEvent['subject'], { kind: 'work-permit-refused' }>;
 type Decision = Extract<AuditEvent['subject'], { kind: 'work-permit-decision' }>;
 /** Read again at every check, never cached: the classes the setting covers (none = off), the target's registration and protection, and the policy as they are now. */
 export type WorkPermitConditions = Readonly<{ workClasses: readonly string[]; /** Places this installation added to the shipped always-ask list. */ alwaysAskPaths: readonly string[];
-  registry?: WorkClassRegistry | undefined; /** Null = no part may be delivered. */ limits: WorkPermitLimits | null; targetAllowed(ref: string): boolean; policy: Policy }>;
+  registry?: WorkClassRegistry | undefined; /** Null = no part may be delivered. */ limits: WorkPermitLimits | null; targetAllowed(ref: string): boolean; policy: Policy; /** The installation's permit epoch; null = none can be read, so no permit works. */ permitEpoch: string | null }>;
 export interface WorkPermitPorts {
   readonly integrity: IntegrityAuthority; readonly audit: AuditApplication;
   now(): number;
@@ -42,10 +42,11 @@ type WaitingPart = Ahead & Readonly<{ commandId: string | null; reason: WorkPerm
 type Person = Readonly<{ id: string; issuer: string; subject: string }>;
 const samePerson = (a: Person, b: Person) => a.id === b.id && a.issuer === b.issuer && a.subject === b.subject;
 /** With these the service makes no ticket for the job, and nothing but its person's answer changes that. */
-const NO_TICKET: readonly WorkPermitHoldReason[] = ['limit', 'withdrawn', 'ask-each', 'expired'], /** These pass by themselves, or nothing is known. */ PASSING: readonly WorkPermitHoldReason[] = ['job-stopped', 'unreadable'];
+const NO_TICKET: readonly WorkPermitHoldReason[] = ['limit', 'withdrawn', 'ask-each', 'expired', 'restored'], /** These pass by themselves, or nothing is known. */ PASSING: readonly WorkPermitHoldReason[] = ['job-stopped', 'unreadable'];
 type PartQueue = Readonly<{ /** The queue key of the target a delivery goes to now; null = not known. */ target(): Promise<string | null>; front(record: TargetQueueRecord): Promise<TargetQueueRecord | undefined>; drop(record: TargetQueueRecord): Promise<'dropped' | 'none' | 'started'>; reattempt(record: TargetQueueRecord): Promise<Readonly<{ state: string; runId?: string | undefined; commandId?: string | undefined }> | undefined>; preparing(): boolean }>;
 const acceptedAttempt = (run: RunSnapshot, taskId: string) => run.bindings.filter(row => row.identity.taskId === taskId && row.observedKind === 'exited').at(-1)?.identity;
 const BEFORE_EFFECT = ['queued', 'revalidating', 'verifying', 'awaiting-confirmation'], IN_EFFECT = ['publishing', 'adopting', 'reconciling'];
+const stoppedByItself = (record: TargetQueueRecord) => !!record.request.delegation && queueRequeueCause(record) !== null;
 const adopted = (record: TargetQueueRecord) => record.outcome === 'adopted' || record.outcome === 're-prepared+adopted';
 const decisionId = (scopeId: string, commandId: string, revision: number) => `permit-decision:${sha256(encodeCommandProjection('work-permit-decision:1', { scopeId, commandId, revision }))}`;
 const withdrawalId = (scopeId: string, runId: string) => `permit-withdrawn:${sha256(encodeCommandProjection('work-permit-withdrawn:1', { scopeId, runId }))}`;
@@ -130,6 +131,8 @@ export class WorkPermitApplication {
     if (!now.targetAllowed(grant.permit.target.id)) return 'target';
     if (run.cancelRequested || readRunHold(run.state)) return 'job-stopped';
     const { standing } = grant;
+    // After the stop: a stopped or held job asks its person nothing, whichever permits have ended.
+    if (!now.permitEpoch || grant.permit.epoch !== now.permitEpoch || standing && standing.epoch !== now.permitEpoch) return 'restored';
     const withdrawn = this.ports.audit.load(scopeId, withdrawalId(scopeId, runId));
     // The plan card's "ask me at each delivery" is sealed before the start itself is decided; a later one took the permit back.
     if (withdrawn) return withdrawn.event.atMs <= (this.ports.loadApproval(scopeId, grant.approvalId)?.decision?.decidedAt ?? -1) ? 'ask-each' : 'withdrawn';
@@ -241,11 +244,18 @@ export class WorkPermitApplication {
     for (const { runId } of from.runs.filter(row => row.scopeId === scopeId && samePerson(row.grantedBy, principal))) try {
       const run = await this.ports.loadRun(scopeId, runId), reason = run && await this.ports.visible({ scopeId, runId }, principal) ? await this.active(run, principal) : null;
       if (!run || typeof reason !== 'string' || !NO_TICKET.includes(reason)) continue;
-      const ticketed = new Set(this.ports.tickets(scopeId, runId).map(row => row.request.identity.taskId));
+      // A ticket that stopped before any effect is made again only under the permit; with that ended, its part has none.
+      const last = new Map([...this.ports.tickets(scopeId, runId)].sort((a, b) => a.ordinal - b.ordinal).map(row => [row.request.identity.taskId, row])), ticketed = new Set([...last].filter(([, row]) => !stoppedByItself(row)).map(([taskId]) => taskId));
       for (const { taskId, phase } of run.progress) if (phase === 'accepted' && !ticketed.has(taskId) && acceptedAttempt(run, taskId)
         && run.execution.tasks.find(row => row.taskId === taskId)?.workspaceDelivery !== 'none' && this.partRefused({ scopeId, runId, taskId }) === null) found.push({ scopeId, runId, taskId, commandId: null, reason });
     } catch { continue; } // one unreadable job does not silence the others
     return found;
+  }
+  /** For a ticket's view: it stopped before any effect, and the permit under which the service would make it again has ended, so its next step is its person's. */
+  async ended(record: TargetQueueRecord, principal: VerifiedPrincipal): Promise<boolean> {
+    if (!stoppedByItself(record)) return false;
+    const run = await this.ports.loadRun(record.request.identity.scopeId, record.request.identity.runId), reason = run?.proposal?.permit ? await this.active(run, principal) : null;
+    return typeof reason === 'string' && NO_TICKET.includes(reason);
   }
   private async held(scopeId: string, runId: string, taskId: string, principal: VerifiedPrincipal): Promise<WorkPermitGrant | WorkPermitHoldReason> {
     const run = await this.ports.loadRun(scopeId, runId); return run ? this.covers(run, taskId, principal) : 'unreadable';
@@ -297,6 +307,8 @@ export class WorkPermitApplication {
     const { summary, changedBytes, changedPaths, startsProven } = read;
     if (!startsProven) return 'predecessor'; // delivered once, but the branch does not hold it now
     if (sensitivePaths(changedPaths, alwaysAskPaths).length) return 'sensitive';
+    // The folders the person drew hold for the real patch too, both ends of a rename; the plan named places inside them only.
+    if (grant.standing && !changedPaths.every(path => insideFolders(path, grant.standing!.folders?.paths ?? []))) return 'scope';
     if (!(changedBytes <= permit.maxBytes)) return 'size';
     const evaluation = evaluateAutonomy({ ...autonomyFacts(summary), riskClass: summary.risk.workClass !== null && permit.workClasses.includes(summary.risk.workClass) ? 'small' : 'other' }, AUTONOMY_RULE, risk);
     if (evaluation.verdict !== 'would-deliver') return evaluation.reasons.includes('out-of-scope-changes') ? 'scope' : evaluation.reasons.includes('size-over-bound') ? 'size' : 'rule';

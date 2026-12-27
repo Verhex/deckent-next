@@ -73,10 +73,10 @@ export const directPatchPredecessors = (graph: Pick<TaskGraph, 'tasks'>, taskId:
  * person's own explicit delivery intent, or no part of a covered class with a declared scope whose accepted-patch predecessors are all covered too. A
  * task kind bound to a class the setting does not cover is not covered under another label. 'paths', 'target' = the card cannot state it with every covered path, or the target's name, whole. (The registry refuses to redefine a shipped class, so `feature` cannot be another one.)
  */
-export function composeRunWorkPermit(input: Readonly<{ setting: WorkPermitSetting | undefined; targetRef: string | null; runId: string; graph: TaskGraph; binding: RunProposalBinding; /** `targetQueue.reattempts` */ reattempts: number;
+export function composeRunWorkPermit(input: Readonly<{ setting: WorkPermitSetting | undefined; targetRef: string | null; runId: string; graph: TaskGraph; binding: RunProposalBinding; /** `targetQueue.reattempts` */ reattempts: number; /** The installation's permit epoch now; without one there is no permit. */ epoch: string | null;
   /** A worker profile of this installation carries a sealed package list, which takes room on the card. */ packages?: boolean; registry?: WorkClassRegistry | undefined; known?: KnownSecretSnapshot | undefined; now: number }>): RunWorkPermit | 'paths' | 'target' | null {
   const { setting, targetRef, binding } = input;
-  if (!setting?.enabled || !targetRef || binding.delivery || binding.admission?.budgetSemantics !== 'not-metered') return null;
+  if (!setting?.enabled || !targetRef || !input.epoch || binding.delivery || binding.admission?.budgetSemantics !== 'not-metered') return null;
   const size = permitLimits();
   if (!size) return null;
   const covered = permitWorkClasses(setting), graph = withConflictEdges(input.graph), parts = classifyParts(graph, covered, input.registry).filter(row => !row.gap), tasks = parts.map(row => row.id);
@@ -85,7 +85,7 @@ export function composeRunWorkPermit(input: Readonly<{ setting: WorkPermitSettin
   const workClasses = covered.filter(id => parts.some(row => row.needed![0] === id)), requiredClasses = covered.filter(id => parts.some(row => row.needed!.includes(id)));
   const added = new Set(setting.alwaysAskPaths ?? []).size;
   const permit = runWorkPermitSchema.parse({ ...(added ? { addedPlaces: added } : {}), schemaVersion: 1, kind: 'target-queue', target: { kind: 'git-ref', id: targetRef }, tasks, workClasses, requiredClasses, ...size,
-    reattempts: input.reattempts, rule: { ...AUTONOMY_RULE.rule, digest: autonomyRuleDigest(AUTONOMY_RULE, permitRiskData(workClasses, setting.alwaysAskPaths ?? [])) }, expiresAt: input.now + setting.validityMs });
+    reattempts: input.reattempts, rule: { ...AUTONOMY_RULE.rule, digest: autonomyRuleDigest(AUTONOMY_RULE, permitRiskData(workClasses, setting.alwaysAskPaths ?? [])) }, expiresAt: input.now + setting.validityMs, epoch: input.epoch });
   if (!permitTargetFitsCard(permit, input.known)) return 'target';
   return permitFitsCard({ graph, runId: input.runId, permit }, input.packages === true, input.known) ? permit : 'paths';
 }
