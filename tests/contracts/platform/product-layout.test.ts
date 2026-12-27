@@ -9,6 +9,11 @@ describe('product resource layout', () => {
       for (const resource of Object.keys(layout.resources) as ProductResource[]) expect(productResourcePath(layout, resource)).toMatch(new RegExp(`^${projectRoot}/\\.deckent/`));
     }
   });
+  it('refuses a resource in the folder of the permit epoch, which an identity change overwrites and a backup must not carry', () => {
+    for (const path of ['approvals/.permit-epoch', 'approvals/.permit-epoch/epoch.key', 'approvals/.Permit-Epoch/history'])
+      for (const resource of ['terminalHistory', 'artifacts'] as const) expect(() => resolveProductLayout({ projectRoot: '/p', resources: { [resource]: path } }), path).toThrow('LAYOUT_RESOURCE_INVALID');
+    expect(() => resolveProductLayout({ projectRoot: '/p', resources: { artifacts: 'approvals/permit-epoch' } })).not.toThrow();
+  });
   it('pins immutable revisions and copies configuration before later reloads', () => {
     const resources = { crashes: 'diagnostics/crashes' };
     const first = resolveProductLayout({ projectRoot: '/project', root: '/storage/a', resources });

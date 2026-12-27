@@ -2,7 +2,7 @@ import { constants, type BigIntStats } from 'node:fs';
 import { open, lstat, mkdir, rename, rm } from 'node:fs/promises';
 import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { join } from 'node:path';
-import { ErrorRegistry, inspectProductDirectory, prepareProductDirectory, createHmacIntegrity, PrivateFileError, privateDirectory, privateFile, productResourcePath, sha256, withConfigWriteLock,
+import { ErrorRegistry, inspectProductDirectory, prepareProductDirectory, createHmacIntegrity, PrivateFileError, privateDirectory, privateFile, PERMIT_EPOCH_DIRECTORY, productResourcePath, sha256, withConfigWriteLock,
   type ProductLayout } from '#platform/index.js';
 
 /** Every local key is 256 bit (32 bytes): a versioned cryptographic invariant, not an operational limit or configuration. */
@@ -34,9 +34,10 @@ export async function ensureLocalPrefixCacheSaltKey(layout: ProductLayout): Prom
 }
 
 /** The permit epoch: random bytes in their own folder, in no backup set, replaced by every restore and by `init identity --keep|--new`. No configured key file can have this
- * place: `approvals.keyFile` is one name without a folder and never starts with a dot. A standing start limit and a job's delivery permit are sealed with its digest and work
+ * place: `approvals.keyFile` is one name without a folder and never starts with a dot, and the layout refuses a resource in it. A standing start limit and a job's delivery permit are sealed with its digest and work
  * only while it is still this one, so a restored ledger brings none of them back to life. A service restart never changes it. */
-export const PERMIT_EPOCH_DIRECTORY = '.permit-epoch', PERMIT_EPOCH_FILE = 'epoch.key';
+export { PERMIT_EPOCH_DIRECTORY };
+export const PERMIT_EPOCH_FILE = 'epoch.key';
 /** Its digest, or null when there is none that can be read: then no permit works. `create` (a person's limit or a job's permit is being made) writes the first one. */
 export async function localPermitEpoch(layout: ProductLayout, create = false): Promise<string | null> {
   const read = async () => withPrivateKeyFile(await permitEpochDirectory(await inspectProductDirectory(layout, 'approvals'), false), PERMIT_EPOCH_FILE, false,
