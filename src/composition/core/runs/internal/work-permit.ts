@@ -1,7 +1,7 @@
 import { selectWorkTarget } from '#adapters/index.js';
-import { affectedToolchainProfiles, configuredProposalRegistry, permitKinds, queueTargetConfigRefusal, sealedPackages, type PermitCoverage, type WorkPermitSetting } from '#engine/index.js';
+import { affectedToolchainProfiles, configuredProposalRegistry, maskedCoverage, permitKinds, queueTargetConfigRefusal, sealedPackages, type PermitCoverage, type WorkPermitSetting } from '#engine/index.js';
 import { executionRegistrySchema, type TaskGraph } from '#domain/index.js';
-import { loadConfig, type ConfigLoadOptions, type ResolvedConfig } from '#platform/index.js';
+import { getConfigKnownSecrets, loadConfig, type ConfigLoadOptions, type ResolvedConfig } from '#platform/index.js';
 
 type Execution = ResolvedConfig['execution'];
 /** The one branch a job permit may name: the registered work target's base branch, listed for adoption and not protected by configuration. The queue's
@@ -26,6 +26,6 @@ export async function inspectConfiguredPermitCoverage(projectRoot: string, optio
   const config = await loadConfig(projectRoot, { ...options, force: true, heal: false }), setting = workPermitSetting(config.execution);
   if (!setting?.enabled) return null;
   const registry = executionRegistrySchema.safeParse(config.admission?.registry).data;
-  return { target: workPermitTargetRef(config.execution) !== null, kinds: permitKinds(setting, registry?.workClasses, registry?.kinds.map(row => row.kind) ?? []),
-    coding: codingKinds(config) };
+  return maskedCoverage({ target: workPermitTargetRef(config.execution) !== null, kinds: permitKinds(setting, registry?.workClasses, registry?.kinds.map(row => row.kind) ?? []),
+    coding: codingKinds(config) }, getConfigKnownSecrets(config));
 }

@@ -1,4 +1,5 @@
 import { assertWorkerConsentChange } from './worker-consent.js';
+import { assertWorkClassReviewed, workClassReview, type WorkClassReview } from './class-review.js';
 import { capabilityProfileChange, assertCatalogProfileBindings } from './model-profiles.js';
 import { clientCommandIdSchema } from '#domain/index.js';
 import { randomUUID } from 'node:crypto';
@@ -47,6 +48,13 @@ export class ConfigApplication {
     const document = await this.plan([input], snapshot, action === 'unset');
     return { digest: snapshot.digest, before: configDisplayText(snapshot, input.keyPath, atConfigPath(snapshot.document, configPath(input.keyPath)), Number.MAX_SAFE_INTEGER),
       after: configDisplayText(snapshot, input.keyPath, atConfigPath(document, configPath(input.keyPath)), Number.MAX_SAFE_INTEGER) };
+  }
+  /** What the person's card says before a write that moves task kinds to another work class (null: it moves none), from one read; `classReview` of the write carries its digest. */
+  async classReview(action: 'set' | 'unset', input: ConfigWriteInput): Promise<WorkClassReview | null> {
+    this.admitInput(input);
+    if (this.authority.approvals) await this.authority.approvals.evaluate(input); else await this.authority.authorize(input);
+    const snapshot = await this.documents.snapshot(input.layer ?? 'project'), document = planConfigChange(snapshot.document, input.keyPath, input.value, action === 'unset');
+    return reviewOf(snapshot, document, validateConfigLayers(snapshot, document).config);
   }
   async validate() { validateConfigLayers(await this.documents.snapshot('project')); return { valid: true as const }; }
   /**
@@ -165,6 +173,7 @@ export class ConfigApplication {
     const checked = validateConfigLayers(snapshot, document); assertSubscriptionProfilesByPerson(input, snapshot.document, document);
     if (configPath(input.keyPath)[0] === 'provider_catalog') assertCatalogProfileBindings(snapshot, document, checked.config);
     await assertWorkerConsentChange(input, snapshot.effective, checked.config, this.witnessFor(input));
+    assertWorkClassReviewed(reviewOf(snapshot, document, checked.config), input.classReview);
     await this.authority.precondition?.(input, snapshot.effective, checked.config);
   }
   private admitInput(input: ConfigWriteInput) {
@@ -221,6 +230,8 @@ export class ConfigApplication {
     });
   }
 }
+const reviewOf = (snapshot: ConfigSnapshot, document: Record<string, unknown>, effective: ConfigSnapshot['effective']) =>
+  workClassReview(snapshot.layer, snapshot, { effective, document });
 /** alpha.55.1: whether a write of `keyPath` changes a protected root (the AI floor's config roots, ancestors included) — a person's act at a terminal. */
 export const isProtectedConfigWrite = (keyPath: string): boolean => protectedConfigKey(keyPath);
 /** The witness's name for one config write (`config set <key>`), shared by the surfaces' refusal and the engine's. */

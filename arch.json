@@ -3559,6 +3559,9 @@
     },
     "src/surfaces/core/config": {
       "dependencies": [
+        "src/platform/core/redaction",
+        "src/engine/core/work-permit",
+        "src/domain/core/run",
         "src/engine/core/permit-card",
         "src/engine/core/config",
         "src/platform/core/config",
@@ -3595,6 +3598,7 @@
     },
     "src/engine/core/config": {
       "dependencies": [
+        "src/domain/core/run",
         "src/engine/core/audit",
         "src/domain/core/provider-catalog",
         "src/domain/core/model-invocation",
@@ -4360,7 +4364,7 @@
     },
     "src/surfaces/core/cli-admin": {
       "dependencies": [
-        "src/engine/core/work-permit",
+        "src/surfaces/core/config",
         "src/domain/core/attempt",
         "src/domain/core/audit",
         "src/surfaces/core/doctor",

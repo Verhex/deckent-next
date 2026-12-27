@@ -3,7 +3,7 @@ import { isCodedError, ConfigValidationError, ErrorRegistry, sha256, type Decken
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { affectedToolchainProfiles, registryLayerHold } from '#engine/core/toolchain-currency/index.js';
-import { assertConfigPersonWitness, type ConfigSnapshot, type ConfigWriteResult, type ConfigApplication } from '#engine/core/config/index.js';
+import { assertConfigPersonWitness, workClassReview, type WorkClassReview, type ConfigSnapshot, type ConfigWriteResult, type ConfigApplication } from '#engine/core/config/index.js';
 import type { NativeCliWorkerBinding } from '#capabilities/index.js';
 import defaults from './initial-registry.json' with { type: 'json' };
 const initialRegistryDefaults = z.strictObject({ schemaVersion: z.literal(1), ordering: z.literal('input-order'),
@@ -42,7 +42,8 @@ export type CodingTemplateResult = Readonly<{ schemaVersion: 1; status: 'preview
   /** The Git-only `execution` a connected kind's apply also writes when the installation has none (owner 2026-12-06), as /setup does. */
   execution?: GitExecution;
   /** Applied without touching the kind's profile: only its class was written. */ classOnly?: true;
-  /** The kind's registered work class after this proposal and before it (null = none). */ workClass?: KindClass }>;
+  /** The kind's registered work class after this proposal and before it (null = none). */ workClass?: KindClass;
+  /** What the card says of a changed class, from the read this proposal's digest covers. */ classReview?: WorkClassReview }>;
 type KindClass = Readonly<{ classId: string | null; previousClassId: string | null }>;
 function refuse(code: string): never { throw ErrorRegistry.createError(code); }
 /** R8b (owner D1): a connected CLI worker runs in the host sandbox: without Docker settings its template takes the adapter's default limits, no image. */
@@ -104,8 +105,6 @@ function withWorkClass(registry: ExecutionRegistry, kind: string, chosen: string
   mergeWorkClassRegistries(CORE_WORK_CLASSES, [workClasses]);
   return { registry: revised({ ...registry, workClasses }), workClass: { classId, previousClassId } };
 }
-/** What the card says a class change does depends on these; a changed setting is a changed proposal. */
-const permitBasis = (snapshot: ConfigSnapshot) => ({ workPermit: snapshot.effective.execution?.adoption?.workPermit ?? null, startPermit: snapshot.effective.approvals?.startPermit ?? null });
 function proposal(snapshot: ConfigSnapshot, request: CodingTemplateRequest, template: NativeTemplatePorts['template'], discovered?: ExecutionProfileDefinition, worker?: NativeCliWorkerBinding,
   rebind?: NativeTemplatePorts['rebind']) {
   const registry = projectRegistry(snapshot);
@@ -230,10 +229,12 @@ export async function configureNativeTemplate(input: unknown, ports: NativeTempl
   };
   const planFor = (snapshot: ConfigSnapshot) => { const plan = profileFor(snapshot); return { ...plan, ...withWorkClass(plan.registry, request.kind, request.workClass) }; };
   const plan = planFor(read), classChanged = plan.workClass.classId !== plan.workClass.previousClassId, registryChanged = plan.changed || classChanged;
+  const reviewFor = (snapshot: ConfigSnapshot, registry: ExecutionRegistry) => workClassReview('project', snapshot, { document: {}, effective: { ...snapshot.effective, admission: { ...snapshot.effective.admission, registry } as never } });
+  const review = classChanged ? reviewFor(read, plan.registry) : null;
   const execution = await missingExecution(read, worker, ports), changed = registryChanged || !!execution;
   // Every key the apply writes, with its value, is in the approved proposal: a different Git (or one already set) is a changed proposal.
-  const digest = sha256(JSON.stringify({ profile: plan.profile, registry: plan.registry, ...(execution ? { execution } : {}), ...(classChanged ? { workClass: plan.workClass, ...permitBasis(read) } : {}) }));
-  const result = { schemaVersion: 1 as const, profile: plan.profile, kind: plan.kind, registry: plan.registry, expect: read.digest, connection: request.connection ?? null, digest, workClass: plan.workClass,
+  const digest = sha256(JSON.stringify({ profile: plan.profile, registry: plan.registry, ...(execution ? { execution } : {}), ...(review ? { classReview: review.digest } : {}) }));
+  const result = { schemaVersion: 1 as const, profile: plan.profile, kind: plan.kind, registry: plan.registry, expect: read.digest, connection: request.connection ?? null, digest, workClass: plan.workClass, ...(review ? { classReview: review } : {}),
     ...(execution ? { execution } : {}) };
   if (!request.apply || !changed) return { ...result, status: changed ? 'preview' : 'unchanged', write: null };
   // A class decides what standing permits reach, so it is written only as the proposal a person was shown.
@@ -250,11 +251,11 @@ export async function configureNativeTemplate(input: unknown, ports: NativeTempl
     if (worker && connectionBasis(current) !== connectionBasis(read)) refuse('CONFIG_CONCURRENT_REVISION_HOLD');
     const fresh = planFor(current);
     if (JSON.stringify(fresh.profile) !== JSON.stringify(plan.profile) || !!execution === !!current.effective.execution && !!worker
-      || classChanged && JSON.stringify([fresh.registry, permitBasis(current)]) !== JSON.stringify([plan.registry, permitBasis(read)])) refuse('CONFIG_CONCURRENT_REVISION_HOLD');
+      || review && reviewFor(current, fresh.registry)?.digest !== review.digest) refuse('CONFIG_CONCURRENT_REVISION_HOLD');
   };
   if (execution) await assertConfigPersonWitness('set', 'execution', ports.witness);
   await ports.beforeWrite?.();
-  const document = { layer: 'project' as const, principal, scopeId, expect: read.digest }, registryWrite = { keyPath: 'admission.registry', value: plan.registry, commandId: randomUUID() };
+  const document = { layer: 'project' as const, principal, scopeId, expect: read.digest, ...(review ? { classReview: review.digest } : {}) }, registryWrite = { keyPath: 'admission.registry', value: plan.registry, commandId: randomUUID() };
   const executionWrite = execution ? [{ keyPath: 'execution', value: execution, commandId: randomUUID() }] : [];
   const write = await ports.writer(guard).setAll(document, registryChanged ? [registryWrite, ...executionWrite] : [executionWrite[0]!]);
   return { ...result, status: 'applied', write, ...(plan.changed || execution ? {} : { classOnly: true as const }) };

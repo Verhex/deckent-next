@@ -1,12 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { shellWord, ErrorRegistry, isCodedError, PACKAGE_NAME } from '#platform/index.js';
-import { MODEL_ROLE_REPAIR, configDisplayView, getConfigValue, globalConfigEnvironment, globalConfigOptions, isAgentEnvironmentIndex, loadConfig, type ConfigLoadOptions, type ConfigWarning } from '#platform/index.js';
+import { MODEL_ROLE_REPAIR, configDisplayView, getConfigKnownSecrets, getConfigValue, globalConfigEnvironment, globalConfigOptions, isAgentEnvironmentIndex, loadConfig, type ConfigLoadOptions, type ConfigWarning, type ExitCode } from '#platform/index.js';
 import { emit, formatValue } from '#platform/index.js';
 import { isSensitiveConfigKey, redactSensitive, resolveLocale, t, terminalSafeText, type Locale } from '#platform/index.js';
 import type { VerifiedPrincipal } from '#domain/index.js';
 import { configServiceState, configWriteOperation, isProtectedConfigWrite, parseConfigInput, permitCoverageRows, type PermitCoverage, type ConfigApplication, type ConfigChangeOutcome, type ConfigFieldView, type DescribeService } from '#engine/index.js';
 import { commandLocale, type CliBaseContext } from '#surfaces/core/cli-kit/index.js';
 import { type TargetPermissionHost, requestTargetPermission, askCliCard, cliMode, cliTableStyle } from '#surfaces/core/cli-human/index.js';
+import { classReviewLines, classReviewOptions } from './class-review.js';
 import { applyOperationsBaseline, operationsBaselineOffer, registersOperations, type OwnerBaselineOpener } from './operations-baseline.js';
 import { applyGuidance, applyWord, configValueWord, fieldDescription, renderConfigExplanation, renderConfigInspection, schemaWord, sourceWord } from './render.js';
 import { configValueModel } from './choices.js';
@@ -44,7 +45,7 @@ function parse(argv: readonly string[]): Parsed {
   }
   return result;
 }
-export async function configCommand(argv: readonly string[], context: ConfigCommandContext): Promise<void> {
+export async function configCommand(argv: readonly string[], context: ConfigCommandContext): Promise<void | ExitCode> {
   const parsed = parse(argv), root = context.root ?? process.cwd();
   // L-KIT: one language per call (flag, environment, config `language`, system); the host already read config, so `explain`/`validate` follow it too.
   let locale = commandLocale(context, parsed.language);
@@ -75,7 +76,7 @@ export async function configCommand(argv: readonly string[], context: ConfigComm
     flag: parsed.scope ? '--scope' : parsed.expect ? '--expect' : '--command-id', usage: t('config.surface.writeOnlyFlag', {}, locale) } });
   if (parsed.verbose && action !== 'explain') throw ErrorRegistry.createError('CLI_USAGE');
   // alpha.55.1: a write of a protected root is refused off a person's terminal before anything is read (`set <key>` alone writes nothing).
-  if (isWrite && keyPath && parsed.args.length === (action === 'set' ? 3 : 2)) assertConfigPerson(context, action as 'set' | 'unset', keyPath, parsed.json);
+  if (isWrite && keyPath && parsed.args.length === (action === 'set' ? 3 : 2)) assertConfigPerson(context, action as 'set' | 'unset', keyPath, parsed.json, locale);
   const env = parsed.global ? await globalConfigEnvironment(supplied) : supplied;
   // Only the source read may see a conflicting overlay. The governed writer validates the full replacement.
   const repair = parsed.global && (action === 'get' || isWrite) && keyPath?.split('.')[0] === 'model_roles';
@@ -147,7 +148,17 @@ export async function configCommand(argv: readonly string[], context: ConfigComm
     commandId: parsed.commandId ?? randomUUID(), ...(parsed.expect === undefined ? {} : { expect: parsed.expect === 'absent' ? null : parsed.expect }) };
   const field = await app.explain({ keyPath }), held = action === 'unset' ? await heldElement(app, keyPath, layer) : undefined;
   // T3 L2: a policy `require-approval` opens a config-change approval and writes nothing; the same command (`--command-id`, `--expect`) applies it once allowed.
-  const outcome = await app.submit(action, action === 'set' ? { ...input, value } : input);
+  const write = action === 'set' ? { ...input, value } : input;
+  const outcome = await app.submit(action, write).catch(async (error: unknown) => {
+    // A kind → class pair is written only after its effect was read on the card; every other write goes on as before.
+    if (!isCodedError(error, 'CODING_TEMPLATE_WORK_CLASS_REVIEW') || !person()) throw error;
+    const review = await app.classReview(action, write), known = getConfigKnownSecrets(await loadConfig(root, options));
+    if (!review) throw error;
+    const answer = await askCliCard({ reviewToEnd: true, title: t('config.classReview.title', {}, locale), body: classReviewLines(review, locale, known), options: classReviewOptions(review, locale, known) },
+      { ...context, locale, agentEnvironment: context.agentEnvironment });
+    return answer === 'apply' ? app.submit(action, { ...write, classReview: review.digest }) : null;
+  });
+  if (!outcome) { emit(t('clisetup.coding.card.cancelled', {}, locale), { ...sinks, json: false }); return 1; }
   if (outcome.status === 'approval-pending') { emit(outcome, { ...sinks, render: () => renderConfigPending(outcome, locale, 'cli').join('\n') }); return; }
   const { result } = outcome;
   const remaining = action !== 'unset' ? undefined : isAgentEnvironmentIndex(keyPath) ? await layerElement(app, keyPath, layer) : await app.explain({ keyPath });
@@ -181,8 +192,9 @@ async function offerOperationsBaseline(context: ConfigCommandContext, root: stri
  * is a person's act at a terminal, the same refusal as the other person-only commands (`memory`, `agents`, `models login`): an AI marker, CI,
  * `TERM=dumb`, a pipe or `--json` is refused with `AUTHORITY_WITNESS_REQUIRED` here; the composed write path then asks the terminal witness.
  */
-function assertConfigPerson(context: ConfigCommandContext, action: 'set' | 'unset', keyPath: string, json = false) {
-  if (isProtectedConfigWrite(keyPath) && cliMode(context, json).mode !== 'interactive') throw ErrorRegistry.createError('AUTHORITY_WITNESS_REQUIRED', { params: { operation: configWriteOperation(action, keyPath) } });
+function assertConfigPerson(context: ConfigCommandContext, action: 'set' | 'unset', keyPath: string, json = false, locale: Locale = 'en') {
+  if (isProtectedConfigWrite(keyPath) && cliMode(context, json).mode !== 'interactive') throw ErrorRegistry.createError('AUTHORITY_WITNESS_REQUIRED', { params: { operation: configWriteOperation(action, keyPath) },
+    ...(/^admission\.registry\.workClasses(?:\.|$)/u.test(keyPath) ? { locale, suggestion: t('config.classReview.next', {}, locale) } : {}) });
 }
 /**
  * Whether a chosen value may be printed back: never when the config views redact it — the key's field view is redacted (secret provenance),

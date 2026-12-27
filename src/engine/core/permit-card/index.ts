@@ -1,2 +1,2 @@
-export { permitCoverageRows, permitGapLines, permitGapNote, taskClassText, type PermitGapReader, type PermitCoverage, type PermitGaps, type PermitKind, type PermitPartGap, permitFitsCard, permitLines, permitOmittedLine, permitTargetFitsCard, sealedPackages, type PermitCard } from './internal/card.js';
+export { maskedCoverage, permitCoverageRows, permitGapLines, permitGapNote, taskClassText, type PermitGapReader, type PermitCoverage, type PermitGaps, type PermitKind, type PermitPartGap, permitFitsCard, permitLines, permitOmittedLine, permitTargetFitsCard, sealedPackages, type PermitCard } from './internal/card.js';
 export { sensitivePathData, sensitivePaths, sensitivePlaces } from './internal/sensitive-paths.js';

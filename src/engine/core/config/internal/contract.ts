@@ -20,6 +20,7 @@ export interface ConfigSnapshot {
 export interface ConfigWriteInput {
   readonly keyPath: string; readonly value?: unknown; readonly layer?: ConfigLayer; readonly expect?: string | null;
   readonly principal: VerifiedPrincipal; readonly scopeId: string; readonly commandId: string;
+  /** The digest of the work class review the person said yes to; a write that moves a task kind to another class is refused without it. */ readonly classReview?: string;
 }
 export interface ConfigWriteResult {
   readonly keyPath: string; readonly layer: ConfigLayer; readonly beforeDigest: string | null; readonly afterDigest: string;

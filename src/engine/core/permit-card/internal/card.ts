@@ -34,6 +34,11 @@ export type PermitKind = Readonly<{ kind: string; classId: string | null; state:
 /** `coding`: the kinds `deckent coding template` can give a class. */
 export type PermitCoverage = Readonly<{ target: boolean; kinds: readonly PermitKind[]; coding: readonly string[] }>;
 const name = (raw: string, known?: KnownSecretSnapshot) => shown(raw, limits.nameChars, known);
+/** A known secret stays masked in a printed command too, where a plain name is never cut. */
+const maskedName = (raw: string, known?: KnownSecretSnapshot) => redactForRecord(raw, known) === raw ? raw : name(raw, known);
+/** Coverage for doctor and `config set`, text and JSON alike: a kind that matches a known secret is masked before any surface reads it. */
+export const maskedCoverage = (coverage: PermitCoverage, known?: KnownSecretSnapshot): PermitCoverage => ({ ...coverage,
+  kinds: coverage.kinds.map(row => ({ ...row, kind: maskedName(row.kind, known), classId: row.classId === null ? null : maskedName(row.classId, known) })), coding: coverage.coding.map(kind => maskedName(kind, known)) });
 const list = (values: readonly string[], locale: Locale) => values.slice(0, limits.names).join(', ') + (values.length > limits.names ? ' ' + t('approval.plan.permit.gap.more', { count: values.length - limits.names }, locale) : '');
 /** What would cover a class: the setting can add `feature`; no setting covers a higher one. */
 const classStep = (classes: readonly (string | null | undefined)[], locale: Locale) => classes.every(id => id === 'small' || id === 'feature') ? t('approval.plan.permit.gap.classStep', {}, locale) : t('approval.plan.permit.gap.classAlways', {}, locale);
@@ -49,7 +54,7 @@ export function permitGapLines(gaps: PermitGaps, graph: Pick<TaskGraph, 'tasks'>
   return [...groups.values()].map(rows => {
     const [first] = rows as [PermitPartGap], parts = list(rows.map(row => { const input = graph.tasks.find(task => task.id === row.taskId)?.workInput; return name(input?.title ?? input?.task ?? row.taskId, known); }), locale);
     switch (first.reason) {
-      case 'kind': return `${t('approval.plan.permit.gap.kind', { parts, kind: name(first.kind, known) }, locale)} ${gaps.coding && !gaps.coding.includes(first.kind) ? t('approval.plan.permit.gap.kindOther', {}, locale) : t('approval.plan.permit.gap.kindStep', { kind: first.kind }, locale)}`;
+      case 'kind': return `${t('approval.plan.permit.gap.kind', { parts, kind: name(first.kind, known) }, locale)} ${gaps.coding && !gaps.coding.includes(first.kind) ? t('approval.plan.permit.gap.kindOther', {}, locale) : t('approval.plan.permit.gap.kindStep', { kind: maskedName(first.kind, known) }, locale)}`;
       case 'class': return `${t('approval.plan.permit.gap.class', { parts, classes: classPair(name(first.label!, known), name(first.bound!, known), locale) }, locale)} ${classStep([first.label, first.bound], locale)}`;
       case 'paths': return t('approval.plan.permit.gap.paths', { parts }, locale);
       case 'predecessor': return t('approval.plan.permit.gap.predecessor', { parts }, locale);

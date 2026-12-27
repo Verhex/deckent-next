@@ -228,3 +228,12 @@ it('a class label that differs from the registered class of the task kind is sho
   expect(renderRunCreateApprovalSummary({ ...command, graph }, bare, verdict, 'en')).toContain('work class: small (task kind: feature)');
   expect(renderRunCreateApprovalSummary({ ...command, graph }, bare, verdict, 'tr')).toContain('iş sınıfı: small (görev türü: feature)');
 });
+it('a task kind that matches a known secret is masked in the printed command as in the sentence, so the stored card never holds it', () => {
+  const secret = 'fictitious-opaque-value', known = snapshotKnownSecrets([{ name: 'KIND_TEST', value: secret }]);
+  const graph = { ...command.graph, tasks: command.graph.tasks.map(row => ({ ...row, kind: secret })) };
+  const gaps = { job: null, coding: [secret], parts: graph.tasks.map(row => ({ taskId: row.id, kind: row.kind, reason: 'kind' as const })) };
+  for (const locale of ['en', 'tr'] as const) {
+    const card = renderRunCreateApprovalSummary({ ...command, graph }, { ...create, graph, execution: fixtureExecution(command.graph) }, verdict, locale, known, undefined, [], undefined, null, null, false, gaps);
+    expect(card).toContain('deckent coding template --kind'); expect(card).not.toContain(secret);
+  }
+});

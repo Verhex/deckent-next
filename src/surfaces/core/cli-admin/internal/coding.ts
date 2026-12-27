@@ -1,9 +1,10 @@
 import { resolve } from 'node:path';
-import { isCodedError, ErrorRegistry, shellCommand, shellWord, activationLine, emit, headlessGovernedUseText, loadConfig, t, terminalSafeText, type ConfigLoadOptions, type DeckentConfig, type ExitCode, type Locale } from '#platform/index.js';
+import { isCodedError, ErrorRegistry, getConfigKnownSecrets, shellCommand, shellWord, activationLine, emit, headlessGovernedUseText, loadConfig, t, terminalSafeText, type ConfigLoadOptions, type DeckentConfig, type ExitCode, type Locale } from '#platform/index.js';
 import { NATIVE_CLI_HEADLESS_ADAPTER_ID, NATIVE_CLI_WORKER_ADAPTER_ID, NATIVE_NODE_DEPENDENCY_LAYOUT, nativeCliWorkerWrapperSchema, executionProfileDefinitionSchema, executionRegistrySchema, resolveTaskWorkClass, type ExecutionProfileDefinition, type WorkClassRegistry } from '#domain/index.js';
-import { ModelBindingApplication, affectedToolchainProfiles, configWriteOperation, configuredInvocationProfiles, modelInvocationProfileDigest, permitKinds } from '#engine/index.js';
+import { ModelBindingApplication, affectedToolchainProfiles, configWriteOperation, configuredInvocationProfiles, modelInvocationProfileDigest, type WorkClassReview } from '#engine/index.js';
 import { commandLocale, readJsonInput } from '#surfaces/core/cli-kit/index.js';
 import { reviewVerificationInput, askCliCard, cliMode, cliTableStyle, renderCliTable, type CliCardOption } from '#surfaces/core/cli-human/index.js';
+import { classReviewLines, classReviewOptions } from '#surfaces/core/config/index.js';
 import type { AdminCommandContext } from './context.js';
 import { codingInstructionsCommand } from './worker-instructions.js';
 import { assessPoolReadiness } from './pool.js';
@@ -165,7 +166,7 @@ async function codingList(argv: readonly string[], context: AdminCommandContext)
 type TemplateRequest = { provider: string; kind: string; image?: string; connection?: string; detach?: boolean; discovery?: string; nodeDependencies?: true; workClass?: string; apply: boolean; digest?: string };
 export type CodingTemplateHandler = (root: string, input: TemplateRequest,
   options: ConfigLoadOptions) => Promise<{ status: 'preview' | 'applied' | 'unchanged'; profile: ExecutionProfileDefinition; kind: unknown;
-    registry: { revision: string; workClasses?: WorkClassRegistry | undefined }; workClass?: Readonly<{ classId: string | null; previousClassId: string | null }>; expect: string | null; connection?: string | null; digest: string; write: unknown; execution?: { git: { gitExecutable: string } }; workerActivation?: import('#platform/index.js').WorkerActivationOutcome }>;
+    registry: { revision: string; workClasses?: WorkClassRegistry | undefined }; workClass?: Readonly<{ classId: string | null; previousClassId: string | null }>; classReview?: WorkClassReview; expect: string | null; connection?: string | null; digest: string; write: unknown; execution?: { git: { gitExecutable: string } }; workerActivation?: import('#platform/index.js').WorkerActivationOutcome }>;
 type TemplateResult = Awaited<ReturnType<CodingTemplateHandler>>;
 type DependencyDigests = Readonly<{ listDigest: string; lockfileDigest: string }>;
 type PreparedDependencies = { kind: 'prepared'; written?: string; project: string; workTarget: string; platform: string; layout: typeof NATIVE_NODE_DEPENDENCY_LAYOUT;
@@ -308,16 +309,13 @@ async function codingTemplateCommand(argv: readonly string[], context: AdminComm
   const request = { provider, kind, ...(workClass === undefined ? {} : { workClass }), ...(values.has('--connection') ? { connection: values.get('--connection')! } : {}), ...(flags.has('--docker') ? { detach: true } : {}), ...(image ? { image } : {}), ...(discovery ? { discovery } : {}), ...(flags.has('--node-dependencies') ? { nodeDependencies: true as const } : {}) };
   const run = (decision: Pick<TemplateRequest, 'apply' | 'digest'>) => template(context, root, env, config, { ...request, ...decision }, locale);
   const show = (result: TemplateResult, guidedApply = false) => emit(output(result), { ...sinks,
-    render: value => renderTemplate(value, locale, config, cliOf(context), guidedApply, result.registry.workClasses) });
+    render: value => renderTemplate(value, locale, config, cliOf(context), guidedApply, result) });
   if (!person || flags.has('--preview') || flags.has('--apply') && workClass === undefined) { show(await run({ apply: flags.has('--apply') })); return; }
   const preview = await run({ apply: false });
   if (preview.status !== 'preview') { show(preview); return; }
-  const change = classChange(preview);
   // `--apply` skips the card for the template only: a class decides what standing permits reach, so a person sees it first.
-  if (flags.has('--apply') && !change) { show(await run({ apply: true })); return; }
-  const answer = await askCliCard({ reviewToEnd: true, title: t('clisetup.coding.card.title', {}, locale), body: templateLines(output(preview), locale, config, cliOf(context), preview.registry.workClasses),
-    options: [{ id: 'apply', label: change?.previousClassId ? t('clisetup.coding.card.applyClass', { previous: change.previousClassId, workClass: change.classId! }, locale) : t('clisetup.coding.card.apply', {}, locale), role: 'yes' },
-      { id: 'no', label: t('clisetup.coding.card.cancel', {}, locale), role: 'no' }] }, io);
+  if (flags.has('--apply') && !preview.classReview) { show(await run({ apply: true })); return; }
+  const answer = await askCliCard({ reviewToEnd: true, title: t('clisetup.coding.card.title', {}, locale), body: templateLines(output(preview), locale, config, cliOf(context), preview), options: classReviewOptions(preview.classReview, locale, getConfigKnownSecrets(config)) }, io);
   if (answer !== 'apply') return cancelled();
   show(await run({ apply: true, digest: preview.digest }), true);
 }
@@ -350,21 +348,17 @@ function unadmittedImage(error: unknown, config: DeckentConfig, request: { provi
   return ErrorRegistry.createError('CLI_CODING_TEMPLATE_IMAGE_UNADMITTED', { cause: error, locale, params: { provider: request.provider, image: shortImage(used),
     images: images.map(image => imageLabel(image, pins, request.provider)).join('; '), kind: request.kind, admitted: images[0]! } });
 }
-const classChange = (value: Pick<TemplateResult, 'workClass'>) => value.workClass && value.workClass.classId !== value.workClass.previousClassId ? value.workClass : undefined;
-/** The kind's work class, what else could be chosen, and what a change does to the standing permits and to work without a class of its own. */
-function classLines(value: ReturnType<typeof output>, locale: Locale, config: DeckentConfig, classes: WorkClassRegistry | undefined): string[] {
-  const kind = String((value.kind as { kind?: unknown } | null)?.kind ?? ''), setting = config.execution?.adoption.workPermit, change = classChange(value);
-  if (!value.workClass) return [];
-  const state = permitKinds(setting, classes, [kind])[0]!.state, known = [t('clisetup.coding.class.registered', { classes: resolveTaskWorkClass(kind, undefined, classes).policy.classes.map(row => row.id).join(', ') }, locale)];
-  if (value.workClass.classId === null) return [t('clisetup.coding.class.none', { kind }, locale), ...known];
-  if (!change) return [t('clisetup.coding.class.current', { workClass: value.workClass.classId }, locale)];
-  return [t('clisetup.coding.class.change', { previous: value.workClass.previousClassId ?? t('clisetup.coding.class.noneWord', {}, locale), workClass: value.workClass.classId }, locale), ...known,
-    ...(value.status === 'preview' ? [!setting?.enabled ? t('clisetup.coding.class.permitOff', {}, locale) : state === 'covered' ? t('clisetup.coding.class.covered', {}, locale) : t('clisetup.coding.class.outside', {}, locale),
-      t('clisetup.coding.class.work', {}, locale), ...(config.approvals.startPermit?.enabled ? [t('clisetup.coding.class.start', {}, locale)] : [])] : [])];
+/** The kind's work class. What a change does comes from the review the proposal's digest covers, never from this command's own earlier read. */
+function classLines(result: TemplateResult, locale: Locale, config: DeckentConfig): string[] {
+  const kind = String((result.kind as { kind?: unknown } | null)?.kind ?? ''), classes = result.registry.workClasses;
+  if (!result.workClass) return [];
+  if (result.classReview && result.status === 'preview') return classReviewLines(result.classReview, locale, getConfigKnownSecrets(config), false);
+  if (result.workClass.classId === null) return [t('clisetup.coding.class.none', { kind }, locale), t('clisetup.coding.class.registered', { classes: resolveTaskWorkClass(kind, undefined, classes).policy.classes.map(row => row.id).join(', ') }, locale)];
+  return [t('clisetup.coding.class.current', { workClass: result.workClass.classId }, locale)];
 }
 const output = (result: TemplateResult) => ({ schemaVersion: 1 as const, status: result.status, profile: result.profile, kind: result.kind,
   registryRevision: result.registry.revision, connection: result.connection ?? null, ...(result.workClass ? { workClass: result.workClass } : {}), expect: result.expect, write: result.write, ...(result.execution ? { execution: result.execution } : {}), ...(result.workerActivation ? { workerActivation: result.workerActivation } : {}) });
-function templateLines(value: ReturnType<typeof output>, locale: Locale, config: DeckentConfig, cli: CliOf, classes?: WorkClassRegistry): string[] {
+function templateLines(value: ReturnType<typeof output>, locale: Locale, config: DeckentConfig, cli: CliOf, result: TemplateResult): string[] {
   const parameters = value.profile.parameters as { docker?: { imageId?: string }; invocation?: { provider?: string; cliVersion?: string; discovery?: { mode?: string } } };
   const worker = workerBinding(value.profile);
   const discovery = parameters.invocation?.discovery?.mode;
@@ -372,7 +366,7 @@ function templateLines(value: ReturnType<typeof output>, locale: Locale, config:
   const dependencies = value.profile.parameters['dependencyLayout'] === NATIVE_NODE_DEPENDENCY_LAYOUT.id;
   return [t('coding.result.runtime', { runtime: runtimeLabel(!!worker, locale), connection: worker ? connectionLabel(cli, connection) : '-' }, locale),
     t('clisetup.coding.result.profile', { profile: `${value.profile.id}@${value.profile.version}` }, locale),
-    t('clisetup.coding.result.kind', { kind: String((value.kind as { kind?: unknown } | null)?.kind ?? '-') }, locale), ...classLines(value, locale, config, classes),
+    t('clisetup.coding.result.kind', { kind: String((value.kind as { kind?: unknown } | null)?.kind ?? '-') }, locale), ...classLines(result, locale, config),
     t('clisetup.coding.result.toolchain', { provider: parameters.invocation?.provider ?? '-', cli: parameters.invocation?.cliVersion ?? '-',
       image: shortImage(parameters.docker?.imageId) }, locale),
     ...(discovery === 'disabled' ? [t('clisetup.coding.result.discovery.disabled', {}, locale)]
@@ -382,9 +376,9 @@ function templateLines(value: ReturnType<typeof output>, locale: Locale, config:
     ...(value.execution ? [t('setup.execution.connectionSettings', { git: value.execution.git.gitExecutable }, locale)] : []),
     ...(value.workerActivation && value.workerActivation.status !== 'written' && value.workerActivation.status !== 'present' ? [activationLine(value.workerActivation, locale)] : [])];
 }
-function renderTemplate(value: ReturnType<typeof output>, locale: Locale, config: DeckentConfig, cli: CliOf, guidedApply: boolean, classes?: WorkClassRegistry): string {
+function renderTemplate(value: ReturnType<typeof output>, locale: Locale, config: DeckentConfig, cli: CliOf, guidedApply: boolean, result: TemplateResult): string {
   const head = value.status === 'preview' ? t('cli.coding.template.preview', {}, locale)
     : value.status === 'applied' ? t('cli.coding.template.applied', {}, locale)
     : guidedApply ? t('clisetup.coding.card.unchanged', {}, locale) : t('cli.coding.template.unchanged', {}, locale);
-  return [head, ...templateLines(value, locale, config, cli, classes), ...(value.status === 'preview' ? [t('clisetup.coding.applyHint', {}, locale)] : [])].join('\n');
+  return [head, ...templateLines(value, locale, config, cli, result), ...(value.status === 'preview' ? [t('clisetup.coding.applyHint', {}, locale)] : [])].join('\n');
 }

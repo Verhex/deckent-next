@@ -1,4 +1,6 @@
 import { inspectConfiguredPermitCoverage } from '#composition/core/runs/index.js';
+import { createConfiguredConfigApplication, resolveConfiguredConfigPrincipal } from '#composition/core/config/index.js';
+import { permitCoverageRows } from '#engine/index.js';
 import { witnessedModelActivation } from '../support/witnessed-model-activation.js';
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -469,5 +471,62 @@ describe.skipIf(process.platform === 'win32')('work class of a coding kind', () 
     await f.mutate(config => { config.admission.registry.workClasses = legacy; });
     await expect(configureNativeCodingTemplate(f.root, { ...bind, apply: false }, f.options, person)).rejects.toMatchObject({ code: 'CODING_TEMPLATE_WORK_CLASS_LEGACY' });
     expect((await saved(f)).workClasses).toEqual(legacy);
+  });
+  it('the card and the write rest on one read: a setting changed before the preview is on the card, one changed under the card stops the write', async () => {
+    const f = await setup(); await configureNativeCodingTemplate(f.root, own, f.options, person);
+    const permit = (coveredClasses: string) => f.mutate(config => { config.execution.adoption = { workPermit: { schemaVersion: 1, enabled: true, validityMs: 3_600_000, coveredClasses } }; });
+    const race = async (step: 'preview' | 'card') => {
+      const human = await import('#surfaces/core/cli-human/index.js'); let output = '';
+      const ask = vi.spyOn(human, 'askCliCard').mockImplementation(async () => { if (step === 'card') await permit('small'); return 'apply'; });
+      try {
+        const status = await main(['coding', 'template', '--kind', kind, '--work-class', 'feature', '--apply', '--lang', 'en'], { root: f.root, env: { ...f.options.env, NO_COLOR: '1' }, stdin: { isTTY: true, setRawMode() {} } as never,
+          stdout: { isTTY: true, columns: 200, write() { return true; } } as never, stderr: { write(chunk: string) { output += chunk; return true; } } as never,
+          configureCodingTemplate: async (root, input, options) => { if (step === 'preview' && !(input as { apply: boolean }).apply) await permit('small-and-feature'); return configureNativeCodingTemplate(root, input, options, person); } });
+        return { status, output, body: ask.mock.calls[0]![0].body!.join('\n') };
+      } finally { ask.mockRestore(); }
+    };
+    await permit('small-and-feature');
+    const stopped = await race('card'); expect(stopped.status).not.toBe(0); expect(stopped.output).toContain('CONFIG_CONCURRENT_REVISION_HOLD'); expect((await saved(f)).workClasses).toBeUndefined();
+    const shown = await race('preview'); expect(shown.status, shown.output).toBe(0);
+    expect(shown.body).toContain('a yes to a plan can also cover'); expect(shown.body).not.toContain('not covered by the delivery permit');
+  });
+  it('config set: a moved kind is written only after the same card; other work class changes, and everything off a terminal, stay as they were', async () => {
+    const f = await setup(); await configureNativeCodingTemplate(f.root, own, f.options, person);
+    await f.mutate(config => { config.execution.adoption = { workPermit: { schemaVersion: 1, enabled: true, validityMs: 3_600_000 } }; });
+    const list = (classId: string, revision = 'mine') => ({ schemaVersion: 2, revision, classes: [], bindings: [{ kind, classId }] });
+    const app = (root: string, options: object) => createConfiguredConfigApplication(root, options as never, undefined, person.witness);
+    const set = async (value: unknown, answer: () => Promise<string> | string = () => 'apply', env: Record<string, string> = {}, keyPath = 'admission.registry.workClasses', locale = 'en') => {
+      const ask = vi.spyOn(await import('#surfaces/core/cli-human/index.js'), 'askCliCard').mockImplementation(async () => answer()); let error = '';
+      try {
+        const status = await main(['config', 'set', keyPath, JSON.stringify(value), '--scope', 's', '--lang', locale], { root: f.root, env: { ...f.options.env, NO_COLOR: '1', ...env }, stdin: { isTTY: true, setRawMode() {} } as never,
+          stdout: { isTTY: true, columns: 200, write() { return true; } } as never, stderr: { write(chunk: string) { error += chunk; return true; } } as never, configApplication: app, resolveConfigPrincipal: resolveConfiguredConfigPrincipal } as never);
+        return { status, error, cards: ask.mock.calls.map(([card]) => card) };
+      } finally { ask.mockRestore(); }
+    };
+    const before = await readFile(f.path, 'utf8'), declined = await set(list('feature'), () => 'no');
+    expect(declined.status).toBe(1); expect(declined.cards).toHaveLength(1); expect(await readFile(f.path, 'utf8')).toBe(before);
+    for (const text of [kind, 'Work class: none → feature', 'not covered by the delivery permit', 'Registered work classes:']) expect(declined.cards[0]!.body!.join('\n')).toContain(text);
+    const agent = await set(list('feature'), undefined, { CLAUDECODE: '1' }); expect(agent.cards).toEqual([]); expect(agent.status).not.toBe(0);
+    expect(agent.error).toContain('AUTHORITY_WITNESS_REQUIRED'); expect(agent.error.replace(/\s+/gu, ' ')).toContain('deckent coding template --kind <kind> --work-class <class>');
+    // The setting changes while the card is open: nothing is written.
+    const raced = await set(list('feature'), async () => { await f.mutate(config => { config.execution.adoption.workPermit.coveredClasses = 'small-and-feature'; }); return 'apply'; });
+    expect(raced.status).not.toBe(0); expect(raced.error).toContain('CONFIG_CONCURRENT_REVISION_HOLD'); expect((await saved(f)).workClasses).toBeUndefined();
+    const applied = await set(list('feature')); expect(applied.status, applied.error).toBe(0); expect(applied.cards[0]!.body!.join('\n')).toContain('a yes to a plan can also cover'); expect((await saved(f)).workClasses).toEqual(list('feature'));
+    const same = await set(list('feature', 'renamed')); expect([same.status, same.cards.length]).toEqual([0, 0]);
+    // The whole registry is the same decision, also when the class goes away; other writers of the shared path are refused without the yes.
+    const { workClasses: _gone, ...bare } = await saved(f); void _gone;
+    const removed = await set(bare, () => 'no', {}, 'admission.registry', 'tr'); expect(removed.cards[0]!.body!.join('\n')).toContain('İş sınıfı: feature → yok');
+    const principal = await resolveConfiguredConfigPrincipal(f.root, 's', f.options), write = { keyPath: 'admission.registry.workClasses', value: list('small'), principal, scopeId: 's', commandId: 'direct' };
+    for (const go of [() => app(f.root, f.options).submit('set', write), () => app(f.root, f.options).set(write), () => app(f.root, f.options).unset({ ...write, value: undefined }),
+      () => app(f.root, f.options).setAll({ principal, scopeId: 's' }, [write])]) await expect(go()).rejects.toMatchObject({ code: 'CODING_TEMPLATE_WORK_CLASS_REVIEW' });
+    expect((await saved(f)).workClasses).toEqual(list('feature', 'renamed'));
+  });
+  it('doctor and config set read a kind that matches a known secret already masked, in the suggested command too', async () => {
+    const f = await setup(), secret = 'fictitious-opaque-value'; await configureNativeCodingTemplate(f.root, { ...own, kind: secret }, f.options, person);
+    await f.mutate(config => { config.execution.adoption = { workPermit: { schemaVersion: 1, enabled: true, validityMs: 3_600_000 } }; delete config.service?.identity; });
+    await mkdir(join(f.root, 'global'), { recursive: true }); await writeFile(join(f.root, 'global/config.json'), JSON.stringify({ service: { identity: { scopeId: 's', serviceId: '$DECK:KIND_TEST' } } })); clearConfigCache();
+    const coverage = (await inspectConfiguredPermitCoverage(f.root, { ...f.options, secretResolver: async () => secret }))!;
+    const rows = permitCoverageRows(coverage, 'en'), next = rows.find(row => row.id === 'unbound')!.next!;
+    expect(next).toContain('deckent coding template --kind'); expect(JSON.stringify([coverage, rows])).not.toContain(secret);
   });
 });
