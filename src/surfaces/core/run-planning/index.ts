@@ -1,3 +1,4 @@
+import { readRunProgressionDiagnostic, runStandReason, runStandSteps } from '#surfaces/core/recovery-text/index.js';
 import { isRunIntentResult, type RunPlanningResult, type RunIntentResult, type RunProposalQuery, type RunProposalResult } from '#engine/index.js';
 import { advisoryProposalPermissions, approvalSubject, deriveProposalPermissions, isWorkloadPrincipalRef, samePrincipalRef, type ApprovalRecord, type RunProposal } from '#domain/index.js';
 import { getConfigKnownSecrets, isUnconfirmedAdmission, loadConfig, unconfirmedWrite, type KnownSecretSnapshot, type ConfigLoadOptions, currencyAmountText, terminalSafeText, redactForRecord, shortId, t, ErrorRegistry, type Locale } from '#platform/index.js';
@@ -102,6 +103,10 @@ export interface ApprovedWorkPorts {
   readonly inspectRunProposal?: (root: string, query: RunProposalQuery, options: ConfigLoadOptions) => Promise<RunPlanningResult | null>;
   /** The configured pool's hold, so a job that waits for it is not called started; absent or unreadable: nothing is said about the pool. */
   readonly inspectPoolHold?: ((root: string, query: { schemaVersion: 1; scopeId: string }, options: ConfigLoadOptions) => Promise<PlanningPoolHold>) | undefined;
+  /** The plan card's own permission check for the accepted job of an AI requester, and the service's current reading of that Run; absent or unreadable: only
+   * the acceptance is said. */
+  readonly inspectRequesterExecution?: ((root: string, job: Readonly<{ scopeId: string; runId: string; requester: ApprovalRecord['request']['requester'] }>, options: ConfigLoadOptions) => Promise<'missing' | 'restricted' | null | undefined>) | undefined;
+  readonly inspectRun?: ((root: string, query: { schemaVersion: 1; scopeId: string; runId: string }, options: ConfigLoadOptions) => Promise<Readonly<{ run: RunProposalResult['run']; progression?: unknown }>>) | undefined;
 }
 /** What the person reads after the yes, and the started Run its surface follows from here on. */
 export type ApprovedWorkStart = Readonly<{ text: string; run?: NonNullable<RunProposalResult['run']> }>;
@@ -120,12 +125,39 @@ function approvedWorkRemains(record: ApprovalRecord, commandId: string, locale: 
   return [t('approval.start.remains', {}, locale), reusableCommandText(commandId, known, locale), ...(isWorkloadPrincipalRef(record.request.requester) ? [t('approval.start.restarted', {}, locale)] : [])].join(' ');
 }
 const refusedStart = (reason: string, next: string, locale: Locale): ApprovedWorkStart => ({ text: `${t('approval.start.refused', { reason }, locale)}\n${next}` });
+/** Accepted is not started: a job an AI asked for runs under that AI's own permissions, and the plan card's check says what is missing; null when nothing is known to be. */
+async function missingExecution(record: ApprovalRecord, runId: string, ports: ApprovedWorkPorts, root: string, options: ConfigLoadOptions, locale: Locale): Promise<string | null> {
+  const { requester, scopeId } = record.request;
+  if (!isWorkloadPrincipalRef(requester)) return null;
+  const gap = await ports.inspectRequesterExecution?.(root, { scopeId, runId, requester }, options).catch(() => undefined);
+  return gap ? [t('approval.start.noPermission', {}, locale), ...(gap === 'missing' ? [t('run.progression.stalledGrant', { scope: scopeId }, locale), t('run.progression.stalledNext', { scope: scopeId, run: runId }, locale)]
+    : [t('run.progression.adminReview', {}, locale)])].join('\n') : null;
+}
+/** Whether an AI's accepted job goes on, by the service's own reading of the Run; null when it does. */
+async function acceptedStand(record: ApprovalRecord, runId: string, ports: ApprovedWorkPorts, root: string, options: ConfigLoadOptions, locale: Locale): Promise<string | null> {
+  const { requester, scopeId } = record.request, query = { schemaVersion: 1 as const, scopeId, runId };
+  if (!isWorkloadPrincipalRef(requester)) return null;
+  // The service moves the Run while it is read: a reading of an older revision is taken again, a few times.
+  for (let left = 3; left > 0; left--) {
+    const { run, progression } = await ports.inspectRun?.(root, query, options).catch(() => null) ?? { run: null };
+    if (!run) break;
+    if (run.tasks.some(task => task.phase !== 'pending')) return null;
+    const value = readRunProgressionDiagnostic(run, progression), observed = { ...run, progression: value };
+    if (value?.state === 'eligible') return null;
+    if (value && value.state !== 'unknown') return [t('approval.start.stands', { reason: runStandReason(observed, locale) }, locale), ...runStandSteps(observed, locale)].join('\n');
+    if (value && value.reason !== 'RUN_STORE_CONFLICT') break;
+  }
+  return t('approval.start.accepted', { scope: scopeId, run: runId }, locale);
+}
 /** The one wording of a stored proposal's outcome after its approval, whoever sent it. */
 async function approvedOutcome(record: ApprovalRecord, result: RunProposalResult, sent: boolean, remains: string, ports: ApprovedWorkPorts, root: string, options: ConfigLoadOptions, locale: Locale): Promise<ApprovedWorkStart> {
   const { status, reason, approval, proposal: { scopeId, runId } } = result.proposal;
   if (status === 'accepted') {
+    const run = result.run ? { run: result.run } : {}, missing = await missingExecution(record, runId, ports, root, options, locale);
+    if (missing) return { text: missing, ...run };
     const held = heldPool(await ports.inspectPoolHold?.(root, { schemaVersion: 1, scopeId }, options).catch(() => null));
-    return { text: held ? t('brain.nextHeld', { run: shortId(runId), ...held }, locale) : t('approval.start.started', { scope: scopeId, run: runId }, locale), ...(result.run ? { run: result.run } : {}) };
+    if (held) return { text: t('brain.nextHeld', { run: shortId(runId), ...held }, locale), ...run };
+    return { text: await acceptedStand(record, runId, ports, root, options, locale) ?? t('approval.start.started', { scope: scopeId, run: runId }, locale), ...run };
   }
   const same = approval?.approvalId === record.request.approvalId;
   if (approval) return same && !sent ? { text: remains }

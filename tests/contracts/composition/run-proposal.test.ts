@@ -130,8 +130,8 @@ it.skipIf(process.platform !== 'linux')('after the requester\'s own yes in a ter
   expect(await read()).toBeNull();
   const ports = { proposeRun, inspectRunProposal }, start = async (value: typeof record, locale: 'en' | 'tr' = 'en') => (await startApprovedWork(value, ports, f.project, f.options, locale))?.text ?? null;
   const other = { ...record, request: { ...record.request, requester: { ...record.request.requester, subject: 'someone-else' } } } as typeof record;
-  expect(await start(other)).toBe('The approval is recorded, but the job has not started yet. It starts when whoever asked for it sends the same request with the same command id. Command id: propose');
-  expect(await start(other, 'tr')).toBe('Onay kaydedildi ama iş henüz başlamadı. İsteyen taraf aynı isteği aynı komut kimliğiyle verince iş başlar. Komut kimliği: propose');
+  expect(await start(other)).toBe('The approval is recorded, but the job has not started yet. It starts when whoever asked for it sends the same request with the same command id, if the permissions of that moment allow it. Command id: propose');
+  expect(await start(other, 'tr')).toBe('Onay kaydedildi ama iş henüz başlamadı. İsteyen taraf aynı isteği aynı komut kimliğiyle verince, o andaki izinler elveriyorsa iş başlar. Komut kimliği: propose');
   expect(await start({ ...record, decision: { ...record.decision!, decision: 'deny' } } as typeof record)).toBeNull();
   expect(await read()).toBeNull();
   // `approval decide --input` only reads; an unreadable outcome claims neither a start nor its absence.

@@ -1338,8 +1338,10 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   iş durur: onayın kaydedildiğini ama işin başlamadığını okursunuz ya da yeni bir kart açılır. Servis, Evet ile başlatma arasında durursa
   sonraki servis o işi başlatmaz: işi yeni bir komut kimliğiyle yeniden isteyin. MCP `create_run` ile doğrudan oluşturulan iş öneri kaydı
   bırakmaz; istemcisi Evet'ten sonra aynı komutu yine tekrarlar. Servis başlatmayı tamamlayamadıysa nedeni okuduğunuz yanıtta değil,
-  servis günlüğündedir. Başlatma, servisin yanıt süresini (varsayılan
-  10 saniye) aşarsa Evet'iniz kaydedildiği hâlde doğrulanamamış görünebilir: yeniden yanıtlamadan önce onaya bakın.
+  servis günlüğündedir. Ekranınız, servis Evet'inizi kaydedip o tek başlatmayı bitirene kadar
+  süre sınırı olmadan bekler; servisin yanıt süresi yalnız yanıtın gönderilmesini sayar. Beklerken bağlantı koparsa Evet'iniz kaydedilmiş olabileceği
+  hâlde doğrulanamamış görünür: yeniden yanıtlamadan önce onaya bakın. Evet işi kabul eder; iş ancak yapay zekânın iş yürütme izni varsa ilerler ve
+  yeni kurulum bu izni vermez. Bu durumda işin kabul edildiğini ama ilerleyemediğini ve gereken komutu okursunuz.
 - **Çizdiğiniz sınırın içinde iş başlatma varsayılan olarak kapalı ve dardır.** `approvals.startPermit` açıkken terminalinizde `deckent permit draw`
   her kapsam için tek bir sınır mühürler: iş sınıfları, toplam, günlük ve aynı anda açık iş sayısı, iş başına parça ve adı yazılı bir saat diliminde son gün. Bir yapay zekâ
   aracının, betiğin ya da terminalinde kişi olmayan başka bir çağıranın bu sınır içinde önerdiği iş, o tek çağrıyla başlar ve başlatma kartı açmaz. Üst sınırlar: 200 iş, aynı anda

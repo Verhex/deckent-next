@@ -29,6 +29,7 @@ import { clearConfigCache, loadConfig, ErrorRegistry } from '#platform/index.js'
 import { createAgentProposals } from '#composition/core/same-turn-planning/index.js';
 import { planRuntimeRun, planServiceRun } from '#composition/core/run-planner/index.js';
 import { proposeConfiguredRun } from '#composition/core/runs/index.js';
+import { inspectConfiguredRequesterExecution } from '#composition/core/approvals/index.js';
 import { startApprovedWork } from '#surfaces/core/run-planning/index.js';
 import { proposalFixture } from '../support/run-proposal.js';
 import { loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
@@ -694,8 +695,9 @@ it.skipIf(process.platform !== 'linux')('119-C1 F2: old pending replay stays pen
   expect(f.errors).toEqual([]);
 }, 30000);
 /** What the person's own surface reads after the decision: the stored proposal, never another send. */
-const startText = async (f: { project: string; env: { HOME: string } }, record: unknown, locale: 'en' | 'tr' = 'en') => (await startApprovedWork(approvalRecordSchema.parse(record),
-  { proposeRun: async () => { throw Error('SECOND_STARTER'); }, inspectRunProposal: runs.inspectConfiguredRunProposal }, f.project, { env: f.env }, locale))?.text;
+const startText = async (f: Pick<Awaited<ReturnType<typeof modeRuntime>>, 'project' | 'env' | 'client'>, record: unknown, locale: 'en' | 'tr' = 'en') => (await startApprovedWork(approvalRecordSchema.parse(record),
+  { proposeRun: async () => { throw Error('SECOND_STARTER'); }, inspectRunProposal: runs.inspectConfiguredRunProposal,
+    inspectRequesterExecution: inspectConfiguredRequesterExecution, inspectRun: (_root, query) => f.client.inspectRun(query) }, f.project, { env: f.env }, locale))?.text;
 const createReceipts = (f: { rows: (sql: string) => unknown[] }) => f.rows('SELECT command FROM run_receipts').map(row => JSON.parse(String((row as { command: string }).command)) as { action?: string }).filter(row => row.action === 'create-run');
 it.skipIf(process.platform !== 'linux')('PERMIT-YES: the proposing client is gone; the person\'s yes starts one Run as the requester, and a later repeat reads the same receipt', async () => {
   const f = await sessionRuntime(), answer = await f.ask('client-left');
@@ -722,7 +724,7 @@ it.skipIf(process.platform !== 'linux')('PERMIT-YES: a job planned with plan_run
   expect(planned).toMatchObject({ run: null, proposal: { status: 'pending', reason: 'RUN_APPROVAL_REQUIRED', proposal: { source: { kind: 'model' } } } }); if (!('proposal' in planned)) throw Error('FIXTURE_PLAN');
   const decided = (await terminalRequest(f, 'decideApproval', { schemaVersion: 1, scopeId: 'scope', approvalId: planned.proposal.approval!.approvalId, commandId: 'yes', expectedRevision: 0, decision: 'allow', reason: 'go' })).response;
   expect(decided).toMatchObject({ ok: true }); expect(runsOf(f)).toHaveLength(1); expect(requesters(f)).toEqual([AI]);
-  expect(await startText(f, decided.result)).toContain('The job has started');
+  expect(await startText(f, decided.result)).toContain('The job was accepted, but it cannot progress'); // this installation gives the AI no execution permission
 }, 30000);
 it.skipIf(process.platform !== 'linux')('PERMIT-YES: a client repeating the command while the person says yes gets the same single Run', async () => {
   const f = await sessionRuntime(); await f.pool('hold');
@@ -811,7 +813,18 @@ it.skipIf(process.platform !== 'linux')('119-C1 external decision: answering the
 }, 30000);
 it.skipIf(process.platform !== 'linux')('119-C1 shipped v20 only: a newly discovered AI Run refuses permission before any worker', async () => {
   const f = await sessionRuntime(false); await f.restart(); const answer = await f.ask('v20-only');
-  expect((await terminalRequest(f, 'decideApproval', answer)).response).toMatchObject({ ok: true }); await f.propose('v20-only');
+  const decided = (await terminalRequest(f, 'decideApproval', answer)).response; expect(decided).toMatchObject({ ok: true }); expect(runsOf(f)).toHaveLength(1);
+  // Accepted is not started: the person reads the missing permission, its command and that this job then has to be asked for again.
+  for (const [locale, started, words] of [['en', 'has started', 'The job was accepted, but it cannot progress'], ['tr', 'başladı', 'İş kabul edildi ama ilerleyemiyor']] as const) {
+    const text = await startText(f, decided.result, locale); expect(text).toContain(words); expect(text).not.toContain(started);
+    expect(text).toContain('deckent policy upgrade --template current --only ai-execution --scope scope --preview'); expect(text).toContain('deckent run cancel --scope scope --id v20-only');
+  }
+  // Nothing readable: only the acceptance is said.
+  expect((await startApprovedWork(approvalRecordSchema.parse(decided.result), { proposeRun: f.client.proposeRun, inspectRunProposal: runs.inspectConfiguredRunProposal }, f.project, { env: f.env }, 'en'))?.text)
+    .toBe('The job was accepted; whether its work can start could not be verified. Check it with: deckent run inspect --scope scope --id v20-only');
+  const refused = await startApprovedWork(approvalRecordSchema.parse(decided.result), { proposeRun: f.client.proposeRun, inspectRunProposal: runs.inspectConfiguredRunProposal, inspectRequesterExecution: async () => 'restricted' }, f.project, { env: f.env }, 'en');
+  expect(refused?.text).toContain('cannot progress'); expect(refused?.text).toContain('authorized administrator'); expect(refused?.text).not.toContain('policy upgrade'); // a rule refuses it: no grant command
+  await f.propose('v20-only');
   await expect.poll(() => f.errors.some(error => error.id === 'v20-only' && error.code === 'POLICY_DENIED'), { timeout: 6000 }).toBe(true);
   await expect.poll(() => f.errors, { timeout: 6000 }).toContainEqual({ id: 'v20-only', code: 'RUN_PROGRESSION_PARK_UNAVAILABLE' });
   expect(f.errors.filter(error => error.id === 'v20-only' && error.code === 'POLICY_DENIED')).toHaveLength(1);
@@ -829,6 +842,8 @@ it.skipIf(process.platform !== 'linux')('119-C1 external admission and its socke
   expect((await terminalRequest(f, 'decideApproval', answer)).response).toMatchObject({ ok: true }); expect(own).toBe(1);
   await withMcpPrincipal(() => f.client.proposeRun(command));
   await expect.poll(() => f.errors, { timeout: 6000 }).toContainEqual({ id: 'outside-service', code: 'RUN_PROGRESSION_REPROPOSE_REQUIRED' });
+  const { response: again } = await terminalRequest(f, 'decideApproval', answer); // permitted, accepted, but no start in this session: not called started
+  expect(await startText(f, again.result)).toMatch(/^The job was accepted, but it is not progressing: [^]*deckent run cancel --scope scope --id outside-service/u);
   expect(f.launched).toEqual([]); expect(f.rows('SELECT * FROM attempts')).toEqual([]);
 }, 30000);
 it.skipIf(process.platform !== 'linux')('119-C1 future-dated old intent does not block a new service request and commit', async () => {

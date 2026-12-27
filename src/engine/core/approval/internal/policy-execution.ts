@@ -1,4 +1,4 @@
-import { delegationWithin, mcpPrincipalRef, type Policy, type VerifiedPrincipal, describePolicyGrants, FIRST_RUN_CURRENT_UPGRADE_RULE_IDS, FIRST_RUN_PROPOSAL_UPGRADE_RULE_IDS, firstRunExecutionRules, policyGrantSchema, type PolicyGrant } from '#domain/index.js';
+import { aiExecutionGap, samePrincipalRef, type AiExecutionGap, type ApprovalActor, delegationWithin, mcpPrincipalRef, type Policy, type VerifiedPrincipal, describePolicyGrants, FIRST_RUN_CURRENT_UPGRADE_RULE_IDS, FIRST_RUN_PROPOSAL_UPGRADE_RULE_IDS, firstRunExecutionRules, policyGrantSchema, type PolicyGrant } from '#domain/index.js';
 import { t, terminalRecordText, terminalSafeText, type Locale } from '#platform/index.js';
 
 /** Describe the actual old rules removed by the change, without claiming that every other grant is revoked. */
@@ -49,5 +49,10 @@ export function executionPermissionCoverage(document: Policy, principal: Verifie
     restricted: cells.some(cell => !cell.ok && cell.reason !== 'no-grant') };
 }
 
+/** The plan card's own check (`aiExecutionGap`) for a job already accepted, on the policy of now; undefined when `principal` is not its requester. */
+export function requesterExecutionGap(document: Policy, principal: VerifiedPrincipal, job: Readonly<{ scopeId: string; runId: string; requester: ApprovalActor }>): AiExecutionGap | null | undefined {
+  const { id, issuer, subject } = principal;
+  return samePrincipalRef({ id, issuer, subject } as ApprovalActor, job.requester) ? aiExecutionGap(document, principal, job.scopeId, job.runId) : undefined;
+}
 /** Installer previews share the domain description producer through the existing approval presentation seam. */
 export function policyGrantDescription(rules: readonly unknown[]): string | null { return describePolicyGrants(rules); }

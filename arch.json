@@ -4104,6 +4104,7 @@
     },
     "src/surfaces/core/run-planning": {
       "dependencies": [
+        "src/surfaces/core/recovery-text",
         "src/domain/core/approval",
         "src/domain/core/principal",
         "src/platform/core/config",
