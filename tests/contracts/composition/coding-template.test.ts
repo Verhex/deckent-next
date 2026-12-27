@@ -1,5 +1,6 @@
 import { inspectConfiguredPermitCoverage } from '#composition/core/runs/index.js';
 import { createConfiguredConfigApplication, resolveConfiguredConfigPrincipal } from '#composition/core/config/index.js';
+import { classReviewLines } from '#surfaces/core/config/index.js';
 import { permitCoverageRows } from '#engine/index.js';
 import { witnessedModelActivation } from '../support/witnessed-model-activation.js';
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
@@ -528,5 +529,35 @@ describe.skipIf(process.platform === 'win32')('work class of a coding kind', () 
     const coverage = (await inspectConfiguredPermitCoverage(f.root, { ...f.options, secretResolver: async () => secret }))!;
     const rows = permitCoverageRows(coverage, 'en'), next = rows.find(row => row.id === 'unbound')!.next!;
     expect(next).toContain('deckent coding template --kind'); expect(JSON.stringify([coverage, rows])).not.toContain(secret);
+  });
+  describe('narrow review of the shared write path', () => {
+    const list = (rows: readonly object[]) => ({ schemaVersion: 2, revision: 'mine', classes: [], bindings: rows });
+    const bound = async (workClasses: unknown) => { const f = await setup(); await configureNativeCodingTemplate(f.root, own, f.options, person); await f.mutate(config => { config.admission.registry.workClasses = workClasses; });
+      const app = createConfiguredConfigApplication(f.root, f.options, undefined, person.witness), principal = await resolveConfiguredConfigPrincipal(f.root, 's', f.options);
+      return { ...f, app, write: (keyPath: string, value: unknown, commandId: string) => ({ keyPath, value, principal, scopeId: 's', commandId }) }; };
+    it('a class list that no longer resolves blocks no unrelated key, and removing it works after the card', async () => {
+      const f = await bound(list([{ kind: 'coding', classId: 'small' }])); // without the override Core needs, this list does not merge
+      expect((await f.app.submit('set', f.write('language', 'tr', 'language'))).status).toBe('applied');
+      const gone = f.write('admission.registry.workClasses', undefined, 'gone'), review = await f.app.classReview('unset', gone);
+      expect(review!.changes).toContainEqual({ kind: 'coding', classId: 'feature', previousClassId: null }); // Core's own classes apply again
+      await expect(f.app.submit('unset', gone)).rejects.toMatchObject({ code: 'CODING_TEMPLATE_WORK_CLASS_REVIEW' });
+      expect((await f.app.submit('unset', { ...gone, classReview: review!.digest })).status).toBe('applied'); expect((await saved(f)).workClasses).toBeUndefined();
+    });
+    it('a yes whose change somebody else already wrote is a conflict, not a write of the old document', async () => {
+      const f = await bound(undefined), before = await saved(f), command = f.write('admission.registry', { ...before, workClasses: list([{ kind, classId: 'feature' }]) }, 'whole');
+      const review = (await f.app.classReview('set', command))!;
+      await f.mutate(config => { config.admission.registry.workClasses = list([{ kind, classId: 'feature' }]); config.admission.registry.kinds.push({ ...config.admission.registry.kinds[0], kind: 'added-meanwhile' }); });
+      await expect(f.app.submit('set', { ...command, classReview: review.digest })).rejects.toMatchObject({ code: 'CONFIG_CONCURRENT_REVISION_HOLD' });
+      expect((await saved(f)).kinds.map((row: { kind: string }) => row.kind)).toContain('added-meanwhile');
+    });
+    it('a binding of a partial global layer that this project hides needs the card, which names the projects that inherit it', async () => {
+      const f = await bound(list([{ kind, classId: 'feature' }])), path = join(f.root, 'global/config.json'); await mkdir(join(f.root, 'global'), { recursive: true });
+      await writeFile(path, JSON.stringify({ admission: { registry: { workClasses: { bindings: [{ kind, classId: 'feature' }] } } } })); clearConfigCache();
+      const command = { ...f.write('admission.registry.workClasses', { bindings: [{ kind, classId: 'small' }] }, 'global'), layer: 'global' as const };
+      await expect(f.app.submit('set', command)).rejects.toMatchObject({ code: 'CODING_TEMPLATE_WORK_CLASS_REVIEW' });
+      const review = (await f.app.classReview('set', command))!; expect(review.changes).toEqual([{ kind, classId: 'small', previousClassId: 'feature', inherited: true }]);
+      expect(classReviewLines(review, 'en', undefined).join('\n')).toContain('projects that inherit this layer'); expect(classReviewLines(review, 'tr', undefined).join('\n')).toContain('bu katmanı devralan projeler');
+      expect((await f.app.submit('set', { ...command, classReview: review.digest })).status).toBe('applied');
+    });
   });
 });

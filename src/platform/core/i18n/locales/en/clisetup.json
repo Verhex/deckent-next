@@ -50,6 +50,7 @@
   "clisetup.coding.ask.kind": "Which task kind should run on the {provider} template?",
   "clisetup.coding.ask.image": "Which admitted {provider} image?",
   "config.classReview.title": "Change the work class of these task kinds?",
+  "config.classReview.inherited": "This project keeps its own class for this kind. The change reaches the projects that inherit this layer, within their own permit settings.",
   "config.classReview.next": "This also decides which task kinds a standing permit covers. A person runs it at a terminal and confirms the card: deckent coding template --kind <kind> --work-class <class>, or the same deckent config set command.",
   "clisetup.coding.card.title": "Add this coding template to the admission registry?",
   "clisetup.coding.card.apply": "Apply (project configuration)",

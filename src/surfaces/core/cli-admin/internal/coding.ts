@@ -1,5 +1,5 @@
 import { resolve } from 'node:path';
-import { isCodedError, ErrorRegistry, getConfigKnownSecrets, shellCommand, shellWord, activationLine, emit, headlessGovernedUseText, loadConfig, t, terminalSafeText, type ConfigLoadOptions, type DeckentConfig, type ExitCode, type Locale } from '#platform/index.js';
+import { isCodedError, ErrorRegistry, getConfigKnownSecrets, shellCommand, shellWord, activationLine, emit, headlessGovernedUseText, loadConfig, redactForRecord, t, terminalSafeText, type ConfigLoadOptions, type DeckentConfig, type ExitCode, type Locale } from '#platform/index.js';
 import { NATIVE_CLI_HEADLESS_ADAPTER_ID, NATIVE_CLI_WORKER_ADAPTER_ID, NATIVE_NODE_DEPENDENCY_LAYOUT, nativeCliWorkerWrapperSchema, executionProfileDefinitionSchema, executionRegistrySchema, resolveTaskWorkClass, type ExecutionProfileDefinition, type WorkClassRegistry } from '#domain/index.js';
 import { ModelBindingApplication, affectedToolchainProfiles, configWriteOperation, configuredInvocationProfiles, modelInvocationProfileDigest, type WorkClassReview } from '#engine/index.js';
 import { commandLocale, readJsonInput } from '#surfaces/core/cli-kit/index.js';
@@ -353,7 +353,7 @@ function classLines(result: TemplateResult, locale: Locale, config: DeckentConfi
   const kind = String((result.kind as { kind?: unknown } | null)?.kind ?? ''), classes = result.registry.workClasses;
   if (!result.workClass) return [];
   if (result.classReview && result.status === 'preview') return classReviewLines(result.classReview, locale, getConfigKnownSecrets(config), false);
-  if (result.workClass.classId === null) return [t('clisetup.coding.class.none', { kind }, locale), t('clisetup.coding.class.registered', { classes: resolveTaskWorkClass(kind, undefined, classes).policy.classes.map(row => row.id).join(', ') }, locale)];
+  if (result.workClass.classId === null) return [t('clisetup.coding.class.none', { kind: redactForRecord(kind, getConfigKnownSecrets(config)) }, locale), t('clisetup.coding.class.registered', { classes: resolveTaskWorkClass(kind, undefined, classes).policy.classes.map(row => row.id).join(', ') }, locale)];
   return [t('clisetup.coding.class.current', { workClass: result.workClass.classId }, locale)];
 }
 const output = (result: TemplateResult) => ({ schemaVersion: 1 as const, status: result.status, profile: result.profile, kind: result.kind,

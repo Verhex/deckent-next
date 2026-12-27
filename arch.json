@@ -4364,6 +4364,7 @@
     },
     "src/surfaces/core/cli-admin": {
       "dependencies": [
+        "src/platform/core/redaction",
         "src/surfaces/core/config",
         "src/domain/core/attempt",
         "src/domain/core/audit",
