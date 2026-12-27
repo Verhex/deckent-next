@@ -161,8 +161,7 @@ export function consumeDeliveryConsent(consent: DeliveryConsent | null, active: 
 
 /** A part whose card was left without an answer, as the service reads it now: it waits (and others behind it), its read failed, or it no longer asks. Never guessed. */
 export async function leftTicket(queue: Pick<NonNullable<TerminalDeliveryPort['queue']>, 'inspect' | 'behind'>, scopeId: string, commandId: string): Promise<'waits' | 'holds' | 'unread' | TargetQueueView> {
-  const view = await queue.inspect(scopeId, commandId).catch(() => null); if (!view) return 'unread';
-  return view.state !== 'awaiting-confirmation' ? view : await queue.behind?.(view).catch(() => false) ? 'holds' : 'waits';
+  const view = await queue.inspect(scopeId, commandId).catch(() => null); if (!view) return 'unread'; return view.state !== 'awaiting-confirmation' ? view : await queue.behind?.(view).catch(() => false) ? 'holds' : 'waits';
 }
 
 /** The preview itself carries the exact Attempt and proposal. Only the effect shown on the card can reuse its answer. */

@@ -82,7 +82,7 @@ export interface DeliveryWindowLabels {
 }
 type DeliveryOpening = 'foreground' | 'background';
 /** The time to answer one card: it starts when the card is first drawn (`start`) and never outlasts the service's own end of it. */
-type CardClock = { until?: number; readonly left: () => number; readonly start: () => void };
+type CardClock = { until?: number; /** One value for the card's whole life: starting or ticking the clock never makes it another question. */ readonly key: number; readonly left: () => number; readonly start: () => void };
 type Waiting = Readonly<{ view: EffectConfirmationView; resolve: (answer: EffectAnswer) => void; clock?: CardClock }>;
 type ExactCard = Readonly<{ kind: 'confirm'; waiting: Waiting }> | Readonly<{ kind: 'queue-confirm'; view: Omit<QueueConsent, 'capability'>; summaries?: readonly (DeliverySummary | null)[]; resolve: (answer: EffectAnswer) => void; clock?: CardClock }>;
 /** `loading.record`: the held command whose record `r` reads (its row names that read, not the patch check). `failed.read`: a ticket read failed (DW round 7:
@@ -409,14 +409,12 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
     if (!isOpen()) { resolve('closed'); return; }
     const limitMs = latest.current.confirmTimeoutMs, end = (at: number) => setTimeout(() => finish('expired'), Math.max(0, at - Date.now()));
     let timer = endsAt < Infinity ? end(endsAt) : undefined; // a card nobody sees still ends with the service's
-    const clock: CardClock = { left: () => (clock.until ?? Math.min(Date.now() + limitMs, endsAt)) - Date.now(),
-      start() { if (clock.until !== undefined || entry.stage !== shown) return; clock.until = Math.min(Date.now() + limitMs, endsAt); clearTimeout(timer); timer = end(clock.until); setImmediate(changed); } };
+    const clock: CardClock = { key: Math.min(Date.now() + limitMs, endsAt), left: () => (clock.until ?? Math.min(Date.now() + limitMs, endsAt)) - Date.now(),
+      start() { if (clock.until !== undefined || entry.stage !== shown) return; clock.until = Math.min(Date.now() + limitMs, endsAt); clearTimeout(timer); timer = end(clock.until); } };
     const finish = (given: EffectAnswer) => {
       clearTimeout(timer); const answer = given !== 'closed' && clock.left() <= 0 ? 'expired' : given; // a key pressed after the end decides nothing
       if (entry.stage === shown) { entry.stage = answer === 'expired' && (shown.kind === 'confirm' || shown.kind === 'queue-confirm') ? { kind: 'expired', of: shown } : back; changed(); }
-      resolve(answer);
-    };
-    const shown: Stage = make(finish, clock); showQuestion(entry, shown); changed();
+      resolve(answer); }, shown: Stage = make(finish, clock); showQuestion(entry, shown); changed();
   }), [changed]);
   const askEffect = useCallback((entry: Entry, isOpen: () => boolean, view: EffectConfirmationView) =>
     card(entry, isOpen, (finish, clock) => ({ kind: 'confirm', waiting: { view, resolve: finish, clock } }), { kind: view.operation === 'adopt-integration' ? 'adopting' : 'working' }), [card]);
@@ -709,8 +707,7 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
     const { target } = entry, words = latest.current.labels!, queue = latest.current.port?.queue; if (!queue || !words.permit?.left) return;
     void leftTicket(queue, target.scopeId, view.commandId).then(state => {
       if (typeof state === 'object') { latest.current.summary(`${fillTemplate(words.summaryTicket, { title: humanRecordText(target.title, latest.current.known) })}\n${words.queue?.status(state) ?? ''}`); return; }
-      if (state !== 'unread' && entry.closed) waitsSaid.current.set(target.key, view.commandId); // the watch need not say it again
-      latest.current.summary(words.permit!.left!(target, state));
+      if (state !== 'unread' && entry.closed) waitsSaid.current.set(target.key, view.commandId); latest.current.summary(words.permit!.left!(target, state)); // the watch need not say it again
     });
   }, []);
   /** `no`: the person's explicit n. Every other way to leave a card is no answer. */
@@ -1034,7 +1031,7 @@ function stageLines(entry: LinesEntry, labels: DeliveryWindowLabels, known?: Kno
   for (const carries of carried) if (carries) rows.push(...(labels.permit?.carries?.(carries) ?? []).map(value => line(value, { role: 'warning' })));
   if (entry.stage.kind === 'expired') rows.push(line(labels.timeUp, { role: 'error' }));
   else if (stage.kind === 'confirm' || stage.kind === 'queue-confirm') { const clock = clockOf(stage);
-    if (clock) rows.push({ ...line(fillTemplate(labels.timeLeft, { clock: countdownClock(clock.left()) }), { role: 'accent' }), ...(clock.until === undefined ? {} : { countdownUntil: clock.until }) }); }
+    if (clock) rows.push({ ...line(fillTemplate(labels.timeLeft, { clock: countdownClock(clock.left()) }), { role: 'accent' }), countdownUntil: clock.key }); }
   if (entry.waits === stage && labels.permit?.waitsNow) rows.push(line(labels.permit.waitsNow, { role: 'warning' }));
   if (entry.held && labels.permit && ['ready', 'queue', 'queue-confirm', 'confirm', 'failed'].includes(stage.kind)) rows.push(line(labels.permit.held(entry.held), { role: 'warning' }));
   if (entry.after && labels.permit?.behind && ['ready', 'queue'].includes(stage.kind)) rows.push(line(labels.permit.behind(entry.after, true), { role: 'warning' }));

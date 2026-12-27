@@ -207,6 +207,12 @@ it.each((['publish', 'adopt'] as const).flatMap(step => ([['its time runs out', 
     expect(sent.slice(key === null ? 0 : allowed.length)).toEqual(['allow:publish', 'allow:adopt', 'execute']); expect(noes).toBe(0); if (key === null) next.instance.unmount();
   } finally { if (key !== null) shown.instance.unmount(); }
 });
+it.each([0, 1, 2, 3])('one y as soon as an exact card is on the screen counts: starting its clock changes nothing the person answers (%i)', async turns => {
+  let sent: string[] = [], pressed = ''; const shown = await openCard(true, async () => 'dropped', f => { sent = serviceCards(f); }), write = shown.stdout.write.bind(shown.stdout);
+  const press = (left: number) => { if (left) setImmediate(press, left - 1); else shown.stdin.write('y'); };
+  shown.stdout.write = ((...input: Parameters<typeof write>) => { const done = write(...input), card = Object.values(CARDS).find(text => bare(shown.stdout.frame).includes(bare(text))); if (card && card !== pressed) { pressed = card; press(turns); } return done; }) as typeof write;
+  try { await settle(40); shown.stdin.write('y'); await until(() => sent.at(-1) === 'execute', 'both answers', 150); expect(sent).toEqual(['allow:publish', 'allow:adopt', 'execute']); } finally { shown.instance.unmount(); }
+});
 it('the service\'s earlier end of a card counts, and the card names it', async () => {
   let sent: string[] = []; const shown = await openCard(true, async () => 'dropped', f => { sent = serviceCards(f, 400); });
   try { await settle(40); shown.stdin.write('y'); await until(() => shown.stdout.frame.includes(TIME_UP), 'the service\'s time is up', 5_000); expect(sent).toEqual([]); } finally { shown.instance.unmount(); }
