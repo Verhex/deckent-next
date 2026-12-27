@@ -162,6 +162,9 @@ it.skipIf(process.platform !== 'linux')('production boot starts the real PTY ent
   `, undefined, { ...terminalFixture, osc11: { ...terminalFixture.osc11, delayMs: 400 } });
   await early.surface.look(context);
   await early.surface.wait(context, 300);
+  // The driver reports EOF as soon as it reads it; on a slow runner the exit code comes a moment later.
+  const exited = () => (early.events.at(-1) as { process?: { exitCode?: number | null } } | undefined)?.process?.exitCode ?? null;
+  for (let n = 0; n < 20 && exited() === null; n++) await early.surface.wait(context, 100);
   expect(early.events.at(-1)).toMatchObject({ process: { state: 'eof', exitCode: 23 } });
   const child = early.children[0]!;
   const clockTicks = Number(processes.execFileSync('getconf', ['CLK_TCK'], { encoding: 'utf8' }).trim());
