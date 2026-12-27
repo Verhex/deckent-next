@@ -179,12 +179,12 @@ it.each([['dropped', 'It left the delivery queue'], ['none', 'No ticket of it wa
     await until(() => shown.stdout.text.replace(/[│┃\s]+/gu, '').includes(text.replace(/\s+/gu, '')), 'what the no did'); } finally { shown.instance.unmount(); }
 });
 /** The part's exact cards over the real queue client and a service that records what reaches it. */
-function serviceCards(f: ReturnType<typeof recordingPort>, expiresIn = 60_000, changes = ['note.txt']) {
+function serviceCards(f: ReturnType<typeof recordingPort>, expiresIn = 60_000, changes = ['note.txt'], refusal = 'DELIVERY_CONFIRMATION_DECLINED') {
   const sent: string[] = [], queue = f.port.queue as unknown as { inspect(): Promise<object>; confirm: unknown }; let step = 'publish';
   const confirm = runtimeTargetQueueTerminal((async (operation: string, input: { answer?: string; operation?: string }) => {
     if (operation === 'inspectTargetQueue') return { schemaVersion: 1, record: await queue.inspect() };
     if (operation === 'challengeTargetQueue') return { ...consentOf(undefined, changes), digest: (step = input.operation!) === 'publish' ? 'd'.repeat(64) : 'e'.repeat(64), operation: step, expiresAt: Date.now() + expiresIn, capability: 'C'.repeat(43) };
-    sent.push(input.answer ? `${input.answer}:${step}` : 'execute'); if (input.answer === 'decline') throw ErrorRegistry.createError('QUEUE_CONFIRMATION_REQUIRED');
+    sent.push(input.answer ? `${input.answer}:${step}` : 'execute'); if (input.answer === 'decline') throw ErrorRegistry.createError(refusal);
     return input.answer ? { schemaVersion: 1, digest: (input as { digest?: string }).digest, allowed: true } : { settledPrefix: 1, items: [{ commandId: 'ticket', published: true, state: 'settled' }] };
   }) as never, async () => {});
   queue.confirm = (scopeId: string, commandId: string, ask: (view: unknown, summaries: unknown[]) => Promise<never>) => confirm({ schemaVersion: 1, scopeId, commandId }, view => ask(view, []));
@@ -206,6 +206,21 @@ it.each((['publish', 'adopt'] as const).flatMap(step => ([['its time runs out', 
     await yes(next, CARDS.publish); await yes(next, CARDS.adopt); await settle(40); next.stdin.write('y'); await until(() => sent.at(-1) === 'execute', 'the delivery');
     expect(sent.slice(key === null ? 0 : allowed.length)).toEqual(['allow:publish', 'allow:adopt', 'execute']); expect(noes).toBe(0); if (key === null) next.instance.unmount();
   } finally { if (key !== null) shown.instance.unmount(); }
+});
+// K1: without a permit the ticket stays (known-limits), and the screen says what the no did only when the service says that it recorded it.
+const NO_KEPT = 'Your No was recorded. Nothing was delivered. The ticket is still waiting', NOT_TAKEN = 'The queue did not take this card';
+it.each([['n', 'DELIVERY_CONFIRMATION_DECLINED', NO_KEPT], ['n', 'QUEUE_CONFIRMATION_REQUIRED', NOT_TAKEN], ['n', 'LOCAL_RUNTIME_TRANSPORT', null], ['\u001b', '', null], ['', '', TIME_UP]] as const)('a job without a permit, %j on the exact card (the service: %s)', async (key, refusal, text) => {
+  for (const step of ['publish', 'adopt'] as const) {
+    let sent: string[] = [], noes = 0; const shown = await openCard(true, async () => { noes++; return 'dropped'; }, f => { sent = serviceCards(f, undefined, undefined, refusal); }, { permit: false }, undefined, 0, key === '' ? 1200 : 60_000);
+    const said = (words: string) => bare(shown.stdout.text).includes(bare(words)), yes = async (card: string) => { await settle(40); shown.stdin.write('y'); await until(() => bare(shown.stdout.frame).includes(bare(card)), card); };
+    try {
+      await yes(CARDS.publish); if (step === 'adopt') await yes(CARDS.adopt); await settle(40); if (key) shown.stdin.write(key);
+      if (text) await until(() => said(text), text); await settle(80);
+      expect(sent.filter(value => value.startsWith('decline'))).toEqual(key === 'n' ? [`decline:${step}`] : []); expect(sent).not.toContain('execute'); expect(noes).toBe(0);
+      expect(said(NO_KEPT)).toBe(text === NO_KEPT); expect(said(NOT_TAKEN)).toBe(text === NOT_TAKEN);
+      if (text === NO_KEPT) { expect(shown.stdout.frame).not.toContain(title); shown.stdin.write('/deliver\r'); await until(() => shown.stdout.frame.includes('Awaiting human confirmation'), 'the waiting ticket again'); }
+    } finally { shown.instance.unmount(); }
+  }
 });
 it.each([0, 1, 2, 3])('one y as soon as an exact card is on the screen counts: starting its clock changes nothing the person answers (%i)', async turns => {
   let sent: string[] = [], pressed = ''; const shown = await openCard(true, async () => 'dropped', f => { sent = serviceCards(f); }), write = shown.stdout.write.bind(shown.stdout);

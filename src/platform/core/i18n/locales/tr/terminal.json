@@ -156,6 +156,7 @@
   "terminal.permit.ready": "{task} parçası ({run} işi) hazır. {why} Kartını açmak için: deckent task deliver --scope {sh_scope} --run {sh_run} --task {sh_task} (ya da /deliver).",
   "terminal.permit.waitingMany": "{count} parça kararınızı bekliyor; bazılarının arkasında başka işler de bekliyor olabilir. /deliver hepsini gösterir.",
   "terminal.permit.stale": "Kuyruk bu kartı bu hâliyle kabul etmedi: dal, parçanın bileti, kuyruktaki sıra ya da kurallar değişmiş olabilir. Güncel kart için burada r tuşuna basın ya da /deliver açın ve onu yanıtlayın. Bu pencereyi kapatmak yanıt değildir: parça sizi beklemeye devam eder.",
+  "terminal.permit.noRecorded": "Hayır kaydedildi. Teslim yapılmadı. Bilet bekliyor; yeniden değerlendirmek için /deliver.",
   "terminal.permit.yesLost": "Bu Evet sayılmaz.",
   "terminal.permit.waitsNow": "Bu parça şimdi yanıtınızı bekliyor: güncel kartı açmak için r tuşuna basın.",
   "terminal.permit.keys": "r: kuyruğu yenile · y: tam partiyi incele ve onayla · n: hayır, kuyruktan çıkar · Esc: yanıt vermeden kapat",

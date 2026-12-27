@@ -297,6 +297,7 @@ async function confirmTicket(queue: NonNullable<TerminalDeliveryPort['queue']>, 
   try { execution = await queue.confirm(scopeId, view.commandId, async (consent, summaries) => answer = answerOf(await ask(queueConsentCard(consent, locale, summaries)))); }
   catch (error) {
     if (answer === 'no' && declined) { await declined(true); return 1 as const; }
+    if (isCodedError(error, 'DELIVERY_CONFIRMATION_DECLINED')) { print(t('cli.permit.noRecorded', { scope: scopeId, run: view.identity.runId, task: view.identity.taskId }, locale)); return 1 as const; } // no permit: the ticket stays
     if (answer === 'closed') { // nothing was sent: how the part stands comes only from a read made now
       const left = await leftTicket(queue, scopeId, commandId); if (typeof left === 'object') await status(left); else print(permitLeftText(view.identity, left, locale)); return 1 as const;
     }

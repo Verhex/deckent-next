@@ -40,7 +40,11 @@ describe('service batch confirmation', () => {
   it('decline, non-TTY and audit failure never issue an effect guard', async () => {
     const f = fixture(); f.tty(null); await expect(f.app.challenge(peer, batch)).rejects.toThrow('QUEUE_AUTHORITY_REQUIRED');
     f.tty('tty-1'); const declined = await f.app.challenge(peer, batch);
-    await expect(f.app.answer(peer, batch, declined, 'decline')).rejects.toThrow('QUEUE_CONFIRMATION_REQUIRED');
+    await expect(f.app.answer(peer, batch, declined, 'decline')).rejects.toMatchObject({ code: 'DELIVERY_CONFIRMATION_DECLINED' });
+    expect(f.decisions).toEqual([`publish:decline:${targetBatchDigest(batch)}`]);
+    // The recorded no has its own code; a repeated one and one that could not be recorded never carry it.
+    await expect(f.app.answer(peer, batch, declined, 'decline')).rejects.toMatchObject({ code: 'QUEUE_CONFIRMATION_REQUIRED' });
+    const unrecorded = await f.app.challenge(peer, batch); f.audit(false); await expect(f.app.answer(peer, batch, unrecorded, 'decline')).rejects.toThrow('audit-failed'); f.audit(true);
     const capability = await f.app.challenge(peer, batch); f.audit(false);
     await expect(f.app.answer(peer, batch, capability, 'allow')).rejects.toThrow('audit-failed');
     f.audit(true); await expect(f.app.answer(peer, batch, capability, 'allow')).rejects.toThrow('QUEUE_CONFIRMATION_REQUIRED');

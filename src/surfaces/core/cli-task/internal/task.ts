@@ -231,7 +231,7 @@ async function requireChangeScope(context: TaskCommandContext, locale: Locale, a
 const identityFlags = ['--scope', '--run', '--task', '--attempt', '--generation', '--layout-revision', '--lang'];
 export async function taskCommand(argv: readonly string[], context: TaskCommandContext): Promise<void | ExitCode> {
   const action = argv[1];
-  if (action?.startsWith('integration-queue-')) { await queueCommand(argv, context); return; }
+  if (action?.startsWith('integration-queue-')) return queueCommand(argv, context);
   const languageAt = argv.indexOf('--lang'), earlyLocale = commandLocale(context, languageAt >= 0 ? argv[languageAt + 1] : undefined);
   if (action === undefined || action.startsWith('-')) return bareTask(argv, context, earlyLocale);
   const usage = (flag?: string) => cliUsage('task', action, earlyLocale, flag);

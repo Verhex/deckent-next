@@ -1127,7 +1127,7 @@
   "terminal.jobs.deliveryPart.awaiting": "bekliyor {count}",
   "terminal.jobs.deliveryPart.unknown": "bilinmiyor {count}",
   "tui.focus.composer": "Giriş odakta · Ctrl+O pencereye geç · Enter mesajı sıraya alır",
-  "tui.focus.window": "Pencere odakta · Ctrl+O girişe dön · Esc kapatır/reddeder",
+  "tui.focus.window": "Pencere odakta · Ctrl+O girişe dön · tuşları pencerede yazar",
   "tui.focus.decide": "Bu kartta karar için Ctrl+O · o zamana kadar tuşların girişte kalır",
   "tui.focus.read": "Bu pencereyi okumak için Ctrl+O · tuşların girişte kalır",
   "terminal.activeWork.title": "Aktif iş · Ctrl+T seç",

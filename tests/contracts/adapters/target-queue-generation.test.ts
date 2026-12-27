@@ -191,7 +191,7 @@ describe.skipIf(process.platform !== 'linux')('queue generation fence: no target
       await s.advance();
       expect(s.record('q2').state).toBe('awaiting-confirmation');
       const publish = await s.challenge('q2', 'publish');
-      await expect(s.answer(publish, 'decline')).rejects.toMatchObject({ code: 'QUEUE_CONFIRMATION_REQUIRED' });
+      await expect(s.answer(publish, 'decline')).rejects.toMatchObject({ code: 'DELIVERY_CONFIRMATION_DECLINED' });
       await expect(s.call('executeTargetQueue', { schemaVersion: 1, scopeId: SCOPE, commandId: 'q2', publishDigest: publish.digest, adoptDigest: publish.digest }))
         .rejects.toMatchObject({ code: 'QUEUE_CONFIRMATION_REQUIRED' });
       expect(await f.target()).toEqual(prepared); expect(await f.generation()).toBeNull();
