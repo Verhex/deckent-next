@@ -11,7 +11,12 @@ node --version
 uname -srm
 printf 'Runner image: %s %s\n' "${ImageOS:-unknown}" "${ImageVersion:-unknown}"
 docker info --format '{{.ServerVersion}}'
-docker pull --platform linux/amd64 "$image"
+# The digest fixes the content, so a registry error (502 on 2026-12-27) is only tried again: three tries in all.
+for try in 1 2 3; do
+  if docker pull --platform linux/amd64 "$image"; then break; fi
+  if [ "$try" = 3 ]; then false; fi
+  sleep $((try * 10))
+done
 image_id=$(docker image inspect --format '{{.Id}}' "$image")
 [[ "$image_id" =~ ^sha256:[0-9a-f]{64}$ ]]
 [[ "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$image_id")" == 'linux/amd64' ]]
