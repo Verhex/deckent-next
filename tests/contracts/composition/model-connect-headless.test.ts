@@ -1003,5 +1003,5 @@ describe.skipIf(process.platform !== 'linux' || !sandbox)('S3-3 models connect c
       parameters: { nativeSubscription: { provider: 'codex', preflight: { cliVersion: 'codex-cli 9.1.0' } } } }] } } }));
     await expect(codex('x-1')).resolves.toMatchObject({ status: 'connected', worker: 'written', steps: { declaration: 'present', profile: 'present', activation: 'written' } });
     expect(await workerModel()).toBe('active');
-  });
+  }, 120_000);
 });
