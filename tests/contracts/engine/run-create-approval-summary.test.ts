@@ -209,3 +209,22 @@ it('the AI warning never changes which previous jobs the card names and the yes 
   }
   expect([...seen].sort()).toEqual(['missing:brief', 'missing:full', 'missing:none', 'restricted:full', 'restricted:none']);
 });
+
+it('a mixed plan names the parts its permit leaves out while there is room, then only counts them, and the card always opens', () => {
+  const base = command.graph.tasks[0]!, tasks = (count: number, title: string) => Array.from({ length: count }, (_, n) => ({ ...base, id: `t${n}`, kind: 'claude-coding', workInput: { schemaVersion: 1, title: `${title} ${n}`, task: 'x', acceptance: 'y', scope: { paths: ['src/**'] } } }));
+  const card = (count: number, title: string, locale: 'en' | 'tr', on = true, kinds = 1) => { const graph = { ...command.graph, tasks: tasks(count, title).map((row, n) => ({ ...row, kind: kinds > 1 ? `kind-${n}` : row.kind })) } as never as typeof command.graph;
+    const gaps = { job: null, parts: graph.tasks.map(row => ({ taskId: row.id, kind: row.kind, reason: 'kind' as const })) };
+    return renderRunCreateApprovalSummary({ ...command, graph }, { ...create, graph, execution: fixtureExecution(command.graph) }, verdict, locale, undefined, undefined, [], undefined, null, null, false, on ? gaps : null); };
+  for (const locale of ['en', 'tr'] as const) {
+    expect(card(2, 'Part', locale)).toContain('deckent coding template --kind claude-coding --work-class feature'); expect(card(2, 'Part', locale)).toContain('Part 0, Part 1');
+    expect(card(12, 'A long title '.repeat(8), locale).length).toBeLessThanOrEqual(2048);
+    const long = card(12, 'A long title '.repeat(8), locale, true, 12); expect(long.length).toBeLessThanOrEqual(2048); expect(long).toMatch(locale === 'en' ? /12 of 12 parts are not covered/u : /12 parçanın 12 tanesi teslim izninin dışında/u);
+    expect(card(2, 'Part', locale, false)).not.toContain('coding template');
+  }
+});
+it('a class label that differs from the registered class of the task kind is shown with it', () => {
+  const graph = { ...command.graph, tasks: command.graph.tasks.map(row => ({ ...row, kind: 'coding', workClass: 'small' })) };
+  const bare = { ...create, graph, execution: { ...create.execution, tasks: create.execution.tasks.map(({ acceptance: _acceptance, ...row }) => { void _acceptance; return row; }) } } as RunCreate;
+  expect(renderRunCreateApprovalSummary({ ...command, graph }, bare, verdict, 'en')).toContain('work class: small (task kind: feature)');
+  expect(renderRunCreateApprovalSummary({ ...command, graph }, bare, verdict, 'tr')).toContain('iş sınıfı: small (görev türü: feature)');
+});

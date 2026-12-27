@@ -4,7 +4,7 @@ import { sha256, type IntegrityAuthority, type KnownSecretSnapshot } from '#plat
 import { AUTONOMY_RULE, DELIVERY_RISK_DATA, autonomyRuleDigest } from '#engine/core/delivery-summary/index.js';
 import { approvalRequestDigest, verifyApproval, witnessedPersonDecision } from '#engine/core/approval/index.js';
 import { runAdmissionDigest } from '#engine/core/runs/index.js';
-import { permitFitsCard, permitTargetFitsCard, sensitivePathData } from '#engine/core/permit-card/index.js';
+import { permitFitsCard, permitTargetFitsCard, sensitivePathData, type PermitGaps, type PermitKind, type PermitPartGap } from '#engine/core/permit-card/index.js';
 import type { StartPermit } from './start-permit.js';
 import limits from './work-permit-limits.json' with { type: 'json' };
 
@@ -29,6 +29,31 @@ export function neededClasses(task: TaskGraph['tasks'][number], registry: WorkCl
 /** Whether the setting and the class registry, as they are now, still cover every class this permit needed when it was made and every class its parts need today. */
 export const permitClassesCovered = (permit: RunWorkPermit, graph: Pick<TaskGraph, 'tasks'>, now: Readonly<{ workClasses: readonly string[]; registry?: WorkClassRegistry | undefined }>): boolean =>
   permit.requiredClasses.every(id => now.workClasses.includes(id)) && permit.tasks.every(id => { const task = graph.tasks.find(row => row.id === id); return !!task && !!neededClasses(task, now.registry)?.every(row => now.workClasses.includes(row)); });
+type GapInput = Readonly<{ setting: WorkPermitSetting | undefined; targetRef: string | null; graph: TaskGraph; binding: RunProposalBinding; registry?: WorkClassRegistry | undefined; coding?: readonly string[] }>;
+/** The one classification of a job's parts under the covered classes: the classes each needs, and the first reason it stays outside (null = covered). */
+function classifyParts(graph: TaskGraph, covered: readonly string[], registry: WorkClassRegistry | undefined) {
+  const own = new Map(graph.tasks.map(task => {
+    const needed = neededClasses(task, registry), row = { taskId: task.id, kind: task.kind };
+    const gap: PermitPartGap | null = !needed ? { ...row, reason: 'kind' } : !needed.every(id => covered.includes(id)) ? { ...row, reason: 'class', label: needed[0], bound: needed[1] }
+      : task.workInput?.scope.paths.length ? null : { ...row, reason: 'paths' };
+    return [task.id, { needed, gap }] as const;
+  }));
+  return graph.tasks.map(task => { const { needed, gap } = own.get(task.id)!;
+    return { id: task.id, needed, gap: gap ?? (patchPredecessors(graph, task.id).some(id => own.get(id)?.gap !== null) ? { taskId: task.id, kind: task.kind, reason: 'predecessor' as const } : null) }; });
+}
+/** Why the turned-on setting leaves this job, or some of its parts, to the person: what the plan card says beside the permit. Null = off, or the person gave
+ * the job its own delivery intent. It explains only; `composeRunWorkPermit` and the sealed permit decide. */
+export function permitGaps(input: GapInput): PermitGaps | null {
+  const { setting, targetRef, binding } = input;
+  if (!setting?.enabled || binding.delivery) return null;
+  return { job: !targetRef ? 'target' : binding.admission?.budgetSemantics !== 'not-metered' ? 'metered' : null,
+    parts: classifyParts(withConflictEdges(input.graph), permitWorkClasses(setting), input.registry).flatMap(row => row.gap ?? []), ...(input.coding ? { coding: input.coding } : {}) };
+}
+/** Where each task kind stands under the setting: the class it is registered for decides, whatever a plan's label says. */
+export const permitKinds = (setting: WorkPermitSetting | undefined, registry: WorkClassRegistry | undefined, kinds: readonly string[]): readonly PermitKind[] => kinds.map(kind => {
+  const classId = resolveTaskWorkClass(kind, undefined, registry).workClass?.id ?? null;
+  return { kind, classId, state: classId === null ? 'unbound' : permitWorkClasses(setting).includes(classId) ? 'covered' : 'outside' };
+});
 export type WorkPermitGrant = Readonly<{ permit: RunWorkPermit; digest: string; approvalId: string; grantedBy: ApprovalActor; /** Owner 375: the standing limit that started the job; the job's permit never outlives it. */ standing?: StartPermit }>;
 export const runPermitDigest = (permit: RunWorkPermit): string => sha256(encodeCommandProjection('work-permit:1', permit));
 
@@ -54,14 +79,10 @@ export function composeRunWorkPermit(input: Readonly<{ setting: WorkPermitSettin
   if (!setting?.enabled || !targetRef || binding.delivery || binding.admission?.budgetSemantics !== 'not-metered') return null;
   const size = permitLimits();
   if (!size) return null;
-  const covered = permitWorkClasses(setting), graph = withConflictEdges(input.graph), classOf = new Map(graph.tasks.map(task => {
-    const needed = neededClasses(task, input.registry);
-    return [task.id, needed?.every(id => covered.includes(id)) && task.workInput?.scope.paths.length ? needed : null];
-  }));
-  const tasks = graph.tasks.map(task => task.id).filter(id => [id, ...patchPredecessors(graph, id)].every(part => classOf.get(part)));
+  const covered = permitWorkClasses(setting), graph = withConflictEdges(input.graph), parts = classifyParts(graph, covered, input.registry).filter(row => !row.gap), tasks = parts.map(row => row.id);
   if (!tasks.length) return null;
   // Only the classes this job's covered parts have are sealed and shown.
-  const workClasses = covered.filter(id => tasks.some(task => classOf.get(task)![0] === id)), requiredClasses = covered.filter(id => tasks.some(task => classOf.get(task)!.includes(id)));
+  const workClasses = covered.filter(id => parts.some(row => row.needed![0] === id)), requiredClasses = covered.filter(id => parts.some(row => row.needed!.includes(id)));
   const added = new Set(setting.alwaysAskPaths ?? []).size;
   const permit = runWorkPermitSchema.parse({ ...(added ? { addedPlaces: added } : {}), schemaVersion: 1, kind: 'target-queue', target: { kind: 'git-ref', id: targetRef }, tasks, workClasses, requiredClasses, ...size,
     reattempts: input.reattempts, rule: { ...AUTONOMY_RULE.rule, digest: autonomyRuleDigest(AUTONOMY_RULE, permitRiskData(workClasses, setting.alwaysAskPaths ?? [])) }, expiresAt: input.now + setting.validityMs });

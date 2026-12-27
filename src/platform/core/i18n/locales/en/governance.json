@@ -1200,6 +1200,8 @@
   "error.CODING_TEMPLATE_IMAGE_REQUIRED": "No worker image is configured. For a subscription CLI, open /setup in the terminal and select it in the worker step; for Docker, set an immutable image and resource limits in execution.docker before creating the coding template.",
   "error.CODING_TEMPLATE_TOOLCHAIN_REQUIRED": "No single approved CLI version and instruction setting matches this provider and image. For a subscription CLI, open /setup in the terminal and select it in the worker step; for Docker, configure an approved toolchain profile for the selected image and choose its discovery setting.",
   "error.CODING_TEMPLATE_KIND_CONFLICT": "The kind or generated profile identity already points to different profile data. Select another kind; existing bindings are never replaced.",
+  "error.CODING_TEMPLATE_WORK_CLASS_REVIEW": "A work class is written only after a person reviews it on the card. Run deckent coding template with --work-class at your terminal and confirm there.",
+  "error.CODING_TEMPLATE_WORK_CLASS_LEGACY": "This installation keeps its own complete work class list (version 1), which this command does not change. Edit admission.registry.workClasses yourself, or keep the task kind without a class.",
   "error.CODING_TEMPLATE_REGISTRY_INVALID": "The existing admission registry is invalid. Configure valid profiles, kind bindings and evaluators using `deckent config set admission` or `/config` first.",
   "cli.policy.status": "Policy administration · {scope}: {count} usable administrators; {template}; revision {revision}",
   "cli.policy.status.first-run": "first-run v{version}",

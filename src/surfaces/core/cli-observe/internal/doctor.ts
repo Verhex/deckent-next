@@ -77,6 +77,7 @@ async function checkFacts(root: string, config: DoctorConfig, context: KernelCom
       .then(() => false, (error: NodeJS.ErrnoException) => error.code === 'ENOENT'),
     executionPermission: scopeId ? await context.inspectExecutionPermission?.(root, scopeId, options).catch(() => null) ?? null : null,
     workerReadiness: context.inspectWorkerReadiness && scopeId ? await context.inspectWorkerReadiness(root, scopeId, options, firstJobKind).catch(() => null) : null,
+    permitCoverage: await context.inspectPermitCoverage?.(root, options).catch(() => null) ?? null,
     workerKinds: context.inspectWorkerKinds ? await context.inspectWorkerKinds(root, options).catch(() => null) : null,
     codingRepository: context.inspectCodingRepository ? await context.inspectCodingRepository(root, options).catch(() => null) : null,
     egress: await egressFacts(root, config, context, options),

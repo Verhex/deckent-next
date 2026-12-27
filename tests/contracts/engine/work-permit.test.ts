@@ -7,7 +7,7 @@ import { GitQueueTarget, WORKSPACE_WRITE_APPROVAL_FLOOR, openSqliteAttemptStore,
 import { SqliteTargetQueue } from '#adapters/core/target-queue-store/index.js';
 import { drawStartPermit, workClassRegistryDigest } from '#engine/core/work-permit/index.js';
 import { ApprovalApplication, RunAdmissionApplication, RunProposalApplication, RUNTIME_SERVICE_SCHEMA_VERSION, TargetQueueApplication, WorkPermitApplication, WORK_PERMIT_HOLD_REASONS,
-  assertRunDeliveryIntent, autonomyRuleDigest, composeRunWorkPermit, createTargetQueueService, deliveredUnderPermit, deliverUnderPermit, permitLines, permitOmittedLine, projectDeliverySummary, approvalRequestDigest, sealApproval, sensitivePaths, stepRunDelivery, targetQueueKey, workspacePatchChangeFacts, verifyWorkPermitGrant, patchStartsOf, permitPatchStarts, withdrawWorkPermit, refuseWorkPermitPart, declineWorkPermitPart, deliveryDismissalEvent, runtimeTargetQueueTerminal, createWorkspaceQueueEffects, queueTicketCommandIds, WorkspaceAdoptionApplication, type EffectConfirmation,
+  assertRunDeliveryIntent, autonomyRuleDigest, composeRunWorkPermit, permitGaps, permitGapLines, permitKinds, createTargetQueueService, deliveredUnderPermit, deliverUnderPermit, permitLines, permitOmittedLine, projectDeliverySummary, approvalRequestDigest, sealApproval, sensitivePaths, stepRunDelivery, targetQueueKey, workspacePatchChangeFacts, verifyWorkPermitGrant, patchStartsOf, permitPatchStarts, withdrawWorkPermit, refuseWorkPermitPart, declineWorkPermitPart, deliveryDismissalEvent, runtimeTargetQueueTerminal, createWorkspaceQueueEffects, queueTicketCommandIds, WorkspaceAdoptionApplication, type EffectConfirmation,
   type QueueServiceContext, type TargetBatchEffects, type TargetQueueView, type WorkPermitConditions } from '#engine/index.js';
 import { CORE_WORK_CLASSES, mcpPrincipalRef, type ApprovalRecord, type RunProposal, type RunSnapshot, type TargetQueueRecord, type VerifiedPrincipal } from '#domain/index.js';
 import { renderQueueStatus } from '#surfaces/core/effect-confirmation/index.js';
@@ -631,6 +631,37 @@ describe('owner 373: one yes covers the delivery of a job\'s small parts', () =>
     }
     f.runs.set('r', { ...f.runs.get('r')!, state } as RunSnapshot); expect(await f.move(next)).toMatchObject({ settledPrefix: 1 });
   });
+  const own = { schemaVersion: 2, revision: 'kinds', classes: [], bindings: [{ kind: 'claude-coding', classId: 'feature' }] } as const;
+  const gapInput = (tasks: readonly ReturnType<typeof task>[], over: object = {}) => ({ setting: { schemaVersion: 1 as const, enabled: true, validityMs: 60_000 }, targetRef: ref as string | null, graph: proposal(tasks).graph,
+    binding: { schemaVersion: 1, proposalId: 'p', digest: 'a'.repeat(64), budgetCeiling: null, requiredPermissions: [], admission: { budgetSemantics: 'not-metered' } } as never, registry: undefined, ...over });
+  it('an AI label never widens a permit: a kind bound to feature needs feature, and an unbound one gets none', () => {
+    const labelled = [task('a', 'small', 'claude-coding')], permit = (over: object) => composeRunWorkPermit({ ...gapInput(labelled, over), runId: 'r', reattempts: 1, now: 1 });
+    expect(permit({})).toBeNull(); expect(permitGaps(gapInput(labelled))!.parts).toEqual([{ taskId: 'a', reason: 'kind', kind: 'claude-coding' }]);
+    expect(permit({ registry: own })).toBeNull();
+    expect(permitGaps(gapInput(labelled, { registry: own }))!.parts).toEqual([{ taskId: 'a', reason: 'class', kind: 'claude-coding', label: 'small', bound: 'feature' }]);
+    const both = { setting: { schemaVersion: 1 as const, enabled: true, validityMs: 60_000, coveredClasses: 'small-and-feature' as const }, registry: own };
+    expect(permit(both)).toMatchObject({ tasks: ['a'], workClasses: ['small'], requiredClasses: ['small', 'feature'] });
+    // The card of a covered part names the class the kind is registered for beside the label.
+    expect(permitLines({ graph: gapInput(labelled).graph, runId: 'r', permit: permit(both) as never }, false, 'en')[0]).toContain('small (task kind: feature)');
+  });
+  it('names one reason per part and one for the job, in both languages, each with a next step', () => {
+    const none = { ...task('d'), workInput: { ...task('d').workInput, scope: { paths: [] } } };
+    const mixed = [task('a'), task('b', 'small', 'claude-coding'), task('c', 'feature'), none, task('e', 'small', 'small', [after('c')]), task('f', 'design')], graph = gapInput(mixed).graph;
+    const gaps = permitGaps(gapInput(mixed))!;
+    expect(gaps.job).toBeNull(); expect(gaps.parts.map(row => [row.taskId, row.reason])).toEqual([['b', 'kind'], ['c', 'class'], ['d', 'paths'], ['e', 'predecessor'], ['f', 'class']]);
+    const en = permitGapLines(gaps, graph, false, 'en').join('\n'), tr = permitGapLines(gaps, graph, false, 'tr').join('\n');
+    for (const text of [en, tr]) for (const word of ['claude-coding', 'deckent coding template --kind claude-coding --work-class feature', 'deckent config set execution.adoption.workPermit.coveredClasses', 'design', 'Part b']) expect(text).toContain(word);
+    expect(en).toContain('has no registered work class'); expect(tr).toContain('kayıtlı iş sınıfı yok');
+    expect(permitGapLines(gaps, graph, true, 'en')).toHaveLength(1);
+    expect(permitGapLines({ ...gaps, coding: ['coding'] }, graph, false, 'en').join('\n')).not.toContain('coding template'); // Not a kind that command can bind.
+    expect(permitGaps(gapInput(mixed, { targetRef: null }))).toMatchObject({ job: 'target' });
+    expect(permitGaps(gapInput(mixed, { binding: { admission: { budgetSemantics: 'admission-check-only' } } }))).toMatchObject({ job: 'metered' });
+    expect(permitGaps(gapInput(mixed, { setting: { schemaVersion: 1, enabled: false, validityMs: 60_000 } }))).toBeNull(); expect(permitGaps(gapInput(mixed, { setting: undefined }))).toBeNull();
+  });
+  it('lists every task kind as covered, outside or without a class', () => {
+    expect(permitKinds({ schemaVersion: 1, enabled: true, validityMs: 60_000 }, undefined, ['small', 'coding', 'claude-coding'])).toEqual([
+      { kind: 'small', classId: 'small', state: 'covered' }, { kind: 'coding', classId: 'feature', state: 'outside' }, { kind: 'claude-coding', classId: null, state: 'unbound' }]);
+  });
   it('SEC-005: a small label on a task kind bound to a class the setting does not cover gives no permit', async () => {
     const parts = [task('a', 'small', 'coding'), task('b', 'small', 'architecture'), task('c')], tasks = async (feature: boolean) => (await job({ tasks: parts, feature })).started.run.proposal!.permit!.tasks;
     expect(await tasks(false)).toEqual(['c']); expect(await tasks(true)).toEqual(['a', 'c']);
@@ -668,7 +699,7 @@ describe('owner 373: one yes covers the delivery of a job\'s small parts', () =>
       keys: 'a/server.key', anahtar: 'a/server.key', secrets: 'src/secret-store.ts', secret: 'src/secret-store.ts', 'sır': 'src/secret-store.ts', 'sign-in': 'src/login.ts', 'giriş': 'src/login.ts', encryption: 'src/crypto.ts', 'şifreleme': 'src/crypto.ts',
       policy: 'src/policy.ts', politika: 'src/policy.ts', approval: 'src/approval.ts', onay: 'src/approval.ts', permission: 'src/permission.ts', izin: 'src/permission.ts', identity: 'src/identity.ts', kimlik: 'src/identity.ts', delivery: 'src/delivery.ts', teslim: 'src/delivery.ts',
       sandbox: 'src/sandbox.ts', 'kum havuzu': 'src/sandbox.ts', audit: 'src/audit.ts', denetim: 'src/audit.ts' };
-    const card = { graph: { tasks: [task('a')] } as never, runId: 'r', permit: { schemaVersion: 1, kind: 'target-queue', target: { kind: 'git-ref', id: 'refs/heads/x' }, tasks: ['a'], workClasses: ['small'], maxFiles: 1, maxLines: 1, maxBytes: 1, rule: { id: 'r', version: 1, digest: 'd' }, expiresAt: 1 } as never };
+    const card = { graph: { tasks: [task('a')] } as never, runId: 'r', permit: { schemaVersion: 1, kind: 'target-queue', target: { kind: 'git-ref', id: 'refs/heads/x' }, tasks: ['a'], workClasses: ['small'], requiredClasses: ['small'], maxFiles: 1, maxLines: 1, maxBytes: 1, rule: { id: 'r', version: 1, digest: 'd' }, expiresAt: 1 } as never };
     const whole = /^(?:These still ask|Şunlar yine sorulur): (.+?)\. (?:File|Dosya)/u.exec(permitLines(card, false, locale)[2]!)![1]!, brief = /\. ([^.]+?) (?:files still ask|dosyaları yine sorulur)/u.exec(permitLines(card, true, locale)[0]!)![1]!;
     for (const list of [whole, brief]) { const nouns = list.toLocaleLowerCase('en').split(/, | and | ve /u); expect(nouns.length).toBeGreaterThan(5);
       for (const noun of nouns) { expect(proof[noun], noun).toBeDefined(); expect(sensitivePaths([proof[noun]!]), noun).toHaveLength(1); } }

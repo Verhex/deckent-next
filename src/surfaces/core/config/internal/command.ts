@@ -4,7 +4,7 @@ import { MODEL_ROLE_REPAIR, configDisplayView, getConfigValue, globalConfigEnvir
 import { emit, formatValue } from '#platform/index.js';
 import { isSensitiveConfigKey, redactSensitive, resolveLocale, t, terminalSafeText, type Locale } from '#platform/index.js';
 import type { VerifiedPrincipal } from '#domain/index.js';
-import { configServiceState, configWriteOperation, isProtectedConfigWrite, parseConfigInput, type ConfigApplication, type ConfigChangeOutcome, type ConfigFieldView, type DescribeService } from '#engine/index.js';
+import { configServiceState, configWriteOperation, isProtectedConfigWrite, parseConfigInput, permitCoverageRows, type PermitCoverage, type ConfigApplication, type ConfigChangeOutcome, type ConfigFieldView, type DescribeService } from '#engine/index.js';
 import { commandLocale, type CliBaseContext } from '#surfaces/core/cli-kit/index.js';
 import { type TargetPermissionHost, requestTargetPermission, askCliCard, cliMode, cliTableStyle } from '#surfaces/core/cli-human/index.js';
 import { applyOperationsBaseline, operationsBaselineOffer, registersOperations, type OwnerBaselineOpener } from './operations-baseline.js';
@@ -19,6 +19,8 @@ export interface ConfigCommandContext extends CliBaseContext, TargetPermissionHo
   loadInstallationIdentity?: (root: string, options: ConfigLoadOptions) => Promise<unknown>;
   /** Read-only service describe: a restart-apply change is compared with what the running service started with. */
   describeRuntimeService?: DescribeService;
+  /** What the turned-on job delivery permit reaches, said right after a change that leaves it on (null = off). */
+  inspectPermitCoverage?: (root: string, options: ConfigLoadOptions) => Promise<PermitCoverage | null>;
   resolveConfigPrincipal?: (root: string, scopeId: string, options: ConfigLoadOptions) => Promise<VerifiedPrincipal>;
   /** C-SETUP: the `/config` window on a person's terminal (bare `deckent config`, `config set <key>` without a value). */
   openConfigPanel?: ConfigPanelOpener;
@@ -151,9 +153,18 @@ export async function configCommand(argv: readonly string[], context: ConfigComm
   const remaining = action !== 'unset' ? undefined : isAgentEnvironmentIndex(keyPath) ? await layerElement(app, keyPath, layer) : await app.explain({ keyPath });
   // A restart-apply change is compared with the running service's own fingerprint, so "restart" is a measured state, not a standing hint.
   const service = field.apply === 'restart' ? await configServiceState(root, options, context.describeRuntimeService) : null;
-  emit({ ...result, ...(outcome.approvalId ? { approvalId: outcome.approvalId } : {}), ...(service ? { service } : {}) }, { ...sinks, render: () => renderConfigChanged(keyPath, layer, field.apply, result, service, locale, remaining, entryOutcome(held, keyPath, result)).join('\n') });
+  const coverage = await permitCoverageAfter(context, root, options, keyPath);
+  emit({ ...result, ...(outcome.approvalId ? { approvalId: outcome.approvalId } : {}), ...(service ? { service } : {}), ...(coverage ? { permitCoverage: coverage } : {}) }, { ...sinks,
+    render: () => [...renderConfigChanged(keyPath, layer, field.apply, result, service, locale, remaining, entryOutcome(held, keyPath, result)), ...permitCoverageText(coverage, locale)].join('\n') });
   if (!parsed.json && registersOperations(keyPath) && person()) await offerOperationsBaseline(context, root, options, locale, sinks);
 }
+const PERMIT_KEY = 'execution.adoption.workPermit';
+/** After a change of the job permit setting (or of a document that holds it) that leaves it on: the task kinds it covers and those that keep asking. Read-soft: the write stands. */
+async function permitCoverageAfter(context: ConfigCommandContext, root: string, options: ConfigLoadOptions, keyPath: string): Promise<PermitCoverage | null> {
+  if (keyPath !== PERMIT_KEY && !keyPath.startsWith(`${PERMIT_KEY}.`) && !PERMIT_KEY.startsWith(`${keyPath}.`)) return null;
+  return await context.inspectPermitCoverage?.(root, options).catch(() => null) ?? null;
+}
+const permitCoverageText = (coverage: PermitCoverage | null, locale: Locale) => coverage ? permitCoverageRows(coverage, locale).flatMap(row => [row.text, ...(row.next ? [`→ ${row.next}`] : [])]) : [];
 /** BeUser ZEY-02: after registering operations the person who lacks their cells gets the founder-baseline card at once (the installer's own plan). */
 async function offerOperationsBaseline(context: ConfigCommandContext, root: string, options: ConfigLoadOptions, locale: Locale,
   sinks: { stdout?: import('#platform/index.js').OutputSink; stderr?: import('#platform/index.js').OutputSink }) {
@@ -293,7 +304,8 @@ export async function terminalConfigWrite(root: string, request: Omit<ConfigWrit
   pendingWrites.delete(key);
   const app = context.configApplication!(root, options), field = await app.explain({ keyPath: request.keyPath });
   const remaining = request.action !== 'unset' ? undefined : isAgentEnvironmentIndex(request.keyPath) ? await layerElement(app, request.keyPath, layer) : field;
-  return { status: outcome.status, lines: renderConfigChanged(request.keyPath, layer, field.apply, outcome.result, null, locale, remaining, entryOutcome(held, request.keyPath, outcome.result)), approvalId: outcome.approvalId };
+  return { status: outcome.status, lines: [...renderConfigChanged(request.keyPath, layer, field.apply, outcome.result, null, locale, remaining, entryOutcome(held, request.keyPath, outcome.result)),
+    ...permitCoverageText(await permitCoverageAfter(context, root, options, request.keyPath), locale)], approvalId: outcome.approvalId };
 }
 
 /** `/config key=value` (T3 L4 shortcut): the key's schema reads the text (the text itself, else its JSON); the project layer is written. */

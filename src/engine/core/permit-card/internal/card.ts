@@ -1,5 +1,5 @@
-import { NATIVE_CLI_WORKER_ADAPTER_ID, nativeCliWorkerWrapperSchema, type ExecutionProfileDefinition, type RunWorkPermit, type TaskGraph } from '#domain/index.js';
-import { redactForRecord, t, terminalSafeText, type KnownSecretSnapshot, type Locale } from '#platform/index.js';
+import { NATIVE_CLI_WORKER_ADAPTER_ID, nativeCliWorkerWrapperSchema, resolveTaskWorkClass, type ExecutionProfileDefinition, type RunProposalBinding, type RunWorkPermit, type TaskGraph, type WorkClassRegistry } from '#domain/index.js';
+import { redactForRecord, shellCommand, t, terminalSafeText, type KnownSecretSnapshot, type Locale } from '#platform/index.js';
 import { sensitivePlaces } from './sensitive-paths.js';
 import limits from './card-limits.json' with { type: 'json' };
 
@@ -27,10 +27,63 @@ export function permitFitsCard(card: PermitCard, packages: boolean, known?: Know
 }
 /** Why the card shows no permit although the setting is on. */
 export const permitOmittedLine = (reason: 'paths' | 'target', locale: Locale) => reason === 'target' ? t('approval.plan.permit.omitted.target', { count: limits.targetChars }, locale) : t('approval.plan.permit.omitted', { count: limits.paths }, locale);
+/** Why parts of a job, or the whole job, stay with the person although the setting is on. `label`, `bound`: the class the plan names and the one the task kind is registered for. */
+export type PermitPartGap = Readonly<{ taskId: string; kind: string; reason: 'kind' | 'class' | 'paths' | 'predecessor'; label?: string; bound?: string }>;
+export type PermitGaps = Readonly<{ job: 'target' | 'metered' | null; parts: readonly PermitPartGap[]; /** The kinds `deckent coding template` can give a class. */ coding?: readonly string[] }>;
+export type PermitKind = Readonly<{ kind: string; classId: string | null; state: 'covered' | 'outside' | 'unbound' }>;
+/** `coding`: the kinds `deckent coding template` can give a class. */
+export type PermitCoverage = Readonly<{ target: boolean; kinds: readonly PermitKind[]; coding: readonly string[] }>;
+const name = (raw: string, known?: KnownSecretSnapshot) => shown(raw, limits.nameChars, known);
+const list = (values: readonly string[], locale: Locale) => values.slice(0, limits.names).join(', ') + (values.length > limits.names ? ' ' + t('approval.plan.permit.gap.more', { count: values.length - limits.names }, locale) : '');
+/** What would cover a class: the setting can add `feature`; no setting covers a higher one. */
+const classStep = (classes: readonly (string | null | undefined)[], locale: Locale) => classes.every(id => id === 'small' || id === 'feature') ? t('approval.plan.permit.gap.classStep', {}, locale) : t('approval.plan.permit.gap.classAlways', {}, locale);
+/** The class a plan names, with the one its task kind is registered for when they differ. */
+export const classPair = (label: string, bound: string | undefined, locale: Locale) => bound === undefined || bound === label ? label : t('approval.plan.permit.gap.classPair', { label, bound }, locale);
+/** What the permit leaves out, one line per reason, for the plan card. `brief` = one line in all, when the card has no room. */
+export function permitGapLines(gaps: PermitGaps, graph: Pick<TaskGraph, 'tasks'>, brief: boolean, locale: Locale, known?: KnownSecretSnapshot): readonly string[] {
+  if (gaps.job) return [gaps.job === 'target' ? t('approval.plan.permit.gap.target', {}, locale) : t('approval.plan.permit.gap.metered', {}, locale)];
+  if (!gaps.parts.length) return [];
+  if (brief) return [t('approval.plan.permit.gap.brief', { count: gaps.parts.length, total: graph.tasks.length }, locale)];
+  const groups = new Map<string, PermitPartGap[]>();
+  for (const gap of gaps.parts) { const key = JSON.stringify([gap.reason, gap.reason === 'kind' ? gap.kind : '', gap.label, gap.bound]); groups.set(key, [...groups.get(key) ?? [], gap]); }
+  return [...groups.values()].map(rows => {
+    const [first] = rows as [PermitPartGap], parts = list(rows.map(row => { const input = graph.tasks.find(task => task.id === row.taskId)?.workInput; return name(input?.title ?? input?.task ?? row.taskId, known); }), locale);
+    switch (first.reason) {
+      case 'kind': return `${t('approval.plan.permit.gap.kind', { parts, kind: name(first.kind, known) }, locale)} ${gaps.coding && !gaps.coding.includes(first.kind) ? t('approval.plan.permit.gap.kindOther', {}, locale) : t('approval.plan.permit.gap.kindStep', { kind: first.kind }, locale)}`;
+      case 'class': return `${t('approval.plan.permit.gap.class', { parts, classes: classPair(name(first.label!, known), name(first.bound!, known), locale) }, locale)} ${classStep([first.label, first.bound], locale)}`;
+      case 'paths': return t('approval.plan.permit.gap.paths', { parts }, locale);
+      case 'predecessor': return t('approval.plan.permit.gap.predecessor', { parts }, locale);
+    }
+  });
+}
+/** Reads, for the card's words only, why the installation as it is now leaves parts of a job out; never sealed. */
+export type PermitGapReader = (graph: TaskGraph, proposal: RunProposalBinding) => PermitGaps | null;
+/** The plan card's note on those parts: the sealed permit says which are out, the reader only why. It gives way to the card's own content: one line, then none. */
+export function permitGapNote(gaps: PermitGaps | null | undefined, graph: Pick<TaskGraph, 'tasks'>, permit: RunWorkPermit | undefined, locale: Locale, known?: KnownSecretSnapshot) {
+  const left = gaps && permit ? { ...gaps, job: null, parts: gaps.parts.filter(row => !permit.tasks.includes(row.taskId)) } : gaps, length = (rows: readonly string[]) => rows.join('\n').length;
+  let lines = left ? permitGapLines(left, graph, false, locale, known) : [];
+  return { lines: () => lines,
+    shorten() { const brief = left ? permitGapLines(left, graph, true, locale, known) : []; if (length(brief) >= length(lines)) return false; lines = brief; return true; },
+    drop() { if (!lines.length) return false; lines = []; return true; } };
+}
+/** A task's class on the plan card. The plan's own label, often an AI's, never hides the class the installation registered for the task kind. */
+export function taskClassText(task: TaskGraph['tasks'][number], sealed: string | undefined, unknown: string, registry: WorkClassRegistry | undefined, locale: Locale, known?: KnownSecretSnapshot): string {
+  const label = sealed ?? task.workClass ?? task.workInput?.workClass, bound = resolveTaskWorkClass(task.kind, undefined, registry).workClass?.id, text = (raw: string) => shown(raw, limits.classChars, known);
+  return label === undefined ? unknown : classPair(text(label), bound === undefined ? undefined : text(bound), locale);
+}
+/** Which task kinds the turned-on permit reaches and which keep asking, each with its next step: doctor and the config change that turns it on. */
+export function permitCoverageRows({ target, kinds, coding }: PermitCoverage, locale: Locale): readonly Readonly<{ id: 'target' | 'covered' | 'outside' | 'unbound'; text: string; next?: string }>[] {
+  const of = (state: PermitKind['state']) => kinds.filter(row => row.state === state), covered = of('covered'), outside = of('outside'), unbound = of('unbound'), settable = unbound.find(row => coding.includes(row.kind));
+  const named = (rows: readonly PermitKind[]) => list(rows.map(row => row.classId === null ? name(row.kind) : `${name(row.kind)} (${name(row.classId)})`), locale);
+  return [...(target ? [] : [{ id: 'target' as const, text: t('permit.coverage.target', {}, locale), next: 'deckent config get execution.adoption' }]),
+    ...(covered.length ? [{ id: 'covered' as const, text: t('permit.coverage.covered', { kinds: named(covered) }, locale) }] : []),
+    ...(outside.length ? [{ id: 'outside' as const, text: `${t('permit.coverage.outside', { kinds: named(outside) }, locale)} ${outside.some(row => row.classId === 'feature') ? t('approval.plan.permit.gap.classStep', {}, locale) : t('approval.plan.permit.gap.classAlways', {}, locale)}` }] : []),
+    ...(unbound.length ? [{ id: 'unbound' as const, text: t('permit.coverage.unbound', { kinds: named(unbound) }, locale), ...(settable ? { next: shellCommand(['deckent', 'coding', 'template', '--kind', settable.kind, '--work-class', 'feature']) } : {}) }] : [])];
+}
 /** What the same yes lets deckent deliver, from the sealed permit and graph; in every render, never dropped to make room. `brief` = one line beside a package list. */
 export function permitLines(card: PermitCard, brief: boolean, locale: Locale, known?: KnownSecretSnapshot): readonly string[] {
   const { permit, graph, runId } = card;
-  const params = { classes: permit.workClasses.join(', '), covered: permit.tasks.length, total: graph.tasks.length, target: shown(targetName(permit), limits.targetChars, known),
+  const params = { classes: classPair(permit.workClasses.join(', '), permit.requiredClasses.filter(id => !permit.workClasses.includes(id)).join(', ') || undefined, locale), covered: permit.tasks.length, total: graph.tasks.length, target: shown(targetName(permit), limits.targetChars, known),
     files: permit.maxFiles, lines: permit.maxLines, size: new Intl.NumberFormat(locale).format(permit.maxBytes), paths: permitPaths(card).join(', '),
     until: new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }).format(permit.expiresAt), reattempts: permit.reattempts, run: terminalSafeText(runId) };
   const added = permit.addedPlaces ? [t('approval.plan.permit.added', { count: permit.addedPlaces }, locale)] : [];

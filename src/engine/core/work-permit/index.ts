@@ -1,8 +1,8 @@
 export { composeRunWorkPermit, verifyWorkPermitGrant, runPermitDigest } from './internal/permit.js';
 export { patchStartsOf, permitPatchStarts, type PatchStartAccess } from './internal/patch-starts.js';
-export { permitLimits, permitWorkClasses } from './internal/permit.js';
+export { permitGaps, permitKinds, permitLimits, permitWorkClasses } from './internal/permit.js';
 export type { WorkPermitSetting, WorkPermitGrant } from './internal/permit.js';
 export { WorkPermitApplication, withdrawWorkPermit, refuseWorkPermitPart, declineWorkPermitPart, carriedRefusals, deliveredUnderPermit, workPermitWithdrawn, WORK_PERMIT_HOLD_REASONS } from './internal/application.js';
 export type { WorkPermitHoldReason, WorkPermitPorts, WorkPermitConditions } from './internal/application.js';
-export { StartPermits, assertStartPermitDrawable, composeStartPermitTerms, drawStartPermit, withdrawStartPermit, startPermitStatus, loadStartPermit, startableClass, permitDay, standingRuleDigest, workClassRegistryDigest } from './internal/start-permit.js';
+export { StartPermits, fitStartPermit, assertStartPermitDrawable, composeStartPermitTerms, drawStartPermit, withdrawStartPermit, startPermitStatus, loadStartPermit, startableClass, permitDay, standingRuleDigest, workClassRegistryDigest } from './internal/start-permit.js';
 export type { StartPermit, StartPermitAsk, StartPermitStatus, StartPermitTerms } from './internal/start-permit.js';

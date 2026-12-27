@@ -4,7 +4,7 @@ import { advisoryProposalPermissions, dependencyTaskId, getPolicyVocabulary, isC
 import { currencyAmountText, redactForRecord, shortId, terminalSafeText, t, type KnownSecretSnapshot, type Locale } from '#platform/index.js';
 import type { BoundRunAdmission } from './admission.js';
 import { previousLine, workMember, type PreviousWork } from '#engine/core/previous-work/index.js';
-import { permitLines, permitOmittedLine, sealedPackages } from '#engine/core/permit-card/index.js';
+import { permitGapNote, permitLines, permitOmittedLine, sealedPackages, taskClassText, type PermitGaps } from '#engine/core/permit-card/index.js';
 import type { RunCreate } from './store.js';
 import limits from './approval-summary-limits.json' with { type: 'json' };
 
@@ -33,7 +33,7 @@ export function runProposalPermissionCatalog(registry: WorkClassRegistry | undef
  * `askedAtExecution`: tasks whose task restriction requires approval; TaskApprovalAdmission asks each once, when it runs (g4-cift-onay).
  * F2-12 (owner: a short plan card): the head says each task's title, its worker and the mode ceiling with one note; the rest follows under "Details". */
 export function renderRunCreateApprovalSummary(command: BoundRunAdmission, create: RunCreate, verdict: PolicyDecision,
-  locale: Locale = 'en', known?: KnownSecretSnapshot, registry?: WorkClassRegistry, askedAtExecution: readonly string[] = [], previous?: { members: string[]; display: PreviousWork[]; info: PreviousWork | undefined; shown: string[] }, aiExecution?: AiExecutionGap | null, startPermit?: string | null, /** A standing limit answers this request: it says so, and asks nobody. */ allowed = false): string {
+  locale: Locale = 'en', known?: KnownSecretSnapshot, registry?: WorkClassRegistry, askedAtExecution: readonly string[] = [], previous?: { members: string[]; display: PreviousWork[]; info: PreviousWork | undefined; shown: string[] }, aiExecution?: AiExecutionGap | null, startPermit?: string | null, /** A standing limit answers this request: it says so, and asks nobody. */ allowed = false, /** What the turned-on delivery permit leaves to the person, as the installation is now; null = off. */ gaps?: PermitGaps | null): string {
   // A proposal's checked set is system-derived from the graph; its own list is advisory only (live 2026-10-18) and shown as such.
   const tasks = create.graph.tasks, permissions = command.proposal ? advisoryProposalPermissions(command.proposal.requiredPermissions, command.graph) : undefined;
   const aiProposal = !!command.proposal && isWorkloadPrincipalRef(create.actor);
@@ -49,7 +49,7 @@ export function renderRunCreateApprovalSummary(command: BoundRunAdmission, creat
       ...(boundary ? [boundary] : [])].join('\n');
   });
   const taskDetailRows = assigned.map(({ task, rows }, index) => [t('approval.plan.taskDetail', { n: index + 1, kind: field(task.kind, limits.taskKindChars, known),
-    workClass: field(executionOf(task.id)?.acceptance?.workClass ?? task.workClass ?? task.workInput?.workClass ?? unknown, limits.workClassChars, known) }, locale), ...rows.detail].join('\n'));
+    workClass: taskClassText(task, executionOf(task.id)?.acceptance?.workClass, unknown, registry, locale, known) }, locale), ...rows.detail].join('\n'));
   const catalog = runProposalPermissionCatalog(registry); // accept_mark (owner 2026-10-18): an unrecognised model entry is marked, never refused.
   const permissionRows = (permissions ?? []).slice(0, limits.permissionRows).map(permission => {
     const params = { kind: field(permission.kind, limits.permissionKindChars, known), action: field(permission.action, limits.permissionActionChars, known), resource: field(permission.resourceId, limits.permissionResourceChars, known) };
@@ -72,11 +72,11 @@ export function renderRunCreateApprovalSummary(command: BoundRunAdmission, creat
     listDigest: inputs.listDigest, lockfileDigest: inputs.lockfileDigest, mount: NATIVE_NODE_DEPENDENCY_LAYOUT.mount }, locale),
     inputs.allowance ? t('coding.dependencies.allowance.runCard', {}, locale) : t('coding.dependencies.approval', {}, locale)] : [];
   const prior = previousLines(command.scopeId, previous, locale, known), packages = packageLines(limits.assignmentChars); let brief = false; // the permit's short text keeps every limit, so it gives way before any task does
-  const { permit, permitOmitted } = allowed ? {} : command.proposal ?? {}, permitted = (compact: boolean) => permit ? permitLines({ graph: command.graph, runId: command.runId, permit }, brief || compact && !!inputs, locale, known) : permitOmitted ? [permitOmittedLine(permitOmitted, locale)] : [];
+  const { permit, permitOmitted } = allowed ? {} : command.proposal ?? {}, permitted = (compact: boolean) => permit ? permitLines({ graph: command.graph, runId: command.runId, permit }, brief || compact && !!inputs, locale, known) : permitOmitted ? [permitOmittedLine(permitOmitted, locale)] : [], note = permitGapNote(allowed || permitOmitted ? null : gaps, command.graph, permit, locale, known);
   const render = (compact = false) => [...prior.lines(), t('approval.plan.tasks', { count: tasks.length }, locale), ...taskRows,
     ...(!compact && tasks.length > taskRows.length ? [t('approval.plan.moreTasks', { count: tasks.length - taskRows.length }, locale)] : []),
     ...prior.info(), ...mode, ...(aiProposal && !allowed ? [t('approval.plan.aiAuthorityNotice', {}, locale)] : []), ...(compact ? packageLines(limits.runChars) : packages),
-    ...(!compact && command.proposal ? asked : []), ...(command.proposal?.delivery ? [t('approval.plan.delivery', { target: field(command.proposal.delivery.target.id, limits.runChars, known) }, locale)] : []), ...permitted(compact),
+    ...(!compact && command.proposal ? asked : []), ...(command.proposal?.delivery ? [t('approval.plan.delivery', { target: field(command.proposal.delivery.target.id, limits.runChars, known) }, locale)] : []), ...permitted(compact), ...note.lines(),
     ...(metered ? [t('approval.plan.budget', { ceiling: ceiling ? currencyAmountText(ceiling.limitMinorUnits, ceiling.currency, locale) : unknown }, locale)] : []),
     ...(compact ? [t('approval.plan.compactDetails', { tasks: tasks.length, edges: edges.length, asks: askedAtExecution.length,
       permissions: permissions?.length ?? unknown }, locale)] : [
@@ -90,13 +90,13 @@ export function renderRunCreateApprovalSummary(command: BoundRunAdmission, creat
   // Preserve the budget/decision and explicit omitted counts even with unusually long catalog text. Task titles are
   // proposer-authored, so they are dropped before declared permissions: long titles cannot push permissions off the card.
   while (render().length > limits.summaryChars) {
-    if (prior.shorten(taskRows.length <= 1)) continue;
+    if (note.shorten() || prior.shorten(taskRows.length <= 1)) continue;
     if (permit && (!brief || taskDetailRows.length)) { if (brief) taskDetailRows.pop(); else brief = true; continue; } // its class is in the permit's line; the task itself stays named
     if (taskRows.length) { taskRows.pop(); taskDetailRows.pop(); } else if (edgeRows.length) edgeRows.pop(); else if (permissionRows.length) permissionRows.pop();
     else break; // A package reference plus a delivery intent can fill the card even after all optional rows are gone: the compact card.
   }
   // The warning takes only the room the finished card leaves: `shown` is what the yes acknowledges, so it may never push a previous job off. Full, brief, none.
-  const card = render(render().length > limits.summaryChars), warnings = !aiExecution ? [] : aiExecution === 'restricted' ? [t('approval.plan.aiPermissionRestricted', {}, locale)] : [t('approval.plan.aiPermissionMissing', { scope: command.scopeId }, locale), t('approval.plan.aiPermissionBrief', {}, locale)];
+  const fitted = () => render(render().length > limits.summaryChars), card = fitted().length > limits.summaryChars && note.drop() ? fitted() : fitted(), warnings = !aiExecution ? [] : aiExecution === 'restricted' ? [t('approval.plan.aiPermissionRestricted', {}, locale)] : [t('approval.plan.aiPermissionMissing', { scope: command.scopeId }, locale), t('approval.plan.aiPermissionBrief', {}, locale)];
   return [...warnings.map(warning => `${warning}\n${card}`), card].find(text => text.length <= limits.summaryChars) ?? card;
 }
 

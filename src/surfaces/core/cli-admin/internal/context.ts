@@ -47,6 +47,8 @@ export interface AdminCommandContext extends CliBaseContext, Pick<TerminalLaunch
   /** R8b/R8c: the worker CLI id a subscription connection's protocol family runs (native agent registry), or null. */
   workerCliOf?: (protocolFamily: string) => string | null;
   inspectWorkerReadiness?: (root: string, scopeId: string, options: ConfigLoadOptions, targetKind: string) => Promise<import('#domain/index.js').WorkerReadiness | null>;
+  /** What the turned-on job delivery permit reaches here (null = off): doctor and `config set`. Read only. */
+  inspectPermitCoverage?: (root: string, options: ConfigLoadOptions) => Promise<import('#engine/index.js').PermitCoverage | null>;
   inspectWorkerKinds?: (root: string, options: ConfigLoadOptions) => Promise<readonly import('#engine/index.js').WorkerKindAvailability[]>;
   readHeadlessLogins?: (profiles: unknown, scopeId: string, options?: ConfigLoadOptions) => Promise<NonNullable<DoctorCheckFacts['headlessLogins']>>;
   // alpha.53 F1: `coding instructions status|trust|revoke` — the worker instruction file a Run snapshots, trusted only at a person's terminal.

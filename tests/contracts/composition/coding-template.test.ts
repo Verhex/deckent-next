@@ -1,3 +1,4 @@
+import { inspectConfiguredPermitCoverage } from '#composition/core/runs/index.js';
 import { witnessedModelActivation } from '../support/witnessed-model-activation.js';
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -406,5 +407,67 @@ describe.skipIf(process.platform === 'win32')('coding template discovery selecti
     }
     output = ''; expect(await main(['coding', 'template', '--provider', 'codex', '--kind', 'feature', '--preview', '--lang', 'en'], context), error).toBe(0);
     expect(output).toContain('Repository instructions: read by the worker');
+  });
+});
+
+// A task kind of the installation's own joins a work class only by a person's yes on a card that shows it; without one its deliveries always ask, and the card says so.
+describe.skipIf(process.platform === 'win32')('work class of a coding kind', () => {
+  const kind = 'codex-coding', own = { provider: 'codex', kind, apply: true };
+  const saved = async (f: Awaited<ReturnType<typeof setup>>) => JSON.parse(await readFile(f.path, 'utf8')).admission.registry;
+  async function cli(f: Awaited<ReturnType<typeof setup>>, args: readonly string[], answer: 'apply' | 'no' = 'apply', env: Record<string, string> = {}, locale = 'en') {
+    const ask = vi.spyOn(await import('#surfaces/core/cli-human/index.js'), 'askCliCard').mockResolvedValue(answer);
+    let output = '', error = '';
+    try {
+      const status = await main(['coding', 'template', ...args, '--lang', locale], { root: f.root, env: { ...f.options.env, NO_COLOR: '1', ...env }, stdin: { isTTY: true, setRawMode() {} } as never,
+        stdout: { isTTY: true, columns: 200, write(chunk: string) { output += chunk; return true; } } as never, stderr: { write(chunk: string) { error += chunk; return true; } } as never,
+        configureCodingTemplate: (root, input, options) => configureNativeCodingTemplate(root, input, options, person) });
+      return { status, output, error, cards: ask.mock.calls.map(([card]) => card) };
+    } finally { ask.mockRestore(); }
+  }
+  it('an old installation gets only the missing binding, once, after the card, even when the template no longer matches', async () => {
+    const f = await setup(); await configureNativeCodingTemplate(f.root, own, f.options, person);
+    await f.mutate(config => { config.execution.docker.memoryBytes *= 2; config.execution.adoption = { workPermit: { schemaVersion: 1, enabled: true, validityMs: 3_600_000 } }; });
+    const before = await saved(f), command = ['--kind', kind, '--work-class', 'feature'];
+    expect((await inspectConfiguredPermitCoverage(f.root, f.options))!.kinds.find(row => row.kind === kind)).toMatchObject({ state: 'unbound' });
+    const declined = await cli(f, [...command, '--apply'], 'no'); expect(declined.status).toBe(1); expect(await saved(f)).toEqual(before);
+    const body = declined.cards[0]!.body!.join('\n'); expect(declined.cards).toHaveLength(1);
+    for (const text of ['Work class: none → feature', 'small', 'not covered by the delivery permit']) expect(body).toContain(text);
+    expect((await cli(f, command, 'no', {}, 'tr')).cards[0]!.body!.join('\n')).toContain('İş sınıfı: yok → feature');
+    const applied = await cli(f, [...command, '--apply']); expect(applied.status, applied.error).toBe(0); expect(applied.cards).toHaveLength(1);
+    const after = await saved(f), reach = await inspectConfiguredPermitCoverage(f.root, f.options); // the real reader doctor and config use
+    expect(reach!.coding).toContain(kind); expect(reach!.kinds.find(row => row.kind === kind)).toEqual({ kind, classId: 'feature', state: 'outside' });
+    expect(after.workClasses).toMatchObject({ schemaVersion: 2, classes: [], bindings: [{ kind, classId: 'feature' }] });
+    expect({ ...after, revision: 0, workClasses: 0 }).toEqual({ ...before, revision: 0, workClasses: 0 }); expect(after.revision).not.toBe(before.revision);
+    const bytes = await readFile(f.path, 'utf8'), audits = f.auditCount(), again = await cli(f, [...command, '--apply']);
+    expect([again.status, again.cards.length]).toEqual([0, 0]); expect(await readFile(f.path, 'utf8')).toBe(bytes); expect(f.auditCount()).toBe(audits);
+    // Another class is a decision of its own: the card names both, and other rows stay.
+    const moved = await cli(f, ['--kind', kind, '--work-class', 'small', '--apply']);
+    expect(moved.cards[0]!.options.find(row => row.id === 'apply')!.label).toMatch(/feature.*small/u); expect((await saved(f)).workClasses.bindings).toEqual([{ kind, classId: 'small' }]);
+  });
+  it('a new kind without a class says so and how to choose one; nothing assigns a class by itself', async () => {
+    const f = await setup(), added = await cli(f, ['--provider', 'codex', '--kind', kind]);
+    expect(added.status, added.error).toBe(0); expect(added.cards[0]!.body!.join('\n')).toContain(`deckent coding template --kind ${kind} --work-class feature`); expect((await saved(f)).workClasses).toBeUndefined();
+    const g = await setup(), both = await cli(g, ['--provider', 'codex', '--kind', kind, '--work-class', 'feature']);
+    expect(both.status, both.error).toBe(0); expect((await saved(g)).workClasses.bindings).toEqual([{ kind, classId: 'feature' }]); expect((await saved(g)).kinds.map((row: { kind: string }) => row.kind)).toContain(kind);
+  });
+  it('no card, no person, an unknown class, a changed proposal or a version 1 list writes nothing', async () => {
+    const f = await setup(); await configureNativeCodingTemplate(f.root, own, f.options, person);
+    const before = await readFile(f.path, 'utf8'), bind = { ...own, workClass: 'feature' };
+    await expect(configureNativeCodingTemplate(f.root, bind, f.options, person)).rejects.toMatchObject({ code: 'CODING_TEMPLATE_WORK_CLASS_REVIEW' });
+    const preview = await configureNativeCodingTemplate(f.root, { ...bind, apply: false }, f.options, person);
+    await expect(configureNativeCodingTemplate(f.root, { ...bind, digest: preview.digest }, f.options, { witness: { attest: async () => false } })).rejects.toMatchObject({ code: 'AUTHORITY_WITNESS_REQUIRED' });
+    const agent = await cli(f, ['--kind', kind, '--provider', 'codex', '--work-class', 'feature', '--apply'], 'apply', { CLAUDECODE: '1' });
+    expect(agent.status).not.toBe(0); expect(agent.error).toContain('AUTHORITY_WITNESS_REQUIRED'); expect(agent.cards).toEqual([]);
+    await expect(configureNativeCodingTemplate(f.root, { ...bind, apply: false, workClass: 'unknown' }, f.options, person)).rejects.toMatchObject({ code: 'WORK_CLASS_NOT_REGISTERED' });
+    expect(await readFile(f.path, 'utf8')).toBe(before);
+    const race = { ...person, beforeWrite: () => f.mutate(config => { config.language = 'tr'; }) };
+    await expect(configureNativeCodingTemplate(f.root, { ...bind, digest: preview.digest }, f.options, race)).rejects.toMatchObject({ code: 'CONFIG_CONCURRENT_REVISION_HOLD' });
+    // The permit setting is part of what the card said.
+    await f.mutate(config => { config.execution.adoption = { workPermit: { schemaVersion: 1, enabled: true, validityMs: 3_600_000, coveredClasses: 'small-and-feature' } }; });
+    await expect(configureNativeCodingTemplate(f.root, { ...bind, digest: preview.digest }, f.options, person)).rejects.toMatchObject({ code: 'CONFIG_CONCURRENT_REVISION_HOLD' });
+    const legacy = { schemaVersion: 1, revision: 'v1', classes: [{ id: 'feature', defaultEffort: 'high' }], bindings: [] };
+    await f.mutate(config => { config.admission.registry.workClasses = legacy; });
+    await expect(configureNativeCodingTemplate(f.root, { ...bind, apply: false }, f.options, person)).rejects.toMatchObject({ code: 'CODING_TEMPLATE_WORK_CLASS_LEGACY' });
+    expect((await saved(f)).workClasses).toEqual(legacy);
   });
 });

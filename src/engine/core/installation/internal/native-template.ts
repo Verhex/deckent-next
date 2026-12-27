@@ -1,4 +1,4 @@
-import { NATIVE_CODING_TEMPLATE_ADAPTER_ID, NATIVE_NODE_DEPENDENCY_LAYOUT, persistedInteger, executionRegistrySchema, evaluatorDefinitionSchema, identitySchema, nativeCliIdSchema, type ExecutionRegistry, type JsonValue, type ExecutionProfileDefinition, type VerifiedPrincipal } from '#domain/index.js';
+import { CORE_WORK_CLASSES, NATIVE_CODING_TEMPLATE_ADAPTER_ID, mergeWorkClassRegistries, resolveTaskWorkClass, workClassRegistrySchema, NATIVE_NODE_DEPENDENCY_LAYOUT, persistedInteger, executionRegistrySchema, evaluatorDefinitionSchema, identitySchema, nativeCliIdSchema, type ExecutionRegistry, type JsonValue, type ExecutionProfileDefinition, type VerifiedPrincipal } from '#domain/index.js';
 import { isCodedError, ConfigValidationError, ErrorRegistry, sha256, type DeckentConfig } from '#platform/index.js';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
@@ -33,13 +33,17 @@ const requestSchema = z.strictObject({ provider: nativeCliIdSchema, kind: identi
   image: z.string().regex(/^sha256:[a-f0-9]{64}$/).optional(), connection: identitySchema.optional(), detach: z.boolean().optional(), discovery: discoveryModeSchema.optional(),
   nodeDependencies: z.literal(true).optional(), apply: z.boolean() });
 const proposalDigestSchema = z.string().regex(/^[a-f0-9]{64}$/u);
-const templateRequestSchema = requestSchema.extend({ digest: proposalDigestSchema.optional() });
+const templateRequestSchema = requestSchema.extend({ digest: proposalDigestSchema.optional(),
+  /** The registered work class a person chooses for the kind; absent = the kind's class stays as it is, also when it has none. */ workClass: identitySchema.optional() });
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export type CodingTemplateRequest = z.infer<typeof templateRequestSchema>;
 export type CodingTemplateResult = Readonly<{ schemaVersion: 1; status: 'preview' | 'applied' | 'unchanged' | 'current';
   profile: ExecutionRegistry['profiles'][number]; kind: ExecutionRegistry['kinds'][number]; registry: ExecutionRegistry;
   initialRegistryDigest?: string; expect: string | null; connection?: string | null; write: ConfigWriteResult | null;
   /** The Git-only `execution` a connected kind's apply also writes when the installation has none (owner 2026-12-06), as /setup does. */
-  execution?: GitExecution }>;
+  execution?: GitExecution;
+  /** Applied without touching the kind's profile: only its class was written. */ classOnly?: true;
+  /** The kind's registered work class after this proposal and before it (null = none). */ workClass?: KindClass }>;
+type KindClass = Readonly<{ classId: string | null; previousClassId: string | null }>;
 function refuse(code: string): never { throw ErrorRegistry.createError(code); }
 /** R8b (owner D1): a connected CLI worker runs in the host sandbox: without Docker settings its template takes the adapter's default limits, no image. */
 function limits(snapshot: ConfigSnapshot, worker: NativeCliWorkerBinding | undefined, image: string | undefined, missing: string) {
@@ -68,25 +72,54 @@ function dependencyLayout(snapshot: ConfigSnapshot, request: CodingTemplateReque
   const profile = registry?.profiles.find(entry => entry.id === bound?.id && entry.version === bound?.version);
   return request.nodeDependencies || profile?.parameters['dependencyLayout'] === NATIVE_NODE_DEPENDENCY_LAYOUT.id ? NATIVE_NODE_DEPENDENCY_LAYOUT.id : undefined;
 }
-function proposal(snapshot: ConfigSnapshot, request: CodingTemplateRequest, template: NativeTemplatePorts['template'], discovered?: ExecutionProfileDefinition, worker?: NativeCliWorkerBinding,
-  rebind?: NativeTemplatePorts['rebind']) {
+function projectRegistry(snapshot: ConfigSnapshot): ExecutionRegistry {
   const admission = snapshot.effective.admission;
   if (!admission?.poolId || !admission.executionSlots || !admission.inFlightSlots) refuse('CODING_TEMPLATE_ADMISSION_REQUIRED');
   const hold = registryLayerHold(snapshot);
   if (hold) refuse(hold === 'TOOLCHAIN_REGISTRY_NOT_IN_PROJECT' ? 'CODING_TEMPLATE_ADMISSION_REQUIRED' : hold);
   const registry = executionRegistrySchema.safeParse((snapshot.document['admission'] as { registry?: unknown }).registry);
-  if (!registry.success) refuse('CODING_TEMPLATE_REGISTRY_INVALID');
+  return registry.success ? registry.data : refuse('CODING_TEMPLATE_REGISTRY_INVALID');
+}
+const revised = (next: Omit<ExecutionRegistry, 'revision'> & { revision?: string }) => executionRegistrySchema.parse({ ...next, revision: `coding-template-${sha256(JSON.stringify(next))}` });
+/** A registered coding kind asked only for its class keeps its profile as it is, also where today's template would differ. */
+function classOnly(snapshot: ConfigSnapshot, request: CodingTemplateRequest) {
+  if (request.workClass === undefined || request.connection || request.detach || request.image || request.discovery) return null;
+  const registry = projectRegistry(snapshot), kind = registry.kinds.find(row => row.kind === request.kind);
+  if (!kind) return null;
+  const at = (row: Readonly<{ id: string; version: number }>) => row.id === kind.profile.id && row.version === kind.profile.version;
+  if (affectedToolchainProfiles({ admission: { registry } }).find(pin => at(pin.profile))?.provider !== request.provider) refuse('CODING_TEMPLATE_KIND_CONFLICT');
+  return { status: 'ready' as const, profile: registry.profiles.find(at)!, kind, registry, changed: false };
+}
+/** The registry with the kind registered for the class a person chose: one binding row of an additive registry; every other row stays. A version 1
+ * list is a complete historical policy and is never rewritten. */
+function withWorkClass(registry: ExecutionRegistry, kind: string, chosen: string | undefined): Readonly<{ registry: ExecutionRegistry; workClass: KindClass }> {
+  const own = registry.workClasses, { policy, workClass } = resolveTaskWorkClass(kind, undefined, own), previousClassId = workClass?.id ?? null, classId = chosen ?? previousClassId;
+  if (chosen !== undefined && !policy.classes.some(row => row.id === chosen)) throw ErrorRegistry.createError('WORK_CLASS_NOT_REGISTERED', { params: { allowed: policy.classes.map(row => row.id).join(', ') } });
+  if (classId === null || classId === previousClassId) return { registry, workClass: { classId, previousClassId } };
+  if (own?.schemaVersion === 1) refuse('CODING_TEMPLATE_WORK_CLASS_LEGACY');
+  const core = CORE_WORK_CLASSES.bindings.find(row => row.kind === kind)?.classId, row = { kind, classId, ...(core !== undefined && core !== classId ? { override: { previousClassId: core } } : {}) };
+  const base = own ?? { schemaVersion: 2 as const, revision: 'kind-classes', classes: [], bindings: [] };
+  const next = { ...base, bindings: base.bindings.some(entry => entry.kind === kind) ? base.bindings.map(entry => entry.kind === kind ? row : entry) : [...base.bindings, row] };
+  const workClasses = workClassRegistrySchema.parse({ ...next, revision: `kind-classes-${sha256(JSON.stringify(next)).slice(0, 32)}` });
+  mergeWorkClassRegistries(CORE_WORK_CLASSES, [workClasses]);
+  return { registry: revised({ ...registry, workClasses }), workClass: { classId, previousClassId } };
+}
+/** What the card says a class change does depends on these; a changed setting is a changed proposal. */
+const permitBasis = (snapshot: ConfigSnapshot) => ({ workPermit: snapshot.effective.execution?.adoption?.workPermit ?? null, startPermit: snapshot.effective.approvals?.startPermit ?? null });
+function proposal(snapshot: ConfigSnapshot, request: CodingTemplateRequest, template: NativeTemplatePorts['template'], discovered?: ExecutionProfileDefinition, worker?: NativeCliWorkerBinding,
+  rebind?: NativeTemplatePorts['rebind']) {
+  const registry = projectRegistry(snapshot);
   const resourceLimits = limits(snapshot, worker, request.image, 'CODING_TEMPLATE_IMAGE_REQUIRED'), imageId = resourceLimits?.imageId;
-  const bound = registry.data.kinds.find(entry => entry.kind === request.kind);
-  const repair = worker && rebind && bound ? staleBindingRepair(registry.data, bound, request, worker, rebind) : null;
+  const bound = registry.kinds.find(entry => entry.kind === request.kind);
+  const repair = worker && rebind && bound ? staleBindingRepair(registry, bound, request, worker, rebind) : null;
   if (repair) return repair;
   const discoveryMode = request.discovery ?? (worker ? 'disabled' : undefined);
   if (worker && discoveryMode !== 'disabled') refuse('CODING_TEMPLATE_CONNECTION_DISCOVERY_UNSUPPORTED');
-  const pins = affectedToolchainProfiles({ admission: { registry: registry.data } }).filter(pin => pin.provider === request.provider && pin.imageId === imageId
+  const pins = affectedToolchainProfiles({ admission: { registry: registry } }).filter(pin => pin.provider === request.provider && pin.imageId === imageId
     && (!(request.connection || request.detach) || !bound || pin.profile.id === bound.profile.id && pin.profile.version === bound.profile.version));
   const candidates = discovered ? [discovered] : [];
   for (const pin of discovered ? [] : pins) {
-    const source = registry.data.profiles.find(profile => profile.id === pin.profile.id && profile.version === pin.profile.version)!;
+    const source = registry.profiles.find(profile => profile.id === pin.profile.id && profile.version === pin.profile.version)!;
     const invocation = source.parameters['invocation'] as { discovery?: JsonValue } | undefined;
     const preflight = (source.parameters['nativeSubscription'] as { preflight?: { discovery?: string } } | undefined)?.preflight;
     const discovery = discoveryMode ? { schemaVersion: 1, mode: discoveryMode }
@@ -98,16 +131,16 @@ function proposal(snapshot: ConfigSnapshot, request: CodingTemplateRequest, temp
   if (new Set(candidates.map(candidate => JSON.stringify(candidate))).size !== 1) return { status: 'no-toolchain' as const };
   const candidate = candidates[0]!;
   const same = (profile: typeof candidate) => JSON.stringify(profile) === JSON.stringify(candidate);
-  const existing = registry.data.profiles.find(profile => profile.id === candidate.id && profile.version === candidate.version);
+  const existing = registry.profiles.find(profile => profile.id === candidate.id && profile.version === candidate.version);
   if (existing && !same(existing)) refuse('CODING_TEMPLATE_KIND_CONFLICT');
   // A rebound kind keeps its own fields (`workspaceDelivery`); only its profile reference moves.
   const kind = { ...bound, kind: request.kind, profile: { id: candidate.id, version: candidate.version } };
   const replacing = bound && (bound.profile.id !== kind.profile.id || bound.profile.version !== kind.profile.version);
-  if (bound && replacing && (!(request.connection || request.detach) || !registry.data.profiles.some(profile => profile.id === bound.profile.id
+  if (bound && replacing && (!(request.connection || request.detach) || !registry.profiles.some(profile => profile.id === bound.profile.id
     && profile.version === bound.profile.version && profile.adapter.id === NATIVE_CODING_TEMPLATE_ADAPTER_ID))) refuse('CODING_TEMPLATE_KIND_CONFLICT');
-  if (bound && !replacing) return { status: 'ready' as const, profile: candidate, kind: bound, registry: registry.data, changed: false };
-  const next = { ...registry.data, profiles: existing ? registry.data.profiles : [...registry.data.profiles, candidate], kinds: bound ? registry.data.kinds.map(row => row.kind === request.kind ? kind : row) : [...registry.data.kinds, kind] };
-  return { status: 'ready' as const, profile: candidate, kind, registry: executionRegistrySchema.parse({ ...next, revision: `coding-template-${sha256(JSON.stringify(next))}` }), changed: true };
+  if (bound && !replacing) return { status: 'ready' as const, profile: candidate, kind: bound, registry: registry, changed: false };
+  const next = { ...registry, profiles: existing ? registry.profiles : [...registry.profiles, candidate], kinds: bound ? registry.kinds.map(row => row.kind === request.kind ? kind : row) : [...registry.kinds, kind] };
+  return { status: 'ready' as const, profile: candidate, kind, registry: revised(next), changed: true };
 }
 /** REVISE 4005 (owner 2026-12-06): a kind whose coding template is bound to an older profile of this same connection (same family, capacity and
  * login) and no other change asked (image, discovery, dependencies) is repaired by moving only the binding: the template keeps its limits,
@@ -126,7 +159,7 @@ function staleBindingRepair(registry: ExecutionRegistry, bound: ExecutionRegistr
   if (existing && JSON.stringify(existing) !== JSON.stringify(candidate)) refuse('CODING_TEMPLATE_KIND_CONFLICT');
   const kind = { ...bound, profile: { id: candidate.id, version: candidate.version } };
   const next = { ...registry, profiles: existing ? registry.profiles : [...registry.profiles, candidate], kinds: registry.kinds.map(row => row.kind === request.kind ? kind : row) };
-  return { status: 'ready' as const, profile: candidate, kind, registry: executionRegistrySchema.parse({ ...next, revision: `coding-template-${sha256(JSON.stringify(next))}` }), changed: true };
+  return { status: 'ready' as const, profile: candidate, kind, registry: revised(next), changed: true };
 }
 function proposalDigest(read: ConfigSnapshot, plan: Pick<CodingTemplateResult, 'profile' | 'registry'>): string {
   return sha256(JSON.stringify({ project: read.digest, global: read.global, profile: plan.profile, registry: plan.registry }));
@@ -187,18 +220,24 @@ export async function configureNativeTemplate(input: unknown, ports: NativeTempl
   const own = (snapshot: ConfigSnapshot) => {
     try { return ports.template(limits(snapshot, worker, request.image, 'CODING_TEMPLATE_IMAGE_REQUIRED'), { provider: request.provider, cliVersion: cliVersion!,
       discovery: { schemaVersion: 1, mode: request.discovery ?? 'disabled' }, permissionMode: 'unattended' }, worker, dependencyLayout(snapshot, request, worker)); } catch (error) { discoveryRefusal(error, request.provider, 'EXECUTION_PROFILE_INVALID'); } };
-  const planFor = (snapshot: ConfigSnapshot) => {
+  const profileFor = (snapshot: ConfigSnapshot) => {
+    const only = classOnly(snapshot, request);
+    if (only) return only;
     const found = proposal(snapshot, request, ports.template, undefined, worker, ports.rebind),
       plan = found.status === 'no-toolchain' && worker ? proposal(snapshot, request, ports.template, own(snapshot), worker) : found;
     if (plan.status === 'no-toolchain') refuse('CODING_TEMPLATE_TOOLCHAIN_REQUIRED');
     return plan;
   };
-  const plan = planFor(read), execution = await missingExecution(read, worker, ports), changed = plan.changed || !!execution;
+  const planFor = (snapshot: ConfigSnapshot) => { const plan = profileFor(snapshot); return { ...plan, ...withWorkClass(plan.registry, request.kind, request.workClass) }; };
+  const plan = planFor(read), classChanged = plan.workClass.classId !== plan.workClass.previousClassId, registryChanged = plan.changed || classChanged;
+  const execution = await missingExecution(read, worker, ports), changed = registryChanged || !!execution;
   // Every key the apply writes, with its value, is in the approved proposal: a different Git (or one already set) is a changed proposal.
-  const digest = sha256(JSON.stringify({ profile: plan.profile, registry: plan.registry, ...(execution ? { execution } : {}) }));
-  const result = { schemaVersion: 1 as const, profile: plan.profile, kind: plan.kind, registry: plan.registry, expect: read.digest, connection: request.connection ?? null, digest,
+  const digest = sha256(JSON.stringify({ profile: plan.profile, registry: plan.registry, ...(execution ? { execution } : {}), ...(classChanged ? { workClass: plan.workClass, ...permitBasis(read) } : {}) }));
+  const result = { schemaVersion: 1 as const, profile: plan.profile, kind: plan.kind, registry: plan.registry, expect: read.digest, connection: request.connection ?? null, digest, workClass: plan.workClass,
     ...(execution ? { execution } : {}) };
   if (!request.apply || !changed) return { ...result, status: changed ? 'preview' : 'unchanged', write: null };
+  // A class decides what standing permits reach, so it is written only as the proposal a person was shown.
+  if (classChanged && request.digest === undefined) refuse('CODING_TEMPLATE_WORK_CLASS_REVIEW');
   if (request.digest !== undefined && request.digest !== digest) {
     throw ErrorRegistry.createError('CONFIG_CONCURRENT_REVISION_HOLD', { params: { reason: 'coding-template-proposal-changed' } });
   }
@@ -210,14 +249,15 @@ export async function configureNativeTemplate(input: unknown, ports: NativeTempl
   const guard = (current: ConfigSnapshot) => {
     if (worker && connectionBasis(current) !== connectionBasis(read)) refuse('CONFIG_CONCURRENT_REVISION_HOLD');
     const fresh = planFor(current);
-    if (JSON.stringify(fresh.profile) !== JSON.stringify(plan.profile) || !!execution === !!current.effective.execution && !!worker) refuse('CONFIG_CONCURRENT_REVISION_HOLD');
+    if (JSON.stringify(fresh.profile) !== JSON.stringify(plan.profile) || !!execution === !!current.effective.execution && !!worker
+      || classChanged && JSON.stringify([fresh.registry, permitBasis(current)]) !== JSON.stringify([plan.registry, permitBasis(read)])) refuse('CONFIG_CONCURRENT_REVISION_HOLD');
   };
   if (execution) await assertConfigPersonWitness('set', 'execution', ports.witness);
   await ports.beforeWrite?.();
   const document = { layer: 'project' as const, principal, scopeId, expect: read.digest }, registryWrite = { keyPath: 'admission.registry', value: plan.registry, commandId: randomUUID() };
   const executionWrite = execution ? [{ keyPath: 'execution', value: execution, commandId: randomUUID() }] : [];
-  const write = await ports.writer(guard).setAll(document, plan.changed ? [registryWrite, ...executionWrite] : [executionWrite[0]!]);
-  return { ...result, status: 'applied', write };
+  const write = await ports.writer(guard).setAll(document, registryChanged ? [registryWrite, ...executionWrite] : [executionWrite[0]!]);
+  return { ...result, status: 'applied', write, ...(plan.changed || execution ? {} : { classOnly: true as const }) };
 }
 const initializeSchema = requestSchema.omit({ detach: true, nodeDependencies: true }).extend({ schemaVersion: z.literal(1), scopeId: identitySchema,
   expect: z.string().regex(/^[a-f0-9]{64}$/u).nullable().optional(),

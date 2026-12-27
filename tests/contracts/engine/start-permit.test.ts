@@ -6,6 +6,7 @@ import { SqliteTargetQueue, openSqliteAttemptStore, openSqliteRunProposalStore }
 import { createProviderSpendAccount, createProviderSpendCheckpoint, ApprovalApplication, RunAdmissionApplication, RunProposalApplication, WorkPermitApplication, admitDecided, approvalRequestDigest, assertStartPermitDrawable, composeRunWorkPermit, composeStartPermitTerms, drawStartPermit, loadStartPermit,
   sealApproval, startPermitStatus, verifyApproval, withdrawStartPermit, withdrawWorkPermit, witnessedPersonDecision, type StartPermit, type StartPermitAsk, type WorkPermitConditions } from '#engine/index.js';
 import { approvalDecisionClass, approvalRecordSchema, mcpPrincipalRef, resolvePolicyBindings, standingDecision, type ApprovalRecord, type RunProposal, type VerifiedPrincipal } from '#domain/index.js';
+import { fitStartPermit, workClassRegistryDigest } from '#engine/core/work-permit/index.js';
 import { fixtureExecution } from '../support/execution-registry.js';
 import { fixtureRunAuthority } from '../support/run-authority.js';
 
@@ -104,6 +105,15 @@ describe('outside the limit every job gets the ordinary card', () => {
     if (reason) { expect(request.summary).toMatch(/Outside the standing start limit: /u); expect(request.summary).toMatch(reason); } else expect(request.summary).not.toContain('start limit');
   });
 
+  it('a new class binding ends the limit for new jobs, and a small label on a kind bound to feature stays outside it', async () => {
+    const f = await installation(), policy = await f.source.load(), registry = { schemaVersion: 2, revision: 'kinds', classes: [], bindings: [{ kind: 'claude-coding', classId: 'feature' }] } as const;
+    const job = (digest: string) => ({ runId: 'r', graph: { tasks: [task('a', 'small', 'claude-coding')] }, principal: ai, policy, asked: false, unresolved: false, sealedInputs: false, agentsChanged: false,
+      proposal: { admission: { budgetSemantics: 'not-metered', registryDigest: digest } } }) as never;
+    const before = await f.draw({ workClasses: ['small'] }), now = { atMs: f.state.now, withdrawn: false, starts: [], registry };
+    expect(fitStartPermit(before, job(before.registryDigest), now)).toBe('registry');
+    const digest = workClassRegistryDigest(registry); expect(digest).not.toBe(before.registryDigest);
+    expect(fitStartPermit({ ...before, registryDigest: digest }, job(digest), now)).toBe('class');
+  });
   it('a metered or unknown model asks', async () => { const f = await installation({ metered: true }); await f.draw(); const asked = await f.propose(1); expect(asked.status, JSON.stringify(asked)).toBe('pending'); expect(f.card(1).request.summary).toMatch(/billed per use/u); expect(f.count('runs')).toBe(0); });
 
   it('a policy denial stays a denial', async () => {

@@ -27,4 +27,4 @@ export { inspectConfiguredNativeInputs, produceConfiguredNativeInputs } from './
 export { inspectConfiguredWorkerReadiness } from './internal/worker-readiness.js';
 export { withdrawConfiguredWorkPermit } from './internal/permit-withdrawal.js';
 export { drawConfiguredStartPermit, inspectConfiguredStartPermit, previewConfiguredStartPermit, withdrawConfiguredStartPermit } from './internal/start-permit.js';
-export { workPermitRegistry, workPermitSetting, workPermitTargetRef } from './internal/work-permit.js';
+export { inspectConfiguredPermitCoverage, workPermitRegistry, workPermitSetting, workPermitTargetRef } from './internal/work-permit.js';
