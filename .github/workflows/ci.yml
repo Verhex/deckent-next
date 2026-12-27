@@ -130,7 +130,8 @@ jobs:
     name: tests (node ${{ matrix.node }}, shard ${{ matrix.shard }}/${{ needs.prepare.outputs.shard-count }})
     runs-on: ubuntu-latest
     # PR 172 node 24 shard 6 finished all 67 files in 329 s of Vitest before the job was cancelled at 6m05s. PR 170 node 26 shard 6 was cancelled at 6m16s.
-    timeout-minutes: 8
+    # PR 335 and 334: checkout alone took 5 minutes, and a slow runner needed over 7m30s for shard 19; both were cancelled at 8 minutes with no failed test.
+    timeout-minutes: 12
     strategy:
       fail-fast: false
       matrix:
