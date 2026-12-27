@@ -213,6 +213,7 @@
   "cli.help.top.footer": "Without an action a command runs the read named above, acts on its own\n(terminal, init, monitor, models, config, doctor, paths), or lists its actions\nand names the missing argument (exit 2).\nExit codes: 0 OK, 1 error, 2 usage, 78 configuration.\nExamples: deckent doctor --json · deckent pool · deckent run --help",
   "cli.help.bare.missing": "Missing argument: {argument}.",
   "cli.help.bare.actions": "Actions: {actions}",
+  "cli.help.bare.example": "Example: {example}",
   "cli.help.bare.details": "Details: deckent {command} --help",
   "cli.help.action.requires": "Required: {arguments}",
   "cli.help.action.requiresOffTerminal": "Required without a terminal: {arguments}",

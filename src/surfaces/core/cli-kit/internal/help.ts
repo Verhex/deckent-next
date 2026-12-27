@@ -38,7 +38,7 @@ export function catalogDispatch(spec: CliCommandSpec, argv: readonly string[]): 
 }
 
 /** `path` names the refused command: the family (its actions are listed) or one action (`models catalog activate`). */
-function refuse(spec: CliCommandSpec, argv: readonly string[], missing: readonly string[], context: CliDispatchContext | undefined, path = [spec.name]): Error {
+function refuse(spec: CliCommandSpec, argv: readonly string[], missing: readonly string[], context: CliDispatchContext | undefined, path = [spec.name], example?: string): Error {
   const flag = argv.indexOf('--lang'), env = context?.env ?? process.env;
   const locale = flag >= 0 || !context?.locale ? resolveLocale(flag >= 0 ? argv[flag + 1] : undefined, env) : context.locale;
   context?.onLocale?.(locale);
@@ -46,6 +46,7 @@ function refuse(spec: CliCommandSpec, argv: readonly string[], missing: readonly
   return ErrorRegistry.createError('CLI_ARGUMENT_MISSING', { params: { command: `${CLI_NAME} ${shellCommand(path)}`, usage: [
     t('cli.help.bare.missing', { argument: missing.map(item => placeholders(item, locale)).join(', ') }, locale),
     ...(actions.length ? [t('cli.help.bare.actions', { actions: actions.join(' | ') }, locale)] : []),
+    ...(example ? [t('cli.help.bare.example', { example: placeholders(example, locale) }, locale)] : []),
     t('cli.help.bare.details', { command: shellCommand(path) }, locale)].join('\n') } });
 }
 
@@ -67,7 +68,7 @@ function missingArgument(spec: CliCommandSpec, argv: readonly string[], error: u
   const missing = (action.requires ?? []).filter((_, index) => !alternatives[index]!.some(form => form[0]!.startsWith('--') ? argv.includes(form[0]!) : words.length > positional++));
   const named = error.params?.['flag'];
   if (!missing.length || (typeof named === 'string' && !missing.some(item => item.split(' | ').some(form => form.split(' ')[0] === named)))) return error;
-  return refuse(spec, argv, missing, context, argv.slice(0, depth));
+  return refuse(spec, argv, missing, context, argv.slice(0, depth), action.example);
 }
 
 /** Bind the one catalog to actual dispatch handlers. No second command/help inventory: the catalog decides which action reaches a handler. */

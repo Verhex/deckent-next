@@ -9,7 +9,7 @@ import { observeConfiguredPeerScope } from '#composition/core/scoped-request/ind
 import { workPermitRegistry, workPermitSetting, workPermitTargetRef } from '#composition/core/runs/index.js';
 import { assertQueueWorkTarget, queueCandidateTarget, type QueueContext } from './queue-context.js';
 
-type PermitContext = Pick<QueueContext, 'config' | 'layout' | 'principal' | 'db' | 'queue' | 'integrity' | 'artifacts' | 'authorization' | 'scopeMode' | 'openAttempts' | 'git' | 'limits' | 'readStart'>;
+type PermitContext = Pick<QueueContext, 'config' | 'layout' | 'principal' | 'db' | 'queue' | 'integrity' | 'artifacts' | 'authorization' | 'scopeMode' | 'openAttempts' | 'path' | 'git' | 'limits' | 'readStart'>;
 type PermitPorts = ConstructorParameters<typeof WorkPermitApplication>[0];
 /** What a permit decision reads of the installation. Setting, target and policy come from disk at every check, not from the request's snapshot. */
 function permitReads(root: string, c: Pick<PermitContext, 'config' | 'layout' | 'db' | 'queue'> & { readonly integrity: PermitPorts['integrity'] }, options: ConfigLoadOptions): Omit<PermitPorts, 'loadRun' | 'summarize'> & { current(): Promise<{ policy: Awaited<ReturnType<ReturnType<typeof contextPolicySource>['load']>> }> } {
@@ -67,6 +67,14 @@ export async function queueWaiting(root: string, scopeId: string, options: Confi
         .waiting(scopeId, principal, { pending: pendingTickets(queue, capacity), runs: queue.intentRuns(capacity) });
     } finally { runs.close(); }
   } finally { db.close(); }
+}
+/** For the view only: the service makes this stopped ticket no more, because its job's permit has ended. Read-only; what cannot be read changes nothing. */
+export async function queuePermitEnded(root: string, c: PermitContext, options: ConfigLoadOptions, record: TargetQueueRecord): Promise<boolean> {
+  try {
+    const integrity = c.integrity ?? await openLocalIntegrityAuthority(c.layout, c.config.approvals.keyFile), { current: _current, ...reads } = permitReads(root, { ...c, integrity }, options); void _current;
+    const runs = await openSqliteInventoryReader(await c.path(), { busyTimeoutMs: c.config.storage.sqlite.busyTimeoutMs });
+    try { return await new WorkPermitApplication({ ...reads, loadRun: (scope, runId) => runs.loadRun(scope, runId), summarize: async () => null }).ended(record, c.principal); } finally { runs.close(); }
+  } catch { return false; }
 }
 /** The Run's grant while it may be used by this person, for the service's own enqueue; anything else leaves the ticket to the person. */
 export const activeWorkPermit = async (app: WorkPermitApplication, run: RunSnapshot, principal: VerifiedPrincipal) => {

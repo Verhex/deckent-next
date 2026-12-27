@@ -213,6 +213,7 @@
   "cli.help.top.footer": "Eylem verilmezse komut yukarıda adı geçen okumayı yapar, kendi işini yapar\n(terminal, init, monitor, models, config, doctor, paths) ya da eylemlerini\nlisteler ve eksik argümanı adıyla söyler (çıkış 2).\nÇıkış kodları: 0 başarı, 1 hata, 2 kullanım, 78 yapılandırma.\nÖrnekler: deckent doctor --json · deckent pool · deckent run --help",
   "cli.help.bare.missing": "Eksik argüman: {argument}.",
   "cli.help.bare.actions": "Eylemler: {actions}",
+  "cli.help.bare.example": "Örnek: {example}",
   "cli.help.bare.details": "Ayrıntı: deckent {command} --help",
   "cli.help.action.requires": "Gerekli: {arguments}",
   "cli.help.action.requiresOffTerminal": "Terminal dışında gerekli: {arguments}",

@@ -46,6 +46,7 @@ const NO_TICKET: readonly WorkPermitHoldReason[] = ['limit', 'withdrawn', 'ask-e
 type PartQueue = Readonly<{ /** The queue key of the target a delivery goes to now; null = not known. */ target(): Promise<string | null>; front(record: TargetQueueRecord): Promise<TargetQueueRecord | undefined>; drop(record: TargetQueueRecord): Promise<'dropped' | 'none' | 'started'>; reattempt(record: TargetQueueRecord): Promise<Readonly<{ state: string; runId?: string | undefined; commandId?: string | undefined }> | undefined>; preparing(): boolean }>;
 const acceptedAttempt = (run: RunSnapshot, taskId: string) => run.bindings.filter(row => row.identity.taskId === taskId && row.observedKind === 'exited').at(-1)?.identity;
 const BEFORE_EFFECT = ['queued', 'revalidating', 'verifying', 'awaiting-confirmation'], IN_EFFECT = ['publishing', 'adopting', 'reconciling'];
+const stoppedByItself = (record: TargetQueueRecord) => !!record.request.delegation && queueRequeueCause(record) !== null;
 const adopted = (record: TargetQueueRecord) => record.outcome === 'adopted' || record.outcome === 're-prepared+adopted';
 const decisionId = (scopeId: string, commandId: string, revision: number) => `permit-decision:${sha256(encodeCommandProjection('work-permit-decision:1', { scopeId, commandId, revision }))}`;
 const withdrawalId = (scopeId: string, runId: string) => `permit-withdrawn:${sha256(encodeCommandProjection('work-permit-withdrawn:1', { scopeId, runId }))}`;
@@ -243,11 +244,18 @@ export class WorkPermitApplication {
     for (const { runId } of from.runs.filter(row => row.scopeId === scopeId && samePerson(row.grantedBy, principal))) try {
       const run = await this.ports.loadRun(scopeId, runId), reason = run && await this.ports.visible({ scopeId, runId }, principal) ? await this.active(run, principal) : null;
       if (!run || typeof reason !== 'string' || !NO_TICKET.includes(reason)) continue;
-      const ticketed = new Set(this.ports.tickets(scopeId, runId).map(row => row.request.identity.taskId));
+      // A ticket that stopped before any effect is made again only under the permit; with that ended, its part has none.
+      const last = new Map([...this.ports.tickets(scopeId, runId)].sort((a, b) => a.ordinal - b.ordinal).map(row => [row.request.identity.taskId, row])), ticketed = new Set([...last].filter(([, row]) => !stoppedByItself(row)).map(([taskId]) => taskId));
       for (const { taskId, phase } of run.progress) if (phase === 'accepted' && !ticketed.has(taskId) && acceptedAttempt(run, taskId)
         && run.execution.tasks.find(row => row.taskId === taskId)?.workspaceDelivery !== 'none' && this.partRefused({ scopeId, runId, taskId }) === null) found.push({ scopeId, runId, taskId, commandId: null, reason });
     } catch { continue; } // one unreadable job does not silence the others
     return found;
+  }
+  /** For a ticket's view: it stopped before any effect, and the permit under which the service would make it again has ended, so its next step is its person's. */
+  async ended(record: TargetQueueRecord, principal: VerifiedPrincipal): Promise<boolean> {
+    if (!stoppedByItself(record)) return false;
+    const run = await this.ports.loadRun(record.request.identity.scopeId, record.request.identity.runId), reason = run?.proposal?.permit ? await this.active(run, principal) : null;
+    return typeof reason === 'string' && NO_TICKET.includes(reason);
   }
   private async held(scopeId: string, runId: string, taskId: string, principal: VerifiedPrincipal): Promise<WorkPermitGrant | WorkPermitHoldReason> {
     const run = await this.ports.loadRun(scopeId, runId); return run ? this.covers(run, taskId, principal) : 'unreadable';
