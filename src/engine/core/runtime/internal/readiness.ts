@@ -39,18 +39,18 @@ export async function awaitRuntimeServiceStart(deadline: LifecycleDeadline, pid:
   }
   throw ErrorRegistry.createError('RUNTIME_AUTOSTART_FAILED', { params: { log: logPath } });
 }
-export async function awaitRuntimeServiceRestart(deadline: LifecycleDeadline,
-  ports: RuntimeWaitPorts & { readonly describe: () => Promise<unknown>; readonly start: () => Promise<RuntimeServiceReadiness>; readonly startable?: RuntimeStartable }): Promise<RuntimeServiceReadiness> {
-  while (!deadline.expired()) {
-    try { await ports.describe(); }
-    catch (error) {
-      if (error instanceof DeckentError && error.code === 'LOCAL_RUNTIME_UNAVAILABLE' || await ports.startable?.(error)) return ports.start();
-      // The stopping service may close connections while it drains; keep waiting for absence until the deadline.
-      if (!(error instanceof DeckentError && (error.code === 'LOCAL_RUNTIME_TRANSPORT' || error.code === 'RUNTIME_SERVICE_TRANSPORT'))) throw error;
-    }
+export async function awaitRuntimeServiceRestart(deadline: LifecycleDeadline, stopped: string | null, ports: RuntimeWaitPorts & { readonly describe: () => Promise<Pick<RuntimeServiceDescriptor, 'instanceId'>>;
+  readonly released: () => Promise<boolean>; readonly start: () => Promise<RuntimeServiceReadiness>; readonly startable?: RuntimeStartable; readonly pending: () => DeckentError }): Promise<RuntimeServiceReadiness> {
+  while (!deadline.expired()) { // An absent endpoint is not an ended service: it closes before the running work ends; `released` (its ledger custody is free) is the end.
+    const ended = await ports.describe().then(found => found.instanceId !== stopped, async (error: unknown) => {
+      if (error instanceof DeckentError && error.code === 'LOCAL_RUNTIME_UNAVAILABLE' || await ports.startable?.(error)) return ports.released();
+      if (error instanceof DeckentError && ['LOCAL_RUNTIME_TRANSPORT', 'RUNTIME_SERVICE_TRANSPORT', 'RUNTIME_SERVICE_STOPPING'].includes(error.code)) return false; // it may close or refuse an accepted connection while it drains
+      throw error;
+    });
+    if (ended && !deadline.expired()) return ports.start();
     await ports.wait(Math.min(ports.pollMs, deadline.remaining()));
   }
-  throw ErrorRegistry.createError('RUNTIME_AUTOSTART_FAILED', { params: { log: '-' } });
+  throw ports.pending();
 }
 
 /** What a stop or restart is about, read before its card: the answering instance, or null when none can answer. Another one found later is never stopped. */

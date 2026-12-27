@@ -21,11 +21,11 @@ afterEach(async () => {
 async function fixture() {
   const project = await mkdtemp(join(tmpdir(), 'deckent-config-restart-')); roots.push(project); const data = join(project, 'data');
   await mkdir(join(project, '.deckent'), { recursive: true, mode: 0o700 }); const env = { HOME: join(project, 'home') };
-  const write = (extra: Record<string, unknown> = {}, maxConnections = 4) => writeFile(join(project, '.deckent/config.json'), JSON.stringify({ layout: { root: data }, ...extra,
+  const write = (extra: Record<string, unknown> = {}, maxConnections = 4, shutdownGraceMs = 1000) => writeFile(join(project, '.deckent/config.json'), JSON.stringify({ layout: { root: data }, ...extra,
     cancellation: { maxConcurrentDeliveries: 1, recoveryPageSize: 1, maxAttempts: 1, retryDelayMs: 1, claimTtlMs: 10 },
     cancellationRuntime: { scopeIds: ['service-scope'], pollIntervalMs: 1000, failureBackoffMs: 1000 },
     service: { identity: { scopeId: 'service-scope', serviceId: 'runtime' }, inputMaxBytes: 4096, responseMaxBytes: 4096, maxConnections, maxConcurrentRequests: 2,
-      maxConcurrentExecutions: 1, headerTimeoutMs: 1000, responseTimeoutMs: 1000, shutdownGraceMs: 1000 } }));
+      maxConcurrentExecutions: 1, headerTimeoutMs: 1000, responseTimeoutMs: 1000, shutdownGraceMs } }));
   await write();
   const opened = await openConfiguredAttemptStore(project, { env });
   await writeFile(productResourcePath(opened.layout, 'policy'), JSON.stringify({ schemaVersion: 1, revision: 'grant', restrictions: [], grants: [{ id: 'shutdown', effect: 'allow', actions: ['shutdown'],
@@ -112,6 +112,32 @@ it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket] a
   expect(events).toEqual([900_000]);
   await expect(describeOf(f.project, env)).rejects.toMatchObject({ code: 'LOCAL_RUNTIME_UNAVAILABLE' });
 });
+
+// BeUser permit R5: the stopping service closes its endpoint at once but holds the ledger until its work ends. Like a launched process, this stand-in tries to start
+// immediately and only dies with the refusal, so a launch that comes too early is seen here.
+it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket] a restart while work is running waits for the old service to end, then launches once; when the wait runs out it launches nothing and says so', async () => {
+  const f = await fixture(); let finishWork!: () => void; const refused: unknown[] = []; let launched = 0;
+  const work = new Promise<void>(resolve => { finishWork = resolve; });
+  const restart = () => restartConfiguredRuntimeService(f.project, { env: f.env }, async input => {
+    launched++; await start(f.project, input.env).catch((error: { code?: unknown }) => { refused.push(error.code); }); return { pid: process.pid };
+  }, fileURLToPath(import.meta.url)).catch((error: unknown) => error);
+  try {
+    let working!: () => void; const busy = new Promise<void>(resolve => { working = resolve; });
+    await f.write({ terminal: { serviceStartTimeoutMs: 1_000 } }, 4, 500);
+    const old = await start(f.project, f.env, {}, { ...observer, onError: async () => { working(); await work; } }); await busy; // an admitted recovery turn that has not ended
+    // The first restart stops the service; the second finds no endpoint, only the ledger still held. Neither launches a rival.
+    for (const attempt of ['stops it', 'finds it stopping']) {
+      const error = await restart(); expect({ launched, refused }, attempt).toEqual({ launched: 0, refused: [] });
+      expect(error, attempt).toMatchObject({ code: 'RUNTIME_RESTART_STILL_STOPPING', params: { log: productResourcePath((await loadConfig(f.project, { env: f.env })).productLayout, 'runtimeLog') } });
+      expect((error as Error).message, attempt).toContain('`deckent runtime restart`');
+    }
+    // The work outlasts the whole start budget; the new service still gets a full one.
+    await f.write({ terminal: { serviceStartTimeoutMs: 3_000 } }, 4, 10_000); clearConfigCache();
+    setTimeout(finishWork, 3_500); const restarted = await restart();
+    expect(refused).toEqual([]); expect(restarted).toMatchObject({ mode: 'started' }); expect(launched).toBe(1);
+    await old.settled;
+  } finally { finishWork(); }
+}, 30_000);
 
 it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket] a service run by a service manager is never stopped or doubled by a restart: typed refusal naming the manager command, nothing launched', async () => {
   const f = await fixture(); await start(f.project, f.env); let launched = 0; const before = (await describeOf(f.project, f.env)).instanceId;
