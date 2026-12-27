@@ -4,7 +4,7 @@ import { cliMode, cliTableStyle, renderCliTable } from '#surfaces/core/cli-human
 import { runProgressionLines } from '#surfaces/core/recovery-text/index.js';
 import type { RunProgressionDiagnostic, RunView } from '#engine/index.js';
 import type { RunCommandContext } from './context.js';
-import { familyScope, readScopeRuns, runHumanIo, runStateWord, runTitle, scopeLine, shownId } from './run-human.js';
+import { familyScope, readScopeRunPage, runHumanIo, runStateWord, runTitle, scopeLine, shownId } from './run-human.js';
 import REGISTRY from './run.json' with { type: 'json' };
 
 /** A table of Runs as a person reads it: short id (git-like), state in the `/runs` words, accepted tasks, title. Cells are made safe by the table. */
@@ -36,11 +36,11 @@ export async function runList(values: ReadonlyMap<string, string>, json: boolean
       if (!isCodedError(error, 'LOCAL_RUNTIME_UNAVAILABLE')) throw error;
       stopped = true; return inspectRunControl(root, query, options, answerTaskId);
     }) } : context;
-  const all = await readScopeRuns(reader, scope.scopeId, data => { if (data.run && data.progression) observations.set(data.run.runId, data.progression); }), runs = all.slice(0, limit);
+  const { runs, ids } = await readScopeRunPage(reader, scope.scopeId, limit, data => { if (data.run && data.progression) observations.set(data.run.runId, data.progression); });
   const refused = await refusedRequests(context, scope.scopeId);
   emit({ schemaVersion: 1 as const, scopeId: scope.scopeId, runs, refused, progression: runs.flatMap(run => observations.get(run.runId) ?? []) }, { json, ...(context.stdout ? { stdout: context.stdout } : {}), render: data => terminalSafeText([
     ...scopeLine(scope, locale), ...(stopped ? [t('cli.run.list.serviceStopped', {}, locale)] : []),
-    ...(data.runs.length ? [renderRunTable(data.runs, context, locale, observations), t('cli.run.list.footer', { shown: data.runs.length, total: all.length }, locale)]
+    ...(data.runs.length ? [renderRunTable(data.runs, context, locale, observations), t('cli.run.list.footer', { shown: data.runs.length, total: ids.length }, locale)]
       : [t('cli.run.list.empty', { scope: data.scopeId }, locale)]),
     ...data.runs.flatMap(run => runProgressionLines(run, observations.get(run.runId), locale, shownId(run.runId, data.runs.map(row => row.runId)))),
     ...refusedLines(data.refused, locale),

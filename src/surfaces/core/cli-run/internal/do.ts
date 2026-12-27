@@ -44,7 +44,7 @@ export async function doCommand(argv: readonly string[], context: RunCommandCont
     // No free place: the jobs that hold one, each read under this person's own inspection rights. The barrel reaches the terminal UI, so only a refusal loads it.
     if (isCodedError(error, 'MODEL_INVOCATION_CAPACITY_EXHAUSTED') && context.inspectRun && context.inspectSurfaceRunIds) {
       const { capacityHolderLines } = await import('#surfaces/core/terminal-ledger/index.js');
-      const lines = await capacityHolderLines({ listRunIds: () => context.inspectSurfaceRunIds!(root, scopeId, options),
+      const lines = await capacityHolderLines({ listRunIds: select => context.inspectSurfaceRunIds!(root, scopeId, options, undefined, select),
         inspectRun: async runId => (await context.inspectRun!(root, { schemaVersion: 1, scopeId, runId }, options)).run }, locale);
       stderr.write(`${lines.join('\n')}\n`);
     }

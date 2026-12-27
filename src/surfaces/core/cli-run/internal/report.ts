@@ -6,7 +6,7 @@ import type { RunView } from '#engine/index.js';
 import { renderCostReport } from '#surfaces/core/monitor/index.js';
 import type { RunCommandContext } from './context.js';
 import { refusedLines, refusedRequests } from './run-list.js';
-import { familyScope, pickRun, readScopeRuns, resolveRunId, runHumanIo, runRowLabel, scopeLine, shownId } from './run-human.js';
+import { familyScope, pickRun, readScopeRunPage, resolveRunId, runHumanIo, runRowLabel, scopeLine, shownId } from './run-human.js';
 import REGISTRY from './run.json' with { type: 'json' };
 
 type Attempt = WorkCostReport['attempts'][number];
@@ -115,19 +115,19 @@ export async function reportCommand(argv: readonly string[], context: RunCommand
   if (!context.inspectRun) throw ErrorRegistry.createError('INVENTORY_UNAVAILABLE');
   let runId = values.get('--run') ? await resolveRunId(context, scope.scopeId, values.get('--run')!) : undefined;
   if (!runId) {
-    const runs = await readScopeRuns(context, scope.scopeId);
+    const { runs, ids: known } = await readScopeRunPage(context, scope.scopeId, io ? REGISTRY.list.runsShown : REGISTRY.report.recentShown);
     if (!io) {
-      const shown = runs.slice(0, REGISTRY.report.recentShown), ids = shown.map(run => run.runId), refused = await refusedRequests(context, scope.scopeId);
+      const shown = runs, ids = shown.map(run => run.runId), refused = await refusedRequests(context, scope.scopeId);
       emit({ schemaVersion: 1 as const, scopeId: scope.scopeId, runs: shown, refused }, { json, ...(context.stdout ? { stdout: context.stdout } : {}), render: data => terminalSafeText([
         ...scopeLine(scope, locale), ...(data.runs.length ? [...data.runs.map(run => runRowLabel(run, ids, locale)), t('cli.run.report.hint', {}, locale)]
           : [t('cli.run.list.empty', { scope: data.scopeId }, locale)]), ...refusedLines(data.refused, locale)].join('\n')) });
       return;
     }
-    const offered = runs.slice(0, REGISTRY.list.runsShown), picked = await pickRun(io, scope.scopeId, offered, t('cli.run.report.pick', { scope: scope.scopeId }, locale));
+    const picked = await pickRun(io, scope.scopeId, runs, t('cli.run.report.pick', { scope: scope.scopeId }, locale));
     if (!picked) return;
     runId = picked.runId;
     // PRE-5: a pick is not scriptable; the person gets the command that prints the same report without a picker.
-    io.print(t('cli.run.report.again', { command: shellCommand(['deckent', 'report', '--scope', scope.scopeId, '--run', shownId(runId, runs.map(run => run.runId)), ...(verbose ? ['--verbose'] : [])]) }, locale));
+    io.print(t('cli.run.report.again', { command: shellCommand(['deckent', 'report', '--scope', scope.scopeId, '--run', shownId(runId, known), ...(verbose ? ['--verbose'] : [])]) }, locale));
   }
   const result = await context.inspectRun!(context.root ?? process.cwd(), { schemaVersion: 1, scopeId: scope.scopeId, runId }, { env: context.env ?? process.env });
   if (!result.run) throw ErrorRegistry.createError('RUN_NOT_FOUND', { params: { run: runId } });

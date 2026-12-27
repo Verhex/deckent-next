@@ -49,8 +49,8 @@ export function readAcceptanceEvaluationRows(db: DatabaseSync): ReadonlyMap<stri
 }
 /** Read-only receipt metadata, pinned to an already authorized Run snapshot; `rows` is that Run's slice of `readAcceptanceEvaluationRows`. */
 export function readRunAcceptanceEvaluations(db: DatabaseSync, snapshot: RunSnapshot, rows?: readonly EvaluationRow[]) {
-  return selectRunAcceptanceEvaluations(snapshot, rows ?? db.prepare(`SELECT command_id,command FROM run_receipts WHERE scope_id=? AND CASE WHEN json_valid(command) THEN
-    json_extract(command,'$.action')='apply-task-evaluation' AND json_extract(command,'$.evaluation.identity.runId')=? ELSE 0 END`).all(snapshot.identity.scopeId, snapshot.identity.runId)
+  return selectRunAcceptanceEvaluations(snapshot, rows ?? db.prepare(`SELECT command_id,command FROM run_receipts WHERE scope_id=? AND (CASE WHEN json_valid(command) THEN json_extract(command,'$.evaluation.identity.runId') END)=?
+    AND (CASE WHEN json_valid(command) THEN json_extract(command,'$.action') END)='apply-task-evaluation' ORDER BY +command_id`).all(snapshot.identity.scopeId, snapshot.identity.runId)
     .map(row => ({ commandId: String(row.command_id), command: String(row.command) })));
 }
 /** Scoped, digest-checked retained metrics; the consumer still owns per-Attempt output admission. */

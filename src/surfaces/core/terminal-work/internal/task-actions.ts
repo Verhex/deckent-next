@@ -1,5 +1,5 @@
 import { resolveLocale, t } from '#platform/index.js';
-import { ledgerEntriesForWorkers, loadRunViewsForWatch, type WorklineLedgerPorts, type WorkLedgerWorkerEntry } from '#surfaces/core/terminal-ledger/index.js';
+import { ledgerEntriesForWorkers, type WorklineLedgerPorts, type WorkLedgerWorkerEntry } from '#surfaces/core/terminal-ledger/index.js';
 import { span } from '#surfaces/core/terminal-render/index.js';
 import type { TaskWindowAction } from './live-windows.js';
 import type { LocalExecution, WorklinePanel } from './workline-panel.js';
@@ -20,8 +20,7 @@ export async function openTaskAction(action: TaskWindowAction, panel: WorklinePa
   const locale = resolveLocale(work.jobs?.locale ?? work.workerLine.numberLocale);
   if (action.action === 'cancel' && (runId === undefined || otherProject)) return t('terminal.live.workerCancelUnavailable', {}, locale);
   if (action.action === 'transcript' && otherProject) return t('terminal.live.workerTranscriptUnavailable', {}, locale);
-  const runs = await loadRunViewsForWatch(ledger);
-  const run = runs.find(run => run.scopeId === target.scopeId && run.runId === runId);
+  const read = runId === undefined ? null : await (ledger.inspectRunObservation ?? ledger.inspectRun)(runId), run = read?.scopeId === target.scopeId ? read : undefined;
   if (action.action === 'run') {
     // The same read model and window as `/run`: the Run is read again here, so the window never shows a stale strip copy.
     await panel.pick(execution, run ? { kind: 'job-window', title: runTitle(run, work.jobs!), lines: [...runDetailLines(run, work, await queueRowSummaries(run, ledger.queueSummaryLines)), ...await workerApprovalWaitLines(ledger, run.runId, work)] }
