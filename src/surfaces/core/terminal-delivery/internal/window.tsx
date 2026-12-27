@@ -36,7 +36,7 @@ export interface DeliveryWindowLabels {
   /** Owner 373: a part its job's permit delivers (no card), and why a card asks although the job has a permit. */
   readonly permit?: Readonly<{ delivering: string; delivered: string; held(reason: string): string;
     /** The part whose answer this one stands behind; what a no does to this part's ticket, that it did, and that its delivery had already started. */
-    behind?(after: PartAhead, asked: boolean): string; /** The refused parts whose change this one carries. */ carries?(carries: CarriedRefusals): readonly string[]; no?: string; keys?: string; declined?: string; /** The no is kept, and no ticket of the part was in the queue. */ unqueued?: string; started?: string; /** A yes on a card that was no longer the current one, and how to reach that. */ stale?: string }>;
+    behind?(after: PartAhead, asked: boolean): string; /** The refused parts whose change this one carries. */ carries?(carries: CarriedRefusals): readonly string[]; no?: string; keys?: string; declined?: string; /** The no is kept, and no ticket of the part was in the queue. */ unqueued?: string; started?: string; /** The queue refused the card, and how to reach the current one; `yesLost`: said first when a yes was given. */ stale?: string; yesLost?: string }>;
   readonly recovery: Readonly<Record<'title' | 'pending' | 'check' | 'keys' | 'queue' | 'masked' | 'missing' | 'actor' | 'unknown' | 'publisherBusy' | 'reference' | 'unpublished', string>>;
   readonly unavailableId: string; readonly candidateTitle?: string; readonly deliveredTitle: string; readonly adoptNone: string;
   /** R9p working-tree mode: where the yes writes, the confirm line, the result row and summary, and the next step of a file conflict. */
@@ -83,7 +83,7 @@ type Waiting = Readonly<{ view: EffectConfirmationView; resolve: (yes: boolean) 
  * its step says only the read error, the ticket as last read and the returned outcomes). */
 type Stage = Readonly<{ kind: 'recovery'; reason?: string; checking?: true; blocked?: true; drop?: true }> | Readonly<{ kind: 'permission'; card: CliCardRequest; resolve: (yes: boolean) => void }> | Readonly<{ kind: 'loading'; record?: string }> | Readonly<{ kind: 'ready' | 'working' | 'adopting' }> | Readonly<{ kind: 'confirm'; waiting: Waiting }>
   | Readonly<{ kind: 'queue' | 'queue-working' }> | Readonly<{ kind: 'queue-confirm'; view: Omit<QueueConsent, 'capability'>; summaries?: readonly (DeliverySummary | null)[]; resolve: (yes: boolean) => void }>
-  | Readonly<{ kind: 'delivered' }> | Readonly<{ kind: 'verify' }> | Readonly<{ kind: 'done' }> | Readonly<{ kind: 'failed'; error: string; code: string | null; read?: true; /** The yes answered a card that is no longer current: `r` opens the current one. */ stale?: true }>;
+  | Readonly<{ kind: 'delivered' }> | Readonly<{ kind: 'verify' }> | Readonly<{ kind: 'done' }> | Readonly<{ kind: 'failed'; error: string; code: string | null; read?: true; /** The queue refused this card: `r` opens the current one. */ stale?: true }>;
 /** The verification choice of the selected branch: the candidates (null while read), the selected row and the last refusal or read failure. */
 type Verify = { runs: readonly VerificationCandidate[] | null; selected: number; status: string; mismatch?: boolean; templateInput?: 'missing' | 'approved' | undefined; kind?: string; capped?: number; unread?: true };
 /** The choices a verification step offers: each accepted candidate, and adopting without verification only when the installation allows it. */
@@ -93,7 +93,7 @@ const verifyOptions = (preview: DeliveryPreview, verify: Verify): readonly (stri
 const QUEUE_REPREPARE = new Set(['PATCH_BASE_ADVANCED', 'ADOPTION_BASE_CHANGED', 'PATCH_CONFLICT']);
 /** DW round 8: typed next steps that say nothing was written (or no branch moved): never drawn once a ticket exists, which may have published. */
 /** The question about a part of a job with a permit stands open, on its waiting ticket or before one: leaving it is a no to that part. */
-const cardStands = (entry: Entry) => entry.asked?.permit === true && !entry.uncertain && !entry.settingAside && (entry.stage.kind === 'queue' && entry.queue?.state === 'awaiting-confirmation' || entry.stage.kind === 'ready');
+const cardStands = (entry: Entry) => entry.asked?.permit === true && !entry.unseen && !entry.uncertain && !entry.settingAside && (entry.stage.kind === 'queue' && entry.queue?.state === 'awaiting-confirmation' || entry.stage.kind === 'ready');
 const NO_WRITE_NEXT = new Set(['PATCH_BASE_ADVANCED', 'PATCH_CONFLICT', 'DELIVERY_CONFIRMATION_DECLINED', 'ADOPTION_NOT_VERIFIED', 'ADOPTION_BASE_CHANGED']);
 /** Typed refusals that mean "choose another verification" rather than "the adoption is over" (the window returns to the choice). */
 const VERIFY_RETRY = new Set(['ADOPTION_NOT_VERIFIED', 'ADOPTION_VERIFICATION_MISMATCH', 'ADOPTION_VERIFICATION_CRITERIA_WEAKER', 'ADOPTION_VERIFICATION_FAILED',
@@ -103,7 +103,7 @@ interface Entry {
   opening: DeliveryOpening; generation: number; inputRevision: number; stage: Stage; /** The record that the person is asked about this part; every question below is drawn from it. One read uses it (its ticket can be replaced), the next asks again. */ asked?: AskedDelivery; askedUsed?: boolean; /** Why the job's permit did not deliver the part. */ held?: string; /** The part that stands before this one and waits for its own answer. */ after?: PartAhead | undefined; preview: DeliveryCard | null; consent: DeliveryConsent | null;
   delivered: DeliveryOutcome | null; adopted: AdoptionOutcome | null;
   /** Whether the window showed the re-attempt line: from the preview, or read from the queue port when a refused preview offers `r`. */
-  permissionNotice?: string; readyUntil?: number; reattempt?: boolean; queueBlocked?: string; patch?: DeliveryPreview; queue?: TargetQueueView; queueSummary?: DeliverySummary | null; selected: number; fileSel?: number; diffScroll?: number | null; closed: boolean; settled: boolean; verify: Verify | null;
+  /** Read again without a new opening and not drawn since: nobody saw this question, so leaving it is no answer. */ unseen?: true; permissionNotice?: string; readyUntil?: number; reattempt?: boolean; queueBlocked?: string; patch?: DeliveryPreview; queue?: TargetQueueView; queueSummary?: DeliverySummary | null; selected: number; fileSel?: number; diffScroll?: number | null; closed: boolean; settled: boolean; verify: Verify | null;
   /** M1: the latest ticket read and load (a newer one drops an older result), a set-aside in progress, the durable set-aside shown read-only, and the
    * window's mount (every open() remounts it; `generation` counts only openings after a close). */
   ticketRead: number; loads: number; mounts: number; settingAside?: true; aside?: string;
@@ -352,7 +352,7 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
     if (entry?.settingAside || waitsSaid.current.get(key) === commandId) return false;
     if (entry && !entry.closed) { // read again only when it was drawn before this ticket was ready, or for one that is gone; every other step ends first
       const { stage, queue } = entry; if (stage.kind !== 'ready' && (stage.kind !== 'queue' || queue?.commandId === commandId && queue.state === 'awaiting-confirmation')) return false;
-      waitsSaid.current.set(key, commandId); delete entry.queue; load(entry); changed(); return false;
+      waitsSaid.current.set(key, commandId); delete entry.queue; entry.unseen = true; load(entry); changed(); return false;
     }
     waitsSaid.current.set(key, commandId); return true;
   }, [changed, load]);
@@ -457,17 +457,18 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
     if (!queue || entry.queue?.state !== 'awaiting-confirmation') return;
     entry.stage = { kind: 'queue-working' }; entry.ticketRead++; changed(); // M1: a pending ticket read no longer applies once the confirmation starts
     const isOpen = openedNow(entry, entries.current);
-    let no = false;
+    let answer: boolean | undefined;
     const ask = async (view: Omit<QueueConsent, 'capability'>, summaries: readonly (DeliverySummary | null)[]) => {
-      const yes = await card(entry, isOpen, finish => ({ kind: 'queue-confirm', view, summaries, resolve: finish }), { kind: 'queue-working' }); no = !yes; return yes; };
+      const yes = await card(entry, isOpen, finish => ({ kind: 'queue-confirm', view, summaries, resolve: finish }), { kind: 'queue-working' }); answer = yes; return yes; };
     const commandId = entry.queue.commandId, words = latest.current.labels?.queue;
     queue.confirm(entry.target.scopeId, commandId, ask).then(result => {
       // DW: the service's returned outcome is recorded before any later read can fail: each ticket with its own id, publication, state and reason, after every
       // earlier confirmation's (a settled ticket no longer waits; an unknown one is reconciled by the service).
       const item = result.items.find(one => one.commandId === commandId);
       if (item && words) { entry.queueResult = [entry.queueResult, words.result(result)].filter(Boolean).join('\n'); entry.settled ||= item.state === 'settled'; }
-      if (isOpen()) refreshQueue(entry); else reconcile(entry); }, async error => { if (no && await declineTicket(entry).catch(() => false)) return;
-      const stale = entry.asked?.permit && codeOf(error) === 'QUEUE_CONFLICT' ? latest.current.labels?.permit?.stale : undefined;
+      if (isOpen()) refreshQueue(entry); else reconcile(entry); }, async error => { if (answer === false && await declineTicket(entry).catch(() => false)) return;
+      // The refusal does not say why (the branch, the ticket, the queue's order or the policy), so the text does not either.
+      const said = latest.current.labels?.permit, stale = entry.asked?.permit && codeOf(error) === 'QUEUE_CONFLICT' && said?.stale ? [...answer && said.yesLost ? [said.yesLost] : [], said.stale].join(' ') : undefined;
       if (isOpen() && stale) { entry.stage = { kind: 'failed', error: stale, code: codeOf(error), stale: true }; changed(); } else if (isOpen()) fail(entry, error); else lateError(entry, error); });
   }, [card, changed, declineTicket, fail, lateError, reconcile, refreshQueue]);
   /** A delivery's definite outcome (its own result, a receipt read meanwhile or its durable record): recorded and its durable line written whatever the
@@ -754,6 +755,7 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
       inputRevision={visible.inputRevision}
       scrollHint={permissionFor(visible) && !visible.preview?.workingTree || visible.diffScroll != null
         ? t('onboarding.session.scroll', {}, labels.locale) : choice ? labels.choiceScroll : review ? labels.reviewScroll : undefined}
+      onShown={visible.unseen && !['loading', 'queue-working'].includes(visible.stage.kind) ? () => { delete visible.unseen; changed(); } : undefined}
       onInput={(text, key, meta) => {
         // One key rule with the decision cards: only a single typed y says yes; Ctrl/Alt+y, pasted or coalesced keys leave it waiting.
         const stage = visible.stage, decision = decisionKey(text, key);
@@ -787,7 +789,7 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
         }
         if (text === 'r' && !key.ctrl && !key.meta && !inDiff && redoable(visible) && input.redo) { input.redo(`/do ${visible.target.request}`); close(visible); return true; }
         if (text === 'r' && !key.ctrl && !key.meta && !inDiff && ['queue', 'failed'].includes(stage.kind) && latest.current.port?.queue) {
-          if (stage.kind === 'failed' && stage.stale) { delete visible.queue; load(visible); changed(); } else if (visible.queue) refreshQueue(visible); else if (stage.kind === 'failed' && QUEUE_REPREPARE.has(stage.code ?? '') && visible.queueBlocked === undefined) prepareCurrent(visible);
+          if (stage.kind === 'failed' && stage.stale) { delete visible.queue; visible.unseen = true; load(visible); changed(); } else if (visible.queue) refreshQueue(visible); else if (stage.kind === 'failed' && QUEUE_REPREPARE.has(stage.code ?? '') && visible.queueBlocked === undefined) prepareCurrent(visible);
           else return false;
           return true;
         }

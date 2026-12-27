@@ -20,7 +20,7 @@ describe.skipIf(process.platform !== 'linux' || !process.env['DECKENT_TEST_DOCKE
   it('a yes that came too late moves nothing and says how to go on; closing it is no answer, and the current card delivers', async () => {
     const f = await job(['package.json']); await f.start(); await f.ready('t'); const tty = await f.terminal(BEAT); await tty.type('/do ship it\r'); await tty.shows('it touches a place that always asks', 90_000); await tty.shows('Awaiting human confirmation');
     await tty.type(CTRL_O); await tty.shows('WINDOW-FOCUS'); await tty.type('y'); await tty.shows('y write this'); const moved = await git(f.target, 'commit-tree', `${f.base}^{tree}`, '-p', f.base, '-m', 'moved'); await git(f.target, 'update-ref', TARGET, moved, f.base);
-    await tty.type('y'); await tty.shows('Adopt the verified'); await tty.type('y'); await tty.shows('That card was no longer current'); expect(await f.head()).toBe(moved);
+    await tty.type('y'); await tty.shows('Adopt the verified'); await tty.type('y'); await tty.shows('This yes does not count'); expect(await f.head()).toBe(moved);
     await tty.type('\u001b'); await f.standing('t'); await tty.shows(WAITS); expect((await f.audit('work-permit-refused')).map(row => (row as { cause: string }).cause)).toEqual(['asked']);
     await tty.type('/deliver\r'); await tty.shows(CARD); await tty.shows('Awaiting human confirmation'); await tty.type('y'); await tty.shows('y write this'); await tty.type('y'); await tty.shows('Adopt the verified'); await tty.type('y');
     await until(f.files, rows => rows.includes('package.json'), 'the part arrives', f.notes);

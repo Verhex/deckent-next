@@ -289,11 +289,11 @@ async function confirmTicket(queue: NonNullable<TerminalDeliveryPort['queue']>, 
   const delivered = (view: TargetQueueView) => view.state === 'settled' && (view.outcome === 'adopted' || view.outcome === 're-prepared+adopted');
   await status(view);
   if (view.state !== 'awaiting-confirmation') return delivered(view) ? undefined : 1 as const;
-  let no = false, execution;
-  try { execution = await queue.confirm(scopeId, view.commandId, async (consent, summaries) => { const yes = await ask(queueConsentCard(consent, locale, summaries)) === 'yes'; no = !yes; return yes; }); }
+  let answer: boolean | undefined, execution;
+  try { execution = await queue.confirm(scopeId, view.commandId, async (consent, summaries) => { const yes = await ask(queueConsentCard(consent, locale, summaries)) === 'yes'; answer = yes; return yes; }); }
   catch (error) {
-    if (no && declined) { await declined(true); return 1 as const; }
-    if (declined && isCodedError(error, 'QUEUE_CONFLICT')) print(t('cli.permit.stale', {}, locale));
+    if (answer === false && declined) { await declined(true); return 1 as const; }
+    if (declined && isCodedError(error, 'QUEUE_CONFLICT')) print([...answer ? [t('terminal.permit.yesLost', {}, locale)] : [], t('cli.permit.stale', {}, locale)].join(' '));
     throw error;
   }
   print(renderQueueExecution(execution, locale));
