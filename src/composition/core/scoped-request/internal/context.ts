@@ -34,6 +34,11 @@ export const loadConfiguredPeerScopeContext = async (projectRoot: string, scopeI
  * from the older schema and nothing written. Only the person's encrypted-store decision and the held change below take it. */
 export const loadScopeContextBeforeUpgrade = (projectRoot: string, scopeId: string, options: ConfigLoadOptions) => timedScopeContext(projectRoot, scopeId, options,
   readLocalOsIdentity, 'read', undefined, undefined, undefined, 'require', olderInventory);
+/** The checks of a peer's own request, attachment and source membership included, for a question that repeats by itself: nothing is pinned, repaired or created, no SQLite sidecar file either. */
+export const observeConfiguredPeerScope = async (projectRoot: string, scopeId: string, options: ConfigLoadOptions, peer: LocalPeerIdentity) => {
+  const verified = verifyLocalPeerIdentity(peer);
+  return timedScopeContext(projectRoot, scopeId, options, () => verified, 'read', undefined, undefined, undefined, 'require', olderInventory);
+};
 /** The context `terminal attach --relocate` repairs a project in, before or after the upgrade: a ledger of this build is asked and pinned as ever; an older
  * one is only read, so a move together with an upgrade meets the same scope, company and policy checks. */
 export const loadRelocationContext = (projectRoot: string, scopeId: string, options: ConfigLoadOptions, access: ScopeAccess) => timedScopeContext(projectRoot, scopeId, options,

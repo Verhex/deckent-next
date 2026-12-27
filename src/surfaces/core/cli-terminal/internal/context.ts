@@ -58,6 +58,8 @@ export interface TerminalLaunchContext extends ProviderPanelHost, MonitorCommand
   /** Owner 373: a person takes a job's permit back; the terminal's own request to deliver one waiting ticket under it (the service decides). */
   withdrawWorkPermit?: (root: string, input: Readonly<{ scopeId: string; runId: string; /** The open plan card's proposal command: its job may not exist yet. */ commandId?: string }>, options: ConfigLoadOptions) => Promise<void>;
   permitDeliveryQueue?: import('./permit-watch.js').PermitDeliveryPort;
+  /** The person's own deliveries that stand still until they answer; a read. */
+  waitingDeliveries?: (scopeId: string) => Promise<readonly import('#engine/index.js').WaitingDelivery[]>;
   /** BeUser DR3-02: the configured pool's hold (`deckent pool status`), read for the /do card. */
   inspectBeuserMonitor?: (options: ConfigLoadOptions) => Promise<import('#surfaces/core/terminal-beuser/index.js').BeuserMonitorView | null>;
   inspectPoolHold?: (root: string, query: { schemaVersion: 1; scopeId: string; poolId?: string | undefined }, options: ConfigLoadOptions) => Promise<import('#engine/index.js').PoolHoldView>;

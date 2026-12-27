@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { attemptIdentitySchema } from '#domain/core/attempt/index.js';
+import { attemptIdentitySchema, sameAttemptIdentity } from '#domain/core/attempt/index.js';
 import { CodedError, counterSchema, identitySchema, clientCommandIdSchema } from '#domain/core/primitives/index.js';
 import { targetBindingSchema, candidateBindingSchema, candidateEvidenceSchema } from './candidate.js';
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
@@ -40,6 +40,9 @@ export type TargetQueueRequest = z.infer<typeof targetQueueRequestSchema>;
 /** The human whose authority a ticket's background work uses: the delegating human of a re-attempt, otherwise the submitting actor. */
 export const queueApprover = (request: Pick<TargetQueueRequest, 'actor' | 'reattempt' | 'delegation'>): QueueActor =>
   request.delegation?.grantedBy ?? request.reattempt?.approvedBy ?? request.actor;
+/** Two requests for one delivery: the same accepted Attempt, for the same person. The caller compares the target by its queue key; a rollback is its own act. */
+export const sameQueueDelivery = (a: TargetQueueRequest, b: TargetQueueRequest): boolean => a.operation !== 'rollback' && b.operation !== 'rollback'
+  && sameAttemptIdentity(a.identity, b.identity) && sameActor(queueApprover(a), queueApprover(b));
 export const targetQueueStateSchema = z.enum(['queued', 'revalidating', 'verifying', 'awaiting-confirmation', 'publishing', 'adopting',
   'reconciling', 'cancelled', 'expired', 'parked', 'settled']);
 export const targetQueueOutcomeSchema = z.enum(['adopted', 're-prepared+adopted', 'conflict-needs-reattempt', 'verification-failed', 'target-protected', 'stale-refused']);

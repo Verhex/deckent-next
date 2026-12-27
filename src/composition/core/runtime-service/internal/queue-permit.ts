@@ -1,26 +1,34 @@
+import { resolve } from 'node:path';
 import { AuditApplication, deliveredUnderPermit, DeliverySummaryApplication, RunPolicyAuthorization, WorkPermitApplication, permitLimits, permitWorkClasses, workspaceQueueChange } from '#engine/index.js';
-import { localPermitEpoch, openLocalIntegrityAuthority, SqliteApprovalStore, SqliteAuditStore } from '#adapters/index.js';
+import { localPermitEpoch, openLocalIntegrityAuthority, openSqliteInventoryReader, openSqliteLedgerReadOnly, readScopeCompanies, resolveGitWorkTarget, selectWorkTarget, sidecarFreeLedgerPath, SqliteApprovalStore, SqliteAuditStore, SqliteTargetQueue, type LocalPeerIdentity } from '#adapters/index.js';
 import { TargetQueueError, type RunSnapshot, type TargetQueueRecord, type VerifiedPrincipal } from '#domain/index.js';
-import { getConfigKnownSecrets, loadConfig, type ConfigLoadOptions } from '#platform/index.js';
+import { DeckentError, getConfigKnownSecrets, isCodedError, loadConfig, type ConfigLoadOptions } from '#platform/index.js';
 import { contextPolicySource } from '#composition/core/policy/index.js';
+import { existingLedger } from '#composition/core/root/index.js';
+import { observeConfiguredPeerScope } from '#composition/core/scoped-request/index.js';
 import { workPermitRegistry, workPermitSetting, workPermitTargetRef } from '#composition/core/runs/index.js';
-import { queueCandidateTarget, type QueueContext } from './queue-context.js';
+import { assertQueueWorkTarget, queueCandidateTarget, type QueueContext } from './queue-context.js';
 
 type PermitContext = Pick<QueueContext, 'config' | 'layout' | 'principal' | 'db' | 'queue' | 'integrity' | 'artifacts' | 'authorization' | 'scopeMode' | 'openAttempts' | 'git' | 'limits' | 'readStart'>;
-/** Owner 373: the job-permit decision of one queue context. Setting, target and policy are read from disk at every check, not from the request's snapshot. */
-export function queueWorkPermit(root: string, c: PermitContext, options: ConfigLoadOptions): WorkPermitApplication {
-  if (!c.integrity) throw new TargetQueueError('QUEUE_AUTHORITY_REQUIRED');
+type PermitPorts = ConstructorParameters<typeof WorkPermitApplication>[0];
+/** What a permit decision reads of the installation. Setting, target and policy come from disk at every check, not from the request's snapshot. */
+function permitReads(root: string, c: Pick<PermitContext, 'config' | 'layout' | 'db' | 'queue'> & { readonly integrity: PermitPorts['integrity'] }, options: ConfigLoadOptions): Omit<PermitPorts, 'loadRun' | 'summarize'> & { current(): Promise<{ policy: Awaited<ReturnType<ReturnType<typeof contextPolicySource>['load']>> }> } {
   const approvals = new SqliteApprovalStore(c.db);
   const current = async () => { const config = await loadConfig(root, { ...options, force: true, heal: false });
     return { config, policy: await contextPolicySource({ layout: c.layout, config }).load() }; };
-  return new WorkPermitApplication({ integrity: c.integrity, audit: new AuditApplication(new SqliteAuditStore(c.db), c.integrity), now: Date.now,
+  return { current, integrity: c.integrity, audit: new AuditApplication(new SqliteAuditStore(c.db), c.integrity), now: Date.now,
     async conditions() { const { config, policy } = await current(), ref = workPermitTargetRef(config.execution);
       return { workClasses: permitWorkClasses(workPermitSetting(config.execution)), alwaysAskPaths: workPermitSetting(config.execution)?.alwaysAskPaths ?? [], registry: workPermitRegistry(config), limits: permitLimits(), targetAllowed: value => value === ref, policy, permitEpoch: await localPermitEpoch(c.layout, c.config.approvals.keyFile) }; },
     requeueMax: c.config.targetQueue.requeueMax, revalidations: c.config.targetQueue.revalidations, visible: (run, principal) => new RunPolicyAuthorization(contextPolicySource({ layout: c.layout, config: c.config })).mayInspect(run, principal),
-    async loadRun(scopeId, runId) { return (await c.openAttempts()).loadRun(scopeId, runId); },
     tickets(scopeId, runId) { const { capacity } = c.config.targetQueue, rows = c.queue.forRun(scopeId, runId, capacity);
       if (rows.length >= capacity) throw new TargetQueueError('QUEUE_CAPACITY'); return rows; }, // a missing row could be the one that took a part back
-    loadApproval: (scopeId, approvalId) => approvals.load(scopeId, approvalId),
+    loadApproval: (scopeId, approvalId) => approvals.load(scopeId, approvalId) };
+}
+/** Owner 373: the job-permit decision of one queue context. */
+export function queueWorkPermit(root: string, c: PermitContext, options: ConfigLoadOptions): WorkPermitApplication {
+  if (!c.integrity) throw new TargetQueueError('QUEUE_AUTHORITY_REQUIRED');
+  const { current, ...reads } = permitReads(root, { ...c, integrity: c.integrity }, options);
+  return new WorkPermitApplication({ ...reads, async loadRun(scopeId, runId) { return (await c.openAttempts()).loadRun(scopeId, runId); },
     async summarize(record) {
       const store = await c.openAttempts(), { policy } = await current(), identity = record.request.identity;
       // The candidate may stand on a branch that was put back since: what the part was built on must be there now as well, or its person decides.
@@ -33,6 +41,32 @@ export function queueWorkPermit(root: string, c: PermitContext, options: ConfigL
         .describe({ schemaVersion: 1, identity, operation: 'deliver', target: { id: record.request.target.target.id, protected: false }, verificationRunId }, c.principal);
       return summary && { summary, changedBytes, changedPaths: change.paths, startsProven };
     } });
+}
+/** Every open ticket, page by page. */
+export function pendingTickets(queue: SqliteTargetQueue, capacity: number): readonly TargetQueueRecord[] {
+  const records: TargetQueueRecord[] = []; let after: { key: string; ordinal: number } | null = null;
+  for (;;) { const page = queue.pending(capacity, after), last = page.at(-1); records.push(...page); if (!last || page.length < capacity) return records;
+    after = { key: last.key, ordinal: last.ordinal }; }
+}
+/** What stands still until this person answers. A terminal asks by itself, so it only reads: no key, identity, scope record, folder or SQLite sidecar file is made. Without a key, a scope record or an identity, or when a project's attachment to its installation does not hold, nothing is said. */
+export async function queueWaiting(root: string, scopeId: string, options: ConfigLoadOptions, peer: LocalPeerIdentity): ReturnType<WorkPermitApplication['waiting']> {
+  const context = await observeConfiguredPeerScope(root, scopeId, { ...options, force: true }, peer).catch((error: unknown) => { if (error instanceof DeckentError && /^(PROJECT_ATTACHMENT|PROJECT_IDENTITY|INSTALLATION_IDENTITY)_/.test(error.code)) return null; throw error; });
+  if (!context?.installationId || !context.projectId) return [];
+  const { config, layout, principal } = context, ledger = await existingLedger(config), { sqlite } = config.storage, { capacity } = config.targetQueue;
+  if (!ledger || !config.execution || readScopeCompanies(ledger, sqlite.busyTimeoutMs, [scopeId], true).get(scopeId) !== config.company.id) return [];
+  const integrity = await openLocalIntegrityAuthority(layout, config.approvals.keyFile).catch((error: unknown) => { if (isCodedError(error, 'INTEGRITY_KEY_UNAVAILABLE')) return null; throw error; });
+  if (!integrity) return [];
+  assertQueueWorkTarget(selectWorkTarget(config.execution), await resolveGitWorkTarget(resolve(root), config.execution, layout));
+  const path = sidecarFreeLedgerPath(ledger), db = openSqliteLedgerReadOnly(path, sqlite);
+  try {
+    const queue = new SqliteTargetQueue(db), runs = await openSqliteInventoryReader(path, { busyTimeoutMs: sqlite.busyTimeoutMs });
+    try {
+      const { current: _current, ...reads } = permitReads(root, { config, layout, db, queue, integrity }, options); void _current;
+      // The question is about the permit, not about a ticket's change, so no summary is made for it.
+      return await new WorkPermitApplication({ ...reads, loadRun: (scope, runId) => runs.loadRun(scope, runId), summarize: async () => null })
+        .waiting(scopeId, principal, { pending: pendingTickets(queue, capacity), runs: queue.intentRuns(capacity) });
+    } finally { runs.close(); }
+  } finally { db.close(); }
 }
 /** The Run's grant while it may be used by this person, for the service's own enqueue; anything else leaves the ticket to the person. */
 export const activeWorkPermit = async (app: WorkPermitApplication, run: RunSnapshot, principal: VerifiedPrincipal) => {

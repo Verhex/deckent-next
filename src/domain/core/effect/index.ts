@@ -6,6 +6,6 @@ export type { OperationInspection, OperationRef, OperationDescriptor, EffectTarg
 export { targetBindingSchema, candidateBindingSchema, candidateEvidenceSchema, assertCandidateEvidence, CandidateBindingError, targetDisplaySchema } from './internal/candidate.js';
 export type { TargetBinding, CandidateBinding, CandidateEvidence, TargetDisplay } from './internal/candidate.js';
 export { targetQueueRequestSchema, targetQueueStateSchema, targetQueueOutcomeSchema, targetQueueRecordSchema, queueReasonSchema, TargetQueueError, queueTerminal, queueNextState,
-  queueDeliveryIntentSchema, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ queueReattemptSchema, queueDelegationSchema, queueRequeueCause, queueRequeueBound, QUEUE_BASE_MOVED, queueServiceActor, queueApprover } from './internal/queue.js';
+  queueDeliveryIntentSchema, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ queueReattemptSchema, queueDelegationSchema, queueRequeueCause, queueRequeueBound, QUEUE_BASE_MOVED, queueServiceActor, queueApprover, sameQueueDelivery } from './internal/queue.js';
 export type { TargetQueueRequest, TargetQueueRecord, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ TargetQueueState, TargetQueueOutcome } from './internal/queue.js';
 export { describeOperationInput } from './internal/operation-input.js';

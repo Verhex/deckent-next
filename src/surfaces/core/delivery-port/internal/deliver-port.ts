@@ -150,7 +150,7 @@ export function terminalDeliveryPort(root: string, context: DeliveryPortHost, op
       try {
         const ticket = await context.deliveryQueue!.enqueueTargetQueue({ schemaVersion: 1, commandId, identity: request.identity, target: { kind: 'git-ref', id: request.target },
           ...(request.reattempt ? { deliveryIntent: 'service-reattempt' as const } : {}) });
-        if (!ticketOf(ticket, commandId, request)) throw ErrorRegistry.createError('RUNTIME_SERVICE_TRANSPORT');
+        if (!ticketOf(ticket, ticket.commandId, request)) throw ErrorRegistry.createError('RUNTIME_SERVICE_TRANSPORT');
         return ticket;
       } catch (error) {
         // DW (owner 11-30): BUSY is refused at the service's admission before the operation starts (service-lifecycle.ts admitBounded, runtime-service

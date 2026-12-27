@@ -14,7 +14,7 @@ export function runtimeTargetQueueSubmission(call: RuntimeValidationCall, mapFai
     },
     async enqueueTargetQueue(input) {
       try { const command = queueEnqueueSchema.parse(input), result = targetQueueViewSchema.parse(await call('enqueueTargetQueue', command));
-        if (result.commandId !== command.commandId || JSON.stringify(result.identity) !== JSON.stringify(command.identity)) throw ErrorRegistry.createError('RUNTIME_SERVICE_TRANSPORT'); return result;
+        if (result.operation === 'rollback' || result.target.kind !== command.target.kind || result.target.id !== command.target.id || JSON.stringify(result.identity) !== JSON.stringify(command.identity)) throw ErrorRegistry.createError('RUNTIME_SERVICE_TRANSPORT'); return result; // another command id: the delivery already had this open ticket
       } catch (error) { throw mapFailure(error); }
     },
   };

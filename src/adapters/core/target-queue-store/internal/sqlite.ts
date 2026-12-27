@@ -1,5 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
-import { encodeCommandProjection, targetQueueRequestSchema, targetQueueRecordSchema, queueDelegationSchema, TargetQueueError,
+import { encodeCommandProjection, targetQueueRequestSchema, targetQueueRecordSchema, queueDelegationSchema, sameQueueDelivery, TargetQueueError,
   type TargetQueueRequest, type TargetQueueRecord } from '#domain/index.js';
 import { targetQueueKey, decodeTargetQueueRow, assertTargetQueueBounds, newQueueRecord, assertQueueChange, type TargetQueueStore, type TargetQueueBounds, type TargetQueueAudit } from '#engine/index.js';
 import { SqliteAuditStore } from '#adapters/core/audit-store/index.js';
@@ -99,6 +99,9 @@ export class SqliteTargetQueue implements TargetQueueStore {
         return existing;
       }
       const key = targetQueueKey(request.target);
+      // Two terminals, or the service and a person: the ticket that is already open is the delivery. A service re-attempt keeps its own lineage record.
+      const same = request.reattempt ? undefined : this.db.prepare(`SELECT * FROM target_queue WHERE scope_id=? AND target_key=? AND ${open} ORDER BY ordinal`).all(scopeId, key).map(decodeTargetQueueRow).find(row => sameQueueDelivery(row.request, request));
+      if (same) { if (same.request.replacesCommandId !== request.replacesCommandId) throw new TargetQueueError('QUEUE_CONFLICT'); return same; }
       const all = Number(this.db.prepare(`SELECT count(*) AS n FROM target_queue WHERE ${open}`).get()?.n);
       const count = Number(this.db.prepare(`SELECT count(*) AS n FROM target_queue WHERE target_key=? AND ${open}`).get(key)?.n);
       if (all >= bounds.capacity || count >= bounds.perTarget) throw new TargetQueueError('QUEUE_CAPACITY');

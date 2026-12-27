@@ -69,7 +69,7 @@ export async function job(paths: readonly string[], leaseMs = 2000, /** These pa
   });
   const audit = async (kind: string) => { const { path: ledger, store } = await openConfiguredAttemptStore(f.project, f.options); store.close(); const db = new DatabaseSync(ledger, { readOnly: true });
     try { return db.prepare('SELECT record FROM audit_events WHERE kind=? ORDER BY sequence').all(kind).map(row => (JSON.parse(String(row.record)).event as { subject: object }).subject); } finally { db.close(); } };
-  const terminal = async (beat: number) => { const pty = livePty([process.execPath, resolve('tests/fixtures/permit-terminal-application.mjs'), String(beat)], f.project, env); cleanup.push(pty.close); await pty.shows('READY'); return pty; };
+  const terminal = async (beat: number, ...setting: 'off'[]) => { const pty = livePty([process.execPath, resolve('tests/fixtures/permit-terminal-application.mjs'), String(beat), ...setting], f.project, env); cleanup.push(pty.close); await pty.shows('READY'); return pty; };
   /** The built command on the person's own terminal. */
   const command = (...argv: string[]) => { const pty = livePty([process.execPath, resolve('dist/composition/core/cli/internal/entry.js'), ...argv, '--lang', 'en'], f.project, { ...env, TERM: 'xterm-256color' }); cleanup.push(pty.close); return pty; };
   const files = async () => String(await git(f.target, 'ls-tree', '--name-only', TARGET)).split('\n'), ready = (taskId: string) => until(tickets, rows => rows.some(row => row.identity.taskId === taskId && row.state === 'awaiting-confirmation'), `${taskId} waits`, notes);

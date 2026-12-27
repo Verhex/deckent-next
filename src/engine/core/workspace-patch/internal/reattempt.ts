@@ -67,7 +67,8 @@ export async function stepDeliveryReattempt(ports: DeliveryReattemptPorts, recor
   if (!request.deliveryIntent || record.outcome !== 'conflict-needs-reattempt') return null;
   const view = (state: QueueReattemptView['state'], extra: Partial<QueueReattemptView> = {}): QueueReattemptView =>
     ({ state, count: used + 1, bound: ports.bound, cause: record.reason ?? 'PATCH_BASE_ADVANCED', runId: ids.run, ...extra });
-  if (ports.load(scopeId, ids.ticket)) return view('enqueued', { commandId: ids.ticket });
+  const ticket = ports.load(scopeId, ids.ticket);
+  if (ticket) return view(ticket.state === 'cancelled' ? 'failed' : 'enqueued', { commandId: ids.ticket }); // taken out: the service makes no other one
   const run = await ports.loadRun(scopeId, ids.run);
   if (!run) {
     const original = await ports.loadRun(scopeId, request.identity.runId);

@@ -151,6 +151,8 @@
   "terminal.permit.carries.aside": "Bu parça, kenara koyduğunuz {parts} değişikliğini de içerir: evetiniz onu da teslim eder.",
   "terminal.permit.carries.unknown": "Bilinmiyor: bu parça, Hayır dediğiniz ya da kenara koyduğunuz bir değişikliği de içeriyor olabilir. Kayıt okunamadı.",
   "terminal.permit.unanswered": "{task} parçası ({run} işi) yanıtınızı bekliyor; arkasındaki parçalar da onunla bekliyor. Kartını açmak için: deckent task deliver --scope {sh_scope} --run {sh_run} --task {sh_task} (ya da /deliver).",
+  "terminal.permit.ready": "{task} parçası ({run} işi) hazır. {why} Kartını açmak için: deckent task deliver --scope {sh_scope} --run {sh_run} --task {sh_task} (ya da /deliver).",
+  "terminal.permit.waitingMany": "{count} parça kararınızı bekliyor; bazılarının arkasında başka işler de bekliyor olabilir. /deliver hepsini gösterir.",
   "terminal.permit.stale": "Kuyruk bu kartı bu hâliyle kabul etmedi: dal, parçanın bileti, kuyruktaki sıra ya da kurallar değişmiş olabilir. Güncel kart için burada r tuşuna basın ya da /deliver açın ve onu yanıtlayın. Bu pencereyi kapatmak yanıt değildir: parça sizi beklemeye devam eder.",
   "terminal.permit.yesLost": "Bu Evet sayılmaz.",
   "terminal.permit.waitsNow": "Bu parça şimdi yanıtınızı bekliyor: güncel kartı açmak için r tuşuna basın.",
