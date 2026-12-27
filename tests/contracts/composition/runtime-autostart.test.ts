@@ -259,7 +259,7 @@ it('RESTART-HUNT: the restart loop launches once only for the startable refusal;
   const ready = { mode: 'started', instanceId: 'i', pid: 1, logPath: null, shutdownAvailable: true, build: null, configDigest: undefined, idleStopMs: null } as const;
   for (const healable of [true, false]) {
     let starts = 0;
-    const result = awaitRuntimeServiceRestart(runtimeMonotonicDeadline(1_000), { describe: async () => { throw unsafe; }, start: async () => { starts++; return ready; },
+    const result = awaitRuntimeServiceRestart(runtimeMonotonicDeadline(1_000), 'old', { describe: async () => { throw unsafe; }, released: async () => true, pending: () => unsafe, start: async () => { starts++; return ready; },
       startable: async error => error === unsafe && healable, wait: async () => undefined, pollMs: 1 });
     if (healable) await expect(result).resolves.toBe(ready); else await expect(result).rejects.toBe(unsafe);
     expect(starts).toBe(healable ? 1 : 0);
