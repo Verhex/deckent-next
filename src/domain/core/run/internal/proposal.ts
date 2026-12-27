@@ -51,7 +51,8 @@ export const runWorkPermitSchema = z.discriminatedUnion('kind', [z.strictObject(
   maxFiles: counterSchema.positive(), maxLines: counterSchema.positive(), maxBytes: counterSchema.positive(),
   /** Base-advanced re-attempts of one part, as the setting said when the card was made; a later setting can lower it, never raise it. */ reattempts: counterSchema,
   /** How many always-ask patterns the person had added when the card was made (absent = none); the card says it. */ addedPlaces: counterSchema.positive().optional(),
-  rule: z.strictObject({ id: identitySchema, version: counterSchema.positive(), digest }).readonly(), expiresAt: counterSchema.positive() }).readonly()]);
+  rule: z.strictObject({ id: identitySchema, version: counterSchema.positive(), digest }).readonly(), expiresAt: counterSchema.positive(),
+  /** The installation's permit epoch when the card was made; a restore from a backup ends it. Absent = made by an older version: every delivery asks. */ epoch: digest.optional() }).readonly()]);
 export type RunWorkPermit = z.infer<typeof runWorkPermitSchema>;
 /** Trusted deterministic admission basis, retained by the Run and its sealed decision. Never accepted by run create ingress. */
 export const runProposalBindingSchema = z.strictObject({ schemaVersion: z.literal(1), proposalId: identitySchema, digest,

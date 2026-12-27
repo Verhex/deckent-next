@@ -205,6 +205,7 @@ it('backup restore on a terminal: a running service is refused before the passph
   expect(card.asked[2]!.body).toEqual(['Set: /srv/r/manual-set', `Target project: ${resolve(f.root)}`, expect.stringContaining('stopped'), expect.stringContaining('.damaged-')]);
   expect(executed).toEqual([{ command: expect.objectContaining({ action: 'restore', set: '/srv/r/manual-set', target: resolve(f.root), confirmTarget: resolve(f.root), scopeId: 'live' }), passphrase: CANARY }]);
   expect(stopped.out.text()).toContain('Replaced files kept next to them: /p/.deckent/policy.json.damaged-1');
+  expect(stopped.out.text()).toContain('Restored from a backup: earlier automatic start and delivery permits are closed'); expect(t('cli.backup.done.permits', {}, 'tr')).toContain('Yeniden izin vermeniz gerekiyor');
   expect(stopped.out.text() + stopped.err.text()).not.toContain(CANARY);
 
   card.answers = ['live', '/srv/r/manual-set', 'apply'];

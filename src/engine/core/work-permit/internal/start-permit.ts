@@ -1,8 +1,9 @@
-import { APPROVAL_ASSURANCE, AUDIT_EVENT_SCHEMA_VERSION, AuditError, STANDING_PERMIT_ACTOR, aiExecutionGap, encodeCommandProjection, evaluatePolicy, isAiPrincipal, resolveTaskWorkClass, separationOfDutiesViolation, standingApprovalPrefix,
+import { APPROVAL_ASSURANCE, AuditError, auditEventVersion, STANDING_PERMIT_ACTOR, aiExecutionGap, encodeCommandProjection, evaluatePolicy, isAiPrincipal, resolveTaskWorkClass, separationOfDutiesViolation, standingApprovalPrefix,
   type AuditEvent, type Policy, type StandingDecision, type VerifiedPrincipal, type WorkClassRegistry } from '#domain/index.js';
-import { ErrorRegistry, sha256, t, type Locale } from '#platform/index.js';
+import { ErrorRegistry, hasGlobWildcard, sha256, t, type KnownSecretSnapshot, type Locale } from '#platform/index.js';
 import type { AuditApplication } from '#engine/core/audit/index.js';
 import { minimumApprovalAssurance, type StandingStart } from '#engine/core/approval/index.js';
+import { cardPathLimits, pathFitsCard } from '#engine/core/permit-card/index.js';
 import { AUTONOMY_RULE, autonomyRuleDigest } from '#engine/core/delivery-summary/index.js';
 import type { StandingStarts, StandingStartRequest } from '#engine/core/run-approval/index.js';
 import { neededClasses, permitLimits, permitRiskData, permitWorkClasses, type WorkPermitSetting } from './permit.js';
@@ -11,19 +12,20 @@ import limits from './start-permit-limits.json' with { type: 'json' };
 // Owner 375 (off by default): a person draws one limit at a terminal; a job nobody at a terminal stands behind starts inside it without a start card.
 type Granted = Extract<AuditEvent['subject'], { kind: 'work-permit-granted' }>;
 /** What the person sees and answers before the limit is sealed. */
-export type StartPermitTerms = Omit<Granted, 'kind' | 'permitId' | 'grantedBy' | 'witness'>;
+export type StartPermitTerms = Omit<Granted, 'kind' | 'permitId' | 'grantedBy' | 'witness' | 'epoch' | 'folders'> & Readonly<{ epoch: NonNullable<Granted['epoch']>; folders: NonNullable<Granted['folders']> }>;
 export type StartPermit = Granted & Readonly<{ scopeId: string; digest: string }>;
-/** What the person types; everything else in the terms comes from the installation. `until` = a calendar day (YYYY-MM-DD) in `timeZone`, that day included. */
-export type StartPermitAsk = Readonly<Pick<StartPermitTerms, 'workClasses' | 'maxJobs' | 'maxJobsPerDay' | 'maxJobsAtOnce' | 'tasksPerJob' | 'timeZone'> & { until: string; delivery: boolean }>;
+/** What the person types; everything else in the terms comes from the installation. `until` = a calendar day (YYYY-MM-DD) in `timeZone`, that day included. `paths` = folders from the project root. */
+export type StartPermitAsk = Readonly<Pick<StartPermitTerms, 'workClasses' | 'maxJobs' | 'maxJobsPerDay' | 'maxJobsAtOnce' | 'tasksPerJob' | 'timeZone'> & { paths: readonly string[]; until: string; delivery: boolean }>;
 export type StartPermitRefusal = 'off' | 'none' | 'withdrawn' | 'expired' | 'asked' | 'previous-work' | 'delivery-intent' | 'inputs' | 'agents' | 'execution' | 'metered' | 'registry' | 'class' | 'kind' | 'tasks' | 'total' | 'day' | 'at-once'
-  | 'policy' | 'assurance' | 'second-person' | 'unreadable' | 'active' | 'high-risk' | 'bounds' | 'time-zone' | 'end' | 'delivery';
+  | 'restored' | 'no-folders' | 'outside' | 'folders' | 'policy' | 'assurance' | 'second-person' | 'unreadable' | 'active' | 'high-risk' | 'bounds' | 'time-zone' | 'end' | 'delivery';
 /** The words for each reason: on the start card, in the status and in a refused drawing. */
 export function startPermitReason(reason: StartPermitRefusal, locale?: Locale): string {
   const words: Readonly<Record<StartPermitRefusal, () => string>> = {
     off: () => t('startPermit.reason.off', {}, locale), none: () => t('startPermit.reason.none', {}, locale), withdrawn: () => t('startPermit.reason.withdrawn', {}, locale), expired: () => t('startPermit.reason.expired', {}, locale), asked: () => t('startPermit.reason.asked', {}, locale),
     'previous-work': () => t('startPermit.reason.previousWork', {}, locale), 'delivery-intent': () => t('startPermit.reason.deliveryIntent', {}, locale), inputs: () => t('startPermit.reason.inputs', {}, locale), agents: () => t('startPermit.reason.agents', {}, locale),
     execution: () => t('startPermit.reason.execution', {}, locale), metered: () => t('startPermit.reason.metered', {}, locale), registry: () => t('startPermit.reason.registry', {}, locale), class: () => t('startPermit.reason.class', {}, locale), kind: () => t('startPermit.reason.kind', {}, locale), tasks: () => t('startPermit.reason.tasks', {}, locale),
-    total: () => t('startPermit.reason.total', {}, locale), day: () => t('startPermit.reason.day', {}, locale), 'at-once': () => t('startPermit.reason.atOnce', {}, locale), policy: () => t('startPermit.reason.policy', {}, locale),
+    total: () => t('startPermit.reason.total', {}, locale), day: () => t('startPermit.reason.day', {}, locale), 'at-once': () => t('startPermit.reason.atOnce', {}, locale), restored: () => t('startPermit.reason.restored', {}, locale), 'no-folders': () => t('startPermit.reason.noFolders', {}, locale), outside: () => t('startPermit.reason.outside', {}, locale), folders: () => t('startPermit.reason.folders', { count: cardPathLimits.paths, chars: cardPathLimits.pathChars }, locale),
+    policy: () => t('startPermit.reason.policy', {}, locale),
     assurance: () => t('startPermit.reason.assurance', {}, locale), 'second-person': () => t('startPermit.reason.secondPerson', {}, locale), unreadable: () => t('startPermit.reason.unreadable', {}, locale), active: () => t('startPermit.reason.active', {}, locale),
     'high-risk': () => t('startPermit.reason.highRisk', {}, locale), bounds: () => t('startPermit.reason.bounds', { jobs: limits.maxJobs, once: limits.maxJobsAtOnce, tasks: limits.maxTasksPerJob }, locale), 'time-zone': () => t('startPermit.reason.timeZone', {}, locale),
     end: () => t('startPermit.reason.end', { days: limits.maxDays }, locale), delivery: () => t('startPermit.reason.delivery', {}, locale) };
@@ -40,6 +42,19 @@ export function startableClass(id: string, registry: WorkClassRegistry | undefin
 export const permitDay = (atMs: number, timeZone: string): string => new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(atMs);
 /** The delivery rule as it is now for these classes; a changed rule or always-ask list ends the sealed delivery terms. */
 export const standingRuleDigest = (workClasses: readonly string[], alwaysAskPaths: readonly string[]): string => autonomyRuleDigest(AUTONOMY_RULE, permitRiskData(workClasses, alwaysAskPaths));
+
+/** Whether a changed file, or everything a plan's pattern can match, lies below one of the folders: whole segments, letter for letter, and no wildcard before the folder is passed. */
+export function insideFolders(path: string, folders: readonly string[]): boolean {
+  const parts = path.split('/');
+  return !parts.some(part => part === '' || part === '.' || part === '..') && folders.some(folder => { const names = folder.split('/'); return parts.length > names.length && names.every((name, n) => name === parts[n]); });
+}
+/** The folder as it is sealed, or null: only a plain one below the project root that the card can name whole. */
+function drawnFolder(typed: string, known?: KnownSecretSnapshot): string | null {
+  const folder = typed.replace(/\/$/u, '');
+  return folder.split('/').some(part => part === '' || part === '.' || part === '..') || hasGlobWildcard(folder) || /[\\[\]{}]|^[!~]|^[a-z]:/iu.test(folder) || !pathFitsCard(folder, known) ? null : folder;
+}
+/** Why a limit that was neither taken back nor over carries nothing any more, or null. A person may draw another one over it. */
+const ended = (permit: StartPermit, epoch: string | null): 'no-folders' | 'restored' | null => !permit.folders || !permit.epoch ? 'no-folders' : permit.epoch !== epoch ? 'restored' : null;
 
 const permitIdAt = (scopeId: string, ordinal: number) => sha256(encodeCommandProjection('standing-permit-id:1', { scopeId, ordinal }));
 const grantedId = (permitId: string) => `permit-granted:${permitId}`, takenBackId = (permitId: string) => `permit-withdrawn:standing:${permitId}`;
@@ -60,12 +75,13 @@ function newest(audit: Pick<AuditApplication, 'load'>, scopeId: string): Readonl
 }
 export const startPermitWithdrawn = (audit: Pick<AuditApplication, 'load'>, permit: Pick<StartPermit, 'scopeId' | 'permitId'>): boolean => audit.load(permit.scopeId, takenBackId(permit.permitId)) !== null;
 type PersonAct = Readonly<{ scopeId: string; principal: VerifiedPrincipal; policyRevision: string; atMs: number }>;
-const event = (eventId: string, input: PersonAct, subject: AuditEvent['subject']) => ({ schemaVersion: AUDIT_EVENT_SCHEMA_VERSION, eventId, scopeId: input.scopeId,
+const event = (eventId: string, input: PersonAct, subject: AuditEvent['subject']) => ({ schemaVersion: auditEventVersion(subject), eventId, scopeId: input.scopeId,
   principal: { issuer: input.principal.issuer, subject: input.principal.subject }, policyRevision: input.policyRevision, atMs: input.atMs, subject });
 const refuse = (reason: StartPermitRefusal, locale?: Locale) => ErrorRegistry.createError('START_PERMIT_REFUSED', { ...(locale ? { locale } : {}), params: { reason: startPermitReason(reason, locale) } });
 
 /** Why these terms cannot be drawn, or null. Classes, bounds, end and time zone come from the shipped limits and the registry, never from the caller. */
 function drawRefusal(terms: StartPermitTerms, registry: WorkClassRegistry | undefined, now: number): StartPermitRefusal | null {
+  const { paths } = terms.folders; if (!paths.length || paths.length > cardPathLimits.paths || paths.some(path => drawnFolder(path) !== path)) return 'folders';
   if (terms.workClasses.some(id => !startableClass(id, registry)) || new Set(terms.workClasses).size !== terms.workClasses.length) return 'high-risk';
   if (terms.registryDigest !== workClassRegistryDigest(registry)) return 'registry';
   if (terms.maxJobs > limits.maxJobs || terms.maxJobsPerDay > terms.maxJobs || terms.maxJobsAtOnce > Math.min(terms.maxJobs, limits.maxJobsAtOnce) || terms.tasksPerJob > limits.maxTasksPerJob) return 'bounds';
@@ -89,11 +105,12 @@ function endOfDay(day: string, timeZone: string): number | null {
   return last;
 }
 /** The full terms of what a person asked for, from the installation as it is now. Delivery terms come only on request and only from the job permit setting. */
-export function composeStartPermitTerms(ask: StartPermitAsk, now: Readonly<{ registry?: WorkClassRegistry | undefined; setting: WorkPermitSetting | undefined; targetRef: string | null; reattempts: number; locale?: Locale }>): StartPermitTerms {
-  const { until, delivery, ...asked } = ask; let endsAt: number | null;
+export function composeStartPermitTerms(ask: StartPermitAsk, now: Readonly<{ epoch: string; known?: KnownSecretSnapshot | undefined; registry?: WorkClassRegistry | undefined; setting: WorkPermitSetting | undefined; targetRef: string | null; reattempts: number; locale?: Locale }>): StartPermitTerms {
+  const { until, delivery, paths, ...asked } = ask, folders = paths.map(path => drawnFolder(path, now.known)); let endsAt: number | null;
   try { endsAt = endOfDay(until, ask.timeZone); } catch { throw refuse('time-zone', now.locale); }
   if (endsAt === null) throw refuse('end', now.locale);
-  const terms = { ...asked, registryDigest: workClassRegistryDigest(now.registry), endsAt };
+  if (!folders.length || folders.includes(null)) throw refuse('folders', now.locale);
+  const terms = { ...asked, epoch: now.epoch, folders: { matcher: 1 as const, paths: [...new Set(folders as string[])].sort() }, registryDigest: workClassRegistryDigest(now.registry), endsAt };
   if (!delivery) return terms;
   const added = new Set(now.setting?.alwaysAskPaths ?? []).size, size = permitLimits(), workClasses = permitWorkClasses(now.setting).filter(id => ask.workClasses.includes(id));
   if (!size || !now.targetRef || !workClasses.length) throw refuse('delivery', now.locale);
@@ -106,7 +123,7 @@ export function assertStartPermitDrawable(audit: Pick<AuditApplication, 'load'>,
   if (isAiPrincipal(principal)) throw ErrorRegistry.createError('POLICY_DENIED');
   if (!input.enabled) throw refuse('off', input.locale);
   const last = newest(audit, scopeId), permitId = permitIdAt(scopeId, last.ordinal + 1);
-  const refused = last.permit && atMs < last.permit.endsAt && !startPermitWithdrawn(audit, last.permit) ? 'active' : drawRefusal(input.terms, input.registry, atMs) ?? policyRefusal(input.policy, { scopeId, permitId }, principal);
+  const refused = last.permit && atMs < last.permit.endsAt && !startPermitWithdrawn(audit, last.permit) && !ended(last.permit, input.terms.epoch) ? 'active' : drawRefusal(input.terms, input.registry, atMs) ?? policyRefusal(input.policy, { scopeId, permitId }, principal);
   if (refused) throw refuse(refused, input.locale);
   return permitId;
 }
@@ -128,19 +145,20 @@ export function withdrawStartPermit(audit: AuditApplication, input: PersonAct & 
   catch (error) { if (!(error instanceof AuditError) || error.code !== 'AUDIT_CONFLICT' || !startPermitWithdrawn(audit, permit)) throw error; }
   return permit;
 }
-export type StartPermitStatus = Readonly<{ permit: StartPermit; state: 'active' | 'withdrawn' | 'expired'; started: number; today: number; open: readonly string[] }>;
-export function startPermitStatus(audit: Pick<AuditApplication, 'load'>, starts: (scopeId: string, permitId: string) => readonly StandingStart[], scopeId: string, now: number): StartPermitStatus | null {
+export type StartPermitStatus = Readonly<{ permit: StartPermit; state: 'active' | 'withdrawn' | 'expired' | 'restored' | 'no-folders'; started: number; today: number; open: readonly string[] }>;
+export function startPermitStatus(audit: Pick<AuditApplication, 'load'>, starts: (scopeId: string, permitId: string) => readonly StandingStart[], scopeId: string, now: number, epoch: string | null): StartPermitStatus | null {
   const { permit } = newest(audit, scopeId); if (!permit) return null;
   const rows = starts(scopeId, permit.permitId), day = permitDay(now, permit.timeZone);
-  return { permit, state: startPermitWithdrawn(audit, permit) ? 'withdrawn' : now >= permit.endsAt ? 'expired' : 'active', started: rows.length,
+  return { permit, state: startPermitWithdrawn(audit, permit) ? 'withdrawn' : now >= permit.endsAt ? 'expired' : ended(permit, epoch) ?? 'active', started: rows.length,
     today: rows.filter(row => permitDay(row.admittedAt, permit.timeZone) === day).length, open: rows.filter(row => row.open).map(row => row.runId) };
 }
 
 /** Pure: whether this job is inside the limit now, or the first reason it is not. Used when the start is prepared and again inside the Run's own write. */
 export function fitStartPermit(permit: StartPermit, job: Pick<StandingStartRequest, 'runId' | 'graph' | 'proposal' | 'principal' | 'policy' | 'asked' | 'unresolved' | 'sealedInputs' | 'agentsChanged'>,
-  now: Readonly<{ atMs: number; withdrawn: boolean; starts: readonly StandingStart[]; registry?: WorkClassRegistry | undefined }>): StartPermitRefusal | null {
+  now: Readonly<{ atMs: number; /** The installation's permit epoch, null = unreadable. */ epoch: string | null; withdrawn: boolean; starts: readonly StandingStart[]; registry?: WorkClassRegistry | undefined }>): StartPermitRefusal | null {
   if (now.withdrawn) return 'withdrawn';
   if (now.atMs >= permit.endsAt) return 'expired';
+  const over = ended(permit, now.epoch); if (over) return over;
   if (job.asked) return 'asked';
   if (job.unresolved) return 'previous-work';
   if (job.proposal.delivery) return 'delivery-intent';
@@ -153,6 +171,8 @@ export function fitStartPermit(permit: StartPermit, job: Pick<StandingStartReque
   if (needed.includes(null)) return 'kind';
   if (needed.some(ids => !ids?.every(id => permit.workClasses.includes(id) && startableClass(id, now.registry)))) return 'class';
   if (job.graph.tasks.length > permit.tasksPerJob) return 'tasks';
+  // Every place every part names; a part that names none is not known to stay inside.
+  if (!job.graph.tasks.every(task => { const paths = task.workInput?.scope.paths; return paths?.length && paths.every(path => insideFolders(path, permit.folders!.paths)); })) return 'outside';
   if (now.starts.length >= permit.maxJobs) return 'total';
   const day = permitDay(now.atMs, permit.timeZone);
   if (now.starts.filter(row => permitDay(row.admittedAt, permit.timeZone) === day).length >= permit.maxJobsPerDay) return 'day';
@@ -164,7 +184,7 @@ export function fitStartPermit(permit: StartPermit, job: Pick<StandingStartReque
 }
 /** The one owner of standing start permits: the Run admission asks it, and never reads a permit itself. */
 export class StartPermits implements StandingStarts {
-  constructor(private readonly ports: Readonly<{ enabled: boolean; audit: AuditApplication; starts(scopeId: string, permitId: string): readonly StandingStart[]; now(): number; registry?: WorkClassRegistry | undefined; locale?: Locale }>) {}
+  constructor(private readonly ports: Readonly<{ enabled: boolean; /** Read after the ledger was opened: a restore puts the new epoch in place before its ledger. */ epoch: string | null; audit: AuditApplication; starts(scopeId: string, permitId: string): readonly StandingStart[]; now(): number; registry?: WorkClassRegistry | undefined; locale?: Locale }>) {}
   digest(scopeId: string, permitId: string): string | null { return loadStartPermit(this.ports.audit, scopeId, permitId)?.digest ?? null; }
   use(job: StandingStartRequest): ReturnType<StandingStarts['use']> {
     // Off, or a person may be behind it (or it is not known who is): today's card, with nothing added to it.
@@ -175,7 +195,7 @@ export class StartPermits implements StandingStarts {
       if (!permit) return { refused: null };
       // Another limit can only be drawn after the first one was taken back or ended.
       if (job.under && job.under !== permit.permitId) return words(startPermitWithdrawn(audit, { scopeId: job.scopeId, permitId: job.under }) ? 'withdrawn' : 'expired');
-      const starts = this.ports.starts(job.scopeId, permit.permitId), atMs = this.ports.now(), refused = fitStartPermit(permit, job, { atMs, withdrawn: startPermitWithdrawn(audit, permit), starts, registry });
+      const starts = this.ports.starts(job.scopeId, permit.permitId), atMs = this.ports.now(), refused = fitStartPermit(permit, job, { atMs, epoch: this.ports.epoch, withdrawn: startPermitWithdrawn(audit, permit), starts, registry });
       return refused ? words(refused) : { use: { permitId: permit.permitId, atMs, decision: (approvalId, requestDigest) => decision(permit, approvalId, requestDigest, atMs, locale) } };
     } catch { return words('unreadable'); }
   }

@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { CATALOG_PROJECT_GUARD, CATALOG_UNPROVEN_FLAG, FileInstallationIdentityStore, FileProjectIdentityStore, catalogProjectGuardBytes, parseCatalogProjectGuard, parseCatalogUnprovenFlag,
   parseProjectIdentityRecord, readCatalogProjectGuard, type CatalogProjectGuard } from '#adapters/core/installation-files/index.js';
 import { runtimeSocketLocation } from '#adapters/core/local-runtime-socket/index.js';
+import { KEY_TEMP_INFIX, PERMIT_EPOCH_DIRECTORY, PERMIT_EPOCH_FILE, replacePermitEpoch } from '#adapters/core/local-keyring/index.js';
 import { withExclusiveFileLock } from '#adapters/core/file-lock/index.js';
 import { PRODUCT_LAYOUT_REGISTRY, ConfigValidationError, pathWithin, configSections, deepMerge, getConfigFieldDefault, isRecord, readJsonFile, sha256, validateConfig, versionedConfig, productResourcePath, resolveProductLayout, restoreHoldPath, writeConfig, type ProductLayout } from '#platform/index.js';
 import type { BackupCommand, BackupResult, BackupStoragePort } from '#engine/index.js';
@@ -12,7 +13,7 @@ import { createBackupSet, locateBackupSet, verifyBackupSet, type VerifiedBackup 
 import { BACKUP_RESOURCES, directoryResources, splitArchivedConfig, type BackupConfigLayers, type BackupLimits } from './archive.js';
 import { ensurePrivateDirectory, ownerOnlyWritable, readPrivate, refuse, safePath, syncDirectory, writePrivate } from './files.js';
 const FIXED = PRODUCT_LAYOUT_REGISTRY.fixedResources;
-const STAGE_PREFIX = '.backup-restore-', KEY_TEMP_INFIX = '.restore-', UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
+const STAGE_PREFIX = '.backup-restore-', UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 /**
  * S1 D4: what an interrupted restore can leave behind: its stage (plaintext ledger and state; alpha.18 staged it in the project root and
@@ -32,7 +33,7 @@ export async function restoreLeftovers(projectRoot: string, approvals: string, k
   };
   await scan(area, stagePattern, 'directory'); await scan(resolve(projectRoot), stagePattern, 'directory');
   await scan(area, new RegExp(`^${escape(basename(restoreHoldPath(projectRoot)))}\\.${UUID}$`), 'file');
-  await scan(approvals, new RegExp(`^\\.${escape(keyFile)}${escape(KEY_TEMP_INFIX)}${UUID}$`), 'file');
+  for (const [folder, name] of [[approvals, keyFile], [join(approvals, PERMIT_EPOCH_DIRECTORY), PERMIT_EPOCH_FILE]] as const) await scan(folder, new RegExp(`^\\.${escape(name)}${escape(KEY_TEMP_INFIX)}${UUID}$`), 'file');
   return found;
 }
 
@@ -224,6 +225,9 @@ export class FileBackupStorage implements BackupStoragePort {
       // The authority key is decrypted only now, next to its final name in the approvals directory, and renamed into place.
       const approvals = productResourcePath(layout, 'approvals'), keyTemp = join(approvals, `.${state.keyFile}${KEY_TEMP_INFIX}${token}`);
       await verified.restoreKey(keyTemp); await publish(keyTemp, join(approvals, state.keyFile));
+      // A new permit epoch: every limit and job permit in the restored ledger is over, also one taken back after the backup. In place before that ledger, so no
+      // reader sees the two together with the old epoch; the replaced one is not kept.
+      await replacePermitEpoch(approvals);
       for (const suffix of ['-wal', '-shm', '-journal']) {
         const path = productResourcePath(layout, 'ledger') + suffix;
         if (await lstat(path).catch(() => null)) { await safePath(path); const saved = `${path}.damaged-${token}`; await rename(path, saved); preserved.push(saved); }
@@ -237,6 +241,7 @@ export class FileBackupStorage implements BackupStoragePort {
       catch (error) { if (error && typeof error === 'object' && 'code' in error && error.code === 'INSTALLATION_IDENTITY_RELOCATED') required = true; else throw error; }
       // Companion publication and lifecycle settlement share the ledger lock and the durable restore hold.
       await finish?.();
+      await replacePermitEpoch(approvals); // a companion archive may have written an older one back; the hold stays if this fails
       await rm(stage, { recursive: true, force: true });
       // S1 D4: an earlier interrupted attempt's stage (also alpha.18's project-root location) and pending key/hold files go with this success.
       for (const leftover of await restoreLeftovers(target, productResourcePath(layout, 'approvals'), state.keyFile)) await rm(leftover, { recursive: true, force: true });
