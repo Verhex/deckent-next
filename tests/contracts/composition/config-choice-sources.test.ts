@@ -21,7 +21,7 @@ describe('CS-1 production choice discovery', () => {
     const layout = resolveProductLayout({ projectRoot: root });
     const approvals = await prepareProductDirectory(layout, 'approvals');
     await writeFile(join(approvals, 'authority.key'), 'secret key content', { mode: 0o600 });
-    await writeFile(join(approvals, 'prefix-cache-salt.key'), 'not an approval key', { mode: 0o600 });
+    for (const name of ['prefix-cache-salt.key', 'permit-epoch.key']) await writeFile(join(approvals, name), 'not an approval key', { mode: 0o600 });
     const source = configuredConfigChoiceSources(root, options);
     expect((await source.list('scopes', 'terminal.scopeId')).map(choice => choice.value)).toContain('installation');
     const company = await source.list('companies', 'company.id'); expect(company).toHaveLength(1);

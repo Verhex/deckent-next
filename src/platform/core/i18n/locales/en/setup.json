@@ -2,6 +2,7 @@
   "setup.work.cliGap": "The default model {model} needs CLI {minimum} or later. The recorded version is {version}. Update with `{update}`.",
   "cli.identity.keep": "Same installation (move/restore): identity kept, binding updated",
   "cli.identity.new": "New installation: new installationId, projects preserved",
+  "cli.identity.permits": "Identity settled: earlier automatic start and delivery permits are closed here. You need to give permission again: `deckent permit draw` for starts; waiting deliveries ask you in /deliver.",
   "cli.identity.basis.open-class": "Basis: open repair class.",
   "cli.identity.basis.human-tty": "Basis: person at a terminal.",
   "cli.audit.rebind.ruleBasis": "Recorded basis: explicit rule. This audit version does not show target permission.",

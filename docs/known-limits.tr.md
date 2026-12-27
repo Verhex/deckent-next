@@ -1329,16 +1329,25 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   teslimi de tetikleyebilir ama sınırları genişletemez. İzinle giren bir parça, sonraki işleri doğrulayan test dosyalarını değiştirebilir. Sınırlar parça başınadır; iş başına
   toplam satır sınırı yoktur. Eski deckent bu ayarı içeren yapılandırma dosyasını reddeder. İzinle oluşturulmuş işi, kartı izin sığmadı diyen işi (`permitOmitted`)
   ve içinde yalnız bir geri alma (`work-permit-withdrawn`) olsa bile izin kaydı bulunan denetimi de okuyamaz: geri dönmeden önce ayarı kaldırın ve ayarı ilk açmanızdan
-  ya da `deckent permit withdraw` kullanmanızdan önce alınmış yedeği yükleyin.
+  ya da `deckent permit withdraw` kullanmanızdan önce alınmış yedeği yükleyin. Yedekten dönüş, önce verilmiş bütün izinleri bitirir; yükseltme de eski sürümün verdiklerini
+  bitirir: o işlerin teslimleri size sorulur.
 
 ## ERP ve operasyonlar
 
 - **Çizdiğiniz sınırın içinde iş başlatma varsayılan olarak kapalı ve dardır.** `approvals.startPermit` açıkken terminalinizde `deckent permit draw`
-  her kapsam için tek bir sınır mühürler: iş sınıfları, toplam, günlük ve aynı anda açık iş sayısı, iş başına parça ve adı yazılı bir saat diliminde son gün. Bir yapay zekâ
+  her kapsam için tek bir sınır mühürler: iş sınıfları, klasörler, toplam, günlük ve aynı anda açık iş sayısı, iş başına parça ve adı yazılı bir saat diliminde son gün. Bir yapay zekâ
   aracının, betiğin ya da terminalinde kişi olmayan başka bir çağıranın bu sınır içinde önerdiği iş, o tek çağrıyla başlar ve başlatma kartı açmaz. Üst sınırlar: 200 iş, aynı anda
   16 iş, iş başına 32 parça, 92 gün. Yalnız riski düşük ya da normal olarak bildirilmiş sınıflar yazılabilir. Sınıf, planı yazanın (çoğu zaman bir yapay zekânın) verdiği etikettir.
   Görev türünün bağlı olduğu sınıf da sayılır: hazır gelen `coding` türündeki (`feature` sınıfına bağlı) her parça için `--class small,feature` gerekir.
   Ayarlarınızda hiçbir sınıfa bağlanmamış görev türü sınırın dışındadır: etiketi ne derse desin işi sorulur ve iş teslim izni de onu kapsamaz.
+  `--path` ile proje köküne göre, kalıpsız, her biri en çok 160 karakterlik 1 ile 12 arası klasör yazın; kart ve `deckent permit status` hepsini gösterir. İşin her parçası yalnız kesin olarak
+  içeride kalan yerleri yazmalıdır; dışarıdaki tek yer ya da dışarı çıkabilecek bir kalıp bütün işi sordurur. `src/ui`, `src/ui2` klasörünü kapsamaz ve
+  büyük küçük harf ayrımı vardır. Teslimde parçanın gerçekten değiştirdiği dosyalar da denetlenir; adı değişen dosyanın iki adı da bakılır. Klasörler neyin
+  sorulmadan başlayıp teslim edileceğini sınırlar; işçinin kendi çalışma alanında neyi okuyup değiştireceğini sınırlamaz.
+  Aynı ya da başka klasöre yedekten her dönüş ve her `deckent init identity --keep` ya da `--new`, önce verilmiş başlatma sınırlarını ve iş teslim izinlerini bitirir; yeni sürümün ilk kullanımı da eski sürümün
+  verdiklerini bitirir. Geçmişte okunabilir kalırlar, `deckent permit status` nedenini söyler ve yeni sınırı siz çizersiniz; bekleyen teslimler size sorulur. deckent bunu kaydedemezse
+  dönüş yarım ya da kimlik belirlenmemiş, kurulum da işlem başarılana dek kapalı kalır. `deckent backup restore` kullanmadan elle geri koyduğunuz defter dosyası dönüş sayılmaz: içindeki, sonradan geri aldığınız sınır
+  yeniden çalışır. Aynı yola geri konan eski disk ya da sanal makine görüntüsünde de öyledir: deckent en çok yeni bir aygıt numarası görür, bu numara olağan yeniden başlatmalarda da değişir ve hiçbir izni bitirmez. Başka projelerin bağlı olduğu ve `deckent terminal attach --relocate` ile kabul ettiğiniz kopya kurulumda da öyledir. Sınırı orada `deckent permit withdraw` ile geri alın.
   Sistem saati geri alınırsa günlük sayı ve son gün aşılabilir; toplam iş sayısı yine tutar.
   Bir başlatmanın son politika denetiminden hemen sonra kaydedilen kısıtlama o tek işi durdurmaz; sonraki iş için geçerlidir.
   İşletim sistemi hesabınızla çalışan her program bu sınırı kullanabilir; sınır böyle bir programı diğerinden ayıramaz.

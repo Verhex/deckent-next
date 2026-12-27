@@ -1335,16 +1335,25 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   them. A part delivered under the permit may change test files that check later work. The limits hold per part; there is no limit on the total lines of
   a job. An older deckent refuses a configuration file with this setting. It also cannot read a job created with a permit, a job whose card said
   that no permit fits (`permitOmitted`), or an audit that holds a permit record, even only a withdrawal (`work-permit-withdrawn`): before going back,
-  remove the setting and restore a backup taken before you first turned it on or used `deckent permit withdraw`.
+  remove the setting and restore a backup taken before you first turned it on or used `deckent permit withdraw`. A restore from a backup ends every permit given before it, and so
+  does the upgrade for permits an older version gave: those jobs' deliveries ask you.
 
 ## ERP and operations
 
 - **Starting jobs inside a limit you drew is off by default and narrow.** With `approvals.startPermit` on, `deckent permit draw` at your terminal
-  seals one limit per scope: work classes, jobs in all, per day and open at once, parts per job, and a last day in a named time zone. A job that an AI
+  seals one limit per scope: work classes, folders, jobs in all, per day and open at once, parts per job, and a last day in a named time zone. A job that an AI
   tool, a script or another caller without a person at a terminal proposes inside it starts with that one call and opens no start card. Bounds: 200 jobs, 16 at
   once, 32 parts per job, 92 days. Only classes with a declared low or normal risk can be named. The class is a label the plan's author gives, often an AI.
   The class its task kind is bound to counts too: every part of the shipped kind `coding` (bound to `feature`) needs `--class small,feature`.
   A task kind your settings bind to no class is outside: its job asks, and no job delivery permit covers it, whatever its label says.
+  Name 1 to 12 folders with `--path`, each up to 160 characters, from the project root and without patterns; the card and `deckent permit status` show all of them. Every part of a job must name only
+  places that are surely inside; one place outside, or a pattern that could reach outside, makes the whole job ask. `src/ui` does not include `src/ui2`, and
+  capital letters count. At delivery the files the part really changed are checked too, both names of a renamed file. The folders
+  limit what may start and be delivered unasked; they do not limit what a worker can read or change in its own workspace.
+  Every restore from a backup, into the same or another folder, and every `deckent init identity --keep` or `--new` ends the start limits and job delivery permits given before; so does the first use of a newer
+  version for those an older one gave. They stay readable in the history, `deckent permit status` says why, and you draw a new limit; deliveries that were waiting ask you. If deckent cannot record
+  this, the restore stays unfinished, or the identity unsettled, and the installation closed until it succeeds. A ledger file you put back by hand, without `deckent backup restore`, is not a restore: a limit in it
+  that you had taken back works again. So it is with an older disk or virtual machine image put back under the same path: deckent sees at most a new device number, which also changes in ordinary restarts, and ends no permit. The same holds for a copied installation that other projects are attached to and that you accept with `deckent terminal attach --relocate`. Take the limit back there with `deckent permit withdraw`.
   If the system clock is set back, the daily count and the last day can be passed; the count of jobs in all still holds.
   A policy restriction saved in the instant after a start's last policy check does not stop that one job; it holds for the next one.
   Any program running under your operating-system account can use the limit; it cannot tell one such program from another.

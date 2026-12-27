@@ -38,7 +38,7 @@ function repository() {
   return { git, queueTarget, checkout: () => [git('rev-parse', 'main'), git('symbolic-ref', 'HEAD'), git('status', '--porcelain'), git('ls-files', '-s')],
     move() { const from = git('rev-parse', ref), to = git('commit-tree', `${ref}^{tree}`, '-p', from, '-m', 'part'); git('update-ref', ref, to, from); } };
 }
-const closers: (() => void)[] = [];
+const closers: (() => void)[] = [], EPOCH = 'e'.repeat(64);
 afterEach(() => { for (const close of closers.splice(0).reverse()) close(); });
 
 async function job(options: { on?: boolean; feature?: boolean; ask?: readonly string[]; target?: string; tasks?: readonly ReturnType<typeof task>[]; ruleDigest?: string } = {}) {
@@ -53,7 +53,7 @@ async function job(options: { on?: boolean; feature?: boolean; ask?: readonly st
     execution: subscription(fixtureExecution({ ...command.graph, tasks: command.graph.tasks.map(({ workInput: _input, ...row }) => { void _input; return row; }) })), policy: { schemaVersion: 2, poolId: 'p', capacity: { executionSlots: 2, inFlightSlots: 2 }, ordering: command.graph.tasks.map(row => row.id) } }; } });
   const app = new RunProposalApplication(proposals, { verify: async () => person }, f.authority, runs, { registry: undefined, clock: f.clock, loadBudget: async () => null,
     classifySpending: async () => ({ semantics: 'not-metered', digest: 'd'.repeat(64) }), verifySource: async () => {},
-    permit: (value: RunProposal, bound: never, now: number) => { const made = composeRunWorkPermit({ setting: { schemaVersion: 1, enabled: options.on !== false, validityMs: 60_000, ...(options.feature ? { coveredClasses: 'small-and-feature' as const } : {}), ...(options.ask ? { alwaysAskPaths: options.ask } : {}) }, targetRef: options.target ?? ref, runId: 'r', graph: value.graph, binding: bound, reattempts: 1, now });
+    permit: (value: RunProposal, bound: never, now: number) => { const made = composeRunWorkPermit({ epoch: EPOCH, setting: { schemaVersion: 1, enabled: options.on !== false, validityMs: 60_000, ...(options.feature ? { coveredClasses: 'small-and-feature' as const } : {}), ...(options.ask ? { alwaysAskPaths: options.ask } : {}) }, targetRef: options.target ?? ref, runId: 'r', graph: value.graph, binding: bound, reattempts: 1, now });
       return made && options.ruleDigest ? { ...made, rule: { ...made.rule, digest: options.ruleDigest } } : made; } } as never);
   const sessions = { verifySession: async () => ({ principal: person, session: { schemaVersion: 1, sessionId: 'human', authorityRef: 'verified-test-authority', kind: 'os-user',
     principalRef: { id: person.id, issuer: person.issuer, subject: person.subject }, scopeIds: ['s'], authenticatedAt: 0, expiresAt: 10_000 } }), isSessionActive: async () => true, revoke: async () => {} };
@@ -75,8 +75,8 @@ async function delivery(options: Parameters<typeof job>[0] & { summary?: 'large'
   const done = (run: RunSnapshot) => ({ ...run, progress: run.graph.tasks.map(row => ({ taskId: row.id, phase: 'accepted', unresolvedEffects: false, eligibility: { kind: 'immediate' } })),
     bindings: run.graph.tasks.map(row => ({ identity: { scopeId: 's', runId: run.identity.runId, taskId: row.id, attemptId: `${run.identity.runId}-${row.id}`, generation: 1, layoutRevision: 'l' }, observedKind: 'exited' })) }) as unknown as RunSnapshot;
   const runs = new Map([['r', done(j.started.run)]]);
-  const state = { now: 100, principal: person as VerifiedPrincipal, terminal: 'tty', mcp: false, size: options.summary, proven: true, failAudit: false, on: true, feature: options.feature === true, allowed: true, rules: [] as unknown[], bytes: 40, ask: options.ask ?? [] as readonly string[], paths: null as readonly string[] | null, outOfScope: [] as readonly string[], unverified: false, tickets: (rows: readonly TargetQueueRecord[]) => rows, restrictions: [] as unknown[], registry: undefined as WorkPermitConditions['registry'], limits: { maxFiles: 10, maxLines: 300, maxBytes: 65_536 }, loaded: null as ApprovalRecord | null };
-  const conditions = async (): Promise<WorkPermitConditions> => ({ workClasses: !state.on ? [] : state.feature ? ['small', 'feature'] : ['small'], alwaysAskPaths: state.ask, registry: state.registry, limits: state.limits, targetAllowed: value => state.allowed && value === ref, policy: { schemaVersion: 1, revision: 'p1', grants: state.rules, restrictions: state.restrictions } as never });
+  const state = { now: 100, principal: person as VerifiedPrincipal, terminal: 'tty', mcp: false, size: options.summary, proven: true, failAudit: false, on: true, epoch: EPOCH as string | null, feature: options.feature === true, allowed: true, rules: [] as unknown[], bytes: 40, ask: options.ask ?? [] as readonly string[], paths: null as readonly string[] | null, outOfScope: [] as readonly string[], unverified: false, tickets: (rows: readonly TargetQueueRecord[]) => rows, restrictions: [] as unknown[], registry: undefined as WorkPermitConditions['registry'], limits: { maxFiles: 10, maxLines: 300, maxBytes: 65_536 }, loaded: null as ApprovalRecord | null };
+  const conditions = async (): Promise<WorkPermitConditions> => ({ workClasses: !state.on ? [] : state.feature ? ['small', 'feature'] : ['small'], alwaysAskPaths: state.ask, registry: state.registry, limits: state.limits, permitEpoch: state.epoch, targetAllowed: value => state.allowed && value === ref, policy: { schemaVersion: 1, revision: 'p1', grants: state.rules, restrictions: state.restrictions } as never });
   const audit = { load: (scope: string, id: string) => j.audit.load(scope, id), listKind: j.audit.listKind.bind(j.audit), record: (event: Parameters<typeof j.audit.record>[0]) => { if (state.failAudit) throw new Error('disk full'); return j.audit.record(event); } } as typeof j.audit;
   const permit = new WorkPermitApplication({ visible: async () => true, requeueMax: options.requeueMax ?? 0, integrity: j.integrity, audit, now: () => state.now, conditions, loadRun: async (_scope, runId) => runs.get(runId) ?? null,
     tickets: (scopeId: string, runId: string) => state.tickets(queue.forRun(scopeId, runId, 16)),
@@ -200,6 +200,8 @@ describe('owner 373: one yes covers the delivery of a job\'s small parts', () =>
     ['no-permit', f => { const run = f.runs.get('r')!, { permit: _permit, ...rest } = run.proposal!; void _permit; f.runs.set('r', { ...run, proposal: rest } as RunSnapshot); }],
     ['grant-invalid', f => { const run = f.runs.get('r')!; f.runs.set('r', { ...run, proposal: { ...run.proposal!, permit: { ...run.proposal!.permit!, maxLines: 9999 } } } as RunSnapshot); }],
     ['off', f => { f.state.on = false; }],
+    ['restored', f => { f.state.epoch = 'a'.repeat(64); }], // a restore from a backup left a new permit epoch
+    ['restored', f => { f.state.epoch = null; }],
     ['target', f => { f.state.allowed = false; }], // protected, checked out or no longer registered: the composition answers from the configuration of now
     ['withdrawn', f => { withdrawWorkPermit(f.audit, { scopeId: 's', runId: 'r', principal: person, policyRevision: 'p1', atMs: 101 }); }],
     ['ask-each', f => { withdrawWorkPermit(f.audit, { scopeId: 's', runId: 'r', principal: person, policyRevision: 'p1', atMs: f.started.card!.request.createdAt }); }], // the plan card's own "ask me at each delivery"
@@ -223,9 +225,9 @@ describe('owner 373: one yes covers the delivery of a job\'s small parts', () =>
     expect(f.started.run.proposal!.permit!.tasks).toEqual(['b']);
     const record = f.ticket('a');
     await expect(f.permit.assert({ ...record, candidate: f.ticket(f.front()).candidate, verification: f.ticket(f.front()).verification } as TargetQueueRecord, person)).rejects.toMatchObject(held('task'));
-    expect(composeRunWorkPermit({ setting: { schemaVersion: 1, enabled: true, validityMs: 60_000 }, targetRef: ref, runId: 'r', graph: proposal([task('a', 'feature')]).graph, binding: f.started.run.proposal!, reattempts: 1, now: 1 })).toBeNull();
+    expect(composeRunWorkPermit({ epoch: EPOCH, setting: { schemaVersion: 1, enabled: true, validityMs: 60_000 }, targetRef: ref, runId: 'r', graph: proposal([task('a', 'feature')]).graph, binding: f.started.run.proposal!, reattempts: 1, now: 1 })).toBeNull();
     const unbound = proposal([{ ...task('a'), kind: 'erp-post' }]).graph; // Only its proposer's label would place it.
-    expect(composeRunWorkPermit({ setting: { schemaVersion: 1, enabled: true, validityMs: 60_000 }, targetRef: ref, runId: 'r', graph: unbound, binding: f.started.run.proposal!, reattempts: 1, now: 1 })).toBeNull();
+    expect(composeRunWorkPermit({ epoch: EPOCH, setting: { schemaVersion: 1, enabled: true, validityMs: 60_000 }, targetRef: ref, runId: 'r', graph: unbound, binding: f.started.run.proposal!, reattempts: 1, now: 1 })).toBeNull();
   });
 
   it('owner 375: where the setting names feature, such a part moves under the same bounds; the card names the classes and the seal carries them', async () => {
@@ -257,6 +259,7 @@ describe('owner 373: one yes covers the delivery of a job\'s small parts', () =>
     ['lines', 'size', state => { state.limits = { ...state.limits, maxLines: 299 }; }],
     ['bytes', 'size', state => { state.limits = { ...state.limits, maxBytes: 65_535 }; }],
     ['the target branch', 'target', state => { state.allowed = false; }],
+    ['the permit epoch', 'restored', state => { state.epoch = 'a'.repeat(64); }],
     ['a place that always asks', 'rule-changed', state => { state.ask = ['pricing/**']; }],
   ])('a setting narrowed after the yes stops the permit: %s', async (_field, reason, narrow) => {
     const f = await delivery({ tasks: [task('a', 'small', 'coding')], feature: true }), run = f.runs.get('r')!;

@@ -1,5 +1,5 @@
 import { AuditApplication, deliveredUnderPermit, DeliverySummaryApplication, RunPolicyAuthorization, WorkPermitApplication, permitLimits, permitWorkClasses, workspaceQueueChange } from '#engine/index.js';
-import { openLocalIntegrityAuthority, SqliteApprovalStore, SqliteAuditStore } from '#adapters/index.js';
+import { localPermitEpoch, openLocalIntegrityAuthority, SqliteApprovalStore, SqliteAuditStore } from '#adapters/index.js';
 import { TargetQueueError, type RunSnapshot, type TargetQueueRecord, type VerifiedPrincipal } from '#domain/index.js';
 import { getConfigKnownSecrets, loadConfig, type ConfigLoadOptions } from '#platform/index.js';
 import { contextPolicySource } from '#composition/core/policy/index.js';
@@ -15,7 +15,7 @@ export function queueWorkPermit(root: string, c: PermitContext, options: ConfigL
     return { config, policy: await contextPolicySource({ layout: c.layout, config }).load() }; };
   return new WorkPermitApplication({ integrity: c.integrity, audit: new AuditApplication(new SqliteAuditStore(c.db), c.integrity), now: Date.now,
     async conditions() { const { config, policy } = await current(), ref = workPermitTargetRef(config.execution);
-      return { workClasses: permitWorkClasses(workPermitSetting(config.execution)), alwaysAskPaths: workPermitSetting(config.execution)?.alwaysAskPaths ?? [], registry: workPermitRegistry(config), limits: permitLimits(), targetAllowed: value => value === ref, policy }; },
+      return { workClasses: permitWorkClasses(workPermitSetting(config.execution)), alwaysAskPaths: workPermitSetting(config.execution)?.alwaysAskPaths ?? [], registry: workPermitRegistry(config), limits: permitLimits(), targetAllowed: value => value === ref, policy, permitEpoch: await localPermitEpoch(c.layout, c.config.approvals.keyFile) }; },
     requeueMax: c.config.targetQueue.requeueMax, revalidations: c.config.targetQueue.revalidations, visible: (run, principal) => new RunPolicyAuthorization(contextPolicySource({ layout: c.layout, config: c.config })).mayInspect(run, principal),
     async loadRun(scopeId, runId) { return (await c.openAttempts()).loadRun(scopeId, runId); },
     tickets(scopeId, runId) { const { capacity } = c.config.targetQueue, rows = c.queue.forRun(scopeId, runId, capacity);

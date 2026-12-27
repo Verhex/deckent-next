@@ -4,20 +4,20 @@ import { ErrorRegistry, sha256, type IntegrityAuthority } from '#platform/index.
 import { partDismissal, type AuditApplication } from '#engine/core/audit/index.js';
 import { AUTONOMY_RULE, autonomyFacts, autonomyRuleDigest, deliverySummaryDigest, evaluateAutonomy, type DeliverySummary } from '#engine/core/delivery-summary/index.js';
 import { sensitivePaths } from '#engine/core/permit-card/index.js';
-import { loadStartPermit, standingRuleDigest, startPermitWithdrawn } from './start-permit.js';
+import { insideFolders, loadStartPermit, standingRuleDigest, startPermitWithdrawn } from './start-permit.js';
 import { patchPredecessors, permitClassesCovered, permitRiskData, readWorkPermitGrant, type WorkPermitGrant, type WorkPermitLimits } from './permit.js';
 
 /** Why a delivery asks its person instead of moving under the permit. `refused` = the person was asked about this part or set it aside; `predecessor` = a part whose change it
  * carries is not on the target; `ended` = its ticket stopped, or never came, and the service will not try again by itself; `sensitive` = the patch touches a place that always asks; `scope` = it changes a file outside the places the plan named;
- * `limit` = the standing limit the job started under does not include this delivery; `ask-each` = on the plan card the person chose to be asked at each delivery; `rule` = another unmet `autonomy@1` condition; `unreadable` = a fact could not be read. */
-export const WORK_PERMIT_HOLD_REASONS = ['no-permit', 'grant-invalid', 'limit', 'off', 'target', 'withdrawn', 'ask-each', 'expired', 'policy', 'job-stopped', 'task', 'refused', 'ended', 'predecessor', 'rule-changed', 'rule', 'size', 'scope', 'sensitive', 'unreadable'] as const;
+ * `restored` = the permit is from before a restore from a backup, or from a version that did not tie it to this installation's epoch; `limit` = the standing limit the job started under does not include this delivery; `ask-each` = on the plan card the person chose to be asked at each delivery; `rule` = another unmet `autonomy@1` condition; `unreadable` = a fact could not be read. */
+export const WORK_PERMIT_HOLD_REASONS = ['no-permit', 'grant-invalid', 'limit', 'restored', 'off', 'target', 'withdrawn', 'ask-each', 'expired', 'policy', 'job-stopped', 'task', 'refused', 'ended', 'predecessor', 'rule-changed', 'rule', 'size', 'scope', 'sensitive', 'unreadable'] as const;
 export type WorkPermitHoldReason = typeof WORK_PERMIT_HOLD_REASONS[number];
 type Withdrawal = Extract<AuditEvent['subject'], { kind: 'work-permit-withdrawn' }>;
 type Refusal = Extract<AuditEvent['subject'], { kind: 'work-permit-refused' }>;
 type Decision = Extract<AuditEvent['subject'], { kind: 'work-permit-decision' }>;
 /** Read again at every check, never cached: the classes the setting covers (none = off), the target's registration and protection, and the policy as they are now. */
 export type WorkPermitConditions = Readonly<{ workClasses: readonly string[]; /** Places this installation added to the shipped always-ask list. */ alwaysAskPaths: readonly string[];
-  registry?: WorkClassRegistry | undefined; /** Null = no part may be delivered. */ limits: WorkPermitLimits | null; targetAllowed(ref: string): boolean; policy: Policy }>;
+  registry?: WorkClassRegistry | undefined; /** Null = no part may be delivered. */ limits: WorkPermitLimits | null; targetAllowed(ref: string): boolean; policy: Policy; /** The installation's permit epoch; null = none can be read, so no permit works. */ permitEpoch: string | null }>;
 export interface WorkPermitPorts {
   readonly integrity: IntegrityAuthority; readonly audit: AuditApplication;
   now(): number;
@@ -116,6 +116,7 @@ export class WorkPermitApplication {
     if (grant === 'limit' && !isAiPrincipal(principal)) return 'limit';
     if (!grant || grant === 'limit' || isAiPrincipal(principal) || principal.id !== grant.grantedBy.id || principal.issuer !== grant.grantedBy.issuer || principal.subject !== grant.grantedBy.subject) return 'grant-invalid';
     const now = await this.ports.conditions();
+    if (!now.permitEpoch || grant.permit.epoch !== now.permitEpoch || grant.standing && grant.standing.epoch !== now.permitEpoch) return 'restored';
     // The sealed classes bound the permit; a later setting or registry can only narrow it (owner 375).
     if (!permitClassesCovered(grant.permit, run.graph, now)) return 'off';
     if (!now.targetAllowed(grant.permit.target.id)) return 'target';
@@ -260,6 +261,8 @@ export class WorkPermitApplication {
     const { summary, changedBytes, changedPaths, startsProven } = read;
     if (!startsProven) return 'predecessor'; // delivered once, but the branch does not hold it now
     if (sensitivePaths(changedPaths, alwaysAskPaths).length) return 'sensitive';
+    // The folders the person drew hold for the real patch too, both ends of a rename; the plan named places inside them only.
+    if (grant.standing && !changedPaths.every(path => insideFolders(path, grant.standing!.folders?.paths ?? []))) return 'scope';
     if (!(changedBytes <= permit.maxBytes)) return 'size';
     const evaluation = evaluateAutonomy({ ...autonomyFacts(summary), riskClass: summary.risk.workClass !== null && permit.workClasses.includes(summary.risk.workClass) ? 'small' : 'other' }, AUTONOMY_RULE, risk);
     if (evaluation.verdict !== 'would-deliver') return evaluation.reasons.includes('out-of-scope-changes') ? 'scope' : evaluation.reasons.includes('size-over-bound') ? 'size' : 'rule';

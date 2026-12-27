@@ -3,7 +3,7 @@ import { mkdtemp, rm, chmod, link, symlink, lstat, writeFile, readFile } from 'n
 import { withConfigWriteLock } from '../../../src/platform/core/config/index.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { derivePrefixCacheSalt, ensureLocalPrefixCacheSaltKey, localPrefixCacheSalt, openLocalIntegrityAuthority, PREFIX_CACHE_SALT_KEY_FILE } from '../../../src/adapters/core/local-keyring/index.js';
+import { derivePrefixCacheSalt, ensureLocalPrefixCacheSaltKey, localPermitEpoch, localPrefixCacheSalt, openLocalIntegrityAuthority, PERMIT_EPOCH_FILE, PREFIX_CACHE_SALT_KEY_FILE } from '../../../src/adapters/core/local-keyring/index.js';
 import { resolveProductLayout, productResourcePath } from '../../../src/platform/core/host/index.js';
 import { constantTimeDigestEqual, createHmacIntegrity } from '../../../src/platform/core/integrity/index.js';
 import { encodeCommandProjection } from '../../../src/domain/core/command/index.js';
@@ -105,4 +105,14 @@ it.skipIf(process.platform === 'win32')('requires POSIX private keyring; keeps t
     await rm(path); const rotated = await localPrefixCacheSalt(layout, 'scope-a', 'authority.key');
     expect(rotated).not.toBe(first); expect(rotated).toMatch(/^[A-Za-z0-9_-]{43}$/u);
   } finally { await rm(root, { recursive: true, force: true }); await rm(other, { recursive: true, force: true }); }
+});
+it.skipIf(process.platform === 'win32')('requires POSIX private keyring; the permit epoch is made once, stays the same, and is null whenever it cannot be read', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'deckent-epoch-')), layout = resolveProductLayout({ projectRoot: root }), path = join(productResourcePath(layout, 'approvals'), PERMIT_EPOCH_FILE);
+  try {
+    expect(await localPermitEpoch(layout, 'authority.key')).toBeNull(); await expect(lstat(path)).rejects.toMatchObject({ code: 'ENOENT' }); // reading makes none
+    const made = await localPermitEpoch(layout, 'authority.key', true); expect(made).toMatch(/^[a-f0-9]{64}$/u); expect(made).not.toBe((await readFile(path)).toString('hex')); // the records hold a digest, never the bytes
+    for (const create of [true, false]) expect(await localPermitEpoch(layout, 'authority.key', create)).toBe(made);
+    expect(await localPermitEpoch(layout, PERMIT_EPOCH_FILE)).toBeNull(); await expect(localPermitEpoch(layout, PERMIT_EPOCH_FILE, true)).rejects.toMatchObject({ code: 'INTEGRITY_KEY_UNAVAILABLE' });
+    await chmod(path, 0o644); expect(await localPermitEpoch(layout, 'authority.key')).toBeNull(); await expect(localPermitEpoch(layout, 'authority.key', true)).rejects.toMatchObject({ code: 'INTEGRITY_KEY_UNAVAILABLE' });
+  } finally { await rm(root, { recursive: true, force: true }); }
 });

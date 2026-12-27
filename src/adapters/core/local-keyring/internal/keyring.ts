@@ -1,8 +1,8 @@
 import { constants, type BigIntStats } from 'node:fs';
-import { open, lstat } from 'node:fs/promises';
-import { createHmac, randomBytes } from 'node:crypto';
+import { open, lstat, rename } from 'node:fs/promises';
+import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { join } from 'node:path';
-import { ErrorRegistry, inspectProductDirectory, prepareProductDirectory, createHmacIntegrity, PrivateFileError, privateFile, sha256, withConfigWriteLock,
+import { ErrorRegistry, inspectProductDirectory, prepareProductDirectory, createHmacIntegrity, PrivateFileError, privateFile, productResourcePath, sha256, withConfigWriteLock,
   type ProductLayout } from '#platform/index.js';
 
 /** Every local key is 256 bit (32 bytes): a versioned cryptographic invariant, not an operational limit or configuration. */
@@ -31,6 +31,32 @@ export async function localPrefixCacheSalt(layout: ProductLayout, scopeId: strin
 /** Creates the salt secret when absent (init); an existing one is only checked. */
 export async function ensureLocalPrefixCacheSaltKey(layout: ProductLayout): Promise<void> {
   await withLocalKey(layout, PREFIX_CACHE_SALT_KEY_FILE, true, 'PREFIX_CACHE_SALT_UNAVAILABLE', () => undefined);
+}
+
+/** The permit epoch: random bytes beside the integrity key, in no backup set, replaced by every restore and by `init identity --keep|--new`. A standing start limit and a job's delivery permit are sealed with
+ * its digest and work only while it is still this one, so a restored ledger brings none of them back to life. A service restart never changes it. */
+export const PERMIT_EPOCH_FILE = 'permit-epoch.key';
+/** Its digest, or null when there is none that can be read: then no permit works. `create` (a person's limit or a job's permit is being made) writes the first one. */
+export async function localPermitEpoch(layout: ProductLayout, integrityKeyFile: string, create = false): Promise<string | null> {
+  const read = (make: boolean) => withLocalKey(layout, PERMIT_EPOCH_FILE, make, 'INTEGRITY_KEY_UNAVAILABLE', material => createHmac('sha256', material).update('permit-epoch:1').digest('hex'));
+  if (integrityKeyFile === PERMIT_EPOCH_FILE) { if (create) throw ErrorRegistry.createError('INTEGRITY_KEY_UNAVAILABLE'); return null; } // one key, one use
+  return await read(false).catch(() => null) ?? (create ? read(true) : null);
+}
+/** Temporary names in the approvals directory, `.<file>.restore-<uuid>`: a restore removes what an interrupted one left. */
+export const KEY_TEMP_INFIX = '.restore-';
+/** Puts a new epoch in place at once; the replaced one is not kept. Every limit and job permit given before is over. Any failure is the caller's: it must not go on. */
+export async function replacePermitEpoch(approvals: string): Promise<void> {
+  const temp = join(approvals, `.${PERMIT_EPOCH_FILE}${KEY_TEMP_INFIX}${randomUUID()}`), handle = await open(temp, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+  try { await handle.writeFile(randomBytes(KEY_LENGTH)); await handle.chmod(0o600); await handle.sync(); } finally { await handle.close(); }
+  await rename(temp, join(approvals, PERMIT_EPOCH_FILE));
+  const parent = await open(approvals, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+  try { await parent.sync(); } finally { await parent.close(); }
+}
+/** The same for an installation whose identity a person or the policy settles in its folder. False = it has no epoch, so nothing here works anyway and none is made. */
+export async function renewLocalPermitEpoch(layout: ProductLayout): Promise<boolean> {
+  const missing = (error: unknown) => { if (['ENOENT', 'MANAGED_FILE_MISSING'].includes(String((error as { code?: unknown } | null)?.code))) return null; throw error; };
+  if (!await lstat(join(productResourcePath(layout, 'approvals'), PERMIT_EPOCH_FILE)).catch(missing)) return false;
+  await replacePermitEpoch(await inspectProductDirectory(layout, 'approvals')); return true;
 }
 
 async function withLocalKey<T>(layout: ProductLayout, filename: string, create: boolean, failure: 'INTEGRITY_KEY_UNAVAILABLE' | 'PREFIX_CACHE_SALT_UNAVAILABLE',

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as fs from 'node:fs/promises';
+import { localPermitEpoch } from '#adapters/core/local-keyring/index.js';
 import { FileInstallationIdentityStore, localInstallationBindingSource } from '#adapters/core/installation-files/index.js';
 import { installationIdentitySchema, installationIdentityRecordSchema, installationBindingCaptureSchema } from '#domain/index.js';
 import { createHmacIntegrity, resolveProductLayout, sha256, withConfigWriteLock, ErrorRegistry } from '#platform/index.js';
@@ -58,6 +59,24 @@ it.skipIf(process.platform === 'win32')('rechecks the open class under the write
   expect(await store.inspectRebinding()).toMatchObject({ class: null }); // bind
   expect(await store.resolveRelocation({ choice: 'keep', admission: { class: REBIND_CLASS.deviceOnly, basis: 'open-class' } }, principal))
     .toMatchObject({ class: null, basis: 'open-class' });
+});
+it.skipIf(process.platform === 'win32').each(['keep', 'new'] as const)('settling the identity (%s) puts a new permit epoch in place first; while that fails the identity stays unsettled, and without an epoch none is made', async choice => {
+  const f = await fixture(), principal = { issuer: 'fixture', subject: 'owner' }, epoch = (create = false) => localPermitEpoch(f.layout, 'authority.key', create);
+  let captured = installationBindingCaptureSchema.parse({ schemaVersion: 2, strength: 'machine', source: 'platform', machineDigest: 'a'.repeat(64), canonicalRoot: f.layout.root, device: '1', inode: '10' });
+  const move = (inode: string) => { captured = installationBindingCaptureSchema.parse({ ...captured, inode }); }, store = new FileInstallationIdentityStore(f.layout, undefined, { capture: async () => captured });
+  const settle = () => store.resolveRelocation(choice === 'keep' ? { choice, admission: { class: REBIND_CLASS.moved, basis: 'human-tty' } } : { choice }, principal);
+  await store.loadOrCreate(); move('11'); expect(await settle()).not.toHaveProperty('permitsClosed'); expect(await epoch()).toBeNull();
+  const old = await epoch(true); await store.loadOrCreate(); expect(await epoch()).toBe(old); // an ordinary start
+  move('12'); const bytes = await readFile(f.path); vi.mocked(fs.rename).mockRejectedValueOnce(Object.assign(new Error('disk'), { code: 'EIO' }));
+  await expect(settle()).rejects.toMatchObject({ code: 'INSTALLATION_IDENTITY_UNAVAILABLE' }); expect(await readFile(f.path)).toEqual(bytes); expect(String(vi.mocked(fs.rename).mock.lastCall?.[1])).toMatch(/permit-epoch\.key$/u);
+  expect(await settle()).toMatchObject({ permitsClosed: true }); expect(await epoch()).toMatch(/^[a-f0-9]{64}$/u); expect(await epoch()).not.toBe(old);
+});
+it.skipIf(process.platform === 'win32')('a first identity beside a permit epoch that is already there renews it first; while that fails no identity and no folder is made', async () => {
+  const f = await fixture(), epoch = (create = false) => localPermitEpoch(f.layout, 'authority.key', create), store = new FileInstallationIdentityStore(f.layout), folder = join(f.path, '..');
+  await store.loadOrCreate(); expect(await epoch()).toBeNull(); const old = await epoch(true); await rm(folder, { recursive: true });
+  vi.mocked(fs.rename).mockRejectedValueOnce(Object.assign(new Error('disk'), { code: 'EIO' })); await expect(store.loadOrCreate()).rejects.toMatchObject({ code: 'INSTALLATION_IDENTITY_UNAVAILABLE' });
+  await expect(lstat(folder)).rejects.toMatchObject({ code: 'ENOENT' }); expect(await epoch()).toBe(old);
+  await store.loadOrCreate(); const next = await epoch(); expect(next).toMatch(/^[a-f0-9]{64}$/u); expect(next).not.toBe(old); await store.loadOrCreate(); expect(await epoch()).toBe(next);
 });
 async function fixture() {
   const parent = await mkdtemp(join(tmpdir(), 'deckent-installation-id-')); roots.push(parent);

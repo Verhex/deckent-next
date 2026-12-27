@@ -2,7 +2,7 @@ import { brainInputDigest } from '#capabilities/index.js';
 import { observePlanningSpending, withPlanningSpending, type InspectPlanningSpending } from './planning-spending.js';
 import type { RunProposal } from '#domain/index.js';
 import { SystemTrustedClock, getConfigKnownSecrets, type ConfigLoadOptions } from '#platform/index.js';
-import { openSqliteRunProposalStore, openSqliteRunProposalReader, openSqliteModelCatalogReader, extractOpenAiChatTextFromInvocation, withLocalPrincipalChannel, localPrincipalPeer, localPrincipalSurface } from '#adapters/index.js';
+import { localPermitEpoch, openSqliteRunProposalStore, openSqliteRunProposalReader, openSqliteModelCatalogReader, extractOpenAiChatTextFromInvocation, withLocalPrincipalChannel, localPrincipalPeer, localPrincipalSurface } from '#adapters/index.js';
 import { composeRunWorkPermit, verifiedPrincipal, agentSelectionSummary, assertRunProposalSource, configuredProposalRegistry, RunProposalApplication, RunProposalInspectionApplication, RunPolicyAuthorization, parseRunProposal,
   runProposalQuerySchema, type RunProposalQuery, type RunPackageCardCheck } from '#engine/index.js';
 import { listsSealedPackages, workPermitSetting, workPermitTargetRef } from './work-permit.js';
@@ -36,7 +36,7 @@ async function propose(projectRoot: string, input: RunProposal, options: ConfigL
           classifySpending: (value, pending) => classifyConfiguredRunSpending(projectRoot, value, options,
             async () => openSqliteModelCatalogReader(await context.path(), { busyTimeoutMs: context.config.storage.sqlite.busyTimeoutMs }), versions, pending),
           // Owner 373: off by default; the setting, target and limits come from this installation, never from the proposal.
-          permit: async (value, binding, now) => composeRunWorkPermit({ setting: workPermitSetting(context.config.execution), targetRef: workPermitTargetRef(context.config.execution),
+          permit: async (value, binding, now) => composeRunWorkPermit({ epoch: workPermitSetting(context.config.execution)?.enabled ? await localPermitEpoch(context.layout, context.config.approvals.keyFile, true).catch(() => null) : null, setting: workPermitSetting(context.config.execution), targetRef: workPermitTargetRef(context.config.execution),
             runId: value.runId, graph: value.graph, binding, reattempts: context.config.targetQueue.reattempts, packages: listsSealedPackages(context.config, value.graph), registry: configuredProposalRegistry(context.config.admission), known: getConfigKnownSecrets(context.config), now }),
           // Owner 375: read from the calling process by this host, never from the proposal or the channel the client names. Chat and Desktop work has a person in front of it: its start asks.
           origin: async () => {
