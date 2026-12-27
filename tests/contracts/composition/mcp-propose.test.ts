@@ -735,7 +735,7 @@ it.skipIf(process.platform !== 'linux')('PERMIT-YES: a client repeating the comm
     expect(decided.response).toMatchObject({ ok: true });
     expect((await client).filter(status => !['pending', 'accepted'].includes(status))).toEqual([]);
     expect((await f.propose(id)).run).toMatchObject({ runId: id });
-    expect(await startText(f, decided.response.result)).toContain('The job has started');
+    expect(await startText(f, decided.response.result)).toBe('The job was accepted, but it is not progressing: pool on hold.'); // the held pool is seen on the job, without the right to read the pool
     expect(createReceipts(f)).toHaveLength(round + 1); expect(f.rows('SELECT * FROM run_execution_intents')).toHaveLength(round + 1);
   }
 }, 60000);

@@ -133,8 +133,9 @@ async function missingExecution(record: ApprovalRecord, runId: string, ports: Ap
   return gap ? [t('approval.start.noPermission', {}, locale), ...(gap === 'missing' ? [t('run.progression.stalledGrant', { scope: scopeId }, locale), t('run.progression.stalledNext', { scope: scopeId, run: runId }, locale)]
     : [t('run.progression.adminReview', {}, locale)])].join('\n') : null;
 }
-/** Whether an AI's accepted job goes on, by the service's own reading of the Run; null when it does. */
-async function acceptedStand(record: ApprovalRecord, runId: string, ports: ApprovedWorkPorts, root: string, options: ConfigLoadOptions, locale: Locale): Promise<string | null> {
+/** Whether an AI's accepted job goes on, by the service's own reading of the Run; null when it does. That reading does not count a held pool, so a waiting
+ * job counts as started only when the pool was read too (`poolRead`). */
+async function acceptedStand(record: ApprovalRecord, runId: string, poolRead: boolean, ports: ApprovedWorkPorts, root: string, options: ConfigLoadOptions, locale: Locale): Promise<string | null> {
   const { requester, scopeId } = record.request, query = { schemaVersion: 1 as const, scopeId, runId };
   if (!isWorkloadPrincipalRef(requester)) return null;
   // The service moves the Run while it is read: a reading of an older revision is taken again, a few times.
@@ -143,7 +144,8 @@ async function acceptedStand(record: ApprovalRecord, runId: string, ports: Appro
     if (!run) break;
     if (run.tasks.some(task => task.phase !== 'pending')) return null;
     const value = readRunProgressionDiagnostic(run, progression), observed = { ...run, progression: value };
-    if (value?.state === 'eligible') return null;
+    if (run.pool?.waiting.some(row => row.reason.code === 'pool-held')) return t('approval.start.stands', { reason: t('monitor.blocker.poolHeld', {}, locale) }, locale);
+    if (value?.state === 'eligible') { if (poolRead) return null; break; }
     if (value && value.state !== 'unknown') return [t('approval.start.stands', { reason: runStandReason(observed, locale) }, locale), ...runStandSteps(observed, locale)].join('\n');
     if (value && value.reason !== 'RUN_STORE_CONFLICT') break;
   }
@@ -155,9 +157,9 @@ async function approvedOutcome(record: ApprovalRecord, result: RunProposalResult
   if (status === 'accepted') {
     const run = result.run ? { run: result.run } : {}, missing = await missingExecution(record, runId, ports, root, options, locale);
     if (missing) return { text: missing, ...run };
-    const held = heldPool(await ports.inspectPoolHold?.(root, { schemaVersion: 1, scopeId }, options).catch(() => null));
+    const pool = await ports.inspectPoolHold?.(root, { schemaVersion: 1, scopeId }, options).catch(() => null), held = heldPool(pool);
     if (held) return { text: t('brain.nextHeld', { run: shortId(runId), ...held }, locale), ...run };
-    return { text: await acceptedStand(record, runId, ports, root, options, locale) ?? t('approval.start.started', { scope: scopeId, run: runId }, locale), ...run };
+    return { text: await acceptedStand(record, runId, Boolean(pool), ports, root, options, locale) ?? t('approval.start.started', { scope: scopeId, run: runId }, locale), ...run };
   }
   const same = approval?.approvalId === record.request.approvalId;
   if (approval) return same && !sent ? { text: remains }
