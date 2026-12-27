@@ -1,5 +1,8 @@
+import { readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { clearConfigCache } from '#platform/index.js';
 import { git, TARGET } from '../support/delivery-queue-fixture.js';
 import { BEAT, CARD, closeJobs, CTRL_O, job, LIST, stateModelEvidence, until } from '../support/work-permit-job.js';
 
@@ -24,5 +27,12 @@ describe.skipIf(process.platform !== 'linux' || !process.env['DECKENT_TEST_DOCKE
     await tty.type('\u001b'); await f.standing('t'); await tty.shows(WAITS); expect((await f.audit('work-permit-refused')).map(row => (row as { cause: string }).cause)).toEqual(['asked']);
     await tty.type('/deliver\r'); await tty.shows(CARD); await tty.shows('Awaiting human confirmation'); await tty.type('y'); await tty.shows('y write this'); await tty.type('y'); await tty.shows('Adopt the verified'); await tty.type('y');
     await until(f.files, rows => rows.includes('package.json'), 'the part arrives', f.notes);
+  });
+  it('with the setting off, a new terminal still names the ticket that holds the others, once and without a record; its card left open comes back in the next terminal on the same ticket', async () => {
+    const f = await job(['package.json', 'later.txt']); await f.start(); await f.ready('t'); await until(f.tickets, rows => rows.length === 2, 'the part behind it', f.notes); const file = join(f.project, '.deckent/config.json'), config = JSON.parse(await readFile(file, 'utf8')); config.execution.adoption.workPermit.enabled = false; await writeFile(file, JSON.stringify(config)); clearConfigCache();
+    const ids = async () => (await f.tickets()).map(row => row.commandId).sort(), before = await ids(), first = await f.terminal(BEAT, 'off'); await first.shows(WAITS); await sleep(BEAT * 6); expect(first.output().split(WAITS)).toHaveLength(2);
+    expect(await f.audit('work-permit-refused')).toEqual([]); expect(await f.audit('work-permit-decision')).toEqual([]);
+    await first.type('/deliver\r'); await first.shows(LIST); await first.type('\r'); await first.shows('Awaiting human confirmation'); await first.close(); // killed with the card open
+    const next = await f.terminal(BEAT, 'off'); await next.shows(WAITS); await next.type('/deliver\r'); await next.shows(LIST); await next.type('\r'); await next.shows('Awaiting human confirmation'); expect(await ids()).toEqual(before);
   });
 });

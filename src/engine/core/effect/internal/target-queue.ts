@@ -12,6 +12,7 @@ export interface TargetQueueBounds { readonly capacity: number; readonly perTarg
   readonly requeueMax?: number }
 /** All callback work is synchronous under the shared ledger transaction. No target/process/TTY I/O while holding the writer. */
 export interface TargetQueueStore {
+  /** One open ticket per delivery (`sameQueueDelivery` on one target): when it exists it is returned, under its own command id, and nothing is written. */
   enqueue(request: TargetQueueRequest, bounds: TargetQueueBounds, audit: (store: AuditStore, record: TargetQueueRecord) => void): TargetQueueRecord;
   load(scopeId: string, commandId: string): TargetQueueRecord | null;
   epoch(key: string): number;

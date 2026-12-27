@@ -490,7 +490,7 @@ export async function terminalCommand(argv: readonly string[], context: Terminal
   // TESLIM-PENCERESI: the delivery window's port over the CLI's own task handlers and the composition's verified-terminal confirmation.
   const permitOn = async () => (await loadConfig(root, { ...options, force: true, heal: false })).execution?.adoption.workPermit?.enabled === true;
   const permits = permitTerminal(context, terminalDeliveryPort(root, context, options), { scopeId, pageSize: Math.min(config.approvals.pageSize, config.targetQueue.capacity), armed: config.execution?.adoption.workPermit?.enabled === true,
-    enabled: permitOn, locale, errorText: error => errorText(error, locale), beatMs: tty.stdin && tty.stdout ? RUNTIME_SERVICE_HEARTBEAT_MS : null }), deliveryPort = permits.port;
+    enabled: permitOn, queued: async () => Boolean((await loadConfig(root, { ...options, force: true, heal: false })).execution?.workTargets?.targets[0]), locale, errorText: error => errorText(error, locale), beatMs: tty.stdin && tty.stdout ? RUNTIME_SERVICE_HEARTBEAT_MS : null }), deliveryPort = permits.port;
   // TERM-UX-1 a: the first `@` finds the service's file list already walked. One empty query warms it in the background (same authorization
   // and deny as any `@`); a service that is not there or refuses is left to the person's own first `@`. The watch is armed by the same answer.
   void settled.then(reached => { if (reached) { serviceWatch.arm(); if (context.findTerminalMentions) void context.findTerminalMentions(root, { scopeId, query: '' }, options, context.signal).catch(() => undefined); } });

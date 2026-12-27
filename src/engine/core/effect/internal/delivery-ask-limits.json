@@ -1,5 +1,6 @@
 {
   "schemaVersion": 1,
   "preparingLeases": 5,
-  "declineMs": 5000
+  "declineMs": 5000,
+  "waitingMax": 64
 }

@@ -7,6 +7,13 @@ import limits from './delivery-ask-limits.json' with { type: 'json' };
 /** Before any surface asks a person about one part's delivery: `person` = they chose this part themselves; `offer` = a surface would open the card by itself.
  * `no` = they said no to it (or set it aside): its open ticket leaves the queue, so it holds up no other part. */
 export const deliveryAskSchema = z.strictObject({ schemaVersion: z.literal(1), scopeId: identitySchema, runId: identitySchema, taskId: identitySchema, ask: z.enum(['person', 'offer', 'no']) }).readonly();
+/** What stands still until the asking person answers; a read, on the same witnessed terminal operation. An older service refuses the shape: then nothing is said. */
+export const deliveryWaitingSchema = z.strictObject({ schemaVersion: z.literal(1), scopeId: identitySchema, ask: z.literal('waiting') }).readonly();
+const waitingPartSchema = z.strictObject({ scopeId: identitySchema, runId: identitySchema, taskId: identitySchema, commandId: identitySchema.nullable(), reason: z.string().regex(/^[a-z-]{1,40}$/u).nullable() }).readonly();
+const waitingAnswerSchema = z.strictObject({ schemaVersion: z.literal(1), waiting: z.array(waitingPartSchema).readonly() });
+/** `commandId`: the part's ticket is first on its target and others stand behind it; null: the part is ready, no ticket comes for it, and `reason` says why. */
+export type WaitingDelivery = z.infer<typeof waitingPartSchema>;
+export const waitingAnswer = (waiting: readonly WaitingDelivery[]) => waitingAnswerSchema.parse({ schemaVersion: 1, waiting: waiting.slice(0, limits.waitingMax) });
 export type DeliveryAskCommand = z.infer<typeof deliveryAskSchema>;
 /** Another part whose ticket is first on the branch and waits for a person: nothing behind it moves before that answer. */
 const aheadSchema = z.strictObject({ scopeId: identitySchema, runId: identitySchema, taskId: identitySchema }).readonly();
@@ -32,13 +39,19 @@ export type DeliveryAskPort = ((part: Part, ask: 'person' | 'offer') => Promise<
 /** How long a no waits for its answer: a closing terminal sends it too, and a silent service must not hold that terminal. The service still carries out a request it took. */
 export const declineBound = () => AbortSignal.timeout(limits.declineMs);
 
+/** The terminal's read of the deliveries that wait for its person. */
+export const waitingDeliveriesClient = (call: (operation: 'challengeTargetQueue', input: unknown) => Promise<unknown>, interactive: () => Promise<void>) => async (scopeId: string): Promise<readonly WaitingDelivery[]> => {
+  await interactive(); return waitingAnswerSchema.parse(await call('challengeTargetQueue', deliveryWaitingSchema.parse({ schemaVersion: 1, scopeId, ask: 'waiting' }))).waiting; };
 /** The service owns the record; this side only knows from the sealed Run whether the job carries a permit at all. Without the record there is no token, so no card. */
-export function deliveryAskClient(ports: Readonly<{ carriesPermit(part: Part): Promise<boolean>; interactive(): Promise<void>;
+export function deliveryAskClient(ports: Readonly<{ carriesPermit(part: Part): Promise<boolean>; /** This installation delivers through the queue. */ queued(): Promise<boolean>; interactive(): Promise<void>;
   /** An installation without a work target has no queue, so no permit can deliver there: the record is written, and what the part carries read, here instead. */ direct(part: Part, ask: 'person' | 'no'): Promise<CarriedRefusals | null>; call(operation: 'challengeTargetQueue', input: unknown, delivery?: undefined, signal?: AbortSignal): Promise<unknown> }>): DeliveryAskPort {
   const send = async (part: Part, ask: DeliveryAskCommand['ask'], signal?: AbortSignal) => deliveryAskAnswerSchema.parse(await ports.call('challengeTargetQueue', deliveryAskSchema.parse({ schemaVersion: 1, ...part, ask }), undefined, signal));
   const question = async ({ scopeId, runId, taskId }: Part, ask: 'person' | 'offer'): Promise<DeliveryAsk> => {
     const asked = (permit: boolean, reason: string | null, commandId: string | null, after?: PartAhead, carries?: CarriedRefusals | null): DeliveryAsk => Object.freeze({ state: 'asked', asked: Object.freeze({ scopeId, runId, taskId, reason, commandId, permit, ...(after ? { after } : {}), ...(carries ? { carries } : {}) }) as AskedDelivery });
-    if (!await ports.carriesPermit({ scopeId, runId, taskId })) return asked(false, null, null);
+    if (!await ports.carriesPermit({ scopeId, runId, taskId })) {
+      // Nothing to record: the service only names the part's open ticket. Without its answer the card opens as before, and the queue itself still keeps that one ticket.
+      try { if (!await ports.queued()) return asked(false, null, null); await ports.interactive(); const answer = await send({ scopeId, runId, taskId }, ask, declineBound()); return asked(false, null, answer.state === 'asked' ? answer.commandId : null); } catch { return asked(false, null, null); }
+    }
     await ports.interactive();
     try {
       const answer = await send({ scopeId, runId, taskId }, ask);
@@ -59,6 +72,8 @@ export function deliveryAskClient(ports: Readonly<{ carriesPermit(part: Part): P
 
 /** What the permit's owner needs from the queue to answer for one part. */
 export interface PartQueue {
+  /** The queue key of the target a delivery goes to now; null = not known. */
+  target(): Promise<string | null>;
   /** The ticket whose turn it is on this one's target. */
   front(record: TargetQueueRecord): Promise<TargetQueueRecord | undefined>;
   /** Takes a ticket out of the queue before its effect starts. */

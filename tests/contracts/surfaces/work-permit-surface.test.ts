@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { main } from '#surfaces/core/cli/index.js';
 import { permitHeldText } from '#surfaces/core/effect-confirmation/index.js';
-import { permitDeliveryWatch } from '#surfaces/core/cli-terminal/index.js';
+import { permitDeliveryWatch, waitingDeliveriesNotice } from '#surfaces/core/cli-terminal/index.js';
 import { workPermitTargetRef } from '#composition/core/runs/index.js';
 import { deliveryAskClient, queueExecuteSchema, targetQueueViewSchema, WORK_PERMIT_HOLD_REASONS } from '#engine/index.js';
 import { DECISION_ARM_DEFAULT } from '#surfaces/core/terminal-window/index.js';
@@ -50,6 +50,20 @@ it('a held ticket is named from the beat after the first refusal, and only when 
   // Every reason the service knows is decided here, so a new one is named only on purpose.
   const all = watch(WORK_PERMIT_HOLD_REASONS.map(id => row(id)), async reason => { throw ErrorRegistry.createError('WORK_PERMIT_HOLD', { params: { reason } }); }), silent = ['no-permit', 'limit', 'grant-invalid', 'off', 'target', 'policy', 'job-stopped', 'ended', 'rule-changed', 'rule', 'unreadable'];
   await all.tick(); await all.tick(); expect(all.waits.map(said => (said as string[])[2])).toEqual(WORK_PERMIT_HOLD_REASONS.filter(reason => !silent.includes(reason)));
+});
+it('what waits for the person is said once per state, several new ones as one line, and a service that is away or a job without a queue says nothing', async () => {
+  const said: unknown[] = [], part = (taskId: string, commandId: string | null) => ({ scopeId: 's', runId: 'r', taskId, commandId, reason: commandId ? null : 'limit' }); let rows = [part('a', null), part('b', 'ticket')], queued = true, away = false;
+  const read = vi.fn(async () => { if (away) throw ErrorRegistry.createError('LOCAL_RUNTIME_UNAVAILABLE'); return rows; }), tick = waitingDeliveriesNotice({ queued: async () => queued, read, text: item => `line ${item.taskId}`, many: count => `${count} wait` }, (text, about, ticket) => { said.push([text, about?.taskId, ticket]); });
+  await tick(); await tick(); expect(said).toEqual([['line a', 'a', null], ['line b', 'b', 'ticket']]);
+  away = true; await tick(); away = false; rows = [part('a', 'ticket-a')]; await tick(); expect(said.slice(2)).toEqual([['line a', 'a', 'ticket-a']]); // its state changed
+  rows = ['c', 'd', 'e', 'f'].map(id => part(id, null)); await tick(); await tick(); expect(said.slice(3)).toEqual([['4 wait', undefined, undefined]]);
+  queued = false; read.mockClear(); await tick(); expect(read).not.toHaveBeenCalled();
+});
+it('a job without a permit asks the service only for its open ticket and only where a queue is used; without an answer the card opens as before', async () => {
+  const part = { scopeId: 's', runId: 'r', taskId: 't' }, never = async () => { throw new Error('must not run'); }, client = (queued: boolean, call: () => Promise<unknown>) => deliveryAskClient({ carriesPermit: async () => false, queued: async () => queued, interactive: async () => {}, direct: never, call });
+  const plain = { state: 'asked', asked: { ...part, reason: null, commandId: null, permit: false } };
+  expect(await client(true, async () => ({ state: 'asked', reason: null, commandId: 'open-ticket' }))(part, 'person')).toMatchObject({ asked: { commandId: 'open-ticket', permit: false } });
+  expect(await client(true, async () => { throw ErrorRegistry.createError('LOCAL_RUNTIME_UNAVAILABLE'); })(part, 'offer')).toMatchObject(plain); expect(await client(false, never)(part, 'person')).toMatchObject(plain);
 });
 it.each([['en', 'every further delivery of job run-1 asks you'], ['tr', 'run-1 işinin bundan sonraki her teslimi size sorulur']] as const)('deckent permit withdraw takes one job\'s permit back at a terminal only (%s)', async (lang, text) => {
   const root = mkdtempSync(join(tmpdir(), 'deckent-permit-cli-')); roots.push(root); mkdirSync(join(root, '.deckent')); writeFileSync(join(root, '.deckent', 'config.json'), '{}');
@@ -148,10 +162,10 @@ async function openCard(ticket: boolean, decline: () => Promise<'dropped' | 'non
     state: 'awaiting-confirmation', outcome: null, revision: 0, observedAt: 0, freshness: 'last-known', position: 1, nextAction: 'confirm-batch', responsibility: 'service', basis: null, verification: null, evidenceRefs: [] });
   port.queue = { reattempt: async () => false, prepareCurrent: async () => view, inspect: async () => view, confirm: async () => { throw new Error('unused'); } } as never; if (!ticket) delete port.queue; change(recorded);
   const ledger = { scopeId: 's', workerHeartbeatMs: 60_000, listRunIds: async () => ['r'], inspectRun: async () => awaiting(), listWorkers: async () => ({ schemaVersion: 1, scopeId: 's', sources: [] }), listApprovalPage: async () => ({ items: [], nextAfter: null }) };
-  let beat: (text: string, part: object, ticket: string) => void = () => {};
+  let beat: (text: string, part: object, ticket: string | null) => void = () => {};
   const shown = mountWorkline({ labels, ledger, pollMs: 25, maxTrackedRuns: 4, delivery: { port, confirmTimeoutMs: 60_000 }, decisionArmMs, permitDelivered: (listener: typeof beat) => { beat = listener; return () => {}; } } as never, 160, { rows: 48 });
   shown.stdin.write('/deliver\r'); await until(() => shown.stdout.frame.includes(title) && !shown.stdout.frame.includes(labels.delivery.loading), 'card'); await until(() => shown.stdout.frame.includes(step), 'its step');
-  return { ...shown, view, /** What the watch says when this ticket of the card's part waits. */ waits: (id = 'ticket', taskId = 'task', text = 'WAITS-LINE') => beat(text, { scopeId: 's', runId: 'r', taskId }, id) };
+  return { ...shown, view, /** What the watch says when this ticket of the card's part waits. */ waits: (id: string | null = 'ticket', taskId = 'task', text = 'WAITS-LINE') => beat(text, { scopeId: 's', runId: 'r', taskId }, id) };
 }
 it.each([['its ticket', true], ['its preview', false]] as const)('closing the terminal while a part\'s card stands on %s is a no to that part, sent once', async (_step, ticket) => {
   let sent = 0; const shown = await openCard(ticket, async () => { sent++; return 'dropped'; });
@@ -212,11 +226,15 @@ it('r there opens the current card with the usual quiet time, and a no on it is 
     await settle(DECISION_ARM_DEFAULT + 100); shown.stdin.write('n'); await until(() => noes === 1, 'the no');
   } finally { shown.instance.unmount(); }
 });
-it.each([['r', true], ['\u001b', true], ['r', false]] as const)('a card the queue refuses gives the current one (%j, after a yes: %j); closing it is no answer', async (key, yes) => {
+it('a ready part without a ticket is said where no card of it stands; the open card stays the current one', async () => {
+  const shown = await openCard(false, async () => 'dropped');
+  try { shown.waits(null); shown.waits(null, 'other', 'OTHER-LINE'); await until(() => shown.stdout.text.includes('OTHER-LINE'), 'the other part'); await settle(80); expect(lines(shown)).toBe(0); expect(bare(shown.stdout.frame)).not.toContain(bare(NOW)); } finally { shown.instance.unmount(); }
+});
+it.each([['r', true, 'QUEUE_CONFLICT', true], ['\u001b', true, 'QUEUE_CONFLICT', true], ['r', false, 'QUEUE_CONFLICT', true], ['r', true, 'QUEUE_TARGET_BUSY', true], ['r', true, 'QUEUE_CONFIRMATION_REQUIRED', true], ['r', true, 'QUEUE_CONFLICT', false]] as const)('a card the queue refuses gives the current one (%j, after a yes: %j, %s, job with a permit: %j); closing it is no answer', async (key, yes, code, permit) => {
   const noes: string[] = []; let current = 'ticket';
   const shown = await openCard(true, async () => { noes.push(current); return 'dropped'; }, f => { const { ask } = f.port, queue = f.port.queue as unknown as { inspect(scope: string, id: string): Promise<object>; confirm: unknown }, { inspect } = queue;
     f.port.ask = async (...args) => { const answer = await ask(...args) as { asked: object }; return { ...answer, asked: { ...answer.asked, commandId: current } } as never; };
-    queue.inspect = async (scope, id) => ({ ...await inspect(scope, id), commandId: id }); queue.confirm = async (_scope: string, _id: string, ask: (view: unknown, summaries: unknown[]) => Promise<boolean>) => { if (yes) await ask(consentOf(), []); current = 'ticket-2'; throw ErrorRegistry.createError('QUEUE_CONFLICT'); }; });
+    queue.inspect = async (scope, id) => ({ ...await inspect(scope, id), commandId: id }); queue.confirm = async (_scope: string, _id: string, ask: (view: unknown, summaries: unknown[]) => Promise<boolean>) => { if (yes) await ask(consentOf(), []); current = 'ticket-2'; throw ErrorRegistry.createError(code); }; }, { permit });
   try {
     await settle(40); shown.stdin.write('y'); if (yes) { await until(() => shown.stdout.frame.includes('c'.repeat(20)), 'the exact card'); await settle(40); shown.stdin.write('y'); }
     await until(() => bare(shown.stdout.frame).includes(bare('The queue did not take this card')), 'the refusal'); expect(bare(shown.stdout.frame).includes(bare('This yes does not count'))).toBe(yes); expect(shown.stdout.frame).not.toContain('Confirm exact batch'); expect(shown.stdout.frame).not.toContain('Awaiting human confirmation'); expect(shown.stdout.frame).toContain('r: refresh queue');

@@ -3,7 +3,7 @@ import type { TargetQueueRecord } from '#domain/index.js';
 import { SqliteTargetQueue, captureLocalInteractiveTerminal, localPrincipalChannel, withLocalPrincipalChannel, readLocalOsIdentity, type LocalPeerIdentity, SqliteAuditStore, openSqliteLedgerReadOnly } from '#adapters/index.js';
 import { createTargetQueueService, selectQueueActor, recordTargetBatchDecision, type BatchPeer, type TargetBatch } from '#engine/index.js';
 import { loadComposedConfig } from '#composition/core/root/index.js';
-import { queueDeliveredUnderPermit, queueWorkPermit } from './queue-permit.js';
+import { pendingTickets, queueDeliveredUnderPermit, queueWaiting, queueWorkPermit } from './queue-permit.js';
 import { queueEffects, queuePreparation, queueReattempt, queueRunDelivery } from './queue-prepare.js';
 import { withQueueContext, type QueueContext } from './queue-context.js';
 export async function createTargetQueueHost(root: string, instanceId: string, options: ConfigLoadOptions) {
@@ -15,17 +15,14 @@ export async function createTargetQueueHost(root: string, instanceId: string, op
     const db = openSqliteLedgerReadOnly(path, config.storage.sqlite);
     try { return work(new SqliteTargetQueue(db)); } finally { db.close(); }
   };
-  const snapshot = () => read(queue => { const records: TargetQueueRecord[] = [];
-      let after: { key: string; ordinal: number } | null = null;
-      for (;;) { const page = queue.pending(config.targetQueue.capacity, after); records.push(...page); const last = page.at(-1); if (!last || page.length < config.targetQueue.capacity) return records;
-        after = { key: last.key, ordinal: last.ordinal }; } }, [] as TargetQueueRecord[]);
+  const snapshot = () => read(queue => pendingTickets(queue, config.targetQueue.capacity), [] as readonly TargetQueueRecord[]);
   return createTargetQueueService<QueueContext, LocalPeerIdentity>({ instanceId, config, snapshot, reattempts: () => read(queue => queue.reattemptable(Date.now() - config.targetQueue.reattemptWindowMs, config.targetQueue.capacity), []),
     intents: () => read(queue => queue.intentRuns(config.targetQueue.capacity), []), deliver: (c, ref) => queueRunDelivery(root, c, options, ref),
     withActor: (record, work) => withLocalPrincipalChannel(selectQueueActor(record, channel => withLocalPrincipalChannel(channel, readLocalOsIdentity)), work),
     // A scope without a peer is the service's own queue pass: it creates no identity, and nothing below it a project folder that moved away.
     withScope: (scopeId, peer, readOnly, work) => peer ? withQueueContext(root, scopeId, options, peer, readOnly, work)
       : withBackgroundWrites(root, () => withQueueContext(root, scopeId, options, peer, readOnly, work, 'require')),
-    effects: queueEffects, permit: async c => queueWorkPermit(root, c, options), permitted: queueDeliveredUnderPermit, preparation: c => queuePreparation(root, c, options), captureProcess: captureLocalInteractiveTerminal,
+    effects: queueEffects, permit: async c => queueWorkPermit(root, c, options), waiting: (scopeId, peer) => queueWaiting(root, scopeId, options, peer), permitted: queueDeliveredUnderPermit, preparation: c => queuePreparation(root, c, options), captureProcess: captureLocalInteractiveTerminal,
     reattempt: (c, record, act) => queueReattempt(root, c, options, record, act),
     isMcp: () => localPrincipalChannel() === 'mcp',
     async record(peer: BatchPeer, digest: string, operation: TargetBatch['operation'], answer: 'allow' | 'decline') {

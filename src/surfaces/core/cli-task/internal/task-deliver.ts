@@ -280,7 +280,9 @@ async function deliverByQueue(queue: NonNullable<TerminalDeliveryPort['queue']>,
   const { locale, print, active } = io, { scopeId } = preview.target, commandId = `cli-queue-${randomUUID()}`;
   print(t('cli.task.deliver.queueCommand', { scope: scopeId, command: commandId }, locale));
   const expected = { identity: preview.identity, target: preview.queueTarget!, reattempt: Boolean(preview.reattempt) };
-  return confirmTicket(queue, scopeId, await queue.prepareCurrent(preview.target, commandId, { expected, active }), io, declined, expected);
+  const ticket = await queue.prepareCurrent(preview.target, commandId, { expected, active });
+  if (ticket.commandId !== commandId) print(t('cli.task.deliver.queueCommand', { scope: scopeId, command: ticket.commandId }, locale)); // the delivery already had this open ticket
+  return confirmTicket(queue, scopeId, ticket, io, declined, expected);
 }
 /** One ticket's status and its exact batch cards; the service already prepared it (a job with a permit) or this person just did. */
 async function confirmTicket(queue: NonNullable<TerminalDeliveryPort['queue']>, scopeId: string, view: TargetQueueView, { locale, ask, print }: TaskDeliveryIo, declined?: (card: boolean) => Promise<boolean>, expected?: Parameters<typeof ticketOf>[2]) {
@@ -293,7 +295,7 @@ async function confirmTicket(queue: NonNullable<TerminalDeliveryPort['queue']>, 
   try { execution = await queue.confirm(scopeId, view.commandId, async (consent, summaries) => { const yes = await ask(queueConsentCard(consent, locale, summaries)) === 'yes'; answer = yes; return yes; }); }
   catch (error) {
     if (answer === false && declined) { await declined(true); return 1 as const; }
-    if (declined && isCodedError(error, 'QUEUE_CONFLICT')) print([...answer ? [t('terminal.permit.yesLost', {}, locale)] : [], t('cli.permit.stale', {}, locale)].join(' '));
+    if (['QUEUE_CONFLICT', 'QUEUE_TARGET_BUSY', 'QUEUE_CONFIRMATION_REQUIRED'].some(code => isCodedError(error, code))) print([...answer ? [t('terminal.permit.yesLost', {}, locale)] : [], t('cli.permit.stale', {}, locale)].join(' '));
     throw error;
   }
   print(renderQueueExecution(execution, locale));
