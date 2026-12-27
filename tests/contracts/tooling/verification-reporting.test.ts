@@ -67,6 +67,10 @@ it('keeps both required checks and lint, and gates the shard matrix and all aggr
   for (const step of steps) expect(step.startsWith("if: needs.classify.outputs.mode == 'full'\n")).toBe(true);
 });
 
+it('ends a silent git transfer on every job so checkout can try it again', () => {
+  expect(workflow.slice(0, workflow.indexOf('\njobs:\n'))).toMatch(/^env:\n(?: {2}.*\n)* {2}GIT_HTTP_LOW_SPEED_LIMIT: '1000'\n {2}GIT_HTTP_LOW_SPEED_TIME: '30'$/mu);
+});
+
 it('checks out one commit where no history is read and requires the history case in lint, which keeps the full history', () => {
   for (const name of ['prepare', 'tests', 'journey', 'desktop']) expect(job(name), name).not.toContain('fetch-depth');
   expect(job('tests')).toContain('DECKENT_TEST_GIT_HISTORY: delegated\n');
