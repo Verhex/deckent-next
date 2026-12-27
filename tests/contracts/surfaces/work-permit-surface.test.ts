@@ -22,8 +22,8 @@ afterEach(() => { clearConfigCache(); for (const root of roots.splice(0)) rmSync
 const row = (commandId: string, over: object = {}) => ({ commandId, revision: 4, state: 'awaiting-confirmation', operation: 'delivery', delegation: { runId: 'r' }, identity: { runId: 'r', taskId: commandId }, target: { kind: 'git-ref', id: 'refs/heads/x' }, ...over });
 function watch(rows: ReturnType<typeof row>[], deliver: (id: string) => Promise<unknown>, armed = true) {
   const list = vi.fn(async () => ({ schemaVersion: 1, records: rows })), enabled = vi.fn(async () => true), said: string[] = [];
-  const value = permitDeliveryWatch({ scopeId: 's', pageSize: 50, armed, enabled, failed: error => `failed ${(error as { code: string }).code}`, list: list as never, deliver: (query => deliver(query.commandId)) as never, delivered: item => `delivered ${item.commandId}` });
-  value.subscribe(text => { if (text !== null) said.push(text); }); return { ...value, list, enabled, said };
+  const value = permitDeliveryWatch({ scopeId: 's', pageSize: 50, armed, enabled, failed: error => `failed ${(error as { code: string }).code}`, list: list as never, deliver: (query => deliver(query.commandId)) as never, delivered: item => `delivered ${item.commandId}`, waiting: item => `waits ${item.commandId}` });
+  const waits: unknown[] = []; value.subscribe((text, part, ticket) => { if (ticket) waits.push([text, part, ticket]); else if (text !== null) said.push(text); }); return { ...value, list, enabled, said, waits };
 }
 
 it('the open terminal asks only for waiting service tickets, says each delivery once, and tries a held one again after a growing pause', async () => {
@@ -42,6 +42,10 @@ it('the open terminal asks only for waiting service tickets, says each delivery 
   const turn = watch([row('ok')], async () => { throw ErrorRegistry.createError('QUEUE_TARGET_BUSY'); }); await turn.tick(); expect(turn.said).toEqual([]); // another ticket's turn is no failure
 });
 
+it('a held ticket of this person is named from the beat after the first refusal; another person\'s, and one without a permit, never', async () => {
+  const reasons: Record<string, string> = { mine: 'refused', other: 'grant-invalid', none: 'no-permit' }, f = watch(Object.keys(reasons).map(id => row(id)), async id => { throw ErrorRegistry.createError('WORK_PERMIT_HOLD', { params: { reason: reasons[id]! } }); });
+  await f.tick(); expect(f.waits).toEqual([]); await f.tick(); expect(f.waits).toEqual([['waits mine', { runId: 'r', taskId: 'mine' }, 'mine']]);
+});
 it.each([['en', 'every further delivery of job run-1 asks you'], ['tr', 'run-1 işinin bundan sonraki her teslimi size sorulur']] as const)('deckent permit withdraw takes one job\'s permit back at a terminal only (%s)', async (lang, text) => {
   const root = mkdtempSync(join(tmpdir(), 'deckent-permit-cli-')); roots.push(root); mkdirSync(join(root, '.deckent')); writeFileSync(join(root, '.deckent', 'config.json'), '{}');
   const withdrawWorkPermit = vi.fn(async () => {}); let out = '', err = '';
@@ -96,7 +100,7 @@ it('the window\'s own yes answers the port\'s card only while both say the same 
 
 const title = 'Delivery · ORDER-TASK';
 /** The real terminal with one finished part of a job with a permit; its card opens with /deliver, on the part's ticket when it has one. */
-async function openCard(ticket: boolean, decline: () => Promise<'dropped' | 'none' | 'started'>, change: (recorded: ReturnType<typeof recordingPort>) => void = () => {}, asked: object = {}) {
+async function openCard(ticket: boolean, decline: () => Promise<'dropped' | 'none' | 'started'>, change: (recorded: ReturnType<typeof recordingPort>) => void = () => {}, asked: object = {}, step = ticket ? 'Awaiting human confirmation' : 'note.txt') {
   const recorded = recordingPort({ targets: ['refs/heads/x'] }), { port } = recorded, labels = { ...WORKLINE_TEST_LABELS, windows: SLASH_WINDOW_TEST_LABELS, work: workSurfaceLabels('en'), delivery: deliveryWindowLabels('en') };
   port.ask = async ({ scopeId, runId, taskId }) => ({ state: 'asked', asked: { scopeId, runId, taskId, reason: null, commandId: ticket ? 'ticket' : null, permit: true, ...asked } }) as never;
   port.decline = decline;
@@ -104,9 +108,10 @@ async function openCard(ticket: boolean, decline: () => Promise<'dropped' | 'non
     state: 'awaiting-confirmation', outcome: null, revision: 0, observedAt: 0, freshness: 'last-known', position: 1, nextAction: 'confirm-batch', responsibility: 'service', basis: null, verification: null, evidenceRefs: [] });
   port.queue = { reattempt: async () => false, prepareCurrent: async () => view, inspect: async () => view, confirm: async () => { throw new Error('unused'); } } as never; if (!ticket) delete port.queue; change(recorded);
   const ledger = { scopeId: 's', workerHeartbeatMs: 60_000, listRunIds: async () => ['r'], inspectRun: async () => awaiting(), listWorkers: async () => ({ schemaVersion: 1, scopeId: 's', sources: [] }), listApprovalPage: async () => ({ items: [], nextAfter: null }) };
-  const shown = mountWorkline({ labels, ledger, pollMs: 25, maxTrackedRuns: 4, delivery: { port, confirmTimeoutMs: 60_000 } } as never, 160, { rows: 48 });
-  shown.stdin.write('/deliver\r'); await until(() => shown.stdout.frame.includes(title) && !shown.stdout.frame.includes(labels.delivery.loading), 'card'); await until(() => shown.stdout.frame.includes(ticket ? 'Awaiting human confirmation' : 'note.txt'), 'its step');
-  return shown;
+  let beat: (text: string, part: object, ticket: string) => void = () => {};
+  const shown = mountWorkline({ labels, ledger, pollMs: 25, maxTrackedRuns: 4, delivery: { port, confirmTimeoutMs: 60_000 }, permitDelivered: (listener: typeof beat) => { beat = listener; return () => {}; } } as never, 160, { rows: 48 });
+  shown.stdin.write('/deliver\r'); await until(() => shown.stdout.frame.includes(title) && !shown.stdout.frame.includes(labels.delivery.loading), 'card'); await until(() => shown.stdout.frame.includes(step), 'its step');
+  return { ...shown, view, /** What the watch says when this ticket of the card's part waits. */ waits: (id = 'ticket', taskId = 'task', text = 'WAITS-LINE') => beat(text, { scopeId: 's', runId: 'r', taskId }, id) };
 }
 it.each([['its ticket', true], ['its preview', false]] as const)('closing the terminal while a part\'s card stands on %s is a no to that part, sent once', async (_step, ticket) => {
   let sent = 0; const shown = await openCard(ticket, async () => { sent++; return 'dropped'; });
@@ -134,8 +139,32 @@ it('the card of a ticket says it from the service\'s current answer, and a part 
     items: [{ commandId: 'ticket', from: 'a'.repeat(40), to: 'b'.repeat(40), candidateDigest: 'c'.repeat(64), verificationReceipt: 'e'.repeat(64), changes: ['note.txt'], ...(carries ? { carries } : {}) }] }), answers: boolean[] = [];
   const shown = await openCard(true, async () => 'none', f => { (f.port.queue as { confirm: unknown }).confirm = async (_scope: string, _id: string, ask: (view: unknown, summaries: unknown[]) => Promise<boolean>) => { for (const carries of [undefined, refused, undefined]) answers.push(await ask(consent(carries), [])); return { settledPrefix: 0, items: [] }; }; }, { carries: refused });
   const card = (named: boolean) => until(() => shown.stdout.frame.includes('c'.repeat(20)) && bare(shown.stdout.frame).includes(warning) === named, `card, named: ${named}`);
-  try { expect(bare(shown.stdout.frame)).not.toContain(warning); await settle(40); shown.stdin.write('y');
+  try { expect(bare(shown.stdout.frame)).toContain(warning); await settle(40); shown.stdin.write('y'); // BeUser R3 finding 6: the first card says it too
     for (const named of [false, true, false]) { await card(named); await settle(40); shown.stdin.write('y'); } await until(() => answers.length === 3, 'three answers'); expect(answers).toEqual([true, true, true]); } finally { shown.instance.unmount(); }
+});
+// BeUser R3 (2026-12-26): a question nobody can see, and a card that cannot be answered.
+const lines = (shown: Awaited<ReturnType<typeof openCard>>) => shown.stdout.text.split('WAITS-LINE').length - 1;
+it('a part that waits without a card in this terminal is said once; one whose card stands here is not', async () => {
+  const shown = await openCard(true, async () => 'dropped');
+  try { shown.waits('ticket', 'task', 'CARD-HERE'); shown.waits('other-ticket', 'other'); await until(() => lines(shown) > 0, 'the line'); shown.waits('other-ticket', 'other', 'SAID-AGAIN'); await settle(80);
+    expect(shown.stdout.text).not.toMatch(/CARD-HERE|SAID-AGAIN/u); expect(shown.stdout.frame).toContain(title); } finally { shown.instance.unmount(); }
+});
+it('a card opened while its ticket was still being checked becomes answerable by itself; closed before that, the part is named', async () => {
+  let ready = false; const open = () => openCard(true, async () => 'dropped', f => { const queue = f.port.queue as unknown as { inspect(): Promise<object> }, { inspect } = queue; queue.inspect = async () => ({ ...await inspect(), ...(ready ? {} : { state: 'verifying', nextAction: 'wait-service' }) }); }, {}, 'Verifying candidate');
+  const shown = await open(); try { expect(shown.stdout.frame).not.toContain('Awaiting human confirmation'); ready = true; shown.waits(); await until(() => shown.stdout.frame.includes('Awaiting human confirmation'), 'the current state'); expect(lines(shown)).toBe(0); } finally { shown.instance.unmount(); }
+  ready = false; const closed = await open(); try { await settle(40); closed.stdin.write('n'); await until(() => !closed.stdout.frame.includes('r: refresh'), 'closed'); ready = true; closed.waits(); await until(() => lines(closed) > 0, 'the line'); } finally { closed.instance.unmount(); }
+});
+it.each(['r', '\u001b'])('a yes on a card that is no longer current says so and gives the current one (%j); closing it is no answer', async key => {
+  const noes: string[] = []; let current = 'ticket';
+  const shown = await openCard(true, async () => { noes.push(current); return 'dropped'; }, f => { const { ask } = f.port, queue = f.port.queue as unknown as { inspect(scope: string, id: string): Promise<object>; confirm: unknown }, { inspect } = queue;
+    f.port.ask = async (...args) => { const answer = await ask(...args) as { asked: object }; return { ...answer, asked: { ...answer.asked, commandId: current } } as never; };
+    queue.inspect = async (scope, id) => ({ ...await inspect(scope, id), commandId: id }); queue.confirm = async () => { current = 'ticket-2'; throw ErrorRegistry.createError('QUEUE_CONFLICT'); }; });
+  try {
+    await settle(40); shown.stdin.write('y'); await until(() => bare(shown.stdout.frame).includes(bare('That card was no longer current')), 'the stale line'); expect(shown.stdout.frame).not.toContain('Confirm exact batch'); expect(shown.stdout.frame).not.toContain('Awaiting human confirmation'); expect(shown.stdout.frame).toContain('r: refresh queue');
+    await settle(40); shown.stdin.write(key); if (key === 'r') { await until(() => shown.stdout.frame.includes('ticket-2'), 'the current card'); expect(shown.stdout.frame).toContain('Awaiting human confirmation'); }
+    else { await until(() => !shown.stdout.frame.includes('r: refresh queue'), 'closed'); shown.waits('ticket-2'); await until(() => lines(shown) > 0, 'the line'); }
+    expect(noes).toEqual([]);
+  } finally { shown.instance.unmount(); }
 });
 it('a service that takes the closing terminal\'s no and never answers does not hold the terminal', async () => {
   let bound: AbortSignal | undefined; const client = deliveryAskClient({ carriesPermit: async () => true, interactive: async () => {}, direct: async () => null, call: async (_operation, _input, _delivery, signal) => {

@@ -293,6 +293,7 @@ async function confirmTicket(queue: NonNullable<TerminalDeliveryPort['queue']>, 
   try { execution = await queue.confirm(scopeId, view.commandId, async (consent, summaries) => { const yes = await ask(queueConsentCard(consent, locale, summaries)) === 'yes'; no = !yes; return yes; }); }
   catch (error) {
     if (no && declined) { await declined(true); return 1 as const; }
+    if (declined && isCodedError(error, 'QUEUE_CONFLICT')) print(t('cli.permit.stale', {}, locale));
     throw error;
   }
   print(renderQueueExecution(execution, locale));
