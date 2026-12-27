@@ -1,8 +1,8 @@
 import { constants, type BigIntStats } from 'node:fs';
-import { open, lstat } from 'node:fs/promises';
-import { createHmac, randomBytes } from 'node:crypto';
+import { open, lstat, mkdir, rename, rm } from 'node:fs/promises';
+import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { join } from 'node:path';
-import { ErrorRegistry, inspectProductDirectory, prepareProductDirectory, createHmacIntegrity, PrivateFileError, privateFile, sha256, withConfigWriteLock,
+import { ErrorRegistry, inspectProductDirectory, prepareProductDirectory, createHmacIntegrity, PrivateFileError, privateDirectory, privateFile, PERMIT_EPOCH_DIRECTORY, productResourcePath, sha256, withConfigWriteLock,
   type ProductLayout } from '#platform/index.js';
 
 /** Every local key is 256 bit (32 bytes): a versioned cryptographic invariant, not an operational limit or configuration. */
@@ -31,6 +31,54 @@ export async function localPrefixCacheSalt(layout: ProductLayout, scopeId: strin
 /** Creates the salt secret when absent (init); an existing one is only checked. */
 export async function ensureLocalPrefixCacheSaltKey(layout: ProductLayout): Promise<void> {
   await withLocalKey(layout, PREFIX_CACHE_SALT_KEY_FILE, true, 'PREFIX_CACHE_SALT_UNAVAILABLE', () => undefined);
+}
+
+/** The permit epoch: random bytes in their own folder, in no backup set, replaced by every restore and by `init identity --keep|--new`. No configured key file can have this
+ * place: `approvals.keyFile` is one name without a folder and never starts with a dot, and the layout refuses a resource in it. A standing start limit and a job's delivery permit are sealed with its digest and work
+ * only while it is still this one, so a restored ledger brings none of them back to life. A service restart never changes it. */
+export { PERMIT_EPOCH_DIRECTORY };
+export const PERMIT_EPOCH_FILE = 'epoch.key';
+/** Its digest, or null when there is none that can be read: then no permit works. `create` (a person's limit or a job's permit is being made) writes the first one. */
+export async function localPermitEpoch(layout: ProductLayout, create = false): Promise<string | null> {
+  const read = async () => withPrivateKeyFile(await permitEpochDirectory(await inspectProductDirectory(layout, 'approvals'), false), PERMIT_EPOCH_FILE, false,
+    material => createHmac('sha256', material).update('permit-epoch:1').digest('hex'));
+  const found = await read().catch(() => null); if (found || !create) return found;
+  try {
+    const directory = await permitEpochDirectory(await prepareProductDirectory(layout, 'approvals'), true), path = join(directory, PERMIT_EPOCH_FILE);
+    // Two first makers meet at the lock and the second one reads the first one's; one that is there but unsafe is never replaced here.
+    await withConfigWriteLock(path, async () => { if (!await lstat(path).catch(absent)) await publishPermitEpoch(directory); });
+    return await read();
+  } catch { throw ErrorRegistry.createError('INTEGRITY_KEY_UNAVAILABLE'); }
+}
+/** Temporary names beside a key, `.<file>.restore-<uuid>`: a restore removes what an interrupted one left. */
+export const KEY_TEMP_INFIX = '.restore-';
+const absent = (error: unknown) => { if (['ENOENT', 'MANAGED_FILE_MISSING'].includes(String((error as { code?: unknown } | null)?.code))) return null; throw error; };
+async function syncDirectory(path: string): Promise<void> {
+  const handle = await open(path, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+  try { await handle.sync(); } finally { await handle.close(); }
+}
+/** The epoch's folder: a real one of this user that nobody else can open, never a link. */
+async function permitEpochDirectory(approvals: string, create: boolean): Promise<string> {
+  const path = join(approvals, PERMIT_EPOCH_DIRECTORY);
+  if (create) await mkdir(path, { mode: 0o700 }).then(() => syncDirectory(approvals), (error: NodeJS.ErrnoException) => { if (error.code !== 'EEXIST') throw error; });
+  if (!await privateDirectory(path)) throw new PrivateFileError('unsafe');
+  return path;
+}
+/** Written whole under a temporary name, then renamed: an interrupted write never leaves a part of an epoch under its name. */
+async function publishPermitEpoch(directory: string): Promise<void> {
+  const temp = join(directory, `.${PERMIT_EPOCH_FILE}${KEY_TEMP_INFIX}${randomUUID()}`), handle = await open(temp, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+  try {
+    try { await handle.writeFile(randomBytes(KEY_LENGTH)); await handle.chmod(0o600); await handle.sync(); } finally { await handle.close(); }
+    await rename(temp, join(directory, PERMIT_EPOCH_FILE));
+  } catch (error) { await rm(temp, { force: true }).catch(() => undefined); throw error; }
+  await syncDirectory(directory);
+}
+/** Puts a new epoch in place at once; the replaced one is not kept. Every limit and job permit given before is over. Any failure is the caller's: it must not go on. */
+export async function replacePermitEpoch(approvals: string): Promise<void> { await publishPermitEpoch(await permitEpochDirectory(approvals, true)); }
+/** The same for an installation whose identity a person or the policy settles in its folder. False = it has no epoch, so nothing here works anyway and none is made. */
+export async function renewLocalPermitEpoch(layout: ProductLayout): Promise<boolean> {
+  if (!await lstat(join(productResourcePath(layout, 'approvals'), PERMIT_EPOCH_DIRECTORY, PERMIT_EPOCH_FILE)).catch(absent)) return false;
+  await replacePermitEpoch(await inspectProductDirectory(layout, 'approvals')); return true;
 }
 
 async function withLocalKey<T>(layout: ProductLayout, filename: string, create: boolean, failure: 'INTEGRITY_KEY_UNAVAILABLE' | 'PREFIX_CACHE_SALT_UNAVAILABLE',

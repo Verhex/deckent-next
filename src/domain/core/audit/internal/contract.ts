@@ -42,9 +42,11 @@ export const auditSummaryVersion = (summary: Readonly<{ kind: string; folders?: 
  * unconfirmed worker check. Every other event keeps v1/v2 byte for byte; an older auditor (v1/v2 only) refuses a v3 record as an integrity
  * failure, never a skip or a pass, so verifying such a chain needs this auditor or newer (known limit). */
 export const AUDIT_RUN_DECISION_SCHEMA_VERSION = 3;
-type VersionedSubject = Readonly<{ kind: string; summary?: Readonly<{ kind: string; folders?: unknown }>; attemptId?: unknown; requiredAssurance?: unknown; evidence?: unknown }>;
+/** The start limit that names its folders and the permit epoch it was drawn in; one without them is version 1, stays readable and starts nothing. */
+export const AUDIT_PERMIT_BOUNDS_SCHEMA_VERSION = 4;
+type VersionedSubject = Readonly<{ kind: string; epoch?: unknown; folders?: unknown; summary?: Readonly<{ kind: string; folders?: unknown }>; attemptId?: unknown; requiredAssurance?: unknown; evidence?: unknown }>;
 /** The version an event with this subject is written as, chosen by its content. */
-export const auditEventVersion = (subject: VersionedSubject): 1 | 2 | 3 => subject.kind === 'run-lifecycle'
+export const auditEventVersion = (subject: VersionedSubject): 1 | 2 | 3 | 4 => subject.kind === 'work-permit-granted' && (subject.epoch !== undefined || subject.folders !== undefined) ? AUDIT_PERMIT_BOUNDS_SCHEMA_VERSION : subject.kind === 'run-lifecycle'
   && (subject.attemptId !== undefined || subject.requiredAssurance !== undefined || subject.evidence === 'worker-check-unknown') ? AUDIT_RUN_DECISION_SCHEMA_VERSION : auditSummaryVersion(subject.summary);
 export const AUDIT_SHELL_HEAD_MAX_CHARS = 200;
 /** FA-TRACKED-WARN: the most workspace-relative paths one `tracked-files-changed` list names (its count is always the full number). */
@@ -475,7 +477,10 @@ export const auditSubjectSchema = z.union([governedAuditSubjectSchema,
     grantedBy: auditPrincipalSchema.unwrap().extend({ id: identitySchema }).strict().readonly(), get witness() { return z.literal('interactive-terminal'); },
     /** The most a job's own delivery permit may say while its start came from this limit. */
     delivery: z.strictObject({ target: identitySchema, workClasses: z.array(identitySchema).min(1).max(16).readonly(), maxFiles: counterSchema.positive(), maxLines: counterSchema.positive(), maxBytes: counterSchema.positive(),
-      reattempts: counterSchema, /** Always-ask patterns of the installation beside the shipped places, as counted on the card; `ruleDigest` binds the lists. */ addedPlaces: counterSchema.positive().optional(), ruleDigest: digest }).readonly().optional() }),
+      reattempts: counterSchema, /** Always-ask patterns of the installation beside the shipped places, as counted on the card; `ruleDigest` binds the lists. */ addedPlaces: counterSchema.positive().optional(), ruleDigest: digest }).readonly().optional(),
+    /** Version 4, both or neither. The installation's permit epoch at the drawing; a restore from a backup ends it. */ epoch: digest.optional(),
+    /** The only folders its jobs may name and deliver to, from the project root; `matcher` names the rule: everything below the folder, segment by segment, letter for letter. */
+    folders: z.strictObject({ matcher: z.literal(1), paths: z.array(identitySchema).min(1).max(64).readonly() }).readonly().optional() }),
   /** Owner 373: a person took a Run's work permit back (or never let it start); every later delivery of that Run asks. Owner 375: `permitId` = the standing limit itself. Exactly one. Never undone. */
   z.strictObject({ get kind() { return z.literal('work-permit-withdrawn'); }, runId: identitySchema.optional(), permitId: digest.optional() }),
   /** Owner 373: the person is asked about one part of a job with a work permit (written before its delivery card opens; `commandId` = the queue ticket on it) said no
@@ -497,11 +502,12 @@ export const auditSubjectSchema = z.union([governedAuditSubjectSchema,
     get skipped() { return z.array(z.strictObject({ ruleId: identitySchema, heldBy: identitySchema })).min(1).max(8).optional(); },
     get policyDigestBefore() { return digest.optional(); }, get policyDigest() { return digest.optional(); } }),
 ]);
-export const auditEventSchema = z.strictObject({ get schemaVersion() { return z.union([z.literal(AUDIT_EVENT_SCHEMA_VERSION), z.literal(AUDIT_EDIT_FOLDERS_SCHEMA_VERSION), z.literal(AUDIT_RUN_DECISION_SCHEMA_VERSION)]); },
+export const auditEventSchema = z.strictObject({ get schemaVersion() { return z.union([z.literal(AUDIT_EVENT_SCHEMA_VERSION), z.literal(AUDIT_EDIT_FOLDERS_SCHEMA_VERSION), z.literal(AUDIT_RUN_DECISION_SCHEMA_VERSION), z.literal(AUDIT_PERMIT_BOUNDS_SCHEMA_VERSION)]); },
   eventId: identitySchema, scopeId: identitySchema, principal: auditPrincipalSchema, policyRevision: identitySchema, atMs: counterSchema, subject: auditSubjectSchema })
   // REVISE 4019 e: the version names the shape, like dispatch v3: an edit summary's `folders` exactly when v2.
   .superRefine((event, context) => { if (event.subject.kind === 'work-permit-withdrawn' && (event.subject.runId === undefined) === (event.subject.permitId === undefined))
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['subject'], message: 'WORK_PERMIT_WITHDRAWN_ONE_TARGET' }); if (auditEventVersion(event.subject as VersionedSubject) !== event.schemaVersion
+    || (event.subject.kind === 'work-permit-granted' && (event.subject.epoch === undefined) !== (event.subject.folders === undefined))
     || (event.subject.kind === 'run-lifecycle' && (event.subject.requiredAssurance === undefined) !== (event.subject.metAssurance === undefined)))
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['schemaVersion'], message: 'AUDIT_EVENT_VERSION_SHAPE' }); }).readonly();
 /** The durable, sealed form: the event, its scope-local sequence and the key that sealed both (the approval MAC line). */

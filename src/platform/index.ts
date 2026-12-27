@@ -79,7 +79,7 @@ export { CORE_TURN_ASSURANCE_REFERENCE, getConfigFieldDefault, CONFIG_FIELDS, CO
 export { mergeConfigFields } from '#platform/core/config-fields/index.js';
 export type { ResourceObservationSettings } from '#platform/core/config-fields/index.js';
 export { RESOURCE_OBSERVATION_SETTINGS } from '#platform/core/config-fields/index.js';
-export { resolveProductLayout, productResourcePath, setupInitStep, productDataRootIgnorePath, PRODUCT_DATA_ROOT_IGNORE, LayoutError } from '#platform/core/host/index.js';
+export { resolveProductLayout, productResourcePath, setupInitStep, productDataRootIgnorePath, PRODUCT_DATA_ROOT_IGNORE, PERMIT_EPOCH_DIRECTORY, LayoutError } from '#platform/core/host/index.js';
 export type { ProductLayout, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ ProductLayoutInput, ProductResource } from '#platform/core/host/index.js';
 export type { SecretResolver, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ SecretResolution } from '#platform/core/config/index.js';
 export { inspectProductLayout, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ type ProductPathInspection } from '#platform/core/host/index.js';

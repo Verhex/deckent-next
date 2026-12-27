@@ -1924,6 +1924,7 @@
     },
     "src/adapters/core/installation-files": {
       "dependencies": [
+        "src/adapters/core/local-keyring",
         "src/engine/core/audit",
         "src/domain/core/primitives",
         "src/engine/core/installation",
@@ -3962,6 +3963,7 @@
     "src/adapters/core/backup-store": {
       "dependencies": [
         "src/adapters/core/installation-files",
+        "src/adapters/core/local-keyring",
         "src/adapters/core/local-runtime-socket",
         "src/domain/core/audit",
         "src/engine/core/audit",
@@ -4677,6 +4679,7 @@
     "src/engine/core/work-permit": {
       "dependencies": [
         "src/platform/core/i18n",
+        "src/platform/core/common",
         "src/engine/core/run-approval",
         "src/capabilities/core/artifacts",
         "src/domain/core/attempt",
