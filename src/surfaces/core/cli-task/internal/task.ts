@@ -347,7 +347,7 @@ export async function taskCommand(argv: readonly string[], context: TaskCommandC
     const adoptionCommandId = values.get('--adoption-command-id'), deliveryCommandId = values.get('--delivery-command-id');
     // F7-7 (A7): the person's No on the rollback card is one plain line and exit 1, as every declined card; it is not an error.
     const declined = (error: unknown): ExitCode => {
-      if (!isCodedError(error, 'DELIVERY_CONFIRMATION_DECLINED')) throw error;
+      if (!isCodedError(error, 'DELIVERY_CONFIRMATION_DECLINED') && !isCodedError(error, 'DELIVERY_CONFIRMATION_UNANSWERED')) throw error;
       emit(t('cli.task.integration.rollbackDeclined', {}, locale), { level: 'warning', ...context.stderr ? { stderr: context.stderr } : {}, ...sinks, json: false }); return EXIT_CODES.error;
     };
     if (!adoptionCommandId && deliveryCommandId) { // L1c: a working-tree delivery's files go back (the same card and authority as the delivery)

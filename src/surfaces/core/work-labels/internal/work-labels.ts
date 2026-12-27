@@ -1,5 +1,5 @@
 import { directoryPermissionCard } from '#surfaces/core/cli-human/index.js';
-import { permitBehindText, permitCarriesText, permitHeldText } from '#surfaces/core/effect-confirmation/index.js';
+import { permitBehindText, permitCarriesText, permitHeldText, permitLeftText } from '#surfaces/core/effect-confirmation/index.js';
 import { cardSummaryLabels, queueWindowLabels } from './queue-labels.js';
 import { t, type Locale } from '#platform/index.js';
 import type { WorkSurfaceLabels, LedgerCardLabels } from '#surfaces/core/terminal/index.js';
@@ -275,7 +275,7 @@ export function pickerLabels(locale: Locale): PickerLabels {
 export function deliveryWindowLabels(locale: Locale): DeliveryWindowLabels {
   return { queue: queueWindowLabels(locale), cardSummary: cardSummaryLabels(locale),
     permit: { delivering: t('terminal.permit.delivering', {}, locale), delivered: t('terminal.permit.partDelivered', {}, locale), held: reason => permitHeldText(reason, locale),
-      behind: (after, asked) => permitBehindText(after, asked, locale), carries: carries => permitCarriesText(carries, locale), no: t('terminal.permit.no', {}, locale), keys: t('terminal.permit.keys', {}, locale), declined: t('terminal.permit.declined', {}, locale), unqueued: t('terminal.permit.unqueued', {}, locale), started: t('terminal.permit.started', {}, locale), stale: t('terminal.permit.stale', {}, locale), yesLost: t('terminal.permit.yesLost', {}, locale), waitsNow: t('terminal.permit.waitsNow', {}, locale) },
+      behind: (after, asked) => permitBehindText(after, asked, locale), carries: carries => permitCarriesText(carries, locale), no: t('terminal.permit.no', {}, locale), keys: t('terminal.permit.keys', {}, locale), readyKeys: queued => queued ? t('terminal.permit.readyKeys', {}, locale) : t('terminal.permit.directKeys', {}, locale), left: (part, state) => permitLeftText(part, state, locale), declined: t('terminal.permit.declined', {}, locale), unqueued: t('terminal.permit.unqueued', {}, locale), started: t('terminal.permit.started', {}, locale), stale: t('terminal.permit.stale', {}, locale), yesLost: t('terminal.permit.yesLost', {}, locale), waitsNow: t('terminal.permit.waitsNow', {}, locale) },
     recovery: { title: t('terminal.delivery.recoveryTitle', {}, locale), keys: t('terminal.delivery.recoveryKeys', {}, locale),
       unpublished: t('cli.task.deliver.unpublished', {}, locale), pending: t('cli.task.deliver.pending', {}, locale), check: t('cli.task.deliver.check', {}, locale),
       queue: t('cli.task.deliver.reconcileQueue', {}, locale), masked: t('cli.task.deliver.reconcileMasked', {}, locale),
@@ -288,6 +288,7 @@ export function deliveryWindowLabels(locale: Locale): DeliveryWindowLabels {
     working: t('terminal.delivery.working', {}, locale), sending: t('cli.task.deliver.sending', {}, locale), previewExpired: t('terminal.delivery.previewExpired', {}, locale), cramped: t('terminal.delivery.cramped', {}, locale), crampedDelivered: t('terminal.delivery.crampedDelivered', {}, locale), brief: t('terminal.delivery.brief', {}, locale),
     briefChoice: t('terminal.delivery.briefChoice', {}, locale), verifyUnchosen: t('terminal.delivery.verifyUnchosen', {}, locale), confirmBody: t('terminal.delivery.confirmBody', {}, locale),
     confirmRef: t('terminal.delivery.confirmRef', {}, locale), confirmHints: t('terminal.delivery.confirmHints', {}, locale),
+    timeLeft: t('terminal.delivery.timeLeft', {}, locale), timeUp: t('terminal.delivery.timeUp', {}, locale), expiredHints: t('terminal.delivery.expiredHints', {}, locale),
     delivered: t('terminal.delivery.delivered', {}, locale), adoptPrompt: t('terminal.delivery.adoptPrompt', {}, locale),
     resize: t('terminal.decision.resize', {}, locale), choiceScroll: t('terminal.delivery.choiceScroll', {}, locale), reviewScroll: t('coding.verification.scroll', {}, locale),
     adoptTarget: t('terminal.delivery.adoptTarget', {}, locale), adoptHints: t('terminal.delivery.adoptHints', {}, locale),
@@ -334,6 +335,7 @@ export function deliveryWindowLabels(locale: Locale): DeliveryWindowLabels {
       POLICY_DENIED: t('terminal.delivery.next.POLICY_DENIED', {}, locale),
       DELIVERY_INTERACTIVE_REQUIRED: t('terminal.delivery.next.DELIVERY_INTERACTIVE_REQUIRED', {}, locale),
       DELIVERY_CONFIRMATION_DECLINED: t('terminal.delivery.next.DELIVERY_CONFIRMATION_DECLINED', {}, locale),
+      DELIVERY_CONFIRMATION_UNANSWERED: t('terminal.delivery.next.DELIVERY_CONFIRMATION_UNANSWERED', {}, locale),
       ADOPTION_TARGET_DENIED: t('terminal.delivery.next.ADOPTION_TARGET_DENIED', {}, locale),
       ADOPTION_NOT_VERIFIED: t('terminal.delivery.next.ADOPTION_NOT_VERIFIED', {}, locale), ADOPTION_BASE_CHANGED: t('terminal.delivery.next.ADOPTION_BASE_CHANGED', {}, locale) } };
 }

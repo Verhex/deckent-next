@@ -548,7 +548,7 @@ only a single typed `y` sends it. Accepting or rejecting a task is a separate de
   accept/reject while a decision is open, delivery for an accepted patch awaiting delivery. Accept and reject read the revision
   just before their card and generate the command id; a Run that changed meanwhile is refused (`RUN_STORE_CONFLICT`), read again
   and asked again. Delivery uses the same applications as `/deliver`; every write (candidate and delivery, adoption, queue batch)
-  waits for its own exact card, and Enter alone, Esc or silence (the session approval time) answer no.
+  waits for its own exact card, and only a typed `n` is a no; Enter alone, Esc or silence (the session approval time) give no answer: nothing is written, nothing is refused and a queue ticket keeps waiting.
 - **Pipes, AI agents, CI and `--json`** are never asked: every typed flag stays mandatory, and bare `deckent task` names the
   missing argument and lists the actions in four groups (Inspect, Execute and evaluate, Deliver, Queue), exit 2.
 - **`patch-preview`** keeps its format; a diff line whose control characters were neutralised is followed by a

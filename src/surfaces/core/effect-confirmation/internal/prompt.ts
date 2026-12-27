@@ -3,7 +3,7 @@ import { createInterface } from 'node:readline';
 import type { Readable, Writable } from 'node:stream';
 import { ErrorRegistry, getConfigFieldDefault, redactForRecord, shortId, t, type Locale, messageText } from '#platform/index.js';
 import { consentCarriesText, permitCarriesText } from './permit-held.js';
-import type { EffectConfirmationView, QueueConsent, TargetBatchExecution, TargetQueueView } from '#engine/index.js';
+import type { EffectAnswer, EffectConfirmationView, QueueConsent, TargetBatchExecution, TargetQueueView } from '#engine/index.js';
 const word = (key: string, locale: Locale) => messageText(key, locale) ?? key;
 const text = (value: string) => redactForRecord(value).replace(/[\p{Cc}\p{Cf}]/gu, ' ');
 /** The card's operation words: a working-tree rollback puts files back, an adoption rollback moves a branch back (F2-9: no "adoption" jargon). */
@@ -19,9 +19,9 @@ export function deliveryCardText(view: EffectConfirmationView, locale: Locale, f
     changed: view.files.length === 1 ? t('cli.task.delivery.fileCountOne', {}, locale) : t('cli.task.delivery.fileCount', { count: view.files.length }, locale), added: view.added, removed: view.removed, files: files.map(clean).join('\n'), omitted }, locale).split('\n');
   return [title, ...permitCarriesText(view.carries, locale).map(clean), ...rest].join('\n'); // under the title, so a short screen shows it first
 }
-/** One window, one explicit y. EOF, cancellation, blank input and every other answer decline. The question names what a yes does. */
+/** One window, one explicit y or n. The time running out is `expired`; EOF, cancellation, blank input and any other text are `closed`: no answer. The question names what a yes does. */
 export async function askDeliveryConfirmation(view: EffectConfirmationView, locale: Locale,
-  input: Readable = process.stdin, output: Writable = process.stderr, control: { readonly timeoutMs?: number; readonly signal?: AbortSignal } = {}): Promise<boolean> {
+  input: Readable = process.stdin, output: Writable = process.stderr, control: { readonly timeoutMs?: number; readonly signal?: AbortSignal } = {}): Promise<EffectAnswer> {
   if (!(input as { isTTY?: boolean }).isTTY) throw ErrorRegistry.createError('DELIVERY_INTERACTIVE_REQUIRED');
   output.write(deliveryCardText(view, locale, view.files.slice(0, preview.maxFiles), Math.max(0, view.files.length - preview.maxFiles)) + '\n');
   return askLine(locale, input, output, control, view.operation === 'rollback-working-tree' ? t('cli.task.delivery.prompt.rollbackFiles', {}, locale)
@@ -29,7 +29,7 @@ export async function askDeliveryConfirmation(view: EffectConfirmationView, loca
 }
 /** `summary`: TESLIM-KARTI-OZET lines written ABOVE the exact card (the card and its digest stay unchanged); a consent card never carries a shadow line. */
 export async function askQueueConfirmation(view: Omit<QueueConsent, 'capability'>, locale: Locale,
-  input: Readable = process.stdin, output: Writable = process.stderr, control: { readonly timeoutMs?: number; readonly signal?: AbortSignal; readonly summary?: readonly string[] } = {}): Promise<boolean> {
+  input: Readable = process.stdin, output: Writable = process.stderr, control: { readonly timeoutMs?: number; readonly signal?: AbortSignal; readonly summary?: readonly string[] } = {}): Promise<EffectAnswer> {
   if (!(input as { isTTY?: boolean }).isTTY) throw ErrorRegistry.createError('DELIVERY_INTERACTIVE_REQUIRED');
   for (const value of consentCarriesText(view, locale)) output.write(text(value) + '\n');
   if (control.summary?.length) output.write(control.summary.map(text).join('\n') + '\n');
@@ -44,19 +44,19 @@ export function renderQueueConsent(view: Omit<QueueConsent, 'capability'>, local
       candidate: item.candidateDigest, verification: item.verificationReceipt, changes: item.changes.slice(0, preview.maxFiles).map(text).join('\n'), omitted: Math.max(0, item.changes.length - preview.maxFiles) }, locale)).join('\n') }, locale);
 }
 async function askLine(locale: Locale, input: Readable, output: Writable, control: { readonly timeoutMs?: number; readonly signal?: AbortSignal },
-  prompt = t('cli.task.delivery.prompt', {}, locale)): Promise<boolean> {
+  prompt = t('cli.task.delivery.prompt', {}, locale)): Promise<EffectAnswer> {
   const reader = createInterface({ input, output, terminal: true });
   const timeoutMs = control.timeoutMs ?? getConfigFieldDefault('approvals').sessionTtlMs;
-  const timer = setTimeout(() => reader.close(), timeoutMs);
+  let expired = false; const timer = setTimeout(() => { expired = true; reader.close(); }, timeoutMs);
   const abort = () => reader.close();
   control.signal?.addEventListener('abort', abort, { once: true });
   try {
-    if (control.signal?.aborted) return false;
-    return await new Promise<boolean>(resolve => {
+    if (control.signal?.aborted) return 'closed';
+    return await new Promise<EffectAnswer>(resolve => {
       let finished = false;
-      const finish = (value: boolean) => { if (!finished) { finished = true; resolve(value); } };
-      reader.once('close', () => finish(false)); reader.once('SIGINT', () => { finish(false); reader.close(); });
-      reader.question(prompt, answer => finish(answer.trim().toLowerCase() === 'y'));
+      const finish = (value: EffectAnswer) => { if (!finished) { finished = true; resolve(value); } };
+      reader.once('close', () => finish(expired ? 'expired' : 'closed')); reader.once('SIGINT', () => { finish('closed'); reader.close(); });
+      reader.question(prompt, answer => { const said = answer.trim().toLowerCase(); finish(said === 'y' ? 'yes' : said === 'n' ? 'no' : 'closed'); });
     });
   } finally { clearTimeout(timer); control.signal?.removeEventListener('abort', abort); reader.close(); }
 }

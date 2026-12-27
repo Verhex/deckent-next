@@ -431,6 +431,17 @@ describe('owner 373: one yes covers the delivery of a job\'s small parts', () =>
     f.state.tickets = rows => rows.map(row => row.request.identity.taskId === 'a' ? { ...row, state: 'settled', outcome: 'adopted' } as TargetQueueRecord : row); await said(undefined);
     f.state.tickets = rows => rows; const { permit: _permit, ...proposal } = f.runs.get('r')!.proposal!; void _permit; f.runs.set('r', { ...f.runs.get('r')!, proposal } as RunSnapshot); await said(undefined); // a job without a permit: today's card
   });
+  // Owner decision 2026-12-27: only an explicit no is a No; a card that ran out or was closed sends nothing.
+  it.each((['publish', 'adopt'] as const).flatMap(step => (['expired', 'closed', 'no'] as const).map(how => [step, how] as const)))('the %s card answered with "%s": only a no reaches the service, and what nobody answered is asked afresh and delivered', async (step, how) => {
+    const f = await delivery({ tasks: [task('a'), task('b')], requeueMax: 3 }), { commandId } = waiting(f).request, sent: string[] = [], shown: string[] = [];
+    const confirm = runtimeTargetQueueTerminal((async (operation: string, input: { answer?: string }) => { sent.push(input.answer ?? operation); return f.call(operation, input); }) as never, async () => {}), query = { schemaVersion: 1 as const, scopeId: 's', commandId };
+    await expect(confirm(query, async view => view.operation === step ? how : 'yes')).rejects.toMatchObject({ code: how === 'no' ? 'QUEUE_CONFIRMATION_REQUIRED' : 'DELIVERY_CONFIRMATION_UNANSWERED' });
+    expect(sent.filter(value => value === 'decline')).toHaveLength(how === 'no' ? 1 : 0); expect(sent).not.toContain('executeTargetQueue'); expect(f.moves).toEqual([]);
+    await f.wait(); expect(f.refusals().map(row => (row as { cause: string }).cause)).toEqual(how === 'no' ? ['asked', 'declined'] : ['asked']);
+    if (how === 'no') { expect(f.front()).toBe('b'); return; }
+    expect(waiting(f)).toMatchObject({ state: 'awaiting-confirmation', request: { commandId } }); await expect(underPermit(f)).rejects.toMatchObject(held('refused'));
+    expect(await confirm(query, async view => { shown.push(view.operation); return 'yes'; })).toMatchObject({ items: [{ state: 'settled' }] }); expect(shown).toEqual(['publish', 'adopt']); expect(f.moves).toEqual(['publish:a', 'adopt:a']);
+  });
   // Review REV-322 P1 (2026-12-26): what the card said about the refused parts is part of what the yes answers.
   const built = async () => { const f = await delivery({ tasks: [task('a'), task('b', 'small', 'small', [after('a')])], requeueMax: 3 }); await ask(f, 'a', 'person'); setAside(f, 'a'); await f.wait(); expect(f.front()).toBe('b'); return f; };
   const decline = (f: Delivery) => declineWorkPermitPart(f.audit, { scopeId: 's', runId: 'r', taskId: 'a', principal: person, policyRevision: 'p1', atMs: Date.now() });
@@ -443,7 +454,7 @@ describe('owner 373: one yes covers the delivery of a job\'s small parts', () =>
     const f = await built(), shown: unknown[] = [], moved: number[] = [];
     try {
       const result = await runtimeTargetQueueTerminal(f.call as never, async () => {})({ schemaVersion: 1, scopeId: 's', commandId: waiting(f).request.commandId }, async view => {
-        shown.push(view.items[0]!.carries); moved.push(f.moves.length); if (shown.length === 2) late(f); return true; });
+        shown.push(view.items[0]!.carries); moved.push(f.moves.length); if (shown.length === 2) late(f); return 'yes'; });
       expect(shown).toEqual([[{ taskId: 'a', how: 'set-aside' }], [{ taskId: 'a', how: 'set-aside' }], now, now]); expect(moved).toEqual([0, 0, 0, 0]);
       expect(result).toMatchObject({ items: [{ state: 'settled' }] }); expect(f.moves).toEqual(['publish:b', 'adopt:b']);
     } finally { vi.restoreAllMocks(); }

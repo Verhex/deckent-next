@@ -535,7 +535,7 @@ reddetmek ayrı bir karardır, buradaki bir tuş değildir.
   açıkken kabul/ret; teslim bekleyen kabul edilmiş yama için teslim. Kabul ve ret revizyonu kartlarından hemen önce okur ve
   komut kimliğini üretir; bu arada değişen Run reddedilir (`RUN_STORE_CONFLICT`), yeniden okunur ve yeniden sorulur. Teslim
   `/deliver` ile aynı uygulamaları kullanır; her yazma (aday ve teslim, dala alma, kuyruk partisi) kendi birebir kartını bekler;
-  yalnız Enter, Esc ya da sessizlik (oturum onay süresi) hayır demektir.
+  yalnız yazılan `n` hayır demektir; yalnız Enter, Esc ya da sessizlik (oturum onay süresi) yanıt değildir: hiçbir şey yazılmaz, hiçbir şey reddedilmez ve kuyruk bileti beklemeye devam eder.
 - **Borular, yapay zekâ ajanları, CI ve `--json`** hiçbir zaman sorulmaz: tüm yazılı bayraklar zorunlu kalır; argümansız
   `deckent task` eksik argümanı adlandırır ve eylemleri dört grupta listeler (İncele, Yürüt ve değerlendir, Teslim, Kuyruk),
   çıkış 2.

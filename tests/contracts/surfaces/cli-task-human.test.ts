@@ -334,7 +334,7 @@ function fakePort(log: string[], options: { queue?: { state?: string; outcome?: 
   const preview = { target: { key: 'k', scopeId: 's', runId: LONG, taskId: 't', title: 'Add the file' }, identity: { scopeId: 's', runId: LONG, taskId: 't', attemptId: 'att', generation: 1, layoutRevision: 'l' }, diffs: [{ path: 'src/a.ts', lines: ['+first preview'], hidden: 0, unavailable: null }], files: [{ path: 'src/a.ts', added: 1, removed: 0 }], added: 1, removed: 0,
     source: 'src', base: 'base', proposal: 'p', outOfScope: [], permissionTarget: options.permissionTarget, adoptionTargets: options.targets ?? [], verification: options.verification ?? null, ...(options.queue ? { queueTarget: 'refs/heads/main' } : {}),
     ...(options.summary ? { summary: deliverySummaryFixture() } : {}), ...(options.workingTree ? { workingTree: true as const } : {}) };
-  const refuse = () => Object.assign(new Error('declined'), { code: 'DELIVERY_CONFIRMATION_DECLINED' });
+  const refuse = (said: string) => Object.assign(new Error(said), { code: said === 'no' ? 'DELIVERY_CONFIRMATION_DECLINED' : 'DELIVERY_CONFIRMATION_UNANSWERED' });
   return {
     async assertAvailable() {},
     async preview() { log.push('preview'); return preview; },
@@ -346,14 +346,14 @@ function fakePort(log: string[], options: { queue?: { state?: string; outcome?: 
       async previewDelivered() { return { ...preview, adoptionTargets: [options.permissionTarget] }; },
     } : {}),
     ask: unpermittedAsk,
-    async deliver(p: unknown, ids: { delivery: string }, answer: (view: unknown) => Promise<boolean>) {
+    async deliver(p: unknown, ids: { delivery: string }, answer: (view: unknown) => Promise<string>) {
       expect(p).toMatchObject(preview);
-      if (!await answer({ ...deliverView, commandId: ids.delivery, from: options.drift ? 'new-base' : 'base' })) throw refuse();
+      const said = await answer({ ...deliverView, commandId: ids.delivery, from: options.drift ? 'new-base' : 'base' }); if (said !== 'yes') throw refuse(said);
       log.push('delivered'); return { ref: deliverView.resource, commit: 'c0ffee'.repeat(7).slice(0, 40), commandId: 'cli-delivery' };
     },
-    async adopt(_p: unknown, _d: unknown, targetRef: string, commandId: string, answer: (view: unknown) => Promise<boolean>, _run?: string, send?: { kind?: string }) {
+    async adopt(_p: unknown, _d: unknown, targetRef: string, commandId: string, answer: (view: unknown) => Promise<string>, _run?: string, send?: { kind?: string }) {
       if (send) log.push(`adopt-kind:${send.kind}`);
-      if (!await answer({ ...deliverView, operation: 'adopt-integration', resource: targetRef })) throw refuse();
+      const said = await answer({ ...deliverView, operation: 'adopt-integration', resource: targetRef }); if (said !== 'yes') throw refuse(said);
       log.push(`adopted:${targetRef}`); return { targetRef, fromCommit: 'a'.repeat(40), toCommit: 'b'.repeat(40), commandId, verifiedBy: null };
     },
     async verificationRuns() { log.push('verification-runs'); return { kind: options.verification?.kind ?? 'verify', runs: options.verificationRuns ?? [], ...(options.needsApproval ? { templateInput: 'missing' } : {}), ...(options.capped ? { capped: options.capped } : {}) }; },
@@ -362,8 +362,8 @@ function fakePort(log: string[], options: { queue?: { state?: string; outcome?: 
         display: { labelKey: 'queue.git.target', basisKey: 'queue.git.basis', versionKey: 'queue.git.version', prepareActionKey: 'queue.next.prepare-current' }, basis: null,
         position: 1, outcome: options.queue?.outcome ?? null, reason: null, responsibility: 'human', nextAction: 'confirm-batch' }; },
       async reattempt() { return false; }, async inspect() { if (options.lastReadFails) throw Object.assign(new Error('offline'), { code: 'RUNTIME_SERVICE_TRANSPORT' }); return null; },
-      async confirm(_s: string, commandId: string, ask: (view: unknown, summaries: readonly unknown[]) => Promise<boolean>) { if (!await ask({ operation: 'publish', target: { kind: 'git-ref', id: 'refs/heads/main' }, display: { labelKey: 'queue.git.target' }, digest: 'd'.repeat(64),
-        expiresAt: 0, items: [] }, options.summary ? [deliverySummaryFixture()] : [])) throw refuse(); log.push('confirmed');
+      async confirm(_s: string, commandId: string, ask: (view: unknown, summaries: readonly unknown[]) => Promise<string>) { const said = await ask({ operation: 'publish', target: { kind: 'git-ref', id: 'refs/heads/main' }, display: { labelKey: 'queue.git.target' }, digest: 'd'.repeat(64),
+        expiresAt: 0, items: [] }, options.summary ? [deliverySummaryFixture()] : []); if (said !== 'yes') throw refuse(said); log.push('confirmed');
         const state = options.queue?.item;
         return { settledPrefix: state === 'settled' ? 1 : 0, items: state ? [{ commandId, state, published: state === 'settled' }] : [] }; },
       ...(options.summary ? { async summary() { return deliverySummaryFixture(); } } : {}),
@@ -389,19 +389,35 @@ it('deliver: a no to a part of a job with a permit takes its ticket out and says
   expect(queueConsentCard({ schemaVersion: 1, digest: 'd', operation: 'adopt', expiresAt: 0, target: { kind: 'git-ref', id: 'refs/heads/x' }, display: { labelKey: 'queue.git.target' }, items: [{ commandId: 'c', from: 'a', to: 'b', candidateDigest: 'e', verificationReceipt: 'f', changes: [], carries }] } as never, 'en').body![0]).toContain(note);
   // Review REV-322: a no given while the first cards were answered is named on the card that asks again; the first yes does not cover it.
   const late = scripted(['yes', 'no']), plain = fakePort([]), deliver = plain.deliver; let asks = 0;
-  await expect(deliverTask({ ...plain, deliver: (preview: unknown, ids: { delivery: string }, answer: (view: unknown) => Promise<boolean>) => deliver(preview, ids, async view => { asks++; return await answer(view) && (asks++, await answer({ ...(view as object), carries })); }),
+  await expect(deliverTask({ ...plain, deliver: (preview: unknown, ids: { delivery: string }, answer: (view: unknown) => Promise<string>) => deliver(preview, ids, async view => { asks++; const first = await answer(view); return first !== 'yes' ? first : (asks++, await answer({ ...(view as object), carries })); }),
     ask: async () => ({ state: 'asked', asked: { scopeId: 's', runId: LONG, taskId: 't', reason: null, commandId: null, permit: true } }), decline: async () => 'none' } as never, target as never, { locale: 'en', ask: late.ask, print: () => {} })).rejects.toMatchObject({ code: 'DELIVERY_CONFIRMATION_DECLINED' });
   expect(asks).toBe(2); expect(late.cards.map(card => JSON.stringify(card.body).includes(note))).toEqual([false, true]);
+  // A direct card without an answer ends as unanswered, never as a No, and writes nothing.
+  const quiet = scripted(['yes', null]), wrote: string[] = [], direct = fakePort(wrote); let noes = 0;
+  await expect(deliverTask({ ...direct, deliver: (preview: unknown, ids: { delivery: string }, answer: (view: unknown) => Promise<string>) => direct.deliver(preview, ids, async view => answer({ ...(view as object), carries })),
+    ask: async () => ({ state: 'asked', asked: { scopeId: 's', runId: LONG, taskId: 't', reason: null, commandId: null, permit: true } }), decline: async () => { noes++; return 'none'; } } as never, target as never, { locale: 'en', ask: quiet.ask, print: () => {} })).rejects.toMatchObject({ code: 'DELIVERY_CONFIRMATION_UNANSWERED' });
+  expect([noes, quiet.cards.length, wrote.includes('delivered')]).toEqual([0, 2, false]);
   const behind = await run([], () => ({ state: 'delivering', after })); expect(behind).toMatchObject({ status: 1, asked: ['person'] }); expect(behind.text).toContain(`First your answer is needed for part first (job ${LONG})`);
   // A refused card says how to go on; "does not count" only after a yes was given.
   for (const [yes, code, permit] of [[true, 'QUEUE_CONFLICT', true], [false, 'QUEUE_CONFLICT', true], [true, 'QUEUE_TARGET_BUSY', true], [true, 'QUEUE_CONFIRMATION_REQUIRED', false]] as const) { const said: string[] = [], view = { schemaVersion: 1, digest: 'd', operation: 'adopt', expiresAt: 0, target: { kind: 'git-ref', id: 'refs/heads/x' }, display: { labelKey: 'queue.git.target' }, items: [{ commandId: 'c', from: 'a', to: 'b', candidateDigest: 'e', verificationReceipt: 'f', changes: [] }] };
     const ticket = targetQueueViewSchema.parse({ schemaVersion: 1, commandId: 'c', identity: { scopeId: 's', runId: LONG, taskId: 't', attemptId: 'a', generation: 1, layoutRevision: 'l' }, operation: 'delivery', target: { kind: 'git-ref', id: 'refs/heads/x' }, display: { schemaVersion: 1, labelKey: 'queue.git.target', basisKey: 'queue.git.basis', versionKey: 'queue.git.version', prepareActionKey: 'queue.git.prepare' },
       state: 'awaiting-confirmation', outcome: null, revision: 0, observedAt: 0, freshness: 'last-known', position: 1, nextAction: 'confirm-batch', responsibility: 'service', basis: null, verification: null, evidenceRefs: [] });
-    const queue = { inspect: async () => ticket, confirm: async (_scope: string, _id: string, ask: (card: unknown, summaries: unknown[]) => Promise<boolean>) => { if (yes) await ask(view, []); throw ErrorRegistry.createError(code); } };
+    const queue = { inspect: async () => ticket, confirm: async (_scope: string, _id: string, ask: (card: unknown, summaries: unknown[]) => Promise<string>) => { if (yes) await ask(view, []); throw ErrorRegistry.createError(code); } };
     await expect(deliverTask({ ...fakePort([]), queue, ask: async () => ({ state: 'asked', asked: { scopeId: 's', runId: LONG, taskId: 't', reason: null, commandId: 'c', permit } }), decline: async () => 'none' } as never, target as never, { locale: 'en', ask: scripted(['yes']).ask, print: text => { said.push(text); } })).rejects.toMatchObject({ code });
     expect(said.join('\n')).toContain('Run the same command again for the current card.'); expect(said.join('\n').includes('This yes does not count')).toBe(yes); }
   // What is still being prepared may open a card: nothing said before that promises there is none (walk round 2, F3).
   expect(behind.text).not.toContain('after it this part is delivered under your permit'); expect((await run([], () => ({ state: 'delivering' }))).text).not.toContain('No answer is needed');
+  // Owner decision 2026-12-27: silence, Esc and Enter (null) are no No: on the preview, the publication and the adoption card nothing is declined, and the line says how the part stands.
+  const ticket = targetQueueViewSchema.parse({ schemaVersion: 1, commandId: 'c', identity: { scopeId: 's', runId: LONG, taskId: 't', attemptId: 'a', generation: 1, layoutRevision: 'l' }, operation: 'delivery', target: { kind: 'git-ref', id: 'refs/heads/x' }, display: { schemaVersion: 1, labelKey: 'queue.git.target', basisKey: 'queue.git.basis', versionKey: 'queue.git.version', prepareActionKey: 'queue.git.prepare' },
+    state: 'awaiting-confirmation', outcome: null, revision: 0, observedAt: 0, freshness: 'last-known', position: 1, nextAction: 'confirm-batch', responsibility: 'service', basis: null, verification: null, evidenceRefs: [] });
+  for (const [answers, stands, text] of [[[null], 'waits', 'waits for your answer'], [['yes', null], 'holds', 'the parts behind it wait with it'], [['yes', null], 'unread', 'could not be read now'], [['no'], 'waits', 'It left the delivery queue']] as const) {
+    const said: string[] = [], given: string[] = [], sent: string[] = []; let reads = 0; const cards = scripted([...answers]);
+    const queue = { behind: async () => stands === 'holds', inspect: async () => { if (reads++ && stands === 'unread') throw new Error('away'); return ticket; }, confirm: async (_scope: string, _id: string, ask: (card: unknown, summaries: unknown[]) => Promise<string>) => {
+      for (const operation of ['publish', 'adopt']) { given.push(await ask({ schemaVersion: 1, digest: 'd', operation, expiresAt: 0, target: ticket.target, display: { labelKey: 'queue.git.target' }, items: [] }, [])); if (given.at(-1) !== 'yes') throw ErrorRegistry.createError('DELIVERY_CONFIRMATION_UNANSWERED'); } } };
+    expect(await deliverTask({ ...fakePort([]), queue, ask: async () => ({ state: 'asked', asked: { scopeId: 's', runId: LONG, taskId: 't', reason: null, commandId: 'c', permit: true } }), decline: async () => { sent.push('no'); return 'dropped'; } } as never, target as never, { locale: 'en', ask: cards.ask, print: line => { said.push(line); } })).toBe(1);
+    expect(given).toEqual(answers.map(value => value ?? 'closed')); expect(sent).toEqual(answers.at(-1) === 'no' ? ['no'] : []); expect(said.at(-1)).toContain(text); if (stands === 'unread') expect(said.at(-1)).not.toContain('waits');
+  }
+  const left: string[] = []; expect(await run([null], how => { left.push(how); return question; })).toMatchObject({ status: 1, text: expect.stringContaining('Delivery left waiting.') }); expect(left).toEqual(['person']);
   // F5: a card that closes because its time ran out says so; a job without a permit prints what it did before.
   for (const permit of [true, false]) { const said: string[] = [];
     await deliverTask({ ...fakePort([], { queue: {} }), ask: async () => ({ state: 'asked', asked: { scopeId: 's', runId: LONG, taskId: 't', reason: null, commandId: null, permit } }), decline: async () => 'none' } as never, target as never,
@@ -603,10 +619,10 @@ it('D1 CLI prints each delivery kind truthfully and a denied adoption of deliver
     previewWorkspacePatch: async () => patchResult('after\n'),
     checkWorkspaceIntegration: async () => ({ scope: { status: 'unscoped' }, observation: { head: 'base', source: 'source' }, proposal: 'p' }),
     prepareWorkspaceIntegration: prepare, renderUnifiedDiff: unifiedDiff, askDelivery: unpermittedAsk,
-    interactiveDelivery: (answer: (view: unknown) => Promise<boolean>) => ({
+    interactiveDelivery: (answer: (view: unknown) => Promise<string>) => ({
       async assertAvailable() { if (!witness) throw ErrorRegistry.createError('DELIVERY_INTERACTIVE_REQUIRED'); },
       async deliver(_root: string, command: { identity: unknown; commandId: string; integrationCommandId: string }) {
-        if (!await answer({ operation: 'deliver-integration', scopeId: 's', runId: LONG, taskId: 't', from: 'base', files: ['src/a.ts'], commandId: command.commandId })) {
+        if (await answer({ operation: 'deliver-integration', scopeId: 's', runId: LONG, taskId: 't', from: 'base', files: ['src/a.ts'], commandId: command.commandId }) !== 'yes') {
           throw ErrorRegistry.createError('DELIVERY_CONFIRMATION_DECLINED');
         }
         if (failAfterYes) throw ErrorRegistry.createError('ATTEMPT_STORE_READ_UNAVAILABLE');
@@ -669,7 +685,7 @@ it('D1 CLI prints each delivery kind truthfully and a denied adoption of deliver
     ] as const) for (const lang of ['en', 'tr']) {
       const expected = { ref: `refs/deckent/deliveries/${OTHER}`, commit: 'c'.repeat(40), repo: "/work/team's repo" };
       const reconcileDelivery = vi.fn(async () => ({ state, expected, ref: 'ref', commit: 'c', commandId: 'open-d', application: 'reference-only' }));
-      const recovery = { ...host, interactiveDelivery: (answer: (view: unknown) => Promise<boolean>) => ({ ...host.interactiveDelivery(answer), reconcileDelivery }) };
+      const recovery = { ...host, interactiveDelivery: (answer: (view: unknown) => Promise<string>) => ({ ...host.interactiveDelivery(answer), reconcileDelivery }) };
       const retry = `deckent task deliver --scope s --run ${LONG} --task t --lang ${lang}`;
       if (state === 'unknown') {
         ask.mockResolvedValueOnce('no');

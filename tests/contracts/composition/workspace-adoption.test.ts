@@ -7,7 +7,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { evaluateTask, prepareConfiguredWorkspaceIntegration,
   rollbackConfiguredWorkspaceIntegration } from '../../../src/index.js';
-import { adoptionFenceRef, deliveryAskClient } from '#engine/index.js';
+import { adoptionFenceRef, deliveryAskClient, type EffectAnswer } from '#engine/index.js';
 import { inspectConfiguredRun } from '#composition/core/runs/index.js';
 import { deliveredTargets, recoveryTargets } from '#surfaces/core/delivery-port/index.js';
 import { GitIntegrationAdoption, listSurfaceRunIds, openSqliteLedger } from '#adapters/index.js';
@@ -56,7 +56,7 @@ async function checkoutDuringWitness(f: Awaited<ReturnType<typeof delivered>>, o
   for (const state of ['new', 'resumed']) {
     // After yes: the witness checks the answer, then guards the claim (new only) and finally the move.
     let remaining = -1;
-    const terminal = interactiveDeliveryHandlers(async () => { remaining = state === 'new' ? 3 : 2; return true; }, {
+    const terminal = interactiveDeliveryHandlers(async () => { remaining = state === 'new' ? 3 : 2; return 'yes'; }, {
       async attest() {
         if (--remaining === 0) await f.git('worktree', 'add', worktree, 'adopted');
         return true;
@@ -83,13 +83,15 @@ describe.skipIf(process.platform !== 'linux' || !process.env.DECKENT_TEST_DOCKER
     // Without a work target the service has no queue to ask, so this side keeps the record itself.
     const ask = deliveryAskClient({ carriesPermit: part => configuredRunCarriesPermit(f.project, part, f.options), interactive: async () => {}, direct: (part, ask) => recordDirectDeliveryAsked(f.project, part, f.options, ask),
       call: async () => { throw ErrorRegistry.createError('QUEUE_WORK_TARGET_REQUIRED'); } });
-    const seen: object[][] = [], terminal = interactiveDeliveryHandlers(async () => { seen.push(kept()); return false; }, { attest: async () => true }, ask);
+    let said: EffectAnswer = 'no'; const seen: object[][] = [], terminal = interactiveDeliveryHandlers(async () => { seen.push(kept()); return said; }, { attest: async () => true }, ask);
     await expect(terminal.adopt(f.project, input('plain'), f.options)).rejects.toMatchObject({ code: 'DELIVERY_CONFIRMATION_DECLINED' }); expect(seen).toEqual([[]]); // no permit: no record
     const permit = { schemaVersion: 1, kind: 'target-queue', target: { kind: 'git-ref', id: target }, tasks: [f.identity.taskId], workClasses: ['small'], requiredClasses: ['small'], maxFiles: 10, maxLines: 300, maxBytes: 65_536, reattempts: 1, rule: { id: 'autonomy', version: 1, digest: 'a'.repeat(64) }, expiresAt: 9e12 };
     sql(db => { db.prepare("UPDATE runs SET list_v1=NULL,revision=revision+1,snapshot=json_set(snapshot,'$.proposal',json(?),'$.revision',revision+1) WHERE run_id=?").run(JSON.stringify({ schemaVersion: 1, proposalId: 'plan', digest: 'a'.repeat(64), budgetCeiling: { currency: 'USD', limitMinorUnits: 0 }, requiredPermissions: [], admission: null, permit }), f.identity.runId);
       db.exec("CREATE TRIGGER no_ask BEFORE INSERT ON audit_events WHEN NEW.kind='work-permit-refused' BEGIN SELECT RAISE(ABORT,'full'); END"); });
     await expect(terminal.adopt(f.project, input('lost'), f.options)).rejects.toMatchObject({ code: 'QUEUE_ASK_NOT_RECORDED' }); expect(seen).toHaveLength(1);
-    sql(db => db.exec('DROP TRIGGER no_ask')); await expect(terminal.adopt(f.project, input('asked'), f.options)).rejects.toMatchObject({ code: 'DELIVERY_CONFIRMATION_DECLINED' });
+    sql(db => db.exec('DROP TRIGGER no_ask'));
+    for (said of ['expired', 'closed'] as const) { await expect(terminal.adopt(f.project, input(said), f.options)).rejects.toMatchObject({ code: 'DELIVERY_CONFIRMATION_UNANSWERED' }); expect(kept()).toMatchObject([{ cause: 'asked' }]); expect(await f.tip()).toBe(f.base); } // no answer is no No
+    seen.length = 1; said = 'no'; await expect(terminal.adopt(f.project, input('asked'), f.options)).rejects.toMatchObject({ code: 'DELIVERY_CONFIRMATION_DECLINED' });
     expect(seen[1]).toEqual([{ kind: 'work-permit-refused', runId: f.identity.runId, taskId: f.identity.taskId, cause: 'asked' }]); expect(await f.tip()).toBe(f.base);
     expect(kept()).toMatchObject([{ cause: 'asked' }, { cause: 'declined', taskId: f.identity.taskId }]); // the no itself is kept, for the parts built on this one
   });
@@ -99,7 +101,7 @@ describe.skipIf(process.platform !== 'linux' || !process.env.DECKENT_TEST_DOCKER
     const refs = () => f.git('for-each-ref', '--format=%(refname) %(objectname)'), ask = Object.assign(async (part: object) => { const now = carries; if (--reads === 0) carries = no; return { state: 'asked', asked: { ...part, reason: null, commandId: null, permit: true, ...(now ? { carries: now } : {}) } }; }, { decline: async () => 'none' }) as never;
     let before = await refs();
     const terminal = interactiveDeliveryHandlers(async view => { cards.push(view.carries); expect(await refs()).toBe(before); if (cards.length === 1) { if (late === 'yes') carries = no; else if (late === 'guard') left = 2; else reads = 2; } // 'target': after the guard's own last read, while the target is checked
- return true; },
+ return 'yes'; },
       { attest: async () => { if (--left === 0) carries = no; return true; } }, ask);
     const fresh = async (how: typeof late) => { carries = undefined; late = how; cards.length = 0; before = await refs(); };
     await fresh('yes'); await terminal.deliver(f.project, { schemaVersion: 1, commandId: 'delivery', identity: f.identity, integrationCommandId: 'candidate' }, f.options); expect(cards).toEqual([undefined, no]);
@@ -191,7 +193,7 @@ describe.skipIf(process.platform !== 'linux' || !process.env.DECKENT_TEST_DOCKER
     const commit = GitIntegrationAdoption.prototype.move;
     const move = vi.spyOn(GitIntegrationAdoption.prototype, 'move');
     const { binding } = await f.preview();
-    const { readDelivery } = interactiveDeliveryHandlers(async () => false, { attest: async () => false }, unpermittedAsk);
+    const { readDelivery } = interactiveDeliveryHandlers(async () => 'closed', { attest: async () => false }, unpermittedAsk);
     const command = { schemaVersion: 2 as const, identity: f.identity, commandId: 'adopt', deliveryCommandId: 'delivery', targetRef: target };
     const read = (fields: Partial<typeof command> & { verificationKind?: string; verificationRunId?: string } = {}) =>
       readDelivery(f.project, f.identity, f.options, binding, { ...command, ...fields });
@@ -208,7 +210,7 @@ describe.skipIf(process.platform !== 'linux' || !process.env.DECKENT_TEST_DOCKER
     const config = await readFile(f.configPath, 'utf8'), denied = JSON.parse(config);
     denied.execution.adoption.targets = [];
     const revoke = () => writeFile(f.configPath, JSON.stringify(denied));
-    const terminal = interactiveDeliveryHandlers(async () => true, { attest: async () => true }, unpermittedAsk);
+    const terminal = interactiveDeliveryHandlers(async () => 'yes', { attest: async () => true }, unpermittedAsk);
     // Resume has no new claim. Revoke during the final observation after the fresh answer.
     const observe = GitIntegrationAdoption.prototype.observe;
     const observation = vi.spyOn(GitIntegrationAdoption.prototype, 'observe').mockImplementationOnce(observe)

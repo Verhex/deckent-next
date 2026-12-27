@@ -28,6 +28,16 @@ describe.skipIf(process.platform !== 'linux' || !process.env['DECKENT_TEST_DOCKE
     await tty.type('/deliver\r'); await tty.shows(CARD); await tty.shows('Awaiting human confirmation'); await tty.type('y'); await tty.shows('y write this'); await tty.type('y'); await tty.shows('Adopt the verified'); await tty.type('y');
     await until(f.files, rows => rows.includes('package.json'), 'the part arrives', f.notes);
   });
+  it('a card nobody answers in time is no No: the ticket and the branch stay, the parts behind wait, and /deliver asks again and delivers', async () => {
+    const f = await job(['package.json', 'later.txt']); await f.start(); await f.ready('t'); await until(f.tickets, rows => rows.length === 2, 'the part behind it', f.notes); const before = (await f.standing('t')).commandId, tty = await f.terminal(BEAT, 'on', '6000');
+    await tty.type('/do ship it\r'); await tty.shows('it touches a place that always asks', 90_000); await tty.shows('Awaiting human confirmation'); await tty.type(CTRL_O); await tty.shows('WINDOW-FOCUS');
+    const causes = async () => (await f.audit('work-permit-refused')).map(row => (row as { cause: string }).cause), kept = async () => { expect(await causes()).toEqual(['asked']); expect((await f.standing('t')).commandId).toBe(before); expect(await f.head()).toBe(f.base); };
+    await tty.type('y'); await tty.shows('y write this'); await tty.shows('Time is up'); await kept(); // the publication card
+    await tty.type('r'); await tty.shows('Awaiting human confirmation'); await tty.type('y'); await tty.shows('y write this'); await tty.type('y'); await tty.shows('Adopt the verified'); await tty.shows('Time is up'); await kept(); // the adoption card
+    await tty.type('\u001b'); await tty.shows(WAITS); await kept();
+    await tty.type('/deliver\r'); await tty.shows(LIST); await tty.type('\r'); await tty.shows('Awaiting human confirmation'); await tty.type('y'); await tty.shows('y write this'); await tty.type('y'); await tty.shows('Adopt the verified'); await tty.type('y');
+    await f.arrive('package.json', 'later.txt'); expect(await causes()).toEqual(['asked']);
+  });
   it('with the setting off, a new terminal still names the ticket that holds the others, once and without a record; its card left open comes back in the next terminal on the same ticket', async () => {
     const f = await job(['package.json', 'later.txt']); await f.start(); await f.ready('t'); await until(f.tickets, rows => rows.length === 2, 'the part behind it', f.notes); const file = join(f.project, '.deckent/config.json'), config = JSON.parse(await readFile(file, 'utf8')); config.execution.adoption.workPermit.enabled = false; await writeFile(file, JSON.stringify(config)); clearConfigCache();
     const ids = async () => (await f.tickets()).map(row => row.commandId).sort(), before = await ids(), first = await f.terminal(BEAT, 'off'); await first.shows(WAITS); await sleep(BEAT * 6); expect(first.output().split(WAITS)).toHaveLength(2);

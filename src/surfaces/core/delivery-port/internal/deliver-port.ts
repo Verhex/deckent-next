@@ -2,7 +2,7 @@ import { isCodedError, optionalField, loadConfig, patchBody, ErrorRegistry, type
 import type { TargetPermissionHost } from '#surfaces/core/cli-human/index.js';
 import type { CliBaseContext } from '#surfaces/core/cli-kit/index.js';
 import { sameAttemptIdentity, type AttemptIdentity } from '#domain/index.js';
-import { type DeliveryAskPort, type DeliveryDecline, deliveryVerificationPlan, workingTreeSource, patchChangeDigests, type DeliverySummaryRequest, type IntegrationAdoptionCommand, type IntegrationCommand, type DeliveryRecoveryRequest, type IntegrationDeliveryCommand, type QueueConsent, type QueueQuery,
+import { type DeliveryAskPort, type DeliveryDecline, type EffectAnswer, deliveryVerificationPlan, workingTreeSource, patchChangeDigests, type DeliverySummaryRequest, type IntegrationAdoptionCommand, type IntegrationCommand, type DeliveryRecoveryRequest, type IntegrationDeliveryCommand, type QueueConsent, type QueueQuery,
   type QueueSubmitClient, type RunQuery, type RunView, type TargetBatchExecution, type TargetQueueView, type WorkspaceAdoptionApplication, type WorkspaceDeliveryApplication,
   type WorkspaceIntegrationApplication, type WorkspacePatch } from '#engine/index.js';
 import { queueSummaryRequest, readConsentSummaries, DELIVERY_RENDER_LIMITS, type DeliverySummaryReader } from '#surfaces/core/delivery-summary/index.js';
@@ -27,7 +27,7 @@ export interface DeliveryPortHost extends TargetPermissionHost, Pick<CliBaseCont
   /** The service's record before a delivery question (owner 373); without it there is no delivery surface. */
   askDelivery?: DeliveryAskPort;
   deliveryQueue?: QueueSubmitClient;
-  confirmDeliveryQueue?: (query: QueueQuery, ask: (view: Omit<QueueConsent, 'capability'>) => Promise<boolean>) => Promise<TargetBatchExecution>;
+  confirmDeliveryQueue?: (query: QueueQuery, ask: (view: Omit<QueueConsent, 'capability'>) => Promise<EffectAnswer>) => Promise<TargetBatchExecution>;
   /** TESLIM-KARTI-OZET: each delivery card's summary, read under the person's grants; absent = cards show no summary. */
   describeDeliverySummaries?: DeliverySummaryReader;
   changeDeliveryDismissal?: (root: string, input: Readonly<{ scopeId: string; runId: string; taskId: string; attemptId: string; action: 'dismiss' | 'restore' }>, options: ConfigLoadOptions) => Promise<void>;
@@ -86,7 +86,7 @@ export function patchDiffs(changes: WorkspacePatch['changes'], render: (path: st
 }
 // The selector uses the authorized Run history. A local direct send also checks the journal before allocating a new ID.
 function deliveryChecks(root: string, options: ConfigLoadOptions, inspectRun: DeliveryPortHost['inspectRun'], interactiveDelivery: NonNullable<DeliveryPortHost['interactiveDelivery']>) {
-  const { readDelivery: read, reconcileDelivery } = interactiveDelivery(async () => false);
+  const { readDelivery: read, reconcileDelivery } = interactiveDelivery(async () => 'closed');
   const checkSelection = async (identity: AttemptIdentity, target: DeliveryTarget) => {
     const { scopeId, runId, taskId, attemptId } = identity;
     const run = (await inspectRun?.(root, { schemaVersion: 1, scopeId, runId }, options))?.run;
@@ -143,9 +143,9 @@ export function terminalDeliveryPort(root: string, context: DeliveryPortHost, op
       const request = send?.request ?? await this.currentRequest(target);
       if (send?.expected && (!sameAttemptIdentity(request.identity, send.expected.identity) || request.target !== send.expected.target ||
         request.reattempt !== send.expected.reattempt)) throw ErrorRegistry.createError('RUN_STORE_CONFLICT');
-      if (send?.active?.() === false) throw ErrorRegistry.createError('DELIVERY_CONFIRMATION_DECLINED');
-      await interactiveDelivery(async () => false).assertAvailable();
-      if (send?.active?.() === false) throw ErrorRegistry.createError('DELIVERY_CONFIRMATION_DECLINED');
+      if (send?.active?.() === false) throw ErrorRegistry.createError('DELIVERY_CONFIRMATION_UNANSWERED');
+      await interactiveDelivery(async () => 'closed').assertAvailable();
+      if (send?.active?.() === false) throw ErrorRegistry.createError('DELIVERY_CONFIRMATION_UNANSWERED');
       send?.sent?.(request);
       try {
         const ticket = await context.deliveryQueue!.enqueueTargetQueue({ schemaVersion: 1, commandId, identity: request.identity, target: { kind: 'git-ref', id: request.target },
@@ -160,6 +160,12 @@ export function terminalDeliveryPort(root: string, context: DeliveryPortHost, op
       }
     },
     async inspect(scopeId: string, commandId: string) { return (await context.deliveryQueue!.inspectTargetQueue({ schemaVersion: 1, scopeId, commandId })).record; },
+    async behind(view: TargetQueueView) {
+      if (view.position === null) return false; // one bounded read, never the whole history: what it does not show is not claimed
+      const limit = (await loadConfig(root, { ...options, force: true })).targetQueue.perTarget;
+      const { records } = await context.deliveryQueue!.listTargetQueue({ schemaVersion: 1, scopeId: view.identity.scopeId, after: null, limit });
+      return records.some(row => row.target.id === view.target.id && row.position !== null && row.position > view.position!);
+    },
     confirm(scopeId: string, commandId: string, ask: Parameters<NonNullable<TerminalDeliveryPort['queue']>['confirm']>[2]) {
       return context.confirmDeliveryQueue!({ schemaVersion: 1, scopeId, commandId }, async view => ask(view, describe ? await readConsentSummaries(view,
         async id => (await context.deliveryQueue!.inspectTargetQueue({ schemaVersion: 1, scopeId, commandId: id })).record, summaries) : []));
@@ -229,18 +235,18 @@ export function terminalDeliveryPort(root: string, context: DeliveryPortHost, op
         verification: bar ? Object.freeze({ kind: bar.kind, required: bar.required }) : null, ...(files ? { workingTree: true as const } : {}) });
       if (read) await checkFresh(result);
       return result; },
-    async assertAvailable() { await interactiveDelivery(async () => false).assertAvailable(); },
+    async assertAvailable() { await interactiveDelivery(async () => 'closed').assertAvailable(); },
     async deliver(preview, ids, answer, permission, active = () => true) {
       const handlers = interactiveDelivery(answer);
       // A session that is not a verified human terminal is refused before any candidate is prepared.
       await handlers.assertAvailable();
       const candidate = preview.target.candidateCommandId ?? ids.candidate;
       const delivered = await withGitDeliveryPermission(async () => {
-        if (!active()) throw ErrorRegistry.createError('DELIVERY_CONFIRMATION_DECLINED');
+        if (!active()) throw ErrorRegistry.createError('DELIVERY_CONFIRMATION_UNANSWERED');
         await handlers.assertAvailable();
-        if (!active()) throw ErrorRegistry.createError('DELIVERY_CONFIRMATION_DECLINED');
+        if (!active()) throw ErrorRegistry.createError('DELIVERY_CONFIRMATION_UNANSWERED');
         if (!preview.target.candidateCommandId) await prepareWorkspaceIntegration(root, { schemaVersion: 1, commandId: candidate, identity: preview.identity, proposal: preview.proposal }, options);
-        if (!active()) throw ErrorRegistry.createError('DELIVERY_CONFIRMATION_DECLINED');
+        if (!active()) throw ErrorRegistry.createError('DELIVERY_CONFIRMATION_UNANSWERED');
         return handlers.deliver(root, { schemaVersion: 1, commandId: ids.delivery, identity: preview.identity, integrationCommandId: candidate }, options, preview.binding);
       }, context, root, options, permission);
       return Object.freeze({ ref: delivered.plan.ref, commit: delivered.plan.commit, commandId: ids.delivery, setAside: delivered.setAside, application: delivered.application });
