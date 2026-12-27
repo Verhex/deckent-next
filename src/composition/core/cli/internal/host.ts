@@ -32,7 +32,7 @@ import { prepareConfiguredDecision, askConfiguredDecision, recordConfiguredDecis
 import { inspectMonitor, inspectSurfaceAccess, inspectSurfaceRunIds, followLedgerSurface } from '#composition/core/monitor/index.js';
 import { inspectConfiguredToolchainCurrency, inspectConfiguredToolchainImagePins, inspectConfiguredWorkerImage, inspectConfiguredWorkerKinds, updateConfiguredToolchains, inspectToolchainRefresh } from '#composition/core/toolchains/index.js';
 import { executeConfiguredOperation, compensateConfiguredOperation, inspectConfiguredOperation } from '#composition/core/operations/index.js';
-import { applyReviewedPolicyTemplateUpgrade, changeConfiguredDecisionDelegation, inspectConfiguredDecisionDelegations, configuredPolicyTemplateUpgrade, inspectConfiguredExecutionPermission, inspectConfiguredPolicyAdministration, listConfiguredAllStandingGrants, listConfiguredStandingGrants, revokeConfiguredStandingGrant, listConfiguredMcpCapabilityScopes, inspectConfiguredMcpCapabilities, changeConfiguredMcpCapabilities } from '#composition/core/approvals/index.js';
+import { applyReviewedPolicyTemplateUpgrade, changeConfiguredDecisionDelegation, inspectConfiguredDecisionDelegations, configuredPolicyTemplateUpgrade, inspectConfiguredExecutionPermission, inspectConfiguredRequesterExecution, inspectConfiguredPolicyAdministration, listConfiguredAllStandingGrants, listConfiguredStandingGrants, revokeConfiguredStandingGrant, listConfiguredMcpCapabilityScopes, inspectConfiguredMcpCapabilities, changeConfiguredMcpCapabilities } from '#composition/core/approvals/index.js';
 import { readConfiguredInferenceMetrics } from '#composition/core/inference-metrics/index.js';
 import { allowConfiguredAdoptionTarget, changeConfiguredDeliveryDismissal, checkConfiguredWorkTarget, interactiveDeliveryHandlers, describeConfiguredDeliverySummaries, inspectConfiguredWorkspaceIntegration, checkConfiguredWorkspaceIntegration, prepareConfiguredWorkspaceIntegration, prepareConfiguredWorkspacePatch, previewConfiguredWorkspacePatch } from '#composition/core/workspace-patch/index.js';
 import { admitConfiguredModelActivation, applyConfiguredModelCatalog, assignConfiguredModelRole, inspectConfiguredModelActivation, inspectConfiguredModelCatalog,
@@ -294,7 +294,7 @@ export function createCliHost(base: CliHostBase, serviceEntry?: string): Paramet
       const { document, principal } = await loadConfiguredScopeAuthority(root, scopeId, options);
       return isPackageScopeAdministrator(document, scopeId, principal);
     },
-    inspectExecutionPermission: inspectConfiguredExecutionPermission, inspectPolicyAdministration: inspectConfiguredPolicyAdministration,
+    inspectExecutionPermission: inspectConfiguredExecutionPermission, inspectRequesterExecution: inspectConfiguredRequesterExecution, inspectPolicyAdministration: inspectConfiguredPolicyAdministration,
     previewPersonPolicyUpgrade,
     upgradePolicyTemplate: (root, scopeId, input, options, reviewedRules) => typed(reviewedRules === undefined
       ? configuredPolicyTemplateUpgrade(root, scopeId, options, input)

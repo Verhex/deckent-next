@@ -1193,7 +1193,7 @@
   "error.OPERATION_EVIDENCE_PRINCIPAL": "The operation principal does not match the Run or executing principal.",
   "error.OPERATION_EVIDENCE_REUSED": "This operation already backed another task acceptance and cannot be reused.",
   "error.OPERATION_EVIDENCE_OTHER_RUN": "This operation already backed acceptance in another Run; only tasks in the same Run may share it.",
-  "error.RUN_APPROVAL_REQUIRED": "Run creation is waiting for approval {approvalId}; no Run exists. Decide it in /approvals or approval decide, then retry the same command and input.",
+  "error.RUN_APPROVAL_REQUIRED": "Run creation is waiting for approval {approvalId}; no Run exists. Decide it in /approvals or approval decide. The running service then starts a job proposed with MCP propose_run or plan_run; for any other request, retry the same command and input.",
   "cli.run.inspect.authority": "Authority decision: {record} (sequence {sequence}); approval: {approval}",
   "error.CODING_TEMPLATE_INPUT_INVALID": "Coding template input is invalid. Select a registered provider, a valid kind and an immutable sha256 image; no model, prompt or effort is accepted.",
   "error.CODING_TEMPLATE_ADMISSION_REQUIRED": "Configure admission with registry, poolId, executionSlots and inFlightSlots using `deckent config set admission` or `/config` first. The template command does not create pool policy.",

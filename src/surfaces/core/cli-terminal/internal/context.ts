@@ -135,6 +135,7 @@ export interface TerminalLaunchContext extends ProviderPanelHost, MonitorCommand
   decideApproval?: (input: unknown) => Promise<unknown>;
   proposeRun?: NonNullable<ApprovedWorkPorts['proposeRun']>;
   inspectRunProposal?: NonNullable<ApprovedWorkPorts['inspectRunProposal']>;
+  inspectRequesterExecution?: NonNullable<ApprovedWorkPorts['inspectRequesterExecution']>;
   clearSessionStanding?: (input: { schemaVersion: 1; scopeId: string; sessionId: string }) => Promise<unknown>;
   /** Approval, run and worker publications already written by the runtime service. */
   inspectSurfaceAccess?: (root: string, scopeId: string, options: ConfigLoadOptions) => Promise<SurfaceSnapshotAccess | null>;

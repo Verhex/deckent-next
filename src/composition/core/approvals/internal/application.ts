@@ -11,7 +11,8 @@ import { WorkerRestartAuthority, runProgressionSession, beginRunDecisionSession 
 import { queryFailure } from '#composition/core/query-errors/index.js';
 for (const id of ['local-terminal-card', 'local-cli', 'local-sdk', 'mcp']) registerApprovalChannel(id);
 export async function configuredApproval(projectRoot: string, action: 'list' | 'inspect' | 'decide' | 'renew', input: unknown,
-  options: ConfigLoadOptions = {}, peer?: LocalPeerIdentity, capacity?: number, view: { readonly excludeSubjects?: readonly ApprovalSubjectKind[] } = {}, decisions?: TurnDecisionCapabilities, answers?: SessionApprovalAnswers) {
+  options: ConfigLoadOptions = {}, peer?: LocalPeerIdentity, capacity?: number, view: { readonly excludeSubjects?: readonly ApprovalSubjectKind[] } = {}, decisions?: TurnDecisionCapabilities, answers?: SessionApprovalAnswers,
+  /** Called after the commit of a fresh allow for a job an AI requester waits for, in a service session only. */ onStartAllowed?: (record: ReturnType<typeof verifyApproval>) => void) {
   try {
     const decision = action === 'decide' ? approvalCommandSchema.parse(input) : null;
     const parsed = decision ?? (action === 'list' ? approvalListSchema : action === 'inspect' ? approvalQuerySchema : approvalRenewalSchema).parse(input);
@@ -38,7 +39,8 @@ export async function configuredApproval(projectRoot: string, action: 'list' | '
     const make = await build(context), integrity = await openLocalIntegrityAuthority(context.layout, config.approvals.keyFile), location = await context.location(); if (authority) await assertApprovalLocation(authority, location);
     const session = runProgressionSession(); let pin: RunSessionPin | undefined;
     const journal = openSqliteApprovalStore(await context.path(), config.storage.sqlite, 'forbid', (record, kind) => {
-      if (kind === 'transition' && pin && record.decision?.decision === 'allow') session?.decision(pin, verifyApproval(record, integrity));
+      if (kind !== 'transition' || !pin || record.decision?.decision !== 'allow') return;
+      const allowed = verifyApproval(record, integrity); session?.decision(pin, allowed); onStartAllowed?.(allowed);
     });
     let runs: Awaited<ReturnType<typeof openConfiguredLedger>> | undefined;
     try {
