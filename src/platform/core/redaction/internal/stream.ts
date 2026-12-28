@@ -73,40 +73,35 @@ export function finishRecordStream(state: RecordStreamState, known: KnownSecretS
 /** One word that ends a sentence. No credential of the table continues after such an end, except the kinds excluded here: an assignment's
  * value, a URL's user part and a JWT; a value after a header (`Bearer x.`) is held together with its header, so it is not one word. */
 const SENTENCE_END = /^(?!.*(?:=|:\/\/|eyJ))\S*[.!?:;,…]["'’”»)\]*_`]*$/u;
-/** The held end of a sentence that a tool step is about to follow; null while it may still be the start of a credential (a known value's
- * prefix, a header, a word without sentence punctuation), which keeps its context across the tool (Astra 3030). The caller drops the state
- * when it writes the text, and feeds the field's next text through `resumeRecordStream`, so nothing continues the released word. */
-export function breakRecordStream(state: RecordStreamState, known: KnownSecretSnapshot = EMPTY_KNOWN_SECRETS,
-  prepare: (text: string) => string = identity, stableEnd?: (text: string) => number): string | null {
-  if (state.withheld) return null;
-  if (!state.held) return '';
-  if (!SENTENCE_END.test(state.held)) return null;
-  const next = feedRecordStream(state, '\n\n', known, prepare, stableEnd), text = next.text + next.state.held;
-  return next.state.withheld || next.state.held.trim() || !text.endsWith('\n\n') ? null : text.slice(0, -2);
-}
-/** The field's next text after `breakRecordStream` released `word`: it starts a new paragraph. Only `//` right after a colon could make the
- * word a URL's scheme (`https:` then `//user:value@`): the word is then repeated, so the user part is masked as in one piece. Null: a lone
- * `/` may still become that; the caller holds it until more text comes, or passes `end` when the field ends. */
-export function resumeRecordStream(word: string, next: string, end = false): string | null {
-  if (word.endsWith(':') && next === '/' && !end) return null;
-  if (word.endsWith(':') && next.startsWith('//')) return `\n\n${word}${next}`;
-  return /^[^\S\n]*\n/u.test(next) ? next : `\n\n${next.trimStart()}`;
-}
-/** One shown text field of a turn that tool steps interrupt. `text()` is the retained raw text; what is emitted is its record projection. */
-export function recordTextField(known: KnownSecretSnapshot, emit: (text: string) => void) {
-  let state = EMPTY_RECORD_STREAM, text = '', released = '', early = '';
-  const push = (part: string, end = false) => {
-    if (!part) return;
-    const next = released ? resumeRecordStream(released, early + part, end) : part;
-    if (next === null) { early += part; return; }
-    const fed = feedRecordStream(state, next, known);
-    released = early = ''; text += next; state = fed.state; emit(fed.text);
+/**
+ * One shown text field of a turn that tool steps interrupt. The filter runs exactly as without them (its context crosses a tool step, Astra
+ * 3030), so the emitted text is always the filter's own output: nothing is added, trimmed or repeated. A tool step only shows the held end
+ * of a finished sentence early; what was shown early is taken off when the filter commits it. `text()` is the retained input, verbatim.
+ */
+export function recordTextField(known: KnownSecretSnapshot, emit: (text: string) => void, prepare: (text: string) => string = identity, stableEnd?: (text: string) => number) {
+  let state = EMPTY_RECORD_STREAM, text = '', early = '';
+  const commit = (out: string) => {
+    if (early.startsWith(out)) { early = early.slice(out.length); return; }
+    // A committed text that does not start with the early word cannot come from a word `settle` lets through; the filter's text wins.
+    const rest = out.startsWith(early) ? out.slice(early.length) : out;
+    early = ''; emit(rest);
   };
   return Object.freeze({
     text: () => text,
-    push: (part: string) => push(part),
-    /** A tool is about to start: the sentence before it is written whole. */
-    settle() { const tail = breakRecordStream(state, known); if (tail) { state = EMPTY_RECORD_STREAM; released = tail; emit(tail); } },
-    finish() { const last = early; early = ''; push(last, true); emit(finishRecordStream(state, known)); },
+    push(part: string) {
+      text += part;
+      const fed = feedRecordStream(state, part, known, prepare, stableEnd);
+      state = fed.state; if (fed.text) commit(fed.text);
+    },
+    /** A tool step follows. False while the held end may still become a credential (or an escape is open): it stays held. */
+    settle(): boolean {
+      const { held } = state;
+      if (state.withheld) return false;
+      if (held === early) return true;
+      if (!held.startsWith(early) || !SENTENCE_END.test(held) || prepare(held) !== held || known.pendingStart(held) !== held.length || redactForRecord(held, known) !== held) return false;
+      const rest = held.slice(early.length); early = held; emit(rest);
+      return true;
+    },
+    finish() { const out = finishRecordStream(state, known, prepare); state = EMPTY_RECORD_STREAM; if (out) commit(out); early = ''; },
   });
 }

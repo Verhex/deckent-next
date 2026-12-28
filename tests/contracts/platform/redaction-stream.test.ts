@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { workerRedactForRecord, workerSnapshotKnownSecrets } from '#adapters/core/native-connection/index.js';
-import { breakRecordStream, EMPTY_RECORD_STREAM, feedRecordStream, finishRecordStream, previewRecordStream, RECORD_STREAM_LOOKBACK,
-  redactForRecord, redactForDecision, recordTextField, resumeRecordStream, snapshotKnownSecrets, terminalLineEnd, terminalSafeText } from '#platform/index.js';
+import { EMPTY_RECORD_STREAM, feedRecordStream, finishRecordStream, previewRecordStream, RECORD_STREAM_LOOKBACK,
+  redactForRecord, redactForDecision, recordTextField, snapshotKnownSecrets, terminalLineEnd, terminalSafeText } from '#platform/index.js';
 
 const VALUE = 'w12-Fictitious.Q7x8Y9z0', MULTILINE = 'w12-first-line\nsecond-line-012345';
 const known = snapshotKnownSecrets([{ name: 'W12', value: VALUE }, { name: 'MULTILINE', value: MULTILINE }]);
@@ -77,31 +77,58 @@ describe('bounded record stream boundary', () => {
     }
     for (let cut = 0; cut <= withEscape.length; cut++) expect(stream([withEscape.slice(0, cut), withEscape.slice(cut)], known, terminalSafeText)).toBe('‹secret:W12›\n');
   });
-  it('N1 2026-12-28: a tool break releases a finished sentence end, never the start of a credential', () => {
-    const held = (text: string, prepare?: (value: string) => string) => feedRecordStream(EMPTY_RECORD_STREAM, text, known, prepare).state;
-    for (const end of ['edeceğim.', 'bakalım:', '`known-limits.md`.', '**önemli.**']) expect(breakRecordStream(held(`kontrol ${end}`), known)).toBe(end);
-    expect(breakRecordStream(held('done sk-w12Fictional0123456789.'), known)).toBe('[REDACTED].');
-    for (const text of ['AK', 's', 'sk-w12', 'kontrol', 'Bearer', 'Bearer w12.', 'password =', 'TOKEN=w12.', 'eyJabc.', 'https://user:', VALUE.slice(0, 5), VALUE.slice(0, 15), 'w12-first-line']) {
-      expect(breakRecordStream(held(`see ${text}`), known), text).toBeNull();
+});
+
+/** One field fed in `parts` with a tool step after each index of `tools`; the retained text is read before `finish`, as the driver does. */
+function toolField(parts: readonly string[], tools: ReadonlySet<number>, prepare?: (text: string) => string) {
+  let shown = ''; const field = recordTextField(known, text => { shown += text; }, prepare, prepare && terminalLineEnd), atTool: string[] = [];
+  parts.forEach((part, index) => { field.push(part); if (tools.has(index)) { field.settle(); atTool.push(shown); } });
+  const kept = field.text(); field.finish();
+  return { shown, kept, atTool };
+}
+/** The filter without any tool step (the main line's algorithm): a tool step may only show text earlier, never change it. */
+function plainField(parts: readonly string[], prepare?: (text: string) => string) {
+  let state = EMPTY_RECORD_STREAM, shown = '';
+  for (const part of parts) { const fed = feedRecordStream(state, part, known, prepare, prepare && terminalLineEnd); state = fed.state; shown += fed.text; }
+  return shown + finishRecordStream(state, known, prepare);
+}
+/** Every two- and three-piece split (empty pieces included) and single characters, with tool steps at every boundary or at the first only. */
+function* arrivals(text: string): Generator<readonly [readonly string[], ReadonlySet<number>]> {
+  const singles = [...text]; yield [singles, new Set(singles.keys())];
+  for (let at = 0; at < singles.length; at++) yield [singles, new Set([at])];
+  for (let first = 0; first <= text.length; first++) {
+    yield [[text.slice(0, first), text.slice(first)], new Set([0])];
+    for (let second = first; second <= text.length; second += 3) for (const tools of [[0], [0, 1], [0, 1, 2]]) yield [[text.slice(0, first), text.slice(first, second), text.slice(second)], new Set(tools)];
+  }
+}
+describe('N1 2026-12-28: a tool step between the pieces of one text field', () => {
+  let seed = 20_261_228; const next = (size: number) => { seed = (Math.imul(seed, 1_103_515_245) + 12_345) & 0x7fffffff; return (seed >> 8) % size; };
+  const words = ['Örnek:', '// açıklama', '/', '//', '://', ':', ' ', '\n', '\n\n', '    if (x) {', '\treturn y;', 'ığüşöç.', 'İstanbul,', '`a.ts`.', '**önemli.**', '…', '(https:', '- ', '| a | b |', '😀.', 'x', '=', '1.', 'eyJ', 'sk', '\r\n'];
+  const random = Array.from({ length: 40 }, () => Array.from({ length: 1 + next(7) }, () => words[next(words.length)]!).join(''));
+  const ordinary = ['Örnek:// açıklama', 'Örnek:\n    if (x) {\n\treturn 1;\n    }', 'Dizin:/', 'Dizin:/ev/a.', 'Bakıyorum: https://example.invalid/a.', 'edeceğim.  Şimdi', 'a.b.c.', 'Son.', ...random];
+  it.each(ordinary)('shows and keeps ordinary text unchanged: %j', text => {
+    for (const [parts, tools] of arrivals(text)) {
+      const got = toolField(parts, tools), plain = plainField(parts);
+      expect(got.kept).toBe(text); expect(got.shown, JSON.stringify([parts, [...tools]])).toBe(plain);
+      if (redactForRecord(text, known) === text) expect(got.shown).toBe(text);
     }
-    expect(breakRecordStream(held('x.\u001b]0;open.', terminalSafeText), known, terminalSafeText, terminalLineEnd)).toBeNull();
-    expect(breakRecordStream(EMPTY_RECORD_STREAM, known)).toBe('');
   });
-  it('N1 2026-12-28: a path after a released colon repeats nothing, whatever the pieces; only a URL split at its scheme does', () => {
-    const run = (after: readonly string[]) => { let out = ''; const field = recordTextField(known, text => { out += text; }); field.push('Bakıyorum:'); field.settle(); out += '|';
-      for (const part of after) field.push(part); field.finish(); expect(out.replace('|', '')).toBe(redactForRecord(field.text(), known)); return out; };
-    for (const after of [['/deliver hazır.'], ['/', 'deliver hazır.'], [...'/deliver hazır.']]) expect(run(after)).toBe('Bakıyorum:|\n\n/deliver hazır.');
-    expect(run(['/'])).toBe('Bakıyorum:|\n\n/');
-    for (const after of [['//user:w12Fictional@example.invalid'], [...'//user:w12Fictional@example.invalid']]) expect(run(after)).not.toContain('Fict');
-  });
-  it.each(['sk-w12Fictional0123456789', 'Bearer w12.Fictional0123456789', 'API_KEY = w12.Fictional0123456789', 'Bearer\nw12Fictional0123456789',
-    'https://user:w12.Fictional0123456789@example.invalid/p', 'AKIAABCDEFGHIJKLMNOP', 'eyJfictional.payload.signature', VALUE])('N1 2026-12-28: a tool break at any point of a credential shows none of it: %s', text => {
-    const input = `before ${text} after\n`;
-    for (let cut = 0; cut <= input.length; cut++) {
-      const first = feedRecordStream(EMPTY_RECORD_STREAM, input.slice(0, cut), known), tail = breakRecordStream(first.state, known);
-      const rest = feedRecordStream(tail ? EMPTY_RECORD_STREAM : first.state, tail && cut < input.length ? resumeRecordStream(tail, input.slice(cut), true)! : input.slice(cut), known);
-      const shown = first.text + (tail ?? '') + rest.text + finishRecordStream(rest.state, known);
-      for (const fragment of ['Fict', '0123456789', 'ABCDE', 'fictional', 'payload', 'signature', 'Q7x8']) expect(shown, String(cut)).not.toContain(fragment);
+  const PEM = '-----BEGIN PRIVATE KEY-----\nTESTFictionalKEY0123456789\n-----END PRIVATE KEY-----';
+  it.each(['Basic dTpGaWN0aW9uYWwwMTIz', 'Bearer w12.Fictional0123456789', 'Bearer\nw12Fictional0123456789', 'sk-w12Fictional0123456789.', 'eyJfictional.payload.signature', PEM, 'API_KEY = w12.Fictional0123456789',
+    'https://user:w12.Fictional0123456789@example.invalid/p', 'AKIAABCDEFGHIJKLMNOP', 'ghp_Fictional0123456789', 'password: Fictional0123456789', 'Authorization: Bearer Fictional0123456789', '"token": "Fictional0123456789"', VALUE, MULTILINE])('shows no more of a credential than the filter without tool steps, at any time: %j', text => {
+    const input = `önce: ${text} sonra.`, safe = redactForRecord(input, known);
+    for (const [parts, tools] of arrivals(input)) {
+      const got = toolField(parts, tools), plain = plainField(parts);
+      expect(got.kept).toBe(input); expect(got.shown, JSON.stringify([parts, [...tools]])).toBe(plain);
+      for (const early of got.atTool) expect(plain.startsWith(early)).toBe(true);
+      if (safe !== input) for (const fragment of ['Fictional', '0123456789', 'ABCDEFG', 'payload', 'signature', 'Q7x8', 'second-line']) expect(got.shown).not.toContain(fragment);
     }
+  });
+  it('shows the sentence end at the tool, and holds what may still become a credential', () => {
+    const early = (text: string, prepare?: (value: string) => string) => toolField([text, ' x'], new Set([0]), prepare).atTool[0];
+    for (const end of ['edeceğim.', 'bakalım:', '`known-limits.md`.', '**önemli.**']) expect(early(`kontrol ${end}`)).toBe(`kontrol ${end}`);
+    for (const end of ['AK', 's', 'sk-w12', 'kontrol', 'TOKEN=w12.', 'eyJabc.', 'https://user:', VALUE.slice(0, 5), VALUE.slice(0, 15), 'w12-first-line']) expect(early(`see ${end}`), end).toBe('see ');
+    for (const open of ['Bearer', 'Bearer w12.', 'password =']) expect(early(open), open).toBe('');
+    expect(early('x.\u001b]0;open.', terminalSafeText)).toBe('');
   });
 });

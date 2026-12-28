@@ -13,7 +13,7 @@ import { nativeEgressLimits, nativeQuotaPolicy } from '#adapters/core/native-con
 import { inspectSubscriptionReadiness } from '#composition/core/subscription-readiness/index.js';
 import { inspectNativeChat, nativeChatVerificationExecution } from '#composition/core/terminal-chat/index.js';
 import { createClaudeAgentDriver, nativeQuotaText, nativeWorkerProcessResult, nativeAgentReasonText, type SameTurnPlanningPort, type SameTurnToolSessionPort, type ToolSessionPort } from '#capabilities/index.js';
-import { snapshotKnownSecrets, clockText, t } from '#platform/index.js';
+import { redactForRecord, snapshotKnownSecrets, clockText, t } from '#platform/index.js';
 import { runDurableAgentTurn, type AgentTurnPorts } from '#engine/core/agent-turn/index.js';
 import { renderAssistantStream, startAssistantStream, type AssistantUnit } from '#surfaces/core/terminal/index.js';
 import { streamTerminalAgentTurn } from '#surfaces/core/terminal-turn/index.js';
@@ -315,6 +315,13 @@ it.each(['Claude', 'Codex'] as const)('N1 2026-12-28: writes the whole %s senten
   };
   expect(await run('Bilinen sınırlarını kontrol edeceğim.', 'Belgede ayrı bölümler var.'))
     .toBe('Bilinen sınırlarını kontrol edeceğim.<tool>\n\nBelgede ayrı bölümler var.');
+  // What follows is kept verbatim, shown and retained alike: a comment, indented code (the driver adds its paragraph only before text), a last lone slash.
+  for (const after of ['// açıklama', '    if (x) {\n\treturn 1;\n    }', '/']) expect(await run('Örnek:', after)).toBe(`Örnek:<tool>${after.startsWith(' ') ? '' : '\n\n'}${after}`);
+  // A credential the tool interrupts: shown and retained are the record projection of the whole text.
+  for (const [before, after] of [['önce Bearer', 'w12.Fictional0123456789 son'], ['API_KEY =', 'w12.Fictional0123456789 son'], ['önce sk-w12Fictional.', '0123 son'], ['önce eyJfictional.payload.signature', 'son'], ['önce https://user:w12Fictional@a.invalid.', 'son']] as const) {
+    const shown = await run(before, after);
+    expect(shown.replace('<tool>', '')).toBe(redactForRecord(`${before}\n\n${after}`)); expect(shown).not.toMatch(/fictional/iu);
+  }
   // A tail that may still become a registered value is not released by the tool: neither part of it is ever shown.
   const split = await run('I saw fragment.', 'continuation-572394abc', 'fragment.continuation-572394abc');
   expect(split).toMatch(/^I saw <tool>/u); expect(split).not.toMatch(/fragment|continuation/u);

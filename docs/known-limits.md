@@ -330,7 +330,8 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   "Applications in terminal may access clipboard" is on; tmux needs `set -g set-clipboard on`, and for `/copy` also
   `allow-passthrough on`). deckent cannot ask the terminal whether it took the text, so `/copy` says "sent", never "copied". One
   request carries at most 64 KiB and `/copy` reaches back at most 99 answers; a larger answer is refused, and off an interactive
-  terminal nothing is sent. Drag selection has no autoscroll and no double/triple click.
+  terminal nothing is sent. Drag selection has no autoscroll and no double/triple click. When the window's width changes, a selection that
+  starts or ends inside a wrapped paragraph can cover other characters than before; select again.
   *Impact:* after "Copied … characters" or "Sent answer …" the paste may be empty. *Workaround:* hold Shift (Option in iTerm2) and drag to use the
   terminal's own selection, or set `terminal.layout` to `inline`. The full window prints no unbroken plain sign-in link (owner choice):
   there the link is an OSC 8 link split over the card's rows; use Ctrl+Y, or the inline layout, where it is printed once unbroken.
@@ -831,7 +832,7 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
 - **Model text can split around a tool line (alpha.63, R5d; owner 2026-11-06).** The display's secret filter holds the last word of a
   text block, because it may be the start of a secret; keeping that context across tools is a security floor (Astra 3030). Since beta.2.4 a
   word that ends its sentence (`.`, `:`, `!`, `?`, `,`, `;`, `…`) is written before the tool line. Only a last word without such an end, or one
-  that may still become a secret, can follow the tool line. Alpha.64 starts the sign-in token with `~`, fixing ordinary answer endings
+  that may still become a secret, can follow the tool line. The text itself never changes: the filter only decides when it is shown. Alpha.64 starts the sign-in token with `~`, fixing ordinary answer endings
   masked because their last character happened to match the token's first base64url character. The secret filter keeps its context.
 - **Brain plans and worker reports in your language are requested, not guaranteed (alpha.63, D4).** Brain template v5 (v6 keeps it) and the worker report
   instruction ask for titles, task text, criterion descriptions and the report summary in your language; JSON keys and ids stay unchanged.

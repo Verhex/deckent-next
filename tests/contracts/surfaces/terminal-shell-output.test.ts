@@ -48,23 +48,25 @@ describe('live shell output in the terminal (T-L4 slice 3c-ii)', () => {
     expect(notes).toContain('yöneticiden');
   });
 
-  it('N1 2026-12-28: line mode ends the sentence before each tool or approval line, without a cut word, a blank row or a released secret start', async () => {
+  it('N1 2026-12-28: line mode ends the sentence before each tool or approval line; the pipe carries the answer unchanged', async () => {
     const tool = (callId: string) => (['started', 'finished'] as const).map(phase => ({ kind: 'tool' as const, phase, callId, name: 'read_file', target: 'a', status: phase === 'started' ? null : 'ok' as const, ms: null }));
-    const text = (value: string) => ({ kind: 'text' as const, text: value });
-    const run = async (deltas: readonly TurnDelta[], secret?: string) => {
-      let screen = ''; const write = (value: string) => { screen += value; };
-      await streamLineTurn((async function* () { yield* deltas; })(), { out: { write }, err: { write }, project: value => value, cancel() {}, toolLine: call => `· ${call.name}`,
-        approvalLine: summary => `? ${summary}`, ...(secret ? { knownSecrets: snapshotKnownSecrets([{ name: 'W12', value: secret }]) } : {}) });
-      return screen;
+    const text = (value: string) => ({ kind: 'text' as const, text: value }), done = { kind: 'done' as const, finish: 'stop' as const, note: null };
+    const run = async (deltas: readonly TurnDelta[], sameScreen = false, secret?: string) => {
+      let screen = '', out = '';
+      await streamLineTurn((async function* () { yield* deltas; })(), { out: { write: value => { screen += value; out += value; } }, err: { write: value => { screen += value; } }, project: value => value, cancel() {}, sameScreen,
+        toolLine: call => `· ${call.name}`, approvalLine: summary => `? ${summary}`, ...(secret ? { knownSecrets: snapshotKnownSecrets([{ name: 'W12', value: secret }]) } : {}) });
+      return { screen, out };
     };
-    const done = { kind: 'done' as const, finish: 'stop' as const, note: null };
-    expect(await run([text('Sınırlarını kontrol '), text('edeceğim.'), ...tool('c1'), ...tool('c2'), text('\n\nBelgede bölümler var.'), done]))
+    expect((await run([text('Sınırlarını kontrol '), text('edeceğim.'), ...tool('c1'), ...tool('c2'), text('\n\nBelgede bölümler var.'), done], true)).screen)
       .toBe('Sınırlarını kontrol edeceğim.\n· read_file\n· read_file\n\nBelgede bölümler var.\n');
-    expect(await run([text('Dosyayı yazacağım.'), { kind: 'approval', phase: 'requested', callId: 'c1', approvalId: 'a', revision: 0, summary: 'Yaz', preview: '', expiresAt: 1 } as TurnDelta, done]))
+    expect((await run([text('Bitti.'), ...tool('c1'), done], true)).screen).toBe('Bitti.\n· read_file\n');
+    expect((await run([text('Dosyayı yazacağım.'), { kind: 'approval', phase: 'requested', callId: 'c1', approvalId: 'a', revision: 0, summary: 'Yaz', preview: '', expiresAt: 1 } as TurnDelta, done], true)).screen)
       .toBe('Dosyayı yazacağım.\n? Yaz\n');
-    for (const after of [['/deliver hazır.'], ['/', 'deliver hazır.']]) expect(await run([text('Bakıyorum:'), ...tool('c1'), ...after.map(text), done])).toBe('Bakıyorum:\n· read_file\n\n/deliver hazır.\n');
-    expect(await run([text('Bakıyorum:'), ...tool('c1'), text('/'), done])).toBe('Bakıyorum:\n· read_file\n\n/\n');
-    const split = await run([text('Gördüm fragment.'), ...tool('c1'), text('continuation-572394abc'), done], 'fragment.continuation-572394abc');
+    for (const answer of ['Örnek:// açıklama', 'Örnek:    if (x) {\n\treturn 1;\n    }', 'Dizin:/', 'Bak: https://a.invalid/b.\n\n- madde.', 'edeceğim.\n\nŞimdi']) {
+      for (let cut = 0; cut <= answer.length; cut++) expect((await run([text(answer.slice(0, cut)), ...tool('c1'), text(''), text(answer.slice(cut)), ...tool('c2'), done])).out, String(cut)).toBe(`${answer}\n`);
+      expect((await run([...[...answer].flatMap(char => [text(char), ...tool('c1')]), done])).out).toBe(`${answer}\n`);
+    }
+    const split = (await run([text('Gördüm fragment.'), ...tool('c1'), text('continuation-572394abc'), done], true, 'fragment.continuation-572394abc')).screen;
     expect(split).not.toMatch(/fragment|continuation/u); expect(split).toContain('‹secret:W12›');
   });
 
