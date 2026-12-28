@@ -340,6 +340,16 @@ it('a send whose outcome is not known keeps its id: neither r nor a reopen asks 
     shown.lost.next = false; await shown.press('y'); await until(() => shown.made.length === 3, 'the same send'); expect(shown.made[2]).toBe(shown.made[1]); expect([shown.asks, shown.other]).toEqual([[], []]);
   } finally { shown.instance.unmount(); }
 });
+// Review REV-362, P1: a card that does not fit shows no question, so its n is not the person's No: neither when the ticket became ready by itself just now nor later.
+it.each([['just as the question comes', 0], ['once its quiet period is over', DECISION_ARM_DEFAULT + 100]] as const)('on a terminal too small for the card an n %s only closes it; on a whole card it is a No', async (_when, wait) => {
+  let noes = 0, state: object = { state: 'verifying', nextAction: 'wait-service' }, reads = 0; const shown = await openCard(true, async () => { noes++; return 'dropped'; }, f => { const queue = f.port.queue as unknown as { inspect(): Promise<object> }, { inspect } = queue; queue.inspect = async () => { reads++; return { ...await inspect(), ...state }; }; }, {}, 'Verifying candidate', DECISION_ARM_DEFAULT);
+  const size = async (rows: number) => { Object.assign(shown.stdout, { rows }); shown.stdout.emit('resize'); await settle(120); }, ready = async () => { state = {}; const from = reads; await until(() => reads > from, 'the ticket read as ready'); await settle(60); };
+  try {
+    await size(5); await settle(DECISION_ARM_DEFAULT + 100); await ready(); await settle(wait); expect(shown.stdout.frame).not.toContain('Awaiting human confirmation'); shown.stdin.write('n'); await settle(150); expect(noes).toBe(0);
+    await size(48); await until(() => bare(shown.stdout.text).includes(bare(LEFT)), 'left waiting'); expect(shown.stdout.frame).not.toContain(title);
+    shown.stdin.write('/deliver\r'); await until(() => shown.stdout.frame.includes('Awaiting human confirmation'), 'the card'); await settle(DECISION_ARM_DEFAULT + 100); shown.stdin.write('n'); await until(() => noes === 1, 'the no');
+  } finally { shown.instance.unmount(); }
+});
 it('a ticket found parked on opening says what r does', async () => {
   const shown = await openCard(true, async () => 'none', f => { const queue = f.port.queue as unknown as { inspect(): Promise<object> }, { inspect } = queue; queue.inspect = async () => ({ ...await inspect(), ...PARKED, position: null }); }, {}, 'Parked');
   try { const text = bare(shown.stdout.frame); for (const said of [REASK, 'The part ahead of this one left the queue', 'Responsible: Human']) expect(text).toContain(bare(said)); } finally { shown.instance.unmount(); }

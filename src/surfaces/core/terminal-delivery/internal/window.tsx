@@ -118,7 +118,7 @@ interface Entry {
   /** The step during which the service said that a newer ticket than this window shows waits for the answer; `r` there opens the current card. */ waits?: Stage; permissionNotice?: string; readyUntil?: number; reattempt?: boolean; /** The refused check found a change to the same file, and deckent does not run this work again: a new ticket would end the same way. */ noRerun?: boolean; queueBlocked?: string; patch?: DeliveryPreview; queue?: TargetQueueView; queueSummary?: DeliverySummary | null; selected: number; fileSel?: number; diffScroll?: number | null; closed: boolean; settled: boolean; verify: Verify | null;
   /** M1: the latest ticket read and load (a newer one drops an older result), a set-aside in progress, the durable set-aside shown read-only, and the
    * window's mount (every open() remounts it; `generation` counts only openings after a close). */
-  ticketRead: number; loads: number; mounts: number; settingAside?: true; aside?: string;
+  ticketRead: number; /** The person's own `r` read under way (its `ticketRead`): the card starts none beside it. */ reading?: number; loads: number; mounts: number; settingAside?: true; aside?: string;
   /** M1: the command whose outcome a late error left open (shown as "not known yet", never as "not done"). DW: every queue confirmation's own returned
    * per-ticket outcome (a later read never erases it; round 7: how to read the ticket again follows its last read, never this outcome); what `r` last
    * showed, bound to its own held command; the held command's send (what its step shows); the newest started and shown read of the worker's changes (an
@@ -459,9 +459,10 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
     const queue = latest.current.port?.queue;
     if (!queue || !entry.queue) return;
     const mine = ticketRead(entry, entries.current, [entry.stage.kind]); // M1: a later read, another opening, a confirmation card or another stage drops this result
+    const request = entry.reading = entry.ticketRead;
     queue.inspect(entry.target.scopeId, entry.queue.commandId).then(view => {
       if (!mine()) return; if (!(again && askInstead(entry, view)) && showTicket(entry, view, latest.current.labels?.queue?.missing ?? '')) summarize(entry); changed();
-    }, error => { if (mine()) fail(entry, error, true); });
+    }, error => { if (mine()) fail(entry, error, true); }).finally(() => { if (entry.reading === request) delete entry.reading; });
   }, [changed, fail, summarize, askInstead]);
   const prepareCurrent = useCallback((entry: Entry) => {
     const queue = latest.current.port?.queue, key = entry.target.key, held = openCommands.current.get(key);
@@ -793,9 +794,9 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
   useEffect(() => {
     if (!visible || followed === undefined || !followMs) return;
     let busy = false; const isOpen = openedNow(visible, entries.current);
-    const timer = setInterval(() => { const read = latest.current.port?.queue?.inspect; if (busy || !read) return;
+    const timer = setInterval(() => { const read = latest.current.port?.queue?.inspect; if (busy || !read || visible.reading === visible.ticketRead) return;
       busy = true; const { stage, ticketRead: request } = visible;
-      read(visible.target.scopeId, followed).then(view => { if (view && (view.state !== visible.queue?.state || view.revision !== visible.queue.revision) && isOpen() && visible.stage === stage && visible.ticketRead === request && showTicket(visible, view, '')) { summarize(visible); changed(); } }, () => undefined).finally(() => { busy = false; });
+      read(visible.target.scopeId, followed).then(view => { if (view && (view.state !== visible.queue?.state || view.revision !== visible.queue.revision || view.nextAction !== visible.queue.nextAction) && isOpen() && visible.stage === stage && visible.ticketRead === request && showTicket(visible, view, '')) { summarize(visible); changed(); } }, () => undefined).finally(() => { busy = false; });
     }, followMs);
     return () => clearInterval(timer);
   }, [visible, followed, followMs, summarize, changed]);
@@ -831,8 +832,8 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
       onInput={(text, key, meta) => {
         // One key rule with the decision cards: only a single typed y says yes; Ctrl/Alt+y, pasted or coalesced keys leave it waiting.
         const stage = visible.stage, decision = decisionKey(text, key);
-        // On a delivery only a typed n is a No; Enter, Esc and Ctrl+C leave the card without an answer.
-        const said = decision === 'no' && !(!key.return && !key.escape && !key.ctrl && text.toLowerCase() === 'n') ? 'closed' : decision;
+        // On a delivery only a typed n on a card that is on the screen is a No; Enter, Esc and Ctrl+C leave the card without an answer.
+        const said = decision === 'no' && !(!meta?.unseen && !key.return && !key.escape && !key.ctrl && text.toLowerCase() === 'n') ? 'closed' : decision;
         if (stage.kind === 'expired') { if (said === 'closed') close(visible); else if (text === 'r' && !key.ctrl && !key.meta) { if (stage.over) reconcile(visible); } else if (decision === null) return false; return true; }
         if (decision === 'yes' && (!sameQuestion() || ((choice || reprepare) && !meta?.decisionVisible) || (review && !meta?.atEnd))) return true;
         if (stage.kind === 'recovery' && !stage.blocked && !stage.checking && (text === 'r' || stage.drop && text === 'd') && !key.ctrl && !key.meta) {

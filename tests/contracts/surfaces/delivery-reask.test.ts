@@ -18,7 +18,7 @@ import { mountWorkline, settle, until, WORKLINE_TEST_LABELS } from '../support/w
 // the window read before the ticket is no longer the current selection (walk f31d6a2).
 const roots: string[] = [], REF = 'refs/heads/integration', bare = (text: string) => text.replace(/[│┃\s]+/gu, '');
 afterEach(() => { clearConfigCache(); for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
-type Change = Readonly<{ armMs?: number; lang?: 'en' | 'tr'; runsAgain?: () => Promise<boolean>; reattempts?: number }>;
+type Change = Readonly<{ armMs?: number; lang?: 'en' | 'tr'; runsAgain?: () => Promise<boolean>; reattempts?: number; heartbeatMs?: number }>;
 async function terminal(change: Change = {}) {
   const root = mkdtempSync(join(tmpdir(), 'deckent-reask-')); roots.push(root); mkdirSync(join(root, '.deckent'));
   writeFileSync(join(root, '.deckent', 'config.json'), JSON.stringify({ targetQueue: { reattempts: change.reattempts ?? 1 }, execution: { docker: { executable: 'docker', imageId: `sha256:${'a'.repeat(64)}`, memoryBytes: 2147483648, pids: 128, cpus: 2,
@@ -38,7 +38,7 @@ async function terminal(change: Change = {}) {
     deliveryQueue: { async enqueueTargetQueue(input: { commandId: string }) { made.push(input.commandId); candidate(`candidate-${made.length}`); return view(input.commandId); }, inspectTargetQueue: async (input: { commandId: string }) => ({ schemaVersion: 1, record: view(input.commandId) }), listTargetQueue: async () => ({ schemaVersion: 1, records: [] }) },
     confirmDeliveryQueue: async (input: { commandId: string }) => { confirmed.push(input.commandId); throw new Error('unused'); } } as never, { env: homeEnv(join(root, 'home')) })!;
   const labels = { ...WORKLINE_TEST_LABELS, windows: SLASH_WINDOW_TEST_LABELS, work: workSurfaceLabels(lang), delivery: deliveryWindowLabels(lang) };
-  const ledger = { scopeId: 's', workerHeartbeatMs: 25, listRunIds: async () => ['r'], inspectRun: async () => state.run, listWorkers: async () => ({ schemaVersion: 1, scopeId: 's', sources: [] }), listApprovalPage: async () => ({ items: [], nextAfter: null }) };
+  const ledger = { scopeId: 's', workerHeartbeatMs: change.heartbeatMs ?? 25, listRunIds: async () => ['r'], inspectRun: async () => state.run, listWorkers: async () => ({ schemaVersion: 1, scopeId: 's', sources: [] }), listApprovalPage: async () => ({ items: [], nextAfter: null }) };
   const shown = mountWorkline({ labels, ledger, pollMs: 25, maxTrackedRuns: 4, delivery: { port, confirmTimeoutMs: 60_000 }, decisionArmMs: change.armMs ?? 0 } as never, 160, { rows: 48 });
   const has = (text: string) => bare(shown.stdout.frame).includes(bare(text)), sees = (text: string) => until(() => has(text), text), press = async (key: string) => { await settle(40 + (change.armMs ?? 0)); shown.stdin.write(key); };
   return { ...shown, port, state, made, confirmed, candidate, has, sees, press, open: () => press('/deliver\r') };
@@ -74,6 +74,23 @@ it('an open card goes on by itself when its ticket becomes ready; a y pressed be
     await shown.open(); await shown.sees(PREPARE); await shown.press('y'); await shown.sees('Verifying candidate'); await shown.press('y'); await settle(80); expect(shown.confirmed).toEqual([]);
     shown.state.ticket = { state: 'awaiting-confirmation', nextAction: 'confirm-batch' }; await shown.sees('Awaiting human confirmation'); shown.stdin.write('y'); await settle(80); expect(shown.confirmed).toEqual([]);
     await settle(DECISION_REPEAT_MS); await shown.press('y'); await until(() => shown.confirmed.length === 1, 'the exact card of a new yes');
+  } finally { shown.instance.unmount(); }
+});
+// Review REV-362, P2: the two readers of one ticket.
+it('while the read of an r is under way the card starts none of its own', async () => {
+  const shown = await terminal({ heartbeatMs: 300 }); try {
+    await shown.open(); await shown.sees(PREPARE); await shown.press('y'); await shown.sees('Verifying candidate');
+    const queue = shown.port.queue!, { inspect } = queue; let reads = 0, hold = false, release = () => {}; const held = new Promise<void>(resolve => { release = resolve; });
+    Object.assign(queue, { inspect: async (...args: Parameters<typeof inspect>) => { reads++; const view = await inspect(...args); if (hold) await held; return view; } });
+    await until(() => reads === 1, 'a read of its own'); hold = true; shown.stdin.write('r'); await until(() => reads === 2, 'the read of r'); await settle(700); expect(reads).toBe(2);
+    hold = false; release(); await until(() => reads > 2, 'its own reads again');
+  } finally { shown.instance.unmount(); }
+});
+it('a next step that changes under the same state and revision is drawn too', async () => {
+  const shown = await terminal(), parked = { state: 'parked', reason: 'QUEUE_BASE_MOVED', position: null }; try {
+    await shown.open(); await shown.sees(PREPARE); await shown.press('y'); await shown.sees('Verifying candidate');
+    shown.state.ticket = { ...parked, nextAction: 'wait-service' }; await shown.sees('Parked'); expect(shown.has('Responsible: Service')).toBe(true);
+    shown.state.ticket = stopped('QUEUE_BASE_MOVED'); await shown.sees('Responsible: Human'); expect(shown.made).toHaveLength(1);
   } finally { shown.instance.unmount(); }
 });
 it.each([['en', 'does not run this work again', 'Prepare a new queue ticket'], ['tr', 'bu işi yeniden çalıştırmaz', 'yeni kuyruk bileti hazırlansın mı']] as const)('a change to the same file under a worker that is not run again says so and offers /do, not a ticket that ends the same way (%s)', async (lang, text, ask) => {
