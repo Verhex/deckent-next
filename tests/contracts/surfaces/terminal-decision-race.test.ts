@@ -5,7 +5,7 @@ import { PassThrough, Writable } from 'node:stream';
 import { workSurfaceLabels } from '#surfaces/core/work-labels/index.js';
 import { DecisionCard } from '#surfaces/core/approval-presentation-ink/index.js';
 import { decisionArmLabels } from '#surfaces/core/cli-human/index.js';
-import { DECISION_ARM_DEFAULT, DECISION_REPEAT_MS, DecisionArmLabelsContext, DecisionArmContext, QuestionWindow, Window, WindowReadHintContext, WindowStackProvider, WINDOW_PRIORITY, useFocusOwner } from '#surfaces/core/terminal-window/index.js';
+import { DECISION_ARM_DEFAULT, DECISION_CARRIED_MS, DecisionArmLabelsContext, DecisionArmContext, QuestionWindow, Window, WindowReadHintContext, WindowStackProvider, WINDOW_PRIORITY, useFocusOwner } from '#surfaces/core/terminal-window/index.js';
 import type { TurnDelta } from '#surfaces/core/terminal-kit/index.js';
 import { WorklineApp, resolveWorklinePalette } from '#surfaces/core/terminal/index.js';
 import { openTerminalHost } from '#surfaces/core/terminal-host/index.js';
@@ -113,7 +113,7 @@ it('109: one early character only repeats itself on a real approval card and a q
         expect(calls, `${owner}/${scenario}: early`).toEqual([]);
         expect(stdout.frame).toContain(labels.arming); expect(stdout.frame).not.toContain(labels.ignored);
         const text = ['two-early', 'paste', 'mixed-read', 'ambiguous'].includes(scenario);
-        await wait(text ? labels.typedText : labels.ignored); if (scenario === 'same') await settle(DECISION_REPEAT_MS); // a separate press after the previous card's y
+        await wait(text ? labels.typedText : labels.ignored); if (scenario === 'same') await settle(DECISION_CARRIED_MS); // a separate press after the previous card's y
         if (scenario === 'focus' || scenario === 'rearm') {
           // Neither a focus round trip nor a rejected non-text read forgets the early key: the card re-arms into the same repeat row.
           if (scenario === 'focus') { await press(CTRL_O); expect(stdout.frame).not.toContain(labels.ignored); await press(CTRL_O); } else await press('\r\u001b[A');
@@ -327,11 +327,11 @@ describe('queued decisions (one shown, "n/total"), each armed when it becomes vi
     const instance = render(createElement(DecisionArmLabelsContext.Provider, { value: labels }, createElement(Cards)),
       { stdout: stdout as unknown as NodeJS.WriteStream, stdin: stdin as unknown as NodeJS.ReadStream, debug: true, patchConsole: false, interactive: true, exitOnCtrlC: false });
     mounted.push(instance);
-    await armed(() => stdout.frame, 'HINT'); await settle(DECISION_REPEAT_MS); stdin.write('y'); await until(() => stdout.frame.includes('Q-1'), 'the next card');
+    await armed(() => stdout.frame, 'HINT'); await settle(DECISION_CARRIED_MS); stdin.write('y'); await until(() => stdout.frame.includes('Q-1'), 'the next card');
     await settle(500); expect(stdout.frame).toContain('HINT'); // the keyboard's own delay before a held key repeats
     for (let i = 0; i < 30; i++) { stdin.write('y'); await settle(30); }
     expect(answers).toEqual(['0:y']); expect(stdout.frame).toContain('TOO-QUICK');
-    await settle(760); stdin.write('y'); await until(() => answers.length === 2, 'a separate press'); // a person goes on after a short pause
+    await settle(DECISION_CARRIED_MS + 60); stdin.write('y'); await until(() => answers.length === 2, 'a separate press'); // a person goes on after a short pause
     await until(() => stdout.frame.includes('Q-2'), 'the third card'); await settle(500);
     stdin.write('\u001b[B'); await settle(40); stdin.write('y'); await until(() => answers.length === 3, 'another key ended the wait');
   });
@@ -349,10 +349,24 @@ describe('queued decisions (one shown, "n/total"), each armed when it becomes vi
     const stdout = new Tty(), stdin = Object.assign(new PassThrough(), { isTTY: true, setRawMode() { return stdin; }, ref() { return stdin; }, unref() { return stdin; } });
     const instance = render(createElement(App), { stdout: stdout as unknown as NodeJS.WriteStream, stdin: stdin as unknown as NodeJS.ReadStream, debug: true, patchConsole: false, interactive: true, exitOnCtrlC: false });
     mounted.push(instance);
-    await settle(DECISION_REPEAT_MS + 100); stdin.write('\r'); await until(() => stdout.frame.includes('DECISION'), 'the decision'); await settle(delay);
+    await settle(DECISION_CARRIED_MS + 100); stdin.write('\r'); await until(() => stdout.frame.includes('DECISION'), 'the decision'); await settle(delay);
     for (let held = 0; held < 20; held++) { stdin.write('\r'); await settle(30); }
     expect(answers).toEqual([]);
-    await settle(DECISION_REPEAT_MS + 100); stdin.write('\r'); await until(() => answers.length === 1, 'a separate press');
+    await settle(DECISION_CARRIED_MS + 100); stdin.write('\r'); await until(() => answers.length === 1, 'a separate press');
+  });
+
+  it('a key first pressed on the open card counts again after 750 ms: y shows the rest, the next y answers; 500 ms is too soon', async () => {
+    for (const [gap, expected] of [[500, 0], [750, 1]] as const) {
+      const answers: string[] = [], stdout = new Tty(), stdin = Object.assign(new PassThrough(), { isTTY: true, setRawMode() { return stdin; }, ref() { return stdin; }, unref() { return stdin; } });
+      const instance = render(createElement(WindowStackProvider, null, createElement(Window, { title: [{ text: 'LONG' }], hints: 'HINT', position: '{from}-{to}/{total}', priority: WINDOW_PRIORITY.approval, decision: true,
+        body: Array.from({ length: 40 }, (_, index) => ({ spans: [{ text: `line ${index}` }] })), onInput: (input: string) => { if (input !== 'y') return false; answers.push(input); return true; } })),
+      { stdout: stdout as unknown as NodeJS.WriteStream, stdin: stdin as unknown as NodeJS.ReadStream, debug: true, patchConsole: false, interactive: true, exitOnCtrlC: false });
+      mounted.push(instance);
+      await settle(DECISION_CARRIED_MS); stdin.write('\u001b[F'); await settle(100); stdin.write('\u001b[H'); await settle(100);
+      for (let page = 0; page < 20 && !stdout.frame.includes('line 39'); page++) { stdin.write('y'); await settle(gap); }
+      expect(answers).toEqual([]); expect(stdout.frame).toContain('line 39');
+      stdin.write('y'); await settle(100); expect(answers).toHaveLength(expected); instance.unmount();
+    }
   });
 
   it('a new question in the same window (inputRevision) is unarmed from its first frame: its keys are not drawn before they count', async () => {

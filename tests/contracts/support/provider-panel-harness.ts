@@ -5,7 +5,7 @@ import { afterEach, expect } from 'vitest';
 import { t } from '#platform/index.js';
 import { resolveWorklinePalette, WorklinePaletteProvider } from '#surfaces/core/terminal-kit-ink/index.js';
 import { resolveRenderGlyphs, RenderGlyphsContext } from '#surfaces/core/terminal-render-ink/index.js';
-import { CardCopyContext, DECISION_ARM_DEFAULT, DECISION_DRAWN_MS, DECISION_REPEAT_MS, DecisionArmLabelsContext, PointerContext, WindowStackProvider, type PointerEvent } from '#surfaces/core/terminal-window/index.js';
+import { CardCopyContext, DECISION_ARM_DEFAULT, DECISION_DRAWN_MS, DECISION_CARRIED_MS, DecisionArmLabelsContext, PointerContext, WindowStackProvider, type PointerEvent } from '#surfaces/core/terminal-window/index.js';
 import { streamCardCopy } from '#surfaces/core/terminal-host/index.js';
 import { cardCopyLabels, decisionArmLabels } from '#surfaces/core/cli-human/index.js';
 import { type ConfigPanelOutcome, type ModelPanelChoice, type ModelPanelPort, type ModelPanelView, type PanelNotice, type ProviderConnectRequest, type ProviderPanelPort, type ProviderPanelView } from '#surfaces/core/terminal-panels/index.js';
@@ -44,7 +44,7 @@ export async function stillFrame(frame: () => string) {
   for (let still = 0, last = frame(), sample = 0; still < 4 && sample < 200; sample++) { await settle(25); const now = frame(); still = now === last ? still + 1 : 0; last = now; }
 }
 export async function armed(frame: () => string, hint: string) {
-  await settle(Math.max(DECISION_ARM_DEFAULT, DECISION_REPEAT_MS) + 80); // armed, and a separate press after an earlier yes
+  await settle(Math.max(DECISION_ARM_DEFAULT, DECISION_CARRIED_MS) + 80); // armed, and a separate press after an earlier yes
   for (let tries = 0; tries < 50 && !frame().includes(hint); tries++) await settle(20);
   expect(frame()).toContain(hint);
 }

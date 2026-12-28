@@ -6,7 +6,7 @@ import { targetQueueViewSchema, type RunView } from '#engine/index.js';
 import { clearConfigCache, ErrorRegistry } from '#platform/index.js';
 import { deliverTask } from '#surfaces/core/cli-task/index.js';
 import { awaitingDeliveryTargets, terminalDeliveryPort } from '#surfaces/core/delivery-port/index.js';
-import { DECISION_ARM_DEFAULT, DECISION_REPEAT_MS } from '#surfaces/core/terminal-window/index.js';
+import { DECISION_ARM_DEFAULT, DECISION_CARRIED_MS } from '#surfaces/core/terminal-window/index.js';
 import { deliveryWindowLabels, workSurfaceLabels } from '#surfaces/core/work-labels/index.js';
 import { unpermittedAsk } from '../support/delivery-ask.js';
 import { awaiting } from '../support/delivery-window-runs.js';
@@ -73,7 +73,7 @@ it('an open card goes on by itself when its ticket becomes ready; a y pressed be
   const shown = await terminal({ armMs: DECISION_ARM_DEFAULT }); try {
     await shown.open(); await shown.sees(PREPARE); await shown.press('y'); await shown.sees('Verifying candidate'); await shown.press('y'); await settle(80); expect(shown.confirmed).toEqual([]);
     shown.state.ticket = { state: 'awaiting-confirmation', nextAction: 'confirm-batch' }; await shown.sees('Awaiting human confirmation'); shown.stdin.write('y'); await settle(80); expect(shown.confirmed).toEqual([]);
-    await settle(DECISION_REPEAT_MS); await shown.press('y'); await until(() => shown.confirmed.length === 1, 'the exact card of a new yes');
+    await settle(DECISION_CARRIED_MS); await shown.press('y'); await until(() => shown.confirmed.length === 1, 'the exact card of a new yes');
   } finally { shown.instance.unmount(); }
 });
 // Review REV-362, P2: the two readers of one ticket.

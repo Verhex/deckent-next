@@ -33,7 +33,7 @@ function OnboardingQuestionView({ question, locale, finish, copy = null, known, 
   const first = Math.min(bodyAt, Math.max(0, bodyLines.length - bodyHeight));
   const body = bodyLines.slice(first, first + bodyHeight), atEnd = first + body.length >= bodyLines.length;
   const { currentProof, report } = useDrawnDecision({ content: JSON.stringify(bodyLines), selection: question.text ? text : at, subject: question, size, first, visible: body.length });
-  const [revealed, setRevealed] = useState(false), [quick, setQuick] = useState(false), repeatOf = useRepeatGuard();
+  const [revealed, setRevealed] = useState(false), [quick, setQuick] = useState(false), repeats = useRepeatGuard(question);
   const send = (answer: QuestionAnswer) => { if (done.current) return; done.current = true; if (finish(answer)) { busy.current = true; setApplying(true); } };
   const yieldToTyping = () => { if (!done.current && welcome) { welcome.typed(); send({ id: 'later' }); } };
   const ignoreTyping = () => { ignoredTyping.current = true; setTypingHint(false); };
@@ -50,7 +50,7 @@ function OnboardingQuestionView({ question, locale, finish, copy = null, known, 
   useEffect(() => { if (copied === null) return undefined; const timer = setTimeout(() => setCopied(null), COPIED_MS); return () => clearTimeout(timer); }, [copied]);
   const start = Math.max(0, at - height + 1);
   useInput((input, key) => {
-    const repeated = repeatOf(input, key);
+    const repeated = repeats.pressed(input, key);
     setQuick(false);
     if (done.current) { if (busy.current) setRefused(true); return; }
     if (welcome && !key.ctrl && !key.meta && /[^\p{C}]/u.test(input)) { yieldToTyping(); return; }
@@ -76,11 +76,11 @@ function OnboardingQuestionView({ question, locale, finish, copy = null, known, 
       const id = question.choices[at]?.id;
       // The window's rule: Enter before the end shows the next page and answers nothing; a later, separate press answers.
       if (id !== 'later' && id !== 'exit') {
-        if (!atEnd) { setRevealed(true); scroll(first + bodyHeight); return; }
+        if (!atEnd) { repeats.took(); setRevealed(true); scroll(first + bodyHeight); return; }
         if (repeated || !currentProof()) { setQuick(true); return; }
       }
-      if (question.text) { if (text !== liveText.current) return; if (text.trim()) { send({ id: 'submit', text: text.trim() }); } else setEmpty(true); }
-      else if (question.choices[at] && !question.choices[at]!.disabled) { send({ id: question.choices[at]!.id }); }
+      if (question.text) { if (text !== liveText.current) return; if (text.trim()) { repeats.took(); send({ id: 'submit', text: text.trim() }); } else setEmpty(true); }
+      else if (question.choices[at] && !question.choices[at]!.disabled) { repeats.took(); send({ id: question.choices[at]!.id }); }
       else if (question.choices[at]?.disabled && detail.length) { setUnavailable(true); scroll(0); }
     } else if (question.text && (key.backspace || key.delete)) edit(Array.from(liveText.current).slice(0, -1).join(''));
     else if (question.text && !key.ctrl && !key.meta && !input.includes('\u001b')) edit(liveText.current + terminalSafeText(input));
