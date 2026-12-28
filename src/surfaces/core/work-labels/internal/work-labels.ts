@@ -319,7 +319,7 @@ export function deliveryWindowLabels(locale: Locale): DeliveryWindowLabels {
     queueWhere: t('terminal.delivery.queueWhere', {}, locale), queueHints: t('terminal.delivery.queueHints', {}, locale), loadingDelivered: t('terminal.delivery.loadingDelivered', {}, locale),
     ticketYes: t('terminal.delivery.ticketYes', {}, locale), adoptDeclined: t('terminal.delivery.adoptDeclined', {}, locale),
     verifyCapped: t('terminal.delivery.verifyCapped', {}, locale), verifyCappedNone: t('terminal.delivery.verifyCappedNone', {}, locale),
-    pickerTitle: t('terminal.delivery.pickerTitle', {}, locale), none: t('terminal.delivery.none', {}, locale),
+    pickerTitle: t('terminal.delivery.pickerTitle', {}, locale), reading: t('terminal.delivery.reading', {}, locale), older: t('terminal.delivery.older', {}, locale), none: t('terminal.delivery.none', {}, locale),
     fallbackTitle: t('terminal.delivery.fallbackTitle', {}, locale),
     verifyTitle: t('terminal.delivery.verifyTitle', {}, locale), verifyRow: t('terminal.delivery.verifyRow', {}, locale), verifyWithout: t('terminal.delivery.verifyWithout', {}, locale),
     verifyLoading: t('terminal.delivery.verifyLoading', {}, locale), verifyNone: t('terminal.delivery.verifyNone', {}, locale), verifyApprove: t('terminal.delivery.verifyApprove', {}, locale), verifyHow: t('terminal.delivery.verifyHow', {}, locale),

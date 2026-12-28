@@ -23,7 +23,7 @@ describe.skipIf(process.platform !== 'linux' || !process.env['DECKENT_TEST_DOCKE
     service.build = OTHER_BUILD; const f = await job(['note.txt', 'next.txt']), stop = await f.start(); await f.ready('t'); const tty = await f.terminal(BEAT);
     await sleep(BEAT * 8); expect(await f.head()).toBe(f.base); expect(await f.audit('work-permit-decision')).toEqual([]);
     await tty.shows('not the same build'); await tty.type('/deliver\r'); await tty.shows(LIST); await tty.type('\r'); await tty.shows('Awaiting human confirmation'); await tty.type('y'); await tty.shows('y write this'); await tty.type('y'); await tty.shows('Adopt the verified'); await tty.type('y');
-    await f.arrive('note.txt'); expect(await f.audit('work-permit-decision')).toEqual([]);
+    await f.arrive('note.txt'); await tty.shows('Delivered → dogfood/adopted'); await tty.type('n'); await tty.shows('Delivered: Part t → dogfood/adopted'); expect(await f.audit('work-permit-decision')).toEqual([]);
     await f.standing('u'); await stop(); service.build = undefined; await f.start(); await f.arrive('next.txt'); expect(await f.audit('work-permit-decision')).toHaveLength(1);
   });
   it('a sensitive part opens its card after the question is recorded; no ends the permit for it across beats and a service restart, a later yes delivers', async () => {

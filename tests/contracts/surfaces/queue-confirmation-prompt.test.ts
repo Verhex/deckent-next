@@ -1,6 +1,6 @@
 import { PassThrough, Writable } from 'node:stream';
 import { describe, expect, it, vi } from 'vitest';
-import { askDeliveryConfirmation, askQueueConfirmation, renderQueueConsent, renderQueueStatus } from '#surfaces/core/effect-confirmation/index.js';
+import { askDeliveryConfirmation, askQueueConfirmation, renderQueueConsent, renderQueueStatus, renderWindowExecution } from '#surfaces/core/effect-confirmation/index.js';
 import type { QueueConsent, TargetQueueView } from '#engine/index.js';
 
 // QUEUE-SMALL 5: both queue cards asked "Write this reference? y/N". The adoption card moves a branch, so it asks exactly that.
@@ -138,6 +138,19 @@ describe('queue status window', () => {
     expect(en).not.toContain('error.'); expect(tr).not.toContain('error.');
     const plain = renderQueueStatus(view('stale-refused', null), 'en');
     expect(plain).not.toContain('could not be prepared'); expect(en.startsWith(plain.slice(0, plain.indexOf('\nResponsible')))).toBe(true);
+  });
+  it('a result that reached its branch says "delivered" first and leaves nobody a next step; one delivered ticket is one plain line, several or a stop name each ticket shortly', () => {
+    const id = 'terminal-queue-281df827-e495-4c03-95fe-6bb495130fb5', job = { title: 'Rewrite the text', target: 'refs/heads/dogfood/adopted' };
+    for (const outcome of ['adopted', 're-prepared+adopted'] as const) for (const [locale, first, step] of [['en', 'Delivered → ', /Responsible|Next:/u], ['tr', 'Teslim edildi → ', /Sorumlu|Sonraki/u]] as const) {
+      const shown = renderQueueStatus({ ...view(outcome, null), nextAction: 'inspect-receipt' }, locale); expect(shown.startsWith(first)).toBe(true); expect(shown).not.toMatch(step); expect(shown).toContain('q1');
+    }
+    expect(renderQueueStatus({ ...view('adopted', null), operation: 'rollback' }, 'en')).not.toContain('Delivered');
+    const settled = { commandId: id, published: true, state: 'settled' as const };
+    expect(renderWindowExecution({ settledPrefix: 1, items: [settled] }, job, 'tr')).toBe('Teslim edildi: Rewrite the text → dogfood/adopted');
+    expect(renderWindowExecution({ settledPrefix: 1, items: [settled] }, job, 'en')).toBe('Delivered: Rewrite the text → dogfood/adopted');
+    for (const items of [[settled, { ...settled, commandId: 'terminal-queue-9f' }], [{ ...settled, state: 'refused' as const, reason: 'QUEUE_CONFLICT' as const }], [{ ...settled, published: false }]]) {
+      const text = renderWindowExecution({ settledPrefix: 1, items }, job, 'en'); expect(text).toContain('Returned ticket outcomes'); expect(text).toContain('  281df827: '); expect(text).not.toContain('Delivered:');
+    }
   });
   it.each([['en', 'integration-queue-rollback', 'prepare any other one again yourself'], ['tr', 'integration-queue-rollback', 'kendiniz yeniden hazırlayın']] as const)('a rollback whose time ran out names its own way back, never /deliver; a delivery keeps its step (%s)', (locale, rollback, delivery) => {
     const stopped = { ...view(null, 'QUEUE_DEADLINE_PASSED'), state: 'parked' as const }, back = renderQueueStatus({ ...stopped, operation: 'rollback' }, locale), own = renderQueueStatus(stopped, locale);

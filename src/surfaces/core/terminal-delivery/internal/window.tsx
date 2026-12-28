@@ -23,7 +23,7 @@ export interface DeliveryWindowLabels {
   /** B22-8: `refreshOnly` the status step's keys while y does not act (the ticket does not await confirmation), `reask` where r asks about the part again; `running` the row while a confirmation or
    * preparation runs (r reads nothing until it ends). */
   readonly queue?: { readonly reprepare: string; /** The question a refused preview asks before the queue prepares the part on the current base. */ readonly reprepareAsk: string; readonly hints: string; readonly refreshOnly: string; readonly reask: string; readonly waiting: string; readonly running: string; readonly missing: string;
-    status(view: TargetQueueView): string; card(view: Omit<QueueConsent, 'capability'>): string; result(execution: TargetBatchExecution): string };
+    status(view: TargetQueueView): string; delivered(view: TargetQueueView): boolean; card(view: Omit<QueueConsent, 'capability'>): string; result(execution: TargetBatchExecution, job: Readonly<{ title: string; target: string }>): string };
   /** TESLIM-KARTI-OZET (shared renderer): a ticket's or Attempt's summary lines (`brief` leaves out what the window shows itself: title, operation,
    * files) and the block placed ABOVE an exact consent card. No shadow line exists here. */
   readonly cardSummary?: { lines(summary: DeliverySummary | null, brief: boolean, ownActions?: boolean): readonly string[]; consent(summaries: readonly (DeliverySummary | null)[]): readonly string[] };
@@ -70,7 +70,7 @@ export interface DeliveryWindowLabels {
    * a ticket's yes while it awaits confirmation, a declined adoption card of a recorded delivery, and a verification Run list that hit its read bound. */
   readonly queueWhere: string; readonly queueHints: string; readonly loadingDelivered: string; readonly ticketYes: string; readonly adoptDeclined: string;
   readonly verifyCapped: string; readonly verifyCappedNone: string;
-  readonly next: Readonly<Record<string, string>>; readonly nextDefault: string; readonly pickerTitle: string; readonly none: string; readonly fallbackTitle: string;
+  readonly next: Readonly<Record<string, string>>; readonly nextDefault: string; readonly pickerTitle: string; readonly reading: string; readonly older: string; readonly none: string; readonly fallbackTitle: string;
   /** Y1: choosing the verification Run of an adoption (`execution.adoption.verification`), and how an adoption names its verification. */
   readonly verifyTitle: string; readonly verifyRow: string; readonly verifyWithout: string; readonly verifyLoading: string; readonly verifyNone: string;
   readonly verifyApprove: string; readonly verifyHow: string; readonly verifyCheck: string; readonly verifyHints: string; readonly verifyNoneHints: string;
@@ -502,12 +502,12 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
     let answer: EffectAnswer | undefined;
     const ask = async (view: Omit<QueueConsent, 'capability'>, summaries: readonly (DeliverySummary | null)[]) => {
       answer = await card(entry, isOpen, (finish, clock) => ({ kind: 'queue-confirm', view, summaries, resolve: finish, clock }), { kind: 'queue-working' }, view.expiresAt); return answer; };
-    const commandId = entry.queue.commandId, words = latest.current.labels?.queue;
+    const { commandId, target } = entry.queue, words = latest.current.labels?.queue;
     queue.confirm(entry.target.scopeId, commandId, ask).then(result => {
       // DW: the service's returned outcome is recorded before any later read can fail: each ticket with its own id, publication, state and reason, after every
       // earlier confirmation's (a settled ticket no longer waits; an unknown one is reconciled by the service).
       const item = result.items.find(one => one.commandId === commandId);
-      if (item && words) { entry.queueResult = [entry.queueResult, words.result(result)].filter(Boolean).join('\n'); entry.settled ||= item.state === 'settled'; }
+      if (item && words) { entry.queueResult = [entry.queueResult, words.result(result, { title: humanRecordText(entry.target.title, latest.current.known), target: target.id })].filter(Boolean).join('\n'); entry.settled ||= item.state === 'settled'; }
       if (isOpen()) refreshQueue(entry); else reconcile(entry); }, async error => { if (answer === 'no' && await declineTicket(entry).catch(() => false)) return;
       // Only the service's own word says that the no was recorded. Without a permit the no leaves the ticket as it is, but it may have stopped while the card was open.
       const kept = latest.current.labels?.permit?.noRecorded;
@@ -966,7 +966,8 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
     async offered(input: readonly DeliveryTarget[]): Promise<readonly DeliveryTarget[]> { if (!labels) return input;
       // L1c: a delivered result is offered for adoption only when its own Run delivered a reference (its pinned mode, never today's config); unread keeps it.
       // DW: also any result whose command this window still holds (its window repeats that command).
-      const kept = await Promise.all(input.map(async target => !target.delivered || openCommands.current.has(target.key)
+      // The Run view carries that mode; any other receipt still needs the whole patch read here (opening the row reads it either way).
+      const kept = await Promise.all(input.map(async target => !target.delivered || openCommands.current.has(target.key) || target.delivered.application === 'reference-only'
         || !port?.previewDelivered || !(await port.previewDelivered(target).then(view => view.workingTree, () => false))));
       const targets = input.filter((_, index) => kept[index]);
       return [...targets.filter(target => target.setAside === undefined), ...targets.filter(target => target.setAside !== undefined).map(target => Object.freeze({ ...target, title: fillTemplate(labels.dismissedTitle, { title: target.setAside! }) }))]; } };
@@ -1068,6 +1069,9 @@ function stageLines(entry: LinesEntry, labels: DeliveryWindowLabels, known?: Kno
       ...(stage.reason?.split('\n').map(value => exact(value, { role: 'warning' })) ?? []),
       ...stage.blocked ? [] : [line(stage.checking ? fillTemplate(labels.recordReading, { command: delivery }) : labels.recovery.check)]];
   }
+  // A ticket whose result reached its branch says that first; what an earlier step asked or could not do no longer applies.
+  const reached = stage.kind === 'queue' && entry.queue && labels.queue?.delivered(entry.queue) ? labels.queue.status(entry.queue).split('\n').map(value => exact(value)) : undefined;
+  if (reached && entry.aside === undefined) return [...rows, ...reached, ...(entry.queueSummary !== undefined && labels.cardSummary ? labels.cardSummary.lines(entry.queueSummary, false, true) : []).map(value => line(value))];
   // Owner decision 12: above every other line of a card, and only from what that very card was made with. A waiting ticket says what the service answered when this
   // window asked. The branch choice says nothing: the yes there opens the exact card whenever the part carries a refused change (`consentMatches`).
   const carried = stage.kind === 'queue-confirm' ? stage.view.items.map(item => item.carries) : stage.kind === 'confirm' ? [stage.waiting.view.carries] : stage.kind === 'ready' ? [readyCarries(entry)]

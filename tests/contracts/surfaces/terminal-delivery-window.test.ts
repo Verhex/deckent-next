@@ -438,8 +438,8 @@ describe('delivery window on the real Workline', () => {
     expect(squeeze(transcript(h))).toContain(squeeze('Set aside: ORDER-TASK (run r, task task).'));
     expect(squeeze(transcript(h))).toContain(squeeze('deckent task integration-restore --scope s --run r --task task'));
     expect(frame(h)).not.toContain(`ORDER-TASK · ${EN.activeWork!.deliveryWaiting}`);
-    await press(h, '/deliver\r', 150);
-    await until(() => frame(h).includes('ORDER-TASK — set aside; Enter brings it back'), 'set-aside row');
+    await type(h, '/deliver\r', () => frame(h).includes('Older and set aside: 1'), 'counted row'); expect(frame(h)).not.toContain('ORDER-TASK — set aside');
+    await type(h, '\r', () => frame(h).includes('ORDER-TASK — set aside; Enter brings it back'), 'set-aside row');
     await press(h, '\r', 150);
     await until(() => frame(h).includes(windowTitle) && frame(h).includes(WORDS.hints), 'restored window');
     expect(h.calls).toContain('restore:r/task'); expect(transcript(h)).toContain('Brought back: ORDER-TASK is offered in /deliver again.');
@@ -454,7 +454,7 @@ describe('delivery window on the real Workline', () => {
     expect(frame(h)).not.toContain(`ORDER-TASK · ${EN.activeWork!.deliveryWaiting}`);
     // M1 round 7/8: a refocus through /deliver without Esc is the same opening, so the set-aside's own result closes that window (and its lane row).
     await press(h, CTRL_O, h.armMs + 60); await type(h, ESC, () => !frame(h).includes(windowTitle), 'set-aside window closed'); // B5 F10: a read-only result
-    await type(h, '/deliver\r', () => frame(h).includes('ORDER-TASK — set aside; Enter brings it back'), 'set-aside row');
+    await type(h, '/deliver\r', () => frame(h).includes('Older and set aside: 1'), 'counted row'); await type(h, '\r', () => frame(h).includes('ORDER-TASK — set aside; Enter brings it back'), 'set-aside row');
     await type(h, '\r', () => frame(h).includes(windowTitle) && frame(h).includes(WORDS.hints), 'brought back');
     let letGoAgain = () => {}, askedAgain = false, setAsideAgain = false; const heldAgain = new Promise<void>(resolve => { letGoAgain = resolve; });
     h.port.dismiss = async (target, action) => { if (action !== 'dismiss') return dismissOf(target, action); askedAgain = true; await heldAgain; await dismissOf(target, action); setAsideAgain = true; };
@@ -466,9 +466,9 @@ describe('delivery window on the real Workline', () => {
     // DW: a second Enter on the same set-aside row while its restore runs is the same request: the restored window still opens.
     let letBack = () => {}, restores = 0; const heldBack = new Promise<void>(resolve => { letBack = resolve; });
     h.port.dismiss = async (target, action) => { if (action === 'restore') { restores++; await heldBack; } return dismissOf(target, action); };
-    await type(h, '/deliver\r', () => frame(h).includes('ORDER-TASK — set aside; Enter brings it back'), 'set-aside row');
+    await type(h, '/deliver\r', () => frame(h).includes('Older and set aside: 1'), 'counted row'); await type(h, '\r', () => frame(h).includes('ORDER-TASK — set aside; Enter brings it back'), 'set-aside row');
     await type(h, '\r', () => restores === 1 && !frame(h).includes(WORDS.pickerTitle), 'restore pending');
-    await type(h, '/deliver\r', () => frame(h).includes('ORDER-TASK — set aside; Enter brings it back'), 'set-aside row again');
+    await type(h, '/deliver\r', () => frame(h).includes('Older and set aside: 1'), 'counted row'); await type(h, '\r', () => frame(h).includes('ORDER-TASK — set aside; Enter brings it back'), 'set-aside row again');
     await type(h, '\r', () => !frame(h).includes(WORDS.pickerTitle), 'the same request again');
     letBack(); await until(() => frame(h).includes(windowTitle) && frame(h).includes(WORDS.hints), 'the restored window opens'); expect(restores).toBe(1);
     // M1 round 7: a result set aside elsewhere, first seen by this session's watcher, is shown read-only; only the person's /deliver choice restores it.
@@ -582,16 +582,16 @@ describe('delivery window on the real Workline', () => {
     // M1 round 4: Esc while the delivered result still loads drops that late read and its refusal; /deliver then reads it afresh (a new file, today's person check).
     const lateOptions = { targets: ['refs/heads/main'], personChecks: 0 as number | undefined, previewDelivered: true, scopeRuns: [withDelivery] }, late = harness(lateOptions);
     let release = () => {}, reads = 0, lateDone = false; const held = new Promise<void>(resolve => { release = resolve; }), stored = late.port.previewDelivered!;
-    // The first read is /deliver's offer filter, the second the window's own (held), the later ones the reopen.
-    late.port.previewDelivered = async target => { const n = ++reads, view = await stored(target); if (n === 2) { await held; lateDone = true; }
-      return n > 2 ? { ...view, files: [{ path: 'fresh.txt', added: 1, removed: 1 }] } : view; };
+    // /deliver's list takes the mode from the Run view and reads no patch: the first read is the window's own (held), the later one the reopen.
+    late.port.previewDelivered = async target => { const n = ++reads, view = await stored(target); if (n === 1) { await held; lateDone = true; }
+      return n > 1 ? { ...view, files: [{ path: 'fresh.txt', added: 1, removed: 1 }] } : view; };
     await until(() => frame(late).includes('READY'), 'workline ready');
-    await type(late, '/deliver\r', () => reads === 2 && frame(late).includes('Delivery · DELIVERED-TASK'), 'window reading');
+    await type(late, '/deliver\r', () => reads === 1 && frame(late).includes('Delivery · DELIVERED-TASK'), 'window reading');
     await type(late, ESC, () => !frame(late).includes('Delivery · DELIVERED-TASK'), 'closed while loading');
     release(); await until(() => lateDone, 'the held read returned');
     lateOptions.personChecks = undefined;
     await type(late, '/deliver\r', () => frame(late).includes('fresh.txt') && frame(late).includes(WORDS.adoptHints), 'a fresh read and a fresh person check');
-    expect(frame(late)).not.toContain('requires a verified human terminal'); expect(reads).toBe(4);
+    expect(frame(late)).not.toContain('requires a verified human terminal'); expect(reads).toBe(2);
     // M1 round 5: Esc while the person check of a delivered result is pending names its recorded delivery ref, never "left waiting".
     const gap = harness({ targets: ['refs/heads/main'], previewDelivered: true, scopeRuns: [withDelivery] });
     let checked = 0, allow = () => {}; const pending = new Promise<void>(resolve => { allow = resolve; });
@@ -1163,8 +1163,8 @@ it('routes a registered target into the queue and asks each exact batch card wit
   await type(h, 'y', () => readHeld, 'post-confirmation read pending'); expect(phase).toBe(2);
   await type(h, CTRL_O, () => frame(h).includes(focus.composer), 'composer focus');
   await type(h, '/deliver\r', () => frame(h).includes(focus.window), 'refocused during the read');
-  releaseRead(); await until(() => frame(h).includes('Adopted'), 'retained queue result'); expect(phase).toBe(2);
-  expect(h.calls).toContain('queue-settled');
+  releaseRead(); await until(() => frame(h).includes('Adopted'), 'retained queue result'); expect(phase).toBe(2); // a ticket that reached its branch says so and names nobody's next step
+  const reached = frame(h).slice(frame(h).lastIndexOf(windowTitle)); expect(reached).toContain('Delivered → integration'); expect(reached).not.toMatch(/Responsible:|Next:/u); expect(h.calls).toContain('queue-settled');
   // DW round 2: a later status read that fails keeps the ticket's known state on screen with the failure, and Esc never says "not done" for a ticket that exists (the missing-ticket read above included).
   h.port.queue.inspect = async () => { throw Object.assign(new Error('LATER-READ-LOST'), { code: 'QUEUE_UNAVAILABLE' }); };
   await type(h, 'r', () => frame(h).includes('LATER-READ-LOST'), 'a later read failed');
@@ -1173,7 +1173,7 @@ it('routes a registered target into the queue and asks each exact batch card wit
   // DW: the confirmation's own returned outcome is kept on the window: a good status read after it never erases it, and when a later read fails Esc names it, never "not done". DW round 6: one combination per execution (a refusal stops the batch): published then refused; settled, the next one "publication not confirmed" (`published: false` proves no absence); not known. Three tickets confirmed: the count is of returned outcomes. DW round 7: "press r" follows the last read ticket (`state`), never the returned outcome.
   const combos: readonly { result: (id: string) => TargetBatchExecution; lines: (id: string) => readonly string[]; waiting: boolean; state: string }[] = [{ result: id => ({ settledPrefix: 0, items: [{ commandId: id, published: true, state: 'refused', reason: 'QUEUE_CONFLICT' }] }), lines: id => ['Returned ticket outcomes: 0 of 1 settled', `${id}: refused (published).`], waiting: true, state: 'queued' },
     { result: id => ({ settledPrefix: 1, items: [{ commandId: id, published: true, state: 'settled' }, { commandId: 'terminal-queue-second', published: false, state: 'refused', reason: 'QUEUE_CONFLICT' }] }),
-      lines: id => ['Returned ticket outcomes: 1 of 2 settled', `${id}: settled (published)`, 'terminal-queue-second: refused (publication not confirmed).'], waiting: false, state: 'awaiting-confirmation' },
+      lines: id => ['Returned ticket outcomes: 1 of 2 settled', `${id}: settled (published)`, 'second: refused (publication not confirmed).'], waiting: false, state: 'awaiting-confirmation' },
     { result: id => ({ settledPrefix: 0, items: [{ commandId: id, published: false, state: 'unknown', reason: 'QUEUE_CONFLICT' }] }), lines: id => ['Returned ticket outcomes: 0 of 1 settled', `${id}: outcome not known (publication not confirmed)`], waiting: false, state: 'settled' }];
   for (const combo of combos) {
     const lost = harness({ scopeRuns: [awaiting()] }), previewOf = lost.port.preview; state = 'awaiting-confirmation'; phase = 0; let statusReads = 0;
@@ -1186,7 +1186,7 @@ it('routes a registered target into the queue and asks each exact batch card wit
     await until(() => frame(lost).includes('READY'), 'workline ready'); await type(lost, '/deliver\r', () => frame(lost).includes(WORDS.queueHints), 'delivery ready');
     await type(lost, 'y', () => frame(lost).includes(WORDS.queue!.hints), 'ticket shown'); await type(lost, 'y', () => frame(lost).includes('Publish delivery references'), 'publication card'); await type(lost, 'y', () => statusReads === 1 && frame(lost).includes(combo.state === 'awaiting-confirmation' ? WORDS.queue!.hints : WORDS.queue!.refreshOnly), 'a good status read');
     await type(lost, 'r', () => frame(lost).includes('STATUS-READ-LOST'), 'a later status read failed');
-    const outcomes = combo.lines(commandId).map(squeeze); for (const line of outcomes) expect(squeeze(frame(lost))).toContain(line); expect(squeeze(frame(lost))).not.toContain(squeeze(WORDS.where)); // DW round 7: no earlier preview's "where"
+    const outcomes = combo.lines(commandId.replace('terminal-queue-', '').slice(0, 8)).map(squeeze); for (const line of outcomes) expect(squeeze(frame(lost))).toContain(line); expect(squeeze(frame(lost))).not.toContain(squeeze(WORDS.where)); // DW round 7: no earlier preview's "where"
     expect(squeeze(frame(lost)).includes(squeeze(WORDS.queue!.waiting))).toBe(combo.waiting); expect(squeeze(frame(lost))).not.toContain('notpublished'); expect(frame(lost)).not.toContain('Confirmed batch');
     await type(lost, ESC, () => !frame(lost).includes(windowTitle) && outcomes.every(line => squeeze(frame(lost)).includes(line)), 'closed: the summary names each returned outcome');
     expect(squeeze(frame(lost))).not.toContain(squeeze(WORDS.queue!.waiting)); expect(squeeze(transcript(lost))).not.toContain('notpublished'); expect(transcript(lost)).not.toContain('Delivery not done');

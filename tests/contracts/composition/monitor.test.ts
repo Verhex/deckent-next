@@ -13,6 +13,7 @@ import { PassThrough, Writable } from 'node:stream';
 import { createElement } from 'react';
 import { render } from 'ink';
 import { resolveWorklinePalette } from '#surfaces/core/terminal-kit/index.js';
+import { readConfiguredDeliveryRuns } from '#composition/core/runs/index.js';
 import { createConfiguredRuntimeClient, inspectConfiguredWorkers, inspectConfiguredRun, inspectMonitor } from '#composition/index.js';
 import { mcpApplications } from '#composition/core/mcp/index.js';
 import { openConfiguredAttemptStore } from '../support/configured-open.js';
@@ -508,6 +509,12 @@ describe('monitor human worker evidence', () => {
     const snapshot = await inspectMonitor(current.dir, current.options), install = snapshot.installs[0]!;
     const inspected = await inspectConfiguredRun(current.dir, { schemaVersion: 1, scopeId: 's', runId: 'r-human' }, current.options);
     expect(inspected.run!.tasks[0]!.taskBrief).toMatchObject({ schemaVersion: 1, task: input.task, scopePaths: ['src/**'], acceptance: input.acceptance, effort: 'high', contextRefs: [] });
+    // /deliver's one read of several Runs takes the same decisions as a single one: the same recorded view (without its cost report), and nothing for a person who may not inspect.
+    const { costReport: _cost, ...recorded } = inspected.run!; void _cost;
+    expect(await readConfiguredDeliveryRuns(current.dir, 's', ['r-human', 'absent'], current.options)).toEqual([recorded]);
+    const closed = await project(root, 'closed', ['s'], ['s'], ['output']), refusal = { code: 'POLICY_DENIED' };
+    await expect(inspectConfiguredRun(closed.dir, { schemaVersion: 1, scopeId: 's', runId: 'r-human' }, closed.options)).rejects.toMatchObject(refusal);
+    await expect(readConfiguredDeliveryRuns(closed.dir, 's', ['r-human'], closed.options)).rejects.toMatchObject(refusal);
     if (allowed) expect(inspected.run!.tasks[0]!.resultBrief).toMatchObject({ schemaVersion: 1, claimLabel: 'CLAIM', evaluation: { verdict: 'rejected' }, openIssues: [] });
     else expect(inspected.run!.tasks[0]).not.toHaveProperty('resultBrief');
     expect(install.workers.find(worker => worker.identity?.attemptId === identity.attemptId)!.human!.taskBrief).toEqual(inspected.run!.tasks[0]!.taskBrief);

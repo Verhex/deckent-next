@@ -17,6 +17,9 @@ export interface WorklineLedgerPorts {
   readonly inspectRun: (runId: string) => Promise<RunView | null>;
   readonly inspectRunControl?: (runId: string) => Promise<Readonly<{ run: RunView | null; controlBinding?: string }>>;
   readonly inspectRunObservation?: (runId: string) => Promise<ObservedRun | null>;
+  /** /deliver's read: the recorded views of the Runs that exist, in the asked order, in one call. It carries nothing only the service process knows
+   * (progression, sign-in waits), so no other list uses it. */
+  readonly readDeliveryRuns?: (runIds: readonly string[]) => Promise<readonly RunView[]>;
   readonly inspectRunAnswer?: (runId: string) => Promise<Readonly<{ run: RunView | null }>
     & Pick<Awaited<ReturnType<RunInspectionApplication['inspectWithModels']>>, 'selectAnswerQuestion'>>;
   /** alpha.54 g: the summary lines of each queue row of a Run window (same reader and renderer as the delivery card, under the person's own grants; an unreadable one renders as not available). */
@@ -68,6 +71,12 @@ export async function loadRunViewsForWatch(ports: WorklineLedgerPorts): Promise<
 /** The Runs that may still change or owe a delivery, and those named in `also`: each inspection costs the service a full authorized read. */
 export async function loadUnfinishedRunViews(ports: WorklineLedgerPorts, also: readonly string[] = []): Promise<ObservedRun[]> {
   return ports.listRunIds ? inspectRunViews(ports, new Set([...await ports.listRunIds('unfinished'), ...also])) : [];
+}
+/** The same Runs for /deliver, in one read where the host offers it. */
+export async function loadDeliveryRunViews(ports: WorklineLedgerPorts, also: readonly string[] = []): Promise<readonly RunView[]> {
+  if (!ports.readDeliveryRuns || !ports.listRunIds) return loadUnfinishedRunViews(ports, also);
+  const ids = [...new Set([...await ports.listRunIds('unfinished'), ...also])];
+  return ids.length ? ports.readDeliveryRuns(ids) : [];
 }
 async function inspectRunViews(ports: WorklineLedgerPorts, ids: Iterable<string>): Promise<ObservedRun[]> {
   const views: ObservedRun[] = [];

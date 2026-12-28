@@ -19,7 +19,7 @@ import { createProviderSpendAccount, createProviderSpendCheckpoint } from '#engi
 // chat stream while they are open; on close exactly one framed system summary line stays; identities are never the primary label.
 const ESC = '\u001B', DOWN = '\u001B[B';
 const INSTALLATION = '7d1e2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b', PROJECT = '0a1b2c3d-4e5f-4a6b-8c7d-8e9f0a1b2c3d', COMMIT = '3f9a2c71e4b8d0aa55c1e2f3a4b5c6d7e8f90123';
-const MARK = '◆ deckent system';
+const MARK = '◆ deckent';
 const roots: string[] = [], views: Array<ReturnType<typeof mountWorkline>> = [];
 afterEach(async () => { for (const view of views.splice(0)) view.instance.unmount(); clearConfigCache(); await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
 const count = (text: string, part: string) => text.split(part).length - 1;
@@ -270,7 +270,7 @@ describe('information window words (SW-1)', () => {
       const words = JSON.stringify(ports(locale));
       expect(words).not.toMatch(/"terminal\.info\./u);
     }
-    expect(ports('tr').systemLabel).toBe('deckent sistemi');
+    expect(ports('tr').systemLabel).toBe('deckent');
   });
 });
 
@@ -289,7 +289,7 @@ describe('doctor verdict in the open window (3315)', () => {
       await type(view, '/doctor\r');
       await until(() => view.stdout.frame.includes(locale === 'en' ? '▸ Pools' : '▸ Havuzlar'), 'open doctor window');
       const frame = view.stdout.frame;
-      expect(frame).not.toContain(locale === 'en' ? '◆ deckent system' : '◆ deckent sistemi');
+      expect(frame).not.toContain('◆ deckent');
       expect(frame).toContain(locale === 'en' ? 'Readiness' : 'Hazırlık');
       expect(frame).toContain(locale === 'en' ? '▸ Pools [✓ ok]' : '▸ Havuzlar [✓ tamam]');
       expect(frame).toContain(locale === 'en'
@@ -300,7 +300,7 @@ describe('doctor verdict in the open window (3315)', () => {
       expect(frame).toContain(worker === 'unknown' ? `${verdict} · ${locale === 'en' ? '1 not tested' : '1 sınanmadı'}` : verdict);
       if (worker !== 'unknown') expect(frame).not.toContain(locale === 'en' ? 'not tested' : 'sınanmadı');
       await type(view, ESC);
-      await until(() => view.stdout.frame.includes(locale === 'en' ? '◆ deckent system' : '◆ deckent sistemi'), 'doctor closes');
+      await until(() => view.stdout.frame.includes('◆ deckent'), 'doctor closes');
     }
   }
   it('shows the overall verdict before Esc when the first worker is not ready (EN/TR, 80 columns)', async () => { await check('not-ready'); });

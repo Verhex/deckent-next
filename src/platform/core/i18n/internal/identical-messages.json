@@ -65,6 +65,7 @@
   "terminal.info.doctor.key.platform",
   "terminal.info.doctor.memoryValue",
   "terminal.info.status.key.model",
+  "terminal.info.systemLabel",
   "terminal.ledger.run.phase.other",
   "terminal.render.tool",
   "terminal.scratch.path",

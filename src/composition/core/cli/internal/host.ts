@@ -41,7 +41,7 @@ import { inspectConfiguredSiwcConnections, executeConfiguredSiwc, connectProvide
 import { startConfiguredCliRuntimeService } from './runtime-host.js';
 import { inspectConfiguredRunAnswer, inspectConfiguredPermitCoverage, inspectConfiguredWorkerReadiness, releaseConfiguredQuota, applyConfiguredPoolCapacity, inspectConfiguredPoolCapacity, applyConfiguredRunLifecycle, applyConfiguredPersonRunLifecycle, applyConfiguredPoolHold, createConfiguredDeliveryRun, inspectConfiguredPoolHold, inspectConfiguredRunControl,
   inspectConfiguredWorkerInstructions, changeConfiguredWorkerInstructionTrust, inspectConfiguredRecoveryMode, inspectConfiguredRecoveryRollout, inspectConfiguredRecoveryPolicy,
-  changeConfiguredRecoveryPolicy, configuredRecoveryReview, configuredLocalRunOffer, drawConfiguredStartPermit, inspectConfiguredStartPermit, previewConfiguredStartPermit, withdrawConfiguredStartPermit, withdrawConfiguredWorkPermit, inspectConfiguredNativeInputs, produceConfiguredNativeInputs } from '#composition/core/runs/index.js';
+  changeConfiguredRecoveryPolicy, configuredRecoveryReview, configuredLocalRunOffer, drawConfiguredStartPermit, inspectConfiguredStartPermit, previewConfiguredStartPermit, withdrawConfiguredStartPermit, withdrawConfiguredWorkPermit, inspectConfiguredNativeInputs, produceConfiguredNativeInputs, readConfiguredDeliveryRuns } from '#composition/core/runs/index.js';
 import { ensureConfiguredRuntimeService, managerRunning, openConfiguredTerminalHistory, openConfiguredTerminalSessions, restartConfiguredRuntimeService, stopConfiguredRuntimeService, withConfiguredRuntimeService } from './runtime-autostart.js';
 import { openConfigWindow, askCliCard, cliMode, askDeliveryConfirmation, attachTerminalMentions, findTerminalMentions, streamTerminalAgentTurn, type main as runCli } from '#surfaces/index.js';
 import { configuredProjectAttachment, executeConfiguredProjectAttachment, previewConfiguredUninstall, applyConfiguredUninstall, previewSuppliedInstallation, inspectSuppliedInstallation, applySuppliedInstallation, resumeInstallation, applyPolicyTemplateInstallationWithSecretDefault, inspectRestoredInstallation, verifiedFirstPublicationPolicy, inspectPolicyTemplate, inspectAnchoredPolicyTemplate, previewPolicyTemplateInstallation, upgradePolicyTemplateInstallation, openPermissionModesInstallation, openOwnerBaselineInstallation, inspectOwnerBaselineInstallation, openOwnPermissionMode, installConfiguredExecutionPool } from '#composition/core/installation/index.js';
@@ -312,6 +312,7 @@ export function createCliHost(base: CliHostBase, serviceEntry?: string): Paramet
     // Task answers read and write in-process against the same configured ledger.
     inspectRun: (root, input, options, answerTaskId) => answerTaskId === undefined
       ? runtime.inspectRun(input) : inspectConfiguredRunAnswer(root, input, options, answerTaskId),
+    readDeliveryRuns: readConfiguredDeliveryRuns,
     inspectRunControl: (root, input, options, _answerTaskId, binding) => inspectConfiguredRunControl(root, input, options, binding),
     deliverRunCancellation: (_root, input) => runtime.deliverRunCancellation(input),
     reserveRunTasks: (_root, input) => runtime.reserveRunTasks(input),

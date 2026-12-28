@@ -7,7 +7,7 @@ import { z } from 'zod';
 import { cancellationRecovery, unconfirmedWrite, optionalField, shortId, t, type ConfigLoadOptions, type Locale } from '#platform/index.js';
 import { approvalDecisionClass, approvalFacts, approvalRecordSchema, approvalSubject, requiresPersonRunInputDecision, standingDecision, type ApprovalFacts, type ApprovalRecord } from '#domain/index.js';
 import type { StandingScope } from '#surfaces/core/terminal/index.js';
-import type { PersonRunLifecycleHandler, RunCancellationDeliveryHandler, RunCancellationRenderer, RunLifecycleHandler, RunQueryHandler } from './context.js';
+import type { PersonRunLifecycleHandler, RunCancellationDeliveryHandler, RunCancellationRenderer, DeliveryRunsHandler, RunLifecycleHandler, RunQueryHandler } from './context.js';
 import { acceptedLabel, renderWorkerTranscript, type WorkerObservationHandler, type InventoryQueryHandler, type WorkerTranscriptHandler } from '#surfaces/core/monitor/index.js';
 import type { WorklineApproval, WorklineLedgerPorts } from '#surfaces/core/terminal-ledger/index.js';
 
@@ -60,6 +60,7 @@ export function createWorklineLedgerPorts(input: {
   readonly approvalPageSize?: number;
   readonly inspectWorkers?: WorkerObservationHandler;
   readonly inspectRun?: RunQueryHandler;
+  readonly readDeliveryRuns?: DeliveryRunsHandler;
   readonly inspectRunControl?: RunQueryHandler;
   /** The queue rows' summaries of a Run window, from the delivery card's reader; absent: the rows show without them. */
   readonly describeQueueSummaries?: DeliverySummaryReader;
@@ -109,6 +110,7 @@ export function createWorklineLedgerPorts(input: {
       const data = await inspectRun(root, { schemaVersion: 1, scopeId, runId }, options);
       return data.run ? { ...data.run, ...optionalField('observation', data.observation), ...optionalField('models', data.models), progression: readRunProgressionDiagnostic(data.run, data.progression) } : null;
     },
+    ...(input.readDeliveryRuns ? { readDeliveryRuns: (runIds: readonly string[]) => input.readDeliveryRuns!(root, scopeId, runIds, options) } : {}),
     ...(input.describeQueueSummaries ? { async queueSummaryLines(views) {
       const read = await input.describeQueueSummaries!(root, views.map(view => queueSummaryRequest(view, DELIVERY_RENDER_LIMITS.cardTopPaths)), options).catch(() => null);
       return views.map((_, index) => ticketSummaryBlock(read?.[index] ?? null, undefined, locale));
