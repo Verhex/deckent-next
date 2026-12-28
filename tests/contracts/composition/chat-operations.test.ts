@@ -1,3 +1,5 @@
+import { chmod, readdir } from 'node:fs/promises';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { bindChatOperations } from '#composition/core/chat-operations/index.js';
 import type { PlanServiceRun } from '#composition/core/agent-turn/index.js';
@@ -56,10 +58,15 @@ describe.skipIf(process.platform !== 'linux')('the deckent tool over the real se
     expect(await read('approvals.list')).toMatchObject({ total: 1, approvals: [{ about: expect.any(String), summary: expect.any(String), minutesLeft: expect.any(Number) }] });
     expect(await read('deliveries.list')).toMatchObject({ total: 0, deliveries: [] });
     expect(await read('models.list')).toMatchObject({ total: 1, models: [{ model: 'native-chat', connection: 'local-openai', ready: false, thisChat: true, problem: 'MODEL_INVOCATION_RESULT_LIMIT' }] });
-    expect(await read('spending.show')).toMatchObject({ operation: 'spending.show', budget: expect.stringMatching(/set|none/u) });
+    expect(await read('spending.show')).toMatchObject({ operation: 'spending.show', budget: 'not-recorded' }); // as `models spending`: no account snapshot, which never means zero spend
     expect(await read('installation.check')).toMatchObject({ total: 1, state: 'warnings', problems: [{ check: 'docker', next: 'Start Docker' }] });
     expect(offered(f)).toEqual(Object.keys(DECKENT_OPERATIONS));
     expect(durable(f)).toBe(before);
+    // A key that is there but cannot be trusted hides a waiting card: that is a failed read, never "no approvals".
+    const keys = join(f.data, 'approvals'), key = join(keys, (await readdir(keys)).find(name => name.endsWith('.key') && !name.includes('salt'))!);
+    await chmod(key, 0o644);
+    expect(await ask(f, 'approvals.list')).toMatchObject({ status: 'error', text: expect.stringContaining('not an empty list') });
+    await chmod(key, 0o600);
     expect(await ask(f, 'runs.show', { run: 'ffffffff' })).toMatchObject({ status: 'error', text: expect.stringContaining('job-not-found') });
     expect(await ask(f, 'runs.show', {})).toMatchObject({ status: 'error', text: expect.stringContaining('input schema') });
   }, 60_000);

@@ -20,7 +20,7 @@ const define = <Input extends z.ZodType, Result extends z.ZodType>(entry: { read
   readonly input: Input; readonly result: Result; /** The result's list, cut from its end when the byte bound is reached. */ readonly rows: string }) => Object.freeze(entry);
 
 export const DECKENT_OPERATIONS = Object.freeze({
-  'runs.list': define({ version: 1, effect: 'read', requires: [RUN, LISTED], rows: 'runs', summary: 'jobs (Runs) and what each waits for; input {state?: "open" | "all", limit?}; open (default) = unfinished or undelivered; awaitingApproval counts requests that become jobs or go on only after the person\'s yes (approvals.list)',
+  'runs.list': define({ version: 1, effect: 'read', requires: [RUN, LISTED], rows: 'runs', summary: 'jobs (Runs) and what each waits for; input {state?: "open" | "all", limit?}; open (default) = unfinished or undelivered; awaitingApproval counts every card waiting for the person (approvals.list); requested work is no job before its yes',
     input: z.strictObject({ state: z.enum(['open', 'all']).default('open'), limit }), result: z.strictObject({ total: count, /** Cards still waiting for the person: requested work is no job before its yes. */ awaitingApproval: count.optional(), runs: z.array(run) }) }),
   'runs.show': define({ version: 1, effect: 'read', requires: [RUN, LISTED], rows: 'tasks', summary: 'one job, its tasks and delivery; input {run: "<short number from runs.list>"}',
     input: z.strictObject({ run: z.string().min(1).max(256) }), result: run.extend({ total: count, tasks: z.array(z.strictObject({ title: text(200), phase: text(40), model: text(128).optional(),
@@ -34,8 +34,8 @@ export const DECKENT_OPERATIONS = Object.freeze({
       nextStep: text(40).optional(), by: text(40).optional(), problem: text(128).optional(), position: count.optional() })) }) }),
   'models.list': define({ version: 1, effect: 'read', requires: [{ kind: 'model-invocation', action: 'inspect' }], rows: 'models', summary: 'declared models and whether each is ready to use; no input',
     input: z.strictObject({}), result: z.strictObject({ total: count, models: z.array(z.strictObject({ model: text(256), connection: text(128), ready: z.boolean(), thisChat: z.literal(true).optional(), problem: text(128).optional() })) }) }),
-  'spending.show': define({ version: 1, effect: 'read', requires: [{ kind: 'provider-spend-account', action: 'inspect' }], rows: 'amounts', summary: 'model spending against the budget; no input',
-    input: z.strictObject({}), result: z.strictObject({ total: count, budget: z.enum(['set', 'none']), amounts: z.array(z.strictObject({ name: z.enum(['limit', 'settled', 'reserved', 'period-used', 'period-remaining']), amount: text(64) })) }) }),
+  'spending.show': define({ version: 1, effect: 'read', requires: [{ kind: 'provider-spend-account', action: 'inspect' }], rows: 'amounts', summary: 'model spending against the budget; not-recorded means no account yet, never zero spend; no input',
+    input: z.strictObject({}), result: z.strictObject({ total: count, budget: z.enum(['set', 'not-recorded']), amounts: z.array(z.strictObject({ name: z.enum(['limit', 'settled', 'reserved', 'period-used', 'period-remaining']), amount: text(64) })) }) }),
   'installation.check': define({ version: 1, effect: 'read', requires: [RUN, { kind: 'scope', action: 'inspect' }], rows: 'problems', summary: 'the doctor\'s open problems and next steps (takes some seconds); no input',
     input: z.strictObject({}), result: z.strictObject({ total: count, state: z.enum(['ok', 'warnings', 'errors']), problems: z.array(z.strictObject({ check: text(80), level: text(20), text: text(400), next: text(400).optional() })) }) }),
 });

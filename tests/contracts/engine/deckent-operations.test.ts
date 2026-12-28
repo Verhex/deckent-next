@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { agentSessionSnapshot, AI_PROPOSAL_TOOL_SPECS, DECKENT_OPERATIONS, deckentResultText, deckentToolSpec, planDeckentCall, type DeckentOperationId, renderAgentTurnSystemPrompt, SESSION_STATE_TOOL_SPEC } from '#engine/index.js';
+import { agentSessionSnapshot, AI_PROPOSAL_TOOL_SPECS, DECKENT_OPERATIONS, deckentResultText, deckentToolSpec, planDeckentCall, type DeckentOperationId, renderAgentTurnSystemPrompt, FIRST_RUN_TOOL_NAMES, SESSION_STATE_TOOL_SPEC } from '#engine/index.js';
 import { agentToolSpecSchema, type AgentToolSpec } from '#domain/index.js';
+import { SCRATCH_TOOL_SPECS } from '#adapters/index.js';
 import { PACKAGE_VERSION, resolveProductLayout } from '#platform/index.js';
 import { WORKLINE_SLASH_COMMANDS } from '#surfaces/core/terminal-kit/index.js';
 
@@ -85,6 +86,8 @@ const COVERAGE: Readonly<Record<string, { operation: DeckentOperationId } | { to
 describe('slash command coverage', () => {
   it('every command has a chat counterpart or a named reason, and every operation serves one', () => {
     expect(Object.keys(COVERAGE).sort()).toEqual(WORKLINE_SLASH_COMMANDS.map(command => command.name).sort());
+    const tools = [SESSION_STATE_TOOL_SPEC, ...AI_PROPOSAL_TOOL_SPECS, ...SCRATCH_TOOL_SPECS].map(spec => spec.name).concat(FIRST_RUN_TOOL_NAMES.proposeMcpToolName);
+    for (const [command, row] of Object.entries(COVERAGE)) if ('tool' in row) expect(tools, command).toContain(row.tool);
     const served = Object.values(COVERAGE).flatMap(row => 'operation' in row ? [row.operation] : []);
     expect([...new Set(served)].sort()).toEqual([...ALL].sort());
   });

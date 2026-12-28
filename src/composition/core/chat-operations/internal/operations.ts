@@ -1,6 +1,6 @@
 import { agentToolResult, DECKENT_OPERATION_LIMITS as BOUNDS, DECKENT_TOOL_NAME, DeckentOperationAccess, deckentResultText, deckentToolSpec, isDeckentOperation, planDeckentCall, waitingApproval, workerKind,
   type DeckentOperationId, type DeckentOperationInput, type DeckentOperationResult, type RunView, type WorkerObservation } from '#engine/index.js';
-import { localPrincipalPeer, withLocalPrincipalChannel, withMcpPrincipal } from '#adapters/index.js';
+import { localIntegrityKeyAbsent, localPrincipalPeer, withLocalPrincipalChannel, withMcpPrincipal } from '#adapters/index.js';
 import { currencyAmountText, ErrorRegistry, getConfigKnownSecrets, isCodedError, redactForRecord, shortId, terminalSafeText, type ConfigLoadOptions } from '#platform/index.js';
 import type { CreateChatOperations } from '#composition/core/agent-turn/index.js';
 import { configuredApproval } from '#composition/core/approvals/index.js';
@@ -92,9 +92,9 @@ export const bindChatOperations = (checkInstallation?: InstallationCheck): Creat
         let afterId: string | null = null, partial = false;
         for (let page = 0; ; page++) {
           signal.throwIfAborted();
-          // No key yet: this installation never sealed a card (the run list reads it the same way). Any other failure is told as one.
+          // No key was ever made here: no card was sealed either. A key that is there but unusable stays a failure, never "no approvals".
           const rows = await withMcpPrincipal(() => configuredApproval(projectRoot, 'list', { schemaVersion: 1, scopeId, afterId, limit }, options, peer))
-            .catch((error: unknown) => { if (isCodedError(error, 'INTEGRITY_KEY_UNAVAILABLE')) return []; throw error; }) as Extract<Awaited<ReturnType<typeof configuredApproval>>, readonly unknown[]>;
+            .catch(async (error: unknown) => { if (isCodedError(error, 'INTEGRITY_KEY_UNAVAILABLE') && await localIntegrityKeyAbsent(context.layout, context.config.approvals.keyFile)) return []; throw error; }) as Extract<Awaited<ReturnType<typeof configuredApproval>>, readonly unknown[]>;
           for (const record of rows) { const row = waitingApproval(record, now); if (row) waiting.push({ ...row, summary: say(row.summary, 300) }); }
           if (rows.length < limit) break;
           if (page + 1 >= BOUNDS.pages) { partial = true; break; }
@@ -120,7 +120,7 @@ export const bindChatOperations = (checkInstallation?: InstallationCheck): Creat
       async 'spending.show'() {
         const { budgetId, checkpoint, period } = await withMcpPrincipal(() => inspectPeerConfiguredProviderSpendAccount(projectRoot, { schemaVersion: 1, scopeId, current: true }, peer, options));
         if (!access.personSeesBudget(budgetId)) throw ErrorRegistry.createError('POLICY_DENIED');
-        if (!checkpoint) return { total: 0, budget: 'none', amounts: [] };
+        if (!checkpoint) return { total: 0, budget: 'not-recorded', amounts: [] };
         const { account } = checkpoint, amount = (name: 'limit' | 'settled' | 'reserved' | 'period-remaining', minor: number) => ({ name, amount: currencyAmountText(minor, account.budget.currency, language) });
         const amounts = [amount('limit', account.budget.limitMinorUnits), amount('settled', account.settledMinorUnits), amount('reserved', account.reservedMinorUnits),
           ...(period ? [amount('period-remaining', period.remainingMinorUnits)] : [])];

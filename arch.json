@@ -2246,6 +2246,7 @@
     },
     "src/composition/core/chat-operations": {
       "dependencies": [
+        "src/adapters/core/local-keyring",
         "src/adapters/core/local-principal",
         "src/composition/core/agent-turn",
         "src/composition/core/approvals",
