@@ -295,7 +295,8 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   bütün yazmasından öğrenir; arada bir teslim, komut ya da sizin düzenlemeniz olduysa yazma reddedilir ve model dosyayı yeniden okur.
   Kısmi okuma, başlıklar, arama ve çok uzun satırları kısaltılan, gizli karakter ya da (abonelik CLI'ında) maskelenen bir gizli bilgi içeren
   dosya sürüm vermez: böyle bir dosya ve tek okumaya sığmayan dosya yalnız `edit_file` ile değiştirilebilir. Codex aboneliğinde bu sınır
-  yaklaşık 8 KB'tan başlar, çünkü Codex daha uzun sonuçların ortasını keser. Eski iletiler özetlendiğinde dosya yeniden okunur. `edit_file` eski metnin
+  yaklaşık 8 KB'tan başlar, çünkü Codex daha uzun sonuçların ortasını keser. Codex kendi tek betiğinde hem okuyup hem yazabilir; o zaman sürüm, model metne
+  bakmadan okumadan yazmaya geçer ve Deckent bunu göremez. Sürdürülen konuşmada da dosya yeniden okunur. Eski iletiler özetlendiğinde dosya yeniden okunur. `edit_file` eski metnin
   güncel dosyada tam olarak bir kez geçmesini ister ve geri kalan her şeyi korur; bu yüzden başka yeri değişmiş dosyada da çalışır. İşçi
   teslimi yalnız dosyalar hâlâ planının başladığı içerikteyken yazılır. İki sınır kalır: son denetim ile yazma tek adım değildir, o çok kısa anda başka bir programın yazdığı kaybolabilir;
   ayrıca hiçbir şey dosyayı ayırmaz, sohbet düzenlemesi süren bir işçinin teslimini çakıştırabilir. Bu, düzenleme araçları için geçerlidir;

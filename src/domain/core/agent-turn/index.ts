@@ -14,4 +14,4 @@ export type { ScratchClearance, ScratchQuery, ScratchView } from './internal/scr
 export { agentMessageContinuationSchema } from './internal/continuation.js';
 export type { AgentMessageContinuation, AgentProviderStop } from './internal/continuation.js';
 export { proposalCommandSeed, proposalCommandId, turnWorkEvidence } from './internal/work.js';
-export { agentCompactionTail, FILE_TOKEN_PREFIX, withoutFileTokens } from './internal/file-token.js';
+export { agentCompactionTail, FILE_TOKEN_PREFIX, messageWithoutFileTokens, withoutFileTokens } from './internal/file-token.js';

@@ -5,7 +5,7 @@ import { expect, it } from 'vitest';
 import { agentToolResult, AGENT_TURN_NO_PROGRESS_NOTE, agentTurnNoProgressNote, AGENT_TURN_REPLY_LANGUAGES, AGENT_TURN_SYSTEM_PROMPT_VERSION, agentCompactionInstruction, agentCompactionSummarySchema, agentCompactionTranscript, parseAgentCompactionSummary, planAgentCompaction, renderAgentCompaction, runAgentTurn,
   renderAgentTurnSystemPrompt, AI_PROPOSAL_TOOL_SPECS, aiProposalToolSpecs, type AgentRoundOutcome, type AgentTurnPorts } from '#engine/index.js';
 import { PACKAGE_VERSION, resolveProductLayout } from '#platform/index.js';
-import { agentCompactionTail, type AgentToolSpec, type AgentTurnEvent, type AgentTurnMessage } from '#domain/index.js';
+import { agentCompactionTail, messageWithoutFileTokens, type AgentToolSpec, type AgentTurnEvent, type AgentTurnMessage } from '#domain/index.js';
 
 const readFile: AgentToolSpec = { name: 'read_file', version: 1, toolClass: 'read', description: 'Read a file.',
   inputSchema: { type: 'object', required: ['path'], properties: { path: { type: 'string' }, startLine: { type: 'integer' } } } };
@@ -504,6 +504,17 @@ it('REV-376: no file token outlives the read that showed the file: not in the su
   const plan = { system: null, older, request: [], tail };
   for (const summary of [null, { objective: read, findings: [read], decisions: [], unresolved: [], nextActions: [`write a with ${read}`], inspectedAreas: [] }]) expect(renderAgentCompaction(plan, summary).content).not.toContain('fv1-');
   const kept = agentCompactionTail(tail); expect(JSON.stringify(kept)).not.toContain(read); expect(kept[1]).toBe(tail[1]); expect(kept[2]).toBe(tail[2]);
+  const continued = (thought: string): AgentTurnMessage => ({ role: 'assistant', content: 'a', toolCalls: [], continuation: { schemaVersion: 1, scopeId: 's', profileDigest: 'a'.repeat(64),
+    reference: { providerId: 'p', providerVersion: 1, modelId: 'm', modelVersion: 1 }, native: { reasoning_content: thought } } });
+  expect(messageWithoutFileTokens(continued(`use ${read}`))).toEqual({ role: 'assistant', content: 'a', toolCalls: [] }); const plain = continued('x'); expect(messageWithoutFileTokens(plain)).toBe(plain);
+});
+
+it('REV-376: a history result the model gets marked (hidden characters) names no file token; an unchanged one keeps it', async () => {
+  const token = 'fv1-0123456789abcdef', sent: string[] = [];
+  for (const text of ['x', 'a\u200Bb']) await runAgentTurn({ messages: [...user, { role: 'assistant', content: '', toolCalls: [call('r', 'read_file', { path: 'a' })] },
+    { role: 'tool', toolCallId: 'r', name: 'read_file', content: `version=${token}\n${text}` }, ...user], tools, signal: new AbortController().signal, emit: () => undefined },
+  ports([messages => { sent.push(messages.find(message => message.role === 'tool')!.content); return answer('ok'); }]).value);
+  expect(sent[0]).toContain(token); expect(sent[1]).toContain('hidden-unicode'); expect(sent[1]).not.toContain(token);
 });
 
 // COMPOSITION-BUDGET-2: both ends of the summary call's protocol live with the compaction contract (moved from the runtime agent turn).

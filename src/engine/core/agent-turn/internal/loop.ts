@@ -11,7 +11,7 @@ import { agentTurnApproverNote, type AgentToolOwnerAnswer } from './approver-not
 import { createInlineReasoningRouter, splitInlineReasoning } from '#engine/core/inline-reasoning/index.js';
 import { optionalField, resolveLocale, LOCALES, t, turnCauseText, workTurnNote, ErrorRegistry, type Locale } from '#platform/index.js';
 import { chatTurnResultSchema, agentToolCallSchema, type AgentContextQuality, type AgentToolCall, type AgentToolCleanup, type AgentToolDiagnostic, type AgentToolOutcome, type AgentToolSpec, type AgentToolCallStatus, type ApprovalSubject, type AgentTurnEvent, type AgentTurnFinish,
-  agentCompactionTail, type AgentTurnMessage, type AgentMessageContinuation, type AgentProviderStop, type ChatTurnResult, type ChatTurnSteerOutcome } from '#domain/index.js';
+  agentCompactionTail, withoutFileTokens, type AgentTurnMessage, type AgentMessageContinuation, type AgentProviderStop, type ChatTurnResult, type ChatTurnSteerOutcome } from '#domain/index.js';
 
 const providerStopWords = (language: Locale | undefined) => ({ 'content-filter': t('agent.turn.outcome.contentFilter', {}, language), 'context-window': t('agent.turn.outcome.providerContext', {}, language),
   'network-error': t('agent.turn.outcome.providerNetwork', {}, language), 'resource-exhausted': t('agent.turn.outcome.providerResource', {}, language), 'aborted': t('agent.turn.outcome.providerAborted', {}, language) });
@@ -208,7 +208,7 @@ async function presentModelIngress(content: string, pause: IngressPause | null, 
   const projected = projectModelIngressField(content);
   if (projected.disposition === 'unchanged') return content;
   try { await ports.recordIngress?.(projected); } catch { return projected.withheld; }
-  if (projected.disposition === 'note') return projected.modelText;
+  if (projected.disposition === 'note') return withoutFileTokens(projected.modelText); // the model does not get the file as it is
   if (!pause || input.fullAccess) return projected.withheld;
   if (!ports.requestApproval) { if (!ports.unattended) pause.blocked('uncertain'); return projected.withheld; }
   let answer: 'allow' | 'deny' | 'expired' | 'cancelled' | 'policy-deny' | null;
@@ -216,7 +216,7 @@ async function presentModelIngress(content: string, pause: IngressPause | null, 
   try { answer = ownerOutcome(await ports.requestApproval({ round, index: pause.index, call: pause.call, tool: pause.tool, args: pause.args,
     argsDigest: pause.argsDigest, target: pause.target, personDenied: proof => { personDenied = pause.matchesDenial(proof); } }, input.signal)).outcome; }
   catch { answer = null; }
-  if (answer === 'allow') return projected.modelText;
+  if (answer === 'allow') return withoutFileTokens(projected.modelText);
   if (answer !== 'deny' || !personDenied) pause.blocked(answer === 'cancelled' ? 'cancelled' : 'uncertain');
   return projected.withheld;
 }

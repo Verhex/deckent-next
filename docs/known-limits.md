@@ -297,7 +297,8 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   own last whole write; after a delivery, a command or your own edit in between, the write is refused and the model reads the file again.
   A partial read, an outline, a search, and a file with shortened very long lines, hidden characters or (through a subscription CLI) a masked
   secret give no version: such a file, and one too large for one read, can only be changed with `edit_file`. Through a Codex subscription this
-  already applies from about 8 KB, because Codex cuts the middle out of longer results. After older messages are compacted the file is read again. `edit_file` needs its exact old text to be in the current
+  already applies from about 8 KB, because Codex cuts the middle out of longer results. Codex can also read and write in one script of its own; the version then passes from the
+  read to the write without the model having looked at the text, which Deckent cannot see. A resumed conversation reads the file again too. After older messages are compacted the file is read again. `edit_file` needs its exact old text to be in the current
   file once and keeps everything else, so it also works on a file that changed elsewhere. A worker delivery is written only while the files
   still have the content its plan started from. Two limits remain: the last check and the write are not one step, so a write by another program in that
   very short moment can be lost; and nothing reserves a file, so a chat edit can make a running worker's delivery conflict. This applies to
