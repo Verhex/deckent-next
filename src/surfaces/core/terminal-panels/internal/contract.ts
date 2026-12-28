@@ -260,7 +260,8 @@ export type ProviderPanelView = Readonly<{ title: string; kinds: readonly Provid
 export type ProviderConnectRequest = Readonly<{ kind: string; endpoint: string | null; key: string | null; grant?: boolean }>;
 /** A connect's typed result as labelled rows (no key, no answer body); `stored`: the key went to the secret store. */
 /** `keyName` (PRE-8 v2): the main-vault name a successful connect stored, so the window can ask the first-use card for this project right away. */
-export type ProviderConnectOutcome = Readonly<{ stored: boolean; title: string; lines: readonly PanelLine[]; keyName?: string | null; workspaces?: readonly Readonly<{ id: string; name: string }>[] }>;
+/** `models`: the connected models, the connection's own first, for the "use it now" choice. */
+export type ProviderConnectOutcome = Readonly<{ models?: readonly ModelPanelReference[]; stored: boolean; title: string; lines: readonly PanelLine[]; keyName?: string | null; workspaces?: readonly Readonly<{ id: string; name: string }>[] }>;
 /**
  * PRE-8 v2 first-use card in `/provider` (lead 2026-10-21): the SAME card as the chat turn (composition offer: solo + attested terminal; governed
  * `secret grant`, source card). `check` refuses with the typed `SECRET_GRANT_REQUIRED` when this project may not use a main-vault key yet.
@@ -274,7 +275,7 @@ export interface ProviderSecretGrantPort {
 /** T4-B `models.connect` from the window: the model chosen from the kind's list (and the address, where the kind takes one). */
 export type ProviderModelRequest = Readonly<{ kind: string; endpoint: string | null; model: string; workspaceId?: string }>;
 /** Its typed result as labelled rows, the one system summary line it leaves, and the approval to answer when policy asked for one. */
-export type ProviderModelOutcome = Readonly<{ connected: boolean; title: string; lines: readonly PanelLine[]; summary: string; approvalId: string | null }>;
+export type ProviderModelOutcome = Readonly<{ models?: readonly ModelPanelReference[]; connected: boolean; title: string; lines: readonly PanelLine[]; summary: string; approvalId: string | null }>;
 export interface ProviderPanelPort {
   readonly siwc?: import('#surfaces/core/siwc/index.js').SiwcWindowPort;
   inspect(progress?: (view: ProviderPanelView) => void | Promise<void>, signal?: AbortSignal): Promise<ProviderPanelView>;

@@ -1,0 +1,101 @@
+import { describe, expect, it } from 'vitest';
+import type { ModelConnectResult } from '#domain/index.js';
+import { ErrorRegistry, t } from '#platform/index.js';
+import { type ModelPanelPort } from '#surfaces/core/terminal-panels/index.js';
+import { providerPanelPort, type ProviderWindowPort } from '#surfaces/core/terminal-provider/index.js';
+import { terminalPanelLabels } from '#surfaces/core/work-labels/index.js';
+import { until } from '../support/workline-harness.js';
+import { settle, ESC, enterWhenStill, armed, mount, panel, ref, MODELS, modelPort, KINDS, providerPort, inspectDelegationPermission, DOWN, ENTER } from '../support/provider-panel-harness.js';
+
+describe('connecting a provider without dead ends', () => {
+  it('a typed address survives an Enter that confirms nothing, and is offered again under "a new address"', async () => {
+    const { port, requests } = providerPort();
+    const provider = { ...port, prepareKey: async () => ({ lines: [{ label: '', text: 'CONSENT' }], grant: false }) };
+    const view = mount(panel('provider', { provider }).element, 100, 40), typed = 'http://127.0.0.1:18477';
+    await settle(80);
+    await view.press(`${DOWN}${ENTER}${ENTER}${DOWN}${DOWN}${ENTER}`, 60);
+    await view.press(`${typed}${ENTER}`, 60);
+    await armed(view.frame, 'y use it'); await view.press('y', 80);
+    expect(view.frame()).toContain('Use an API key?');
+    await armed(view.frame, 'n without key'); await view.press(ENTER, 80);
+    expect(view.frame()).toContain(`Local server · A new address…`); expect(view.frame()).toContain(typed);
+    expect(requests).toEqual([]);
+    await view.press(ESC, 60); await view.press(`${DOWN}${DOWN}${ENTER}`, 60);
+    expect(view.frame()).toContain(typed);
+    // The key's own consent goes back the same way.
+    await view.press(ENTER, 60); await armed(view.frame, 'y use it'); await view.press('y', 80);
+    await armed(view.frame, 'n without key'); await view.press('y', 80);
+    expect(view.frame()).toContain('CONSENT');
+    await armed(view.frame, 'y use it'); await view.press(ENTER, 80);
+    expect(view.frame()).toContain(typed); expect(requests).toEqual([]);
+  }, 90_000);
+
+  const signInPort = (loginProgram?: () => Promise<{ name: string; problem: Error | null }>) => {
+    const logins: string[] = [], kind = { ...KINDS.kinds[0]!, id: 'fixture-subscription', label: 'Fixture subscription', keyName: null };
+    const subscription = (locale: 'en' | 'tr') => providerPanelPort('fixture-project', 'scope', { inspectDelegationPermission: inspectDelegationPermission('allow'), providerConnect: {
+      kinds: [{ id: kind.id, labelKey: kind.label, available: true, endpointDefault: null, endpointEditable: false, keyRequired: false,
+        secretName: null, probePath: null, endpointChoices: [], headlessLogin: true }], endpoint: () => ({ ok: false, reason: 'unused' }),
+      probe: async () => { throw new Error('unused'); }, loginDir: async () => ({ owned: '/home/person/.local/state/deckent/headless-logins/fixture' }),
+      ...(loginProgram ? { loginProgram } : {}),
+      login: async () => { logins.push('login'); return { configDir: '/fixture/login', owned: true, exit: 'completed', signedIn: true, authMethod: null, subscriptionType: null }; } },
+      connectModel: async (_root, command) => ({ status: 'connected', reference: ref('m', kind.id), models: [], notCarried: [], carriedModels: [],
+        cli: { configDir: '/fixture/login', owned: true, delegate: command.delegate ?? ['ai'] }, steps: {}, tariff: 'unmetered' }) as unknown as ModelConnectResult },
+      {}, locale, error => ErrorRegistry.describe(error, locale)?.message ?? 'ERR').subscription!;
+    return { logins, kind, subscription };
+  };
+  for (const locale of ['en', 'tr'] as const) it(`a subscription whose program is missing says what to install and tries again in place (${locale})`, async () => {
+    let missing = true;
+    const { kind, subscription, logins } = signInPort(async () => ({ name: 'codex',
+      problem: missing ? ErrorRegistry.createError('HEADLESS_CLI_UNAVAILABLE', { params: { check: 'path-search-empty', bound: 64 } }) : null }));
+    const port = subscription(locale), provider: ProviderWindowPort = { ...providerPort().port, inspect: async () => ({ ...KINDS, kinds: [kind] }), subscription: port };
+    const ui = mount(panel('provider', { provider }, locale).element, 100, 30), action = port.words.action.replace('…', '');
+    await enterWhenStill(ui, kind.label, () => ui.frame().includes(action), 'subscription actions');
+    await enterWhenStill(ui, action, () => ui.frame().includes('codex --version'), 'the missing program and its next step');
+    expect(ui.frame()).toContain(locale === 'tr' ? 'kurun' : 'Install'); expect(logins).toEqual([]);
+    missing = false;
+    await armed(ui.frame, port.words.retryKeys); await ui.press('y', 80);
+    await until(() => ui.frame().includes(port.words.dirTitle), 'the sign-in directory after a retry');
+  }, 60_000);
+
+  for (const locale of ['en', 'tr'] as const) it(`the sign-in and consent texts are whole at 80x24, so one Enter answers each (${locale})`, async () => {
+    const { kind, subscription, logins } = signInPort();
+    const port = subscription(locale), provider: ProviderWindowPort = { ...providerPort().port, inspect: async () => ({ ...KINDS, kinds: [kind] }), subscription: port };
+    const ui = mount(panel('provider', { provider }, locale).element, 80, 24), action = port.words.action.replace('…', '');
+    const flat = () => ui.frame().replace(/[│\s]+/gu, ' ');
+    await enterWhenStill(ui, kind.label, () => ui.frame().includes(action), 'subscription actions');
+    await enterWhenStill(ui, action, () => ui.frame().includes(port.words.dirTitle), 'the sign-in directory');
+    expect(flat()).toContain(t('tui.provider.login.what', { kind: kind.id }, locale)); expect(flat()).toContain('models connect --connection fixture-subscription --scope scope');
+    await ui.press(ENTER, 60);
+    await until(() => logins.length === 1, 'one Enter starts the sign-in');
+    await until(() => ui.frame().includes(port.words.ai.slice(0, 20)), 'the consent card');
+    expect(flat()).toContain(port.words.aiShared); expect(flat()).toContain(port.words.configPolicy);
+  }, 60_000);
+
+  for (const locale of ['en', 'tr'] as const) it(`a connected model is used now with one choice, through /model's own preparation (${locale})`, async () => {
+    const { port } = providerPort(), models = modelPort(MODELS), prepared: string[] = [];
+    const provider: ProviderWindowPort = { ...port, locale, connectModel: async () => ({ connected: true, title: 'CONNECTED', lines: [{ label: 'Model', text: 'fast' }], summary: 'SUMMARY', approvalId: null, models: [ref('coder'), ref('fast')] }) };
+    const model: ModelPanelPort = { ...models.port, prepare: async choice => { prepared.push(choice.reference.modelId); } };
+    const { element, calls } = panel('provider', { provider, model }, locale), view = mount(element, 100, 40), use = t('tui.provider.use.now', { model: 'fast' }, locale);
+    await settle(80);
+    await view.press(`${DOWN}${DOWN}${DOWN}${ENTER}`, 60);
+    await until(() => view.frame().includes(terminalPanelLabels(locale).provider.actions.model), 'the kind actions');
+    await view.press(`${DOWN}${ENTER}`, 60); await view.press(ENTER, 60);
+    await until(() => view.frame().includes(use), 'the use-now choice'); // the inactive model is never the one offered
+    expect(view.frame()).toContain('CONNECTED'); expect(models.pins).toEqual([]);
+    await view.press(ENTER, 80);
+    await until(() => calls.closed === 1, 'the window closes');
+    expect(prepared).toEqual(['fast']); expect(models.pins).toEqual(['fast']);
+    expect(calls.notices.map(row => row.text)).toEqual([terminalPanelLabels(locale).model.pinned.replace('{model}', 'fast').replace('{provider}', 'local-openai')]);
+  }, 60_000);
+
+  it('later keeps the session model and says how to choose', async () => {
+    const { port } = providerPort(), models = modelPort(MODELS);
+    const provider: ProviderWindowPort = { ...port, connectModel: async () => ({ connected: true, title: 'CONNECTED', lines: [], summary: 'SUMMARY', approvalId: null, models: [ref('fast')] }) };
+    const { element, calls } = panel('provider', { provider, model: models.port }), view = mount(element, 100, 40);
+    await settle(80);
+    await view.press(`${DOWN}${DOWN}${DOWN}${ENTER}`, 60); await view.press(`${DOWN}${ENTER}`, 60); await view.press(ENTER, 60);
+    await until(() => view.frame().includes(t('tui.provider.use.now', { model: 'fast' }, 'en')), 'the use-now choice');
+    await view.press(ESC, 80);
+    expect(models.pins).toEqual([]); expect(calls.closed).toBe(1); expect(calls.notices.map(row => row.text)).toEqual(['SUMMARY']);
+  }, 60_000);
+});

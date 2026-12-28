@@ -4,14 +4,14 @@ import { fillTemplate, span } from '#surfaces/core/terminal-render/index.js';
 import { PICKER_INITIAL, pickerView, type PickerNode, type PickerResult, type PickerState, type PickerTree } from '#surfaces/core/terminal-picker/index.js';
 import { PickerWindow, useLoadingText, BudgetWindow, budgetEntry, WorkspaceWindow, CacheWindow, cacheEntry, type BudgetPanelView, type CachePanelView, type ModelPanelChoice, type ModelPanelLabels, type ModelPanelPort, type ModelPanelReference, type ModelPanelView, type PanelLabels, type PanelNotice } from '#surfaces/core/terminal-panels/index.js';
 import { ProviderPanel } from './provider-panel.js';
-import { ErrorRegistry } from '#platform/index.js';
 import type { ProviderWindowPort } from './context.js';
-import { subscriptionModelView, subscriptionReadinessText } from './readiness.js';
+import { subscriptionModelView } from './readiness.js';
+import { pinSessionModel, referenceId } from './session-pin.js';
 
 const SESSION = 'session', DEFAULT = 'default', CONNECT = ':connect', BUDGET = ':budget', CACHE = ':cache', PROTOCOL = ':protocol', WORKSPACE = ':workspace', FRESH = 'fresh', FRESH_DEFAULT = 'fresh-default';
 /** Body: the focused model's exact reference and, for a locked one, the command that fixes it (both dimmed). */
 const BODY_ROWS = 2;
-const keyOf = (reference: ModelPanelReference) => `${reference.providerId}@${reference.providerVersion}/${reference.modelId}@${reference.modelVersion}`;
+const keyOf = referenceId;
 const same = (left: ModelPanelReference | null, right: ModelPanelReference) => left !== null && keyOf(left) === keyOf(right);
 
 /**
@@ -89,7 +89,7 @@ export function ModelPanel({ port, labels, push, openApproval, onError, onClose 
   const loading = useLoadingText(labels, !view || preparing);
   if (!view) return <PickerWindow title={[span(loading)]} bodyRows={BODY_ROWS} tree={null} labels={labels.picker} listHints={words.hints} position={labels.position}
     onClose={onClose} onResult={onClose} />;
-  if (providerOpen && port.provider) return <ProviderPanel port={port.provider} labels={labels} push={push} openApproval={openApproval} onError={onError} onClose={() => { setProviderOpen(false); void inspect(setView); }} />;
+  if (providerOpen && port.provider) return <ProviderPanel port={port.provider} model={port} labels={labels} push={push} openApproval={openApproval} onError={onError} onClose={() => { setProviderOpen(false); void inspect(setView); }} />;
   if (budgetOpen && budget && port.budget) return <BudgetWindow port={port.budget} view={budget} labels={labels} push={push} onDone={onClose} />;
   if (cacheOpen && cache && port.cache) return <CacheWindow port={port.cache} view={cache} labels={labels} push={push} openApproval={openApproval} onError={onError} onDone={onClose} />;
   if (workspaceOpen && port.workspace && labels.workspace) return <WorkspaceWindow port={port.workspace} profiles={workspaces} labels={labels} push={push} openApproval={openApproval} onError={onError} onDone={onClose} />;
@@ -148,18 +148,9 @@ export function ModelPanel({ port, labels, push, openApproval, onError, onClose 
     if (preparingRef.current) return;
     preparingRef.current = true; setPreparing(true);
     // Recheck at confirmation; only a successful governed preparation can change the session pin.
-    Promise.resolve().then(async () => {
-      if (provider?.subscriptionReadiness?.recognizes(choice.reference)) {
-        const readiness = await provider.subscriptionReadiness.inspect('chat', choice.reference);
-        if (readiness.state === 'unavailable') throw ErrorRegistry.createError('TERMINAL_MODEL_SWITCH_REFUSED', { params: { reason: subscriptionReadinessText(readiness, locale, choice.reference.providerId) } });
-      }
-      await port.prepare?.(choice, port.reasoning?.());
-    }).then(async () => {
-      if (!mounted.current) return;
-      port.pin(choice, fresh === true);
-      push([{ level: 'info', text: fillTemplate(words.pinned, { model: choice.label, provider: choice.providerLabel ?? choice.group }),
-        identity: { model: choice.label, provider: choice.providerLabel ?? choice.group } },
-        ...(tokens === null ? [] : [{ level: 'info' as const, text: fillTemplate(fresh ? words.switch.freshDone : words.switch.keepDone, { model: choice.label }) }])]);
+    pinSessionModel(port, provider, choice, fresh, words, () => mounted.current).then(async notices => {
+      if (!notices) return;
+      push(notices);
       if (result.kind !== 'selected' || (result.scope !== DEFAULT && result.scope !== FRESH_DEFAULT) || !port.makeDefault) { onClose(); return; }
       const outcome = await port.makeDefault(choice);
       // A project model that keeps winning: the same window asks how to resolve it (two governed writes, or keep it) before the one summary line.

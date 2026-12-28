@@ -179,7 +179,11 @@ Market notes live in the private proof record `TERMINAL-UI-LANDSCAPE`.
   `Title › section › key`), one key-hint row (the list's words for its stage — list, filter, scope — or the panel's more exact ones), and one
   height at every level, with a filter, a locked row's reason (it borrows list rows, the rest ends in an ellipsis) and on the Loading/busy
   frame (`pickerWindowGeometry`); the embedded `ListPicker` draws neither title nor hints and pads its page, status row (filter · position)
-  and reason row. A non-embedded `ListPicker` (the workline's own list windows) is unchanged. `/mcp` adds stdio and HTTP servers (URL + masked headers; the registry validates), revokes trust with the grant, shows the
+  and reason row. `wholeBody` marks a body that is one text to read before choosing (the subscription's sign-in and consent steps, the
+  use-now step): the list lends it the rows it does not need, so a text that fits is whole and the first Enter answers. In `/provider` an Enter
+  that confirms nothing returns to the typed address with its text; a missing sign-in program is named before any choice with its next step and
+  `y` looks again (`headlessLoginProgram`, no spawn); a connected model that can be used now is offered in the same window ("use it now" /
+  "later") through `/model`'s own recheck and preparation (`pinSessionModel`). A non-embedded `ListPicker` (the workline's own list windows) is unchanged. `/mcp` adds stdio and HTTP servers (URL + masked headers; the registry validates), revokes trust with the grant, shows the
   person's `mcp-server` grant and offers `sandbox-net` first. `terminal-work/live-windows.tsx` + `terminal/workline-live.tsx` (L5): `/monitor`
   (the monitor's `MonitorBody` through `monitorWindow`, the monitor body stays behind its host port) and `/tasks` as
   modal live windows updated in place (Esc closes and stops the watch, one summary line stays); a card, picker, `/resume` or settings window

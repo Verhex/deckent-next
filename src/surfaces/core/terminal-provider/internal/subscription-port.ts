@@ -59,6 +59,11 @@ export function subscriptionPort(input: Readonly<{ root: string; policy: Provide
     async prepare(kind, existing = false) {
       const dir = await connect.loginDir(kind, input.options).catch((error: unknown) => error as Error);
       if (dir instanceof Error) return { owned: null, title: t('tui.provider.login.refusedTitle', { kind: input.kindLabel(kind) }, locale), lines: [{ label: '', text: errorText(dir), tone: 'warning' }] };
+      // A missing program is said before any choice, with what to do; the same window looks again. An existing sign-in is checked by its connect.
+      const program = existing ? null : await connect.loginProgram?.(kind, input.options).catch(() => null);
+      if (program?.problem) return { owned: null, retry: true, title: t('tui.provider.login.programTitle', { kind: input.kindLabel(kind), program: program.name }, locale), lines: [
+        { label: t('tui.provider.field.next', {}, locale), text: t('tui.provider.login.programNext', { program: program.name }, locale) },
+        { label: t('tui.provider.field.check', {}, locale), text: errorText(program.problem), tone: 'muted' }] };
       owned.set(kind, dir.owned);
       // The shell twin is what the chosen action really runs: an existing sign-in is only connected (no `models login`, no browser).
       const connectTwin = `deckent models connect --connection ${shellWord(kind)} --scope ${shellWord(scopeId)}`;

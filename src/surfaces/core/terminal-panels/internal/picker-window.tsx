@@ -1,7 +1,7 @@
 import { useRef, useState, type Key as ReactKey } from 'react';
 import { Box, Text, useAnimation, type Key } from 'ink';
 import { fillTemplate, span, wrapCells, type Span, useRenderGlyphs, useTerminalSize } from '#surfaces/core/terminal-render-ink/index.js';
-import { ListPicker, LIST_PICKER_EMBEDDED_CHROME_ROWS, PICKER_INITIAL, embeddedPickerPageSize, pickerHints, pickerReduce, pickerView, type PickerLabels, type PickerOutcome, type PickerResult,
+import { ListPicker, LIST_PICKER_EMBEDDED_CHROME_ROWS, LIST_PICKER_MIN_ROWS, PICKER_INITIAL, embeddedPickerPageSize, pickerHints, pickerReduce, pickerView, type PickerLabels, type PickerOutcome, type PickerResult,
   type PickerState, type PickerTree } from '#surfaces/core/terminal-picker/index.js';
 import { Window, layoutWindowLines, useWindowReserve, WINDOW_RESERVED_ROWS, type WindowLine } from '#surfaces/core/terminal-window/index.js';
 import TIMING from './panel-timing.json' with { type: 'json' };
@@ -61,6 +61,9 @@ export function PickerWindow(props: {
   readonly onClose?: () => void;
   /** PgUp/PgDn scroll the body instead of paging the list (a choice card with a long explanation). Default false. */
   readonly bodyPages?: boolean;
+  /** The body is one text to read before choosing (not the focused row's detail): rows the list does not need are lent to it, so a text that
+   * fits is read without paging. The window keeps its height. */
+  readonly wholeBody?: boolean;
   /** Opt-in filter+Enter navigation for the model/provider lists; never enabled by decision cards. */
   readonly submitFilter?: boolean;
   /** Top-level rows which only open another panel or leave this one. */
@@ -85,11 +88,13 @@ export function PickerWindow(props: {
   const guarded = (at: PickerState) => props.confirm === true || at.stage === 'scope';
   const hints = props.tree ? pickerHints(props.labels, state, props.confirm ? props.labels.hintConfirm ?? props.listHints : props.listHints) : props.listHints ?? props.labels.hintList;
   const width = Math.max(1, columns - FRAME_COLUMNS);
-  const geometry = pickerWindowGeometry({ terminalRows, reserved: reserve ?? WINDOW_RESERVED_ROWS, bodyRows: props.bodyRows,
+  const kept = pickerWindowGeometry({ terminalRows, reserved: reserve ?? WINDOW_RESERVED_ROWS, bodyRows: props.bodyRows,
     hintRows: wrapCells(hints, width).length, minimumBody: reserve === undefined ? 3 : 1 });
   // A shorter body leaves its rows blank under the list (the list keeps its place under the body; the closing border keeps its row).
   const body = props.body ?? [];
   const bodyLength = layoutWindowLines(body, width).length;
+  const lent = props.wholeBody && props.tree ? Math.max(0, Math.min(bodyLength - kept.body, kept.pageSize - Math.max(LIST_PICKER_MIN_ROWS, props.tree.items.length))) : 0;
+  const geometry = { pageSize: kept.pageSize - lent, footerRows: kept.footerRows - lent, body: kept.body + lent };
   const padding = Math.max(0, Math.min(geometry.body, props.bodyRows) - bodyLength);
   const blank = (rows: number) => Array.from({ length: rows }, (_, index) => <Text key={`blank:${index}`}> </Text>);
   const crumbs = props.tree ? pickerView(props.tree, state).crumbs.slice(1) : [];

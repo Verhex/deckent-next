@@ -815,6 +815,10 @@ describe.skipIf(process.platform !== 'linux' || !sandbox)('S3-3 models connect c
     await expect(run({ PATH: join(h.f.data, 'empty-bin') }, 'c-0')).rejects.toMatchObject({
       code: 'HEADLESS_CLI_UNAVAILABLE', params: { check: 'path-search-empty' },
     });
+    // `/provider` names the missing program before any choice, with the same lookup and nothing started.
+    const program = (PATH: string) => modelConnect.headlessLoginProgram('claude-cli-subscription', { env: { ...h.f.env, PATH } });
+    expect(await program(join(h.f.data, 'empty-bin'))).toMatchObject({ name: 'claude', problem: { code: 'HEADLESS_CLI_UNAVAILABLE', params: { check: 'path-search-empty' } } });
+    expect(await program(bin)).toEqual({ name: 'claude', problem: null });
     expect(await h.spawns()).toEqual([]);
     const owned = join(await realpath(home), '.deckent', 'headless', 'logins', 'claude');
     await expect(run({ PATH: bin }, 'c-1')).resolves.toMatchObject({ status: 'connected', cli: { configDir: owned, owned: true } });
