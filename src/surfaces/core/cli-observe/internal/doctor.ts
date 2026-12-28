@@ -45,7 +45,8 @@ async function checkFacts(root: string, config: DoctorConfig, context: KernelCom
     ...inventory.rows.filter(row => row.vault === 'main' && row.usedBy.length > 0 && row.presence === 'missing' && row.grant.state === 'granted').map(row => ({ kind: 'not-stored' as const, name: row.name }))];
   let progressionRuns: DoctorCheckFacts['progressionRuns'] = null;
   if (scopeId && context.inspectSurfaceRunIds && context.inspectRun) {
-    const ids = await context.inspectSurfaceRunIds(root, scopeId, options).catch(() => null);
+    // A closed Run has no progression to report, and each inspection is a full authorized service read.
+    const ids = await context.inspectSurfaceRunIds(root, scopeId, options, undefined, 'unfinished').catch(() => null);
     if (ids) {
       progressionRuns = [];
       for (const runId of ids.slice(0, ((config.terminal ?? getConfigMetadata().find(row => row.key === 'terminal')?.defaultValue) as { maxTrackedRuns?: number } | undefined)?.maxTrackedRuns)) {

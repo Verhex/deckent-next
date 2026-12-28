@@ -360,6 +360,15 @@ const monitorPool = (held = false) => async () => ({ installs: [
   { id: 'current', status: 'available', runs: [], pools: [{ poolId: 'fixture-pool', held, capacity: 1, inFlight: 0, executionCapacity: 1, executing: 0 }] },
 ] }) as never;
 
+it('doctor inspects only the Runs that are still open: each inspection is a full service read', async () => {
+  registerProviderConfig();
+  const root = await project({ terminal: { scopeId: 'fixture' } }), asked: string[] = [], selected: unknown[] = [];
+  await runKernelCommand(['doctor', '--json', '--lang', 'en'], { root, env: { HOME: join(root, 'h'), USERPROFILE: join(root, 'h') }, stdout: { write: () => true } as never,
+    inspectSurfaceRunIds: async (_root, _scope, _options, _binding, select) => { selected.push(select); return select === 'unfinished' ? ['open-run'] : Array.from({ length: 300 }, (_, index) => `run-${index}`); },
+    inspectRun: async (_root, query) => { asked.push((query as { runId: string }).runId); return { run: null } as never; } });
+  expect(selected).toEqual(['unfinished']); expect(asked).toEqual(['open-run']);
+});
+
 describe('first-worker health verdict', () => {
   async function check(workerReadiness: DoctorCheckFacts['workerReadiness'], status: 'ready' | 'degraded', pending: number) {
     registerProviderConfig();
