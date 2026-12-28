@@ -17,6 +17,8 @@ export const useFeedReady = <T>(feed: RowFeed<T> | undefined): boolean => useSyn
  */
 export async function pickRunRow<T>(panel: WorklinePanel, execution: LocalExecution, ledger: WorklineLedgerPorts, ids: readonly string[], rows: Readonly<{
   pending: (runId: string) => T; row: (runId: string, run: ObservedRun | null) => T | Promise<T>;
+  /** A row this window read while it was still the open one; a row that was still being made when the window left is dropped. */
+  read?: (runId: string, run: ObservedRun | null, row: T) => void;
   /** The Runs to read, in this order; default every listed one. */ order?: readonly string[];
   /** The window redraws rows the person already had, so it keeps the keyboard. */ again?: boolean }>, window: (feed: RowFeed<T>) => Parameters<WorklinePanel['pick']>[1], choices: readonly string[]): Promise<string | null> {
   const listeners = new Set<() => void>(), index = new Map(ids.map((id, at) => [id, at]));
@@ -24,8 +26,12 @@ export async function pickRunRow<T>(panel: WorklinePanel, execution: LocalExecut
   const opened = window({ subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; }, read: () => shown, ready: () => ready }), picked = panel.pick(execution, opened, choices);
   const reads = readRunViewParts(ledger, rows.order ?? ids, () => active && !execution.signal.aborted, async part => {
     const next = [...shown];
-    for (const [runId, run] of part) next[index.get(runId)!] = await rows.row(runId, run);
-    if (active) { shown = next; ready = true; for (const listener of [...listeners]) listener(); }
+    for (const [runId, run] of part) {
+      const row = await rows.row(runId, run);
+      if (!active) return;
+      rows.read?.(runId, run, row); next[index.get(runId)!] = row;
+    }
+    shown = next; ready = true; for (const listener of [...listeners]) listener();
   });
   try { return await Promise.race([picked, reads.then(() => picked)]); }
   catch (error) { // this window gives way to the one that names the error

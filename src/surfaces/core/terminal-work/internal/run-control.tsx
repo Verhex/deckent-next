@@ -46,7 +46,8 @@ export interface RunAnswerLabels {
 }
 /** A row key of the Runs window: the three Y1 controls, the answer to a worker's question and a person's accept of an unconfirmed worker check. */
 type RunRowAction = RunControlAction | 'answer' | 'accept';
-type RunsWindowRow = Readonly<{ runId: string; spans: readonly Span[]; actions: readonly RunRowAction[]; note?: string }>;
+type RunsWindowRow = Readonly<{ runId: string; spans: readonly Span[]; actions: readonly RunRowAction[]; note?: string;
+  /** A row from the reading before, drawn while its Run is read again: the word that says so. It offers no key. */ refreshing?: string }>;
 export type RunsWindowPresentation = Readonly<{ kind: 'runs-window'; title: string; feed: RowFeed<RunsWindowRow>; status: string;
   empty: string; selected: number; detailHint?: string; locale?: Locale | undefined }>;
 export type RunControlPresentation = Readonly<{ kind: 'run-control'; run: RunView; action: RunControlAction }>;
@@ -78,7 +79,7 @@ export function RunsControlWindow({ value, labels, position, onAnswer, onSelect 
   const body: WindowLine[] = [...notes, ...rows.flatMap((item, index) => [{ spans: [span(index === selected ? '› ' : '  ', index === selected ? { role: 'accent', bold: true } : {}), ...project(item.spans)] },
     ...(item.note ? [{ spans: project([span(`    ${item.note}`, { role: 'muted' })]) }] : [])]), ...(count ? [] : [{ spans: [span(value.empty, { role: 'muted' })] }])];
   const reveal = notes.length + selected + rows.slice(0, selected).filter(item => item.note).length;
-  return <Window decision={false} title={[span(value.title)]} status={[span(String(count))]} body={body} loading={loading} hints={loading ? t('terminal.render.cancelHint', {}, value.locale) : [runsHints(labels, row?.actions ?? []), ...(value.detailHint && count ? [value.detailHint] : [])].join(' · ')} position={position} reveal={reveal}
+  return <Window decision={false} title={[span(value.title)]} status={[span(String(count))]} body={body} loading={loading} hints={loading ? t('terminal.render.cancelHint', {}, value.locale) : [row?.refreshing ? `${labels.hints} · ${row.refreshing}` : runsHints(labels, row?.actions ?? []), ...(value.detailHint && count ? [value.detailHint] : [])].join(' · ')} position={position} reveal={reveal}
     onClose={() => onAnswer(null)} onInput={(input, key) => {
       if ((key.upArrow || key.downArrow) && !key.ctrl && !key.meta && count) { const next = (selected + (key.upArrow ? count - 1 : 1)) % count; setSelected(next); onSelect?.(rows[next]!.runId); return true; }
       if (key.return && !key.ctrl && !key.meta && count) { onAnswer(`inspect:${selected}`); return true; }
@@ -200,24 +201,26 @@ export async function runRunsControl(panel: WorklinePanel, execution: LocalExecu
       spans: [span(runTitle(run, jobs), { bold: true }), span(` [${runStateText(run, jobs)}]`, { role: run.cancellationRequested ? 'warning' : 'accent' }),
         ...runProgressionLines(run, run.progression, jobs.locale).slice(0, 1).map(text => span(` · ${text}`)), span(` · ${shortId(run.runId)}`, { role: 'muted' })] };
   };
-  // The rows this open window has shown. A refresh draws them until each Run is read again; a finished Run's row is final, and the ids it is listed
-  // by are the Runs this person may inspect under the policy of now.
+  // The rows this open window has shown. A refresh draws them, marked and without their keys, until each Run is read again; a finished Run's row is
+  // final, and the ids it is listed by are the Runs this person may inspect under the policy of now.
   const drawn = new Map<string, RunsWindowRow>(), final = new Set<string>();
-  let status = '';
+  let status = '', shown = false;
   selection.current = null; // Every new window starts at its first row.
   while (!execution.signal.aborted) {
     const ids = [...await ledger.listRunIds?.() ?? []], unfinished = new Set(ids.length ? await ledger.listRunIds?.('unfinished') : []);
     if (execution.signal.aborted) break;
     const selected = Math.max(0, ids.indexOf(selection.current ?? ''));
     selection.current = ids[selected] ?? null; // A vanished row resets to the first remaining row.
-    const reading = t('tui.panel.loading', {}, jobs.locale), order = [...ids.slice(selected), ...ids.slice(0, selected)].filter(id => unfinished.has(id) || !final.has(id));
+    const reading = t('tui.panel.loading', {}, jobs.locale), refreshing = t('run.control.refreshing', {}, jobs.locale);
+    const order = [...ids.slice(selected), ...ids.slice(0, selected)].filter(id => unfinished.has(id) || !final.has(id)), again = new Set(order);
     const choices = ['close', 'refresh', ...ids.flatMap((_, index) => ROW_CHOICES.map(action => `${action}:${index}`))];
-    const choice = await pickRunRow<RunsWindowRow>(panel, execution, ledger, ids, { order, again: drawn.size > 0, pending: runId => drawn.get(runId) ?? { runId, actions: [], spans: readingRow(runId, reading) },
-      row: async (runId, run) => {
-        const row = await rowOf(runId, run);
-        drawn.set(runId, row); if (run?.state.kind === 'terminal' && !unfinished.has(runId)) final.add(runId); else final.delete(runId);
-        return row;
-      } }, feed => ({ kind: 'runs-window', title, feed, status, empty: work.live!.empty, selected, detailHint: t('run.progression.openDetail', {}, jobs.locale), locale: jobs.locale }), choices);
+    const choice = await pickRunRow<RunsWindowRow>(panel, execution, ledger, ids, { order, again: shown, pending: runId => {
+      const row = drawn.get(runId);
+      return !row ? { runId, actions: [], spans: readingRow(runId, reading) } : !again.has(runId) ? row
+        : { ...row, actions: [], refreshing, spans: [span(`${refreshing} `, { role: 'warning' }), ...row.spans.map(item => ({ ...item, role: 'muted' as const }))] };
+    }, row: rowOf, read: (runId, run, row) => {
+      shown = true; drawn.set(runId, row); if (run?.state.kind === 'terminal' && !unfinished.has(runId)) final.add(runId); else final.delete(runId);
+    } }, feed => ({ kind: 'runs-window', title, feed, status, empty: work.live!.empty, selected, detailHint: t('run.progression.openDetail', {}, jobs.locale), locale: jobs.locale }), choices);
     if (choice === null || choice === 'close' || execution.signal.aborted) break;
     if (choice === 'refresh') continue;
     const [action, index] = choice.split(':') as [RunRowAction | 'inspect', string];

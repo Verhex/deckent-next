@@ -454,3 +454,37 @@ it('119-C4: /runs Enter opens the bound diagnosis; h and cancel remain person op
     }
   }
 });
+
+it.each([['en', 'refreshing…'], ['tr', 'yenileniyor…']] as const)('a refresh marks the earlier rows and offers none of their keys until they are read again; a window that left writes nothing (%s)', async (locale, word) => {
+  const words = locale === 'en' ? EN : TR, waiting = (title: string, revision: number) => { const base = view(HELD, { kind: 'running' }, title, revision);
+    return { ...base, tasks: [{ ...base.tasks[0]!, id: 'task-k', phase: 'awaiting-decision', decision: { reason: 'worker-check-unknown', since: 1, deadline: 2 } }] } as unknown as RunView; };
+  type Feed = { read(): readonly { spans: readonly { text: string }[]; actions: readonly string[]; refreshing?: string }[]; ready(): boolean };
+  const windows: { feed: Feed; answer: (choice: string | null) => void }[] = [];
+  const panel = { controller: { snapshot: () => ({}) }, presentation: () => null, choose: () => true,
+    pick: (_execution: unknown, value: { feed: Feed }) => new Promise<string | null>(answer => { windows.push({ feed: value.feed, answer }); }) };
+  const slowPatch = Promise.withResolvers<void>(), third = Promise.withResolvers<void>(); let patches = 0, run = waiting('EARLIER', 1);
+  const ledger = { ...ports(vi.fn()), listRunIds: async () => [HELD, DONE], acceptTask: vi.fn(),
+    inspectRun: async (id: string) => { if (windows.length === 3) await third.promise; return id === HELD ? run : runs[id] ?? null; },
+    inspectTaskPatch: async () => { if (++patches === 1) await slowPatch.promise; return {} as never; } } as unknown as WorklineLedgerPorts;
+  const text = (at: number, row = 0) => windows[at]!.feed.read()[row]!.spans.map(item => item.text).join('');
+  const done = runRunsControl(panel as never, { signal: new AbortController().signal } as never, ledger, words, String, () => undefined);
+  await until(() => patches === 1, 'the first window still makes its row'); expect(windows[0]!.feed.ready()).toBe(false);
+  run = waiting('LATER', 2); windows[0]!.answer('refresh');
+  await until(() => windows.length === 2 && text(1).includes('LATER'), 'second window'); expect(windows[1]!.feed.read()[0]!.actions).toContain('accept');
+  slowPatch.resolve(); await settle(40); expect(text(1)).toContain('LATER');
+  windows[1]!.answer('refresh'); await until(() => windows.length === 3, 'refresh');
+  const marked = windows[2]!.feed.read()[0]!;
+  expect(text(2)).toContain('LATER'); expect(text(2)).toContain(word); expect(marked).toMatchObject({ actions: [], refreshing: word }); expect(windows[2]!.feed.ready()).toBe(true);
+  third.resolve(); await until(() => !text(2).includes(word), 'read again'); expect(windows[2]!.feed.read()[0]!.actions).toContain('accept');
+  windows[2]!.answer(null); await done;
+});
+
+it('a key pressed on a row that is being refreshed opens nothing; the row says it is refreshing', async () => {
+  const again = Promise.withResolvers<void>(); let blocked = false; const control = vi.fn(async () => 'RESULT');
+  const h = await open({ ...ports(control), inspectRunObservation: async (id: string) => { if (blocked) await again.promise; return runs[id] as never; } });
+  await press(h, 'h', 120); await until(() => h.stdout.frame.includes('Hold run 3f2a9c1e'), 'hold card'); blocked = true; await press(h, 'n', 120);
+  await until(() => h.stdout.frame.includes('refreshing… Ship invoices'), 'marked row'); await press(h, DOWN);
+  expect(h.stdout.frame).toContain(`${EN.runControl!.hints} · refreshing…`); expect(h.stdout.frame).not.toContain(EN.runControl!.keyResume);
+  await press(h, 'r', 120); expect(h.stdout.frame).not.toContain('Resume run'); expect(control).not.toHaveBeenCalled();
+  again.resolve(); await until(() => !h.stdout.frame.includes('refreshing…') && h.stdout.frame.includes(EN.runControl!.keyResume), 'read again');
+});
