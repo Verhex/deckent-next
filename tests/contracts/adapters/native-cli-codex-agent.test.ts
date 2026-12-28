@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { expect, it } from 'vitest';
 import { nativeCliAgent } from '#adapters/core/native-cli-registry/index.js';
 import { MODEL_INVOCATION_DELTA_TEXT_MAX } from '#domain/index.js';
+import { deckentToolSpec } from '#engine/index.js';
 import { toolSessionSchema, type NativeAgentToolResult } from '#capabilities/index.js';
 import { codexAgentArgv, codexAgentTurn, runHeadlessLogin, type CodexAgentResultLookup } from '#adapters/core/native-cli-headless/index.js';
 type Prepared = Parameters<typeof codexAgentTurn>[0];
@@ -39,6 +40,8 @@ it('K3: argv carries only registry HTTP MCP data, exact tools, fractional policy
   const argv = (tools: typeof session.tools) => codexAgentArgv(entry, { ...timed, tools }, '/tmp/fixture-run', prepared.model, [], `http://${entry.bridge.sentinelHost}${entry.bridge.path}`).at(-1);
   expect(argv(session.tools)).toContain('tool_timeout_sec = 600 }');
   expect(argv([...session.tools, { ...session.tools[0]!, toolClass: 'edit', name: 'write_file' }])).toContain('tool_timeout_sec = 600');
+  // Owner 379: the Codex path takes the `deckent` tool's own definition (its nested `input` object included) like any other session tool.
+  expect(argv([...session.tools, deckentToolSpec(['runs.list'])])).toContain('enabled_tools = ["read_file","deckent"]');
   expect(config).toContain('omit_tools_from = ["deferred","code_mode"]'); expect(config).toContain('default_tools_approval_mode = "approve"');
   expect(config).not.toMatch(/command|args|Bearer|\{bridgeUrl\}|\{approvalTtl/u);
   for (const url of ['https://evil.invalid/mcp', `http://${entry.bridge.sentinelHost}/other`, `http://${entry.bridge.sentinelHost}${entry.bridge.path}?secret=x`])

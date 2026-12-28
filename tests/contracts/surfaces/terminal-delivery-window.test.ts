@@ -1519,7 +1519,7 @@ function permissionTransition(workingTree = true) {
     async close() { h.view.instance.unmount(); await settle(); rmSync(root, { recursive: true, force: true }); } };
 }
 
-const armedCard = async (h: Harness, card: string) => { await until(() => squeeze(frame(h)).includes(squeeze(card)) && windowReady(h), `${card} armed`); await settle(); };
+const armedCard = async (h: Harness, card: string) => { await until(() => squeeze(frame(h)).includes(squeeze(card)) && windowReady(h), `${card} armed`); await settle(); expect(h.view.quickEscape(), `${card}: an arrow key cut after its ESC`).toBe(false); };
 /** Answers the delivery card of a permission transition yes, on the test's key clock; the permission question (`PERMISSION`) follows. */
 async function deliverYes(h: Harness, clock: ReturnType<typeof keyClock>) { await admit(h); h.set(awaiting()); await until(() => frame(h).includes('1 file changed'), 'delivery preview');
   h.view.stdin.write(CTRL_O); await armedCard(h, '1 file changed'); clock.advance(DECISION_ARM_DEFAULT); await press(h, 'y'); }

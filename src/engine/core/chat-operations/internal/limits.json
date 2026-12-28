@@ -1,0 +1,1 @@
+{ "listDefault": 20, "listMax": 50, "resultMaxBytes": 12288, "deliveryRuns": 50, "pages": 10, "minRunPrefix": 4, "installationCheckTimeoutMs": 60000 }

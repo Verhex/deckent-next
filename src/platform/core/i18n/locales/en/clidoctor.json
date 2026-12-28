@@ -106,6 +106,7 @@
   "doctor.check.recovery": "{count} file(s) from an interrupted backup restore are still here",
   "doctor.check.run.crashLoop": "Run {run} is parked: the runtime service stopped repeatedly while starting its work (crash-loop guard, {code}). Read why, fix the cause, then resume it.",
   "doctor.check.run.parked": "Run {run} is parked ({code}).",
+  "doctor.check.run.unreadable": "The record of these Runs could not be read ({code}): {runs}. Their state is unknown; the other Runs are not affected.",
   "doctor.check.audit.ok": "Audit chain verified",
   "doctor.check.audit.problem": "Audit chain: {status} ({reason})",
   "doctor.check.directory.private": "Installation folder is private to you",

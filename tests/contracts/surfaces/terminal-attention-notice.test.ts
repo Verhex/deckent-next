@@ -53,8 +53,21 @@ describe('focus reports', () => {
     for (let at = 1; at < 11; at++) { read('\u001b[?997;1n'.slice(0, at)); read('\u001b[?997;1n'.slice(at)); }
     await settle(20);
     expect(seen.join('')).toBe('xyabc\u0003de'); expect(notices).toBe(11);
-    // A lone ESC is the Escape key, held at most `answerHoldMs` (250) with or without a probe; a following key in time joins it (Alt+key, as terminals do).
-    seen.length = 0; read('\u001b'); await settle(10); expect(seen.join('')).toBe(''); await settle(270); expect(seen.join('')).toBe('\u001b');
+    // A lone ESC is the Escape key: given on after `escapeKeyMs` (100) once every asked answer has come, else (a limit that passed without DA1 included) held at
+    // most `answerHoldMs` (250); a following key in time joins it (Alt+key, as terminals do), a later one stays a key of its own.
+    seen.length = 0; expect(await ask(10)).toBeNull(); read('\u001b'); await settle(120); expect(seen.join('')).toBe(''); await settle(160); expect(seen.join('')).toBe('\u001b');
+    // Only a view that says no decision is open makes it early (asked at that moment); with none, or with a card open, the whole hold stays.
+    seen.length = 0; read('\u001b[?62c'); read('\u001b'); await settle(150); expect(seen).toEqual([]); read('[B'); expect(seen).toEqual(['\u001b[B']);
+    let card = false; filtered.quickEscape(() => !card);
+    seen.length = 0; read('\u001b'); card = true; await settle(150); expect(seen).toEqual([]); read('[B'); expect(seen).toEqual(['\u001b[B']);
+    seen.length = 0; read('\u001b'); await settle(280); expect(seen).toEqual(['\u001b']); card = false;
+    seen.length = 0; read('\u001b'); await settle(5); expect(seen.join('')).toBe(''); await settle(145); expect(seen).toEqual(['\u001b']);
+    read('a'); expect(seen).toEqual(['\u001b', 'a']);
+    // The rest of a report nobody asked for (DEC 2031), cut after its ESC and late, is still heard as a report and never becomes keys.
+    seen.length = 0; notices = 0; read('\u001b'); await settle(150); read('[?997;1n'); await settle(280); expect(seen).toEqual(['\u001b']); expect(notices).toBe(1);
+    // An arrow key a slow link cuts after its ESC stays that arrow: it never closes a window or stops a turn.
+    seen.length = 0; read('\u001b'); await settle(50); read('[B'); await settle(280); expect(seen).toEqual(['\u001b[B']);
+    seen.length = 0; read('\u001b'); await settle(150); read('\u001b'); await settle(150); expect(seen).toEqual(['\u001b', '\u001b']); await settle(250); expect(seen).toHaveLength(2);
     seen.length = 0; probe = ask(1_000); read('\u001b'); await settle(10); expect(seen.join('')).toBe(''); await settle(270); expect(seen.join('')).toBe('\u001b');
     // F13: a recognised control frame never becomes keys at its size/time bound; Enter/Ctrl+C still break malformed frames immediately.
     seen.length = 0; read('\u001b]11;rgb:ff'); read('ab\r'); read('\u001b]11;rgb:f'); read('\u0003'); expect(await probe).toBeNull();

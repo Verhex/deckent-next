@@ -1,5 +1,5 @@
 import type { AgentToolSpec } from '#domain/index.js';
-import { agentToolArgumentsDigest, agentToolCallApprovalGate, type AgentToolCallAdmission, type EffectApprovalGate } from '#engine/index.js';
+import { agentToolArgumentsDigest, agentToolCallApprovalGate, DECKENT_TOOL_NAME, type AgentToolCallAdmission, type EffectApprovalGate } from '#engine/index.js';
 import type { TrustedClock } from '#platform/index.js';
 import { openLocalIntegrityAuthority, openSqliteApprovalStore } from '#adapters/index.js';
 import type { loadPeerInvocationContext } from '#composition/core/model-invocation/index.js';
@@ -10,7 +10,8 @@ const cut = (text: string) => text.length > 200 ? `${text.slice(0, 199)}…` : t
 /** What a call's line and its approval name: the shell command or the fetched URL (first 200 characters; the arguments digest binds the
  * rest), or the path. */
 export const describeAgentCall = (tool: AgentToolSpec, args: Record<string, unknown>) => tool.toolClass === 'shell' && typeof args['command'] === 'string'
-  ? cut(args['command']) : tool.name === 'fetch_url' && typeof args['url'] === 'string' ? cut(args['url']) : displayTarget(args);
+  ? cut(args['command']) : tool.name === 'fetch_url' && typeof args['url'] === 'string' ? cut(args['url'])
+  : tool.name === DECKENT_TOOL_NAME && typeof args['operation'] === 'string' ? cut(args['operation']) : displayTarget(args);
 
 /**
  * Owner approvals of one turn's edit and shell calls at their effects (C12 G3). The subject is built by one function when the owner is

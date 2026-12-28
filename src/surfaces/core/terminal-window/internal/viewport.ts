@@ -133,3 +133,9 @@ export function promptJump(blocks: SearchableBlocks, anchor: ViewportAnchor, hei
   for (let index = from.index + 1; index < blocks.keys.length; index++) if (isPrompt(index)) return at(index);
   return null;
 }
+
+/** The same blocks with every row's real lines, for a step outside any render (a scroll, a jump, a copy): a row not laid out yet is one empty
+ * placeholder line to `linesOf`, so counting or copying placeholders would skip its text. */
+export function laidOutBlocks(blocks: SearchableBlocks): SearchableBlocks {
+  return blocks.layout ? { ...blocks, linesOf: blocks.layout } : blocks;
+}

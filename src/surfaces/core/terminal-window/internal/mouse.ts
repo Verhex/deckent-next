@@ -1,7 +1,7 @@
 import { PassThrough } from 'node:stream';
 import { StringDecoder } from 'node:string_decoder';
 import { createFocusTracker, takeFocusReports, type FocusSource } from './focus.js';
-import { createAnswerFilter, type BackgroundProbe } from './color-reports.js';
+import { createAnswerFilter, type BackgroundProbe, type QuickEscape } from './color-reports.js';
 
 /**
  * Mouse for the full-window conversation (owner 2026-10-18; TERM-POLISH 2026-10-20). The Claude Code fullscreen renderer captures the mouse,
@@ -51,7 +51,7 @@ export type PointerSource = Readonly<{ subscribe: (listener: PointerListener) =>
 /** The stdin Ink reads: the real TTY's bytes without mouse, focus and terminal colour answers; raw mode and ref/unref go to the real stream. Focus
  * reports only exist while the host switched mode 1004 on (`focus`); the full window also turns on mouse reporting; `background` asks OSC 11. */
 export function mouseFilteredInput(real: NodeJS.ReadStream): Readonly<{ input: NodeJS.ReadStream; wheel: WheelSource; pointer: PointerSource; focus: FocusSource; close: () => void;
-  hold: (held: boolean) => void; background: BackgroundProbe }> {
+  hold: (held: boolean) => void; background: BackgroundProbe; quickEscape: QuickEscape }> {
   const tracker = createFocusTracker();
   const listeners = new Set<WheelListener>(), pointers = new Set<PointerListener>(), out = new PassThrough();
   // Ink sets the encoding on this stream, not on the real TTY, which emits Buffers: one decoder for the whole stream keeps a multi-byte
@@ -79,7 +79,7 @@ export function mouseFilteredInput(real: NodeJS.ReadStream): Readonly<{ input: N
     ref() { real.ref(); return input; }, unref() { real.unref(); return input; },
   }) as unknown as NodeJS.ReadStream;
   Object.defineProperty(input, 'isRaw', { get: () => real.isRaw });
-  return { input, focus: tracker.source, background: colors.probe, wheel: { subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; } },
+  return { input, focus: tracker.source, background: colors.probe, quickEscape: colors.quickEscape, wheel: { subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; } },
     pointer: { subscribe: listener => { pointers.add(listener); return () => { pointers.delete(listener); }; } },
     close: () => { real.off('data', onData); colors.reset(); real.pause(); out.end(); },
     // One input owner (FIX9): while another view owns the terminal (a /setup window, the external editor) its bytes never reach this stream —

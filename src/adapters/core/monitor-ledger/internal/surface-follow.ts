@@ -63,7 +63,9 @@ export function listSurfaceRunIds(read: AuthorizedSurfaceRead, select: SurfaceRu
   if (!read.kinds.includes('run')) return [];
   const db = openSqliteLedgerReadOnly(read.ledger, read.config.storage.sqlite), limit = read.config.inspection.workers.maxEntries, ids: string[] = [];
   try {
-    const keep = select === 'all' ? () => true : select === 'waiting' ? (run: StoredRun | null) => run?.state?.kind === 'parked' : owesWork(db, read.scopeId);
+    const chosen = select === 'all' ? () => true : select === 'waiting' ? (run: StoredRun | null) => run?.state?.kind === 'parked' : owesWork(db, read.scopeId);
+    // A malformed record is listed under every selection: its own inspection names the fault, and the other Runs keep theirs.
+    const keep = (run: StoredRun | null, runId: string) => { try { return chosen(run, runId); } catch { return true; } };
     const snapshot = db.prepare('SELECT snapshot FROM runs WHERE scope_id=? AND run_id=?');
     let seen = 0;
     for (const row of db.prepare('SELECT run_id FROM runs WHERE scope_id=? ORDER BY rowid DESC').iterate(read.scopeId)) {

@@ -46,6 +46,21 @@ export async function detectExecutionFacts(input: Readonly<{ env: DetectEnvironm
   return { schemaVersion: 1, runtimes };
 }
 
+/** Whether asking the container runtime stays on this machine: its CLI is absent, or its own configuration names a local socket. Only that
+ * configuration is read (no request to any daemon); an endpoint that cannot be read is not taken for local. */
+export async function executionEndpointIsLocal(env: DetectEnvironment, ports: ExecutionDetectPorts = HOST_EXECUTION_PORTS): Promise<boolean> {
+  const signal = AbortSignal.timeout(limits.totalTimeoutMs);
+  for (const entry of EXECUTION_RUNTIMES) {
+    if (!entry.endpointArgs) continue;
+    const path = await ports.find(entry.executable, env, limits.pathDirectories, signal);
+    if (!path) continue;
+    const answer = await ports.run(path, entry.endpointArgs, { env: dockerClientEnvironment(env), timeoutMs: limits.commandTimeoutMs, outputBytes: limits.outputBytes, signal });
+    const host = json(answer.stdout)['Host'];
+    if (typeof host !== 'string' || !/^(?:unix|npipe):\/\//u.test(host)) return false;
+  }
+  return true;
+}
+
 async function detectRuntime(entry: ExecutionRuntimeEntry, env: DetectEnvironment, ports: ExecutionDetectPorts, signal: AbortSignal): Promise<RuntimeFacts> {
   const base = { id: entry.id, label: entry.label, support: entry.support, path: null, version: null, daemon: 'not-run', serverVersion: null, kind: null,
     endpoint: null, group: null } as const;

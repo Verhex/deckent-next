@@ -54,13 +54,13 @@ export class GitWorkspaceBroker implements WorkspaceBroker {
    * run against a Deckent-owned workspace and must keep exactly today's `protocol.file.allow=always` local
    * clone behavior, these read the caller's own repository and gain the same promisor-lazy-fetch backstop the
    * git-patch package's shared construction uses (`GIT_NO_LAZY_FETCH=1`; proof/GIT-NET-2026-09-29/review.md). */
-  private async git(directory: string, args: string[], noLazyFetch = false) {
+  private async git(directory: string, args: string[], noLazyFetch = false, signal?: AbortSignal) {
     const env = inheritedEnvironment(process.env, CHILD_BASE_ENVIRONMENT);
     const config = join(directory, format.emptyConfig); const hooks = join(directory, format.hooks);
     try {
       return (await exec(this.options.gitExecutable, ['-c', `core.hooksPath=${hooks}`, '-c', 'core.fsmonitor=false', '-c', 'protocol.allow=never', '-c', 'protocol.file.allow=always', ...args],
         { env: { ...env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: config, GIT_TERMINAL_PROMPT: '0', ...(noLazyFetch ? { GIT_NO_LAZY_FETCH: '1' } : {}) },
-          signal: AbortSignal.timeout(this.options.timeoutMs), maxBuffer: this.options.outputBytes, encoding: 'utf8' })).stdout.trim();
+          signal: AbortSignal.any([AbortSignal.timeout(this.options.timeoutMs), ...(signal ? [signal] : [])]), maxBuffer: this.options.outputBytes, encoding: 'utf8' })).stdout.trim();
     } catch { throw new WorkspaceError('WORKSPACE_GIT_FAILED'); }
   }
   private async readRecord(lease: string, allocating = false) {
@@ -135,7 +135,8 @@ export class GitWorkspaceBroker implements WorkspaceBroker {
    * (non-cone, `/*` then one exclusion per entry; Git keeps the entries in the index as skip-worktree, so the tree's `git status` is clean).
    * The set is never recorded here: patch capture reads it from the same pinned profile, and a hidden path that is still absent is
    * unchanged, never a deletion. Verification and integration checkouts never pass it (full tree). */
-  async allocate(input: WorkspaceRequest, hiddenPaths?: WorkspaceHiddenPaths): Promise<GitWorkspaceLease> {
+  /** `signal` stops the two long steps, clone and checkout; the caller releases what was begun. */
+  async allocate(input: WorkspaceRequest, hiddenPaths?: WorkspaceHiddenPaths, signal?: AbortSignal): Promise<GitWorkspaceLease> {
     const hidden = hiddenPaths === undefined ? undefined : workspaceHiddenPathsSchema.parse(hiddenPaths);
     const target = this.identify(input); const o = this.options;
     await this.checkedDirectory(o.sourceRoot); await this.checkedDirectory(o.workspaceRoot);
@@ -156,7 +157,7 @@ export class GitWorkspaceBroker implements WorkspaceBroker {
       const objectSource = this.privateSource?.repositoryRoot ?? this.runBase ?? o.sourceRoot;
       const commit = await this.git(target.directory, ['-C', objectSource, 'rev-parse', '--verify', `${target.request.baseCommit}^{commit}`], true);
       if (commit !== target.request.baseCommit) throw new WorkspaceError('WORKSPACE_REQUEST_INVALID');
-      await this.git(target.directory, ['clone', '--local', '--no-hardlinks', '--dissociate', '--no-checkout', `--template=${join(target.directory, format.hooks)}`, '--', objectSource, target.workspace]);
+      await this.git(target.directory, ['clone', '--local', '--no-hardlinks', '--dissociate', '--no-checkout', `--template=${join(target.directory, format.hooks)}`, '--', objectSource, target.workspace], false, signal);
       const gitDirectory = await this.git(target.directory, ['-C', target.workspace, 'rev-parse', '--absolute-git-dir']);
       if (hidden) {
         // Persisted in the clone's own config, so the worker's Git keeps the same tree shape (checkout, reset) inside the container.
@@ -164,7 +165,7 @@ export class GitWorkspaceBroker implements WorkspaceBroker {
         await makePrivateDirectory(join(gitDirectory, 'info'));
         await writeFile(join(gitDirectory, 'info', 'sparse-checkout'), ['/*', ...hidden.map(entry => `!${entry}`)].join('\n') + '\n', { flag: 'wx', mode: 0o600 });
       }
-      await this.git(target.directory, ['-C', target.workspace, 'checkout', '--detach', target.request.baseCommit]);
+      await this.git(target.directory, ['-C', target.workspace, 'checkout', '--detach', target.request.baseCommit], false, signal);
       // Git's directory modes inherit the process umask; secure only this fresh clone before publishing its lease.
       for (const path of [target.workspace, gitDirectory]) {
         const stat = await lstat(path);

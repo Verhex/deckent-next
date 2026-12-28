@@ -42,7 +42,9 @@ export const ADOPTION_TARGET_SETTINGS = z.strictObject({ get targets() { return 
    * `alwaysAskPaths` only adds places whose change always asks to the shipped list; it cannot take one away. */
   get workPermit() { return z.strictObject({ schemaVersion: z.literal(1), enabled: z.boolean(), validityMs: z.int().min(60_000).max(86_400_000), coveredClasses: z.enum(['small', 'small-and-feature']).optional(),
     alwaysAskPaths: z.array(z.string().regex(/^[^/\p{C}][^\p{C}]{0,199}$/u)).max(64).optional() }).optional()
-    .describe('config.field.execution.adoption.workPermit'); } });
+    .describe('config.field.execution.adoption.workPermit'); },
+  /** The registered Docker profile (`admission.registry.profiles`) a worker may run on a copy of its changes. Read only when a start limit is drawn, which names it to the person. */
+  get workerCheck() { return z.strictObject({ schemaVersion: z.literal(1), id: configIdentity, version: z.int().positive() }).optional().describe('config.field.execution.adoption.workerCheck'); } });
 /** WORK-TARGETS (owner 2026-09-30 K1 = W2): the named repositories Deckent's coding work runs against, instead of the project root.
  * Absent = today's behavior (the project root and its checkout HEAD). Slice 1 supports exactly one Git target; the list shape and the
  * versioned `schemaVersion` keep the contract ready for more. Non-Git business systems are not work targets (C11 effect port).

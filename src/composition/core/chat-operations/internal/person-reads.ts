@@ -1,0 +1,67 @@
+import { workerKind, type DeckentJobRow, type DeckentOperationAccess, type RunView } from '#engine/index.js';
+import { localPrincipalPeer, withLocalPrincipalChannel } from '#adapters/index.js';
+import { ErrorRegistry, shortId, type ConfigLoadOptions } from '#platform/index.js';
+import { inspectSurfaceAccess, inspectSurfaceRunIds } from '#composition/core/monitor/index.js';
+import { readConfiguredDeliveryRuns } from '#composition/core/runs/index.js';
+import { inspectConfiguredWorkers } from '#composition/core/worker-observation/index.js';
+
+export const asPerson = <T>(work: () => Promise<T>) => withLocalPrincipalChannel(undefined, work, localPrincipalPeer());
+/** The short name of a job: what was asked, never what a worker answered. */
+export const jobTitle = (run: RunView) => { const brief = run.tasks.map(task => task.taskBrief).find(value => value?.title ?? value?.task); return brief?.title ?? brief?.task ?? run.tasks[0]?.id ?? ''; };
+/** One job's delivery: its open rows, or the state of a delivery that is done. */
+export type JobDelivery = Readonly<{ open: readonly Omit<DeckentJobRow<'deliveries.list'>, 'run' | 'title'>[]; delivered: string | undefined }>;
+
+/**
+ * The reads a first-run AI actor cannot make itself (they ask `attempt/read-output`), made as the person. This file is their only door: the raw views
+ * stay in here, and what leaves is a NEW object whose type is the registry's `job` fields, only for jobs the AI actor may inspect. A field a worker's
+ * output could reach is an `output` field there and does not fit these types.
+ */
+export function personJobReads(input: Readonly<{ projectRoot: string; scopeId: string; options: ConfigLoadOptions; access: DeckentOperationAccess; visible: (runId: string) => boolean;
+  maxEntries: number; pages: number; signal: AbortSignal; say: (value: string, max: number) => string }>) {
+  const { projectRoot, scopeId, options, access, visible, say } = input;
+  return Object.freeze({
+    async runIds(select: 'all' | 'unfinished') {
+      // The id list answers a refused or failed read with no ids; "no jobs" may be said only after the same read's access check passed.
+      if (!await asPerson(() => inspectSurfaceAccess(projectRoot, scopeId, options))) throw ErrorRegistry.createError('INVENTORY_UNAVAILABLE');
+      const list = (kind: typeof select) => asPerson(() => inspectSurfaceRunIds(projectRoot, scopeId, options, undefined, kind)), listed = await list(select);
+      // The list looks at the newest `maxEntries` jobs; at that many, older ones may exist.
+      return { ids: listed.filter(visible), partial: (select === 'all' ? listed : await list('all')).length >= input.maxEntries };
+    },
+    /** Where each job's delivery stands. Null where that cannot be told: an output rule closes one of its attempts to the AI actor, the person cannot see
+     * one, or an attempt could not be checked. Missing data never reads as "no rule". A job that could not be read is absent. */
+    async deliveries(ids: readonly string[]): Promise<ReadonlyMap<string, { readonly title: string; readonly delivery: JobDelivery | null }>> {
+      const jobs = ids.filter(visible), runs = jobs.length ? await asPerson(() => readConfiguredDeliveryRuns(projectRoot, scopeId, jobs, options)).catch(() => []) : [];
+      return new Map(runs.map(run => {
+        const briefs = run.tasks.flatMap(task => task.resultBrief ?? []), queue = run.targetQueue?.records ?? [], tickets = queue.filter(ticket => ticket.state !== 'settled' && ticket.state !== 'cancelled');
+        const told = (attemptId: string) => access.output(attemptId) !== 'closed' && access.personSeesOutput(attemptId);
+        // Every task of one read has a brief: none = refused to the person, or the job moved on before its results were read. The queue is a read of its own, so each ticket is judged by its own attempt.
+        const checked = run.tasks.every(({ phase, resultBrief: brief }) => brief && (brief.attemptId ? told(brief.attemptId) : phase !== 'accepted' && !brief.deliveryOutlook && !brief.runDelivery))
+          && queue.every(ticket => told(ticket.identity.attemptId)) && !(run.targetQueue?.truncated && !tickets.length);
+        const waits = briefs.find(brief => !brief.setAside && (brief.deliveryOutlook === 'awaiting-delivery' || brief.deliveryOutlook === 'patch-not-prepared'))?.deliveryOutlook;
+        const open = tickets.length ? tickets.map(({ state, responsibility }) => ({ state, by: responsibility })) : waits ? [{ state: waits, by: 'human' }] : [];
+        return [run.runId, { title: say(jobTitle(run), 200), delivery: !checked ? null : { open, delivered: briefs.map(brief => brief.runDelivery?.state).find(Boolean) } }] as const;
+      }));
+    },
+    /** The workers of visible jobs: those confirmed running, and how many could not be confirmed or are closed to the AI actor by an output rule. */
+    async workers() {
+      const active: DeckentJobRow<'workers.list'>[] = [];
+      let after: string | null = null, partial = false, unconfirmed = 0, hidden = 0;
+      for (let page = 0; ; page++) {
+        input.signal.throwIfAborted();
+        const query: Parameters<typeof inspectConfiguredWorkers>[1] = { schemaVersion: 1 as const, scopeId, source: 'current', after, open: true };
+        const source: Awaited<ReturnType<typeof inspectConfiguredWorkers>>['sources'][number] | undefined = (await asPerson(() => inspectConfiguredWorkers(projectRoot, query, options))).sources[0];
+        if (source?.status !== 'available') throw ErrorRegistry.createError('INVENTORY_UNAVAILABLE');
+        for (const worker of source.workers) {
+          const kind = workerKind(worker);
+          if (kind === 'finished' || worker.identity && !visible(worker.identity.runId)) continue;
+          if (!worker.identity || access.output(worker.identity.attemptId) === 'closed') hidden++;
+          else if (kind !== 'active') unconfirmed++;
+          else active.push({ run: shortId(worker.identity.runId), task: say(worker.taskId, 256), process: worker.process });
+        }
+        if (!(after = source.nextAfter)) break;
+        if (page + 1 >= input.pages) { partial = true; break; }
+      }
+      return { active, partial, unconfirmed, hidden };
+    },
+  });
+}

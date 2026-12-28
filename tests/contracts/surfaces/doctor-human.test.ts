@@ -86,9 +86,9 @@ describe('doctor rows (pure)', () => {
     expect(held).toMatchObject({ text: "Run run-fixture is parked (NATIVE_AGENT_TOOL_SURFACE_UNEXPECTED) and its attempt's outcome is unknown; it keeps a pool slot until `deckent run cancel` proves the worker has ended (a Run started before this version keeps it).",
       next: 'deckent run cancel --scope s --id run-fixture' });
     // 246a: a slot freed on the proof is its own row: the outcome stays unknown and nothing is retried; no cancel step any more.
-    expect(doctorChecks(report, facts({ scopeId: 's', releasedRuns: ['run-released'] }), 'en').find(row => row.id === 'work.stuckRun')).toMatchObject({
+    expect(doctorChecks(report, facts({ scopeId: 's', releasedRuns: [{ runId: 'run-released', scopeId: 's' }] }), 'en').find(row => row.id === 'work.stuckRun')).toMatchObject({
       text: "Run run-released: its worker is proven gone and its pool slot was freed, but the attempt's outcome is unknown; nothing is retried. A person decides what happens next.",
-      next: 'deckent run inspect --scope s --id run-released' });
+      next: 'deckent run inspect --scope s --id run-released', run: { runId: 'run-released', scopeId: 's' } });
   });
   it('the Doctor command accepts a validated dotted version identifier without exposing malformed details', async () => {
     const root = await project();
@@ -359,6 +359,28 @@ const doctorDockerReady = async () => ({ state: 'done', reason: { code: 'setup.e
 const monitorPool = (held = false) => async () => ({ installs: [
   { id: 'current', status: 'available', runs: [], pools: [{ poolId: 'fixture-pool', held, capacity: 1, inFlight: 0, executionCapacity: 1, executing: 0 }] },
 ] }) as never;
+
+it('doctor inspects only the Runs that are still open: each inspection is a full service read', async () => {
+  registerProviderConfig();
+  const root = await project({ terminal: { scopeId: 'fixture' } }), asked: string[] = [], selected: unknown[] = [];
+  await runKernelCommand(['doctor', '--json', '--lang', 'en'], { root, env: { HOME: join(root, 'h'), USERPROFILE: join(root, 'h') }, stdout: { write: () => true } as never,
+    inspectSurfaceRunIds: async (_root, _scope, _options, _binding, select) => { selected.push(select); return select === 'unfinished' ? ['open-run'] : Array.from({ length: 300 }, (_, index) => `run-${index}`); },
+    inspectRun: async (_root, query) => { asked.push((query as { runId: string }).runId); return { run: null } as never; } });
+  expect(selected).toEqual(['unfinished']); expect(asked).toEqual(['open-run']);
+});
+
+it.each([['en', 'could not be read', 'automatic progression is unknown'], ['tr', 'okunamadı', 'otomatik ilerleme durumu bilinmiyor']])('doctor names a Run whose record cannot be read and keeps the rows of the others (%s)', async (lang, words, sound) => {
+  registerProviderConfig();
+  const root = await project({ terminal: { scopeId: 'fixture' } }); let text = '';
+  await runKernelCommand(['doctor', '--lang', lang], { root, env: { HOME: join(root, 'h'), USERPROFILE: join(root, 'h') }, stdout: { write: (chunk: string) => { text += chunk; return true; } } as never,
+    inspectSurfaceRunIds: async () => ['sound-run', 'broken-run', 'last-run'],
+    inspectRun: async (_root, query) => { const { runId } = query as { runId: string };
+      if (runId === 'broken-run') throw Object.assign(new Error('private detail'), { code: 'RUN_RECORD_INVALID' });
+      return { run: { scopeId: 'fixture', runId, revision: 1, state: { kind: 'active' }, cancellationRequested: false }, progression: { invalid: true } } as never; } });
+  const flat = text.replace(/\s+/gu, ' ');
+  expect(flat).toContain('broken-run'); expect(flat).toContain('RUN_RECORD_INVALID'); expect(flat).toContain(words); expect(flat).not.toContain('private detail');
+  expect(flat.split(sound)).toHaveLength(3); // the two readable Runs keep a row each
+});
 
 describe('first-worker health verdict', () => {
   async function check(workerReadiness: DoctorCheckFacts['workerReadiness'], status: 'ready' | 'degraded', pending: number) {
@@ -635,10 +657,10 @@ describe('deckent doctor (command)', () => {
     clearConfigCache();
     const healthy = { env, inspectCodingRepository: async () => ({ state: 'skipped', reason: { code: 'fixture.not-applicable', params: {} } }),
       verifyAudit: async () => ({ schemaVersion: 1 as const, scopeId: 'fixture', status: 'match' as const, head: null, checkpoint: null }) };
-    expect(await doctorVerdict(root, healthy, { env })).toEqual({ state: 'ok', pending: 0, items: [] });
+    expect(await doctorVerdict(root, healthy, { env })).toEqual({ state: 'ok', pending: 0, items: [], scopeId: 'fixture', rows: [] });
     const freshAudit = { ...healthy, verifyAudit: async () => ({ schemaVersion: 1 as const, scopeId: 'fixture', status: 'unknown' as const,
       reason: 'no-checkpoint-yet' as const, head: null, checkpoint: null }) };
-    expect(await doctorVerdict(root, freshAudit, { env })).toEqual({ state: 'warnings', pending: 1, items: ['security.audit'] });
+    expect(await doctorVerdict(root, freshAudit, { env })).toEqual({ state: 'warnings', pending: 1, items: ['security.audit'], scopeId: 'fixture', rows: [{ id: 'security.audit', state: 'untested', text: expect.any(String), next: expect.any(String) }] });
     for (const context of [healthy, freshAudit]) {
       const { state, pending } = await doctorVerdict(root, context, { env }), check = { state, pending };
       const observation: SetupObservation = { schemaVersion: 2, check,

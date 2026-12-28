@@ -1,6 +1,6 @@
 {
   "approvals": ["startPermit"],
-  "execution.adoption": ["targets", "workPermit"],
+  "execution.adoption": ["targets", "workPermit", "workerCheck"],
   "admission": [
     "registry"
   ],
