@@ -30,9 +30,7 @@ export interface LiveWindowLabels {
   readonly empty: string;
   /** `+{count} more (/runs lists all)` */
   readonly runsMore: string;
-  /** Scrollback line when a window closes: what it last showed (the finished output stays in the scrollback). */
-  readonly closedTasks: string;
-  readonly monitorFailed: string; readonly closedMonitor?: string;
+  readonly monitorFailed: string;
 }
 
 /** The monitor body is rendered by the host that owns it; this unit never imports the monitor (T3 L5, split step 7). */
@@ -97,10 +95,6 @@ export function liveWindowLines(kind: 'workers' | 'tasks', data: LiveWindowData,
 
 export function liveWindowStatus(data: LiveWindowData, labels: LiveWindowRenderLabels): string {
   return fillTemplate(labels.live.observedCounts, { workers: data.workers.length, runs: data.runs.length });
-}
-/** The scrollback line left behind when the `/tasks` window closes: what it showed at its last read. */
-export function liveWindowClosedText(data: LiveWindowData, labels: LiveWindowLabels): string {
-  return fillTemplate(labels.closedTasks, { workers: data.workers.length, runs: data.runs.length });
 }
 
 /** Frame rows around a window body (two borders, title row, hint row) and the border/padding columns: the same numbers `Window` lays out with. */

@@ -298,7 +298,7 @@ describe('delivery window on the real Workline', () => {
     expect(h.calls).toEqual(['preview:r', 'available', 'prepare', 'publish']);
     // One answer, consumed by the port's card that matched what was shown: no second card was needed.
     expect(h.views).toHaveLength(1); expect(frame(h)).not.toContain(WORDS.confirmBody);
-    expect(transcript(h)).toContain(`Delivered ORDER-TASK: commit ${COMMIT.slice(0, 12)} at ${REF}`);
+    expect(transcript(h)).toContain(`Delivered ORDER-TASK: commit ${COMMIT.slice(0, 12)} at ${REF}`); expect(transcript(h)).not.toContain('Preparing or reusing candidate');
     expect(frame(h)).not.toContain(WORDS.adoptHints); // no adoption targets configured: no branch choice at all
     // B5 F10: the delivered result is the card's own read-only pane: typing stays in the composer while it shows; Ctrl+O, then Enter closes it.
     await press(h, 'after'); expect(frame(h)).toContain('after'); expect(frame(h)).toContain(windowTitle); expect(frame(h)).toContain('INPUT-FOCUS'); await press(h, CTRL_U);
@@ -618,7 +618,7 @@ describe('delivery window on the real Workline', () => {
     files.port.previewDelivered = async () => { throw Object.assign(new Error('READ-FAILED'), { code: 'PATCH_CORRUPT' }); };
     await until(() => frame(files).includes('READY'), 'workline ready');
     await type(files, '/deliver\r', () => frame(files).includes('READ-FAILED'), 'stored delivery unreadable');
-    await type(files, ESC, () => squeeze(transcript(files)).includes(squeeze('was written into your files; no commit, index and branches unchanged. Delivery command delivery-r7.')), 'closing line names the files');
+    await type(files, ESC, () => squeeze(transcript(files)).includes(squeeze('was written into your files; no commit, index and branches unchanged.')), 'closing line names the files');
     expect(transcript(files)).not.toContain('is recorded at');
     // M1 round 8: a delivery that fails after its effect is durable keeps its command; the next y reads the durable receipt (no second effect) and shows it.
     const late8 = harness({ failAfterPublish: { code: 'LEDGER_UNAVAILABLE', message: 'FINISH-FAILED' } }); await admit(late8); late8.set(awaiting());

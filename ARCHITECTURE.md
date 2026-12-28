@@ -837,7 +837,7 @@ Core contracts, never require editing Core and alone verify a license. Core-memo
 - **Slash windows and system summary line (SLASH-WINDOWS, owner 2026-10-08; alpha.15 `4d6f1582`, PR #46):** in the TTY terminal every
   informing slash command answers in a bounded `Window` (Esc closes), never in the chat stream; `/clear` erases the screen and the terminal's
   scrollback (ED 2 + ED 3, TTY only, also with NO_COLOR; nothing on TERM=dumb or a non-TTY) and starts a new conversation (saved history stays for
-  `/resume`), `/exit` exits. A closed window leaves at most ONE system line: `systemSummaryEntry` (terminal-work) is the only factory, a
+  `/resume`), `/exit` exits. A window that only closed leaves no line; a decision or change made in it leaves ONE system line: `systemSummaryEntry` (terminal-work) is the only factory, a
   `notice` with `SYSTEM_SUMMARY_ENTRY_ID`; `LedgerEntryRow` is the only render point, through `SystemSummaryLine` (terminal-window: own rail,
   `◆ deckent system` label, tone from the level, secret-projected). The `/mode` change (window and Shift+Tab), settings window results (`/model`
   pin, `/config`, `/mcp`, `/provider`), a feed access refusal and the opening line for running work (I-5; nothing when idle) use it too. Hosts: the panel controller (job, approval, resume, settings windows) and one local window slot (`useWindowSlot`: information and list

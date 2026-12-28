@@ -110,9 +110,9 @@ describe('work surface: live worker panel', () => {
     // Single-flight polls never run faster than the heartbeat: at most one per interval after the first. Intervals use the
     // monotonic clock: the WSL wall clock steps back by seconds (a -2877 ms interval was observed in a full verify).
     for (let index = 1; index < polls.length; index++) expect(polls[index]! - polls[index - 1]!).toBeGreaterThanOrEqual(55);
-    // Esc closes the window and stops the watch, leaving one summary line in the scrollback.
+    // Esc closes the window and stops the watch; the conversation gets no line about a window.
     view.stdin.write('\u001B');
-    await until(() => view.frame().includes('Background work window closed') && !view.frame().includes('LIVE-PANEL'), 'window closed when the watch stops');
+    await until(() => !view.frame().includes('LIVE-PANEL'), 'window closed when the watch stops'); await settle(40); expect(view.frame()).not.toContain('◆ deckent ·');
   });
 
   it('shows the live line in the /workers list window', async () => {
@@ -131,7 +131,7 @@ describe('work surface: /transcript', () => {
     } } });
     await view.type('/transcript\r'); await view.card('> Task 1', 'worker picker'); await view.type('\r');
     await view.card('RENDERED-TIMELINE', 'transcript window'); expect(view.frame()).toContain('T-HEADER 1 a1');
-    view.stdin.write('\u001B'); await view.card('◆ deckent', 'summary'); await settle(40);
+    view.stdin.write('\u001B'); await until(() => !view.frame().includes('RENDERED-TIMELINE'), 'transcript closed'); await settle(40);
     await view.type('/transcript\r'); await view.card('> Task 1', 'second picker'); view.stdin.write('\u001B[B'); await settle(30); await view.type('\r');
     await view.card('ERR:POLICY_DENIED', 'policy denial window'); view.stdin.write('\u001B');
     expect(asked).toEqual(['a1', 'a2']);
@@ -196,11 +196,11 @@ describe('work surface: approvals', () => {
   });
 
   it.each([
-    ['en', 'y', 'Approval 7a48a7f0 approved', 'Approval identity: '],
-    ['tr', 'n', '7a48a7f0 onayı reddedildi', 'Onay kimliği: '],
-  ] as const)('%s: the decision notice names the short approval id; the full id is only on its detail line (T2 integration)', async (locale, key, primary, detail) => {
+    ['en', 'y', 'Approved and recorded: summary 7a48a7f0'],
+    ['tr', 'n', 'Reddedildi ve kaydedildi: summary 7a48a7f0'],
+  ] as const)('%s: the decision notice is one plain line that names the work; the approval id stays in the card details and the record', async (locale, key, primary) => {
     const id = '7a48a7f0-1b2c-4d3e-8f90-a1b2c3d4e5f6';
-    const fake = approvals([approval(id)]);
+    const fake = approvals([approval(id, { summary: 'summary 7a48a7f0' })]);
     const view = mount({ labels: { ...labels, work: workSurfaceLabels(locale) }, ledger: fake.ledger, pollMs: 10_000 });
     await view.type('/approvals\r');
     await until(() => fake.lists() > 0 && view.frame().includes('> 1.'), 'picker');
@@ -213,7 +213,7 @@ describe('work surface: approvals', () => {
     const head = rows.findIndex(row => row.includes(primary));
     expect(rows[head]).not.toContain(id);
     expect(rows[head]).toContain('◆ deckent ·');
-    expect(view.frame()).not.toContain(`${detail}${id}`);
+    expect(view.frame()).not.toContain(id);
   });
 
   it('lists pending approvals and decides one card at a time: y approves, "a" never approves, Enter and Esc deny', async () => {

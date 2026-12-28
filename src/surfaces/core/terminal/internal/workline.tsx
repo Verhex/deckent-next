@@ -593,7 +593,8 @@ export function WorklineApp(props: WorklineProps) {
     const choice = rich ? await windows.ask({ title: words.title, hints: rich.hints, card: true, body: () => [...words.lines.map(text => ({ spans: [span(text)] })),
       { label: [span(words.label)], spans: [span(command, { bold: true })] }], tree: { title: words.title, items: [{ id: 'copy', label: words.copy, detail: command }, { id: 'close', label: words.close }] } }) : null;
     const copied = choice === 'copy' ? props.clipboard?.(command) : undefined;
-    push([copied?.ok ? notice('info', fillTemplate(words.copied, { command })) : systemSummaryEntry(summary)]);
+    if (copied?.ok) push([notice('info', fillTemplate(words.copied, { command }))]);
+    else if (!rich || choice === 'copy') push([systemSummaryEntry(summary)]); // no window, or a copy that did not work: the command itself
   };
   // Runs exactly one line: a chat turn, an immediate slash command or an awaited slash operation. `false` means the view is closing.
   const performLine = useCallback(async (line: string, mentioned: readonly string[], execution: LocalExecution): Promise<boolean> => {

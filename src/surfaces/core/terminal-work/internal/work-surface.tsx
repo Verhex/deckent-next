@@ -7,7 +7,7 @@ import type { WorklinePanel, LocalExecution } from './workline-panel.js';
 import type { PanelSnapshot, TerminalLocalContext, StandingScope } from '#surfaces/core/terminal-kit/index.js';
 import { ErrorRegistry, isCodedError, unconfirmedWrite, shellCommand, shortId, t } from '#platform/index.js';
 import type { ApprovalDecisionLabels } from '#surfaces/core/approval-presentation/index.js';
-import { ApprovalDecisionCard, ApprovalDecisionPicker, approvalRowPresentation, approvalCardPresentation, approvalDecisionCardLines, CancellationDecisionCard, cancellationCardPresentation, PanelWindow,
+import { approvalCallOf, ApprovalDecisionCard, ApprovalDecisionPicker, approvalRowPresentation, approvalCardPresentation, approvalDecisionCardLines, CancellationDecisionCard, cancellationCardPresentation, PanelWindow,
   type ApprovalWindowContext } from '#surfaces/core/terminal-approval/index.js';
 import { JobWindow, pickRun, runTitle } from './job-windows.js';
 import { RunAcceptDecisionCard, RunAnswerDecisionCard, RunControlDecisionCard, RunsControlWindow, runRunsControl } from './run-control.js';
@@ -47,6 +47,8 @@ export type TurnApprovalRequest = Readonly<{ approvalId: string; revision: numbe
  * through a runtime port; the view never decides, remembers or auto-approves anything. Read-only commands never prompt.
  */
 const APPROVAL_NOTIFY_MIN_MS = 10_000;
+/** The most characters of the work a decision's line names. */
+const DECIDED_TEXT = 80;
 function approvalNotice(work: WorkSurfaceLabels, count: number, partial: boolean): string {
   return partial ? count ? fillTemplate(work.approvalNotifyPartial ?? work.approvalsTruncated, { count, pages: APPROVAL_SCAN_MAX_PAGES }) : work.approvalCountUnknown ?? work.approvalPollFailed
     : count ? fillTemplate(work.approvalNotify, { count }) : '';
@@ -60,7 +62,7 @@ export function useWorkSurface({ panel, state, ledger, labels, push, errorText, 
   // A list window's decision carries the reason typed on the approval window it opened (the picker answer itself is only allow/deny).
   const pickedReason = useRef<string | undefined>(undefined), slashSummary = useRef<string[] | null>(null);
   const picker = presentation?.kind === 'approvals' && state.picker ? presentation.rows : null;
-  const output = useCallback((text: string) => { if (slashSummary.current) slashSummary.current.push(text); else push([systemSummaryEntry(text)]); }, [push]);
+  const output = useCallback((text: string) => { if (!text) return; if (slashSummary.current) slashSummary.current.push(text); else push([systemSummaryEntry(text)]); }, [push]);
   const [approvalStatus, setApprovalStatus] = useState('');
   const runSelection = useRef<string | null>(null), approvalWatch = useRef(EMPTY_APPROVAL_WATCH);
   useEffect(() => { if (!watchingWorkers && !ledger?.readSurfaceSnapshot) setWorkers([]); }, [watchingWorkers, ledger?.readSurfaceSnapshot]);
@@ -93,7 +95,7 @@ export function useWorkSurface({ panel, state, ledger, labels, push, errorText, 
         const selected = selectedRunId ? await ledger.inspectRun(selectedRunId) : null;
         const view = selectedRunId ? selected && selected.state?.kind !== 'terminal' && !selected.cancellationRequested ? selected : null : await pickRun(panel, execution, ledger, work, true);
         // R9m: `x` on a finished Run says it finished; "closed" would read as closing it again.
-        if (!view || execution.signal.aborted) { output(selected?.state?.kind === 'terminal' && !execution.signal.aborted ? t('terminal.jobs.alreadyFinished', { title: runTitle(selected, work.jobs!) }, work.jobs!.locale) : fillTemplate(work.jobs!.closed, { title })); return; }
+        if (!view || execution.signal.aborted) { output(selected?.state?.kind === 'terminal' && !execution.signal.aborted ? t('terminal.jobs.alreadyFinished', { title: runTitle(selected, work.jobs!) }, work.jobs!.locale) : ''); return; }
         const answer = await panel.pick(execution, { kind: 'cancel', run: view }, ['allow', 'deny']);
         if (!execution.signal.aborted) await cancelRun(view, answer === 'allow');
         return;
@@ -110,7 +112,7 @@ export function useWorkSurface({ panel, state, ledger, labels, push, errorText, 
       }
       const choice = selectedApprovalId ? String(pending.findIndex(item => item.approvalId === selectedApprovalId)) : await panel.pick(execution, { kind: 'approvals', rows: pending, ...(clearSession ? { clearSession } : {}), ...(status ? { status } : {}) },
         [...pending.map((_, index) => String(index)), ...(clearSession ? ['clear-session'] : [])]);
-      if (choice === null || execution.signal.aborted) { output(fillTemplate(work.jobs!.closed, { title })); return; }
+      if (choice === null || execution.signal.aborted) return;
       if (choice === 'clear-session') {
         const answer = await panel.pick(execution, { kind: 'window', title: clearSession!, body: [work.jobs!.clearDetail], hints: work.cancelPrompt, confirm: true }, ['allow', 'deny']);
         if (answer === 'allow' && !execution.signal.aborted) {
@@ -122,14 +124,14 @@ export function useWorkSurface({ panel, state, ledger, labels, push, errorText, 
       const target = pending[Number(choice)];
       if (!target) {
         await panel.pick(execution, { kind: 'window', title, body: [fillTemplate(work.approvalNotFound, { ref: shortId(selectedApprovalId ?? '') })], hints: work.jobs!.hints, confirm: false }, ['close']);
-        output(fillTemplate(work.jobs!.closed, { title })); return;
+        return;
       }
       // An unreadable proposal offers no third answer; the card's own text still names the permit and the command that takes it back.
       const permit = await ledger.offersPermit?.(target).catch(() => false) === true;
       while (!execution.signal.aborted) {
         pickedReason.current = undefined;
         const answer = await panel.pick(execution, { kind: 'approval', ...(permit ? { permit } : {}), approval: preview === undefined ? target : { ...target, plan: 'do' as const }, remaining: pending.length - 1, ...(preview === undefined ? {} : { preview, requireVisiblePackageReview: true }) }, ['allow', ...(permit ? ['allow-ask'] : []), 'deny']);
-        if (answer === null || execution.signal.aborted) { output(fillTemplate(work.jobs!.closed, { title })); return; }
+        if (answer === null || execution.signal.aborted) return;
         try {
           if (answer === 'allow-ask') await ledger.withdrawPermit!(target); // first: a failed withdrawal starts nothing
           const record = await decideApproval(target, pending.length - 1, answer !== 'deny', undefined, pickedReason.current);
@@ -150,11 +152,14 @@ export function useWorkSurface({ panel, state, ledger, labels, push, errorText, 
       await panel.pick(execution, { kind: 'window', title, body: slashSummary.current ?? [errorText(error)], hints: work.jobs!.hints, confirm: false }, ['close']);
     } finally {
       const summary = slashSummary.current; slashSummary.current = null;
-      if (!execution.signal.aborted && !quiet) push([systemSummaryEntry(summary?.length ? summary.join(' · ') : fillTemplate(work.jobs!.closed, { title }))]);
+      if (!execution.signal.aborted && !quiet && summary?.length) push([systemSummaryEntry(summary.join(' · '))]); // a window that only closed says nothing
     }
   };
-  // T2 integration: a decision notice names the approval by its short id; the full id is a detail line under it (never the primary line).
-  const identified = useCallback((template: string, approvalId: string) => fillTemplate(template, { id: shortId(approvalId) }), []);
+  // A decision is one plain line that names the work; the approval's id and who decided stay in the card's details and the approval record.
+  const decided = useCallback((template: string, approval: WorklineApproval) => {
+    const call = approvalCallOf(approval), said = [...(call ? [call.tool, call.target ?? ''].filter(Boolean).join(' ') : approval.summary).split('\n')[0]!];
+    return fillTemplate(template, { id: shortId(approval.approvalId), what: said.length > DECIDED_TEXT ? `${said.slice(0, DECIDED_TEXT - 1).join('')}…` : said.join('') });
+  }, []);
   const decideApproval = useCallback(async (approval: WorklineApproval, remaining: number, yes: boolean, standing?: StandingScope, reason?: string) => {
     const result: string[] = [];
     try {
@@ -163,9 +168,8 @@ export function useWorkSurface({ panel, state, ledger, labels, push, errorText, 
       if (record.status !== 'decided' || record.approvalId !== approval.approvalId || record.revision !== approval.revision + 1 || record.decision !== decision)
         throw ErrorRegistry.createError('RUNTIME_SERVICE_TRANSPORT');
       setApprovalStatus(work!.approvalCountUnknown ?? work!.approvalPollFailed);
-      result.push(identified(decision === 'allow' ? work!.approvalAllowed : work!.approvalDenied, record.approvalId));
+      result.push(decided(decision === 'allow' ? work!.approvalAllowed : work!.approvalDenied, approval));
       if (decision === 'deny') onDenied?.(approval);
-      if (record.deciderLabel) result.push(record.deciderLabel);
       if (standing && work!.approvalStanding) result.push(standingAnswerNotice(shortId(record.approvalId), standing, record.standing, work!.approvalStanding).text);
       if (remaining > 0) result.push(fillTemplate(work!.approvalMore, { count: remaining }));
       output(result.join(' · '));
@@ -179,7 +183,7 @@ export function useWorkSurface({ panel, state, ledger, labels, push, errorText, 
       }
       output(result.join(' · ')); throw error;
     }
-  }, [errorText, identified, ledger, onDenied, output, work]);
+  }, [decided, errorText, ledger, onDenied, output, work]);
   const cancelRun = useCallback(async (view: RunView, yes: boolean) => {
     try {
       if (!yes) { output(fillTemplate(work!.cancelKept, { run: shortId(view.runId) })); return; }
@@ -187,8 +191,8 @@ export function useWorkSurface({ panel, state, ledger, labels, push, errorText, 
     } catch (error) { output(errorText(error)); }
   }, [errorText, ledger, output, work]);
   const noteUnsettled = useCallback((approvalId: string) => {
-    if (work) output(identified(work.approvalUnsettled, approvalId));
-  }, [identified, output, work]);
+    if (work) output(fillTemplate(work.approvalUnsettled, { id: shortId(approvalId) }));
+  }, [output, work]);
   let card: ReactNode = null;
   if (work && (modal?.kind === 'job-window' || modal?.kind === 'job-picker')) {
     card = <JobWindow key={state.picker?.pickerHandle} value={modal} work={work} onAnswer={choice => { panel.choose(state.picker?.pickerHandle, choice); }} />;

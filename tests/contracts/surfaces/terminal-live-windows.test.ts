@@ -10,7 +10,7 @@ import { readLocalOsIdentity } from '#adapters/index.js';
 import { ensureConfiguredTerminalIdentity, loadConfiguredInstallationIdentity, loadConfiguredProjectIdentity } from '#composition/core/scoped-request/index.js';
 import { main } from '../../../src/surfaces/index.js';
 import { loadMonitorSurface } from '#surfaces/core/monitor/index.js';
-import { immediateSlashAction, liveWindowClosedText, liveWindowLines, liveWindowStatus, LIVE_WINDOW_MAX_ROWS, type LiveWindowRenderLabels } from '#surfaces/core/terminal-work/index.js';
+import { immediateSlashAction, liveWindowLines, liveWindowStatus, LIVE_WINDOW_MAX_ROWS, type LiveWindowRenderLabels } from '#surfaces/core/terminal-work/index.js';
 import { WorklinePaletteProvider, resolveWorklinePalette, type WorkLedgerRunEntry, type WorkLedgerWorkerEntry, type WorklineLedgerPorts } from '#surfaces/core/terminal/index.js';
 import { LiveWatchWindow } from '#surfaces/core/terminal-work/index.js';
 import { withSurfaceSnapshot } from '#surfaces/core/terminal-admin/index.js';
@@ -45,7 +45,6 @@ describe('live window content (pure)', () => {
       expect(rows('tasks', { workers: [], runs: [] }), locale).toEqual([work.panel.title, work.live!.empty, '', work.live!.runsTitle, work.live!.empty]);
       expect.soft(liveWindowStatus({ workers: [worker(0)], runs: [run(0), run(1)] }, labels)).toBe(locale === 'en' ? '1 observed worker(s) · 2 listed Run(s)' : '1 gözlemlenen işçi · 2 listelenen iş');
       expect.soft(liveWindowStatus({ workers: [], runs: [run(0)] }, labels)).toBe(locale === 'en' ? '0 observed worker(s) · 1 listed Run(s)' : '0 gözlemlenen işçi · 1 listelenen iş');
-      expect(liveWindowClosedText({ workers: [worker(0)], runs: [run(0)] }, work.live!)).toContain('1');
     }
   });
   it('bounds a list at the ledger tail limit and says how many rows are not shown', () => {
@@ -106,8 +105,7 @@ describe('live windows in the workline', () => {
       // In place: one row each, no card appended to the scrollback.
       expect(occurrences(view.stdout.frame, `${task} 1 · docker`)).toBe(1); expect(occurrences(view.stdout.frame, `${task} 2 · docker`)).toBe(1);
       view.stdin.write(ESC);
-      const summary = locale === 'en' ? '2 workers and 1 runs at the last read' : 'son okumada 2 işçi ve 1 iş';
-      await until(() => !view.stdout.frame.includes(work.live!.tasksHints!) && view.stdout.frame.includes(summary), 'closed with the summary');
+      await until(() => !view.stdout.frame.includes(work.live!.tasksHints!), 'closed'); await settle(40); expect(view.stdout.frame).not.toContain('◆ deckent ·');
       const after = calls; await settle(120); expect(calls - after).toBeLessThanOrEqual(1);
       mounted.pop()!.unmount();
     }
@@ -461,15 +459,15 @@ describe('/monitor window', () => {
     await until(() => calls.length === 1 && view.stdout.text.includes('TEXT-MONITOR'), 'typed text command (TERM=dumb style)');
     expect(calls).toEqual(['--scope x']); await settle(30);
     view.stdin.write('/monitor\r'); await until(() => view.stdout.frame.includes(EN.live!.monitorTitle) && calls.length === 2, 'fallback window');
-    expect(calls).toEqual(['--scope x', '']); view.stdin.write(ESC); await until(() => view.stdout.frame.includes('Monitor closed'), 'summary');
+    expect(calls).toEqual(['--scope x', '']); view.stdin.write(ESC); await until(() => !view.stdout.frame.includes(EN.live!.monitorTitle), 'closed'); expect(view.stdout.frame).not.toContain('◆ deckent ·');
   });
 
-  it('keeps a monitor load failure in its window, then leaves one labelled summary', async () => {
+  it('keeps a monitor load failure in its window, and closing it leaves no line', async () => {
     const view = mountWorkline({ monitorWindow: async () => { throw new Error('load-failed'); } }); mountedViews.push(view.instance);
     await settle(20); view.stdin.write('/monitor\r');
     await until(() => view.stdout.frame.includes('ERR:load-failed'), 'failure window');
     expect(view.stdout.frame).toContain(EN.live!.monitorTitle);
-    view.stdin.write(ESC); await until(() => view.stdout.frame.includes('◆ deckent · Monitor closed'), 'summary');
+    view.stdin.write(ESC); await until(() => !view.stdout.frame.includes('ERR:load-failed'), 'closed'); await settle(40); expect(view.stdout.frame).not.toContain('◆ deckent ·');
   });
 
   it('an inactive or covered monitor body ignores keys and retains the selected Run', async () => {

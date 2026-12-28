@@ -8,7 +8,7 @@ import { clearConfigCache, ErrorRegistry, PACKAGE_VERSION, t } from '#platform/i
 import { runKernelCommand } from '#surfaces/core/cli/index.js';
 import { terminalAdminPorts, type TerminalAdminContext } from '#surfaces/core/terminal-admin/index.js';
 import { terminalComposerLabels, worklineLabels, slashWindowLabels } from '#surfaces/core/terminal-labels/index.js';
-import { EMPTY_SESSION_USAGE, WORKLINE_SLASH_COMMANDS } from '#surfaces/core/terminal-kit/index.js';
+import { EMPTY_SESSION_USAGE } from '#surfaces/core/terminal-kit/index.js';
 import { infoModelText, type InfoSurfaceLabels } from '#surfaces/core/terminal-window/index.js';
 import type { WorklineProps } from '#surfaces/core/terminal/index.js';
 import { mountWorkline, settle, until, WORKLINE_TEST_LABELS } from '../support/workline-harness.js';
@@ -16,7 +16,7 @@ import { homeEnv } from '../support/host-platform.js';
 import { createProviderSpendAccount, createProviderSpendCheckpoint } from '#engine/core/provider-spend/index.js';
 
 // SW-1 (owner 2026-10-08): bare /help /status /usage /doctor /scope /context open information windows on the real workline. Nothing reaches the
-// chat stream while they are open; on close exactly one framed system summary line stays; identities are never the primary label.
+// chat stream while they are open; on close no line stays; identities are never the primary label.
 const ESC = '\u001B', DOWN = '\u001B[B';
 const INSTALLATION = '7d1e2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b', PROJECT = '0a1b2c3d-4e5f-4a6b-8c7d-8e9f0a1b2c3d', COMMIT = '3f9a2c71e4b8d0aa55c1e2f3a4b5c6d7e8f90123';
 const MARK = '◆ deckent';
@@ -68,11 +68,11 @@ describe('information windows on the real workline (SW-1)', () => {
     await selectStatus(); await settle(60); expect(reads).toBe(0);
     ready(); await until(() => view.stdout.frame.includes('▸ Runtime service'), 'selected command after readiness');
     expect(reads).toBe(1);
-    await type(view, ESC); await until(() => view.stdout.frame.includes(MARK), 'status closes');
+    await type(view, ESC); await until(() => !view.stdout.frame.includes('▸ Runtime service'), 'status closes');
     await selectStatus(); await until(() => reads === 2, 'help selection once ready');
   });
 
-  it('/status opens a window, holds the composer, and leaves exactly one system summary line on Esc', async () => {
+  it('/status opens a window, holds the composer, and leaves no line in the conversation when it closes', async () => {
     const root = await project();
     const view = await open({ info: admin(root, running).info });
     await type(view, '/status\r');
@@ -83,18 +83,17 @@ describe('information windows on the real workline (SW-1)', () => {
     expect(window).toMatch(new RegExp(`│ Version +${PACKAGE_VERSION.replace(/\./gu, '\\.')} `, 'u')); expect(count(window, MARK)).toBe(0);
     // Negative: a line typed while the window is open never reaches the chat (the window owns the keyboard; Enter closes it).
     await type(view, 'hello\r');
-    await until(() => view.stdout.frame.includes(MARK), 'summary line');
+    await until(() => !view.stdout.frame.includes('▸ Runtime service'), 'closed');
     await settle(40);
     const after = view.stdout.frame;
-    expect(count(after, MARK)).toBe(1);
-    expect(after).toContain(`${MARK} · Status: deckent is running · ${PACKAGE_VERSION}`);
+    expect(count(after, MARK)).toBe(0);
     for (const body of ['▸ Runtime service', 'current instance', 'pid 4242', 'Terminal: stdin yes', 'Info:']) expect(after, body).not.toContain(body);
     expect(after).not.toMatch(/\byou\b[\s\S]*hello/u);
     await type(view, '/status\r'); await until(() => view.stdout.frame.includes('▸ Runtime service'), 'status again');
-    await type(view, ESC); await until(() => count(view.stdout.frame, MARK) === 2, 'second summary');
+    await type(view, ESC); await until(() => !view.stdout.frame.includes('▸ Runtime service'), 'closed again'); await settle(40); expect(count(view.stdout.frame, MARK)).toBe(0);
   });
 
-  it('/help lists the commands by group; Enter runs the highlighted command (no typed argument), Esc leaves the help summary', async () => {
+  it('/help lists the commands by group; Enter runs the highlighted command (no typed argument), Esc leaves no line', async () => {
     const root = await project();
     const view = await open({ info: admin(root, running).info });
     await type(view, '/help\r');
@@ -115,14 +114,14 @@ describe('information windows on the real workline (SW-1)', () => {
     await until(() => view.stdout.frame.includes('>   /uninstall'), 'backspace widens filter');
     await type(view, ESC); await until(() => view.stdout.frame.includes('>   /status'), 'Esc clears filter');
     await type(view, ESC);
-    await until(() => view.stdout.frame.includes(`${MARK} · Help: ${WORKLINE_SLASH_COMMANDS.length} commands`), 'help summary');
+    await until(() => !view.stdout.frame.includes('>   /status'), 'help closed'); await settle(40);
     await type(view, '/help context\r'); await until(() => view.stdout.frame.includes('>   /context'), 'argument seeds the filter');
     await type(view, '\r');
     await until(() => view.stdout.frame.includes('▸ Window'), 'context window opened from help');
     await type(view, 'q');
-    await until(() => view.stdout.frame.includes(`${MARK} · Context: not measured yet · 0 messages`), 'context summary');
-    // The help window that ran a command leaves no line of its own: one help summary (the first Esc) and one context summary.
-    expect(count(view.stdout.frame, MARK)).toBe(2);
+    await until(() => !view.stdout.frame.includes('▸ Window'), 'context closed'); await settle(40);
+    // A window that only informed leaves nothing in the conversation.
+    expect(count(view.stdout.frame, MARK)).toBe(0);
     const tr = mountWorkline({ info: admin(root, running).info, labels: { ...worklineLabels('tr', 'TR-STATUS'), windows: slashWindowLabels('tr') } }); views.push(tr);
     await until(() => tr.stdout.frame.includes('Hazır'), 'TR ready');
     await type(tr, '/help kaldır\r');
@@ -151,8 +150,8 @@ describe('information windows on the real workline (SW-1)', () => {
     await until(() => view.stdout.frame.includes('▸ Spend account · team-budget [! no snapshot]'), 'account section');
     expect(calls).toEqual([{ schemaVersion: 1, scopeId: 's', current: true }, { schemaVersion: 1, scopeId: 's', budgetId: 'team-budget', budgetRevision: 3 }]);
     await type(view, ESC);
-    await until(() => view.stdout.frame.includes(`${MARK} · Usage: nothing reported yet in this conversation`), 'usage summary');
-    expect(count(view.stdout.frame, MARK)).toBe(1); await expectFrozenRemaining(root);
+    await until(() => !view.stdout.frame.includes('▸ Spend account'), 'usage closed');
+    expect(count(view.stdout.frame, MARK)).toBe(0); await expectFrozenRemaining(root);
   });
 
   it('/doctor groups the structured doctor report by area with chips; without it the doctor text is one section', async () => {
@@ -180,7 +179,7 @@ describe('information windows on the real workline (SW-1)', () => {
     expect(infoModelText(tr).join('\n')).toContain(custodyTr.text);
     expect(frame).toContain('Filesystem identity: available (linux.ext4.statfs-fsid.v1)');
     await type(view, ESC);
-    await until(() => view.stdout.frame.includes(`${MARK} · Status: needs attention · Health: 3 ok · 1 to check · 1 failed`), 'doctor summary');
+    await until(() => !view.stdout.frame.includes('Filesystem identity:'), 'doctor closed');
     const text = (await admin(root, {}).info.ports.doctor!({ usage: EMPTY_SESSION_USAGE })).model;
     expect(infoModelText(text)).toEqual(expect.arrayContaining(['  - DOCTOR-TEXT-1', 'The structured report could not be read; this is the doctor text.']));
   });
@@ -256,7 +255,7 @@ describe('information windows on the real workline (SW-1)', () => {
     await until(() => view.stdout.frame.includes('▸ Window [! filling up]'), 'context window');
     expect(view.stdout.frame).toContain('80%'); expect(view.stdout.frame).toContain('4,000 of 5,000 tokens'); // MODEL-SWITCH: locale-aware token units
     await type(view, ESC);
-    await until(() => view.stdout.frame.includes(`${MARK} · Context: 80% full · 2 messages`), 'context summary');
+    await until(() => !view.stdout.frame.includes('▸ Window'), 'context closed');
     await type(view, '/usage b1 2\r');
     await until(() => view.stdout.frame.includes('Provider spend account: not available'), 'typed /usage keeps the text command');
   });
@@ -300,7 +299,7 @@ describe('doctor verdict in the open window (3315)', () => {
       expect(frame).toContain(worker === 'unknown' ? `${verdict} · ${locale === 'en' ? '1 not tested' : '1 sınanmadı'}` : verdict);
       if (worker !== 'unknown') expect(frame).not.toContain(locale === 'en' ? 'not tested' : 'sınanmadı');
       await type(view, ESC);
-      await until(() => view.stdout.frame.includes('◆ deckent'), 'doctor closes');
+      await until(() => !view.stdout.frame.includes(verdict), 'doctor closes');
     }
   }
   it('shows the overall verdict before Esc when the first worker is not ready (EN/TR, 80 columns)', async () => { await check('not-ready'); });

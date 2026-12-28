@@ -535,9 +535,9 @@ describe.skipIf(process.platform !== 'linux')('opening banner in a real pseudo-t
 // at each step is replayed from the PTY bytes (VT replay, 100 x 40). DECKENT_T2_FRAME_PROOF=<file> appends the replayed screens.
 describe.skipIf(process.platform !== 'linux')('T2 surfaces together in a real pseudo-terminal (wave/tui-2 integration)', () => {
   it.each([
-    ['en', { help: 'Commands', helpSummary: 'Help: ', status: 'deckent is running', statusSummary: 'Status: deckent is running', system: '◆ deckent', window: 'Approval needed', denied: 'denied', you: 'You', heading: 'Info', careful: '⏸ careful',
+    ['en', { help: 'Commands', status: 'deckent is running', statusSummary: 'Status: deckent is running', system: '◆ deckent', window: 'Approval needed', denied: 'denied', you: 'You', heading: 'Info', careful: '⏸ careful',
       declined: 'you declined', policy: 'denied by policy', undo: 'Not checked — deckent does not keep the earlier content', focused: 'Window focused · Ctrl+O return to input', armed: 'Enter confirm' }],
-    ['tr', { help: 'Komutlar', helpSummary: 'Yardım: ', status: 'deckent çalışıyor', statusSummary: 'Durum: deckent çalışıyor', system: '◆ deckent', window: 'Onay gerekiyor', denied: 'reddedildi', you: 'Sen', heading: 'Bilgi', careful: '⏸ dikkatli',
+    ['tr', { help: 'Komutlar', status: 'deckent çalışıyor', statusSummary: 'Durum: deckent çalışıyor', system: '◆ deckent', window: 'Onay gerekiyor', denied: 'reddedildi', you: 'Sen', heading: 'Bilgi', careful: '⏸ dikkatli',
       declined: 'sen reddettin', policy: 'policy izin vermedi', undo: 'Kontrol edilmedi — deckent önceki içeriği saklamıyor', focused: 'Pencere odakta · Ctrl+O girişe dön', armed: 'Enter onayla' }],
   ] as const)('%s: banner, /help, /status, the approval window and the person/answer rows', async (language, words) => {
     // The person runs careful (standart + ask for edits too), so the eligible edit opens the approval window; standart alone would run it.
@@ -547,12 +547,12 @@ describe.skipIf(process.platform !== 'linux')('T2 surfaces together in a real ps
     await writeFile(bindings, JSON.stringify({ ...document, modes: document.modes.map(entry => entry['id'] === 'my-mode' ? { ...entry, askEdits: true } : entry) }), { mode: 0o600 });
     await startRuntime(f.projectRoot, f.env);
     const run = await inPty(f.projectRoot, { ...f.env, DECKENT_LANGUAGE: language }, ['terminal', 'workline', '--scope', 'scope'], [
-      // SW-1: /help and /status open information windows; Esc closes each and leaves one framed system summary line before the next step
-      // (waited on its text alone: the raw bytes carry colour codes between the label and the text).
+      // SW-1: /help and /status open information windows; Esc closes each and leaves no line in the conversation;
+      // the status row the next step waits for is drawn again once the window is gone.
       // The /status step waits for the window's own chips: "deckent is running" is also the command's description in the /help list, so on a slow
       // host that text matched at once and the Esc cancelled /status before its window opened (CI run 52233868899).
       // The first screen is read once its status row names the mode, which on a slow host comes after the opening line.
-      [words.careful, '/help\r'], [words.help, '\u001b'], [words.helpSummary, '/status\r'], ['[✓ ', '\u001b', 'fresh'], [words.statusSummary, 'go\r'],
+      [words.careful, '/help\r'], [words.help, '\u001b'], [words.careful, '/status\r', 'fresh'], ['[✓ ', '\u001b', 'fresh'], [words.careful, 'go\r', 'fresh'],
       // TERMINAL-SABIT-DUZEN slice 2: the card takes the keyboard by itself; its keys show (and count) once it is armed, then n declines.
       [words.window, ''], [words.armed, 'n', 'next'], ['Mode turn done.', '/exit\r']], 100);
     expect(run.timeout, run.output).toBeUndefined();
@@ -578,8 +578,8 @@ describe.skipIf(process.platform !== 'linux')('T2 surfaces together in a real ps
     // /status (SW-1 window): the human state first; the full service instance id is never on screen.
     const chips = status.indexOf('[✓ '), statusWindow = status.slice(status.lastIndexOf('╭', chips), status.indexOf('╰', chips));
     expect(statusWindow).toContain(words.status); expect(statusWindow).toContain('▸ '); expect(statusWindow).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-/u);
-    // Each closed window left its one framed summary line in the scrollback.
-    expect(rows).toContain(`${words.system} · ${words.statusSummary}`);
+    // A window that only closed leaves nothing in the conversation.
+    expect(rows).not.toContain(words.statusSummary);
     // The approval window (L1) is framed and titled; the full approval id is not on its title row.
     expect(window).toContain(words.window);
     expect(window.split('\n').find(row => row.includes(words.window))).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-/u);

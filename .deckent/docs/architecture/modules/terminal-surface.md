@@ -186,7 +186,7 @@ Market notes live in the private proof record `TERMINAL-UI-LANDSCAPE`.
   "later") through `/model`'s own recheck and preparation (`pinSessionModel`). A non-embedded `ListPicker` (the workline's own list windows) is unchanged. `/mcp` adds stdio and HTTP servers (URL + masked headers; the registry validates), revokes trust with the grant, shows the
   person's `mcp-server` grant and offers `sandbox-net` first. `terminal-work/live-windows.tsx` + `terminal/workline-live.tsx` (L5): `/monitor`
   (the monitor's `MonitorBody` through `monitorWindow`, the monitor body stays behind its host port) and `/tasks` as
-  modal live windows updated in place (Esc closes and stops the watch, one summary line stays); a card, picker, `/resume` or settings window
+  modal live windows updated in place (Esc closes and stops the watch); a card, picker, `/resume` or settings window
   takes the screen and the live window returns after it. Config-change approvals speak in setting words in the approval window.
 - **Bounded windows (TUI2 L1, 2026-10-07; `wave/tui-2`; released with alpha.10, PR #37):** unit `terminal-window` (← terminal-kit, terminal-render)
   owns the `Window` frame (title left, status right, body capped to the terminal rows and scrolled by ↑↓/PgUp/PgDn/Home/End, wrapped key
@@ -397,7 +397,7 @@ Market notes live in the private proof record `TERMINAL-UI-LANDSCAPE`.
   default whenever approvals are wired, never more often than every 10 s (lead integration decision; tests may override).
   TTY `/cancel` picks only non-terminal runs without a pending cancellation, refreshes the selected run, then asks through the existing card and calls `run cancel`
   against that refreshed revision. `/run` picks a human-titled run and opens state/tasks/attempts/delivery sections with muted short identities. `/workers` opens the same rows as the watch body, with the complete list scrollable.
-  Every closed job/approval command flow leaves the one system summary line (below); cards, results, watch startup/delivery and background approval notifications no longer append ordinary notices or cards to chat. Watch delivery appears in its status row (none for a refused feed), approval notifications in the status strip; `/monitor` leaves a close summary, `/watch-stop` calls the same close path as Esc (alpha.59 removed `/watch-stop` with `/watch-workers` and `/watch-runs`; Esc on `/tasks` is that close path now).
+  A job, approval or information window that only closed leaves no line in the conversation; a decision, a changed run, an ended run and a delivery each leave one plain system line that names the work (its ids stay in the card details, `/runs`, `/run` and the records); cards, results, watch startup/delivery and background approval notifications no longer append ordinary notices or cards to chat. Watch delivery appears in its status row (none for a refused feed), approval notifications in the status strip; `/watch-stop` calls the same close path as Esc (alpha.59 removed `/watch-stop` with `/watch-workers` and `/watch-runs`; Esc on `/tasks` is that close path now).
   Total runtime is not present in these query DTOs: existing age means last worker event age, never invented elapsed runtime.
 - **Slash windows (SLASH-WINDOWS, owner 2026-10-08; SW-1/SW-2/SW-3 on `wave/slash-windows`; released with alpha.15, PR #46):** `terminal-window` owns
   `InfoWindow` (projects every visible model word through the workline's known-secret / human-text projection before layout, choice ids
