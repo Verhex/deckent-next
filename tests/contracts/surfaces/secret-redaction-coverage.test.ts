@@ -1,9 +1,13 @@
 import { randomBytes } from 'node:crypto';
-import { mkdtemp, mkdir, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { buildCrashArtifact, createHmacIntegrity, ErrorRegistry, reportFatal, snapshotKnownSecrets, writeCrashArtifact } from '#platform/index.js';
+import { humanRecordText } from '#surfaces/core/terminal-render/index.js';
+import { verifyBeuserDistribution } from '#adapters/core/beuser-realm/index.js';
+import { openTerminalSessionStore } from '#adapters/core/terminal-history/index.js';
+import { workerRedactForRecord } from '#adapters/core/native-connection/index.js';
+import { recordTextField, redactForDiagnostic, redactForRecord, sha256, buildCrashArtifact, createHmacIntegrity, ErrorRegistry, reportFatal, snapshotKnownSecrets, writeCrashArtifact } from '#platform/index.js';
 import { buildInferenceServingPlan, AuditApplication, recordAuditSummary, type TaskBrief } from '#engine/index.js';
 import { describeMcpResult, openSqliteAuditStore, openSqliteLedger } from '#adapters/index.js';
 import { buildWorklineBridgeSnapshot, type TurnDelta } from '#surfaces/core/terminal/index.js';
@@ -87,4 +91,33 @@ describe('W12 cross-surface credential masking', () => {
     noLeak(JSON.stringify(snapshot)); expect(JSON.stringify(snapshot)).toContain(MASK); expect(snapshot.ledgerTail[0]!.id).toBe('notice-id'); expect(snapshot.ledgerTail[1]!.id).toBe('worker-id');
     expect(notice.text).toContain(CANARY); expect(worker.live.target).toBe(CANARY);
   });
+});
+
+it.skipIf(process.platform === 'win32')('unregistered credentials across records, chat, tools, streams, files and distribution', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'record-shapes-')); roots.push(root);
+  const sessionId = '11111111-1111-1111-1111-111111111111', store = openTerminalSessionStore(root);
+  const dir = join(root, 'package'); await mkdir(dir);
+  const limits = { maxFiles: 2, maxFileBytes: 4096, maxTotalBytes: 4096, maxDepth: 2 };
+  const body = 'ZmljdGl0aW91czpmaXh0dXJl', key = body.repeat(2);
+  for (const [name, text, raw] of [
+    ['basic', `Authorization: Basic ${body}`, body],
+    ['pem', `-----BEGIN PRIVATE KEY-----\n${key}\n-----END PRIVATE KEY-----`, key],
+    ['password', 'password: Fictional0123456789', 'Fictional0123456789'],
+  ] as const) {
+    await store.save({ sessionId, scopeId: 'scope', updatedAtMs: 1, messages: [{ role: 'user', content: text }] });
+    const disk = await readFile(join(root, sessionId + '.json'), 'utf8');
+    const tool = describeMcpResult({ outcome: 'answered', result: { content: [{ type: 'text', text }] } }, 'fixture', 4096);
+    let stream = '';
+    const field = recordTextField(snapshotKnownSecrets([]), part => { stream += part; });
+    for (const part of text) field.push(part);
+    field.finish();
+    const surfaces = { record: redactForRecord(text), crash: buildCrashArtifact(new Error(text), root, []).message,
+      chat: humanRecordText(text), tool: tool.text, stream, disk, worker: workerRedactForRecord(text), diagnostic: redactForDiagnostic(text) };
+    for (const [surface, value] of Object.entries(surfaces)) {
+      expect.soft(value.includes('[REDACTED]') && !value.includes(raw), name + '/' + surface).toBe(true);
+    }
+    await writeFile(join(dir, 'fixture.txt'), text);
+    const files = [{ path: 'fixture.txt', sha256: sha256(text), size: Buffer.byteLength(text) }];
+    expect.soft(await verifyBeuserDistribution(dir, files, limits, sha256(JSON.stringify(files))), name + '/distribution').toBe(false);
+  }
 });

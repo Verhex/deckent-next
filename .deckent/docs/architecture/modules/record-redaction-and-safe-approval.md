@@ -145,3 +145,17 @@ in it can reach the model provider through the worker's one egress. The terminal
 Model egress of the alpha.55 core layers is described in [core layers](core-layers.md): the memory evaluator sends candidate text to its
 configured model (also in shadow) and memory purge deletes the evaluator calls' content; the headless subscription Brain's egress leaves
 only through the realm's gateway to the provider's allow-listed hosts, and the gateway's refusals are recorded as counts and host names.
+
+## Unregistered credentials in records (2026-12-29)
+
+The record and stream producers share the extra `recordPatterns` rows for Basic authorization, private-key blocks
+and colon-delimited passwords. The distribution check uses the rows marked `distribution` alongside its existing
+credential rules. It retains its separate private-key body check. The worker tree gate, decision counters and
+standing grants still use their own rules. The 4096-unit stream bound and field overflow rule above still apply.
+
+A line break inside an unquoted value is ambiguous. The filter treats a standalone token on the following line
+as a continuation, so a separate one-word line can also be hidden. With more words on that line, `wrappedValue`
+checks the first token for credential characteristics. Quoted passwords and PEM blocks have explicit delimiters.
+Empty fields, common type declarations and documentation placeholders stay visible.
+The coding template's displayed kind and config approval value copies use the resolved configuration's known
+secrets before presentation. The write and its digest still use the original value.

@@ -38,6 +38,71 @@ describe('bounded record stream boundary', () => {
       expect(committed + finishRecordStream(state, empty)).toBe(redactForRecord(input));
     }
   });
+  it('masks unregistered credentials before every preview, through CRLF, chunk and tool boundaries', () => {
+    const body = 'ZmljdGl0aW91czpmaXh0dXJl', mask = '[REDACTED]';
+    for (const [input, expected] of [
+      [`Authorization: Basic\r\n${body}`, 'Authorization: Basic\r\n' + mask],
+      [`Basic ${body}`, 'Basic ' + mask],
+      [`password: ${body}`, 'password: ' + mask],
+      [`"password": "${body} with spaces"`, `"password": "${mask}"`],
+      [`-----BEGIN RSA PRIVATE KEY-----\r\n${body}\n${body}\n-----END RSA PRIVATE KEY-----`, mask],
+    ] as const) {
+      const text = 'before ' + input + ' after\n', safe = 'before ' + expected + ' after\n';
+      expect.soft(redactForRecord(text)).toBe(safe);
+      for (let i = 0; i <= text.length; i++) {
+        const first = feedRecordStream(EMPTY_RECORD_STREAM, text.slice(0, i));
+        const preview = first.text + previewRecordStream(first.state);
+        expect(preview).not.toContain(body.slice(0, 4));
+        const last = feedRecordStream(first.state, text.slice(i));
+        expect(first.text + last.text + finishRecordStream(last.state)).toBe(safe);
+      }
+      expect(toolField([...text], new Set([...text].keys())).shown).toBe(safe);
+      expect(redactForDecision(text).text).toBe(text);
+    }
+  });
+  it('keeps a wrapped value private at each split and stops at a separate field or prose', () => {
+    const body = 'ZmljdGl0aW91czpmaXh0dXJl';
+    for (const header of ['Authorization: Basic ', 'password: ']) {
+      for (let cut = 1; cut < body.length; cut++) {
+        const input = header + body.slice(0, cut) + '\r\n' + body.slice(cut);
+        let state = EMPTY_RECORD_STREAM, shown = '';
+        for (const part of input) {
+          const step = feedRecordStream(state, part); state = step.state; shown += step.text;
+          const preview = shown + previewRecordStream(state);
+          expect(preview).not.toContain(body.slice(0, 4));
+          if (body.length - cut >= 4) expect(preview).not.toContain(body.slice(cut, cut + 4));
+        }
+        expect(shown + finishRecordStream(state)).toBe(header + '[REDACTED]');
+      }
+      const after = '\nNext line\nStatus: OK';
+      expect(stream([...(header + body + after)])).toBe(header + '[REDACTED]' + after);
+    }
+  });
+  it('protects standalone continuation lines even without a digit or mixed case', () => {
+    for (const [header, value] of [['password: ', 'fictional'], ['password: ', 'uydurmaŞifre'], ['password: ', 'first\nsecond'], ['Authorization: Basic ', 'Tpi']] as const) {
+      const text = header + 'Y\r\n' + value + '\r\nStatus: OK', expected = header + '[REDACTED]\r\nStatus: OK';
+      let state = EMPTY_RECORD_STREAM, shown = '';
+      for (const part of text) {
+        const step = feedRecordStream(state, part); state = step.state; shown += step.text;
+        for (const line of value.split('\n')) expect(shown + previewRecordStream(state)).not.toContain(line);
+      }
+      expect(redactForRecord(text)).toBe(expected);
+      expect(shown + finishRecordStream(state)).toBe(expected);
+    }
+  });
+  it('handles repeated unclosed blocks and escaped quoted values within the stream bound', () => {
+    const start = '-----BEGIN PRIVATE KEY-----\n', many = start.repeat(20_000);
+    expect(redactForRecord(many)).toBe('[REDACTED]');
+    expect(feedRecordStream(EMPTY_RECORD_STREAM, many).state).toEqual({ held: '', withheld: true });
+    expect(redactForRecord('password: "' + '\\'.repeat(400_000))).toBe('password: "[REDACTED]');
+    expect(redactForRecord('before ' + start + 'abc\n-----END PRIVATE KEY----- after ' + start + 'def')).toBe('before [REDACTED] after [REDACTED]');
+  });
+  it('preserves type annotations, documentation, empty fields and ordinary sentences', () => {
+    for (const text of ['password: string;', 'password: string | null', 'password: ...', 'password: " "', 'password: <your-password>', 'password: ${PASSWORD}', 'password: example',
+      "'password: ', next", 'password: ""', 'password:  \nnext: value', 'password: ', 'Basic authentication', 'Basic example', 'Basic auth', 'Basic base64(user:pass)', '-----BEGIN PRIVATE KEY-----']) {
+      expect(redactForRecord(text)).toBe(text); expect(stream([...text])).toBe(text);
+    }
+  });
   it('covers line-wrapped known records while keeping DECISION byte-exact and snapshots opaque', () => {
     const wrapped = VALUE.slice(0, 10)+'\n'+VALUE.slice(10);
     expect(redactForRecord(wrapped, known)).toBe('‹secret:W12›');
@@ -152,7 +217,7 @@ describe('N1 2026-12-28: a tool step between the pieces of one text field', () =
   });
 
   type Row = { id: string; source: string; recordSource?: string; flags: string; replacement?: string };
-  const table = JSON.parse(readFileSync(new URL('../../../src/platform/core/redaction/internal/patterns.json', import.meta.url), 'utf8')) as Record<'patterns' | 'gatePatterns' | 'diagnosticPatterns', Row[]>;
+  const table = JSON.parse(readFileSync(new URL('../../../src/platform/core/redaction/internal/patterns.json', import.meta.url), 'utf8')) as Record<'patterns' | 'recordPatterns' | 'gatePatterns' | 'diagnosticPatterns', Row[]>;
   /** Texts the row's own expression matches, made from that expression: a row added to the table is covered without touching this test. */
   function samples(row: Row, count = 12): string[] {
     const source = row.recordSource ?? row.source, flags = row.flags.replace('g', ''), pool = [...'aB7_-./+=~@:;,!Q z"\n'];
@@ -190,7 +255,7 @@ describe('N1 2026-12-28: a tool step between the pieces of one text field', () =
   const EXTRA: Row[] = [ // Shapes a later row may bring: an address, a random run with punctuation, a password with punctuation.
     { id: 'email', source: '[\\w.!+-]+@[\\w.-]+', flags: 'gi', replacement: '[REDACTED]' }, { id: 'random run', source: '[A-Za-z0-9.,:;!?/+=-]{24,}', flags: 'g', replacement: '[REDACTED]' },
     { id: 'colon password', source: '(\\bpass(?:word)?:)(?!//)\\S{6,}', flags: 'gi', replacement: '$1[REDACTED]' }, { id: 'any url', source: '\\b[a-z]+://\\S+', flags: 'gi', replacement: '[REDACTED]' }];
-  it.each([...table.patterns, ...table.gatePatterns, ...table.diagnosticPatterns, ...EXTRA].map(row => [row.id, row] as const))('table row %s: a tool step at any point shows nothing the filter alone would not', (_id, row) => {
+  it.each([...table.patterns, ...table.recordPatterns, ...table.gatePatterns, ...table.diagnosticPatterns, ...EXTRA].map(row => [row.id, row] as const))('table row %s: a tool step at any point shows nothing the filter alone would not', (_id, row) => {
     const open = openMatch({ ...row, replacement: row.replacement ?? '' }), found = samples(row); expect(found.length).toBeGreaterThan(0);
     for (const text of found) {
       expectSameAsWithoutTools(text);
@@ -208,6 +273,6 @@ describe('N1 2026-12-28: a tool step between the pieces of one text field', () =
   });
   it('an expression the check cannot read never lets a word out', () => {
     for (const source of ['(a)\\1', '(?<name>a)', 'a(', '\\k<x>']) expect(openMatch({ source, flags: '', replacement: '' })('edeceğim.')).toBe(true);
-    for (const row of table.patterns) expect(openMatch({ ...row, replacement: row.replacement! })('edeceğim.'), row.id).toBe(false);
+    for (const row of [...table.patterns, ...table.recordPatterns]) expect(openMatch({ ...row, replacement: row.replacement! })('edeceğim.'), row.id).toBe(false);
   });
 });

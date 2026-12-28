@@ -88,21 +88,32 @@ export function snapshotKnownSecrets(input: readonly NamedKnownSecret[]): KnownS
 export const EMPTY_KNOWN_SECRETS = snapshotKnownSecrets([]);
 /** One canonical versioned table; the standalone worker mirror is generated from this table and implementation. */
 export const REDACTION_PATTERNS = Object.freeze(REDACTION_TABLE.patterns.map(row => Object.freeze({ ...row })));
+// RECORD-only rules never change standing approvals, decision counters or worker tree admission.
+const RECORD_PATTERNS = Object.freeze([...REDACTION_PATTERNS, ...REDACTION_TABLE.recordPatterns.map(row => Object.freeze({ ...row }))]);
+const wrappedValue = new RegExp(REDACTION_TABLE.wrappedValue.source, 'y');
+/** A new field or ordinary prose on the next line must not disappear with a wrapped credential. */
+export function recordEnd(text: string, end: number, wrapped: boolean): number {
+  if (!wrapped || text[end] !== '\n' && text[end] !== '\r') return end;
+  wrappedValue.lastIndex = end;
+  return end + (wrappedValue.exec(text)?.[0].length ?? 0);
+}
 /** S6 gate-only row of the same table: the key-value vocabulary narrowed to config-like files and non-placeholder values (redaction ignores it). */
 export const REDACTION_CONFIG_SECRET = Object.freeze(REDACTION_TABLE.configSecret);
 /** S6 gate-only rows of the same table (credential families the record redactor does not mask yet; redaction ignores them). */
 export const REDACTION_GATE_PATTERNS = Object.freeze(REDACTION_TABLE.gatePatterns.map(row => Object.freeze({ ...row })));
 /** Compiled once per table (KG8 P11); matchAll and a global replace work on their own copy, `.test` uses the non-global one (a global regex keeps lastIndex). */
-const COMPILED = REDACTION_PATTERNS.map(row => Object.freeze({ row, source: new RegExp(row.source, row.flags), record: new RegExp(row.recordSource ?? row.source, row.flags), test: new RegExp(row.source, row.flags.replace('g', '')) }));
+const COMPILED = REDACTION_PATTERNS.map(row => Object.freeze({ row, source: new RegExp(row.source, row.flags), test: new RegExp(row.source, row.flags.replace('g', '')) }));
+export const RECORD = Object.freeze(RECORD_PATTERNS.map(row => Object.freeze({ row, wrapped: 'wrapped' in row && !!row.wrapped,
+  record: new RegExp('recordSource' in row ? row.recordSource ?? row.source : row.source, row.flags) })));
 const patterns = (text: string) => Object.freeze(COMPILED.map(row => ({ kind: row.row.id, count: [...text.matchAll(row.source)].length })).filter(row => row.count > 0).map(row => Object.freeze(row)));
 /** Derived record text only: recordSource keeps legacy record coverage (Bearer); counters/standing use source (jwt's is linear, SEC-6/6b F39).
  * Merge original-text coverage before replacing. This snapshot's generated labels retain attribution without
  * exempting any pattern coverage or raw known value, including literal marker lookalikes. */
 export function redactForRecord(text: string, known: KnownSecretSnapshot = EMPTY_KNOWN_SECRETS): string {
   const spans: { start: number; end: number; labels: string[] }[] = known.recordSpans(text).map(match => ({ start: match.start, end: match.end, labels: [match.label] }));
-  for (const { row, record } of COMPILED) for (const match of text.matchAll(record)) {
+  for (const { row, record, wrapped } of RECORD) for (const match of text.matchAll(record)) {
     const prefix = row.replacement.startsWith('$1') ? match[1]!.length : 0, suffix = row.replacement.endsWith('$2') ? match[2]!.length : 0;
-    spans.push({ start: match.index + prefix, end: match.index + match[0].length - suffix, labels: [] });
+    spans.push({ start: match.index + prefix, end: recordEnd(text, match.index + match[0].length - suffix, wrapped), labels: [] });
   }
   spans.sort((a, b) => a.start - b.start || b.end - a.end);
   const merged: typeof spans = [];

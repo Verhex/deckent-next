@@ -47,6 +47,63 @@
       "streamPreviewSource": "((?<![\\w-])(?:(?!\\beyJ)[\\w-])*)\\beyJ[\\w-]*(?:\\.[\\w-]*){0,2}$"
     }
   ],
+  "wrappedValue": {
+    "source": "(?:\\r?\\n[ \\t]*(?=[^\\s,:;\"'\\x60<>}\\]\\\\]+\\r?(?:\\n|$)|[A-Za-z0-9+/_=-]*[0-9+/=]|[A-Z]?[a-z]+[A-Z]|[A-Z]{2}|[A-Za-z]{1,2}(?=\\s|$))[^\\s,:;\"'\\x60<>}\\]\\\\]+(?=$|[\\s,;]))*",
+    "pending": "^(?:\\r|\\r?\\n[ \\t]*)$"
+  },
+  "recordPatterns": [
+    {
+      "id": "basic-header",
+      "source": "(\\bAuthorization[ \\t]*:\\s*Basic\\s+)(?!base64\\b|example\\b)[A-Za-z0-9+/_=-]+",
+      "flags": "gi",
+      "replacement": "$1[REDACTED]",
+      "streamSource": "\\bAuthorization[ \\t]*(?::\\s*(?:B(?:a(?:s(?:ic?)?)?)?\\s*)?)?$",
+      "distribution": true,
+      "wrapped": true
+    },
+    {
+      "id": "basic-token",
+      "source": "(\\b[Bb]asic\\s+)(?!base64\\b)(?=[A-Za-z0-9+/]*[0-9=]|[A-Z]?[a-z]+[A-Z]|[A-Z]{2})[A-Za-z0-9+/]{4,}={0,2}",
+      "flags": "g",
+      "replacement": "$1[REDACTED]",
+      "streamSource": "\\b[Bb]asic(?:\\s+[A-Za-z0-9+/=]*)?$",
+      "streamPreviewSource": "(\\b[Bb]asic\\s+)[A-Za-z0-9+/]+$",
+      "liveOnly": true,
+      "wrapped": true
+    },
+    {
+      "id": "private-key-block",
+      "source": "-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----(?=[ \\t]*(?:\\r?\\n|\\\\[rn])|[A-Za-z0-9+/])[\\s\\S]*?(?:-----END (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----|$)",
+      "flags": "g",
+      "replacement": "[REDACTED]",
+      "streamSource": "-----BEGIN [A-Z0-9 \\t-]*\\r?$"
+    },
+    {
+      "id": "password",
+      "source": "((?<![\\w-])password[\"']?[ \\t]*:[ \\t]*(?:\\r?\\n[ \\t]*(?![a-z]+[ \\t]))?)(?!(?:readonly|string|number|boolean|null|undefined|example|placeholder|changeme|your[-_]password(?:[-_]here)?|\\.\\.\\.|\\$[A-Z_][A-Z_0-9]*)(?=$|[\\s;,\\[}\\]\"'|])|\\$\\{[\\w.-]+(?::?-)?\\}|<[^<>\\r\\n]*>|\\{\\{[ \\t]*[\\w.-]+[ \\t]*\\}\\}|[\\w-]+:(?:\\s|$)|#[ \\t]|[&*][\\w-]+(?=\\\\n|\\r?\\n|$)|\\\\[rn])(?:\\[REDACTED\\]|[^\\s,;\"'\\x60<>}\\]|\\\\])+",
+      "flags": "gi",
+      "replacement": "$1[REDACTED]",
+      "streamSource": "(?<![\\w-])[\"']?password[\"']?[ \\t]*(?::[ \\t]*(?:\\r|\\r?\\n[ \\t]*)?(?:[\"']|[^\\s\"']*))?$",
+      "distribution": true,
+      "wrapped": true
+    },
+    {
+      "id": "password-double-quoted",
+      "source": "((?<![\\w-])(?:password[\"']|(?<!\")password)[ \\t]*:[ \\t]*(?:\\r?\\n[ \\t]*)?\")(?!(?:\\$\\{[\\w.-]+\\}|<[^<>\\r\\n]*>|\\{\\{[ \\t]*[\\w.-]+[ \\t]*\\}\\}|[ \\t]*|example|\\.\\.\\.|placeholder)\")(?:[^\"\\\\]|\\\\(?:[\\s\\S]|$))+",
+      "flags": "gi",
+      "replacement": "$1[REDACTED]",
+      "distribution": true,
+      "streamSource": "(?<![\\w-])(?:password[\"']|(?<!\")password)[ \\t]*:[ \\t]*(?:\\r?\\n[ \\t]*)?\"(?:[^\"\\\\]|\\\\[\\s\\S])*\"\\S*$"
+    },
+    {
+      "id": "password-single-quoted",
+      "source": "((?<![\\w-])(?:password[\"']|(?<!')password)[ \\t]*:[ \\t]*(?:\\r?\\n[ \\t]*)?')(?!(?:\\$\\{[\\w.-]+\\}|<[^<>\\r\\n]*>|\\{\\{[ \\t]*[\\w.-]+[ \\t]*\\}\\}|[ \\t]*|example|\\.\\.\\.|placeholder)')(?:[^'\\\\]|\\\\(?:[\\s\\S]|$))+",
+      "flags": "gi",
+      "replacement": "$1[REDACTED]",
+      "distribution": true,
+      "streamSource": "(?<![\\w-])(?:password[\"']|(?<!')password)[ \\t]*:[ \\t]*(?:\\r?\\n[ \\t]*)?'(?:[^'\\\\]|\\\\[\\s\\S])*'\\S*$"
+    }
+  ],
   "gatePatterns": [
     {
       "id": "private-key-block",

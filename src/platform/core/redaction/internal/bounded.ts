@@ -22,6 +22,8 @@ export function redactBounded(text: string, known: KnownSecretSnapshot = EMPTY_K
   const out = redactForRecord(text, known).replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, ' ');
   return out.length > max ? out.slice(0, max - 1) + '…' : out;
 }
+const DISTRIBUTION = REDACTION_TABLE.recordPatterns.filter(row => row.distribution).map(row => new RegExp(row.source, row.flags.replace('g', '')));
+export const hasDistributionAssignment = (text: string) => DISTRIBUTION.some(pattern => pattern.test(text));
 type DiagnosticRow = Readonly<{ pattern: RegExp; replacement: string; parts: readonly DiagnosticRow[] }>;
 const diagnosticRow = (row: { source: string; flags: string; replacement?: string; parts?: readonly { source: string; flags: string; replacement: string }[] }): DiagnosticRow =>
   Object.freeze({ pattern: new RegExp(row.source, row.flags), replacement: row.replacement ?? '', parts: (row.parts ?? []).map(diagnosticRow) });

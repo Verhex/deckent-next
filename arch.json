@@ -3664,6 +3664,7 @@
         "src/domain/core/model-invocation",
         "src/platform/core/config",
         "src/platform/core/config-fields",
+        "src/platform/core/redaction",
         "src/platform/core/utils",
         "src/platform/core/i18n",
         "src/platform/core/host",

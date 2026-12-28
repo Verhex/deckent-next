@@ -1,6 +1,6 @@
 import REDACTION_TABLE from './patterns.json' with { type: 'json' };
 import { openMatch } from './open-match.js';
-import { EMPTY_KNOWN_SECRETS, REDACTION_PATTERNS, redactForRecord, type KnownSecretSnapshot } from './redact.js';
+import { EMPTY_KNOWN_SECRETS, RECORD, recordEnd, redactForRecord, type KnownSecretSnapshot } from './redact.js';
 
 /** Security invariant, UTF-16 units: unresolved text cannot grow without bound. Overflow withholds the rest of this field. */
 export const RECORD_STREAM_LOOKBACK = 4_096;
@@ -10,7 +10,8 @@ const MASK = REDACTION_TABLE.knownLabel.anonymous;
 const identity = (text: string) => text;
 const optional = (source: unknown, flags: string) => typeof source === 'string' ? new RegExp(source, flags) : null;
 /** The table's stream rows compiled once (KG8 P11); matchAll and a global replace work from lastIndex 0 on their own. */
-const ROWS = REDACTION_PATTERNS.map(row => Object.freeze({ record: new RegExp(row.recordSource ?? row.source, row.flags), replacement: row.replacement,
+const WRAP_PENDING = new RegExp(REDACTION_TABLE.wrappedValue.pending);
+const ROWS = RECORD.map(({ row, record, wrapped }) => Object.freeze({ record, wrapped, replacement: row.replacement, liveOnly: 'liveOnly' in row && row.liveOnly,
   stream: optional('streamSource' in row ? row.streamSource : null, row.flags), preview: optional('streamPreviewSource' in row ? row.streamPreviewSource : null, row.flags) }));
 /** Only a whitespace-terminated atom can be committed: credential patterns may extend a token on the next delta.
  * Bearer and assignment headers may cross whitespace/newlines. These potential starts are part of the canonical table. */
@@ -19,8 +20,11 @@ function pendingStart(text: string, known: KnownSecretSnapshot): number {
   for (const { stream } of ROWS) if (stream) for (const match of text.matchAll(stream)) cut = Math.min(cut, match.index);
   // Keep pattern context (e.g. Bearer + whitespace) with a still-open value; detaching it would bypass the next match.
   const spans = [...known.recordSpans(text)];
-  for (const { record } of ROWS) for (const match of text.matchAll(record)) {
-    spans.push({ start: match.index, end: match.index + match[0].length, label: '' });
+  for (const { record, wrapped } of ROWS) for (const match of text.matchAll(record)) {
+    // A quoted value or a PEM block can still be open after a space or newline.
+    const end = recordEnd(text, match.index + match[0].length, wrapped);
+    if (end === text.length || wrapped && WRAP_PENDING.test(text.slice(end))) cut = Math.min(cut, match.index);
+    spans.push({ start: match.index, end, label: '' });
   }
   for (const span of spans.sort((a, b) => b.start - a.start)) if (span.start < cut && span.end > cut) cut = span.start;
   return cut;
@@ -51,8 +55,7 @@ export function feedRecordStream(state: RecordStreamState, chunk: string, known:
   return { state: Object.freeze({ held, withheld: false }), text: out };
 }
 /** A live preview never exposes a suffix that could still become a known secret. It is never committed to history. */
-export function previewRecordStream(state: RecordStreamState, known: KnownSecretSnapshot = EMPTY_KNOWN_SECRETS,
-  prepare: (text: string) => string = identity): string {
+function projectStream(state: RecordStreamState, known: KnownSecretSnapshot, prepare: (text: string) => string, live: boolean): string {
   if (state.withheld) return '';
   // Protect original known bytes before control/CRLF normalization, then protect values reconstructed by that projection.
   const protect = (text: string) => {
@@ -63,18 +66,22 @@ export function previewRecordStream(state: RecordStreamState, known: KnownSecret
     return redactForRecord(text.slice(0, cut), known) + (cut < text.length ? MASK : '');
   };
   let out = protect(prepare(protect(state.held)));
-  for (const { preview, replacement } of ROWS) if (preview) out = out.replace(preview, replacement);
+  for (const { preview, replacement, liveOnly } of ROWS) if (preview && (live || !liveOnly)) out = out.replace(preview, replacement);
   return out;
+}
+export function previewRecordStream(state: RecordStreamState, known: KnownSecretSnapshot = EMPTY_KNOWN_SECRETS,
+  prepare: (text: string) => string = identity): string {
+  return projectStream(state, known, prepare, true);
 }
 /** A field end (including cancellation) masks incomplete known prefixes rather than exposing a credential fragment. */
 export function finishRecordStream(state: RecordStreamState, known: KnownSecretSnapshot = EMPTY_KNOWN_SECRETS,
   prepare: (text: string) => string = identity): string {
-  return previewRecordStream(state, known, prepare);
+  return projectStream(state, known, prepare, false);
 }
 /** One word that ends a sentence, short enough to check against every row. */
 const SENTENCE_END = /^\S{0,255}[.!?:;,…]["'’”»)\]*_`]{0,8}$/u;
 /** Both expressions of every row that can mask: the record's, and the wider one a field end uses for a value cut short. */
-const OPEN = REDACTION_PATTERNS.flatMap(row => [openMatch(row), ...('streamPreviewSource' in row && row.streamPreviewSource
+const OPEN = RECORD.flatMap(({ row }) => [openMatch(row), ...('streamPreviewSource' in row && row.streamPreviewSource
   ? [openMatch({ source: row.streamPreviewSource, flags: row.flags, replacement: row.replacement })] : [])]);
 /**
  * One shown text field of a turn that tool steps interrupt. The filter runs exactly as without them (its context crosses a tool step, Astra

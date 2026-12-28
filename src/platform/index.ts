@@ -18,7 +18,7 @@ export { lintErrorRegistry, assertErrorRegistry } from '#platform/core/errors/in
 export { mergeErrorDefinitions, ERROR_DEFINITION_FRAGMENTS } from '#platform/core/errors/index.js';
 export type { AuthorizationRefusal, ErrorDefinition, ErrorDefinitions } from '#platform/core/errors/index.js';
 export { redactSensitive, unexpectedQueryFailure, takeQueryErrorRecord, reportQueryError, queryErrorClientParams, sanitizeQueryFailure } from '#platform/core/errors/index.js';
-export { EMPTY_KNOWN_SECRETS, REDACTION_CONFIG_SECRET, REDACTION_GATE_PATTERNS, REDACTION_PATTERNS, snapshotKnownSecrets, redactForRecord, redactForDecision, hasSecret, redactBounded, redactForDiagnostic, knownSecretValues, combineKnownSecrets } from '#platform/core/redaction/index.js';
+export { EMPTY_KNOWN_SECRETS, REDACTION_CONFIG_SECRET, REDACTION_GATE_PATTERNS, REDACTION_PATTERNS, snapshotKnownSecrets, redactForRecord, redactForDecision, hasSecret, redactBounded, redactForDiagnostic, hasDistributionAssignment, knownSecretValues, combineKnownSecrets } from '#platform/core/redaction/index.js';
 export type { /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ NamedKnownSecret, KnownSecretSnapshot, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ KnownSecretSpan, RedactionMatch, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ RedactionResult } from '#platform/core/redaction/index.js';
 export { getConfigKnownSecrets } from '#platform/core/config/index.js';
 export { formatHumanError, buildCrashArtifact, writeCrashArtifact, writeDiagnosticRecord, reportFatal } from '#platform/core/crash-reporting/index.js';
