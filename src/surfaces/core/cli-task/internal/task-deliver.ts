@@ -174,7 +174,8 @@ export async function deliverTask(port: TerminalDeliveryPort, target: DeliveryTa
         // A moved base can open a fresh request for a ticket. Its eventual publication and adoption have their own cards.
         if (queue?.currentRequest && !stored.workingTree && isCodedError(error, 'PATCH_BASE_ADVANCED')) {
           const request = await queue.currentRequest(target).catch(() => undefined);
-          if (request) {
+          if (request && await queue.runsAgain?.(target).catch(() => undefined) === false) print(t('terminal.delivery.nextNoRerun', {}, locale)); // a new ticket would end the same way
+          else if (request) {
             const patch = previewCard(stored, locale);
             const question: CliCardRequest = { title: t('cli.task.deliver.reprepare', { target: request.target }, locale),
               body: [...permitCarriesText(asked.carries, locale), t('cli.task.deliver.identity', { scope: stored.identity.scopeId, run: stored.identity.runId, task: stored.identity.taskId,
