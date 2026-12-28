@@ -1,5 +1,5 @@
 import { renderAuditReason } from '#surfaces/core/doctor/index.js';
-import { isCodedError, assertRuntimeServiceStoppable, ErrorRegistry, EXIT_CODES, emit, formatDuration, loadConfig, readBuildIdentity, t, terminalSafeText, type DeckentError, type ConfigLoadOptions, type ExitCode, type Locale, type ProductLayout } from '#platform/index.js';
+import { isCodedError, assertRuntimeServiceStoppable, ErrorRegistry, EXIT_CODES, emit, formatDuration, loadConfig, matchRuntimeBuild, readBuildIdentity, t, terminalSafeText, type DeckentError, type ConfigLoadOptions, type ExitCode, type Locale, type ProductLayout } from '#platform/index.js';
 import { configServiceState, shutdownCommandSchema, type CancellationRecoveryCommand, type CancellationRecoveryPageResult, type RuntimeServiceDescriptor,
   type RuntimeServiceDrainResult, type RunView, type ProgressionCursor, type ReconciliationRecoveryCommand, type ReconciliationRecoveryPage,
   inspectedServiceInstance, type ServiceShutdownAdmissionResult, type ShutdownCommand, type BackupScheduleObserver } from '#engine/index.js';
@@ -100,7 +100,7 @@ async function renderDescriptor(descriptor: RuntimeServiceDescriptor, context: A
   const own = readBuildIdentity(), build = descriptor.build;
   const commit = build ? build.sourceCommit?.slice(0, 12) ?? build.sourceTreeSha256.slice(0, 12) : '', ownCommit = own?.sourceCommit?.slice(0, 12) ?? own?.sourceTreeSha256.slice(0, 12) ?? '-';
   const buildText = !build ? t('cli.runtime.status.buildUnknown', {}, locale) : !own ? t('cli.runtime.status.build', { commit }, locale)
-    : own.sourceTreeSha256 === build.sourceTreeSha256 ? t('cli.runtime.status.buildSame', { commit }, locale) : t('cli.runtime.status.buildOther', { commit, own: ownCommit }, locale);
+    : matchRuntimeBuild(own, build) === 'same' ? t('cli.runtime.status.buildSame', { commit }, locale) : t('cli.runtime.status.buildOther', { commit, own: ownCommit }, locale);
   const freshness = await configServiceState(root, options, async () => descriptor);
   const work = await runningWork(context, root, options), paths = context.inspectAdminPaths ? await context.inspectAdminPaths(root, options).catch(() => null) : null;
   const manager = await context.runtimeServiceManager?.(descriptor.processId).catch(() => null) ?? null;

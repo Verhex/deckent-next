@@ -175,6 +175,7 @@
   "cli.permit.draw.no": "Hayır, bana sormaya devam et",
   "cli.permit.draw.done": "Sınır çizildi. Ne kadarının kullanıldığını `deckent permit status` gösterir.",
   "cli.permit.unchanged": "Hiçbir şey değiştirilmedi.",
+  "cli.permit.status.otherService": "Çalışan deckent servisi bu programla aynı derlemede değil ya da derlemesi okunamadı. Aşağıda ne yazarsa yazsın, o servis önceki izinlerle size sormadan iş başlatabilir ve teslim edebilir. Bu programdan otomatik başlatma ve teslim durduruldu. Servisi yenileyin: deckent runtime restart",
   "cli.permit.status.none": "{scope} kapsamında çizilmiş bir başlatma sınırı yok: her iş sorulur.",
   "cli.permit.status.off": "Sınır içinde başlatma kapalı (approvals.startPermit): aşağıda ne yazarsa yazsın her iş sorulur.",
   "cli.permit.status.active": "{scope} kapsamındaki başlatma sınırı: etkin, çizen {person}",

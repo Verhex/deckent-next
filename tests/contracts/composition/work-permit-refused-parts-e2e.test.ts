@@ -3,6 +3,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { BEAT, closeJobs, CTRL_O, job, stateModelEvidence, until } from '../support/work-permit-job.js';
 
 // Parts of one job their person said no to or set aside, with other parts behind them. Same fixture and stand-ins as work-permit-terminal-e2e.
+vi.mock('#platform/index.js', async original => (await import('../support/service-build.js')).withServiceBuild(original as () => Promise<object>));
 vi.mock('#adapters/index.js', async original => (await import('../support/container-coding-worker.js')).withContainerCodingWorker(original as () => Promise<object>));
 beforeAll(stateModelEvidence); afterEach(closeJobs, 60_000);
 

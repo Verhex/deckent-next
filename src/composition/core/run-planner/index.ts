@@ -2,14 +2,14 @@ import { isDeepStrictEqual } from 'node:util';
 import { executionRegistrySchema, WORK_CLASS_WORKER_ROLE, NATIVE_CLI_HEADLESS_ADAPTER_ID, type BrainPlanCommand, type BrainPlanObserver,
   brainPlanCommandInputSchema, type ModelInvocationCommand, type ModelInvocationCancellationCommand, type ModelInvocationReceipt, type ModelInvocationProfile, type RunProposal } from '#domain/index.js';
 import { configuredInvocationProfiles, verifiedPrincipal, listRefusedRunRequests, isRunRequestRefusal, runRequestRefusedEvent, intentStartExpectedRevision, BrainPlanApplication, brainQuotaWaitPolicy, brainCorrectionRetries, brainRunId, brainTakesMemory, configuredBrainModel, configuredSameTurnBrainSettings, prepareBrainRegistryPrompt, assertBrainContextFits, inspectAdmissibleWorkerModels, composeModelRolePolicy, brainAssignsWorkers, type ModelInvocationResult, modelInvocationRequestDigest, classifyWorkSpending, providerSpendRemaining, modelInvocationBillingAxis, modelInvocationProfileDigest, ModelInvocationPolicyAuthorization, type ModelInvocationInspection, type SameTurnPlanningInput, type SameTurnPlanningPorts } from '#engine/index.js';
-import { ErrorRegistry, getConfigKnownSecrets, prepareProductDirectory, resolveLocale, type ConfigLoadOptions, type ResolvedConfig } from '#platform/index.js';
+import { ErrorRegistry, isCodedError, getConfigKnownSecrets, prepareProductDirectory, resolveLocale, type ConfigLoadOptions, type ResolvedConfig } from '#platform/index.js';
 import { SIWC_INFERENCE, FileBrainQuotaWaitStore, withLocalPrincipalChannel, localPrincipalPeer, extractOpenAiChatTextFromInvocation, openAiChatStoppedAtLength, isNativeCodingTemplate, nativeCodingTemplateWorker, nativeCodingTemplateTurnLimit, openSqliteModelCatalogReader } from '#adapters/index.js';
 import { loadConfiguredScopeContext, withScopeAudit } from '#composition/core/scoped-request/index.js';
 import { loadComposedConfig } from '#composition/core/root/index.js';
 import { prepareTerminalChatCommand } from '#composition/core/terminal-chat/index.js';
 import { inspectConfiguredModelInvocation, invokeConfiguredFeatureModel, configuredContinuationPin, carryContinuationPin, prepareConfiguredFeatureContinuation, measureConfiguredModel } from '#composition/core/model-invocation/index.js';
 import { bindConfiguredTurnProposal, inspectConfiguredRunProposal, proposeConfiguredRun, readConfiguredRunBudget } from '#composition/core/runs/index.js';
-import { createConfiguredRuntimeClient } from '#composition/core/runtime-service/index.js';
+import { assertRuntimeServiceBuild, createConfiguredRuntimeClient } from '#composition/core/runtime-service/index.js';
 import { queryFailure } from '#composition/core/query-errors/index.js';
 import { configuredWorkerKinds, isToolchainRefreshInProgress } from '#composition/core/toolchains/index.js';
 import { prepareConfiguredPlanningMemory } from '#composition/core/memory/index.js';
@@ -45,11 +45,13 @@ export async function planRuntimeRun(root: string, input: BrainPlanCommand, opti
     signal?.addEventListener('abort', cancel, { once: true });
     try { if (signal?.aborted) throw ErrorRegistry.createError('BRAIN_CANCELLED'); return await client.invokeModel(command, undefined, signal); }
     finally { signal?.removeEventListener('abort', cancel); }
-  }, signal, proposal => client.proposeRun(proposal), observe);
+  }, signal, proposal => client.proposeRun(proposal), observe, false,
+  // The proposal would be refused at the end: say so before the Brain is paid for. Any other failure is answered by the request it concerns.
+  () => assertRuntimeServiceBuild(root, options, signal).catch((error: unknown) => { if (isCodedError(error, 'RUNTIME_SERVICE_BUILD_MISMATCH')) throw error; }));
 }
 async function plan(root: string, input: BrainPlanCommand, options: ConfigLoadOptions,
   invoke: (command: ModelInvocationCommand, signal?: AbortSignal) => Promise<ModelInvocationResult>, signal?: AbortSignal,
-  propose?: (proposal: RunProposal, brainBelowRecommended?: boolean) => ReturnType<typeof proposeConfiguredRun>, observe?: BrainPlanObserver, starting = false) {
+  propose?: (proposal: RunProposal, brainBelowRecommended?: boolean) => ReturnType<typeof proposeConfiguredRun>, observe?: BrainPlanObserver, starting = false, beforePlanning?: () => Promise<void>) {
   let scoped: Awaited<ReturnType<typeof loadConfiguredScopeContext>> | undefined;
   try {
     const parsed = brainPlanCommandInputSchema.safeParse(input);
@@ -59,6 +61,7 @@ async function plan(root: string, input: BrainPlanCommand, options: ConfigLoadOp
       const waiting = await preflightConfiguredRunIntent(root, input, options);
       if (waiting) return waiting;
     }
+    await beforePlanning?.();
     await loadComposedConfig(root, options);
     const context = scoped = await loadConfiguredScopeContext(root, input.scopeId, options, 'write');
     const readBudget = configuredBrainBudget(root, options);

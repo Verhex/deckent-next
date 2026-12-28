@@ -6,6 +6,7 @@ import { git, TARGET } from '../support/delivery-queue-fixture.js';
 import { BEAT, closeJobs, job, SCOPE, stateModelEvidence, until } from '../support/work-permit-job.js';
 
 // BeUser permit walk round 2 (2026-12-26): a part built on another one, and a job that did not finish. Same fixture and stand-ins as work-permit-terminal-e2e.
+vi.mock('#platform/index.js', async original => (await import('../support/service-build.js')).withServiceBuild(original as () => Promise<object>));
 vi.mock('#adapters/index.js', async original => (await import('../support/container-coding-worker.js')).withContainerCodingWorker(original as () => Promise<object>));
 beforeAll(stateModelEvidence); afterEach(closeJobs, 60_000);
 

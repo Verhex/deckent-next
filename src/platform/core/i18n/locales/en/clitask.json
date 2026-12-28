@@ -175,6 +175,7 @@
   "cli.permit.draw.no": "No, keep asking me",
   "cli.permit.draw.done": "The limit is drawn. `deckent permit status` shows what was used.",
   "cli.permit.unchanged": "Nothing was changed.",
+  "cli.permit.status.otherService": "The running deckent service is not the same build as this program, or its build could not be read. Whatever is written below, that service may still start and deliver jobs under earlier permits without asking you. From this program, automatic starts and deliveries are stopped. Restart the service: deckent runtime restart",
   "cli.permit.status.none": "No start limit has been drawn in scope {scope}: every job asks.",
   "cli.permit.status.off": "Starting inside a limit is turned off (approvals.startPermit): every job asks, whatever is written below.",
   "cli.permit.status.active": "Start limit in scope {scope}: active, drawn by {person}",

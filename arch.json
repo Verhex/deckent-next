@@ -1313,7 +1313,8 @@
         "src/surfaces/core/terminal-delivery",
         "src/surfaces/core/effect-confirmation",
         "src/surfaces/core/delivery-summary",
-        "src/domain/core/model-activation"
+        "src/domain/core/model-activation",
+        "src/platform/core/host"
       ],
       "plan": "SURFACES",
       "ink": false

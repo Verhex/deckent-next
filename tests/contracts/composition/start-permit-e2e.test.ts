@@ -15,10 +15,12 @@ import { attemptActions, criterion, exec, git, principals, TARGET } from '../sup
 import { openConfiguredAttemptStore } from '../support/configured-open.js';
 import { livePty } from '../support/live-pty.js';
 import { worker } from '../support/container-coding-worker.js';
+import { OTHER_BUILD, service } from '../support/service-build.js';
 import { BEAT, closeJobs, job, SCOPE, stateModelEvidence, until } from '../support/work-permit-job.js';
 
 // Owner 375 end to end: the built CLI on the person's own terminal, the real service, its socket peer, policy, approvals and Docker worker. The coding template
 // compiles to a container command instead of a provider's CLI, as in the job permit's own walk.
+vi.mock('#platform/index.js', async original => (await import('../support/service-build.js')).withServiceBuild(original as () => Promise<object>));
 vi.mock('#adapters/index.js', async original => (await import('../support/container-coding-worker.js')).withContainerCodingWorker(original as () => Promise<object>));
 beforeAll(stateModelEvidence); const clients: Client[] = [], spies: { mockRestore(): void }[] = [];
 afterEach(async () => { for (const spy of spies.splice(0)) spy.mockRestore(); worker.workMs = 0; await Promise.all(clients.splice(0).map(client => client.close())); await closeJobs(); }, 60_000);
@@ -61,6 +63,16 @@ describe.skipIf(process.platform !== 'linux' || !process.env['DECKENT_TEST_DOCKE
     const yes = { attest: async () => true }, first = (await inspectConfiguredStartPermit(f.project, SCOPE, f.options)).status!.permit, again = f.command(...DRAW); await again.shows('Let jobs start without asking you'); await again.type('y'); await again.shows('The limit is drawn.');
     await expect(withdrawConfiguredStartPermit(f.project, { scopeId: SCOPE, shown: first }, f.options, yes)).rejects.toMatchObject({ code: 'APPROVAL_STALE' });
     const second = (await inspectConfiguredStartPermit(f.project, SCOPE, f.options)).status!; expect(second).toMatchObject({ state: 'active', started: 0 }); expect(await withdrawConfiguredStartPermit(f.project, { scopeId: SCOPE, shown: second.permit }, f.options, yes)).toEqual([]);
+  });
+
+  it.each([['of another build', OTHER_BUILD], ['that names no build', null]] as const)('a service %s is given no proposal it could start without a card, and permit status says what it may still do; a renewed one starts the job as before', async (_name, build) => {
+    service.build = build; const f = await installation(), draw = f.command(...DRAW); await draw.shows('Let jobs start without asking you'); await draw.type('y'); await draw.shows('The limit is drawn.'); const stop = await f.start();
+    const answer = await f.call(f.proposal(1)); expect(answer.isError, JSON.stringify(answer)).toBe(true); expect(JSON.stringify(answer)).toContain('RUNTIME_SERVICE_BUILD_MISMATCH');
+    const { id, issuer, subject } = readLocalOsIdentity(), path = join(f.project, 'own.json'); await writeFile(path, JSON.stringify(f.proposal(2, { proposer: { id, issuer, subject } }))); await f.command('run', 'propose', '--proposal', path).shows('not the same build');
+    for (const runId of ['m1', 'm2']) { expect(await f.run(runId)).toBeNull(); expect(await inspectRunProposal(f.project, { schemaVersion: 1, scopeId: SCOPE, runId, commandId: runId.replace('m', 'mcp-') }, f.options)).toBeNull(); }
+    const status = f.command('permit', 'status', '--scope', SCOPE); await status.shows('that service may still start and deliver jobs'); await status.shows('active, drawn by'); const json = f.command('permit', 'status', '--scope', SCOPE, '--json'); await json.shows('"mayUseEarlierPermits":true');
+    await stop(); service.build = undefined; await f.start(); expect((await f.propose(1)).proposal.status).toBe('accepted');
+    const after = f.command('permit', 'status', '--scope', SCOPE); await after.shows('active, drawn by'); expect(after.output()).not.toContain('not the same build');
   });
 
   it('open jobs are stopped safely when the limit is taken back, and the named one is kept', async () => {

@@ -36,7 +36,11 @@ import { loadConfiguredScopeContext } from '#composition/core/scoped-request/ind
 import type { PlanServiceRun } from '#composition/core/agent-turn/index.js';
 import { personEnv } from '../support/person-env.js';
 import { terminalApplication, terminalProgram, terminalRequest } from '../support/approval-terminal.js';
-import { RUNTIME_SERVICE_SCHEMA_VERSION, FIRST_RUN_TOOL_NAMES, aiProposalRequester, sealApproval, RunSessionRegistry, RuntimeServiceLifecycle, type RunPlanningResult, type RunSessionIdentity, type RunSessionPin } from '#engine/index.js';
+import { BrainPlanApplication, RUNTIME_SERVICE_SCHEMA_VERSION, FIRST_RUN_TOOL_NAMES, aiProposalRequester, sealApproval, RunSessionRegistry, RuntimeServiceLifecycle, type RunPlanningResult, type RunSessionIdentity, type RunSessionPin } from '#engine/index.js';
+/** The build this test's program names; null: the source it runs from, like the service in this process. */
+const program = vi.hoisted(() => ({ build: null as string | null }));
+vi.mock('#platform/index.js', async original => { const actual = await original<typeof import('#platform/index.js')>();
+  return { ...actual, readRunningBuild: () => program.build === null ? actual.readRunningBuild() : { sourceTreeSha256: program.build, sourceCommit: null } }; });
 
 // L1 MCP-CORE item 5 (owner 2026-10-07): the model may only PROPOSE an MCP server. The proposal opens its own approval window in every mode —
 // standart, full-auto and a full-access turn alike — and nothing is written without the person's yes; a yes adds the server to the project's
@@ -720,6 +724,10 @@ it.skipIf(process.platform !== 'linux')('PERMIT-YES: a job planned with plan_run
   const current = config(f) as { service: Record<string, unknown> }; await f.service.stop(); await f.service.done; // a planning answer is larger than this fixture's service page
   writeFileSync(join(f.project, '.deckent/config.json'), JSON.stringify({ ...current, service: { ...current.service, responseMaxBytes: 1_048_576 } })); clearConfigCache();
   restartedServices.push(await startConfiguredRuntimeService(f.project, { onPage() {}, onError() {} }, { env: f.env }));
+  // A service of another build is given no plan: refused before the Brain is asked.
+  const calls = vi.spyOn(BrainPlanApplication.prototype, 'plan'); program.build = 'a'.repeat(64);
+  try { await expect(withMcpPrincipal(() => planRuntimeRun(f.project, { schemaVersion: 1, scopeId: 'scope', commandId: 'other-build', intent: 'add a third line to notes.txt' }, { env: f.env }))).rejects.toMatchObject({ code: 'RUNTIME_SERVICE_BUILD_MISMATCH' }); expect(calls).not.toHaveBeenCalled(); }
+  finally { program.build = null; calls.mockRestore(); }
   const planned = await withMcpPrincipal(() => planRuntimeRun(f.project, { schemaVersion: 1, scopeId: 'scope', commandId: 'planned', intent: 'add a third line to notes.txt' }, { env: f.env }));
   expect(planned).toMatchObject({ run: null, proposal: { status: 'pending', reason: 'RUN_APPROVAL_REQUIRED', proposal: { source: { kind: 'model' } } } }); if (!('proposal' in planned)) throw Error('FIXTURE_PLAN');
   const decided = (await terminalRequest(f, 'decideApproval', { schemaVersion: 1, scopeId: 'scope', approvalId: planned.proposal.approval!.approvalId, commandId: 'yes', expectedRevision: 0, decision: 'allow', reason: 'go' })).response;
