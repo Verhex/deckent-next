@@ -720,7 +720,7 @@
   "error.MODEL_INVOCATION_ALLOCATION_CONFLICT": "Çağrı tahsisinin tavanları kalıcı kaydıyla çelişiyor.",
   "error.MODEL_INVOCATION_RESULT_LIMIT": "Çağrının tam sonucu bu yüzeyin yapılandırılmış kapasitesini aşıyor. Mevcut çağrı yeniden gönderilmez.",
   "error.MODEL_INVOCATION_DELIVERY_UNAVAILABLE": "Çağrı adapter'ı bu yüzey için sınırlı bir sonuç boyutu belirleyemiyor.",
-  "error.MODEL_INVOCATION_QUOTA_EXHAUSTED": "Açık çağrı sayısı tahsisi tükendi.",
+  "error.MODEL_INVOCATION_QUOTA_EXHAUSTED": "Bu model bağlantısı, ömür boyu çağrı sınırının izin verdiği tüm çağrıları kullandı, bu yüzden bu çağrı başlamadı. Sınır, model bağlantısının bir ayarıdır ve bir kişi bunu yükseltebilir.",
   "error.MODEL_INVOCATION_CAPACITY_EXHAUSTED": "Model çağrısı için yer ayrılamadı. Süren işler ve sohbetler kapasite kullanıyor olabilir. İşleri terminalde /runs ile görebilirsiniz.",
   "error.OPENAI_CHAT_DEFINITION_INVALID": "Native HTTP tanımı desteklenmiyor veya geçersiz.",
   "error.OPENAI_CHAT_REQUEST_INVALID": "Native metin isteğinde desteklenmeyen veya geçersiz alanlar var.",
