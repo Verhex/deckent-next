@@ -44,6 +44,7 @@ import { shortId } from '#platform/index.js';
 import { QueuedLines, useTurnSteer, type QueueLabels, type QueueReason } from './workline-queue.js';
 
 export interface WorklineLabels extends WorklineActionLabels {
+  readonly continuation?: Readonly<{ title: string; detail: string; unknown: string; prompt: string; request: string; waiting: string }>;
   readonly banner: string;
   readonly prompt: string;
   readonly statusReady: string;
@@ -131,6 +132,7 @@ export interface WorklineProps {
   readonly ledger?: WorklineLedgerPorts;
   readonly pollMs?: number;
   /** Streamed form of the governed turn (S-STREAM); when present it replaces `completeTurn` for chat. */
+  readonly reconnectChat?: (signal: AbortSignal, requested: () => boolean) => Promise<string>;
   readonly streamTurn?: WorklineStreamTurn;
   /** PRE-8: the first-use card of a main-vault key without a grant in this project (streamed turns; absent: the typed refusal only). */
   readonly secretGrant?: SecretGrantCardPort;
@@ -463,7 +465,8 @@ export function WorklineApp(props: WorklineProps) {
   const submitRef = useRef<(text: string, mentions: readonly string[], entry: ComposerHistoryEntry) => void>(() => undefined);
   const turnSteer = useTurnSteer({ labels: labels.queue, push, errorText, submit: (text, mentions, entry) => submitRef.current(text, mentions, entry),
     restore: text => setDraft(last => ({ seq: (last?.seq ?? 0) + 1, entry: { text, pastes: [] } })), joined: text => push([chat('user', text)]) });
-  const runTurn = useCallback(async (text: string, mentioned: readonly string[], execution: LocalExecution) => {
+  const interrupted = useRef<{ id: string; history: readonly AgentChatMessage[]; uncertain: boolean } | null>(null);
+  const runTurn = useCallback(async (text: string, mentioned: readonly string[], execution: LocalExecution, continuation = false) => {
     push([chat('user', text)]); setChatting(true);
     const startedAtMs = Date.now();
     const signal = execution.signal;
@@ -489,8 +492,8 @@ export function WorklineApp(props: WorklineProps) {
           ?? (props.model && props.provider ? { model: props.model, provider: props.provider } : undefined);
         // Forward the session and reasoning choices with the composition's generated binding callback.
         // PRE-8: a turn refused by its local preflight (never bound to the service) may start once more after the first-use grant card.
-        let bound = false;
-        const start = () => props.streamTurn!(wireAgentHistory(messages), signal, { ...(reasoning.current.current ? {} : { reasoning: 'off' as const }), sessionId: execution.input.context.sessionId,
+        let bound = false, resume: { uncertain: boolean } | undefined;
+        const start = () => props.streamTurn!(wireAgentHistory(messages), signal, { ...(continuation ? { continuation: true as const } : {}), ...(reasoning.current.current ? {} : { reasoning: 'off' as const }), sessionId: execution.input.context.sessionId,
           onTurnBound: (binding, steer) => { bound = true; stream.onTurnBound(binding); turnSteer.bind(steer ?? null); }, ...(mode.fullAccess.current ? { fullAccess: true as const } : {}), ...pinnedFor(execution.input.context.sessionId) });
         // While the card waits the turn waits for the person, not the model: the open tail is hidden and comes back for the restarted turn.
         const position = labels.work?.window.position ?? '{from}-{to}/{total}', ask = (question: SecretGrantQuestion, cancel: AbortSignal) => {
@@ -514,6 +517,7 @@ export function WorklineApp(props: WorklineProps) {
             delta = { ...plan, plan: true, preview: line ? `${delta.preview}\n${line}` : delta.preview };
           }
           if (delta.kind === 'text') answer += delta.text; if (delta.kind === 'done' && delta.note) noted = true;
+          if (delta.kind === 'done') resume = delta.interruption;
           if (delta.kind === 'message') appended.push(delta.message);
           session.noteContext(delta); if (delta.kind === 'usage') { const id = execution.input.context.sessionId;
             usages.current.set(id, addSessionUsage(usages.current.get(id) ?? EMPTY_SESSION_USAGE, { ...delta, identity: turnIdentity })); }
@@ -534,6 +538,12 @@ export function WorklineApp(props: WorklineProps) {
         const next = appended.length ? appended : answer ? [{ role: 'assistant' as const, content: answer, toolCalls: [] }] : [];
         history.current = next.length || base !== messages ? agentHistory(base[0]!, [...base, ...next]) : messages;
         push(await session.save(history.current));
+        // A fresh panel input retires the old turn binding and any orphaned approval before the question opens.
+        if (resume && labels.continuation && !signal.aborted) {
+          const id = `continue-${++inputSequence.current}`;
+          interrupted.current = { id, history: history.current, uncertain: resume.uncertain };
+          panel.controller.send({ kind: 'submit', context: execution.input.context, inputId: id, text: labels.continuation.request });
+        }
         if (admitted.length && ledger) await handOff((await Promise.all(admitted.map(runId => ledger.inspectRun(runId).catch(() => null)))).filter((run): run is AdmittedRun => run !== null), execution);
         if (props.secretGrant && props.mcpGrants && noted) for (const message of await offerMcpGrants(props.mcpGrants.keys, props.secretGrant, question => askGrantWindow(slot, position, question, signal), offeredGrants.current, props.mcpGrants.given)) push([notice('info', message)]);
       } else {
@@ -549,7 +559,7 @@ export function WorklineApp(props: WorklineProps) {
       history.current = (next === 'start-service' && props.startService) || waitsForModel ? messages.slice(0, attachments ? -2 : -1) : messages; // D11-M2: the resent line (and its attachment) is added once, by its own turn
       // Owner 2026-11-02: keep the unsent draft and name /provider without opening a card.
       if (waitsForModel) { push([notice('info', props.onboarding!.modelDraft)]); setDraft(last => ({ seq: (last?.seq ?? 0) + 1, entry: { text, pastes: [] } })); return; }
-      if (next === 'start-service' && props.startService && !signal.aborted && !serviceStarted.current) { serviceStarted.current = true; // BeUser M-09: absent (nothing reached it) → start it as at open, send the line again as a new turn
+      if (!continuation && next === 'start-service' && props.startService && !signal.aborted && !serviceStarted.current) { serviceStarted.current = true; // BeUser M-09: absent (nothing reached it) → start it as at open, send the line again as a new turn
         const line = await props.startService().catch((failure: unknown) => { push([notice('error', errorText(error)), notice('error', errorText(failure))]); return null; });
         if (line) { push([notice('info', line)]); panel.controller.send({ kind: 'submit', context: panel.controller.snapshot().context, inputId: `input-${++inputSequence.current}`, text, mentions: mentioned }); return; } throw error; }
       push([notice('error', errorText(error)), ...await capacityHolders(refused, signal)]);
@@ -857,6 +867,32 @@ export function WorklineApp(props: WorklineProps) {
   execute.current = async execution => {
     queuedListOpening.current = execution.openedByQueue === true;
     executionTiming.current = currentTiming();
+    if (execution.input.inputId.startsWith('continue-')) {
+      const saved = interrupted.current, words = labels.continuation;
+      if (!saved || saved.id !== execution.input.inputId || !words) return;
+      interrupted.current = null;
+      if (history.current !== saved.history) return;
+      const close = new AbortController(), signal = AbortSignal.any([execution.signal, close.signal]);
+      let requested = false;
+      const connect = () => props.reconnectChat?.(signal, () => requested).then(line => {
+        if (!signal.aborted) push([notice('info', line)]);
+        return true;
+      });
+      const watching = connect()?.catch(() => false);
+      try {
+        const choice = await panel.pick(execution, { kind: 'window', title: words.title, confirm: true, hints: words.prompt,
+          body: [...(saved.uncertain ? [words.unknown] : []), words.detail] }, ['allow', 'deny']);
+        if (choice !== 'allow' || signal.aborted) return;
+        requested = true;
+        if (watching) {
+          push([notice('info', words.waiting)]);
+          if (!await watching && !signal.aborted) await connect();
+        }
+      } catch (error) { if (!signal.aborted) push([notice('error', errorText(error))]); return; }
+      finally { close.abort(); }
+      if (!execution.signal.aborted) await runTurn(words.request, [], execution, true);
+      return;
+    }
     const action = taskActions.current.get(execution.input.inputId), approvalId = approvalOpens.current.get(execution.input.inputId);
     taskActions.current.delete(execution.input.inputId); approvalOpens.current.delete(execution.input.inputId);
     const reopened = resultReopens.current.get(execution.input.inputId); resultReopens.current.delete(execution.input.inputId);

@@ -81,14 +81,11 @@ export class RuntimeServiceLifecycle {
     }
   }
   private startAdmitted<T>(operation: () => Promise<T> | T, workClass: RuntimeServiceWorkClass): Promise<T> {
-    const result = Promise.resolve().then(operation);
-    return this.track(result, true, workClass === 'execution');
+    return this.track(Promise.resolve().then(operation), true, workClass === 'execution');
   }
   private start<T>(operation: () => Promise<T> | T, workClass: RuntimeServiceWorkClass): Promise<T> {
-    this.requests++;
-    if (workClass === 'execution') this.executions++;
-    const result = Promise.resolve().then(operation);
-    return this.track(result, true, workClass === 'execution');
+    this.requests++; if (workClass === 'execution') this.executions++;
+    return this.startAdmitted(operation, workClass);
   }
   /** Internal Run turns are bounded by the runtime's Run/attempt concurrency. Reserved attempts wait for
    * a shared execution slot; transport requests retain their independent refusal/capacity contract. */
@@ -115,12 +112,16 @@ export class RuntimeServiceLifecycle {
     this.active.add(tracked);
     return result;
   }
+  /** Freeze admission before a graceful turn drain. Capacity released meanwhile must never start a queued request. */
+  stopAdmission(): void {
+    this.accepting = false;
+    for (const waiting of this.admissionQueue.splice(0)) waiting.reject(new RuntimeServiceLifecycleError('RUNTIME_SERVICE_STOPPING'));
+  }
   stop(graceMilliseconds: number, finalize: () => void | Promise<void> = () => undefined): Promise<RuntimeServiceDrainResult> {
     if (this.stopping) return this.stopping;
     try { positiveSafeInteger.parse(graceMilliseconds); }
     catch { throw new RuntimeServiceLifecycleError('RUNTIME_SERVICE_OPTIONS'); }
-    this.accepting = false;
-    for (const waiting of this.admissionQueue.splice(0)) waiting.reject(new RuntimeServiceLifecycleError('RUNTIME_SERVICE_STOPPING'));
+    this.stopAdmission();
     let recoveryPending = true;
     const recovery = Promise.resolve().then(this.stopRecovery).then(() => { recoveryPending = false; }, () => {
       recoveryPending = false; throw new RuntimeServiceLifecycleError('RUNTIME_SERVICE_RECOVERY_FAILED');
@@ -134,8 +135,7 @@ export class RuntimeServiceLifecycle {
     // Retaining a rejecting completion promise must not require every stop() caller to also observe whenSettled().
     // This consumes only the derived branch; whenSettled() preserves the original rejection for lifecycle owners.
     void this.settled.catch(() => undefined);
-    const work = this.drain(graceMilliseconds, this.settled, () => recoveryPending); this.stopping = work;
-    return work;
+    return this.stopping = this.drain(graceMilliseconds, this.settled, () => recoveryPending);
   }
   whenSettled(): Promise<void> {
     if (!this.settled) throw new RuntimeServiceLifecycleError('RUNTIME_SERVICE_NOT_STOPPING');

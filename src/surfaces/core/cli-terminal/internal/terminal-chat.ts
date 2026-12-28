@@ -37,7 +37,7 @@ export type TerminalChatTurnHandler = (
  */
 export type TerminalChatStreamHandler = (
   root: string,
-  input: Readonly<{ scopeId: string; messages: readonly AgentChatMessage[]; reasoning?: 'off'; sessionId?: string; fullAccess?: true; reference?: ModelReference;
+  input: Readonly<{ scopeId: string; messages: readonly AgentChatMessage[]; continuation?: true; reasoning?: 'off'; sessionId?: string; fullAccess?: true; reference?: ModelReference;
     language?: Locale; onTurnBound?: (binding: PanelTurnBinding) => void }>,
   options: ConfigLoadOptions,
   signal?: AbortSignal,

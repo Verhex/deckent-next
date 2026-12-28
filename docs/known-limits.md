@@ -2025,8 +2025,17 @@ in the policy file, as in every other audit record; do not put private text in r
   approval rule, does not continue after the upgrade:** resubmitting it parks it (`APPROVAL_CONFLICT`). *Workaround:* start a new
   /do; the task approval is then asked once, just before the task runs. Installations without a `task` rule in their policy are not
   affected.
+- **Service shutdown during chat.** On planned shutdown or SIGTERM, the service refuses new turns and waits up to
+  `service.shutdownGraceMs` for active turns and tools. It interrupts remaining turns at that deadline. Cleanup has its own
+  wait of the same length. After a crash the terminal may only know that the connection was lost. The open terminal keeps
+  received text and tool results in the conversation. Disk persistence depends on `terminal.persistHistory` and the usual
+  session limits. Undelivered output cannot be recovered. The terminal reconnects when the service returns.
+  Press **y** to continue the answer without running tools. If an effect is unknown, check the target system first.
+  Enter, n or Esc declines. Start the service yourself if autostart is off. Continuation requires the same build to prevent
+  older services from running tools. After an upgrade, open the saved conversation with `/resume` in the updated terminal.
+  A regular message can use tools again.
 - **`runtime restart` waits for running work, but not without limit.** It starts the new service only after the old one has ended, for at most
-  `service.shutdownGraceMs` plus `terminal.serviceStartTimeoutMs` (30 + 20 s by default; read from the current settings, while the old service
+  `2 × service.shutdownGraceMs + terminal.serviceStartTimeoutMs` (60 + 20 s by default, read from the current settings, while the old service
   keeps the grace it started with). When that runs out no service is started and the message says so. While the old service is still
   stopping, a new terminal or `run create` does not wait this way and can report that the service could not be started. In the terminal,
   Ctrl+C after confirming `/service-restart` does not end the wait: the restart goes on in the background. *Workaround:* run

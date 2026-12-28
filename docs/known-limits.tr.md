@@ -2010,8 +2010,16 @@ denetim kayıtlarında olduğu gibi politika dosyasında yazıldığı biçimde 
 - **Bu sürümden önce onay bekleyen ve yalnız görev düzeyindeki bir onay kuralı yüzünden bekleyen bir /do planı yükseltmeden sonra
   devam etmez:** yeniden gönderilince park edilir (`APPROVAL_CONFLICT`). *Yol:* yeni bir /do başlatın; görev onayı bu kez görev
   çalışmadan hemen önce bir kez sorulur. Politikasında `task` kuralı olmayan kurulumlar etkilenmez.
+- **Sohbet sırasında servis kapanırsa.** Planlı kapanışta ve SIGTERM alındığında servis yeni tur almaz. Açık tur ve araçlar için
+  `service.shutdownGraceMs` kadar bekler. Süre dolduğunda turu keser. Temizlik için aynı süre sınırı ayrıca uygulanır.
+  Çöküşte terminal yalnızca bağlantının kesildiğini biliyor olabilir. Açık terminal, kendisine ulaşmış metni ve araç sonuçlarını
+  konuşmada tutar. Disk kaydı `terminal.persistHistory` ayarına ve mevcut kayıt sınırlarına bağlıdır. Ulaşmayan yanıt kurtarılamaz.
+  Terminal geri dönen servise bağlanır. **y** yanıtı araç çalıştırmadan sürdürür. Tamamlanmamış işlemin etkisi bilinmiyorsa
+  önce hedef sistemde kontrol edin. Enter, n veya Esc sürdürmez. Otomatik başlatma kapalıysa servisi kendiniz başlatın.
+  Eski servisin araç çalıştırmasını önlemek için sürdürme aynı derlemeyi gerektirir. Sürüm değiştiyse güncel terminalde
+  `/resume` ile kayıtlı konuşmayı açın. Yeni bir normal iletide araçlar tekrar kullanılabilir.
 - **`runtime restart` süren işi bekler, ama sınırsız değil.** Yeni servisi yalnız eskisi bittikten sonra başlatır; en çok
-  `service.shutdownGraceMs` ile `terminal.serviceStartTimeoutMs` toplamı kadar bekler (varsayılan 30 + 20 sn; güncel ayardan okunur, eski servis
+  `2 × service.shutdownGraceMs + terminal.serviceStartTimeoutMs` kadar bekler (varsayılan 60 + 20 sn, güncel ayardan okunur, eski servis
   ise başladığı andaki süreyi kullanır). Süre dolarsa servis başlatılmaz ve ileti bunu söyler. Eski servis kapanırken açılan yeni bir terminal
   ya da `run create` böyle beklemez; servisin başlatılamadığını bildirebilir. Terminalde `/service-restart` onaylandıktan
   sonra Ctrl+C beklemeyi kesmez; yeniden başlatma arka planda sürer. *Yol:* `deckent runtime restart` komutunu yeniden

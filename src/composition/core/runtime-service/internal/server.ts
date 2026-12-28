@@ -134,7 +134,8 @@ async function startUnderCustody(projectRoot: string, observer: ConfiguredRuntim
   const targetQueue = await createTargetQueueHost(projectRoot, instanceId, options); for (const error of await targetQueue.recover()) await reportQueryError(queryFailure(error), async () => getConfigKnownSecrets(config), observer.onQueryFailure);
   /* The send owner names this instance and the custody it holds: only a later start holding that custody proves its open calls ended. */ const modelHost = { ownerId: runtimeServiceModelOwnerId(guard.custodyId, instanceId), controllers: new ModelInvocationControllers(config.service.maxConcurrentExecutions),
     ...(ports.modelInvocationClock ? { clock: ports.modelInvocationClock } : {}) };
-  /* Service stop cancels running turns (they close as cancelled, not interrupted). */ const turnStop = new AbortController();
+  const turns = new Set<Promise<unknown>>();
+  const turnStop = new AbortController();
   const chatTurnHost = createRuntimeChatTurnHost(modelHost, turnStop.signal, scratchActivity, ports.fetchTransport, ports.shellSandboxes, config.mcp.maxServers,
     createConfiguredNativeChatRuntime(projectRoot, options),
     ports.planWork ? (...args) => withRunProgressionSession(runSession, () => ports.planWork!(...args)) : undefined,
@@ -157,7 +158,7 @@ async function startUnderCustody(projectRoot: string, observer: ConfiguredRuntim
   /* WORKER-AUTO-REFRESH: the background refresh started below; a stop waits for it (its build is ended by the controller's signal) so no refresh write lands after this service released its custody. */ let toolchainRefresh: Promise<void> = Promise.resolve();
   let backupSchedule: Promise<void> = Promise.resolve(), auditSchedule: Promise<void> = Promise.resolve(), queueSchedule: Promise<void> = Promise.resolve();
   const lifecycle = new RuntimeServiceLifecycle({ maxConcurrentRequests: config.service.maxConcurrentRequests, maxConcurrentExecutions: config.service.maxConcurrentExecutions, admissionWaitMs: config.service.admissionWaitMs }, () => {
-    /* A scratch removal in flight, every MCP server the turns started (stdin closed, then SIGTERM/SIGKILL) and a toolchain refresh in flight end before the endpoint and ledger custody are released (finalize runs after this settles). */ controller.abort(); turnStop.abort();
+    /* A scratch removal in flight, every MCP server the turns started (stdin closed, then SIGTERM/SIGKILL) and a toolchain refresh in flight end before the endpoint and ledger custody are released (finalize runs after this settles). */ turnStop.abort();
     return Promise.allSettled([recovery, scratchActivity.close(), chatTurnHost.mcp.close(), toolchainRefresh, backupSchedule, auditSchedule, queueSchedule]).then(([settled]) => { closeAnchor(anchor); if (settled.status === 'rejected') throw settled.reason; });
   }, {
     async wait(milliseconds, signal) { try { await wait(milliseconds, undefined, { signal }); } catch (error) { if (!signal.aborted) throw error; } },
@@ -212,7 +213,7 @@ async function startUnderCustody(projectRoot: string, observer: ConfiguredRuntim
         : request.operation === 'invokeModel' || request.operation === 'invokeModelStream' || request.operation === 'inspectModelInvocation' || request.operation === 'purgeModelInvocationContent' || request.operation === 'cancelModelInvocation'
           ? executeConfiguredRuntimeModelOperation(projectRoot, admitted, peer, config.service.responseMaxBytes, selected, modelHost, stream)
           : request.operation === 'chatTurn' || request.operation === 'cancelChatTurn' || request.operation === 'steerChatTurn'
-          ? executeConfiguredRuntimeChatTurnOperation(projectRoot, admitted, peer, config.service.responseMaxBytes, selected, chatTurnHost, turn)
+          ? executeConfiguredRuntimeChatTurnOperation(projectRoot, admitted, peer, config.service.responseMaxBytes, selected, chatTurnHost, turn, turns)
           : request.operation === 'findWorkspaceFiles' || request.operation === 'attachWorkspaceFile' || isRuntimeServiceScratchOperation(request.operation)
           ? executeConfiguredRuntimeWorkspaceFileOperation(projectRoot, admitted, peer, config.service.responseMaxBytes, selected, workspaceFiles, turnStop.signal)
           : isRuntimeServiceEffectOperation(request.operation)
@@ -243,10 +244,15 @@ async function startUnderCustody(projectRoot: string, observer: ConfiguredRuntim
   void done.catch(() => undefined);
   let stopping: Promise<RuntimeServiceDrainResult> | null = null;
   let transportFailure: ReturnType<typeof queryFailure> | null = null;
-  const stop = () => {
-    if (stopping) return stopping;
+  const drain = async () => {
+    // Keep the turn socket and its tools alive. Other callers still get the typed STOPPING refusal.
+    if (turns.size && !transportFailure) {
+      const timer = new AbortController();
+      try { await Promise.race([Promise.allSettled(turns), wait(config.service.shutdownGraceMs, undefined, { signal: timer.signal })]); }
+      finally { timer.abort(); }
+    }
     server.stopAccepting();
-    stopping = lifecycle.stop(config.service.shutdownGraceMs, () => server.dispose()).then(result => {
+    const outcome = lifecycle.stop(config.service.shutdownGraceMs, () => server.dispose()).then(result => {
       /* Drop transport clients at the same deadline without aborting their admitted worker operations. */ if (result.state === 'incomplete') {
         server.disconnectClients();
         /* Fatal transport has no signal caller to observe stop()'s deadline result. Release the foreground host with an honest incomplete outcome, not an unbounded done wait. */ if (transportFailure) rejectDone(queryFailure(ErrorRegistry.createError('RUNTIME_SERVICE_SHUTDOWN_INCOMPLETE')));
@@ -256,7 +262,13 @@ async function startUnderCustody(projectRoot: string, observer: ConfiguredRuntim
     /* Finalization shares the grace deadline. The guard remains until admitted work and recovery settle; `settled` reports that end on every outcome. */ const finished = lifecycle.whenSettled(); void finished.catch(() => undefined).then(() => Promise.allSettled([...remoteShutdowns.values(), ...reports])).then(() => resolveSettled());
     void finished.then(async () => { await Promise.all([...remoteShutdowns.values(), ...reports]); if (transportFailure) throw transportFailure; resolveDone(); })
       .catch(error => rejectDone(queryFailure(error)));
-    return stopping;
+    return outcome;
+  };
+  const stop = () => {
+    lifecycle.stopAdmission();
+    controller.abort();
+    // A request may already own its slot with its start microtask still pending.
+    return stopping ??= Promise.resolve().then(drain);
   };
   const finishRemoteShutdown = (admission: ShutdownAdmission) => {
     if (!shutdown || remoteShutdowns.has(admission.command.commandId)) return;

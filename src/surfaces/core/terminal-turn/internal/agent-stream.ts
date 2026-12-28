@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import type { AgentToolClass, AgentTurnMessage, AgentTurnStreamEvent, ChatTurnCancellation, ChatTurnCommand, ChatTurnNotice, ChatTurnResult, ChatTurnSteer, ChatTurnSteerResult, ModelReference } from '#domain/index.js';
+import { CHAT_CONTINUATION_PREFIX, CHAT_STOP_NOTE, type AgentToolClass, type AgentTurnMessage, type AgentTurnStreamEvent, type ChatTurnCancellation, type ChatTurnCommand, type ChatTurnNotice, type ChatTurnResult, type ChatTurnSteer, type ChatTurnSteerResult, type ModelReference } from '#domain/index.js';
 import { turnReasonText, createAgentCompactionGuard, type AgentTurnAdmission } from '#engine/index.js';
-import { optionalField, ErrorRegistry, type ConfigLoadOptions } from '#platform/index.js';
+import { t, resolveLocale, isCodedError, DeckentError, optionalField, ErrorRegistry, type ConfigLoadOptions } from '#platform/index.js';
 import type { PanelTurnBinding, TurnDelta, TurnSteer } from '#surfaces/core/terminal-kit/index.js';
 import { terminalCompactionExpected } from './turn-phase.js';
 
@@ -30,6 +30,8 @@ export interface TerminalAgentTurnInput {
   readonly messages: readonly AgentTurnMessage[];
   readonly options: ConfigLoadOptions;
   readonly signal?: AbortSignal;
+  /** A new, tool-free request after a lost connection. */
+  readonly continuation?: true;
   /** `/reasoning off` (protocol v16): the turn asks the service to run every round without model thinking; absent otherwise. */
   readonly reasoning?: 'off';
   /** The terminal conversation (protocol v16, SCR-A): the service keeps its scratch area across the conversation's turns. */
@@ -52,7 +54,7 @@ export async function* streamTerminalAgentTurn(input: TerminalAgentTurnInput, po
   input.signal?.throwIfAborted();
   await ports.credential?.(input.projectRoot, input.options, input.reference, input.scopeId);
   input.signal?.throwIfAborted();
-  const command: ChatTurnCommand = { schemaVersion: 1, scopeId: input.scopeId, turnId: randomUUID(), messages: [...input.messages],
+  const command: ChatTurnCommand = { schemaVersion: 1, scopeId: input.scopeId, turnId: (input.continuation ? CHAT_CONTINUATION_PREFIX : '') + randomUUID(), messages: [...input.messages],
     ...(input.reasoning === 'off' ? { reasoning: 'off' as const } : {}), ...(input.sessionId ? { sessionId: input.sessionId } : {}),
     ...(input.fullAccess === true ? { fullAccess: true as const } : {}), ...(input.reference ? { reference: { ...input.reference } } : {}),
     ...optionalField('language', input.language) };
@@ -68,9 +70,23 @@ export async function* streamTerminalAgentTurn(input: TerminalAgentTurnInput, po
   let round = 0, compactedRound = 0;
   const compactionGuard = createAgentCompactionGuard(history);
   const notify = () => { const resume = wake; wake = null; resume?.(); };
+  // A native round can interleave text and tools. Keep text until its own assistant message confirms it.
+  let pendingText = '', uncertain = false;
+  const missing = new Map<string, string>(), running = new Set<string>();
   const onEvent = (event: AgentTurnStreamEvent) => {
-    if (event.kind === 'text') { roundText += event.text; turnText += event.text; }
-    if (event.kind === 'tool.started') { roundText = ''; targets.set(event.callId, event.target); names.set(event.callId, event.name); }
+    if (event.kind === 'text') { pendingText += event.text; roundText += event.text; turnText += event.text; }
+    if (event.kind === 'message') {
+      const message = event.message;
+      if (message.role === 'assistant') {
+        if (message.content) pendingText = '';
+        for (const call of message.toolCalls) missing.set(call.id, call.name);
+      } else if (message.role === 'tool') missing.delete(message.toolCallId);
+    }
+    if (event.kind === 'tool.finished') {
+      running.delete(event.callId);
+      if (event.status === 'cancelled' || event.status === 'error' || event.cleanup === 'unverified') uncertain = true;
+    }
+    if (event.kind === 'tool.started') { running.add(event.callId); roundText = ''; targets.set(event.callId, event.target); names.set(event.callId, event.name); }
     if (event.kind === 'message') { history.push(event.message); if (event.steerId) compactionGuard.steered(event.message); }
     if (event.kind === 'compacted') {
       const next = [...(history[0]?.role === 'system' ? [history[0]] : []), ...event.messages];
@@ -104,12 +120,27 @@ export async function* streamTerminalAgentTurn(input: TerminalAgentTurnInput, po
     }
     const settled = outcome as Outcome;
     finished = true;
+    if ('result' in settled && settled.result.turnId !== command.turnId) throw ErrorRegistry.createError('AGENT_TURN_INVALID');
+    const lost = 'error' in settled && (isCodedError(settled.error, 'LOCAL_RUNTIME_TRANSPORT') || isCodedError(settled.error, 'RUNTIME_SERVICE_TRANSPORT'));
+    const stopped = 'result' in settled && settled.result.finish === 'error' && settled.result.note?.startsWith(CHAT_STOP_NOTE);
+    if (!signal.aborted && (lost || stopped)) {
+      // Complete the provider's call/result pairs with explicit uncertainty, never with fabricated success.
+      for (const [toolCallId, name] of missing) yield { kind: 'message', message: { role: 'tool', name, toolCallId,
+        content: t('terminal.turn.missingResult', {}, resolveLocale(input.language)) } };
+      if (pendingText.trim()) yield { kind: 'message', message: { role: 'assistant', content: pendingText, toolCalls: [] } };
+      uncertain ||= running.size > 0 || missing.size > 0;
+      if ('error' in settled) {
+        const note = settled.error instanceof DeckentError && settled.error.params?.['workCommand']
+          ? settled.error.localize?.(resolveLocale(input.language)).message ?? settled.error.message : t('terminal.turn.disconnected', {}, resolveLocale(input.language));
+        yield { kind: 'done', finish: 'error', note, interruption: { cause: 'disconnected', uncertain } };
+        return;
+      }
+    }
     if ('error' in settled) {
       if (!signal.aborted) throw settled.error;
       yield { kind: 'done', finish: 'cancelled', note: null }; return;
     }
     const { result } = settled;
-    if (result.turnId !== command.turnId) throw ErrorRegistry.createError('AGENT_TURN_INVALID');
     // The answer came as text events; a replay or a lost tail is completed from the bounded result, never merged when it differs.
     // A subscription turn's answer is the text of the whole turn, also when its last event was a tool; other answers are the last round's.
     const shown = turnText && result.answer?.startsWith(turnText) ? turnText : roundText;
@@ -122,7 +153,7 @@ export async function* streamTerminalAgentTurn(input: TerminalAgentTurnInput, po
     const reason = result.reason === 'unknown' && result.note?.trim() ? undefined : result.reason;
     const label = reason && turnReasonText(reason, input.language);
     const note = label && !result.note?.includes(label) ? [label, result.note?.trim() ? result.note : null].filter(Boolean).join('\n') : result.note;
-    yield { kind: 'done', finish: result.finish, note, ...(windowRefused ? { windowRefused } : {}),
+    yield { kind: 'done', finish: result.finish, note, ...(stopped && !signal.aborted ? { interruption: { cause: 'stopped' as const, uncertain } } : {}), ...(windowRefused ? { windowRefused } : {}),
       ...(lines.joined.length || lines.returned.length ? { steer: lines } : {}),
       ...(notices.length ? { notices: notices.map(notice => ({ key: noticeKey(notice), text: ports.describeNotice?.(notice) ?? `${notice.name}: ${notice.kind}` })) } : {}) };
   } finally {

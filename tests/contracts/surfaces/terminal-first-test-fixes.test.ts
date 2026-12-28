@@ -280,3 +280,27 @@ it.each(['ready', 'cancel', 'failed', 'stored', 'shell'] as const)('alpha.60 B/C
   } finally { stop.abort(); hostReady(); await run; returned = true; input.destroy(); }
   if (scenario === 'ready') { await settle(300); expect(writes).toEqual(['before-return']); } // the turn's save settled before `main` returned
 });
+
+it('shows the unknown effect before consent and continues only the answer on y', async () => {
+  const calls: (true | undefined)[] = [];
+  const view = mountWorkline({ labels: { ...WORKLINE_TEST_LABELS, continuation: { title: 'CONTINUE?', detail: 'NO TOOLS',
+    unknown: 'UNKNOWN EFFECT', prompt: 'y continue', request: 'continue', waiting: 'WAIT' } },
+    reconnectChat: async () => 'RECONNECTED',
+    streamTurn: async function* (messages, _signal, input) {
+      calls.push(input?.continuation);
+      if (calls.length === 1) {
+        yield { kind: 'message', message: { role: 'assistant', content: 'partial', toolCalls: [] } };
+        yield { kind: 'done', finish: 'error', interruption: { cause: 'disconnected', uncertain: true } };
+      } else {
+        yield { kind: 'text', text: messages.at(-2)?.content === 'partial' ? 'FINISHED' : 'MISSING' };
+        yield { kind: 'done', finish: 'stop' };
+      }
+    } });
+  views.push(view);
+  await settle(60); view.stdin.write('hello\r');
+  await until(() => view.stdout.text.includes('UNKNOWN EFFECT') && view.stdout.text.includes('RECONNECTED'), 'reconnect before consent');
+  expect(calls).toEqual([undefined]);
+  await settle(400); view.stdin.write('y');
+  await until(() => view.stdout.text.includes('FINISHED'), 'answer only');
+  expect(calls).toEqual([undefined, true]);
+});

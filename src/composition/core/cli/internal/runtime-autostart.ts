@@ -87,6 +87,31 @@ export async function stopConfiguredRuntimeService(projectRoot: string, options:
 }
 /** CI-108: manager-run means the service process IS its unit's main process, as systemd reports it (bounded); its control group alone only names a candidate. */
 export const managerRunning = (pid: number | undefined) => detectServiceManager(pid, unit => querySystemdMainPid(unit, SERVICE_MANAGER_QUERY_BOUNDS));
+async function ledgerReleased(config: Awaited<ReturnType<typeof loadComposedConfig>>) {
+  const path = await prepareProductCompanionPath(config.productLayout, 'ledger', '-lock');
+  try { acquireLedgerLock(path).release(); return true; } catch (error) { if (isCodedError(error, 'LOCAL_RUNTIME_ALREADY_RUNNING')) return false; throw error; }
+}
+/** Watch for the replacement without restarting a deliberately stopped service. Only the person's continue key can allow autostart. */
+export async function reconnectConfiguredChat(projectRoot: string, options: ConfigLoadOptions, signal: AbortSignal, requested: () => boolean, entry = ENTRY) {
+  const config = await loadComposedConfig(projectRoot, { ...options, heal: false });
+  const deadline = await lifecycleDeadline(projectRoot, options), client = createConfiguredRuntimeClient(projectRoot, options);
+  const auto = readTerminalConfig(config as Record<string, unknown>).autostartService;
+  let connected: Awaited<ReturnType<typeof client.describeService>> | undefined;
+  return awaitRuntimeServiceRestart(deadline, null, {
+    describe: async () => {
+      signal.throwIfAborted();
+      return connected = await client.describeService(AbortSignal.any([signal, within(deadline)]), 'named');
+    },
+    released: () => auto && requested() ? ledgerReleased(config) : Promise.resolve(false),
+    start: async () => {
+      signal.throwIfAborted();
+      return connected ? readiness('connected', connected, null, null)
+        : ensureConfiguredRuntimeService(projectRoot, options, undefined, entry, deadline, true, 'named');
+    },
+    wait: ms => delay(ms, undefined, { signal }), pollMs: POLL_MS,
+    pending: () => ErrorRegistry.createError('LOCAL_RUNTIME_UNAVAILABLE'),
+  });
+}
 /** Stop the running service through governed shutdown, wait until it has ended, then start the current build. Three monotonic budgets: the stop and
  * the start each have the lifecycle one, the wait between them the service's own shutdown grace on top of it (work it still runs is awaited, never
  * killed). A new service is launched only once the old one's ledger custody is free: it is tried and let go, never taken from a holder. A service of an older protocol that another terminal
@@ -94,10 +119,9 @@ export const managerRunning = (pid: number | undefined) => detectServiceManager(
 export async function restartConfiguredRuntimeService(projectRoot: string, options: ConfigLoadOptions = {},
   launch = launchDetachedRuntimeService, entry = ENTRY, managerOf: (pid: number | undefined) => Promise<ServiceManagerUnit | null> = managerRunning, inspected?: string | null): Promise<RuntimeServiceReadiness> {
   const deadline = await lifecycleDeadline(projectRoot, options), client = createConfiguredRuntimeClient(projectRoot, options), startable = startableFor(projectRoot, options), first = await describeWithin(client, deadline, startable);
-  const config = await loadComposedConfig(projectRoot, { ...options, heal: false }), startMs = readTerminalConfig(config as Record<string, unknown>).serviceStartTimeoutMs, waitMs = config.service.shutdownGraceMs + startMs;
+  const config = await loadComposedConfig(projectRoot, { ...options, heal: false }), startMs = readTerminalConfig(config as Record<string, unknown>).serviceStartTimeoutMs, waitMs = 2 * config.service.shutdownGraceMs + startMs;
   const start = (autoStarted: boolean) => ensureConfiguredRuntimeService(projectRoot, options, launch, entry, undefined, autoStarted, 'named');
-  const released = async () => { const path = await prepareProductCompanionPath(config.productLayout, 'ledger', '-lock');
-    try { acquireLedgerLock(path).release(); return true; } catch (error) { if (isCodedError(error, 'LOCAL_RUNTIME_ALREADY_RUNNING')) return false; throw error; } };
+  const released = () => ledgerReleased(config);
   const startOnceEnded = (stopped: string | null, autoStarted: boolean, budget = monotonicDeadline(waitMs)) => awaitRuntimeServiceRestart(budget, stopped, {
     // Each question gets the time left, at most one lifecycle budget (a long grace would exceed a timer's range).
     describe: () => client.describeService(AbortSignal.timeout(Math.max(1, Math.ceil(Math.min(startMs, budget.remaining()))))), released, start: () => start(autoStarted), startable, wait: delay, pollMs: POLL_MS,

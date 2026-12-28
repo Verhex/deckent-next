@@ -543,8 +543,13 @@ export async function terminalCommand(argv: readonly string[], context: Terminal
       context.attachTerminalMentions!(root, { scopeId, text, paths }, options, signal) } : {}),
     ...(sessions ? { sessions } : {}),
     ...(modePort ? { permissionMode: modePort } : {}), ...(fullAccess ? { fullAccess } : {}),
+    ...(context.reconnectChat ? { reconnectChat: async (signal: AbortSignal, requested: () => boolean) => {
+      const ready = await context.reconnectChat!(root, options, signal, requested);
+      serviceWatch.arm();
+      return t('terminal.turn.connected', { instance: ready.instanceId }, locale);
+    } } : {}),
     ...(context.streamTerminalChat ? { streamTurn: (messages: readonly AgentChatMessage[], signal: AbortSignal, turn?: Parameters<WorklineStreamTurn>[2]) =>
-      humanTurnNotes(context.streamTerminalChat!(root, { scopeId, messages, language: locale, ...(turn?.reasoning ? { reasoning: turn.reasoning } : {}),
+      humanTurnNotes(context.streamTerminalChat!(root, { scopeId, messages, language: locale, ...(turn?.continuation ? { continuation: true as const } : {}), ...(turn?.reasoning ? { reasoning: turn.reasoning } : {}),
         ...(turn?.sessionId ? { sessionId: turn.sessionId } : {}), ...(turn?.fullAccess ? { fullAccess: true as const } : {}), ...(turn?.reference ? { reference: turn.reference } : {}),
         ...(turn?.onTurnBound ? { onTurnBound: turn.onTurnBound } : {}) }, options, signal), locale) } : {}),
     ...(context.streamTerminalChat && context.secretGrantCard ? { secretGrant: secretGrantCardPort(root, scopeId, options, locale, context.secretGrantCard, home) } : {}),

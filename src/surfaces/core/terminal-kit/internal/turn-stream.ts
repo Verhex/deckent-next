@@ -90,6 +90,7 @@ export type TurnDelta =
    * added lines that joined and those the turn returned unsent (the person's to send again). */
   | { readonly kind: 'done'; readonly finish: 'stop' | 'length' | 'cancelled' | 'error'; readonly note?: string | null; readonly notices?: readonly TurnNotice[];
     readonly windowRefused?: true;
+    readonly interruption?: Readonly<{ cause: 'stopped' | 'disconnected'; uncertain: boolean }>;
     readonly steer?: Readonly<{ joined: readonly string[]; returned: readonly string[] }> };
 type TurnNotice = Readonly<{ key: string; text: string }>;
 /** v30 steer (owner S5): adds one person line to the bound running turn at its next model-call boundary (never into an approval or witness
@@ -103,7 +104,7 @@ export const TURN_STEER_LINES = CHAT_TURN_STEER_LINES;
 /** `turn.fullAccess` (v17, MODES-3): the session was launched in full access; absent otherwise. */
 /** `turn.reference` (v23, T4 MODEL-SWITCH): the model this session pinned with `/model`; the service uses exactly it or refuses. */
 type WorklineModelReference = Readonly<{ providerId: string; providerVersion: number; modelId: string; modelVersion: number }>;
-export type WorklineStreamTurn = (messages: readonly AgentChatMessage[], signal: AbortSignal, turn?: Readonly<{ reasoning?: 'off'; sessionId?: string; fullAccess?: true;
+export type WorklineStreamTurn = (messages: readonly AgentChatMessage[], signal: AbortSignal, turn?: Readonly<{ continuation?: true; reasoning?: 'off'; sessionId?: string; fullAccess?: true;
   reference?: WorklineModelReference; onTurnBound?: (binding: PanelTurnBinding, steer?: TurnSteer) => void }>) => AsyncIterable<TurnDelta>;
 
 /** Collects a stream into the final answer text (for line mode and tests); reasoning is excluded. */

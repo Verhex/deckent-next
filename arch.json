@@ -783,6 +783,7 @@
     },
     "src/composition/core/runtime-service": {
       "dependencies": [
+        "src/domain/core/agent-turn",
         "src/engine/core/idle-pace",
         "src/adapters/core/approval-store",
         "src/adapters/core/attempt-store",
@@ -1298,6 +1299,7 @@
     },
     "src/surfaces/core/terminal-turn": {
       "dependencies": [
+        "src/platform/core/i18n",
         "src/domain/core/agent-turn",
         "src/domain/core/agent-tool",
         "src/domain/core/provider-catalog",

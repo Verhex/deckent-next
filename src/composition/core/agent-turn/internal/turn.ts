@@ -1,3 +1,4 @@
+import { CHAT_CONTINUATION_PREFIX, CHAT_STOP_NOTE } from '#domain/index.js';
 import { agentToolResult } from '#engine/index.js';
 import { aiProposalRequester, textOnlyModelInvocationRequest, canonicalTurnRequest as canonical, classifyProviderRejection, chatTurnRoundFailureState, fitChatTurnResult, freshModelInvocationCancelled, freshModelInvocationDiagnostic, modelInvocationProfileDigest, isolatesAsSubscription } from '#engine/index.js';
 export { chatTurnRoundFailureState } from '#engine/index.js';
@@ -200,7 +201,9 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
   if (command.reasoning === 'off' && !thinkingSwitch) throw ErrorRegistry.createError('AGENT_TURN_REASONING_UNSUPPORTED');
   const roundThinking = command.reasoning === 'off' ? { chat_template_kwargs: { enable_thinking: false } } : {};
   // TL-B D3: `terminal.chat.readResultMaxBytes` reaches the adapter (field default 65_536 = adapter default).
-  const workspace = toolCapable ? await createWorkspaceReadTools(projectRoot, { deny: agentWorkspaceDeny(projectRoot, context.layout, fullAccess, options.env), limits: { maxResultBytes: chat.readResultMaxBytes } }) : null;
+  // A continuation can complete an answer but never dispatch a tool, even if the provider asks again.
+  const continuing = command.turnId.startsWith(CHAT_CONTINUATION_PREFIX);
+  const workspace = toolCapable && !continuing ? await createWorkspaceReadTools(projectRoot, { deny: agentWorkspaceDeny(projectRoot, context.layout, fullAccess, options.env), limits: { maxResultBytes: chat.readResultMaxBytes } }) : null;
   // A call the owner did not approve sees the write floor read-only in a sandbox; in full access only the configuration file stays so.
   const selfSource = await isSelfSourceProject(projectRoot), authority = agentAuthorityPaths(projectRoot, context.layout), writeFloor = agentTurnWriteFloor(authority, fullAccess, selfSource);
   // SCR-A: the conversation's scratch area (the caller's own subtree of the layout's `scratch` resource); `scratch_write` is its edit area. The area is held from before it is opened until the turn ends (Astra 2149): every exit below releases it in `finally`.
@@ -287,12 +290,14 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
     const roundStream = !profile || profile.protocol.family === OPENAI_CHAT_COMPLETIONS_FAMILY || profile.protocol.family === ANTHROPIC_MESSAGES_FAMILY
       ? { stream: true, stream_options: { include_usage: true } } : { stream: false };
     const textTransport = profile && (profile.adapter.id === NATIVE_CLI_HEADLESS_ADAPTER_ID || terminalTextChatFamilies.includes(profile.protocol.family));
-    const shapeRequest = (request: JsonObject) => textTransport ? textOnlyModelInvocationRequest(request) : request;
+    // Without tool declarations the provider rejects native tool history. Frame the public transcript as data, keeping streaming.
+    const shapeRequest = (request: JsonObject) => textTransport ? textOnlyModelInvocationRequest(request)
+      : continuing ? { ...request, messages: textOnlyModelInvocationRequest(request)['messages']! } : request;
     /** The one governed command of a round: measured and sent identically (the count is of exactly what is sent). */
     const roundCommand = (round: number, messages: readonly AgentTurnMessage[], declared: readonly AgentToolSpec[]): ModelInvocationCommand => ({
       schemaVersion: 1, commandId: chatTurnRoundCommandId(command.scopeId, command.turnId, round),
       scopeId: command.scopeId, reference, catalogRevision: binding.catalogRevision, expectedBinding: binding.binding,
-      nativeRequest: shapeRequest({ model: binding.definition.model.nativeId, messages: openAiChatNativeMessages(withAgentTurnSystemPrompt(messages, systemPrompt), profile ? { scopeId: command.scopeId, reference, profileDigest: modelInvocationProfileDigest(profile) } : undefined), max_completion_tokens: chat.maxCompletionTokens,
+      nativeRequest: shapeRequest({ model: binding.definition.model.nativeId, messages: openAiChatNativeMessages(withAgentTurnSystemPrompt(messages, systemPrompt), !continuing && profile ? { scopeId: command.scopeId, reference, profileDigest: modelInvocationProfileDigest(profile) } : undefined), max_completion_tokens: chat.maxCompletionTokens,
         ...roundStream, ...roundThinking,
         ...(declared.length ? { tools: declared.map(tool => ({ type: 'function', function: { name: tool.name, description: tool.description,
           parameters: tool.inputSchema } })), tool_choice: 'auto' } : {}) } as unknown as JsonObject) });
@@ -662,7 +667,7 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
     const unproposed = routed && result.finish === 'stop' && result.toolCalls === 0 && tools.some(tool => tool.name === AI_PROPOSAL_REGISTRY.tools.work);
     // Owner decision 2026-12-19: a turn ended by a fresh "provider unreachable" diagnosis names no /do step (/do plans with the same saved model;
     // the diagnosis already names its own step). Every other error, empty answer and the B9 no-tool-call ending keep the step.
-    const doRequest = unreached || mayHaveRun ? null : unplanned ? own ?? unplanned : routed && !channel.signal.aborted && (result.finish === 'error' || !result.answer?.trim() || unproposed) ? own : null;
+    const doRequest = continuing || host.signal.aborted || unreached || mayHaveRun ? null : unplanned ? own ?? unplanned : routed && !channel.signal.aborted && (result.finish === 'error' || !result.answer?.trim() || unproposed) ? own : null;
     // Astra 4019 b: a plan the person declined on its card says so and still ends with the /do step, to plan it again in their own words. A card
     // closed by the turn's cancel names the cancel as its cause (proposals); a turn the person cancels with no plan open ends with no step.
     const declined = !mayHaveRun && !doRequest && !channel.signal.aborted && agentProposals?.declinedPlanIntent?.() ? own ?? agentProposals.declinedPlanIntent() : null;
@@ -678,7 +683,8 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
     const audit = policyRecorded === false && !auditOnly
       ? mayHaveRun ? turnCauseText('audit', language) : t('agent.policyTurn.auditFailed', {}, language) : null;
     const said = audit ? [audit, closing].filter(Boolean).join(' ') : closing;
-    const note = nextStep ? [said, nextStep].filter(Boolean).join('\n') : said; // the cause first, the one next step last
+    const stopped = host.signal.aborted && !cancel.signal.aborted && result.finish === 'error' && !result.replayed;
+    const note = stopped ? CHAT_STOP_NOTE + (said ?? turnCauseText('stopped', language)) : nextStep ? [said, nextStep].filter(Boolean).join('\n') : said; // the cause first, the one next step last
     // The answer came as text events; the result repeats it only while the whole serialized result (JSON escaping included) fits the delivery.
     const fitted = fitChatTurnResult(Object.freeze({ schemaVersion: 1, turnId: command.turnId, finish: result.finish, ...(result.finish === 'error' ? { reason: result.reason ?? 'unknown' as const } : {}), note, rounds: result.rounds, toolCalls: result.toolCalls,
       answer: answerBytes <= AGENT_TURN_ANSWER_MAX_BYTES ? answer : null, answerBytes, replayed: result.replayed, recorded: result.recorded, notices, steer: result.steer }),

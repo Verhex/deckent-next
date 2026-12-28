@@ -26,6 +26,9 @@ export function slashWindowLabels(locale: Locale): SlashWindowLabels {
 export function worklineLabels(locale: Locale, statusLine: string): WorklineLabels {
   return {
     work: workSurfaceLabels(locale),
+    continuation: { title: t('terminal.turn.title', {}, locale), detail: t('terminal.turn.detail', {}, locale),
+      unknown: t('terminal.turn.unknown', {}, locale), prompt: t('terminal.turn.prompt', {}, locale),
+      request: t('terminal.turn.request', {}, locale), waiting: t('terminal.turn.waiting', {}, locale) },
     banner: t('terminal.workline.banner', {}, locale), prompt: '', // workline input has no visible prompt prefix (placeholder instead); line mode keeps terminal.session.prompt
     statusReady: t('terminal.workline.statusReady', {}, locale), statusBusy: t('terminal.workline.statusBusy', {}, locale),
     statusCancelling: t('terminal.workline.statusCancelling', {}, locale), statusStarting: t('terminal.workline.statusStarting', {}, locale), hint: t('terminal.workline.hint', {}, locale),

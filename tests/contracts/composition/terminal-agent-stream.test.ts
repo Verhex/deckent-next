@@ -1,3 +1,4 @@
+import { ErrorRegistry } from '#platform/index.js';
 import { describe, expect, it } from 'vitest';
 import type { AgentTurnStreamEvent, ChatTurnCancellation, ChatTurnCommand, ChatTurnResult } from '#domain/index.js';
 import { streamTerminalAgentTurn, type TerminalAgentTurnPorts } from '#surfaces/core/terminal-turn/index.js';
@@ -299,4 +300,16 @@ it.each(['settled', 'missing', 'mismatch'] as const)('projects cache usage only 
   const usage = deltas.find(delta => delta.kind === 'usage');
   expect(usage).toEqual({ kind: 'usage', promptTokens: 100, completionTokens: 5, reasoningTokens: null,
     ...(scenario === 'settled' ? { cache: { readTokens: 60, writeTokens: 10, promptTokens: 100 } } : {}) });
+});
+
+it('closes a missing tool result as unknown before continuation and never repeats the request', async () => {
+  const p = ports(async (_, emit) => {
+    emit({ kind: 'message', message: { role: 'assistant', content: '', toolCalls: [{ id: 'edit', name: 'write_file', argumentsJson: '{}' }] } });
+    emit({ kind: 'tool.started', name: 'write_file', callId: 'edit', target: 'file' });
+    throw ErrorRegistry.createError('LOCAL_RUNTIME_TRANSPORT');
+  });
+  const deltas = await collect(streamTerminalAgentTurn(input, p.value));
+  expect(deltas.at(-2)).toMatchObject({ kind: 'message', message: { role: 'tool', toolCallId: 'edit', content: expect.stringContaining('unknown') } });
+  expect(deltas.at(-1)).toMatchObject({ kind: 'done', interruption: { cause: 'disconnected', uncertain: true } });
+  expect(p.commands).toHaveLength(1);
 });
