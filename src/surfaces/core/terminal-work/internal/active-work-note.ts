@@ -1,3 +1,4 @@
+import { runStatusKey } from '#surfaces/core/cli-human/index.js';
 import type { RunView } from '#engine/index.js';
 import type { ActiveDelivery, ActiveDo } from './active-work.js';
 import type { TrackedRun } from './run-completion.js';
@@ -15,6 +16,7 @@ const elapsed = (ms: number) => { const seconds = Math.max(0, Math.floor(ms / 10
 function runState(run: RunView): string {
   if (run.state.kind === 'terminal') return `finished (${run.state.outcome})`;
   if ((run.state.kind === 'parked' && ['needs-input', 'awaiting-decision'].includes(run.state.reason)) || run.tasks.some(task => task.phase === 'awaiting-decision')) return 'needs the person';
+  if (runStatusKey(run) === 'outcome-unknown') return 'outcome unknown after its cancel, nothing runs any more, needs the person';
   return run.state.kind === 'parked' ? `parked (${run.state.reason})` : run.state.kind;
 }
 

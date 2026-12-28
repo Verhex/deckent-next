@@ -73,7 +73,8 @@ type ConfigPanelWrite = Readonly<{ action: 'set' | 'unset'; keyPath: string; val
 export type ConfigPanelOutcome = Readonly<{ status: 'applied' | 'approval-pending'; lines: readonly string[]; approvalId: string | null }>;
 export interface ConfigPanelPort {
   readonly records?: import('#surfaces/core/config/index.js').ConfigRecordPort;
-  inspect(): Promise<ConfigPanelView>;
+  /** `progress`: a first view of every key while a slow choice source is still being asked. */
+  inspect(progress?: (view: ConfigPanelView) => void): Promise<ConfigPanelView>;
   /** The typed value of an entry for one key, or the localized reason it does not fit (nothing is sent then). */
   parse(keyPath: string, text: string): Readonly<{ ok: true; value: unknown }> | Readonly<{ ok: false; reason: string }>;
   /** The L2 write port: principal'd, policy-checked, approval-aware; nothing else writes config. */

@@ -3,7 +3,7 @@ export type { ExecutionPool, RunCancellation, RunCreate, RunReservation, RunProj
 export { RunApplication, RunInspectionApplication, runCommandSchema, runQuerySchema } from './internal/application.js';
 export type { RunCommand, RunQuery, RunAuthorization, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ RunModelEvidence } from './internal/application.js';
 export { RUN_BLOCKER_CODES, RUN_STATES, runObservationSchema, projectRunDelivery, runExecutionSlot, type RunObservation } from './internal/observation.js';
-export { runViewSchema, openTaskQuestion, projectRunView, taskExitDeadline, needsExitReconciliation, type RunView } from './internal/view.js';
+export { runViewSchema, openTaskQuestion, projectRunView, taskExitDeadline, needsExitReconciliation, needsOutcomeDecision, type RunView } from './internal/view.js';
 export { RunCancellationCoordinator, type RunCancellationDispatchStore, type RunCancellationOutcome } from './internal/cancellation.js';
 export type { RunCancellationSettlement, RunCancellationSettlementStore } from './internal/settlement.js';
 export { RunAdmissionApplication, runAdmissionSchema, runDeliveryAdmissionSchema, systemOrderedGraph } from './internal/admission.js';
