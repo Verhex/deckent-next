@@ -162,9 +162,10 @@ async function startUnderCustody(projectRoot: string, observer: ConfiguredRuntim
   });
   const subscriptions = createSurfaceSubscriptions(projectRoot, config, options, controller.signal);
   const reportFailure = (failure: DeckentError) => reportQueryError(failure, async () => getConfigKnownSecrets(await loadComposedConfig(projectRoot, { ...options, heal: false })), observer.onQueryFailure);
-  /* A person's delivery card that did not open says only that its question was not recorded; the log names why, in codes. The terminals' own repeated look (`waiting`) is left out. */
+  /* A person's delivery card that did not open says only that its question was not recorded; the log names why, in codes. Left out: the terminals' own
+   * repeated look (`waiting`), and a missing work target, which is an answer: the client then records the question itself. */
   const reportLostAsk = async ({ operation, input }: Readonly<{ operation: string; input?: unknown }>, error: unknown, failure: DeckentError) => {
-    if (operation !== 'challengeTargetQueue' || (input as { ask?: unknown } | null)?.ask === 'waiting' || failure.code === 'QUERY_UNEXPECTED_FAILURE') return;
+    if (operation !== 'challengeTargetQueue' || (input as { ask?: unknown } | null)?.ask === 'waiting' || ['QUERY_UNEXPECTED_FAILURE', 'QUEUE_WORK_TARGET_REQUIRED'].includes(failure.code)) return;
     await observer.onQueryFailure?.({ code: failure.code, diagnosticId: randomUUID(), detail: errorCauseCodes(error) });
   };
   /* A refused start after a person's yes is a job that did not move on: the same log line as any other, with its reason. */
