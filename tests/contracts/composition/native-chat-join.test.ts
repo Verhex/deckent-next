@@ -15,7 +15,8 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { brainProviderFixture } from '../support/brain-provider.js';
 import { createTerminalRuntimeClient, terminalRuntimePeer } from '../support/terminal-runtime-client.js';
 import { NATIVE_CLI_HEADLESS_ADAPTER_ID, firstRunPolicyTemplate, modelInvocationProfileSchema, type ModelInvocationClaim, type AgentTurnMessage, type AgentTurnStreamEvent, type AgentToolCall } from '#domain/index.js';
-import { createRuntimeChatTurnHost, runPeerConfiguredChatTurn, cancelPeerConfiguredChatTurn, type NativeChatRuntime } from '#composition/core/agent-turn/index.js';
+import { createRuntimeChatTurnHost, runPeerConfiguredChatTurn, cancelPeerConfiguredChatTurn, type CreateChatOperations, type NativeChatRuntime } from '#composition/core/agent-turn/index.js';
+import { bindChatOperations } from '#composition/core/chat-operations/index.js';
 import { describeTerminalChat, inspectNativeChat } from '#composition/core/terminal-chat/index.js';
 import { configuredApproval } from '#composition/core/approvals/index.js';
 import { nativeCliAgent } from '#adapters/core/native-cli-registry/index.js';
@@ -44,7 +45,8 @@ async function unsupportedPeer() {
     variant: 'native-chat-linux-PTY', reason: 'platform-unsupported', platform: process.platform }));
   return true;
 }
-async function fixture(askEdits = true, headless?: { executable: string; configDir: string; stateDir: string; protocolFamily: string }, routed = false) {
+async function fixture(askEdits = true, headless?: { executable: string; configDir: string; stateDir: string; protocolFamily: string }, routed = false,
+  /** Owner 379: the turn's one tool call and the `deckent` tool's operations. */ chat: { name: string; args: object; operations: CreateChatOperations } | null = null) {
   const owner = readLocalOsIdentity();
   const f = await brainProviderFixture({ headless: { executable: process.execPath, configDir: '/fixture-login', stateDir: '/fixture-state', ...headless,
     delegatedUse: { consentedBy: { issuer: owner.issuer, subject: owner.subject }, atMs: 1, classes: ['ai'] } },
@@ -74,7 +76,7 @@ async function fixture(askEdits = true, headless?: { executable: string; configD
     if (check.action === 'pin') return pin;
     expect(check.pin).toBe(pin);
   });
-  const call: AgentToolCall = { id: 'unused', name: 'write_file', argumentsJson: JSON.stringify({ path: 'result.txt', content: 'approved business result\n' }) };
+  const call: AgentToolCall = chat ? { id: 'unused', name: chat.name, argumentsJson: JSON.stringify(chat.args) } : { id: 'unused', name: 'write_file', argumentsJson: JSON.stringify({ path: 'result.txt', content: 'approved business result\n' }) };
   const runtime: NativeChatRuntime = { readiness, limits: { idleMs: 30_000, maxConnections: 4, replayMaxEntries: 8, replayMaxBytes: 16 * entry.bridge.frameMaxBytes }, resolveModelUse,
     driver: async ({ session, paidExtraUsage, onPaidUsage }) => { expect(paidExtraUsage).toBe('continue'); state.tools = session.session.tools.map(tool => tool.name); return { port: session, admit: async () => undefined,
       native: (bridge, secrets) => ({ billingAxis: 'subscription', prepare: async (_profile, _definition, request) => { state.prompt = JSON.stringify(request); return {}; },
@@ -111,7 +113,7 @@ async function fixture(askEdits = true, headless?: { executable: string; configD
       refusal: () => null,
       close: async () => { state.closes++; for (const server of state.servers.splice(0)) { server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); } } }; } };
   const host = createRuntimeChatTurnHost({ ownerId: 'k11-test-service', controllers: new ModelInvocationControllers(2) }, new AbortController().signal,
-    undefined, undefined, () => [], undefined, runtime);
+    undefined, undefined, () => [], undefined, runtime, undefined, undefined, undefined, undefined, undefined, chat?.operations);
   const events: AgentTurnStreamEvent[] = [];
   let offer!: (event: Extract<AgentTurnStreamEvent, { kind: 'approval.requested' }>) => void;
   const offered = new Promise<Extract<AgentTurnStreamEvent, { kind: 'approval.requested' }>>(resolve => { offer = resolve; });
@@ -151,6 +153,19 @@ it('shows tools only for a matching capability, and does not spawn on inspection
   expect(await inspectNativeChat(h.profile, h.runtime)).toMatchObject({ state: 'unavailable', reason: 'NATIVE_AGENT_CAPABILITY_UNSEALED' });
   expect((await describeTerminalChat(h.f.project, h.f.options, h.runtime)).tools).toBe('none');
   expect(h.state.calls).toBe(0); expect(h.runtime.resolveModelUse).not.toHaveBeenCalled();
+});
+
+it.each([['runs.list', 'Hangi işlerim bekliyor?', 'runs', 0], ['installation.check', 'Kurulumda sorun var mı?', 'problems', 1]] as const)('%s answers "%s" through the deckent tool, on the untouched first-run policy (owner 379)', async (operation, question, rows, checks) => {
+  if (await unsupportedPeer()) return;
+  const person = vi.fn(async () => { expect(localPrincipalChannel()).not.toBe('mcp'); return { state: 'ok' as const, rows: [] }; });
+  const h = await fixture(false, undefined, false, { name: 'deckent', args: { operation }, operations: bindChatOperations(person) });
+  const result = await h.run('ask-turn', [{ role: 'user', content: question }]);
+  expect(result, JSON.stringify(h.events)).toMatchObject({ finish: 'stop', toolCalls: 1 });
+  expect(h.state.tools).toContain('deckent'); expect(h.state.prompt).toContain('[Deckent runtime instructions v16]');
+  // Listing workers also needs the AI actor's `attempt/read-output`, which the person grants with AI execution (template v21).
+  expect(h.state.prompt).toContain('Operations offered now: runs.list, runs.show, workers.list, approvals.list, deliveries.list, models.list, spending.show, installation.check.');
+  expect(h.state.result).toContain(operation); expect(h.state.result).toContain(rows); expect(h.state.result).not.toContain('error='); expect(person).toHaveBeenCalledTimes(checks);
+  expect(h.events.some(event => event.kind === 'approval.requested')).toBe(false);
 });
 
 it('keeps an AI requester, witnessed person decider, real write, durable replay and token redaction', async () => {

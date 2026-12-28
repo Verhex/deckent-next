@@ -2,6 +2,7 @@ import type { AgentToolSpec } from '#domain/index.js';
 import { AI_PROPOSAL_REGISTRY, effectivePermissionMode, type PermissionMode, type VerifiedPrincipal } from '#domain/index.js';
 import { PACKAGE_VERSION } from '#platform/index.js';
 import type { AgentTurnShellPosture } from './system-prompt.js';
+import { offeredDeckentOperations } from '#engine/core/chat-operations/index.js';
 
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17).
  * NATIVE-BAGLAM (owner 2026-10-14, beta gate 3): what a model in the Deckent terminal is told about its own session — where it is, which
@@ -14,6 +15,8 @@ import type { AgentTurnShellPosture } from './system-prompt.js';
  * Version 1; any change of the rendered wording or the tool's JSON shape is a new version.
  */
 export const AGENT_SESSION_CONTEXT_VERSION = 2;
+/** v3 (owner 379): a turn that offers the `deckent` tool; the surfaces are optional shortcuts, not where the person must look. Without the tool v2 stays, byte for byte. */
+const DECKENT_TOOL_CONTEXT_VERSION = 3;
 
 /** The read-only tool that returns the same snapshot fresh (the mode may change while a turn runs). Offered only where policy allows it. */
 export const SESSION_STATE_TOOL_SPEC: AgentToolSpec = Object.freeze({ name: 'session_state', version: 2, toolClass: 'read' as const,
@@ -67,7 +70,7 @@ const MODE_MEANING: Readonly<Record<PermissionMode, string>> = Object.freeze({
 });
 
 export interface AgentSessionSnapshot {
-  readonly schemaVersion: typeof AGENT_SESSION_CONTEXT_VERSION;
+  readonly schemaVersion: typeof AGENT_SESSION_CONTEXT_VERSION | typeof DECKENT_TOOL_CONTEXT_VERSION;
   readonly deckent: string;
   readonly scopeId: string;
   readonly sessionId: string | null;
@@ -103,7 +106,7 @@ export async function agentSessionSnapshot(input: { readonly policy: unknown; re
     // A shell no realm can serve refuses every call, whatever policy says.
     effect: tool.toolClass === 'shell' && input.shell?.kind === 'unavailable' ? 'refused' as const
       : ((effect: AgentSessionEffect) => effect === 'runs' && WINDOW_TOOLS.has(tool.name) ? 'asks' as const : effect)(effectOf(await input.decide(tool, cell, tool.toolClass === 'shell' ? shell : undefined).catch(() => null))) }))) })));
-  return Object.freeze({ schemaVersion: AGENT_SESSION_CONTEXT_VERSION, deckent: PACKAGE_VERSION, scopeId: input.scopeId, sessionId: input.sessionId,
+  return Object.freeze({ schemaVersion: offeredDeckentOperations(input.tools).length ? DECKENT_TOOL_CONTEXT_VERSION : AGENT_SESSION_CONTEXT_VERSION, deckent: PACKAGE_VERSION, scopeId: input.scopeId, sessionId: input.sessionId,
     mode: name ? { name, askEdits: !input.fullAccess && (person?.askEdits ?? false), meaning: MODE_MEANING[name] } : null, thinking: input.thinking,
     model: { nativeId: input.model.nativeId, providerId: input.model.providerId, modelId: input.model.modelId,
       capabilities: input.model.protocols.slice(0, MAX_PROTOCOLS).map(protocol => ({ protocol: protocol.family,
@@ -126,7 +129,7 @@ export function renderAgentSessionContext(snapshot: AgentSessionSnapshot): strin
   const groups = new Map<string, string[]>();
   for (const tool of snapshot.tools) { const phrase = effectPhrase(tool.effects); groups.set(phrase, [...(groups.get(phrase) ?? []), tool.name]); }
   const named = (names: readonly string[]) => names.length > MAX_MCP_NAMED ? `${names.slice(0, MAX_MCP_NAMED).join(', ')} and ${names.length - MAX_MCP_NAMED} more` : names.join(', ');
-  const mode = snapshot.mode;
+  const mode = snapshot.mode, selfReads = snapshot.schemaVersion === DECKENT_TOOL_CONTEXT_VERSION;
   const capabilities = snapshot.model.capabilities.map(entry => `${entry.protocol}: ${entry.supported.length ? entry.supported.join(', ') : 'none declared'}`).join('; ');
   // Protocol text (like the system prompt it joins), assembled as lines and joined once.
   const lines = [`Session context v${snapshot.schemaVersion} (descriptive; computed by the deckent runtime for this turn):`,
@@ -137,8 +140,8 @@ export function renderAgentSessionContext(snapshot: AgentSessionSnapshot): strin
     `- Model capabilities (catalog declaration): ${capabilities || 'none declared'}.`,
     ...(snapshot.tools.length ? [`- Calls now (policy and mode as of this turn; each call is decided again when made): ${[...groups].map(([phrase, names]) => `${named(names)}: ${phrase}`).join('. ')}.`]
       : ['- Calls now: no tools are offered in this turn.']),
-    `- Surfaces the person can open (suggest them; only the person opens them): ${snapshot.surfaces.map(entry => `${entry.command} — ${entry.purpose}`).join('; ')}.`,
-    `- Active work: this session's running /do and Runs, when there are any, are noted at the end of the person's latest message; /runs shows every Run.${
+    `- Surfaces the person can open (${selfReads ? 'optional shortcuts: name one only when the person must decide or choose there, or asks for it' : 'suggest them; only the person opens them'}): ${snapshot.surfaces.map(entry => `${entry.command} — ${entry.purpose}`).join('; ')}.`,
+    `- Active work: this session's running /do and Runs, when there are any, are noted at the end of the person's latest message; ${selfReads ? 'the deckent tool reads the rest' : '/runs shows every Run'}.${
       snapshot.sessionState ? ' session_state returns this context fresh as JSON.' : ''}`,
     ...snapshot.rules.map(rule => `- ${rule}`)];
   return lines.join('\n');
