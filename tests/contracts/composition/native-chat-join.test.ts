@@ -249,6 +249,9 @@ it('owner 379: with a worker registry the native CLI turn keeps its own tools, a
   // The AI actor is stricter than a person's own turn on protected paths: refused, no card. This fixture's shell runs on the host, which a subscription CLI may never use.
   const standart = { document: 'runs', 'write floor': 'refused:denied-by-policy', configuration: 'refused:denied-by-policy', 'delete command': 'refused:SUBSCRIPTION_HOST_SHELL_REFUSED', 'MCP server proposal': 'asks' };
   expect(direct.rows).toEqual({ standart, 'standart + ask edits': { ...standart, document: 'asks' }, 'full-auto': standart });
+  // The refusal says why in one sentence and names the next step (the plan card where propose_work is offered; this policy offers none).
+  await direct.h.outcome('t379-why', 'write_file', { path: '.mcp.json', content: '{}\n' });
+  expect(direct.h.state.result).toMatch(/error=denied-by-policy; this file can run or steer other tools without the person noticing.*ask the person to make this change/u);
 }, 180_000);
 
 // Owner 379: the owner chats with a Claude or Codex subscription. The CLI's calls reach run_shell through the bridge with the host's real sandbox providers.

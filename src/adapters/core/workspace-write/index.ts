@@ -6,3 +6,4 @@ export { isDirectoryWriteApprovalFloored, isWriteApprovalFloored, /** @deprecate
 export { agentFileEffectCommandId, planWorkspaceEdit, projectEditArea, WORKSPACE_EDIT_TOOL_SPECS, WORKSPACE_FILE_TARGET_KIND,
   WORKSPACE_FILE_WRITE_OPERATION, WorkspaceFileTarget, type WorkspaceEditArea, type WorkspaceEditPlan } from './internal/target.js';
 export { WorkspaceSeenFiles, type WorkspaceReadView } from './internal/seen.js';
+export { shownChange } from './internal/change-view.js';

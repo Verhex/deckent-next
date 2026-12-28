@@ -309,6 +309,13 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   or `touch` run at once, while interpreters and package managers (`node script.mjs`, `npm test`) still ask. Full access is not available in
   a subscription chat: the turn is refused before it starts. *Workaround:* install bubblewrap (`deckent doctor` shows the state) and use
   full-auto.
+- **Files the chat asks about before changing them (beta.2.3, owner 379).** Files that run without you noticing or steer another tool ask in standart
+  and full-auto: package manifests and lock files, CI definitions, Git and editor hooks, `.vscode`, `.mcp.json`, agent instruction files in any
+  folder, and a file that a trusted MCP server's command or arguments name. A subscription chat cannot change them itself and offers a plan
+  card. *Impact:* `scripts/`, `tests/` and tool configuration (`*.config.*`, `tsconfig*.json`, `.eslintrc*`, `*.sh`) are everyday code and do
+  not ask, although they can run later through your own command. Files that such a script or an MCP server loads in turn are not followed.
+  The chat does not create a protected folder that is missing (for example `.vscode/`). *Workaround:* review the change shown under the edit
+  or your version control's diff before you run such a file; create the missing folder yourself or let the chat run `mkdir`.
 - **Codex worker execution errors (beta.2.3).** During a turn, Codex may report a nonfatal error and continue within the notice limit.
   A failed tool call with matching identity and no result, an early execution error or too many notices fails the attempt
   without changing the shared worker seal. CLI error text is redacted and limited to 200 characters.

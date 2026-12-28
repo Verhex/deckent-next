@@ -61,5 +61,15 @@
       "patterns": [],
       "words": ["audit", "integrity", "redaction"]
     }
+  },
+  "writeFloor": {
+    "groups": ["packages", "build", "hooks", "agents", "secrets"],
+    "always": [".github/**"],
+    "everyday": {
+      "**/scripts/**": ["**"], "**/*.sh": ["**"], "**/*.bash": ["**"], "**/*.ps1": ["**"], "**/*.bat": ["**"], "**/*.cmd": ["**"],
+      "**/*.config.*": ["**"], "**/tsconfig*.json": ["**"], "**/.eslintrc*": ["**"], "**/.babelrc*": ["**"], "**/conftest.py": ["**"],
+      "arch.json": ["**"], "dependencies.json": ["**"], "**/.git*": ["**/.gitignore", "**/.gitkeep", "**/.github"],
+      "**/.git*/**": ["*/**/.github/**"]
+    }
   }
 }

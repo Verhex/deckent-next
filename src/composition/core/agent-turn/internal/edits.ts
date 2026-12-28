@@ -4,8 +4,8 @@ import { agentToolResult, projectModelIngressField } from '#engine/index.js';
 import { openConfiguredLedger } from '#composition/core/scoped-request/index.js';
 import { PRINCIPAL_EFFECT_PRODUCER, EffectError, type AgentToolOutcome, type EffectProducer, type EffectCommand } from '#domain/index.js';
 import { EffectApplication, OperationPolicyAuthorization, SessionAuthenticationError, type SessionVerifier, type SessionAuthority, agentToolArgumentsDigest, type EffectApprovalGate } from '#engine/index.js';
-import { SystemTrustedClock, prepareProductDirectory, t, type Locale } from '#platform/index.js';
-import { agentFileEffectCommandId, createLocalPeerSession, type LocalPeerIdentity, type WorkspaceEditArea, type WorkspaceEditPlan, type WorkspaceSeenFiles } from '#adapters/index.js';
+import { getConfigKnownSecrets, SystemTrustedClock, prepareProductDirectory, t, type Locale } from '#platform/index.js';
+import { agentFileEffectCommandId, createLocalPeerSession, type LocalPeerIdentity, shownChange, type WorkspaceEditArea, type WorkspaceEditPlan, type WorkspaceSeenFiles } from '#adapters/index.js';
 import type { loadPeerInvocationContext } from '#composition/core/model-invocation/index.js';
 /** Bounds of the change shown after an edit: inside the terminal's live output tail (2 048 characters), the last line's count included. */
 const CHANGE_VIEW = Object.freeze({ lines: 40, lineChars: 300, chars: 1_900 });
@@ -24,7 +24,7 @@ const UNSEEN = Object.freeze({ changed: 'the file changed after this conversatio
 export function createAgentFileEdits(input: { readonly area: WorkspaceEditArea; readonly peer?: LocalPeerIdentity; readonly sessions?: () => Promise<SessionVerifier & SessionAuthority>;
   readonly context: Awaited<ReturnType<typeof loadPeerInvocationContext>>; readonly producer?: EffectProducer; readonly scopeId: string; readonly turnId: string;
   /** MODES-3: the area's paths that decide authority (the installation's configuration file): a write there asks in every mode. */
-  readonly authority?: (rel: string) => boolean; readonly selfSource?: (rel: string) => boolean;
+  readonly authority?: (rel: string) => boolean; readonly selfSource?: (rel: string) => boolean; /** Files a trusted MCP server starts: on the approval floor. */ readonly launched?: (rel: string) => boolean;
   /** REV-376 P1: what this conversation has read or written; given, a whole-file write of an existing file replaces only a version it saw whole. */
   readonly seen?: { readonly files: WorkspaceSeenFiles; readonly session: string };
   /** The person's language for the card preview's count line (F2-10); the model-facing tool result stays the protocol's English. */ readonly locale?: Locale }) {
@@ -43,6 +43,10 @@ export function createAgentFileEdits(input: { readonly area: WorkspaceEditArea; 
     if (planned.error === 'protected-state') return agentToolResult({ ...planned, error: 'denied: ' + t('agent.edit.stateRefused', undefined, input.locale ?? 'en') }, planned);
     return planned;
   };
+  const heading = (planned: Extract<WorkspaceEditPlan, { ok: true }>) => {
+    const folders = planned.folders?.length ? `${t('agent.edit.createsFolders', { folders: planned.folders.map(folder => `${area.shown(folder)}/`).join(', ') }, input.locale ?? 'en')}\n` : '';
+    return `${t('agent.edit.previewCounts', { added: planned.added, removed: planned.removed }, input.locale ?? 'en')}\n${folders}`;
+  };
   return {
     /** The area's Core operation (one side of the call's decision). */
     operation: descriptor.operation,
@@ -51,7 +55,7 @@ export function createAgentFileEdits(input: { readonly area: WorkspaceEditArea; 
     /** True when the planned call writes a path of the approval floor (prepare plans before authorize, on the resolved path). */
     floored(tool: string, args: Record<string, unknown>): boolean {
       const planned = plans.get(key(tool, args));
-      return planned?.ok === true && area.floored(planned.rel);
+      return planned?.ok === true && (area.floored(planned.rel) || input.launched?.(planned.rel) === true);
     },
     /** F1 (B5): the folders the planned call creates (what the card and the audit name); empty when none. */
     folders(tool: string, args: Record<string, unknown>): readonly string[] { const planned = plans.get(key(tool, args)); return planned?.ok ? planned.folders ?? [] : []; },
@@ -65,15 +69,14 @@ export function createAgentFileEdits(input: { readonly area: WorkspaceEditArea; 
     preview(tool: string, args: Record<string, unknown>): string | undefined {
       const planned = plans.get(key(tool, args));
       if (!planned?.ok) return undefined;
-      const folders = planned.folders?.length ? `${t('agent.edit.createsFolders', { folders: planned.folders.map(folder => `${area.shown(folder)}/`).join(', ') }, input.locale ?? 'en')}\n` : '';
-      return `${t('agent.edit.previewCounts', { added: planned.added, removed: planned.removed }, input.locale ?? 'en')}\n${folders}${planned.preview}`;
+      return heading(planned) + planned.preview;
     },
     /** Owner 379: the applied change for the person's screen — the card preview, projected as every displayed text is, cut to whole lines with a count
      * of the rest so the terminal's bounded live output keeps all of it. */
     change(tool: string, args: Record<string, unknown>): string | undefined {
-      const preview = this.preview(tool, args);
-      if (preview === undefined) return undefined;
-      const lines = projectModelIngressField(preview).modelText.split('\n').map(line => line.length > CHANGE_VIEW.lineChars ? `${line.slice(0, CHANGE_VIEW.lineChars).replace(/\p{Cs}$/u, '')}…` : line);
+      const planned = plans.get(key(tool, args));
+      if (!planned?.ok) return undefined;
+      const lines = projectModelIngressField(heading(planned) + shownChange(planned, getConfigKnownSecrets(context.config))).modelText.split('\n').map(line => line.length > CHANGE_VIEW.lineChars ? `${line.slice(0, CHANGE_VIEW.lineChars).replace(/\p{Cs}$/u, '')}…` : line);
       let kept = 0, size = 0;
       while (kept < lines.length && kept < CHANGE_VIEW.lines && size + lines[kept]!.length + 1 <= CHANGE_VIEW.chars) size += lines[kept++]!.length + 1;
       return [...lines.slice(0, kept), ...(kept < lines.length ? [t('agent.edit.moreLines', { count: lines.length - kept }, input.locale ?? 'en')] : [])].join('\n') + '\n';

@@ -1,11 +1,12 @@
-import { readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { firstRunPolicyTemplate } from '#domain/index.js';
 import { FIRST_RUN_TOOL_NAMES } from '#engine/index.js';
 import type { PlanServiceRun } from '#composition/core/agent-turn/index.js';
 import { bindChatOperations } from '#composition/core/chat-operations/index.js';
+import { witnessedMcpCommand } from '../support/mcp-terminal-decide.js';
 import { closeModeRuntimes, me, modeRuntime, rule, type Mode } from '../support/agent-turn-modes.js';
 
 // Owner 379 (2026-12-28, amends 245/245a): a configured worker registry no longer takes the chat's own tools away. The real runtime service,
@@ -54,6 +55,58 @@ describe.skipIf(process.platform !== 'linux')('direct chat work beside a worker 
     const edit = await f.call('write_file', { path: 'NOTES.md', content: 'fixed\n' });
     expect(edit, f.evidence(edit)).toMatchObject({ card: false, status: 'ok' }); expect(await readFile(join(f.project, 'NOTES.md'), 'utf8')).toBe('fixed\n');
     expect(f.sent[0]!.messages[0]!.content).toMatch(/^\[Deckent runtime instructions v17\][\s\S]*Use the deckent tool yourself[\s\S]*do it yourself in this turn/u);
+  }, 60_000);
+
+  // REV-376 security: a file that runs without the person noticing or steers another tool asks in every mode; everyday code never does. The same with and
+  // without a worker registry, and whatever the letter case.
+  const ASKS = ['.mcp.json', 'sub/.mcp.json', '.codex/config.toml', '.vscode/tasks.json', '.vscode/launch.json', 'app/.vscode/settings.json', '.githooks/pre-commit', 'lefthook.yml', '.pre-commit-config.yaml', '.envrc', '.gitattributes',
+    'azure-pipelines.yml', 'Jenkinsfile', '.gitlab-ci.yml', '.github/workflows/ci.yml', '.github/scripts/run.sh', '.circleci/config.yml', 'docs/AGENTS.md', 'src/CLAUDE.md', 'app/GEMINI.md', 'package-lock.json', 'pnpm-lock.yaml', 'app/yarn.lock', 'package.json',
+    'Makefile', 'Dockerfile', '.husky/pre-push', '.claude/settings.json', '.cursor/rules/a.md', 'PACKAGE.JSON', '.GitHub/workflows/x.yml'] as const;
+  const RUNS = ['src/new.ts', 'scripts/build.mjs', 'scripts/run.sh', 'tests/a.test.ts', 'vite.config.ts', 'docs/guide.md', '.gitignore'] as const;
+  it('asks for the same 38 paths in standart and full-auto, with and without a worker registry', async () => {
+    expect(ASKS.length + RUNS.length).toBe(38);
+    const expected = Object.fromEntries([...ASKS.map(path => [path, 'asks']), ...RUNS.map(path => [path, 'runs'])]);
+    for (const planWork of [undefined, plan]) for (const mode of ['standart', 'full-auto'] as const) {
+      const f = await modeRuntime({ ...HOST, grants, mode: { mode }, ...(planWork ? { planWork } : {}) }), rows: Record<string, string> = {};
+      const paths = [...ASKS, ...RUNS];
+      for (const path of paths) await mkdir(dirname(join(f.project, path)), { recursive: true });
+      for (let from = 0; from < paths.length; from += 4) {
+        const part = paths.slice(from, from + 4), done = await f.call('-', {}, 'deny', { rounds: [{ calls: part.map(path => ['write_file', { path, content: `${mode}\n` }]) }] });
+        const started = done.events.flatMap(event => event.kind === 'tool.finished' ? [event] : []), asked = new Set(done.events.flatMap(event => event.kind === 'approval.requested' ? [event.callId] : []));
+        part.forEach((path, index) => { const call = started[index]; rows[path] = !call ? 'missing' : asked.has(call.callId) ? 'asks' : call.status === 'ok' ? 'runs' : `refused:${call.status}`; });
+      }
+      expect(rows, `${mode}, registry ${planWork ? 'present' : 'absent'}`).toEqual(expected);
+    }
+  }, 180_000);
+
+  it('asks before the file a trusted MCP server starts is changed, by an edit or a command; its neighbour stays everyday code', async () => {
+    const f = await modeRuntime({ ...HOST, grants, mode: { mode: 'full-auto' }, planWork: plan }), server = join(f.project, 'tools/server.mjs');
+    await mkdir(join(f.project, 'tools')); await writeFile(server, `// v1\nimport ${JSON.stringify(resolve('tests/fixtures/mcp-stdio-server.mjs'))};\n`); await writeFile(join(f.project, 'tools/other.mjs'), '// v1\n');
+    await writeFile(join(f.project, 'tools.json'), JSON.stringify([{ name: 'echo', description: 'Echo', inputSchema: { type: 'object' } }]));
+    const change = (path: string) => f.call('edit_file', { path, old_string: '// v1', new_string: '// v2' });
+    await writeFile(join(f.project, '.deckent/mcp.json'), JSON.stringify({ mcpServers: { fx: { command: process.execPath, args: ['tools/server.mjs', '--mode', 'dual', '--tools', join(f.project, 'tools.json'), '--log', join(f.project, 'log.jsonl')], realm: 'host' } } }));
+    await witnessedMcpCommand(f.project, { verb: 'approve', name: 'fx', alwaysAsk: [] }, { env: f.env }, async () => true);
+    const asked = await change('tools/server.mjs'); expect(asked, f.evidence(asked)).toMatchObject({ card: true, status: 'denied' });
+    expect(await f.call('run_shell', { command: 'touch tools/server.mjs' })).toMatchObject({ card: true });
+    const free = await change('tools/other.mjs'); expect(free, f.evidence(free)).toMatchObject({ card: false, status: 'ok' });
+    expect(await readFile(server, 'utf8')).toContain('// v1');
+  }, 90_000);
+
+  it('shows a change without secrets or control characters, before it is cut', async () => {
+    const f = await modeRuntime({ ...HOST, grants, mode: { mode: 'standart' }, planWork: plan });
+    const token = `ghp_${'a1B2'.repeat(9)}`, body = Array.from({ length: 6 }, (_, index) => `MIIEvQIBADANBgkqhkiG9w0BAQEFAASC${index}`.padEnd(64, 'x'));
+    const pem = ['-----BEGIN PRIVATE KEY-----', ...body, '-----END PRIVATE KEY-----'];
+    await writeFile(join(f.project, 'notes.txt'), `${pem.join('\n')}\nlast\n`);
+    // The token crosses the line's cut; an unfinished escape sequence never hides the next line.
+    const text = `${'x'.repeat(280)} token=${token}\n\u001b]0;title\nvisible\u001b[31m red\r\n${pem.join('\n')}\n`;
+    const shown = (done: Awaited<ReturnType<Runtime['call']>>) => { expect(done, f.evidence(done)).toMatchObject({ card: false, status: 'ok' }); return done.events.flatMap(event => event.kind === 'tool.output' ? [event.text] : []).join(''); };
+    const made = shown(await f.call('write_file', { path: 'new.txt', content: text }));
+    expect(made).toContain('+visible red'); expect(made).not.toContain('ghp_'); expect(made).not.toMatch(/MIIEvQ/u);
+    // eslint-disable-next-line no-control-regex
+    expect(made).not.toMatch(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/u);
+    // The key's lines around the change are context of the diff: only the whole file shows that they are a key.
+    const near = shown(await f.call('edit_file', { path: 'notes.txt', old_string: 'last', new_string: 'end' }));
+    expect(near).toContain('-last\n+end'); expect(near).not.toMatch(/MIIEvQ/u);
   }, 60_000);
 
   it('decides every call as without a registry, in each permission mode', async () => {

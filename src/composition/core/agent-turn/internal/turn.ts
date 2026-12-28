@@ -266,8 +266,10 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
     // An API round's calls were all written before any of their results: what they read counts from the next round. The CLI bridge runs one call at a time.
     const viewed: WorkspaceReadView[] = [], settleViews = () => { for (const view of viewed.splice(0)) seen.files.read(seen.session, view); };
     const editsIn = (area: WorkspaceEditArea | null | undefined, project = false) => area ? createAgentFileEdits({ area, context, peer, scopeId: command.scopeId, turnId: command.turnId, locale: language,
-      ...(project ? { seen, authority, selfSource: selfSource && !fullAccess ? isSelfSourceWriteFloored : () => false } : {}) }) : null;
-    const sandboxLayout = workspace && agentShellSandboxLayout(projectRoot, context.layout, workspace.scope, writeFloor, fullAccess, scratch?.dir ?? null, options.env ?? process.env);
+      ...(project ? { seen, authority, ...(mcp ? { launched: mcp.launched } : {}), selfSource: selfSource && !fullAccess ? isSelfSourceWriteFloored : () => false } : {}) }) : null;
+    // A file a trusted MCP server starts runs with it: a change of one asks like the rest of the floor (full access keeps only the configuration file).
+    const turnFloor = mcp && !fullAccess ? (rel: string) => writeFloor(rel) || mcp.launched(rel) : writeFloor;
+    const sandboxLayout = workspace && agentShellSandboxLayout(projectRoot, context.layout, workspace.scope, turnFloor, fullAccess, scratch?.dir ?? null, options.env ?? process.env);
     const edits = editsIn(workspace && sandboxLayout && projectEditArea(workspace.scope, sandboxLayout.hardFloor.editDenied), true), scratchEdits = editsIn(scratch?.writes), editsOf = (name: string) => name === 'scratch_write' ? scratchEdits : edits;
     // D1 (owner 245, 245a): with the worker registry configured and direct work closed (owner 379), a change the chat would make goes to the worker plan card (propose_work). A tool whose
     // operation is write or irreversible and not chat-local (CHAT_LOCAL_OPERATIONS: scratch, fetch) is not offered; MCP tools reach external systems
@@ -283,7 +285,7 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
       return effect === 'external' || (effect !== null && ['write', 'irreversible'].includes(effect.effectClass) && !CHAT_LOCAL_OPERATIONS.includes(effect.id)); };
     const admitted = routed ? candidates.filter(tool => !routedOut(tool)) : candidates;
     const shell = workspace && sandboxLayout ? createAgentShell({ scope: { ...workspace.scope, editDenied: sandboxLayout.hardFloor.editDenied }, context, peer, scopeId: command.scopeId, turnId: command.turnId, channel, language,
-      config: readTerminalShellConfig(config), scratch, ...(profile ? { profile } : {}), globalStateRoots: agentGlobalStateRoots([options.env ?? process.env, process.env]), productState: agentProductStateDeny(projectRoot, context.layout, options.env), fullAccess, authority, selfSource: selfSource && !fullAccess, writeFloor: fullAccess ? isWriteApprovalFloored : writeFloor, writeSetRoot: () => sandboxWriteSetRoot(projectRoot, context.layout, options.env ?? process.env),
+      config: readTerminalShellConfig(config), scratch, ...(profile ? { profile } : {}), globalStateRoots: agentGlobalStateRoots([options.env ?? process.env, process.env]), productState: agentProductStateDeny(projectRoot, context.layout, options.env), fullAccess, authority, selfSource: selfSource && !fullAccess, writeFloor: fullAccess ? isWriteApprovalFloored : turnFloor, ...(mcp ? { launched: mcp.launched } : {}), writeSetRoot: () => sandboxWriteSetRoot(projectRoot, context.layout, options.env ?? process.env),
       sandboxes: host.shellSandboxes(sandboxLayout), sealed: sealedRootEntryRefused(projectRoot, sandboxLayout.hardFloor) }) : null;
     const principalKey = principalKeyOf(context.principal);
     const profileWindow = profile?.contextWindowTokens ?? null;
@@ -536,6 +538,11 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
       // alpha.64: the proposal tools are decided by the AI actor's v20 rules; the turn's `policy-turn` record names them like every other call.
       authorize: (tool, args, call) => agentProposals?.owns(tool.name) || operations && tool.name === DECKENT_TOOL_NAME ? (tool.name === DECKENT_TOOL_NAME ? operations!.authorize(args) : agentProposals!.authorize(tool)).then(decided => { decisions.proposal(tool, args, call, decided); return decided.decision; }) : decisions.authorize(tool, args, call),
       refusal: decisions.coordinatorRefusal,
+      denied(tool, args) {
+        const cell = native && tool.toolClass === 'edit' ? decisions.cell(tool, args) : null, offered = tools.some(each => each.name === AI_PROPOSAL_REGISTRY.tools.work);
+        return cell === 'edit-authority' ? 'only the person changes this configuration file; use propose_setting or tell the person'
+          : cell === 'edit-floor' || cell === 'edit-self-source' ? `this file can run or steer other tools without the person noticing, so a subscription chat does not change it directly; ${offered ? 'propose the change with propose_work, the person decides on its card' : 'ask the person to make this change'}` : null;
+      },
       async prepare(tool, args) {
         if ((tool.toolClass === 'shell' && shell) || (tool.toolClass === 'edit' && editsOf(tool.name)) || fetches(tool) || mcps(tool)) return decisions.prepare(tool, args);
         return { ok: true };

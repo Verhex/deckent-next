@@ -307,6 +307,14 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   kipinde `git status` ya da `touch` gibi komutlar hemen çalışır, yorumlayıcılar ve paket yöneticileri (`node betik.mjs`, `npm test`) yine
   sorar. Abonelik sohbetinde tam erişim yoktur: tur başlamadan reddedilir. *Yol:* bubblewrap kurun (durumu `deckent doctor` gösterir) ve
   full-auto kullanın.
+- **Sohbetin değiştirmeden önce sorduğu dosyalar (beta.2.3, owner 379).** Siz fark etmeden çalışan ya da başka bir aracı yöneten dosyalar standart
+  ve full-auto kiplerinde sorulur: paket bildirimleri ve kilit dosyaları, CI tanımları, Git ve düzenleyici kancaları, `.vscode`, `.mcp.json`,
+  her klasördeki ajan yönerge dosyaları ve güvenilen bir MCP sunucusunun komutunda ya da argümanlarında adı geçen dosya. Abonelik sohbeti
+  bunları kendisi değiştiremez, plan kartı önerir. *Etki:* `scripts/`, `tests/` ve araç ayarları (`*.config.*`, `tsconfig*.json`, `.eslintrc*`,
+  `*.sh`) gündelik koddur ve sorulmaz; ama sonra sizin kendi komutunuzla çalışabilir. Böyle bir betiğin ya da MCP sunucusunun içe aktardığı
+  dosyalar izlenmez. Sohbet, eksik olan korumalı bir klasörü (örneğin `.vscode/`) oluşturmaz. *Yol:* böyle bir dosyayı çalıştırmadan önce
+  düzenlemenin altında gösterilen değişikliği ya da sürüm denetiminizin farkını inceleyin; eksik klasörü kendiniz oluşturun ya da sohbete
+  `mkdir` çalıştırtın.
 - **Codex işçisinin yürütme hatası (beta.2.3).** Codex tur sırasında geçici bir hata bildirip bildirim sınırı içinde devam edebilir.
   Kimliği eşleşen ancak sonuç vermeyen başarısız araç çağrısı, tur öncesi yürütme hatası veya bildirim sınırının
   aşılması yalnız o denemeyi başarısız kılar. Maskelenmiş hata metni en fazla 200 karakterdir.

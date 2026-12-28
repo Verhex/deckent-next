@@ -46,7 +46,7 @@ export interface AgentTurnPorts {
     signal: AbortSignal): Promise<AgentRoundOutcome>;
   /** Per call, with its checked arguments so a resource floor (e.g. writes to CI or hooks) can raise `allow` to `require-approval`, and the
    * call's position in the turn (the identity the turn's decision record names; never used for authority). */
-  authorize(tool: AgentToolSpec, args?: Record<string, unknown>, call?: { readonly round: number; readonly index: number; readonly callId: string }): Promise<'allow' | 'deny' | 'require-approval'>;
+  authorize(tool: AgentToolSpec, args?: Record<string, unknown>, call?: { readonly round: number; readonly index: number; readonly callId: string }): Promise<'allow' | 'deny' | 'require-approval'>; /** Why a call was denied and what the model can do instead, in one sentence. */ denied?(tool: AgentToolSpec, args: Record<string, unknown>): string | null;
   /** Host observation of a coordinator decision after its position is allocated. */
   refusal?(decision: 'AGENT_TOOL_NOT_OFFERED' | 'AGENT_TOOL_ARGUMENT_QUARANTINED' | 'AGENT_TOOL_APPROVAL_UNAVAILABLE' | 'AGENT_TOOL_APPROVAL_DECLINED' | 'AGENT_TOOL_APPROVAL_EXPIRED',
     tool: AgentToolSpec | undefined, args: Record<string, unknown> | undefined, position: { round: number; index: number; callId: string }): void;
@@ -295,7 +295,7 @@ function createAgentToolCoordinator(input: AgentTurnInput, ports: AgentTurnPorts
     }
     // Policy first: a denied call learns nothing from the target (a plan error would reveal content).
     let decision = await ports.authorize(tool, checked.args, { round, index, callId: call.id });
-    if (decision === 'deny') { return result('denied', `[deckent] ${call.name}: error=denied-by-policy`); }
+    if (decision === 'deny') { const why = ports.denied?.(tool, checked.args); return result('denied', `[deckent] ${call.name}: error=denied-by-policy${why ? `; ${why}` : ''}`); }
     if (ports.prepare) {
       let prepared: Awaited<ReturnType<NonNullable<AgentTurnPorts['prepare']>>>;
       try { prepared = await ports.prepare(tool, checked.args, signal); } catch { prepared = { ok: false, text: `[deckent] ${call.name}: error=failed` }; }
