@@ -171,15 +171,30 @@ describe.skipIf(process.platform !== 'linux')('MCP tools through the runtime ser
     expect((await answered(f, 'turn-hyphen-large', 'allow')).result).toMatchObject({ finish: 'stop' });
     expect(toolNames(f.state.requests.at(-1)!).filter(name => name.startsWith('mcp__my_fx__repository_tool_'))).toHaveLength(104);
     expect(systemOf(f.state.requests.at(-1)!)).toContain('106 tools');
-    // D1 (245a), Astra 4019 a: in a project with a worker path the routed chat offers no MCP tool, so the same approved server is never started.
-    const r = await runtime({ extraGrants: mcpGrants(), admission: { poolId: 'p', executionSlots: 1, inFlightSlots: 2, ordering: 'input-order',
-      registry: { ...fixtureDockerRegistry(['purchase']), workClasses: businessWorkClasses() } } }); await r.start();
+    // Owner 379: a worker path does not take the MCP tools away. The trust cards are the same: an undecided server asks before it starts, and
+    // without a yes nothing starts and no tool is offered; an approved one is discovered and its tool call runs on its own card.
+    const admission = { poolId: 'p', executionSlots: 1, inFlightSlots: 2, ordering: 'input-order',
+      registry: { ...fixtureDockerRegistry(['purchase']), workClasses: businessWorkClasses() } };
+    const d = await runtime({ extraGrants: [...mcpGrants(), { ...mcpGrants()[0]!, id: 'mcp-my-fx', resource: { kind: 'mcp-server', ids: ['my-fx'] } }], admission }); await d.start();
+    registry(d.project, { 'my-fx': m.entry() });
+    const unasked = m.starts().length; d.state.script = [{ content: 'Undecided.' }];
+    const undecided = await answered(d, 'turn-direct-undecided', 'deny');
+    expect(requested(undecided.events).map(event => event.kind === 'approval.requested' && event.summary)).toEqual([expect.stringContaining('mcp:my-fx')]);
+    expect(m.starts()).toHaveLength(unasked); expect(toolNames(d.state.requests.at(-1)!).filter(name => name.startsWith('mcp__'))).toEqual([]);
+    await approve(d.project, d.env, 'my-fx');
+    const sent = m.calls().length; d.state.script.push(call('mcp__my_fx__echo', { text: 'direct' }), { content: 'Direct.' });
+    const direct = await answered(d, 'turn-direct', 'allow');
+    expect(direct.result, JSON.stringify(direct.events)).toMatchObject({ finish: 'stop', toolCalls: 1 }); expect(requested(direct.events)).toHaveLength(1);
+    expect(m.calls().slice(sent)).toEqual([expect.objectContaining({ name: 'echo', arguments: { text: 'direct' } })]);
+    expect(systemOf(d.state.requests.at(-1)!)).toContain('106 tools');
+    // D1 (245a), Astra 4019 a: with direct work closed the routed chat offers no MCP tool, so the same approved server is never started.
+    const r = await runtime({ extraGrants: mcpGrants(), directWork: false, admission }); await r.start();
     registry(r.project, { 'my-fx': m.entry() }); await approve(r.project, r.env, 'my-fx');
     const starts = m.starts().length; r.state.script = [{ content: 'Routed.' }];
     expect((await answered(r, 'turn-routed', null)).result).toMatchObject({ finish: 'stop' });
     expect(m.starts()).toHaveLength(starts);
     expect(toolNames(r.state.requests.at(-1)!).filter(name => name.startsWith('mcp__'))).toEqual([]);
-  }, 60_000);
+  }, 90_000);
 
   // MCP-VISIBILITY K3: a pinned tool whose live definition drifted is withheld from the model AND the owner is told, once, by a typed notice of
   // the turn (v30: never in `note`); `/mcp` keeps saying it (en and tr) until the owner re-approves.

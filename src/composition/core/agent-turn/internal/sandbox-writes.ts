@@ -13,7 +13,7 @@ import type { loadPeerInvocationContext } from '#composition/core/model-invocati
  * whatever happened.
  */
 export async function settleSandboxWriteSet(input: { readonly directory: SandboxWriteSetDirectory; readonly scope: WriteScope; readonly decider: SandboxWriteDecider;
-  readonly authority: (rel: string) => boolean; readonly selfSource?: boolean; readonly sealed?: (rel: string) => boolean; readonly context: Awaited<ReturnType<typeof loadPeerInvocationContext>>; readonly peer?: LocalPeerIdentity; readonly sessions?: () => Promise<SessionVerifier & SessionAuthority>;
+  readonly authority: (rel: string) => boolean; readonly selfSource?: boolean; readonly floored?: (rel: string) => boolean; readonly sealed?: (rel: string) => boolean; readonly context: Awaited<ReturnType<typeof loadPeerInvocationContext>>; readonly peer?: LocalPeerIdentity; readonly sessions?: () => Promise<SessionVerifier & SessionAuthority>;
   readonly producer?: EffectProducer; readonly scopeId: string; readonly shellCommandId: string; readonly signal: AbortSignal }): Promise<SandboxWriteSetReport> {
   const { scope, context } = input;
   type Store = Awaited<ReturnType<typeof openConfiguredLedger>>;
@@ -31,7 +31,7 @@ export async function settleSandboxWriteSet(input: { readonly directory: Sandbox
       return { sessions, store: attempts };
     })();
     return await applySandboxWriteSet({ scan, clock: clockVerdict, decider: input.decider, signal: input.signal,
-      classify: async (rel, kind) => input.sealed?.(rel) || await scope.editDenied?.(scope.root, rel) ? 'denied' : classifySandboxWritePath(scope, input.authority, rel, kind, input.selfSource),
+      classify: async (rel, kind) => input.sealed?.(rel) || await scope.editDenied?.(scope.root, rel) ? 'denied' : classifySandboxWritePath(scope, input.authority, rel, kind, input.selfSource, input.floored),
       ensureParents: (rel, modeOf, admit) => ensureWorkspaceParents(scope, rel, modeOf, admit),
       async execute(change, gate) {
         const expectedVersion = change.kind === 'rmdir' ? EMPTY_DIRECTORY_VERSION : change.lowerVersion;

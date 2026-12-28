@@ -1,8 +1,8 @@
 import { existsSync, lstatSync } from 'node:fs';
 import { lstat, readlink, realpath } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { DOCS_DIR, agentGlobalStateRoots as installationStateRoots, globalStateRoot, PRODUCT_LAYOUT_REGISTRY, productResourcePath, linuxMountAliases, physicalAncestors, pathWithin, relativeInside, resolveProductLayout, type ProductLayout, type ProductResource } from '#platform/index.js';
-import { createGlobMatcher, createWorkspaceScope, CREDENTIAL_WORKSPACE_DENY, DEFAULT_WORKSPACE_READ_DENY, MAX_WALK_DEPTH, type WorkspaceScope } from '#adapters/core/workspace-read/index.js';
+import { createFoldedGlobMatcher, DOCS_DIR, agentGlobalStateRoots as installationStateRoots, globalStateRoot, PRODUCT_LAYOUT_REGISTRY, productResourcePath, linuxMountAliases, physicalAncestors, pathWithin, relativeInside, resolveProductLayout, type ProductLayout, type ProductResource } from '#platform/index.js';
+import { createWorkspaceScope, CREDENTIAL_WORKSPACE_DENY, DEFAULT_WORKSPACE_READ_DENY, MAX_WALK_DEPTH, type WorkspaceScope } from '#adapters/core/workspace-read/index.js';
 import { isDirectoryWriteApprovalFloored, isWriteApprovalFloored, isSelfSourceWriteFloored, writablePath } from '#adapters/core/workspace-write/index.js';
 import type { SandboxWriteCell, ShellSandboxLayout } from '#adapters/core/host-shell/index.js';
 import { type mcpTurnTools, MCP_PROJECT_REGISTRY_PATH } from '#adapters/core/mcp-client/index.js';
@@ -26,8 +26,8 @@ export function agentWorkspaceDeny(projectRoot: string, layout: ProductLayout, f
 export function agentAuthorityPaths(projectRoot: string, layout: ProductLayout): (rel: string) => boolean {
   const rel = relativeInside(projectRoot, productResourcePath(layout, 'config'))?.split(sep).join('/');
   if (!rel) return () => false;
-  const slash = rel.lastIndexOf('/'), matchers = [`${rel}*`, `${rel.slice(0, slash + 1)}.${rel.slice(slash + 1)}*`].map(createGlobMatcher);
-  return path => matchers.some(match => match(path));
+  const slash = rel.lastIndexOf('/');
+  return createFoldedGlobMatcher([`${rel}*`, `${rel.slice(0, slash + 1)}.${rel.slice(slash + 1)}*`]);
 }
 // Resolve only the named roots, retaining absent suffixes. Never treat a dangling link as an absent directory.
 async function stateAddress(root: string): Promise<string> {
@@ -58,7 +58,7 @@ export function agentShellHardFloor(projectRoot: string, layout: ProductLayout, 
   const bootstrap = dirname(layout.bootstrapConfigPath), rel = relative(bootstrap, projectRoot);
   const globals = agentGlobalStateRoots(environments);
   const roots = [join(projectRoot, dirname(MCP_PROJECT_REGISTRY_PATH)), layout.root, ...(rel === '' || !rel.startsWith('..') && !isAbsolute(rel) ? [] : [bootstrap]), ...globals];
-  const credentials = CREDENTIAL_WORKSPACE_DENY.map(createGlobMatcher);
+  const credential = createFoldedGlobMatcher(CREDENTIAL_WORKSPACE_DENY);
   const inProject = (path: string) => relative(projectRoot, path).split(sep).join('/'), resources = Object.keys(layout.resources) as ProductResource[];
   // P5a: a global state root's own registry resources (the CLI compile cache, `state/…`) are product paths too when that root lies in the project.
   const layouts = [layout, resolveProductLayout({ projectRoot }), ...globals.map(globalLayout)];
@@ -95,7 +95,7 @@ export function agentShellHardFloor(projectRoot: string, layout: ProductLayout, 
       return true;
     } catch { return false; }
   };
-  return Object.freeze({ roots: names, editDenied, openSafe, homeDenied: (path: string) => credentials.some(match => match(path)), product: (path: string) =>
+  return Object.freeze({ roots: names, editDenied, openSafe, homeDenied: credential, product: (path: string) =>
     products.some(product => product === path || product.startsWith(`${path}/`) || path.startsWith(`${product}/`)) });
 }
 /** Astra 2486 P1: a write set keeps a sealed in-project root (`.deckent`) inside the overlay, so its entries are refused here unless they lie in the owner-Y exception — the root's `docs` subtree (creatable) or another EXISTING non-product, non-link subdirectory; the root's own names and product paths never reach the host from a write set. Details: agent-turn-engine module note. */
@@ -143,10 +143,10 @@ export function agentProductStateDeny(projectRoot: string, layout: ProductLayout
 
 /** The edit path rules for one write-set path: a denied path (`writablePath`), the configuration file (`edit-authority`), the write floor (`edit-floor`), the additional self-source floor (`edit-self-source`), else `edit`. Details: agent-turn-engine module note. */
 export function classifySandboxWritePath(scope: WorkspaceScope, authority: (rel: string) => boolean, rel: string,
-  kind: 'write' | 'delete' | 'rmdir' | 'mkdir', selfSource = false): SandboxWriteCell | 'denied' {
+  kind: 'write' | 'delete' | 'rmdir' | 'mkdir', selfSource = false, floored: (rel: string) => boolean = () => false): SandboxWriteCell | 'denied' {
   const directory = kind === 'rmdir' || kind === 'mkdir', lexical = writablePath(scope, rel);
   if (!lexical.ok || lexical.rel !== rel || (directory && scope.denied(`${rel}/`))) return 'denied';
-  return authority(rel) ? 'edit-authority' : (directory ? isDirectoryWriteApprovalFloored(rel) : isWriteApprovalFloored(rel)) ? 'edit-floor' : selfSource && (isSelfSourceWriteFloored(rel) || directory && isSelfSourceWriteFloored(`${rel}/-`)) ? 'edit-self-source' : 'edit';
+  return authority(rel) ? 'edit-authority' : (directory ? isDirectoryWriteApprovalFloored(rel) : isWriteApprovalFloored(rel)) || floored(rel) ? 'edit-floor' : selfSource && (isSelfSourceWriteFloored(rel) || directory && isSelfSourceWriteFloored(`${rel}/-`)) ? 'edit-self-source' : 'edit';
 }
 
 /** The configured data root as a project-relative POSIX path, or undefined when it is the project or lies outside it (`ShellSandboxLayout.dataRoot`). */

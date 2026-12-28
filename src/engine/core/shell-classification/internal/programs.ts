@@ -213,12 +213,19 @@ export const XARGS_PROGRAMS = new Set(['xargs', 'parallel', 'foreach-object', 'f
 export const TEE_PROGRAMS = new Set(['tee', 'tee-object', 'out-file', 'set-content', 'add-content', 'sc', 'ac']);
 /** PRE-8 v2 (law audit MAJOR 2): the product's own key-authority commands. A host-realm agent shell that names one always asks the person's card
  * (a pty wrapper such as `script` asks too, so a forged terminal witness never runs unasked); the command itself still requires the terminal witness. */
-type ProductAuthorityCommand = Readonly<{ actions: readonly string[]; requiredFlags?: readonly string[]; bound?: boolean }>;
+type ProductAuthorityCommand = Readonly<{ actions: readonly string[]; requiredFlags?: readonly string[]; bound?: boolean; /** Common words (`config set`): they count only after the product's program name, never as a mark in an inline program. */ named?: boolean }>;
 export const PRODUCT_AUTHORITY_COMMANDS: Readonly<Record<string, Readonly<Record<string, ProductAuthorityCommand>>>> = Object.freeze({
   deckent: Object.freeze({ secret: { actions: ['grant', 'revoke', 'set', 'delete', 'handover', 'store'] }, approval: { actions: ['decide'] },
     'init policy': { actions: [''], requiredFlags: ['--apply', '--modes', '--owner-baseline'] },
     init: { actions: ['', 'apply', 'resume'], requiredFlags: ['--yes'] },
-    run: { actions: ['resume', 'close'], bound: true }, task: { actions: ['accept', 'reject'], bound: true }, beuser: { actions: ['walk'] } }),
+    run: { actions: ['resume', 'close'], bound: true }, task: { actions: ['accept', 'reject'], bound: true }, beuser: { actions: ['walk'] },
+    // Writes of settings, policy, start limits and MCP servers: each can widen what later runs without asking (REV-376).
+    config: { actions: ['set', 'unset', 'allow-target'], bound: true, named: true }, policy: { actions: ['delegate', 'undelegate', 'revoke', 'recovery'], bound: true, named: true },
+    'policy upgrade': { actions: [''], requiredFlags: ['--apply', '--rollback'], bound: true, named: true }, 'policy mcp': { actions: ['grant', 'revoke', 'narrow'], bound: true, named: true },
+    models: { actions: ['connect'], bound: true, named: true }, 'models roles': { actions: ['set'], bound: true, named: true }, 'models catalog': { actions: ['brain'], bound: true, named: true },
+    agents: { actions: ['enrol-signer', 'add-signer', 'revoke-signer', 'repair-signers'], bound: true, named: true }, 'coding instructions': { actions: ['trust'], bound: true, named: true },
+    mcp: { actions: ['add', 'add-json', 'import', 'remove', 'approve', 'revoke'], bound: true, named: true }, permit: { actions: ['draw', 'withdraw'], bound: true, named: true },
+    pool: { actions: ['hold', 'resume', 'set-capacity', 'quota-release'], bound: true, named: true } }),
   // Trusted harness entry names are security vocabulary, not a user-selectable executable registry.
   'pty-driver.py': Object.freeze({ 'pty-driver.py': { actions: [''] } }),
   'index.js': Object.freeze({ 'beuser-surface/index.js': { actions: [''] }, 'beuser/index.js': { actions: [''] } }),

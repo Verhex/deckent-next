@@ -70,7 +70,7 @@ export function classifyShellAuthority(command: string, shared?: ShellCommandSca
  */
 const normalised = (text: string) => text.toLowerCase().replace(/[^a-z0-9]/gu, '');
 const PRODUCT_MARKS: readonly string[] = Object.freeze([...PRODUCT_PROGRAM_NAMES.map(normalised),
-  ...Object.values(PRODUCT_AUTHORITY_COMMANDS).flatMap(groups => Object.entries(groups).flatMap(([group, rule]) => rule.actions.map(action => normalised(`${group}${action}`)))),
+  ...Object.values(PRODUCT_AUTHORITY_COMMANDS).flatMap(groups => Object.entries(groups).flatMap(([group, rule]) => rule.named ? [] : rule.actions.map(action => normalised(`${group}${action}`)))),
   normalised('approval decide'), normalised('init policy')]);
 const INLINE_INTERPRETER = (name: string) => (INTERPRETER_PROGRAMS.has(name) && !SHELL_PROGRAMS.has(name)) || AWK_PROGRAMS.has(name);
 /** The inline programs of an interpreter word at `at` (its flag's operand, an attached `-e…`, awk's first operand); none for a program file. */

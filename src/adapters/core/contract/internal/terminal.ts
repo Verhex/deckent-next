@@ -36,6 +36,9 @@ export const terminalConfigSchema = z.strictObject({
   clearOnStart: z.boolean().prefault(true),
   /** T6 (alpha.54): how the model words its answers (`standard` adds nothing; the other ids add one line to the model-facing instructions). Read per turn. */
   responseStyle: z.enum(TERMINAL_RESPONSE_STYLES).prefault(DEFAULT_RESPONSE_STYLE),
+  /** Owner 379: beside a configured worker registry the chat model still edits project files, runs commands and uses MCP tools itself, inside the
+   * permission mode and policy; `false` sends every such change to the worker plan card (owner 245). Without a registry it changes nothing. Read per turn. */
+  directWork: z.boolean().prefault(true),
   layout: z.enum(['fullscreen', 'inline']).prefault('fullscreen'), // TERMINAL-SABIT-DUZEN: full window, or inline (native scrollback)
   /** T2 (alpha.54): `bell` rings the terminal bell when work finishes or a card waits while the window reports it lost focus; `off` never does. */
   notify: z.enum(TERMINAL_NOTIFY).prefault(TERMINAL_NOTIFY[0]),
@@ -125,6 +128,11 @@ export function readTerminalFetchConfig(config: Record<string, unknown>): Termin
   const fetch = config['terminal'] === undefined ? undefined : terminalConfigSchema.parse(config['terminal']).fetch;
   const { egress, allowedHosts, maxBytes, timeoutMs, maxRedirects } = fetch ?? terminalConfigSchema.shape.fetch.unwrap().parse({ schemaVersion: 1 });
   return Object.freeze({ egress, allowedHosts: Object.freeze([...allowedHosts]), maxBytes, timeoutMs, maxRedirects });
+}
+
+/** Owner 379: whether the chat may do work itself beside a configured worker registry (`terminal.directWork`, default true). */
+export function readTerminalDirectWork(config: Record<string, unknown>): boolean {
+  return config['terminal'] === undefined || terminalConfigSchema.parse(config['terminal']).directWork;
 }
 
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export type TerminalResponseStyle = { readonly id: string; readonly instruction: string | null };

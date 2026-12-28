@@ -53,7 +53,7 @@ const baseGrants = [
 
 export async function modeRuntime(input: { grants: Record<string, unknown>[]; mode: Mode | null;
   /** SHELL-AUTONOMY: the `terminal.shell` section (realm) and the sandbox providers (code-only port) when a test pins them. */
-  shell?: Record<string, unknown>; sandboxes?: ShellSandboxFactory; dataRoot?: string; /** alpha.64 B: the service's plan port `propose_work` runs. */ planWork?: PlanServiceRun; /** Owner 379: the `deckent` tool's operations (absent: not offered). */ chatOperations?: CreateChatOperations;
+  shell?: Record<string, unknown>; sandboxes?: ShellSandboxFactory; dataRoot?: string; /** alpha.64 B: the service's plan port `propose_work` runs. */ planWork?: PlanServiceRun; /** Owner 379: `false` closes direct work (`terminal.directWork`). */ directWork?: false; /** Owner 379: the `deckent` tool's operations (absent: not offered). */ chatOperations?: CreateChatOperations;
   /** alpha.64 B: the fixture model is also the Brain (a `brain` role row); every non-streamed request (a planning call) is answered with this content. */ brain?: string; reply?: string }) {
   const root = await mkdtemp(join(tmpdir(), 'deckent-modes-')); roots.push(root);
   const project = join(root, 'project'), data = input.dataRoot ? join(project, input.dataRoot) : join(root, 'data'), home = join(root, 'home');
@@ -62,20 +62,29 @@ export async function modeRuntime(input: { grants: Record<string, unknown>[]; mo
   await mkdir(data, { recursive: true, mode: 0o700 });
   await writeFile(join(project, 'src', 'a.ts'), 'export const a = 1;\n');
   // `sent`: every request body the model endpoint received, in order (PROMPT-POSTURE reads the sent system prompt).
-  const state = { requests: 0, script: [] as { name: string; arguments: string }[], sent: [] as { messages: { role: string; content: string }[] }[] };
+  const state = { requests: 0, script: [] as { name: string; arguments: string }[],
+    /** One turn's rounds (`version: '$version'`: the last file token this call's own messages show, as a model would copy it; none shown, none sent): `before` runs while the model writes the round's calls (what happens to the project meanwhile). */ rounds: null as { before?: () => Promise<void>; calls: [string, Record<string, unknown>][] }[] | null, sent: [] as { messages: { role: string; content: string }[] }[] };
   const chunk = (delta: Record<string, unknown>, finish: string | null = null) => `data: ${JSON.stringify({ id: 'chatcmpl-turn',
     object: 'chat.completion.chunk', created: 1, model: 'native-chat', choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
   const usage = `data: ${JSON.stringify({ id: 'chatcmpl-turn', object: 'chat.completion.chunk', created: 1, model: 'native-chat', choices: [],
     usage: { prompt_tokens: 20, completion_tokens: 8, total_tokens: 28 } })}\n\n`;
   const server = createServer((req: IncomingMessage, res: ServerResponse) => {
     const body: Buffer[] = []; req.on('data', (part: Buffer) => body.push(part));
-    req.on('end', () => {
+    req.on('end', async () => {
       const sent = JSON.parse(Buffer.concat(body).toString('utf8')) as (typeof state.sent)[number] & { stream?: boolean };
       state.sent.push(sent);
       if (input.brain !== undefined && sent.stream !== true) { // a planning call is one JSON answer, never a turn round
         res.writeHead(200, { 'content-type': 'application/json' });
         res.end(JSON.stringify({ id: 'chatcmpl-brain', object: 'chat.completion', created: 1, model: 'native-chat', choices: [{ index: 0, finish_reason: 'stop',
           message: { role: 'assistant', content: input.brain } }], usage: { prompt_tokens: 20, completion_tokens: 8, total_tokens: 28 } })); return;
+      }
+      if (state.rounds) {
+        const round = state.rounds.shift(), n = state.sent.length; await round?.before?.(); if (!round) state.rounds = null;
+        const token = sent.messages.flatMap(message => message.role === 'tool' ? [...message.content.matchAll(/version=(fv1-[0-9a-f]{16})/gu)].map(found => found[1]) : []).at(-1);
+        const written = (args: Record<string, unknown>) => JSON.stringify(args['version'] === '$version' ? { ...args, version: token } : args);
+        res.writeHead(200, { 'content-type': 'text/event-stream' });
+        res.end([...(round ? [chunk({ role: 'assistant', content: '' }), ...round.calls.map(([name, args], index) => chunk({ tool_calls: [{ index, id: `call_${n}_${index}`, type: 'function', function: { name, arguments: written(args) } }] })), chunk({}, 'tool_calls')]
+          : [chunk({ role: 'assistant', content: 'Ok.' }), chunk({}, 'stop')]), usage, 'data: [DONE]\n\n'].join('')); return;
       }
       // Odd requests are the call round of a turn, even ones its closing round.
       const call = state.requests++ % 2 === 0 ? state.script.shift() : undefined;
@@ -97,7 +106,7 @@ export async function modeRuntime(input: { grants: Record<string, unknown>[]; mo
     allocation: { id: 'allocation', maxCalls: null, maxInFlight: 2 }, limits: { requestMaxBytes: 262144, responseMaxBytes: 65536, timeoutMs: 5000 } };
   await writeFile(join(project, '.deckent/config.json'), JSON.stringify({ layout: { root: data }, storage: { driver: 'sqlite', sqlite },
     provider_catalog: catalog, provider_invocation_profiles: { schemaVersion: 1, profiles: [profile] }, provider_spending: fixtureBudget(),
-    terminal: { chat: { schemaVersion: 1, reference, maxCompletionTokens: 128 }, ...(input.shell ? { shell: input.shell } : {}) },
+    terminal: { chat: { schemaVersion: 1, reference, maxCompletionTokens: 128 }, ...(input.shell ? { shell: input.shell } : {}), ...(input.directWork === false ? { directWork: false } : {}) },
     // alpha.64 B: with a plan port, a proposal admission (pool `p`, the `business` WorkClass) so `propose_work` reaches real run admission.
     ...(input.planWork ? { admission: { poolId: 'p', executionSlots: 1, inFlightSlots: 2, ordering: 'input-order', registry: { ...fixtureDockerRegistry(['purchase']), workClasses: businessWorkClasses() } } } : {}),
     cancellation: { maxConcurrentDeliveries: 1, recoveryPageSize: 1, maxAttempts: 1, retryDelayMs: 10, claimTtlMs: 100 },
@@ -139,17 +148,19 @@ export async function modeRuntime(input: { grants: Record<string, unknown>[]; mo
   let turns = 0;
   /** One turn with one tool call; an approval card is answered with `decision` (default deny) so a card never runs anything. `fullAccess`:
    * the turn is launched in full access (MODES-3, v17 `chatTurn.fullAccess`). */
-  const call = async (name: string, args: Record<string, unknown>, decision: 'allow' | 'deny' = 'deny', options: { readonly fullAccess?: boolean; readonly language?: string; readonly content?: string } = {}) => {
-    state.script.push({ name, arguments: JSON.stringify(args) });
+  const call = async (name: string, args: Record<string, unknown>, decision: 'allow' | 'deny' = 'deny', options: { readonly fullAccess?: boolean; readonly language?: string; readonly content?: string; readonly sessionId?: string; readonly rounds?: NonNullable<typeof state.rounds>;
+    /** The same turn reads the call's file first: a whole-file write names the version it replaces (REV-376). */ readonly seen?: boolean; /** What the conversation's earlier turns left in the client's history. */ readonly history?: readonly unknown[] } = {}) => {
+    if (options.seen) state.rounds = [{ calls: [['read_file', { path: args['path'] }]] }, { calls: [[name, { ...args, version: '$version' }]] }];
+    else if (options.rounds) state.rounds = [...options.rounds]; else state.script.push({ name, arguments: JSON.stringify(args) });
     const turnId = `turn-${++turns}`;
     const answer = await terminalRequest({ project, data, env }, 'chatTurn', { schemaVersion: 1, scopeId: 'scope', turnId,
-      messages: [{ role: 'user', content: options.content ?? 'go' }], ...(options.fullAccess ? { fullAccess: true as const } : {}), ...(options.language ? { language: options.language } : {}) }, decision);
+      messages: [...options.history ?? [], { role: 'user', content: options.content ?? 'go' }], ...(options.fullAccess ? { fullAccess: true as const } : {}), ...(options.language ? { language: options.language } : {}), ...(options.sessionId ? { sessionId: options.sessionId } : {}) }, decision);
     // The wire error keeps its typed code and params (createError takes the params inside its options object).
     decisions = answer.decisions;
     if (!answer.response.ok) throw ErrorRegistry.createError(answer.response.error!.code, answer.response.error!.params ? { params: answer.response.error!.params } : {});
     const events = answer.events as AgentTurnStreamEvent[];
-    const finished = events.find(event => event.kind === 'tool.finished');
-    const text = events.flatMap(event => event.kind === 'message' && event.message.role === 'tool' ? [event.message.content] : [])[0] ?? '';
+    const finished = events.filter(event => event.kind === 'tool.finished').at(options.seen ? -1 : 0);
+    const text = events.flatMap(event => event.kind === 'message' && event.message.role === 'tool' ? [event.message.content] : []).at(options.seen ? -1 : 0) ?? '';
     return { result: answer.response.result, events, card: events.some(event => event.kind === 'approval.requested'), status: finished?.kind === 'tool.finished' ? finished.status : null, text, turnId };
   };
   /** Per-call decision audit events; `inventory` adds the D1 producer-inventory events that precede each composed decision (documented). The
