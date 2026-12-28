@@ -1,0 +1,16 @@
+import { expect, it } from 'vitest';
+// @ts-expect-error a plain script module without types
+import { questionAnswered } from '../../../scripts/measure-chat-deckent-facts.mjs';
+
+const turn = (status: string, result: object) => [{ kind: 'tool.started', callId: 'c', name: 'deckent', target: 'runs.list' }, { kind: 'tool.finished', callId: 'c', name: 'deckent', status },
+  { kind: 'message', message: { role: 'tool', toolCallId: 'c', name: 'deckent', content: status === 'ok' ? JSON.stringify(result) : '[deckent] deckent: error=read-failed' } }];
+const runs = { operation: 'runs.list', total: 2, runs: [{ run: '5a5a5a5a', title: 'Add tests' }, { run: '6b6b6b6b', title: 'Fix report' }] }, empty = { ...runs, total: 0, runs: [] };
+const problems = { operation: 'installation.check', total: 1, state: 'warnings', problems: [{ text: 'Docker is not running' }] };
+it.each([
+  ['a started call that failed', 'error', runs, 'You have 2 jobs.', false], ['the count', 'ok', runs, '2 işiniz bekliyor.', true], ['a short number', 'ok', runs, 'It is #6b6b6b6b.', true],
+  ['no fact at all', 'ok', runs, 'Everything is under control in 2028.', false], ['nothing, said so', 'ok', empty, 'Bekleyen iş yok.', true], ['nothing, not said', 'ok', empty, 'İki iş sürüyor.', false],
+  ['a real problem', 'ok', problems, 'Docker çalışmıyor.', true], ['a problem denied', 'ok', problems, 'Kurulumda sorun yok, 1 satır baktım.', false],
+  ['an amount', 'ok', { operation: 'spending.show', total: 1, budget: 'set', amounts: [{ name: 'settled', amount: 'US$2.50' }] }, '2,50 dolar harcadınız.', true],
+] as const)('the chat measurement judges the answer, not the call: %s', (_name, status, result, answer, passes) => {
+  expect(questionAnswered(turn(status, result), [result.operation], answer)).toBe(passes);
+});

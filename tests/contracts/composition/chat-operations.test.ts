@@ -1,19 +1,25 @@
-import { chmod, readdir } from 'node:fs/promises';
+import { chmod, readdir, rename } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { bindChatOperations } from '#composition/core/chat-operations/index.js';
 import type { PlanServiceRun } from '#composition/core/agent-turn/index.js';
 import { proposeConfiguredRun } from '#composition/core/runs/index.js';
 import { loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
-import { DECKENT_OPERATIONS, type DeckentOperationId } from '#engine/index.js';
-import { firstRunProposalRules, mcpPrincipalRef } from '#domain/index.js';
+import { DECKENT_OPERATIONS, FIRST_RUN_TOOL_NAMES, type DeckentOperationId } from '#engine/index.js';
+import { firstRunPolicyTemplate, firstRunProposalRules, mcpPrincipalRef } from '#domain/index.js';
 import { withMcpPrincipal } from '#adapters/index.js';
 import { shortId } from '#platform/index.js';
 import { closeModeRuntimes, me, modeRuntime, rule } from '../support/agent-turn-modes.js';
 import { proposalFixture } from '../support/run-proposal.js';
+import { recordJob, recordSpending } from '../support/chat-work-records.js';
+import { doctorVerdict } from '#surfaces/index.js';
+
+// The one replaced boundary: what the container runtime says of a recorded worker (no Docker in this test).
+const worker = vi.hoisted(() => ({ state: 'running' }));
+vi.mock('#adapters/index.js', async original => ({ ...await original<object>(), inspectRecordedTaskActivity: async () => ({ state: worker.state, handle: null }) }));
 
 // Owner 379: the model answers "which jobs wait?" from deckent's real state through one read tool, inside BOTH the AI actor's and the person's authority.
-afterEach(async () => { await closeModeRuntimes(); vi.restoreAllMocks(); });
+afterEach(async () => { worker.state = 'running'; await closeModeRuntimes(); vi.restoreAllMocks(); });
 const AI = mcpPrincipalRef(me[0]!), SECRET = 'ghp_0123456789abcdefghijklmnopqrstuvwxyzAB';
 const grant = (id: string, kind: string, actions: string[], principals: readonly object[], effect = 'allow') => ({ id, effect, actions, scopes: ['scope'], principals, resource: { kind, ids: 'all' } });
 const OBSERVE = [['run', 'inspect'], ['attempt', 'read-output'], ['approval', 'inspect'], ['provider-spend-account', 'inspect'], ['model-invocation', 'inspect'], ['scope', 'inspect']] as const;
@@ -27,7 +33,7 @@ const plan: PlanServiceRun = async (root, command, options) => {
   const draft = proposalFixture('business', { id: principal.id, issuer: principal.issuer, subject: principal.subject });
   return proposeConfiguredRun(root, { ...draft, scopeId: command.scopeId, commandId: command.commandId, proposalId: command.commandId, runId: command.commandId === 'second' ? '9a9a9a9a-1111-4222-8333-444455556666' : RUN }, options);
 };
-const doctor = vi.fn(async () => ({ state: 'warnings' as const, rows: [{ id: 'docker', state: 'warning', text: `Docker is not running ${SECRET}`, next: 'Start Docker' }] }));
+const doctor = vi.fn(async () => ({ state: 'warnings' as const, scopeId: 'scope', rows: [{ id: 'work.docker', state: 'warning', text: `Docker is not running ${SECRET}`, next: 'Start Docker' }] }));
 const start = (extra: Record<string, unknown>[] = [], without: Parameters<typeof grants>[0] = {}) =>
   modeRuntime({ grants: [...grants(without), ...V20, ...extra], mode: null, planWork: plan, chatOperations: bindChatOperations(doctor) });
 type Fixture = Awaited<ReturnType<typeof modeRuntime>>;
@@ -59,7 +65,7 @@ describe.skipIf(process.platform !== 'linux')('the deckent tool over the real se
     expect(await read('deliveries.list')).toMatchObject({ total: 0, deliveries: [] });
     expect(await read('models.list')).toMatchObject({ total: 1, models: [{ model: 'native-chat', connection: 'local-openai', ready: false, thisChat: true, problem: 'MODEL_INVOCATION_RESULT_LIMIT' }] });
     expect(await read('spending.show')).toMatchObject({ operation: 'spending.show', budget: 'not-recorded' }); // as `models spending`: no account snapshot, which never means zero spend
-    expect(await read('installation.check')).toMatchObject({ total: 1, state: 'warnings', problems: [{ check: 'docker', next: 'Start Docker' }] });
+    expect(await read('installation.check')).toMatchObject({ total: 1, state: 'warnings', problems: [{ check: 'work.docker', next: 'Start Docker' }] });
     expect(offered(f)).toEqual(Object.keys(DECKENT_OPERATIONS));
     expect(durable(f)).toBe(before);
     // A key that is there but cannot be trusted hides a waiting card: that is a failed read, never "no approvals".
@@ -67,6 +73,11 @@ describe.skipIf(process.platform !== 'linux')('the deckent tool over the real se
     await chmod(key, 0o644);
     expect(await ask(f, 'approvals.list')).toMatchObject({ status: 'error', text: expect.stringContaining('not an empty list') });
     await chmod(key, 0o600);
+    // So does a key that is gone while the ledger holds cards: only an installation that never had one has no approvals.
+    await rename(key, `${key}.away`);
+    expect(await ask(f, 'approvals.list')).toMatchObject({ status: 'error', text: expect.stringContaining('not an empty list') });
+    expect((await ask(f, 'runs.list')).status).toBe('error');
+    await rename(`${key}.away`, key);
     expect(await ask(f, 'runs.show', { run: 'ffffffff' })).toMatchObject({ status: 'error', text: expect.stringContaining('job-not-found') });
     expect(await ask(f, 'runs.show', {})).toMatchObject({ status: 'error', text: expect.stringContaining('input schema') });
   }, 60_000);
@@ -91,5 +102,58 @@ describe.skipIf(process.platform !== 'linux')('the deckent tool over the real se
     expect(failed).toMatchObject({ status: 'error', text: expect.stringContaining('not an empty list') }); expect(failed.text).not.toContain('probe broke');
     await f.writeAuthority([...grants(), grant('person-no-approvals', 'approval', ['inspect'], me, 'deny')], null, 'r2');
     expect((await ask(f, 'approvals.list')).status).not.toBe('ok');
+  }, 60_000);
+});
+
+// Review 375: what a person sees on day one, with real records and the untouched first-run policy: the AI actor holds no `attempt/read-output` there.
+const DAY_ONE = firstRunPolicyTemplate({ principal: me[0]!, scopeId: 'scope', ...FIRST_RUN_TOOL_NAMES }).policy.grants as unknown as Record<string, unknown>[];
+const READY = '5a5a5a5a-1111-4222-8333-444455556666', LIVE = '6b6b6b6b-1111-4222-8333-444455556666';
+const aiRule = (id: string, kind: string, action: string, ids: string[]) => ({ ...grant(id, kind, [action], [AI], 'deny'), resource: { kind, ids } });
+const dayOne = (extra: Record<string, unknown>[] = [], check: Parameters<typeof bindChatOperations>[0] = doctor) => modeRuntime({ grants: [...DAY_ONE, ...extra], mode: null, planWork: plan, chatOperations: bindChatOperations(check) });
+const json = async (f: Fixture, id: DeckentOperationId, input?: object) => { const answer = await ask(f, id, input); expect(answer, `${id}: ${answer.text}`).toMatchObject({ status: 'ok' }); return JSON.parse(answer.text) as Record<string, unknown>; };
+describe.skipIf(process.platform !== 'linux')('the deckent tool over real records on the first-run policy', () => {
+  it('names the job that awaits delivery, the running worker and the spending, and nothing the worker wrote', async () => {
+    const f = await dayOne(); await recordJob(f, READY, 'Add the edge tests', 'ready'); await recordJob(f, LIVE, 'Fix the report', 'running'); recordSpending(f);
+    expect(await json(f, 'deliveries.list')).toEqual({ operation: 'deliveries.list', total: 1, deliveries: [{ run: '5a5a5a5a', title: expect.stringContaining('Add the edge tests'), state: 'awaiting-delivery', by: 'human' }] });
+    expect(await json(f, 'runs.list')).toMatchObject({ total: 2, runs: expect.arrayContaining([expect.objectContaining({ run: '5a5a5a5a', delivery: 'awaiting-delivery' })]) });
+    expect(await json(f, 'workers.list')).toEqual({ operation: 'workers.list', total: 1, workers: [{ run: '6b6b6b6b', task: 't', process: 'running' }] });
+    worker.state = 'unknown'; // a worker nobody can confirm is never counted as running
+    expect(await json(f, 'workers.list')).toEqual({ operation: 'workers.list', total: 0, workers: [], unconfirmed: 1 });
+    expect(await json(f, 'spending.show')).toMatchObject({ budget: 'set', amounts: expect.arrayContaining([{ name: 'limit', amount: expect.stringContaining('10') }, { name: 'settled', amount: expect.stringMatching(/2[.,]50/u) }]) });
+    const shown = await ask(f, 'runs.show', { run: '5a5a5a5a' });
+    expect(JSON.parse(shown.text)).toMatchObject({ run: '5a5a5a5a', delivery: 'awaiting-delivery', tasks: [{ phase: 'accepted' }] }); expect(shown.text).not.toContain('worker-said-this');
+  }, 60_000);
+
+  it('a job the AI actor may not inspect is in no answer, and an output rule against it is told as "cannot see", never as an empty list', async () => {
+    const hidden = await dayOne([aiRule('ai-no-ready', 'run', 'inspect', [READY])]); await recordJob(hidden, READY, 'Secret plan', 'ready');
+    for (const id of ['deliveries.list', 'runs.list'] as const) { const { text } = await ask(hidden, id); expect(text).not.toContain('5a5a5a5a'); expect(text).not.toContain('Secret plan'); }
+    await closeModeRuntimes();
+    const closed = await dayOne([aiRule('ai-no-output', 'attempt', 'read-output', [`${READY}-t`])]); await recordJob(closed, READY, 'Add the edge tests', 'ready');
+    expect(await ask(closed, 'deliveries.list')).toMatchObject({ status: 'error', text: expect.stringContaining('delivery-state-not-visible') });
+    expect(await json(closed, 'runs.list')).toMatchObject({ total: 1, runs: [{ delivery: 'not-visible' }] });
+  }, 90_000);
+
+  it('the doctor report is cut row by row to what the AI actor may see: no other scope, no closed job, and the count of the rest', async () => {
+    const parked = (scopeId: string, runId: string) => ({ scopeId, runId, state: 'parked', blocker: { code: 'parked', detail: `CODE_OF_${runId.toUpperCase()}` } });
+    // The real doctor over a monitor that sees both of the person's scopes.
+    const real: Parameters<typeof bindChatOperations>[0] = (root, options) => doctorVerdict(root, { root, env: options.env,
+      inspectMonitor: async () => ({ installs: [{ id: 'current', status: 'available', pools: [], runs: [parked('scope', 'open'), parked('scope', 'closed'), parked('other', 'foreign')] }] }) } as never, options);
+    const f = await dayOne([aiRule('ai-no-closed', 'run', 'inspect', ['closed'])], real), { text, status } = await ask(f, 'installation.check'), answer = JSON.parse(text) as { total: number; hidden: number; problems: { check: string; text: string }[] };
+    expect(status).toBe('ok'); expect(answer.problems.filter(row => row.check === 'work.stuckRun')).toEqual([expect.objectContaining({ text: expect.stringContaining('CODE_OF_OPEN') })]);
+    expect(answer.hidden).toBeGreaterThanOrEqual(2); expect(answer.total).toBe(answer.problems.length);
+    for (const secret of ['closed', 'CLOSED', 'foreign', 'FOREIGN', 'other']) expect(text.replaceAll('another', '')).not.toContain(secret);
+  }, 60_000);
+
+  it('an unknown doctor row and one whose right the AI actor lacks are counted, never shown', async () => {
+    const rows = [{ id: 'setup.service', state: 'warning', text: 'shown' }, { id: 'security.secretUse', state: 'warning', text: 'KEY_NAME' }, { id: 'new.row', state: 'error', text: 'unknown row' }, { id: 'work.budgetPeriod', state: 'warning', text: 'budget text' }];
+    const f = await dayOne([grant('ai-no-spend', 'provider-spend-account', ['inspect'], [AI], 'deny')], async () => ({ state: 'errors', scopeId: 'scope', rows }));
+    expect(await json(f, 'installation.check')).toEqual({ operation: 'installation.check', total: 1, state: 'warnings', problems: [{ check: 'setup.service', level: 'warning', text: 'shown' }], hidden: 3 });
+    rows.shift(); // nothing visible is left, but something is wrong: never told as a healthy installation
+    expect(await json(f, 'installation.check')).toMatchObject({ total: 0, state: 'not-fully-visible', problems: [], hidden: 3 });
+  }, 60_000);
+
+  it('a long job id that is not a UUID stays usable and never breaks the list', async () => {
+    const long = `job-${'x'.repeat(90)}`, f = await dayOne(); await recordJob(f, long, 'Long name', 'ready');
+    expect(await json(f, 'runs.list')).toMatchObject({ total: 1, runs: [{ run: long }] }); expect(await json(f, 'runs.show', { run: long })).toMatchObject({ run: long });
   }, 60_000);
 });

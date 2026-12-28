@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { planSetup, SetupStageRegistry, type SetupObservation, type SetupStage } from '#engine/index.js';
 import { MESSAGE_REGISTRY, t } from '#platform/index.js';
-import { HOST_EXECUTION_PORTS, detectExecutionFacts, executionSetupFamily, parseExecutionRuntimes, type ExecutionDetectPorts,
+import { HOST_EXECUTION_PORTS, detectExecutionFacts, executionEndpointIsLocal, executionSetupFamily, parseExecutionRuntimes, type ExecutionDetectPorts,
   type ExecutionFacts } from '#adapters/core/setup-detect-execution/index.js';
 import { firstCommitTarget, observeFirstCommitRecovery, applyFirstCommit, codingSetupFamily, detectCodingFacts, workingTreeChanges, firstCommitGit, previewFirstCommit, type CodingFacts, type FirstCommitGit } from '#adapters/core/setup-detect-coding/index.js';
 import { treeChangeLine } from '#surfaces/core/terminal-kit/index.js';
@@ -101,6 +101,14 @@ describe.skipIf(posix)('I-S2 execution-environment detection', () => {
       if (session.length === 0) { const id = await readFile(`${host.log}.id`, 'utf8'); expect(id).not.toMatch(/\b(UNRELATED_TOKEN|DOCKER_CONFIG)\b/u); }
     }
     expect(MESSAGE_REGISTRY.catalogs.en['setup.execution.noPermission']).toContain('root-equivalent');
+  });
+
+  it('a remote endpoint is told from the client configuration alone: no daemon is asked', async () => {
+    const host = await dockerHost('up', '/run/docker.sock'), remote = await dockerHost('up', '/x');
+    await writeFile(join(remote.env.PATH, 'docker'), FAKE_DOCKER.replace('unix://$FAKE_SOCKET', 'tcp://build.example.test:2376')); await chmod(join(remote.env.PATH, 'docker'), 0o755);
+    expect(await executionEndpointIsLocal(host.env)).toBe(true); expect(await executionEndpointIsLocal(remote.env)).toBe(false);
+    expect(await executionEndpointIsLocal({ PATH: await fakeBin({}) })).toBe(true);
+    expect((await readFile(remote.log, 'utf8')).trim().split('\n').map(line => line.split(' ')[0])).toEqual(['context']);
   });
 
   it('no answer in time is `unknown`, never a guess; Podman alone is reported as unsupported', async () => {

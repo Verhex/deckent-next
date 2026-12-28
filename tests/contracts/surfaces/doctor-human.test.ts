@@ -86,9 +86,9 @@ describe('doctor rows (pure)', () => {
     expect(held).toMatchObject({ text: "Run run-fixture is parked (NATIVE_AGENT_TOOL_SURFACE_UNEXPECTED) and its attempt's outcome is unknown; it keeps a pool slot until `deckent run cancel` proves the worker has ended (a Run started before this version keeps it).",
       next: 'deckent run cancel --scope s --id run-fixture' });
     // 246a: a slot freed on the proof is its own row: the outcome stays unknown and nothing is retried; no cancel step any more.
-    expect(doctorChecks(report, facts({ scopeId: 's', releasedRuns: ['run-released'] }), 'en').find(row => row.id === 'work.stuckRun')).toMatchObject({
+    expect(doctorChecks(report, facts({ scopeId: 's', releasedRuns: [{ runId: 'run-released', scopeId: 's' }] }), 'en').find(row => row.id === 'work.stuckRun')).toMatchObject({
       text: "Run run-released: its worker is proven gone and its pool slot was freed, but the attempt's outcome is unknown; nothing is retried. A person decides what happens next.",
-      next: 'deckent run inspect --scope s --id run-released' });
+      next: 'deckent run inspect --scope s --id run-released', run: { runId: 'run-released', scopeId: 's' } });
   });
   it('the Doctor command accepts a validated dotted version identifier without exposing malformed details', async () => {
     const root = await project();
@@ -635,10 +635,10 @@ describe('deckent doctor (command)', () => {
     clearConfigCache();
     const healthy = { env, inspectCodingRepository: async () => ({ state: 'skipped', reason: { code: 'fixture.not-applicable', params: {} } }),
       verifyAudit: async () => ({ schemaVersion: 1 as const, scopeId: 'fixture', status: 'match' as const, head: null, checkpoint: null }) };
-    expect(await doctorVerdict(root, healthy, { env })).toEqual({ state: 'ok', pending: 0, items: [], rows: [] });
+    expect(await doctorVerdict(root, healthy, { env })).toEqual({ state: 'ok', pending: 0, items: [], scopeId: 'fixture', rows: [] });
     const freshAudit = { ...healthy, verifyAudit: async () => ({ schemaVersion: 1 as const, scopeId: 'fixture', status: 'unknown' as const,
       reason: 'no-checkpoint-yet' as const, head: null, checkpoint: null }) };
-    expect(await doctorVerdict(root, freshAudit, { env })).toEqual({ state: 'warnings', pending: 1, items: ['security.audit'], rows: [{ id: 'security.audit', state: 'untested', text: expect.any(String), next: expect.any(String) }] });
+    expect(await doctorVerdict(root, freshAudit, { env })).toEqual({ state: 'warnings', pending: 1, items: ['security.audit'], scopeId: 'fixture', rows: [{ id: 'security.audit', state: 'untested', text: expect.any(String), next: expect.any(String) }] });
     for (const context of [healthy, freshAudit]) {
       const { state, pending } = await doctorVerdict(root, context, { env }), check = { state, pending };
       const observation: SetupObservation = { schemaVersion: 2, check,

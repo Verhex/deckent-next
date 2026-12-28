@@ -313,6 +313,7 @@
     },
     "src/composition/core/cli": {
       "dependencies": [
+        "src/adapters/core/setup-detect-execution",
         "src/composition/core/chat-operations",
         "src/adapters/core/project-attachment",
         "src/adapters/core/installation-files",
@@ -2246,6 +2247,7 @@
     },
     "src/composition/core/chat-operations": {
       "dependencies": [
+        "src/adapters/core/approval-store",
         "src/adapters/core/local-keyring",
         "src/adapters/core/local-principal",
         "src/composition/core/agent-turn",

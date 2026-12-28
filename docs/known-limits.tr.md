@@ -993,13 +993,17 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   bekliyor?", "Kurulumda sorun var mı?"); model `deckent` aracını kullanır: çalışmalar, tek çalışma, süren işçiler, bekleyen onaylar,
   teslimler, modeller, harcama ve doctor'ın açık sorunları. `/runs`, `/approvals` ve öteki komutlar isteğe bağlı kısayol olarak kalır. Bir
   işlem yalnız hem AI aktörü (`<host>/mcp`) hem siz onun görme hakkını taşırken sunulur ve her çağrıda yeniden denetlenir
-  (çalışma listesi sizin `attempt/read-output` hakkınızla okunur, sonra AI aktörünün görebildiği çalışmalara indirilir); `deckent` için bir
+  (çalışma listesi, teslim durumu ve süren işçiler sizin `attempt/read-output` hakkınızla okunur, sonra AI aktörünün görebildiği
+  çalışmalara indirilir; model yalnız durumu duyar, işçinin yazdığını duymaz, bir çıktı kuralı onu adıyla kapatıyorsa hiçbir şey duymaz); `deckent` için bir
   `agent-tool` ret ya da `require-approval` kuralı aracı kapatır. Araç iptal etmez, onaylamaz, teslim etmez, ayar değiştirmez: bunlar sonraki dilimlere kadar
-  kartınızda ya da komutunuzda kalır. İlk kurulum kuralları süren işçiler dışında hepsini kapsar; işçiler için AI aktörünün
-  `attempt/read-output` hakkı da gerekir (AI yürütme kuralları, şablon v21). Bir sonuç en çok 12 KiB taşır ve ne kadarının dışarıda kaldığını
-  söyler; teslim listesi en yeni 50 bitmemiş çalışmanıza bakar. Aynı tur içinde aynı soru ikinci kez
-  sorulursa ilk yanıt geçerlidir; tazesi için yeni ileti yazın. Araç kullanamayan bir modelde bunların hiçbiri yoktur. *Yol:* süren
-  işçileri `/monitor` gösterir; gerisini `/runs`, `/usage` ve `deckent doctor` gösterir.
+  kartınızda ya da komutunuzda kalır. İlk kurulum kuralları bütün işlemleri kapsar. Göremediği şey sayıyla söylenir, adı verilmez:
+  `installation.check` başka kapsamların, kapalı çalışmaların, gizli bilgi adlarının ve politikanın satırlarını dışarıda bırakır (hepsini size
+  `deckent doctor` gösterir); göremediği teslim durumunu da boş liste diye değil, göremediğini söyleyerek bildirir. Teslim listesi bitmemiş
+  çalışmalarınız üzerinde yürüdüğü için, orada hâlâ görünen kabul edilmiş bir çalışma, durumu modele kapalı olsa bile tesliminin açık
+  olduğunu belli eder. Docker ucu başka bir makinedeyse sohbet ona sormaz ve Docker'ın sınanmadığını söyler. Bir sonuç en çok 12 KiB taşır ve ne kadarının dışarıda kaldığını
+  söyler; teslim listesi en yeni 50 bitmemiş çalışmanıza bakar; sınırda duran bir sayı "en az N" diye yazılır. Aynı tur içinde aynı soru ikinci kez
+  sorulursa ilk yanıt geçerlidir; tazesi için yeni ileti yazın. Araç kullanamayan bir modelde bunların hiçbiri yoktur. *Yol:* sizin
+  görebildiğiniz her şeyi `/monitor`, `/runs`, `/usage` ve `deckent doctor` gösterir.
 - **Sohbetteki yapay zekâ iş ve üç ayarı yalnız sizin kartınızla önerir (şablon v20, owner 2026-11-09).** V20'den beri AI aktörü
   (`<host>/mcp`: sohbet ajanı ve her dış MCP istemcisi) moda açık olmayan iki `require-approval` kuralı taşır: Çalışma oluşturmak ve
   `language`, `output_mode` ya da `terminal.responseStyle` yazmak (proje ya da genel katman). Hiçbir mod, tam erişim dahil, bunları

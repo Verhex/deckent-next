@@ -163,7 +163,7 @@ it.each([['runs.list', 'Hangi işlerim bekliyor?', 'runs', 0], ['installation.ch
   expect(result, JSON.stringify(h.events)).toMatchObject({ finish: 'stop', toolCalls: 1 });
   expect(h.state.tools).toContain('deckent'); expect(h.state.prompt).toContain('[Deckent runtime instructions v16]');
   // Listing workers also needs the AI actor's `attempt/read-output`, which the person grants with AI execution (template v21).
-  expect(h.state.prompt).toContain('Operations offered now: runs.list, runs.show, approvals.list, deliveries.list, models.list, spending.show, installation.check.');
+  expect(h.state.prompt).toContain('Operations offered now: runs.list, runs.show, workers.list, approvals.list, deliveries.list, models.list, spending.show, installation.check.');
   expect(h.state.result).toContain(operation); expect(h.state.result).toContain(rows); expect(h.state.result).not.toContain('error='); expect(person).toHaveBeenCalledTimes(checks);
   expect(h.events.some(event => event.kind === 'approval.requested')).toBe(false);
 });
