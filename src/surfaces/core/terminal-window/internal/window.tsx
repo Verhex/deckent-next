@@ -307,7 +307,10 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
   // A short terminal: the hint line gives its rows to the card's text first, and never takes as many rows as the text. The notice (why Yes is off) always stays whole.
   const keysShown = hintText === keyHints, textRows = bodyRoom - wholeHints.length + 1;
   const hintRows = cramped !== undefined && rows.length > textRows && textRows - counter < Math.max(decisionEnd - (decisionStart ?? 0), keysShown ? Math.max(MIN_BODY_ROWS, wholeHints.length + 1) : 2)
-    ? [...noticeRows, truncateEnd(keysShown ? briefHints ?? hints : hintText, width, glyphs.ellipsis)] : wholeHints;
+    ? [...noticeRows, truncateEnd(keysShown ? briefHints ?? hints : hintText, width, glyphs.ellipsis)]
+    // Any other window whose text a choice depends on: wrapped key hints never take the rows that text needs.
+    : cramped === undefined && protectedInput && wholeHints.length > noticeRows.length + 1 && textRows < Math.min(rows.length, MIN_BODY_ROWS)
+      ? [...noticeRows, truncateEnd(scrollHint && keysShown ? `${scrollHint} · ${hints}` : hintText, width, glyphs.ellipsis)] : wholeHints;
   const available = bodyRoom - hintRows.length + 1;
   const room = Math.max(protectedInput ? 1 : minimum, available);
   // A window with no counter words (a picker body no key pages) gives the counter's row to the body.

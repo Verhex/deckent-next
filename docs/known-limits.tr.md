@@ -544,8 +544,8 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   *Çözüm:* başka yapay zekâ ajanlarını Docker ya da sudo yetkisi olmayan ayrı bir hesapta çalıştırın, deckent işçilerini
   kum havuzunda tutun.
 - **Tam otomatik ya da tam erişimi açmak kişinin kendi terminalindeki eylemidir.** `deckent init policy --scope <id> --modes <liste>|none`
-  kurulum sahibi için kipleri açar ya da kapatır; terminal de kapalı bir kipi açmayı önerir (`/mode` penceresi, `/mode start full-access`,
-  kapalı bir durağa Shift+Tab ya da Alt+M) ve `deckent --full-access` de öyle. Her biri, süreci yapay zekâ ajanı ya da CI işareti
+  kurulum sahibi için kipleri açar ya da kapatır; terminal de kapalı bir kipi açmayı önerir (`/mode` penceresi, `/mode start full-access`;
+  Shift+Tab ve Alt+M kapalı bir kipi atlar) ve `deckent --full-access` de öyle. Her biri, süreci yapay zekâ ajanı ya da CI işareti
   taşımayan (kurulumun `cli.agentEnvironment` listesi ve CI işareti) etkileşimli bir terminal ister. İşaretli bir terminalde açma, sorusundan
   önce `AUTHORITY_WITNESS_REQUIRED` ile reddedilir. Zaten açık bir terminalde terminal açık kalır, önceki kip ve politika revizyonu geçerli
   kalır. `deckent --full-access` başlangıçta reddedilir (orada artık `TERMINAL_TTY_REQUIRED` demez) ve terminal oturumu başlamaz. Kipi

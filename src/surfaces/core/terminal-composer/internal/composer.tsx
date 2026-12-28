@@ -18,6 +18,8 @@ export interface ComposerLabels {
   readonly exitArmed: string;
   /** Keyboard help: first line is the title, one shortcut per following line. */
   readonly shortcuts: string;
+  /** The help's last row when not every line fits: `{from}`, `{to}`, `{total}` and the keys that scroll it. */
+  readonly shortcutsMore?: string;
   /** Dim hint after the caret while the draft is empty; never part of the draft. */
   readonly placeholder?: string;
   /** Shown while a draft is put aside with Ctrl+S and the composer is empty (how to bring it back). */
@@ -105,6 +107,15 @@ function MenuRows({ menu, labels, limit = MENU_ROWS }: { readonly menu: Composer
   );
 }
 
+function ShortcutRows({ title, lines, more }: { readonly title: string; readonly lines: readonly string[]; readonly more: string | null }): ReactNode {
+  const palette = useWorklinePalette();
+  return <>
+    <Text wrap="truncate" {...palette.accent}>{title}</Text>
+    {lines.map(line => <Text key={line} wrap="truncate" {...palette.muted}>{line}</Text>)}
+    {more === null ? null : <Text wrap="truncate" {...palette.muted}>{more}</Text>}
+  </>;
+}
+
 export function Composer(props: ComposerProps): ReactNode {
   const { prompt, labels } = props;
   const palette = useWorklinePalette();
@@ -117,6 +128,7 @@ export function Composer(props: ComposerProps): ReactNode {
   latest.current = props;
   const lookup = useRef<AbortController | null>(null);
   const editing = useRef(false);
+  const shortcutsLast = useRef(0);
   const lookupTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const clock = () => (latest.current.now ?? Date.now)();
 
@@ -124,7 +136,7 @@ export function Composer(props: ComposerProps): ReactNode {
     const enteredAt = timingEnabled ? performance.now() : undefined;
     const { busy, policy, onSubmit, onCancel, onExit, history, mentions, historyText, onWithdraw, onEditor, onSteer } = latest.current;
     const result = reduceComposer(current.current, key, { now: clock(), busy, pasteChip: latest.current.labels.pasteChip, ...(policy ? { policy } : {}),
-      ...(onEditor ? { editor: true } : {}), ...(latest.current.steer && onSteer ? { steer: true } : {}) });
+      ...(onEditor ? { editor: true } : {}), ...(latest.current.steer && onSteer ? { steer: true } : {}), shortcutsLast: shortcutsLast.current });
     // Exit before any state update: a render scheduled beside unmount can keep the TTY referenced.
     if (result.intents.some(intent => intent.type === 'exit')) { onExit(); return; }
     // The remembered form of a submitted line (recall and persistent history) is the owner's; the in-memory entry is replaced in place.
@@ -212,6 +224,11 @@ export function Composer(props: ComposerProps): ReactNode {
   const visible = Math.min(rows.length, Math.max(1, cap - borderRows - exitRows));
   const first = Math.max(0, Math.min(caretAt - visible + 1, rows.length - visible));
   const auxiliary = Math.max(0, cap - borderRows - visible - exitRows);
+  // The keyboard help draws whole lines only: its title, as many shortcuts as fit and, when some do not, a counter row (Up/Down scroll).
+  const [helpTitle = '', ...helpLines] = labels.shortcuts.split('\n');
+  const helpRows = auxiliary > helpLines.length ? helpLines.length : Math.max(0, auxiliary - (auxiliary > 2 ? 2 : 1));
+  shortcutsLast.current = state.shortcuts ? Math.max(0, helpLines.length - helpRows) : 0;
+  const helpFrom = Math.min(state.selected, shortcutsLast.current);
   // Dim only in a colour tier: the `none` tier (NO_COLOR) renders the hint as plain text without ANSI codes.
   const steerWords = props.steer && props.onSteer ? labels.steerPlaceholder : undefined;
   const placeholder = state.text !== '' ? '' : steerWords ? (kitty ? steerWords.kitty : steerWords.other) : labels.placeholder ?? '';
@@ -220,7 +237,8 @@ export function Composer(props: ComposerProps): ReactNode {
   return (
     <Box flexDirection="column" flexShrink={0}>
       <Box flexDirection="column" maxHeight={auxiliary} overflow="hidden" flexShrink={0}>
-        {state.shortcuts ? labels.shortcuts.split('\n').map((line, index) => <Text key={index} wrap="truncate" {...(index ? palette.muted : palette.accent)}>{line}</Text>) : null}
+        {state.shortcuts && auxiliary > 0 ? <ShortcutRows title={helpTitle} lines={helpLines.slice(helpFrom, helpFrom + helpRows)} more={helpRows < helpLines.length && auxiliary > 2
+          ? (labels.shortcutsMore ?? '{from}-{to} / {total}').replace('{from}', String(helpFrom + 1)).replace('{to}', String(helpFrom + helpRows)).replace('{total}', String(helpLines.length)) : null} /> : null}
         {menu && auxiliary > 0 ? <MenuRows menu={menu} labels={labels} limit={Math.min(MENU_ROWS, auxiliary)} /> : null}
         {state.search ? <Text wrap="truncate">{`${labels.search} '${state.search.query}': ${match.split('\n')[0]}`}</Text> : null}
         {state.stash && !state.text && labels.stashed ? <Text {...palette.muted} wrap="truncate">{labels.stashed}</Text> : null}

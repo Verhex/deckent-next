@@ -544,7 +544,7 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   separate account without Docker or sudo, and keep deckent's workers in their sandbox.
 - **Opening full-auto or full-access is a person's act at their own terminal.** `deckent init policy --scope <id> --modes <list>|none`
   opens or closes the modes for the installation owner; the terminal also offers to open a closed mode (the `/mode` window,
-  `/mode start full-access`, Shift+Tab or Alt+M onto a closed stop) and so does `deckent --full-access`. Each needs an interactive
+  `/mode start full-access`; Shift+Tab and Alt+M pass over a closed mode) and so does `deckent --full-access`. Each needs an interactive
   terminal whose process carries no AI-agent or CI marker (the installation's `cli.agentEnvironment` list and the CI marker). In a
   marked terminal the opening is refused with `AUTHORITY_WITNESS_REQUIRED` before its question. In a terminal that is already open, the
   terminal stays open and the previous mode and policy revision stay in effect. `deckent --full-access` is refused at startup (it no

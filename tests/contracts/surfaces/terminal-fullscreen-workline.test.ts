@@ -3,6 +3,7 @@ import { Writable, PassThrough } from 'node:stream';
 import { cells } from '#surfaces/core/terminal-render/index.js';
 import { fullscreenFrameRows, fullscreenInfoRows, mouseFilteredInput, promptJump, scrollViewport, searchViewport, takeMouseReports, viewportLines, viewportStart, type ViewportBlocks } from '#surfaces/core/terminal-window/index.js';
 import { runTerminalWorkline, resolveWorklinePalette } from '#surfaces/core/terminal/index.js';
+import { cardCopyLabels, decisionArmLabels } from '#surfaces/core/cli-human/index.js';
 import { beuserPanelPort } from '#surfaces/core/terminal-beuser/index.js';
 import { terminalPanelLabels } from '#surfaces/core/work-labels/index.js';
 import { workSurfaceLabels } from '#surfaces/core/work-labels/index.js';
@@ -32,6 +33,41 @@ function barRow(frame: readonly string[], rows: number): number {
   let top = bottom - 1; while (top > 0 && !frame[top]!.startsWith('╭')) top--;
   return top;
 }
+
+const MODE_VIEW = { schemaVersion: 1 as const, scopeId: 'scope', supported: true, mode: 'full-auto' as const, askEdits: false, revision: 'r0', eligible: true, fullAccess: false, fullAuto: true };
+describe('short full window', () => {
+  it.each([['en', 24], ['tr', 24], ['tr', 23]] as const)('/mode opens with its choice and its rows at 80 columns (%s, %i rows)', async (locale, rows) => {
+    const calls: string[] = [], panels = terminalPanelLabels(locale);
+    const view = mount({ clipboard: () => ({ ok: true }) as never, labels: { ...labels, copy: { card: cardCopyLabels(locale) } as never, decisionArm: decisionArmLabels(locale) },
+      panels: { ports: {}, labels: panels }, permissionMode: { inspect: async () => MODE_VIEW, set: async (mode, _revision, askEdits) => {
+      calls.push(`${mode}:${askEdits}`); return { ...MODE_VIEW, askEdits: askEdits === true, changed: true, previous: 'full-auto' as const }; } } }, 80, rows);
+    await until(() => view.stdout.frame.includes('READY'), 'ready');
+    const resting = barRow(frameOf(view), rows);
+    view.stdin.write('/mode\r');
+    await until(() => view.stdout.frame.includes(`${panels.mode.title} `), 'mode window');
+    await settle(700);
+    const stop = panels.mode.stops['ask-edits'];
+    expect(view.stdout.frame).toContain(stop);
+    expect(barRow(frameOf(view), rows)).toBe(resting);
+    view.stdin.write('\u001b[A'); await settle(400);
+    for (let press = 0; press < 4 && calls.length === 0; press++) { view.stdin.write('\r'); await settle(700); }
+    expect(calls).toEqual(['standart:true']);
+  });
+
+  it('the ? panel draws whole lines only and Up/Down reach the rest', async () => {
+    const lines = Array.from({ length: 20 }, (_, index) => `KEY-${String(index).padStart(2, '0')} does a thing`);
+    const view = mount({ labels: { ...labels, composer: { ...labels.composer, shortcuts: ['KEYS', ...lines].join('\n'), shortcutsMore: 'LINES {from}-{to} OF {total}' } } }, 80, 24);
+    await until(() => view.stdout.frame.includes('READY'), 'ready');
+    view.stdin.write('?'); await until(() => view.stdout.frame.includes('KEYS'), 'panel');
+    const panel = () => frameOf(view).filter(row => /KEY-|LINES/u.test(row));
+    expect(panel()).toEqual([lines[0], lines[1], lines[2], 'LINES 1-3 OF 20']);
+    for (let press = 0; press < 30; press++) { view.stdin.write('\u001b[B'); await settle(5); }
+    await until(() => view.stdout.frame.includes(lines[19]!), 'last line');
+    expect(panel()).toEqual([lines[17], lines[18], lines[19], 'LINES 18-20 OF 20']);
+    view.stdin.write('\u001b[A'); await until(() => view.stdout.frame.includes('LINES 17-19 OF 20'), 'one up');
+    view.stdin.write('?'); await until(() => !view.stdout.frame.includes('KEYS'), 'closed');
+  });
+});
 
 const hold = () => { let release!: () => void; const promise = new Promise<void>(resolve => { release = resolve; }); return { promise, release }; };
 const approvalTurn = (gate: Promise<void>, previewLines: number) => async function* (messages: readonly { content: unknown }[]): AsyncGenerator<TurnDelta> {

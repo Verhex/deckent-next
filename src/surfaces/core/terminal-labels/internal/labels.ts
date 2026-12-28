@@ -46,7 +46,7 @@ export function terminalRenderLabels(locale: Locale): AssistantRenderLabels {
 export function terminalComposerLabels(locale: Locale): ComposerLabels {
   // Registry descriptions/hints contain no interpolation, so they are read unfilled, like the CLI help.
   return { pasteChip: t('terminal.composer.pasteChip', {}, locale), search: t('terminal.composer.search', {}, locale),
-    exitArmed: t('terminal.composer.exitArmed', {}, locale), shortcuts: composerShortcuts(locale),
+    exitArmed: t('terminal.composer.exitArmed', {}, locale), shortcuts: composerShortcuts(locale), shortcutsMore: t('terminal.composer.shortcutsMore', {}, locale),
     placeholder: t('terminal.workline.placeholder', {}, locale), stashed: t('terminal.composer.stashed', {}, locale),
     steerPlaceholder: { kitty: t('tuiqueue.steerPlaceholder.kitty', {}, locale), other: t('tuiqueue.steerPlaceholder.other', {}, locale) },
     slash: Object.fromEntries([...WORKLINE_SLASH_COMMANDS.flatMap(command => [command.descriptionKey, ...(command.argumentKey ? [command.argumentKey] : []), ...(messageText(slashSearchKey(command.name), locale) ? [slashSearchKey(command.name)] : [])]), ...SLASH_GROUPS.map(group => group.labelKey), SLASH_HELP_TITLE_KEY]
