@@ -380,13 +380,20 @@ async function earlier(step: 'checked' | 'preview', decline: () => void) {
     if (step === 'preview') port.ask = async (...args) => { const answer = await ask(...args) as { asked: object }; return { ...answer, asked: { ...answer.asked, commandId: done ? 'ticket' : null } } as never; }; }, {}, step === 'checked' ? 'Verifying candidate' : 'note.txt', DECISION_ARM_DEFAULT);
   return { ...shown, ready: async () => { done = true; shown.waits(); await until(() => bare(shown.stdout.frame).includes(bare(step === 'checked' ? 'Awaiting human confirmation' : NOW)), 'what the open card says'); } };
 }
-it.each([['Esc', '\u001b'], ['n', 'n'], ['closing the terminal', '']] as const)('a card open on its preview when a ticket of the part became ready stays as it is and says so; %s there is no answer to that ticket', async (_how, key) => {
+it.each([['Esc', '\u001b'], ['closing the terminal', '']] as const)('a card open on its preview when a ticket of the part became ready stays as it is and says so; %s there is no answer to that ticket', async (_how, key) => {
   let noes = 0; const shown = await earlier('preview', () => { noes++; });
   try {
     await shown.ready(); shown.waits(); await settle(DECISION_ARM_DEFAULT + 100); expect(shown.stdout.frame).toContain('note.txt'); expect(shown.stdout.frame).not.toContain('Awaiting human confirmation'); expect(lines(shown)).toBe(0);
-    if (key === 'n') { shown.stdin.write('r'); await until(() => shown.stdout.frame.includes('Awaiting human confirmation'), 'the current card'); expect(bare(shown.stdout.frame)).not.toContain(bare(NOW)); shown.stdin.write(key); await settle(80); }
-    else if (key) { shown.stdin.write(key); await until(() => !shown.stdout.frame.includes('note.txt'), 'closed'); } else shown.instance.unmount();
+    if (key) { shown.stdin.write(key); await until(() => !shown.stdout.frame.includes('note.txt'), 'closed'); shown.waits(); await until(() => lines(shown) > 0, 'the part still waits'); } else shown.instance.unmount();
     await settle(80); expect(noes).toBe(0);
+  } finally { shown.instance.unmount(); }
+});
+it('r there opens the current card with the usual quiet time, and a no on it is recorded', async () => {
+  let noes = 0; const shown = await earlier('preview', () => { noes++; });
+  try {
+    await shown.ready(); await settle(DECISION_ARM_DEFAULT + 100); shown.stdin.write('r'); await until(() => shown.stdout.frame.includes('Awaiting human confirmation'), 'the current card'); expect(bare(shown.stdout.frame)).not.toContain(bare(NOW));
+    shown.stdin.write('n'); await settle(80); expect(noes).toBe(0); expect(shown.stdout.frame).toContain('Awaiting human confirmation'); // too soon: swallowed
+    await settle(DECISION_ARM_DEFAULT + 100); shown.stdin.write('n'); await until(() => noes === 1, 'the no');
   } finally { shown.instance.unmount(); }
 });
 it.each([['Esc', '\u001b'], ['n', 'n'], ['closing the terminal', '']] as const)('an open card whose own ticket became ready goes on to its question with the usual quiet time; %s: only an n after that is a no', async (_how, key) => {

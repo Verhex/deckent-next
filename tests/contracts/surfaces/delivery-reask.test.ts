@@ -79,9 +79,11 @@ it('an open card goes on by itself when its ticket becomes ready; a y pressed be
 it.each([['en', 'does not run this work again', 'Prepare a new queue ticket'], ['tr', 'bu işi yeniden çalıştırmaz', 'yeni kuyruk bileti hazırlansın mı']] as const)('a change to the same file under a worker that is not run again says so and offers /do, not a ticket that ends the same way (%s)', async (lang, text, ask) => {
   const shown = await terminal({ lang, runsAgain: async () => false }); try {
     shown.state.refused = true; await shown.open(); await shown.sees(text); expect(shown.has('/do')).toBe(true); expect(shown.has(ask)).toBe(false); expect(shown.has(deliveryWindowLabels(lang).reattempt)).toBe(false);
-    await shown.press('y'); await settle(80); expect(shown.made).toEqual([]);
-    await shown.press('\u001b[B'); await shown.press('r'); await shown.sees('/do ORDER-TASK'); expect(shown.made).toEqual([]);
+    await shown.press('r'); await shown.sees('/do ORDER-TASK'); expect(shown.made).toEqual([]);
   } finally { shown.instance.unmount(); }
+});
+it('a y on that screen prepares nothing', async () => {
+  const shown = await terminal({ runsAgain: async () => false }); try { shown.state.refused = true; await shown.open(); await shown.sees('does not run this work again'); await shown.press('y'); await settle(80); expect(shown.made).toEqual([]); expect(shown.has('does not run this work again')).toBe(true); } finally { shown.instance.unmount(); }
 });
 it.each([['the worker runs again', { runsAgain: async () => true }, true], ['this cannot be read', { runsAgain: async () => { throw new Error('away'); } }, true], ['the setting is off', { runsAgain: async () => true, reattempts: 0 }, false]] as const)('the same conflict when %s', async (_how, change, asks) => {
   const shown = await terminal(change); try { shown.state.refused = true; await shown.open(); await shown.sees(asks ? ASK : 'does not run this work again'); expect(shown.has(ASK)).toBe(asks); } finally { shown.instance.unmount(); }

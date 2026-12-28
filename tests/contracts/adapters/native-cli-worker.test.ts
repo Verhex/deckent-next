@@ -13,7 +13,7 @@ import { loadConfiguredScopeContext } from '#composition/core/scoped-request/ind
 import { contextDispatchAuthorization } from '#composition/core/policy/index.js';
 import { createNativeCodingTemplate, compileNativeCodingWorkInput, assertNativeWorkerBinding, bindNativeWorkerEffort } from '#adapters/core/native-coding/index.js';
 import { ErrorRegistry, processStartedAtMs, snapshotKnownSecrets } from '#platform/index.js';
-import { validateDockerTaskProfile } from '#adapters/core/docker-supervisor/index.js';
+import { classifyDockerTaskEffects, validateDockerTaskProfile } from '#adapters/core/docker-supervisor/index.js';
 import { nativeCliAgent, nativeWorkerPolicy, workerLogin, stopLogin, reopenLogin } from '#adapters/core/native-cli-registry/index.js';
 import { nativeAgentFlagSetDigest } from '#adapters/core/native-cli-headless/index.js';
 import { nativeWorkerEventRetentionBytes, openNativeEgressGateway, finalReportTextInstruction, nativeProjectionDispatch, reportLanguageInstruction } from '#adapters/core/native-connection/index.js';
@@ -113,6 +113,7 @@ it('K12: v2 template freezes a separate tokenless backend; legacy v1 remains unc
   expect(resolveNativeCliWorkerProfile(worker).base.id).toBe(template.id);
   expect(worker.id).toBe(template.id); expect(worker.version).toBe(template.version);
   expect(() => compileNativeCodingWorkInput({ ...template, adapter: { ...template.adapter, version: 1 } }, workInput)).toThrow('NATIVE_CODING_TEMPLATE_INVALID');
+  expect([createNativeCliWorkerProfile(legacy, binding), legacy].map(classifyDockerTaskEffects)).toEqual(['unknown', 'workspace-only']); // a worker on the person's own login is never run again by itself
   expect(() => createNativeCliWorkerProfile(legacy, { ...binding, protocolFamily: 'unavailable' })).toThrow('NATIVE_CLI_WORKER_PROFILE_INVALID');
   expect(() => createNativeCliWorkerProfile({ ...legacy, adapter: { ...legacy.adapter, version: 1 } }, binding)).toThrow();
   // R8b (owner D1b): without Docker settings the worker template has the default limits and no image; the compiled worker resolves for admission
