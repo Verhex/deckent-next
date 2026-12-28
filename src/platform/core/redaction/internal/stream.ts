@@ -1,4 +1,5 @@
 import REDACTION_TABLE from './patterns.json' with { type: 'json' };
+import { openMatch } from './open-match.js';
 import { EMPTY_KNOWN_SECRETS, REDACTION_PATTERNS, redactForRecord, type KnownSecretSnapshot } from './redact.js';
 
 /** Security invariant, UTF-16 units: unresolved text cannot grow without bound. Overflow withholds the rest of this field. */
@@ -69,4 +70,43 @@ export function previewRecordStream(state: RecordStreamState, known: KnownSecret
 export function finishRecordStream(state: RecordStreamState, known: KnownSecretSnapshot = EMPTY_KNOWN_SECRETS,
   prepare: (text: string) => string = identity): string {
   return previewRecordStream(state, known, prepare);
+}
+/** One word that ends a sentence, short enough to check against every row. */
+const SENTENCE_END = /^\S{0,255}[.!?:;,…]["'’”»)\]*_`]{0,8}$/u;
+/** Both expressions of every row that can mask: the record's, and the wider one a field end uses for a value cut short. */
+const OPEN = REDACTION_PATTERNS.flatMap(row => [openMatch(row), ...('streamPreviewSource' in row && row.streamPreviewSource
+  ? [openMatch({ source: row.streamPreviewSource, flags: row.flags, replacement: row.replacement })] : [])]);
+/**
+ * One shown text field of a turn that tool steps interrupt. The filter runs exactly as without them (its context crosses a tool step, Astra
+ * 3030), so the emitted text is always the filter's own output: nothing is added, trimmed or repeated. A tool step only shows the held end
+ * of a finished sentence early, and only when the field's end would leave it untouched and no later text could make a row or a known value
+ * mask a part of it; what was shown early is taken off when the filter commits it. `text()` is the retained input, verbatim.
+ */
+export function recordTextField(known: KnownSecretSnapshot, emit: (text: string) => void, prepare: (text: string) => string = identity, stableEnd?: (text: string) => number) {
+  let state = EMPTY_RECORD_STREAM, text = '', early = '';
+  const commit = (out: string) => {
+    if (early.startsWith(out)) { early = early.slice(out.length); return; }
+    // A committed text that does not start with the early word cannot come from a word `settle` lets through; the filter's text wins.
+    const rest = out.startsWith(early) ? out.slice(early.length) : out;
+    early = ''; emit(rest);
+  };
+  return Object.freeze({
+    text: () => text,
+    push(part: string) {
+      text += part;
+      const fed = feedRecordStream(state, part, known, prepare, stableEnd);
+      state = fed.state; if (fed.text) commit(fed.text);
+    },
+    /** A tool step follows. False while the held end may still become a credential (or an escape is open): it stays held. */
+    settle(): boolean {
+      const { held } = state;
+      if (state.withheld) return false;
+      if (held === early) return true;
+      if (!held.startsWith(early) || !SENTENCE_END.test(held) || prepare(held) !== held || known.pendingStart(held) !== held.length
+        || finishRecordStream(state, known, prepare) !== held || OPEN.some(open => open(held))) return false;
+      const rest = held.slice(early.length); early = held; emit(rest);
+      return true;
+    },
+    finish() { const out = finishRecordStream(state, known, prepare); state = EMPTY_RECORD_STREAM; if (out) commit(out); early = ''; },
+  });
 }

@@ -5,7 +5,7 @@ import { useWorklinePalette } from '#surfaces/core/terminal-kit-ink/index.js';
 import { fillTemplate } from '#surfaces/core/terminal-render/index.js';
 import { WindowStackProvider, useDeciding, useFocusOwner } from './window-stack.js';
 import { MainScreenContext, type CardCopy } from './card-copy.js';
-import { promptJump, scrollViewport, searchViewport, viewportLines, viewportStart, type SearchableBlocks, type ViewportAnchor } from './viewport.js';
+import { laidOutBlocks, promptJump, scrollViewport, searchViewport, viewportLines, viewportStart, type SearchableBlocks, type ViewportAnchor } from './viewport.js';
 import type { PointerEvent, PointerSource, WheelSource } from './mouse.js';
 import { highlightCells, lineRange, selectedText, type SelectionPoint } from './selection.js';
 
@@ -113,14 +113,16 @@ export function ChatViewport({ blocks, live, active, labels, onSearch, onClick }
   const [anchor, setAnchorState] = useState<ViewportAnchor>(null);
   // Entries present when the person scrolled back: what arrived since is "new" for the jump-to-latest row (Claude Code: "N new messages").
   const seen = useRef(0), anchored = useRef(false);
-  const setAnchor = (next: ViewportAnchor | ((value: ViewportAnchor) => ViewportAnchor)) => setAnchorState(value => {
-    const resolved = typeof next === 'function' ? next(value) : next;
-    if (resolved !== null && !anchored.current) seen.current = latest.current.blocks.keys.length;
-    anchored.current = resolved !== null;
-    return resolved;
-  });
+  const anchorRef = useRef(anchor);
+  const setAnchor = (next: ViewportAnchor) => {
+    if (next !== null && !anchored.current) seen.current = latest.current.blocks.keys.length;
+    anchored.current = next !== null; anchorRef.current = next; setAnchorState(next);
+  };
+  /** A scroll or a jump counts real lines, so it lays out the rows it passes; that never runs inside a render or an input batch. */
+  const move = (step: (blocks: SearchableBlocks, from: ViewportAnchor, view: number) => ViewportAnchor) => {
+    setImmediate(() => setAnchor(step(laidOutBlocks(latest.current.blocks), anchorRef.current, latest.current.height)));
+  };
   const latest = useRef({ blocks, height }); latest.current = { blocks, height };
-  const anchorRef = useRef(anchor); anchorRef.current = anchor;
   const owner = useFocusOwner(), wheel = useContext(WheelContext), pointer = useContext(PointerContext), clicked = useRef(onClick); clicked.current = onClick;
   // TERM-POLISH: click and drag selects the conversation's text (content-anchored), the release copies it; a plain click or any key but
   // the scroll keys clears it (the Claude Code fullscreen behaviour).
@@ -131,14 +133,14 @@ export function ChatViewport({ blocks, live, active, labels, onSearch, onClick }
   const [search, setSearch] = useState<Readonly<{ query: string; none: boolean }> | null>(null), searchRef = useRef(search); searchRef.current = search;
   const openSearch = (next: Readonly<{ query: string; none: boolean }> | null) => { searchRef.current = next; setSearch(next); onSearch?.(next !== null); };
   const find = (query: string, direction: -1 | 1) => setImmediate(() => {
-    const { blocks: current, height: view } = latest.current, found = searchViewport(current, anchorRef.current, view, query, direction);
+    const { blocks: current, height: view } = latest.current, found = searchViewport(laidOutBlocks(current), anchorRef.current, view, query, direction);
     if (found === 'none') { if (searchRef.current) openSearch({ query, none: true }); return; }
     setAnchor(found); if (searchRef.current) openSearch({ query, none: false });
   });
   // A cleared or emptied conversation follows again.
   useEffect(() => { if (blocks.keys.length === 0) setAnchor(null); }, [blocks.keys.length]);
   // The wheel scrolls the conversation whoever holds the keyboard; it is never a key, so it can neither type nor answer a card.
-  useEffect(() => wheel?.subscribe(step => setAnchor(value => scrollViewport(latest.current.blocks, value, latest.current.height, step * WHEEL_LINES))), [wheel]);
+  useEffect(() => wheel?.subscribe(step => move((current, from, view) => scrollViewport(current, from, view, step * WHEEL_LINES))), [wheel]);
   useEffect(() => pointer?.pointer.subscribe(event => {
     const view = drawn.current, current = selectionRef.current;
     const point = pointAt(view, event);
@@ -148,15 +150,15 @@ export function ChatViewport({ blocks, live, active, labels, onSearch, onClick }
     const done = { ...current, focus: point?.at ?? current.focus, dragging: false };
     if (done.focus.key === done.anchor.key && done.focus.line === done.anchor.line && done.focus.cell === done.anchor.cell) { setSelection(null); clicked.current?.(done.anchor.key); return; }
     setSelection(done);
-    const text = selectedText(latest.current.blocks, done.anchor, done.focus);
-    if (text.trim()) pointer.copy(text);
+    // Rows between the two ends may never have been shown: they are laid out for the copy (outside any render).
+    setImmediate(() => { const text = selectedText(laidOutBlocks(latest.current.blocks), done.anchor, done.focus); if (text.trim()) pointer.copy(text); });
   }), [pointer]);
   // Any key but the scroll keys clears a selection (it never takes the key: the composer or the window still gets it).
   useInput((_input, key) => {
     if (!key.pageUp && !key.pageDown && !(key.ctrl && (key.home || key.end)) && !key.shift) setSelection(null);
   }, { isActive: selection !== null && !selection.dragging });
   useInput((input, key) => {
-    const { blocks: current, height: view } = latest.current, half = Math.max(1, Math.floor(view / 2)), open = searchRef.current;
+    const half = (view: number) => Math.max(1, Math.floor(view / 2)), open = searchRef.current;
     if (open) {
       if (key.escape) openSearch(null);
       else if (key.return || key.upArrow) find(open.query, -1);
@@ -166,15 +168,15 @@ export function ChatViewport({ blocks, live, active, labels, onSearch, onClick }
       return;
     }
     if (key.ctrl && input === 'f' && anchored.current && labels.search) { openSearch({ query: '', none: false }); return; }
-    if (key.ctrl && key.upArrow) { setAnchor(value => promptJump(current, value, view, -1)); return; }
-    if (key.ctrl && key.downArrow) { setAnchor(value => promptJump(current, value, view, 1)); return; }
-    if (key.pageUp) setAnchor(value => scrollViewport(current, value, view, -half));
-    else if (key.pageDown) setAnchor(value => scrollViewport(current, value, view, half));
-    else if (key.ctrl && key.home) setAnchor(viewportStart(current, view));
-    else if (key.ctrl && key.end) setAnchor(null);
+    if (key.ctrl && key.upArrow) { move((current, from, view) => promptJump(current, from, view, -1)); return; }
+    if (key.ctrl && key.downArrow) { move((current, from, view) => promptJump(current, from, view, 1)); return; }
+    if (key.pageUp) move((current, from, view) => scrollViewport(current, from, view, -half(view)));
+    else if (key.pageDown) move((current, from, view) => scrollViewport(current, from, view, half(view)));
+    else if (key.ctrl && key.home) move((current, _from, view) => viewportStart(current, view));
+    else if (key.ctrl && key.end) move(() => null);
     // While scrolled back, plain Home/End jump too (the composer's line keys work again once the view follows).
-    else if (anchored.current && key.end) setAnchor(null);
-    else if (anchored.current && key.home) setAnchor(viewportStart(current, view));
+    else if (anchored.current && key.end) move(() => null);
+    else if (anchored.current && key.home) move((current, _from, view) => viewportStart(current, view));
   }, { isActive: active && owner.composing });
   const { lines, at, below } = viewportLines(blocks, anchor, height), fresh = anchor ? Math.max(0, blocks.keys.length - seen.current) : 0;
   // Where the drawn lines are: the inner column is bottom-aligned (and clipped at the top while following), so its measured top is the offset.
