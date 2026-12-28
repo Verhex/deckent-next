@@ -65,7 +65,7 @@ export const shutdownOutcomeSchema = z.strictObject({
 }).readonly();
 
 // Unconfigured installations expose no invented service/scope identity or implied shutdown grant.
-/** Source build the service runs from (absent when started from source or from a build before this field). */
+/** The source the service runs from; one started from TypeScript source names that source's content. Absent from a service that cannot read it, and from an older one. */
 const serviceBuildSchema = z.strictObject({ sourceTreeSha256: z.string().regex(/^[0-9a-f]{64}$/),
   sourceCommit: z.string().regex(/^[0-9a-f]{40,64}$/).nullable() }).readonly();
 /** `processId` lets a launcher tell its own process from a concurrent winner on the same endpoint (Astra 2054 R2). */

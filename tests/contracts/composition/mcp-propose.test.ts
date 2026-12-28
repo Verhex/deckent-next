@@ -37,9 +37,10 @@ import type { PlanServiceRun } from '#composition/core/agent-turn/index.js';
 import { personEnv } from '../support/person-env.js';
 import { terminalApplication, terminalProgram, terminalRequest } from '../support/approval-terminal.js';
 import { BrainPlanApplication, RUNTIME_SERVICE_SCHEMA_VERSION, FIRST_RUN_TOOL_NAMES, aiProposalRequester, sealApproval, RunSessionRegistry, RuntimeServiceLifecycle, type RunPlanningResult, type RunSessionIdentity, type RunSessionPin } from '#engine/index.js';
-/** The build this test's program names; null: a run from source, like the service in this process. */
+/** The build this test's program names; null: the source it runs from, like the service in this process. */
 const program = vi.hoisted(() => ({ build: null as string | null }));
-vi.mock('#platform/index.js', async original => ({ ...await original<object>(), readBuildIdentity: () => program.build === null ? null : { sourceTreeSha256: program.build, sourceCommit: null, sourceDirty: null } }));
+vi.mock('#platform/index.js', async original => { const actual = await original<typeof import('#platform/index.js')>();
+  return { ...actual, readRunningBuild: () => program.build === null ? actual.readRunningBuild() : { sourceTreeSha256: program.build, sourceCommit: null } }; });
 
 // L1 MCP-CORE item 5 (owner 2026-10-07): the model may only PROPOSE an MCP server. The proposal opens its own approval window in every mode —
 // standart, full-auto and a full-access turn alike — and nothing is written without the person's yes; a yes adds the server to the project's

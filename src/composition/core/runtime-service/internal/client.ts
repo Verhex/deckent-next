@@ -1,5 +1,5 @@
 import { localPrincipalChannel, readTerminalConfig, LocalRuntimeSocketError, prepareRuntimeSocket, querySystemdMainPid, requestLocalRuntime, streamLocalRuntime, turnLocalRuntime } from '#adapters/index.js';
-import { ErrorRegistry, isCodedError, ManagedFileError, matchRuntimeBuild, readBuildIdentity, type RuntimeBuildMatch, globalConfigOptions, readGlobalFolder, assertRuntimeServiceStoppable, detectServiceManager, SERVICE_MANAGER_QUERY_BOUNDS, type ConfigLoadOptions, type ServiceManagerUnit } from '#platform/index.js';
+import { ErrorRegistry, isCodedError, ManagedFileError, matchRuntimeBuild, readRunningBuild, type RuntimeBuildMatch, globalConfigOptions, readGlobalFolder, assertRuntimeServiceStoppable, detectServiceManager, SERVICE_MANAGER_QUERY_BOUNDS, type ConfigLoadOptions, type ServiceManagerUnit } from '#platform/index.js';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { runtimeTargetQueueTerminal, deliveryAskClient, permitDeliveryClient, waitingDeliveriesClient, createRuntimeQueueSubmission, createRuntimeRequestTransport, createRuntimeServiceClient,
   type AuthorityWitness, type RuntimeServiceDelivery, type EffectOutcome, type RuntimeOperationQuery, type ShutdownCommand } from '#engine/index.js';
@@ -37,7 +37,7 @@ const transportPorts = (projectRoot: string, options: ConfigLoadOptions) => ({ a
 /** Refuses unless the service that answers now runs this program's own build. */
 export async function assertRuntimeServiceBuild(projectRoot: string, options: ConfigLoadOptions = {}, signal?: AbortSignal): Promise<void> {
   const { build } = await createRuntimeServiceClient(transportPorts(projectRoot, options)).describeService(await lifecycleBound(projectRoot, options, signal), 'named');
-  if (matchRuntimeBuild(readBuildIdentity(), build) !== 'same') throw ErrorRegistry.createError('RUNTIME_SERVICE_BUILD_MISMATCH');
+  if (matchRuntimeBuild(readRunningBuild(), build) !== 'same') throw ErrorRegistry.createError('RUNTIME_SERVICE_BUILD_MISMATCH');
 }
 /** What the service may carry out with no person asked: a delivery under a permit and a job inside a start limit. It decides that by its own build's rules, which may
  * still honour a limit this build has ended, so another build is not given the request. A person's exact answer, reads, cancellation and the stop always go through. */
@@ -53,7 +53,7 @@ const clientPorts = (projectRoot: string, options: ConfigLoadOptions) => {
 };
 /** For `permit status`: whose rules the running service follows. Read-only; it never starts a service and never fails the status. */
 export async function inspectRuntimeServiceBuild(projectRoot: string, options: ConfigLoadOptions = {}): Promise<RuntimeBuildMatch | 'stopped'> {
-  try { return matchRuntimeBuild(readBuildIdentity(), (await createConfiguredRuntimeClient(projectRoot, options).describeService()).build); }
+  try { return matchRuntimeBuild(readRunningBuild(), (await createConfiguredRuntimeClient(projectRoot, options).describeService()).build); }
   catch (error) { return isCodedError(error, 'LOCAL_RUNTIME_UNAVAILABLE') ? 'stopped' : 'unknown'; }
 }
 export function createConfiguredRuntimeClient(projectRoot: string, options: ConfigLoadOptions = {}): ConfiguredRuntimeClient {
