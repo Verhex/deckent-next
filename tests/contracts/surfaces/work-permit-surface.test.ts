@@ -269,6 +269,81 @@ it('Esc on a ticket that stopped meanwhile, its permit over (#349), names its ne
   let stopped = false; const shown = await openCard(true, async () => 'dropped', f => { const queue = f.port.queue as unknown as { inspect(): Promise<object> }, { inspect } = queue; queue.inspect = async () => ({ ...await inspect(), ...(stopped ? { state: 'parked', position: null, responsibility: 'human', nextAction: 'prepare-current' } : {}) }); });
   try { stopped = true; await settle(40); shown.stdin.write('\u001b'); await until(() => /Next: (Re-)?prepare/iu.test(shown.stdout.text), 'its next step'); expect(bare(shown.stdout.text)).not.toContain(bare('waits for your answer')); } finally { shown.instance.unmount(); }
 });
+// Walk f936cfc, finding 1: the window stayed bound to a parked ticket it had made itself, also after a newer one existed.
+/** The window's own ticket, made with y; `stop` is what the service then says of it, `current` the ticket it names when asked again. */
+async function ownTicket(change: { asks?: string[]; current?: () => string | null; conflict?: () => boolean } = {}) {
+  let stopped: object = {}; const made: string[] = [], other: string[] = [], asks = change.asks ?? [], lost = { next: false };
+  const shown = await openCard(true, async () => { other.push('decline'); return 'none'; }, f => {
+    const { port } = f, queue = port.queue as unknown as Record<string, unknown>, first = queue['inspect'] as () => Promise<object>, preview = port.preview, ask = port.ask;
+    port.preview = async target => { if (change.conflict?.()) throw ErrorRegistry.createError('PATCH_BASE_ADVANCED'); return { ...await preview(target), queueTarget: 'refs/heads/x' }; };
+    port.ask = async (part, how) => { asks.push(how); const answer = await ask(part, how) as { asked: object }; return { ...answer, asked: { ...answer.asked, commandId: change.current?.() ?? null } } as never; };
+    const view = async (id: string) => ({ ...await first(), commandId: id, ...(id === made[0] ? { state: 'queued', nextAction: 'wait-service', ...stopped } : {}) });
+    queue['inspect'] = async (_scope: string, id: string) => view(id);
+    queue['prepareCurrent'] = async (_target: unknown, id: string, send?: { request?: object; sent?(request: object): void }) => { send?.sent?.(send.request ?? { identity: { scopeId: 's', runId: 'r', taskId: 'task', attemptId: 'a', generation: 1, layoutRevision: 'l' }, target: 'refs/heads/x', reattempt: false }); made.push(id); if (lost.next) throw ErrorRegistry.createError('LOCAL_RUNTIME_UNAVAILABLE'); return view(id); };
+    queue['confirm'] = async () => { other.push('confirm'); throw new Error('unused'); };
+    for (const name of ['deliver', 'adopt'] as const) port[name] = (async () => { other.push(name); throw new Error('unused'); }) as never;
+  }, {}, 'note.txt');
+  const has = (text: string) => bare(shown.stdout.frame).includes(bare(text)), press = async (key: string) => { await settle(40); shown.stdin.write(key); };
+  await press('y'); await until(() => has('Queued'), 'its own ticket'); asks.length = 0;
+  return { ...shown, has, press, made, other, asks, lost, stop: (fields: object) => { stopped = { position: null, ...fields }; } };
+}
+const PARKED = { state: 'parked', nextAction: 'prepare-current', responsibility: 'human', reason: 'QUEUE_AHEAD_REMOVED' }, REASK = 'r: ask again on the current base', PREPARE = 'y prepare a queue ticket';
+it.each(['r', 'a reopen'] as const)('%s leaves a parked ticket of the person and asks again; it writes nothing before their new yes', async how => {
+  const shown = await ownTicket(); try {
+    shown.stop(PARKED); if (how === 'r') await shown.press('r'); else { await shown.press('\u001b'); await until(() => !shown.stdout.frame.includes(title), 'closed'); await shown.press('/deliver\r'); }
+    await until(() => shown.has('note.txt') && shown.has(PREPARE), 'a new question'); expect(shown.asks).toEqual(['person']);
+    expect(bare(shown.stdout.text)).toContain(bare('The part ahead of this one left the queue')); // the old ticket's end is said once
+    await settle(80); expect([shown.made.length, shown.other]).toEqual([1, []]);
+    await shown.press('y'); await until(() => shown.made.length === 2, 'the new ticket'); expect(shown.made[1]).not.toBe(shown.made[0]); expect(shown.other).toEqual([]);
+  } finally { shown.instance.unmount(); }
+});
+// Review REV-360, P1: the target moved under the same file meanwhile, so the new preview is refused; that is a question too.
+it.each(['r', 'a reopen'] as const)('%s on a parked ticket whose new preview is refused prepares nothing without a yes: r only reads again, n closes, y prepares one', async how => {
+  let conflict = false; const shown = await ownTicket({ conflict: () => conflict }), ASK = 'Prepare a new queue ticket on the current base?', asked = () => until(() => shown.has(ASK), 'the question'); try {
+    conflict = true; shown.stop(PARKED); if (how === 'r') await shown.press('r'); else { await shown.press('\u001b'); await until(() => !shown.stdout.frame.includes(title), 'closed'); await shown.press('/deliver\r'); }
+    await asked(); for (const reads of [2, 3]) { await shown.press('r'); await settle(80); expect(shown.made).toHaveLength(1); await until(() => shown.asks.length === reads, 'read again'); await asked(); } await settle(80); expect([shown.made.length, shown.other]).toEqual([1, []]);
+    await shown.press('n'); await until(() => !shown.stdout.frame.includes(title), 'n closes'); expect([shown.made.length, shown.other]).toEqual([1, []]);
+    await shown.press('/deliver\r'); await asked(); await shown.press('y'); await until(() => shown.made.length === 2, 'the new ticket'); expect(shown.made[1]).not.toBe(shown.made[0]); expect(shown.other).toEqual([]);
+  } finally { shown.instance.unmount(); }
+});
+// Second review of #360: on 40x10 End showed only the last rows of that question, and a y there prepared a ticket.
+it.each(['en', 'tr'] as const)('on a small terminal a y prepares a ticket only while the whole question is on the screen (%s)', async locale => {
+  const { port } = recordingPort({ targets: ['refs/heads/x'] }), words = deliveryWindowLabels(locale), question = bare(words.queue!.reprepareAsk), made: string[] = [];
+  port.ask = async ({ scopeId, runId, taskId }) => ({ state: 'asked', asked: { scopeId, runId, taskId, reason: null, commandId: null, permit: true } }) as never; port.preview = async () => { throw ErrorRegistry.createError('PATCH_BASE_ADVANCED', { locale }); };
+  port.queue = { reattempt: async () => false, prepareCurrent: async (_target: unknown, id: string) => { made.push(id); throw new Error('PREPARED'); }, inspect: async () => null, confirm: async () => { throw new Error('unused'); } } as never;
+  const ledger = { scopeId: 's', workerHeartbeatMs: 60_000, listRunIds: async () => ['r'], inspectRun: async () => awaiting(), listWorkers: async () => ({ schemaVersion: 1, scopeId: 's', sources: [] }), listApprovalPage: async () => ({ items: [], nextAfter: null }) };
+  const shown = mountWorkline({ labels: { ...WORKLINE_TEST_LABELS, windows: SLASH_WINDOW_TEST_LABELS, work: workSurfaceLabels(locale), delivery: words }, ledger, pollMs: 25, maxTrackedRuns: 4, fullscreen: true, delivery: { port, confirmTimeoutMs: 60_000 }, decisionArmMs: 0 } as never, 160, { rows: 48 });
+  const whole = () => bare(shown.stdout.frame).includes(question), size = async (columns: number, rows: number) => { Object.assign(shown.stdout, { columns, rows }); shown.stdout.emit('resize'); await settle(120); }, press = async (key: string) => { shown.stdin.write(key); await settle(80); };
+  try {
+    await settle(80); await press('/deliver\r'); await until(whole, 'the question');
+    await size(24, 10); await press('\u001b[F'); expect(whole()).toBe(false); await press('y'); expect(made).toEqual([]); expect(bare(shown.stdout.frame)).toContain(bare(words.cramped!.split('{total}')[0]!)); // it does not fit: enlarge
+    await size(40, 10); await press('\u001b[H'); expect(whole()).toBe(false); await press('y'); expect(made).toEqual([]);
+    await press('\u001b[F'); expect(whole()).toBe(true); await press('y'); await until(() => made.length === 1, 'prepared');
+  } finally { shown.instance.unmount(); }
+});
+it('r on a parked ticket opens the newer one the service names, without making another', async () => {
+  let current: string | null = null; const shown = await ownTicket({ current: () => current }); try {
+    current = 'made-by-the-cli'; shown.stop(PARKED); await shown.press('r'); await until(() => shown.has('made-by-the-cli') && shown.has('Awaiting human confirmation'), 'the current ticket'); expect([shown.made.length, shown.other]).toEqual([1, []]);
+  } finally { shown.instance.unmount(); }
+});
+it('a parked ticket whose effect may have started, and one the service prepares again, stay on the screen', async () => {
+  const shown = await ownTicket(); try {
+    for (const kept of [{ ...PARKED, responsibility: 'service', reason: null }, { ...PARKED, nextAction: 'new-attempt' }, { ...PARKED, delegation: { grantedBy: { id: 'h', issuer: 'os', subject: '1' }, runId: 'r', requeues: 0 } }]) {
+      shown.stop(kept); await shown.press('r'); await until(() => shown.has('Parked'), 'the ticket'); await settle(80); expect(shown.has(REASK)).toBe(false); }
+    expect([shown.asks, shown.made.length, shown.other]).toEqual([[], 1, []]);
+  } finally { shown.instance.unmount(); }
+});
+it('a send whose outcome is not known keeps its id: neither r nor a reopen asks again', async () => {
+  const shown = await ownTicket(); try {
+    shown.stop(PARKED); await shown.press('r'); await until(() => shown.has(PREPARE), 'a new question'); shown.lost.next = true; await shown.press('y'); await until(() => shown.made.length === 2 && shown.has('not known yet'), 'the lost send'); shown.asks.length = 0;
+    await shown.press('r'); await shown.press('\u001b'); await until(() => !shown.stdout.frame.includes(title), 'closed'); await shown.press('/deliver\r'); await until(() => shown.has('not known yet'), 'still held');
+    shown.lost.next = false; await shown.press('y'); await until(() => shown.made.length === 3, 'the same send'); expect(shown.made[2]).toBe(shown.made[1]); expect([shown.asks, shown.other]).toEqual([[], []]);
+  } finally { shown.instance.unmount(); }
+});
+it('a ticket found parked on opening says what r does', async () => {
+  const shown = await openCard(true, async () => 'none', f => { const queue = f.port.queue as unknown as { inspect(): Promise<object> }, { inspect } = queue; queue.inspect = async () => ({ ...await inspect(), ...PARKED, position: null }); }, {}, 'Parked');
+  try { const text = bare(shown.stdout.frame); for (const said of [REASK, 'The part ahead of this one left the queue', 'Responsible: Human']) expect(text).toContain(bare(said)); } finally { shown.instance.unmount(); }
+});
 // Second round: the person reads the current card, never what an earlier read of the part said.
 const refused = [{ taskId: 'part-a', how: 'declined' }] as const, bare = (text: string) => text.replace(/[│┃\s]+/gu, ''), warning = bare('contains the change of part-a, which you said No to');
 it.each(['deliver', 'adopt'] as const)('%s: a no given after the first yes shows the refused part\'s name on the card that asks again', async operation => {

@@ -1,4 +1,4 @@
-import { queueApprover, queueTerminal, sameQueueDelivery, TargetQueueError, type TargetQueueRecord, type VerifiedPrincipal } from '#domain/index.js';
+import { QUEUE_AHEAD_REMOVED, queueApprover, queueTerminal, sameQueueDelivery, TargetQueueError, type TargetQueueRecord, type VerifiedPrincipal } from '#domain/index.js';
 import { ErrorRegistry, isCodedError } from '#platform/index.js';
 import { prepareTargetBatch, type TargetBatch } from './target-batch.js';
 import { queueExecuteSchema, queueExecutionSchema, queueQuerySchema, type QueueQuery } from './queue-protocol.js';
@@ -31,7 +31,7 @@ export async function askForPart(permit: QueuePermit | undefined, command: Deliv
 type DropContext = Readonly<{ app: TargetQueueApplication; queue: Pick<TargetQueueStore, 'load'>; principal: VerifiedPrincipal }>;
 const RESERVED = ['revalidating', 'verifying', 'awaiting-confirmation'], BEFORE_EFFECT = ['queued', ...RESERVED];
 /** A ticket its person said no to leaves the queue; one whose effect started is never touched. The reserved tickets behind it were prepared on its change, so they stop
- * too and the service prepares them again on the branch as it is. The caller holds the target's lock. */
+ * too, with that reason: the service prepares its own again on the branch as it is, a person prepares theirs. The caller holds the target's lock. */
 export async function dropTicket(c: DropContext, record: TargetQueueRecord, pending: readonly TargetQueueRecord[]): Promise<DeliveryDecline> {
   const current = c.app.current(record);
   if (current.state === 'cancelled') return 'dropped'; // a service turn that read the kept no took it out while this one waited for the target
@@ -40,7 +40,7 @@ export async function dropTicket(c: DropContext, record: TargetQueueRecord, pend
   await c.app.cancel(current, c.principal);
   if (current.ownerInstance !== null) for (const row of pending) {
     const behind = c.app.current(row);
-    if (behind.key === current.key && behind.ordinal > current.ordinal && behind.epoch === current.epoch && RESERVED.includes(behind.state)) c.app.transition(behind, { state: 'parked' });
+    if (behind.key === current.key && behind.ordinal > current.ordinal && behind.epoch === current.epoch && RESERVED.includes(behind.state)) c.app.transition(behind, { state: 'parked', reason: QUEUE_AHEAD_REMOVED });
   }
   return 'dropped';
 }

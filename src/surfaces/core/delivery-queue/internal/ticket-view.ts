@@ -1,7 +1,7 @@
 import { ErrorRegistry, messageText, redactForRecord, t, type Locale } from '#platform/index.js';
 import type { DeliverySummary, TargetQueueView } from '#engine/index.js';
 import { ticketSummaryBlock, type AutonomyShadowView } from '#surfaces/core/delivery-summary/index.js';
-import { queueNextWord, queueOutcomeWord } from '#surfaces/core/effect-confirmation/index.js';
+import { queueNextWord, queueOutcomeWord, queueReasonText } from '#surfaces/core/effect-confirmation/index.js';
 /** Catalog lookup for the typed view's enum and adapter-owned keys (the same words as the list table and the terminal queue window). */
 const word = (key: string, locale: Locale) => messageText(key, locale) ?? key;
 const cell = (value: string) => redactForRecord(value).replace(/[\p{Cc}\p{Cf}]/gu, ' ');
@@ -23,7 +23,7 @@ export function renderQueueTicket(view: TargetQueueView, scopeId: string, locale
     t('queue.cli.ticket.state', { state }, locale),
     ...(view.position !== null ? [t('queue.cli.ticket.position', { position: view.position }, locale)] : []),
     ...(view.verification ? [t('queue.cli.ticket.verification', { phase: verificationWord(view.verification.phase, locale) }, locale)] : []),
-    ...(view.reason ? [t('queue.cli.list.reason', { reason: ErrorRegistry.createError(view.reason, { locale, params: ErrorRegistry.exitParams(view) }).message }, locale).trimStart()] : []),
+    ...(view.reason ? [t('queue.cli.list.reason', { reason: queueReasonText(view, locale) }, locale).trimStart()] : []),
     t('queue.cli.ticket.next', { next }, locale), ...(step ? [step] : [])];
   if (view.nextAction === 'confirm-batch') lines.push(t('queue.cli.ticket.confirmHint', { scope: cell(scopeId), ticket: cell(view.commandId) }, locale));
   return lines.join('\n');
