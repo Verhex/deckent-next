@@ -568,7 +568,7 @@
   "terminal.info.hints": "Esc, Enter or q closes · ↑↓ PgUp PgDn scroll",
   "terminal.info.pickHints": "↑↓ choose · Enter opens · Esc or q closes · PgUp PgDn scroll",
   "terminal.info.position": "rows {from}–{to} of {total}",
-  "terminal.info.systemLabel": "deckent system",
+  "terminal.info.systemLabel": "deckent",
   "terminal.info.chip.ok": "ok",
   "terminal.info.chip.check": "check",
   "terminal.info.chip.failed": "failed",

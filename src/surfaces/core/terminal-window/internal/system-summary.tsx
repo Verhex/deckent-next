@@ -16,7 +16,7 @@ export function systemSummaryText(text: string): string {
 
 /**
  * The ONE framed, labelled line a slash window leaves in the scrollback when it closes (owner 2026-10-08, directive 1). It never looks like
- * the assistant's answer: its own rail (`systemRail`), its own mark and label (`◆ Deckent system`, `systemLabel`), and the text in the
+ * the assistant's answer: its own rail (`systemRail`), its own mark and label (`◆ deckent`, `systemLabel`), and the text in the
  * terminal's foreground. The label word and the mark carry the meaning without colour (NO_COLOR, TERM=dumb).
  */
 export function SystemSummaryLine({ text, identity, label, tone = 'info' }: { readonly text: string; readonly identity?: ModelProviderLabel | undefined; readonly label: string; readonly tone?: 'info' | 'warning' | 'error' }) {

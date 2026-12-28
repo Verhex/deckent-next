@@ -131,7 +131,7 @@ describe('work surface: /transcript', () => {
     } } });
     await view.type('/transcript\r'); await view.card('> Task 1', 'worker picker'); await view.type('\r');
     await view.card('RENDERED-TIMELINE', 'transcript window'); expect(view.frame()).toContain('T-HEADER 1 a1');
-    view.stdin.write('\u001B'); await view.card('◆ deckent system', 'summary'); await settle(40);
+    view.stdin.write('\u001B'); await view.card('◆ deckent', 'summary'); await settle(40);
     await view.type('/transcript\r'); await view.card('> Task 1', 'second picker'); view.stdin.write('\u001B[B'); await settle(30); await view.type('\r');
     await view.card('ERR:POLICY_DENIED', 'policy denial window'); view.stdin.write('\u001B');
     expect(asked).toEqual(['a1', 'a2']);
@@ -212,7 +212,7 @@ describe('work surface: approvals', () => {
     const rows = view.frame().split('\n');
     const head = rows.findIndex(row => row.includes(primary));
     expect(rows[head]).not.toContain(id);
-    expect(rows[head]).toContain(locale === 'en' ? '◆ deckent system ·' : '◆ deckent sistemi ·');
+    expect(rows[head]).toContain('◆ deckent ·');
     expect(view.frame()).not.toContain(`${detail}${id}`);
   });
 
@@ -263,7 +263,7 @@ describe('work surface: approvals', () => {
     await view.type('y'); await view.card('ERR:APPROVAL_CONFLICT', 'failed decision window'); await settle(40); view.stdin.write('next request');
     await until(() => view.frame().includes('next request'), 'typed text in the composer'); expect(view.frame()).toContain('ERR:APPROVAL_CONFLICT');
     view.stdin.write('\u000f'); await settle(40); view.stdin.write('\u001B');
-    await until(() => view.frame().includes('◆ deckent system') && !view.frame().includes(work.live!.hints), 'one system result');
+    await until(() => view.frame().includes('◆ deckent') && !view.frame().includes(work.live!.hints), 'one system result');
   });
 
   it('does not list approvals more often than every 10 s by default, even with a fast worker heartbeat', async () => {

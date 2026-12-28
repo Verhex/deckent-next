@@ -568,7 +568,7 @@
   "terminal.info.hints": "Esc, Enter ya da q kapatır · ↑↓ PgUp PgDn kaydırır",
   "terminal.info.pickHints": "↑↓ seç · Enter açar · Esc ya da q kapatır · PgUp PgDn kaydırır",
   "terminal.info.position": "satır {from}–{to} / {total}",
-  "terminal.info.systemLabel": "deckent sistemi",
+  "terminal.info.systemLabel": "deckent",
   "terminal.info.chip.ok": "tamam",
   "terminal.info.chip.check": "kontrol et",
   "terminal.info.chip.failed": "hata",

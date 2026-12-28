@@ -210,7 +210,7 @@ describe.skipIf(process.platform === 'win32')('deckent terminal in a real pseudo
       ['deckent workline', '/workers\r'],
       // SLASH-WINDOWS (SW-2): the policy refusal is shown in the /workers window; Esc closes it and leaves the one system line.
       ['The trusted policy cannot be read', '\u001b'],
-      ['◆ deckent system · The trusted policy', 'hello\r'],
+      ['◆ deckent · The trusted policy', 'hello\r'],
       ['No model is chosen', '/nope\r'],
       // SLASH-WINDOWS: an unknown command is a small window naming it (no error line in the chat); Esc closes it.
       ['is not a deckent command', '\u001b'],
@@ -241,7 +241,7 @@ describe.skipIf(process.platform === 'win32')('deckent terminal in a real pseudo
     // The replayed terminal, scrollback included: the earlier conversation is gone; the new conversation's one system line is there.
     const screen = terminalScreen(result.output, 120);
     expect(screen).not.toContain('No model is chosen'); expect(screen).not.toMatch(/│ hello/u);
-    expect(screen).toContain('◆ deckent system · New conversation started.');
+    expect(screen).toContain('◆ deckent · New conversation started.');
     const noColour = await inPty(f.projectRoot, f.env, ['terminal', 'workline', '--scope', 'pty-scope'], steps);
     expect(noColour.timeout, noColour.output).toBeUndefined();
     expect(noColour.output.slice(noColour.output.indexOf('No model is chosen'))).toContain('\u001b[3J');

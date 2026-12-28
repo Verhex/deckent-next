@@ -533,9 +533,9 @@ describe.skipIf(process.platform !== 'linux')('opening banner in a real pseudo-t
 // at each step is replayed from the PTY bytes (VT replay, 100 x 40). DECKENT_T2_FRAME_PROOF=<file> appends the replayed screens.
 describe.skipIf(process.platform !== 'linux')('T2 surfaces together in a real pseudo-terminal (wave/tui-2 integration)', () => {
   it.each([
-    ['en', { help: 'Commands', helpSummary: 'Help: ', status: 'deckent is running', statusSummary: 'Status: deckent is running', system: '◆ deckent system', window: 'Approval needed', denied: 'denied', you: 'You', heading: 'Info', careful: '⏸ careful',
+    ['en', { help: 'Commands', helpSummary: 'Help: ', status: 'deckent is running', statusSummary: 'Status: deckent is running', system: '◆ deckent', window: 'Approval needed', denied: 'denied', you: 'You', heading: 'Info', careful: '⏸ careful',
       declined: 'you declined', policy: 'denied by policy', undo: 'Not checked — deckent does not keep the earlier content', focused: 'Window focused · Ctrl+O return to input', armed: 'Enter confirm' }],
-    ['tr', { help: 'Komutlar', helpSummary: 'Yardım: ', status: 'deckent çalışıyor', statusSummary: 'Durum: deckent çalışıyor', system: '◆ deckent sistemi', window: 'Onay gerekiyor', denied: 'reddedildi', you: 'Sen', heading: 'Bilgi', careful: '⏸ dikkatli',
+    ['tr', { help: 'Komutlar', helpSummary: 'Yardım: ', status: 'deckent çalışıyor', statusSummary: 'Durum: deckent çalışıyor', system: '◆ deckent', window: 'Onay gerekiyor', denied: 'reddedildi', you: 'Sen', heading: 'Bilgi', careful: '⏸ dikkatli',
       declined: 'sen reddettin', policy: 'policy izin vermedi', undo: 'Kontrol edilmedi — deckent önceki içeriği saklamıyor', focused: 'Pencere odakta · Ctrl+O girişe dön', armed: 'Enter onayla' }],
   ] as const)('%s: banner, /help, /status, the approval window and the person/answer rows', async (language, words) => {
     // The person runs careful (standart + ask for edits too), so the eligible edit opens the approval window; standart alone would run it.

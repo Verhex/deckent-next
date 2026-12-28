@@ -115,18 +115,18 @@ describe('InfoWindow (SW-1)', () => {
 
 describe('SystemSummaryLine (SW-1)', () => {
   it('is one framed line with its own mark and label, never the assistant row', async () => {
-    const view = mount(createElement(SystemSummaryLine, { text: 'Status: deckent is running\n · alpha.13', label: 'deckent system' }));
+    const view = mount(createElement(SystemSummaryLine, { text: 'Status: deckent is running\n · alpha.13', label: 'deckent' }));
     await settle();
     const rows = view.frame().split('\n').filter(row => row.trim());
     expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatch(/^┃ ◆ deckent system · Status: deckent is running · alpha\.13/u);
+    expect(rows[0]).toMatch(/^┃ ◆ deckent · Status: deckent is running · alpha\.13/u);
     expect(rows[0]).not.toContain('●');
     expect(systemSummaryText('  a \n b  ')).toBe('a b');
   });
 
   it('keeps the label and a mark under ASCII (NO_COLOR / TERM=dumb)', async () => {
-    const view = mount(createElement(SystemSummaryLine, { text: 'Health: 3 ok', label: 'deckent sistemi' }), 100, 40, true);
+    const view = mount(createElement(SystemSummaryLine, { text: 'Health: 3 ok', label: 'deckent' }), 100, 40, true);
     await settle();
-    expect(view.frame()).toMatch(/\| # deckent sistemi \| Health: 3 ok/u);
+    expect(view.frame()).toMatch(/\| # deckent \| Health: 3 ok/u);
   });
 });
