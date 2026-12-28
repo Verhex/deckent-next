@@ -319,6 +319,14 @@ describe('SW-2 job windows', () => {
     await snapshot(command.slice(1), view);
     await close(view); onlySummary(); await snapshot(`${command.slice(1)}-summary`, view); expect(view.stdout.frame).toContain('◆ deckent ·'); expect(view.stdout.frame).not.toContain('rows 1');
   });
+  it.each(['/workers', '/transcript'] as const)('%s draws its window before the workers are read; Esc leaves it and the late answer opens nothing', async command => {
+    const base = ports(), gate = Promise.withResolvers<void>();
+    const view = await open(command, { ...base, listWorkers: async () => { await gate.promise; return base.listWorkers(); } });
+    await until(() => view.stdout.frame.includes('Loading…'), 'window before the read');
+    await close(view); await until(() => !view.stdout.frame.includes('Loading…'), 'left');
+    gate.resolve(); await settle(60);
+    expect(view.stdout.frame).not.toContain('Loading…'); expect(view.stdout.frame).not.toContain('Task 1');
+  });
   it.each(['en', 'tr'] as const)('%s: run picker opens sections with human titles and muted short IDs', async locale => {
     const work = workSurfaceLabels(locale), view = await open('/run', ports(), locale);
     await until(() => view.stdout.frame.includes('> Fix checkout'), 'run picker'); await snapshot(`run-picker-${locale}`, view); expect(view.stdout.frame).not.toContain(runId);

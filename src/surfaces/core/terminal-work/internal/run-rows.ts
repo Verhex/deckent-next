@@ -30,3 +30,11 @@ export async function pickRunRow<T>(panel: WorklinePanel, execution: LocalExecut
     throw error;
   } finally { active = false; reads.catch(() => undefined); }
 }
+
+/** Opens `window` at once and gives what `read` answers, closing it; `null`: the person left before the answer, which is then dropped. */
+export async function readBehind<T>(panel: WorklinePanel, execution: LocalExecution, window: Parameters<WorklinePanel['pick']>[1], read: Promise<T>): Promise<Readonly<{ value: T }> | null> {
+  const picked = panel.pick(execution, window, ['close']);
+  read.catch(() => undefined);
+  try { return await Promise.race([read.then(value => ({ value })), picked.then(() => null)]); }
+  finally { const now = panel.controller.snapshot(); if (panel.presentation(now) === window) panel.choose(now.picker?.pickerHandle, null); }
+}

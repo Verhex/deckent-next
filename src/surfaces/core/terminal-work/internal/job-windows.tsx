@@ -9,7 +9,7 @@ import { APPROVAL_SCAN_MAX_PAGES, scanPendingApprovals, loadUnfinishedRunViews, 
 import { ArrowPicker, ARROW_PICKER_ROWS } from '#surfaces/core/terminal-picker/index.js';
 import { projectHumanPickerText, span, type Span, useHumanTextSecrets } from '#surfaces/core/terminal-render-ink/index.js';
 import { Window, type WindowLine } from '#surfaces/core/terminal-window/index.js';
-import { pickRunRow, useRowFeed, type RowFeed } from './run-rows.js';
+import { pickRunRow, readBehind, useRowFeed, type RowFeed } from './run-rows.js';
 import { liveWindowLines } from './live-windows.js';
 import type { LocalExecution, WorklinePanel } from './workline-panel.js';
 import { pinWorkerOrdinal, showWorkerNumbering, workerDisplayOrdinal, type WorkSurfaceLabels } from './workline-actions.js';
@@ -156,12 +156,16 @@ export async function pickRun(panel: WorklinePanel, execution: LocalExecution, l
 
 type JobWindowCommand = 'workers' | 'runs' | 'run' | 'transcript';
 type JobWindowOpen = (command: JobWindowCommand, panel: WorklinePanel, execution: LocalExecution, ledger: WorklineLedgerPorts, work: WorkSurfaceLabels, onSeen?: (runId?: string) => void) => Promise<string>;
+const readWorkers = (panel: WorklinePanel, execution: LocalExecution, ledger: WorklineLedgerPorts, work: WorkSurfaceLabels, title: string, idPrefix: string) =>
+  readBehind(panel, execution, { kind: 'job-window', title, lines: [{ spans: [span(t('tui.panel.loading', {}, work.jobs!.locale), { role: 'muted' })] }] }, ledgerEntriesForWorkers(ledger, idPrefix));
 const listWindow: JobWindowOpen = async (command, panel, execution, ledger, work, onSeen) => {
-  const workers = command === 'workers' ? (await ledgerEntriesForWorkers(ledger, 'list')).filter((row): row is WorkLedgerWorkerEntry => row.kind === 'worker') : [];
+  const title = command === 'workers' ? work.panel.title : work.live!.runsTitle;
+  const observed = command === 'workers' ? await readWorkers(panel, execution, ledger, work, title, 'list') : { value: [] };
+  if (!observed) return fillTemplate(work.jobs!.closed, { title });
+  const workers = observed.value.filter((row): row is WorkLedgerWorkerEntry => row.kind === 'worker');
   const runs = command === 'runs' ? [...await ledger.listRunIds?.() ?? []] : [];
   const lines = command === 'workers' ? liveWindowLines('workers', { workers, runs: [] }, { live: work.live!, panel: work.panel, workerLine: work.workerLine }, Number.POSITIVE_INFINITY)
     : [{ spans: [span(work.live!.empty, { role: 'muted' })] }];
-  const title = command === 'workers' ? work.panel.title : work.live!.runsTitle;
   if (command === 'workers' && !execution.signal.aborted) showWorkerNumbering(ledger, workers);
   if (runs.length && !execution.signal.aborted) await openRunRows(panel, execution, ledger, work, runs, feed => ({ kind: 'job-window', title, lines: [], feed }), ['close']);
   else await panel.pick(execution, { kind: 'job-window', title, lines }, ['close']);
@@ -174,8 +178,9 @@ const runWindow: JobWindowOpen = async (_command, panel, execution, ledger, work
   return run ? `${labels.runTitle}: ${runTitle(run, labels)} [${runStateText(run, labels)}]` : fillTemplate(labels.closed, { title: labels.runTitle });
 };
 const transcriptWindow: JobWindowOpen = async (_command, panel, execution, ledger, work) => {
-  const labels = work.jobs!, observed = await ledgerEntriesForWorkers(ledger, 'transcript');
-  const workers = observed.filter((row): row is WorkLedgerWorkerEntry => row.kind === 'worker' && Boolean(row.attempt));
+  const labels = work.jobs!, observed = await readWorkers(panel, execution, ledger, work, labels.transcriptTitle, 'transcript');
+  if (!observed) return fillTemplate(labels.closed, { title: labels.transcriptTitle });
+  const workers = observed.value.filter((row): row is WorkLedgerWorkerEntry => row.kind === 'worker' && Boolean(row.attempt));
   if (!workers.length || execution.signal.aborted) {
     await panel.pick(execution, { kind: 'job-window', title: labels.transcriptTitle, lines: [{ spans: [span(work.live!.empty, { role: 'muted' })] }] }, ['close']);
     return fillTemplate(labels.closed, { title: labels.transcriptTitle });
