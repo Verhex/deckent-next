@@ -2,7 +2,7 @@ import { stripVTControlCharacters } from 'node:util';
 import { resolve } from 'node:path';
 import { userInfo } from 'node:os';
 import { DockerSupervisor, executionTaskHiddenPaths, resolveDockerReadOnlyMounts, resolveGitWorkTarget, scanWorkerTree, withAttemptCopy, workerTreeViews, workspaceReadResultBytes } from '#adapters/index.js';
-import { agentToolResult, startPermitCheck, workerCheckAllowed, workerCheckChanged, workerCheckTool, WORKER_TREE_SCAN_ADMISSION, type SandboxRequest } from '#engine/index.js';
+import { agentToolResult, decideWorkerCheck, startPermitCheck, workerCheckChanged, workerCheckTool, WORKER_TREE_SCAN_ADMISSION, type SandboxRequest } from '#engine/index.js';
 import type { AgentToolOutcome, AgentToolSpec, RunSnapshot } from '#domain/index.js';
 import { getConfigKnownSecrets, prepareProductDirectory, productResourcePath, redactForRecord, type ConfigLoadOptions, type ProductResource } from '#platform/index.js';
 import { configuredWorkerCheck, loadConfiguredStandingStart } from '#composition/core/runs/index.js';
@@ -13,7 +13,7 @@ const NOT_ALLOWED = 'this call is not allowed; nothing ran. Do not repeat it: go
 const REFUSED = `this job runs without asking a person, and ${NOT_ALLOWED}`, UNREADABLE = `deckent could not read how this job was started, so nobody is asked, and ${NOT_ALLOWED}`;
 /** Bytes one character can take, so that a cut by characters stays within the byte bound. */
 const UTF8_MOST = 4;
-export type WorkerCheck = Readonly<{ spec: AgentToolSpec; authorize(): Promise<'allow' | 'deny'>; run(args: Record<string, unknown>, timeoutMs: number, signal: AbortSignal): Promise<AgentToolOutcome> }>;
+export type WorkerCheck = Readonly<{ spec: AgentToolSpec; authorize(): Promise<ReturnType<typeof decideWorkerCheck>>; run(args: Record<string, unknown>, timeoutMs: number, signal: AbortSignal): Promise<AgentToolOutcome> }>;
 /** What a worker of a job nobody watches is told, and the one check its limit names. */
 export type UnattendedWork = Readonly<{ refusal: string; check: WorkerCheck | null }>;
 
@@ -28,8 +28,8 @@ export async function openUnattendedWork(root: string, request: SandboxRequest, 
   const notRun = (why: string) => agentToolResult({ status: 'error' as const, text: `[deckent] run_check: not run (${why}); this is no result` }, 'ordinary', true);
   return { refusal: REFUSED, check: { spec,
     async authorize() {
-      try { const now = await open(); return await withScopeAudit(now, async audit => workerCheckAllowed(audit, now.document, { scopeId, permitId: start.permitId, principal: now.principal }), false, 'read') ? 'allow' : 'deny'; }
-      catch { return 'deny'; }
+      try { const now = await open(); return await withScopeAudit(now, async audit => decideWorkerCheck(audit, now.document, { scopeId, permitId: start.permitId, principal: now.principal }), false, 'read'); }
+      catch { return { decision: 'deny', revision: 'unknown' }; }
     },
     async run(args, timeoutMs, signal) {
       if (args.check !== sealed.id) return notRun(`the only registered check is "${sealed.id}"`);

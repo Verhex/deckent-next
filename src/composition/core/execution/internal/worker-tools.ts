@@ -59,7 +59,11 @@ export async function openConfiguredNativeWorkerTools(root: string, request: Par
     async invokeRound() { throw ErrorRegistry.createError('NATIVE_AGENT_BRIDGE_UNAVAILABLE'); },
     async invokeAgent(input) { lifetime.ready(input.session); await lifetime.finished;
       return { status: 'responded', content: '', reasoning: '', toolCalls: [], finish: 'stop', usage: null }; },
-    authorize: (tool, args, call) => checks(tool) ? check!.authorize() : decisions.authorize(tool, args, call),
+    async authorize(tool, args, call) {
+      if (!checks(tool)) return decisions.authorize(tool, args, call);
+      const decided = await check!.authorize(); if (decided.decision === 'deny') decisions.proposal(tool, args, call, decided); // sealed with the turn's other refusals
+      return decided.decision;
+    },
     refusal: decisions.coordinatorRefusal,
     prepare: async (tool, args) => tool.toolClass === 'shell' || tool.toolClass === 'edit' ? decisions.prepare(tool, args) : Promise.resolve({ ok: true }), describe,
     ...(unattended && !restarted ? { unattended: unattended.refusal } : { async requestApproval(input, callSignal) {

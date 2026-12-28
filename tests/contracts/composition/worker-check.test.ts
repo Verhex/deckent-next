@@ -88,6 +88,9 @@ it.skipIf(process.platform !== 'linux')('a worker of a job nobody watches finds 
   f.policy.grants.push({ id: 'no-check', effect: 'deny', actions: ['invoke'], scopes: [SCOPE], principals: 'all', resource: { kind: 'agent-tool', ids: ['run_check'] } }); await f.savePolicy();
   expect((await call('run_check', check)).text).toContain('error=denied-by-policy');
   expect(await port.cancel()).toMatchObject({ effects: 'settled' });
+  // Both refusals (ask for every tool, deny of this one) are in the turn's sealed record.
+  const sealed = await vi.waitFor(async () => { const rows = await f.audit('policy-turn'); expect(rows).toHaveLength(1); return rows; }, 10_000);
+  expect((sealed[0] as { refused: { calls: { tool: { name: string } }[] } }).refused.calls.filter(row => row.tool.name === 'run_check')).toMatchObject([{ decision: 'deny', stage: 'policy' }, { decision: 'deny', stage: 'policy' }]);
 }, 120_000);
 
 it.skipIf(process.platform !== 'linux')('without Docker the check says that it did not run, and nothing runs on the host', async () => {
