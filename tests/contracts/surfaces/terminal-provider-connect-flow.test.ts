@@ -141,6 +141,15 @@ describe('connecting a provider without dead ends', () => {
     expect(view.all()).toContain('LAST-WARNING'); expect(models.pins).toEqual(['fast']);
   }, 60_000);
 
+  it('offers the model the project already uses before an older one of the same connection', async () => {
+    const { port } = providerPort(), models = modelPort(MODELS);
+    const provider: ProviderWindowPort = { ...port, connectModel: async () => ({ connected: true, title: 'CONNECTED', summary: 'SUMMARY', approvalId: null, models: [ref('fast'), ref('chat')], lines: [] }) };
+    const { element } = panel('provider', { provider, model: models.port }), view = mount(element);
+    await settle(80);
+    await view.press(`${DOWN}${DOWN}${DOWN}${ENTER}`, 60); await view.press(`${DOWN}${ENTER}`, 60); await view.press(ENTER, 60);
+    await until(() => view.frame().includes(t('tui.provider.use.now', { model: 'chat' }, 'en')), 'the project default is the one offered');
+  }, 60_000);
+
   it('later keeps the session model and says how to choose', async () => {
     const { port } = providerPort(), models = modelPort(MODELS);
     const provider: ProviderWindowPort = { ...port, connectModel: async () => ({ connected: true, title: 'CONNECTED', lines: [], summary: 'SUMMARY', approvalId: null, models: [ref('fast')] }) };

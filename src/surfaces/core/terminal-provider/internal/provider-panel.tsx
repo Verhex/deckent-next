@@ -173,11 +173,16 @@ export function ProviderPanel({ port, labels, push, openApproval, onError, onClo
     if (!target.endpointEditable) back();
     else setStep(last && last.base === endpoint ? { kind: 'address', target, text: last.text, problem: null } : { kind: 'endpoint', target });
   };
-  /** After a connection: a model of it that can be used now is offered in the same window; otherwise the result stands alone. */
+  /** After a connection: a model of it that can be used now is offered in the same window (the session's own or the project's default first);
+   * otherwise the result stands alone. */
   const offerUse = (models: readonly ModelPanelReference[] | undefined, title: string, lines: ProviderModelOutcome['lines'], summary: string | null, otherwise: Step) => {
     if (!model || !models?.length) { setStep(otherwise); return; }
     setStep({ kind: 'busy' });
-    model.inspect().then(({ choices }) => models.map(reference => choices.find(row => row.blocked === null && referenceId(row.reference) === referenceId(reference))).find(Boolean), () => undefined)
+    const pinned = model.pinned(), current = (row: ModelPanelChoice) => pinned ? referenceId(row.reference) === referenceId(pinned) : row.configured;
+    model.inspect().then(({ choices }) => {
+      const usable = models.flatMap(reference => choices.filter(row => row.blocked === null && referenceId(row.reference) === referenceId(reference)));
+      return usable.find(current) ?? usable[0];
+    }, () => undefined)
       .then(choice => { if (mounted.current) setStep(choice ? { kind: 'use', title, lines, summary, choice } : otherwise); });
   };
   const connected = (outcome: ProviderModelOutcome) => offerUse(outcome.connected ? outcome.models : undefined, outcome.title, outcome.lines, outcome.summary, { kind: 'connected', outcome });
