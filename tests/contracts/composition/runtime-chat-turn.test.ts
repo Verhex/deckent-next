@@ -8,7 +8,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { encodeModelBindingDefinition } from '#domain/core/provider-catalog/index.js';
 import type { AgentTurnMessage, AgentTurnStreamEvent } from '#domain/index.js';
-import { agentFileEffectCommandId, agentShellEffectCommandId, landlockShellSandbox, openSqliteAgentTurnStore, openSqliteModelActivationStore, openTerminalSessionStore, type ShellSandboxFactory } from '#adapters/index.js';
+import { agentFileEffectCommandId, agentShellEffectCommandId, landlockShellSandbox, openSqliteAgentTurnStore, openSqliteModelActivationStore, openTerminalSessionStore, workspaceFileToken, type ShellSandboxFactory } from '#adapters/index.js';
 import { bindSessionScope } from '#surfaces/core/terminal/index.js';
 import { mountWorkline, until } from '../support/workline-harness.js';
 import { AGENT_TURN_INTERRUPTED_NOTE, ModelActivationApplication, ModelBindingApplication, ModelInvocationControllers, modelInvocationTargetId } from '#engine/index.js';
@@ -748,7 +748,7 @@ describe.skipIf(process.platform !== 'linux')('agent chat turn through the runti
     it(`shows a bounded preview of a large ${before === 'a' ? 'single-byte' : 'multi-byte'} change and keeps the whole diff until it settles (Astra 2094 R3)`, async () => {
       const f = await runtime({ toolGrant: false, extraGrants: editGrants('require-approval') }); await f.start();
       await writeFile(join(f.project, 'src', 'a.ts'), before.repeat(count));
-      f.state.script = [{ toolCall: { name: 'write_file', arguments: JSON.stringify({ path: 'src/a.ts', content: after.repeat(count) }) } }, { content: 'Written.' }];
+      f.state.script = [{ toolCall: { name: 'edit_file', arguments: JSON.stringify({ path: 'src/a.ts', old_string: before, new_string: after, replace_all: true }) } }, { content: 'Written.' }];
       const client = f.client(), previews: string[] = [];
       const kept = async () => (await readdir(f.data, { recursive: true })).filter(path => path.includes('approval-previews/') && path.endsWith('.txt'));
       const streamTurn = async function* (messages: readonly AgentTurnMessage[], signal: AbortSignal) {
@@ -1009,13 +1009,15 @@ describe.skipIf(process.platform !== 'linux')('agent chat turn through the runti
 
   it('writes the same change again after the file returned to the same version, never answering it as a replay of the first write (Astra 2113)', async () => {
     const f = await runtime({ toolGrant: false, extraGrants: editGrants('allow') }); await f.start();
-    const write = (content: string) => ({ toolCall: { name: 'write_file', arguments: JSON.stringify({ path: 'src/a.ts', content }) } });
-    f.state.script = [write('export const a = 2;\n'), write('export const a = 1;\n'), write('export const a = 2;\n'), { content: 'Done.' }];
+    // Each write names the version it replaces.
+    const write = (content: string, replaced: string) => ({ toolCall: { name: 'write_file', arguments: JSON.stringify({ path: 'src/a.ts', content, version: workspaceFileToken('src/a.ts', createHash('sha256').update(replaced).digest('hex')) }) } });
+    await writeFile(join(f.project, 'src', 'a.ts'), 'export const a = 0;\n');
+    f.state.script = [write('export const a = 1;\n', 'export const a = 0;\n'), write('export const a = 2;\n', 'export const a = 1;\n'), write('export const a = 1;\n', 'export const a = 2;\n'), write('export const a = 2;\n', 'export const a = 1;\n'), { content: 'Done.' }];
     const events: AgentTurnStreamEvent[] = [];
     await f.client().chatTurn(ask('turn-edit-aba'), event => events.push(event));
-    expect(events.filter(event => event.kind === 'tool.finished').map(event => event.kind === 'tool.finished' && event.status)).toEqual(['ok', 'ok', 'ok']);
+    expect(events.filter(event => event.kind === 'tool.finished').map(event => event.kind === 'tool.finished' && event.status)).toEqual(['ok', 'ok', 'ok', 'ok']);
     expect(await readFile(join(f.project, 'src', 'a.ts'), 'utf8')).toBe('export const a = 2;\n');
-    expect(f.rows('SELECT target_id, state FROM effect_intents')).toEqual(Array.from({ length: 3 }, () => ({ target_id: 'src/a.ts', state: 'settled' })));
+    expect(f.rows('SELECT target_id, state FROM effect_intents')).toEqual(Array.from({ length: 4 }, () => ({ target_id: 'src/a.ts', state: 'settled' })));
   }, 30_000);
 
   it('derives one effect per execution: a replay of the same round and index is the same command, another round or index is another (Astra 2113)', () => {

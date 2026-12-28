@@ -28,6 +28,9 @@ export function aiProposalRequester(person: VerifiedPrincipal) {
     keyPath: { type: 'string', enum: [...AI_PROPOSAL_REGISTRY.settingKeys] }, choice: { type: 'string', description: 'One value exactly as list_setting_choices returned it.' },
     layer: { type: 'string', enum: [...AI_PROPOSAL_REGISTRY.layers], description: 'project (default) or global.' } } } });
 export const AI_PROPOSAL_TOOL_SPECS: readonly AgentToolSpec[] = Object.freeze([PROPOSE_WORK_TOOL_SPEC, LIST_SETTING_CHOICES_TOOL_SPEC, PROPOSE_SETTING_TOOL_SPEC]);
+/** Owner 379: `propose_work` v4 beside open direct work (large, parallel or asked-for worker work only); the same name, class and arguments as v3. */
+export const aiProposalToolSpecs = (directWork: boolean): readonly AgentToolSpec[] => directWork ? AI_PROPOSAL_TOOL_SPECS.map(spec => spec === PROPOSE_WORK_TOOL_SPEC
+  ? { ...spec, version: ROUTE.directSpecVersion, description: ROUTE.directSpecDescription } : spec) : AI_PROPOSAL_TOOL_SPECS;
 
 /** Where a key that is not proposable is set: model references in /model, everything else in /config (the person picks the value). */
 const windowOf = (keyPath: string) => /(^|\.)(reference|defaultModel|models?)(\.|$)/u.test(keyPath) || keyPath.startsWith('brain_planner') ? '/model' : '/config';

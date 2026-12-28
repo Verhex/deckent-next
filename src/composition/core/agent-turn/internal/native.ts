@@ -4,7 +4,13 @@ import { modelInvocationProfileDigest, configuredInvocationProfiles, type AgentR
 import { nativeCliAgent, nativeAgentCorrelationKind, createNativeToolBridge, withMcpPrincipal, type NativeToolBridgeLimits } from '#adapters/index.js';
 import { type SubscriptionReadinessReader } from '#composition/core/subscription-readiness/index.js';
 import type { ClaudeRateLimit, NativeAgentExecution, NativeAgentReadinessReason, ToolSessionPort } from '#capabilities/index.js';
-import { inspectNativeStateCustody, type KnownSecretSnapshot, type DeckentConfig } from '#platform/index.js';
+import { inspectNativeStateCustody, redactForRecord, type KnownSecretSnapshot, type DeckentConfig } from '#platform/index.js';
+import WHOLE_RESULT from './whole-result.json' with { type: 'json' };
+/** True when the CLI's model surely gets this tool text as it is: the bridge masks no secret in it and it stays below the size from which the CLI cuts a result's middle. */
+export function nativeResultIsWhole(family: string, text: string, known: KnownSecretSnapshot): boolean {
+  const sent = JSON.stringify({ text }), limit = new Map(Object.entries(WHOLE_RESULT.maxBytes)).get(nativeCliAgent(family)?.agent.transport.kind ?? '') ?? Infinity;
+  return Buffer.byteLength(JSON.stringify(sent)) <= limit && redactForRecord(sent, known) === sent;
+}
 /** R8b/R3a: the scope's connected subscription CLIs that can run a worker (registry capability): profile id and its CLI id. */
 export function connectedWorkerClis(config: DeckentConfig, scopeId: string | null | undefined, env?: NodeJS.ProcessEnv) {
   return Promise.all(configuredInvocationProfiles(config).filter(row => row.scopeId === scopeId && row.adapter.id === NATIVE_CLI_HEADLESS_ADAPTER_ID)

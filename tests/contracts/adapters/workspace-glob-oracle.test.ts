@@ -16,7 +16,7 @@ function oracle(pattern: string): (path: string) => boolean {
   return path => regex.test(path);
 }
 
-const EXTRA = ['**/x?', 'a/**/b', '*', '**', '**/', '**/*', 'a*', '?x', 'a/*', '**/a/**', '**/*.p*m', '.env*', 'src/**/*.ts', 'x/y', '**/.git', 'a**', '**/**'];
+const EXTRA = ['**/x?', 'a/**/b', '*', '**', '**/', '**/*', 'a*', '?x', 'a/*', '**/a/**', '**/*.p*m', '.env*', 'src/**/*.ts', 'x/y', '**/.git', 'a**', '**/**', '**/.git*/**', '**/?/**', '**/*/**'];
 const PATTERNS = [...new Set([...DEFAULT_WORKSPACE_READ_DENY, ...EXTRA])];
 const PARTS = ['a', 'b', '.env', '.env.local', 'x', 'y', '.git', 'id_rsa', 'id_rsa.pub', 'k.pem', 'k.key', '.brain', 'memory.db', 'memory.db-wal', 'credentials', '.deckent', 'host', 'src', 'f.ts', ''];
 function paths(): string[] {

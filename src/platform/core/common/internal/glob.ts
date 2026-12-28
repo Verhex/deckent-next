@@ -29,6 +29,12 @@ export function createGlobMatcher(pattern: string): (path: string) => boolean {
     const last = createGlobMatcher(pattern.slice(3));
     return (path: string) => last(path.slice(path.lastIndexOf('/') + 1));
   }
+  // `**/<segment glob>/**`: some folder of the path (any segment before the last) matches the segment glob.
+  const folder = /^\*\*\/([^/]+)\/\*\*$/u.exec(pattern)?.[1];
+  if (folder && !folder.includes('**')) {
+    const named = createGlobMatcher(folder);
+    return (path: string) => { for (let from = 0, slash = path.indexOf('/'); slash >= 0; from = slash + 1, slash = path.indexOf('/', from)) if (named(path.slice(from, slash))) return true; return false; };
+  }
   if (!GLOB_WILDCARD.test(pattern)) return (path: string) => path === pattern;
   const tail = /^([^*?]*)(\*\*|\*)$/u.exec(pattern);
   if (tail) {
@@ -72,4 +78,12 @@ export function createGlobMatcher(pattern: string): (path: string) => boolean {
     }
     return current[path.length] === 1;
   };
+}
+
+/** Letter case, compatibility forms and invisible characters never hide a protected place: other file systems open the same file. */
+export const foldedPath = (path: string): string => path.normalize('NFKC').replace(/\p{Cf}/gu, '').toLowerCase();
+/** Whether a path matches one of the patterns as written or folded. For protected and always-ask lists only: it matches more than `createGlobMatcher`, never less. */
+export function createFoldedGlobMatcher(patterns: readonly string[]): (path: string) => boolean {
+  const written = patterns.map(createGlobMatcher), folded = [...new Set(patterns.map(foldedPath))].map(createGlobMatcher);
+  return path => { const name = foldedPath(path); return folded.some(match => match(name)) || (name !== path && written.some(match => match(path))); };
 }

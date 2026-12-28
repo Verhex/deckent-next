@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
 import { lstat, mkdir, readFile, realpath } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 import { ErrorRegistry, getConfigFieldDefault, mapBounded, normalizeGlobalScopePlatform, assertGlobalConfigEnvironment, prepareProductDirectory, productResourcePath, publishBoundText, resolveGlobalScopePaths, withCheckedLock, withConfigWriteLock, writeTextAtomic,
-  SystemTrustedClock, makePrivateDirectory, type KnownSecretSnapshot, type Locale, type ProductLayout } from '#platform/index.js';
+  foldedPath, SystemTrustedClock, makePrivateDirectory, type KnownSecretSnapshot, type Locale, type ProductLayout } from '#platform/index.js';
 import { displayMcpDiagnosis } from '#adapters/core/mcp-start-diagnosis/index.js';
 import { findMcpStartFailure, mcpDecisionNotice, mcpStartFailedNotice, mcpStartFailureOf, mcpToolsChangedRecord, mcpWithheldTools, readMcpStartFailures, updateMcpStartFailure, type McpStartFailure, type McpStartNotice,
   type McpStartNoticeRenderer } from '#adapters/core/mcp-start-diagnosis/index.js';
@@ -161,6 +161,14 @@ export function mcpClientSettings(view: McpRegistryView, limits: { readonly resu
   const servers = view.servers.flatMap(server => server.launch ? [server.launch] : []);
   return servers.length ? Object.freeze({ ...MCP_CLIENT_DEFAULTS, ...(limits.resultMaxBytes ? { resultMaxBytes: limits.resultMaxBytes } : {}),
     ...(limits.inputMaxBytes ? { inputMaxBytes: limits.inputMaxBytes } : {}), servers: Object.freeze(servers) }) : null;
+}
+
+/** Whether a project-relative path is a file that a trusted server's command or one of its arguments names exactly (also `--opt=path` and the words of a
+ * command string). What such a file loads in turn is not followed. */
+export function mcpLaunchedFiles(settings: Pick<McpClientSettings, 'servers'>, root: string): (rel: string) => boolean {
+  const named = new Set(settings.servers.flatMap(server => [server.command, ...server.args]).flatMap(word => [word, ...word.split(/[\s=;,'"]+/u)])
+    .filter(Boolean).flatMap(word => { const rel = relative(root, resolve(root, word)).split(sep).join('/'); return rel === '' || rel.startsWith('../') ? [] : [foldedPath(rel)]; }));
+  return rel => named.size > 0 && named.has(foldedPath(rel));
 }
 
 /** One registry command (`deckent mcp …`, `/mcp`). Trust decisions show their cards through `ask` and write only product state, audited. */

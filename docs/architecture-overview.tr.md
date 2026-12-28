@@ -79,9 +79,9 @@ değerlendirir. İşin kabulü, yama entegrasyonu ve teslim süreç sonlanmasın
 Başarısız ön koşul, bağımlı görevleri atlanmış olarak kapatabilir; bu görevler başarıyla
 çalışmış sayılmaz. `deckent do` (terminalde `/do`), bağlı ve etkin bir modelden (Brain) bir niyeti
 çalışma önerisine dönüştürmesini ister; plan mevcut kabul ve onay kapılarından geçer, kendisi yetki
-vermez. beta.2.2'den beri işçi kaydı ayarlıysa, bir şeyi değiştirecek düz bir sohbet isteği aynı sohbet turunda aynı
-plan kartına dönüşür (`propose_work`); sohbetin kendisi o zaman yazma, düzenleme, kabuk ya da MCP aracı sunmaz, okuma,
-arama, kendi geçici alanı ve web okuması kalır. MCP sunucusu ekleme ve ayar değiştirme, her biri kendi kartıyla öneri
+vermez. Düz sohbette model küçük değişiklikleri (dosya düzenleme, komut, bağlı MCP araçları) izin kipi ve politika
+içinde kendisi yapar; büyük ya da paralel iş aynı sohbet turunda aynı plan kartına dönüşür (`propose_work`). İşçi kaydı
+ayarlıyken `terminal.directWork: false` seçilirse her değişiklik o karta gider. MCP sunucusu ekleme ve ayar değiştirme, her biri kendi kartıyla öneri
 olarak kalır. Kayıtlı bir Git entegrasyon hedefine teslim o hedefin kuyruğundan geçer: yayımlama ve
 benimseme dondurulmuş partilerini gösterir ve ayrı onay ister; geri alma ayrıca onaylanan bir işlemdir.
 

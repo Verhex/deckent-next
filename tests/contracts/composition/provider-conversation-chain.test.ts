@@ -280,7 +280,9 @@ describe.skipIf(process.platform !== 'linux')('W8 production chat composition fi
       expect(await turn('production-1', history, event => { if (event.kind === 'message') history.push(event.message); })).toMatchObject({ finish: 'stop', toolCalls: 1, rounds: 2, recorded: true });
       const directory = join(f.root, 'production-sessions'); await mkdir(directory); const sessionId = '11111111-2222-4333-8444-555555555555';
       await openTerminalSessionStore(directory).save({ schemaVersion: 1, sessionId, scopeId: 'scope', updatedAtMs: 1, messages: history });
-      const loaded = (await openTerminalSessionStore(directory).load('scope', sessionId))!; expect(loaded).toEqual(history);
+      const loaded = (await openTerminalSessionStore(directory).load('scope', sessionId))!; 
+      // Everything is as it was sent, but the read's file version: a saved conversation carries none (REV-376).
+      expect(JSON.stringify(history)).toMatch(/version=fv1-[0-9a-f]{16}/u); expect(loaded).toEqual(JSON.parse(JSON.stringify(history).replace(/version=fv1-[0-9a-f]{16}/gu, 'version=none')));
       expect(await turn('production-2', [...loaded, { role: 'user', content: 'Next' }], () => undefined)).toMatchObject({ finish: 'stop', rounds: 1, recorded: true }); expect(posts).toBe(3);
       const reader = await openSqliteModelInvocationReader(f.ledger, { busyTimeoutMs: 1000 });
       try { for (const [turnId, round] of [['production-1', 1], ['production-1', 2], ['production-2', 1]] as const) {
