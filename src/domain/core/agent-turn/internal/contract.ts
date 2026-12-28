@@ -136,8 +136,7 @@ export const chatTurnCommandSchema = z.strictObject({ get schemaVersion() { retu
 export type ChatTurnCommand = z.infer<typeof chatTurnCommandSchema>;
 export const parseChatTurnCommand = (value: unknown): ChatTurnCommand => chatTurnCommandSchema.parse(value);
 
-/** v35 preserves the opaque turn id and the existing machine-readable diagnostic prefix. */
-export const CHAT_CONTINUATION_PREFIX = 'continue-text-';
+/** v35 uses the existing machine-readable diagnostic prefix. */
 export const CHAT_STOP_NOTE = '[deckent] RUNTIME_SERVICE_STOPPING: ';
 
 /** v30 wire bounds (protocol invariants, versioned with the protocol like the frame bounds): MCP start notices one result carries, and the

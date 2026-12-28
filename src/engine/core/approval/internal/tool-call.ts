@@ -1,12 +1,18 @@
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import { approvalRequestSchema, approvalSubject, requiresPersonProposalDecision, encodeCommandProjection, isEffectOpen, samePrincipalRef, ApprovalError, EffectError, type ApprovalActor, type ApprovalFacts, type ApprovalRecord, type ApprovalSubject,
+import { interruptedCalls, type AgentTurnMessage, approvalRequestSchema, approvalSubject, requiresPersonProposalDecision, encodeCommandProjection, isEffectOpen, samePrincipalRef, ApprovalError, EffectError, type ApprovalActor, type ApprovalFacts, type ApprovalRecord, type ApprovalSubject,
   type EffectCommand, type EffectIntentApproval, type VerifiedPrincipal } from '#domain/index.js';
 import { sha256, type ClockSample, type TrustedClock, type IntegrityAuthority } from '#platform/index.js';
 import type { EffectApprovalGate } from '#engine/core/effect/index.js';
 import type { ApprovalStore } from './store.js';
 import { approvalRequestDigest, admitDecided, agentToolApprovalLeft, approvalActorRef, expireApproval, sealApproval, verifyApproval, witnessedPersonDecision } from './integrity.js';
 import { undeclaredAgentToolApprovalFacts } from './assurance.js';
+
+/** History is untrusted. Its only effect on authorization is to require a fresh decision for an uncertain repeat. */
+export function uncertainToolRepeat(messages: readonly AgentTurnMessage[]) {
+  const calls = new Set(messages.flatMap(message => interruptedCalls(message) ?? []));
+  return (name: string, digest: string) => calls.has(name) || calls.has(name + '#' + digest);
+}
 
 type ToolCallSubject = Extract<ApprovalSubject, { kind: 'agent-tool-call' }>;
 /** The action an agent tool-call approval authorizes: exactly this call of this turn, tool version, resource and arguments (C12). */

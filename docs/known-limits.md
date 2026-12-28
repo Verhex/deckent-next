@@ -2030,10 +2030,12 @@ in the policy file, as in every other audit record; do not put private text in r
   wait of the same length. After a crash the terminal may only know that the connection was lost. The open terminal keeps
   received text and tool results in the conversation. Disk persistence depends on `terminal.persistHistory` and the usual
   session limits. Undelivered output cannot be recovered. The terminal reconnects when the service returns.
-  Press **y** to continue the answer without running tools. If an effect is unknown, check the target system first.
-  Enter, n or Esc declines. Start the service yourself if autostart is off. Continuation requires the same build to prevent
-  older services from running tools. After an upgrade, open the saved conversation with `/resume` in the updated terminal.
-  A regular message can use tools again.
+  Press **y** to start a new turn from that conversation, even on a different build with a compatible protocol. The usual
+  tools, permissions, policy and approval cards apply. The model sees completed results and may still repeat an action.
+  If the outcome is unknown, check the target first. Repeating the same tool with the same arguments requires a new
+  decision in any mode while the interruption note is in the conversation. Enter, n or Esc stops here.
+  If the protocols differ, reopen the terminal with the installed version. The latest saved interrupted conversation
+  offers continuation on opening. Use `/resume` to select an earlier one. Start the service yourself if autostart is off.
 - **`runtime restart` waits for running work, but not without limit.** It starts the new service only after the old one has ended, for at most
   `2 × service.shutdownGraceMs + terminal.serviceStartTimeoutMs` (60 + 20 s by default, read from the current settings, while the old service
   keeps the grace it started with). When that runs out no service is started and the message says so. While the old service is still

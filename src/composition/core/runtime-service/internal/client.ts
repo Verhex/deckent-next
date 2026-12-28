@@ -3,7 +3,7 @@ import { ErrorRegistry, isCodedError, ManagedFileError, matchRuntimeBuild, readR
 import { setTimeout as sleep } from 'node:timers/promises';
 import { workRunsAgain, runtimeTargetQueueTerminal, busyRetrying, deliveryAskClient, permitDeliveryClient, waitingDeliveriesClient, createRuntimeQueueSubmission, createRuntimeRequestTransport, createRuntimeServiceClient,
   type AuthorityWitness, type RuntimeServiceDelivery, type EffectOutcome, type RuntimeOperationQuery, type ShutdownCommand } from '#engine/index.js';
-import { CHAT_CONTINUATION_PREFIX, type EffectCommand, type EffectRecord } from '#domain/index.js';
+import type { EffectCommand, EffectRecord } from '#domain/index.js';
 import { loadComposedConfig } from '#composition/core/root/index.js';
 import { queryFailure } from '#composition/core/query-errors/index.js';
 import { configuredRunCarriesPermit, recordDirectDeliveryAsked } from '#composition/core/workspace-patch/index.js';
@@ -47,10 +47,7 @@ const unasked = (operation: string, input: unknown) => operation === 'proposeRun
 const clientPorts = (projectRoot: string, options: ConfigLoadOptions) => {
   const ports = transportPorts(projectRoot, options);
   const attempt: typeof ports.attempt = async (operation, input, delivery, signal, ...rest) => {
-    // A peer predating text-only continuation could offer tools. Check it again on every attempt.
-    if (operation === 'chatTurn' && (input as { turnId?: string }).turnId?.startsWith(CHAT_CONTINUATION_PREFIX))
-      await assertRuntimeServiceBuild(projectRoot, options, AbortSignal.any([await lifecycleBound(projectRoot, options), ...(signal ? [signal] : [])]));
-    else if (unasked(operation, input)) await assertRuntimeServiceBuild(projectRoot, options, signal);
+    if (unasked(operation, input)) await assertRuntimeServiceBuild(projectRoot, options, signal);
     return ports.attempt(operation, input, delivery, signal, ...rest);
   };
   return { ...ports, attempt };

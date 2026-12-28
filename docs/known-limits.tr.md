@@ -2014,10 +2014,12 @@ denetim kayıtlarında olduğu gibi politika dosyasında yazıldığı biçimde 
   `service.shutdownGraceMs` kadar bekler. Süre dolduğunda turu keser. Temizlik için aynı süre sınırı ayrıca uygulanır.
   Çöküşte terminal yalnızca bağlantının kesildiğini biliyor olabilir. Açık terminal, kendisine ulaşmış metni ve araç sonuçlarını
   konuşmada tutar. Disk kaydı `terminal.persistHistory` ayarına ve mevcut kayıt sınırlarına bağlıdır. Ulaşmayan yanıt kurtarılamaz.
-  Terminal geri dönen servise bağlanır. **y** yanıtı araç çalıştırmadan sürdürür. Tamamlanmamış işlemin etkisi bilinmiyorsa
-  önce hedef sistemde kontrol edin. Enter, n veya Esc sürdürmez. Otomatik başlatma kapalıysa servisi kendiniz başlatın.
-  Eski servisin araç çalıştırmasını önlemek için sürdürme aynı derlemeyi gerektirir. Sürüm değiştiyse güncel terminalde
-  `/resume` ile kayıtlı konuşmayı açın. Yeni bir normal iletide araçlar tekrar kullanılabilir.
+  Terminal geri dönen servise bağlanır. **y** aynı konuşmadan yeni bir tur başlatır. Protokoller uyumluysa derleme değişebilir.
+  Araçlar, izin kipi, politika ve onay kartları geçerlidir. Model biten araç sonuçlarını görür, yine de bir işlemi tekrarlayabilir.
+  Sonucu bilinmeyen işlem için önce hedef sistemi kontrol edin. Kesinti notu konuşmada durduğu sürece aynı aracın aynı
+  argümanlarla tekrarı her kipte yeniden onay gerektirir. Enter, n veya Esc ile burada durabilirsiniz.
+  Protokoller uyuşmuyorsa kurulu sürümün terminalini yeniden açın. Son kayıtlı konuşma kesilmişse sürdürme teklifi gelir.
+  Önceki konuşmalar için `/resume` kullanın. Otomatik başlatma kapalıysa servisi kendiniz başlatın.
 - **`runtime restart` süren işi bekler, ama sınırsız değil.** Yeni servisi yalnız eskisi bittikten sonra başlatır; en çok
   `2 × service.shutdownGraceMs + terminal.serviceStartTimeoutMs` kadar bekler (varsayılan 60 + 20 sn, güncel ayardan okunur, eski servis
   ise başladığı andaki süreyi kullanır). Süre dolarsa servis başlatılmaz ve ileti bunu söyler. Eski servis kapanırken açılan yeni bir terminal

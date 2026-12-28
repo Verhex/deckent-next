@@ -302,14 +302,16 @@ it.each(['settled', 'missing', 'mismatch'] as const)('projects cache usage only 
     ...(scenario === 'settled' ? { cache: { readTokens: 60, writeTokens: 10, promptTokens: 100 } } : {}) });
 });
 
-it('closes a missing tool result as unknown before continuation and never repeats the request', async () => {
+it.each([false, true])('keeps a missing result scoped to its arguments (finish event received: %s)', async finished => {
   const p = ports(async (_, emit) => {
     emit({ kind: 'message', message: { role: 'assistant', content: '', toolCalls: [{ id: 'edit', name: 'write_file', argumentsJson: '{}' }] } });
     emit({ kind: 'tool.started', name: 'write_file', callId: 'edit', target: 'file' });
+    if (finished) emit({ kind: 'tool.finished', name: 'write_file', callId: 'edit', status: 'cancelled', ms: 2, bytes: 0 });
     throw ErrorRegistry.createError('LOCAL_RUNTIME_TRANSPORT');
   });
   const deltas = await collect(streamTerminalAgentTurn(input, p.value));
-  expect(deltas.at(-2)).toMatchObject({ kind: 'message', message: { role: 'tool', toolCallId: 'edit', content: expect.stringContaining('unknown') } });
+  expect(deltas.at(-2)).toMatchObject({ kind: 'message', message: { role: 'user', content: expect.stringMatching(/Outcome unknown: write_file#[a-f0-9]{64}$/u) } });
+  expect(deltas.at(-3)).toMatchObject({ kind: 'message', message: { role: 'tool', toolCallId: 'edit', content: expect.stringContaining('unknown') } });
   expect(deltas.at(-1)).toMatchObject({ kind: 'done', interruption: { cause: 'disconnected', uncertain: true } });
   expect(p.commands).toHaveLength(1);
 });

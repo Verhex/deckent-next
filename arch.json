@@ -783,7 +783,6 @@
     },
     "src/composition/core/runtime-service": {
       "dependencies": [
-        "src/domain/core/agent-turn",
         "src/engine/core/idle-pace",
         "src/adapters/core/approval-store",
         "src/adapters/core/attempt-store",
@@ -1472,6 +1471,7 @@
     },
     "src/surfaces/core/terminal-work": {
       "dependencies": [
+        "src/domain/core/agent-turn",
         "src/surfaces/core/terminal-ledger",
         "src/surfaces/core/terminal-render",
         "src/surfaces/core/approval-presentation",
@@ -1497,6 +1497,7 @@
     },
     "src/surfaces/core/terminal": {
       "dependencies": [
+        "src/domain/core/agent-turn",
         "src/engine/core/worker-observation",
         "src/platform/core/errors",
         "src/surfaces/core/terminal-kit",

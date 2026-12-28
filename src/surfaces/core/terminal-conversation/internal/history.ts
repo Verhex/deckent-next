@@ -45,7 +45,7 @@ export function resumedHistoryEntries(messages: readonly AgentChatMessage[], lab
       // NATIVE-BAGLAM: the terminal's own active-work note is model context, never shown as what the person typed. An unmarked message is the person's
       // whole text (a combined message from before 267 is split when its v1 session file is read).
       const text = humanRecordText(withoutActiveWorkNote(message.content), known).trim();
-      rows.push(chat('user', text.length > RESUME_USER_TEXT_CHARS ? `${text.slice(0, RESUME_USER_TEXT_CHARS)} …` : text));
+      if (text) rows.push(chat('user', text.length > RESUME_USER_TEXT_CHARS ? `${text.slice(0, RESUME_USER_TEXT_CHARS)} …` : text));
     } else if (message.content.trim()) rows.push(chat('assistant', message.content));
   }
   flush();
