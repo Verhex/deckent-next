@@ -124,9 +124,18 @@ export async function readScopeRunPage(context: RunCommandContext, scopeId: stri
   const some = limit < ids.length && !!context.inspectSurfaceRunIds;
   const waiting = some ? (await context.inspectSurfaceRunIds!(root, scopeId, options, repaired, 'waiting')).filter(id => order.has(id)) : [];
   const queue = [...new Set([...waiting, ...ids])];
+  // A finished Run needs no answer only the service process has: those of a page come in one authorized read, as in the terminal's lists. The page's first
+  // Run is always asked of the service, so that a stopped one is met as before; a damaged record sends each Run to its own read.
+  const open = some && repaired === undefined && answerTaskId === undefined && context.readDeliveryRuns ? new Set(await context.inspectSurfaceRunIds!(root, scopeId, options, undefined, 'unfinished')) : null;
+  const recorded = async (part: readonly string[]): Promise<ReadonlyMap<string, RunView>> => {
+    const finished = open ? part.slice(1).filter(id => !open.has(id)) : [];
+    const read = finished.length ? await context.readDeliveryRuns!(root, scopeId, finished, options).catch((error: unknown) => { if (!isDamagedRun(error)) throw error; return []; }) : [];
+    return new Map(read.filter(run => run.state.kind === 'terminal').map(run => [run.runId, run]));
+  };
   while (queue.length && (!some || views.length < limit)) {
     const part = queue.splice(0, some ? limit - views.length : queue.length);
-    const read = await mapBounded(part, HOST_LIMITS_REGISTRY.observationConcurrency, async id => {
+    const known = await recorded(part), read = await mapBounded(part, HOST_LIMITS_REGISTRY.observationConcurrency, async id => {
+      if (known.has(id)) return known.get(id)!;
       const data = await inspect(root, runQuerySchema.parse({ schemaVersion: 1, scopeId, runId: id }), options, answerTaskId).catch((error: unknown) => { if (!isDamagedRun(error)) throw error; damaged.add(id); return null; });
       if (!data) return null;
       observed?.(data);

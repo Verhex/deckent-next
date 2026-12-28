@@ -18,6 +18,20 @@ it('inspects only the shown Runs of a 300-Run scope: waiting ones first, then th
   expect(inspected).toHaveLength(21); expect(new Set(inspected).size).toBe(21);
 });
 
+it('run list reads the finished Runs of its page in one call and asks the service only for open ones and the first', async () => {
+  const inspected: string[] = [], asked: string[][] = [];
+  const context = { root: '/x', env: {}, inspectSurfaceRunIds: async (_r: string, _s: string, _o: unknown, _b: unknown, select?: string) => select === 'waiting' ? waiting : select === 'unfinished' ? open : ids,
+    inspectRun: async (_r: string, query: { runId: string }) => { inspected.push(query.runId); return { run: view(query.runId) }; },
+    // `run-3` was reopened after the ids were read: it is inspected after all.
+    readDeliveryRuns: async (_r: string, _s: string, runIds: readonly string[]) => { asked.push([...runIds]); return runIds.map(runId => runId === 'run-3' ? { ...view(runId), state: { kind: 'running' } } : view(runId)); } } as unknown as Parameters<typeof readScopeRunPage>[0];
+  const page = await readScopeRunPage(context, 's', 20), shown = page.runs.map(run => run.runId);
+  expect(shown).toEqual(['run-7', 'run-250', 'run-0', ...ids.slice(1, 7), ...ids.slice(8, 19)]); expect(inspected.sort()).toEqual([...open, 'run-3'].sort()); expect(asked).toHaveLength(1);
+  // Nothing open: the service is still asked once, so a stopped one is met.
+  inspected.length = asked.length = 0; const none = { ...context, inspectSurfaceRunIds: async (_r: string, _s: string, _o: unknown, _b: unknown, select?: string) => select ? [] : ids.slice(100) } as typeof context;
+  await readScopeRunPage(none, 's', 20); expect(inspected).toEqual(['run-100']); expect(asked).toEqual([ids.slice(101, 120)]);
+  const stopped = { ...none, inspectRun: async () => { throw ErrorRegistry.createError('LOCAL_RUNTIME_UNAVAILABLE'); } } as unknown as typeof context; await expect(readScopeRunPage(stopped, 's', 20)).rejects.toMatchObject({ code: 'LOCAL_RUNTIME_UNAVAILABLE' });
+});
+
 it('one damaged record is named and keeps no other Run from being read; any other failure still ends the read', async () => {
   let code = 'RUN_STORE_CORRUPT'; const broken = ['run-1', 'run-7'], read = (runId: string) => { if (broken.includes(runId)) throw ErrorRegistry.createError(code); return view(runId); };
   const context = { root: '/x', env: {}, inspectSurfaceRunIds: async (_r: string, _s: string, _o: unknown, _b: unknown, select?: string) => select === 'waiting' ? waiting : ids,
