@@ -80,7 +80,7 @@ describe('inside the limit', () => {
     expect(decision.reason).toBe("Inside owner's standing limit. No person was asked for this job."); expect(decision.reason).not.toMatch(/approved|started/iu); // it is sealed before the job's Run is written
     expect(record.request.summary).toContain('Decision: a standing limit allows this job; nobody was asked.'); expect(record.request.summary).not.toMatch(/approval required|asks you|this yes|this card/iu);
     expect(approvalDecisionClass(record.decision!)).not.toBe('human-tty'); expect(witnessedPersonDecision(record, false)).toBe(false);
-    expect(run.authority!.approval!.approvalId).toBe(record.request.approvalId); expect(standingStartOf(f.approvals, f.integrity, run)?.permitId).toBe(decision.permitId); expect(run.execution.workerMode).toBeUndefined(); // no card showed a ceiling, so none is recorded
+    expect(run.authority!.approval!.approvalId).toBe(record.request.approvalId); expect(standingStartOf(f.approvals, f.integrity, run)?.permitId).toBe(decision.permitId); expect(() => standingStartOf({ load: () => null }, f.integrity, run)).toThrow(expect.objectContaining({ code: 'APPROVAL_MISSING' })); expect(run.execution.workerMode).toBeUndefined(); // no card showed a ceiling, so none is recorded
     expect(run.proposal!.origin).toBe('no-person-witness');
     expect(f.status()).toMatchObject({ state: 'active', started: 1, today: 1, open: ['r1'] });
     expect((await f.propose(2, [task('b', 'feature')])).status).toBe('accepted'); expect(standingDecision(f.card(2).decision)!.permitId).toBe(decision.permitId); expect(f.status().started).toBe(2);

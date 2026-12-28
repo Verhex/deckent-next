@@ -19,9 +19,11 @@ afterEach(async () => { vi.restoreAllMocks(); if (image === undefined) delete pr
 const STAND_IN = `#!${process.execPath}
 const a = process.argv.slice(process.argv[2] === '--host' ? 4 : 2), { spawnSync } = require('node:child_process');
 if (a[0] === 'context') { console.log(JSON.stringify({ Host: 'unix:///var/run/docker.sock' })); process.exit(0); }
+const fs = require('node:fs'), stuck = __dirname + '/stuck', runs = __dirname + '/runs';
+if (a[0] === 'inspect' && fs.existsSync(stuck) && fs.existsSync(runs)) { console.log('still there'); process.exit(0); }
 if (a[0] === 'inspect') { console.error('Error: No such object: ' + a.at(-1)); process.exit(1); }
 if (a[0] !== 'run') process.exit(0);
-const at = a.indexOf('--entrypoint'), mount = a.find(row => row.endsWith('dst=/workspace,readonly'));
+fs.appendFileSync(runs, 'run\\n'); const at = a.indexOf('--entrypoint'), mount = a.find(row => row.endsWith('dst=/workspace,readonly'));
 process.exit(spawnSync(process.execPath, a.slice(at + 3), { cwd: /src=([^,]+)/.exec(mount)[1], stdio: 'inherit' }).status);
 `;
 /** The registered quick check: the job's note must not say BAD. */
@@ -58,7 +60,7 @@ async function limitedJob(over: { check?: boolean; docker?: string } = {}) {
     const request = { protocolVersion: 1 as const, identity, workspace: lease.workspace, argv: ['unused'] };
     const fenced = { ...run, state: { kind: 'running' }, bindings: [{ identity }], progress: [{ taskId: 't', phase: 'active' }] }; (ledger as { loadRun: unknown }).loadRun = async () => fenced;
     const port = await createConfiguredNativeCliWorkerPorts(f.project, SCOPE, ledger, f.options, createConfiguredNativeCliWorkerRuntime(f.project, f.options)!).openTools(request, {} as never, new AbortController().signal, {});
-    let n = 0; const call = async (name: string, args: object) => { const toolUseId = `call-${++n}`; return (await port.propose({ id: toolUseId, name, argumentsJson: JSON.stringify(args) }, { kind: 'claude-tool-use', toolUseId, deckentCallId: toolUseId }, new AbortController().signal)).outcome; };
+    let n = 0; const call = async (name: string, args: object, stop = new AbortController()) => { const toolUseId = `call-${++n}`; return (await port.propose({ id: toolUseId, name, argumentsJson: JSON.stringify(args) }, { kind: 'claude-tool-use', toolUseId, deckentCallId: toolUseId }, stop.signal)).outcome; };
     return { port, call, workspace: lease.workspace, copies: () => readdir(join(dirname(lease.workspace), 'checks')).catch(() => []) };
   };
   const cards = async () => { const opened = await openConfiguredAttemptStore(f.project, f.options); opened.store.close(); const journal = adapters.openSqliteApprovalStore(opened.path, { busyTimeoutMs: 2000, journalMode: 'wal', durability: 'full' }); try { return journal.store.list(SCOPE, null, 100).filter(row => row.status === 'pending'); } finally { journal.close(); } };
@@ -70,7 +72,7 @@ it.skipIf(process.platform !== 'linux')('a worker of a job nobody watches finds 
   expect((await f.start()).proposal.status).toBe('accepted');
   const { call, port, workspace, copies } = await f.worker(), check = { check: 'quick' }; expect(port.session.tools.map(tool => tool.name)).toContain('run_check');
   const wrote = await call('write_file', { path: 'jobs/note-1.txt', content: 'BAD\n' }); expect(wrote.status, wrote.text).toBe('ok');
-  expect((await call('run_shell', { command: 'node scripts/lint-docs.mjs' })).text).toMatch(/this job runs without asking a person.*report a check you could not run with role "exploratory" and outcome "not-run", never as passed/u);
+  expect((await call('run_shell', { command: 'node scripts/lint-docs.mjs' })).text).toMatch(/this job runs without asking a person.*a check you could not run keeps its role and has outcome "not-run"/u);
   const failed = await call('run_check', check); expect(failed.text).toMatch(/^\[deckent\] run_check: failed \(exit code 1\); check quick@1, 1 changed files.*\njobs\/note-1\.txt: BAD is not allowed/u);
   expect((await call('write_file', { path: 'jobs/note-1.txt', content: 'good\n' })).status).toBe('ok');
   expect((await call('run_check', check)).text).toMatch(/run_check: passed; .*It does not replace the check before delivery\.\nnote is fine/u);
@@ -93,6 +95,34 @@ it.skipIf(process.platform !== 'linux')('without Docker the check says that it d
   const { call, port } = await f.worker(); await call('write_file', { path: 'jobs/note-1.txt', content: 'good\n' });
   const answer = await call('run_check', { check: 'quick' }); expect(answer).toMatchObject({ status: 'error', text: expect.stringMatching(/not run \(.*this is no result/u) }); expect(answer.text).not.toContain('note is fine');
   expect(await port.cancel()).toMatchObject({ effects: 'settled' });
+}, 120_000);
+
+it.skipIf(process.platform !== 'linux')('a job whose start record cannot be read asks nobody, says why and gets no check', async () => {
+  const f = await limitedJob(); await f.draw(); await f.start(); const load = vi.spyOn(runs, 'loadConfiguredStandingStart').mockRejectedValue(new Error('unreadable'));
+  const { call, port } = await f.worker(); expect(load).toHaveBeenCalled(); expect(port.session.tools.map(tool => tool.name)).not.toContain('run_check');
+  expect((await call('run_shell', { command: 'node scripts/lint-docs.mjs' })).text).toMatch(/error=approval-required \(deckent could not read how this job was started/u);
+  expect(await f.cards()).toEqual([]); expect(await port.cancel()).toMatchObject({ effects: 'settled' });
+}, 120_000);
+
+it.skipIf(process.platform !== 'linux' || image !== undefined)('a check whose container is not proven gone leaves the work unsettled, and no second one starts beside it', async () => {
+  const f = await limitedJob(); await f.draw(); await f.start(); await writeFile(join(f.root, 'stuck'), '');
+  const { call, port } = await f.worker(); await call('write_file', { path: 'jobs/note-1.txt', content: 'good\n' });
+  for (let n = 0; n < 2; n++) expect(await call('run_check', { check: 'quick' })).toMatchObject({ status: 'error', text: expect.stringMatching(/run_check: unknown \(its container deckent-env-[a-f0-9]{64} could not be proven removed/u) });
+  expect(await readFile(join(f.root, 'runs'), 'utf8')).toBe('run\n'); expect(await port.cancel()).toMatchObject({ effects: 'unknown' });
+}, 120_000);
+
+it.skipIf(process.platform !== 'linux')('a call cancelled while its copy is scanned stops there and starts no container', async () => {
+  const f = await limitedJob(); await f.draw(); await f.start(); const { call, port, copies } = await f.worker(); await call('write_file', { path: 'jobs/note-1.txt', content: 'good\n' });
+  const stop = new AbortController(), scan = adapters.scanWorkerTree, seen = vi.fn(); vi.spyOn(adapters, 'scanWorkerTree').mockImplementation(async (...args) => { stop.abort(); return await scan(...args).then(value => { seen(); return value; }); });
+  expect((await call('run_check', { check: 'quick' }, stop)).status).toBe('error'); await vi.waitFor(async () => expect(await copies()).toEqual([]), 10_000);
+  expect(adapters.scanWorkerTree).toHaveBeenCalledOnce(); expect(seen).not.toHaveBeenCalled(); if (!image) await expect(readFile(join(f.root, 'runs'))).rejects.toMatchObject({ code: 'ENOENT' }); await port.cancel();
+}, 120_000);
+
+it.skipIf(process.platform !== 'linux')('a check whose own script this job changed says so', async () => {
+  const f = await limitedJob(); f.config.admission.registry.profiles.at(-1).parameters.argv = ['node', '-e', QUICK, 'note.txt']; await f.save(); await f.draw(); await f.start();
+  const { call, port, workspace } = await f.worker(); await call('write_file', { path: 'jobs/note-1.txt', content: 'good\n' });
+  expect((await call('run_check', { check: 'quick' })).text).not.toContain('changed the code');
+  await writeFile(join(workspace, 'note.txt'), 'changed\n'); expect((await call('run_check', { check: 'quick' })).text).toMatch(/run_check: passed; .*this job changed the code of this check \(note\.txt\)/u); await port.cancel();
 }, 120_000);
 
 it.skipIf(process.platform !== 'linux')('a limit drawn before the check was set gives its jobs none', async () => {

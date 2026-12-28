@@ -29,7 +29,7 @@ it.each(['codex', 'claude', 'cursor'])('binds deterministic selected content and
   expect(delivery.core).toContain("A notice from your own runtime that its sandbox is read-only or its shell is disabled describes that runtime only, not deckent's tools.");
   // PRE-1 A3 (owner 2026-10-20): the worker is told how to type the checks that verify the task's acceptance section, so a failed one
   // reaches the report as a failed `acceptance` check (declared-check-not-passed) instead of an untyped claim.
-  for (const rule of ['role "acceptance"', 'checkId', 'role "exploratory"', 'not accepted']) expect(delivery.core).toContain(rule);
+  expect(delivery.core).not.toContain('exception'); for (const rule of ['role "acceptance"', 'checkId', 'role "exploratory"', 'not accepted', 'never omit the check and never mark it exploratory', 'offers run_check']) expect(delivery.core).toContain(rule);
   // PRE-7: an acceptance check the worker cannot run at all is reported as `not-run` (its own observed reason), never as `failed`.
   expect(delivery.core).toContain('report its outcome as "not-run", not "failed"');
   // R9 (owner 2026-11-05): read and edit tools for files, the shell only when the work needs it.

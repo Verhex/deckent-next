@@ -1,7 +1,7 @@
 import { collectDockerOutputFiles } from './output-files.js';
 import { sampleDockerResources } from './resources.js';
 import { captureDockerProfile, readDockerProfile, dockerEndpointSchema, DOCKER_WORKER_NETWORK } from './profile.js';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { lstat, realpath, stat } from 'node:fs/promises';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { workerIncarnationSchema, containerEvidenceSchema, SupervisorError, sandboxInterruptCause, type SandboxRequest, type SandboxResult, type ExecutionSupervisor, type SupervisorLaunchHooks } from '#engine/index.js';
@@ -268,6 +268,11 @@ export class DockerSupervisor implements ExecutionSupervisor {
     return Object.freeze({ name: 'deckent-env-' + createHash('sha256').update(JSON.stringify({ root, scopeId, runId, taskId, argv })).digest('hex'), root });
   }
   private probeRoot() { return createHash('sha256').update(JSON.stringify(resolve(this.options.workspaceRoot))).digest('hex'); }
+  /** Whether a container of this name exists; rejects when the daemon gives no answer. */
+  private async present(name: string): Promise<boolean> {
+    try { await this.command(['inspect', '--format', '{{.Id}}', name], this.options.controlTimeoutMs); return true; }
+    catch (error) { if (error instanceof DockerCommandFailure && error.stderr.toLowerCase().includes('no such object: ' + name)) return false; throw error; }
+  }
   /** Removed and observed absent; `false` when that cannot be proven (rm failed, still present, or the daemon gave no answer). */
   private async gone(ref: string): Promise<boolean> {
     await this.command(['rm', '--force', ref], this.options.controlTimeoutMs).catch(() => undefined);
@@ -282,10 +287,14 @@ export class DockerSupervisor implements ExecutionSupervisor {
       ...mounts, ...dockerNodeHeapEnvironment(o.memoryBytes), '--workdir', workspace === undefined ? '/tmp' : '/workspace', '--entrypoint', argv[0]!, o.imageId, ...argv.slice(1)];
   }
   /** One run of the request's argv on a tree it cannot change, with its output. Only an exit the container itself gave is an answer; a stop, too much
-   * output, a daemon failure or a container not proven gone is `none`. A container left by a crash is removed by the same sweep as a probe's. */
-  async check(input: SandboxRequest, timeoutMs: number, signal?: AbortSignal): Promise<Readonly<{ stdout: string; stderr: string } & ({ kind: 'exited'; exitCode: number } | { kind: 'none'; reason: 'deadline' | 'output' | 'docker' })>> {
-    const { request, digest } = this.identity(input), name = 'deckent-env-' + createHash('sha256').update(randomUUID()).digest('hex');
+   * output or a daemon failure is `none`. Like a probe's, its name is the same for every run of this check in the task: one left behind is removed first,
+   * and while it is not proven gone the answer is `uncertain` and no other one starts. */
+  async check(input: SandboxRequest, timeoutMs: number, signal?: AbortSignal): Promise<Readonly<{ stdout: string; stderr: string } & ({ kind: 'exited'; exitCode: number } | { kind: 'none'; reason: 'deadline' | 'output' | 'docker' } | { kind: 'uncertain'; container: string })>> {
+    const { request, digest } = this.identity(input), { name } = this.probeIdentity(input, ['run_check', ...request.argv]);
     const args = await this.disposable(name, digest, request.argv, await this.workspace(request));
+    let left: boolean;
+    try { left = await this.present(name); } catch { return Object.freeze({ kind: 'none', reason: 'docker', stdout: '', stderr: '' }); }
+    if (left && !await this.gone(name)) return Object.freeze({ kind: 'uncertain', container: name, stdout: '', stderr: '' });
     let stdout = '', stderr = '', answer: { kind: 'exited'; exitCode: number } | { kind: 'none'; reason: 'deadline' | 'output' | 'docker' } = { kind: 'none', reason: 'docker' };
     try { ({ stdout, stderr } = await this.command(args, timeoutMs, signal)); answer = { kind: 'exited', exitCode: 0 }; }
     catch (error) {
@@ -296,8 +305,7 @@ export class DockerSupervisor implements ExecutionSupervisor {
         else if (error.code === null && error.stop === null && stdout.length + stderr.length > 0) answer = { kind: 'none', reason: 'output' };
       }
     }
-    if (!await this.gone(name)) answer = { kind: 'none', reason: 'docker' };
-    return Object.freeze({ ...answer, stdout, stderr });
+    return Object.freeze({ ...(await this.gone(name) ? answer : { kind: 'uncertain' as const, container: name }), stdout, stderr });
   }
   /** PRE-7: one environment probe on the worker's floor (same image, user, `--network none`, sandbox flags, tmpfs, Node heap environment and
    * re-checked read-only dependency binds), without the workspace and never the connection: no credential, no model. `argv` comes only from
@@ -306,8 +314,8 @@ export class DockerSupervisor implements ExecutionSupervisor {
    * removed first; whenever removal cannot be proven the answer is `uncertain` with the container name and no new container is started.
    * A daemon refusal (exit 125) or an unclassified failure with the container proven gone stays a control failure (transient). */
   async probe(input: SandboxRequest, argv: readonly string[], timeoutMs: number, signal?: AbortSignal): Promise<'met' | 'unmet' | 'timed-out' | Readonly<{ uncertain: string }>> {
-    const { digest } = this.identity(input), o = this.options, { name } = this.probeIdentity(input, argv), args = await this.disposable(name, digest, argv);
-    const leftover = await this.command(['inspect', '--format', '{{.Id}}', name], o.controlTimeoutMs).then(() => true, (error: unknown) => !(error instanceof DockerCommandFailure && error.stderr.toLowerCase().includes('no such object: ' + name)));
+    const { digest } = this.identity(input), { name } = this.probeIdentity(input, argv), args = await this.disposable(name, digest, argv);
+    const leftover = await this.present(name).catch(() => true);
     if (leftover && !await this.gone(name)) return Object.freeze({ uncertain: name });
     let answer: 'met' | 'unmet' | 'timed-out' | null = null;
     try {

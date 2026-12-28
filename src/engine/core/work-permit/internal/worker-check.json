@@ -1,1 +1,1 @@
-{ "tool": { "name": "run_check", "version": 1, "toolClass": "deckent" }, "commandShown": 200 }
+{ "tool": { "name": "run_check", "version": 1, "toolClass": "deckent" }, "commandShown": 200, "changedShown": 5, "workdir": "/workspace", "alwaysCode": ["package.json"] }

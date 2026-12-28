@@ -35,13 +35,11 @@ export async function drawConfiguredStartPermit(root: string, input: Readonly<{ 
     await withScopeAudit(c, audit => { drawStartPermit(audit, draw); });
   } catch (error) { throw queryFailure(error); }
 }
-/** The limit a job started inside, for its worker's tools. An unreadable record is null: the worker's calls then ask, as for any job. */
+/** The limit a job started inside, for its worker's tools. Null: a person answered its card, or none was needed; an unreadable record rejects. */
 export async function loadConfiguredStandingStart(root: string, run: Pick<RunSnapshot, 'identity' | 'authority'>, options: ConfigLoadOptions): Promise<StandingDecision | null> {
   if (!run.authority?.approval) return null;
-  try {
-    const c = await loadConfiguredScopeContext(root, run.identity.scopeId, options, 'read'), approvals = openReadOnlyApprovalStore(await c.path(), c.config.storage.sqlite);
-    try { return standingStartOf(approvals.store, await openLocalIntegrityAuthority(c.layout, c.config.approvals.keyFile), run); } finally { approvals.close(); }
-  } catch { return null; }
+  const c = await loadConfiguredScopeContext(root, run.identity.scopeId, options, 'read'), approvals = openReadOnlyApprovalStore(await c.path(), c.config.storage.sqlite);
+  try { return standingStartOf(approvals.store, await openLocalIntegrityAuthority(c.layout, c.config.approvals.keyFile), run); } finally { approvals.close(); }
 }
 async function status(c: Context, scopeId: string): Promise<StartPermitStatus | null> {
   authorizeApproval(c.document, 'inspect', scopeId, 'standing-permit', c.principal);

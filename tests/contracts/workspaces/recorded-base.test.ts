@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
@@ -99,7 +99,11 @@ it.skipIf(process.platform === 'win32')('requires POSIX private Git custody: the
   const limits = { maxEntries: 1000, maxDepth: 8, maxPathBytes: 1024, maxBytes: 1_048_576 }, look = (hidden: readonly string[] | null) => withAttemptCopy(f.identity, f.options, limits, hidden, async copy => {
     const status = (await exec('/usr/bin/git', ['-C', copy.workspace, 'status', '--porcelain'])).stdout; await writeFile(join(copy.workspace, 'tracked'), 'by the check');
     return { status, rules: await readFile(join(copy.workspace, 'AGENTS.md'), 'utf8').catch(() => null), changed: copy.changed, path: copy.workspace }; });
-  const seen = await look(['/AGENTS.md']); expect(seen).toMatchObject({ status: 'D  gone\nA  new\nM  tracked\n', rules: 'rules', changed: 3 });
+  const seen = await look(['/AGENTS.md']); expect(seen).toMatchObject({ status: 'D  gone\nA  new\nM  tracked\n', rules: 'rules', changed: ['gone', 'new', 'tracked'] });
   expect(await readFile(join(lease.workspace, 'tracked'), 'utf8')).toBe('changed'); await expect(readFile(join(seen.path, 'tracked'))).rejects.toMatchObject({ code: 'ENOENT' });
+  // A cancelled call stops the preparation, also in the middle of it, and leaves no copy.
+  let looks = 0; const stop = new AbortController(), signal = new Proxy(stop.signal, { get(target, key) { if (key === 'throwIfAborted' && ++looks === 4) stop.abort(); const value = Reflect.get(target, key, target); return typeof value === 'function' ? value.bind(target) : value; } });
+  const use = async () => { throw new Error('used'); }; await expect(withAttemptCopy(f.identity, f.options, limits, null, use, signal)).rejects.toMatchObject({ name: 'AbortError' });
+  expect(await readdir(join(lease.workspace, '..', 'checks')).catch(() => [])).toEqual([]);
   await expect(withAttemptCopy(f.identity, f.options, limits, ['/AGENTS.md'], async copy => { throw new Error(copy.workspace); })).rejects.toThrow('checks'); expect(await f.broker.release({ schemaVersion: 1, identity: f.identity, baseCommit: lease.baseCommit })).toBe('removed');
 });

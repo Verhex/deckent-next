@@ -1,3 +1,4 @@
+import { posix } from 'node:path';
 import { evaluatePolicy, policyResources, type AgentToolSpec, type Policy, type VerifiedPrincipal } from '#domain/index.js';
 import { redactForRecord, type KnownSecretSnapshot } from '#platform/index.js';
 import type { AuditApplication } from '#engine/core/audit/index.js';
@@ -17,4 +18,10 @@ export function workerCheckAllowed(audit: Pick<AuditApplication, 'load'>, policy
 export function workerCheckCommand(argv: readonly string[], known?: KnownSecretSnapshot): string {
   const line = redactForRecord(argv.join(' '), known).replace(/[\p{C}\s]+/gu, ' ').trim();
   return line.length > data.commandShown ? `${line.slice(0, data.commandShown).trim()}…` : line;
+}
+/** The changed files that are the check's own code: the first project file its command names, what lies beside or below it, and `package.json`. What that
+ * code loads from elsewhere is not known here, so an empty answer is no proof. */
+export function workerCheckChanged(argv: readonly string[], changed: readonly string[], inBase: (path: string) => boolean): readonly string[] {
+  const script = argv.map(word => posix.relative(data.workdir, posix.resolve(data.workdir, word))).find(path => inBase(path)), folder = script === undefined ? '.' : posix.dirname(script);
+  return changed.filter(path => path === script || data.alwaysCode.includes(path) || folder !== '.' && path.startsWith(`${folder}/`)).slice(0, data.changedShown);
 }

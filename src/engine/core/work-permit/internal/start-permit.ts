@@ -1,4 +1,4 @@
-import { APPROVAL_ASSURANCE, AuditError, auditEventVersion, STANDING_PERMIT_ACTOR, aiExecutionGap, encodeCommandProjection, evaluatePolicy, isAiPrincipal, resolveTaskWorkClass, separationOfDutiesViolation, standingApprovalPrefix,
+import { APPROVAL_ASSURANCE, ApprovalError, AuditError, auditEventVersion, STANDING_PERMIT_ACTOR, aiExecutionGap, encodeCommandProjection, evaluatePolicy, isAiPrincipal, resolveTaskWorkClass, separationOfDutiesViolation, standingApprovalPrefix,
   standingDecision, type AuditEvent, type Policy, type RunSnapshot, type StandingDecision, type VerifiedPrincipal, type WorkClassRegistry } from '#domain/index.js';
 import { ErrorRegistry, hasGlobWildcard, sha256, t, type IntegrityAuthority, type KnownSecretSnapshot, type Locale } from '#platform/index.js';
 import type { AuditApplication } from '#engine/core/audit/index.js';
@@ -187,10 +187,11 @@ export function fitStartPermit(permit: StartPermit, job: Pick<StandingStartReque
   if (refused) return refused;
   return separationOfDutiesViolation(job.policy, { scopeId: permit.scopeId, requester: { issuer: job.principal.issuer, subject: job.principal.subject }, decider: { issuer: permit.grantedBy.issuer, subject: permit.grantedBy.subject } }) === null ? null : 'second-person';
 }
-/** The verified decision of the limit this job started inside; null = a person answered its card, or no card was needed. */
+/** The verified decision of the limit this job started inside; null = a person answered its card, or no card was needed. A record that is missing or not intact rejects. */
 export function standingStartOf(approvals: Pick<ApprovalStore, 'load'>, integrity: IntegrityAuthority, run: Pick<RunSnapshot, 'identity' | 'authority'>): StandingDecision | null {
-  const id = run.authority?.approval?.approvalId, record = id ? approvals.load(run.identity.scopeId, id) : null;
-  return record && standingDecision(verifyApproval(record, integrity).decision);
+  const id = run.authority?.approval?.approvalId; if (!id) return null;
+  const record = approvals.load(run.identity.scopeId, id); if (!record) throw new ApprovalError('APPROVAL_MISSING');
+  return standingDecision(verifyApproval(record, integrity).decision);
 }
 /** The one owner of standing start permits: the Run admission asks it, and never reads a permit itself. */
 export class StartPermits implements StandingStarts {
