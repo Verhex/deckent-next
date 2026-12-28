@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest';
+import { ErrorRegistry } from '#platform/index.js';
 import { readScopeRunPage } from '#surfaces/core/cli-run/index.js';
 import { loadDeliveryRunViews, loadLiveRunViews, loadUnfinishedRunViews, type WorklineLedgerPorts } from '#surfaces/core/terminal-ledger/index.js';
 import { withSurfaceSnapshot } from '#surfaces/core/terminal-admin/index.js';
@@ -15,6 +16,19 @@ it('inspects only the shown Runs of a 300-Run scope: waiting ones first, then th
   expect(page.runs.map(run => run.runId)).toEqual(['run-7', 'run-250', 'run-0', ...ids.slice(2, 7), ...ids.slice(8, 20)]);
   expect(page.ids).toHaveLength(299); // the Run that could not be read is not counted
   expect(inspected).toHaveLength(21); expect(new Set(inspected).size).toBe(21);
+});
+
+it('one damaged record is named and keeps no other Run from being read; any other failure still ends the read', async () => {
+  let code = 'RUN_STORE_CORRUPT'; const broken = ['run-1', 'run-7'], read = (runId: string) => { if (broken.includes(runId)) throw ErrorRegistry.createError(code); return view(runId); };
+  const context = { root: '/x', env: {}, inspectSurfaceRunIds: async (_r: string, _s: string, _o: unknown, _b: unknown, select?: string) => select === 'waiting' ? waiting : ids,
+    inspectRun: async (_r: string, query: { runId: string }) => ({ run: read(query.runId) }) } as unknown as Parameters<typeof readScopeRunPage>[0];
+  const page = await readScopeRunPage(context, 's', 20); expect(page.runs).toHaveLength(20); expect(page.damaged).toEqual(broken); expect(page.ids).toHaveLength(300);
+  const base = { scopeId: 's', listWorkers: async () => ({}), listRunIds: async (select?: string) => select === 'unfinished' ? open : ids, inspectRun: async (runId: string) => read(runId),
+    readDeliveryRuns: async (runIds: readonly string[]) => runIds.map(read) } as unknown as WorklineLedgerPorts;
+  const good = (list: readonly string[]) => list.filter(id => !broken.includes(id));
+  expect((await loadUnfinishedRunViews(base)).map(run => run.runId)).toEqual(good(open)); expect((await loadDeliveryRunViews(base, ['run-9'])).map(run => run.runId)).toEqual([...good(open), 'run-9']);
+  expect((await loadLiveRunViews(base)).views.map(run => run.runId)).toEqual(good(ids));
+  code = 'ATTEMPT_STORE_READ_UNAVAILABLE'; for (const list of [() => readScopeRunPage(context, 's', 20), () => loadUnfinishedRunViews(base), () => loadDeliveryRunViews(base), () => loadLiveRunViews(base)]) await expect(list()).rejects.toMatchObject({ code });
 });
 
 it('reads only unfinished Runs for the push and /deliver, and re-reads a shown closed Run only under another policy or person', async () => {

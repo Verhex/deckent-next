@@ -1,4 +1,4 @@
-import { restartWaitText } from '#surfaces/core/recovery-text/index.js';
+import { isDamagedRun, restartWaitText } from '#surfaces/core/recovery-text/index.js';
 import { ErrorRegistry, HOST_LIMITS_REGISTRY, isCodedError, getConfigKnownSecrets, loadConfig, type KnownSecretSnapshot, mapBounded, t, type ConfigLoadOptions, type Locale } from '#platform/index.js';
 import { askCliCard, displayId, listRunIds, matchIdPrefix, orderPendingFirst, requireIdPrefix, resolveCommandScope, scopeLister, scopeNotice, untitledWorkName,
   heldPoolId, runStatusKey, type CliCardRequest, type ScopeResolution } from '#surfaces/core/cli-human/index.js';
@@ -107,7 +107,7 @@ export async function readScopeRuns(context: RunCommandContext, scopeId: string,
 type RunObserver = (data: Awaited<ReturnType<NonNullable<RunCommandContext['inspectRun']>>>) => void;
 /** The first `limit` Runs of that order. Only these are inspected (each inspection is a full authorized read); `ids` names every Run of the scope found. */
 export async function readScopeRunPage(context: RunCommandContext, scopeId: string, limit: number, observed?: RunObserver,
-  answerTaskId?: string): Promise<Readonly<{ runs: readonly RunView[]; ids: readonly string[] }>> {
+  answerTaskId?: string): Promise<Readonly<{ runs: readonly RunView[]; ids: readonly string[]; /** Runs met on the way whose own record cannot be read; the others are listed. */ damaged: readonly string[] }>> {
   if (!context.inspectRun) throw ErrorRegistry.createError('INVENTORY_UNAVAILABLE');
   const root = context.root ?? process.cwd(), options = { env: context.env ?? process.env }, repaired = context.repairedRunControlBinding, bound = context.inspectRunControl;
   // After an entry repair the list and each Run are read only under the repaired binding (owner decision on the picker), each Run checked
@@ -119,7 +119,7 @@ export async function readScopeRunPage(context: RunCommandContext, scopeId: stri
     return data;
   };
   const ids = repaired === undefined ? await listRunIds(context, root, scopeId, options) : await context.inspectSurfaceRunIds!(root, scopeId, options, repaired);
-  const order = new Map(ids.map((id, index) => [id, index])), gone = new Set<string>(), views: RunView[] = [];
+  const order = new Map(ids.map((id, index) => [id, index])), gone = new Set<string>(), damaged = new Set<string>(), views: RunView[] = [];
   // Without the waiting ids the order is known only once every Run is read.
   const some = limit < ids.length && !!context.inspectSurfaceRunIds;
   const waiting = some ? (await context.inspectSurfaceRunIds!(root, scopeId, options, repaired, 'waiting')).filter(id => order.has(id)) : [];
@@ -127,13 +127,14 @@ export async function readScopeRunPage(context: RunCommandContext, scopeId: stri
   while (queue.length && (!some || views.length < limit)) {
     const part = queue.splice(0, some ? limit - views.length : queue.length);
     const read = await mapBounded(part, HOST_LIMITS_REGISTRY.observationConcurrency, async id => {
-      const data = await inspect(root, runQuerySchema.parse({ schemaVersion: 1, scopeId, runId: id }), options, answerTaskId);
+      const data = await inspect(root, runQuerySchema.parse({ schemaVersion: 1, scopeId, runId: id }), options, answerTaskId).catch((error: unknown) => { if (!isDamagedRun(error)) throw error; damaged.add(id); return null; });
+      if (!data) return null;
       observed?.(data);
       return data.run;
     });
     read.forEach((view, index) => { if (view) views.push(view); else gone.add(part[index]!); });
   }
-  return { runs: orderPendingFirst(views, { pending: runWaits, time: view => -(order.get(view.runId) ?? 0) }).slice(0, limit), ids: ids.filter(id => !gone.has(id)) };
+  return { runs: orderPendingFirst(views, { pending: runWaits, time: view => -(order.get(view.runId) ?? 0) }).slice(0, limit), ids: ids.filter(id => !gone.has(id) || damaged.has(id)), damaged: ids.filter(id => damaged.has(id)) };
 }
 
 /** The id a person sees: git-like short form of an opaque id, long enough to tell it from the others listed; any other id unchanged. */

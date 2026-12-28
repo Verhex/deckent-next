@@ -93,7 +93,7 @@ async function checkFacts(root: string, config: DoctorConfig, context: KernelCom
           stale: binding != null && (binding.status !== 'declared' || binding.binding.digest !== profile.bindingDigest) };
       })),
     catalogDiagnostics: context.inspectCatalogMonitor && scopeId ? await context.inspectCatalogMonitor(root, scopeId, options).catch(() => null) : null,
-    scopeId, toolchainsRequested, poolStatus: poolReadiness.status, toolchainUpdateEnabled: config.toolchains.update.mode !== 'off',
+    scopeId, toolchainsRequested, poolStatus: poolReadiness.status, poolDamaged: 'code' in poolReadiness && poolReadiness.code === 'RUN_STORE_CORRUPT', toolchainUpdateEnabled: config.toolchains.update.mode !== 'off',
     firstJob: { execution: !!docker && workerImage !== 'missing', registry: !!config.admission?.registry, connection: !!config.execution && !docker }, // I-S7: the first-job steps doctor names
     imageId: docker?.imageId ?? null, executionEnvironment, workerImage,
     identityProfile: typeof identity?.profile?.id === 'string' ? { state: 'selected', id: identity.profile.id } : { state: 'missing' },

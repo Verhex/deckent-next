@@ -1,4 +1,4 @@
-import { emit, isCodedError, t, terminalSafeText, type Locale } from '#platform/index.js';
+import { emit, isCodedError, shellWord, t, terminalSafeText, type Locale } from '#platform/index.js';
 import { formatAgo } from '#surfaces/core/cli-human/index.js';
 import { cliMode, cliTableStyle, renderCliTable } from '#surfaces/core/cli-human/index.js';
 import { runProgressionLines } from '#surfaces/core/recovery-text/index.js';
@@ -36,12 +36,13 @@ export async function runList(values: ReadonlyMap<string, string>, json: boolean
       if (!isCodedError(error, 'LOCAL_RUNTIME_UNAVAILABLE')) throw error;
       stopped = true; return inspectRunControl(root, query, options, answerTaskId);
     }) } : context;
-  const { runs, ids } = await readScopeRunPage(reader, scope.scopeId, limit, data => { if (data.run && data.progression) observations.set(data.run.runId, data.progression); });
+  const { runs, ids, damaged } = await readScopeRunPage(reader, scope.scopeId, limit, data => { if (data.run && data.progression) observations.set(data.run.runId, data.progression); });
   const refused = await refusedRequests(context, scope.scopeId);
-  emit({ schemaVersion: 1 as const, scopeId: scope.scopeId, runs, refused, progression: runs.flatMap(run => observations.get(run.runId) ?? []) }, { json, ...(context.stdout ? { stdout: context.stdout } : {}), render: data => terminalSafeText([
+  emit({ schemaVersion: 1 as const, scopeId: scope.scopeId, runs, refused, progression: runs.flatMap(run => observations.get(run.runId) ?? []), ...(damaged.length ? { damaged } : {}) }, { json, ...(context.stdout ? { stdout: context.stdout } : {}), render: data => terminalSafeText([
     ...scopeLine(scope, locale), ...(stopped ? [t('cli.run.list.serviceStopped', {}, locale)] : []),
     ...(data.runs.length ? [renderRunTable(data.runs, context, locale, observations), t('cli.run.list.footer', { shown: data.runs.length, total: ids.length }, locale)]
-      : [t('cli.run.list.empty', { scope: data.scopeId }, locale)]),
+      : damaged.length ? [] : [t('cli.run.list.empty', { scope: data.scopeId }, locale)]),
+    ...damaged.map(run => t('cli.run.list.damaged', { run: shownId(run, ids), command: `deckent run inspect --scope ${shellWord(scope.scopeId)} --id ${shellWord(run)}` }, locale)),
     ...data.runs.flatMap(run => runProgressionLines(run, observations.get(run.runId), locale, shownId(run.runId, data.runs.map(row => row.runId)))),
     ...refusedLines(data.refused, locale),
   ].join('\n')) });

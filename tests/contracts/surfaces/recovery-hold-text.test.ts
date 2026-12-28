@@ -124,6 +124,10 @@ it('doctor: live recovery without the standing grant is a warning naming the gra
   expect(row('live', 'present')).toMatchObject({ state: 'ok', text: expect.stringContaining('may continue in a new attempt') });
   expect(row('shadow', 'missing')).toMatchObject({ state: 'ok', text: expect.stringContaining('only recorded') });
   expect(row('off', 'missing')).toMatchObject({ state: 'ok' });
+  // A damaged Run record stops the count of the pool's free slots: the doctor names that cause instead of a pool that could not be read.
+  for (const [locale, damaged, unread] of [['en', 'because a record in the ledger is damaged', 'Worker pool could not be read'], ['tr', 'bozuk bir kayıt olduğu için', 'İşçi havuzu okunamadı']] as const) for (const poolDamaged of [true, false])
+    expect(doctorChecks(report as never, { scopeId: 's', toolchainsRequested: false, identityProfile: null, backupPassphraseStored: null, retiringModels: [], poolStatus: 'unavailable', poolDamaged,
+      toolchainUpdateEnabled: false }, locale).find(check => check.id === 'work.pool')).toMatchObject({ state: 'error', text: expect.stringContaining(poolDamaged ? damaged : unread) });
   // alpha.56 G4: the exit progress in counts only; with a case waiting the next step is the person's blind review.
   const view = { registry: { revision: 'r', status: 'provisional' }, complete: true, rules: [{ id: 'container-gone', version: 1, shadowCases: 20, sinceFalsePositive: 20, falsePositives: 0, met: true }],
     decisions: { decided: 10, agreements: 9, perMille: 900, waiting: 2, met: true } } as const;

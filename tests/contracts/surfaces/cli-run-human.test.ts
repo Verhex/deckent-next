@@ -93,6 +93,19 @@ it('run list reads the /runs query, lists waiting Runs first with short ids and 
   }
 });
 
+it('a damaged record: run list names it beside the others with the next command, run inspect says what is damaged and what can be done (EN/TR)', async () => {
+  const root = await project(), s = store([view(), view([{}], { runId: OTHER })]);
+  const damaged = { ...s.context, async inspectRun(...args: Parameters<typeof s.context.inspectRun>) { if (args[1].runId === OTHER) throw ErrorRegistry.createError('RUN_STORE_CORRUPT'); return s.context.inspectRun(...args); } };
+  for (const [locale, row, says] of [['en', 'damaged record, cannot be read', 'The stored record of Run'], ['tr', 'kayıt bozuk, okunamıyor', 'işinin kaydı bozuk']] as const) {
+    const listed = await run(['run', 'list', '--scope', 's', '--lang', locale], damaged, root);
+    expect(listed.err).toBe(''); expect(listed.text).toContain('a1b2c3'); expect(listed.text).toContain(row); expect(listed.text).toContain(`deckent run inspect --scope s --id ${OTHER}`);
+    const inspected = await run(['run', 'inspect', '--scope', 's', '--id', OTHER, '--lang', locale], damaged, root); expect(inspected.code).toBe(1);
+    for (const text of [says, OTHER, 'deckent doctor', 'deckent backup']) expect(inspected.err.replace(/\s+/gu, ' ')).toContain(text);
+  }
+  const json = await run(['run', 'list', '--scope', 's', '--json'], damaged, root); expect(JSON.parse(json.text)).toMatchObject({ runs: [{ runId: LONG }], damaged: [OTHER] });
+  expect(JSON.parse((await run(['run', 'list', '--scope', 's', '--json'], s.context, root)).text)).not.toHaveProperty('damaged');
+});
+
 it('run list off a terminal without a scope or a configured default refuses with the valid scopes (CLI_SCOPE_REQUIRED, exit 2)', async () => {
   const root = await project();
   const s = store([view()]);

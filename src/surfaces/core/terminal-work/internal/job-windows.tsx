@@ -1,4 +1,4 @@
-import { runExitLines, workerCheckGuidance, runProgressionLines, runProgressionStand, type ObservedRun } from '#surfaces/core/recovery-text/index.js';
+import { runExitLines, runReadError, workerCheckGuidance, runProgressionLines, runProgressionStand, type ObservedRun } from '#surfaces/core/recovery-text/index.js';
 import { renderQueueStatus } from '#surfaces/core/effect-confirmation/index.js';
 import type { RunView } from '#engine/index.js';
 import { readWorkerToolCard } from '#capabilities/index.js';
@@ -137,7 +137,7 @@ const runRow = (run: ObservedRun, labels: JobWindowLabels): readonly Span[] => [
 export const readingRow = (runId: string, text: string): readonly Span[] => [span(text, { role: 'muted' }), span(` · ${displayId(runId)}`, { role: 'muted' })];
 const openRunRows = (panel: WorklinePanel, execution: LocalExecution, ledger: WorklineLedgerPorts, work: WorkSurfaceLabels, ids: readonly string[],
   window: (feed: RowFeed<readonly Span[]>) => JobWindowPresentation, choices: readonly string[]) => pickRunRow(panel, execution, ledger, ids, {
-  pending: runId => readingRow(runId, t('tui.panel.loading', {}, work.jobs!.locale)), row: (runId, run) => run ? runRow(run, work.jobs!) : readingRow(runId, work.unavailable),
+  pending: runId => readingRow(runId, t('tui.panel.loading', {}, work.jobs!.locale)), row: (runId, run, damaged) => run ? runRow(run, work.jobs!) : readingRow(runId, damaged ? t('run.record.damaged', {}, work.jobs!.locale) : work.unavailable),
 }, window, choices);
 export async function pickRun(panel: WorklinePanel, execution: LocalExecution, ledger: WorklineLedgerPorts, work: WorkSurfaceLabels, cancellable = false): Promise<RunView | null> {
   const runs = cancellable ? (await loadUnfinishedRunViews(ledger)).filter(run => run.state?.kind !== 'terminal' && !run.cancellationRequested) : [];
@@ -151,7 +151,7 @@ export async function pickRun(panel: WorklinePanel, execution: LocalExecution, l
     : await openRunRows(panel, execution, ledger, work, ids, feed => ({ kind: 'job-picker', title: work.live!.runsTitle, rows: feed.read(), feed }), handles);
   if (choice === null || execution.signal.aborted) return null;
   // Refresh revision and cancellation eligibility after the choice; the service remains the authority at mutation time.
-  const selected = await (ledger.inspectRunObservation ?? ledger.inspectRun)(ids[Number(choice)]!);
+  const chosen = ids[Number(choice)]!, selected = await (ledger.inspectRunObservation ?? ledger.inspectRun)(chosen).catch((error: unknown) => { throw runReadError(error, chosen); });
   return selected && (!cancellable || (selected.state?.kind !== 'terminal' && !selected.cancellationRequested)) ? selected : null;
 }
 
