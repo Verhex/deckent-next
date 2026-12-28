@@ -1133,6 +1133,13 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   backup. Native terminal/socket/crash and N1 load
   acceptance are still separate gates; there is no measured capacity claim. Queue inspection reports last-known state, and
   position counts this authorized scope only. Explicit refresh is currently needed in the delivery window.
+  A ticket prepared on top of another part stops when that part leaves the queue (`QUEUE_AHEAD_REMOVED`). The service prepares its own tickets again, within `targetQueue.requeueMax`; one you made
+  yourself is yours: `r` on it, or `/deliver` again, opens the part's current ticket or a new preview, and nothing is prepared before your new yes, also when that preview is refused because the target moved: `y` there prepares a new ticket, `r` only reads again.
+  If you reopen a part whose ticket the service made stopped before the service made the next one, the window can open a new preview instead of that ticket; your yes there makes the ticket yours. An expired or cancelled ticket still needs `/deliver` in a new terminal
+  when its window made it. The verification bound (`targetQueue.verificationTimeoutMs`, 5 minutes by default) counts from the start of the ticket's
+  verification; when the service looks after it and there is still no result, the ticket stops with `QUEUE_VERIFICATION_TIMED_OUT`, and a result that is there by then is used. The wait in the queue counts only against the ticket's own deadline (`targetQueue.ttlMs`, 10 minutes by default), which stops it with
+  `QUEUE_DEADLINE_PASSED`, or as expired while it is still queued. A ticket whose verification began under an older version still counts from when it was queued. A service that restarts takes back every ticket it was preparing, without a reason in its view.
+  An older deckent cannot read a ticket whose verification began under this version and refuses the queue (`QUEUE_CORRUPT`): going back needs a ledger backup from before the upgrade.
 - **Queue verification needs an installed profile and normal Run authority.** The original evaluator criteria and the current
   adoption bar are conjunctive. An unsupported profile/changed evaluator refuses; a Run-create approval can leave the ticket
   waiting. After answering that ordinary approval, replay the same enqueue command; no policy is bypassed. Unknown effects
@@ -1180,7 +1187,7 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   inconclusive, leave the directory in place. Once both checks are complete, remove only the lock directory shown in the error.
 - **A delivery window keeps an unknown outcome only for its terminal session.** In the `/deliver` window a delivery or adoption
   is held when its call ends with an error after you answered yes to its card, or when a repeat of a held one ends with an
-  error. A queue preparation starts with `y` on its ready step when a work target is configured, or with `r` after a moved-base
+  error. A queue preparation starts with `y` on its ready step when a work target is configured, or with `y` after a moved-base
   refusal while no command of that result is held and the queue can take it (a work target is configured and its branch is not
   one the queue refuses; a files conflict whose task request is recorded sends `r` to `/do` instead); it is held from the moment
   the window hands its request to the runtime client: every error after that keeps it held, `RUNTIME_SERVICE_STOPPING` and a
@@ -1214,7 +1221,7 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   **d** rechecks the evidence under the same lock and reopens the preview. A fresh **y** resumes that same delivery. A completed file delivery is not offered again. A delivered reference can be offered for adoption
   with its own branch and verification choice. An adoption in progress is withheld.
 - **Delivery window and queue confirmation: remaining limits.** A queue preparation's first send resolves the task's latest
-  Attempt, the work target branch and the re-attempt setting when it starts (`y` or `r` above), not when its step was drawn; the
+  Attempt, the work target branch and the re-attempt setting when it starts (`y` above), not when its step was drawn; the
   ready step says that all three are read again, names the branch it read and shows the re-attempt setting as the preview read it, and the later publication and adoption cards show their exact target. After a
   queue confirmation the window keeps the outcomes the confirmation returned (one per ticket it reached; an early stop returns
   none for the tickets after it) and shows them in every failed step of that window while it keeps them and no command of that
@@ -2347,7 +2354,7 @@ fakes (the subscription Brain also with real isolated calls by the lead), not ye
   is re-run after its predecessor is adopted. The re-run task gets the same two delivery cards. Without the intent, or past the
   bound (`targetQueue.reattempts`, default 1), you create the new attempt yourself. The work is re-run, not merged, so it costs a
   second worker run. Tasks with unproven or unresolved effects are never re-run. The `/deliver` window always sends the intent and says so in one
-  line, also on the refused-preview screen where `r` prepares on the current base; with `targetQueue.reattempts` 0 it sends none
+  line, also on the refused-preview screen where `y` prepares on the current base; with `targetQueue.reattempts` 0 it sends none
   and shows no line. If that setting changes between the line and your key, the request follows the setting at that moment.
 - **A chained task that puts a file back exactly as it was at the Run's first base does not undo it.** Its patch does not list that file, so after its
   predecessor was delivered the file stays as the predecessor left it. *Workaround:* ask for that change as a new Run on the current base.

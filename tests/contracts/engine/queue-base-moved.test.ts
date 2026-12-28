@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DatabaseSync } from 'node:sqlite';
 import { SqliteTargetQueue } from '#adapters/core/target-queue-store/index.js';
 import { migrateLedger } from '#adapters/core/sqlite-ledger/index.js';
@@ -12,22 +12,22 @@ const human = { id: 'human', issuer: 'os', subject: '1000', assurance: 'os-user'
 const binding = { schemaVersion: 1, installationId: 'i', adapter: { id: 'business-adapter', version: 1 }, resourceBinding: 'a'.repeat(64), target: { kind: 'record', id: 'order-42' } } as const;
 const identity = (taskId: string) => ({ scopeId: 's', runId: 'r', taskId, attemptId: `${taskId}-1`, generation: 1, layoutRevision: 'l' });
 const digest = (text: string) => Buffer.from(text.padEnd(32, '.')).toString('hex').slice(0, 64);
-const dbs: DatabaseSync[] = []; afterEach(() => { for (const db of dbs.splice(0)) db.close(); });
+const dbs: DatabaseSync[] = []; afterEach(() => { vi.restoreAllMocks(); for (const db of dbs.splice(0)) db.close(); });
 
-function fixture(tasks: readonly string[], options: { delegated?: boolean; revalidations?: number; requeueMax?: number; observed?: boolean } = {}) {
+function fixture(tasks: readonly string[], options: { delegated?: boolean; revalidations?: number; requeueMax?: number; observed?: boolean; ttlMs?: number } = {}) {
   const db = new DatabaseSync(':memory:'); dbs.push(db); migrateLedger(db, 'allow'); const queue = new SqliteTargetQueue(db);
   const bounds = { capacity: 32, perTarget: 32, activeTargets: 2, batchSize: 8, batchWindowMs: 1, leaseMs: 1000, verificationTimeoutMs: 60_000, revalidations: options.revalidations ?? 2, reattempts: 0, requeueMax: options.requeueMax ?? 2 };
   const app = new TargetQueueApplication(queue, { async authorize() {}, async validate() {} }, bounds, () => {});
-  const state = { version: 'V0', conflicts: new Set<string>(), broken: false, during: null as string | null };
+  const state = { version: 'V0', conflicts: new Set<string>(), broken: false, during: null as string | null, pending: new Set<string>(), failed: new Set<string>() };
   let observed = state.version;
-  const context: QueueServiceContext = { principal: human, document: { revision: 'p' }, config: { targetQueue: { capacity: 32, ttlMs: 60_000 } }, queue, bounds, app,
+  const context: QueueServiceContext = { principal: human, document: { revision: 'p' }, config: { targetQueue: { capacity: 32, ttlMs: options.ttlMs ?? 600_000 } }, queue, bounds, app,
     target: { async binding() { return binding; }, ...(options.observed === false ? {} : { version: () => observed = state.version, moved: async () => state.version !== observed }),
       async describe() { return { schemaVersion: 1, labelKey: 'queue.git.target', basisKey: 'queue.git.basis', versionKey: 'queue.git.version', prepareActionKey: 'queue.git.prepare' }; } },
     accepted: async () => ({ acceptedRevision: 3, outputDigest: 'c'.repeat(64) }), async describeCandidate() { return { changes: [] }; } };
   const run = { identity: { runId: 'r', scopeId: 's', layoutRevision: 'l' }, state: { kind: 'terminal' }, authority: { approval: { approvalId: 'card' } },
     proposal: { proposalId: 'plan', digest: 'd'.repeat(64), delivery: { target: binding.target, mode: 'enqueue-accepted', grantedBy } },
     progress: tasks.map(taskId => ({ taskId, phase: 'accepted' })), bindings: tasks.map(taskId => ({ identity: identity(taskId), observedKind: 'exited' })), execution: { tasks: tasks.map(taskId => ({ taskId })) } } as unknown as RunSnapshot;
-  const pass = () => stepRunDelivery({ requeueMax: bounds.requeueMax, revalidations: bounds.revalidations, policyRevision: 'p', ttlMs: 60_000, now: Date.now, forRun: (scopeId, runId) => queue.forRun(scopeId, runId, 32), binding: async () => binding,
+  const pass = () => stepRunDelivery({ requeueMax: bounds.requeueMax, revalidations: bounds.revalidations, policyRevision: 'p', ttlMs: options.ttlMs ?? 600_000, now: Date.now, forRun: (scopeId, runId) => queue.forRun(scopeId, runId, 32), binding: async () => binding,
     accepted: context.accepted, submit: (request: TargetQueueRequest) => app.submitDelegated(request, human) }, run);
   const preparation = { effectIds: () => ['x1', 'x2', 'x3', 'x4'], async admitVerification() {},
     async prepare(record: TargetQueueRecord, previous: TargetQueueRecord | null) {
@@ -37,16 +37,17 @@ function fixture(tasks: readonly string[], options: { delegated?: boolean; reval
       return { schemaVersion: 1, target: binding, identity: record.request.identity, sourceBinding: 'd'.repeat(64), outputDigest: 'c'.repeat(64), observedVersion: state.version, effectiveVersion: from, candidateVersion: `${from}+${taskId}`,
         candidateDigest: digest(`${from}+${taskId}`), custodyReceipt: 'f'.repeat(64), criteria: ['1'.repeat(64)], profileFingerprint: '2'.repeat(64), replacesCommandId: null } as const; },
     async evidence(record: TargetQueueRecord) { const { target: _target, outputDigest: _output, observedVersion: _observed, effectiveVersion: _effective, replacesCommandId: _replaces, ...c } = record.candidate!; void _target; void _output; void _observed; void _effective; void _replaces;
-      return { ...c, evidenceReceipt: '3'.repeat(64), phase: 'accepted' as const }; } };
-  const service = createTargetQueueService({ instanceId: 'service', config: { targetQueue: { capacity: 32, candidateSlots: 2, batchWindowMs: 1 } }, withScope: async (_scope, _peer, _read, work) => work(context), snapshot: async () => queue.pending(32),
+      return { ...c, evidenceReceipt: '3'.repeat(64), phase: (state.pending.has(record.request.identity.taskId) ? 'pending' : state.failed.has(record.request.identity.taskId) ? 'failed' : 'accepted') as 'accepted' }; } };
+  const make = () => createTargetQueueService({ instanceId: 'service', config: { targetQueue: { capacity: 32, candidateSlots: 2, batchWindowMs: 1 } }, withScope: async (_scope, _peer, _read, work) => work(context), snapshot: async () => queue.pending(32),
     withActor: async (_subject, work) => work(), effects: async () => { throw new Error('no-effect-without-cards'); }, preparation: async () => preparation, isMcp: () => false, record: async () => {}, captureProcess: async () => null,
     ...(options.delegated === false ? {} : { intents: async () => [{ scopeId: 's', runId: 'r', grantedBy }], deliver: pass }) });
+  let service = make(); /** A service that holds nothing of the last one in memory. */ const renew = () => service = make();
   const turn = async (times = 1) => { for (let n = 0; n < times; n++) { await new Promise(resolve => setTimeout(resolve, 4)); await service.tick(); } };
   const call = <T>(operation: string, input: unknown) => service.execute({ schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION, requestId: operation, operation, input, delivery: { maxResultBytes: 1 << 16 } } as never, { pid: 42, uid: 1000 }, 1 << 17) as Promise<T>;
   const enqueue = (commandId: string, taskId: string) => call<TargetQueueView>('enqueueTargetQueue', { schemaVersion: 1, commandId, identity: identity(taskId), target: binding.target });
   const inspect = async (commandId: string) => (await call<{ record: TargetQueueView }>('inspectTargetQueue', { schemaVersion: 1, scopeId: 's', commandId })).record;
   const rows = (taskId?: string) => [...queue.forRun('s', 'r', 32)].filter(row => !taskId || row.request.identity.taskId === taskId).sort((a, b) => a.ordinal - b.ordinal);
-  return { state, app, queue, turn, enqueue, inspect, rows, live: (taskId: string) => rows(taskId).find(row => row.state === 'awaiting-confirmation') };
+  return { db, renew, state, app, queue, turn, enqueue, inspect, rows, live: (taskId: string) => rows(taskId).find(row => row.state === 'awaiting-confirmation') };
 }
 
 describe('a waiting ticket whose target moved', () => {
@@ -75,7 +76,7 @@ describe('a waiting ticket whose target moved', () => {
   });
   it('a person\'s own ticket is taken back with its reason and not made again; the one they prepare next stands on the moved target, beside none of the service', async () => {
     const f = fixture(['t'], { delegated: false }); await f.enqueue('mine', 't'); await f.turn(3); f.state.version = 'V1'; await f.turn(4);
-    expect(await f.inspect('mine')).toMatchObject({ state: 'parked', reason: 'QUEUE_BASE_MOVED', nextAction: 'prepare-current' }); expect(f.rows()).toHaveLength(1);
+    expect(await f.inspect('mine')).toMatchObject({ state: 'parked', reason: 'QUEUE_BASE_MOVED', nextAction: 'prepare-current', responsibility: 'human' }); expect(f.rows()).toHaveLength(1);
     await f.enqueue('again', 't'); await f.turn(3); expect(f.live('t')).toMatchObject({ request: { commandId: 'again' }, candidate: { effectiveVersion: 'V1' } });
     const both = fixture(['t']); await both.turn(3); both.app.transition(both.live('t')!, { state: 'parked' }); await both.enqueue('mine', 't'); await both.turn(5); expect(both.rows().map(row => row.state)).toEqual(['parked', 'awaiting-confirmation']);
   });
@@ -97,5 +98,40 @@ describe('a waiting ticket whose target moved', () => {
     const f = fixture(['t']); await f.turn(3); f.state.version = 'V1'; await f.turn(1); const { request, ...stopped } = f.rows('t')[0]!, { commandId, delegation } = request;
     const damaged: TargetQueueRecord = { ...stopped, request: { ...request, delegation: { ...delegation!, requeue: { sourceCommandId: commandId, count: 1, cause: 'parked' } } } };
     expect(projectTargetQueue(damaged, { schemaVersion: 1, labelKey: 'queue.git.target', basisKey: 'queue.git.basis', versionKey: 'queue.git.version', prepareActionKey: 'queue.git.prepare' }, Date.now(), null, undefined, queueRequeueBound(damaged, { requeueMax: 2, revalidations: 2 }, () => damaged))).toMatchObject({ reason: 'QUEUE_REQUEUE_EXHAUSTED', nextAction: 'prepare-current', responsibility: 'human' });
+  });
+});
+
+// Walk f936cfc (k3): a person's ticket that had waited longer than the bound behind another part stopped, without a reason, the moment its verification began.
+describe('how long a verification may take', () => {
+  const clock = () => { const real = Date.now.bind(Date); let skew = 0; vi.spyOn(Date, 'now').mockImplementation(() => real() + skew); return (ms: number) => { skew += ms; }; };
+  it('counts from the start of the verification: a ticket that waited longer behind another part is verified when its turn comes', async () => {
+    const later = clock(), f = fixture(['t'], { requeueMax: 0 }); await f.turn(3); await f.enqueue('mine', 'u'); await f.turn(2); expect(f.queue.load('s', 'mine')?.state).toBe('queued');
+    f.state.pending.add('u'); later(90_000); f.app.transition(f.live('t')!, { state: 'parked' }); await f.turn(3); expect(f.queue.load('s', 'mine')?.state).toBe('verifying');
+    later(50_000); await f.turn(1); f.state.pending.clear(); await f.turn(1); expect(f.queue.load('s', 'mine')?.state).toBe('awaiting-confirmation');
+  });
+  it('a verification that really takes too long stops with its reason, also under a new service; the ticket behind it says why it stopped too, and neither adds a re-queue', async () => {
+    const later = clock(), f = fixture(['none'], { delegated: false }); f.state.pending.add('t'); await f.enqueue('mine', 't'); await f.enqueue('next', 'u'); await f.turn(3);
+    later(50_000); f.renew(); await f.turn(1); expect(f.queue.load('s', 'mine')?.state).toBe('verifying'); later(11_000); f.renew(); await f.turn(1);
+    expect(await f.inspect('mine')).toMatchObject({ state: 'parked', reason: 'QUEUE_VERIFICATION_TIMED_OUT', nextAction: 'prepare-current', responsibility: 'human' });
+    expect(await f.inspect('next')).toMatchObject({ state: 'parked', reason: 'QUEUE_AHEAD_REMOVED', nextAction: 'prepare-current', responsibility: 'human' });
+    for (const id of ['mine', 'next']) expect(queueRequeueBound(f.queue.load('s', id)!, { requeueMax: 2, revalidations: 2 }, () => null)).toBe(2);
+  });
+  it.each(['refused', 'failed'] as const)('a ticket behind one that was %s says that the one ahead left, and its person prepares it again', async how => {
+    const f = fixture(['none'], { delegated: false }); if (how === 'refused') f.state.broken = true; else f.state.failed.add('t'); await f.enqueue('mine', 't'); await f.enqueue('next', 'u'); await f.turn(3);
+    expect(f.queue.load('s', 'mine')?.state).toBe('settled'); expect(await f.inspect('next')).toMatchObject({ state: 'parked', reason: 'QUEUE_AHEAD_REMOVED', nextAction: 'prepare-current', responsibility: 'human' });
+  });
+  it('a verifying ticket from before this version is read and keeps the old count; the start of a verification never moves', async () => {
+    const later = clock(), f = fixture(['none'], { delegated: false }); f.state.pending.add('t'); await f.enqueue('mine', 't'); later(30_000); await f.turn(3); const now = f.queue.load('s', 'mine')!;
+    expect(() => f.app.transition(now, { state: 'awaiting-confirmation', verifyingSince: Date.now() })).toThrow('QUEUE_CONFLICT');
+    f.db.prepare("UPDATE target_queue SET record=json_remove(record,'$.verifyingSince') WHERE command_id='mine'").run(); expect(f.queue.load('s', 'mine')).not.toHaveProperty('verifyingSince');
+    later(20_000); await f.turn(1); expect(f.queue.load('s', 'mine')?.state).toBe('verifying'); later(11_000); await f.turn(1); expect(f.queue.load('s', 'mine')).toMatchObject({ state: 'parked', reason: 'QUEUE_VERIFICATION_TIMED_OUT' });
+  });
+  it('the request\'s own deadline still ends it first, and says so', async () => {
+    const later = clock(), f = fixture(['none'], { delegated: false, ttlMs: 40_000 }); f.state.pending.add('t'); await f.enqueue('mine', 't'); await f.turn(3); later(41_000); await f.turn(1);
+    expect(await f.inspect('mine')).toMatchObject({ state: 'parked', reason: 'QUEUE_DEADLINE_PASSED', nextAction: 'prepare-current', responsibility: 'human' });
+  });
+  it('the service still makes its own ticket again as often as before, then leaves it to its person', async () => {
+    const later = clock(), f = fixture(['t']); f.state.pending.add('t'); for (let n = 0; n < 6; n++) { await f.turn(4); later(61_000); } await f.turn(2);
+    expect(f.rows('t').map(row => [row.state, row.reason, row.request.delegation?.requeue?.count ?? 0])).toEqual([0, 1, 2].map(count => ['parked', 'QUEUE_VERIFICATION_TIMED_OUT', count]));
   });
 });

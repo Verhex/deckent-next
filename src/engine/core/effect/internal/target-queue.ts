@@ -122,7 +122,7 @@ export class TargetQueueApplication {
     for (const row of rows) await this.authority.authorize(row.request, principal, 'inspect');
     return rows.length + 1;
   }
-  transition(previous: TargetQueueRecord, fields: Partial<Pick<TargetQueueRecord, 'state' | 'ownerInstance' | 'epoch' | 'leaseDeadline' | 'candidate' | 'verification' | 'batchDigest' | 'effectCommandIds' | 'evidenceRefs' | 'outcome' | 'reason'>>): TargetQueueRecord {
+  transition(previous: TargetQueueRecord, fields: Partial<Pick<TargetQueueRecord, 'state' | 'ownerInstance' | 'epoch' | 'leaseDeadline' | 'candidate' | 'verification' | 'batchDigest' | 'effectCommandIds' | 'evidenceRefs' | 'outcome' | 'reason' | 'verifyingSince'>>): TargetQueueRecord {
     queueNextState(previous, fields.state ?? previous.state);
     const next = targetQueueRecordSchema.parse({ ...previous, ...fields, revision: previous.revision + 1 });
     assertQueueChange(previous, next);
@@ -141,7 +141,8 @@ export function newQueueRecord(request: TargetQueueRequest, ordinal: number): Ta
 }
 export function assertQueueChange(previous: TargetQueueRecord, next: TargetQueueRecord) {
   if (encodeCommandProjection('queue-request:1', previous.request) !== encodeCommandProjection('queue-request:1', next.request)
-    || previous.key !== next.key || previous.ordinal !== next.ordinal || next.revision !== previous.revision + 1 || queueTerminal(previous.state))
+    || previous.key !== next.key || previous.ordinal !== next.ordinal || next.revision !== previous.revision + 1 || queueTerminal(previous.state)
+    || (previous.state !== 'revalidating' && next.verifyingSince !== previous.verifyingSince)) // the start of a verification never moves
     throw new TargetQueueError('QUEUE_CONFLICT');
   queueNextState(previous, next.state);
   // Astra 2609 F2-R, amended by BENIMSEME-DEPO-KIMLIGI: a started effect (batchDigest set) parks only with a typed reason and new evidence —

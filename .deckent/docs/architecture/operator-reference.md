@@ -312,7 +312,7 @@ a fresh answer. Refreshing the same ordered verification list keeps your choice.
 
 A registered integration target uses the service queue. It has delivered real changes in deckent's own development since
 alpha.43; that is not yet evidence for packaged, hosted or other-platform use, which the beta has to show. `/deliver` prepares
-on the current base; after a base or target refusal, `r` offers re-preparation. Inspect last-known state with `r`; publish and
+on the current base; after a base or target refusal the window asks again: `y` prepares a new ticket. Inspect last-known state with `r`; publish and
 adopt each show their exact frozen batch and ask a separate `y/N`. `/runs` details show the authorized scope's position,
 responsibility and outcome. Main, default, protected, checked-out and foreign targets stay refused even when allow-listed.
 Conflicting paths require a new attempt; no user branch is rebased or merged.
