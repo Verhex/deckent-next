@@ -46,6 +46,13 @@ it('keeps a stopped ticket whose next step is the person\'s on top at any age; o
   const folded = foldDeliveries(awaitingDeliveryTargets(runs, 'T'), runs, []), ids = (list: readonly DeliveryTarget[]) => list.map(target => target.runId);
   expect(ids(folded.shown)).toEqual(['r9', 'r0', 'r1', 'r2', 'r3', 'r4']); expect(ids(folded.older)).toEqual(['r5', 'r6', 'r7', 'r8']);
 });
+it('a part is on top by its newest ticket: an older stopped one no longer counts once the person made another', () => {
+  const stopped = ['parked', 'prepare-current', 'human'], runs = [...Array.from({ length: 5 }, (_, index) => awaiting(`r${index}`)),
+    ...([['serviced', [stopped, ['verifying', 'wait-service', 'service']]], ['cancelled', [stopped, ['cancelled', 'prepare-current', 'service']]], ['stopped', [stopped]], ['again', [['cancelled', 'prepare-current', 'service'], stopped]]] as const).map(([runId, tickets]) =>
+      ({ ...awaiting(runId), targetQueue: { truncated: false, records: tickets.map(([state, nextAction, responsibility]) => ({ state, nextAction, responsibility, identity: { scopeId: 's', runId, taskId: 'task' } })) } }) as unknown as RunView)];
+  const folded = foldDeliveries(awaitingDeliveryTargets(runs, 'T'), runs, []), ids = (list: readonly DeliveryTarget[]) => list.map(target => target.runId);
+  expect(ids(folded.shown)).toEqual(['stopped', 'again', 'r0', 'r1', 'r2', 'r3', 'r4']); expect(ids(folded.older)).toEqual(['serviced', 'cancelled']);
+});
 it('never counts a result that waits for the person among the older ones; set-aside ones come last', () => {
   const runs = Array.from({ length: 9 }, (_, index) => awaiting(`r${index}`)), confirm = { ...runs[8]!, targetQueue: { truncated: false, records: [{ nextAction: 'confirm-batch', responsibility: 'human', identity: { scopeId: 's', runId: 'r8', taskId: 'task' } }] } } as unknown as RunView;
   const targets = awaitingDeliveryTargets(runs, 'T').map(target => target.runId === 'r0' ? { ...target, setAside: 'T' } : target);
