@@ -38,7 +38,8 @@ export class RunLifecycleRuntimeLoop {
   private readonly failureLimit: number;
   private readonly notedScopes = new Set<string>();
   constructor(private readonly operations: RunLifecycleRuntimeOperations, private readonly observer: RunLifecycleRuntimeObserver,
-    private readonly settings: { pollIntervalMs: number; failureBackoffMs: number; maxConcurrentRuns?: number; maxConsecutiveFailures?: number }, private readonly now: () => number = Date.now) {
+    private readonly settings: { pollIntervalMs: number; failureBackoffMs: number; maxConcurrentRuns?: number; maxConsecutiveFailures?: number }, private readonly now: () => number = Date.now,
+    private readonly pace: (milliseconds: number, signal: AbortSignal, pending: boolean) => Promise<void> = wait) {
     this.failureLimit = persistedInteger().positive().min(Number.MIN_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER).parse(settings.maxConsecutiveFailures ?? getConfigFieldDefault('runRuntime').maxConsecutiveFailures);
     this.concurrency = persistedInteger().positive().min(Number.MIN_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER).parse(settings.maxConcurrentRuns ?? 1);
   }
@@ -153,7 +154,8 @@ export class RunLifecycleRuntimeLoop {
           backoffUntil = Math.max(backoffUntil, this.now() + this.settings.failureBackoffMs);
           await this.report(null, error);
         }
-        if (!signal.aborted) await wait(Math.max(this.settings.pollIntervalMs, backoffUntil - this.now()), signal);
+        if (!signal.aborted) await this.pace(Math.max(this.settings.pollIntervalMs, backoffUntil - this.now()), signal,
+          Boolean(cursor ?? dueCursor) || backoffUntil > this.now() || this.inFlight.size + this.retryNotBefore.size + this.suspended.size > 0);
       }
     } finally { await Promise.allSettled([...this.inFlight.values()].map(entry => entry.work)); this.running = false; this.failures.clear(); this.suspended.clear(); this.retryNotBefore.clear(); this.parkUnavailable.clear(); }
   }

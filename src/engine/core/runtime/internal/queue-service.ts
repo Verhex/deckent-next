@@ -4,6 +4,7 @@ import { TargetQueueError, encodeCommandProjection, targetQueueRequestSchema, qu
 import { targetQueueKey, TargetQueueDriver, TargetBatchConfirmation, TargetBatchExecutor, prepareTargetBatch, targetBatchDigest, projectTargetQueue, queueNeedsExitState, queueRollbackSchema, queueEnqueueSchema, queueQuerySchema, queueListSchema, queueChallengeSchema, queueChallengeRequestSchema, queueAnswerSchema, queueExecuteSchema,
   type BatchPeer, type BatchTerminalWitness, type TargetBatch, type TargetBatchEffects, type TargetQueueApplication, type TargetQueueBounds, type TargetQueueStore, type TargetQueuePreparation,
   type QueueReattemptView, type QueueExitReconciliation, type TargetBatchExecution, type QueuePermit, askForPart, assertCardRows, assertShown, type ShownCard, cardCarries, cardRows, deliverUnderPermit, deliveryParts, dropDeclined, dropRepeated, dropSetAside, dropTicket, recordAsked, waitingAnswer } from '#engine/core/effect/index.js';
+import type { PacedWait } from '#engine/core/idle-pace/index.js';
 import { runtimeServiceResultCapacity, type RuntimeServiceRequest } from './service-protocol.js';
 const queueDigest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 export interface QueueServiceContext {
@@ -68,6 +69,7 @@ function reattemptScheduler<C extends QueueServiceContext, Peer extends QueueSer
       const observed = await ports.reattempt?.(c, record, false) ?? undefined, previous = last.get(key(record));
       return observed?.state === 'waiting-base' && previous && ['awaiting-approval', 'refused'].includes(previous.state) ? previous : observed;
     },
+    /** A re-attempt waits for a target outside the ledger. */ pending: () => backoff.size + last.size > 0,
     async turn(): Promise<unknown> {
       if (Date.now() < scanAt) return null;
       scanAt = Date.now() + (targetQueue.leaseMs ?? targetQueue.batchWindowMs);
@@ -131,9 +133,9 @@ export function createTargetQueueService<C extends QueueServiceContext, Peer ext
   /** Per-key retry time of a reconciling head: doubles from the batch window up to the lease (existing bounds; no new literal policy). */
   const backoff = new Map<string, { at: number; delay: number }>(), reattempts = reattemptScheduler(ports);
   const service = {
-    async run(signal: AbortSignal, wait: (milliseconds: number, signal: AbortSignal) => Promise<void>, onError: (error: unknown) => Promise<void>) {
-      while (!signal.aborted) { try { await service.tick(); } catch (error) { await onError(error); }
-        await wait(config.targetQueue.batchWindowMs, signal); }
+    async run(signal: AbortSignal, wait: PacedWait, onError: (error: unknown) => Promise<void>) {
+      while (!signal.aborted) { let failed = false; try { await service.tick(); } catch (error) { failed = true; await onError(error); }
+        await wait(config.targetQueue.batchWindowMs, signal, failed || backoff.size > 0 || reattempts.pending()); }
     },
     async recover() {
       const failures: unknown[] = [];

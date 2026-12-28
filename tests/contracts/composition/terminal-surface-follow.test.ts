@@ -67,6 +67,20 @@ async function openedFollow(folder: string, env: NodeJS.ProcessEnv) {
   return { controller, iterator, first };
 }
 
+it('a quiet follow does not read the ledger rows or the authorization again at every beat, and still meets a commit within one', async () => {
+  const f = await project(), live = await openedFollow(f.folder, f.env), db = openLedgerDatabase(f.ledger);
+  try {
+    await settle(500); const all = vi.spyOn(StatementSync.prototype, 'all'); await settle(2500); const reads = all.mock.calls.length; all.mockRestore();
+    expect(reads).toBeLessThanOrEqual(12); // 25 beats of three tables before
+    const at = performance.now(); db.prepare('INSERT INTO approval_outbox(scope_id,approval_id,revision,snapshot) VALUES(?,?,?,?)').run('s', 'a1', 0, '{}');
+    expect((await live.first).value).toMatchObject({ kind: 'approval', id: 'a1' }); expect(performance.now() - at).toBeLessThan(1000);
+    // What changed after the access was taken back is never published, however long the reader had been quiet.
+    const next = live.iterator.next(); await settle(500); const policy = JSON.parse(await readFile(f.policy, 'utf8')); policy.grants = []; await writeFile(f.policy, JSON.stringify(policy), { mode: 0o600 });
+    db.prepare('INSERT INTO approval_outbox(scope_id,approval_id,revision,snapshot) VALUES(?,?,?,?)').run('s', 'a2', 0, '{}');
+    expect((await next).value).toMatchObject({ access: 'denied', stopped: true });
+  } finally { live.controller.abort(); db.close(); await live.iterator.return?.(); }
+});
+
 it('binds the production follow to the ledger publications and skips another scope', async () => {
   const f = await project();
   const followEvents = (signal: AbortSignal) => followLedgerSurface(f.folder, 's', { env: f.env }, signal);

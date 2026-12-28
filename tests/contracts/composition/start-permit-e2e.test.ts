@@ -22,8 +22,12 @@ import { BEAT, closeJobs, job, SCOPE, stateModelEvidence, until } from '../suppo
 // compiles to a container command instead of a provider's CLI, as in the job permit's own walk.
 vi.mock('#platform/index.js', async original => (await import('../support/service-build.js')).withServiceBuild(original as () => Promise<object>));
 vi.mock('#adapters/index.js', async original => (await import('../support/container-coding-worker.js')).withContainerCodingWorker(original as () => Promise<object>));
+/** While held, no service loop begins another pass: what still happens is the request's own work, on its own fresh reads. */
+const loops = vi.hoisted(() => ({ held: false }));
+vi.mock('#composition/core/runtime/index.js', async original => { const real = await original<typeof import('#composition/core/runtime/index.js')>();
+  return { ...real, abortableRuntimeWait: async (ms: number, signal: AbortSignal) => { do await real.abortableRuntimeWait(ms, signal); while (loops.held && !signal.aborted); } }; });
 beforeAll(stateModelEvidence); const clients: Client[] = [], spies: { mockRestore(): void }[] = [];
-afterEach(async () => { for (const spy of spies.splice(0)) spy.mockRestore(); worker.workMs = 0; await Promise.all(clients.splice(0).map(client => client.close())); await closeJobs(); }, 60_000);
+afterEach(async () => { loops.held = false; for (const spy of spies.splice(0)) spy.mockRestore(); worker.workMs = 0; await Promise.all(clients.splice(0).map(client => client.close())); await closeJobs(); }, 60_000);
 const until_ = new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10);
 
 /** The shared installation (its own job `r1` was answered on a card), with the setting on and the first-run rules of an MCP client. */
@@ -83,6 +87,20 @@ describe.skipIf(process.platform !== 'linux' || !process.env['DECKENT_TEST_DOCKE
     const back = f.command('permit', 'withdraw', '--scope', SCOPE, '--keep', 'm2'); await back.shows('This job keeps running: m2'); await back.type('y'); await back.shows('Job m1 was asked to stop.');
     const end = async (runId: string) => (await until(() => f.run(runId), value => value?.state.kind === 'terminal', `${runId} ends`, f.notes))!.state;
     expect(await end('m1')).toMatchObject({ outcome: 'cancelled' }); expect(await end('m2')).toMatchObject({ outcome: 'completed' });
+  });
+
+  it('with every service loop asleep a denial of the policy and a limit taken back still stop the next start and the next delivery', async () => {
+    const f = await installation(), policyPath = productResourcePath(f.layout, 'policy'), before = await readFile(policyPath, 'utf8'), ai = [mcpPrincipalRef(principals[0]!)], settle = () => new Promise(resolve => setTimeout(resolve, BEAT * 25));
+    const deny = async (kind: string, actions: readonly string[], who: readonly object[]) => { const policy = JSON.parse(before); policy.grants.push({ id: 'company-ban', effect: 'deny', actions, scopes: [SCOPE], principals: who, resource: { kind, ids: 'all' } }); await writeFile(policyPath, JSON.stringify(policy), { mode: 0o600 }); };
+    const allow = () => writeFile(policyPath, before, { mode: 0o600 }), waits = (runId: string) => until(f.tickets, rows => rows.some(row => row.identity.runId === runId && row.state === 'awaiting-confirmation'), `${runId} waits`, f.notes);
+    const draw = f.command(...DRAW, '--delivery'); await draw.shows('Let jobs start without asking you'); await draw.type('y'); await draw.shows('The limit is drawn.'); await f.start(); await waits('r1');
+    // The way itself needs no pass: the waiting part of the job permit is delivered with the loops asleep.
+    loops.held = true; await settle(); const open = await f.terminal(BEAT); await until(f.head, head => head !== f.base, 'r1 is delivered', f.notes); await open.close();
+    loops.held = false; expect((await f.propose(1)).proposal.status).toBe('accepted'); await waits('m1'); loops.held = true; await settle(); const head = await f.head();
+    await deny('work-target', ['adopt'], principals); const banned = await f.terminal(BEAT); await settle(); expect(await f.head()).toBe(head); await banned.close(); await allow();
+    await deny('run', ['create'], ai); expect(JSON.stringify(await f.call(f.proposal(2)))).toContain('POLICY_DENIED'); expect(await f.run('m2')).toBeNull(); await allow();
+    await withdrawConfiguredStartPermit(f.project, { scopeId: SCOPE, shown: (await inspectConfiguredStartPermit(f.project, SCOPE, f.options)).status!.permit }, f.options, { attest: async () => true });
+    expect((await f.propose(3)).proposal.status).toBe('pending'); expect(await f.run('m3')).toBeNull(); const back = await f.terminal(BEAT); await settle(); expect(await f.head()).toBe(head); await back.close();
   });
 
   it('nobody but a person at a terminal draws or takes back, a caller cannot name its own origin, and with the setting off the same job asks', async () => {

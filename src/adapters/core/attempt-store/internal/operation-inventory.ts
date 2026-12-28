@@ -7,6 +7,7 @@ import { AttemptStoreError } from '#engine/index.js';
 import { decodeRunBoundDispatch } from '#adapters/core/run-store/index.js';
 import { SqliteEffectJournal } from '#adapters/core/sqlite-effect-store/index.js';
 import { LEDGER_INSPECTION_LIMITS, CURRENT_LEDGER_VERSION, decodeStored, deferLedgerAnchor, ledgerTransaction, openLedgerDatabase, openSqliteLedgerAnchor, requireLedgerVersion, sidecarFreeLedgerPath, type SqliteLedgerOptions } from '#adapters/core/sqlite-ledger/index.js';
+import { ledgerActivity } from './ledger-activity.js';
 import { checkDetachedWal, unavailable } from './detached-wal.js';
 
 function source(path: string, anchored = false) {
@@ -24,7 +25,7 @@ function source(path: string, anchored = false) {
   return { hot: !!wal, key: anchored || wal ? identity : [identity, main.size, main.mtimeNs, main.ctimeNs].join(':') };
 }
 
-type Anchor = { db: DatabaseSync; key: string };
+type Anchor = { db: DatabaseSync; key: string; activity?: ReturnType<typeof ledgerActivity> };
 type Service = { anchor?: Anchor; tail: Promise<void>; cancel?: () => void };
 const services = new Map<string, Service>();
 /** Lend the service's read-only R6 connection exclusively, only to the same files.
@@ -41,7 +42,13 @@ export function openServiceLedgerAnchor(path: string, options: SqliteLedgerOptio
   if (when === 'lazy') service.cancel = deferLedgerAnchor(path, attach);
   else attach();
   services.set(path, service);
-  return { close() {
+  return {
+    /** The ledger's change mark and whether it holds open work; `null` while that cannot be told (no ledger yet, other files, a lent read in progress). */
+    activity(now: number) {
+      const anchor = service.anchor;
+      if (!anchor?.db.isOpen || anchor.db.isTransaction) return null;
+      try { return source(path, true).key === anchor.key ? (anchor.activity ??= ledgerActivity(anchor.db))(now) : null; } catch { return null; }
+    }, close() {
     if (services.get(path) !== service) return;
     services.delete(path);
     service.cancel?.();
