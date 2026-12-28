@@ -141,14 +141,20 @@ it.skipIf(process.platform !== 'linux')('after the requester\'s own yes in a ter
   expect(await read()).toBeNull();
   const ports = { proposeRun, inspectRunProposal }, start = async (value: typeof record, locale: 'en' | 'tr' = 'en') => (await startApprovedWork(value, ports, f.project, f.options, locale))?.text ?? null;
   const other = { ...record, request: { ...record.request, requester: { ...record.request.requester, subject: 'someone-else' } } } as typeof record;
-  expect(await start(other)).toBe('The approval is recorded, but the job has not started yet. It starts when whoever asked for it sends the same request with the same command id, if the permissions of that moment allow it. Command id: propose');
-  expect(await start(other, 'tr')).toBe('Onay kaydedildi ama iş henüz başlamadı. İsteyen taraf aynı isteği aynı komut kimliğiyle verince, o andaki izinler elveriyorsa iş başlar. Komut kimliği: propose');
+  expect(await start(other)).toBe('The job has not started yet. It starts when whoever asked for it sends the same request with the same command id, if the permissions of that moment allow it. Command id: propose');
+  expect(await start(other, 'tr')).toBe('İş henüz başlamadı. İsteyen taraf aynı isteği aynı komut kimliğiyle verince, o andaki izinler elveriyorsa iş başlar. Komut kimliği: propose');
   expect(await start({ ...record, decision: { ...record.decision!, decision: 'deny' } } as typeof record)).toBeNull();
   expect(await read()).toBeNull();
   // `approval decide --input` only reads; an unreadable outcome claims neither a start nor its absence.
-  expect((await readApprovedWork(record, ports, f.project, f.options, 'en'))?.text).toContain('the job has not started yet'); expect(await read()).toBeNull();
+  expect((await readApprovedWork(record, ports, f.project, f.options, 'en'))?.text).toContain('The job has not started yet'); expect(await read()).toBeNull();
   expect((await startApprovedWork(other, { ...ports, inspectRunProposal: async () => { throw ErrorRegistry.createError('RUNTIME_SERVICE_TRANSPORT'); } }, f.project, f.options, 'en'))?.text)
-    .toBe('The approval is recorded, but whether the job started could not be read. Check first: deckent run inspect --scope s --id r');
+    .toBe('Whether the job started could not be read. Check first: deckent run inspect --scope s --id r');
+  // The refusal of a service of another build was made with no language: the person reads their own.
+  for (const [locale, words, foreign] of [['tr', 'aynı derlemede değil', 'not the same build'], ['en', 'not the same build', 'aynı derlemede değil']] as const) {
+    const refused = ErrorRegistry.createError('RUNTIME_SERVICE_BUILD_MISMATCH', { locale: locale === 'tr' ? 'en' : 'tr' });
+    const text = (await startApprovedWork(record, { ...ports, proposeRun: async () => { throw refused; } }, f.project, f.options, locale))!.text;
+    expect.soft(text).toContain(words); expect.soft(text).not.toContain(foreign); expect(text).toContain(locale === 'tr' ? 'aynı komut kimliğiyle' : 'same command id');
+  }
   for (const text of ['first', 'repeat']) expect(await start(record), text).toBe('The job has started. Follow it with: deckent run inspect --scope s --id r');
   expect(await read()).toMatchObject({ runId: 'r' });
   expect((await startApprovedWork(record, ports, f.project, f.options, 'en'))?.run).toMatchObject({ scopeId: 's', runId: 'r', state: { kind: 'running' } }); // what the terminal follows

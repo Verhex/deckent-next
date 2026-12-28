@@ -194,7 +194,7 @@ it.each(['en', 'tr'] as const)('a yes on the CLI card or in /approvals sends the
     listApprovals: async () => [record], decideApproval: ports.decideApproval, approvedWork: ports })!;
   const both = async (decision: 'once' | 'no') => [await answerOnCard(record, undefined, 's', { root: '/unused', ...ports } as never, async () => decision, locale),
     await (await ledger.decideApproval!({ approvalId: 'a', revision: 0 }, decision === 'once' ? 'allow' : 'deny')).startWork!().then(started => started?.text ?? null)];
-  const id = locale === 'en' ? 'Command id: propose' : 'Komut kimliği: propose', failed = locale === 'en' ? 'the job did not start' : 'iş başlamadı';
+  const id = locale === 'en' ? 'Command id: propose' : 'Komut kimliği: propose', failed = locale === 'en' ? 'The job did not start' : 'İş başlamadı';
   await both('no'); expect(sent).toEqual([]);
   answer = () => ({ status: 'accepted', approval: null, reason: null });
   for (const text of await both('once')) { expect(text).toContain('deckent run inspect --scope s --id r'); expect(text).not.toContain(failed); }
@@ -207,7 +207,8 @@ it.each(['en', 'tr'] as const)('a yes on the CLI card or in /approvals sends the
   for (const [next, shown] of [[() => ({}), id], [() => ({ status: 'rejected' as const, reason: 'RUN_PROPOSAL_BUDGET_MISSING', approval: null }), 'commandId'],
     [() => ({ status: 'parked' as const, reason: 'APPROVAL_STALE', approval: null }), 'commandId'],
     [() => { throw ErrorRegistry.createError('AI_RUN_SESSION_CAPACITY'); }, id]] as const) {
-    answer = next; for (const text of await both('once')) { expect(text).toContain(failed); expect(text).toContain(shown); }
+    answer = next; const [card, terminal] = await both('once'); expect(card).toContain(locale === 'en' ? 'Decision: ' : 'Karar: '); // the plain CLI says the recorded yes on its own line
+    for (const text of [card, terminal]) { expect(text).toContain(failed); expect(text).toContain(shown); }
   }
   answer = () => { throw ErrorRegistry.createError('RUN_PROPOSAL_OUTCOME_UNKNOWN'); }; // The start may have happened: never "did not start".
   for (const text of await both('once')) { expect(text).toContain(id); expect(text).not.toContain(failed); }

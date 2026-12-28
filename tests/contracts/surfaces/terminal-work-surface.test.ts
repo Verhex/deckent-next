@@ -9,7 +9,10 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { DECISION_ARM_DEFAULT, DECISION_REPEAT_MS } from '#surfaces/core/terminal-window/index.js';
 import { WorklineApp, WorklinePaletteProvider, resolveWorklinePalette, type WorklineLabels, type WorklineProps, type WorklineApproval,
   type WorkSurfaceLabels } from '#surfaces/core/terminal/index.js';
-import type { RunView, WorkerObservationReport } from '#engine/index.js';
+import type { RunProposalResult, RunView, WorkerObservationReport } from '#engine/index.js';
+import { mcpPrincipalRef, type ApprovalRecord } from '#domain/index.js';
+import { ErrorRegistry } from '#platform/index.js';
+import { startApprovedWork } from '#surfaces/core/run-planning/index.js';
 import { workSurfaceLabels } from '#surfaces/core/work-labels/index.js';
 import { WORKER_LINE_EN as EN } from '../support/worker-line-labels.js';
 
@@ -163,6 +166,18 @@ describe('work surface: approvals', () => {
       } };
     return { ledger, decisions, records, lists: () => lists };
   }
+
+  // The whole output after a yes whose job did not start: the terminal's own line says once that the decision is recorded.
+  it.each((['en', 'tr'] as const).flatMap(locale => (['own', 'ai'] as const).map(who => [locale, who] as const)))('a yes without a start says once that it is recorded (%s, %s)', async (locale, who) => {
+    const fake = approvals([approval('plan-1')]), person = { id: 'me', issuer: 'host', subject: 'me' }, requester = who === 'own' ? person : mcpPrincipalRef(person), real = workSurfaceLabels(locale);
+    const record = { request: { schemaVersion: 3, approvalId: 'plan-1', scopeId: 's', subject: { kind: 'run-create', runId: 'r', commandId: 'c' }, requester }, decision: { decision: 'allow', actor: person } } as unknown as ApprovalRecord;
+    const stored = { schemaVersion: 1, proposal: { status: 'pending', reason: null, approval: { approvalId: 'plan-1', expiresAt: 1 }, proposal: { scopeId: 's', runId: 'r' } }, run: null } as unknown as RunProposalResult;
+    const startWork = () => startApprovedWork(record, { inspectRunProposal: async () => stored, proposeRun: async () => { throw ErrorRegistry.createError('RUNTIME_SERVICE_BUILD_MISMATCH'); }, inspectServiceBuild: async () => 'other' }, '/unused', {}, locale);
+    const ledger = { ...fake.ledger, async decideApproval(...args: Parameters<typeof fake.ledger.decideApproval>) { return { ...await fake.ledger.decideApproval(...args), startWork }; } };
+    const view = mount({ labels: { ...labels, work: { ...work, approvalAllowed: real.approvalAllowed } }, ledger, pollMs: 60, approvalPollMs: 10_000, maxTrackedRuns: 4 });
+    await view.type('/approvals\r'); await view.card('> A-ITEM 1 plan-1', 'picker'); await view.type('\r'); await view.card('Approval: plan-1', 'card'); await view.type('y'); await until(() => /deckent\s+(?:┃\s+)?runtime\s+(?:┃\s+)?restart/u.test(view.frame()), 'outcome');
+    expect(view.frame().match(/recorded|kaydedildi/giu), view.frame()).toHaveLength(1);
+  });
 
   // Owner 373: a plan card whose yes also grants a delivery permit offers "start, ask me at each delivery"; the permit is taken out before the yes.
   it.each([['lesser', 1, false], ['limits', 2, false], ['failed withdrawal', 1, true]] as const)('a plan card with a permit has three answers (%s)', async (kind, keys, fails) => {
