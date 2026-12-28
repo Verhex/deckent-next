@@ -844,7 +844,7 @@
   "mcp.proposal.hostWarning": "Warning: the model asks to run it on the host, outside any sandbox: files, processes and the network are reachable as your user.",
   "mcp.proposal.settings": "Settings it needs (names only; you bind them in /mcp after adding): {names}",
   "mcp.proposal.reason": "Reason given: {reason}",
-  "mcp.proposal.next": "If you approve, it is added to this project's local registry untrusted; starting it and its tools are asked separately on your next message.",
+  "mcp.proposal.next": "If you approve, it is added to this project's local registry untrusted; starting it and its tools are asked separately. In the terminal the chat continues by itself after you approve.",
   "mcp.proposal.none": "none",
   "error.MCP_TOOL_UNKNOWN": "The server offers no tool named {name}.",
   "error.MCP_BUSY": "The deckent MCP server is already running as many tool calls as it allows (mcp.maxConcurrentCalls). Nothing was done; call again when one finishes.",

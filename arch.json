@@ -2266,6 +2266,7 @@
         "src/adapters/core/local-principal",
         "src/composition/core/agent-turn",
         "src/composition/core/approvals",
+        "src/composition/core/config",
         "src/composition/core/model-invocation",
         "src/composition/core/monitor",
         "src/composition/core/provider-spend",

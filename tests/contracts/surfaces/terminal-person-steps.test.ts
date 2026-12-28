@@ -31,10 +31,11 @@ it('switches with no question only to a named model that costs nothing new; a pa
   const direct = terminal([OTHER], true); await direct.say('use other-plan'); await until(() => direct.view.stdout.text.includes('This session uses other-plan'), 'the switch');
   expect(direct.view.stdout.text.replace(/[┃\s]+/gu, ' ')).toContain('The earlier model was plan-model');
   await direct.say('next'); await until(() => direct.inputs.length === 2, 'next turn'); expect(direct.inputs[1]!.reference).toEqual(OTHER.reference);
+  expect(direct.view.stdout.text).not.toContain('It is your default model');
   for (const [candidates, named, says] of [[[PAID], true, 'paid per use'], [[OTHER], false, 'The model suggests this'], [[OTHER, PAID], false, 'The model suggests this']] as const) {
     const asked = terminal(candidates, named); await asked.say('hello');
     await until(() => asked.view.stdout.frame.includes(says), says); await settle(80); asked.view.stdin.write('\r');
-    await until(() => asked.view.stdout.text.includes('The current model stays in use'), 'kept'); 
+    await until(() => asked.view.stdout.text.includes('The current model stays in use'), 'kept');
     // The model hears the refusal with the person's next message, as a note and never as the person's words.
     await asked.say('next'); await until(() => asked.sent.length === 2, 'next turn'); expect(asked.sent[1]).toMatch(/^next\n\n--- deckent session note[\s\S]*model\.use: the person kept the current model/u); expect(asked.inputs[1]!.reference).toBeUndefined();
   }
@@ -51,17 +52,97 @@ it('a turn the terminal started itself never shows in a resumed conversation as 
   expect(rows).toHaveLength(2); expect(JSON.stringify(rows)).not.toContain('session note');
 });
 
-it('an approved MCP server continues by itself in one new turn that holds no words of the person; a declined one does not', async () => {
-  for (const status of ['ok', 'denied'] as const) {
-    const sent: string[] = [];
-    const view = mountWorkline({ labels: { ...WORKLINE_TEST_LABELS, windows: SLASH_WINDOW_TEST_LABELS }, async *streamTurn(messages) {
-      sent.push(String(messages.at(-1)?.content));
-      if (sent.length === 1) yield { kind: 'tool', phase: 'finished', callId: 'c', name: 'propose_mcp_server', target: 'fx', status, durationMs: 1 };
-      yield { kind: 'text', text: `ANSWER-${sent.length}` }; yield { kind: 'done', finish: 'stop' };
-    } } as Partial<WorklineProps>);
-    open.push(view); await settle(60); view.stdin.write('add the fx server'); await settle(30); view.stdin.write('\r');
-    await until(() => view.stdout.text.includes('ANSWER-1'), 'first answer');
-    if (status === 'ok') { await until(() => sent.length === 2, 'the follow-up'); expect(sent[1]).toMatch(/^\s*--- deckent session note[\s\S]*The MCP server the person approved was added/u); }
-    await settle(300); expect(sent).toHaveLength(status === 'ok' ? 2 : 1);
+type Played = Readonly<{ steps?: readonly string[]; mcp?: string; tokens?: number; trust?: string; hang?: true; finish?: 'error' }>;
+/** A terminal with one ready model whose provider windows really open; `play` says what the service streams for each turn. */
+function connecting(play: (turn: number) => Played, options: Readonly<{ defaultSet?: true; alsoReady?: ModelPanelChoice }> = {}) {
+  const sent: string[] = [], references: (ModelPanelReference | undefined)[] = [], ready: ModelPanelChoice[] = [NOW], defaults: string[] = [];
+  const made = (kind: string): ModelPanelChoice => ({ ...row(`${kind}-model`, 'subscription'), reference: { ...NOW.reference, providerId: kind, modelId: `${kind}-model` }, group: kind });
+  const provider = { transparency: [], prepareKey: async () => ({ grant: false, lines: [] }), kindLabel: (id: string) => id, provides: (kind: string, reference: ModelPanelReference) => reference.providerId === kind,
+    inspect: async () => ({ title: 'Providers', notes: [], kinds: ['one', 'two'].map(id => ({ id, label: id, detail: '', blocked: null, keyName: null, keyStored: false, endpointEditable: false, endpointDefault: null, keyRequired: false, endpointChoices: [], models: [], modelBlocked: null })) }),
+    connect: async ({ kind }: { kind: string }) => { if (options.alsoReady) ready.push(options.alsoReady); ready.push(made(kind)); return { stored: true, title: `Connected: ${kind}`, lines: [] }; } };
+  const view = mountWorkline({ labels: { ...WORKLINE_TEST_LABELS, windows: SLASH_WINDOW_TEST_LABELS }, model: 'plan-model',
+    panels: { labels: terminalPanelLabels('en'), ports: { provider, model: { pinned: () => null, pin: () => undefined, makeDefault: async (choice: ModelPanelChoice) => { defaults.push(choice.label); return { status: 'applied', lines: ['DEFAULT-SAVED'] }; },
+      // One model is the default by itself; with two and none chosen, a new session has none.
+      inspect: async () => ({ title: 'Models', notes: [], defaultBlocked: null, choices: ready.map(choice => ({ ...choice, configured: choice.label === 'plan-model' && (options.defaultSet === true || ready.length === 1) })), ...(ready.length > 1 && !options.defaultSet ? { defaultUnset: true } : {}) }) } } },
+    async *streamTurn(messages, signal, input) {
+      sent.push(String(messages.at(-1)?.content)); references.push(input?.reference); const played = play(sent.length);
+      if (played.trust) yield { kind: 'approval', phase: 'requested', callId: `mcp-trust-${played.trust}-launch`, approvalId: 'a', revision: 1, summary: 's', preview: 'p', expiresAt: Date.now() + 60_000 };
+      for (const connection of played.steps ?? []) yield { kind: 'person-step', callId: connection, named: true, step: { operation: 'provider.connect', connection } };
+      if (played.mcp) { const card = { kind: 'approval', callId: `propose-mcp-server-${played.mcp}-proposal`, approvalId: 'p' };
+        yield { ...card, phase: 'requested', revision: 1, summary: 's', preview: 'p', expiresAt: Date.now() + 60_000 }; yield { ...card, phase: 'settled', outcome: 'allow' };
+        yield { kind: 'tool', phase: 'finished', callId: 'm', name: 'propose_mcp_server', target: '.', status: 'ok', ms: 1 }; }
+      if (played.tokens) yield { kind: 'context', promptTokens: played.tokens, windowTokens: 200_000, quality: 'measured' };
+      if (played.hang) await new Promise<void>(done => signal.addEventListener('abort', () => done(), { once: true }));
+      yield { kind: 'text', text: `ANSWER-${sent.length}` }; yield { kind: 'done', finish: played.hang ? 'cancelled' : played.finish ?? 'stop' };
+    } } as unknown as Partial<WorklineProps>);
+  open.push(view);
+  const say = async (text: string) => { await settle(60); view.stdin.write(text); await settle(30); view.stdin.write('\r'); };
+  /** The person's part of one connection: yes in its window, then the result closed. */
+  const connect = async (id: string) => { await until(() => view.stdout.frame.includes(`Connect ${id} now?`), `the window of ${id}`); await settle(80); view.stdin.write('y');
+    await until(() => view.stdout.frame.includes(`Connected: ${id}`), `${id} connected`); await settle(80); view.stdin.write('\r'); };
+  return { view, sent, references, defaults, say, connect, text: () => view.stdout.text.replace(/[┃\s]+/gu, ' ') };
+}
+
+it('a connection made in a large conversation still asks whether the new model gets a new context', async () => {
+  const turn = connecting(at => at === 1 ? { steps: ['one'], tokens: 60_000 } : {});
+  await turn.say('connect one'); await turn.connect('one');
+  await until(() => turn.view.stdout.frame.includes('one-model') && turn.view.stdout.frame.includes('Which model'), 'the context question');
+  expect(turn.sent).toHaveLength(1);
+});
+
+it('a connection result belongs to the conversation that asked: after /clear no turn starts by itself and nothing of it is told there', async () => {
+  const turn = connecting(at => at === 1 ? { steps: ['one'] } : {});
+  await turn.say('connect one'); await until(() => turn.view.stdout.frame.includes('Connect one now?'), 'the window');
+  turn.view.stdin.write('\u000f'); await settle(40); turn.view.stdin.write('/clear'); await settle(30); turn.view.stdin.write('\r'); await settle(60); turn.view.stdin.write('\u000f'); await settle(40);
+  await turn.connect('one'); await settle(500);
+  expect(turn.sent).toHaveLength(1);
+  await turn.say('hello'); await until(() => turn.sent.length === 2, 'the new conversation'); expect(turn.sent[1]).toBe('hello');
+});
+
+it('everything one message connected is told in one follow-up turn, and a failed one returns to the first model', async () => {
+  const turn = connecting(at => at === 1 ? { steps: ['one', 'two'], mcp: 'fx' } : at === 2 ? { trust: 'fx', finish: 'error' } : {});
+  await turn.say('connect one, two and fx'); await turn.connect('one'); await turn.connect('two');
+  await until(() => turn.sent.length === 2, 'the follow-up'); await settle(400); expect(turn.sent).toHaveLength(2);
+  for (const said of ['provider.connect one: connected', 'provider.connect two: connected', 'MCP server']) expect(turn.sent[1]).toContain(said);
+  expect(turn.references[1]).toMatchObject({ modelId: 'two-model' });
+  await turn.say('next'); await until(() => turn.sent.length === 3, 'the next message'); expect(turn.references[2]).toEqual(NOW.reference);
+});
+
+it('stopping the follow-up turn also returns to the earlier model', async () => {
+  const turn = connecting(at => at === 1 ? { steps: ['one'] } : at === 2 ? { hang: true } : {});
+  await turn.say('connect one'); await turn.connect('one'); await until(() => turn.sent.length === 2, 'the follow-up'); await settle(80); turn.view.stdin.write('\u0003');
+  await until(() => turn.text().includes('was stopped; this chat is back on plan-model'), 'the return'); expect(turn.defaults).toEqual([]);
+  await turn.say('next'); await until(() => turn.sent.length === 3, 'the next message'); expect(turn.references[2]).toEqual(NOW.reference);
+});
+
+it('only a model of the provider that was connected is used, not one that became ready elsewhere meanwhile', async () => {
+  const turn = connecting(at => at === 1 ? { steps: ['one'] } : {}, { alsoReady: { ...row('elsewhere', 'subscription'), reference: { ...NOW.reference, providerId: 'other', modelId: 'elsewhere' } } });
+  await turn.say('connect one'); await turn.connect('one'); await until(() => turn.sent.length === 2, 'the follow-up'); expect(turn.references[1]).toMatchObject({ modelId: 'one-model' });
+});
+
+it('with no default chosen, the new model is offered once for new sessions after it answered; a chosen default is never touched', async () => {
+  for (const [key, saved] of [['y', ['one-model']], ['\r', []]] as const) {
+    const turn = connecting(at => at === 1 ? { steps: ['one'] } : {});
+    await turn.say('connect one'); await turn.connect('one'); await until(() => turn.view.stdout.frame.includes('Use one-model for new sessions too?'), 'the question');
+    expect(turn.text()).toContain('ANSWER-2'); await settle(80); turn.view.stdin.write(key); await until(() => !turn.view.stdout.frame.includes('for new sessions too?'), 'closed'); await settle(60);
+    expect(turn.defaults).toEqual(saved); if (key === 'y') expect(turn.text()).toContain('DEFAULT-SAVED');
   }
+  const chosen = connecting(at => at === 1 ? { steps: ['one'] } : {}, { defaultSet: true });
+  await chosen.say('connect one'); await chosen.connect('one'); await until(() => chosen.text().includes('ANSWER-2'), 'the follow-up'); await settle(300);
+  expect(chosen.text()).not.toContain('for new sessions too?'); expect(chosen.defaults).toEqual([]);
+});
+
+it('an approved MCP server continues by itself in one new turn, and the screen says so when its trust question never opened', async () => {
+  for (const asked of [true, false]) {
+    const turn = connecting(at => at === 1 ? { mcp: 'fx' } : at === 2 && asked ? { trust: 'fx' } : {});
+    await turn.say('add the fx server'); await until(() => turn.text().includes('ANSWER-2'), 'the follow-up'); await settle(200);
+    // The turn holds no words of the person and never claims that a question was asked.
+    expect(turn.sent[1]).toMatch(/^\s*--- deckent session note[\s\S]*The MCP server fx the person approved was added/u); expect(turn.sent[1]).not.toContain('was just asked');
+    expect(turn.sent).toHaveLength(2); expect(turn.text().includes('The trust question for fx did not open')).toBe(!asked);
+    if (!asked) { await turn.say('next'); await until(() => turn.sent.length === 3, 'the next message'); expect(turn.sent[2]).toContain('trust question for fx did not open'); }
+  }
+  const declined = mountWorkline({ labels: { ...WORKLINE_TEST_LABELS, windows: SLASH_WINDOW_TEST_LABELS }, async *streamTurn() {
+    turns++; yield { kind: 'tool', phase: 'finished', callId: 'c', name: 'propose_mcp_server', target: '.', status: 'denied', ms: 1 }; yield { kind: 'text', text: 'DECLINED' }; yield { kind: 'done', finish: 'stop' };
+  } } as Partial<WorklineProps>); let turns = 0;
+  open.push(declined); await settle(60); declined.stdin.write('add fx'); await settle(30); declined.stdin.write('\r'); await until(() => declined.stdout.text.includes('DECLINED'), 'the answer'); await settle(300); expect(turns).toBe(1);
 });

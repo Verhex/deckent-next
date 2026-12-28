@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { afterEach, describe, expect, it } from 'vitest';
-import { clearConfigCache, productResourcePath, resolveProductLayout } from '#platform/index.js';
+import { clearConfigCache, loadConfig, productResourcePath, resolveProductLayout } from '#platform/index.js';
 import { loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
 import { openConfiguredAttemptStore } from '../support/configured-open.js';
 import { recordJob } from '../support/chat-work-records.js';
@@ -80,11 +80,14 @@ describe.skipIf(process.platform !== 'linux')('steps the model asks for, opened 
   it('connects a local model at the typed address with two answers, uses it at once, and goes back to a named model with no key at all', async () => {
     const beta = await endpoint('beta-coder', said => said.startsWith("alpha-chat'e") ? { operation: 'model.use', input: { model: 'alpha-chat' } } : { text: 'BETA-ANSWERS' });
     const alpha = await endpoint('alpha-chat', said => said.startsWith('Use my local') ? { operation: 'provider.connect', input: { connection: 'local-openai', address: beta.url } } : { text: 'ALPHA-ANSWERS' });
-    const { ui, say } = await installation('en', alpha);
+    const { ui, say, project, env } = await installation('en', alpha);
     await say(`Use my local model at ${beta.url}`); await ui.shows('y use it'); await ui.type('y'); await ui.shows('n without key'); await ui.type('n');
     await ui.shows('Enter or Esc close'); expect(beta.turns).toEqual([]); await ui.type('\r');
     // The new model itself answers next: that is the connection's test, and the person wrote nothing for it.
     await ui.shows('BETA-ANSWERS'); expect(beta.turns.at(-1)).toMatch(/^\s*--- deckent session note[\s\S]*provider\.connect local-openai: connected/u);
+    // No default was ever chosen: one question, and the yes is saved as the person's own default.
+    await ui.shows('Use beta-coder for new sessions too?'); await wait(1500); await ui.type('y');
+    await until(async () => { clearConfigCache(); return JSON.stringify((await loadConfig(project, { env }) as Record<string, unknown>)['terminal']).includes('beta-coder'); });
     await wait(1500); await say("alpha-chat'e geç"); await ui.shows('This session uses alpha-chat'); await wait(1500); await say('hello'); await ui.shows('ALPHA-ANSWERS');
     expect(alpha.turns.at(-1)).toBe('hello');
   });
@@ -116,7 +119,7 @@ describe.skipIf(process.platform !== 'linux')('steps the model asks for, opened 
     const alpha = await endpoint('alpha-chat', said => said.startsWith("Claude'u") ? { operation: 'provider.connect', input: { connection: 'claude-cli-subscription' } } : { text: 'ALPHA-ANSWERS' });
     const { ui, say } = await installation('tr', alpha, async place => { const bin = join(place.home, 'bin');
       await rename(await writeFakeAgentCli(bin, FAMILY, { answer: 'UNEXPECTED', turns: [{ when: 'claude-cli-subscription: connected', answer: 'CLAUDE-IN-USE' }] }), join(bin, 'claude')); });
-    await signIn(ui, say); await ui.shows('CLAUDE-IN-USE');
+    await signIn(ui, say); await ui.shows('CLAUDE-IN-USE'); await ui.shows('Yeni oturumlarda da');
   });
 
   it('a new model that cannot answer gives the session back to the old one, which answers the next message', async () => {

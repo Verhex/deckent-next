@@ -179,7 +179,7 @@ export function createCliHost(base: CliHostBase, serviceEntry?: string): Paramet
       const family = PROVIDER_CONNECT_KINDS.find(kind => kind.id === connection)?.connect?.protocolFamily;
       return family ? nativeCliAgent(family)?.agent.loginMethods.map(row => row.method) ?? [] : [];
     },
-    isolationRefusal: options => headlessIsolationRefusal(options), loginDir: (connection, options) => headlessLoginDir(connection, options, person(options)),
+    isolationRefusal: options => headlessIsolationRefusal(options), loginDir: (connection, options) => headlessLoginDir(connection, options, person(options), 'show'),
     login: (command, options) => loginConfiguredHeadless(command, options, async () => true, person(options)),
     endpoint: providerEndpoint, probe: async (input, signal) => { const result = await probeProviderConnection(input, signal ? { signal } : {});
       if (result.cause) await recordConfiguredProviderFailure(base.root, 'provider-probe', { code: 'PROVIDER_PROBE_REFUSED', cause: result.cause, status: result.httpStatus }); return result; },

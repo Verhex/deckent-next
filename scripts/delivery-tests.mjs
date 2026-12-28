@@ -15,7 +15,7 @@ const NEEDS_BUILD = new Set([
   ...['cancellation-delivery-process', 'dispatch-store', 'parallel-dag-capacity', 'resource-observation-process', 'run-branch', 'run-progression',
     'run-workspace-custody', 'service-shutdown-store', 'uninstall-application'].map(name => `engine/${name}`),
   'platform/config-directory-process',
-  ...['beuser-rendered-screen', 'decision-card-hidden-pty', 'doctor-human', 'model-login-cli', 'policy-vocabulary', 'setup-worker-image', 'terminal-info-windows-workline'].map(name => `surfaces/${name}`),
+  ...['beuser-rendered-screen', 'decision-card-hidden-pty', 'doctor-human', 'model-login-cli', 'person-steps-pty-process', 'policy-vocabulary', 'setup-worker-image', 'terminal-info-windows-workline'].map(name => `surfaces/${name}`),
 ].map(name => `tests/contracts/${name}.test.ts`));
 
 export function deliveryTests(files, durations) {

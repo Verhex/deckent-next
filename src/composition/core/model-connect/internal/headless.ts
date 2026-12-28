@@ -130,14 +130,17 @@ export function headlessConnectPorts(command: ModelConnectCommand, options: Conf
     },
   };
 }
-/** PV 3: the person check and the kind check of `models login`, then the Brain's own login dir (created 0700), so the `/provider` window can show it before anything starts. */
-export async function headlessLoginDir(connection: string, options: ConfigLoadOptions, witness: AuthorityWitness) {
+/** PV 3: the person check and the kind check of `models login`, then the Brain's own login dir, so the `/provider` window can show it before anything
+ * starts. `show`: a missing dir is only named; the sign-in the person then chooses creates it (0700). */
+export async function headlessLoginDir(connection: string, options: ConfigLoadOptions, witness: AuthorityWitness, use: 'create' | 'show' = 'create') {
   options = await globalConfigOptions(options);
   await assertAuthorityWitness('models.login', localPrincipalChannel() ?? (localPrincipalPeer() ? 'mcp' : undefined), witness);
   const kind = PROVIDER_CONNECT_REGISTRY.kinds.find(item => item.id === connection)
     ?? PROVIDER_CONNECT_REGISTRY.kinds.find(item => item.connect?.personOnly && item.connect.protocolFamily && nativeCliAgent(item.connect.protocolFamily)?.id === connection), family = kind?.connect?.personOnly ? kind.connect.protocolFamily : undefined;
   if (!kind?.available || !family) throw ErrorRegistry.createError('MODEL_CONNECT_NOT_CONNECTABLE');
-  return { family, ...(kind.id === connection ? {} : { canonical: kind.id }), owned: await ownedLoginDir(family, options.env ?? process.env) };
+  const planned = use === 'show' ? join(configuredHeadlessLoginRoot(options), nativeCliAgent(family)?.id ?? family) : null;
+  const missing = planned !== null && await lstat(planned).then(() => false, (error: NodeJS.ErrnoException) => error.code === 'ENOENT');
+  return { family, ...(kind.id === connection ? {} : { canonical: kind.id }), owned: missing ? planned! : await ownedLoginDir(family, options.env ?? process.env) };
 }
 /** The doctor's Brain-login rows (no spawn, nothing created): s3c each connection says whether it uses the Brain's own login dir. */
 export async function readConfiguredHeadlessLogins(section: unknown, scopeId: string, options: ConfigLoadOptions = {}) {

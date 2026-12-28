@@ -84,7 +84,7 @@ export interface ProviderPanelHost extends Pick<ModelCommandContext, 'inspectMod
 export type ModelInspectionReads = Pick<ModelCommandContext, 'inspectDeclaredModels' | 'inspectModelBinding' | 'inspectModelActivation' | 'inspectModelCatalog'>
   & Pick<ProviderPanelHost, 'inspectInvocableModels' | 'inspectSubscriptionReadiness'> & {
     inspectBrainModels?: (root: string, scopeId: string, options: ConfigLoadOptions) => Promise<Readonly<{ models: readonly import('#domain/index.js').RoleModelRow[] }>>;
-    describeTerminalChatPlan?: (root: string, options: ConfigLoadOptions, scopeId?: string) => Promise<{ reference: ModelReference | null; source: string | null }>;
+    describeTerminalChatPlan?: (root: string, options: ConfigLoadOptions, scopeId?: string) => Promise<{ reference: ModelReference | null; source: string | null; skippedDefault?: ModelReference }>;
   };
 /** PV: who besides the person may use a CLI subscription login (S10: never MCP). */
 export type ProviderDelegateClass = 'ai' | 'system';
@@ -114,6 +114,8 @@ export type ProviderWindowPort = ProviderPanelPort & { readonly subscription?: P
   readonly locale?: Locale;
   /** A connection id in the person's words. */
   kindLabel?(id: string): string;
+  /** Whether this connection is the one that provides the model. */
+  provides?(kind: string, reference: ModelReference): boolean;
   reviewStore?(ask: (question: { title: string; lines: readonly PanelLine[]; prompt: string }) => Promise<boolean>, intent?: 'selected' | 'default'): Promise<boolean>;
   /** Optional read-only preflight. A null reason confirms ready custody; a null result leaves custody unknown. */
   inspectCustody?(): Promise<Readonly<{ id: string; reason: string | null }> | null>;

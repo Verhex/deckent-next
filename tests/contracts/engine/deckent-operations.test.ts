@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { agentSessionSnapshot, AI_PROPOSAL_TOOL_SPECS, DECKENT_OPERATIONS, DECKENT_ROW_FIELDS, deckentRow, waitingApproval, deckentResultText, deckentToolSpec, planDeckentCall, type DeckentOperationId, renderAgentTurnSystemPrompt, FIRST_RUN_TOOL_NAMES, SESSION_STATE_TOOL_SPEC } from '#engine/index.js';
-import { addressRefusal, DECKENT_STEPS, deckentTurnToolSpec, namesStep, planDeckentStep, resolveModelStep, typedWords, type DeckentStepId } from '#engine/index.js';
+import { addressRefusal, addressTyped, DECKENT_STEPS, deckentTurnToolSpec, namesStep, planDeckentStep, resolveModelStep, typedWords, type DeckentStepId } from '#engine/index.js';
 import { agentToolSpecSchema, type AgentToolSpec } from '#domain/index.js';
 import { SCRATCH_TOOL_SPECS } from '#adapters/index.js';
 import { PACKAGE_VERSION, resolveProductLayout } from '#platform/index.js';
@@ -146,11 +146,10 @@ describe('steps the model asks the person\'s terminal to open', () => {
   });
   it('switches without a card only to the one ready model whose names the person typed', () => {
     const model = (providerId: string, modelId: string, ready = true) => ({ reference: { providerId, providerVersion: 1, modelId, modelVersion: 1 }, nativeId: modelId, ready, problem: ready ? null : 'X' });
-    const all = [model('claude-cli', 'claude-opus-5-6'), model('claude-cli', 'claude-sonnet-5-6'), model('anthropic', 'claude-opus-5-6'), model('codex-chatgpt', 'gpt-6-astra'), model('local', 'qwen', false)];
+    const all = [model('claude-cli', 'claude-opus-5-6'), model('claude-cli', 'claude-sonnet-5-6'), model('anthropic', 'claude-fable-5-2'), model('codex-chatgpt', 'gpt-6-astra'), model('local', 'qwen', false)];
     const pick = (input: object, words: string) => { const found = resolveModelStep(input, all, words); return 'refused' in found ? found.refused : [found.candidates.length, found.named]; };
     expect(pick({ connection: 'codex-chatgpt' }, 'Codex\'e geç')).toEqual([1, true]);
     expect(pick({ model: 'claude-opus-5-6', connection: 'claude-cli' }, 'Opus 5.6 kullan')).toEqual([1, true]);
-    expect(pick({ model: 'claude-opus-5-6' }, 'Opus 5.6 kullan'), 'two connections: one choice').toEqual([2, false]);
     expect(pick({ connection: 'codex-chatgpt' }, 'Codex ile devam edelim')).toEqual([1, false]);
     expect(pick({ connection: 'codex-chatgpt' }, 'Opus 5.6 kullan'), 'another model than the one named').toEqual([1, false]);
     expect(pick({ connection: 'codex-chatgpt' }, 'bunu kullan')).toEqual([1, false]);
@@ -161,6 +160,22 @@ describe('steps the model asks the person\'s terminal to open', () => {
       expect([words, pick({ connection: 'claude-cli', model: 'claude-opus-5-6' }, words)]).toEqual([words, [1, false]]);
     expect(pick({ connection: 'codex-chatgpt' }, 'Codex\'e geçme')).toEqual([1, false]);
     expect(pick({ model: 'qwen' }, 'qwen kullan')).toContain('model-not-ready'); expect(pick({ model: 'nope' }, 'nope kullan')).toContain('model-not-found');
+  });
+  it('lets the person\'s words choose between models, never the model: several fits mean their default or a question', () => {
+    const model = (providerId: string, modelId: string) => ({ reference: { providerId, providerVersion: 1, modelId, modelVersion: 1 }, nativeId: modelId, ready: true, problem: null });
+    const opus = model('claude-cli', 'claude-opus-5-6'), sonnet = model('claude-cli', 'claude-sonnet-5-6'), paid = model('anthropic', 'claude-opus-5-6'), other = model('codex-chatgpt', 'gpt-6-astra');
+    const pick = (input: object, words: string, chosen?: typeof opus) => { const found = resolveModelStep(input, [opus, sonnet, paid, other], words, chosen?.reference); return 'refused' in found ? found.refused : { models: found.candidates, named: found.named }; };
+    // The model picked Opus; the person only said Claude.
+    expect(pick({ connection: 'claude-cli', model: 'claude-opus-5-6' }, 'claude kullan')).toEqual({ models: [opus, sonnet, paid], named: false });
+    expect(pick({ connection: 'claude-cli', model: 'claude-opus-5-6' }, 'claude kullan', sonnet)).toEqual({ models: [sonnet], named: true });
+    expect(pick({ connection: 'claude-cli' }, 'claude kullan', other)).toEqual({ models: [opus, sonnet, paid], named: false });
+    for (const input of [{ model: 'claude-opus-5-6' }, { model: 'claude-opus-5-6', connection: 'anthropic' }]) expect(pick(input, 'Opus 5.6 kullan')).toEqual({ models: [opus, paid], named: false });
+    expect(pick({ connection: 'claude-cli' }, 'Sonnet kullan')).toEqual({ models: [sonnet], named: true });
+    expect(pick({ connection: 'claude-cli' }, 'claude kullansam mı?', sonnet)).toEqual({ models: [opus, sonnet], named: false });
+  });
+  it('counts an address as the person\'s own only with the path and the protocol they typed', () => {
+    for (const [address, words] of [['http://localhost:1234/v1', 'kullan: http://localhost:1234/v1/'], ['http://localhost:1234', 'use localhost:1234.'], ['https://llm.example/v1', 'use llm.example/v1'], ['localhost:1234', 'use localhost:1234']] as const) expect(addressTyped(address, words), address).toBe(true);
+    for (const [address, words] of [['http://localhost:1234/v1', 'use localhost:1234'], ['https://llm.example/other', 'use https://llm.example/v1'], ['http://llm.example/v1', 'use https://llm.example/v1'], ['http://llm.example/v1', 'use llm.example/v1']] as const) expect(addressTyped(address, words), address).toBe(false);
   });
   it('takes an address only when the person typed it, and never one with a credential', () => {
     for (const words of ['yerel modelimi kullan: http://localhost:1234/v1', 'use my model at localhost:1234.']) expect(addressRefusal('http://localhost:1234/v1', words), words).toBeNull();

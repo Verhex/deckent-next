@@ -213,7 +213,8 @@ export function modelPanelSource(root: string, scopeId: string, host: Host, opti
         // Walk A4: with no chat model chosen, the window says how to choose one, before the optional Brain suggestion.
         if (!choices.some(choice => choice.configured)) notes.push(t('tui.model.chatChoose', {}, locale));
         if (planners.length) notes.push(t('tui.model.brain.suggest', { models: planners.map(choice => choice.label).join(', ') }, locale));
-        return { title, choices, subscriptionChecked: true, fixTitle: t('tui.model.reconcile.title', {}, locale), fixApply: t('cli.init.policyModes.cardApply', {}, locale), fixKeep: t('tui.model.reconcile.keep', {}, locale), notes: [...notes, ...(note ? [note] : [])], defaultBlocked: defaultBlocked() };
+        return { title, choices, subscriptionChecked: true, fixTitle: t('tui.model.reconcile.title', {}, locale), fixApply: t('cli.init.policyModes.cardApply', {}, locale), fixKeep: t('tui.model.reconcile.keep', {}, locale), notes: [...notes, ...(note ? [note] : [])], defaultBlocked: defaultBlocked(),
+          ...(plan && !plan.reference && !plan.skippedDefault ? { defaultUnset: true as const } : {}) };
       } finally { opening?.dispose(); }
     },
     // "Also make default" (T4-B D1, Jev d84b248d): the user's `terminal.defaultModel` through the governed `/config` writer on the user (global)

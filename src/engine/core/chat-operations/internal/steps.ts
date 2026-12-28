@@ -66,15 +66,34 @@ function ordersSwitch(words: string, target: ReadonlySet<string>): boolean {
   const named = rest.filter(names), other = rest.filter(word => !names(word));
   return rest.length < typed.length && named.some(word => word.length >= 3 && /\p{L}/u.test(word)) && other.every(word => RULES.order.fillers.includes(word) || RULES.order.suffixes.includes(word));
 }
-/** The ready models a `model.use` input means, and whether the person plainly ordered the switch to the only one. */
-export function resolveModelStep(input: { readonly model?: string | undefined; readonly connection?: string | undefined }, models: readonly Candidate[], words: string):
+/**
+ * The ready models a `model.use` input means, and whether the person plainly ordered the switch to the only one. When the order fits several
+ * ready models ("use claude"), the model's own pick among them never counts: the person's chosen default is meant if it is one of them,
+ * otherwise the person is asked.
+ */
+export function resolveModelStep(input: { readonly model?: string | undefined; readonly connection?: string | undefined }, models: readonly Candidate[], words: string, chosen: ModelReference | null = null):
   { readonly candidates: readonly Candidate[]; readonly named: boolean } | { readonly refused: string } {
   const same = (left: string, right: string) => left.toLowerCase() === right.toLowerCase();
   const matches = models.filter(model => (input.connection === undefined || same(model.reference.providerId, input.connection)) && (input.model === undefined || same(model.nativeId, input.model) || same(model.reference.modelId, input.model)));
   if (!matches.length) return { refused: 'error=model-not-found; use the names models.list gives; provider.connect connects a new provider' };
   const candidates = matches.filter(model => model.ready);
   if (!candidates.length) return { refused: `error=model-not-ready (${matches[0]!.problem ?? 'unknown'}); provider.connect may repair its connection` };
-  return { candidates, named: candidates.length === 1 && ordersSwitch(words, new Set(nameTokens(candidates[0]!))) };
+  const ordered = models.filter(model => model.ready && ordersSwitch(words, new Set(nameTokens(model))));
+  if (!ordered.some(model => candidates.includes(model))) return { candidates, named: false };
+  const exact = (model: Candidate) => chosen !== null && (['providerId', 'providerVersion', 'modelId', 'modelVersion'] as const).every(key => model.reference[key] === chosen[key]);
+  const meant = ordered.length === 1 ? ordered[0] : ordered.find(exact);
+  return meant ? { candidates: [meant], named: true } : { candidates: ordered, named: false };
+}
+/** Whether the person typed this very address: its path and its protocol too. Without a typed protocol only this machine means http. */
+export function addressTyped(address: string, words: string): boolean {
+  const whole = (value: string) => {
+    const bare = value.replace(/[.!?]+$/u, ''), url = URL.parse(/^https?:\/\//iu.test(bare) ? bare : `http://${bare}`);
+    if (!url?.host) return null;
+    const local = /^(?:localhost|127(?:\.\d+){3}|\[::1\])$/u.test(url.hostname), scheme = /^https?:/iu.test(bare) ? url.protocol : local ? 'http:' : 'https:';
+    return `${scheme}//${url.host}${url.pathname.replace(/\/+$/u, '')}`;
+  };
+  const wanted = whole(address);
+  return wanted !== null && words.split(/[\s"'`<>(){},;]+/u).some(word => word !== '' && whole(word) === wanted);
 }
 /** An address may only be one the person typed in this message, and never one that carries a credential. */
 export function addressRefusal(address: string, words: string): string | null {

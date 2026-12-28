@@ -231,7 +231,9 @@ describe.skipIf(process.platform !== 'linux')('steps the model asks the person\'
     const connect = await step(f, 'Claude\'u bağla', 'provider.connect', { connection: 'claude-cli-subscription' });
     expect(steps(connect.events), connect.text).toEqual([{ kind: 'person-step', callId: 'call_1', named: true, step: { operation: 'provider.connect', connection: 'claude-cli-subscription' } }]);
     expect(connect.text).toContain('Not done yet'); expect(connect.card).toBe(false);
-    expect(steps((await step(f, 'yerel modelimi bağla localhost:1234', 'provider.connect', { connection: 'local-openai', address: 'http://localhost:1234/v1' })).events)).toMatchObject([{ named: true, step: { address: 'http://localhost:1234/v1' } }]);
+    expect(steps((await step(f, 'yerel modelimi bağla localhost:1234', 'provider.connect', { connection: 'local-openai', address: 'http://localhost:1234' })).events)).toMatchObject([{ named: true, step: { address: 'http://localhost:1234' } }]);
+    // A path the person did not type is shown on a card first.
+    expect(steps((await step(f, 'yerel modelimi bağla localhost:1234', 'provider.connect', { connection: 'local-openai', address: 'http://localhost:1234/x' })).events)).toMatchObject([{ named: false, step: { address: 'http://localhost:1234/x' } }]);
     expect(steps((await step(f, 'Şu işi iptal et', 'jobs.cancel', { run: '5a5a5a5a' })).events)).toMatchObject([{ named: true, step: { operation: 'jobs.cancel', runId: READY } }]);
     expect(steps((await step(f, 'işi beklet', 'jobs.hold')).events)).toMatchObject([{ named: true, step: { operation: 'jobs.hold', runId: null } }]);
     expect(steps((await step(f, 'change the permission mode', 'mode.change')).events)).toMatchObject([{ named: true, step: { operation: 'mode.change' } }]);

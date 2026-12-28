@@ -1,4 +1,4 @@
-import { addressRefusal, agentToolResult, atLeast, DECKENT_OPERATION_LIMITS as BOUNDS, DECKENT_STEP_LIMIT, DECKENT_TOOL_NAME, DeckentOperationAccess, deckentResultText, deckentRow, deckentTurnToolSpec, isDeckentOperation, isDeckentStep, namesStep, needsOutcomeDecision, planDeckentStep, resolveModelStep, type DeckentStepId, planDeckentCall, waitingApproval,
+import { addressRefusal, addressTyped, agentToolResult, atLeast, DECKENT_OPERATION_LIMITS as BOUNDS, DECKENT_STEP_LIMIT, DECKENT_TOOL_NAME, DeckentOperationAccess, deckentResultText, deckentRow, deckentTurnToolSpec, isDeckentOperation, isDeckentStep, namesStep, needsOutcomeDecision, planDeckentStep, resolveModelStep, type DeckentStepId, planDeckentCall, waitingApproval,
   type DeckentOperationId, type DeckentOperationInput, type DeckentOperationResult, type DeckentJobRow, type RunView } from '#engine/index.js';
 import { localIntegrityKeyAbsent, openReadOnlyApprovalStore, PROVIDER_CONNECT_LISTED, withMcpPrincipal } from '#adapters/index.js';
 import { PERSON_STEP_MODELS, type PersonStep } from '#domain/index.js';
@@ -7,6 +7,7 @@ import type { CreateChatOperations } from '#composition/core/agent-turn/index.js
 import { configuredApproval } from '#composition/core/approvals/index.js';
 import { inspectConfiguredInvocableModels, loadPeerInvocationContext } from '#composition/core/model-invocation/index.js';
 import { inspectPeerConfiguredProviderSpendAccount } from '#composition/core/provider-spend/index.js';
+import { configuredTerminalModel } from '#composition/core/config/index.js';
 import { queryFailure } from '#composition/core/query-errors/index.js';
 import { readConfiguredDeliveryRuns } from '#composition/core/runs/index.js';
 import { asPerson, jobTitle, personJobReads, type JobDelivery } from './person-reads.js';
@@ -153,7 +154,7 @@ export const bindChatOperations = (checkInstallation?: InstallationCheck): Creat
     let request: PersonStep, named = namesStep(id, steps.words);
     if (call.operation === 'model.use') {
       const { models } = await asPerson(() => inspectConfiguredInvocableModels(projectRoot, scopeId, options));
-      const found = resolveModelStep(call.input, models.filter(model => access.visibleModel(model.reference)).map(model => ({ reference: model.reference, nativeId: model.nativeId, ready: model.availability.invocable, problem: model.availability.reason?.code ?? null })), steps.words);
+      const found = resolveModelStep(call.input, models.filter(model => access.visibleModel(model.reference)).map(model => ({ reference: model.reference, nativeId: model.nativeId, ready: model.availability.invocable, problem: model.availability.reason?.code ?? null })), steps.words, (await asPerson(() => configuredTerminalModel(projectRoot, options)))?.reference ?? null);
       if ('refused' in found) throw new Unseen(found.refused);
       named = found.named; request = { operation: call.operation, candidates: found.candidates.slice(0, PERSON_STEP_MODELS).map(model => model.reference) };
     } else if (call.operation === 'provider.connect') {
@@ -162,6 +163,7 @@ export const bindChatOperations = (checkInstallation?: InstallationCheck): Creat
       if (address !== undefined && !kind.endpoint.editable) throw new Unseen('error=this connection has a fixed address; leave address out');
       const refusal = address === undefined ? null : addressRefusal(address, steps.words);
       if (refusal) throw new Unseen(`${refusal}; nothing was opened`);
+      if (address !== undefined && !addressTyped(address, steps.words)) named = false; // the card then shows the address as the model wrote it
       request = { operation: call.operation, connection, ...(address === undefined ? {} : { address }) };
     } else if (call.operation === 'mode.change') request = { operation: call.operation };
     else {

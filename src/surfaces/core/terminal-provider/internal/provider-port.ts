@@ -75,6 +75,8 @@ const PULL = 'pull:available';
 /** R1a: "connect all" names what a subscription offers, never priced (API) models. */
 const pullLabel = (kind: ProviderConnectKindView | undefined, locale: Locale) => kind?.billing === 'subscription' ? t('tui.provider.pull.subscription', {}, locale) : t('tui.provider.pull', {}, locale);
 const SEED = 'seed:', DECLARED = 'ref:', LEGACY = 'legacy:';
+/** A model's provider is the connection's catalog provider, or the connection id plus an address digest. */
+const providesModel = (kind: Pick<ProviderConnectKindView, 'id' | 'catalogProviderId'>, providerId: string) => providerId === kind.catalogProviderId || new RegExp(`^${kind.id}-[0-9a-f]{32}$`, 'u').test(providerId);
 const referenceKey = (reference: ModelReference) => `${reference.providerId}@${reference.providerVersion}/${reference.modelId}@${reference.modelVersion}`;
 /**
  * The terminal `/provider` window's port (T4 PROVIDER-CONNECT). It lists the kinds the host's adapter data names, the key name each is kept
@@ -250,6 +252,7 @@ export function providerPanelPort(root: string, scopeId: string, host: Host & { 
         { label: t('tui.provider.field.storage', {}, locale), text: custodyText(backend, locale), tone: 'muted' as const }] };
     } } : {}),
     kindLabel: id => kindLabel(kindOf(id), id, locale),
+    provides: (id, reference) => providesModel(kindOf(id) ?? { id }, reference.providerId),
     async inspect(progress, signal) {
       const checking = t('tui.model.checking', {}, locale), title = t('tui.panel.provider.title', {}, locale);
       const checkingRows: ProviderPanelKind[] = connect.kinds.filter(kind => kind.headlessLogin || (kind.presentation !== 'hidden' && kind.presentation !== 'beta')).map(kind => ({
@@ -324,7 +327,7 @@ export function providerPanelPort(root: string, scopeId: string, host: Host & { 
         const kinds: ProviderPanelKind[] = await Promise.all(connect.kinds.filter(kind => kind.headlessLogin || (kind.presentation !== 'hidden' && kind.presentation !== 'beta')).map(async kind => {
           const keyName = kind.secretName, stored = keyName !== null && names !== null && names.includes(keyName), using = keyName ? named.filter(ref => ref === keyName).length : 0;
           // A keyless server's models are this kind's own (its seed provider, or the kind id plus the address digest): "connected", never "not connected".
-          const linked = kind.keyRequired ? 0 : (reading?.models ?? []).filter(model => model.reference.providerId === kind.catalogProviderId || new RegExp(`^${kind.id}-[0-9a-f]{32}$`, 'u').test(model.reference.providerId)).length;
+          const linked = kind.keyRequired ? 0 : (reading?.models ?? []).filter(model => providesModel(kind, model.reference.providerId)).length;
           // R8e: the count is the channel's active catalog models; the notes below mark the others "Off" from the same rows.
           const active = catalogView?.channels.find(row => row.access === 'allowed' && row.channelId === (kind.catalogProviderId ?? kind.id)), on = active && active.access === 'allowed' ? active.models.filter(model => model.activation?.state === 'active').length : 0;
           const stateDetail = !kind.available ? '' : keyName === null ? (on ? t('tui.provider.state.models', { count: on }, locale) : '-') : !kind.keyRequired && (linked || names === null) ? (linked ? t('tui.provider.state.models', { count: linked }, locale) : t('tui.provider.state.notConnected', {}, locale)) : names === null ? t('tui.provider.state.unknown', { name: keyName }, locale) // AYSE-R2-05: a keyless server never shows the key store

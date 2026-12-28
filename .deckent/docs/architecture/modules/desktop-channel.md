@@ -4,7 +4,7 @@ The Desktop channel and Desktop inspection protocol packages (moved from ARCHITE
 during the S1 Desktop integration with main, 2026-12-17, to keep ARCHITECTURE.md within its line budget).
 Source: ARCHITECTURE.md as merged on `desktop/s1-l` @7de5dfcae with main @30bfaeb48; updated for the optional cancellation status read.
 
-- **v36 (steps the model asks the person's terminal to open, owner 379).** Lifecycle window [36, 35, 34, 33, 32]. `chatTurn` gains `personSteps: true`, sent only by a client
+- **v36 (steps the model asks the person's terminal to open, owner 379).** Lifecycle window [36, 35]: the last published release (beta.2.3) speaks v35. `chatTurn` gains `personSteps: true`, sent only by a client
   that opens windows and cards for the person after the turn, and the stream gains `person-step` (`callId`, `named`, `step`). A step is a request, never an authority: the
   service checks both actors' grants and that the person typed something for this turn; `named: false` means the person's own message did not name the step, and the client says
   so and asks first. The step carries references, a connection id, an address the person typed or a Run id, never a secret or an answer. Desktop does not send the flag, so its

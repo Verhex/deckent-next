@@ -689,7 +689,7 @@ refresh, usage and dogfood closure remain open.
   wire field: a v18 frame never carries `tool.finished.trackedChanges` (the released parser rejects it); the typed field waits for the v19
   bundle (with `chatTurn.language`), and until then the warning reaches every client as result text (see FA-TRACKED-WARN).
 - **v36 (steps the model asks the person's terminal to open), v35 (the caller's global folder), v34 (Desktop inspection) and v33 (the Desktop channel).** Full text: [desktop-channel.md](.deckent/docs/architecture/modules/desktop-channel.md).
-  v36 has lifecycle window [36, 35, 34, 33, 32], down to the last published release (`RUNTIME_SERVICE_LAST_PUBLISHED`): only `describeService` and authorized `shutdownService` admit the older versions, and ordinary requests never downgrade. A v35 request that can write
+  v36 has lifecycle window [36, 35], down to the last published release (`RUNTIME_SERVICE_LAST_PUBLISHED`): only `describeService` and authorized `shutdownService` admit v35, and ordinary requests never downgrade. A v35 request that can write
   global settings or secrets (`engine/core/runtime/internal/global-folder.ts` classifies every operation) carries the caller's global folder; a service on another one refuses it before anything is written.
   v33 (window [33, 32]) answers a well-formed envelope of another version with `RUNTIME_SERVICE_VERSION_UNSUPPORTED` in the caller's version and closes malformed ones.
   `channel: 'desktop'` is a label, not an actor: requests run as the person's host actor, under a closed 19-operation allow list

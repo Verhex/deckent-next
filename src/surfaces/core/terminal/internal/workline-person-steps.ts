@@ -8,8 +8,11 @@ import { systemSummaryEntry, type LocalExecution } from '#surfaces/core/terminal
 import type { WorkLedgerEntry } from '#surfaces/core/terminal-ledger/index.js';
 
 export type StepRequest = Readonly<{ named: boolean; step: PersonStep }>;
-/** The one turn the terminal starts itself after a step: what happened as a fact (English, model-facing), and the model to return to if that turn fails. */
-export type StepFollowUp = Readonly<{ fact: string; previous?: ModelPanelChoice }>;
+/**
+ * The one turn the terminal starts itself after a message's steps: everything they connected as facts (English, model-facing), the model that turn
+ * runs on when a connection changed it (`using`) and the one to return to if it does not answer. `mcp`: the MCP servers that were added.
+ */
+export type StepFollowUp = Readonly<{ facts: readonly string[]; using?: ModelPanelChoice; previous?: ModelPanelChoice; mcp?: readonly string[] }>;
 type Ports = Readonly<{
   locale: Locale; hints: string; labels: PanelLabels | undefined; model: ModelPanelPort | undefined; provider: ProviderWindowPort | undefined;
   push(entries: readonly WorkLedgerEntry[]): void;
@@ -17,17 +20,18 @@ type Ports = Readonly<{
   /** A y/N card with nothing chosen beforehand; only `y` is yes. */ confirm(question: Readonly<{ title: string; lines: readonly Readonly<{ label: string; text: string }>[]; prompt: string }>, signal: AbortSignal): Promise<boolean>;
   openProvider(focus: Readonly<{ kind: string; address?: string }>, execution: LocalExecution): Promise<boolean>; openMode(execution: LocalExecution): Promise<boolean>;
   job(action: 'cancel' | 'hold' | 'resume', runId: string | null, execution: LocalExecution): Promise<void>;
+  openApproval(approvalId: string, execution: LocalExecution): Promise<void>;
   /** A fact for the model with the person's next message. */ note(fact: string): void;
-  followUp(next: StepFollowUp): void;
 }>;
 const KEEP = ':keep';
 
 /**
  * Owner 379: opens what the model asked for in the turn that just ended, one after another, through the windows and cards that already exist. The
  * person decides in each; the model hears only a fact afterwards. A step the person's own message did not name says that the model suggests it and
- * starts from "no". Nothing here reads what a window held: a connection's outcome is the difference in usable models before and after it.
+ * starts from "no". Nothing here reads what a window held: a connection's outcome is the difference in that provider's usable models before and
+ * after it. Returns what the terminal's own next turn is about, or null.
  */
-export async function runPersonSteps(requests: readonly StepRequest[], execution: LocalExecution, ports: Ports): Promise<void> {
+export async function runPersonSteps(requests: readonly StepRequest[], execution: LocalExecution, ports: Ports): Promise<StepFollowUp | null> {
   const { locale, push } = ports;
   const tell = (text: string, level: 'info' | 'warning' = 'info') => push([systemSummaryEntry(text, level)]);
   const choices = async () => (await ports.model?.inspect())?.choices ?? [];
@@ -36,9 +40,13 @@ export async function runPersonSteps(requests: readonly StepRequest[], execution
   const costs = (choice: ModelPanelChoice) => (choice.billing ?? 'metered') === 'metered';
   const suggested = (what: string, lines: readonly string[] = []) => ports.confirm({ title: what, lines: [{ label: '', text: t('terminal.step.suggested', {}, locale) }, ...lines.map(text => ({ label: '', text }))], prompt: t('terminal.step.keys', {}, locale) }, execution.signal);
 
+  // Measured once, before any step pins a model: a pin forgets the measurement, and the question about a large conversation must survive it.
+  let large = ports.model?.largeContext?.() ?? null;
+  const connected: string[] = []; let using: ModelPanelChoice | null = null, previous: ModelPanelChoice | undefined, stayed: ModelPanelChoice | undefined;
+
   /** Switches the session, asking when it is not certain, is paid per use, or the conversation is large. */
   async function use(offered: readonly ModelPanelChoice[], all: readonly ModelPanelChoice[], named: boolean): Promise<ModelPanelChoice | null> {
-    const model = ports.model!, now = current(all), only = offered.length === 1 ? offered[0]! : null, large = model.largeContext?.() ?? null;
+    const model = ports.model!, now = current(all), only = offered.length === 1 ? offered[0]! : null;
     if (only && only === now) { tell(t('terminal.step.already', { model: name(only) }, locale)); return only; }
     let choice = only, fresh = false;
     const paid = offered.some(costs), cost = paid ? [t('terminal.step.costs', {}, locale)] : [];
@@ -57,7 +65,8 @@ export async function runPersonSteps(requests: readonly StepRequest[], execution
     if (!choice || execution.signal.aborted) { tell(t('terminal.step.modelKept', {}, locale)); return null; }
     const notices = await pinSessionModel(model, ports.provider, choice, fresh, ports.labels!.model, () => !execution.signal.aborted);
     if (!notices) return null;
-    push(notices.map((item, index) => ({ ...systemSummaryEntry(index === 0 && now && now !== choice ? `${item.text} ${t('terminal.step.back', { model: now.label }, locale)}` : item.text, item.level), ...(item.identity ? { identity: item.identity } : {}) })));
+    if (fresh) large = null;
+    push(notices.map((item, index) => ({ ...systemSummaryEntry(index === 0 && now && now !== choice ? [item.text, ...(choice.configured ? [t('terminal.step.isDefault', {}, locale)] : []), t('terminal.step.back', { model: now.label }, locale)].join(' ') : item.text, item.level), ...(item.identity ? { identity: item.identity } : {}) })));
     return choice;
   }
 
@@ -68,26 +77,27 @@ export async function runPersonSteps(requests: readonly StepRequest[], execution
     const before = await choices(), ready = new Set(before.filter(usable).map(choice => referenceId(choice.reference))), pinned = ports.model.pinned(), was = current(before);
     if (!await ports.openProvider({ kind: step.connection, ...(step.address ? { address: step.address } : {}) }, execution)) { tell(t('terminal.step.unavailable', {}, locale), 'warning'); return; }
     if (execution.signal.aborted) return;
-    const after = await choices(), added = after.filter(choice => usable(choice) && !ready.has(referenceId(choice.reference)));
+    const after = await choices(), added = after.filter(choice => usable(choice) && !ready.has(referenceId(choice.reference)) && (ports.provider!.provides?.(step.connection, choice.reference) ?? true));
     const now = ports.model.pinned(), chosen = now && (!pinned || referenceId(now) !== referenceId(pinned)) ? after.find(choice => referenceId(choice.reference) === referenceId(now)) ?? null : null;
     if (!added.length && !chosen) { tell(t('terminal.step.nothingConnected', { connection }, locale)); ports.note(`provider.connect ${step.connection}: the window was closed and no new model became usable`); return; }
     // With one connected model the default is implied; a second connection makes it ambiguous. So the session names the model it was using.
     if (!pinned && was && !chosen) ports.model.pin(was);
     // The window itself may already have switched the session; the person is never asked twice.
-    const using = chosen ?? await use(added, after, true);
-    if (!using) { ports.note(`provider.connect ${step.connection}: connected; the person kept the current model`); return; }
-    ports.followUp({ fact: `provider.connect ${step.connection}: connected, and this answer already runs on ${using.label}. Say in one short sentence that it is connected and in use now, then continue what the person wanted, if anything was left`, ...(was ? { previous: was } : {}) });
+    const next = chosen ?? await use(added, after, true);
+    if (!next) { stayed = was; ports.note(`provider.connect ${step.connection}: connected; the person kept the current model`); return; }
+    if (!using) previous = was;
+    using = next; connected.push(`provider.connect ${step.connection}: connected`);
   }
 
   for (const { named, step } of requests) {
-    if (execution.signal.aborted) return;
+    if (execution.signal.aborted) break;
     try {
       if (step.operation === 'provider.connect') await connect(step, named);
       else if (step.operation === 'model.use') {
         if (!ports.model) { tell(t('terminal.step.unavailable', {}, locale), 'warning'); continue; }
         const all = await choices(), wanted = new Set(step.candidates.map(referenceId)), offered = all.filter(choice => usable(choice) && wanted.has(referenceId(choice.reference)));
         if (!offered.length) tell(t('terminal.step.modelGone', {}, locale), 'warning');
-        else if (!await use(offered, all, named)) ports.note('model.use: the person kept the current model');
+        else { const next = await use(offered, all, named); if (!next) ports.note('model.use: the person kept the current model'); else if (using) using = next; }
       } else if (step.operation === 'mode.change') {
         if (!named && !await suggested(t('terminal.step.modeTitle', {}, locale))) ports.note('mode.change: the person closed it');
         else if (!await ports.openMode(execution)) tell(t('terminal.step.unavailable', {}, locale), 'warning');
@@ -100,4 +110,25 @@ export async function runPersonSteps(requests: readonly StepRequest[], execution
       }
     } catch (error) { tell(t('terminal.step.failed', { reason: (error as { message?: string } | null)?.message ?? String(error) }, locale), 'warning'); ports.note(`${step.operation}: failed, nothing changed`); }
   }
+  if (using && !execution.signal.aborted) return { using, ...(previous ? { previous } : {}),
+    facts: [...connected, `This answer already runs on ${using.label}. Say in one short sentence that it is connected and in use now, then continue what the person wanted, if anything was left`] };
+  for (const fact of connected) ports.note(fact);
+  if (stayed && !execution.signal.aborted) await offerSessionDefault(stayed, execution, ports);
+  return null;
+}
+
+/**
+ * After a connection, when the person never chose a default model: one question whether new sessions use this one too, saved through `/model`'s own
+ * governed write. An existing default (the person's or the project's) is never asked about and never changes.
+ */
+export async function offerSessionDefault(choice: ModelPanelChoice, execution: LocalExecution, ports: Pick<Ports, 'locale' | 'model' | 'confirm' | 'push' | 'openApproval'>): Promise<void> {
+  const { model, locale } = ports, view = await model?.inspect().catch(() => null);
+  if (!model?.makeDefault || !view?.defaultUnset || view.defaultBlocked || execution.signal.aborted) return;
+  const tell = (text: string, level: 'info' | 'warning') => ports.push([systemSummaryEntry(text, level)]);
+  if (!await ports.confirm({ title: t('terminal.step.defaultTitle', { model: choice.label }, locale), lines: [{ label: '', text: t('terminal.step.defaultWhy', {}, locale) }], prompt: t('terminal.step.keys', {}, locale) }, execution.signal)) return;
+  try {
+    const outcome = await model.makeDefault(choice);
+    tell(outcome.lines.join('\n'), outcome.status === 'applied' ? 'info' : 'warning');
+    if (outcome.status === 'approval-pending' && outcome.approvalId) await ports.openApproval(outcome.approvalId, execution);
+  } catch (error) { tell(t('terminal.step.failed', { reason: (error as { message?: string } | null)?.message ?? String(error) }, locale), 'warning'); }
 }
