@@ -341,7 +341,8 @@ export function ProviderPanel({ port, labels, push, openApproval, onError, onClo
     if (target.endpointEditable) setStep({ kind: 'endpoint', target }); else beginConnection(target, null);
   };
   const body = [...(view.kinds.length ? [] : [{ spans: [span(words.empty, { role: 'muted' as const })] }]),
-    ...view.notes.map(note => ({ spans: [span(note, { role: 'warning' as const })] })),
+    // The notes speak of every connection, so they stay with the list: inside one provider they would only hold its actions back.
+    ...(state.trail.length ? [] : view.notes).map(note => ({ spans: [span(note, { role: 'warning' as const })] })),
     // K6: a key-only kind says so in the window body too (a narrow terminal may cut the row's detail).
     ...view.kinds.filter(kind => kind.pendingNote).map(kind => ({ spans: [span(`${kind.label}: `, { bold: true }), span(kind.pendingNote!, { role: 'muted' as const })] }))];
   const apiOnly = step.kind === 'api-list';

@@ -41,6 +41,16 @@ describe('connecting a provider without dead ends', () => {
     expect(requests).toEqual([]);
   }, 60_000);
 
+  it("the notes about connected models stay with the list and never hold back an action of one provider", async () => {
+    const { port } = providerPort(), notes = Array.from({ length: 12 }, (_, index) => `NOTE ${index}`);
+    const view = mount(panel('provider', { provider: { ...port, inspect: async () => ({ ...KINDS, notes }) } }).element, 100, 30);
+    await until(() => view.frame().includes('NOTE 0'), 'the notes of the list');
+    await view.press(`${DOWN}${ENTER}`, 80);
+    expect(view.frame()).not.toContain('NOTE 0');
+    await view.press(ENTER, 80);
+    await until(() => view.frame().includes('A new address…'), 'one Enter opens the address list');
+  }, 60_000);
+
   const signInPort = (loginProgram?: () => Promise<{ name: string; problem: Error | null }>) => {
     const logins: string[] = [], kind = { ...KINDS.kinds[0]!, id: 'fixture-subscription', label: 'Fixture subscription', keyName: null };
     const subscription = (locale: 'en' | 'tr') => providerPanelPort('fixture-project', 'scope', { inspectDelegationPermission: inspectDelegationPermission('allow'), providerConnect: {
