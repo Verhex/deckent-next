@@ -21,7 +21,7 @@ type RuntimeCallRest = [onDelta?: ModelInvocationDeltaSink, version?: RuntimeSer
 /** BUSY is refused before anything was admitted, so a retry cannot repeat an effect. Bounded: at most `service.busyRetryLimit` more
  * attempts, each after the service's `retryAfterMs` (never beyond this installation's own `service.admissionWaitMs`), ended by the
  * caller's signal; then the typed BUSY stands. A zero wait means the installation chose immediate refusal, so nothing is retried. */
-function busyRetrying(readPolicy: RuntimeClientPorts['readPolicy'], wait: RuntimeClientPorts['wait'],
+export function busyRetrying(readPolicy: RuntimeClientPorts['readPolicy'], wait: RuntimeClientPorts['wait'],
   attempt: (operation: RuntimeServiceOperation, input: unknown, delivery?: RuntimeServiceDelivery, signal?: AbortSignal, ...rest: RuntimeCallRest) => Promise<unknown>) {
   return async (operation: RuntimeServiceOperation, input: unknown, delivery?: RuntimeServiceDelivery, signal?: AbortSignal, ...rest: RuntimeCallRest): Promise<unknown> => {
     for (let retry = 0; ; retry++) {

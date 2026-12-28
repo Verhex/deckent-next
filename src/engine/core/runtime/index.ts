@@ -37,7 +37,7 @@ export type { RuntimeServiceIdleOptions } from './internal/idle-policy.js';
 export { runtimeWorkspaceFileMethods, runtimeEffectOperationMethods } from './internal/client-validation.js';
 export { parseApprovalAnswer, runtimeApprovalMethods, runtimeChatTurnMethods, runtimeModelInvocationMethods, runtimePermissionModeMethods, runtimeProviderSpendMethods, runtimeScratchMethods,
   runtimeSecretMethods, type RuntimeStreamingCall } from './internal/client-methods.js';
-export { createRuntimeServiceClient, createRuntimeQueueSubmission, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ type RuntimeClientPorts } from './internal/client.js';
+export { createRuntimeServiceClient, createRuntimeQueueSubmission, busyRetrying, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ type RuntimeClientPorts } from './internal/client.js';
 export { runtimeServiceReadiness, runtimeMonotonicDeadline, runtimeDeadlineSignal, type RuntimeServiceReadiness, type LifecycleDeadline,
   awaitRuntimeServiceStart, awaitRuntimeServiceRestart, describeRuntimeServiceWithin, inspectedServiceInstance, type RuntimeStartable } from './internal/readiness.js';
 export { prepareRuntimeClientRequest, acceptRuntimeClientResponse } from './internal/client.js';
