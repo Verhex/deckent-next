@@ -138,7 +138,8 @@ export async function openTerminalHost(options: TerminalHostOptions): Promise<Te
     // Owner S5 (alpha.60 WL): the kitty keyboard protocol where the terminal answers Ink's query (`CSI ? u`), so Ctrl+Enter is a key of its own;
     // a terminal without it keeps its keys and Alt+Enter stands in. Ink switches the mode off on unmount and around a suspension (the editor).
     { exitOnCtrlC: false, patchConsole: false, ...(out.isTTY === true ? { interactive: true, kittyKeyboard: { mode: 'auto' as const } } : {}), ...(mouse ? { stdin: mouse.input } : stdin ? { stdin } : {}),
-      ...(fullscreen ? { alternateScreen: true, incrementalRendering: true } : {}),
+      // Ink spaces both its frames and its writes by this rate: at its default of 30 a key typed while a reply streams waits up to two 34 ms steps.
+      maxFps: LIMITS.maxFps, ...(fullscreen ? { alternateScreen: true, incrementalRendering: true } : {}),
       // Ink calls this after projecting one frame, bypassing it while an external view owns the terminal.
       onRender: () => drawing.finish(out.isTTY === true && out.writable && !out.destroyed),
       stdout: options.clearScreen === false ? out : mainScreenOutput(out) });
