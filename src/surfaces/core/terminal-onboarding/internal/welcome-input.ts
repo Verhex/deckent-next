@@ -8,7 +8,7 @@ function pendingInput(text: string): string {
   // eslint-disable-next-line no-control-regex -- incomplete CSI/SS3 prefix, not a printable key.
   return escape >= 0 && /^\u001b(?:\[[0-?]*[ -/]*|O?)?$/u.test(tail) ? tail : '';
 }
-/** Only the welcome yields to typing: keep the triggering read intact until its card has unmounted. */
+/** The welcome and the cards of an opening nobody asked for yield to typing: keep the triggering read intact until the card has unmounted. */
 export function welcomeInput(source: NodeJS.ReadStream) {
   const input = Object.assign(new PassThrough(), {
     isTTY: source.isTTY,
@@ -31,13 +31,12 @@ export function welcomeInput(source: NodeJS.ReadStream) {
     /** Resolves one turn after the pause: Node stops reading a paused TTY a tick later, and a reader attached before that is never read again. */
     async close() {
       source.unpipe(input); source.pause();
-      // Unshift only after Ink detached, ahead of keys still in the source; the next owner reads each byte once.
-      if (typing) {
-        const rest: Array<string | Buffer> = []; let chunk: string | Buffer | null;
-        while ((chunk = read() as string | Buffer | null) !== null) rest.push(chunk);
-        for (const chunk of rest.reverse()) source.unshift(chunk);
-        if (current) source.unshift(current);
-      }
+      // Unshift only after Ink detached, ahead of keys still in the source; the next owner reads each byte once. Keys no reader took go back
+      // after an ordinary answer too; the read that answered does not.
+      const rest: Array<string | Buffer> = []; let chunk: string | Buffer | null;
+      while ((chunk = read() as string | Buffer | null) !== null) rest.push(chunk);
+      for (const chunk of rest.reverse()) source.unshift(chunk);
+      if (typing && current) source.unshift(current);
       input.destroy();
       await new Promise(resolve => setImmediate(resolve));
     },

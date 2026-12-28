@@ -376,7 +376,10 @@ export async function terminalCommand(argv: readonly string[], context: Terminal
       if (mismatch) return { total: 0, notice: null, unavailable: true as const, show: async () => ({ intent: null, notice: null }) };
       closing.signal.throwIfAborted(); const prepared = await (await surface.loadOnboardingScreens()).prepareOnboardingSession(await port(), false, undefined, closing.signal);
       return { total: prepared.total, welcome: prepared.welcome, notice: prepared.total || prepared.welcome ? null : await deferred(prepared.snapshot), show: async (signal: AbortSignal) => {
-        try { const intent = await prepared.show(ui(), { ...io, signal }, await previous()), notice = await deferred(await (await port()).observe({})), results = drained();
+        let typed = false;
+        try { const intent = await prepared.show(ui(), { ...io, signal, typed: () => { typed = true; } }, await previous());
+          if (typed) return { intent: null, notice: drained(), waiting: prepared.left() };
+          const notice = await deferred(await (await port()).observe({})), results = drained();
           return { intent, notice: results && notice ? { level: notice.level, text: `${results.text}\n${notice.text}` } : results ?? notice }; } catch (error) { return { intent: null, notice: drained() ?? unavailable(error) }; }
       } };
     }).catch((error: unknown) => ({ total: 0, notice: unavailable(error), unavailable: true as const, show: async () => ({ intent: null, notice: null }) }));

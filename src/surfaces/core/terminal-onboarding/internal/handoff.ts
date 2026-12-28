@@ -8,7 +8,7 @@ const DECLINED = Symbol('declined');
  * (a deferral, an unreadable observation); `unavailable`: setup could not be read at all (the view then has no setup, as before the frame-first
  * opening); `show` runs the prepared cards and gives the chosen first task and the line said after them. */
 type OnboardingOpening = Readonly<{ total: number; welcome?: boolean; notice: OpeningNotice | null; unavailable?: true;
-  show(signal: AbortSignal): Promise<Readonly<{ intent: FirstTaskIntent | null; notice: OpeningNotice | null }>> }>;
+  show(signal: AbortSignal): Promise<Readonly<{ intent: FirstTaskIntent | null; notice: OpeningNotice | null; /** The person typed on a card: the steps left waiting. */ waiting?: number }>> }>;
 export type OnboardingHandoff = Readonly<{ initial?: FirstTaskIntent | null; opening?: Promise<OnboardingOpening | null>; open(signal: AbortSignal, focus?: OnboardingFocus): Promise<FirstTaskIntent | null>;
   /** The result lines the cards of a /setup session left (said once, in the workline, when the cards end). */ results?(): OpeningNotice | null;
   /** Said when a message waits as a draft for a model (catalog text; the raw TERMINAL_CHAT_NOT_CONFIGURED is not shown to the person). */
@@ -21,7 +21,7 @@ export type OnboardingHandoff = Readonly<{ initial?: FirstTaskIntent | null; ope
   pending?: () => boolean }>;
 /** Selected intent is submitted once to the ordinary Workline input queue, preserving its /do command identity. The opening's waiting card opens by
  * itself only while the person has typed nothing since the frame; after any key or paste the line is said instead, so typed-ahead keys never answer
- * a card that opened by itself. `opened` follows every open (the status row re-reads the configured model). */
+ * a card that opened by itself; typing that starts on such a card closes it and goes to the composer (question.tsx `typed`). `opened` follows every open (the status row re-reads the configured model). */
 export function useOnboardingHandoff(input: Readonly<{ port?: OnboardingHandoff | undefined; submit(id: string, line: string): boolean;
   release?(): void; reclaim?(): void; hold?(): () => void; /** Keys already typed before this view (the launch shell's draft or sent lines). */ typed?: boolean; say?(level: 'info' | 'warning', text: string): void; opened?(): void | Promise<void> }>) {
   const { suspendTerminal } = useApp(), latest = useRef(input), queued = useRef(new Map<string, FirstTaskIntent>()), typed = useRef(input.typed === true);
@@ -60,7 +60,8 @@ export function useOnboardingHandoff(input: Readonly<{ port?: OnboardingHandoff 
       const shown = await suspended(() => opening.show(stop.signal), () => !typed.current && !stop.signal.aborted, () => !latest.current.port?.pending?.());
       if (shown === DECLINED) { if (waiting && opening.total && !stop.signal.aborted) say({ level: 'info', text: waiting(opening.total) }); return; }
       // `opened` (which may queue the restart card) runs before the handed task, so that card comes first.
-      say(shown?.notice ?? null); await Promise.resolve(latest.current.opened?.()).catch(() => undefined); enqueue(shown?.intent ?? null);
+      say(shown?.notice ?? null); if (waiting && shown?.waiting) say({ level: 'info', text: waiting(shown.waiting) });
+      await Promise.resolve(latest.current.opened?.()).catch(() => undefined); enqueue(shown?.intent ?? null);
     }).catch(() => undefined);
     return () => { clearTimeout(early); stop.abort(); };
   }, []);
