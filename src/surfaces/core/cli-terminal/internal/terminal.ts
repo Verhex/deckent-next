@@ -449,7 +449,7 @@ export async function terminalCommand(argv: readonly string[], context: Terminal
   const ledger = createWorklineLedgerPorts({ root, scopeId, options, locale, workerHeartbeatMs: config.inspection.workers.heartbeatMs, renderRunCancellation: ports.renderRunCancellation,
     approvalPageSize: config.approvals.pageSize,
     ...(context.inspectWorkers ? { inspectWorkers: context.inspectWorkers } : {}),
-    ...(context.inspectRun ? { inspectRun: context.inspectRun } : {}), ...(context.inspectRuns ? { inspectRuns: context.inspectRuns } : {}),
+    ...(context.inspectRun ? { inspectRun: context.inspectRun } : {}), ...(context.readDeliveryRuns ? { readDeliveryRuns: context.readDeliveryRuns } : {}),
     ...(context.inspectRunControl ? { inspectRunControl: context.inspectRunControl } : {}),
     ...(context.describeDeliverySummaries ? { describeQueueSummaries: context.describeDeliverySummaries } : {}),
     ...(context.inspectInventory ? { inspectInventory: context.inspectInventory } : {}),

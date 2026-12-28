@@ -17,7 +17,7 @@ import { humanRecordText, projectHumanPickerText, HumanTextContext, RenderGlyphs
 import { optionalField, ErrorRegistry, isUnconfirmedAdmission, admissionRecovery, redactForRecord, type KnownSecretSnapshot } from '#platform/index.js';
 import { isRunIntentResult, workerKind, type RunPlanningResult } from '#engine/index.js';
 import type { BrainPlanProgress } from '#domain/index.js';
-import { assistantLedgerEntries, streamStepEntries, workerReportToLedgerEntries, WORK_LEDGER_SCHEMA_VERSION, type WorkLedgerEntry, type WorklineApproval, ledgerEntriesForWorkers, capacityHolderLines, loadRunViewsForWatch, loadUnfinishedRunViews, type WorklineLedgerPorts, fillTemplate, agentHistory, appendLedger, boundAgentHistory, compactLedger, EMPTY_LEDGER, LEDGER_TAIL_LIMIT, plainChatHistory, remarkAttachments, type AgentChatMessage, type ChatTurnMessage, type LedgerBuffer, type LedgerRow, notice } from '#surfaces/core/terminal-ledger/index.js';
+import { assistantLedgerEntries, streamStepEntries, workerReportToLedgerEntries, WORK_LEDGER_SCHEMA_VERSION, type WorkLedgerEntry, type WorklineApproval, ledgerEntriesForWorkers, capacityHolderLines, loadRunViewsForWatch, loadDeliveryRunViews, type WorklineLedgerPorts, fillTemplate, agentHistory, appendLedger, boundAgentHistory, compactLedger, EMPTY_LEDGER, LEDGER_TAIL_LIMIT, plainChatHistory, remarkAttachments, type AgentChatMessage, type ChatTurnMessage, type LedgerBuffer, type LedgerRow, notice } from '#surfaces/core/terminal-ledger/index.js';
 import { useConversationSession, type ConversationSessionLabels, type ConversationSessionPort } from '#surfaces/core/terminal-session/index.js';
 import { freshContextHistory } from '#surfaces/core/terminal-conversation/index.js';
 import MODEL_SWITCH from './model-switch.json' with { type: 'json' };
@@ -700,7 +700,7 @@ export function WorklineApp(props: WorklineProps) {
         // The window opens at once and holds the keyboard; Esc leaves it while the list is still being read.
         const reading = { kind: 'job-picker' as const, title: words.reading, rows: [] }, opened = panel.pick(execution, reading, ['ready']);
         const list = (async () => {
-          const runs = [...await loadUnfinishedRunViews(ledger, deliveries.pending.map(item => item.runId)), ...completion.tracked.map(item => item.run)];
+          const runs = [...await loadDeliveryRunViews(ledger, deliveries.pending.map(item => item.runId)), ...completion.tracked.map(item => item.run)];
           return foldDeliveries(await deliveries.offered(deliveries.candidates(runs)), runs, deliveries.pending.map(item => item.key));
         })();
         const ready = () => { const now = panel.controller.snapshot(); if (panel.presentation(now) === reading) panel.choose(now.picker?.pickerHandle, 'ready'); };

@@ -30,28 +30,27 @@ function runInspection({ context: { config, layout, document, principal }, store
     artifacts: FileArtifactStore.reader(() => inspectProductDirectory(layout, 'artifacts'), config.artifacts.maxBytes), authorization, signInHolds: workerLoginWaits }, { ...(config.admission ? { admission: { poolId: config.admission.poolId, executionSlots: config.admission.executionSlots, inFlightSlots: config.admission.inFlightSlots } } : {}), ceiling: typeof config.max_workers === 'number' ? config.max_workers : Infinity }, configuredWorkCostEvidence(config, layout,
     { readDispatch: store.loadBoundDispatch, readMetrics: store.loadRunMetrics, loadWorkerEventLog: store.loadWorkerEventLog }));
 }
-/** The parts of a Run's view that are read after its own inspect decision: results, queue tickets and progression. */
-async function observeRun(projectRoot: string, query: RunQuery, inspected: RunView, reads: RunReads, options: ConfigLoadOptions) {
+/** The parts of a Run's view that are read after its own inspect decision: results and queue tickets. */
+async function observeRun(query: RunQuery, inspected: RunView, reads: RunReads, options: ConfigLoadOptions) {
   const { config, principal, path } = reads.context, { authorization } = reads;
   let observation: RunObservation | undefined;
   let run = await observeConfiguredRunResults(config, options.env, inspected, principal, authorization, undefined, reads.dismissed(query.runId), value => { observation = value; });
   // K09 R9: this read already holds the Run, so a ticket's repeat-work reason takes its exit-evidence state from it.
   const targetQueue = await observeConfiguredQueueRun(query, config, path, principal, authorization, needsExitReconciliation(inspected) ? 'pending' : undefined);
   if (targetQueue.records.length || targetQueue.truncated) run = { ...run, targetQueue };
-  // A closed or cancelled Run has no progression to diagnose.
-  const progression = run.state.kind === 'terminal' || run.cancellationRequested ? undefined : await inspectConfiguredRunProgression(projectRoot, query, run.revision, options, principal);
-  return { run, ...(observation ? { observation } : {}), ...(progression ? { progression } : {}) };
+  return { run, ...(observation ? { observation } : {}) };
 }
-/** Several Runs of one scope under one admitted context and one open ledger. Every Run still passes its own inspect and read-output decisions,
- * against the policy read when the call began; anything a person then acts on is checked again by its own read. */
-export async function inspectConfiguredRuns(projectRoot: string, scopeId: string, runIds: readonly string[], options: ConfigLoadOptions = {}) {
+/** The Runs /deliver lists, under one admitted context and one open ledger: their recorded views only, never what the service process alone knows
+ * (progression, sign-in waits). Every Run still passes its own inspect and read-output decisions, against the policy read when the call began;
+ * anything a person then acts on is checked again by its own read. */
+export async function readConfiguredDeliveryRuns(projectRoot: string, scopeId: string, runIds: readonly string[], options: ConfigLoadOptions = {}) {
   try {
     const context = await loadConfiguredScopeContext(projectRoot, scopeId, options, 'read');
     return await withInventoryReads(await context.path(), { busyTimeoutMs: context.config.storage.sqlite.busyTimeoutMs }, async store => {
-      const reads = runReads(projectRoot, scopeId, options, context, store, { async load() { return context.document; } }), app = runInspection(reads), found = [];
+      const reads = runReads(projectRoot, scopeId, options, context, store, { async load() { return context.document; } }), app = runInspection(reads), found: RunView[] = [];
       for (const runId of runIds) {
-        const query = runQuerySchema.parse({ schemaVersion: 1, scopeId, runId }), { run, models } = await app.inspectWithModels(query);
-        found.push(Object.freeze({ models, run: null, ...(run ? await observeRun(projectRoot, query, run, reads, options) : {}) }));
+        const query = runQuerySchema.parse({ schemaVersion: 1, scopeId, runId }), inspected = await app.inspect(query);
+        if (inspected) found.push((await observeRun(query, inspected, reads, options)).run);
       }
       return Object.freeze(found);
     });
@@ -118,7 +117,8 @@ async function readConfiguredRun(projectRoot: string, input: RunQuery, options: 
     // never a set-aside delivery, result view, queue or progression that would resolve the project again.
     if (expected !== undefined) return { result: Object.freeze({ schemaVersion: 1 as const, layout, ...inspected, controlBinding: runControlBinding() }) };
     if (!inspected.run) return { result: Object.freeze({ schemaVersion: 1 as const, layout, ...inspected, ...(forControl === 'absent-too' ? { controlBinding: runControlBinding() } : {}) }) };
-    const observed = await observeRun(projectRoot, query, inspected.run, reads, options);
-    return { result: Object.freeze({ schemaVersion: 1 as const, layout, ...inspected, ...observed, ...(forControl ? { controlBinding: runControlBinding() } : {}) }), answerSource, selectAnswerQuestion };
+    const observed = await observeRun(query, inspected.run, reads, options);
+    const progression = await inspectConfiguredRunProgression(projectRoot, query, observed.run.revision, options, context.principal);
+    return { result: Object.freeze({ schemaVersion: 1 as const, layout, ...inspected, ...observed, ...(forControl ? { controlBinding: runControlBinding() } : {}), ...(progression ? { progression } : {}) }), answerSource, selectAnswerQuestion };
   } catch (error) { throw queryFailure(error); }
 }
