@@ -140,7 +140,7 @@ export async function pickRun(panel: WorklinePanel, execution: LocalExecution, l
   if (choice === null || execution.signal.aborted) return null;
   // Refresh revision and cancellation eligibility after the choice; the service remains the authority at mutation time.
   const selected = await (ledger.inspectRunObservation ?? ledger.inspectRun)(runs[Number(choice)]!.runId);
-  return selected && (!cancellable || (selected.state?.kind !== 'terminal' && !selected.cancellationRequested)) ? selected : null;
+  return selected ?? null; // a Run that ended meanwhile is still returned: `/cancel` says so instead of closing in silence
 }
 
 type JobWindowCommand = 'workers' | 'runs' | 'run' | 'transcript';

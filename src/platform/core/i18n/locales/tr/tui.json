@@ -853,6 +853,7 @@
   "tui.panel.model.groupCount": "model: {count}",
   "tui.model.row.ready": "hazır",
   "tui.model.row.firstUse": "ilk kullanımda denenir",
+  "tui.model.row.on": "açık, henüz sınanmadı",
   "tui.model.row.unknown": "hazır mı bilinmiyor",
   "tui.model.shadow.removed": "Proje modeli kaldırıldı; yeni konuşmalar varsayılanınla başlar.",
   "tui.model.shadow.aligned": "Projenin modeli artık {model}.",

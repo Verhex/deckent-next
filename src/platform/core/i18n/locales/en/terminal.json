@@ -321,6 +321,7 @@
   "terminal.approval.prompt": "y approve · n deny · Enter/Esc deny (default). Each item is decided on its own; nothing is remembered.",
   "terminal.approval.pending": "Recording the decision…",
   "terminal.approval.allowed": "Approved and recorded: {what}",
+  "terminal.approval.decidedPlan": "job plan",
   "terminal.approval.denied": "Denied and recorded: {what}",
   "terminal.approval.identity": "Approval identity: {id}",
   "terminal.approval.unconfirmed": "The decision and its effect could not be verified. Check the decision with {command} and verify the result at the target before trying again.",

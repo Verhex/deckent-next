@@ -179,6 +179,14 @@ describe('work surface: approvals', () => {
     expect(view.frame().match(/recorded|kaydedildi/giu), view.frame()).toHaveLength(1);
   });
 
+  it.each([['en', 'Denied and recorded: job plan'], ['tr', 'Reddedildi ve kaydedildi: iş planı']] as const)('the line of a plan decision names the plan, never the first words of its card (%s)', async (locale, line) => {
+    const fake = approvals([{ ...approval('plan-1'), plan: true, summary: 'If you approve, a second job will start.' }]), real = workSurfaceLabels(locale);
+    const view = mount({ labels: { ...labels, work: { ...work, approvalDenied: real.approvalDenied, decidedPlan: real.decidedPlan } }, ledger: fake.ledger, pollMs: 60, approvalPollMs: 10_000, maxTrackedRuns: 4 });
+    await view.type('/approvals\r'); await view.card('> A-ITEM', 'picker'); await view.type('\r'); await until(() => view.frame().includes('second job'), 'card'); await settle(60); await view.type('n');
+    await until(() => fake.decisions.length > 0, 'denied'); await settle(60);
+    expect(view.frame()).toContain(line); expect(view.frame()).not.toContain('If you approve');
+  });
+
   // Owner 373: a plan card whose yes also grants a delivery permit offers "start, ask me at each delivery"; the permit is taken out before the yes.
   it.each([['lesser', 1, false], ['limits', 2, false], ['failed withdrawal', 1, true]] as const)('a plan card with a permit has three answers (%s)', async (kind, keys, fails) => {
     const fake = approvals([approval('plan-1')]), order: string[] = [], followed: string[] = [];

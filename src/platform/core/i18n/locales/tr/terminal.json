@@ -321,6 +321,7 @@
   "terminal.approval.prompt": "y onayla · n reddet · Enter/Esc reddet (varsayılan). Her öğe ayrı karara bağlanır; hiçbir karar hatırlanmaz.",
   "terminal.approval.pending": "Karar kaydediliyor…",
   "terminal.approval.allowed": "Onaylandı ve kaydedildi: {what}",
+  "terminal.approval.decidedPlan": "iş planı",
   "terminal.approval.denied": "Reddedildi ve kaydedildi: {what}",
   "terminal.approval.identity": "Onay kimliği: {id}",
   "terminal.approval.unconfirmed": "Karar ve etkisi doğrulanamadı. Kararı {command} ile inceleyin. Tekrar denemeden önce sonucu hedefte kontrol edin.",

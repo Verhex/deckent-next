@@ -853,6 +853,7 @@
   "tui.panel.model.groupCount": "models: {count}",
   "tui.model.row.ready": "ready",
   "tui.model.row.firstUse": "checked on first use",
+  "tui.model.row.on": "on, not checked yet",
   "tui.model.row.unknown": "readiness unknown",
   "tui.model.shadow.removed": "The project's model was removed; new conversations use your default.",
   "tui.model.shadow.aligned": "The project's model is now {model}.",

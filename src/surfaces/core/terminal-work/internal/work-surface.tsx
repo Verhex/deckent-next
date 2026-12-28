@@ -92,9 +92,9 @@ export function useWorkSurface({ panel, state, ledger, labels, push, errorText, 
       // Y1: the Runs window with its hold/resume/close keys (only when the port and its words are both there); each key has its own y/N card.
       if (command === 'runs') { output(await runRunsControl(panel, execution, ledger, work, errorText, () => pickedReason.current, runSelection)); return; }
       if (command === 'cancel') {
-        const selected = selectedRunId ? await ledger.inspectRun(selectedRunId) : null;
-        const view = selectedRunId ? selected && selected.state?.kind !== 'terminal' && !selected.cancellationRequested ? selected : null : await pickRun(panel, execution, ledger, work, true);
-        // R9m: `x` on a finished Run says it finished; "closed" would read as closing it again.
+        const selected = selectedRunId ? await ledger.inspectRun(selectedRunId) : await pickRun(panel, execution, ledger, work, true);
+        const view = selected && selected.state?.kind !== 'terminal' && !selected.cancellationRequested ? selected : null;
+        // R9m: a finished Run, from `x` or picked while it ended, says it finished; "closed" would read as closing it again.
         if (!view || execution.signal.aborted) { output(selected?.state?.kind === 'terminal' && !execution.signal.aborted ? t('terminal.jobs.alreadyFinished', { title: runTitle(selected, work.jobs!) }, work.jobs!.locale) : ''); return; }
         const answer = await panel.pick(execution, { kind: 'cancel', run: view }, ['allow', 'deny']);
         if (!execution.signal.aborted) await cancelRun(view, answer === 'allow');
@@ -157,9 +157,9 @@ export function useWorkSurface({ panel, state, ledger, labels, push, errorText, 
   };
   // A decision is one plain line that names the work; the approval's id and who decided stay in the card's details and the approval record.
   const decided = useCallback((template: string, approval: WorklineApproval) => {
-    const call = approvalCallOf(approval), said = [...(call ? [call.tool, call.target ?? ''].filter(Boolean).join(' ') : approval.summary).split('\n')[0]!];
+    const call = approvalCallOf(approval), said = [...(call ? [call.tool, call.target ?? ''].filter(Boolean).join(' ') : approval.plan && work?.decidedPlan || approval.summary).split('\n')[0]!];
     return fillTemplate(template, { id: shortId(approval.approvalId), what: said.length > DECIDED_TEXT ? `${said.slice(0, DECIDED_TEXT - 1).join('')}…` : said.join('') });
-  }, []);
+  }, [work]);
   const decideApproval = useCallback(async (approval: WorklineApproval, remaining: number, yes: boolean, standing?: StandingScope, reason?: string) => {
     const result: string[] = [];
     try {

@@ -101,6 +101,7 @@ describe('/model window', () => {
     expect(modelPanelTree({ ...MODELS, choices: [named('local-openai-aaaaaaaa11111111', 'Local server'), named('local-openai-bbbbbbbb22222222', 'Local server')] }, null, labels, 'T', true).items.map(item => item.label)).toEqual(['Local server · …11111111', 'Local server · …22222222']);
     // A row says its state in a few words; the whole reason belongs to the focused model's text.
     expect(modelPanelTree({ ...MODELS, choices: [{ ...MODELS.choices[0]!, detail: 'LONG REASON', state: 'SHORT' }] }, null, labels, 'T', true).items[0]!.detail).toBe('SHORT');
+    expect(modelPanelTree({ ...MODELS, choices: [{ ...MODELS.choices[0]!, detail: 'WHY NOT', state: 'SHORT', blocked: 'WHY NOT' }] }, null, labels, 'T', true).items[0]!.detail).toBe('WHY NOT');
   });
 
   it('session and default: the pin comes first, the default goes through the governed writer; a held write opens its approval', async () => {
