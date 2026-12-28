@@ -635,10 +635,10 @@ describe('deckent doctor (command)', () => {
     clearConfigCache();
     const healthy = { env, inspectCodingRepository: async () => ({ state: 'skipped', reason: { code: 'fixture.not-applicable', params: {} } }),
       verifyAudit: async () => ({ schemaVersion: 1 as const, scopeId: 'fixture', status: 'match' as const, head: null, checkpoint: null }) };
-    expect(await doctorVerdict(root, healthy, { env })).toEqual({ state: 'ok', pending: 0, items: [] });
+    expect(await doctorVerdict(root, healthy, { env })).toEqual({ state: 'ok', pending: 0, items: [], rows: [] });
     const freshAudit = { ...healthy, verifyAudit: async () => ({ schemaVersion: 1 as const, scopeId: 'fixture', status: 'unknown' as const,
       reason: 'no-checkpoint-yet' as const, head: null, checkpoint: null }) };
-    expect(await doctorVerdict(root, freshAudit, { env })).toEqual({ state: 'warnings', pending: 1, items: ['security.audit'] });
+    expect(await doctorVerdict(root, freshAudit, { env })).toEqual({ state: 'warnings', pending: 1, items: ['security.audit'], rows: [{ id: 'security.audit', state: 'untested', text: expect.any(String), next: expect.any(String) }] });
     for (const context of [healthy, freshAudit]) {
       const { state, pending } = await doctorVerdict(root, context, { env }), check = { state, pending };
       const observation: SetupObservation = { schemaVersion: 2, check,

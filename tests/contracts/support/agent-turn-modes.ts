@@ -11,7 +11,7 @@ import { openSqliteModelActivationStore, type ShellSandboxFactory } from '#adapt
 import { loadProposalViews } from '#surfaces/index.js';
 import { ModelActivationApplication, ModelBindingApplication, modelInvocationTargetId } from '#engine/index.js';
 import { createConfiguredRuntimeClient, startConfiguredRuntimeService } from '#composition/core/runtime-service/index.js';
-import type { PlanServiceRun } from '#composition/core/agent-turn/index.js';
+import type { CreateChatOperations, PlanServiceRun } from '#composition/core/agent-turn/index.js';
 import { ensureConfiguredTerminalIdentity } from '#composition/core/scoped-request/index.js';
 import { clearConfigCache, ErrorRegistry, prepareProductFile, resolveGlobalConfigReadPath, resolveProductLayout } from '#platform/index.js';
 import { fixtureBudget } from '../../fixtures/priced-provider.js';
@@ -53,7 +53,7 @@ const baseGrants = [
 
 export async function modeRuntime(input: { grants: Record<string, unknown>[]; mode: Mode | null;
   /** SHELL-AUTONOMY: the `terminal.shell` section (realm) and the sandbox providers (code-only port) when a test pins them. */
-  shell?: Record<string, unknown>; sandboxes?: ShellSandboxFactory; dataRoot?: string; /** alpha.64 B: the service's plan port `propose_work` runs. */ planWork?: PlanServiceRun; /** Owner 379: `false` closes direct work (`terminal.directWork`). */ directWork?: false;
+  shell?: Record<string, unknown>; sandboxes?: ShellSandboxFactory; dataRoot?: string; /** alpha.64 B: the service's plan port `propose_work` runs. */ planWork?: PlanServiceRun; /** Owner 379: `false` closes direct work (`terminal.directWork`). */ directWork?: false; /** Owner 379: the `deckent` tool's operations (absent: not offered). */ chatOperations?: CreateChatOperations;
   /** alpha.64 B: the fixture model is also the Brain (a `brain` role row); every non-streamed request (a planning call) is answered with this content. */ brain?: string; reply?: string }) {
   const root = await mkdtemp(join(tmpdir(), 'deckent-modes-')); roots.push(root);
   const project = join(root, 'project'), data = input.dataRoot ? join(project, input.dataRoot) : join(root, 'data'), home = join(root, 'home');
@@ -125,7 +125,7 @@ export async function modeRuntime(input: { grants: Record<string, unknown>[]; mo
       models: [{ channelId: reference.providerId, modelId: model.nativeId, version: 1, tier: 'frontier', roles: ['brain'] }], exceptions: [] }] } })); }
   await ensureConfiguredTerminalIdentity(project, 'scope', { env });
   if (input.planWork) { const { store } = await openConfiguredAttemptStore(project, { env }); try { await store.createExecutionPool({ schemaVersion: 1, poolId: 'p', capacity: { executionSlots: 1, inFlightSlots: 2 } }); } finally { store.close(); } }
-  const service = await startConfiguredRuntimeService(project, { async onPage() {}, async onError() {} }, { env }, { ...(input.sandboxes ? { shellSandboxes: input.sandboxes } : {}), ...(input.planWork ? { planWork: input.planWork } : {}),
+  const service = await startConfiguredRuntimeService(project, { async onPage() {}, async onError() {} }, { env }, { ...(input.sandboxes ? { shellSandboxes: input.sandboxes } : {}), ...(input.planWork ? { planWork: input.planWork } : {}), ...(input.chatOperations ? { chatOperations: input.chatOperations } : {}),
     // The CLI host lends the proposal card and choice views (composition never imports surfaces); the fixture lends the same ones.
     proposalViews: () => loadProposalViews().then(([planning, config]) => ({ cardLines: planning.brainProposalCardLines, schemaChoices: config.configSchemaChoices })) });
   services.push(service);

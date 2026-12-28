@@ -13,6 +13,12 @@ export async function openLocalIntegrityAuthority(layout: ProductLayout, filenam
   return withLocalKey(layout, filename, create, 'INTEGRITY_KEY_UNAVAILABLE', material => createHmacIntegrity(sha256(material.toString('hex')), material));
 }
 
+/** Whether this key was never made here (no custody folder or no file): then nothing was sealed with it. A key that is there but unsafe or unreadable is not absent. */
+export async function localIntegrityKeyAbsent(layout: ProductLayout, filename: string): Promise<boolean> {
+  try { return await lstat(join(await inspectProductDirectory(layout, 'approvals'), filename)).catch(absent) === null; }
+  catch (error) { return absent(error) === null; }
+}
+
 /** The installation's own 256-bit prefix-cache salt secret (VLLM-CACHE-SALT, owner 2026-10-07): a separate file next to, never derived
  * from, the integrity key; same custody (0600, owner, one link, O_NOFOLLOW). Created at init and, for an older installation, on first use.
  * Rotation: replace or remove the file (the next use creates a new one); every scope then gets a new salt and a cold prefix cache. */

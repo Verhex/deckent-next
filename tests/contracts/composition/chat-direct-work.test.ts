@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { firstRunPolicyTemplate } from '#domain/index.js';
 import { FIRST_RUN_TOOL_NAMES } from '#engine/index.js';
 import type { PlanServiceRun } from '#composition/core/agent-turn/index.js';
+import { bindChatOperations } from '#composition/core/chat-operations/index.js';
 import { closeModeRuntimes, me, modeRuntime, rule, type Mode } from '../support/agent-turn-modes.js';
 
 // Owner 379 (2026-12-28, amends 245/245a): a configured worker registry no longer takes the chat's own tools away. The real runtime service,
@@ -32,7 +33,7 @@ describe.skipIf(process.platform !== 'linux')('direct chat work beside a worker 
     expect(shown).toHaveLength(1); expect(shown[0]).toMatchObject({ callId: 'call_1', stream: 'stdout' });
     expect(shown[0]!.text).toContain('-This is teh guide.\n+This is the guide.');
     expect(done.text).toContain('wrote GUIDE.md'); expect(done.text).not.toContain('teh guide');
-    expect(f.sent[0]!.messages[0]!.content).toContain('[Deckent runtime instructions v16]');
+    expect(f.sent[0]!.messages[0]!.content).toContain('[Deckent runtime instructions v17]');
     // A long change is cut with a count, inside the bound the terminal keeps; a refused edit and a scratch note show nothing.
     const long = await f.call('write_file', { path: 'long.md', content: Array.from({ length: 200 }, (_, index) => `line ${index}`).join('\n') });
     const cut = long.events.flatMap(event => event.kind === 'tool.output' ? [event.text] : []).join('');
@@ -43,6 +44,16 @@ describe.skipIf(process.platform !== 'linux')('direct chat work beside a worker 
     expect(wideShown).toContain('…\n'); expect(wideShown).not.toMatch(/[\p{Cs}\uFFFD]/u);
     for (const [name, args] of [['write_file', { path: 'package.json', content: '{}\n' }], ['scratch_write', { path: 'note.md', content: 'note\n' }]] as const)
       expect((await f.call(name, args)).events.filter(event => event.kind === 'tool.output')).toEqual([]);
+  }, 60_000);
+
+  it('offers the deckent tool beside the change tools: one conversation reads deckent\'s state and edits a file, both without a card', async () => {
+    const f = await modeRuntime({ ...HOST, grants, mode: { mode: 'standart' }, planWork: plan, chatOperations: bindChatOperations(async () => ({ state: 'ok' as const, rows: [] })) });
+    const state = await f.call('deckent', { operation: 'approvals.list' }, 'deny', { content: 'Bekleyen onay var mı?' });
+    expect(state, f.evidence(state)).toMatchObject({ card: false, status: 'ok' }); expect(JSON.parse(state.text)).toMatchObject({ total: 0, approvals: [] });
+    expect(toolsOf(f)).toEqual(expect.arrayContaining(['deckent', 'edit_file', 'write_file', 'run_shell', 'propose_work']));
+    const edit = await f.call('write_file', { path: 'NOTES.md', content: 'fixed\n' });
+    expect(edit, f.evidence(edit)).toMatchObject({ card: false, status: 'ok' }); expect(await readFile(join(f.project, 'NOTES.md'), 'utf8')).toBe('fixed\n');
+    expect(f.sent[0]!.messages[0]!.content).toMatch(/^\[Deckent runtime instructions v17\][\s\S]*Use the deckent tool yourself[\s\S]*do it yourself in this turn/u);
   }, 60_000);
 
   it('decides every call as without a registry, in each permission mode', async () => {

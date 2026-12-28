@@ -996,6 +996,16 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   cell still ask or refuse. Turning these rules off also stops the native agent. *Workaround:* since v20 `deckent policy upgrade --template
   current --rollback` removes only the newest delta (the v20 proposal rules below); there is no self-service command for the v19 rules
   today, so a company deny on `model-invocation`/`agent-tool` for `<host>/mcp` is the way, or do not connect an MCP client you do not want to call models.
+- **The chat model reads deckent's state itself; this first slice only reads (owner 2026-12-28).** Ask in your own words ("Which jobs are
+  waiting?", "Is anything wrong with the installation?") and the model uses its `deckent` tool: jobs, one job, running workers, waiting
+  approvals, deliveries, models, spending and the doctor's open problems. `/runs`, `/approvals` and the other commands stay as optional
+  shortcuts. An operation is offered only while both the AI actor (`<host>/mcp`) and you hold its inspect rights, checked again at every call
+  (the job list is read with your own `attempt/read-output` and then cut to the jobs the AI actor may inspect);
+  an `agent-tool` deny or `require-approval` rule for `deckent` closes the tool. The tool never cancels, approves, delivers or configures: those stay on your card or
+  command until later slices. The first-run rules cover everything except running workers, which also need the AI actor's
+  `attempt/read-output` (the AI execution rules, template v21). A result carries at most 12 KiB and says how much was left out; the
+  delivery list looks at your 50 newest unfinished jobs. A model that cannot use tools gets none of this. Asking the same thing twice
+  inside one turn returns the first answer; ask again in a new message for a fresh one. *Workaround:* `/monitor` shows running workers; `/runs`, `/usage` and `deckent doctor` show the rest.
 - **The chat AI proposes work and three settings only on your card (template v20, owner 2026-11-09).** Since v20 the AI actor
   (`<host>/mcp`: the chat agent and every external MCP client) holds two `require-approval` rules with no mode eligibility: create a
   Run, and write `language`, `output_mode` or `terminal.responseStyle` (project or global layer). No mode, full access included,

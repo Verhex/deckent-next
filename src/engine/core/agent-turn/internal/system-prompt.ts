@@ -3,6 +3,7 @@ import { AI_PROPOSAL_REGISTRY, type AgentToolSpec, type AgentTurnMessage, type S
 import { PACKAGE_VERSION, type ProductLayout } from '#platform/index.js';
 import { AGENT_CONTEXT_CARRY_VERSION, AGENT_CONTEXT_RENDER_VERSION } from './carry.js';
 import { renderAgentSessionContext, SCRATCH_EDIT_TOOLS, type AgentSessionSnapshot } from './session-context.js';
+import { offeredDeckentOperations } from '#engine/core/chat-operations/index.js';
 import ROUTE from './worker-route.json' with { type: 'json' };
 
 /**
@@ -17,7 +18,7 @@ import ROUTE from './worker-route.json' with { type: 'json' };
  */
 export const AGENT_TURN_SYSTEM_PROMPT_VERSION = 12;
 /** v13 CHAT-ROUTE: only a text that carries the change-route section (a native agent CLI turn) is v13; every text without it stays v12, byte for byte. */
-const CHANGE_ROUTE_PROMPT_VERSION = 13, route = (text: string) => text.replaceAll('{tool}', AI_PROPOSAL_REGISTRY.tools.work); // v14 D1: worker-route.json
+const CHANGE_ROUTE_PROMPT_VERSION = 13, /** v16 (owner 379): only a text whose turn offers the `deckent` tool; every other text keeps its version, byte for byte. */ DECKENT_TOOL_PROMPT_VERSION = 16, route = (text: string) => text.replaceAll('{tool}', AI_PROPOSAL_REGISTRY.tools.work); // v14 D1: worker-route.json
 /**
  * v6 PROMPT-POSTURE (live 2026-09-30: a full-access model refused `curl` "by policy" because v5 said "Network access: none" whenever fetch_url
  * was absent): where this turn's shell commands run, as composition resolved it from the realm the turn's shell calls take (the same
@@ -82,20 +83,11 @@ function changeRoute(tools: readonly AgentToolSpec[], session: AgentSessionSnaps
   const named = (pick: (tool: AgentToolSpec) => boolean) => tools.filter(tool => pick(tool) && usableIn(session)(tool)).map(tool => tool.name).join(', ');
   const routes = [[named(tool => tool.toolClass === 'edit' && !SCRATCH_EDIT_TOOLS.has(tool.name)), 'for a direct file change'],
     [named(tool => tool.name === AI_PROPOSAL_REGISTRY.tools.work), 'for work a worker should do'], [named(tool => tool.toolClass === 'shell'), 'for commands']].filter(([names]) => names);
-  return ['', 'Changes in this session:', '- You run inside a CLI whose own built-in tools are off or refused here. Do not infer what the deckent tools may do from'
-    + ' the CLI\'s own sandbox (it may call itself read-only).',
-  ...(routes.length ? [`- Project files and commands change only through the deckent tools offered here: ${routes.map(([names, use]) => `${names} ${use}`).join('; ')}.`
-    + ' A built-in tool of the CLI stops the turn.',
-    '- When one of these tools fits the request, make the call instead of answering that you cannot or that the session is read-only. Policy and the permission'
-      + ' mode decide each call: it may run at once, need the person\'s approval, or be refused. Make the call; do not predict its outcome, and report what the'
-      + ' tool result confirms.',
-    '- When the person asks to change project files or run a command and none of these tools fits, say which action is not available in this session;'
-      + ' do not use another tool in its place.']
-    : ['- No deckent tool that changes project files or runs commands is available to you in this turn: when the person asks for such a change, say that it is not'
-      + ' available in this session.'])];
+  return ['', 'Changes in this session:', ROUTE.cli, ...(routes.length ? [ROUTE.cliRoutes.replace('{routes}', routes.map(([names, use]) => `${names} ${use}`).join('; ')), ROUTE.cliCall, ROUTE.cliMissing]
+    : [ROUTE.cliNone])];
 }
 
-/** v16 (owner 379): the registry is configured and direct work is open. The model makes a small, clear change with the offered tools that policy does not
+/** v17 (owner 379): the registry is configured and direct work is open. The model makes a small, clear change with the offered tools that policy does not
  * refuse in every cell, proposes large work, and never sends the person to a command. Without a usable change tool the work tool takes every change. */
 function directRoute(tools: readonly AgentToolSpec[], session: AgentSessionSnapshot | null | undefined, bridged: boolean): string[] {
   const names = tools.filter(tool => (tool.toolClass === 'edit' && !SCRATCH_EDIT_TOOLS.has(tool.name)) || tool.toolClass === 'shell' || tool.toolClass === 'mcp').filter(usableIn(session)).map(tool => tool.name);
@@ -133,15 +125,17 @@ export function renderAgentTurnSystemPrompt(input: { readonly projectRoot: strin
   readonly responseStyle?: { readonly id: string; readonly instruction: string | null } | null;
   /** CHAT-ROUTE: the turn runs through a native agent CLI whose own tools are off (its registry agent entry: every effect through deckent's bridge);
    * true renders the section under the v13 header; absent or false adds nothing and keeps v12, so every other text and request digest stay as they were. */
-  readonly bridgedCli?: boolean | null; /** v14 D1 (owner 245): the registry is configured and no change tool is offered; absent keeps v12/v13 byte for byte. */ readonly routeToWorker?: boolean | null; /** v16 (owner 379): the registry is configured and direct work is open; absent keeps v12-v15 byte for byte. */ readonly directWork?: boolean | null; /** v15 B7: same-turn planning (challenge prefix): a routed or bridged section offering the work tool ends with the plan-in-turn line; absent keeps v12-v14 byte for byte. */ readonly planInTurn?: { readonly challengePrefix: string } | null }): string {
+  readonly bridgedCli?: boolean | null; /** v14 D1 (owner 245): the registry is configured and no change tool is offered; absent keeps v12/v13 byte for byte. */ readonly routeToWorker?: boolean | null; /** v17 (owner 379): the registry is configured and direct work is open; absent keeps v12-v16 byte for byte. */ readonly directWork?: boolean | null; /** v15 B7: same-turn planning (challenge prefix): a routed or bridged section offering the work tool ends with the plan-in-turn line; absent keeps v12-v14 byte for byte. */ readonly planInTurn?: { readonly challengePrefix: string } | null }): string {
   const { projectRoot, layout, tools, scratch, network, model, mcp, language, shell, outputLimitTokens, session, responseStyle, bridgedCli, routeToWorker, directWork, planInTurn } = input, offers = (name: string) => tools.some(tool => tool.name === name);
   const planned = !!planInTurn && (!!routeToWorker || !!directWork || !!bridgedCli) && offers(AI_PROPOSAL_REGISTRY.tools.work), inTurn = planned ? [route(directWork ? ROUTE.directPlanInTurn : ROUTE.planInTurn).replaceAll('{prefix}', planInTurn!.challengePrefix)] : [], hosts = network ? (network.allowedHosts.length > NAMED_HOSTS_MAX ? `${network.allowedHosts.length} hosts` : network.allowedHosts.join(', ')) : '';
-  const data = shown(projectRoot, layout.root);
+  const data = shown(projectRoot, layout.root), operations = offeredDeckentOperations(tools);
+  // v16: looking is the model's own work; the person's commands stay named only for what the person decides.
+  const lookup = (line: string) => operations.length ? line.replace(/; \/runs shows jobs; .*$/u, '; the person decides waiting cards in /approvals and deliveries in /deliver.') : line;
   const named = (toolClass: AgentToolSpec['toolClass']) => tools.filter(tool => tool.toolClass === toolClass).map(tool => tool.name).join(', ');
   const classes = [['Read tools', named('read'), ' They change nothing.'], ['Edit tools', named('edit'), ''],
     ['Shell tool', named('shell'), shellNote(shell)]] as const;
   const lines = [
-    `[Deckent runtime instructions v${directWork ? ROUTE.directVersion : planned ? ROUTE.planInTurnVersion : routeToWorker ? ROUTE.version : bridgedCli ? CHANGE_ROUTE_PROMPT_VERSION : AGENT_TURN_SYSTEM_PROMPT_VERSION}]`,
+    `[Deckent runtime instructions v${directWork ? ROUTE.directVersion : operations.length ? DECKENT_TOOL_PROMPT_VERSION : planned ? ROUTE.planInTurnVersion : routeToWorker ? ROUTE.version : bridgedCli ? CHANGE_ROUTE_PROMPT_VERSION : AGENT_TURN_SYSTEM_PROMPT_VERSION}]`,
     `Running deckent: ${PACKAGE_VERSION}; channel: ${PACKAGE_VERSION.includes('-') ? PACKAGE_VERSION.split('-')[1]!.split('.')[0] : 'stable'}.`
       + ' This identifies the running service. A project checkout may be a different revision; verify its version before drawing conclusions about live behavior.',
     'These instructions come from the deckent runtime service, not from the user. You are the coding assistant of the deckent operator'
@@ -158,13 +152,14 @@ export function renderAgentTurnSystemPrompt(input: { readonly projectRoot: strin
       + ' intermediate data and diagrams (Mermaid .mmd or SVG source as text) there with scratch_write, and read them with scratch_read and'
       + ` scratch_list (paths relative to it)${routeToWorker && !offers('run_shell') ? '' : '; run_shell gets it as TMPDIR, and shell commands may address it by this absolute path'}. It never`
       + ` changes the project; an area unused for ${scratch.retentionDays} days is removed.`] : []),
+    ...(operations.length ? ['', 'deckent\'s live state:', ROUTE.live.replace('{operations}', operations.join(', ')), ROUTE.liveReads] : []),
     '', 'deckent features you may point the user to (commands for the user; they are not among your tools):',
     // v13: line mode runs only /status, /context, /help and /exit (or /quit) locally and cancels a turn at its first approval (cli-terminal runSession, line-stream).
     ...(bridgedCli ? ['- These slash commands, and those in the session context below, work only in the interactive deckent terminal; line mode supports only'
       + ' /status, /context, /help and /exit (or /quit). You cannot tell which one the person uses: offer a command as an option, never as certain to work here.',
     '- Approvals depend on that terminal too: the interactive terminal shows the person an approval card to decide; line mode cancels the turn when a call needs'
       + ' approval. Every wait, ask or approval below (policy, tools, session context) means this: never promise that the person can approve it here.'] : []),
-    directWork ? ROUTE.directWork : routeToWorker ? route(ROUTE.work) : `- Work: /do <request> ${bridgedCli ? 'asks for a plan; the person decides on any card it opens' : 'plans and runs a job'}; /runs shows jobs; /approvals shows what waits for the user's decision.`,
+    lookup(directWork ? ROUTE.directWork : routeToWorker ? route(ROUTE.work) : `- Work: /do <request> ${bridgedCli ? 'asks for a plan; the person decides on any card it opens' : 'plans and runs a job'}; /runs shows jobs; /approvals shows what waits for the user's decision.`),
     '- Setup: /setup reopens the first-open steps; /model picks the model; /config changes settings; deckent doctor checks the installation.',
     '- Agents and skills: deckent agents (define, define-skill; --example prints a filled file).',
     '- Memory: deckent memory (propose, verify, search). Verified entries reach workers only when a job starts and the person turned'

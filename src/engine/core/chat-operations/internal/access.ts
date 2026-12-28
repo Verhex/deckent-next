@@ -1,0 +1,53 @@
+import { approvalSubject, evaluatePolicy, policyResources, PROVIDER_SPEND_SCOPE_BUDGET_ID, type ApprovalRecord, type Policy, type VerifiedPrincipal } from '#domain/index.js';
+import { authorizeApproval } from '#engine/core/approval/index.js';
+import { modelInvocationTargetId } from '#engine/core/model-invocation/index.js';
+import { DispatchPolicyAuthorization, RunPolicyAuthorization } from '#engine/core/policy/index.js';
+import { shortId } from '#platform/index.js';
+import { DECKENT_OPERATIONS, DECKENT_TOOL_NAME, type DeckentOperationId } from './registry.js';
+
+type Actors = { readonly policy: Policy; readonly scopeId: string; readonly ai: VerifiedPrincipal; readonly person: VerifiedPrincipal };
+/**
+ * What the `deckent` tool may read, over ONE policy snapshot the caller just loaded: an operation needs its registered grants held by the AI actor
+ * and by the person, and an explicit `agent-tool` deny or `require-approval` for the tool, against either, closes it whole.
+ */
+export class DeckentOperationAccess {
+  constructor(private readonly actors: Actors) {}
+  private allows(who: VerifiedPrincipal, kind: string, action: string, id: string) {
+    return evaluatePolicy(this.actors.policy, { principal: who, scopeId: this.actors.scopeId, action, resource: { kind, id } }).decision === 'allow';
+  }
+  private inspection(who: VerifiedPrincipal) { return new RunPolicyAuthorization({ load: async () => this.actors.policy }).inspectionSet(this.actors.scopeId, who); }
+  private async holds(who: VerifiedPrincipal, need: (typeof DECKENT_OPERATIONS)[DeckentOperationId]['requires'][number], reference: unknown): Promise<boolean> {
+    const { policy, scopeId } = this.actors;
+    try {
+      if (need.kind === 'run') { const { allowByDefault, exceptions } = await this.inspection(who); return allowByDefault || exceptions.length > 0; }
+      if (need.kind === 'attempt') { await new DispatchPolicyAuthorization({ load: async () => policy }).authorizeScopeReadOutput(scopeId, who); return true; }
+      if (need.kind === 'approval') { authorizeApproval(policy, 'inspect', scopeId, scopeId, who); return true; }
+      return this.allows(who, need.kind, need.action, need.kind === 'model-invocation' ? modelInvocationTargetId(reference) : need.kind === 'scope' ? scopeId : PROVIDER_SPEND_SCOPE_BUDGET_ID);
+    } catch { return false; }
+  }
+  /** The operations both may use now; `reference` is the chat's own model. */
+  async offered(reference: unknown): Promise<readonly DeckentOperationId[]> {
+    const { policy, scopeId, ai, person } = this.actors, both = [ai, person], offered: DeckentOperationId[] = [];
+    if (both.some(who => { const rule = evaluatePolicy(policy, { principal: who, scopeId, action: 'invoke', resource: { kind: policyResources.agentTool.kind, id: DECKENT_TOOL_NAME } });
+      return rule.reason === 'DENIED' || rule.decision === 'require-approval'; })) return offered;
+    for (const id of Object.keys(DECKENT_OPERATIONS) as DeckentOperationId[]) {
+      const checks = await Promise.all(DECKENT_OPERATIONS[id].requires.flatMap(need => (need.personOnly ? [person] : both).map(who => this.holds(who, need, reference))));
+      if (checks.every(Boolean)) offered.push(id);
+    }
+    return offered;
+  }
+  /** A test of one Run id: true only for a Run both may inspect. */
+  async visibleRun(): Promise<(runId: string) => boolean> {
+    const sets = (await Promise.all([this.actors.ai, this.actors.person].map(who => this.inspection(who)))).map(set => ({ byDefault: set.allowByDefault, named: new Set(set.exceptions) }));
+    return runId => sets.every(set => set.byDefault !== set.named.has(runId));
+  }
+  visibleModel(reference: unknown) { return [this.actors.ai, this.actors.person].every(who => this.allows(who, policyResources.modelInvocation.kind, 'inspect', modelInvocationTargetId(reference))); }
+  /** The spend account is read as the AI actor (its own check); this is the person's side. */
+  personSeesBudget(budgetId: string) { return this.allows(this.actors.person, policyResources.providerSpendAccount.kind, 'inspect', budgetId); }
+}
+/** One approval that still waits for the person's answer at `now`, or null. */
+export function waitingApproval({ request, decision }: ApprovalRecord, now: number) {
+  if (decision || request.expiresAt <= now) return null;
+  const subject = approvalSubject(request), run = 'runId' in subject ? subject.runId : 'source' in subject ? subject.source.runId : null;
+  return { approval: shortId(request.approvalId), about: subject.kind, summary: request.summary, ...(run ? { run: shortId(run) } : {}), minutesLeft: Math.floor((request.expiresAt - now) / 60_000) };
+}

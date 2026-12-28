@@ -225,13 +225,15 @@ async function measure(call: KernelCall, context: KernelCommandContext) {
 
 /** I-S3: `deckent init`'s final check reads the same measurement as the grouped view (read-only, heal:false), never printing or offering a fix:
  * any error row → errors, else warnings or untested rows marked needsAttention → warnings, else ok. Untested optional checks do not count as pending. */
-export async function doctorVerdict(root: string, context: KernelCommandContext, options: ConfigLoadOptions): Promise<{ state: 'ok' | 'warnings' | 'errors'; pending: number; items: readonly string[] }> {
+export async function doctorVerdict(root: string, context: KernelCommandContext, options: ConfigLoadOptions): Promise<{ state: 'ok' | 'warnings' | 'errors'; pending: number; items: readonly string[];
+  /** Owner 379 (additive): the counted checks in words, for the chat's own answer. */ rows: readonly Readonly<{ id: string; state: string; text: string; next?: string }>[] }> {
   const env = options.env ?? process.env, call: KernelCall = { args: { positionals: ['doctor'], json: true, global: false, dryRun: false, toolchains: false, verbose: false },
     root, env, options: { env }, locale: 'en', mode: 'json', output: () => undefined };
   const { checks } = await measure(call, context);
   const counted = checks.filter(check => check.state === 'warning' || check.state === 'error' || check.needsAttention === true), pending = counted.length;
   // Walk B7 F5 (additive): the ids of the counted checks, so setup's closing line can say which ones are offered next.
-  return { state: checks.some(check => check.state === 'error') ? 'errors' : pending ? 'warnings' : 'ok', pending, items: counted.map(check => check.id) };
+  return { state: checks.some(check => check.state === 'error') ? 'errors' : pending ? 'warnings' : 'ok', pending, items: counted.map(check => check.id),
+    rows: counted.map(({ id, state, text, next }) => ({ id, state, text, ...(next ? { next } : {}) })) };
 }
 
 /**

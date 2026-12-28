@@ -126,7 +126,7 @@ session permission leaves the pending approval card available for another decisi
 The same v15 line (B9) asks the chat model to call `propose_work` at once for a
 change request, since the plan card is the person's confirmation. A routed turn that
 offered the work tool and ended with no tool call also ends with that `/do` step.
-Since owner 379 both hold only when `terminal.directWork` is `false`; otherwise the v16 prompt
+Since owner 379 both hold only when `terminal.directWork` is `false`; otherwise the v17 prompt
 keeps small changes in the chat and `propose_work` is for large or parallel work.
 Brain template run-proposal v8 asks coding criteria for the files' state (paths and
 bytes changed, nothing else), never a Git representation such as a rename record.

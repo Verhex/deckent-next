@@ -1,15 +1,21 @@
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
-import { access, mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { access, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { DatabaseSync } from 'node:sqlite';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { encodeModelBindingDefinition } from '#domain/core/provider-catalog/index.js';
 import { openSqliteModelActivationStore, readLocalOsIdentity } from '#adapters/index.js';
-import { ModelActivationApplication, modelInvocationTargetId } from '#engine/index.js';
+import { FIRST_RUN_TOOL_NAMES, ModelActivationApplication, modelInvocationTargetId } from '#engine/index.js';
+import { firstRunPolicyTemplate } from '#domain/index.js';
+import { composeCore } from '#composition/core/root/index.js';
+import { createConfiguredRun, proposeConfiguredRun } from '#composition/core/runs/index.js';
+import { openConfiguredAttemptStore } from '../support/configured-open.js';
+import { businessWorkClasses, fixtureDockerRegistry } from '../support/execution-registry.js';
+import { proposalFixture } from '../support/run-proposal.js';
 import { ModelBindingApplication } from '#engine/core/provider-catalog/index.js';
 import { clearConfigCache, prepareProductFile, resolveProductLayout } from '#platform/index.js';
 import { fixtureBudget } from '../../fixtures/priced-provider.js';
@@ -111,8 +117,9 @@ async function startRuntime(projectRoot: string, env: NodeJS.ProcessEnv): Promis
   });
 }
 
+const RUN = '3f2b8c1e-1111-4222-8333-444455556666';
 /** A local model that asks for one fetch outside the allowlist, then answers; it records the tool result it was given. */
-async function fetchProject() {
+async function fetchProject(ask?: { readonly args: object; readonly answer: (result: string) => string }) {
   await access(cli).catch(() => { throw new Error('BUILD_REQUIRED'); });
   const root = await mkdtemp(join(tmpdir(), 'deckent-fetch-pty-')); roots.push(root);
   const projectRoot = join(root, 'project'), data = join(root, 'data'), home = join(root, 'home');
@@ -134,8 +141,8 @@ async function fetchProject() {
       for (const message of request.messages) if (message.role === 'tool') seen.toolResults.push(message.content);
       const step = seen.requests++ % 2;
       res.writeHead(200, { 'content-type': 'text/event-stream' });
-      res.end((step === 0 ? toolCall('fetch_url', { url: 'https://localhost/status?probe=1' })
-        : [chunk({ role: 'assistant', content: 'Fetch turn done.' }), chunk({}, 'stop'), usage]).join('') + 'data: [DONE]\n\n');
+      res.end((step === 0 ? ask ? toolCall('deckent', ask.args) : toolCall('fetch_url', { url: 'https://localhost/status?probe=1' })
+        : [chunk({ role: 'assistant', content: ask ? ask.answer(seen.toolResults.at(-1) ?? '') : 'Fetch turn done.' }), chunk({}, 'stop'), usage]).join('') + 'data: [DONE]\n\n');
     });
   });
   servers.push(server);
@@ -157,6 +164,7 @@ async function fetchProject() {
     terminal: { autostartService: false, chat: { schemaVersion: 1, reference, maxCompletionTokens: 128 },
       fetch: { schemaVersion: 1, egress: 'approval', allowedHosts: ['docs.example'] } },
     cancellation: { maxConcurrentDeliveries: 1, recoveryPageSize: 1, maxAttempts: 1, retryDelayMs: 10, claimTtlMs: 100 },
+    ...(ask ? { admission: { poolId: 'p', executionSlots: 1, inFlightSlots: 2, ordering: 'input-order', registry: { ...fixtureDockerRegistry(['purchase']), workClasses: businessWorkClasses() } } } : {}),
     cancellationRuntime: { scopeIds: ['scope'], pollIntervalMs: 1000, failureBackoffMs: 1000 } }), { mode: 0o600 });
   const ledger = await prepareProductFile(resolveProductLayout({ projectRoot, root: data }), 'ledger', ['-wal', '-shm', '-journal']);
   await settleOnboarding(resolveProductLayout({ projectRoot, root: data }));
@@ -166,12 +174,21 @@ async function fetchProject() {
     new ModelBindingApplication({ async read() { return catalog; } }), async () => openSqliteModelActivationStore(ledger, sqlite), () => 1)
     .admit({ schemaVersion: 1, action: 'activate', commandId: 'activate', scopeId: 'scope', reference, expectedRevision: 0, catalogRevision: 'catalog-1', expectedBinding: binding });
   const grant = (id: string, effect: string, actions: string[], kind: string, ids: string[] | 'all') => ({ id, effect, actions, scopes: ['scope'], principals: [me], resource: { kind, ids } });
-  await writeFile(join(data, 'policy.json'), JSON.stringify({ schemaVersion: 1, revision: 'p1', restrictions: [], grants: [
+  const template = ask && firstRunPolicyTemplate({ scopeId: 'scope', principal: me, ...FIRST_RUN_TOOL_NAMES });
+  if (template) await writeFile(join(data, 'bindings.json'), JSON.stringify(template.bindings), { mode: 0o600 });
+  await writeFile(join(data, 'policy.json'), JSON.stringify(template ? template.policy : { schemaVersion: 1, revision: 'p1', restrictions: [], grants: [
     grant('invoke', 'allow', ['invoke', 'inspect', 'inspect-content', 'cancel-invocation'], 'model-invocation', [modelInvocationTargetId(reference)]),
     grant('scope', 'allow', ['inspect'], 'scope', ['scope']), grant('decide', 'allow', ['inspect', 'decide'], 'approval', 'all'),
     grant('fetch-tool', 'allow', ['invoke'], 'agent-tool', ['fetch_url']), grant('fetch-run', 'allow', ['execute'], 'operation', ['network.fetch'])] }), { mode: 0o600 });
   const env = { PATH: process.env['PATH'] ?? '', HOME: home, XDG_CONFIG_HOME: join(home, '.config'), DECKENT_GLOBAL_HOME: join(home, 'global'),
     DECKENT_LANGUAGE: 'en', TERM: 'xterm-256color', NO_COLOR: '1' };
+  if (ask) { composeCore(); // One real job of the person, admitted before the service starts, so it waits for a worker.
+    const { store } = await openConfiguredAttemptStore(projectRoot, { env });
+    try { await store.createExecutionPool({ schemaVersion: 1, poolId: 'p', capacity: { executionSlots: 1, inFlightSlots: 2 } }); } finally { store.close(); }
+    const draft = proposalFixture('business', { id: principal.id, ...me });
+    await createConfiguredRun(projectRoot, { schemaVersion: 1, scopeId: 'scope', runId: RUN, commandId: 'create', graph: { ...draft.graph, tasks: draft.graph.tasks.map(task => ({ ...task, id: 'kagit-siparisi' })) } }, { env });
+    await proposeConfiguredRun(projectRoot, { ...draft, scopeId: 'scope' }, { env }); // asked for, not a job yet: its card waits for the person
+  }
   return { projectRoot, data, env, seen, ledger };
 }
 
@@ -195,5 +212,37 @@ describe.skipIf(process.platform !== 'linux')('fetch_url in a real pseudo-termin
     const db = new DatabaseSync(f.ledger, { readOnly: true });
     try { expect(db.prepare('SELECT target_kind, state FROM effect_intents').all()).toEqual([{ target_kind: 'network-fetch', state: 'refused' }]); }
     finally { db.close(); }
+  }, 180_000);
+});
+
+// Owner 379: a person asks in their own words; the model reads deckent's real state itself and the person never types a command.
+describe.skipIf(process.platform !== 'linux')('the deckent tool in a real pseudo-terminal, on the first-run policy (owner 379)', () => {
+  it('"Hangi işlerim bekliyor?" → the model lists the real job, no card opens and nothing is written', async () => {
+    const f = await fetchProject({ args: { operation: 'runs.list' }, answer: result => {
+      const { total, awaitingApproval, runs } = JSON.parse(result) as { total: number; awaitingApproval: number; runs: { run: string; title: string }[] };
+      return `Bekleyen ${total} is: ${runs.map(run => `${run.title} (${run.run})`).join(', ')}, onay bekleyen ${awaitingApproval}.`; } });
+    await startRuntime(f.projectRoot, f.env);
+    const work = () => { const db = new DatabaseSync(f.ledger, { readOnly: true }); try { return JSON.stringify(['runs', 'run_receipts', 'approvals', 'effect_intents'].map(table => db.prepare(`SELECT * FROM ${table}`).all())); } finally { db.close(); } };
+    const files = () => Promise.all([join(f.projectRoot, '.deckent/config.json'), join(f.data, 'policy.json')].map(path => readFile(path, 'utf8')));
+    // The service's own scheduler parks the job first (the fixture image cannot run); from then on only the turn could write.
+    await vi.waitFor(() => expect(work()).toContain('\\"kind\\":\\"parked'), { timeout: 20_000, interval: 100 });
+    const before = [work(), await files()];
+    const run = await inPty(f.projectRoot, f.env, ['terminal', 'workline', '--scope', 'scope'], [
+      ['deckent workline', 'Hangi işlerim bekliyor?\r'], ['Bekleyen 1 is: kagit-siparisi (3f2b8c1e), onay bekleyen 1.', '/exit\r']]);
+    expect(run.timeout, run.output).toBeUndefined(); expect(run.status, run.output).toBe(0);
+    expect(f.seen.tools[0]).toContain('deckent'); expect(f.seen.system[0]).toContain('Operations offered now: runs.list, runs.show');
+    expect(f.seen.toolResults).toHaveLength(1); expect(f.seen.toolResults[0]).not.toContain(RUN);
+    expect(run.output).not.toContain('Approval needed');
+    expect([work(), await files()]).toEqual(before);
+  }, 180_000);
+
+  it('installation.check answers from the doctor\'s own measurement inside the running service', async () => {
+    const f = await fetchProject({ args: { operation: 'installation.check' }, answer: result => {
+      const { state, total } = JSON.parse(result) as { state: string; total: number }; return `Kurulum ${state}, ${total > 0 ? 'sorun var' : 'sorun yok'}.`; } });
+    await startRuntime(f.projectRoot, f.env);
+    const run = await inPty(f.projectRoot, f.env, ['terminal', 'workline', '--scope', 'scope'], [['deckent workline', 'Kurulumda sorun var mı?\r'], ['Kurulum ', '/exit\r']]);
+    expect(run.timeout, `${run.output}\n${f.seen.toolResults.join('\n')}`).toBeUndefined();
+    const answer = JSON.parse(f.seen.toolResults[0]!) as { problems: { check: string; text: string }[] };
+    expect(answer.problems.length).toBeGreaterThan(0); expect(answer.problems[0]).toMatchObject({ check: expect.any(String), text: expect.any(String) });
   }, 180_000);
 });

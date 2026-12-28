@@ -1,7 +1,7 @@
 export { builtinAgentToolClass, cancelPeerConfiguredChatTurn, chatTurnApprovalPreview, chatTurnCompactionCommandId, chatTurnRoundFailureState,
   chatTurnRoundCommandId, createRuntimeChatTurnHost,
   runPeerConfiguredChatTurn, steerPeerConfiguredChatTurn } from './internal/turn.js';
-export type { PlanServiceRun, RuntimeChatTurnHost } from './internal/turn.js';
+export type { CreateChatOperations, PlanServiceRun, RuntimeChatTurnHost } from './internal/turn.js';
 export type { CreateServiceSameTurnPlanning } from '#composition/core/same-turn-planning/index.js';
 export type { AgentProposalViews } from '#composition/core/same-turn-planning/index.js';
 export { createAgentCallDecisions, SHELL_CELLS } from './internal/mode.js';

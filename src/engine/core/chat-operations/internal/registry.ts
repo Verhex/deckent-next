@@ -1,0 +1,83 @@
+import { z } from 'zod';
+import { withToolErrorClass } from '#capabilities/index.js';
+import type { AgentToolSpec } from '#domain/index.js';
+import { shortId, toInputJsonSchema } from '#platform/index.js';
+import LIMITS from './limits.json' with { type: 'json' };
+
+/**
+ * Owner 379 (2026-12-28): the deckent functions a chat model uses itself, as a typed registry behind ONE tool. A person asks in their own words;
+ * the model names an operation id, never a command line. Each entry carries its version, effect, the grants it needs (the AI actor's and the
+ * person's, both; composition checks them on a fresh policy snapshot at the offer and again at the call), and its input and result schemas.
+ * Protocol text (English, in code), like every tool description. A write operation joins as an entry with its own effect and card.
+ */
+const text = (max: number) => z.string().max(max), count = z.number().int().nonnegative();
+const run = z.strictObject({ run: text(64), title: text(200), state: z.enum(['running', 'parked', 'completed', 'incomplete', 'failed', 'cancelled']),
+  waitsFor: text(80).optional(), problem: text(128).optional(), cancelling: z.literal(true).optional(), delivery: text(40).optional(), tasks: z.strictObject({ total: count, done: count }) });
+const limit = z.number().int().min(1).max(LIMITS.listMax).default(LIMITS.listDefault);
+type Need = Readonly<{ kind: 'run' | 'attempt' | 'approval' | 'model-invocation' | 'provider-spend-account' | 'scope'; action: 'inspect' | 'read-output'; /** Asked of the person alone: their own read lists the ids, the AI actor sees the jobs its `run/inspect` covers. */ personOnly?: true }>;
+const RUN: Need = { kind: 'run', action: 'inspect' }, OUTPUT: Need = { kind: 'attempt', action: 'read-output' }, LISTED: Need = { ...OUTPUT, personOnly: true };
+const define = <Input extends z.ZodType, Result extends z.ZodType>(entry: { readonly version: number; readonly effect: 'read'; readonly summary: string; readonly requires: readonly Need[];
+  readonly input: Input; readonly result: Result; /** The result's list, cut from its end when the byte bound is reached. */ readonly rows: string }) => Object.freeze(entry);
+
+export const DECKENT_OPERATIONS = Object.freeze({
+  'runs.list': define({ version: 1, effect: 'read', requires: [RUN, LISTED], rows: 'runs', summary: 'jobs (Runs) and what each waits for; input {state?: "open" | "all", limit?}; open (default) = unfinished or undelivered; awaitingApproval counts every card waiting for the person (approvals.list); requested work is no job before its yes',
+    input: z.strictObject({ state: z.enum(['open', 'all']).default('open'), limit }), result: z.strictObject({ total: count, /** Cards still waiting for the person: requested work is no job before its yes. */ awaitingApproval: count.optional(), runs: z.array(run) }) }),
+  'runs.show': define({ version: 1, effect: 'read', requires: [RUN, LISTED], rows: 'tasks', summary: 'one job, its tasks and delivery; input {run: "<short number from runs.list>"}',
+    input: z.strictObject({ run: z.string().min(1).max(256) }), result: run.extend({ total: count, tasks: z.array(z.strictObject({ title: text(200), phase: text(40), model: text(128).optional(),
+      verdict: text(40).optional(), problem: text(128).optional(), openIssues: z.array(text(300)).max(5).optional() })) }) }),
+  'workers.list': define({ version: 1, effect: 'read', requires: [RUN, OUTPUT, { kind: 'scope', action: 'inspect' }], rows: 'workers', summary: 'workers that are running now and their job; no input',
+    input: z.strictObject({}), result: z.strictObject({ total: count, partial: z.literal(true).optional(), workers: z.array(z.strictObject({ run: text(64), task: text(128), provider: text(64), process: text(32), phase: text(64).optional() })) }) }),
+  'approvals.list': define({ version: 1, effect: 'read', requires: [{ kind: 'approval', action: 'inspect' }], rows: 'approvals', summary: 'cards waiting for the person\'s decision; no input',
+    input: z.strictObject({}), result: z.strictObject({ total: count, partial: z.literal(true).optional(), approvals: z.array(z.strictObject({ approval: text(64), about: text(40), summary: text(300), run: text(64).optional(), minutesLeft: count })) }) }),
+  'deliveries.list': define({ version: 1, effect: 'read', requires: [RUN, LISTED], rows: 'deliveries', summary: 'finished work awaiting delivery and the delivery queue; no input',
+    input: z.strictObject({}), result: z.strictObject({ total: count, partial: z.literal(true).optional(), deliveries: z.array(z.strictObject({ run: text(64), title: text(200), state: text(40), outcome: text(40).optional(),
+      nextStep: text(40).optional(), by: text(40).optional(), problem: text(128).optional(), position: count.optional() })) }) }),
+  'models.list': define({ version: 1, effect: 'read', requires: [{ kind: 'model-invocation', action: 'inspect' }], rows: 'models', summary: 'declared models and whether each is ready to use; no input',
+    input: z.strictObject({}), result: z.strictObject({ total: count, models: z.array(z.strictObject({ model: text(256), connection: text(128), ready: z.boolean(), thisChat: z.literal(true).optional(), problem: text(128).optional() })) }) }),
+  'spending.show': define({ version: 1, effect: 'read', requires: [{ kind: 'provider-spend-account', action: 'inspect' }], rows: 'amounts', summary: 'model spending against the budget; not-recorded means no account yet, never zero spend; no input',
+    input: z.strictObject({}), result: z.strictObject({ total: count, budget: z.enum(['set', 'not-recorded']), amounts: z.array(z.strictObject({ name: z.enum(['limit', 'settled', 'reserved', 'period-used', 'period-remaining']), amount: text(64) })) }) }),
+  'installation.check': define({ version: 1, effect: 'read', requires: [RUN, { kind: 'scope', action: 'inspect' }], rows: 'problems', summary: 'the doctor\'s open problems and next steps (takes some seconds); no input',
+    input: z.strictObject({}), result: z.strictObject({ total: count, state: z.enum(['ok', 'warnings', 'errors']), problems: z.array(z.strictObject({ check: text(80), level: text(20), text: text(400), next: text(400).optional() })) }) }),
+});
+export type DeckentOperationId = keyof typeof DECKENT_OPERATIONS;
+export type DeckentOperationInput<Id extends DeckentOperationId> = z.output<(typeof DECKENT_OPERATIONS)[Id]['input']>;
+export type DeckentOperationResult<Id extends DeckentOperationId> = z.input<(typeof DECKENT_OPERATIONS)[Id]['result']>;
+export const DECKENT_TOOL_NAME = 'deckent';
+export const isDeckentOperation = (id: unknown): id is DeckentOperationId => typeof id === 'string' && Object.hasOwn(DECKENT_OPERATIONS, id);
+
+/** The one tool, naming the operations both actors may use now. Their ids also stand in the system prompt, so the request digest binds the set. */
+export const deckentToolSpec = (offered: readonly DeckentOperationId[]): AgentToolSpec => Object.freeze({ name: DECKENT_TOOL_NAME, version: 1, toolClass: 'read' as const,
+  description: 'Read deckent\'s own live state for the person. Changes nothing. Operations:\n' + offered.map(id => `${id}: ${DECKENT_OPERATIONS[id].summary}`).join('\n')
+    + '\nmode "describe" returns one operation\'s full input and result schema.',
+  inputSchema: { type: 'object' as const, additionalProperties: false, required: ['operation'], properties: { operation: { type: 'string', enum: [...offered] },
+    input: { type: 'object', description: 'The operation\'s input; omit when it takes none.' }, mode: { type: 'string', enum: ['run', 'describe'], description: 'run (default) or describe.' } } } });
+/** The operations a turn's `deckent` tool names (empty: the tool is not offered). */
+export const offeredDeckentOperations = (tools: readonly AgentToolSpec[]): readonly string[] =>
+  (tools.find(tool => tool.name === DECKENT_TOOL_NAME)?.inputSchema.properties['operation'] as { enum?: readonly string[] } | undefined)?.enum ?? [];
+
+type DeckentCall = { [Id in DeckentOperationId]: { readonly kind: 'run'; readonly operation: Id; readonly input: DeckentOperationInput<Id> } }[DeckentOperationId]
+  | { readonly kind: 'describe'; readonly text: string } | { readonly kind: 'refused'; readonly text: string };
+/** Checks one call against the registry. Pure; nothing here grants anything. */
+export function planDeckentCall(args: Record<string, unknown>, offered: readonly DeckentOperationId[]): DeckentCall {
+  const refuse = (detail: string): DeckentCall => withToolErrorClass({ kind: 'refused' as const, text: `[deckent] ${DECKENT_TOOL_NAME}: ${detail}; nothing was read` }, 'ordinary');
+  const id = args['operation'], mode = args['mode'] ?? 'run';
+  if (!isDeckentOperation(id) || !offered.includes(id)) return refuse(`error=unknown-operation; offered: ${offered.join(', ') || 'none'}`);
+  if (mode !== 'run' && mode !== 'describe') return refuse('error=invalid-mode; use run or describe');
+  const entry = DECKENT_OPERATIONS[id], input = toInputJsonSchema(entry.input);
+  if (mode === 'describe') return { kind: 'describe', text: JSON.stringify({ operation: id, version: entry.version, effect: entry.effect, input, result: toInputJsonSchema(entry.result) }) };
+  const parsed = entry.input.safeParse(args['input'] ?? {});
+  return parsed.success ? { kind: 'run', operation: id, input: parsed.data } as DeckentCall : refuse(`error=invalid-input for ${id}; input schema: ${JSON.stringify(input)}`);
+}
+
+const IDENTITY = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|\b[0-9a-f]{32,}\b/giu;
+/** One result as the model reads it: only the declared fields, every text redacted and its generated identities shortened, whole rows cut at the bound (`more`). */
+export function deckentResultText<Id extends DeckentOperationId>(id: Id, result: DeckentOperationResult<Id>, redact: (value: string) => string): string {
+  const entry = DECKENT_OPERATIONS[id], project = (value: unknown): unknown => typeof value === 'string' ? redact(value).replace(IDENTITY, shortId)
+    : Array.isArray(value) ? value.map(project) : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([key, inner]) => [key, project(inner)])) : value;
+  const { total, ...fields } = project(entry.result.parse(result)) as { total: number } & Record<string, unknown>, rows = [...fields[entry.rows] as unknown[]];
+  for (;;) {
+    const more = Math.max(0, total - rows.length), shown = JSON.stringify({ operation: id, total, ...(more ? { more } : {}), ...fields, [entry.rows]: rows });
+    if (Buffer.byteLength(shown, 'utf8') <= LIMITS.resultMaxBytes || !rows.length) return shown;
+    rows.pop();
+  }
+}
