@@ -1,7 +1,5 @@
-import { panelFixture } from '../support/workline-panel-fixture.js';
 import { createHash } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
-import { createElement } from 'react';
 import { afterAll, afterEach, describe, expect, it } from 'vitest';
 import { redactForDecision, snapshotKnownSecrets } from '#platform/index.js';
 import type { RunView } from '#engine/index.js';
@@ -9,7 +7,7 @@ import { ApprovalError } from '#domain/index.js';
 import { plainText } from '#surfaces/core/terminal-render/index.js';
 import { terminalRenderLabels } from '#surfaces/core/terminal-labels/index.js';
 import { appendLedger, compactLedger, EMPTY_LEDGER, buildWorklineBridgeSnapshot, ledgerEntrySummary,
-  WorklineApp, WorklinePaletteProvider, resolveWorklinePalette, type WorklineApproval, type WorklineProps } from '#surfaces/core/terminal/index.js';
+  type WorklineApproval, type WorklineProps } from '#surfaces/core/terminal/index.js';
 import { approvalSummarySpans, projectApprovalDecisionText, approvalTemplateLine, assembleApprovalCard } from '#surfaces/core/approval-presentation/index.js';
 import { WORKLINE_TEST_LABELS, mountWorkline, settle, until } from '../support/workline-harness.js';
 
@@ -126,7 +124,7 @@ describe('A1 complete-field decision projection and private custody', () => {
     await view.instance.waitUntilRenderFlush(); view.stdin.write('\r'); await until(() => view.stdout.frame.includes(DENY), 'snapshot card');
     expect(view.stdout.frame).toContain(SECRET); observe('snapshot-none-initial', view);
     for (const snapshot of [known, snapshotKnownSecrets([{ name: 'OTHER_FIXTURE', value: 'unrelated-known-value' }]), undefined]) {
-      view.instance.rerender(createElement(WorklinePaletteProvider, { palette: resolveWorklinePalette('none'), children: createElement(WorklineApp, { decisionArmMs: 0, ...props, ...panelFixture(props), ...(snapshot ? { knownSecrets: snapshot } : {}) }) }));
+      view.rerender({ ...props, ...(snapshot ? { knownSecrets: snapshot } : {}) });
       const expected = snapshot === known ? '‹secret:FIXTURE_ONLY›' : SECRET;
       await until(() => view.stdout.frame.includes(DENY) && view.stdout.frame.includes(expected), 'same mounted snapshot update');
       expect(item.summary).toBe(SECRET); if (snapshot === known) expect(view.stdout.frame).not.toContain(SECRET);

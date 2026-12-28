@@ -11,8 +11,9 @@ type InfoWindowLabels = InfoWindowLabelsShape;
  * closes it (`onClose(null)`). With choices, ↑↓ move the highlight (the body follows it) and Enter answers the highlighted `id`; a view
  * with choices is a decision window (owner 108): a choice may confirm an effect (a budget, a write-off), so typed text and its Enter choose nothing.
  */
-export function InfoWindow({ model: raw, labels, onClose, priority }: { readonly model: InfoWindowModel; readonly labels: InfoWindowLabels;
-  readonly onClose: (choice: string | null) => void; readonly priority?: number }) {
+export function InfoWindow({ model: raw, labels, onClose, priority, loading }: { readonly model: InfoWindowModel; readonly labels: InfoWindowLabels;
+  readonly onClose: (choice: string | null) => void; readonly priority?: number;
+  /** The view is still being read: the key hints shown meanwhile. */ readonly loading?: string }) {
   const glyphs = useRenderGlyphs(), known = useHumanTextSecrets();
   // Astra 2456 P1-2: known secrets are masked (and hidden code points marked) on every whole value before layout; choice ids are untouched.
   const model = useMemo(() => projectInfoModel(raw, text => projectHumanPickerText(text, known).label), [raw, known]);
@@ -24,7 +25,7 @@ export function InfoWindow({ model: raw, labels, onClose, priority }: { readonly
   const layout = infoWindowLines(model, at, info);
   const close = (choice: string | null) => { if (closed.current) return; closed.current = true; onClose(choice); };
   return (
-    <Window title={[span(model.title)]} body={layout.lines.map((line, index) => at !== null && index === layout.choiceLines[at] ? { ...line, decisionLine: true } : line)} nonCommit={input => input === 'q'} hints={choices.length ? labels.pickHints : labels.hints} position={labels.position}
+    <Window title={[span(model.title)]} body={layout.lines.map((line, index) => at !== null && index === layout.choiceLines[at] ? { ...line, decisionLine: true } : line)} nonCommit={input => input === 'q'} loading={loading !== undefined} hints={loading !== undefined ? loading : choices.length ? labels.pickHints : labels.hints} position={labels.position}
       navigationOnly={choices.every(choice => choice.navigationOnly)} decision={choices.length > 0} {...(priority === undefined ? {} : { priority })} {...(at === null ? {} : { reveal: layout.choiceLines[at]! })}
       onClose={() => close(null)}
       onInput={(input, key) => {

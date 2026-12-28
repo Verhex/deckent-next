@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useInput } from 'ink';
+import type { QuickEscape } from './color-reports.js';
 
 /**
  * Bounded modal windows (owner 2026-10-07): one input owner at a time. Every open window registers a layer; the top layer — highest
@@ -25,6 +26,8 @@ type DecisionReserve = (rows: number) => number;
 const WindowStackContext = createContext<Stack | null>(null);
 /** A window's opening cause, independent of its priority or authority. User-opened windows are the default. */
 export const WindowOpeningContext = createContext<'foreground' | 'background'>('foreground');
+/** The host input's Escape timing: a stack reports that no decision is open, else a lone ESC waits its whole hold. */
+export const QuickEscapeContext = createContext<QuickEscape | null>(null);
 /** The catalog sentence a decision window shows while it waits behind the focused composer: how to reach the decision (Ctrl+O). */
 export const WindowDecideHintContext = createContext<string | undefined>(undefined);
 /** B5 F10: the line a read-only window shows while it waits behind the composer (Ctrl+O reads it). */
@@ -65,6 +68,8 @@ export function WindowStackProvider({ children, reservedRows, decisionReserve, c
       setLayers(currentLayers.current);
     };
   }, [composerDefault]);
+  const quickEscape = useContext(QuickEscapeContext);
+  useLayoutEffect(() => quickEscape?.(() => !currentLayers.current.some(layer => layer.decision || layer.priority >= WINDOW_PRIORITY.approval)), [quickEscape]);
   const topLayer = topWindowLayer(layers), top = topLayer?.id ?? null;
   const decisions = useMemo(() => layers.filter(layer => layer.priority >= WINDOW_PRIORITY.approval).sort((a, b) => a.sequence - b.sequence).map(layer => layer.id), [layers]);
   useInput(() => { afterDecision.current = false; }, { isActive: composerDefault });
