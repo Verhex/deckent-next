@@ -44,13 +44,15 @@ async function checkFacts(root: string, config: DoctorConfig, context: KernelCom
   const secretUse = inventory === null ? null : [...inventory.findings.map(finding => ({ kind: finding.kind, name: finding.name, ...finding.kind === 'grant-required' && mcpUsers(finding.name).length ? { servers: mcpUsers(finding.name).join(', ') } : {} })),
     ...inventory.rows.filter(row => row.vault === 'main' && row.usedBy.length > 0 && row.presence === 'missing' && row.grant.state === 'granted').map(row => ({ kind: 'not-stored' as const, name: row.name }))];
   let progressionRuns: DoctorCheckFacts['progressionRuns'] = null;
+  const unreadableRuns: { runId: string; code: string }[] = [];
   if (scopeId && context.inspectSurfaceRunIds && context.inspectRun) {
     // A closed Run has no progression to report, and each inspection is a full authorized service read.
     const ids = await context.inspectSurfaceRunIds(root, scopeId, options, undefined, 'unfinished').catch(() => null);
     if (ids) {
       progressionRuns = [];
       for (const runId of ids.slice(0, ((config.terminal ?? getConfigMetadata().find(row => row.key === 'terminal')?.defaultValue) as { maxTrackedRuns?: number } | undefined)?.maxTrackedRuns)) {
-        const data = await context.inspectRun(root, { schemaVersion: 1, scopeId, runId }, options).catch(() => null);
+        const data = await context.inspectRun(root, { schemaVersion: 1, scopeId, runId }, options)
+          .catch((error: unknown) => { unreadableRuns.push({ runId, code: String((error as { code?: unknown } | null)?.code ?? 'UNKNOWN') }); return null; });
         progressionRuns.push({ run: data?.run ?? { scopeId, runId, revision: 0 }, ...(data?.progression ? { progression: data.progression } : {}) });
       }
     }
@@ -67,7 +69,7 @@ async function checkFacts(root: string, config: DoctorConfig, context: KernelCom
   const firstWorkerImage = typeof selectedImage !== 'string' ? templateDocker ? 'unmeasured' : null
     : selectedImage === docker?.imageId ? 'configured' : templateDocker ? 'kind' : 'unmeasured';
   return {
-    progressionRuns,
+    progressionRuns, unreadableRuns,
     poolHeld: observedPool?.held,
     poolHasRoom: observedPool?.capacity != null && observedPool.executionCapacity != null && observedPool.executing !== undefined
       ? hasCapacityRoom({ executionSlots: observedPool.executionCapacity, inFlightSlots: observedPool.capacity },

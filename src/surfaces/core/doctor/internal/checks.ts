@@ -90,6 +90,8 @@ export interface DoctorCheckFacts {
   readonly secretUse?: readonly DoctorSecretUse[] | null;
   /** BeUser D-05: this install's Runs parked after a failure, with the typed failure code (monitor snapshot); null or absent when not read. */
   readonly progressionRuns?: { run: Pick<import('#engine/index.js').RunView, 'runId' | 'scopeId' | 'revision'> & Partial<Pick<import('#engine/index.js').RunView, 'state' | 'cancellationRequested'>>; progression?: import('#engine/index.js').RunProgressionDiagnostic }[] | null;
+  /** Open Runs whose own record could not be read, with the typed code; the other Runs' rows stay. */
+  readonly unreadableRuns?: readonly Readonly<{ runId: string; code: string }>[];
   readonly stuckRuns?: readonly Readonly<{ runId: string; code: string; unknownAttempt?: boolean }>[] | null;
   /** F-R1: the chat model's tool surface (`deckent terminal status`); null: no chat model or unreadable. */ readonly chatTools?: 'available' | 'none' | 'unknown' | 'unverified' | null;
   /** F7-5 (NF-7): with `unverified` only because the last verification passed its age, when it was recorded (each turn still checks again). */ readonly chatToolsVerifiedAtMs?: number;
@@ -252,6 +254,12 @@ function workChecks(r: DoctorRenderInput, f: DoctorCheckFacts, l: Locale): Docto
   else if (f.chatTools === 'none') rows.push(row('tools', 'tools.chat', 'warning', t('doctor.check.chatTools.none', {}, l), '/do in deckent'));
   for (const runId of f.releasedRuns ?? []) rows.push(row('work', 'work.stuckRun', 'warning', t('doctor.check.run.releasedUnknown', { run: runId }, l), `${scoped('deckent run inspect', f)} --id ${shellWord(runId)}`));
   if (f.progressionRuns === null) rows.push(row('work', 'work.progression', 'untested', t('run.progression.unknown', {}, l), 'deckent run list'));
+  const unreadable = f.unreadableRuns ?? [];
+  for (const code of new Set(unreadable.map(item => item.code))) {
+    const runs = unreadable.filter(item => item.code === code);
+    rows.push(row('work', 'work.unreadableRun', 'warning', t('doctor.check.run.unreadable', { runs: runs.map(item => terminalSafeText(item.runId)).join(', '), code: terminalSafeText(code) }, l),
+      scoped(`deckent run inspect --id ${shellWord(runs[0]!.runId)}`, f)));
+  }
   for (const entry of f.progressionRuns ?? []) {
     const diagnostic = readRunProgressionDiagnostic(entry.run, entry.progression);
     const lines = runProgressionLines(entry.run, entry.progression, l); // a stale diagnosis stays "unknown"; none given is no row

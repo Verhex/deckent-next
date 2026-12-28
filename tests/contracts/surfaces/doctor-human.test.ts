@@ -369,6 +369,19 @@ it('doctor inspects only the Runs that are still open: each inspection is a full
   expect(selected).toEqual(['unfinished']); expect(asked).toEqual(['open-run']);
 });
 
+it.each([['en', 'could not be read', 'automatic progression is unknown'], ['tr', 'okunamadı', 'otomatik ilerleme durumu bilinmiyor']])('doctor names a Run whose record cannot be read and keeps the rows of the others (%s)', async (lang, words, sound) => {
+  registerProviderConfig();
+  const root = await project({ terminal: { scopeId: 'fixture' } }); let text = '';
+  await runKernelCommand(['doctor', '--lang', lang], { root, env: { HOME: join(root, 'h'), USERPROFILE: join(root, 'h') }, stdout: { write: (chunk: string) => { text += chunk; return true; } } as never,
+    inspectSurfaceRunIds: async () => ['sound-run', 'broken-run', 'last-run'],
+    inspectRun: async (_root, query) => { const { runId } = query as { runId: string };
+      if (runId === 'broken-run') throw Object.assign(new Error('private detail'), { code: 'RUN_RECORD_INVALID' });
+      return { run: { scopeId: 'fixture', runId, revision: 1, state: { kind: 'active' }, cancellationRequested: false }, progression: { invalid: true } } as never; } });
+  const flat = text.replace(/\s+/gu, ' ');
+  expect(flat).toContain('broken-run'); expect(flat).toContain('RUN_RECORD_INVALID'); expect(flat).toContain(words); expect(flat).not.toContain('private detail');
+  expect(flat.split(sound)).toHaveLength(3); // the two readable Runs keep a row each
+});
+
 describe('first-worker health verdict', () => {
   async function check(workerReadiness: DoctorCheckFacts['workerReadiness'], status: 'ready' | 'degraded', pending: number) {
     registerProviderConfig();
