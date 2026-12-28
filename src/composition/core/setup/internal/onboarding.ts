@@ -34,7 +34,7 @@ export async function configuredOnboarding(host: object, setup: Pick<ReturnType<
   };
   const observe = async (answers: Readonly<Record<string, unknown>>, signal?: AbortSignal) => { // alpha.60 B: `signal` (terminal closed) stops further steps; writes nothing
     const before = await snapshotConfiguredConfig(root, options);
-    const observed = await setup.observeSetup(root, { ...options, person: true, answers, finalCheck: false, ...(signal ? { signal } : {}) }); signal?.throwIfAborted();
+    const observed = await setup.observeSetup(root, { ...options, person: true, answers, phase: 'onboarding', ...(signal ? { signal } : {}) }); signal?.throwIfAborted();
     const config = await loadConfig(root, { ...options, force: true, heal: false });
     const after = await snapshotConfiguredConfig(root, options);
     if (before.digest !== after.digest || JSON.stringify(before.global) !== JSON.stringify(after.global)) throw ErrorRegistry.createError('CONFIG_CONCURRENT_REVISION_HOLD');

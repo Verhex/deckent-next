@@ -16,7 +16,7 @@ import { executionRegistrySchema } from '#domain/index.js';
 import { installExecutionEnvironment } from './install.js';
 import { observeSetupPermissions, applySetupPermissions } from './permissions.js';
 
-type Options = ConfigLoadOptions & Readonly<{ person?: boolean; foreground?: boolean; language?: string; scopeId?: string; answers?: Readonly<Record<string, unknown>>; expectedConfig?: Readonly<{ projectDigest: string | null; globalDigest: string }>; signal?: AbortSignal; finalCheck?: false }>; // finalCheck: false → doctor is not measured (its stage is an install one, absent from the onboarding plan); signal (alpha.60 B): terminal closed → probes killed, no further step, no write
+type Options = ConfigLoadOptions & Readonly<{ person?: boolean; foreground?: boolean; language?: string; scopeId?: string; answers?: Readonly<Record<string, unknown>>; expectedConfig?: Readonly<{ projectDigest: string | null; globalDigest: string }>; signal?: AbortSignal; phase?: 'onboarding' }>; // phase: the onboarding plan has no install stage, so the two readings only those use (start mode, doctor) are not taken; signal (alpha.60 B): terminal closed → probes killed, no further step, no write
 const reachableDocker = (facts: ExecutionFacts) => facts.runtimes.find(row => row.support === 'supported' && row.daemon === 'reachable')?.path ?? null;
 const toolchainsHome = (config: Awaited<ReturnType<typeof loadConfig>>) => join(productResourcePath(config.productLayout, 'workspaces'), 'toolchains');
 /** Second-provider profile add: the CLI host supplies the registry owner, so setup never reaches the coding template composition itself. */
@@ -74,7 +74,7 @@ export function configuredSetup(host: object, chosenWitness?: AuthorityWitness, 
     const workerReadiness = observed.observation.folder.configuredScope && config?.admission ? await (host as Pick<KernelCommandContext, 'inspectWorkerReadiness'>).inspectWorkerReadiness?.(root, observed.observation.folder.configuredScope, options, WORK_DEFAULTS.kind)?.catch(() => null) : undefined;
     const installed = ['current', 'upgradable', 'hand-built'].includes(observed.observation.policy.state), firstJob = observed.firstJob && { ...observed.firstJob, ...(workerReadiness !== undefined ? { workerReadiness } : {}), execution: observed.firstJob.execution && worker?.image !== 'missing' };
     const scope = observed.observation.folder.configuredScope;
-    const permission = installed && scope ? await observeSetupPermissions(root, scope, options).catch(() => ({ state: 'blocked' as const, digest: '', profile: '-', mode: 'standart', effectiveMode: 'standart', principal: '-', selectedProfile: null })) : null;
+    const permission = installed && scope && options.phase === undefined ? await observeSetupPermissions(root, scope, options).catch(() => ({ state: 'blocked' as const, digest: '', profile: '-', mode: 'standart', effectiveMode: 'standart', principal: '-', selectedProfile: null })) : null;
     const permissionFacts = permission ? { state: permission.state, digest: permission.digest, profile: permission.profile, mode: permission.mode,
       effectiveMode: permission.effectiveMode, principal: permission.principal, selectedProfile: permission.selectedProfile } : null;
     const families: Readonly<Record<string, unknown>> = { ...observed.observation.families, permissions: permissionFacts, work: { ...firstJob, ...(provider ? { pendingProvider: provider } : {}),
@@ -83,7 +83,7 @@ export function configuredSetup(host: object, chosenWitness?: AuthorityWitness, 
       images: Object.fromEntries((acquisition?.images ?? []).map(image => [image.provider, image.imageId])), connections,
       // NF-2: `execution` (first job) means Docker; a chosen connection's kind needs only its Git settings, planned after the kind stage.
       ...(chosen ? { connection: chosen, execution: connected === 'configured' } : {}) } };
-    const checked = installed && options.finalCheck !== false ? await verdict(env, root).catch(() => null) : null, check = checked ? { state: checked.state, pending: checked.pending } : { state: 'not-run' as const };
+    const checked = installed && options.phase === undefined ? await verdict(env, root).catch(() => null) : null, check = checked ? { state: checked.state, pending: checked.pending } : { state: 'not-run' as const };
     // Walk B7 F5: the counted check ids ride beside the observation (like firstJob); the plan and its digest stay as they are.
     return { ...observed, ...(firstJob ? { firstJob } : {}), ...(checked ? { checkItems: checked.items } : {}), observation: { ...observed.observation, families, check } };
   };

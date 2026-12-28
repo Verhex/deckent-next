@@ -57,10 +57,10 @@ describe.skipIf(process.platform !== 'linux')('I-S3 deckent init: unattended --y
     expect(await configuredSetup({}).inspectCodingRepository(f.root, { env: { ...f.env, PATH: f.empty } }))
       .toMatchObject({ state: 'skipped', reason: { code: 'setup.coding.noCommitsInfo' } });
     expect(view.folderFacts.kind).toBe('coding');
-    // Opening setup never measures doctor: its one stage belongs to the install phase, so the onboarding plan is the same with and without it.
+    // Opening setup takes no reading that only install stages use (doctor, the start mode's stage facts): the onboarding plan is the same without them.
     expect(view.observation.check).toEqual({ state: 'not-run' });
-    const setup = configuredSetup(host), plans = await Promise.all([{}, { finalCheck: false as const }].map(async check => {
-      const observed = await setup.observeSetup(f.root, { env: { ...f.env, PATH: f.empty }, person: true, ...check });
+    const setup = configuredSetup(host), plans = await Promise.all([{}, { phase: 'onboarding' as const }].map(async phase => {
+      const observed = await setup.observeSetup(f.root, { env: { ...f.env, PATH: f.empty }, person: true, ...phase });
       return { check: observed.observation.check.state, digest: planSetup(observed.observation, { schemaVersion: 2, values: {} }, observed.registry, { phase: 'onboarding' }).planDigest };
     }));
     expect(plans[0]!.check).not.toBe('not-run'); expect(plans[1]!.check).toBe('not-run'); expect(plans[1]!.digest).toBe(plans[0]!.digest);
