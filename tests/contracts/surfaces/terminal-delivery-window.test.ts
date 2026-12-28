@@ -1268,9 +1268,9 @@ it('offers current-base queue preparation after a typed stale-base refusal', asy
     if (queued.length > 1) { send?.unaccepted?.(); throw busy(); } throw new Error('adapter unavailable'); },
     async inspect(_scope, command) { inspected.push(command); return null; }, async confirm() { throw new Error('must-not-confirm'); } };
   await admit(h); h.set(awaiting()); await until(() => frame(h).includes('base advanced'), 'typed base refusal');
-  // The re-prepare key is offered next to closing, never instead of it (keys show once the window holds the keyboard).
+  // The re-prepare key is offered next to closing, never instead of it (keys show once the window holds the keyboard). That refusal is a question: only y prepares, r reads again (REV-360).
   await press(h, CTRL_O); expect(frame(h)).toContain(WORDS.queue!.reprepare); expect(frame(h)).toContain(WORDS.failedHints);
-  await press(h, 'r'); await until(() => frame(h).includes('adapter unavailable'), 'queue preparation refusal');
+  expect(squeeze(frame(h))).toContain(squeeze(WORDS.queue!.reprepareAsk)); await press(h, 'r'); await press(h, '\u0019'); await until(() => frame(h).includes('base advanced'), 'read again'); expect(queued).toEqual([]); await press(h, 'y'); await until(() => frame(h).includes('adapter unavailable'), 'queue preparation refusal');
   expect(queued).toHaveLength(1); expect(h.calls).not.toContain('publish');
   // Owner 11-30: the refused enqueue left this process, so its id stays held: no re-prepare of a new ticket is offered, no record read releases it; r only shows its ticket read (none) and sends nothing, the refused step offers r and Esc, and its own step's y sends that same request again.
   expect(frame(h)).not.toContain(WORDS.queue!.reprepare); expect(unknownShown(h)).toBe(true); expect(inspected).toEqual([]);
@@ -1291,12 +1291,12 @@ it('offers current-base queue preparation after a typed stale-base refusal', asy
     send?.sent?.({ identity, target: 'refs/heads/integration', reattempt: false }); ids.push(command); send?.unaccepted?.(); throw busy(); },
     async inspect() { return null; }, async confirm() { throw new Error('must-not-confirm'); } };
   await admit(first); first.set(awaiting()); await until(() => frame(first).includes('base advanced'), 'typed base refusal');
-  await type(first, CTRL_O, () => frame(first).includes(WORDS.queue!.reprepare), 'window focus'); await type(first, 'r', () => ids.length === 1 && frame(first).includes('request capacity'), 'refused BUSY');
+  await type(first, CTRL_O, () => frame(first).includes(WORDS.queue!.reprepare), 'window focus'); await type(first, 'y', () => ids.length === 1 && frame(first).includes('request capacity'), 'refused BUSY');
   expect(unknownShown(first)).toBe(false);
   await type(first, ESC, () => transcript(first).includes('Delivery not done'), 'not done');
-  await type(first, '/deliver\r', () => frame(first).includes(WORDS.queue!.reprepare), 'reopened'); await type(first, 'r', () => ids.length === 2, 'a new enqueue');
+  await type(first, '/deliver\r', () => frame(first).includes(WORDS.queue!.reprepare), 'reopened'); await type(first, 'y', () => ids.length === 2, 'a new enqueue');
   expect(ids[1]).not.toBe(ids[0]);
-  // DW round 8: a refused check's patch sent by r stays, once the reply is lost, the worker's earlier patch of its Attempt (never "nothing was written") across a reopen; the ticket its repeat returns (Attempt b#1), refused at confirmation, still shows it with both Attempts named, its diff and no no-write default.
+  // DW round 8: a refused check's patch sent by y stays, once the reply is lost, the worker's earlier patch of its Attempt (never "nothing was written") across a reopen; the ticket its repeat returns (Attempt b#1), refused at confirmation, still shows it with both Attempts named, its diff and no no-write default.
   const patched = harness({ failPreview: { code: 'PATCH_BASE_ADVANCED', message: 'base advanced' } }), sends: string[] = [];
   patched.port.queue = { async reattempt() { return false; }, async prepareCurrent(_target, command, send) { const request = send?.request ?? { identity, target: 'refs/heads/integration', reattempt: false };
     send?.sent?.(request); sends.push(command); if (sends.length === 1) throw Object.assign(new Error('REPLY-LOST'), { code: 'LOCAL_RUNTIME_UNAVAILABLE' });
@@ -1304,7 +1304,7 @@ it('offers current-base queue preparation after a typed stale-base refusal', asy
   const patchKept = () => { for (const shown of ["The worker's earlier patch for Attempt a#1 (read-only, not read again): 1 file(s), +1 / -1", 'src.js']) expect(squeeze(frame(patched))).toContain(squeeze(shown));
     expect(squeeze(frame(patched))).not.toContain(squeeze('nothing was written')); };
   await admit(patched); patched.set(awaiting()); await until(() => frame(patched).includes('What the worker changed'), 'refused check with its patch');
-  await type(patched, CTRL_O, () => windowReady(patched), 'window focus'); await type(patched, 'r', () => frame(patched).includes('REPLY-LOST') && unknownShown(patched), 'enqueue reply lost'); patchKept();
+  await type(patched, CTRL_O, () => windowReady(patched), 'window focus'); for (const shown of [WORDS.queue!.reprepareAsk, WORDS.queue!.reprepare]) expect(squeeze(frame(patched))).toContain(squeeze(shown)); await type(patched, 'y', () => frame(patched).includes('REPLY-LOST') && unknownShown(patched), 'enqueue reply lost'); patchKept();
   await type(patched, ESC, () => !frame(patched).includes(windowTitle), 'closed, held'); await type(patched, '/deliver\r', () => frame(patched).includes(WORDS.heldHints), 'its own step'); patchKept();
   await type(patched, 'y', () => frame(patched).includes(WORDS.queue!.hints), 'the repeat returns its ticket');
   await type(patched, 'y', () => frame(patched).includes(WORDS.next['DELIVERY_INTERACTIVE_REQUIRED']!.slice(0, 40)), 'confirmation refused'); patchKept();
@@ -1312,14 +1312,14 @@ it('offers current-base queue preparation after a typed stale-base refusal', asy
   await type(patched, '\r', () => frame(patched).includes('+WORKER LINE'), 'its diff opens'); expect(sends).toEqual([sends[0], sends[0]]);
 });
 
-it('a refused preview offering r shows the re-attempt line before r, and that enqueue carries the intent; at 0 neither (real port)', async () => {
+it('a refused preview asks before it prepares: r only reads again, y sends; the re-attempt line stands before that y, and that enqueue carries the intent; at 0 neither (real port)', async () => {
   for (const reattempts of [1, 0]) {
     const h = harness(), real = realQueuePort({ reattempts }, true);
     h.port.preview = real.subject.preview; h.port.queue = real.subject.queue!;
     await admit(h); h.set(awaiting()); await until(() => frame(h).includes('base advanced'), 'typed base refusal');
     await press(h, CTRL_O); expect(frame(h)).toContain(WORDS.queue!.reprepare);
     expect(squeeze(frame(h)).includes(squeeze(WORDS.reattempt))).toBe(reattempts > 0); expect(real.enqueued).toEqual([]);
-    await press(h, 'r'); await until(() => frame(h).includes('queue-recorded'), 'enqueue reached');
+    await press(h, 'r'); await until(() => frame(h).includes('base advanced'), 'read again'); await settle(); expect(real.enqueued).toEqual([]); await press(h, 'y'); await until(() => frame(h).includes('queue-recorded'), 'enqueue reached');
     expect(real.enqueued).toHaveLength(1);
     if (reattempts > 0) expect(real.enqueued[0]).toMatchObject({ deliveryIntent: 'service-reattempt', target: { kind: 'git-ref', id: 'refs/heads/integration' } });
     else expect(real.enqueued[0]).not.toHaveProperty('deliveryIntent');
@@ -1332,7 +1332,7 @@ it('without a queue port a stale-base refusal offers only closing; r does nothin
   h.port.preview = async () => { throw Object.assign(new Error('base advanced'), { code: 'PATCH_BASE_ADVANCED' }); };
   await admit(h); h.set(awaiting()); await until(() => frame(h).includes('base advanced'), 'typed base refusal');
   await press(h, CTRL_O); expect(frame(h)).toContain(WORDS.failedHints); expect(frame(h)).not.toContain(WORDS.queue!.reprepare);
-  await press(h, 'r'); expect(frame(h)).toContain('base advanced'); expect(h.calls).not.toContain('prepare');
+  await press(h, 'r'); await press(h, 'y'); expect(frame(h)).toContain('base advanced'); expect(squeeze(frame(h))).not.toContain(squeeze(WORDS.queue!.reprepareAsk)); expect(h.calls).not.toContain('prepare');
   // DW round 2: while a delivery command is held (a late error left its record open), r never starts a queue ticket, even where a queue target and a re-preparable refusal would offer one: it reads that command's record again (still open, still held).
   const heldOptions: PortOptions = { failAfterPublish: { code: 'LEDGER_UNAVAILABLE', message: 'FINISH-FAILED' } }, held = harness(heldOptions), tickets: string[] = [];
   held.port.queue = { async reattempt() { return false; }, async prepareCurrent(_target, id) { tickets.push(id); throw new Error('must-not-enqueue'); }, async inspect() { return null; },

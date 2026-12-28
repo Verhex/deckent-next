@@ -52,6 +52,9 @@ async function askLine(card: string, locale: Locale, input: Readable, output: Wr
 /** K09 R10: a ticket's outcome word; while its Run's worker exit is unsettled the conflict names the fact, not the new attempt it would need. */
 export const queueOutcomeWord = (view: Pick<TargetQueueView, 'outcome' | 'exitReconciliation'>, locale: Locale) => view.outcome
   ? word(`queue.outcome.${view.exitReconciliation && view.outcome === 'conflict-needs-reattempt' ? 'held.' : ''}${view.outcome}`, locale) : '';
+/** Why a ticket stopped. A rollback is not asked again with /deliver, so the reason whose step names that has its own sentence for one. */
+export const queueReasonText = (view: Pick<TargetQueueView, 'operation' | 'reason' | 'exitReconciliation'>, locale: Locale) => !view.reason ? ''
+  : view.operation === 'rollback' && view.reason === 'QUEUE_DEADLINE_PASSED' ? t('queue.reason.rollbackDeadline', {}, locale) : ErrorRegistry.createError(view.reason, { locale, params: ErrorRegistry.exitParams(view) }).message;
 /** A ticket's next-step word (the adapter names its own re-preparation step). */
 export const queueNextWord = (view: Pick<TargetQueueView, 'nextAction' | 'display'>, locale: Locale) =>
   word(view.nextAction === 'prepare-current' ? view.display.prepareActionKey : `queue.next.${view.nextAction}`, locale);
@@ -61,7 +64,7 @@ export function renderQueueStatus(view: TargetQueueView, locale: Locale): string
   const step = ErrorRegistry.exitStep(view, locale);
   return t('queue.window.status', { targetLabel: word(view.display.labelKey, locale), target: text(view.target.id), basisLabel: word(view.display.basisKey, locale), basis: view.basis?.effective ?? '—', versionLabel: word(view.display.versionKey, locale), version: view.basis?.candidate ?? '—', command: view.commandId, position: view.position ?? '—', state: word(`queue.state.${view.state}`, locale),
     // The typed cause stands next to the outcome (a settled refusal is not only "stale-refused"); rendered through the shared error registry.
-    outcome: [queueOutcomeWord(view, locale), view.reason ? ErrorRegistry.createError(view.reason, { locale, params: ErrorRegistry.exitParams(view) }).message : ''].filter(Boolean).join(' · ') || '—',
+    outcome: [queueOutcomeWord(view, locale), queueReasonText(view, locale)].filter(Boolean).join(' · ') || '—',
     owner: word(`queue.owner.${view.responsibility}`, locale), next: queueNextWord(view, locale) }, locale) + (step ? '\n' + step : '')
     + (view.delegation ? '\n' + delegationLine(view.delegation, locale) : '');
 }

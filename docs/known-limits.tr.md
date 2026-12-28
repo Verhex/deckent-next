@@ -1130,9 +1130,10 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   terminal/socket/crash ve N1 yük kabulü ayrı kapılardır; ölçülmüş kapasite iddiası yoktur. Konum yalnız yetkili kapsamı sayar;
   görünüm son bilinen durumdur. Teslim penceresi şu an açıkça yenileme gerektirir.
   Başka bir parçanın üzerine hazırlanan bilet, o parça kuyruktan çıkınca durur (`QUEUE_AHEAD_REMOVED`). Servis kendi biletlerini `targetQueue.requeueMax` sınırı içinde yeniden hazırlar; sizin
-  hazırladığınız bilet sizindir: üzerinde `r` ya da yeniden `/deliver`, parçanın güncel biletini veya yeni bir önizleme açar ve yeni Evet yanıtınızdan önce hiçbir şey hazırlanmaz. Penceresinin kendi hazırladığı, süresi dolmuş ya da
+  hazırladığınız bilet sizindir: üzerinde `r` ya da yeniden `/deliver`, parçanın güncel biletini veya yeni bir önizleme açar ve yeni Evet yanıtınızdan önce hiçbir şey hazırlanmaz; hedef ilerlediği için bu önizleme reddedilse de: orada `y` yeni bilet hazırlar, `r` yalnız yeniden okur.
+  Servisin hazırladığı bileti durmuş bir parçayı servis yenisini hazırlamadan yeniden açarsanız pencere o bilet yerine yeni bir önizleme açabilir; oradaki Evet yanıtınız bileti sizin yapar. Penceresinin kendi hazırladığı, süresi dolmuş ya da
   iptal edilmiş bilet için hâlâ yeni bir terminalde `/deliver` gerekir. Doğrulama süresi (`targetQueue.verificationTimeoutMs`, varsayılan 5 dakika) biletin doğrulamasının başlamasından
-  sayılır; geçince bilet `QUEUE_VERIFICATION_TIMED_OUT` ile durur. Sırada bekleme yalnız biletin kendi son saatinden (`targetQueue.ttlMs`, varsayılan 10 dakika) düşer; o geçince bilet `QUEUE_DEADLINE_PASSED` ile, hâlâ sıradaysa süresi dolmuş olarak
+  sayılır; servis süre dolduktan sonra baktığında hâlâ sonuç yoksa bilet `QUEUE_VERIFICATION_TIMED_OUT` ile durur, o ana kadar gelmiş sonuç kullanılır. Sırada bekleme yalnız biletin kendi son saatinden (`targetQueue.ttlMs`, varsayılan 10 dakika) düşer; o geçince bilet `QUEUE_DEADLINE_PASSED` ile, hâlâ sıradaysa süresi dolmuş olarak
   durur. Doğrulaması eski sürümde başlamış bilet yine sıraya girişinden sayılır. Yeniden başlayan servis hazırlamakta olduğu bütün biletleri geri alır; görünümlerinde neden yazmaz.
   Eski bir deckent, doğrulaması bu sürümde başlamış bileti okuyamaz ve kuyruğu reddeder (`QUEUE_CORRUPT`): geri dönüş, yükseltmeden önceki defter yedeğini gerektirir.
 - **Kuyruk doğrulaması kurulu profil ve normal çalışma yetkisi ister.** Özgün evaluator kriterleri ve güncel benimseme bar'ı
@@ -1185,7 +1186,7 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   dala alma, kartına evet dedikten sonra çağrısı hatayla biterse ya da tutulan bir komutun yinelemesi hatayla biterse tutulur.
   Bir kuyruk hazırlığı, çalışma hedefi ayarlıysa hazır adımında `y` ile ya da taban ilerledi reddinden sonra, o sonucun hiçbir
   komutu tutulmuyorken ve kuyruk onu alabiliyorken (bir çalışma hedefi ayarlı ve dalı kuyruğun reddettiği bir dal değil; görev
-  isteği kayıtlı bir dosya çakışmasında `r` bunun yerine `/do`'ya gider) `r` ile başlar; pencere isteğini çalışma istemcisine
+  isteği kayıtlı bir dosya çakışmasında `r` bunun yerine `/do`'ya gider) `y` ile başlar; pencere isteğini çalışma istemcisine
   verdiği andan itibaren tutulur: bundan sonraki her hata, `RUNTIME_SERVICE_STOPPING` ve istemcinin hizmete hiç ulaşamaması da
   dahil, onu tutar; yalnız çalışma hizmetinin bu ilk gönderimi meşgul diye (`RUNTIME_SERVICE_BUSY`) reddetmesi tutmaz. Bir komut
   tutulurken o sonuç için başka bir iş başlamaz: kendi adımı (`/deliver` onu yeniden açar; satırı ve pencere başlığı görevi ve
@@ -1217,7 +1218,7 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   Dosyalara tamamlanan teslim yeniden sunulmaz. Referansa teslim edilmiş sonuç, dal ve doğrulama seçimiyle dala alma
   için sunulabilir. Süren bir dala alma yeniden sunulmaz.
 - **Teslim penceresi ve kuyruk onayı: kalan sınırlar.** Bir kuyruk hazırlığının ilk gönderimi, görevin en son denemesini,
-  çalışma hedefi dalını ve yeniden deneme ayarını adımı çizildiğinde değil başladığında (yukarıdaki `y` ya da `r`) çözer; hazır
+  çalışma hedefi dalını ve yeniden deneme ayarını adımı çizildiğinde değil başladığında (yukarıdaki `y`) çözer; hazır
   adım üçünün de yeniden okunduğunu söyler, okuduğu dalı adlandırır ve yeniden deneme ayarını önizlemenin okuduğu hâliyle gösterir, sonraki yayın ve dala alma kartları da kesin hedeflerini gösterir. Bir kuyruk
   onayından sonra pencere, onayın döndürdüğü sonuçları (ulaştığı her bilet için birer tane; erken bir durma ardındaki biletler
   için sonuç döndürmez) saklar ve onları tuttuğu ve o sonucun hiçbir komutu tutulmadığı sürece, hangi çağrı başarısız olmuş
@@ -2340,7 +2341,7 @@ bileşenlerle denendi (abonelik Brain'i ayrıca lead'in gerçek yalıtılmış �
   benimsendikten sonra yeniden çalışır. Yeniden çalışan görev aynı iki teslim kartını alır. Niyet yoksa ya da sınır aşıldıysa
   (`targetQueue.reattempts`, varsayılan 1) yeni denemeyi siz oluşturursunuz. İş birleştirilmez, yeniden çalıştırılır; bu ikinci
   bir işçi çalışması demektir. Etkisi kanıtlanmamış ya da çözülmemiş görevler hiç yeniden çalıştırılmaz. `/deliver` penceresi
-  niyeti her zaman gönderir ve bunu bir satırla söyler; `r` ile güncel tabanda hazırlamayı sunan reddedilmiş önizleme ekranında da.
+  niyeti her zaman gönderir ve bunu bir satırla söyler; `y` ile güncel tabanda hazırlamayı sunan reddedilmiş önizleme ekranında da.
   `targetQueue.reattempts` 0 ise niyet gönderilmez, satır gösterilmez. Bu ayar satırla tuşunuz arasında değişirse istek o anki ayara uyar.
 - **Bir dosyayı çalışmanın ilk tabanındaki hâline aynen döndüren zincirli görev, değişikliği geri almaz.** Yaması o dosyayı içermez; öncülü teslim
   edildiyse dosya öncülün bıraktığı hâlde kalır. *Geçici çözüm:* o değişikliği güncel tabanda yeni bir çalışma olarak isteyin.

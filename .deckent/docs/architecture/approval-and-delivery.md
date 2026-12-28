@@ -1191,14 +1191,14 @@ each action refuses flags it does not take; output follows `--lang`, then config
 so a later arrival never enters its consent. Capability values are service-issued and never printed as product output. MCP exposes
 only `inspect_delivery_queue`/`list_delivery_queue`; submission, rollback, decision and execution RPC on the MCP channel are refused
 before opening a scope or writer. The SDK runtime client carries inspect/list only; the CLI/Terminal composition installs submission.
-The registered-target `/deliver` flow enqueues (no work target: `QUEUE_WORK_TARGET_REQUIRED` names `execution.workTargets`); `r` offers current-base preparation after drift or reads last-known queue state.
+The registered-target `/deliver` flow enqueues (no work target: `QUEUE_WORK_TARGET_REQUIRED` names `execution.workTargets`); after drift the refused preview asks again and only `y` prepares on the current base; `r` reads the preview or the last-known queue state again.
 `/runs` detail projects authorized positions, ownership and outcome. Neither view is acceptance authority.
 
 **Bounded delivery re-attempt (alpha.47 S5b; owner D1a + D2b, 2026-10-18).** It amends DESIGN §6 for one case only. The human may enqueue
 with `deliveryIntent:"service-reattempt"`: an explicit per-Run delivery intent naming this ticket's Run and target, recorded in the
 request (payload digest, audit). It is set only by the human's own enqueue; the MCP channel stays read-only. The verified-terminal
 `/deliver` window always sends it on its queue enqueue (owner 2026-10-18, option A; no per-delivery key) and shows one catalog line
-(`terminal.delivery.reattempt`) before the `y` that enqueues, and on a refused preview before the `r` that prepares on the current
+(`terminal.delivery.reattempt`) before the `y` that enqueues, and on a refused preview before the `y` that prepares on the current
 base (the port's read-only `queue.reattempt()`); with `targetQueue.reattempts` 0 it sends no intent and shows no line, so the
 record states the truth. The owner's delivery and adopt cards are unchanged. When such a ticket settles `conflict-needs-reattempt` with `PATCH_BASE_ADVANCED`, the service:
 - waits until the live target base actually moved past the original output (the work target's own integration check of that output
@@ -1238,7 +1238,7 @@ re-queued under a new command id with `requeue {sourceCommandId, count, cause, r
 plus one for each stop in its lineage as `QUEUE_BASE_MOVED` (the target moved before the yes), at most `targetQueue.revalidations` (default 2) of those;
 past it the view reads `QUEUE_REQUEUE_EXHAUSTED` (human, `prepare-current`) and the application refuses a forged hop. Refusals
 (`verification-failed`, `stale-refused`, `target-protected`), started effects, cancelled tickets and the human's own tickets are never
-re-queued. A ticket behind one that left the queue parks as `QUEUE_AHEAD_REMOVED`; one whose verification outlasts
+re-queued. A ticket behind one that left the queue parks as `QUEUE_AHEAD_REMOVED`; one whose verification still has no result after
 `verificationTimeoutMs`, counted from the durable `verifyingSince`, as `QUEUE_VERIFICATION_TIMED_OUT`; one past its request's deadline as `QUEUE_DEADLINE_PASSED`. None of them adds a re-queue; a person's own ticket parked before any effect reads
 `human`, `prepare-current`, and the delivery window leaves it for a new question on `r` or a reopen. The view carries `delegation {grantedBy, runId, requeues}`; the terminal status adds "Submitted for <human> by the delivery
 intent of Run <run>". Publish/adopt remain the human's two terminal cards, except under a work permit (next paragraph); MCP stays read-only and has

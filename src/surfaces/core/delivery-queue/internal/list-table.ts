@@ -3,7 +3,7 @@ import { queueTerminal } from '#domain/index.js';
 import type { DeliverySummary, TargetQueueView } from '#engine/index.js';
 import { summaryListCells, type AutonomyShadowView } from '#surfaces/core/delivery-summary/index.js';
 import { displayId } from '#surfaces/core/cli-human/index.js';
-import { queueNextWord, queueOutcomeWord } from '#surfaces/core/effect-confirmation/index.js';
+import { queueNextWord, queueOutcomeWord, queueReasonText } from '#surfaces/core/effect-confirmation/index.js';
 /** Catalog lookup for the typed view's enum and adapter-owned keys (the same words as the terminal queue window). */
 const word = (key: string, locale: Locale) => messageText(key, locale) ?? key;
 const cell = (value: string) => redactForRecord(value).replace(/[\p{Cc}\p{Cf}]/gu, ' ');
@@ -35,7 +35,7 @@ export function renderQueueList(page: { readonly records: readonly TargetQueueVi
   const sizes = header.map((title, column) => Math.max(width(title), ...rows.map(row => width(row.cells[column]!))));
   const line = (cells: readonly string[]) => cells.map((value, column) => column === cells.length - 1 ? value : value + ' '.repeat(sizes[column]! - width(value))).join('  ');
   const body = rows.flatMap(({ view, cells }) => { const step = ErrorRegistry.exitStep(view, locale);
-    return [line(cells), ...(view.reason ? [t('queue.cli.list.reason', { reason: ErrorRegistry.createError(view.reason, { locale, params: ErrorRegistry.exitParams(view) }).message }, locale)] : []),
+    return [line(cells), ...(view.reason ? [t('queue.cli.list.reason', { reason: queueReasonText(view, locale) }, locale)] : []),
       ...(step ? [t('queue.cli.list.exitStep', { step }, locale)] : [])]; });
   const last = page.records.at(-1)!.commandId;
   return [t('queue.cli.list.title', { scope: cell(scopeId), count: page.records.length }, locale), line(header), ...body,

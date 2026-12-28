@@ -139,4 +139,8 @@ describe('queue status window', () => {
     const plain = renderQueueStatus(view('stale-refused', null), 'en');
     expect(plain).not.toContain('could not be prepared'); expect(en.startsWith(plain.slice(0, plain.indexOf('\nResponsible')))).toBe(true);
   });
+  it.each([['en', 'integration-queue-rollback', 'prepare any other one again yourself'], ['tr', 'integration-queue-rollback', 'kendiniz yeniden hazırlayın']] as const)('a rollback whose time ran out names its own way back, never /deliver; a delivery keeps its step (%s)', (locale, rollback, delivery) => {
+    const stopped = { ...view(null, 'QUEUE_DEADLINE_PASSED'), state: 'parked' as const }, back = renderQueueStatus({ ...stopped, operation: 'rollback' }, locale), own = renderQueueStatus(stopped, locale);
+    expect(back).toContain(rollback); expect(back).toContain('integration-queue-confirm'); expect(back).not.toContain('/deliver'); expect(own).toContain(delivery); expect(own).toContain('/deliver'); expect(own).not.toContain(rollback);
+  });
 });

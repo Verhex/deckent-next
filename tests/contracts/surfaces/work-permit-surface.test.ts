@@ -271,11 +271,11 @@ it('Esc on a ticket that stopped meanwhile, its permit over (#349), names its ne
 });
 // Walk f936cfc, finding 1: the window stayed bound to a parked ticket it had made itself, also after a newer one existed.
 /** The window's own ticket, made with y; `stop` is what the service then says of it, `current` the ticket it names when asked again. */
-async function ownTicket(change: { asks?: string[]; current?: () => string | null } = {}) {
+async function ownTicket(change: { asks?: string[]; current?: () => string | null; conflict?: () => boolean } = {}) {
   let stopped: object = {}; const made: string[] = [], other: string[] = [], asks = change.asks ?? [], lost = { next: false };
   const shown = await openCard(true, async () => { other.push('decline'); return 'none'; }, f => {
     const { port } = f, queue = port.queue as unknown as Record<string, unknown>, first = queue['inspect'] as () => Promise<object>, preview = port.preview, ask = port.ask;
-    port.preview = async target => ({ ...await preview(target), queueTarget: 'refs/heads/x' });
+    port.preview = async target => { if (change.conflict?.()) throw ErrorRegistry.createError('PATCH_BASE_ADVANCED'); return { ...await preview(target), queueTarget: 'refs/heads/x' }; };
     port.ask = async (part, how) => { asks.push(how); const answer = await ask(part, how) as { asked: object }; return { ...answer, asked: { ...answer.asked, commandId: change.current?.() ?? null } } as never; };
     const view = async (id: string) => ({ ...await first(), commandId: id, ...(id === made[0] ? { state: 'queued', nextAction: 'wait-service', ...stopped } : {}) });
     queue['inspect'] = async (_scope: string, id: string) => view(id);
@@ -295,6 +295,15 @@ it.each(['r', 'a reopen'] as const)('%s leaves a parked ticket of the person and
     expect(bare(shown.stdout.text)).toContain(bare('The part ahead of this one left the queue')); // the old ticket's end is said once
     await settle(80); expect([shown.made.length, shown.other]).toEqual([1, []]);
     await shown.press('y'); await until(() => shown.made.length === 2, 'the new ticket'); expect(shown.made[1]).not.toBe(shown.made[0]); expect(shown.other).toEqual([]);
+  } finally { shown.instance.unmount(); }
+});
+// Review REV-360, P1: the target moved under the same file meanwhile, so the new preview is refused; that is a question too.
+it.each(['r', 'a reopen'] as const)('%s on a parked ticket whose new preview is refused prepares nothing without a yes: r only reads again, n closes, y prepares one', async how => {
+  let conflict = false; const shown = await ownTicket({ conflict: () => conflict }), ASK = 'Prepare a new queue ticket for this part', asked = () => until(() => shown.has(ASK), 'the question'); try {
+    conflict = true; shown.stop(PARKED); if (how === 'r') await shown.press('r'); else { await shown.press('\u001b'); await until(() => !shown.stdout.frame.includes(title), 'closed'); await shown.press('/deliver\r'); }
+    await asked(); for (const reads of [2, 3]) { await shown.press('r'); await settle(80); expect(shown.made).toHaveLength(1); await until(() => shown.asks.length === reads, 'read again'); await asked(); } await settle(80); expect([shown.made.length, shown.other]).toEqual([1, []]);
+    await shown.press('n'); await until(() => !shown.stdout.frame.includes(title), 'n closes'); expect([shown.made.length, shown.other]).toEqual([1, []]);
+    await shown.press('/deliver\r'); await asked(); await shown.press('y'); await until(() => shown.made.length === 2, 'the new ticket'); expect(shown.made[1]).not.toBe(shown.made[0]); expect(shown.other).toEqual([]);
   } finally { shown.instance.unmount(); }
 });
 it('r on a parked ticket opens the newer one the service names, without making another', async () => {

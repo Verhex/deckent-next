@@ -291,7 +291,7 @@ sırası ve içeriği aynıysa seçiminiz korunur. Liste değişirse yeniden sor
 
 Kayıtlı bir entegrasyon hedefi servis kuyruğunu kullanır. Kuyruk alpha.43'ten beri deckent'in kendi geliştirmesinde gerçek
 değişiklikleri teslim etti; bu henüz paketlenmiş, barındırılan ya da başka platformlardaki kullanımın kanıtı değildir, bunu
-beta göstermelidir. `/deliver` güncel tabanda hazırlar; taban ya da hedef reddinden sonra `r` yeniden hazırlama sunar. Son
+beta göstermelidir. `/deliver` güncel tabanda hazırlar; taban ya da hedef reddinden sonra pencere yeniden sorar: `y` yeni bilet hazırlar. Son
 bilinen durumu `r` ile okuyun; yayın ve dala alma tam ve sabit partiyi ayrı gösterip ayrı bir `y/N` sorar. `/runs` ayrıntısı
 yetkili kapsamın konumunu, sorumluyu ve sonucu gösterir. Main, varsayılan, korunan, checkout edilmiş ve yabancı hedefler izin
 listesinde olsalar da reddedilir. Çakışan yollar yeni bir deneme ister; kullanıcı dalına rebase ya da merge yapılmaz.
