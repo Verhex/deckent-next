@@ -1,9 +1,9 @@
-import { useRef, useState } from 'react';
+import { useContext, useRef, useState } from 'react';
 import { Box, Text, type Key } from 'ink';
 import { useWorklinePalette } from '#surfaces/core/terminal-kit-ink/index.js';
 import { scopedDecisionKey, type StandingScope } from '#surfaces/core/terminal-kit/index.js';
 import { fillTemplate, span, type Span, HiddenTextNotice, useRenderGlyphs } from '#surfaces/core/terminal-render-ink/index.js';
-import { QuestionRows, Window, WINDOW_PRIORITY, questionGuard, questionStep, type QuestionOption, type WindowLine } from '#surfaces/core/terminal-window/index.js';
+import { DecisionArmLabelsContext, QuestionRows, Window, WINDOW_PRIORITY, questionGuard, questionStep, useFocusOwner, type QuestionOption, type WindowLine } from '#surfaces/core/terminal-window/index.js';
 import type { ApprovalDecisionProjection, ApprovalDecisionLabels, ApprovalDecisionLine } from '#surfaces/core/approval-presentation/index.js';
 
 export const approvalRawPatternCount = (field: ApprovalDecisionProjection) => field.patternMatches.reduce((count, match) => count + match.count, 0);
@@ -77,12 +77,13 @@ const REASON_CAP = 2048;
 
 /**
  * Modal y/N decision in a bounded window; it owns input while it is the top window (the composer is inactive). Only a single typed `y`
- * (or an offered `s`/`a`) says yes; `n`, Enter, Esc and Ctrl+C say no. While the reason field is open every key edits the reason, so a
+ * (or an offered `s`/`a`) says yes; `n`, Enter, Esc and Ctrl+C say no. On a terminal too small to show the card no key says either: it
+ * waits, and Ctrl+C gives the keyboard to the input, so the person can always leave. While the reason field is open every key edits the reason, so a
  * `y` typed there never decides. Shift+Tab is swallowed: under a decision it changes nothing else.
  */
 export function DecisionCard({ title, projectedLines, decisionLabels = {}, prompt, briefPrompt, pendingText, position = '{from}-{to}/{total}', cramped, status, priority = WINDOW_PRIORITY.window,
   reason: reasonLabels, pending: controlledPending, scopes = [], choices, unavailable, lesserYes, onDecide }: DecisionCardProps) {
-  const decided = useRef(false);
+  const decided = useRef(false), { focusInput } = useFocusOwner(), { hidden } = useContext(DecisionArmLabelsContext);
   const options: readonly QuestionOption[] = choices ? [{ id: 'once', label: unavailable?.label ?? choices.once, role: 'yes', disabled: Boolean(unavailable) },
     ...(!unavailable && scopes.includes('session') ? [{ id: 'session', label: choices.session, key: 's' }] : []),
     ...(!unavailable && scopes.includes('always') ? [{ id: 'always', label: choices.always, key: 'a' }] : []), ...(!unavailable && lesserYes ? [{ id: 'lesser', label: lesserYes }] : []), { id: 'no', label: choices.no, role: 'no' }] : [];
@@ -105,7 +106,7 @@ export function DecisionCard({ title, projectedLines, decisionLabels = {}, promp
     const text = reasonRef.current.trim();
     onDecide(yes, standing, text || undefined, ...(lesser ? [true] : []));
   };
-  const onInput = (input: string, key: Key, meta?: Readonly<{ burst: boolean }>): boolean => {
+  const onInput = (input: string, key: Key, meta?: Readonly<{ burst: boolean; unseen?: boolean }>): boolean => {
     if (key.tab && key.shift) return true;
     // One stdin read with several key events (security review 2026-10-18): plain text into an open reason field at most, never a decision.
     if (meta?.burst) {
@@ -114,6 +115,7 @@ export function DecisionCard({ title, projectedLines, decisionLabels = {}, promp
       write(reasonRef.current + input.replace(/[\r\n\t]+/gu, ' '));
       return true;
     }
+    if (meta?.unseen && key.ctrl && input === 'c') { focusInput(); return true; }
     if (editingRef.current) {
       if (key.return || key.tab || key.escape) { edit(false); return true; }
       if (key.backspace || key.delete) { write([...reasonRef.current].slice(0, -1).join('')); return true; }
@@ -123,6 +125,8 @@ export function DecisionCard({ title, projectedLines, decisionLabels = {}, promp
     }
     // Recording: decision keys do nothing more, scroll keys still scroll.
     if (controlledPending ?? decided.current) return key.return || key.escape || key.tab;
+    // The person does not see the question: no key answers it, not even with a No. The card waits for a taller terminal.
+    if (meta?.unseen) return true;
     if (key.tab && reasonLabels) { edit(true); return true; }
     if (options.length) {
       const step = questionStep('single', options, { at: atRef.current, ticked: [] }, input, key);
@@ -145,7 +149,7 @@ export function DecisionCard({ title, projectedLines, decisionLabels = {}, promp
     selection={JSON.stringify([options, at, reason])}
     hints={(controlledPending ?? pending) ? pendingText : editing && reasonLabels ? reasonLabels.hint : prompt}
     {...(briefPrompt === undefined || (controlledPending ?? pending) || editing ? {} : { briefHints: briefPrompt })}
-    notice={unavailable?.reason} position={position} cramped={cramped} priority={priority} onInput={onInput} footerRows={rows} decision burstText={editing}
+    notice={unavailable?.reason} position={position} cramped={cramped} resizeText={hidden} priority={priority} onInput={onInput} footerRows={rows} decision burstText={editing}
     // Pasted text only ever fills an open reason field; otherwise the window drops it and re-arms.
     {...(editing ? { onPaste: (text: string) => write(reasonRef.current + text.replace(/[\r\n\t]+/gu, ' ')) } : {})}
     {...(rows ? { footer: (focused: boolean) => <>
