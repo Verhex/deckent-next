@@ -35,7 +35,7 @@ export type LineTurnIo = Readonly<{ out: Sink; err: Sink; cancel: () => void;
 export async function streamLineTurn(stream: AsyncIterable<TurnDelta>, io: LineTurnIo): Promise<LineTurnOutcome> {
   const appended: AgentChatMessage[] = [];
   let record = EMPTY_RECORD_STREAM;
-  let compacted: readonly AgentChatMessage[] | null = null, finish: Finish | null = null, answer = '', held = '', lastChar = '\n', released = '', ended = false, approvalRefused = false;
+  let compacted: readonly AgentChatMessage[] | null = null, finish: Finish | null = null, answer = '', held = '', lastChar = '\n', released = '', early = '', ended = false, approvalRefused = false;
   const write = (value: string) => {
     // The line a tool note ended early is not ended a second time by the answer's own newline.
     const text = ended && value.startsWith('\n') ? value.slice(1) : value; if (value.length) ended = false;
@@ -55,12 +55,18 @@ export async function streamLineTurn(stream: AsyncIterable<TurnDelta>, io: LineT
     held = buffer.slice(cut);
     write(io.project(buffer.slice(0, cut), 'prose'));
   };
+  const take = (part: string, end = false) => {
+    if (!part) return;
+    const text = released ? resumeRecordStream(released, early + part, end) : part;
+    if (text === null) { early += part; return; }
+    released = early = '';
+    const next = feedRecordStream(record, text, io.knownSecrets, terminalSafeText, terminalLineEnd);
+    record = next.state; feed(next.text);
+  };
+  const finishText = () => { const last = early; early = ''; take(last, true); feed(finishRecordStream(record, io.knownSecrets, terminalSafeText)); record = EMPTY_RECORD_STREAM; };
   for await (const delta of stream) {
     if (delta.kind === 'text') {
-      answer += delta.text;
-      const text = released && delta.text ? resumeRecordStream(released, delta.text) : delta.text; if (delta.text) released = '';
-      const next = feedRecordStream(record, text, io.knownSecrets, terminalSafeText, terminalLineEnd);
-      record = next.state; feed(next.text);
+      answer += delta.text; take(delta.text);
     }
     else if (delta.kind === 'message') appended.push(delta.message);
     else if (delta.kind === 'compacted') { compacted = delta.messages; appended.length = 0; }
@@ -74,12 +80,12 @@ export async function streamLineTurn(stream: AsyncIterable<TurnDelta>, io: LineT
       io.cancel();
     } else if (delta.kind === 'done') {
       finish = delta.finish;
-      feed(finishRecordStream(record, io.knownSecrets, terminalSafeText)); record = EMPTY_RECORD_STREAM;
+      finishText();
       if (held) { write(io.project(held, 'prose')); held = ''; }
       if (answer.length === 0 && delta.note) { write(io.project(delta.note, 'prose')); answer = delta.note; }
     }
   }
-  feed(finishRecordStream(record, io.knownSecrets, terminalSafeText));
+  finishText();
   if (held) write(io.project(held, 'prose'));
   if (lastChar !== '\n') write('\n');
   return Object.freeze({ appended, compacted, finish, answer, approvalRefused });

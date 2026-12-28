@@ -62,6 +62,8 @@ describe('live shell output in the terminal (T-L4 slice 3c-ii)', () => {
       .toBe('Sınırlarını kontrol edeceğim.\n· read_file\n· read_file\n\nBelgede bölümler var.\n');
     expect(await run([text('Dosyayı yazacağım.'), { kind: 'approval', phase: 'requested', callId: 'c1', approvalId: 'a', revision: 0, summary: 'Yaz', preview: '', expiresAt: 1 } as TurnDelta, done]))
       .toBe('Dosyayı yazacağım.\n? Yaz\n');
+    for (const after of [['/deliver hazır.'], ['/', 'deliver hazır.']]) expect(await run([text('Bakıyorum:'), ...tool('c1'), ...after.map(text), done])).toBe('Bakıyorum:\n· read_file\n\n/deliver hazır.\n');
+    expect(await run([text('Bakıyorum:'), ...tool('c1'), text('/'), done])).toBe('Bakıyorum:\n· read_file\n\n/\n');
     const split = await run([text('Gördüm fragment.'), ...tool('c1'), text('continuation-572394abc'), done], 'fragment.continuation-572394abc');
     expect(split).not.toMatch(/fragment|continuation/u); expect(split).toContain('‹secret:W12›');
   });

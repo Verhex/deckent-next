@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { workerRedactForRecord, workerSnapshotKnownSecrets } from '#adapters/core/native-connection/index.js';
 import { breakRecordStream, EMPTY_RECORD_STREAM, feedRecordStream, finishRecordStream, previewRecordStream, RECORD_STREAM_LOOKBACK,
-  redactForRecord, redactForDecision, resumeRecordStream, snapshotKnownSecrets, terminalLineEnd, terminalSafeText } from '#platform/index.js';
+  redactForRecord, redactForDecision, recordTextField, resumeRecordStream, snapshotKnownSecrets, terminalLineEnd, terminalSafeText } from '#platform/index.js';
 
 const VALUE = 'w12-Fictitious.Q7x8Y9z0', MULTILINE = 'w12-first-line\nsecond-line-012345';
 const known = snapshotKnownSecrets([{ name: 'W12', value: VALUE }, { name: 'MULTILINE', value: MULTILINE }]);
@@ -87,12 +87,19 @@ describe('bounded record stream boundary', () => {
     expect(breakRecordStream(held('x.\u001b]0;open.', terminalSafeText), known, terminalSafeText, terminalLineEnd)).toBeNull();
     expect(breakRecordStream(EMPTY_RECORD_STREAM, known)).toBe('');
   });
+  it('N1 2026-12-28: a path after a released colon repeats nothing, whatever the pieces; only a URL split at its scheme does', () => {
+    const run = (after: readonly string[]) => { let out = ''; const field = recordTextField(known, text => { out += text; }); field.push('Bakıyorum:'); field.settle(); out += '|';
+      for (const part of after) field.push(part); field.finish(); expect(out.replace('|', '')).toBe(redactForRecord(field.text(), known)); return out; };
+    for (const after of [['/deliver hazır.'], ['/', 'deliver hazır.'], [...'/deliver hazır.']]) expect(run(after)).toBe('Bakıyorum:|\n\n/deliver hazır.');
+    expect(run(['/'])).toBe('Bakıyorum:|\n\n/');
+    for (const after of [['//user:w12Fictional@example.invalid'], [...'//user:w12Fictional@example.invalid']]) expect(run(after)).not.toContain('Fict');
+  });
   it.each(['sk-w12Fictional0123456789', 'Bearer w12.Fictional0123456789', 'API_KEY = w12.Fictional0123456789', 'Bearer\nw12Fictional0123456789',
     'https://user:w12.Fictional0123456789@example.invalid/p', 'AKIAABCDEFGHIJKLMNOP', 'eyJfictional.payload.signature', VALUE])('N1 2026-12-28: a tool break at any point of a credential shows none of it: %s', text => {
     const input = `before ${text} after\n`;
     for (let cut = 0; cut <= input.length; cut++) {
       const first = feedRecordStream(EMPTY_RECORD_STREAM, input.slice(0, cut), known), tail = breakRecordStream(first.state, known);
-      const rest = feedRecordStream(tail ? EMPTY_RECORD_STREAM : first.state, tail && cut < input.length ? resumeRecordStream(tail, input.slice(cut)) : input.slice(cut), known);
+      const rest = feedRecordStream(tail ? EMPTY_RECORD_STREAM : first.state, tail && cut < input.length ? resumeRecordStream(tail, input.slice(cut), true)! : input.slice(cut), known);
       const shown = first.text + (tail ?? '') + rest.text + finishRecordStream(rest.state, known);
       for (const fragment of ['Fict', '0123456789', 'ABCDE', 'fictional', 'payload', 'signature', 'Q7x8']) expect(shown, String(cut)).not.toContain(fragment);
     }

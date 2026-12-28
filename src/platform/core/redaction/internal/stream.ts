@@ -84,24 +84,29 @@ export function breakRecordStream(state: RecordStreamState, known: KnownSecretSn
   const next = feedRecordStream(state, '\n\n', known, prepare, stableEnd), text = next.text + next.state.held;
   return next.state.withheld || next.state.held.trim() || !text.endsWith('\n\n') ? null : text.slice(0, -2);
 }
-/** The field's next text after `breakRecordStream` released `word`: it starts a new paragraph. A path right after a colon could make the word
- * a URL's scheme (`https:` then `//user:value@`), so the word is repeated and its user part is masked as in one piece. */
-export function resumeRecordStream(word: string, next: string): string {
-  if (word.endsWith(':') && next.startsWith('/')) return `\n\n${word}${next}`;
+/** The field's next text after `breakRecordStream` released `word`: it starts a new paragraph. Only `//` right after a colon could make the
+ * word a URL's scheme (`https:` then `//user:value@`): the word is then repeated, so the user part is masked as in one piece. Null: a lone
+ * `/` may still become that; the caller holds it until more text comes, or passes `end` when the field ends. */
+export function resumeRecordStream(word: string, next: string, end = false): string | null {
+  if (word.endsWith(':') && next === '/' && !end) return null;
+  if (word.endsWith(':') && next.startsWith('//')) return `\n\n${word}${next}`;
   return /^[^\S\n]*\n/u.test(next) ? next : `\n\n${next.trimStart()}`;
 }
 /** One shown text field of a turn that tool steps interrupt. `text()` is the retained raw text; what is emitted is its record projection. */
 export function recordTextField(known: KnownSecretSnapshot, emit: (text: string) => void) {
-  let state = EMPTY_RECORD_STREAM, text = '', released = '';
+  let state = EMPTY_RECORD_STREAM, text = '', released = '', early = '';
+  const push = (part: string, end = false) => {
+    if (!part) return;
+    const next = released ? resumeRecordStream(released, early + part, end) : part;
+    if (next === null) { early += part; return; }
+    const fed = feedRecordStream(state, next, known);
+    released = early = ''; text += next; state = fed.state; emit(fed.text);
+  };
   return Object.freeze({
     text: () => text,
-    push(part: string) {
-      if (!part) return;
-      const next = released ? resumeRecordStream(released, part) : part, fed = feedRecordStream(state, next, known);
-      released = ''; text += next; state = fed.state; emit(fed.text);
-    },
+    push: (part: string) => push(part),
     /** A tool is about to start: the sentence before it is written whole. */
     settle() { const tail = breakRecordStream(state, known); if (tail) { state = EMPTY_RECORD_STREAM; released = tail; emit(tail); } },
-    finish() { emit(finishRecordStream(state, known)); },
+    finish() { const last = early; early = ''; push(last, true); emit(finishRecordStream(state, known)); },
   });
 }
