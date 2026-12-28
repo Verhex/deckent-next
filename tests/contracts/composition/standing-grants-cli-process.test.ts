@@ -12,6 +12,8 @@ import { revokeConfiguredStandingGrant } from '#composition/core/approvals/index
 import { cliChildEnv } from '../support/child-env.js';
 import { cells } from '#surfaces/core/terminal-render/index.js';
 import { terminalProgram } from '../support/approval-terminal.js';
+import { personEnv } from '../support/person-env.js';
+import { openPtySession } from '../support/pty-session.js';
 
 // PERSISTENT-APPROVALS G6 on the shipped CLI (built binary, real config, ledger, policy files): `policy grants --mine` shows only the caller's own
 // standing grants; `policy revoke <id> --yes` removes one through `policy.administer@1` — audited, archived, the other person's grant untouched.
@@ -208,6 +210,14 @@ describe.skipIf(process.platform === 'win32')('deckent policy grants / revoke (G
     const oversized = { ...mine, scopes: ['proj', 'billing'], resource: { ...mine.resource, ids: large } };
     const bytes = JSON.stringify({ ...after, revision: 'large', grants: [...after.grants, oversized] });
     await writeFile(path, bytes);
+    // Keys pressed before a page or the question decide nothing: the early Enter turns no page, the early y removes nothing.
+    for (const [flags, early, asked, answer] of [[['--review'], '\r', 'to keep the rule (keys pressed before this were not counted) >', 'q\r'], [[], 'y', 'shown above? (keys pressed before this were not counted) y/N:', '\r']] as const) {
+      if (!flags.length) await replace('all', targets);
+      const session = openPtySession([...command, ...flags, '--lang', 'en'], f.project, { ...personEnv(process.env), ...f.env, TERM: 'xterm', PTY_ROWS: '24', PTY_COLUMNS: '80' });
+      try { await session.type(early); await session.waitFor(asked); await session.type(answer); expect(await session.closed).toBe(1); } finally { await session.close(); }
+      expect(session.text()).toContain('Removal was not confirmed'); expect(session.text()).not.toMatch(/task-079/u);
+      await writeFile(path, bytes);
+    }
     for (const [lang, answer, word] of [['en', 'review-quit', 'Removal was not confirmed'], ['tr', 'review-wrong', 'STANDING_FINGERPRINT_MISMATCH'],
       ['en', 'review-match', 'revoked']] as const) {
       const walked = await terminalProgram([...command, '--review', '--lang', lang], { ...f.env, TERM: 'xterm' }, f.project, 'tty', answer, true);

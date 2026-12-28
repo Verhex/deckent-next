@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "revision": "permit-sensitive-paths-2026-12-26",
+  "revision": "permit-sensitive-paths-2026-12-28",
   "groups": {
     "packages": {
       "patterns": [
@@ -18,7 +18,7 @@
         "**/.circleci/**", "**/.buildkite/**", "**/.travis.yml", "**/.drone.yml", "**/.woodpecker*", "**/.woodpecker*/**", "**/azure-pipelines*", "**/bitbucket-pipelines*", "**/jenkinsfile*",
         "**/ci/**", "**/makefile*", "**/gnumakefile", "**/*.mk", "**/cmakelists.txt", "**/justfile", "**/taskfile*", "**/rakefile", "**/build.rs", "**/dockerfile*", "**/*.dockerfile",
         "**/containerfile*", "**/docker-compose*", "**/compose.y*ml", "**/.dockerignore", "**/scripts/**", "**/*.sh", "**/*.bash", "**/*.ps1", "**/*.bat", "**/*.cmd", "**/*.config.*",
-        "**/tsconfig*.json", "**/.eslintrc*", "**/.babelrc*", "**/conftest.py", "**/tox.ini", "**/.devcontainer/**", "**/.vscode/**"
+        "**/tsconfig*.json", "**/.eslintrc*", "**/.babelrc*", "**/conftest.py", "**/tox.ini", "**/.devcontainer/**", "**/.vscode/**", "arch.json", "dependencies.json"
       ],
       "words": []
     },

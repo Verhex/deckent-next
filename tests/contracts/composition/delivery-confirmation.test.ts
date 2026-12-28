@@ -8,7 +8,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { GitIntegrationTarget, attestLocalInteractiveTerminal, fingerprintGitSource } from '#adapters/index.js';
 import { adoptionRepositoryIdentity, integrationManifestSchema, integrationDeliveryCommandSchema, integrationAdoptionCommandSchema, patchDigest, patchExclusions, patchFile, workspacePatchSchema } from '#engine/index.js';
 import { terminalProgram } from '../support/approval-terminal.js';
-import { LATE_MARKER } from '../support/person-env.js';
+import { LATE_MARKER, personEnv } from '../support/person-env.js';
+import { openPtySession } from '../support/pty-session.js';
 const exec = promisify(execFile), roots: string[] = [];
 afterEach(async () => { for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true }); });
 async function fixture() {
@@ -71,6 +72,19 @@ describe.skipIf(process.platform !== 'linux')('delivery/adoption verified human 
     expect(result).toMatchObject({ ok: false, error: { code: answer === 'n' ? 'DELIVERY_CONFIRMATION_DECLINED' : 'DELIVERY_CONFIRMATION_UNANSWERED' } });
     expect(result.output).toContain('Ship useful change'); expect(result.output).toContain('note.txt'); expect(result.output).toContain(f.base.slice(0, 8));
     expect(await f.refs()).toBe(before); await expect(readFile(join(f.root, 'delivery.json'))).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+  it('a key pressed before the card decides nothing: the early y plus Enter is no yes, a fresh y is, and the terminal mode is restored', async () => {
+    for (const [early, answer, code] of [['y', '\r', 'DELIVERY_CONFIRMATION_UNANSWERED'], ['y\r', 'n\r', 'DELIVERY_CONFIRMATION_DECLINED'], ['n\r', 'y\r', null]] as const) {
+      const f = await fixture(), before = await f.refs();
+      const session = openPtySession(['sh', '-c', '"$@"; stty -a', 'sh', process.execPath, resolve('tests/fixtures/delivery-confirmation-application.mjs'), f.root, 'deliver'], f.root, personEnv(process.env));
+      try {
+        await session.type(early); expect(session.text()).not.toContain('Ship useful change');
+        await session.waitFor('(keys pressed before this were not counted) y/N:'); await session.type(answer); await session.closed;
+        const line = session.text().split(/\r?\n/u).find(value => value.startsWith('{"response":'));
+        expect(JSON.parse(line!).response).toMatchObject(code ? { ok: false, error: { code } } : { ok: true }); if (code) expect(await f.refs()).toBe(before);
+        expect(session.text()).toMatch(/[; ]icanon[\s\S]*[; \n]echo /u);
+      } finally { await session.close(); }
+    }
   });
   it('cannot carry a forged confirmation through either typed command input', async () => {
     const f = await fixture(), data = JSON.parse(await readFile(join(f.root, 'input.json'), 'utf8'));

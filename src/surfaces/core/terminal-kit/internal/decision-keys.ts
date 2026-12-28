@@ -1,3 +1,6 @@
+import DECISION from './decision.json' with { type: 'json' };
+/** When a decision counts keys (registry `decision.json`), for the Ink cards and the plain terminal questions alike. */
+export const DECISION_TIMING: Readonly<{ armMs: number; drawnMs: number; repeatMs: number }> = DECISION;
 /** The scopes a card can offer beyond "this once": the service says which (the view never decides). */
 export type StandingScope = 'session' | 'always';
 

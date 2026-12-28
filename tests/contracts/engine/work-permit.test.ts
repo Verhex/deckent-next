@@ -736,6 +736,13 @@ describe('owner 373: one yes covers the delivery of a job\'s small parts', () =>
     for (const list of [whole, brief]) { const nouns = list.toLocaleLowerCase('en').split(/, | and | ve /u); expect(nouns.length).toBeGreaterThan(5);
       for (const noun of nouns) { expect(proof[noun], noun).toBeDefined(); expect(sensitivePaths([proof[noun]!]), noun).toHaveLength(1); } }
   });
+  it('the architecture and dependency rules at the root of the work target always ask, a file of the same name below it does not, and a permit given under the list without them asks again', async () => {
+    const f = await delivery({ tasks: [task('a')] });
+    for (const path of ['arch.json', 'dependencies.json']) { f.state.paths = [path]; await expect(f.move('a'), path).rejects.toMatchObject(held('sensitive')); }
+    nothingMoved(f); expect(sensitivePaths(['src/a/arch.json', 'src/a/dependencies.json'])).toEqual([]);
+    // The rule digest of revision permit-sensitive-paths-2026-12-26, as permits given before this list carry it.
+    const old = await delivery({ tasks: [task('a')], ruleDigest: '849285569aa6e3a865ce7080dd1db596155edd10abd937a25812685313c60745' }); await expect(old.move('a')).rejects.toMatchObject(held('rule-changed')); nothingMoved(old);
+  });
   it('the setting only adds sensitive places; changing them, like the shipped list, ends an already given permit', async () => {
     const f = await delivery({ tasks: [task('a')], ask: ['Pricing/**'] }), digest = f.started.run.proposal!.permit!.rule.digest; f.state.paths = ['pricing/table.ts']; await expect(f.move('a')).rejects.toMatchObject(held('sensitive'));
     f.state.paths = ['package.json']; await expect(f.move('a')).rejects.toMatchObject(held('sensitive')); f.state.paths = ['src/a/x.ts'];
