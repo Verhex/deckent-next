@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { CancellationRuntimeLoop, createPacedWait, IDLE_PACE, RunLifecycleRuntimeLoop, type ServiceActivity } from '#engine/index.js';
+import { CancellationRuntimeLoop, createPacedWait, createTargetQueueService, IDLE_PACE, RunLifecycleRuntimeLoop, type ServiceActivity } from '#engine/index.js';
 
 afterEach(() => vi.useRealTimers());
 const sleep = (ms: number, signal: AbortSignal) => new Promise<void>(resolve => { const timer = setTimeout(resolve, ms); signal.addEventListener('abort', () => { clearTimeout(timer); resolve(); }, { once: true }); });
@@ -42,4 +42,25 @@ it('a scoped loop with a page left or a failed scope, and a Run loop with a turn
       async advance() { await gate; return { attempted: 1, stopped: false } as never; }, async expire() {} }, {}, { pollIntervalMs: 1000, failureBackoffMs: 3000 }, undefined, wait).run(signal); };
   expect(await passes(idle, runs(false), 12_000)).toEqual([1000, 2000, 7000, 12_000]);
   expect(await passes(idle, runs(true), 5000)).toEqual([1000, 2000, 3000, 4000, 5000]);
+});
+
+it('records that cannot be read when they are asked for count as work: the wait goes on at the configured interval and never rejects', async () => {
+  let broken = true; const activity = () => ({ mark: 'a', open: () => { if (broken) throw new Error('SQLITE_IOERR'); return false; } });
+  expect(await passes(activity, loop(), 3000)).toEqual([0, 1000, 2000, 3000]);
+  expect(await passes(() => { throw new Error('SQLITE_CORRUPT'); }, loop(), 3000)).toEqual([0, 1000, 2000, 3000]);
+  broken = false; expect(await passes(activity, loop(), 7000)).toEqual([0, 1000, 6000]);
+});
+
+it('a step due by the clock ends the wait: a deadline passed since the last pass began, and the loop\'s own next timed step', async () => {
+  // The record's deadline (2300) passes between two looks: the pass that meets it still comes at the next interval.
+  const start = Date.now(); vi.useFakeTimers({ now: start }); const until = start + 2300;
+  expect(await passes(() => ({ mark: 'a', open: since => until > since }), loop(), 9000)).toEqual([0, 1000, 2000, 3000, 8000]);
+  expect(await passes(() => ({ mark: 'a', open: () => false }), async (at, wait, signal) => { while (!signal.aborted) { at.push(0); await wait(1000, signal, false, 2500); } }, 8000)).toEqual([0, 1000, 3500, 6000]);
+});
+
+it('the queue loop reads its re-attempt work list once a lease although nothing changes, so a short re-attempt window is not slept through', async () => {
+  const scans = await passes(() => ({ mark: 'a', open: () => false }), (at, wait, signal) => createTargetQueueService({ instanceId: 'service', config: { targetQueue: { capacity: 8, candidateSlots: 2, batchWindowMs: 500, leaseMs: 3000 } },
+    withScope: async () => { throw new Error('no-scope'); }, snapshot: async () => [], withActor: async (_record: unknown, work: () => Promise<unknown>) => work(), effects: async () => { throw new Error('no-effects'); },
+    preparation: async () => { throw new Error('no-preparation'); }, captureProcess: async () => null, isMcp: () => false, record: async () => {}, reattempts: async () => { at.push(0); return []; } } as never).run(signal, wait, async error => { throw error; }), 10_000);
+  expect(scans).toEqual([0, 3000, 6000, 9000]);
 });

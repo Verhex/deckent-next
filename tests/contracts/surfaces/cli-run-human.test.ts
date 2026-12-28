@@ -106,6 +106,31 @@ it('a damaged record: run list names it beside the others with the next command,
   expect(JSON.parse((await run(['run', 'list', '--scope', 's', '--json'], s.context, root)).text)).not.toHaveProperty('damaged');
 });
 
+it('report and the pickers say which Runs they leave out because their record is damaged, also when no other Run is left (EN/TR, JSON)', async () => {
+  const root = await project();
+  for (const views of [[view(), view([{}], { runId: OTHER })], [view([{}], { runId: OTHER })]]) {
+    const s = store(views), damaged = { ...s.context, async inspectRun(...args: Parameters<typeof s.context.inspectRun>) { if (args[1].runId === OTHER) throw ErrorRegistry.createError('RUN_STORE_CORRUPT'); return s.context.inspectRun(...args); } };
+    for (const [locale, row, empty] of [['en', 'damaged record, cannot be read', 'No Runs'], ['tr', 'kayıt bozuk, okunamıyor', 'iş yok']] as const) {
+      const report = await run(['report', '--scope', 's', '--lang', locale], damaged, root);
+      expect(report).toMatchObject({ code: 0, err: '' }); expect(report.text).toContain(row); expect(report.text).toContain(`deckent run inspect --scope s --id ${OTHER}`); expect(report.text).not.toContain(empty);
+    }
+    expect(JSON.parse((await run(['report', '--scope', 's', '--json'], damaged, root)).text)).toMatchObject({ runs: views.length === 2 ? [{ runId: LONG }] : [], damaged: [OTHER] });
+    const said: string[] = [], io = { locale: 'en', root, options: {}, answerMs: 1000, print: (text: string) => said.push(text), ask: async () => null };
+    await runControlFlow('hold', { ...damaged, root } as never, io as never, { scopeId: 's' } as never); expect(said.join('\n')).toContain(`deckent run inspect --scope s --id ${OTHER}`);
+  }
+  expect(JSON.parse((await run(['report', '--scope', 's', '--json'], store([view()]).context, root)).text)).not.toHaveProperty('damaged');
+});
+
+it('a cancelled Run whose worker is proven gone with an unknown outcome is not shown as running: it waits for the person\'s decision; its record is unchanged', async () => {
+  const root = await project(), freed = { phase: 'reconciling', unresolvedEffects: true, custodyDisposition: 'released' };
+  const text = async (item: ReturnType<typeof view>, locale: string) => (await run(['run', 'list', '--scope', 's', '--lang', locale], store([item]).context, root)).text;
+  for (const [locale, unknown, running] of [['en', 'outcome unknown, waiting for your decision', 'running'], ['tr', 'sonucu belirsiz, kararınızı bekliyor', 'çalışıyor']] as const) {
+    const said = (await text(view([freed], { cancellationRequested: true }), locale)).replace(/\s+/gu, ' '); expect(said).toContain(unknown); expect(said).not.toContain(running);
+    for (const other of [view([freed]), view([freed, {}], { cancellationRequested: true }), view([{ ...freed, custodyDisposition: 'hold-manual' }], { cancellationRequested: true })]) expect(await text(other, locale)).toContain(running);
+  }
+  expect(JSON.parse((await run(['run', 'list', '--scope', 's', '--json'], store([view([freed], { cancellationRequested: true })]).context, root)).text).runs[0].state).toEqual({ kind: 'running' });
+});
+
 it('run list off a terminal without a scope or a configured default refuses with the valid scopes (CLI_SCOPE_REQUIRED, exit 2)', async () => {
   const root = await project();
   const s = store([view()]);

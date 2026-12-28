@@ -10,7 +10,7 @@ export function pacedServiceWaits(config: ResolvedConfig, anchor: Readonly<{ db?
   const { productLayout: layout } = config, files = [layout.root, productResourcePath(layout, 'config'), productResourcePath(layout, 'policy')];
   const stamp = (path: string) => { const file = statSync(path, { bigint: true, throwIfNoEntry: false }); return file ? `${file.ino}:${file.size}:${file.mtimeNs}:${file.ctimeNs}` : '-'; };
   return () => createPacedWait(() => {
-    const ledger = anchor.db?.activity(Date.now());
+    const ledger = anchor.db?.activity();
     if (!ledger) return null;
     try { return { open: ledger.open, mark: [ledger.version, ...files.map(stamp)].join('|') }; } catch { return null; }
   }, abortableRuntimeWait);

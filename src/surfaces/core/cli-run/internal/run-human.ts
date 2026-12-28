@@ -1,5 +1,5 @@
 import { isDamagedRun, restartWaitText } from '#surfaces/core/recovery-text/index.js';
-import { ErrorRegistry, HOST_LIMITS_REGISTRY, isCodedError, getConfigKnownSecrets, loadConfig, type KnownSecretSnapshot, mapBounded, t, type ConfigLoadOptions, type Locale } from '#platform/index.js';
+import { ErrorRegistry, HOST_LIMITS_REGISTRY, isCodedError, getConfigKnownSecrets, loadConfig, type KnownSecretSnapshot, mapBounded, shellWord, t, type ConfigLoadOptions, type Locale } from '#platform/index.js';
 import { askCliCard, displayId, listRunIds, matchIdPrefix, orderPendingFirst, requireIdPrefix, resolveCommandScope, scopeLister, scopeNotice, untitledWorkName,
   heldPoolId, runStatusKey, type CliCardRequest, type ScopeResolution } from '#surfaces/core/cli-human/index.js';
 import { runQuerySchema, type RunView } from '#engine/index.js';
@@ -40,7 +40,9 @@ export function runStateWord(run: RunView, locale: Locale): string {
     running: () => t('terminal.jobs.state.running', {}, locale), parked: () => t('terminal.jobs.state.parked', {}, locale),
     completed: () => t('terminal.jobs.state.completed', {}, locale), incomplete: () => t('terminal.jobs.state.incomplete', {}, locale),
     failed: () => t('terminal.jobs.state.failed', {}, locale), cancelled: () => t('terminal.jobs.state.cancelled', {}, locale) };
-  if (runStatusKey(run) === 'pool-held') return t('terminal.jobs.state.pool-held', { pool: heldPoolId(run) ?? '' }, locale); // BeUser DR3-02: one status mapping
+  const key = runStatusKey(run);
+  if (key === 'outcome-unknown') return t('terminal.jobs.state.outcome-unknown', {}, locale);
+  if (key === 'pool-held') return t('terminal.jobs.state.pool-held', { pool: heldPoolId(run) ?? '' }, locale); // BeUser DR3-02: one status mapping
   const state = states[run.state.kind === 'terminal' ? run.state.outcome : run.state.kind]();
   if (run.state.kind !== 'parked') return state;
   const reasons: Readonly<Record<typeof run.state.reason, () => string>> = {
@@ -101,8 +103,8 @@ export const scopeLine = (scope: ScopeResolution, locale: Locale): string[] => s
  * The scope's Runs as the terminal's `/runs` window reads them: the same id query (`listRunIds`), each Run read through the same inspect application,
  * then waiting Runs first and newest first (the id query is newest first). One query for both surfaces; a Run that is gone is skipped.
  */
-export async function readScopeRuns(context: RunCommandContext, scopeId: string, observed?: RunObserver, answerTaskId?: string): Promise<readonly RunView[]> {
-  return (await readScopeRunPage(context, scopeId, Infinity, observed, answerTaskId)).runs;
+export async function readScopeRuns(context: RunCommandContext, scopeId: string, observed?: RunObserver, answerTaskId?: string) {
+  return readScopeRunPage(context, scopeId, Infinity, observed, answerTaskId);
 }
 type RunObserver = (data: Awaited<ReturnType<NonNullable<RunCommandContext['inspectRun']>>>) => void;
 /** `--json` prints each Run's whole inspection. The recorded read of finished Runs leaves the cost report out, so a JSON list does not use it. */
@@ -154,6 +156,10 @@ export async function readScopeRunPage(context: RunCommandContext, scopeId: stri
 /** The id a person sees: git-like short form of an opaque id, long enough to tell it from the others listed; any other id unchanged. */
 export const shownId = (id: string, among: readonly string[] = []): string => displayId(id, among);
 
+/** One line for each Run left out of a list because its own record is damaged, with the command that says what can be done. */
+export const damagedRunLines = (damaged: readonly string[], ids: readonly string[], scopeId: string, locale: Locale): string[] => damaged.map(run => t('cli.run.list.damaged',
+  { run: shownId(run, ids), command: `deckent run inspect --scope ${shellWord(scopeId)} --id ${shellWord(run)}` }, locale));
+
 /** One Run row in a person's words: short id, state, accepted tasks, title. */
 export function runRowLabel(run: RunView, ids: readonly string[], locale: Locale): string {
   return t('cli.run.pick.row', { id: shownId(run.runId, ids), state: runStateWord(run, locale), done: run.tasks.filter(task => task.phase === 'accepted').length,
@@ -161,7 +167,9 @@ export function runRowLabel(run: RunView, ids: readonly string[], locale: Locale
 }
 
 /** The person picks one of the given Runs on a card (waiting first, newest first); null when there is none or the person cancels. */
-export async function pickRun(io: RunHumanIo, scopeId: string, runs: readonly RunView[], title: string): Promise<RunView | null> {
+export async function pickRun(io: RunHumanIo, scopeId: string, runs: readonly RunView[], title: string, damaged: readonly string[] = []): Promise<RunView | null> {
+  for (const line of damagedRunLines(damaged, [...runs.map(run => run.runId), ...damaged], scopeId, io.locale)) io.print(line);
+  if (!runs.length && damaged.length) return null;
   if (!runs.length) { io.print(t('cli.run.list.empty', { scope: scopeId }, io.locale)); return null; }
   const ids = runs.map(run => run.runId);
   // The first Run (waiting first, then newest) is preselected: Enter takes it, ↑↓ move; nothing is changed by a pick itself.

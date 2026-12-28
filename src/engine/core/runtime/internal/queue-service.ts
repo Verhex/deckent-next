@@ -70,6 +70,7 @@ function reattemptScheduler<C extends QueueServiceContext, Peer extends QueueSer
       return observed?.state === 'waiting-base' && previous && ['awaiting-approval', 'refused'].includes(previous.state) ? previous : observed;
     },
     /** A re-attempt waits for a target outside the ledger. */ pending: () => backoff.size + last.size > 0,
+    /** The next read of the work list; a ticket whose window ends before it is never tried again. */ dueInMs: () => Math.max(0, scanAt - Date.now()),
     async turn(): Promise<unknown> {
       if (Date.now() < scanAt) return null;
       scanAt = Date.now() + (targetQueue.leaseMs ?? targetQueue.batchWindowMs);
@@ -135,7 +136,7 @@ export function createTargetQueueService<C extends QueueServiceContext, Peer ext
   const service = {
     async run(signal: AbortSignal, wait: PacedWait, onError: (error: unknown) => Promise<void>) {
       while (!signal.aborted) { let failed = false; try { await service.tick(); } catch (error) { failed = true; await onError(error); }
-        await wait(config.targetQueue.batchWindowMs, signal, failed || backoff.size > 0 || reattempts.pending()); }
+        await wait(config.targetQueue.batchWindowMs, signal, failed || backoff.size > 0 || reattempts.pending(), reattempts.dueInMs()); }
     },
     async recover() {
       const failures: unknown[] = [];

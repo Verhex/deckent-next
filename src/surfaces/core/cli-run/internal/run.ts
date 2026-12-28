@@ -214,7 +214,8 @@ async function inspectRunAction(values: ReadonlyMap<string, string>, json: boole
   let runId = typed ? await resolveRunId(context, scope.scopeId, typed) : undefined;
   if (!runId) {
     if (!io) throw usage('--id');
-    const picked = await pickRun(io, scope.scopeId, (await readScopeRunPage(context, scope.scopeId, REGISTRY.list.runsShown)).runs, t('cli.run.inspect.pick', { scope: scope.scopeId }, locale));
+    const page = await readScopeRunPage(context, scope.scopeId, REGISTRY.list.runsShown);
+    const picked = await pickRun(io, scope.scopeId, page.runs, t('cli.run.inspect.pick', { scope: scope.scopeId }, locale), page.damaged);
     if (!picked) return;
     runId = picked.runId;
   }

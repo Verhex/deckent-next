@@ -51,6 +51,8 @@ export const parkReasonText = (run: RunView, labels: JobWindowLabels): string | 
 /** S6R-6: a held Run's hold in words (the shared renderer: a system hold's catalog text and case reference, never its raw code). */
 export const runHoldText = (run: RunView, labels: JobWindowLabels) => runHoldReasonText(run.state, labels.locale);
 export function runStateText(run: ObservedRun, labels: JobWindowLabels): string {
+  const key = runStatusKey(run);
+  if (key === 'outcome-unknown') return labels.runStates[key] ?? labels.unknown;
   // 246a: a slot the person's cancel freed on a machine proof: the outcome stays unknown, said next to the state.
   const released = run.tasks && runReleasedUnknownAttempt(run) ? labels.releasedUnknown : undefined;
   // Law 5: a Run that is not parked but holds a pool slot says so; after a cancel that freed nothing, that its worker is not proven gone.
@@ -58,7 +60,7 @@ export function runStateText(run: ObservedRun, labels: JobWindowLabels): string 
   if (stand) return stand === 'stopped' ? t('terminal.jobs.state.stalled', {}, labels.locale) : t('terminal.jobs.state.waiting', {}, labels.locale);
   const holding = run.state?.kind !== 'parked' && run.state?.kind !== 'terminal' && (run.pool?.occupancy?.execution ?? 0) > 0
     ? run.cancellationRequested ? labels.cancelHeld : labels.holdsSlot : undefined;
-  return [fillTemplate(labels.runStates[runStatusKey(run)] ?? labels.unknown, { pool: heldPoolId(run) ?? '' }), released, holding] // BeUser DR3-02: one status mapping
+  return [fillTemplate(labels.runStates[key] ?? labels.unknown, { pool: heldPoolId(run) ?? '' }), released, holding] // BeUser DR3-02: one status mapping
     .filter((part): part is string => Boolean(part)).join(' · ');
 }
 /**

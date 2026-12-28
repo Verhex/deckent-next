@@ -1,4 +1,4 @@
-import { agentToolResult, atLeast, DECKENT_OPERATION_LIMITS as BOUNDS, DECKENT_TOOL_NAME, DeckentOperationAccess, deckentResultText, deckentRow, deckentToolSpec, isDeckentOperation, planDeckentCall, waitingApproval,
+import { agentToolResult, atLeast, DECKENT_OPERATION_LIMITS as BOUNDS, DECKENT_TOOL_NAME, DeckentOperationAccess, deckentResultText, deckentRow, deckentToolSpec, isDeckentOperation, needsOutcomeDecision, planDeckentCall, waitingApproval,
   type DeckentOperationId, type DeckentOperationInput, type DeckentOperationResult, type DeckentJobRow, type RunView } from '#engine/index.js';
 import { localIntegrityKeyAbsent, openReadOnlyApprovalStore, withMcpPrincipal } from '#adapters/index.js';
 import { currencyAmountText, ErrorRegistry, getConfigKnownSecrets, isCodedError, redactForRecord, shortId, terminalSafeText, type ConfigLoadOptions } from '#platform/index.js';
@@ -47,7 +47,7 @@ export const bindChatOperations = (checkInstallation?: InstallationCheck): Creat
       try { return store.list(scopeId, null, 1).length > 0; } finally { close(); }
     }
     function summary(run: RunView, known: JobDelivery | null | undefined): DeckentJobRow<'runs.list'> {
-      const { state } = run, waitsFor = state.kind === 'parked' ? state.reason : run.workerApprovalWaits?.some(wait => wait.status === 'awaiting-decision') ? 'worker-approval'
+      const { state } = run, waitsFor = needsOutcomeDecision(run) ? 'person-outcome-unknown' : state.kind === 'parked' ? state.reason : run.workerApprovalWaits?.some(wait => wait.status === 'awaiting-decision') ? 'worker-approval'
         : run.quotaWaits?.length || run.channelWaits?.length ? 'quota' : run.exitEvidenceWaits?.length ? 'exit-evidence' : null;
       const delivery = known ? known.open[0]?.state ?? known.delivered : 'not-visible';
       return { run: shortId(run.runId), title: say(jobTitle(run), 200), state: state.kind === 'terminal' ? state.outcome : state.kind, ...maybe('waitsFor', waitsFor, 80),

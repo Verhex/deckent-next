@@ -1,10 +1,10 @@
-import { emit, isCodedError, shellWord, t, terminalSafeText, type Locale } from '#platform/index.js';
+import { emit, isCodedError, t, terminalSafeText, type Locale } from '#platform/index.js';
 import { formatAgo } from '#surfaces/core/cli-human/index.js';
 import { cliMode, cliTableStyle, renderCliTable } from '#surfaces/core/cli-human/index.js';
 import { runProgressionLines } from '#surfaces/core/recovery-text/index.js';
 import type { RunProgressionDiagnostic, RunView } from '#engine/index.js';
 import type { RunCommandContext } from './context.js';
-import { familyScope, readScopeRunPage, wholeRunReads, runHumanIo, runStateWord, runTitle, scopeLine, shownId } from './run-human.js';
+import { damagedRunLines, familyScope, readScopeRunPage, wholeRunReads, runHumanIo, runStateWord, runTitle, scopeLine, shownId } from './run-human.js';
 import REGISTRY from './run.json' with { type: 'json' };
 
 /** A table of Runs as a person reads it: short id (git-like), state in the `/runs` words, accepted tasks, title. Cells are made safe by the table. */
@@ -42,7 +42,7 @@ export async function runList(values: ReadonlyMap<string, string>, json: boolean
     ...scopeLine(scope, locale), ...(stopped ? [t('cli.run.list.serviceStopped', {}, locale)] : []),
     ...(data.runs.length ? [renderRunTable(data.runs, context, locale, observations), t('cli.run.list.footer', { shown: data.runs.length, total: ids.length }, locale)]
       : damaged.length ? [] : [t('cli.run.list.empty', { scope: data.scopeId }, locale)]),
-    ...damaged.map(run => t('cli.run.list.damaged', { run: shownId(run, ids), command: `deckent run inspect --scope ${shellWord(scope.scopeId)} --id ${shellWord(run)}` }, locale)),
+    ...damagedRunLines(damaged, ids, scope.scopeId, locale),
     ...data.runs.flatMap(run => runProgressionLines(run, observations.get(run.runId), locale, shownId(run.runId, data.runs.map(row => row.runId)))),
     ...refusedLines(data.refused, locale),
   ].join('\n')) });

@@ -128,10 +128,13 @@ it('doctor: live recovery without the standing grant is a warning naming the gra
   for (const [locale, damaged, unread] of [['en', 'because a record in the ledger is damaged', 'Worker pool could not be read'], ['tr', 'bozuk bir kayıt olduğu için', 'İşçi havuzu okunamadı']] as const) for (const poolDamaged of [true, false])
     expect(doctorChecks(report as never, { scopeId: 's', toolchainsRequested: false, identityProfile: null, backupPassphraseStored: null, retiringModels: [], poolStatus: 'unavailable', poolDamaged,
       toolchainUpdateEnabled: false }, locale).find(check => check.id === 'work.pool')).toMatchObject({ state: 'error', text: expect.stringContaining(poolDamaged ? damaged : unread) });
-  // `pool status` refuses on the same record: the next step is the damaged Run's inspection, or the recovery sets when no Run is named.
-  for (const [unreadableRuns, next] of [[[{ runId: 'r-9', code: 'RUN_STORE_CORRUPT' }], 'deckent run inspect --id r-9 --scope s'], [[], 'deckent backup']] as const)
-    expect(doctorChecks(report as never, { scopeId: 's', toolchainsRequested: false, identityProfile: null, backupPassphraseStored: null, retiringModels: [], poolStatus: 'unavailable', poolDamaged: true, unreadableRuns,
-      toolchainUpdateEnabled: false }, 'en').find(check => check.id === 'work.pool')?.next).toBe(next);
+  // `pool status` refuses on the same record: the pool row names no Run (its reader may not see that one); the damaged Run has its own row, about it.
+  for (const [unreadableRuns, next] of [[[{ runId: 'r-9', code: 'RUN_STORE_CORRUPT' }], 'deckent run list --scope s'], [[], 'deckent backup']] as const) {
+    const rows = doctorChecks(report as never, { scopeId: 's', toolchainsRequested: false, identityProfile: null, backupPassphraseStored: null, retiringModels: [], poolStatus: 'unavailable', poolDamaged: true, unreadableRuns,
+      toolchainUpdateEnabled: false }, 'en'), pool = rows.find(check => check.id === 'work.pool')!;
+    expect(pool.next).toBe(next); expect(JSON.stringify(pool)).not.toContain('r-9');
+    expect(rows.find(check => check.id === 'work.unreadableRun')).toEqual(unreadableRuns.length ? expect.objectContaining({ next: 'deckent run inspect --id r-9 --scope s', run: { runId: 'r-9', scopeId: 's' } }) : undefined);
+  }
   // alpha.56 G4: the exit progress in counts only; with a case waiting the next step is the person's blind review.
   const view = { registry: { revision: 'r', status: 'provisional' }, complete: true, rules: [{ id: 'container-gone', version: 1, shadowCases: 20, sinceFalsePositive: 20, falsePositives: 0, met: true }],
     decisions: { decided: 10, agreements: 9, perMille: 900, waiting: 2, met: true } } as const;

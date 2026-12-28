@@ -24,10 +24,10 @@ function put(db: DatabaseSync, table: string, values: Record<string, string | nu
 const json = (value: unknown) => JSON.stringify(value);
 
 it.skipIf(process.platform === 'win32')('a commit of another connection moves the mark; a read does not', async () => {
-  const { anchor, db } = await fixture(), first = anchor.activity(1)!; expect(first.open()).toBe(false);
-  db.prepare('SELECT count(*) FROM runs').get(); expect(anchor.activity(1)!.version).toBe(first.version);
-  put(db, 'scope_registry', { scope_id: 'other' }); expect(anchor.activity(1)!.version).not.toBe(first.version); expect(anchor.activity(1)!.open()).toBe(false);
-  anchor.close(); expect(() => anchor.activity(1)).not.toThrow(); expect(anchor.activity(1)).toBeNull();
+  const { anchor, db } = await fixture(), first = anchor.activity()!; expect(first.open(1)).toBe(false);
+  db.prepare('SELECT count(*) FROM runs').get(); expect(anchor.activity()!.version).toBe(first.version);
+  put(db, 'scope_registry', { scope_id: 'other' }); expect(anchor.activity()!.version).not.toBe(first.version); expect(anchor.activity()!.open(1)).toBe(false);
+  anchor.close(); expect(() => anchor.activity()).not.toThrow(); expect(anchor.activity()).toBeNull();
 });
 
 it.skipIf(process.platform === 'win32').each([
@@ -40,14 +40,25 @@ it.skipIf(process.platform === 'win32').each([
   const { anchor, db } = await fixture(), key = (id: string, over: object) => Object.fromEntries(Object.entries({ scope_id: 's', run_id: id, attempt_id: id, command_id: id, invocation_id: id, turn_id: id, case_id: id, target_id: id, idempotency_key_hash: id, target_key: id, repository: id, ...over })
     .filter(([name]) => (db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).some(column => column.name === name))) as Record<string, string | number | null>;
   for (const row of db.prepare("SELECT name FROM sqlite_master WHERE type='trigger' AND tbl_name=?").all(table)) db.exec(`DROP TRIGGER "${String(row.name)}"`);
-  put(db, table, key('closed', closed)); expect(anchor.activity(1)!.open()).toBe(false);
-  put(db, table, key('open', open)); expect(anchor.activity(1)!.open()).toBe(true);
+  put(db, table, key('closed', closed)); expect(anchor.activity()!.open(1)).toBe(false);
+  put(db, table, key('open', open)); expect(anchor.activity()!.open(1)).toBe(true);
 });
 
 it.skipIf(process.platform === 'win32')('a waiting approval is work until its own expiry, without another commit', async () => {
   const { anchor, db } = await fixture(); for (const row of db.prepare("SELECT name FROM sqlite_master WHERE type='trigger' AND tbl_name='approvals'").all()) db.exec(`DROP TRIGGER "${String(row.name)}"`);
   const approval = (id: string, snapshot: object) => put(db, 'approvals', { scope_id: 's', approval_id: id, action_digest: id, run_id: null, task_id: null, snapshot: json(snapshot), current: 1 });
-  approval('done', { status: 'decided', request: { expiresAt: 9000 } }); approval('late', { status: 'expired', request: { expiresAt: 9000 } }); expect(anchor.activity(1)!.open()).toBe(false);
-  approval('waiting', { status: 'pending', request: { expiresAt: 5000 } }); expect(anchor.activity(4999)!.open()).toBe(true); expect(anchor.activity(5000)!.open()).toBe(false);
-  approval('unknown', { status: 'pending', request: {} }); expect(anchor.activity(5000)!.open()).toBe(true);
+  approval('done', { status: 'decided', request: { expiresAt: 9000 } }); approval('late', { status: 'expired', request: { expiresAt: 9000 } }); expect(anchor.activity()!.open(1)).toBe(false);
+  approval('waiting', { status: 'pending', request: { expiresAt: 5000 } }); expect(anchor.activity()!.open(4999)).toBe(true); expect(anchor.activity()!.open(5000)).toBe(false);
+  approval('unknown', { status: 'pending', request: {} }); expect(anchor.activity()!.open(5000)).toBe(true);
+});
+
+it.skipIf(process.platform === 'win32')('a cancelled Run whose worker is proven gone and whose outcome only a person can settle is no work, with its dispatch; anything still running or timed is', async () => {
+  const { anchor, db } = await fixture(); for (const row of db.prepare("SELECT name FROM sqlite_master WHERE type='trigger' AND tbl_name IN('runs','dispatches')").all()) db.exec(`DROP TRIGGER "${String(row.name)}"`);
+  const freed = { phase: 'reconciling', unresolvedEffects: true, workerCustody: { state: 'released' } }, run = (progress: object[], over: object = {}) => json({ state: { kind: 'running' }, cancelRequested: true, progress, ...over });
+  put(db, 'dispatches', { scope_id: 's', attempt_id: 'a', record: json({ request: { identity: { runId: 'r' } }, terminal: null }) }); put(db, 'runs', { scope_id: 's', run_id: 'r', snapshot: run([freed, { phase: 'cancelled' }]) });
+  expect(anchor.activity()!.open(1)).toBe(false);
+  for (const snapshot of [run([freed], { cancelRequested: false }), run([freed], { state: { kind: 'parked' } }), run([freed, { phase: 'active' }]), run([freed, { phase: 'reconciling' }]), run([freed, { phase: 'reconciling', workerCustody: { state: 'held' } }]),
+    run([freed, { phase: 'failed', unreconciledExitDeadline: 9 }]), run([freed, {}]), run([])]) {
+    db.prepare("UPDATE runs SET snapshot=? WHERE run_id='r'").run(snapshot); expect(anchor.activity()!.open(1), snapshot).toBe(true);
+  }
 });

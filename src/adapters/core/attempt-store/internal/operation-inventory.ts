@@ -44,10 +44,10 @@ export function openServiceLedgerAnchor(path: string, options: SqliteLedgerOptio
   services.set(path, service);
   return {
     /** The ledger's change mark and whether it holds open work; `null` while that cannot be told (no ledger yet, other files, a lent read in progress). */
-    activity(now: number) {
+    activity() {
       const anchor = service.anchor;
       if (!anchor?.db.isOpen || anchor.db.isTransaction) return null;
-      try { return source(path, true).key === anchor.key ? (anchor.activity ??= ledgerActivity(anchor.db))(now) : null; } catch { return null; }
+      try { return source(path, true).key === anchor.key ? (anchor.activity ??= ledgerActivity(anchor.db))() : null; } catch { return null; }
     }, close() {
     if (services.get(path) !== service) return;
     services.delete(path);
