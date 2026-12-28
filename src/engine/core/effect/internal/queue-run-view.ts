@@ -3,10 +3,11 @@ import { queueTerminal } from '#domain/index.js';
 import type { DispatchIdentityAuthorization } from '#engine/core/dispatch/index.js';
 import type { TargetQueueStore } from './target-queue.js';
 import { projectTargetQueue, type QueueExitReconciliation } from './queue-view.js';
+/** A Run's tickets as the Run view shows them, in the order they were submitted (`ordinal` counts per target only): the last one of a part is its current one. */
 export async function observeRunQueue(rowsInput: readonly TargetQueueRecord[], queue: Pick<TargetQueueStore, 'ahead'>, limit: number,
   principal: VerifiedPrincipal, authorization: DispatchIdentityAuthorization, display: TargetDisplay, exitReconciliation?: QueueExitReconciliation) {
     const rows = rowsInput, records = [];
-    for (const record of rows.slice(0, limit)) {
+    for (const record of rows.slice(0, limit).sort((one, other) => one.request.submittedAt - other.request.submittedAt || one.ordinal - other.ordinal)) {
       await authorization.authorizeIdentity('read-output', record.request.identity, principal);
       const ahead = (queue.ahead?.(record, limit) ?? []);
       for (const entry of ahead) await authorization.authorizeIdentity('read-output', entry.request.identity, principal);

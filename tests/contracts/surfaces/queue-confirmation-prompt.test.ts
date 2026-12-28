@@ -151,6 +151,8 @@ describe('queue status window', () => {
     for (const items of [[settled, { ...settled, commandId: 'terminal-queue-9f' }], [{ ...settled, state: 'refused' as const, reason: 'QUEUE_CONFLICT' as const }], [{ ...settled, published: false }]]) {
       const text = renderWindowExecution({ settledPrefix: 1, items }, job, 'en'); expect(text).toContain('Returned ticket outcomes'); expect(text).toContain('  281df827: '); expect(text).not.toContain('Delivered:');
     }
+    const twin = { ...settled, commandId: 'terminal-queue-281df827-e4aa-4c03-95fe-6bb495130fb5' }, both = renderWindowExecution({ settledPrefix: 2, items: [settled, twin] }, job, 'en');
+    expect(both).toContain('  281df827-e49: '); expect(both).toContain('  281df827-e4a: '); // the same first 8 characters: only as long as telling them apart needs
   });
   it.each([['en', 'integration-queue-rollback', 'prepare any other one again yourself'], ['tr', 'integration-queue-rollback', 'kendiniz yeniden hazırlayın']] as const)('a rollback whose time ran out names its own way back, never /deliver; a delivery keeps its step (%s)', (locale, rollback, delivery) => {
     const stopped = { ...view(null, 'QUEUE_DEADLINE_PASSED'), state: 'parked' as const }, back = renderQueueStatus({ ...stopped, operation: 'rollback' }, locale), own = renderQueueStatus(stopped, locale);
