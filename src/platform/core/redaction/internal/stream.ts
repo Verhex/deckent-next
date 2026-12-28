@@ -1,4 +1,5 @@
 import REDACTION_TABLE from './patterns.json' with { type: 'json' };
+import { openMatch } from './open-match.js';
 import { EMPTY_KNOWN_SECRETS, REDACTION_PATTERNS, redactForRecord, type KnownSecretSnapshot } from './redact.js';
 
 /** Security invariant, UTF-16 units: unresolved text cannot grow without bound. Overflow withholds the rest of this field. */
@@ -70,13 +71,13 @@ export function finishRecordStream(state: RecordStreamState, known: KnownSecretS
   prepare: (text: string) => string = identity): string {
   return previewRecordStream(state, known, prepare);
 }
-/** One word that ends a sentence. No credential of the table continues after such an end, except the kinds excluded here: an assignment's
- * value, a URL's user part and a JWT; a value after a header (`Bearer x.`) is held together with its header, so it is not one word. */
-const SENTENCE_END = /^(?!.*(?:=|:\/\/|eyJ))\S*[.!?:;,…]["'’”»)\]*_`]*$/u;
+/** One word that ends a sentence, short enough to check against every row. */
+const SENTENCE_END = /^\S{0,255}[.!?:;,…]["'’”»)\]*_`]{0,8}$/u;
+const OPEN = REDACTION_PATTERNS.map(openMatch);
 /**
  * One shown text field of a turn that tool steps interrupt. The filter runs exactly as without them (its context crosses a tool step, Astra
  * 3030), so the emitted text is always the filter's own output: nothing is added, trimmed or repeated. A tool step only shows the held end
- * of a finished sentence early; what was shown early is taken off when the filter commits it. `text()` is the retained input, verbatim.
+ * of a finished sentence early, and only when no row of the table and no known value could still mask a part of it; what was shown early is taken off when the filter commits it. `text()` is the retained input, verbatim.
  */
 export function recordTextField(known: KnownSecretSnapshot, emit: (text: string) => void, prepare: (text: string) => string = identity, stableEnd?: (text: string) => number) {
   let state = EMPTY_RECORD_STREAM, text = '', early = '';
@@ -98,7 +99,8 @@ export function recordTextField(known: KnownSecretSnapshot, emit: (text: string)
       const { held } = state;
       if (state.withheld) return false;
       if (held === early) return true;
-      if (!held.startsWith(early) || !SENTENCE_END.test(held) || prepare(held) !== held || known.pendingStart(held) !== held.length || redactForRecord(held, known) !== held) return false;
+      if (!held.startsWith(early) || !SENTENCE_END.test(held) || prepare(held) !== held || known.pendingStart(held) !== held.length || redactForRecord(held, known) !== held
+        || OPEN.some(open => open(held))) return false;
       const rest = held.slice(early.length); early = held; emit(rest);
       return true;
     },

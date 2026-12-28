@@ -1,6 +1,7 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { workerRedactForRecord, workerSnapshotKnownSecrets } from '#adapters/core/native-connection/index.js';
-import { EMPTY_RECORD_STREAM, feedRecordStream, finishRecordStream, previewRecordStream, RECORD_STREAM_LOOKBACK,
+import { EMPTY_RECORD_STREAM, feedRecordStream, finishRecordStream, openMatch, previewRecordStream, RECORD_STREAM_LOOKBACK,
   redactForRecord, redactForDecision, recordTextField, snapshotKnownSecrets, terminalLineEnd, terminalSafeText } from '#platform/index.js';
 
 const VALUE = 'w12-Fictitious.Q7x8Y9z0', MULTILINE = 'w12-first-line\nsecond-line-012345';
@@ -127,8 +128,64 @@ describe('N1 2026-12-28: a tool step between the pieces of one text field', () =
   it('shows the sentence end at the tool, and holds what may still become a credential', () => {
     const early = (text: string, prepare?: (value: string) => string) => toolField([text, ' x'], new Set([0]), prepare).atTool[0];
     for (const end of ['edeceğim.', 'bakalım:', '`known-limits.md`.', '**önemli.**']) expect(early(`kontrol ${end}`)).toBe(`kontrol ${end}`);
-    for (const end of ['AK', 's', 'sk-w12', 'kontrol', 'TOKEN=w12.', 'eyJabc.', 'https://user:', VALUE.slice(0, 5), VALUE.slice(0, 15), 'w12-first-line']) expect(early(`see ${end}`), end).toBe('see ');
+    for (const end of ['AK', 's', 'sk-w12', 'kontrol', 'TOKEN=w12.', 'eyJabc.', 'https://user:w12.', VALUE.slice(0, 5), VALUE.slice(0, 15), 'w12-first-line']) expect(early(`see ${end}`), end).toBe('see ');
     for (const open of ['Bearer', 'Bearer w12.', 'password =']) expect(early(open), open).toBe('');
     expect(early('x.\u001b]0;open.', terminalSafeText)).toBe('');
+  });
+
+  type Row = { id: string; source: string; recordSource?: string; flags: string; replacement?: string };
+  const table = JSON.parse(readFileSync(new URL('../../../src/platform/core/redaction/internal/patterns.json', import.meta.url), 'utf8')) as Record<'patterns' | 'gatePatterns' | 'diagnosticPatterns', Row[]>;
+  /** Texts the row's own expression matches, made from that expression: a row added to the table is covered without touching this test. */
+  function samples(row: Row, count = 12): string[] {
+    const source = row.recordSource ?? row.source, flags = row.flags.replace('g', ''), pool = [...'aB7_-./+=~@:;,!Q z"\n'];
+    const make = (): string => {
+      let at = 0;
+      const all = (): string => {
+        const options = [''];
+        while (at < source.length && source[at] !== ')') {
+          const from = at;
+          if (source[at] === '|') { at++; options.push(''); continue; }
+          let one: () => string;
+          if (source[at] === '(') {
+            const kind = /^\((?:\?(?:<?[=!]|:))?/u.exec(source.slice(at))![0]; at += kind.length; const start = at;
+            all(); const end = at++; one = /[=!]$/u.test(kind) ? () => '' : () => { const back = at; at = start; const text = all(); at = back; return text; };
+            void end;
+          } else {
+            const atom = /^(?:\\x[\da-f]{2}|\\.|\[(?:\\.|[^\]\\])*\]|[^])/iu.exec(source.slice(at))![0]; at += atom.length;
+            if (/^(?:\\[bB]|[\^$])$/u.test(atom)) continue;
+            const literal = /^\\?[^]$/u.test(atom) && !/^(?:\\[a-z]|\.)$/iu.test(atom) ? atom.at(-1)! : null, fits = literal ? [] : pool.filter(char => new RegExp(`^${atom}$`, flags).test(char));
+            one = () => literal ?? fits[next(fits.length)] ?? '';
+          }
+          const quantifier = /^(?:([*+?])|\{(\d+)(?:,(\d*))?\})\??/u.exec(source.slice(at)); at += quantifier?.[0].length ?? 0;
+          const least = !quantifier ? 1 : quantifier[2] ? Number(quantifier[2]) : quantifier[1] === '+' ? 1 : 0, extra = !quantifier ? 0 : quantifier[1] === '?' || quantifier[3] === undefined && quantifier[2] ? Number(quantifier[1] === '?') : 6;
+          for (let left = least + next(extra + 1); left > 0; left--) options[options.length - 1] += one();
+          expect(at).toBeGreaterThan(from);
+        }
+        return options[next(options.length)]!;
+      };
+      return all();
+    };
+    const found = new Set<string>();
+    for (let tries = 0; tries < 6_000 && found.size < count; tries++) { const text = make(); if (new RegExp(source, flags).exec(text)?.[0] === text) found.add(text); }
+    return [...found];
+  }
+  const EXTRA: Row[] = [ // Shapes a later row may bring: an address, a random run with punctuation, a password with punctuation.
+    { id: 'email', source: '[\\w.!+-]+@[\\w.-]+', flags: 'gi', replacement: '[REDACTED]' }, { id: 'random run', source: '[A-Za-z0-9.,:;!?/+=-]{24,}', flags: 'g', replacement: '[REDACTED]' },
+    { id: 'colon password', source: '(\\bpass(?:word)?:)(?!//)\\S{6,}', flags: 'gi', replacement: '$1[REDACTED]' }, { id: 'any url', source: '\\b[a-z]+://\\S+', flags: 'gi', replacement: '[REDACTED]' }];
+  it.each([...table.patterns, ...table.gatePatterns, ...table.diagnosticPatterns, ...EXTRA].map(row => [row.id, row] as const))('table row %s: a tool step at any point shows nothing the filter alone would not', (_id, row) => {
+    const open = openMatch({ ...row, replacement: row.replacement ?? '' }), found = samples(row); expect(found.length).toBeGreaterThan(0);
+    for (const text of found) {
+      const match = new RegExp(row.recordSource ?? row.source, row.flags.replace('g', '')).exec(text)!, masked = row.replacement?.startsWith('$1') ? match[1]!.length : 0;
+      // Whatever part of the masked value has arrived, the word is known to be open.
+      for (let cut = masked + 1; cut < text.length; cut++) expect(open(text.slice(0, cut)), JSON.stringify(text.slice(0, cut))).toBe(true);
+      for (const input of [text, `Bak: ${text} son.`]) for (let cut = 0; cut <= input.length; cut++) for (const parts of [[input.slice(0, cut), input.slice(cut)], [input.slice(0, cut), ...input.slice(cut)]]) {
+        const got = toolField(parts, new Set([0])), plain = plainField(parts);
+        expect(got.kept).toBe(input); expect(got.shown, JSON.stringify(parts)).toBe(plain); expect(plain.startsWith(got.atTool[0]!)).toBe(true);
+      }
+    }
+  });
+  it('an expression the check cannot read never lets a word out', () => {
+    for (const source of ['(a)\\1', '(?<name>a)', 'a(', '\\k<x>']) expect(openMatch({ source, flags: '', replacement: '' })('edeceğim.')).toBe(true);
+    for (const row of table.patterns) expect(openMatch({ ...row, replacement: row.replacement! })('edeceğim.'), row.id).toBe(false);
   });
 });

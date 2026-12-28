@@ -104,7 +104,7 @@ export { assertConfigSecretPolicies, assertProjectLayerSecretReferences } from '
 export { CONFIG_VALUE_CHOICES, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ CONFIG_ALLOWED_ENTRY_FIELDS, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ CONFIG_SECRET_ENTRY_NAMES, configChoiceDeclaration, parseConfigEntry, configEntryAllowed, configStepper, stepConfigNumber, configNumberText } from '#platform/core/config-fields/index.js';
 export type { ConfigChoiceDeclaration, ConfigChoiceSource, ConfigNumberUnit, ConfigStepper } from '#platform/core/config-fields/index.js';
 
-export { EMPTY_RECORD_STREAM, RECORD_STREAM_LOOKBACK, feedRecordStream, previewRecordStream, finishRecordStream, recordTextField } from '#platform/core/redaction/index.js';
+export { EMPTY_RECORD_STREAM, RECORD_STREAM_LOOKBACK, feedRecordStream, previewRecordStream, finishRecordStream, recordTextField, openMatch } from '#platform/core/redaction/index.js';
 export type { RecordStreamState } from '#platform/core/redaction/index.js';
 export { unifiedDiff } from '#platform/core/common/index.js';
 export { patchBody } from '#platform/core/common/index.js';
