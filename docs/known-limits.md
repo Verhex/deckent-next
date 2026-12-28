@@ -1268,6 +1268,12 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   `--command-id`. In the terminal `/do` continues by itself.
 - **Answering a worker's question.** In `/runs` press `a` on the Run: Tab writes the answer and a single `y` sends it. On the
   command line: `deckent run resume --scope <id> --id <run> --command-id <id> --expected-revision <n> --task <id> --answer <text>`.
+- **Plain command-line questions count keys only from their last word on.** The delivery, adoption, rollback and queue questions and
+  `deckent policy revoke` (with `--review` too) discard every key pressed before `y/N:` or `>` appears, about 0.3 s (0.5 s after a lone Esc) after the card is
+  written and the keyboard is quiet, and say so on the question's line. Backspace and Ctrl+U edit the answer; any other editing key, such as an
+  arrow, Delete or Ctrl+W, makes that line count as no answer, which the line says: press Enter and run the command again. A paste of several lines is no answer. One pasted `y` with a single
+  line end looks like typing and counts, and so may a paste whose lines arrive more than 0.15 s apart. deckent cannot know that you read the card.
+  Ctrl+C now closes these questions as unanswered. Tried on a Linux terminal; not tried on macOS or Windows.
 - **Autonomous delivery is designed but off.** Every new delivery, adoption and rollback needs your `y` at an interactive terminal
   whose process carries no AI-agent or CI marker: `deckent task integration-deliver|integration-adopt|integration-rollback`,
   `deckent task integration-queue-confirm` and the terminal's `/deliver` window. In a marked terminal you can still preview a delivery,
@@ -1297,7 +1303,7 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   `coveredClasses: small-and-feature` it also covers parts of class `feature`, under the same limits (10 files, 300 lines, 64 KiB of changed text); higher classes cannot be
   chosen. The class is a label the plan's author gives, often an AI; the size, folder and test checks do not depend on it. Because
   of that, a part whose real change touches a sensitive file always asks, even if the plan names the file: package and lock files, build, install and CI
-  files, hooks, agent instructions, `.deckent`, key files, and any path with a word such as policy, approval, principal, secret, audit, permission, delivery, identity, sandbox, login or crypto in it (the list is
+  files, hooks, agent instructions, `.deckent`, key files, `arch.json` and `dependencies.json` at the root of the work target (not files of the same name below it), and any path with a word such as policy, approval, principal, secret, audit, permission, delivery, identity, sandbox, login or crypto in it (the list is
   `assets/delivery-summary/permit-sensitive-paths.json`). `alwaysAskPaths` in the setting adds your own patterns and cannot remove any. The list looks at file and
   folder names, not at content: add the places that matter in your project, for example `src/billing/**`. The
   time counts from the proposal, not from your yes. It works only while your deckent terminal is open; a terminal

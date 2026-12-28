@@ -275,14 +275,16 @@ describe('delivery queue CLI card summaries (alpha.53 A3)', () => {
     expect(p.output.join('')).toContain('Next step: Confirm exact batch');
   });
   it('confirm puts each asked ticket\'s summary ABOVE the exact card and no shadow line on it (law-audit fold 3)', async () => {
-    const p = summarized(); let written = '';
+    const p = summarized(); let written = '', answer = '';
+    // Answers count from the question's `y/N: ` on, so the stand-in person types there.
+    const screen = ((chunk: unknown, done?: () => void) => { written += String(chunk); done?.(); if (answer && written.endsWith('y/N: ')) { const keys = answer; answer = ''; setImmediate(() => input.write(keys)); } return true; }) as typeof process.stderr.write;
     const input = Object.assign(new PassThrough(), { isTTY: true }), consent = { schemaVersion: 1, digest: 'd'.repeat(64), operation: 'publish', expiresAt: Date.now() + 60_000,
       target: { kind: 'git-ref', id: 'refs/heads/integration' }, display: sampleView('q1').display,
       items: [{ commandId: 'q1', from: 'a'.repeat(40), to: 'b'.repeat(40), candidateDigest: 'c'.repeat(64), verificationReceipt: 'e'.repeat(64), changes: ['note.txt'] }] };
-    const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(chunk => { written += String(chunk); return true; });
+    const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(screen);
     try {
       Object.assign(p.context as object, { stdin: input, confirmDeliveryQueue: async (_query: unknown, ask: (view: unknown) => Promise<string>) => {
-        setTimeout(() => input.write('n\r'), 20); expect(await ask(consent)).toBe('no'); return { settledPrefix: 0, items: [] }; } });
+        answer = 'n\r'; expect(await ask(consent)).toBe('no'); return { settledPrefix: 0, items: [] }; } });
       await queueCommand(['task', 'integration-queue-confirm', '--scope', 's', '--command-id', 'q1'], p.context);
     } finally { stderr.mockRestore(); }
     const above = written.indexOf('Summary (your yes approves the exact card below, nothing else):'), card = written.indexOf(renderQueueConsent(consent as never, 'en').split('\n')[0]!);
@@ -291,16 +293,16 @@ describe('delivery queue CLI card summaries (alpha.53 A3)', () => {
     expect(written).not.toMatch(/Rule off|would have/u); expect(p.shadows).toEqual([]);
     expect(p.requests).toMatchObject([{ operation: 'deliver', topPaths: 0 }]);
     // Review REV-322: a card asked again says what the service answers now, by the refused part's name.
-    let first = ''; written = ''; const spoken = vi.spyOn(process.stderr, 'write').mockImplementation(chunk => { written += String(chunk); return true; });
-    Object.assign(p.context as object, { confirmDeliveryQueue: async (_query: unknown, ask: (view: unknown) => Promise<string>) => { setTimeout(() => input.write('y\r'), 20); expect(await ask(consent)).toBe('yes'); first = written; written = '';
-      setTimeout(() => input.write('n\r'), 20); expect(await ask({ ...consent, items: [{ ...consent.items[0], carries: [{ taskId: 'part-a', how: 'declined' }] }] })).toBe('no'); return { settledPrefix: 0, items: [] }; } });
+    let first = ''; written = ''; const spoken = vi.spyOn(process.stderr, 'write').mockImplementation(screen);
+    Object.assign(p.context as object, { confirmDeliveryQueue: async (_query: unknown, ask: (view: unknown) => Promise<string>) => { answer = 'y\r'; expect(await ask(consent)).toBe('yes'); first = written; written = '';
+      answer = 'n\r'; expect(await ask({ ...consent, items: [{ ...consent.items[0], carries: [{ taskId: 'part-a', how: 'declined' }] }] })).toBe('no'); return { settledPrefix: 0, items: [] }; } });
     try { await queueCommand(['task', 'integration-queue-confirm', '--scope', 's', '--command-id', 'q1'], p.context); } finally { spoken.mockRestore(); }
     expect(first).not.toContain('said No to'); expect(written).toContain('contains the change of part-a, which you said No to');
     // B22-8 (g): a rollback item's publication flag is always false; its line says the rollback's state tells the result instead.
     const rollback = { ...consent, operation: 'rollback' }, before = p.output.join('').length;
     Object.assign(p.context as object, { confirmDeliveryQueue: async (_query: unknown, ask: (view: unknown) => Promise<string>) => {
-      setTimeout(() => input.write('n\r'), 20); await ask(rollback); return { settledPrefix: 1, items: [{ commandId: 'q1', published: false, state: 'settled' }] }; } });
-    const quiet = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+      answer = 'n\r'; await ask(rollback); return { settledPrefix: 1, items: [{ commandId: 'q1', published: false, state: 'settled' }] }; } });
+    const quiet = vi.spyOn(process.stderr, 'write').mockImplementation(screen);
     try { await queueCommand(['task', 'integration-queue-confirm', '--scope', 's', '--command-id', 'q1'], p.context); } finally { quiet.mockRestore(); }
     expect(p.output.join('').slice(before)).toContain('q1: settled (a rollback: its ticket state says whether it succeeded)');
   });

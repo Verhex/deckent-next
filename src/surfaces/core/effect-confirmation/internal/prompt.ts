@@ -1,7 +1,7 @@
 import preview from './preview.json' with { type: 'json' };
-import { createInterface } from 'node:readline';
 import type { Readable, Writable } from 'node:stream';
 import { ErrorRegistry, getConfigFieldDefault, redactForRecord, shortId, t, type Locale, messageText } from '#platform/index.js';
+import { askAnswerLine } from '#surfaces/core/cli-human/index.js';
 import { consentCarriesText, permitCarriesText } from './permit-held.js';
 import type { EffectAnswer, EffectConfirmationView, QueueConsent, TargetBatchExecution, TargetQueueView } from '#engine/index.js';
 const word = (key: string, locale: Locale) => messageText(key, locale) ?? key;
@@ -23,19 +23,17 @@ export function deliveryCardText(view: EffectConfirmationView, locale: Locale, f
 export async function askDeliveryConfirmation(view: EffectConfirmationView, locale: Locale,
   input: Readable = process.stdin, output: Writable = process.stderr, control: { readonly timeoutMs?: number; readonly signal?: AbortSignal } = {}): Promise<EffectAnswer> {
   if (!(input as { isTTY?: boolean }).isTTY) throw ErrorRegistry.createError('DELIVERY_INTERACTIVE_REQUIRED');
-  output.write(deliveryCardText(view, locale, view.files.slice(0, preview.maxFiles), Math.max(0, view.files.length - preview.maxFiles)) + '\n');
-  return askLine(locale, input, output, control, view.operation === 'rollback-working-tree' ? t('cli.task.delivery.prompt.rollbackFiles', {}, locale)
+  const card = deliveryCardText(view, locale, view.files.slice(0, preview.maxFiles), Math.max(0, view.files.length - preview.maxFiles)) + '\n';
+  return askLine(card, locale, input, output, control, view.operation === 'rollback-working-tree' ? t('cli.task.delivery.prompt.rollbackFiles', {}, locale)
     : view.operation === 'deliver-integration' && view.changes ? t('cli.task.delivery.prompt.files', {}, locale) : undefined);
 }
 /** `summary`: TESLIM-KARTI-OZET lines written ABOVE the exact card (the card and its digest stay unchanged); a consent card never carries a shadow line. */
 export async function askQueueConfirmation(view: Omit<QueueConsent, 'capability'>, locale: Locale,
   input: Readable = process.stdin, output: Writable = process.stderr, control: { readonly timeoutMs?: number; readonly signal?: AbortSignal; readonly summary?: readonly string[] } = {}): Promise<EffectAnswer> {
   if (!(input as { isTTY?: boolean }).isTTY) throw ErrorRegistry.createError('DELIVERY_INTERACTIVE_REQUIRED');
-  for (const value of consentCarriesText(view, locale)) output.write(text(value) + '\n');
-  if (control.summary?.length) output.write(control.summary.map(text).join('\n') + '\n');
-  output.write(renderQueueConsent(view, locale) + '\n');
+  const card = [...consentCarriesText(view, locale).map(text), ...(control.summary ?? []).map(text), renderQueueConsent(view, locale)].join('\n') + '\n';
   // The adoption card moves a branch: its question says so; publication keeps the reference-write question.
-  return askLine(locale, input, output, control, view.operation === 'adopt' ? t('queue.confirm.adoptPrompt', { branch: text(view.target.id) }, locale) : undefined);
+  return askLine(card, locale, input, output, control, view.operation === 'adopt' ? t('queue.confirm.adoptPrompt', { branch: text(view.target.id) }, locale) : undefined);
 }
 export function renderQueueConsent(view: Omit<QueueConsent, 'capability'>, locale: Locale): string {
   return t('queue.confirm.card', { operation: word(`queue.confirm.${view.operation}`, locale),
@@ -43,22 +41,12 @@ export function renderQueueConsent(view: Omit<QueueConsent, 'capability'>, local
     items: view.items.map(item => t('queue.confirm.item', { command: text(item.commandId), from: text(item.from), to: text(item.to),
       candidate: item.candidateDigest, verification: item.verificationReceipt, changes: item.changes.slice(0, preview.maxFiles).map(text).join('\n'), omitted: Math.max(0, item.changes.length - preview.maxFiles) }, locale)).join('\n') }, locale);
 }
-async function askLine(locale: Locale, input: Readable, output: Writable, control: { readonly timeoutMs?: number; readonly signal?: AbortSignal },
+async function askLine(card: string, locale: Locale, input: Readable, output: Writable, control: { readonly timeoutMs?: number; readonly signal?: AbortSignal },
   prompt = t('cli.task.delivery.prompt', {}, locale)): Promise<EffectAnswer> {
-  const reader = createInterface({ input, output, terminal: true });
-  const timeoutMs = control.timeoutMs ?? getConfigFieldDefault('approvals').sessionTtlMs;
-  let expired = false; const timer = setTimeout(() => { expired = true; reader.close(); }, timeoutMs);
-  const abort = () => reader.close();
-  control.signal?.addEventListener('abort', abort, { once: true });
-  try {
-    if (control.signal?.aborted) return 'closed';
-    return await new Promise<EffectAnswer>(resolve => {
-      let finished = false;
-      const finish = (value: EffectAnswer) => { if (!finished) { finished = true; resolve(value); } };
-      reader.once('close', () => finish(expired ? 'expired' : 'closed')); reader.once('SIGINT', () => { finish('closed'); reader.close(); });
-      reader.question(prompt, answer => { const said = answer.trim().toLowerCase(); finish(said === 'y' ? 'yes' : said === 'n' ? 'no' : 'closed'); });
-    });
-  } finally { clearTimeout(timer); control.signal?.removeEventListener('abort', abort); reader.close(); }
+  const answer = await askAnswerLine(card, prompt, { input, output, locale, timeoutMs: control.timeoutMs ?? getConfigFieldDefault('approvals').sessionTtlMs, ...(control.signal ? { signal: control.signal } : {}) });
+  if (typeof answer === 'string') return answer;
+  const said = answer.text.trim().toLowerCase();
+  return said === 'y' ? 'yes' : said === 'n' ? 'no' : 'closed';
 }
 
 /** K09 R10: a ticket's outcome word; while its Run's worker exit is unsettled the conflict names the fact, not the new attempt it would need. */

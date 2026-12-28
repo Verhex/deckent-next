@@ -12,6 +12,8 @@ import { revokeConfiguredStandingGrant } from '#composition/core/approvals/index
 import { cliChildEnv } from '../support/child-env.js';
 import { cells } from '#surfaces/core/terminal-render/index.js';
 import { terminalProgram } from '../support/approval-terminal.js';
+import { personEnv } from '../support/person-env.js';
+import { openPtySession } from '../support/pty-session.js';
 
 // PERSISTENT-APPROVALS G6 on the shipped CLI (built binary, real config, ledger, policy files): `policy grants --mine` shows only the caller's own
 // standing grants; `policy revoke <id> --yes` removes one through `policy.administer@1` — audited, archived, the other person's grant untouched.
@@ -207,6 +209,23 @@ describe.skipIf(process.platform === 'win32')('deckent policy grants / revoke (G
     // Review a last entry in both scopes. Only an exact fingerprint after all pages can remove it.
     const oversized = { ...mine, scopes: ['proj', 'billing'], resource: { ...mine.resource, ids: large } };
     const bytes = JSON.stringify({ ...after, revision: 'large', grants: [...after.grants, oversized] });
+    await writeFile(path, bytes);
+    // Keys pressed before a page or the question decide nothing: the early Enter turns no page, the early y removes nothing.
+    for (const [flags, early, asked, answer] of [[['--review'], '\r', /to keep the rule (\(.*\) )?>/u, 'q\r'], [[], 'y', /shown above\? .*y\/N:/u, '\r']] as const) {
+      if (!flags.length) await replace('all', targets);
+      const session = openPtySession([...command, ...flags, '--lang', 'en'], f.project, { ...personEnv({ ...process.env, ...f.env }), TERM: 'xterm', PTY_ROWS: '24', PTY_COLUMNS: '80' });
+      try { await session.type(early); await session.waitFor(asked); await session.type(answer); expect.soft(await session.closed).toBe(1); } finally { await session.close(); }
+      expect.soft(session.text()).toContain('Removal was not confirmed'); expect.soft(session.flat()).toContain('(earlier keys not counted)');
+      expect.soft(session.text().split('Enter for the next page').length - 1).toBe(flags.length);
+      await writeFile(path, bytes);
+    }
+    // A fingerprint that was edited with a key the question does not know removes nothing.
+    await replace('all', targets);
+    const edited = openPtySession([...command, '--review', '--lang', 'en'], f.project, { ...personEnv({ ...process.env, ...f.env }), TERM: 'xterm', PTY_ROWS: '24', PTY_COLUMNS: '80' });
+    try {
+      await edited.waitFor(/Leave blank to keep it >/u); await edited.type(`${/type ([0-9a-f]{8})/u.exec(edited.flat())![1]!}\u001b[D\r`);
+      expect.soft(await edited.closed).toBe(1); expect.soft(edited.flat()).toContain('(unsupported key: this line is not counted)');
+    } finally { await edited.close(); }
     await writeFile(path, bytes);
     for (const [lang, answer, word] of [['en', 'review-quit', 'Removal was not confirmed'], ['tr', 'review-wrong', 'STANDING_FINGERPRINT_MISMATCH'],
       ['en', 'review-match', 'revoked']] as const) {

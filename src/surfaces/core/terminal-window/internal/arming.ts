@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import type { Key } from 'ink';
-import DECISION from './decision.json' with { type: 'json' };
+import { DECISION_TIMING as DECISION } from '#surfaces/core/terminal-kit/index.js';
 
 /**
  * Decision arming (TERMINAL-SABIT-DUZEN slice 2, owner 2026-10-18; security review "unintended approval (keystroke race)"): a decision window

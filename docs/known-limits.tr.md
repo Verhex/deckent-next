@@ -1264,6 +1264,12 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   devam eder.
 - **İşçinin sorusunu yanıtlamak.** `/runs` içinde çalışma üzerinde `a`'ya basın: Tab ile cevabı yazın, tek `y` gönderir. Komut
   satırında: `deckent run resume --scope <id> --id <run> --command-id <id> --expected-revision <n> --task <id> --answer <metin>`.
+- **Düz komut satırı soruları tuşları ancak son sözcükleri göründükten sonra sayar.** Teslim, dala alma, geri alma ve kuyruk soruları ile
+  `deckent policy revoke` (`--review` dâhil), `y/N:` ya da `>` görünmeden basılan her tuşu atar ve bunu soru satırında söyler. Bu işaret, kart
+  yazılıp klavye yaklaşık 0,3 saniye (tek başına Esc'den sonra 0,5) sessiz kalınca çıkar. Yanıtı Backspace ve Ctrl+U düzenler; ok, Delete ya da Ctrl+W gibi başka bir
+  düzenleme tuşu o satırı yanıtsız sayar ve satırda bunu söyler: Enter'a basıp komutu yeniden çalıştırın. Çok satırlı yapıştırma yanıt değildir. Tek satır sonlu yapıştırılmış bir `y` yazılmış
+  gibi görünür ve sayılır; satırları 0,15 saniyeden uzun aralıkla gelen yapıştırma da sayılabilir. deckent kartı okuduğunuzu bilemez.
+  Ctrl+C artık bu soruları yanıtsız kapatır. Linux terminalinde denendi; macOS ve Windows'ta denenmedi.
 - **Otonom teslim tasarlandı ama kapalı.** Her yeni teslim, dala alma ve geri alma, süreci yapay zekâ ajanı ya da CI işareti taşımayan
   etkileşimli bir terminalde sizin `y`'nizi ister: `deckent task integration-deliver|integration-adopt|integration-rollback`,
   `deckent task integration-queue-confirm` ve terminalin `/deliver` penceresi. İşaretli bir terminalde teslimi önizleyebilir, kuyruk
@@ -1293,7 +1299,7 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   `coveredClasses: small-and-feature` seçilirse `feature` sınıfındaki parçalar da aynı sınırlarla (10 dosya, 300 satır, 64 KiB değişen metin) kapsanır; daha yüksek sınıf
   seçilemez. Sınıf, planı yazanın (çoğu kez yapay zekâ) verdiği etikettir; boyut, klasör ve test denetimleri buna bağlı değildir. Bu yüzden
   gerçek değişikliği hassas bir dosyaya dokunan parça, plan o dosyayı açıkça yazsa da hep sorar: paket ve kilit dosyaları, derleme, kurulum ve CI
-  dosyaları, kancalar, ajan talimatları, `.deckent`, anahtar dosyaları ve yolunda policy, approval, principal, secret, audit, permission, delivery, identity, sandbox, login ya da crypto gibi bir sözcük geçen her dosya (liste:
+  dosyaları, kancalar, ajan talimatları, `.deckent`, anahtar dosyaları, iş hedefinin kökündeki `arch.json` ve `dependencies.json` (alt klasörlerdeki aynı adlı dosyalar değil) ve yolunda policy, approval, principal, secret, audit, permission, delivery, identity, sandbox, login ya da crypto gibi bir sözcük geçen her dosya (liste:
   `assets/delivery-summary/permit-sensitive-paths.json`). Ayardaki `alwaysAskPaths` kendi kalıplarınızı ekler, hiçbirini çıkaramaz. Liste dosya ve klasör
   adlarına bakar, içeriğe değil: projenizde önemli olan yerleri ekleyin, örneğin `src/billing/**`. Süre
   evetinizden değil öneriden başlar. Yalnız deckent terminaliniz açıkken işler; ayarı açmadan önce açılmış bir terminal,

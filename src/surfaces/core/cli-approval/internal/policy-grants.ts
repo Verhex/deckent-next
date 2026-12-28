@@ -1,9 +1,8 @@
 import { FIRST_RUN_CURRENT_UPGRADE_RULE_IDS, policyGrantSchema } from '#domain/index.js';
 import { policyExecutionLines, policyExecutionScopeList, standingTarget, type StandingReview, type StandingGrantView as StandingGrantRow } from '#engine/index.js';
-import { createInterface } from 'node:readline/promises';
 import type { PolicyTemplateUpgradePort, PolicyUpgradeView } from '#surfaces/core/cli-terminal/index.js';
 import { optionalField, ErrorRegistry, EXIT_CODES, FatalErrorWithDetails, isCodedError, emit, getConfigKnownSecrets, hasSecret, loadConfig, shellCommand, shellWord, t, type ExitCode, type Locale } from '#platform/index.js';
-import { askCliCard, cliMode, executionGrantDecision } from '#surfaces/core/cli-human/index.js';
+import { askAnswerLine, askCliCard, cliMode, earlyKeysNote, executionGrantDecision } from '#surfaces/core/cli-human/index.js';
 import { cells, graphemes } from '#surfaces/core/terminal-render/index.js';
 import { commandLocale } from '#surfaces/core/cli-kit/index.js';
 import type { ApprovalCommandContext } from './context.js';
@@ -106,10 +105,9 @@ export async function policyGrantsCommand(argv: readonly string[], context: Appr
   const stdin = context.stdin ?? process.stdin;
   const confirm = async (grant: StandingGrantRow) => {
     if (!grant.rule || (!yes && !stdin.isTTY)) return false;
-    (context.stderr ?? process.stderr).write(`${row(grant)}\n`);
-    if (yes) return true;
-    const rl = createInterface({ input: stdin, output: process.stderr });
-    try { return /^y(es)?$/iu.test((await rl.question(t('cli.policy.revoke.confirm', {}, locale))).trim()); } finally { rl.close(); }
+    if (yes) { (context.stderr ?? process.stderr).write(`${row(grant)}\n`); return true; }
+    const answer = await askAnswerLine(`${row(grant)}\n`, t('cli.policy.revoke.confirm', {}, locale), { input: stdin, output: process.stderr, locale, ...(context.signal ? { signal: context.signal } : {}) });
+    return typeof answer !== 'string' && /^y(es)?$/iu.test(answer.text.trim());
   };
   if (review && cliMode(context).mode !== 'interactive') throw ErrorRegistry.createError('AUTHORITY_WITNESS_REQUIRED');
   const width = process.stdout.columns;
@@ -163,32 +161,27 @@ function reviewText(rule: string, width: number) {
 async function reviewStandingRule(text: string, fingerprint: string, width: number, input: NonNullable<ApprovalCommandContext['stdin']>, locale: Locale, signal?: AbortSignal) {
   const output = process.stdout;
   const more = t('cli.policy.revoke.more', {}, locale), confirm = t('cli.policy.revoke.fingerprint', { fingerprint }, locale);
-  const reserve = Math.max(cells(more) + 1, cells(confirm) + cells(fingerprint));
+  const reserve = cells(earlyKeysNote(locale)) + Math.max(cells(more) + 1, cells(confirm) + cells(fingerprint));
   const height = output.rows - Math.ceil((reserve + 1) / width);
   const stop = () => { output.write(t('cli.policy.revoke.resize', {}, locale) + '\n'); return ''; };
   if (!text || width !== output.columns || !(height >= 1)) return stop();
-  const rl = createInterface({ input, output, terminal: false, ...(signal ? { signal } : {}) });
   const closed = new AbortController();
-  rl.once('close', () => closed.abort());
-  const ask = (question: string) => rl.question(question, { signal: closed.signal }).catch((error: unknown) => {
-    if (closed.signal.aborted) return undefined;
-    throw error;
-  });
   let resized = false;
   const resize = () => { resized = true; closed.abort(); };
   output.once('resize', resize);
   try {
     const lines = text.match(/[^\n]*\n/gu) ?? [];
     for (let start = 0; start < lines.length; start += height) {
-      output.write(lines.slice(start, start + height).join(''));
       const last = start + height >= lines.length;
-      const answer = await ask(last ? confirm : more);
+      const answer = await askAnswerLine(lines.slice(start, start + height).join(''), last ? confirm : more,
+        { input, output, locale, signal: signal ? AbortSignal.any([signal, closed.signal]) : closed.signal });
       if (resized) return stop();
-      if (last) return answer?.trim() ?? '';
-      if (answer !== '') return '';
+      if (typeof answer === 'string') return '';
+      if (last) return answer.text.trim();
+      if (answer.text !== '') return '';
     }
     return '';
-  } finally { output.off('resize', resize); rl.close(); }
+  } finally { output.off('resize', resize); }
 }
 
 /**
