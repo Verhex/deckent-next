@@ -60,19 +60,23 @@ export const queueNextWord = (view: Pick<TargetQueueView, 'nextAction' | 'displa
   word(view.nextAction === 'prepare-current' ? view.display.prepareActionKey : `queue.next.${view.nextAction}`, locale);
 const delegationLine = ({ grantedBy, runId, requeues, permit }: NonNullable<TargetQueueView['delegation']>, locale: Locale) => { const params = { human: text(grantedBy.id), run: text(runId), requeues };
   return permit ? t('queue.delegation.permit', params, locale) : t('queue.delegation.submittedFor', params, locale); };
+/** The ticket's result reached its branch: nothing about it waits for anybody. */
+export const queueTicketDelivered = (view: TargetQueueView) => view.operation === 'delivery' && view.state === 'settled' && (view.outcome === 'adopted' || view.outcome === 're-prepared+adopted');
+/** A branch as a person names it. */
+const branchName = (target: string) => text(target).replace(/^refs\/heads\//u, '');
 export function renderQueueStatus(view: TargetQueueView, locale: Locale): string {
-  const step = ErrorRegistry.exitStep(view, locale);
-  return t('queue.window.status', { targetLabel: word(view.display.labelKey, locale), target: text(view.target.id), basisLabel: word(view.display.basisKey, locale), basis: view.basis?.effective ?? '—', versionLabel: word(view.display.versionKey, locale), version: view.basis?.candidate ?? '—', command: view.commandId, position: view.position ?? '—', state: word(`queue.state.${view.state}`, locale),
+  const step = ErrorRegistry.exitStep(view, locale), params = { targetLabel: word(view.display.labelKey, locale), target: text(view.target.id), basisLabel: word(view.display.basisKey, locale), basis: view.basis?.effective ?? '—', versionLabel: word(view.display.versionKey, locale), version: view.basis?.candidate ?? '—', command: view.commandId, position: view.position ?? '—', state: word(`queue.state.${view.state}`, locale),
     // The typed cause stands next to the outcome (a settled refusal is not only "stale-refused"); rendered through the shared error registry.
     outcome: [queueOutcomeWord(view, locale), queueReasonText(view, locale)].filter(Boolean).join(' · ') || '—',
-    owner: word(`queue.owner.${view.responsibility}`, locale), next: queueNextWord(view, locale) }, locale) + (step ? '\n' + step : '')
+    owner: word(`queue.owner.${view.responsibility}`, locale), next: queueNextWord(view, locale) };
+  return (queueTicketDelivered(view) ? t('queue.window.delivered', { ...params, branch: branchName(view.target.id) }, locale) : t('queue.window.status', params, locale)) + (step ? '\n' + step : '')
     + (view.delegation ? '\n' + delegationLine(view.delegation, locale) : '');
 }
 /** One batch line per ticket: its settlement, whether its publication happened and the typed reason a refusal or an unknown outcome carries. `unpublished`:
  * the word a caller shows for `published: false` (the batch sets it whenever no settled publication returned, which does not prove the reference absent). */
 type ItemParams = Readonly<{ ticket: string; published: string; reason: string }>;
-const itemLine = (item: TargetBatchExecution['items'][number], locale: Locale, unpublished: string, settledReason?: (params: ItemParams) => string) => {
-  const params = { ticket: text(item.commandId), published: item.published ? t('queue.cli.confirm.published.yes', {}, locale) : unpublished,
+const itemLine = (item: TargetBatchExecution['items'][number], locale: Locale, unpublished: string, settledReason?: (params: ItemParams) => string, ticket = text) => {
+  const params = { ticket: ticket(item.commandId), published: item.published ? t('queue.cli.confirm.published.yes', {}, locale) : unpublished,
     reason: item.reason ? ErrorRegistry.createError(item.reason, { locale, params: ErrorRegistry.exitParams(item) }).message : '' };
   return item.state === 'settled' ? item.reason && settledReason ? settledReason(params) : t('queue.cli.confirm.item.settled', params, locale) : item.state === 'refused' ? t('queue.cli.confirm.item.refused', params, locale)
     : t('queue.cli.confirm.item.unknown', params, locale);
@@ -81,8 +85,18 @@ const itemLine = (item: TargetBatchExecution['items'][number], locale: Locale, u
  * caller's own first line (the window names the returned outcomes; the CLI keeps its own). `settledReason` (DW round 8, the window): the line of a settled
  * ticket returned with a reason, keeping that reason; the CLI's settled line stays without it. */
 export function renderQueueExecution(execution: TargetBatchExecution, locale: Locale, unpublished = t('queue.cli.confirm.published.no', {}, locale),
-  title = t('queue.cli.confirm.title', { settled: execution.settledPrefix, total: execution.items.length }, locale), settledReason?: (params: ItemParams) => string): string {
+  title = t('queue.cli.confirm.title', { settled: execution.settledPrefix, total: execution.items.length }, locale), settledReason?: (params: ItemParams) => string, ticket?: (id: string) => string): string {
   if (!execution.items.length) return t('queue.cli.confirm.none', {}, locale);
   return [title,
-    ...execution.items.map(item => itemLine(item, locale, unpublished, settledReason))].join('\n');
+    ...execution.items.map(item => itemLine(item, locale, unpublished, settledReason, ticket))].join('\n');
+}
+const TICKET_PREFIX = 'terminal-queue-';
+/** The terminal window's words for a returned confirmation: one delivered ticket is said by its job and branch; several tickets or a stop keep each one's short
+ * id and outcome. The window says only what the result proves: `published: false` is "publication not confirmed", the count is of the returned outcomes and
+ * (DW round 8) a settled ticket keeps the reason it returned with. */
+export function renderWindowExecution(execution: TargetBatchExecution, job: Readonly<{ title: string; target: string }>, locale: Locale): string {
+  const [only, ...others] = execution.items;
+  if (only && !others.length && only.state === 'settled' && only.published && !only.reason) return t('queue.window.deliveredJob', { title: job.title, branch: branchName(job.target) }, locale);
+  return renderQueueExecution(execution, locale, t('queue.window.unconfirmed', {}, locale), t('queue.window.returned', { settled: execution.settledPrefix, total: execution.items.length }, locale),
+    params => t('queue.window.settledReason', params, locale), id => shortId(text(id).replace(TICKET_PREFIX, '')));
 }

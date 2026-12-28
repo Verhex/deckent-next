@@ -23,6 +23,7 @@ import type { TerminalSessionStoreView, WorklineProps } from '#surfaces/core/ter
 import type { TerminalChatPlanHandler, TerminalChatStreamHandler, TerminalChatTurnHandler, TerminalMentionAttachHandler, TerminalMentionFindHandler,
   TerminalPermissionModeInspectHandler, TerminalPermissionModeSetHandler, TerminalScratchClearHandler, TerminalScratchInspectHandler } from './terminal-chat.js';
 /** Same handlers as `deckent run` and `deckent run cancel`; the terminal's run card and `/cancel` use them through the ledger ports. */
+export type RunListQueryHandler = (root: string, scopeId: string, runIds: readonly string[], options: ConfigLoadOptions) => Promise<readonly Pick<Awaited<ReturnType<RunQueryHandler>>, 'run' | 'observation' | 'models' | 'progression'>[]>;
 export type RunQueryHandler = (root: string, query: RunQuery, options: ConfigLoadOptions, answerTaskId?: string | null) => Promise<Readonly<{ schemaVersion: 1; layout: ProductLayout; run: RunView | null;
   observation?: import('#engine/index.js').RunObservation; models?: readonly TaskWorkerModel[]; progression?: import('#engine/index.js').RunProgressionDiagnostic; controlBinding?: string }>
   & Pick<Awaited<ReturnType<RunInspectionApplication['inspectWithModels']>>, 'answerSource' | 'selectAnswerQuestion'>>;
@@ -123,6 +124,8 @@ export interface TerminalLaunchContext extends ProviderPanelHost, MonitorCommand
   clearScratch?: TerminalScratchClearHandler;
   describeTerminalChatPlan?: TerminalChatPlanHandler;
   inspectRun?: RunQueryHandler;
+  /** Several Runs of one scope in one read (the lists); each passes the same decisions as `inspectRun`. */
+  inspectRuns?: RunListQueryHandler;
   /** The control read; with `binding` (a repaired picker's listing) another Run-control binding refuses before any Run is read. */
   inspectRunControl?: (root: string, query: RunQuery, options: ConfigLoadOptions, answerTaskId?: string | null, binding?: string) => ReturnType<RunQueryHandler>;
   deliverRunCancellation?: RunCancellationDeliveryHandler;

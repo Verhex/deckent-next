@@ -1,7 +1,7 @@
 import { inspectExitReconciliation, queryFailure } from '#composition/core/query-errors/index.js';
 import { SystemTrustedClock, ErrorRegistry, isCodedError, inspectProductDirectory, type ConfigLoadOptions } from '#platform/index.js';
-import { workerLoginWaits, openLocalIntegrityAuthority, readMonitorRunPage, FileArtifactStore, GIT_QUEUE_DISPLAY, SqliteTargetQueue, inventoryReadsPerCall, openSqliteLedgerReadOnly } from '#adapters/index.js';
-import { verifyApproval, runtimeRunListSchema, authenticate, verifiedPrincipal, DispatchPolicyAuthorization, RunInspectionApplication, needsExitReconciliation, observeRunQueue, queueObservationReadLimit, runQuerySchema, RunPolicyAuthorization, type DispatchIdentityAuthorization, type RunObservation, type RunQuery } from '#engine/index.js';
+import { workerLoginWaits, openLocalIntegrityAuthority, readMonitorRunPage, FileArtifactStore, GIT_QUEUE_DISPLAY, SqliteTargetQueue, inventoryReadsPerCall, withInventoryReads, openSqliteLedgerReadOnly } from '#adapters/index.js';
+import { verifyApproval, runtimeRunListSchema, authenticate, verifiedPrincipal, DispatchPolicyAuthorization, RunInspectionApplication, needsExitReconciliation, observeRunQueue, queueObservationReadLimit, runQuerySchema, RunPolicyAuthorization, type DispatchIdentityAuthorization, type RunObservation, type RunQuery, type RunView } from '#engine/index.js';
 import { contextPolicySource } from '#composition/core/policy/index.js';
 import { loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
 import { observeConfiguredRunResults } from './result-view.js';
@@ -17,6 +17,45 @@ async function observeConfiguredQueueRun(query: RunQuery, config: ScopeContext['
 /** Service journal only. Authorize the current scope and Run, without reading outputs, costs or other diagnostics. */
 export async function inspectConfiguredExitReconciliation(root: string, query: RunQuery, options: ConfigLoadOptions) {
   return inspectExitReconciliation(query, await loadConfiguredScopeContext(root, query.scopeId, options, 'read'));
+}
+type RunReads = Readonly<{ context: ScopeContext; store: ReturnType<typeof inventoryReadsPerCall>; authorization: DispatchPolicyAuthorization; dismissed: (runId: string) => (limit: number) => Promise<ReadonlySet<string>> }>;
+function runReads(projectRoot: string, scopeId: string, options: ConfigLoadOptions, context: ScopeContext, store: RunReads['store'], policy: ConstructorParameters<typeof DispatchPolicyAuthorization>[0]): RunReads {
+  // BeUser M-33: the tasks a person set aside (the same records /deliver and the monitor read), read at most once per call.
+  let rows: ReturnType<typeof inspectConfiguredDismissedDeliveries> | undefined;
+  return { context, store, authorization: new DispatchPolicyAuthorization(policy),
+    dismissed: runId => async limit => new Set((await (rows ??= inspectConfiguredDismissedDeliveries(projectRoot, scopeId, limit, options))).filter(row => row.runId === runId).map(row => row.taskId)) };
+}
+function runInspection({ context: { config, layout, document, principal }, store, authorization }: RunReads) {
+  return new RunInspectionApplication(store, verifiedPrincipal(principal), new RunPolicyAuthorization({ async load() { return document; } }), { store,
+    artifacts: FileArtifactStore.reader(() => inspectProductDirectory(layout, 'artifacts'), config.artifacts.maxBytes), authorization, signInHolds: workerLoginWaits }, { ...(config.admission ? { admission: { poolId: config.admission.poolId, executionSlots: config.admission.executionSlots, inFlightSlots: config.admission.inFlightSlots } } : {}), ceiling: typeof config.max_workers === 'number' ? config.max_workers : Infinity }, configuredWorkCostEvidence(config, layout,
+    { readDispatch: store.loadBoundDispatch, readMetrics: store.loadRunMetrics, loadWorkerEventLog: store.loadWorkerEventLog }));
+}
+/** The parts of a Run's view that are read after its own inspect decision: results, queue tickets and progression. */
+async function observeRun(projectRoot: string, query: RunQuery, inspected: RunView, reads: RunReads, options: ConfigLoadOptions) {
+  const { config, principal, path } = reads.context, { authorization } = reads;
+  let observation: RunObservation | undefined;
+  let run = await observeConfiguredRunResults(config, options.env, inspected, principal, authorization, undefined, reads.dismissed(query.runId), value => { observation = value; });
+  // K09 R9: this read already holds the Run, so a ticket's repeat-work reason takes its exit-evidence state from it.
+  const targetQueue = await observeConfiguredQueueRun(query, config, path, principal, authorization, needsExitReconciliation(inspected) ? 'pending' : undefined);
+  if (targetQueue.records.length || targetQueue.truncated) run = { ...run, targetQueue };
+  // A closed or cancelled Run has no progression to diagnose.
+  const progression = run.state.kind === 'terminal' || run.cancellationRequested ? undefined : await inspectConfiguredRunProgression(projectRoot, query, run.revision, options, principal);
+  return { run, ...(observation ? { observation } : {}), ...(progression ? { progression } : {}) };
+}
+/** Several Runs of one scope under one admitted context and one open ledger. Every Run still passes its own inspect and read-output decisions,
+ * against the policy read when the call began; anything a person then acts on is checked again by its own read. */
+export async function inspectConfiguredRuns(projectRoot: string, scopeId: string, runIds: readonly string[], options: ConfigLoadOptions = {}) {
+  try {
+    const context = await loadConfiguredScopeContext(projectRoot, scopeId, options, 'read');
+    return await withInventoryReads(await context.path(), { busyTimeoutMs: context.config.storage.sqlite.busyTimeoutMs }, async store => {
+      const reads = runReads(projectRoot, scopeId, options, context, store, { async load() { return context.document; } }), app = runInspection(reads), found = [];
+      for (const runId of runIds) {
+        const query = runQuerySchema.parse({ schemaVersion: 1, scopeId, runId }), { run, models } = await app.inspectWithModels(query);
+        found.push(Object.freeze({ models, run: null, ...(run ? await observeRun(projectRoot, query, run, reads, options) : {}) }));
+      }
+      return Object.freeze(found);
+    });
+  } catch (error) { throw queryFailure(error); }
 }
 type Page = Parameters<typeof readMonitorRunPage>[2];
 /** Same principal, scope context and inspect decisions as a single Run. Resolve ids before counting or reading snapshots. */
@@ -70,27 +109,16 @@ async function readConfiguredRun(projectRoot: string, input: RunQuery, options: 
   expected?: string) {
   try {
     const query = runQuerySchema.parse(input);
-    const { config, layout, document, principal, path, runControlBinding } = await loadConfiguredScopeContext(projectRoot, query.scopeId, options, 'read');
+    const context = await loadConfiguredScopeContext(projectRoot, query.scopeId, options, 'read'), { config, layout, path, runControlBinding } = context;
     if (expected !== undefined && runControlBinding() !== expected) throw ErrorRegistry.createError('RUN_CONTROL_BINDING_CHANGED');
-    const store = inventoryReadsPerCall(path, { busyTimeoutMs: config.storage.sqlite.busyTimeoutMs });
-    const authorization = new DispatchPolicyAuthorization(contextPolicySource({ layout, config }));
-    const app = new RunInspectionApplication(store, verifiedPrincipal(principal), new RunPolicyAuthorization({ async load() { return document; } }), { store,
-      artifacts: FileArtifactStore.reader(() => inspectProductDirectory(layout, 'artifacts'), config.artifacts.maxBytes), authorization, signInHolds: workerLoginWaits }, { ...(config.admission ? { admission: { poolId: config.admission.poolId, executionSlots: config.admission.executionSlots, inFlightSlots: config.admission.inFlightSlots } } : {}), ceiling: typeof config.max_workers === 'number' ? config.max_workers : Infinity }, configuredWorkCostEvidence(config, layout,
-      { readDispatch: store.loadBoundDispatch, readMetrics: store.loadRunMetrics, loadWorkerEventLog: store.loadWorkerEventLog }));
+    const reads = runReads(projectRoot, query.scopeId, options, context, inventoryReadsPerCall(path, { busyTimeoutMs: config.storage.sqlite.busyTimeoutMs }), contextPolicySource({ layout, config }));
+    const app = runInspection(reads);
     const { answerSource, selectAnswerQuestion, ...inspected } = await app.inspectWithModels(query, undefined, answerTaskId);
     // A control read under a repaired selection reads nothing more: the card and the picker row use the Run itself, from this context alone,
     // never a set-aside delivery, result view, queue or progression that would resolve the project again.
     if (expected !== undefined) return { result: Object.freeze({ schemaVersion: 1 as const, layout, ...inspected, controlBinding: runControlBinding() }) };
     if (!inspected.run) return { result: Object.freeze({ schemaVersion: 1 as const, layout, ...inspected, ...(forControl === 'absent-too' ? { controlBinding: runControlBinding() } : {}) }) };
-    // BeUser M-33: the tasks of this Run a person set aside (the same records /deliver and the monitor read).
-    const dismissed = (limit: number) => inspectConfiguredDismissedDeliveries(projectRoot, query.scopeId, limit, options)
-      .then(rows => new Set(rows.filter(row => row.runId === query.runId).map(row => row.taskId)));
-    let observation: RunObservation | undefined;
-    let run = await observeConfiguredRunResults(config, options.env, inspected.run, principal, authorization, undefined, dismissed, value => { observation = value; });
-    // K09 R9: this read already holds the Run, so a ticket's repeat-work reason takes its exit-evidence state from it.
-    const targetQueue = await observeConfiguredQueueRun(query, config, path, principal, authorization, needsExitReconciliation(inspected.run) ? 'pending' : undefined);
-    if (targetQueue.records.length || targetQueue.truncated) run = { ...run, targetQueue };
-    const progression = await inspectConfiguredRunProgression(projectRoot, query, run.revision, options, principal);
-    return { result: Object.freeze({ schemaVersion: 1 as const, layout, ...inspected, run, ...(observation ? { observation } : {}), ...(forControl ? { controlBinding: runControlBinding() } : {}), ...(progression ? { progression } : {}) }), answerSource, selectAnswerQuestion };
+    const observed = await observeRun(projectRoot, query, inspected.run, reads, options);
+    return { result: Object.freeze({ schemaVersion: 1 as const, layout, ...inspected, ...observed, ...(forControl ? { controlBinding: runControlBinding() } : {}) }), answerSource, selectAnswerQuestion };
   } catch (error) { throw queryFailure(error); }
 }

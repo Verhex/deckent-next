@@ -2,5 +2,6 @@
   "schemaVersion": 1,
   "maxFiles": 50,
   "diffViewLines": 18,
-  "countdownMs": 1000
+  "countdownMs": 1000,
+  "recentRows": 5
 }

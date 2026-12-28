@@ -1,5 +1,5 @@
 import { startApprovedWork, type ApprovedWorkPorts } from '#surfaces/core/run-planning/index.js';
-import { readRunProgressionDiagnostic } from '#surfaces/core/recovery-text/index.js';
+import { readRunProgressionDiagnostic, type ObservedRun } from '#surfaces/core/recovery-text/index.js';
 import { readWorkerToolCard } from '#capabilities/index.js';
 import { type RunView, type SurfaceSnapshotAccess, parseApprovalAnswer, acceptSessionStandingClearance, runLifecycleCommandSchema } from '#engine/index.js';
 import { randomUUID } from 'node:crypto';
@@ -7,7 +7,7 @@ import { z } from 'zod';
 import { cancellationRecovery, unconfirmedWrite, optionalField, shortId, t, type ConfigLoadOptions, type Locale } from '#platform/index.js';
 import { approvalDecisionClass, approvalFacts, approvalRecordSchema, approvalSubject, requiresPersonRunInputDecision, standingDecision, type ApprovalFacts, type ApprovalRecord } from '#domain/index.js';
 import type { StandingScope } from '#surfaces/core/terminal/index.js';
-import type { PersonRunLifecycleHandler, RunCancellationDeliveryHandler, RunCancellationRenderer, RunLifecycleHandler, RunQueryHandler } from './context.js';
+import type { PersonRunLifecycleHandler, RunCancellationDeliveryHandler, RunCancellationRenderer, RunLifecycleHandler, RunListQueryHandler, RunQueryHandler } from './context.js';
 import { acceptedLabel, renderWorkerTranscript, type WorkerObservationHandler, type InventoryQueryHandler, type WorkerTranscriptHandler } from '#surfaces/core/monitor/index.js';
 import type { WorklineApproval, WorklineLedgerPorts } from '#surfaces/core/terminal-ledger/index.js';
 
@@ -40,6 +40,10 @@ function approvalView(record: ApprovalRecord, locale?: Locale): WorklineApproval
     ...(subject.kind === 'config-change' ? { config: { action: subject.action, layer: subject.layer, keyPath: subject.keyPath, ruleId: subject.ruleId } } : {}) });
 }
 
+function observedRun(data: Awaited<ReturnType<RunListQueryHandler>>[number]): ObservedRun | null {
+  return data.run ? { ...data.run, ...optionalField('observation', data.observation), ...optionalField('models', data.models), progression: readRunProgressionDiagnostic(data.run, data.progression) } : null;
+}
+
 /** The Run state a control left, in the session language (the Runs list's own state words). */
 function runStateWord(state: RunView['state'], locale: Locale): string {
   if (state.kind === 'running') return t('terminal.jobs.state.running', {}, locale);
@@ -60,6 +64,7 @@ export function createWorklineLedgerPorts(input: {
   readonly approvalPageSize?: number;
   readonly inspectWorkers?: WorkerObservationHandler;
   readonly inspectRun?: RunQueryHandler;
+  readonly inspectRuns?: RunListQueryHandler;
   readonly inspectRunControl?: RunQueryHandler;
   /** The queue rows' summaries of a Run window, from the delivery card's reader; absent: the rows show without them. */
   readonly describeQueueSummaries?: DeliverySummaryReader;
@@ -106,9 +111,11 @@ export function createWorklineLedgerPorts(input: {
     },
     ...(input.inspectRunControl ? { inspectRunControl: (runId: string) => input.inspectRunControl!(root, { schemaVersion: 1, scopeId, runId }, options) } : {}),
     async inspectRunObservation(runId: string) {
-      const data = await inspectRun(root, { schemaVersion: 1, scopeId, runId }, options);
-      return data.run ? { ...data.run, ...optionalField('observation', data.observation), ...optionalField('models', data.models), progression: readRunProgressionDiagnostic(data.run, data.progression) } : null;
+      return observedRun(await inspectRun(root, { schemaVersion: 1, scopeId, runId }, options));
     },
+    ...(input.inspectRuns ? { async inspectRunObservations(runIds: readonly string[]) {
+      return (await input.inspectRuns!(root, scopeId, runIds, options)).flatMap(data => observedRun(data) ?? []);
+    } } : {}),
     ...(input.describeQueueSummaries ? { async queueSummaryLines(views) {
       const read = await input.describeQueueSummaries!(root, views.map(view => queueSummaryRequest(view, DELIVERY_RENDER_LIMITS.cardTopPaths)), options).catch(() => null);
       return views.map((_, index) => ticketSummaryBlock(read?.[index] ?? null, undefined, locale));

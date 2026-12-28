@@ -1,0 +1,47 @@
+import { afterEach, expect, it } from 'vitest';
+import type { RunView } from '#engine/index.js';
+import type { WorklineLedgerPorts } from '#surfaces/core/terminal-ledger/index.js';
+import { awaitingDeliveryTargets, foldDeliveries, type DeliveryTarget } from '#surfaces/core/terminal-delivery/index.js';
+import { deliveryWindowLabels, workSurfaceLabels } from '#surfaces/core/work-labels/index.js';
+import { awaiting } from '../support/delivery-window-runs.js';
+import { recordingPort } from '../support/recording-delivery-port.js';
+import { SLASH_WINDOW_TEST_LABELS } from '../support/slash-window-labels.js';
+import { mountWorkline, settle, until, WORKLINE_TEST_LABELS } from '../support/workline-harness.js';
+
+// Owner 2026-12-28: /deliver showed nothing until every listed Run was read, and old results filled its list.
+const WORDS = deliveryWindowLabels('en'), ESC = '\u001b';
+const mounted: Array<{ unmount(): void }> = [];
+afterEach(() => { for (const view of mounted.splice(0)) view.unmount(); });
+function harness(scopeRuns: readonly RunView[]) {
+  const recorded = recordingPort({}), ledger = { inspectRun: async (id: string): Promise<RunView | null> => scopeRuns.find(item => item.runId === id) ?? null };
+  const ports = Object.assign(ledger, { scopeId: 's', workerHeartbeatMs: 60_000, listRunIds: async () => scopeRuns.map(item => item.runId),
+    listWorkers: async () => ({ schemaVersion: 1, scopeId: 's', sources: [] }), listApprovalPage: async () => ({ items: [], nextAfter: null }) }) as unknown as WorklineLedgerPorts;
+  const view = mountWorkline({ labels: { ...WORKLINE_TEST_LABELS, windows: SLASH_WINDOW_TEST_LABELS, work: workSurfaceLabels('en'), delivery: WORDS }, ledger: ports, pollMs: 25, maxTrackedRuns: 4,
+    delivery: { port: recorded.port, confirmTimeoutMs: 60_000 }, decisionArmMs: 0 }, 160, { rows: 48 });
+  mounted.push(view.instance); return { view, ledger, calls: recorded.calls };
+}
+type Harness = ReturnType<typeof harness>;
+const frame = (h: Harness) => h.view.stdout.frame;
+const press = async (h: Harness, keys: string, ms = 60) => { h.view.stdin.write(keys); await settle(ms); };
+const type = async (h: Harness, keys: string, done: () => boolean, label: string) => { h.view.stdin.write(keys); await until(done, label); };
+
+it('/deliver opens at once while the Runs are read (Enter picks nothing, Esc leaves), then lists the newest results and counts the older ones in one row', async () => {
+  const scopeRuns = Array.from({ length: 8 }, (_, index) => awaiting(`r${index}`, `PART-${index}`)), h = harness(scopeRuns);
+  let release = () => {}; const inspect = h.ledger.inspectRun; let held = new Promise<void>(resolve => { release = resolve; });
+  h.ledger.inspectRun = async id => { await held; return inspect(id); };
+  await until(() => frame(h).includes('READY'), 'workline ready');
+  await type(h, '/deliver\r', () => frame(h).includes(WORDS.reading), 'the window before the list'); await press(h, '\r'); expect(frame(h)).toContain(WORDS.reading);
+  await type(h, ESC, () => !frame(h).includes(WORDS.reading), 'left while reading'); release(); await settle(80); expect(frame(h)).not.toContain(WORDS.pickerTitle);
+  held = Promise.resolve();
+  await type(h, '/deliver\r', () => frame(h).includes('Older and set aside: 3 · Enter lists them'), 'the list');
+  expect(['PART-0', 'PART-4', 'PART-5'].map(title => frame(h).includes(title))).toEqual([true, true, false]);
+  await type(h, '\u001b[A', () => /[>›] Older/u.test(frame(h)), 'last row'); await type(h, '\r', () => frame(h).includes('PART-7') && !frame(h).includes('PART-0'), 'the older ones');
+  await type(h, ESC, () => frame(h).includes('PART-0'), 'back to the first list');
+  await type(h, '\r', () => frame(h).includes('Delivery · PART-0'), 'the newest opens'); expect(h.calls).toEqual(['preview:r0']);
+});
+it('never counts a result that waits for the person among the older ones; set-aside ones come last', () => {
+  const runs = Array.from({ length: 9 }, (_, index) => awaiting(`r${index}`)), confirm = { ...runs[8]!, targetQueue: { truncated: false, records: [{ nextAction: 'confirm-batch', identity: { scopeId: 's', runId: 'r8', taskId: 'task' } }] } } as unknown as RunView;
+  const targets = awaitingDeliveryTargets(runs, 'T').map(target => target.runId === 'r0' ? { ...target, setAside: 'T' } : target);
+  const ids = (list: readonly DeliveryTarget[]) => list.map(target => target.runId), folded = foldDeliveries(targets, [...runs.slice(0, 8), confirm], [targets[7]!.key]);
+  expect(ids(folded.shown)).toEqual(['r7', 'r8', 'r1', 'r2', 'r3', 'r4', 'r5']); expect(ids(folded.older)).toEqual(['r6', 'r0']);
+});

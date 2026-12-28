@@ -25,14 +25,22 @@ export async function openSqliteInventoryReader(path: string, options: import('.
   const { SqliteInventoryReader } = await import('./internal/inventory-reader.js');
   return new SqliteInventoryReader(path, options);
 }
-/** Read-only Run and sealed worker log reads that each open and close their own connection (observation paths, WORKER-CURRENCY-2). */
-export function inventoryReadsPerCall(path: () => Promise<string>, options: import('./internal/inventory-reader.js').SqliteInventoryOptions) {
-  const read = async <T>(use: (reader: import('./internal/inventory-reader.js').SqliteInventoryReader) => Promise<T>) => {
-    const reader = await openSqliteInventoryReader(await path(), options);
-    try { return await use(reader); } finally { reader.close(); }
-  };
+type InventoryRead = <T>(use: (reader: import('./internal/inventory-reader.js').SqliteInventoryReader) => Promise<T>) => Promise<T>;
+function inventoryReads(read: InventoryRead) {
   return Object.freeze({ loadBoundDispatch: (identity: import('#domain/index.js').AttemptIdentity) => read(reader => reader.loadBoundDispatch(identity)), loadRunMetrics: (snapshot: import('#domain/index.js').RunSnapshot) => read(reader => reader.loadRunMetrics(snapshot)), loadRunEvaluations: (snapshot: import('#domain/index.js').RunSnapshot) => read(reader => reader.loadRunEvaluations(snapshot)), receipt: (scopeId: string, commandId: string) => read(reader => reader.receipt(scopeId, commandId)), loadRunPoolEvidence: (scopeId: string, runId: string) => read(reader => reader.loadRunPoolEvidence(scopeId, runId)), loadRun: (scopeId: string, runId: string) => read(reader => reader.loadRun(scopeId, runId)),
     loadWorkerEventLog: (scopeId: string, attemptId: string) => read(reader => reader.loadWorkerEventLog(scopeId, attemptId)) });
+}
+/** Read-only Run and sealed worker log reads that each open and close their own connection (observation paths, WORKER-CURRENCY-2). */
+export function inventoryReadsPerCall(path: () => Promise<string>, options: import('./internal/inventory-reader.js').SqliteInventoryOptions) {
+  return inventoryReads(async use => {
+    const reader = await openSqliteInventoryReader(await path(), options);
+    try { return await use(reader); } finally { reader.close(); }
+  });
+}
+/** The same reads over one connection for the length of `use` (a list of Runs). */
+export async function withInventoryReads<T>(path: string, options: import('./internal/inventory-reader.js').SqliteInventoryOptions, use: (reads: ReturnType<typeof inventoryReadsPerCall>) => Promise<T>): Promise<T> {
+  const reader = await openSqliteInventoryReader(path, options);
+  try { return await use(inventoryReads(work => work(reader))); } finally { reader.close(); }
 }
 /** Service-start upgrade of an existing older ledger with a versioned backup; loads the native driver lazily. */
 export async function upgradeExistingProductLedger(path: string, options: SqliteLedgerOptions, backupDirectory: string, now: Date,

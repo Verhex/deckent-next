@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { readScopeRunPage } from '#surfaces/core/cli-run/index.js';
-import { loadUnfinishedRunViews, type WorklineLedgerPorts } from '#surfaces/core/terminal-ledger/index.js';
+import { loadLiveRunViews, loadUnfinishedRunViews, type WorklineLedgerPorts } from '#surfaces/core/terminal-ledger/index.js';
 import { withSurfaceSnapshot } from '#surfaces/core/terminal-admin/index.js';
 
 // Each inspection is a full authorized read of the ledger: a list may ask only for the Runs it shows.
@@ -29,6 +29,13 @@ it('reads only unfinished Runs for the push and /deliver, and re-reads a shown c
   expect(await reads(async () => expect((await ports.readSurfaceSnapshot!(['run'], signal)).runs).toHaveLength(300))).toBe(3);
   access = { ...access, policy: 'p2' }; expect(await reads(() => ports.readSurfaceSnapshot!(['run'], signal))).toBe(300);
   access = { ...access, binding: 'other' }; expect(await reads(() => ports.readSurfaceSnapshot!(['run'], signal))).toBe(300);
+});
+
+it('reads a list of Runs in one call when the port offers it, never one inspection per Run', async () => {
+  const asked: string[][] = [], base = { scopeId: 's', listWorkers: async () => ({}), listRunIds: async (select?: string) => select === 'unfinished' ? open : ids, inspectRun: async () => { throw new Error('single read'); },
+    inspectRunObservations: async (runIds: readonly string[]) => { asked.push([...runIds]); return runIds.map(view); } } as unknown as WorklineLedgerPorts;
+  expect((await loadUnfinishedRunViews(base, ['run-9'])).map(run => run.runId)).toEqual([...open, 'run-9']); expect(asked).toEqual([[...open, 'run-9']]);
+  expect((await loadLiveRunViews(base)).views.map(run => run.runId)).toEqual(ids); expect(asked).toHaveLength(2);
 });
 
 it('keeps no view of a Run that was still open when it was read, whatever the unfinished list said', async () => {

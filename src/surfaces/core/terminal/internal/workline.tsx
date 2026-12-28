@@ -39,7 +39,7 @@ import { useTranscriptBlocks } from './workline-transcript.js';
 import { useWorklineSettings, type WorklinePanels } from './workline-settings.js';
 import type { ModelPanelChoice, ModelPanelReference } from '#surfaces/core/terminal-panels/index.js';
 import { openTaskAction, type TaskWindowAction } from '#surfaces/core/terminal-work/index.js';
-import { useDeliveryWindows, type DeliveryWindowLabels, type TerminalDeliveryPort } from '#surfaces/core/terminal-delivery/index.js';
+import { foldDeliveries, useDeliveryWindows, type DeliveryTarget, type DeliveryWindowLabels, type TerminalDeliveryPort } from '#surfaces/core/terminal-delivery/index.js';
 import { shortId } from '#platform/index.js';
 import { QueuedLines, useTurnSteer, type QueueLabels, type QueueReason } from './workline-queue.js';
 
@@ -697,15 +697,31 @@ export function WorklineApp(props: WorklineProps) {
       const words = labels.delivery;
       if (!deliveries.available || !words || !ledger) return unavailable();
       try {
-        const targets = await deliveries.offered(deliveries.candidates([...await loadUnfinishedRunViews(ledger, deliveries.pending.map(item => item.runId)), ...completion.tracked.map(item => item.run)])); // M-33: set-aside rows last
-        if (!targets.length) {
+        // The window opens at once and holds the keyboard; Esc leaves it while the list is still being read.
+        const reading = { kind: 'job-picker' as const, title: words.reading, rows: [] }, opened = panel.pick(execution, reading, ['ready']);
+        const list = (async () => {
+          const runs = [...await loadUnfinishedRunViews(ledger, deliveries.pending.map(item => item.runId)), ...completion.tracked.map(item => item.run)];
+          return foldDeliveries(await deliveries.offered(deliveries.candidates(runs)), runs, deliveries.pending.map(item => item.key));
+        })();
+        const ready = () => { const now = panel.controller.snapshot(); if (panel.presentation(now) === reading) panel.choose(now.picker?.pickerHandle, 'ready'); };
+        list.then(ready, ready);
+        if (await opened === null) return true;
+        const { shown, older } = await list;
+        if (!shown.length && !older.length) {
           await panel.pick(execution, { kind: 'window', title: words.pickerTitle, body: [words.none], hints: labels.work?.jobs?.hints ?? '', confirm: false }, ['close']);
           push([systemSummaryEntry(words.none)]); return true;
         }
-        const picked = targets.length === 1 && targets[0]!.setAside === undefined ? '0' : await panel.pick(execution, { kind: 'job-picker', title: words.pickerTitle, rows: targets.map(target =>
-          [span(projectHumanPickerText(target.title, props.knownSecrets).label, { bold: target.setAside === undefined }), span(` · ${shortId(target.runId)} · ${target.taskId}`, { role: 'muted' })]) },
-        targets.map((_, index) => String(index)));
-        if (picked !== null && !execution.signal.aborted) deliveries.open(targets[Number(picked)]!, 'foreground');
+        const pick = async (targets: readonly DeliveryTarget[], more: number) => panel.pick(execution, { kind: 'job-picker', title: words.pickerTitle, rows: [...targets.map(target =>
+          [span(projectHumanPickerText(target.title, props.knownSecrets).label, { bold: target.setAside === undefined }), span(` · ${shortId(target.runId)} · ${target.taskId}`, { role: 'muted' })]),
+        ...(more ? [[span(fillTemplate(words.older, { count: more }), { role: 'muted' })]] : [])] }, Array.from({ length: targets.length + (more ? 1 : 0) }, (_, index) => String(index)));
+        let picked: DeliveryTarget | undefined = shown.length === 1 && !older.length ? shown[0] : undefined;
+        while (!picked && !execution.signal.aborted) {
+          const choice = await pick(shown, older.length);
+          if (choice === null) return true;
+          picked = shown[Number(choice)];
+          if (!picked) { const from = await pick(older, 0); if (from !== null) picked = older[Number(from)]; } // Esc there goes back to the first list
+        }
+        if (picked && !execution.signal.aborted) deliveries.open(picked, 'foreground');
       } catch (error) { push([notice('error', errorText(error))]); }
       return true;
     };

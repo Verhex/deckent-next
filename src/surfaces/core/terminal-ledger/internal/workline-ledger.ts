@@ -17,6 +17,8 @@ export interface WorklineLedgerPorts {
   readonly inspectRun: (runId: string) => Promise<RunView | null>;
   readonly inspectRunControl?: (runId: string) => Promise<Readonly<{ run: RunView | null; controlBinding?: string }>>;
   readonly inspectRunObservation?: (runId: string) => Promise<ObservedRun | null>;
+  /** The lists' read: the Runs that exist, in the asked order, in one call; absent: one `inspectRunObservation` per Run. */
+  readonly inspectRunObservations?: (runIds: readonly string[]) => Promise<readonly ObservedRun[]>;
   readonly inspectRunAnswer?: (runId: string) => Promise<Readonly<{ run: RunView | null }>
     & Pick<Awaited<ReturnType<RunInspectionApplication['inspectWithModels']>>, 'selectAnswerQuestion'>>;
   /** alpha.54 g: the summary lines of each queue row of a Run window (same reader and renderer as the delivery card, under the person's own grants; an unreadable one renders as not available). */
@@ -70,6 +72,7 @@ export async function loadUnfinishedRunViews(ports: WorklineLedgerPorts, also: r
   return ports.listRunIds ? inspectRunViews(ports, new Set([...await ports.listRunIds('unfinished'), ...also])) : [];
 }
 async function inspectRunViews(ports: WorklineLedgerPorts, ids: Iterable<string>): Promise<ObservedRun[]> {
+  if (ports.inspectRunObservations) { const asked = [...ids]; return asked.length ? [...await ports.inspectRunObservations(asked)] : []; }
   const views: ObservedRun[] = [];
   for (const runId of ids) {
     const view = await (ports.inspectRunObservation ?? ports.inspectRun)(runId);
@@ -84,8 +87,10 @@ export async function loadLiveRunViews(ports: WorklineLedgerPorts, settled: Read
   if (!ports.listRunIds) return { views, settled: next };
   // The ids first: a listed Run outside the later `unfinished` read was already finished then, before it is inspected.
   const ids = await ports.listRunIds(), unfinished = new Set(await ports.listRunIds('unfinished'));
+  const held = (runId: string) => unfinished.has(runId) ? undefined : settled.get(runId);
+  const fresh = new Map((await inspectRunViews(ports, ids.filter(runId => !held(runId)))).map(view => [view.runId, view]));
   for (const runId of ids) {
-    const view = (unfinished.has(runId) ? undefined : settled.get(runId)) ?? (await inspectRunViews(ports, [runId]))[0];
+    const view = held(runId) ?? fresh.get(runId);
     if (!view) continue;
     views.push(view); if (!unfinished.has(runId) && view.state.kind === 'terminal') next.set(runId, view);
   }
