@@ -237,7 +237,7 @@ describe('delivery queue CLI card summaries (alpha.53 A3)', () => {
     (p.context as { deliveryQueue: { listTargetQueue: () => Promise<unknown> } }).deliveryQueue.listTargetQueue = async () => ({ schemaVersion: 1, records: [sampleView('q1')] });
     Object.assign(p.context as object, {
       describeDeliverySummaries: async (_root: string, input: readonly unknown[]) => { requests.push(...input); if (fail) throw new Error('ledger-gone'); return input.map(() => deliverySummaryFixture()); },
-      readAutonomyShadow: async (_root: string, scopeId: string, commandId: string) => { shadows.push(`${scopeId}/${commandId}`); return shadow; } });
+      readAutonomyShadow: async (_root: string, tickets: readonly { scopeId: string; commandId: string }[]) => { shadows.push(tickets.map(ticket => `${ticket.scopeId}/${ticket.commandId}`).join()); return tickets.map(() => shadow); } });
     return { ...p, requests, shadows };
   }
   it('inspect shows the summary under the ticket title and the rule-off line; the request names the ticket, its verification Run and the git verdict', async () => {
@@ -251,6 +251,14 @@ describe('delivery queue CLI card summaries (alpha.53 A3)', () => {
     expect(p.requests).toEqual([{ schemaVersion: 1, identity: sampleView('q1').identity, operation: 'adopt', target: { id: 'refs/heads/main', protected: null },
       verificationRunId: null, ticketCommandId: 'q1', topPaths: DELIVERY_RENDER_LIMITS.cardTopPaths }]);
     expect(p.shadows).toEqual(['s/q1']);
+  });
+  it('a list of many tickets asks for their rule-off lines in one read, and a failed read leaves the list standing', async () => {
+    const p = summarized(), records = Array.from({ length: 30 }, (_, index) => sampleView(`q${index}`));
+    (p.context as { deliveryQueue: { listTargetQueue: () => Promise<unknown> } }).deliveryQueue.listTargetQueue = async () => ({ schemaVersion: 1, records });
+    await queueCommand(['task', 'integration-queue-list', '--scope', 's'], p.context);
+    expect(p.shadows).toEqual([records.map(record => `s/${record.commandId}`).join()]); expect(p.output.join('')).toContain('q29');
+    p.output.length = 0; Object.assign(p.context as object, { readAutonomyShadow: async () => { throw new Error('gone'); } });
+    await queueCommand(['task', 'integration-queue-list', '--scope', 's'], p.context); expect(p.output.join('')).toContain('q29');
   });
   it('enqueue and rollback results show the summary but never the shadow line', async () => {
     const p = summarized('tr');
