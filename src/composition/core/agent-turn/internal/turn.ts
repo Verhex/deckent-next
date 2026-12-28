@@ -262,9 +262,7 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
     // NATIVE-BAGLAM: `session_state` is offered only where policy allows it now (decided like every call; never a default grant).
     const toolAuthority = new AgentToolPolicyAuthorization(context.policy), candidates: readonly AgentToolSpec[] = workspace ? [...workspace.specs, ...WORKSPACE_EDIT_TOOL_SPECS, RUN_SHELL_TOOL_SPEC, ...SCRATCH_TOOL_SPECS,
       ...(fetcher ? [FETCH_URL_TOOL_SPEC] : []), ...mcpTools.specs, PROPOSE_MCP_SERVER_TOOL_SPEC, ...(await agentProposals?.offered() ?? []), ...(await operations?.offered() ?? []), ...(await toolAuthority.decide(SESSION_STATE_TOOL_SPEC, command.scopeId, context.principal) === 'allow' ? [SESSION_STATE_TOOL_SPEC] : [])] : [];
-    const seen = { files: host.seenFiles, session: SessionStanding.sessionKey(command.scopeId, context.principal, command.sessionId ?? command.turnId) };
-    // An API round's calls were all written before any of their results: what they read counts from the next round. The CLI bridge runs one call at a time.
-    const viewed: WorkspaceReadView[] = [], settleViews = () => { for (const view of viewed.splice(0)) seen.files.read(seen.session, view); };
+    const seen = host.seenFiles.turn(SessionStanding.sessionKey(command.scopeId, context.principal, command.sessionId ?? command.turnId), command.messages);
     const editsIn = (area: WorkspaceEditArea | null | undefined, project = false) => area ? createAgentFileEdits({ area, context, peer, scopeId: command.scopeId, turnId: command.turnId, locale: language,
       ...(project ? { seen, authority, ...(mcp ? { launched: mcp.launched } : {}), selfSource: selfSource && !fullAccess ? isSelfSourceWriteFloored : () => false } : {}) }) : null;
     // A file a trusted MCP server starts runs with it: a change of one asks like the rest of the floor (full access keeps only the configuration file).
@@ -522,7 +520,7 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
           usage };
       };
     const ports: AgentTurnPorts = {
-      invokeRound: (...round) => { settleViews(); return invokeRound(...round); },
+      invokeRound: (...round) => { seen.modelCall(round[0].messages); return invokeRound(...round); },
       ...(sameTurn && agentProposals ? { planning: sameTurn.planning, finishPlanning: agentProposals.finishSameTurn } : {}),
       ...(native && runtime ? { invokeAgent: (input: Parameters<NonNullable<AgentTurnPorts['invokeAgent']>>[0],
         onDelta: Parameters<AgentTurnPorts['invokeRound']>[1], agentSignal: AbortSignal) => withNativeChatInvocation({ runtime, profile: native.profile, onPaidUsage, paidExtraUsage: config.models.headless.paidExtraUsage,
@@ -653,8 +651,7 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
         decisions.ranAllowed(tool, args, execution, callId); return scratch?.reads(tool.name) ? scratch.read(tool.name, args, toolSignal) : workspace.execute(tool.name, args, toolSignal,
           reason => observe({ basis: 'workspace-read-guard', reason, role: 'workspace-path', operationClass: 'read' }), view => { read = view; }).then(done => {
           // Text the model gets marked (hidden characters) was not seen as it is in the file.
-          if (read && done.status === 'ok' && projectModelIngressField(done.text).disposition === 'unchanged') viewed.push(read);
-          if (native) settleViews();
+          if (read && done.status === 'ok' && projectModelIngressField(done.text).disposition === 'unchanged') seen.read(read, done.text);
           return done;
         });
       },

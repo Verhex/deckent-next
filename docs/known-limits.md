@@ -292,7 +292,9 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   change is shown under the edit's line, up to 40 lines (a resumed conversation shows only the line). There is no command that takes an edit
   back: use your version control. Replacing a whole existing file (`write_file`) is allowed only when this conversation read all of its
   current content, or wrote it: after a delivery, a command or your own edit in between, the write is refused and the model reads the file
-  again. Reading a part, an outline or a search is not enough, a file with shortened very long lines or hidden characters can only be
+  again. A read counts only for an answer the model writes after it saw the result; a subscription CLI does not show where one answer ends, so
+  there the model names the version it read, or reads once more. After older messages are compacted the file is read again too.
+  Reading a part, an outline or a search is not enough, a file with shortened very long lines or hidden characters can only be
   changed with `edit_file`, and after a service restart the file is read again. `edit_file` needs its exact old text to be in the current
   file once and keeps everything else, so it also works on a file that changed elsewhere. A worker delivery is written only while the files
   still have the content its plan started from. Two limits remain: the last check and the write are not one step, so a write by another program in that
@@ -311,7 +313,7 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   a subscription chat: the turn is refused before it starts. *Workaround:* install bubblewrap (`deckent doctor` shows the state) and use
   full-auto.
 - **Files the chat asks about before changing them (beta.2.3, owner 379).** Files that run without you noticing or steer another tool ask in standart
-  and full-auto: package manifests and lock files, CI definitions, Git and editor hooks, `.vscode`, `.mcp.json`, agent instruction files in any
+  and full-auto: package manifests and lock files, CI definitions, Git and editor hooks, `.vscode`, `.idea`, `.zed`, `.mcp.json`, agent instruction files in any
   folder, and a file that a trusted MCP server's command or arguments name. A subscription chat cannot change them itself and offers a plan
   card. *Impact:* `scripts/`, `tests/` and tool configuration (`*.config.*`, `tsconfig*.json`, `.eslintrc*`, `*.sh`) are everyday code and do
   not ask, although they can run later through your own command. Files that such a script or an MCP server loads in turn are not followed.

@@ -147,12 +147,12 @@ export async function modeRuntime(input: { grants: Record<string, unknown>[]; mo
   /** One turn with one tool call; an approval card is answered with `decision` (default deny) so a card never runs anything. `fullAccess`:
    * the turn is launched in full access (MODES-3, v17 `chatTurn.fullAccess`). */
   const call = async (name: string, args: Record<string, unknown>, decision: 'allow' | 'deny' = 'deny', options: { readonly fullAccess?: boolean; readonly language?: string; readonly content?: string; readonly sessionId?: string; readonly rounds?: NonNullable<typeof state.rounds>;
-    /** The same turn reads the call's file first: a whole-file write replaces only a version the conversation read (REV-376). */ readonly seen?: boolean } = {}) => {
+    /** The same turn reads the call's file first: a whole-file write replaces only a version the conversation read (REV-376). */ readonly seen?: boolean; /** What the conversation's earlier turns left in the client's history. */ readonly history?: readonly unknown[] } = {}) => {
     if (options.seen) state.rounds = [{ calls: [['read_file', { path: args['path'] }]] }, { calls: [[name, args]] }];
     else if (options.rounds) state.rounds = [...options.rounds]; else state.script.push({ name, arguments: JSON.stringify(args) });
     const turnId = `turn-${++turns}`;
     const answer = await terminalRequest({ project, data, env }, 'chatTurn', { schemaVersion: 1, scopeId: 'scope', turnId,
-      messages: [{ role: 'user', content: options.content ?? 'go' }], ...(options.fullAccess ? { fullAccess: true as const } : {}), ...(options.language ? { language: options.language } : {}), ...(options.sessionId ? { sessionId: options.sessionId } : {}) }, decision);
+      messages: [...options.history ?? [], { role: 'user', content: options.content ?? 'go' }], ...(options.fullAccess ? { fullAccess: true as const } : {}), ...(options.language ? { language: options.language } : {}), ...(options.sessionId ? { sessionId: options.sessionId } : {}) }, decision);
     // The wire error keeps its typed code and params (createError takes the params inside its options object).
     decisions = answer.decisions;
     if (!answer.response.ok) throw ErrorRegistry.createError(answer.response.error!.code, answer.response.error!.params ? { params: answer.response.error!.params } : {});

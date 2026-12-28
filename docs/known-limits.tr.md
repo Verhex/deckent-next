@@ -290,7 +290,9 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   satırının altında en çok 40 satır olarak gösterilir (sürdürülen bir konuşmada yalnız satır görünür). Bir düzenlemeyi geri alan komut
   yoktur; sürüm denetiminizi kullanın. Var olan bir dosyanın bütünüyle yeniden yazılmasına (`write_file`) yalnız bu konuşma dosyanın
   güncel içeriğinin tamamını okuduysa ya da kendisi yazdıysa izin verilir: arada bir teslim, komut ya da sizin düzenlemeniz olduysa yazma
-  reddedilir ve model dosyayı yeniden okur. Bir parçayı, başlıkları ya da aramayı okumak yetmez; çok uzun satırları kısaltılarak gelen ya da
+  reddedilir ve model dosyayı yeniden okur. Okuma, yalnız modelin sonucu gördükten sonra yazdığı yanıt için sayılır; abonelik CLI'ı bir
+  yanıtın nerede bittiğini göstermediği için orada model okuduğu sürümü adıyla söyler ya da bir kez daha okur. Eski iletiler özetlendiğinde
+  de dosya yeniden okunur. Bir parçayı, başlıkları ya da aramayı okumak yetmez; çok uzun satırları kısaltılarak gelen ya da
   gizli karakter içeren dosya yalnız `edit_file` ile değiştirilebilir; servis yeniden başlarsa dosya yeniden okunur. `edit_file` eski metnin
   güncel dosyada tam olarak bir kez geçmesini ister ve geri kalan her şeyi korur; bu yüzden başka yeri değişmiş dosyada da çalışır. İşçi
   teslimi yalnız dosyalar hâlâ planının başladığı içerikteyken yazılır. İki sınır kalır: son denetim ile yazma tek adım değildir, o çok kısa anda başka bir programın yazdığı kaybolabilir;
@@ -309,7 +311,7 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   sorar. Abonelik sohbetinde tam erişim yoktur: tur başlamadan reddedilir. *Yol:* bubblewrap kurun (durumu `deckent doctor` gösterir) ve
   full-auto kullanın.
 - **Sohbetin değiştirmeden önce sorduğu dosyalar (beta.2.3, owner 379).** Siz fark etmeden çalışan ya da başka bir aracı yöneten dosyalar standart
-  ve full-auto kiplerinde sorulur: paket bildirimleri ve kilit dosyaları, CI tanımları, Git ve düzenleyici kancaları, `.vscode`, `.mcp.json`,
+  ve full-auto kiplerinde sorulur: paket bildirimleri ve kilit dosyaları, CI tanımları, Git ve düzenleyici kancaları, `.vscode`, `.idea`, `.zed`, `.mcp.json`,
   her klasördeki ajan yönerge dosyaları ve güvenilen bir MCP sunucusunun komutunda ya da argümanlarında adı geçen dosya. Abonelik sohbeti
   bunları kendisi değiştiremez, plan kartı önerir. *Etki:* `scripts/`, `tests/` ve araç ayarları (`*.config.*`, `tsconfig*.json`, `.eslintrc*`,
   `*.sh`) gündelik koddur ve sorulmaz; ama sonra sizin kendi komutunuzla çalışabilir. Böyle bir betiğin ya da MCP sunucusunun içe aktardığı

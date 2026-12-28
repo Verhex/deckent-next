@@ -20,12 +20,14 @@ it.skipIf(process.platform !== 'linux')('[requires host real PTY, socket and pro
   const policyPath = join(f.data, 'policy.json'), policy = JSON.parse(await readFile(policyPath, 'utf8'));
   policy.approvalAssurance = [{ id: 'enterprise-required', scopes: ['scope'], subject: 'agent-tool-call', cells: ['edit-floor'], minimum: manifest.level }];
   await writeFile(policyPath, JSON.stringify(policy), { mode: 0o600 });
+  const history: unknown[] = []; // what the client sends back: the second write replaces the file the first turn wrote
   for (const enabled of [true, false]) {
     config.approvals = { assuranceProducers: enabled ? [CORE_TURN_ASSURANCE_REFERENCE, { id: manifest.id, version: manifest.version }] : [] };
     await writeFile(configPath, JSON.stringify(config), { mode: 0o600 }); clearConfigCache();
     f.script('write_file', { path: 'package.json', content: enabled ? '{"approved":true}\n' : '{"forbidden":true}\n' });
     const pending: Promise<void>[] = [];
-    await f.client.chatTurn({ schemaVersion: 1, scopeId: 'scope', turnId: enabled ? 'enabled' : 'disabled', sessionId: 'one', messages: [{ role: 'user', content: 'go' }] }, (event: AgentTurnStreamEvent) => {
+    await f.client.chatTurn({ schemaVersion: 1, scopeId: 'scope', turnId: enabled ? 'enabled' : 'disabled', sessionId: 'one', messages: [...history, { role: 'user', content: 'go' }] as never }, (event: AgentTurnStreamEvent) => {
+      if (event.kind === 'message') history.push(event.message);
       if (event.kind !== 'approval.requested') return;
       pending.push((async () => {
         const command = { schemaVersion: 1, scopeId: 'scope', approvalId: event.approvalId, expectedRevision: event.revision,

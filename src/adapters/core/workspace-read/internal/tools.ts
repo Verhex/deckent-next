@@ -169,8 +169,10 @@ export async function createWorkspaceReadTools(root: string, options: { deny?: r
     const text = renderReadFileView(read.text, request, resolveReadFileBudget(limits.maxResultBytes), matching);
     // Which lines this result really shows, from the renderer's own first line; a shortened line shows none.
     const shown = request.lineByteOffset === 0 ? /^\[deckent\] read_file: mode=range totalLines=(\d+) range=(?:empty|(\d+)-(\d+)) .* elidedLines=0(?: |$)/u.exec(text.split('\n', 1)[0]!) : null;
-    if (shown) viewed?.({ rel: target.rel, version: read.version, total: Number(shown[1]), from: Number(shown[2] ?? 1), to: Number(shown[3] ?? 0) });
-    return { status: 'ok', text };
+    if (!shown) return { status: 'ok', text };
+    viewed?.({ rel: target.rel, version: read.version, total: Number(shown[1]), from: Number(shown[2] ?? 1), to: Number(shown[3] ?? 0) });
+    // The version lets a whole-file write name the content it is based on (inside the first line's byte reserve).
+    return { status: 'ok', text: text.replace(/^[^\n]*/u, line => `${line} version=${read.version.slice(0, 12)}`) };
   };
 
   const listDir = async (args: Record<string, unknown>, _signal?: AbortSignal, observe?: ObserveRefusal): Promise<AgentToolOutcome> => {

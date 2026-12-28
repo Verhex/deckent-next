@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "revision": "permit-sensitive-paths-2026-12-28",
+  "revision": "permit-sensitive-paths-2026-12-28-2",
   "groups": {
     "packages": {
       "patterns": [
@@ -18,20 +18,20 @@
         "**/.circleci/**", "**/.buildkite/**", "**/.travis.yml", "**/.drone.yml", "**/.woodpecker*", "**/.woodpecker*/**", "**/azure-pipelines*", "**/bitbucket-pipelines*", "**/jenkinsfile*",
         "**/ci/**", "**/makefile*", "**/gnumakefile", "**/*.mk", "**/cmakelists.txt", "**/justfile", "**/taskfile*", "**/rakefile", "**/build.rs", "**/dockerfile*", "**/*.dockerfile",
         "**/containerfile*", "**/docker-compose*", "**/compose.y*ml", "**/.dockerignore", "**/scripts/**", "**/*.sh", "**/*.bash", "**/*.ps1", "**/*.bat", "**/*.cmd", "**/*.config.*",
-        "**/tsconfig*.json", "**/.eslintrc*", "**/.babelrc*", "**/conftest.py", "**/tox.ini", "**/.devcontainer/**", "**/.vscode/**", "arch.json", "dependencies.json"
+        "**/tsconfig*.json", "**/.eslintrc*", "**/.babelrc*", "**/conftest.py", "**/tox.ini", "**/.devcontainer/**", "**/.vscode/**", "**/.idea/**", "**/.zed/**", "arch.json", "dependencies.json"
       ],
       "words": []
     },
     "hooks": {
       "patterns": [
-        "**/.git*", "**/.git*/**", "**/codeowners", "**/.husky/**", "**/.hooks/**", "**/githooks/**", "**/git-hooks/**", "hooks/**", "**/lefthook*", "**/.lefthook*", "**/.pre-commit*"
+        "**/.git*", "**/.git*/**", "**/codeowners", "**/.husky/**", "**/.hooks/**", "**/githooks/**", "**/git-hooks/**", "hooks/**", "**/lefthook*", "**/.lefthook*", "**/.pre-commit*", "**/.lintstagedrc*"
       ],
       "words": []
     },
     "agents": {
       "patterns": [
         "**/agents.md", "**/agents.override.md", "**/claude.md", "**/claude.local.md", "**/deckent.md", "**/gemini.md", "**/.claude/**", "**/.agents/**", "**/.codex/**", "**/.cursor/**",
-        "**/.cursorrules", "**/.gemini/**", "**/.mcp.json", "**/.deckent/**"
+        "**/.cursorrules", "**/.windsurfrules", "**/.kiro/**", "**/.gemini/**", "**/.mcp.json", "**/.deckent/**"
       ],
       "words": []
     },

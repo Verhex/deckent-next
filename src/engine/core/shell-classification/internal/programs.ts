@@ -224,7 +224,8 @@ export const PRODUCT_AUTHORITY_COMMANDS: Readonly<Record<string, Readonly<Record
     'policy upgrade': { actions: [''], requiredFlags: ['--apply', '--rollback'], bound: true, named: true }, 'policy mcp': { actions: ['grant', 'revoke', 'narrow'], bound: true, named: true },
     models: { actions: ['connect'], bound: true, named: true }, 'models roles': { actions: ['set'], bound: true, named: true }, 'models catalog': { actions: ['brain'], bound: true, named: true },
     agents: { actions: ['enrol-signer', 'add-signer', 'revoke-signer', 'repair-signers'], bound: true, named: true }, 'coding instructions': { actions: ['trust'], bound: true, named: true },
-    mcp: { actions: ['add', 'add-json', 'import', 'remove', 'approve', 'revoke'], bound: true, named: true }, permit: { actions: ['draw', 'withdraw'], bound: true, named: true } }),
+    mcp: { actions: ['add', 'add-json', 'import', 'remove', 'approve', 'revoke'], bound: true, named: true }, permit: { actions: ['draw', 'withdraw'], bound: true, named: true },
+    pool: { actions: ['hold', 'resume', 'set-capacity', 'quota-release'], bound: true, named: true } }),
   // Trusted harness entry names are security vocabulary, not a user-selectable executable registry.
   'pty-driver.py': Object.freeze({ 'pty-driver.py': { actions: [''] } }),
   'index.js': Object.freeze({ 'beuser-surface/index.js': { actions: [''] }, 'beuser/index.js': { actions: [''] } }),

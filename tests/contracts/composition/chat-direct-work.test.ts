@@ -76,10 +76,11 @@ describe.skipIf(process.platform !== 'linux')('direct chat work beside a worker 
   // without a worker registry, and whatever the letter case.
   const ASKS = ['.mcp.json', 'sub/.mcp.json', '.codex/config.toml', '.vscode/tasks.json', '.vscode/launch.json', 'app/.vscode/settings.json', '.githooks/pre-commit', 'lefthook.yml', '.pre-commit-config.yaml', '.envrc', '.gitattributes',
     'azure-pipelines.yml', 'Jenkinsfile', '.gitlab-ci.yml', '.github/workflows/ci.yml', '.github/scripts/run.sh', '.circleci/config.yml', 'docs/AGENTS.md', 'src/CLAUDE.md', 'app/GEMINI.md', 'package-lock.json', 'pnpm-lock.yaml', 'app/yarn.lock', 'package.json',
-    'Makefile', 'Dockerfile', '.husky/pre-push', '.claude/settings.json', '.cursor/rules/a.md', 'PACKAGE.JSON', '.GitHub/workflows/x.yml'] as const;
+    'Makefile', 'Dockerfile', '.husky/pre-push', '.claude/settings.json', '.cursor/rules/a.md', 'PACKAGE.JSON', '.GitHub/workflows/x.yml',
+    '.lintstagedrc.json', '.zed/tasks.json', '.idea/workspace.xml', '.windsurfrules', '.kiro/hooks/a.json'] as const;
   const RUNS = ['src/new.ts', 'scripts/build.mjs', 'scripts/run.sh', 'tests/a.test.ts', 'vite.config.ts', 'docs/guide.md', '.gitignore'] as const;
-  it('asks for the same 38 paths in standart and full-auto, with and without a worker registry', async () => {
-    expect(ASKS.length + RUNS.length).toBe(38);
+  it('asks for the same 43 paths in standart and full-auto, with and without a worker registry', async () => {
+    expect(ASKS.length + RUNS.length).toBe(43);
     const expected = Object.fromEntries([...ASKS.map(path => [path, 'asks']), ...RUNS.map(path => [path, 'runs'])]);
     for (const planWork of [undefined, plan]) for (const mode of ['standart', 'full-auto'] as const) {
       const f = await modeRuntime({ ...HOST, grants, mode: { mode }, ...(planWork ? { planWork } : {}) }), rows: Record<string, string> = {};
@@ -150,13 +151,15 @@ describe.skipIf(process.platform !== 'linux')('direct chat work beside a worker 
   it('REV-376: a whole-file write replaces only what this conversation read completely or wrote; after a change in between the model reads again and goes on by itself', async () => {
     const f = await modeRuntime({ ...HOST, grants, mode: { mode: 'standart' }, planWork: plan }), path = join(f.project, 'GUIDE.md'), at = () => readFile(path, 'utf8');
     const write = (content: string): [string, Record<string, unknown>] => ['write_file', { path: 'GUIDE.md', content }], read: [string, Record<string, unknown>] = ['read_file', { path: 'GUIDE.md' }];
-    const turn = async (...rounds: { before?: () => Promise<void>; calls: [string, Record<string, unknown>][] }[]) => { const done = await f.call('', {}, 'deny', { sessionId: 'one', rounds });
+    const history: unknown[] = [];
+    const turn = async (...rounds: { before?: () => Promise<void>; calls: [string, Record<string, unknown>][] }[]) => { const done = await f.call('', {}, 'deny', { sessionId: 'one', rounds, history });
+      history.push({ role: 'user', content: 'go' }, ...done.events.flatMap(event => event.kind === 'message' ? [event.message] : []));
       return done.events.flatMap(event => event.kind === 'message' && event.message.role === 'tool' ? [event.message.content] : []); };
     const outside = (text: string) => async () => { await writeFile(path, text); };
     await writeFile(path, 'one\ntwo\n');
     // Never read; read in the same batch as the write; an outline, a search and a part: none is a read of the file.
     expect((await turn({ calls: [write('x\n')] }))[0]).toContain('has not read it');
-    expect((await turn({ calls: [read, write('x\n')] }))[1]).toContain('has not read it');
+    expect((await turn({ calls: [read, write('x\n')] }))[1]).toContain('does not say that its content is based on that read');
     const f2 = await f.call('', {}, 'deny', { sessionId: 'two', rounds: [{ calls: [['read_file', { path: 'GUIDE.md', mode: 'outline' }], ['read_file', { path: 'GUIDE.md', pattern: 'one' }]] }, { calls: [write('x\n')] },
       { calls: [['read_file', { path: 'GUIDE.md', endLine: 1 }]] }, { calls: [write('x\n')] }, { calls: [['read_file', { path: 'GUIDE.md', startLine: 2 }]] }, { calls: [write('ranges\n')] }] });
     const parts = f2.events.flatMap(event => event.kind === 'message' && event.message.role === 'tool' ? [event.message.content] : []);
@@ -172,6 +175,22 @@ describe.skipIf(process.platform !== 'linux')('direct chat work beside a worker 
     expect(await at()).toBe('mine\nperson\n'); expect((await turn({ calls: [write('stale\n')] }))[0]).toContain('the file changed');
     // Hidden characters reach the model as a mark, so the file was not seen as it is.
     await outside('a\u200Bb\n')(); expect((await turn({ calls: [read] }, { calls: [write('ab\n')] }))[1]).toContain('error='); expect(await at()).toBe('a\u200Bb\n');
+  }, 60_000);
+
+  // A whole-file write is bound to what the model call that wrote it could see, never to what the conversation read elsewhere.
+  it('REV-376: a concurrent turn of the same conversation, or a history without the read, never makes an old text writable; read, write and write again goes on', async () => {
+    const f = await modeRuntime({ ...HOST, grants, mode: { mode: 'standart' }, planWork: plan }), path = join(f.project, 'GUIDE.md'), at = () => readFile(path, 'utf8');
+    const write = (content: string): [string, Record<string, unknown>] => ['write_file', { path: 'GUIDE.md', content }], read: [string, Record<string, unknown>] = ['read_file', { path: 'GUIDE.md' }];
+    const turn = async (rounds: { before?: () => Promise<void>; calls: [string, Record<string, unknown>][] }[]) => (await f.call('', {}, 'deny', { sessionId: 'one', rounds })).events
+      .flatMap(event => event.kind === 'message' && event.message.role === 'tool' ? [event.message.content] : []);
+    await writeFile(path, 'one\n'); let other: string[] = [];
+    // Turn A read the file and its model writes the answer; a delivery lands and turn B of the same conversation reads the new text.
+    const a = await turn([{ calls: [read] }, { before: async () => { await writeFile(path, 'one\nworker section\n'); other = await turn([{ calls: [read] }]); }, calls: [write('one, fixed\n')] }]);
+    expect(other[0]).toContain('worker section'); expect(a[1]).toContain('the file changed after this conversation'); expect(await at()).toBe('one\nworker section\n');
+    // The next turn's messages do not hold B's read either (another window, or a compacted history).
+    expect((await turn([{ calls: [write('one, fixed\n')] }]))[0]).toContain('has not read it'); expect(await at()).toBe('one\nworker section\n');
+    const usual = await turn([{ calls: [read] }, { calls: [write('two\n')] }, { calls: [write('three\n'), write('four\n')] }]);
+    expect(usual.slice(1).every(text => text.includes('wrote GUIDE.md'))).toBe(true); expect(usual).toHaveLength(4); expect(await at()).toBe('four\n');
   }, 60_000);
 
   it('REV-376: propose_work says "any change" when policy leaves the chat no direct change tool, as the prompt does', async () => {
