@@ -206,8 +206,9 @@ interface WindowProps {
   /** Keys first go to the owner; `true` means handled. Unhandled scroll keys (arrows, page, first and last row) move the body. A decision
    * window delivers keys one stdin read at a time: a read that produced several key events comes with `burst` set, event by event, and the
    * owner must treat them as text at most (never a decision); the first one it does not take ends the burst and re-arms the window. A read
-   * of navigation keys only (↑↓, page, first and last row; no modifiers) comes as ordinary keys: an owner must never decide on those keys. */
-  readonly onInput?: (input: string, key: Key, meta?: Readonly<{ burst: boolean; atEnd?: boolean; decisionVisible?: boolean }>) => boolean | void;
+   * of navigation keys only (↑↓, page, first and last row; no modifiers) comes as ordinary keys: an owner must never decide on those keys.
+   * `unseen`: the terminal is too small to show this card, armed or not, so an owner that records a No must take its `n` as leaving only. */
+  readonly onInput?: (input: string, key: Key, meta?: Readonly<{ burst: boolean; atEnd?: boolean; decisionVisible?: boolean; unseen?: boolean }>) => boolean | void;
   /** Pasted text while this decision window holds the keyboard (never a decision; the owner may take it as text). */
   readonly onPaste?: (text: string) => void;
   /** A new question in the same frame re-arms, retaining text swallowed while the last answer was being applied. */
@@ -413,7 +414,7 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
       return;
     }
     if (guarded && approving(input, key)) repeats.took(input, key);
-    if (current.onInput?.(input, key, { burst: false, atEnd: confirmed && current.atEnd, decisionVisible: confirmed && current.decisionVisible }) === true) { typing.settle(); return; }
+    if (current.onInput?.(input, key, { burst: false, atEnd: confirmed && current.atEnd, decisionVisible: confirmed && current.decisionVisible, unseen: current.unreadable }) === true) { typing.settle(); return; }
     if (guarded && !current.burstText && printable(input, key)) typing.set(true);
     const scroll = scrollKeyOf(key);
     if (scroll) { setRevealed(false); setOffset(value => scrollBy(clampScroll(value, current.total, current.visible), scroll, current.total, current.visible)); return; }
@@ -438,7 +439,7 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
     if (latest.current.resize && read.owned && acceptsInput() && read.events.length === 1) {
       const [input, key] = read.events[0]!;
       if (key.escape || (!key.ctrl && !key.meta && input.toLowerCase() === 'n' && (latest.current.nonCommit?.(input, key) ?? true))) {
-        if (latest.current.onInput?.(input, key, { burst: false }) !== true) latest.current.onClose?.(); return;
+        if (latest.current.onInput?.(input, key, { burst: false, unseen: true }) !== true) latest.current.onClose?.(); return;
       }
     }
     if (!read.owned || !acceptsInput() || !arming.armed()) { ignoredText(true); arming.touch(); return; }

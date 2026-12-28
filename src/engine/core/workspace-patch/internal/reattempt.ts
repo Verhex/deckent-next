@@ -16,6 +16,15 @@ export function reattemptCommandIds(record: Pick<TargetQueueRecord, 'request'>) 
   const key = digest({ scopeId: record.request.identity.scopeId, commandId: record.request.commandId });
   return { run: `queue-reattempt-${key}`, create: `queue-reattempt-create-${key}`, ticket: `queue-reattempt-ticket-${key}` };
 }
+/** What the sealed Run alone says: this work ended with settled effects, its worker reaches only its workspace and it takes no other task's inputs. */
+export function workRunsAgain(run: RunSnapshot, taskId: string, effects: (profile: ExecutionProfileDefinition) => ReattemptEffects): boolean {
+  const task = run.graph.tasks.find(row => row.id === taskId);
+  return !!task && !task.inputs?.length && settledInWorkspace(run, taskId, run.bindings.find(row => row.identity.taskId === taskId), effects);
+}
+const settledInWorkspace = (run: RunSnapshot | null, taskId: string, binding: RunSnapshot['bindings'][number] | undefined, effects: (profile: ExecutionProfileDefinition) => ReattemptEffects) => {
+  const progress = run?.progress.find(row => row.taskId === taskId), profile = run?.execution.tasks.find(row => row.taskId === taskId)?.profile;
+  return !!progress && !progress.unresolvedEffects && binding?.observedKind === 'exited' && !!profile && effects(profile) === 'workspace-only';
+};
 /** D1a eligibility, pure. Only a settled base-advanced delivery under the human's intent, whose accepted Attempt exited with settled effects,
  * whose profile is workspace-only, with no cross-task inputs and every accepted-patch predecessor adopted on this target, below the bound. */
 export function reattemptEligibility(record: TargetQueueRecord, run: RunSnapshot | null, bound: number,
@@ -24,11 +33,11 @@ export function reattemptEligibility(record: TargetQueueRecord, run: RunSnapshot
   if (!request.deliveryIntent) return 'DELIVERY_INTENT_MISSING';
   if (record.reason === 'DELIVERY_REATTEMPT_EXHAUSTED' || (request.reattempt?.count ?? 0) >= bound) return 'DELIVERY_REATTEMPT_EXHAUSTED';
   const task = run?.graph.tasks.find(row => row.id === taskId), progress = run?.progress.find(row => row.taskId === taskId);
-  const binding = run?.bindings.find(row => sameAttemptIdentity(row.identity, request.identity)), profile = run?.execution.tasks.find(row => row.taskId === taskId)?.profile;
+  const binding = run?.bindings.find(row => sameAttemptIdentity(row.identity, request.identity));
   if (record.state !== 'settled' || record.outcome !== 'conflict-needs-reattempt' || record.reason !== 'PATCH_BASE_ADVANCED' || record.batchDigest !== null
     || request.operation === 'rollback' || !task || progress?.phase !== 'accepted') return 'DELIVERY_REATTEMPT_NOT_ELIGIBLE';
   // Uncertain or external effects stay with reconciliation and a human: never a silent second execution.
-  if (progress.unresolvedEffects || binding?.observedKind !== 'exited' || !profile || effects(profile) !== 'workspace-only') return 'DELIVERY_REATTEMPT_EFFECTS';
+  if (!settledInWorkspace(run, taskId, binding, effects)) return 'DELIVERY_REATTEMPT_EFFECTS';
   const adopted = (predecessor: string) => {
     const identity = run!.bindings.find(row => row.identity.taskId === predecessor)?.identity;
     return !!identity && runTickets.some(row => row.key === record.key && row.state === 'settled' && sameAttemptIdentity(row.request.identity, identity)

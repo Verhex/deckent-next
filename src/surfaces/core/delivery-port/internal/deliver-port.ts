@@ -30,6 +30,8 @@ export interface DeliveryPortHost extends TargetPermissionHost, Pick<CliBaseCont
   confirmDeliveryQueue?: (query: QueueQuery, ask: (view: Omit<QueueConsent, 'capability'>) => Promise<EffectAnswer>) => Promise<TargetBatchExecution>;
   /** TESLIM-KARTI-OZET: each delivery card's summary, read under the person's grants; absent = cards show no summary. */
   describeDeliverySummaries?: DeliverySummaryReader;
+  /** Whether the service may run this part's work again by itself after a conflict, from the sealed Run; absent = not known. */
+  workRunsAgain?: (root: string, part: Pick<AttemptIdentity, 'scopeId' | 'runId' | 'taskId'>, options: ConfigLoadOptions) => Promise<boolean>;
   changeDeliveryDismissal?: (root: string, input: Readonly<{ scopeId: string; runId: string; taskId: string; attemptId: string; action: 'dismiss' | 'restore' }>, options: ConfigLoadOptions) => Promise<void>;
 }
 
@@ -87,12 +89,17 @@ export function patchDiffs(changes: WorkspacePatch['changes'], render: (path: st
 // The selector uses the authorized Run history. A local direct send also checks the journal before allocating a new ID.
 function deliveryChecks(root: string, options: ConfigLoadOptions, inspectRun: DeliveryPortHost['inspectRun'], interactiveDelivery: NonNullable<DeliveryPortHost['interactiveDelivery']>) {
   const { readDelivery: read, reconcileDelivery } = interactiveDelivery(async () => 'closed');
-  const checkSelection = async (identity: AttemptIdentity, target: DeliveryTarget) => {
-    const { scopeId, runId, taskId, attemptId } = identity;
+  /** What the Run offers for this part now; the caller compares it with what the person was shown, or shows it. */
+  const currentSelection = async (target: DeliveryTarget, { scopeId, runId, taskId }: Pick<AttemptIdentity, 'scopeId' | 'runId' | 'taskId'>): Promise<DeliveryTarget> => {
     const run = (await inspectRun?.(root, { schemaVersion: 1, scopeId, runId }, options))?.run;
     const select = target.delivered ? deliveredTargets : awaitingDeliveryTargets;
     const current = run && run.scopeId === scopeId && run.runId === runId && select([run], target.title).find(row => row.taskId === taskId);
-    if (!current || current.unavailableId || current.setAside || current.attemptId !== attemptId || target.attemptId !== undefined && target.attemptId !== attemptId ||
+    if (!current || current.unavailableId || current.setAside) throw ErrorRegistry.createError('RUN_STORE_CONFLICT');
+    return current;
+  };
+  const checkSelection = async (identity: AttemptIdentity, target: DeliveryTarget) => {
+    const { attemptId } = identity, current = await currentSelection(target, identity);
+    if (current.attemptId !== attemptId || target.attemptId !== undefined && target.attemptId !== attemptId ||
       current.delivered?.commandId !== target.delivered?.commandId || current.delivered?.commit !== target.delivered?.commit ||
       current.candidateCommandId !== target.candidateCommandId) throw ErrorRegistry.createError('RUN_STORE_CONFLICT');
   };
@@ -109,7 +116,7 @@ function deliveryChecks(root: string, options: ConfigLoadOptions, inspectRun: De
     if (!binding) throw ErrorRegistry.createError('RUN_STORE_CONFLICT');
     await read(root, identity, options, binding);
   };
-  return { read, reconcileDelivery, checkFresh, checkSelection };
+  return { read, reconcileDelivery, checkFresh, checkSelection, currentSelection };
 }
 
 /**
@@ -122,8 +129,10 @@ export function terminalDeliveryPort(root: string, context: DeliveryPortHost, op
   // TESLIM-KARTI-OZET: summaries are a view under the person's grants; a failed read shows as "not available" and never blocks a card.
   const describe = context.describeDeliverySummaries, summaries = async (requests: readonly DeliverySummaryRequest[]) =>
     describe ? await describe(root, requests, options).catch(() => requests.map(() => null)) : [];
-  const { read, reconcileDelivery, checkFresh, checkSelection } = deliveryChecks(root, options, inspectRun, interactiveDelivery);
+  const { read, reconcileDelivery, checkFresh, checkSelection, currentSelection } = deliveryChecks(root, options, inspectRun, interactiveDelivery);
+  const runsAgain = context.workRunsAgain;
   const queue = context.deliveryQueue && context.confirmDeliveryQueue ? {
+    ...(runsAgain ? { async runsAgain({ scopeId, runId, taskId }: DeliveryTarget) { return (await loadConfig(root, { ...options, force: true })).targetQueue.reattempts > 0 && runsAgain(root, { scopeId, runId, taskId }, options); } } : {}),
     async reattempt() { const config = await loadConfig(root, { ...options, force: true }); return Boolean(config.execution?.workTargets?.targets[0]) && config.targetQueue.reattempts > 0; },
     // BeUser DR2-06/08: what configuration alone shows the queue would refuse (a missing work target, a protected or not allow-listed branch).
     async blocked() {
@@ -192,7 +201,7 @@ export function terminalDeliveryPort(root: string, context: DeliveryPortHost, op
     if (base ? execution.adoption.targets.includes(base) : execution.adoption.targets.length) return {};
     return { permissionTarget: base ?? PORT.suggestedBranch };
   }
-  return { ask: ({ scopeId, runId, taskId }, how) => askDelivery({ scopeId, runId, taskId }, how), decline: ({ scopeId, runId, taskId }) => askDelivery.decline({ scopeId, runId, taskId }), ...(allow ? { allowTarget: (ref, scope, ask) => allow(root, options, ref, scope, ask) } : {}), checkFresh, ...(queue ? { queue } : {}), ...(dismiss ? { dismiss } : {}), ...(record ? { record } : {}),
+  return { ask: ({ scopeId, runId, taskId }, how) => askDelivery({ scopeId, runId, taskId }, how), decline: ({ scopeId, runId, taskId }) => askDelivery.decline({ scopeId, runId, taskId }), ...(allow ? { allowTarget: (ref, scope, ask) => allow(root, options, ref, scope, ask) } : {}), checkFresh, ...(inspectRun ? { reselect: target => currentSelection(target, target) } : {}), ...(queue ? { queue } : {}), ...(dismiss ? { dismiss } : {}), ...(record ? { record } : {}),
     ...(reconcileDelivery ? { reconcile: request => reconcileDelivery(root, request, options) } : {}),
     ...(read ? { async status({ identity, binding }, command) {
       const source = command.schemaVersion === 1 ? command.integrationCommandId : command.deliveryCommandId;

@@ -90,6 +90,8 @@ export interface TerminalDeliveryPort {
   /** Settle only an existing command from verified custody. Never request publication. */
   reconcile?(request: DeliveryRecoveryRequest): Promise<({ state: 'completed' } & DeliveryOutcome) | { state: 'unpublished'; candidateCommandId: string } | { state: 'missing' | 'actor' } | { state: 'unknown'; publisherBusy?: boolean; expected?: CommandRecord & { repo: string } }>;
   checkFresh?(preview: DeliveryPreview): Promise<void>;
+  /** Read-only: this part as the Run offers it now, for a new question. It never makes an answer to an older card count: that card keeps its own target. */
+  reselect?(target: DeliveryTarget): Promise<DeliveryTarget>;
   /** Only the local synchronous journal owner can prove absence after a failed call has returned. */
   status?(preview: DeliveryPreview, command: LocalCommand): Promise<CommandStatus>;
   queue?: {
@@ -97,6 +99,8 @@ export interface TerminalDeliveryPort {
     prepareCurrent(target: DeliveryTarget, commandId: string, send?: QueueSend): Promise<TargetQueueView>;
     /** Read-only: whether `prepareCurrent` would carry the bounded re-attempt intent now (a work target and `targetQueue.reattempts` > 0). */
     reattempt(): Promise<boolean>;
+    /** Read-only: whether the service would run this part's work again by itself after a conflict on the same file (the setting and the sealed Run); absent = not known. */
+    runsAgain?(target: DeliveryTarget): Promise<boolean>;
     /** BeUser DR2-06: the queue's refusal of the configured branch known without Git (then `r` is not offered and the refusal is shown instead). */
     blocked?(): Promise<Error | null>;
     inspect(scopeId: string, commandId: string, signal?: AbortSignal): Promise<TargetQueueView | null>;

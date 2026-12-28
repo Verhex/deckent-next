@@ -1301,6 +1301,8 @@
   "terminal.delivery.summaryWritten": "{title} was written into your files; no commit, index and branches unchanged. Delivery command {command}.",
   "terminal.delivery.nextConflictFiles": "Next: at least one file this task changed was changed in your project while the worker ran (the worker started from your files as they were when the Run began). Nothing was written and none of your files were touched. To redo it on your files as they are now, press r: the same request goes into your composer as /do, and Enter shows a new plan card (or send it again with /do yourself). This task's change: `deckent task patch-preview --scope {sh_scope} --run {sh_run} --task {sh_task}`.",
   "terminal.delivery.redoFiles": "r redo on your current files (/do in the composer)",
+  "terminal.delivery.redoWork": "r ask for this work again (/do in the composer)",
+  "terminal.delivery.nextNoRerun": "Next: the target branch changed a file that this work also changed. Nothing was written. deckent does not run this work again by itself (its worker is not one that may be repeated without you, or the re-attempt setting is off), and a new ticket would end the same way. Ask for the work again with /do.",
   "terminal.delivery.dismissHint": "x set aside (kept; /deliver lists it)",
   "terminal.delivery.dismissed": "Set aside: {title} (run {run}, task {task}). /deliver and the monitor no longer offer it; its patch is kept. Bring it back from the set-aside rows in /deliver or: deckent task integration-restore --scope {sh_scope} --run {sh_run} --task {sh_task}",
   "terminal.delivery.dismissedTitle": "{title} — set aside; Enter brings it back",

@@ -28,6 +28,6 @@ const labels = { banner: 'BANNER', prompt: '', statusReady: 'READY', statusBusy:
   render: terminalRenderLabels('en'), composer: terminalComposerLabels('en'), work: workSurfaceLabels('en'), delivery: deliveryWindowLabels('en') };
 await runTerminalWorkline({ labels, palette: resolveWorklinePalette('none'), context: { installationId: 'i', projectId: 'p', scopeId: 's' }, target: 's', systemPrompt: 'SYSTEM', historyMessages: 40, maxTrackedRuns: 4,
   pollMs: 100, completeTurn: async () => 'unused', errorText, delivery: { port: permits.port, confirmTimeoutMs: Number(process.argv[4] ?? 60_000) }, permitDelivered: permits.subscribe,
-  ledger: { scopeId: 's', workerHeartbeatMs: 60_000, listRunIds: async () => ['r1'], inspectRun: run, listWorkers: async () => ({ schemaVersion: 1, scopeId: 's', sources: [] }), listApprovalPage: async () => ({ items: [], nextAfter: null }) },
+  ledger: { scopeId: 's', workerHeartbeatMs: 2_000, listRunIds: async () => ['r1'], inspectRun: run, listWorkers: async () => ({ schemaVersion: 1, scopeId: 's', sources: [] }), listApprovalPage: async () => ({ items: [], nextAfter: null }) },
   doPlan: { planning: 'PLANNING', cancelHint: 'CANCEL', requestHint: 'REQUEST', lines: () => ['PLAN-RESULT'], plan: async () => ({ schemaVersion: 1, run: await run(), proposal: { status: 'accepted', approval: null } }) } });
 permits.stop(); // as the CLI: the process ends by itself once a no the closing terminal sent has its answer

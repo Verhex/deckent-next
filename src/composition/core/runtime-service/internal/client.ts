@@ -1,12 +1,13 @@
-import { localPrincipalChannel, readTerminalConfig, LocalRuntimeSocketError, prepareRuntimeSocket, querySystemdMainPid, requestLocalRuntime, streamLocalRuntime, turnLocalRuntime } from '#adapters/index.js';
+import { classifyDockerTaskEffects, openSqliteInventoryReader, localPrincipalChannel, readTerminalConfig, LocalRuntimeSocketError, prepareRuntimeSocket, querySystemdMainPid, requestLocalRuntime, streamLocalRuntime, turnLocalRuntime } from '#adapters/index.js';
 import { ErrorRegistry, isCodedError, ManagedFileError, matchRuntimeBuild, readRunningBuild, type RuntimeBuildMatch, globalConfigOptions, readGlobalFolder, assertRuntimeServiceStoppable, detectServiceManager, SERVICE_MANAGER_QUERY_BOUNDS, type ConfigLoadOptions, type ServiceManagerUnit } from '#platform/index.js';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { runtimeTargetQueueTerminal, busyRetrying, deliveryAskClient, permitDeliveryClient, waitingDeliveriesClient, createRuntimeQueueSubmission, createRuntimeRequestTransport, createRuntimeServiceClient,
+import { workRunsAgain, runtimeTargetQueueTerminal, busyRetrying, deliveryAskClient, permitDeliveryClient, waitingDeliveriesClient, createRuntimeQueueSubmission, createRuntimeRequestTransport, createRuntimeServiceClient,
   type AuthorityWitness, type RuntimeServiceDelivery, type EffectOutcome, type RuntimeOperationQuery, type ShutdownCommand } from '#engine/index.js';
 import type { EffectCommand, EffectRecord } from '#domain/index.js';
 import { loadComposedConfig } from '#composition/core/root/index.js';
 import { queryFailure } from '#composition/core/query-errors/index.js';
 import { configuredRunCarriesPermit, recordDirectDeliveryAsked } from '#composition/core/workspace-patch/index.js';
+import { loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
 import { socketOptions } from './socket-options.js';
 import type { ConfiguredRuntimeOperations } from './operations.js';
 export type ConfiguredRuntimeClient = ReturnType<typeof createRuntimeServiceClient<ConfiguredRuntimeOperations>> & Readonly<{
@@ -76,11 +77,18 @@ export const createGuardedRuntimeClient = (projectRoot: string, options: ConfigL
 /** CLI/Terminal only (DESIGN §6): submission and the TTY-bound confirmation. The SDK client above stays inspect/list; the service refuses MCP submission.
  * `person` (M1, owner 618/691): the CLI host's witness, checked before the first challenge and around each answer; unbound, confirmation is refused.
  * The service verifies the connecting process's terminal and challenge on its own; it cannot see this client's marker (declared limit). */
+/** Whether the service may run this part's work again by itself after a conflict: the same reading of the sealed Run as its re-attempt; nothing is written. */
+export async function configuredWorkRunsAgain(root: string, part: Readonly<{ scopeId: string; runId: string; taskId: string }>, options: ConfigLoadOptions): Promise<boolean> {
+  try {
+    const c = await loadConfiguredScopeContext(root, part.scopeId, options, 'read'), store = await openSqliteInventoryReader(await c.path(), { busyTimeoutMs: c.config.storage.sqlite.busyTimeoutMs });
+    try { const run = await store.loadRun(part.scopeId, part.runId); if (!run) throw ErrorRegistry.createError('RUN_STORE_CONFLICT'); return workRunsAgain(run, part.taskId, classifyDockerTaskEffects); } finally { store.close(); }
+  } catch (error) { throw queryFailure(error); }
+}
 export function configuredTargetQueueTerminal(projectRoot: string, options: ConfigLoadOptions = {}, person: AuthorityWitness = { attest: async () => false }) {
   const ports = clientPorts(projectRoot, options), interactive = async () => { if (localPrincipalChannel() === 'mcp' || !await person.attest()) throw ErrorRegistry.createError('DELIVERY_INTERACTIVE_REQUIRED'); };
   // A person waits for these answers, so a full service is asked again like every other request of theirs; the two watches below repeat by themselves.
   const patient = busyRetrying(ports.readPolicy, ports.wait, ports.attempt), confirm = runtimeTargetQueueTerminal(patient, interactive);
-  return { deliveryQueue: createRuntimeQueueSubmission(ports), permitDeliveryQueue: permitDeliveryClient(ports.attempt, interactive), waitingDeliveries: waitingDeliveriesClient(ports.attempt, interactive),
+  return { workRunsAgain: configuredWorkRunsAgain, deliveryQueue: createRuntimeQueueSubmission(ports), permitDeliveryQueue: permitDeliveryClient(ports.attempt, interactive), waitingDeliveries: waitingDeliveriesClient(ports.attempt, interactive),
     askDelivery: deliveryAskClient({ carriesPermit: part => configuredRunCarriesPermit(projectRoot, part, options), queued: async () => Boolean((await loadComposedConfig(projectRoot, { ...options, heal: false })).execution?.workTargets?.targets[0]), interactive, direct: (part, ask) => recordDirectDeliveryAsked(projectRoot, part, options, ask), call: patient }),
     confirmDeliveryQueue: (query: Parameters<typeof confirm>[0], ask: Parameters<typeof confirm>[1]) => confirm(query, async view => {
       await interactive(); const said = await ask(view); if (said === 'yes' || said === 'no') await interactive(); return said;

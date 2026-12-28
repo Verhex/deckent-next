@@ -1,4 +1,4 @@
-export { assertRuntimeServiceBuild, inspectRuntimeServiceBuild, createConfiguredRuntimeClient, createGuardedRuntimeClient, guardRuntimeServiceStop, configuredTargetQueueTerminal } from './internal/client.js';
+export { assertRuntimeServiceBuild, inspectRuntimeServiceBuild, createConfiguredRuntimeClient, createGuardedRuntimeClient, guardRuntimeServiceStop, configuredTargetQueueTerminal, configuredWorkRunsAgain } from './internal/client.js';
 export { withQueueContext, assertQueueWorkTarget } from './internal/queue-context.js';
 export { queueWorkPermit } from './internal/queue-permit.js';
 export { invokeRuntimeModel, invokeRuntimeModelStream, inspectRuntimeModelInvocation, purgeRuntimeModelInvocationContent, cancelRuntimeModelInvocation,
