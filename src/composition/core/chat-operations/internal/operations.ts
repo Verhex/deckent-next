@@ -1,4 +1,4 @@
-import { addressRefusal, agentToolResult, atLeast, DECKENT_OPERATION_LIMITS as BOUNDS, DECKENT_STEP_LIMIT, DECKENT_TOOL_NAME, DeckentOperationAccess, deckentResultText, deckentRow, deckentTurnToolSpec, isDeckentOperation, isDeckentStep, namesStep, planDeckentStep, resolveModelStep, type DeckentStepId, planDeckentCall, waitingApproval,
+import { addressRefusal, agentToolResult, atLeast, DECKENT_OPERATION_LIMITS as BOUNDS, DECKENT_STEP_LIMIT, DECKENT_TOOL_NAME, DeckentOperationAccess, deckentResultText, deckentRow, deckentTurnToolSpec, isDeckentOperation, isDeckentStep, namesStep, needsOutcomeDecision, planDeckentStep, resolveModelStep, type DeckentStepId, planDeckentCall, waitingApproval,
   type DeckentOperationId, type DeckentOperationInput, type DeckentOperationResult, type DeckentJobRow, type RunView } from '#engine/index.js';
 import { localIntegrityKeyAbsent, openReadOnlyApprovalStore, PROVIDER_CONNECT_LISTED, withMcpPrincipal } from '#adapters/index.js';
 import { PERSON_STEP_MODELS, type PersonStep } from '#domain/index.js';
@@ -55,7 +55,7 @@ export const bindChatOperations = (checkInstallation?: InstallationCheck): Creat
       try { return store.list(scopeId, null, 1).length > 0; } finally { close(); }
     }
     function summary(run: RunView, known: JobDelivery | null | undefined): DeckentJobRow<'runs.list'> {
-      const { state } = run, waitsFor = state.kind === 'parked' ? state.reason : run.workerApprovalWaits?.some(wait => wait.status === 'awaiting-decision') ? 'worker-approval'
+      const { state } = run, waitsFor = needsOutcomeDecision(run) ? 'person-outcome-unknown' : state.kind === 'parked' ? state.reason : run.workerApprovalWaits?.some(wait => wait.status === 'awaiting-decision') ? 'worker-approval'
         : run.quotaWaits?.length || run.channelWaits?.length ? 'quota' : run.exitEvidenceWaits?.length ? 'exit-evidence' : null;
       const delivery = known ? known.open[0]?.state ?? known.delivered : 'not-visible';
       return { run: shortId(run.runId), title: say(jobTitle(run), 200), state: state.kind === 'terminal' ? state.outcome : state.kind, ...maybe('waitsFor', waitsFor, 80),

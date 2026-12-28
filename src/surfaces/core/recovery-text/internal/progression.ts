@@ -1,9 +1,13 @@
 import { runAwaitsExitReconciliation as needsExitReconciliation, runProgressionDiagnosticSchema, taskExitEvidenceDeadline as taskExitDeadline, type RunProgressionDiagnostic } from '#domain/index.js';
 import type { RunObservation, RunView, TaskWorkerModel } from '#engine/index.js';
-import { isHeadlessVersionGap, shellWord, t, terminalSafeText, type Locale } from '#platform/index.js';
+import { ErrorRegistry, isCodedError, isHeadlessVersionGap, shellWord, t, terminalSafeText, type Locale } from '#platform/index.js';
 /** Private presentation projection; the public RunView and its serialized form are unchanged. */
 export type ObservedRun = RunView & { readonly observation?: RunObservation; readonly progression?: RunProgressionDiagnostic | undefined;
   /** The tasks' worker model views, whose `endCause` says why a worker itself ended. */ readonly models?: readonly TaskWorkerModel[] };
+/** One Run's own read failed because its record is damaged: the other Runs keep theirs. */
+export const isDamagedRun = (error: unknown): boolean => isCodedError(error, 'RUN_STORE_CORRUPT');
+/** The failure of one Run's read, naming the damaged record and what a person can do; any other failure unchanged. */
+export const runReadError = (error: unknown, run: string): unknown => isDamagedRun(error) ? ErrorRegistry.createError('RUN_STORE_CORRUPT', { params: { run }, cause: error }) : error;
 export function readRunProgressionDiagnostic(run: Pick<RunView, 'runId' | 'scopeId' | 'revision'>, input: unknown, now = Date.now()): RunProgressionDiagnostic | undefined {
   const parsed = runProgressionDiagnosticSchema.safeParse(input);
   if (!parsed.success) return undefined;

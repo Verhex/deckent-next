@@ -2,7 +2,7 @@ import { openConfiguredLedger } from '#composition/core/scoped-request/index.js'
 import { randomUUID } from 'node:crypto';
 import { sha256, ErrorRegistry, loadConfig, inspectProductFile, withBackgroundWrites, type ConfigLoadOptions, type DeckentError } from '#platform/index.js';
 import { withLocalPrincipalChannel, openLocalIntegrityAuthority, readLocalOsIdentity } from '#adapters/index.js';
-import { selectRunProgression, mergeProgressionPages, RunSessionRegistry, verifyApproval, RunLifecycleRuntimeLoop, RunProgressionFailure, type ProgressionCursor } from '#engine/index.js';
+import { selectRunProgression, mergeProgressionPages, RunSessionRegistry, verifyApproval, RunLifecycleRuntimeLoop, RunProgressionFailure, type PacedWait, type ProgressionCursor } from '#engine/index.js';
 import { queryFailure } from '#composition/core/query-errors/index.js';
 import { advanceConfiguredRunLifecycle, inspectConfiguredExitReconciliation, parkConfiguredRunProgression } from '#composition/core/runs/index.js';
 import { advanceConfiguredRun, checkConfiguredExitDeadlines, type RunExecutionAdmission } from './advance.js';
@@ -12,7 +12,7 @@ export interface RunProgressionObserver {
   onScopeSkipped?(note: DeckentError): void | Promise<void>;
 }
 export async function prepareConfiguredRunRuntime(projectRoot: string, observer: RunProgressionObserver,
-  admitExecution: RunExecutionAdmission, options: ConfigLoadOptions = {}, session?: RunSessionRegistry, serviceStartedAt?: number) {
+  admitExecution: RunExecutionAdmission, options: ConfigLoadOptions = {}, session?: RunSessionRegistry, serviceStartedAt?: number, wait?: PacedWait) {
   const config = await loadConfig(projectRoot, { ...options, heal: false }), settings = config.runRuntime;
   const identity = (channel: 'mcp' | undefined) => withLocalPrincipalChannel(channel, readLocalOsIdentity);
   const actors = [undefined, 'mcp'] as const;
@@ -81,7 +81,7 @@ export async function prepareConfiguredRunRuntime(projectRoot: string, observer:
       const reconcile = query && ErrorRegistry.repeatsWork(failure.code) && failure.params?.['exitReconciliation'] === undefined
         ? await inspectConfiguredExitReconciliation(projectRoot, { schemaVersion: 1, ...query }, options).catch(() => undefined) : undefined;
       await observer.onError(query, failure, reconcile);
-    } }, { ...settings, maxConcurrentRuns: settings.maxConcurrentRuns ?? config.service.maxConcurrentExecutions });
+    } }, { ...settings, maxConcurrentRuns: settings.maxConcurrentRuns ?? config.service.maxConcurrentExecutions }, undefined, wait);
 }
 /** Service-lifetime registry, created under custody before any admission listener. */
 export function createConfiguredRunSession(projectRoot: string, options: ConfigLoadOptions = {}) {

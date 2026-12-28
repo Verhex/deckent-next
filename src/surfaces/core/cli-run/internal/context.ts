@@ -7,7 +7,7 @@ import type { RunProposalHandler } from './run-proposal.js';
 
 /** The host operations the `run`, `do`, `report` and `inventory` commands use; the CLI's full command context satisfies it. */
 export interface RunCommandContext extends CliBaseContext, Pick<TerminalLaunchContext, 'applyRunLifecycle' | 'deliverRunCancellation' | 'inspectRun' | 'inspectRunControl' | 'planRun'
-  | 'inspectInventory' | 'inspectSurfaceRunIds' | 'configChoiceSources' | 'listApprovals' | 'withdrawWorkPermit' | 'inspectRunProposal'> {
+  | 'inspectInventory' | 'inspectSurfaceRunIds' | 'readDeliveryRuns' | 'configChoiceSources' | 'listApprovals' | 'withdrawWorkPermit' | 'inspectRunProposal'> {
   /** BeUser D-08: the newest refused work requests of a scope (sealed audit records), newest first. */
   listRefusedRequests?: (root: string, scopeId: string, limit: number, options: ConfigLoadOptions) => Promise<readonly Readonly<{ atMs: number; code: string; title: string }>[]>;
   /** Owner 375: the limit a person draws once, so that jobs nobody at a terminal stands behind start inside it. Drawing and taking back need the person at a terminal. */

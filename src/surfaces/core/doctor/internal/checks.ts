@@ -63,7 +63,7 @@ export interface DoctorCheckFacts {
   /** The task kinds the turned-on job delivery permit reaches; null: off or not read. */
   readonly permitCoverage?: import('#engine/index.js').PermitCoverage | null;
   /** `missing`: the admission names a pool whose ledger row does not exist yet (`deckent init pool` provisions it). */
-  readonly poolStatus: 'ready' | 'drift' | 'unavailable' | 'unconfigured' | 'missing';
+  readonly poolStatus: 'ready' | 'drift' | 'unavailable' | 'unconfigured' | 'missing'; /** Unavailable because a record in the ledger is damaged. */ readonly poolDamaged?: boolean;
   readonly poolHeld?: boolean | undefined;
   readonly poolHasRoom?: boolean | undefined;
   /** A4: approvals waiting for the person in this scope (monitor), so a full pool held by them names /approvals, not a pool wait. */
@@ -91,6 +91,8 @@ export interface DoctorCheckFacts {
   readonly secretUse?: readonly DoctorSecretUse[] | null;
   /** BeUser D-05: this install's Runs parked after a failure, with the typed failure code (monitor snapshot); null or absent when not read. */
   readonly progressionRuns?: { run: Pick<import('#engine/index.js').RunView, 'runId' | 'scopeId' | 'revision'> & Partial<Pick<import('#engine/index.js').RunView, 'state' | 'cancellationRequested'>>; progression?: import('#engine/index.js').RunProgressionDiagnostic }[] | null;
+  /** Open Runs whose own record could not be read, with the typed code; the other Runs' rows stay. */
+  readonly unreadableRuns?: readonly Readonly<{ runId: string; code: string }>[];
   readonly stuckRuns?: readonly (DoctorRun & Readonly<{ code: string; unknownAttempt?: boolean }>)[] | null;
   /** F-R1: the chat model's tool surface (`deckent terminal status`); null: no chat model or unreadable. */ readonly chatTools?: 'available' | 'none' | 'unknown' | 'unverified' | null;
   /** F7-5 (NF-7): with `unverified` only because the last verification passed its age, when it was recorded (each turn still checks again). */ readonly chatToolsVerifiedAtMs?: number;
@@ -235,7 +237,9 @@ function workChecks(r: DoctorRenderInput, f: DoctorCheckFacts, l: Locale): Docto
     : f.poolStatus === 'ready' ? row('work', 'work.pool', 'ok', t('doctor.check.pool.ok', {}, l))
     : (f.poolStatus === 'unconfigured' || f.poolStatus === 'missing') && first ? row('work', 'work.pool', 'warning',
       f.poolStatus === 'missing' ? t('doctor.check.pool.missing', {}, l) : t('doctor.check.pool.unconfigured', {}, l), onboardingNext(firstJobTitle(first, l), l))
-      : row('work', 'work.pool', 'error', f.poolStatus === 'drift' ? t('doctor.check.pool.drift', {}, l) : t('doctor.check.pool.unavailable', {}, l), scoped('deckent pool status', f)));
+      : row('work', 'work.pool', 'error', f.poolStatus === 'drift' ? t('doctor.check.pool.drift', {}, l) : f.poolDamaged ? t('doctor.check.pool.damaged', {}, l) : t('doctor.check.pool.unavailable', {}, l),
+      // `pool status` counts the same records and refuses. The damaged Run has its own row; the pool's row names none, since its reader may not be allowed to see that Run.
+      f.poolDamaged && f.poolStatus === 'unavailable' ? f.unreadableRuns?.length ? scoped('deckent run list', f) : 'deckent backup' : scoped('deckent pool status', f)));
   // BeUser D-05: a Run the crash-loop breaker or the bounded failure path parked waits for the person; DISPATCH_PREPARATION_ABORTED means the
   // runtime service stopped repeatedly while starting its work. Each names the inspect step; resume follows once the cause is fixed.
   const about = (check: DoctorCheck, { runId, scopeId }: { runId: string; scopeId?: string | undefined }): DoctorCheck => ({ ...check, run: { runId, ...(scopeId === undefined ? {} : { scopeId }) } });
@@ -254,6 +258,13 @@ function workChecks(r: DoctorRenderInput, f: DoctorCheckFacts, l: Locale): Docto
   else if (f.chatTools === 'none') rows.push(row('tools', 'tools.chat', 'warning', t('doctor.check.chatTools.none', {}, l), '/do in deckent'));
   for (const { runId, scopeId } of f.releasedRuns ?? []) rows.push(about(row('work', 'work.stuckRun', 'warning', t('doctor.check.run.releasedUnknown', { run: runId }, l), `${scoped('deckent run inspect', f)} --id ${shellWord(runId)}`), { runId, scopeId }));
   if (f.progressionRuns === null) rows.push(row('work', 'work.progression', 'untested', t('run.progression.unknown', {}, l), 'deckent run list'));
+  const unreadable = f.unreadableRuns ?? [];
+  for (const code of new Set(unreadable.map(item => item.code))) {
+    const runs = unreadable.filter(item => item.code === code);
+    const damaged = row('work', 'work.unreadableRun', 'warning', t('doctor.check.run.unreadable', { runs: runs.map(item => terminalSafeText(item.runId)).join(', '), code: terminalSafeText(code) }, l),
+      scoped(`deckent run inspect --id ${shellWord(runs[0]!.runId)}`, f));
+    rows.push(runs.length === 1 ? about(damaged, { runId: runs[0]!.runId, scopeId: f.scopeId ?? undefined }) : damaged);
+  }
   for (const entry of f.progressionRuns ?? []) {
     const diagnostic = readRunProgressionDiagnostic(entry.run, entry.progression);
     const lines = runProgressionLines(entry.run, entry.progression, l); // a stale diagnosis stays "unknown"; none given is no row

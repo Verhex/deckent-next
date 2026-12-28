@@ -68,6 +68,20 @@ it('reads one Run with the same work whatever the number of closed Runs, and its
   expect(counts[1]).toEqual(counts[0]);
 });
 
+it('a damaged Run record leaves the other Runs of its pool readable, without the pool numbers it hides; the damaged one and a new reservation are still refused', async () => {
+  const { path, store } = await ledger(2), db = openLedgerDatabase(path), capacity = { executionSlots: 4, inFlightSlots: 4 };
+  for (const runId of ['next', 'broken']) await store.createRun({ commandId: `create-${runId}`, actor, identity: { scopeId: 's', runId, layoutRevision: 'layout' }, graph, execution: fixtureExecution(graph), now: 1000, policy: { schemaVersion: 2, poolId: 'p', capacity, ordering: ['t'] } });
+  for (const row of db.prepare("SELECT name FROM sqlite_master WHERE type='trigger' AND tbl_name='runs'").all()) db.exec(`DROP TRIGGER "${String(row.name)}"`);
+  db.prepare("UPDATE runs SET snapshot=json_set(snapshot,'$.graph.tasks',json('[null]')),list_v1='!' WHERE run_id='broken'").run(); db.close();
+  const reader = await openSqliteInventoryReader(path, { busyTimeoutMs: 100 });
+  try {
+    for (const runId of ['current', 'old-0', 'next']) { const read = await reader.loadRunPoolEvidence('s', runId); expect(read.snapshot?.identity.runId).toBe(runId); expect(read.pool).toBeNull(); }
+    await expect(reader.loadRunPoolEvidence('s', 'broken')).rejects.toMatchObject({ code: 'RUN_STORE_CORRUPT' });
+  } finally { reader.close(); }
+  await expect(store.reserveRunTasks({ commandId: 'reserve-next', actor, scopeId: 's', runId: 'next', expectedRevision: 0, now: 2000, identities: [identity('next')] })).rejects.toMatchObject({ code: 'RUN_STORE_CORRUPT' });
+  expect((await store.loadRun('s', 'next'))!.revision).toBe(0);
+});
+
 it('keeps the idle service off closed Runs: cancellation recovery decodes candidates only and progression reads the open-Run index', async () => {
   const counts: number[] = [];
   for (const history of [2, 24]) {
@@ -131,4 +145,18 @@ it('takes no unreadable or foreign delivery record as proof that a Run is finish
   } finally { db.close(); }
   const read = { ledger: path, scopeId: 's', kinds: ['run'], config: { storage: { sqlite: options }, inspection: { workers: { maxEntries: 100 } } } } as unknown as Parameters<typeof listSurfaceRunIds>[0];
   expect(listSurfaceRunIds(read, 'unfinished')).toEqual(['current', 'old-8', 'old-7', 'old-6', 'old-5', 'old-4', 'old-3', 'old-2', 'old-1']);
+});
+
+it('keeps a malformed closed record on the list and still selects among the others', async () => {
+  const { path } = await ledger(3), db = openLedgerDatabase(path);
+  for (const row of db.prepare("SELECT name FROM sqlite_master WHERE type='trigger' AND tbl_name='runs'").all()) db.exec(`DROP TRIGGER ${String(row.name)}`);
+  try {
+    for (const [runId, field] of [['old-0', 'tasks'], ['old-1', 'progress']] as const) {
+      const run = JSON.parse(String(db.prepare('SELECT snapshot FROM runs WHERE run_id=?').get(runId)!.snapshot));
+      if (field === 'tasks') run.graph.tasks = [null]; else run.progress = [null];
+      db.prepare('UPDATE runs SET snapshot=? WHERE run_id=?').run(JSON.stringify(run), runId);
+    }
+  } finally { db.close(); }
+  const read = { ledger: path, scopeId: 's', kinds: ['run'], config: { storage: { sqlite: options }, inspection: { workers: { maxEntries: 100 } } } } as unknown as Parameters<typeof listSurfaceRunIds>[0];
+  expect(listSurfaceRunIds(read, 'unfinished')).toEqual(['current', 'old-1', 'old-0']);
 });

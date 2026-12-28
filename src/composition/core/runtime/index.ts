@@ -5,3 +5,4 @@ export { prepareConfiguredReconciliationRuntime } from './internal/reconciliatio
 export type { ConfiguredReconciliationRuntimeObserver } from './internal/reconciliation-runtime.js';
 export { prepareConfiguredModelCancellationRuntime } from './internal/model-cancellation-runtime.js';
 export type { ConfiguredModelCancellationRuntimeObserver } from './internal/model-cancellation-runtime.js';
+export { abortableRuntimeWait } from './internal/wait.js';

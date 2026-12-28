@@ -1,7 +1,7 @@
 import { CURRENT_LEDGER_VERSION, openSqliteLedgerReadOnly, openLedgerSurfaceTail, waitForLedger, type LedgerSurfaceKind } from '#adapters/core/sqlite-ledger/index.js';
 import type { ResolvedConfig } from '#platform/index.js';
 import { attemptIdentitySchema, sameAttemptIdentity, type AttemptIdentity } from '#domain/index.js';
-import { runWorkspaceCustodySchema, workingTreeSource, type SurfaceFollowEvent } from '#engine/index.js';
+import { IDLE_PACE, runWorkspaceCustodySchema, workingTreeSource, type SurfaceFollowEvent } from '#engine/index.js';
 import type { DatabaseSync } from 'node:sqlite';
 
 type RuntimeSurfaceEvent = SurfaceFollowEvent;
@@ -42,8 +42,13 @@ export async function* followLedgerSurface(initial: AuthorizedSurfaceRead, autho
     while (!signal.aborted) {
       if (!(await fresh())) { close(); yield { access: 'denied', scopeId, kinds, stopped: true }; return; }
       if (signal.aborted) return;
-      const rows = tail.read();
-      if (rows.length === 0) { await waitForLedger(ledger, config.inspection.workers.heartbeatMs, signal); continue; }
+      const version = tail.version(), rows = tail.read();
+      if (rows.length === 0) {
+        // Files beside the ledger change without a commit (locks, companions): only a commit or the idle bound is worth a new authorized read.
+        for (const until = performance.now() + IDLE_PACE.maxIdleMs; !signal.aborted && tail.version() === version && performance.now() < until;)
+          await waitForLedger(ledger, Math.min(config.inspection.workers.heartbeatMs, Math.max(1, until - performance.now())), signal);
+        continue;
+      }
       for (const row of rows) {
         if (!(await fresh())) { close(); yield { access: 'denied', scopeId, kinds, stopped: true }; return; }
         if (signal.aborted) return;
@@ -63,7 +68,9 @@ export function listSurfaceRunIds(read: AuthorizedSurfaceRead, select: SurfaceRu
   if (!read.kinds.includes('run')) return [];
   const db = openSqliteLedgerReadOnly(read.ledger, read.config.storage.sqlite), limit = read.config.inspection.workers.maxEntries, ids: string[] = [];
   try {
-    const keep = select === 'all' ? () => true : select === 'waiting' ? (run: StoredRun | null) => run?.state?.kind === 'parked' : owesWork(db, read.scopeId);
+    const chosen = select === 'all' ? () => true : select === 'waiting' ? (run: StoredRun | null) => run?.state?.kind === 'parked' : owesWork(db, read.scopeId);
+    // A malformed record is listed under every selection: its own inspection names the fault, and the other Runs keep theirs.
+    const keep = (run: StoredRun | null, runId: string) => { try { return chosen(run, runId); } catch { return true; } };
     const snapshot = db.prepare('SELECT snapshot FROM runs WHERE scope_id=? AND run_id=?');
     let seen = 0;
     for (const row of db.prepare('SELECT run_id FROM runs WHERE scope_id=? ORDER BY rowid DESC').iterate(read.scopeId)) {

@@ -92,7 +92,7 @@ export async function queueCommand(argv: readonly string[], context: QueueComman
   const views = json || action === 'integration-queue-confirm' ? [] : list ? (result as Awaited<ReturnType<QueueSubmitClient['listTargetQueue']>>).records
     : action === 'integration-queue-inspect' ? [(result as Awaited<ReturnType<QueueSubmitClient['inspectTargetQueue']>>).record].filter(view => view !== null) : [result as TargetQueueView];
   const read = await summaries(views), shadowed = action === 'integration-queue-list' || action === 'integration-queue-inspect';
-  const shadows = shadowed && context.readAutonomyShadow && views.length ? await Promise.all(views.map(view => context.readAutonomyShadow!(root, view.identity.scopeId, view.commandId, { env }).catch(() => null))) : undefined;
+  const shadows = shadowed && context.readAutonomyShadow && views.length ? await context.readAutonomyShadow(root, views.map(view => ({ scopeId: view.identity.scopeId, commandId: view.commandId })), { env }).catch(() => views.map(() => null)) : undefined;
   const extras = { ...(read ? { summary: read[0] ?? null } : {}), ...(shadows ? { shadow: shadows[0] ?? null } : {}) };
   // The human list is a table (owner CLI review 2026-10-19); `--json` still prints the client's page unchanged.
   emit(result, { ...sinks, json, render: data => list ? renderQueueList(data as Awaited<ReturnType<QueueSubmitClient['listTargetQueue']>>, list.scopeId, list.limit, locale,

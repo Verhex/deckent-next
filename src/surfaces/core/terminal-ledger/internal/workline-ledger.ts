@@ -1,9 +1,10 @@
-import type { ObservedRun } from '#surfaces/core/recovery-text/index.js';
+import { isDamagedRun, type ObservedRun } from '#surfaces/core/recovery-text/index.js';
 import type { RunInspectionApplication, SurfacePublicationKind, RunView, WorkerObservationReport } from '#engine/index.js';
 import type { WorkerAttemptIdentity, WorkLedgerEntry } from './work-ledger.js';
 import type { ListApprovalPage, WorklineApproval } from './approval-watch.js';
 import type { StandingScope, SurfaceFollowEvent } from '#surfaces/core/terminal-kit/index.js';
 import { runViewToLedgerEntry, workerReportToLedgerEntries } from './work-ledger.js';
+import LIST from './run-list.json' with { type: 'json' };
 export interface WorklineSurfaceSnapshot { readonly scopeId: string; readonly denied: readonly SurfacePublicationKind[];
   readonly runs?: readonly RunView[]; readonly workers?: WorkerObservationReport; readonly approvals?: readonly WorklineApproval[]; readonly approvalsTruncated?: boolean;
 }
@@ -76,12 +77,34 @@ export async function loadUnfinishedRunViews(ports: WorklineLedgerPorts, also: r
 export async function loadDeliveryRunViews(ports: WorklineLedgerPorts, also: readonly string[] = []): Promise<readonly RunView[]> {
   if (!ports.readDeliveryRuns || !ports.listRunIds) return loadUnfinishedRunViews(ports, also);
   const ids = [...new Set([...await ports.listRunIds('unfinished'), ...also])];
-  return ids.length ? ports.readDeliveryRuns(ids) : [];
+  return ids.length ? readRecordedRuns(ports, ids) : [];
 }
-async function inspectRunViews(ports: WorklineLedgerPorts, ids: Iterable<string>): Promise<ObservedRun[]> {
+/** The recorded views in one call; with a damaged record among them each Run is read alone, so that only the damaged one is missing. */
+const readRecordedRuns = (ports: WorklineLedgerPorts, ids: readonly string[]): Promise<readonly RunView[]> =>
+  ports.readDeliveryRuns!(ids).catch((error: unknown) => { if (!isDamagedRun(error)) throw error; return inspectRunViews(ports, ids); });
+/**
+ * Reads the Runs of an open list part by part, in the list's order, and hands over each part (`null`: gone, or its record is `damaged`). A finished Run needs no answer only the
+ * service process has (why a Run stands), so a part's finished Runs come in one read where the host offers it; one found open again is inspected.
+ */
+export async function readRunViewParts(ports: WorklineLedgerPorts, ids: readonly string[], active: () => boolean,
+  show: (part: ReadonlyMap<string, ObservedRun | null>, damaged: ReadonlySet<string>) => void | Promise<void>, size: number = LIST.partRuns, open?: ReadonlySet<string>): Promise<void> {
+  const unfinished = open ?? new Set(ids.length ? await ports.listRunIds?.('unfinished') : []);
+  for (let from = 0; from < ids.length && active(); from += size) {
+    const part = ids.slice(from, from + size), finished = part.filter(id => !unfinished.has(id));
+    const read = new Map((ports.readDeliveryRuns && finished.length ? await readRecordedRuns(ports, finished) : []).filter(run => run.state?.kind === 'terminal').map(run => [run.runId, run as ObservedRun]));
+    const views = new Map<string, ObservedRun | null>(), damaged = new Set<string>();
+    for (const id of part) {
+      if (!active()) return;
+      views.set(id, read.get(id) ?? (await inspectRunViews(ports, [id], damaged))[0] ?? null);
+    }
+    if (active()) await show(views, damaged);
+  }
+}
+/** A damaged record keeps no other Run from being read; the lists name it (`damaged`). */
+async function inspectRunViews(ports: WorklineLedgerPorts, ids: Iterable<string>, damaged?: Set<string>): Promise<ObservedRun[]> {
   const views: ObservedRun[] = [];
   for (const runId of ids) {
-    const view = await (ports.inspectRunObservation ?? ports.inspectRun)(runId);
+    const view = await (ports.inspectRunObservation ?? ports.inspectRun)(runId).catch((error: unknown) => { if (!isDamagedRun(error)) throw error; damaged?.add(runId); return null; });
     if (view) views.push(view);
   }
   return views;
@@ -93,8 +116,10 @@ export async function loadLiveRunViews(ports: WorklineLedgerPorts, settled: Read
   if (!ports.listRunIds) return { views, settled: next };
   // The ids first: a listed Run outside the later `unfinished` read was already finished then, before it is inspected.
   const ids = await ports.listRunIds(), unfinished = new Set(await ports.listRunIds('unfinished'));
+  const held = new Map([...settled].filter(([runId]) => !unfinished.has(runId)));
+  await readRunViewParts(ports, ids.filter(runId => !held.has(runId)), () => true, part => { for (const [runId, view] of part) if (view) held.set(runId, view); }, LIST.partRuns, unfinished);
   for (const runId of ids) {
-    const view = (unfinished.has(runId) ? undefined : settled.get(runId)) ?? (await inspectRunViews(ports, [runId]))[0];
+    const view = held.get(runId);
     if (!view) continue;
     views.push(view); if (!unfinished.has(runId) && view.state.kind === 'terminal') next.set(runId, view);
   }

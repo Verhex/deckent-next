@@ -172,7 +172,7 @@ export async function assessPoolReadiness(root: string, context: AdminCommandCon
   } catch (error) {
     // I-S7: the admission names a pool whose ledger row does not exist yet: not set up (`deckent init pool`), not unreadable.
     if (isCodedError(error, 'RUN_POOL_REQUIRED')) return { status: 'missing' as const, code: 'RUN_POOL_REQUIRED', drift: null };
-    return { status: 'unavailable' as const, code: 'INVENTORY_UNAVAILABLE', drift: null };
+    return { status: 'unavailable' as const, code: isCodedError(error, 'RUN_STORE_CORRUPT') ? 'RUN_STORE_CORRUPT' : 'INVENTORY_UNAVAILABLE', drift: null };
   }
 }
 

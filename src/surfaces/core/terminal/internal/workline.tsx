@@ -316,8 +316,14 @@ export function WorklineApp(props: WorklineProps) {
     errorText, position: labels.work?.window.position ?? '{from}-{to}/{total}', known: props.knownSecrets, confirmTimeoutMs: props.delivery?.confirmTimeoutMs ?? 0, followMs: ledger?.workerHeartbeatMs ?? pollMs, redo: text => setDraft(last => ({ seq: (last?.seq ?? 0) + 1, entry: { text, pastes: [] } })) });
   const workNote = useRef({ active: activeDo, runs: completion.tracked, deliveries: deliveries.pending });
   workNote.current = { active: activeDo, runs: completion.tracked, deliveries: deliveries.pending };
-  const pushMode = useSurfacePushFeed(ledger?.followEvents, ledger?.scopeId ?? '', pollMs, step => {
+  // A changed Run's row says so when its event arrives, not after the snapshot the event asks for.
+  const followed = useMemo(() => { const follow = ledger?.followEvents, scopeId = ledger?.scopeId;
+    return follow && async function* (signal: AbortSignal) { for await (const event of follow(signal)) { if ('kind' in event && event.kind === 'run' && event.scopeId === scopeId) workRef.current?.observeRuns(event.id); yield event; } };
+  }, [ledger?.followEvents, ledger?.scopeId]);
+  const pushMode = useSurfacePushFeed(followed, ledger?.scopeId ?? '', pollMs, step => {
     if (step.status === 'ready' || step.status === 'gap' || step.status === 'applied' && step.event.kind === 'run') liveRef.current?.refreshMonitor();
+    // A follow that (re)started or skipped events cannot name what changed meanwhile.
+    if (step.status === 'ready' || step.status === 'gap') workRef.current?.observeRuns();
     if (step.status === 'denied' || step.status === 'not-initialized') setCompletionRefused(true);
     if (step.status === 'denied' || step.status === 'not-initialized') workRef.current?.observeWorkers([]);
     // A stopped follow leaves nothing to update: the window closes (its single summary line records the access refusal).
@@ -353,7 +359,7 @@ export function WorklineApp(props: WorklineProps) {
       workRef.current?.observeWorkers(workers);
     }
     if (snapshot.runs) {
-      workRef.current?.observeRuns();
+      workRef.current?.observeRuns(snapshot.runs);
       completion.observe(snapshot.runs);
       deliveries.settleElsewhere(snapshot.runs);
       if (watchRef.current.runs) liveRef.current?.setRuns(snapshot.runs.map((run, index) => liveRunEntry(run, `watch-run-${index}`)));

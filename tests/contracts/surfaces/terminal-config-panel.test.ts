@@ -2,7 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { approvalRequestSchema } from '#domain/index.js';
 import { ConfigApplication, configChangeApprovalFacts, parseConfigInput, sealApproval, type ConfigChangeOutcome, type ConfigWritePermission } from '#engine/index.js';
 import { CodedError, createHmacIntegrity } from '#platform/index.js';
@@ -77,6 +77,21 @@ describe('/config window port', () => {
     expect(general.children!.find(item => item.id === 'max_workers')!.blocked).toBeUndefined();
     expect(tree.scopes!.find(scope => scope.id === 'global')!.blocked?.reason).toContain('bu katmanda değiştirmenize izin vermiyor');
     expect(tree.scopes!.find(scope => scope.id === 'project')!.label).toContain('onay ister');
+  });
+  it('shows every key while the image list is still being read, that one closed with why; its choices come with the whole view, and a reader without a first view gets only that', async () => {
+    const { root, options } = await terminalRoot(), asked: string[] = [], held = Promise.withResolvers<void>();
+    const image = { ...FIELDS[4]!, key: 'execution.docker.imageId', value: 'sha256:a', source: 'project' }, base = context([allow(image.key, 'project')], []);
+    const app = { ...(base.configApplication!(root, options) as object), inspect: async () => ({ schemaVersion: 1, digest: null, layer: 'project', fields: [...FIELDS, image] }) };
+    const port = configPanelPort(root, { ...base, configApplication: () => app as never }, options, 'tr',
+      { list: async source => { asked.push(source); if (source === 'images') await held.promise; return [{ id: source, label: source, value: source }]; } });
+    const first: Awaited<ReturnType<typeof port.inspect>>[] = [], reading = port.inspect(view => { first.push(view); });
+    const field = (view: (typeof first)[number]) => view.fields.find(item => item.key === image.key)!;
+    await vi.waitFor(() => expect(first).toHaveLength(1)); expect(first[0]!.fields).toHaveLength(FIELDS.length + 1);
+    expect(field(first[0]!)).toMatchObject({ readOnly: 'Seçenekler okunuyor…', choices: [] }); expect(first[0]!.fields.find(item => item.key === 'terminal.scopeId')!.choices).toHaveLength(1);
+    held.resolve(); const whole = await reading;
+    expect(field(whole)).toMatchObject({ readOnly: null, choices: [{ value: 'images' }] }); expect(first).toHaveLength(1);
+    // Each source is asked once for both views.
+    expect(asked.sort()).toEqual(['images', 'scopes']); expect(field(await port.inspect()).choices).toHaveLength(1);
   });
   it('without the principal\'d write route every key is locked read-only; an unreadable policy shows no locks and says why', async () => {
     const { root, options } = await terminalRoot();
