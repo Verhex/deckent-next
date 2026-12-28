@@ -40,7 +40,11 @@ describe('hosted verification evidence', () => {
   });
 });
 
-const workflow = readFileSync(new URL('../../../.github/workflows/ci.yml', import.meta.url), 'utf8').replaceAll('\r\n', '\n');
+const written = readFileSync(new URL('../../../.github/workflows/ci.yml', import.meta.url), 'utf8').replaceAll('\r\n', '\n');
+// The one allowed exception, exactly: a checkout bounded to a minute, directly followed by the same checkout for its failure only. Every contract below
+// reads the workflow with each such pair put back to one plain checkout, so no other step and no whole job may borrow its condition or its quiet failure.
+const CHECKOUT_PAIR = /^( {6}- (?:if: (.+)\n {8})?uses: (actions\/checkout@.+)\n) {8}id: (\w+)\n {8}timeout-minutes: 1\n {8}continue-on-error: true\n( {8}with: .+\n) {6}- if: (?:\2 && )?steps\.\4\.outcome == 'failure'\n {8}uses: \3\n {8}timeout-minutes: 1\n\5/gmu;
+const workflow = written.replace(CHECKOUT_PAIR, '$1$5');
 const job = (name: string) => workflow.match(new RegExp(`^  ${name}:\\n(?:    .*\\n|\\n)*`, 'mu'))?.[0] ?? '';
 const verify = job('verify');
 
@@ -64,27 +68,19 @@ it('keeps both required checks and lint, and gates the shard matrix and all aggr
   expect(verify).toContain("MODE: '${{ needs.classify.outputs.mode }}'");
   const steps = verify.split('\n      - ').slice(2);
   expect(steps.at(-1)).toContain('run: node scripts/ci-aggregate.mjs .pack/shards');
-  for (const step of steps) expect(step).toMatch(/^if: needs\.classify\.outputs\.mode == 'full'(?: && steps\.checkout\.outcome == 'failure')?\n/u);
+  for (const step of steps) expect(step.startsWith("if: needs.classify.outputs.mode == 'full'\n")).toBe(true);
 });
 
 it('ends a silent git transfer on every job so checkout can try it again', () => {
   expect(workflow.slice(0, workflow.indexOf('\njobs:\n'))).toMatch(/^env:\n(?: {2}.*\n)* {2}GIT_HTTP_LOW_SPEED_LIMIT: '1000'\n {2}GIT_HTTP_LOW_SPEED_TIME: '30'$/mu);
 });
 
-it('ends every checkout after a minute and runs it exactly once more, with the same inputs; no other step of a required job may fail quietly', () => {
-  const steps = (name: string) => job(name).split('\n      - ').slice(1), isCheckout = (step: string) => step.includes('uses: actions/checkout@');
-  const inputs = (step: string) => step.match(/^ {8}with: (.*)$/mu)?.[1];
-  for (const [name, count] of [['classify', 1], ['prepare', 1], ['lint', 1], ['tests', 1], ['journey', 1], ['desktop', 2], ['weights', 1], ['verify', 1]] as const) {
-    const checkouts = steps(name).filter(isCheckout); expect(checkouts, name).toHaveLength(2 * count);
-    for (let index = 0; index < checkouts.length; index += 2) {
-      const first = checkouts[index]!, again = checkouts[index + 1]!, id = first.match(/^ {8}id: (\w+)$/mu)?.[1];
-      expect(first, name).toMatch(/^ {8}timeout-minutes: 1\n {8}continue-on-error: true$/mu); expect(again, name).toMatch(/^ {8}timeout-minutes: 1$/mu);
-      expect(again.split('\n')[0], name).toContain(`steps.${id}.outcome == 'failure'`); expect(again, name).not.toContain('continue-on-error');
-      expect(inputs(again), name).toBe(inputs(first)); expect(steps(name).indexOf(again), name).toBe(steps(name).indexOf(first) + 1);
-    }
-  }
-  expect(workflow.match(/uses: actions\/checkout@/gu)).toHaveLength(18);
-  for (const name of ['classify', 'prepare', 'lint', 'tests', 'journey', 'verify']) for (const step of steps(name).filter(text => !isCheckout(text))) expect(step, name).not.toContain('continue-on-error');
+it('ends every checkout after a minute and runs it exactly once more, with the same inputs; nothing else may fail quietly or wait for a failure', () => {
+  expect(written.match(CHECKOUT_PAIR)).toHaveLength(9); expect(written.match(/uses: actions\/checkout@/gu)).toHaveLength(18); expect(workflow.match(/uses: actions\/checkout@/gu)).toHaveLength(9);
+  expect(written).toContain("if: needs.classify.outputs.mode == 'full' && steps.checkout.outcome == 'failure'\n");
+  expect(workflow).not.toMatch(/\.outcome\b|\.conclusion\b|failure\(\)/u);
+  // The drift report of the weights job, which is no required check.
+  expect(workflow.match(/continue-on-error/gu)).toHaveLength(1); expect(job('weights')).toContain('continue-on-error: true');
 });
 
 it('checks out one commit where no history is read and requires the history case in lint, which keeps the full history', () => {
@@ -92,7 +88,7 @@ it('checks out one commit where no history is read and requires the history case
   expect(job('tests')).toContain('DECKENT_TEST_GIT_HISTORY: delegated\n');
   expect(job('lint')).toContain('with: { persist-credentials: false, fetch-depth: 0 }');
   expect(job('lint')).toContain('run: npx vitest run --configLoader runner tests/contracts/tooling/hardcode-ratchet.test.ts\n        env: { DECKENT_TEST_GIT_HISTORY: required }');
-  for (const step of job('lint').split('\n      - ').slice(1).filter(text => !text.includes('uses: actions/checkout@'))) expect(step).not.toMatch(/continue-on-error|^(?: {8})?if:/mu);
+  expect(job('lint')).not.toMatch(/continue-on-error|^ {6}(?:- | {2})if:/mu);
   expect(workflow.match(/DECKENT_TEST_GIT_HISTORY/gu)).toHaveLength(2);
 });
 

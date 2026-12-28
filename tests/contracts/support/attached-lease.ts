@@ -9,9 +9,8 @@ import { snapshotBytes } from './rebind-history.js';
 interface AttachedLease { readonly f: { readonly a: string; readonly b: string; readonly options: { env: Record<string, string> } };
   readonly target: { readonly store: ReturnType<typeof configuredAttachmentStore>; readonly app: ProjectAttachmentApplication };
   readonly attached: Awaited<ReturnType<ProjectAttachmentApplication['apply']>>; readonly sourceProfile: ReturnType<typeof configuredModelProfiles>[number] }
-/** The attached project's lease: detached, given back, revoked and given back under a fresh preview only. */
-export async function exerciseAttachedLease({ f, target, attached, sourceProfile }: AttachedLease) {
-  const sourceState = await snapshotBytes(f.a);
+/** The attached project's lease: detached, given back, revoked and given back under a fresh preview only. `sourceState`: the source's first image, taken before any of the steps. */
+export async function exerciseAttachedLease({ f, target, attached, sourceProfile }: AttachedLease, sourceState: Awaited<ReturnType<typeof snapshotBytes>>) {
   await target.app.detach(attached.attachment.projectId);
   expect((await target.store.registration())?.entries[0]?.modelLease?.state).toBe('revoked');
   const restoreApp = await configuredProjectAttachment(f.b, f.options), restorePlan = await restoreApp.preview('target');

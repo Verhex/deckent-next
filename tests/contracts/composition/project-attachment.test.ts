@@ -141,9 +141,8 @@ type AttachedLifecycle = { f: AttachmentFixture; target: Awaited<ReturnType<Atta
   attached: Awaited<ReturnType<ProjectAttachmentApplication['apply']>>; original: Awaited<ReturnType<typeof loadConfiguredInstallationIdentity>>;
   leasedContext: Awaited<ReturnType<typeof loadConfiguredScopeContext>>; sourceProfile: ReturnType<typeof configuredModelProfiles>[number];
   sourcePath: string; sourceBytes: Buffer; installationId: string | null };
-/** The attached project's real backup, move and restore, from the registration row's end state. */
-async function exerciseAttachedBackup(input: AttachedLifecycle) {
-  const { f, original, leasedContext, sourcePath, sourceBytes } = input;
+/** The attached project's real backup, move and restore, from the registration row's end state. Returns the source's first image: every later step compares with that one. */
+async function exerciseAttachedBackup({ f, original, leasedContext, sourcePath, sourceBytes }: AttachedLifecycle) {
   const sourceBackup = join(f.root, 'source-backup');
   await executeConfiguredBackup(f.a, { schemaVersion: 1, action: 'create', scopeId: 'source', set: sourceBackup }, 'fixture-source-passphrase', f.options);
   await executeConfiguredBackup(f.a, { schemaVersion: 1, action: 'verify', scopeId: 'source', set: sourceBackup }, 'fixture-source-passphrase', f.options);
@@ -175,10 +174,11 @@ async function exerciseAttachedBackup(input: AttachedLifecycle) {
   await expect(loadConfiguredInstallationIdentity(f.b, f.options)).rejects.toBeDefined();
   await expect(readFile(sourceIdentity)).rejects.toMatchObject({ code: 'ENOENT' });
   await rename(`${sourceIdentity}.held`, sourceIdentity); expect(await readFile(sourceIdentity)).toEqual(bytes);
+  return sourceState;
 }
 /** Then its removal and the recovery from the removal's own backup, until nothing of it is registered. */
-async function exerciseAttachedRemoval({ f, target, attached, original, installationId }: AttachedLifecycle) {
-  const sourceState = await snapshotBytes(f.a), passphrase = BACKUP_PASSPHRASE, all = { schemaVersion: 2, tier: 'all', force: false, disableUnit: false } as const;
+async function exerciseAttachedRemoval({ f, target, attached, original, installationId }: AttachedLifecycle, sourceState: Awaited<ReturnType<typeof snapshotBytes>>) {
+  const passphrase = BACKUP_PASSPHRASE, all = { schemaVersion: 2, tier: 'all', force: false, disableUnit: false } as const;
   let removal = await previewConfiguredUninstall(f.b, all, f.options);
   expect(removal.blockers).toEqual([]); personEffectWitness.allowed = true;
   await expect(applyConfiguredUninstall(f.b, { schemaVersion: 2, commandId: 'interrupt-before-backup', planDigest: removal.planDigest }, {
@@ -585,12 +585,12 @@ describe.skipIf(process.platform !== 'linux')('shared installation / isolated pr
   });
   // One attached installation goes through the steps in order: as one case they took 12.4 to 20.4 s on hosted runners, and over 30 s on a slow one.
   describe('the attached installation', () => {
-    let state: AttachedLifecycle | undefined; const kept: string[] = []; afterAll(async () => { await Promise.all(kept.map(root => rm(root, { recursive: true, force: true }))); });
+    let state: AttachedLifecycle | undefined, sourceState: Awaited<ReturnType<typeof snapshotBytes>>; const kept: string[] = []; afterAll(async () => { await Promise.all(kept.map(root => rm(root, { recursive: true, force: true }))); });
     const step = orderedSteps('attached installation', () => { if (state) personAtTerminal(state.leasedContext.config); }); // the reset after each case takes it away
     step('is attached, leased and then revoked', async () => { state = await revokedLeaseAttachment(); kept.push(...roots.splice(0)); });
-    step('backs up, moves and restores without touching the source or its identity, and never through a clone', async () => { await exerciseAttachedBackup(state!); });
-    step('is detached and given back only under a fresh preview', async () => { await exerciseAttachedLease(state!); });
-    step('is uninstalled and recovered from its own backup without touching the source or its identity', async () => { await exerciseAttachedRemoval(state!); });
+    step('backs up, moves and restores without touching the source or its identity, and never through a clone', async () => { sourceState = await exerciseAttachedBackup(state!); });
+    step('is detached and given back only under a fresh preview', async () => { await exerciseAttachedLease(state!, sourceState); });
+    step('is uninstalled and recovered from its own backup without touching the source or its identity', async () => { await exerciseAttachedRemoval(state!, sourceState); });
   });
   it('recovers a pending reservation with the same command and rejects scope, principal, drift, symlink and concurrent attachment', async () => {
     const f = await fixture(), target = await f.make(f.b, true), preview = await target.app.preview('target'), commandId = randomUUID();
