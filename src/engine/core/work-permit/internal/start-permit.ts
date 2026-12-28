@@ -65,6 +65,11 @@ export function loadStartPermit(audit: Pick<AuditApplication, 'load'>, scopeId: 
   if (subject.kind !== 'work-permit-granted' || subject.permitId !== permitId || event.principal.issuer !== subject.grantedBy.issuer || event.principal.subject !== subject.grantedBy.subject) throw new AuditError('AUDIT_INTEGRITY');
   return Object.freeze({ ...subject, scopeId, digest: sha256(encodeCommandProjection('standing-permit:1', { scopeId, subject })) });
 }
+/** The check a job's workers may run: only what its own limit names, and not after it was taken back. */
+export function startPermitCheck(audit: Pick<AuditApplication, 'load'>, scopeId: string, permitId: string): StartPermit['check'] | null {
+  const permit = loadStartPermit(audit, scopeId, permitId);
+  return permit?.check && !startPermitWithdrawn(audit, permit) ? permit.check : null;
+}
 /** Grants of a scope are numbered from 1 without gaps, so the newest is found with a few keyed reads and only it can ever apply. */
 function newest(audit: Pick<AuditApplication, 'load'>, scopeId: string): Readonly<{ ordinal: number; permit: StartPermit | null }> {
   const at = (ordinal: number) => loadStartPermit(audit, scopeId, permitIdAt(scopeId, ordinal));
@@ -105,12 +110,12 @@ function endOfDay(day: string, timeZone: string): number | null {
   return last;
 }
 /** The full terms of what a person asked for, from the installation as it is now. Delivery terms come only on request and only from the job permit setting. */
-export function composeStartPermitTerms(ask: StartPermitAsk, now: Readonly<{ epoch: string; known?: KnownSecretSnapshot | undefined; registry?: WorkClassRegistry | undefined; setting: WorkPermitSetting | undefined; targetRef: string | null; reattempts: number; locale?: Locale }>): StartPermitTerms {
+export function composeStartPermitTerms(ask: StartPermitAsk, now: Readonly<{ epoch: string; known?: KnownSecretSnapshot | undefined; registry?: WorkClassRegistry | undefined; setting: WorkPermitSetting | undefined; targetRef: string | null; reattempts: number; check?: StartPermitTerms['check']; locale?: Locale }>): StartPermitTerms {
   const { until, delivery, paths, ...asked } = ask, folders = paths.map(path => drawnFolder(path, now.known)); let endsAt: number | null;
   try { endsAt = endOfDay(until, ask.timeZone); } catch { throw refuse('time-zone', now.locale); }
   if (endsAt === null) throw refuse('end', now.locale);
   if (!folders.length || folders.includes(null)) throw refuse('folders', now.locale);
-  const terms = { ...asked, epoch: now.epoch, folders: { matcher: 1 as const, paths: [...new Set(folders as string[])].sort() }, registryDigest: workClassRegistryDigest(now.registry), endsAt };
+  const terms = { ...asked, epoch: now.epoch, folders: { matcher: 1 as const, paths: [...new Set(folders as string[])].sort() }, registryDigest: workClassRegistryDigest(now.registry), endsAt, ...(now.check ? { check: now.check } : {}) };
   if (!delivery) return terms;
   const added = new Set(now.setting?.alwaysAskPaths ?? []).size, size = permitLimits(), workClasses = permitWorkClasses(now.setting).filter(id => ask.workClasses.includes(id));
   if (!size || !now.targetRef || !workClasses.length) throw refuse('delivery', now.locale);

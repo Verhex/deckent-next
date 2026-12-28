@@ -10,7 +10,8 @@ import { projectEditArea, WORKSPACE_EDIT_TOOL_SPECS, RUN_SHELL_TOOL_SPEC,
   sealedRootEntryRefused, sandboxWriteSetRoot, readTerminalShellConfig,
   keepFullPreview, dropFullPreview, LocalOsSessionAuthority, openSqliteAgentTurnStore, openSqliteApprovalStore, openLocalIntegrityAuthority, type NativeCliWorkerPorts } from '#adapters/index.js';
 import { chatTurnApprovalPreview, describeAgentCall, createAgentCallApprovals, createAgentCallDecisions, createAgentFileEdits, createAgentShell } from '#composition/core/agent-turn/index.js';
-import { recheckNativeWorkerUse, type StandingJobStart } from '#composition/core/runs/index.js';
+import { recheckNativeWorkerUse } from '#composition/core/runs/index.js';
+import type { UnattendedWork } from './worker-check.js';
 import { relative } from 'node:path';
 import { agentWorkspaceDeny, createWorkspaceScope } from '#adapters/index.js';
 
@@ -25,13 +26,11 @@ async function cancellableRead<T>(signal: AbortSignal, read: () => Promise<T>): 
 }
 
 type OpenTools = NativeCliWorkerPorts['openTools'];
-/** The model reads this; like every tool answer it is not a catalog text. */
-const UNATTENDED = 'this job runs without asking a person, and this call is not allowed; nothing ran. Do not repeat it: go on with the allowed tools and report what you could not do';
 /** The K1 coordinator owns proposals and durable settlement. The model CLI never receives this workspace. */
 export async function openConfiguredNativeWorkerTools(root: string, request: Parameters<OpenTools>[0], binding: Parameters<OpenTools>[1],
   signal: AbortSignal, resources: Parameters<OpenTools>[3], options: ConfigLoadOptions, plan: import('#domain/index.js').RunExecutionSnapshot['workerMode'] | null = null,
   onRefusalAuditLoss?: (loss: 'refusal-audit-loss') => void, restarted = false,
-  start: StandingJobStart = null): Promise<ToolSessionPort> {
+  unattended: UnattendedWork | null = null): Promise<ToolSessionPort> {
   const { scopeId, generation, runId, taskId, attemptId } = request.identity, turnId = sha256(JSON.stringify(request.identity));
   const { current, context, person, env, known, workspace, inputs, authority, selfSource, writeFloor, sandbox, sandboxes } = await nativeWorkerToolFloor(root, request, binding, resources, options);
   const clock = new SystemTrustedClock();
@@ -47,7 +46,7 @@ export async function openConfiguredNativeWorkerTools(root: string, request: Par
     channel: { signal, emit() {}, async drained() { return false; }, room: () => context.config.service.responseMaxBytes }, scratch: null, sandboxes, profile: current.profile,
     globalStateRoots: agentGlobalStateRoots([env, process.env]), productState: agentProductStateDeny(request.workspace, context.layout, env), authority,
     selfSource, writeFloor, writeSetRoot: () => sandboxWriteSetRoot(request.workspace, context.layout, env), sealed: sealedRootEntryRefused(request.workspace, sandbox.hardFloor) });
-  const tools = [...workspace.specs, ...WORKSPACE_EDIT_TOOL_SPECS, RUN_SHELL_TOOL_SPEC], describe = describeAgentCall;
+  const tools = [...workspace.specs, ...WORKSPACE_EDIT_TOOL_SPECS, RUN_SHELL_TOOL_SPEC, ...(unattended?.check ? [unattended.check.spec] : [])], describe = describeAgentCall;
   const approvals = createAgentCallApprovals({ context, clock, scopeId, turnId, describe });
   const decisions = createAgentCallDecisions({ context, clock, scopeId, turnId, edits: () => edits, shell, approvals, fetch: null, person, requireFreshApproval: restarted, origin: { kind: 'run', ceiling: plan }, attempt: { runId, taskId, attemptId, generation } });
   const store = await openSqliteAgentTurnStore(await context.path(), context.config.storage.sqlite, 'forbid');
@@ -55,15 +54,15 @@ export async function openConfiguredNativeWorkerTools(root: string, request: Par
   let failure: 'approval-expired' | null = null;
   let expiry: WorkerApprovalExpiry | undefined;
   // Nobody watches a job that started without asking: a call that would ask is refused at once. One a person restarted has that person again.
-  const unattended = start !== null && !restarted;
+  const check = unattended?.check, checks = (tool: { readonly name: string }) => check?.spec.name === tool.name;
   const ports: AgentTurnPorts = {
     async invokeRound() { throw ErrorRegistry.createError('NATIVE_AGENT_BRIDGE_UNAVAILABLE'); },
     async invokeAgent(input) { lifetime.ready(input.session); await lifetime.finished;
       return { status: 'responded', content: '', reasoning: '', toolCalls: [], finish: 'stop', usage: null }; },
-    authorize: (tool, args, call) => decisions.authorize(tool, args, call),
+    authorize: (tool, args, call) => checks(tool) ? check!.authorize() : decisions.authorize(tool, args, call),
     refusal: decisions.coordinatorRefusal,
     prepare: async (tool, args) => tool.toolClass === 'shell' || tool.toolClass === 'edit' ? decisions.prepare(tool, args) : Promise.resolve({ ok: true }), describe,
-    ...(unattended ? { unattended: UNATTENDED } : { async requestApproval(input, callSignal) {
+    ...(unattended && !restarted ? { unattended: unattended.refusal } : { async requestApproval(input, callSignal) {
       if (callSignal.aborted) return 'cancelled';
       const journal = openSqliteApprovalStore(await context.path(), context.config.storage.sqlite);
       let kept: string | null = null;
@@ -109,6 +108,7 @@ export async function openConfiguredNativeWorkerTools(root: string, request: Par
           reason => decisions.observeCall(tool, args, { ...execution, callId }, { basis: 'workspace-read-guard', reason, role: 'workspace-path', operationClass: 'read' }));
         return agentToolResult({ ...result, text: redactForRecord(result.text, known) }, result);
       });
+      if (checks(tool)) { await recheck(); return check!.run(args, context.config.approvals.requestTtlMs, callSignal); }
       if (tool.toolClass !== 'edit' && tool.toolClass !== 'shell') throw ErrorRegistry.createError('NATIVE_AGENT_BRIDGE_UNAVAILABLE');
       await recheck();
       const result = await decisions.execute(tool, args, execution, callId, (gate, authority, writes, track) => tool.toolClass === 'edit'

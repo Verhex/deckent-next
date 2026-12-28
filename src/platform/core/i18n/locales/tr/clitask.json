@@ -168,6 +168,7 @@
   "cli.permit.draw.counts": "İş sayısı: toplam {total}, günde {day}, aynı anda {once}, iş başına {tasks} parça",
   "cli.permit.draw.until": "Bitiş: {until} ({zone}); gün bu saat dilimine göre sayılır",
   "cli.permit.draw.folders": "Klasörler. Yalnız bütün parçaları bunların içinde kalan iş sorulmadan başlar; başka bir yer yazan iş sorulur:",
+  "cli.permit.draw.check": "İşçinin kendi başına, Docker içinde ağsız, değişikliklerinin kopyasında koşabileceği denetim: {id} (sürüm {version}): {command}",
   "cli.permit.draw.delivery": "{target} dalına küçük teslimler, yalnız terminaliniz açıkken dahildir: sınıflar {classes}, parça başına en çok {files} dosya, {lines} satır ve {bytes}. Çakışmada yeniden deneme: en çok {reattempts}. Yukarıdaki klasörlerin dışında dosya değiştiren parça size sorulur.",
   "cli.permit.draw.noDelivery": "Teslimler dahil değildir: her teslim yine size sorulur.",
   "cli.permit.draw.rest": "Politikanın reddettiği yine reddedilir, sınırın dışında kalan her şey eskisi gibi sorulur. `deckent permit withdraw` istediğiniz an sona erdirir.",

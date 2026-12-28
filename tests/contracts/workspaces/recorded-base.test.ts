@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import { createHash } from 'node:crypto';
-import { GitWorkspaceBroker, fingerprintGitSource } from '#adapters/index.js';
+import { GitWorkspaceBroker, fingerprintGitSource, withAttemptCopy } from '#adapters/index.js';
 
 const exec = promisify(execFile); const roots: string[] = [];
 afterEach(async () => { await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
@@ -90,4 +90,16 @@ it.skipIf(process.platform === 'win32').each(['inner-hash', 'base-binding', 'non
   record.fingerprint = createHash('sha256').update(JSON.stringify({ request: record.request, sourceBase: record.sourceBase, options: f.options })).digest('hex');
   await writeFile(recordPath, JSON.stringify(record), { mode: 0o600 });
   await expect(f.broker.openRecorded(f.identity)).rejects.toThrow('WORKSPACE_IDENTITY_CONFLICT');
+});
+
+it.skipIf(process.platform === 'win32')('requires POSIX private Git custody: the copy a check reads is the whole delivery tree, hidden paths included, and leaves the worker nothing', async () => {
+  const f = await fixture(); await writeFile(join(f.source, 'AGENTS.md'), 'rules'); await writeFile(join(f.source, 'gone'), 'old'); await writeFile(join(f.source, '.gitignore'), 'made\n'); await f.git('add', '.'); await f.git('commit', '-m', 'more');
+  const lease = await f.broker.allocate({ schemaVersion: 1, identity: f.identity, baseCommit: await f.git('rev-parse', 'HEAD') }, ['/AGENTS.md']);
+  await writeFile(join(lease.workspace, 'tracked'), 'changed'); await writeFile(join(lease.workspace, 'new'), 'new'); await rm(join(lease.workspace, 'gone'));
+  const limits = { maxEntries: 1000, maxDepth: 8, maxPathBytes: 1024, maxBytes: 1_048_576 }, look = (hidden: readonly string[] | null) => withAttemptCopy(f.identity, f.options, limits, hidden, async copy => {
+    const status = (await exec('/usr/bin/git', ['-C', copy.workspace, 'status', '--porcelain'])).stdout; await writeFile(join(copy.workspace, 'tracked'), 'by the check');
+    return { status, rules: await readFile(join(copy.workspace, 'AGENTS.md'), 'utf8').catch(() => null), changed: copy.changed, path: copy.workspace }; });
+  const seen = await look(['/AGENTS.md']); expect(seen).toMatchObject({ status: 'D  gone\nA  new\nM  tracked\n', rules: 'rules', changed: 3 });
+  expect(await readFile(join(lease.workspace, 'tracked'), 'utf8')).toBe('changed'); await expect(readFile(join(seen.path, 'tracked'))).rejects.toMatchObject({ code: 'ENOENT' });
+  await expect(withAttemptCopy(f.identity, f.options, limits, ['/AGENTS.md'], async copy => { throw new Error(copy.workspace); })).rejects.toThrow('checks'); expect(await f.broker.release({ schemaVersion: 1, identity: f.identity, baseCommit: lease.baseCommit })).toBe('removed');
 });

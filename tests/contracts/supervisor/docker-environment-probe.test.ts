@@ -73,6 +73,19 @@ it('runs a registry probe with the worker floor and without the workspace or the
   d.state.signal = false; d.state.exit = 125; await expect(supervisor.probe(request(r.workspace), ['node', '--version'], 5000)).rejects.toMatchObject({ code: 'SUPERVISOR_CONTROL_FAILED' });
 });
 
+it('a worker check reads its tree without being able to change it, and only an exit of its own container is an answer', async () => {
+  const r = await roots2(), d = fakeDaemon(), run = (input = request(r.workspace)) => supervisorOn(r, d.runner).check(input, 5000);
+  expect(await run()).toMatchObject({ kind: 'exited', exitCode: 0 }); await run();
+  const [first, second] = d.calls.filter(call => call[0] === 'run'), name = (call: readonly string[]) => call[call.indexOf('--name') + 1]!;
+  for (const flag of ['none', '--read-only', 'no-new-privileges', '1000:1000', `type=bind,src=${r.workspace},dst=/workspace,readonly`, `type=bind,src=${r.deps},dst=/deps,readonly`]) expect(first).toContain(flag);
+  expect(name(first!)).toMatch(/^deckent-env-[a-f0-9]{64}$/); expect(name(first!)).not.toBe(name(second!)); expect(first!.join(' ')).toContain('deckent.preflight.root='); expect(d.containers.size).toBe(0);
+  d.state.exit = 1; expect(await run()).toMatchObject({ kind: 'exited', exitCode: 1 });
+  d.state.exit = 125; expect(await run()).toMatchObject({ kind: 'none', reason: 'docker' });
+  d.state.exit = 0; d.state.deadline = true; expect(await run()).toMatchObject({ kind: 'none', reason: 'deadline' }); d.state.deadline = false;
+  d.state.rmLeaves = true; expect(await run()).toMatchObject({ kind: 'none', reason: 'docker' });
+  await expect(run(request(r.deps))).rejects.toMatchObject({ code: 'SUPERVISOR_WORKSPACE_INVALID' });
+});
+
 it('REVISE 2691: cleanup that cannot be proven is uncertain, never met/unmet: deadline + rm error, met + rm error, rm that leaves it, unknown inspect', async () => {
   const r = await roots2();
   for (const failure of [{ deadline: true, rmFails: true }, { rmFails: true }, { exit: 1, rmLeaves: true }, { inspectFails: true }]) {

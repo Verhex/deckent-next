@@ -5,6 +5,7 @@ import { assertAuthorityWitness, assertStartPermitDrawable, authorizeApproval, c
 import { ErrorRegistry, getConfigKnownSecrets, resolveLocale, type ConfigLoadOptions } from '#platform/index.js';
 import { queryFailure } from '#composition/core/query-errors/index.js';
 import { loadConfiguredScopeContext, withScopeAudit } from '#composition/core/scoped-request/index.js';
+import { configuredWorkerCheck } from './worker-check.js';
 import { workPermitRegistry, workPermitSetting, workPermitTargetRef } from './work-permit.js';
 
 type Context = Awaited<ReturnType<typeof loadConfiguredScopeContext>>;
@@ -13,7 +14,7 @@ const enabled = (c: Context) => c.config.approvals.startPermit?.enabled === true
 async function drawing(c: Context, scopeId: string, ask: StartPermitAsk) {
   authorizeApproval(c.document, 'inspect', scopeId, 'standing-permit', c.principal);
   const { execution } = c.config, registry = workPermitRegistry(c.config), locale = resolveLocale(undefined, {}, c.config.language);
-  const terms = composeStartPermitTerms(ask, { epoch: (await localPermitEpoch(c.layout, true))!, known: getConfigKnownSecrets(c.config), registry, setting: workPermitSetting(execution), targetRef: workPermitTargetRef(execution), reattempts: c.config.targetQueue.reattempts, locale });
+  const check = configuredWorkerCheck(c.config)?.sealed, terms = composeStartPermitTerms(ask, { ...(check ? { check } : {}), epoch: (await localPermitEpoch(c.layout, true))!, known: getConfigKnownSecrets(c.config), registry, setting: workPermitSetting(execution), targetRef: workPermitTargetRef(execution), reattempts: c.config.targetQueue.reattempts, locale });
   return { scopeId, principal: c.principal, policyRevision: c.document.revision, atMs: Date.now(), terms, enabled: enabled(c), policy: c.document, registry, locale };
 }
 /** What the installation would seal for this request; refuses whatever the drawing itself would refuse. Writes no permit; the installation's first permit epoch is made here, because the terms name it. */
@@ -34,10 +35,8 @@ export async function drawConfiguredStartPermit(root: string, input: Readonly<{ 
     await withScopeAudit(c, audit => { drawStartPermit(audit, draw); });
   } catch (error) { throw queryFailure(error); }
 }
-/** The limit's decision the job started on; null = its worker's calls ask a person. */
-export type StandingJobStart = StandingDecision | null;
 /** The limit a job started inside, for its worker's tools. An unreadable record is null: the worker's calls then ask, as for any job. */
-export async function loadConfiguredStandingStart(root: string, run: Pick<RunSnapshot, 'identity' | 'authority'>, options: ConfigLoadOptions): Promise<StandingJobStart> {
+export async function loadConfiguredStandingStart(root: string, run: Pick<RunSnapshot, 'identity' | 'authority'>, options: ConfigLoadOptions): Promise<StandingDecision | null> {
   if (!run.authority?.approval) return null;
   try {
     const c = await loadConfiguredScopeContext(root, run.identity.scopeId, options, 'read'), approvals = openReadOnlyApprovalStore(await c.path(), c.config.storage.sqlite);

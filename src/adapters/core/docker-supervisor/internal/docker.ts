@@ -1,7 +1,7 @@
 import { collectDockerOutputFiles } from './output-files.js';
 import { sampleDockerResources } from './resources.js';
 import { captureDockerProfile, readDockerProfile, dockerEndpointSchema, DOCKER_WORKER_NETWORK } from './profile.js';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { lstat, realpath, stat } from 'node:fs/promises';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { workerIncarnationSchema, containerEvidenceSchema, SupervisorError, sandboxInterruptCause, type SandboxRequest, type SandboxResult, type ExecutionSupervisor, type SupervisorLaunchHooks } from '#engine/index.js';
@@ -161,14 +161,18 @@ export class DockerSupervisor implements ExecutionSupervisor {
     if (await this.inspect(containerId, digest) !== null) throw new SupervisorError('SUPERVISOR_RELEASE_UNCONFIRMED');
     return 'removed';
   }
-  async execute(input: SandboxRequest, signal?: AbortSignal, hooks?: SupervisorLaunchHooks): Promise<SandboxResult> {
-    const { request, digest, handle } = this.identity(input);
-    if (signal?.aborted) throw new SupervisorError('SUPERVISOR_CANCELLED');
+  private async workspace(request: SandboxRequest): Promise<string> {
     const root = resolve(this.options.workspaceRoot); const workspace = resolve(request.workspace); const path = relative(root, workspace);
     if (!isAbsolute(request.workspace) || !path || path === '..' || path.startsWith('..' + sep) || workspace.includes(',') ||
       await realpath(root) !== root || await realpath(workspace) !== workspace || !(await stat(workspace)).isDirectory()) {
       throw new SupervisorError('SUPERVISOR_WORKSPACE_INVALID');
     }
+    return workspace;
+  }
+  async execute(input: SandboxRequest, signal?: AbortSignal, hooks?: SupervisorLaunchHooks): Promise<SandboxResult> {
+    const { request, digest, handle } = this.identity(input);
+    if (signal?.aborted) throw new SupervisorError('SUPERVISOR_CANCELLED');
+    const root = resolve(this.options.workspaceRoot), workspace = await this.workspace(request);
     const previous = await this.inspect(handle, digest);
     if (previous) return this.result(handle, previous);
     const o = this.options;
@@ -270,6 +274,31 @@ export class DockerSupervisor implements ExecutionSupervisor {
     try { await this.command(['inspect', '--format', '{{.Id}}', ref], this.options.controlTimeoutMs); return false; }
     catch (error) { return error instanceof DockerCommandFailure && error.stderr.toLowerCase().includes('no such object: ' + ref.toLowerCase()); }
   }
+  /** One container that is always removed again, on the worker's floor without network or connection; `workspace` = a tree it may only read. */
+  private async disposable(name: string, digest: string, argv: readonly string[], workspace?: string): Promise<string[]> {
+    const o = this.options, mounts = workspace === undefined ? [] : ['--mount', `type=bind,src=${workspace},dst=/workspace,readonly`];
+    for (const mount of o.readOnlyMounts ?? []) { await assertReadOnlyMountSource(mount.source, [resolve(o.workspaceRoot)]); mounts.push('--mount', `type=bind,src=${mount.source},dst=${mount.target},readonly`); }
+    return ['run', '--name', name, '--label', 'deckent.preflight=' + digest, '--label', 'deckent.preflight.root=' + this.probeRoot(), '--network', DOCKER_WORKER_NETWORK, ...this.floor(), '--tmpfs', `/tmp:rw,noexec,nosuid,nodev,size=${o.tmpBytes}`,
+      ...mounts, ...dockerNodeHeapEnvironment(o.memoryBytes), '--workdir', workspace === undefined ? '/tmp' : '/workspace', '--entrypoint', argv[0]!, o.imageId, ...argv.slice(1)];
+  }
+  /** One run of the request's argv on a tree it cannot change, with its output. Only an exit the container itself gave is an answer; a stop, too much
+   * output, a daemon failure or a container not proven gone is `none`. A container left by a crash is removed by the same sweep as a probe's. */
+  async check(input: SandboxRequest, timeoutMs: number, signal?: AbortSignal): Promise<Readonly<{ stdout: string; stderr: string } & ({ kind: 'exited'; exitCode: number } | { kind: 'none'; reason: 'deadline' | 'output' | 'docker' })>> {
+    const { request, digest } = this.identity(input), name = 'deckent-env-' + createHash('sha256').update(randomUUID()).digest('hex');
+    const args = await this.disposable(name, digest, request.argv, await this.workspace(request));
+    let stdout = '', stderr = '', answer: { kind: 'exited'; exitCode: number } | { kind: 'none'; reason: 'deadline' | 'output' | 'docker' } = { kind: 'none', reason: 'docker' };
+    try { ({ stdout, stderr } = await this.command(args, timeoutMs, signal)); answer = { kind: 'exited', exitCode: 0 }; }
+    catch (error) {
+      if (error instanceof DockerCommandFailure) {
+        ({ stdout, stderr } = error);
+        if (error.stop === 'deadline') answer = { kind: 'none', reason: 'deadline' };
+        else if (error.code !== null && error.code !== DOCKER_RUN_DAEMON_FAILURE) answer = { kind: 'exited', exitCode: error.code };
+        else if (error.code === null && error.stop === null && stdout.length + stderr.length > 0) answer = { kind: 'none', reason: 'output' };
+      }
+    }
+    if (!await this.gone(name)) answer = { kind: 'none', reason: 'docker' };
+    return Object.freeze({ ...answer, stdout, stderr });
+  }
   /** PRE-7: one environment probe on the worker's floor (same image, user, `--network none`, sandbox flags, tmpfs, Node heap environment and
    * re-checked read-only dependency binds), without the workspace and never the connection: no credential, no model. `argv` comes only from
    * an adapter's probe-kind registry. Exit 0 = met, any other exit = unmet, stopped by its own `timeoutMs` = `timed-out` (no answer: E1,
@@ -277,14 +306,12 @@ export class DockerSupervisor implements ExecutionSupervisor {
    * removed first; whenever removal cannot be proven the answer is `uncertain` with the container name and no new container is started.
    * A daemon refusal (exit 125) or an unclassified failure with the container proven gone stays a control failure (transient). */
   async probe(input: SandboxRequest, argv: readonly string[], timeoutMs: number, signal?: AbortSignal): Promise<'met' | 'unmet' | 'timed-out' | Readonly<{ uncertain: string }>> {
-    const { digest } = this.identity(input), o = this.options, { name, root } = this.probeIdentity(input, argv), mounts: string[] = [];
-    for (const mount of o.readOnlyMounts ?? []) { await assertReadOnlyMountSource(mount.source, [resolve(o.workspaceRoot)]); mounts.push('--mount', `type=bind,src=${mount.source},dst=${mount.target},readonly`); }
+    const { digest } = this.identity(input), o = this.options, { name } = this.probeIdentity(input, argv), args = await this.disposable(name, digest, argv);
     const leftover = await this.command(['inspect', '--format', '{{.Id}}', name], o.controlTimeoutMs).then(() => true, (error: unknown) => !(error instanceof DockerCommandFailure && error.stderr.toLowerCase().includes('no such object: ' + name)));
     if (leftover && !await this.gone(name)) return Object.freeze({ uncertain: name });
     let answer: 'met' | 'unmet' | 'timed-out' | null = null;
     try {
-      await this.command(['run', '--name', name, '--label', 'deckent.preflight=' + digest, '--label', 'deckent.preflight.root=' + root, '--network', 'none', ...this.floor(), '--tmpfs', `/tmp:rw,noexec,nosuid,nodev,size=${o.tmpBytes}`,
-        ...mounts, ...dockerNodeHeapEnvironment(o.memoryBytes), '--workdir', '/tmp', '--entrypoint', argv[0]!, o.imageId, ...argv.slice(1)], timeoutMs, signal);
+      await this.command(args, timeoutMs, signal);
       answer = 'met';
     } catch (error) {
       if (error instanceof DockerCommandFailure) answer = error.stop === 'deadline' ? 'timed-out' : typeof error.code === 'number' && error.code !== DOCKER_RUN_DAEMON_FAILURE ? 'unmet' : null;

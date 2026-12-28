@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SqliteTargetQueue, openSqliteAttemptStore, openSqliteRunProposalStore } from '#adapters/index.js';
 import { createProviderSpendAccount, createProviderSpendCheckpoint, ApprovalApplication, RunAdmissionApplication, RunProposalApplication, WorkPermitApplication, admitDecided, approvalRequestDigest, assertStartPermitDrawable, composeRunWorkPermit, composeStartPermitTerms, drawStartPermit, loadStartPermit,
-  sealApproval, workspacePatchChangeFacts, standingStartOf, startPermitStatus, verifyApproval, withdrawStartPermit, withdrawWorkPermit, witnessedPersonDecision, type StartPermit, type StartPermitAsk, type WorkPermitConditions } from '#engine/index.js';
+  sealApproval, workspacePatchChangeFacts, standingStartOf, startPermitCheck, startPermitStatus, verifyApproval, withdrawStartPermit, withdrawWorkPermit, witnessedPersonDecision, type StartPermit, type StartPermitAsk, type WorkPermitConditions } from '#engine/index.js';
 import { auditEventSchema, encodeCommandProjection, approvalDecisionClass, approvalRecordSchema, mcpPrincipalRef, resolvePolicyBindings, standingDecision, type ApprovalRecord, type RunProposal, type VerifiedPrincipal } from '#domain/index.js';
 import { sha256 } from '#platform/index.js';
 import { fitStartPermit, workClassRegistryDigest } from '#engine/core/work-permit/index.js';
@@ -62,6 +62,15 @@ async function installation(options: { metered?: boolean; delivery?: boolean; /*
 }
 
 describe('inside the limit', () => {
+  it('the limit seals the check it showed; one without a check names none, and one taken back names none any more', async () => {
+    const f = await installation(), check = { id: 'quick', version: 1, digest: 'd'.repeat(64), command: 'node lint.mjs' }, input = await f.drawing();
+    const plain = drawStartPermit(f.audit, input); expect(startPermitCheck(f.audit, 's', plain.permitId)).toBeNull(); await f.withdraw();
+    const permit = drawStartPermit(f.audit, { ...input, terms: composeStartPermitTerms(limit(), { epoch: f.state.on.epoch!, setting, targetRef: ref, reattempts: 1, check }) });
+    expect(startPermitCheck(f.audit, 's', permit.permitId)).toEqual(check); expect(f.audit.load('s', `permit-granted:${permit.permitId}`)!.event.schemaVersion).toBe(5);
+    expect(f.audit.load('s', `permit-granted:${plain.permitId}`)!.event.schemaVersion).toBe(4);
+    await f.withdraw(); expect(startPermitCheck(f.audit, 's', permit.permitId)).toBeNull();
+  });
+
   it('one call starts the job: no card was open, no person is named as its decider, and the job counts', async () => {
     const f = await installation(); await f.draw();
     expect((await f.propose(1)).status).toBe('accepted');

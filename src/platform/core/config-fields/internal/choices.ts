@@ -100,6 +100,7 @@ export const CONFIG_VALUE_CHOICES: Readonly<Record<string, ConfigChoiceDeclarati
   'execution.adoption.verification.kind': { kind: 'reference', source: 'task-kinds' },
   'execution.adoption.verification.required': { kind: 'schema' },
   'execution.adoption.verification.criteria': { kind: 'document' },
+  'execution.adoption.workerCheck': { kind: 'document' },
   'execution.adoption.workPermit.schemaVersion': { kind: 'schema' },
   'execution.adoption.workPermit.enabled': { kind: 'schema' },
   'execution.adoption.workPermit.coveredClasses': { kind: 'schema' },

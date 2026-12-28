@@ -19,7 +19,7 @@ it.each(['codex', 'claude', 'cursor'])('binds deterministic selected content and
   const resolved = resolveDockerTaskProfile(profile);
   const delivery = resolved.nativeSubscription!.promptDelivery!;
   expect(compileNativeCodingDockerProfile(template(), composed(provider))).toEqual(profile);
-  expect(delivery.core).toContain('deckent-worker-core@7');
+  expect(delivery.core).toContain('deckent-worker-core@8');
   // Walk B8 F1: the retained patch includes untracked files and deletions, which `git diff` alone does not show; the worker checks it read-only.
   expect(delivery.core).toContain('The retained patch (what deckent keeps and can deliver from this task) is every change in the work area against its base commit, untracked files and deletions included');
   expect(delivery.core).toContain('`git status --porcelain --untracked-files=all` together with `git diff HEAD`');
@@ -177,5 +177,5 @@ it('preserves previously pinned profiles without adding discovery, preflight or 
   const frozen = compileNativeCodingDockerProfile(template(), { ...composed(), composition: { ...composition(), core } });
   const delivery = resolveDockerTaskProfile(frozen).nativeSubscription!.promptDelivery!;
   expect(delivery.core).toContain(`### core:deckent-worker-core@5\n${core.text}`);
-  expect(delivery.core).not.toContain('deckent-worker-core@7');
+  expect(delivery.core).not.toContain('deckent-worker-core@8');
 });

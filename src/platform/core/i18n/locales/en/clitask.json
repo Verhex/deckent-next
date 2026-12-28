@@ -168,6 +168,7 @@
   "cli.permit.draw.counts": "Jobs: {total} in all, {day} per day, {once} at the same time, {tasks} parts per job",
   "cli.permit.draw.until": "Ends: {until} ({zone}); a day is counted in this time zone",
   "cli.permit.draw.folders": "Folders. Only a job whose every part stays inside them starts without asking; one that names any other place asks:",
+  "cli.permit.draw.check": "Check a worker may run by itself, in Docker without network, on a copy of its changes: {id} (version {version}): {command}",
   "cli.permit.draw.delivery": "Small deliveries to {target} are included, only while your terminal is open: classes {classes}, at most {files} files, {lines} lines and {bytes} per part. Re-attempts on a conflict: at most {reattempts}. A part that changed a file outside the folders above asks you.",
   "cli.permit.draw.noDelivery": "Deliveries are not included: every delivery still asks you.",
   "cli.permit.draw.rest": "What the policy denies stays denied, and anything outside the limit asks as before. `deckent permit withdraw` ends it at any time.",
