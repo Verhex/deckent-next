@@ -122,7 +122,8 @@ it.skipIf(process.platform !== 'linux')('production boot starts the real PTY ent
   expect(realmCommand.mock.lastCall?.[0].slice(0, 8)).toEqual([
     'container', 'exec', '--user', `${f.options.uid}:${f.options.gid}`, f.handle.containerId, BEUSER_REALM_RECIPE.nodeExecutable, '--input-type=module', '--eval']);
   await f.surface.press(context, 'y');
-  expect(await readFile(join(f.directory, 'approved'), 'utf8')).toBe('applied');
+  // The entry is another process: the key's return does not say that it has handled the key.
+  await vi.waitFor(async () => { expect(await readFile(join(f.directory, 'approved'), 'utf8')).toBe('applied'); }, { timeout: 10_000, interval: 50 });
   await expect(f.surface.press({ ...context, binding: { ...context.binding, nonce: '22345678-1234-4234-8234-123456789abc' } }, 'Enter'))
     .rejects.toThrow('BEUSER_TARGET_NOT_SANDBOX');
   expect(f.boots).toHaveLength(1);
