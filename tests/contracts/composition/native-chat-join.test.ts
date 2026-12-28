@@ -119,19 +119,20 @@ async function fixture(askEdits = true, headless?: { executable: string; configD
   const channel = { signal: new AbortController().signal, room: () => 1_000_000, drained: async () => true,
     emit(event: AgentTurnStreamEvent) { events.push(event); if (event.kind === 'approval.requested') offer(event); } };
   const command = { schemaVersion: 1, scopeId: 's', turnId: 'k11-turn', messages: [{ role: 'user', content: 'write the business result' }] };
-  const run = (turnId = command.turnId, messages: readonly AgentTurnMessage[] | typeof command.messages = command.messages, extra: { readonly fullAccess?: true } = {}) => runPeerConfiguredChatTurn(f.project, { ...command, turnId, messages, ...extra }, peer, f.options, { maxResultBytes: 65_536 }, host, channel);
+  const run = (turnId = command.turnId, messages: readonly AgentTurnMessage[] | typeof command.messages = command.messages) => runPeerConfiguredChatTurn(f.project, { ...command, turnId, messages }, peer, f.options, { maxResultBytes: 65_536 }, host, channel);
   const decide = (event: Awaited<typeof offered>, decision: 'allow' | 'deny') => configuredApproval(f.project, 'decide', { schemaVersion: 1, scopeId: 's', commandId: 'decide-k11', approvalId: event.approvalId,
     expectedRevision: event.revision, decision, reason: 'synthetic person decision', channel: 'local-terminal-card', decisionCapability: event.decisionCapability }, f.options, peer, undefined, {}, host.decisions, host.answers);
   /** One turn whose CLI makes exactly this call; a card is declined. What happened to the call: ran at once, asked, or refused without a card. */
-  const outcome = async (turnId: string, name: string, args: Record<string, unknown>, extra: { readonly fullAccess?: true } = {}) => {
+  const outcome = async (turnId: string, name: string, args: Record<string, unknown>) => {
     call = { id: 'unused', name, argumentsJson: JSON.stringify(args) };
     const from = events.length, answers: Promise<unknown>[] = [], seen = new Set<string>();
     const timer = setInterval(() => { for (const event of events.slice(from)) if (event.kind === 'approval.requested' && !seen.has(event.approvalId)) {
       seen.add(event.approvalId); answers.push(configuredApproval(f.project, 'decide', { schemaVersion: 1, scopeId: 's', commandId: `decide-${event.approvalId}`, approvalId: event.approvalId,
         expectedRevision: event.revision, decision: 'deny', reason: 'synthetic person decision', channel: 'local-terminal-card', decisionCapability: event.decisionCapability }, f.options, peer, undefined, {}, host.decisions, host.answers)); } }, 20);
-    try { await run(turnId, command.messages, extra); await Promise.all(answers); } finally { clearInterval(timer); }
+    try { await run(turnId, command.messages); await Promise.all(answers); } finally { clearInterval(timer); }
     const status = events.slice(from).flatMap(event => event.kind === 'tool.finished' ? [event.status] : [])[0];
-    return seen.size ? 'asks' : status === 'ok' ? 'runs' : `refused:${status ?? 'none'}`;
+    const text = events.slice(from).flatMap(event => event.kind === 'message' && event.message.role === 'tool' ? [event.message.content] : []).join('');
+    return seen.size ? 'asks' : status === 'ok' ? 'runs' : `refused:${/error=([\w-]+)/u.exec(text)?.[1] ?? status ?? 'none'}`;
   };
   return { f, profile, runtime, execution, state, host, peer, events, run, offered, decide, outcome };
 }
@@ -220,9 +221,9 @@ it('owner 379: with a worker registry the native CLI turn keeps its own tools, a
   expect(direct.h.state.prompt).toContain('[Deckent runtime instructions v16]');
   console.log('mode-table native-cli ' + JSON.stringify(direct.rows));
   expect(direct.rows).toEqual((await table(false)).rows);
-  // The AI actor is stricter than a person's own turn on protected paths: refused, no card. The shell needs a sandbox for a subscription CLI, so its row is the host's.
-  const standart = { document: 'runs', 'write floor': 'refused:denied', configuration: 'refused:denied', 'MCP server proposal': 'asks' };
-  expect(direct.rows).toMatchObject({ standart, 'standart + ask edits': { ...standart, document: 'asks' }, 'full-auto': standart });
+  // The AI actor is stricter than a person's own turn on protected paths: refused, no card. This fixture's shell runs on the host, which a subscription CLI may never use.
+  const standart = { document: 'runs', 'write floor': 'refused:denied-by-policy', configuration: 'refused:denied-by-policy', 'delete command': 'refused:SUBSCRIPTION_HOST_SHELL_REFUSED', 'MCP server proposal': 'asks' };
+  expect(direct.rows).toEqual({ standart, 'standart + ask edits': { ...standart, document: 'asks' }, 'full-auto': standart });
 }, 180_000);
 
 it('R4a: in the person\'s default standart the AI write runs without a card and is audited as the person\'s mode relaxation', async () => {

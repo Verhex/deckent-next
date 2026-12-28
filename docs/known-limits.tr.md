@@ -293,7 +293,8 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   ayrıca hiçbir şey dosyayı ayırmaz, sohbet düzenlemesi süren bir işçinin teslimini çakıştırabilir. Bu, düzenleme araçları için geçerlidir;
   kabuk komutu her program gibi yazar. *Önceki davranış için:* `terminal.directWork` ayarını `false` yapın (`/config`; yalnız bir kişi
   değiştirebilir). Sohbet o zaman düzenleme, kabuk ve MCP aracı sunmaz, MCP sunucusu başlatmaz; değişiklik isteği plan kartına dönüşür,
-  hatayla ya da yanıtsız biten tur isteğinizle `/do` önerir. Satır modunda plan kartı yoktur. Projenin ayarı kurulumun ayarını geçersiz
+  hatayla ya da yanıtsız biten tur isteğinizle `/do` önerir. Satır modunda plan kartı yoktur.
+  İki ayarda da tamamlanamayan ya da reddettiğiniz bir plan `/do` satırıyla biter; isteği sohbette yeniden yazmanız da yeterlidir. Projenin ayarı kurulumun ayarını geçersiz
   kılar; bu yüzden şirket doğrudan işi kalıcı olarak politikayla kapatır: bu araçları ya da ayarın yazılmasını yasaklar. İşçi kaydı yoksa
   ayar hiçbir şeyi değiştirmez.
 - **Codex işçisinin yürütme hatası (beta.2.3).** Codex tur sırasında geçici bir hata bildirip bildirim sınırı içinde devam edebilir.

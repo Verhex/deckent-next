@@ -296,6 +296,7 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   the edit tools; a shell command writes as any program does. *To keep the earlier behaviour:* set `terminal.directWork` to `false`
   (`/config`; only a person can change it). The chat then offers no edit, shell or MCP tool and starts no MCP server, a change request
   becomes the plan card, and a turn that ends in an error or without an answer names `/do` with your request. Line mode has no plan card.
+  In both settings, a plan that failed or that you declined still ends with a `/do` line; you can also just ask again in the chat.
   A project's setting overrides the installation's, so a company closes direct work for good with policy: deny these tools, or deny writing
   the setting. Without a worker registry the setting changes nothing.
 - **Codex worker execution errors (beta.2.3).** During a turn, Codex may report a nonfatal error and continue within the notice limit.
