@@ -79,10 +79,10 @@ describe.skipIf(process.platform !== 'linux')('delivery/adoption verified human 
       const session = openPtySession(['sh', '-c', '"$@"; stty -a', 'sh', process.execPath, resolve('tests/fixtures/delivery-confirmation-application.mjs'), f.root, 'deliver'], f.root, personEnv(process.env));
       try {
         await session.type(early); expect(session.text()).not.toContain('Ship useful change');
-        await session.waitFor('(keys pressed before this were not counted) y/N:'); await session.type(answer); await session.closed;
+        await session.waitFor('y/N:'); await session.type(answer); await session.closed;
         const line = session.text().split(/\r?\n/u).find(value => value.startsWith('{"response":'));
         expect(JSON.parse(line!).response).toMatchObject(code ? { ok: false, error: { code } } : { ok: true }); if (code) expect(await f.refs()).toBe(before);
-        expect(session.text()).toMatch(/[; ]icanon[\s\S]*[; \n]echo /u);
+        expect(session.flat()).toContain('(keys pressed before this were not counted) y/N:'); expect(session.text()).toMatch(/[; ]icanon[\s\S]*[; \n]echo /u);
       } finally { await session.close(); }
     }
   });

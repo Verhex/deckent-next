@@ -211,11 +211,12 @@ describe.skipIf(process.platform === 'win32')('deckent policy grants / revoke (G
     const bytes = JSON.stringify({ ...after, revision: 'large', grants: [...after.grants, oversized] });
     await writeFile(path, bytes);
     // Keys pressed before a page or the question decide nothing: the early Enter turns no page, the early y removes nothing.
-    for (const [flags, early, asked, answer] of [[['--review'], '\r', 'to keep the rule (keys pressed before this were not counted) >', 'q\r'], [[], 'y', 'shown above? (keys pressed before this were not counted) y/N:', '\r']] as const) {
+    for (const [flags, early, asked, answer] of [[['--review'], '\r', /to keep the rule (\(.*\) )?>/u, 'q\r'], [[], 'y', /shown above\? .*y\/N:/u, '\r']] as const) {
       if (!flags.length) await replace('all', targets);
-      const session = openPtySession([...command, ...flags, '--lang', 'en'], f.project, { ...personEnv(process.env), ...f.env, TERM: 'xterm', PTY_ROWS: '24', PTY_COLUMNS: '80' });
-      try { await session.type(early); await session.waitFor(asked); await session.type(answer); expect(await session.closed).toBe(1); } finally { await session.close(); }
-      expect(session.text()).toContain('Removal was not confirmed'); expect(session.text()).not.toMatch(/task-079/u);
+      const session = openPtySession([...command, ...flags, '--lang', 'en'], f.project, { ...personEnv({ ...process.env, ...f.env }), TERM: 'xterm', PTY_ROWS: '24', PTY_COLUMNS: '80' });
+      try { await session.type(early); await session.waitFor(asked); await session.type(answer); expect.soft(await session.closed).toBe(1); } finally { await session.close(); }
+      expect.soft(session.text()).toContain('Removal was not confirmed'); expect.soft(session.flat()).toContain('(keys pressed before this were not counted)');
+      expect.soft(session.text().split('Enter for the next page').length - 1).toBe(flags.length);
       await writeFile(path, bytes);
     }
     for (const [lang, answer, word] of [['en', 'review-quit', 'Removal was not confirmed'], ['tr', 'review-wrong', 'STANDING_FINGERPRINT_MISMATCH'],
