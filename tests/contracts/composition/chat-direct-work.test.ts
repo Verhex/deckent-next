@@ -47,6 +47,21 @@ describe.skipIf(process.platform !== 'linux')('direct chat work beside a worker 
       expect((await f.call(name, args)).events.filter(event => event.kind === 'tool.output')).toEqual([]);
   }, 60_000);
 
+  // The provider layer refuses a call of a tool the request did not declare (`invalid-response`): with workers set up, that ended a turn whose model
+  // called write_file although direct work was closed. Open direct work declares the tools, whatever the session's language.
+  it.each(['en', 'tr'])('writes and edits a file with workers set up in a %s session; only closed direct work still ends such a call as an invalid response', async language => {
+    const f = await modeRuntime({ ...HOST, grants, mode: { mode: 'standart' }, planWork: plan }), options = { language, content: 'Write the note' };
+    const written = await f.call('write_file', { path: 'NOTE.md', content: 'one\n' }, 'deny', options);
+    expect(written, f.evidence(written)).toMatchObject({ card: false, status: 'ok', result: { finish: 'stop', toolCalls: 1 } });
+    const edited = await f.call('edit_file', { path: 'NOTE.md', old_string: 'one', new_string: 'two' }, 'deny', options);
+    expect(edited, f.evidence(edited)).toMatchObject({ card: false, status: 'ok', result: { finish: 'stop', toolCalls: 1 } });
+    expect(await readFile(join(f.project, 'NOTE.md'), 'utf8')).toBe('two\n');
+    const closed = await modeRuntime({ ...HOST, grants, mode: { mode: 'standart' }, planWork: plan, directWork: false });
+    const refused = await closed.call('write_file', { path: 'NOTE.md', content: 'one\n' }, 'deny', options);
+    expect(refused.result).toMatchObject({ finish: 'error', toolCalls: 0, note: expect.stringContaining('invalid-response') });
+    expect(toolsOf(closed)).not.toContain('write_file'); expect(existsSync(join(closed.project, 'NOTE.md'))).toBe(false);
+  }, 60_000);
+
   it('offers the deckent tool beside the change tools: one conversation reads deckent\'s state and edits a file, both without a card', async () => {
     const f = await modeRuntime({ ...HOST, grants, mode: { mode: 'standart' }, planWork: plan, chatOperations: bindChatOperations(async () => ({ state: 'ok' as const, rows: [] })) });
     const state = await f.call('deckent', { operation: 'approvals.list' }, 'deny', { content: 'Bekleyen onay var mı?' });
@@ -75,6 +90,8 @@ describe.skipIf(process.platform !== 'linux')('direct chat work beside a worker 
         const started = done.events.flatMap(event => event.kind === 'tool.finished' ? [event] : []), asked = new Set(done.events.flatMap(event => event.kind === 'approval.requested' ? [event.callId] : []));
         part.forEach((path, index) => { const call = started[index]; rows[path] = !call ? 'missing' : asked.has(call.callId) ? 'asks' : call.status === 'ok' ? 'runs' : `refused:${call.status}`; });
       }
+      const missing = await f.call('write_file', { path: 'new/.vscode/tasks.json', content: '{}\n' });
+      expect(missing).toMatchObject({ card: false, status: 'error' }); expect(missing.text).toContain('the folder does not exist and is a protected place');
       expect(rows, `${mode}, registry ${planWork ? 'present' : 'absent'}`).toEqual(expected);
     }
   }, 180_000);

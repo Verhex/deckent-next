@@ -210,11 +210,13 @@ async function run(cli: 'codex' | 'claude', decision: Outcome, variant?: 'lost-a
   vi.mocked(headless.runHeadlessIsolated).mockImplementation(async (_entry, _isolation, spawn, _bounds, signal, line) => {
     trace.push({ event: 'outer-send' });
     let challenge = '', stopped = false;
-    if (variant === 'direct-first') { // the same recorded call and result shapes, first for a direct file write
-      const direct = (event: unknown) => JSON.parse(JSON.stringify(event).replaceAll('fixture-native-id-5', 'direct-1').replaceAll('fixture-native-id-4', 'direct-message').replace(/fixture-uuid-/gu, 'direct-uuid-'));
-      const at = wire.findIndex(event => event.type === 'assistant'), use = direct(wire[at]), done = direct(wire.find(event => event.type === 'user'));
-      Object.assign(use.message.content[0], { name: `${entry.bridge.toolPrefix}write_file`, input: { path: 'done-here.md', content: 'done\n' } }); delete use.tool_use_meta; delete done.tool_result_meta;
-      wire.splice(at, 0, use, done);
+    if (variant === 'direct-first') { // the same recorded call and result shapes, first for two direct file writes: a protected file and an everyday one
+      const at = wire.findIndex(event => event.type === 'assistant'), pair = [wire[at], wire.find(event => event.type === 'user')];
+      wire.splice(at, 0, ...(['.mcp.json', 'done-here.md'] as const).flatMap((path, index) => {
+        const [use, done] = pair.map(event => JSON.parse(JSON.stringify(event).replaceAll('fixture-native-id-5', `direct-${index}`).replaceAll('fixture-native-id-4', `direct-message-${index}`).replace(/fixture-uuid-/gu, `direct-uuid-${index}-`)));
+        Object.assign(use.message.content[0], { name: `${entry.bridge.toolPrefix}write_file`, input: { path, content: 'done\n' } }); delete use.tool_use_meta; delete done.tool_result_meta; if (index === 0) done.message.content[0].is_error = true;
+        return [use, done];
+      }));
     }
     for (const event of wire) {
       // B9 (real Codex, GPT-6.2-Sol, 2026-12-10): asked whether to propose instead of calling propose_work, and the turn ended there.
@@ -240,9 +242,11 @@ async function run(cli: 'codex' | 'claude', decision: Outcome, variant?: 'lost-a
       const tool = cli === 'codex' ? event.type === 'item.started' && event.item.type === 'mcp_tool_call' && event.item
         : event.message?.content?.find((block: { type: string }) => block.type === 'tool_use');
       if (!tool) continue;
-      if (tool.id === 'direct-1') {
-        const written = await driver.port.propose({ id: 'direct-call', name: 'write_file', argumentsJson: JSON.stringify(tool.input) }, { kind: 'claude-tool-use', toolUseId: 'direct-1', deckentCallId: 'direct-call' } as never, signal!);
-        expect(written).toMatchObject({ outcome: { status: 'ok' } }); toolAnswer = JSON.stringify(written); continue;
+      if (tool.id === 'direct-0' || tool.id === 'direct-1') {
+        const direct = await driver.port.propose({ id: tool.id, name: 'write_file', argumentsJson: JSON.stringify(tool.input) }, { kind: 'claude-tool-use', toolUseId: tool.id, deckentCallId: tool.id } as never, signal!);
+        // The refusal of a protected file names the plan card, so the model goes on by itself.
+        expect(direct).toMatchObject({ outcome: tool.id === 'direct-1' ? { status: 'ok' } : { status: 'error', text: expect.stringContaining('propose the change with propose_work, the person decides on its card') } });
+        toolAnswer = JSON.stringify(direct); continue;
       }
       trace.push({ event: 'propose_work' });
       const result = await driver.port.propose({ id: call.callId, name: 'propose_work', argumentsJson: JSON.stringify(tool.arguments ?? tool.input) }, call.correlation, signal!);

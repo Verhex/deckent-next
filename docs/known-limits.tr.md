@@ -312,7 +312,8 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   her klasördeki ajan yönerge dosyaları ve güvenilen bir MCP sunucusunun komutunda ya da argümanlarında adı geçen dosya. Abonelik sohbeti
   bunları kendisi değiştiremez, plan kartı önerir. *Etki:* `scripts/`, `tests/` ve araç ayarları (`*.config.*`, `tsconfig*.json`, `.eslintrc*`,
   `*.sh`) gündelik koddur ve sorulmaz; ama sonra sizin kendi komutunuzla çalışabilir. Böyle bir betiğin ya da MCP sunucusunun içe aktardığı
-  dosyalar izlenmez. Sohbet, eksik olan korumalı bir klasörü (örneğin `.vscode/`) oluşturmaz. *Yol:* böyle bir dosyayı çalıştırmadan önce
+  dosyalar izlenmez. Abonelik sohbetinde bir yorumlayıcıya ya da paket yöneticisine (`npm install`) verdiğiniz evet, onun yazdığı korumalı
+  dosyaları da kapsar; böyle bir dosyanın adını değişkende gizleyen kabuk satırı o dosyayı yazmaz ve bunu söyler. Sohbet, eksik olan korumalı bir klasörü (örneğin `.vscode/`) oluşturmaz. *Yol:* böyle bir dosyayı çalıştırmadan önce
   düzenlemenin altında gösterilen değişikliği ya da sürüm denetiminizin farkını inceleyin; eksik klasörü kendiniz oluşturun ya da sohbete
   `mkdir` çalıştırtın.
 - **Codex işçisinin yürütme hatası (beta.2.3).** Codex tur sırasında geçici bir hata bildirip bildirim sınırı içinde devam edebilir.

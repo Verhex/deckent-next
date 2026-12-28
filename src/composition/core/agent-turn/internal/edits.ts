@@ -41,6 +41,8 @@ export function createAgentFileEdits(input: { readonly area: WorkspaceEditArea; 
       observe?.({ basis: 'workspace-edit-guard', reason: planned.error, role: tool === 'scratch_write' ? 'session-scratch' : 'workspace-path',
         operationClass: 'write', operation: descriptor.operation });
     if (planned.error === 'protected-state') return agentToolResult({ ...planned, error: 'denied: ' + t('agent.edit.stateRefused', undefined, input.locale ?? 'en') }, planned);
+    // Only a folder that is itself a protected place is not made with its file (`.vscode/`, `.github/`): the card would not show it as one.
+    if (planned.error === 'parent-not-found' && tool === 'write_file') return agentToolResult({ ...planned, error: 'parent-not-found: the folder does not exist and is a protected place; nothing was written. Create the folder first (mkdir asks the person) or ask the person to create it, then retry' }, planned);
     return planned;
   };
   const heading = (planned: Extract<WorkspaceEditPlan, { ok: true }>) => {

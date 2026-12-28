@@ -8,6 +8,7 @@ import { cancelPeerConfiguredModelInvocation, notifyNativeBuiltinPlugins, notify
 import { createModelInvocationResponseEvidence, ModelInvocationStoreError, type ModelInvocationResult } from '#engine/core/model-invocation/index.js';
 import { writeFakeCli, uiLine, initLine, assistantLine, resultLine } from '../../fixtures/native-headless/stream.js';
 import { createServer, request, type Server } from 'node:http';
+import { existsSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -269,6 +270,11 @@ it.skipIf(process.platform !== 'linux')('owner 379: a subscription chat runs pro
       if (h.state.result.includes('SUBSCRIPTION_HOST_SHELL_REFUSED')) { console.log('verify-not-run: ' + JSON.stringify({ test: expect.getState().currentTestName, reason: 'no-usable-sandbox' })); context.skip(); }
       expect(h.state.result, command).toMatch(/run_shell: sandbox: (?:bubblewrap|landlock)/u); expect(h.state.result, command).toContain(output);
     }
+    // The person's yes to an interpreter covers the protected files it writes; a shell line that hides such a file's name leaves that file out and says so.
+    await writeFile(join(h.f.project, 'scripts/lock.mjs'), "import { writeFileSync } from 'node:fs'; writeFileSync('pnpm-lock.yaml', 'x');\n");
+    expect(await h.outcome(`t379-lock-${mode}`, 'run_shell', { command: 'node scripts/lock.mjs' }, 'allow')).toBe('asks'); expect(existsSync(join(h.f.project, 'pnpm-lock.yaml'))).toBe(true);
+    expect(await h.outcome(`t379-hidden-${mode}`, 'run_shell', { command: 'f=yarn.lock; echo x > $f; echo x > plain.txt' }, 'allow')).toBe('asks');
+    expect(h.state.result).toContain('not applied: yarn.lock (denied by policy)'); expect(['yarn.lock', 'plain.txt'].map(name => existsSync(join(h.f.project, name)))).toEqual([false, true]);
     await expect(h.run('t379-full-access', undefined, { fullAccess: true })).rejects.toMatchObject({ code: 'PERMISSION_MODE_DENIED', message: expect.stringMatching(/subscription.*full-auto/u) });
   }
   console.log('mode-table native-shell ' + JSON.stringify(rows));

@@ -314,6 +314,8 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   folder, and a file that a trusted MCP server's command or arguments name. A subscription chat cannot change them itself and offers a plan
   card. *Impact:* `scripts/`, `tests/` and tool configuration (`*.config.*`, `tsconfig*.json`, `.eslintrc*`, `*.sh`) are everyday code and do
   not ask, although they can run later through your own command. Files that such a script or an MCP server loads in turn are not followed.
+  In a subscription chat, your yes to an interpreter or package manager (`npm install`) covers the protected files it writes; a shell line that
+  hides such a file's name in a variable leaves that file out and says so.
   The chat does not create a protected folder that is missing (for example `.vscode/`). *Workaround:* review the change shown under the edit
   or your version control's diff before you run such a file; create the missing folder yourself or let the chat run `mkdir`.
 - **Codex worker execution errors (beta.2.3).** During a turn, Codex may report a nonfatal error and continue within the notice limit.

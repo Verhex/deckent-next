@@ -36,7 +36,7 @@ const AUTHORITY = [
   // REV-376: writes of settings, policy, start limits and MCP servers, behind option words and the product's own entry too.
   'deckent config set terminal.directWork true', 'deckent --lang tr config unset terminal.shell --global', 'node dist/composition/core/cli/internal/entry.js config set a 1', 'npx deckent@latest config set a 1',
   'bash -c "deckent config set a 1"', 'deckent config allow-target refs/heads/x', 'deckent policy delegate --scope s --step x', 'deckent policy revoke g', 'deckent policy upgrade --template current --apply', 'deckent policy mcp grant --group g --scope s',
-  'deckent mcp add x npx y', 'deckent mcp approve x', 'deckent permit draw', 'deckent secret grant DECKENT_ANTHROPIC_KEY --scope s --json', 'deckent secret set K --main', 'deckent secret delete K --scope s', 'deckent approval decide abc approve',
+  'deckent mcp add x npx y', 'deckent mcp approve x', 'deckent permit draw', 'deckent models connect --connection c', 'deckent models roles set --channel c', 'deckent models catalog brain --on', 'deckent agents add-signer', 'deckent coding instructions trust', 'deckent secret grant DECKENT_ANTHROPIC_KEY --scope s --json', 'deckent secret set K --main', 'deckent secret delete K --scope s', 'deckent approval decide abc approve',
   'deckent init policy --scope s --upgrade --apply', 'deckent init policy --modes --scope s', 'ls && deckent secret grant K', '/usr/local/bin/deckent secret grant K',
   'script -qc "deckent secret grant K --scope s --json" /dev/null', "script -qc 'deckent approval decide x approve'", 'unbuffer deckent secret set K --main',
   "expect -c 'spawn deckent secret grant K'", 'bash -c "deckent secret grant K"', 'sh -c "script -qc \\"deckent secret grant K\\" /dev/null"',
@@ -49,7 +49,7 @@ const AUTHORITY = [
   // alpha.56 FIX2b: a version/tag suffix on the product name and a stage headed by the product or its entry script keep the card.
   'npx deckent@latest run resume r', 'npx --yes deckent@1 --json task reject t', 'npx @scope/deckent@2 run close r',
   './dist/composition/core/cli/internal/entry.js --json secret grant K', '/abs/path/deckent --lang en run resume r', './dist/entry.js --json secret grant "$K"'];
-const ORDINARY = ['deckent config get language', 'deckent config explain terminal', 'deckent policy status', 'deckent policy upgrade --template current --preview', 'deckent mcp list', 'deckent permit status', 'git commit -m "config set and mcp add"',
+const ORDINARY = ['deckent config get language', 'deckent config explain terminal', 'deckent policy status', 'deckent policy upgrade --template current --preview', 'deckent mcp list', 'deckent permit status', 'deckent models', 'deckent agents', 'git commit -m "config set and mcp add"',
   'node -e "app.config.set(1)"', 'exec 3<>/dev/tcp/127.0.0.1/8080 && printf \'GET / HTTP/1.0\\r\\n\\r\\n\' >&3 && cat <&3', 'exec 2>/dev/null', 'script -qc "npm test" /dev/null', 'git commit -m "secret set later"', 'echo deckent secret grant', 'deckent secret list', 'deckent init policy --preview',
   'bash -c "npm run build"', 'unbuffer npm test'];
 
