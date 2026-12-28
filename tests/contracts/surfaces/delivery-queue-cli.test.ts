@@ -125,6 +125,13 @@ describe('delivery queue CLI scope and typed errors (alpha.53 D1)', () => {
     expect(text).not.toContain('not published');
     expect(text).not.toContain('{');
   });
+  it.each([['waits', 'publish', 'awaiting-confirmation', false], ['left the queue', 'publish', 'cancelled', false], ['is a rollback', 'rollback', 'awaiting-confirmation', false], ['waits, with --json', 'publish', 'awaiting-confirmation', true]] as const)('a recorded no whose ticket %s: only a delivery that still waits is said to wait', async (_how, operation, state, json) => {
+    const p = project(), argv = ['task', 'integration-queue-confirm', '--scope', 's', '--command-id', 'q1', ...(json ? ['--json'] : [])], context = p.context as { confirmDeliveryQueue: unknown; deliveryQueue: { inspectTargetQueue: unknown } };
+    context.confirmDeliveryQueue = async () => { throw ErrorRegistry.createError('DELIVERY_CONFIRMATION_DECLINED'); };
+    context.deliveryQueue.inspectTargetQueue = async () => ({ schemaVersion: 1, record: sampleView('q1', { state, operation: operation === 'rollback' ? 'rollback' : 'delivery' }) });
+    if (state === 'awaiting-confirmation' && operation === 'publish' && !json) { expect(await queueCommand(argv, p.context)).toBe(1); expect(p.output.join('')).toBe('Your No was recorded. Nothing was delivered. The ticket is still waiting; to reconsider: deckent task integration-queue-confirm --scope s --command-id q1\n'); }
+    else { await expect(queueCommand(argv, p.context)).rejects.toMatchObject({ code: 'DELIVERY_CONFIRMATION_DECLINED' }); expect(p.output.join('')).toBe(''); }
+  });
 });
 
 /** Owner CLI review 2026-10-19 (C-PRIO): the human list is a table where a parked delivery is visible; `--json` keeps today's bytes. */

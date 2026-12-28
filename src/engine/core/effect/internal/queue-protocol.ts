@@ -40,7 +40,7 @@ export const queueExecutionSchema = z.strictObject({ settledPrefix: counterSchem
 export type QueueConsent = z.infer<typeof queueConsentSchema>;
 /** The SDK/MCP shape: inspect and list only (DESIGN §6). */
 export interface QueueReadClient {
-  inspectTargetQueue(input: QueueQuery): Promise<z.infer<typeof queueInspectionSchema>>;
+  inspectTargetQueue(input: QueueQuery, signal?: AbortSignal): Promise<z.infer<typeof queueInspectionSchema>>;
   listTargetQueue(input: QueueList): Promise<z.infer<typeof queuePageSchema>>;
 }
 /** Human CLI/Terminal submission; only that composition installs it, and the service refuses it on the MCP channel. */

@@ -58,7 +58,7 @@ export type TargetQueueRecord = z.infer<typeof targetQueueRecordSchema>;
 export type TargetQueueOutcome = z.infer<typeof targetQueueOutcomeSchema>;
 export class TargetQueueError extends CodedError {
   constructor(override readonly code: 'QUEUE_CONFLICT' | 'QUEUE_CAPACITY' | 'QUEUE_TARGET_BUSY' | 'QUEUE_CORRUPT' | 'QUEUE_AUTHORITY_REQUIRED'
-    | 'QUEUE_RECOVERY_REQUIRED' | 'QUEUE_CONFIRMATION_REQUIRED' | 'QUEUE_EXPIRED' | 'QUEUE_REQUEUE_EXHAUSTED',
+    | 'QUEUE_RECOVERY_REQUIRED' | 'QUEUE_CONFIRMATION_REQUIRED' | 'QUEUE_EXPIRED' | 'QUEUE_REQUEUE_EXHAUSTED' | 'DELIVERY_CONFIRMATION_DECLINED',
     /** BeUser DR2-06: display facts of a target-branch refusal (`reason`, `ref`); never a decision input. */
     override readonly params?: Readonly<Record<string, string>>) { super(code); this.name = 'TargetQueueError'; }
 }

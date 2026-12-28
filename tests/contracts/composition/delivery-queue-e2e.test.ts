@@ -255,8 +255,8 @@ describe.skipIf(process.platform !== 'linux' || !process.env['DECKENT_TEST_DOCKE
       lateRead.status, lateRead.output.includes('"awaiting-confirmation"')]).toEqual([true, true, quiet, 'awaiting-confirmation', 'awaiting-confirmation', 'awaiting-confirmation', 0, true]);
     // The human declines the publication card on the real terminal: no consent, no write, the tickets keep waiting for a fresh card.
     const declined = await cliInPty(f.project, f.options.env, ['task', 'integration-queue-confirm', '--scope', SCOPE, '--command-id', 'q1'],
-      [['y/N: ', 'n\r'], ['No valid consent covers this exact batch', '']]);
-    expect(declined.status).not.toBe(0);
+      [['y/N: ', 'n\r'], ['Your No was recorded. Nothing was delivered.', '']]);
+    expect(declined.status).toBe(1);
     expect(await written()).toEqual(quiet);
     for (const ticket of tickets) expect((await view(ticket))?.state).toBe('awaiting-confirmation');
 

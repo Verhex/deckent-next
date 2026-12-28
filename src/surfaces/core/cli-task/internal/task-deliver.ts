@@ -297,6 +297,11 @@ async function confirmTicket(queue: NonNullable<TerminalDeliveryPort['queue']>, 
   try { execution = await queue.confirm(scopeId, view.commandId, async (consent, summaries) => answer = answerOf(await ask(queueConsentCard(consent, locale, summaries)))); }
   catch (error) {
     if (answer === 'no' && declined) { await declined(true); return 1 as const; }
+    if (isCodedError(error, 'DELIVERY_CONFIRMATION_DECLINED')) { // no permit: the no leaves the ticket as it is, but it may have stopped while the card was open
+      const left = await leftTicket({ inspect: (...of) => queue.inspect(...of) }, scopeId, commandId), params = { scope: scopeId, run: view.identity.runId, task: view.identity.taskId };
+      if (typeof left === 'object') { print(t('terminal.permit.noEnded', {}, locale)); await status(left); } else print(left === 'unread' ? t('cli.permit.noUnread', params, locale) : t('cli.permit.noRecorded', params, locale));
+      return 1 as const;
+    }
     if (answer === 'closed') { // nothing was sent: how the part stands comes only from a read made now
       const left = await leftTicket(queue, scopeId, commandId); if (typeof left === 'object') await status(left); else print(permitLeftText(view.identity, left, locale)); return 1 as const;
     }
