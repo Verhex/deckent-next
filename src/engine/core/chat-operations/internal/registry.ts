@@ -32,6 +32,8 @@ export const DOCTOR_ROW_NEEDS: Readonly<Record<string, 'installation' | Need>> =
 const define = <Input extends z.ZodType, Result extends z.ZodType>(entry: { readonly version: number; readonly effect: 'read'; readonly summary: string; readonly requires: readonly Need[];
   readonly input: Input; readonly result: Result; /** The result's list, cut from its end when the byte bound is reached. */ readonly rows: string }) => Object.freeze(entry);
 
+/** The bounds composition reads by; named here, since the published declarations carry no JSON module. */
+export const DECKENT_OPERATION_LIMITS: Readonly<Record<'minRunPrefix' | 'pages' | 'deliveryRuns' | 'installationCheckTimeoutMs', number>> = LIMITS;
 export const DECKENT_OPERATIONS = Object.freeze({
   'runs.list': define({ version: 1, effect: 'read', requires: [RUN, LISTED], rows: 'runs', summary: 'jobs (Runs) and what each waits for; input {state?: "open" | "all", limit?}; open (default) = unfinished or undelivered; awaitingApproval counts every card waiting for the person (approvals.list); requested work is no job before its yes',
     input: z.strictObject({ state: z.enum(['open', 'all']).default('open'), limit }), result: z.strictObject({ total: count, /** Cards still waiting for the person: requested work is no job before its yes. */ awaitingApproval: z.union([count, text(64)]).optional(), partial: z.literal(true).optional(), runs: z.array(run) }) }),
