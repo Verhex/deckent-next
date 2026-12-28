@@ -1,4 +1,5 @@
-import { t, type Locale } from '#platform/index.js';
+import { t, type KnownSecretSnapshot, type Locale } from '#platform/index.js';
+import { humanRecordText } from '#surfaces/core/terminal-render/index.js';
 import type { WorklineStartup } from '#surfaces/core/terminal/index.js';
 
 /** Static opening facts. The mutable permission mode belongs to the live status strip (SMALL-FIXES, owner 2026-10-08). */
@@ -11,13 +12,15 @@ interface StartupFacts {
   readonly model: string | null;
 }
 
-/** The banner's catalog text (terminal.banner.*): the mark (Unicode or ASCII), the title, the facts, the hint and the one-line form. */
-export function terminalStartupLabels(locale: Locale, facts: StartupFacts, ascii: boolean): Pick<WorklineStartup, 'logo' | 'logoLarge' | 'lines' | 'compact'> {
+/** The banner's catalog text (terminal.banner.*): the mark (Unicode or ASCII), the title, the facts, the hint and the one-line form. The facts pass
+ * the shared record projection (secrets, terminal controls) and stay on one row. */
+export function terminalStartupLabels(locale: Locale, facts: StartupFacts, ascii: boolean, known?: KnownSecretSnapshot): Pick<WorklineStartup, 'logo' | 'logoLarge' | 'lines' | 'compact'> {
+  const line = (text: string) => humanRecordText(text, known).replace(/\s*\n\s*/gu, ' '), project = line(facts.project);
   return {
     logo: (ascii ? t('terminal.banner.logoAscii', {}, locale) : t('terminal.banner.logo', {}, locale)).split('\n'),
     logoLarge: (ascii ? t('terminal.banner.logoAscii', {}, locale) : t('terminal.banner.logoLarge', {}, locale)).split('\n'),
-    lines: [t('terminal.banner.title', { version: facts.version }, locale), t('terminal.banner.project', { name: facts.project, path: facts.path }, locale),
-      facts.model === null ? ' ' : t('terminal.banner.model', { model: facts.model }, locale), t('terminal.banner.hint', {}, locale)],
-    compact: t('terminal.banner.compact', { version: facts.version, name: facts.project }, locale),
+    lines: [t('terminal.banner.title', { version: facts.version }, locale), t('terminal.banner.project', { name: project, path: line(facts.path) }, locale),
+      facts.model === null ? ' ' : t('terminal.banner.model', { model: line(facts.model) }, locale), t('terminal.banner.hint', {}, locale)],
+    compact: t('terminal.banner.compact', { version: facts.version, name: project }, locale),
   };
 }

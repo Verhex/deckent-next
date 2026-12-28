@@ -480,7 +480,7 @@ export async function terminalCommand(argv: readonly string[], context: Terminal
   const ascii = prefersAsciiGlyphs(env);
   const home = homeOf(env), where = shortenHomePath(root, home);
   const startup: WorklineStartup = { clear: presentation.clearOnStart !== false && env['TERM']?.trim().toLowerCase() !== 'dumb', banner: presentation.banner ?? STARTUP_BANNERS[0],
-    ...terminalStartupLabels(locale, { version: PACKAGE_VERSION, project: basename(root), path: where, model: chat?.reference ? chatName : null }, ascii) };
+    ...terminalStartupLabels(locale, { version: PACKAGE_VERSION, project: basename(root), path: where, model: chat?.reference ? chatName : null }, ascii, getConfigKnownSecrets(config)) };
   // History is a convenience: an unavailable history file never blocks the terminal.
   const history = context.openTerminalHistory ? lazy(() => context.openTerminalHistory!(root, options).catch(() => null)) : null;
   const inputHistory = history ? { load: async () => await (await history())?.load() ?? [], append: async (entry: Parameters<NonNullable<Awaited<ReturnType<typeof history>>>['append']>[0]) => { await (await history())?.append(entry); } } : null;

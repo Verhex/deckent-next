@@ -1332,6 +1332,8 @@
     },
     "src/surfaces/core/terminal-labels": {
       "dependencies": [
+        "src/platform/core/redaction",
+        "src/surfaces/core/terminal-render",
         "src/surfaces/core/terminal-host",
         "src/platform/core/i18n",
         "src/surfaces/core/terminal-kit",

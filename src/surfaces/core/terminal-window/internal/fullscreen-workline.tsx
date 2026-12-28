@@ -117,7 +117,7 @@ const WHEEL_LINES = 3;
 export function ChatViewport({ blocks, live, active, labels, onSearch, onClick, opening }: { readonly blocks: SearchableBlocks; readonly live?: ReactNode; readonly active: boolean;
   readonly labels: ChatViewportLabels; readonly onSearch?: (open: boolean) => void; readonly onClick?: (key: string) => void; readonly opening?: string }) {
   const palette = useWorklinePalette(), size = useTerminalSize();
-  const ref = useRef<DOMElement | null>(null), metrics = useBoxMetrics(ref), innerRef = useRef<DOMElement | null>(null), inner = useBoxMetrics(innerRef);
+  const ref = useRef<DOMElement | null>(null), metrics = useBoxMetrics(ref), keptRef = useRef<DOMElement | null>(null), keptBox = useBoxMetrics(keptRef), innerRef = useRef<DOMElement | null>(null), inner = useBoxMetrics(innerRef);
   const height = Math.max(1, metrics.height || Math.floor((size.rows || 24) / 2));
   const [anchor, setAnchorState] = useState<ViewportAnchor>(null);
   // Entries present when the person scrolled back: what arrived since is "new" for the jump-to-latest row (Claude Code: "N new messages").
@@ -190,10 +190,11 @@ export function ChatViewport({ blocks, live, active, labels, onSearch, onClick, 
   const { lines, at, below } = viewportLines(blocks, anchor, height), fresh = anchor ? Math.max(0, blocks.keys.length - seen.current) : 0;
   const banner = anchor ? 0 : at.filter(place => place.key === opening).length, kept = banner ? banner + OPENING.openingRows : 0;
   // Where the drawn lines are: the inner column is bottom-aligned (and clipped at the top while following), so its measured top is the offset.
-  drawn.current = { top: metrics.top + inner.top, at, lines };
+  drawn.current = { top: metrics.top + keptBox.top + inner.top, at, lines };
   const shown = selection && blocks.keys.includes(selection.anchor.key) && blocks.keys.includes(selection.focus.key) ? selection : null;
   return <Box ref={ref} flexDirection="column" flexGrow={1} flexShrink={1} minHeight={1} overflow="hidden" justifyContent="flex-end">
-    <Box ref={innerRef} flexDirection="column" flexShrink={0} minHeight={metrics.height ? Math.min(kept, metrics.height) : kept}>
+    {/* As tall as the lines or the kept rows, whichever is more, but never taller than the view: the layout itself gives the blank rows up first. */}
+    <Box ref={keptRef} flexDirection="row" flexShrink={1}><Box flexDirection="column" flexGrow={1} flexShrink={1} justifyContent="flex-end"><Box ref={innerRef} flexDirection="column" flexShrink={0}>
       {lines.map((line, index) => {
         const range = shown ? lineRange(blocks, shown.anchor, shown.focus, at[index]!.key, at[index]!.line) : null, text = line === '' ? ' ' : line;
         return <Text key={index} wrap="truncate">{range ? highlightCells(text, range.start, range.end, palette.selection) : text}</Text>;
@@ -201,7 +202,7 @@ export function ChatViewport({ blocks, live, active, labels, onSearch, onClick, 
       {search && labels.search ? <Text {...palette.accent} wrap="truncate-end">{fillTemplate(labels.search, { query: search.query, state: search.none ? labels.searchNone ?? '' : '' })}</Text>
         : below === null ? live : <Text {...palette.accent} wrap="truncate-end">{fresh > 0 && labels.newMessages
         ? fillTemplate(labels.newMessages, { count: fresh }) : fillTemplate(labels.below, { count: below })}</Text>}
-    </Box>
+    </Box><Box flexGrow={1} flexShrink={1} /></Box><Box width={0} height={kept} flexShrink={0} /></Box>
   </Box>;
 }
 
