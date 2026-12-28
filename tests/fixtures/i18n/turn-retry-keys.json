@@ -276,6 +276,7 @@
   "proposal.next.parked",
   "proposal.next.rejected",
   "queue.next.approve-run",
+  "queue.window.reask",
   "recover.preview_run_to_execute",
   "remedy.BEUSER_CALL_BUDGET_EXCEEDED",
   "remedy.BEUSER_INPUT_INVALID",
