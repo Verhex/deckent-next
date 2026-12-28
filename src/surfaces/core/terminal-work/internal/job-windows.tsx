@@ -5,10 +5,11 @@ import { readWorkerToolCard } from '#capabilities/index.js';
 import { renderRunObservation, renderBriefLines, runHoldReasonText } from '#surfaces/core/monitor/index.js';
 import { readFailureReasonText, shortId, t, type Locale } from '#platform/index.js';
 import { heldPoolId, runStatusKey } from '#surfaces/core/cli-human/index.js';
-import { APPROVAL_SCAN_MAX_PAGES, scanPendingApprovals, loadRunViewsForWatch, loadUnfinishedRunViews, ledgerEntriesForWorkers, fillTemplate, runHoldsUnknownAttempt, runReleasedUnknownAttempt, type WorklineLedgerPorts, type WorkLedgerWorkerEntry } from '#surfaces/core/terminal-ledger/index.js';
+import { APPROVAL_SCAN_MAX_PAGES, scanPendingApprovals, loadUnfinishedRunViews, ledgerEntriesForWorkers, fillTemplate, runHoldsUnknownAttempt, runReleasedUnknownAttempt, type WorklineLedgerPorts, type WorkLedgerWorkerEntry } from '#surfaces/core/terminal-ledger/index.js';
 import { ArrowPicker, ARROW_PICKER_ROWS } from '#surfaces/core/terminal-picker/index.js';
 import { projectHumanPickerText, span, type Span, useHumanTextSecrets } from '#surfaces/core/terminal-render-ink/index.js';
 import { Window, type WindowLine } from '#surfaces/core/terminal-window/index.js';
+import { pickRunRow, readBehind, useFeedReady, useRowFeed, type RowFeed } from './run-rows.js';
 import { liveWindowLines } from './live-windows.js';
 import type { LocalExecution, WorklinePanel } from './workline-panel.js';
 import { pinWorkerOrdinal, showWorkerNumbering, workerDisplayOrdinal, type WorkSurfaceLabels } from './workline-actions.js';
@@ -27,8 +28,8 @@ export interface JobWindowLabels {
   /** alpha.54 g: a hold laid over another park (`operatorHold`), said next to the park's own reason. */
   readonly heldOver?: string;
 }
-export type JobWindowPresentation = Readonly<{ kind: 'job-window'; title: string; lines: readonly WindowLine[] }>
-  | Readonly<{ kind: 'job-picker'; title: string; rows: readonly (readonly Span[])[];
+export type JobWindowPresentation = Readonly<{ kind: 'job-window'; title: string; lines: readonly WindowLine[]; feed?: RowFeed<readonly Span[]>; /** Its lines are still being read. */ loading?: true }>
+  | Readonly<{ kind: 'job-picker'; title: string; rows: readonly (readonly Span[])[]; feed?: RowFeed<readonly Span[]>;
     projectDrawnRow?: (index: number) => { readonly spans: readonly Span[]; readonly onDrawn: (visibleText: string) => void } }>;
 
 /** Only projections, not hashes or command text, provide a run's human title. A generated id shows its head; a human task id stays whole (F2-6). */
@@ -114,10 +115,11 @@ export function runDetailLines(run: ObservedRun, work: WorkSurfaceLabels, summar
 export function JobWindow({ value, work, onAnswer }: { readonly value: JobWindowPresentation; readonly work: WorkSurfaceLabels; readonly onAnswer: (choice: string | null) => void }) {
   const known = useHumanTextSecrets(), project = (text: string) => projectHumanPickerText(text, known);
   const projectSpans = (spans: readonly Span[]) => spans.flatMap(item => project(item.text).spans.map(part => ({ ...item, ...part })));
-  const title = project(value.title).spans;
+  const title = project(value.title).spans, fed = useRowFeed(value.feed), ready = useFeedReady(value.feed);
+  const loading = !ready || (value.kind === 'job-window' && value.loading === true), loadingHints = t('terminal.render.cancelHint', {}, work.jobs?.locale);
   if (value.kind === 'job-picker') {
-    const rows = value.rows.map(projectSpans), projectDrawnRow = value.projectDrawnRow;
-    return <Window title={title} hints={work.window.pick} position={work.window.position} footerRows={ARROW_PICKER_ROWS + 2}
+    const rows = (fed ?? value.rows).map(projectSpans), projectDrawnRow = value.projectDrawnRow;
+    return <Window title={title} loading={loading} hints={loading ? loadingHints : work.window.pick} position={work.window.position} footerRows={ARROW_PICKER_ROWS + 2}
       footer={(active, width) => <ArrowPicker rows={rows.map(row => row.map(item => item.text).join(''))} styledRows={rows} active={active}
         {...(projectDrawnRow ? { maxColumns: width + 1 } : {})}
         projectDrawnRow={projectDrawnRow && (index => {
@@ -125,34 +127,49 @@ export function JobWindow({ value, work, onAnswer }: { readonly value: JobWindow
           return { ...row, spans: projectSpans(row.spans) };
         })} onSelect={index => onAnswer(String(index))} onCancel={() => onAnswer(null)} />} />;
   }
-  return <Window title={title} body={value.lines.map(line => ({ ...line, spans: projectSpans(line.spans), ...(line.label ? { label: projectSpans(line.label) } : {}) }))}
-    hints={work.jobs?.hints ?? work.window.pick} position={work.window.position} onClose={() => onAnswer(null)} />;
+  return <Window title={title} body={(fed?.map((spans): WindowLine => ({ spans })) ?? value.lines).map(line => ({ ...line, spans: projectSpans(line.spans), ...(line.label ? { label: projectSpans(line.label) } : {}) }))}
+    loading={loading} hints={loading ? loadingHints : work.jobs?.hints ?? work.window.pick} position={work.window.position} onClose={() => onAnswer(null)} />;
 }
 
+/** One row of the Runs list and picker. */
+const runRow = (run: ObservedRun, labels: JobWindowLabels): readonly Span[] => [span(runTitle(run, labels), { bold: true }), span(` [${runListStateText(run, labels)}]`, { role: 'accent' }), ...runProgressionLines(run, run.progression, labels.locale).slice(0, 1).map(text => span(` · ${text}`)), span(` · ${displayId(run.runId)}`, { role: 'muted' })];
+/** A Run row while its Run is read, and one whose Run is gone. */
+export const readingRow = (runId: string, text: string): readonly Span[] => [span(text, { role: 'muted' }), span(` · ${displayId(runId)}`, { role: 'muted' })];
+const openRunRows = (panel: WorklinePanel, execution: LocalExecution, ledger: WorklineLedgerPorts, work: WorkSurfaceLabels, ids: readonly string[],
+  window: (feed: RowFeed<readonly Span[]>) => JobWindowPresentation, choices: readonly string[]) => pickRunRow(panel, execution, ledger, ids, {
+  pending: runId => readingRow(runId, t('tui.panel.loading', {}, work.jobs!.locale)), row: (runId, run) => run ? runRow(run, work.jobs!) : readingRow(runId, work.unavailable),
+}, window, choices);
 export async function pickRun(panel: WorklinePanel, execution: LocalExecution, ledger: WorklineLedgerPorts, work: WorkSurfaceLabels, cancellable = false): Promise<RunView | null> {
-  const runs = (await (cancellable ? loadUnfinishedRunViews : loadRunViewsForWatch)(ledger)).filter(run => !cancellable || (run.state?.kind !== 'terminal' && !run.cancellationRequested));
+  const runs = cancellable ? (await loadUnfinishedRunViews(ledger)).filter(run => run.state?.kind !== 'terminal' && !run.cancellationRequested) : [];
+  const ids = cancellable ? runs.map(run => run.runId) : [...await ledger.listRunIds?.() ?? []];
   if (execution.signal.aborted) return null;
-  if (!runs.length) {
+  if (!ids.length) {
     await panel.pick(execution, { kind: 'job-window', title: work.jobs!.runTitle, lines: [{ spans: [span(work.live!.empty, { role: 'muted' })] }] }, ['close']); return null;
   }
-  const choice = await panel.pick(execution, { kind: 'job-picker', title: cancellable ? work.jobs!.cancelPickerTitle : work.live!.runsTitle,
-    rows: runs.map(run => [span(runTitle(run, work.jobs!), { bold: true }), span(` [${runListStateText(run, work.jobs!)}]`, { role: 'accent' }), ...runProgressionLines(run, run.progression, work.jobs!.locale).slice(0, 1).map(text => span(` · ${text}`)), span(` · ${displayId(run.runId)}`, { role: 'muted' })]) }, runs.map((_, index) => String(index)));
+  const handles = ids.map((_, index) => String(index));
+  const choice = cancellable ? await panel.pick(execution, { kind: 'job-picker', title: work.jobs!.cancelPickerTitle, rows: runs.map(run => runRow(run, work.jobs!)) }, handles)
+    : await openRunRows(panel, execution, ledger, work, ids, feed => ({ kind: 'job-picker', title: work.live!.runsTitle, rows: feed.read(), feed }), handles);
   if (choice === null || execution.signal.aborted) return null;
   // Refresh revision and cancellation eligibility after the choice; the service remains the authority at mutation time.
-  const selected = await (ledger.inspectRunObservation ?? ledger.inspectRun)(runs[Number(choice)]!.runId);
+  const selected = await (ledger.inspectRunObservation ?? ledger.inspectRun)(ids[Number(choice)]!);
   return selected && (!cancellable || (selected.state?.kind !== 'terminal' && !selected.cancellationRequested)) ? selected : null;
 }
 
 type JobWindowCommand = 'workers' | 'runs' | 'run' | 'transcript';
 type JobWindowOpen = (command: JobWindowCommand, panel: WorklinePanel, execution: LocalExecution, ledger: WorklineLedgerPorts, work: WorkSurfaceLabels, onSeen?: (runId?: string) => void) => Promise<string>;
+const readWorkers = (panel: WorklinePanel, execution: LocalExecution, ledger: WorklineLedgerPorts, work: WorkSurfaceLabels, title: string, idPrefix: string) =>
+  readBehind(panel, execution, { kind: 'job-window', title, lines: [{ spans: [span(t('tui.panel.loading', {}, work.jobs!.locale), { role: 'muted' })] }], loading: true }, ledgerEntriesForWorkers(ledger, idPrefix));
 const listWindow: JobWindowOpen = async (command, panel, execution, ledger, work, onSeen) => {
-  const labels = work.jobs!, workers = command === 'workers' ? (await ledgerEntriesForWorkers(ledger, 'list')).filter((row): row is WorkLedgerWorkerEntry => row.kind === 'worker') : [];
-  const runs = command === 'runs' ? await loadRunViewsForWatch(ledger) : [];
-  const lines = command === 'workers' ? liveWindowLines('workers', { workers, runs: [] }, { live: work.live!, panel: work.panel, workerLine: work.workerLine }, Number.POSITIVE_INFINITY)
-    : runs.length ? runs.map(run => ({ spans: [span(runTitle(run, labels), { bold: true }), span(` [${runListStateText(run, labels)}]`, { role: 'accent' }), ...runProgressionLines(run, run.progression, labels.locale).slice(0, 1).map(text => span(` · ${text}`)), span(` · ${displayId(run.runId)}`, { role: 'muted' })] })) : [{ spans: [span(work.live!.empty, { role: 'muted' })] }];
   const title = command === 'workers' ? work.panel.title : work.live!.runsTitle;
+  const observed = command === 'workers' ? await readWorkers(panel, execution, ledger, work, title, 'list') : { value: [] };
+  if (!observed) return fillTemplate(work.jobs!.closed, { title });
+  const workers = observed.value.filter((row): row is WorkLedgerWorkerEntry => row.kind === 'worker');
+  const runs = command === 'runs' ? [...await ledger.listRunIds?.() ?? []] : [];
+  const lines = command === 'workers' ? liveWindowLines('workers', { workers, runs: [] }, { live: work.live!, panel: work.panel, workerLine: work.workerLine }, Number.POSITIVE_INFINITY)
+    : [{ spans: [span(work.live!.empty, { role: 'muted' })] }];
   if (command === 'workers' && !execution.signal.aborted) showWorkerNumbering(ledger, workers);
-  await panel.pick(execution, { kind: 'job-window', title, lines }, ['close']);
+  if (runs.length && !execution.signal.aborted) await openRunRows(panel, execution, ledger, work, runs, feed => ({ kind: 'job-window', title, lines: [], feed }), ['close']);
+  else await panel.pick(execution, { kind: 'job-window', title, lines }, ['close']);
   if (command === 'runs') onSeen?.();
   return `${title}: ${command === 'workers' ? workers.length : runs.length}`;
 };
@@ -162,8 +179,9 @@ const runWindow: JobWindowOpen = async (_command, panel, execution, ledger, work
   return run ? `${labels.runTitle}: ${runTitle(run, labels)} [${runStateText(run, labels)}]` : fillTemplate(labels.closed, { title: labels.runTitle });
 };
 const transcriptWindow: JobWindowOpen = async (_command, panel, execution, ledger, work) => {
-  const labels = work.jobs!, observed = await ledgerEntriesForWorkers(ledger, 'transcript');
-  const workers = observed.filter((row): row is WorkLedgerWorkerEntry => row.kind === 'worker' && Boolean(row.attempt));
+  const labels = work.jobs!, observed = await readWorkers(panel, execution, ledger, work, labels.transcriptTitle, 'transcript');
+  if (!observed) return fillTemplate(labels.closed, { title: labels.transcriptTitle });
+  const workers = observed.value.filter((row): row is WorkLedgerWorkerEntry => row.kind === 'worker' && Boolean(row.attempt));
   if (!workers.length || execution.signal.aborted) {
     await panel.pick(execution, { kind: 'job-window', title: labels.transcriptTitle, lines: [{ spans: [span(work.live!.empty, { role: 'muted' })] }] }, ['close']);
     return fillTemplate(labels.closed, { title: labels.transcriptTitle });

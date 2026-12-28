@@ -132,3 +132,17 @@ it('takes no unreadable or foreign delivery record as proof that a Run is finish
   const read = { ledger: path, scopeId: 's', kinds: ['run'], config: { storage: { sqlite: options }, inspection: { workers: { maxEntries: 100 } } } } as unknown as Parameters<typeof listSurfaceRunIds>[0];
   expect(listSurfaceRunIds(read, 'unfinished')).toEqual(['current', 'old-8', 'old-7', 'old-6', 'old-5', 'old-4', 'old-3', 'old-2', 'old-1']);
 });
+
+it('keeps a malformed closed record on the list and still selects among the others', async () => {
+  const { path } = await ledger(3), db = openLedgerDatabase(path);
+  for (const row of db.prepare("SELECT name FROM sqlite_master WHERE type='trigger' AND tbl_name='runs'").all()) db.exec(`DROP TRIGGER ${String(row.name)}`);
+  try {
+    for (const [runId, field] of [['old-0', 'tasks'], ['old-1', 'progress']] as const) {
+      const run = JSON.parse(String(db.prepare('SELECT snapshot FROM runs WHERE run_id=?').get(runId)!.snapshot));
+      if (field === 'tasks') run.graph.tasks = [null]; else run.progress = [null];
+      db.prepare('UPDATE runs SET snapshot=? WHERE run_id=?').run(JSON.stringify(run), runId);
+    }
+  } finally { db.close(); }
+  const read = { ledger: path, scopeId: 's', kinds: ['run'], config: { storage: { sqlite: options }, inspection: { workers: { maxEntries: 100 } } } } as unknown as Parameters<typeof listSurfaceRunIds>[0];
+  expect(listSurfaceRunIds(read, 'unfinished')).toEqual(['current', 'old-1', 'old-0']);
+});

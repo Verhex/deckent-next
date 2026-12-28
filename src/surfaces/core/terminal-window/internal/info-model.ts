@@ -156,6 +156,8 @@ export interface ContextInfoLabels {
  * `/help` and `/context` (whose models the terminal builds itself). */
 export interface InfoSurfaceLabels extends InfoWindowLabelsShape {
   readonly systemLabel: string;
+  /** The one line of a window whose view is still being read. */
+  readonly loading: string; readonly loadingHints: string;
   readonly help: Readonly<{ note: string; summary: string }>;
   readonly context: ContextInfoLabels;
 }

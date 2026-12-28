@@ -1,4 +1,5 @@
 {
   "heldWarningsMax": 20,
-  "backgroundProbeMs": 250
+  "backgroundProbeMs": 250,
+  "maxFps": 60
 }

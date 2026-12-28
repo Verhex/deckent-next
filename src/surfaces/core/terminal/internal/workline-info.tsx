@@ -74,6 +74,17 @@ export function useInfoWindow(host: Readonly<{ info: WorklineInfo | undefined; s
       }
     } finally { signal.removeEventListener('abort', aborted); }
   }, [push, slot]);
+  /** A window of its own while the view is read: drawn at once, the composer keeps the keyboard; ending the command leaves it (the read-only answer is dropped). */
+  const reading = useCallback(async (title: string, labels: InfoSurfaceLabels, signal: AbortSignal, read: Promise<InfoView>): Promise<InfoView | null> => {
+    const close = () => slot.close();
+    signal.addEventListener('abort', close, { once: true });
+    let view: InfoView | null = null;
+    const left = slot.ask(answer => <InfoWindow model={{ title, sections: [{ notes: [labels.loading] }], summary: '' }} labels={labels} onClose={answer} loading={labels.loadingHints} />);
+    const settled = read.then(answer => { view = answer; });
+    settled.catch(() => undefined);
+    try { return await Promise.race([settled.then(() => view), left.then(() => null)]); }
+    finally { signal.removeEventListener('abort', close); close(); }
+  }, [slot]);
   const latest = useRef(host);
   latest.current = host;
   /** `handled: false` when no port answers the command here (the text path answers it); `picked` is `/help`'s chosen command. */
@@ -95,12 +106,14 @@ export function useInfoWindow(host: Readonly<{ info: WorklineInfo | undefined; s
       else {
         const port = current.info!.ports[name as InfoViewCommand];
         if (!port) return { handled: false, picked: null };
-        view = await port(current.input());
+        const read = await reading(`/${name}`, labels, execution.signal, port(current.input()));
+        if (!read) return { handled: true, picked: null };
+        view = read;
       }
     } catch (error) { currentTiming()?.fail(); current.push([notice('error', current.errorText(error))]); return { handled: true, picked: null }; }
     if (execution.signal.aborted) return { handled: true, picked: null };
     const picked = await show(view, labels, execution.signal);
     return { handled: true, picked: name === 'help' && !execution.signal.aborted ? picked : null };
-  }, [show, slot, push]);
+  }, [show, reading, slot, push]);
   return { run, show };
 }
