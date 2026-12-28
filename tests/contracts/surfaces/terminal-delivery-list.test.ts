@@ -39,8 +39,15 @@ it('/deliver opens at once while the Runs are read (Enter picks nothing, Esc lea
   await type(h, ESC, () => frame(h).includes('PART-0'), 'back to the first list');
   await type(h, '\r', () => frame(h).includes('Delivery · PART-0'), 'the newest opens'); expect(h.calls).toEqual(['preview:r0']);
 });
+it('keeps a stopped ticket whose next step is the person\'s on top at any age; one the service holds, or a result without a ticket, folds by age', () => {
+  const runs = Array.from({ length: 10 }, (_, index) => awaiting(`r${index}`)), ticket = (index: number, state: string, nextAction: string, responsibility: string) => {
+    runs[index] = { ...runs[index]!, targetQueue: { truncated: false, records: [{ state, nextAction, responsibility, identity: { scopeId: 's', runId: `r${index}`, taskId: 'task' } }] } } as unknown as RunView; };
+  ticket(7, 'cancelled', 'prepare-current', 'service'); ticket(8, 'queued', 'wait-service', 'service'); ticket(9, 'parked', 'prepare-current', 'human');
+  const folded = foldDeliveries(awaitingDeliveryTargets(runs, 'T'), runs, []), ids = (list: readonly DeliveryTarget[]) => list.map(target => target.runId);
+  expect(ids(folded.shown)).toEqual(['r9', 'r0', 'r1', 'r2', 'r3', 'r4']); expect(ids(folded.older)).toEqual(['r5', 'r6', 'r7', 'r8']);
+});
 it('never counts a result that waits for the person among the older ones; set-aside ones come last', () => {
-  const runs = Array.from({ length: 9 }, (_, index) => awaiting(`r${index}`)), confirm = { ...runs[8]!, targetQueue: { truncated: false, records: [{ nextAction: 'confirm-batch', identity: { scopeId: 's', runId: 'r8', taskId: 'task' } }] } } as unknown as RunView;
+  const runs = Array.from({ length: 9 }, (_, index) => awaiting(`r${index}`)), confirm = { ...runs[8]!, targetQueue: { truncated: false, records: [{ nextAction: 'confirm-batch', responsibility: 'human', identity: { scopeId: 's', runId: 'r8', taskId: 'task' } }] } } as unknown as RunView;
   const targets = awaitingDeliveryTargets(runs, 'T').map(target => target.runId === 'r0' ? { ...target, setAside: 'T' } : target);
   const ids = (list: readonly DeliveryTarget[]) => list.map(target => target.runId), folded = foldDeliveries(targets, [...runs.slice(0, 8), confirm], [targets[7]!.key]);
   expect(ids(folded.shown)).toEqual(['r7', 'r8', 'r1', 'r2', 'r3', 'r4', 'r5']); expect(ids(folded.older)).toEqual(['r6', 'r0']);
