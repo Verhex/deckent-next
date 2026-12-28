@@ -69,12 +69,14 @@ export function projectTargetQueue(input: TargetQueueRecord, descriptor: TargetD
   const held = exitReconciliation && queueNeedsExitState({ nextAction, reason, outcome: record.outcome }) ? exitReconciliation : undefined;
   // K09 R10: while the Run's worker exit is unsettled, a step that would send a person to repeat the work becomes the reconcile or inspect step.
   // K09 R11: a step the service owns (its bounded re-attempt waits, runs or is enqueued) stays the service's; only the conflict's wording is held.
+  // A person's own ticket that stopped before any effect is never made again by the service: only they prepare it again.
+  const theirs = !delegation && !record.request.reattempt && record.state === 'parked' && record.batchDigest === null && nextAction === 'prepare-current';
   const exit = held && queueAdvisesRepeat({ nextAction, reason }) ? held : undefined;
   if (exit) nextAction = exit === 'pending' ? 'reconcile-exit' : 'inspect-run';
   const view = { commandId: record.request.commandId, identity: record.request.identity,
     operation: record.request.operation ?? 'delivery', target: record.request.target.target, display, state: record.state, outcome: record.outcome, revision: record.revision,
     observedAt, freshness: 'last-known' as const, position, nextAction,
-    responsibility: exit || record.state === 'awaiting-confirmation' || (reattempt && !serviceOwned) || requeue === 'exhausted' ? 'human' as const : record.state === 'reconciling' ? 'reconciler' as const : 'service' as const,
+    responsibility: exit || record.state === 'awaiting-confirmation' || (reattempt && !serviceOwned) || requeue === 'exhausted' || theirs ? 'human' as const : record.state === 'reconciling' ? 'reconciler' as const : 'service' as const,
     basis: record.candidate ? { observed: record.candidate.observedVersion, effective: record.candidate.effectiveVersion,
       candidate: record.candidate.candidateVersion } : null,
     verification: record.verification ? { phase: record.verification.phase, receipt: record.verification.evidenceReceipt } : null,

@@ -1133,6 +1133,10 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   backup. Native terminal/socket/crash and N1 load
   acceptance are still separate gates; there is no measured capacity claim. Queue inspection reports last-known state, and
   position counts this authorized scope only. Explicit refresh is currently needed in the delivery window.
+  A ticket prepared on top of another part stops when that part leaves the queue (`QUEUE_AHEAD_REMOVED`). The service prepares its own tickets again, within `targetQueue.requeueMax`; one you made
+  yourself is yours: `r` on it, or `/deliver` again, opens the part's current ticket or a new preview, and nothing is prepared before your new yes. An expired or cancelled ticket still needs `/deliver` in a new terminal
+  when its window made it. The verification bound (`targetQueue.verificationTimeoutMs`, 5 minutes by default) counts from the moment a ticket was queued, so one that waited longer behind other parts can
+  stop as soon as its turn comes, and its view names no reason.
 - **Queue verification needs an installed profile and normal Run authority.** The original evaluator criteria and the current
   adoption bar are conjunctive. An unsupported profile/changed evaluator refuses; a Run-create approval can leave the ticket
   waiting. After answering that ordinary approval, replay the same enqueue command; no policy is bypassed. Unknown effects

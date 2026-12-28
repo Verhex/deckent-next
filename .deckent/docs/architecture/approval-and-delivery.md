@@ -1238,7 +1238,8 @@ re-queued under a new command id with `requeue {sourceCommandId, count, cause, r
 plus one for each stop in its lineage as `QUEUE_BASE_MOVED` (the target moved before the yes), at most `targetQueue.revalidations` (default 2) of those;
 past it the view reads `QUEUE_REQUEUE_EXHAUSTED` (human, `prepare-current`) and the application refuses a forged hop. Refusals
 (`verification-failed`, `stale-refused`, `target-protected`), started effects, cancelled tickets and the human's own tickets are never
-re-queued. The view carries `delegation {grantedBy, runId, requeues}`; the terminal status adds "Submitted for <human> by the delivery
+re-queued. A ticket prepared on one that a person's no or set-aside took out parks as `QUEUE_AHEAD_REMOVED` and adds no re-queue; a person's own ticket parked before any effect reads
+`human`, `prepare-current`, and the delivery window leaves it for a new question on `r` or a reopen. The view carries `delegation {grantedBy, runId, requeues}`; the terminal status adds "Submitted for <human> by the delivery
 intent of Run <run>". Publish/adopt remain the human's two terminal cards, except under a work permit (next paragraph); MCP stays read-only and has
 no path to an intent.
 

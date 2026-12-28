@@ -68,6 +68,8 @@ export function queueRequeueCause(record: Pick<TargetQueueRecord, 'state' | 'bat
 }
 /** Why the service took a waiting ticket back: its candidate no longer stands on the target as it is now, so a yes could only be refused. */
 export const QUEUE_BASE_MOVED = 'QUEUE_BASE_MOVED';
+/** Why a ticket stopped with the one ahead of it: that one left the queue, and this one had been prepared on its change. Unlike a moved target it adds no re-queue. */
+export const QUEUE_AHEAD_REMOVED = 'QUEUE_AHEAD_REMOVED';
 /** How many re-queues a stopped delegated ticket's lineage may have: `requeueMax`, plus one for each stop because the target moved, at most `revalidations` of those.
  * So one move does not use up the re-queues, and a target that keeps moving still ends. Read from the stopped tickets themselves, never from a request.
  * Each earlier ticket counts one less; stored tickets that do not are damaged: the walk ends and nothing is re-queued for them, so the delivery is its person's. */

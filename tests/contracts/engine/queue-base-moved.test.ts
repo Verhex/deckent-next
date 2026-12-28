@@ -75,7 +75,7 @@ describe('a waiting ticket whose target moved', () => {
   });
   it('a person\'s own ticket is taken back with its reason and not made again; the one they prepare next stands on the moved target, beside none of the service', async () => {
     const f = fixture(['t'], { delegated: false }); await f.enqueue('mine', 't'); await f.turn(3); f.state.version = 'V1'; await f.turn(4);
-    expect(await f.inspect('mine')).toMatchObject({ state: 'parked', reason: 'QUEUE_BASE_MOVED', nextAction: 'prepare-current' }); expect(f.rows()).toHaveLength(1);
+    expect(await f.inspect('mine')).toMatchObject({ state: 'parked', reason: 'QUEUE_BASE_MOVED', nextAction: 'prepare-current', responsibility: 'human' }); expect(f.rows()).toHaveLength(1);
     await f.enqueue('again', 't'); await f.turn(3); expect(f.live('t')).toMatchObject({ request: { commandId: 'again' }, candidate: { effectiveVersion: 'V1' } });
     const both = fixture(['t']); await both.turn(3); both.app.transition(both.live('t')!, { state: 'parked' }); await both.enqueue('mine', 't'); await both.turn(5); expect(both.rows().map(row => row.state)).toEqual(['parked', 'awaiting-confirmation']);
   });

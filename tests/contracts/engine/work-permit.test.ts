@@ -9,7 +9,7 @@ import { drawStartPermit, workClassRegistryDigest } from '#engine/core/work-perm
 import { ApprovalApplication, RunAdmissionApplication, RunProposalApplication, RUNTIME_SERVICE_SCHEMA_VERSION, TargetQueueApplication, WorkPermitApplication, WORK_PERMIT_HOLD_REASONS,
   assertRunDeliveryIntent, autonomyRuleDigest, composeRunWorkPermit, permitGaps, permitGapLines, permitKinds, createTargetQueueService, deliveredUnderPermit, deliverUnderPermit, permitLines, permitOmittedLine, projectDeliverySummary, approvalRequestDigest, sealApproval, sensitivePaths, stepRunDelivery, targetQueueKey, workspacePatchChangeFacts, verifyWorkPermitGrant, patchStartsOf, permitPatchStarts, withdrawWorkPermit, refuseWorkPermitPart, declineWorkPermitPart, deliveryDismissalEvent, runtimeTargetQueueTerminal, createWorkspaceQueueEffects, queueTicketCommandIds, WorkspaceAdoptionApplication, type EffectConfirmation,
   type QueueServiceContext, type TargetBatchEffects, type TargetQueueView, type WorkPermitConditions } from '#engine/index.js';
-import { CORE_WORK_CLASSES, mcpPrincipalRef, type ApprovalRecord, type RunProposal, type RunSnapshot, type TargetQueueRecord, type VerifiedPrincipal } from '#domain/index.js';
+import { CORE_WORK_CLASSES, mcpPrincipalRef, queueRequeueBound, type ApprovalRecord, type RunProposal, type RunSnapshot, type TargetQueueRecord, type VerifiedPrincipal } from '#domain/index.js';
 import { renderQueueStatus } from '#surfaces/core/effect-confirmation/index.js';
 import { fixtureExecution } from '../support/execution-registry.js';
 import { fixtureRunAuthority } from '../support/run-authority.js';
@@ -401,9 +401,26 @@ describe('owner 373: one yes covers the delivery of a job\'s small parts', () =>
   // Attack review r2 (2026-12-26), P2-1.
   it('a no to a part whose ticket the no before it parked holds: the service makes no new ticket, also after a restart, and the part behind both arrives', async () => {
     const f = await delivery({ ...three, requeueMax: 3 }), order = f.queue.pending(16).map(row => row.request.identity.taskId) as [string, string, string];
-    expect(await ask(f, order[0], 'no')).toEqual({ state: 'declined', dropped: true }); expect(f.ticket(order[1]).state).toBe('parked'); expect(await ask(f, order[1], 'no')).toEqual({ state: 'declined', dropped: false });
+    expect(await ask(f, order[0], 'no')).toEqual({ state: 'declined', dropped: true }); expect(f.ticket(order[1])).toMatchObject({ state: 'parked', reason: 'QUEUE_AHEAD_REMOVED', batchDigest: null });
+    // Unlike a moved target, it adds no re-queue.
+    expect(queueRequeueBound(f.ticket(order[1]), { requeueMax: 3, revalidations: 2 }, () => null)).toBe(3);
+    expect(await ask(f, order[1], 'no')).toEqual({ state: 'declined', dropped: false });
     await f.wait(); await f.restart(); await f.wait(); expect(f.queue.pending(16).map(row => row.request.identity.taskId)).toEqual([order[2]]);
     expect(await underPermit(f)).toMatchObject({ settledPrefix: 1 }); expect(f.moves).toEqual([`publish:${order[2]}`, `adopt:${order[2]}`]);
+  });
+  // Walk f936cfc: whose tickets a no stops. A batch holds one actor's tickets, so a no to the service's ticket never stops one a person made behind it.
+  it('a no stops the person\'s own tickets prepared on that part, says why and leaves them to the person; it never stops a person\'s ticket behind the service\'s', async () => {
+    const f = await delivery(three), mine = async (taskId: string) => { const { delegation: _d, deliveryIntent: _i, ...own } = f.ticket(taskId).request; void _d; void _i;
+      return f.app.submit({ ...own, actor: { id: person.id, issuer: person.issuer, subject: person.subject }, commandId: `mine-${taskId}`, submittedAt: Date.now(), deadline: Date.now() + 600_000 }, person); };
+    const load = (id: string) => f.queue.load('s', id)!, order = f.queue.pending(16).map(row => row.request.identity.taskId) as [string, string, string];
+    for (const taskId of [order[2], order[1]]) await ask(f, taskId, 'no'); await mine(order[1]); await f.wait();
+    expect(f.ticket(order[0]).state).toBe('awaiting-confirmation'); expect(load(`mine-${order[1]}`).state).toBe('queued'); // behind the service's ticket, not prepared on it
+    expect(await ask(f, order[0], 'no')).toEqual({ state: 'declined', dropped: true }); expect(load(`mine-${order[1]}`).state).toBe('queued');
+    await mine(order[0]); await mine(order[2]); await f.wait(); const front = f.queue.pending(16)[0]!, behind = f.queue.pending(16).slice(1);
+    expect(front.request.commandId).toBe(`mine-${order[1]}`); expect(behind.map(row => row.state)).toEqual(['awaiting-confirmation', 'awaiting-confirmation']);
+    expect(await ask(f, order[1], 'no')).toEqual({ state: 'declined', dropped: true });
+    for (const row of behind) expect((await f.call<{ record: object }>('inspectTargetQueue', { schemaVersion: 1, scopeId: 's', commandId: row.request.commandId })).record).toMatchObject({ state: 'parked', reason: 'QUEUE_AHEAD_REMOVED', nextAction: 'prepare-current', responsibility: 'human' });
+    await f.wait(); expect(f.queue.pending(16)).toEqual([]); expect(f.moves).toEqual([]);
   });
   // CI 2026-12-26: the no is kept first and then waits for the target; a service turn already there reads it and takes the ticket out itself.
   it('a no whose ticket the service\'s own turn takes out first still says that it left the queue', async () => {

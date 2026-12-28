@@ -1129,6 +1129,10 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   defter v57–v59 ve protocol v29 ile geldi) yeniden build edilmiş binary ve switch öncesi doğrulanmış defter yedeği gerektirir. Gerçek
   terminal/socket/crash ve N1 yük kabulü ayrı kapılardır; ölçülmüş kapasite iddiası yoktur. Konum yalnız yetkili kapsamı sayar;
   görünüm son bilinen durumdur. Teslim penceresi şu an açıkça yenileme gerektirir.
+  Başka bir parçanın üzerine hazırlanan bilet, o parça kuyruktan çıkınca durur (`QUEUE_AHEAD_REMOVED`). Servis kendi biletlerini `targetQueue.requeueMax` sınırı içinde yeniden hazırlar; sizin
+  hazırladığınız bilet sizindir: üzerinde `r` ya da yeniden `/deliver`, parçanın güncel biletini veya yeni bir önizleme açar ve yeni Evet yanıtınızdan önce hiçbir şey hazırlanmaz. Penceresinin kendi hazırladığı, süresi dolmuş ya da
+  iptal edilmiş bilet için hâlâ yeni bir terminalde `/deliver` gerekir. Doğrulama süresi (`targetQueue.verificationTimeoutMs`, varsayılan 5 dakika) biletin sıraya girdiği andan sayılır; bu yüzden başka
+  parçaların arkasında daha uzun bekleyen bilet, sırası gelir gelmez durabilir ve görünümünde neden yazmaz.
 - **Kuyruk doğrulaması kurulu profil ve normal çalışma yetkisi ister.** Özgün evaluator kriterleri ve güncel benimseme bar'ı
   birlikte aranır. Desteklenmeyen profil/değişmiş evaluator reddedilir; `run create` onayı bileti bekletebilir. Normal onayı
   cevapladıktan sonra aynı enqueue komutunu yineleyin; politika atlanmaz. Belirsiz etki uzlaştırmada kalır; TTL'nin geçmesi
