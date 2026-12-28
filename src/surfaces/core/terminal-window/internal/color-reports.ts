@@ -31,24 +31,28 @@ export type BackgroundProbe = Readonly<{
 
 /**
  * Frames terminal input before Ink. OSC/DCS strings and CSI replies never become keys, even when split or oversized. Only a lone ESC
- * expires into the Escape key; a definite reply drains without retaining its payload after the time/size bound. A possible CSI key waits
+ * expires into the Escape key: after `escapeKeyMs` once every asked answer has come, else after the whole hold. What follows a given
+ * ESC within the hold is still framed as its sequence, so the rest of an unasked report never becomes keys. A definite reply
+ * drains without retaining its payload after the time/size bound. A possible CSI key waits
  * for its final byte within the size bound. ESC starts a fresh sequence inside a broken string, except for its ST terminator.
  * Enter/Ctrl+C break a malformed frame and still pass. Ordinary keys, mouse/focus reports and keyboard CSI sequences keep their order.
  */
 export function createAnswerFilter(deliver: (text: string) => void, kittyReply: (reply: string) => void = () => {}): Readonly<{ push: (chunk: string) => void; reset: () => void; probe: BackgroundProbe }> {
   const listeners = new Set<() => void>();
   let open: { color: string | null; settle: (color: string | null) => void } | null = null;
-  let mode: 'text' | 'escape' | 'csi' | 'osc' | 'dcs' = 'text', held = '', expired = false, stringEscape = false;
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  let owed = false; // an asked terminal has not sent its DA1 yet, also after the limit of the probe
+  let mode: 'text' | 'escape' | 'csi' | 'osc' | 'dcs' = 'text', held = '', expired = false, stringEscape = false, given = false;
+  let timer: ReturnType<typeof setTimeout> | undefined, key: ReturnType<typeof setTimeout> | undefined;
   const finish = (color: string | null) => { const current = open; open = null; current?.settle(color); };
   const pass = (text: string) => { if (!text) return; deliver(text); if (INTERRUPT.test(text)) finish(null); };
-  const stop = () => { clearTimeout(timer); timer = undefined; };
-  const reset = () => { stop(); mode = 'text'; held = ''; expired = false; stringEscape = false; };
+  const stop = () => { clearTimeout(timer); clearTimeout(key); timer = key = undefined; };
+  const reset = () => { stop(); mode = 'text'; held = ''; expired = false; stringEscape = false; given = false; };
   const begin = () => {
     mode = 'escape'; held = '\u001b';
+    key = setTimeout(() => { if (mode === 'escape' && !owed) { given = true; pass('\u001b'); } }, LIMITS.escapeKeyMs);
     timer = setTimeout(() => {
       timer = undefined;
-      if (mode === 'escape') { reset(); pass('\u001b'); }
+      if (mode === 'escape') { const late = !given; reset(); if (late) pass('\u001b'); }
       else if (mode !== 'csi' || ['?', '>', '='].includes(held[2]!)) { held = ''; expired = true; }
       // A plain CSI may still be a key: keep it bounded by size, not by read timing.
     }, LIMITS.answerHoldMs);
@@ -67,7 +71,7 @@ export function createAnswerFilter(deliver: (text: string) => void, kittyReply: 
       // eslint-disable-next-line no-control-regex -- terminal replies are control sequences.
       else if (/^\u001b\[\?997;\d+n$/u.test(sequence)) { for (const listener of listeners) listener(); }
       // eslint-disable-next-line no-control-regex -- terminal replies are control sequences.
-      else if (/^\u001b\[\?[\d;]*c$/u.test(sequence)) finish(open?.color ?? null);
+      else if (/^\u001b\[\?[\d;]*c$/u.test(sequence)) { owed = false; finish(open?.color ?? null); }
       // CSI replies (DA, DSR, CPR, window/device reports) are not keyboard events. Mouse, focus, arrows, paste and kitty keys pass on.
       // eslint-disable-next-line no-control-regex -- terminal replies are control sequences.
       else if (!/^\u001b\[[?>=]/u.test(sequence) && !/[cnRty]$/u.test(sequence)) return sequence;
@@ -83,6 +87,7 @@ export function createAnswerFilter(deliver: (text: string) => void, kittyReply: 
       if ((mode === 'osc' || mode === 'dcs') && stringEscape && char >= ' ' && char !== '\\') { reset(); begin(); }
       if (mode === 'escape') {
         if (char === '[' || char === ']' || char === 'P') { mode = char === '[' ? 'csi' : char === ']' ? 'osc' : 'dcs'; held += char; continue; }
+        if (given) { reset(); if (char === '\u001b') begin(); else text += char; continue; } // a key of its own after the Escape key
         const prefix = held; reset(); text += prefix + char; continue; // Alt+key (including Alt+Enter), not a terminal reply.
       }
       // C0 keys abort an incomplete reply. Never hand its control prefix to a decision card.
@@ -109,7 +114,7 @@ export function createAnswerFilter(deliver: (text: string) => void, kittyReply: 
         return new Promise(resolve => {
           const timeout = setTimeout(() => finish(null), limitMs);
           open = { color: null, settle: color => { clearTimeout(timeout); resolve(color); } };
-          write(BACKGROUND_QUERY);
+          owed = true; write(BACKGROUND_QUERY);
         });
       },
       onPaletteNotice: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; },
