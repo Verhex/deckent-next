@@ -111,6 +111,19 @@ describe('connecting a provider without dead ends', () => {
     expect(calls.notices.map(row => row.text)).toEqual([terminalPanelLabels(locale).model.pinned.replace('{model}', 'fast').replace('{provider}', 'local-openai')]);
   }, 60_000);
 
+  it('a connection that names no spending is read to its end first, and never asks for a taller window at 80x24', async () => {
+    const { port } = providerPort(), models = modelPort(MODELS), use = t('tui.provider.use.now', { model: 'fast' }, 'en');
+    const provider: ProviderWindowPort = { ...port, connectModel: async () => ({ connected: true, title: 'CONNECTED', summary: 'SUMMARY', approvalId: null, models: [ref('fast')],
+      lines: [{ label: 'Model', text: 'long words '.repeat(90) }, { label: 'Not carried', text: 'LAST-WARNING', tone: 'warning' }] }) };
+    const { element, calls } = panel('provider', { provider, model: models.port }), view = mount(element, 80, 24);
+    await settle(80);
+    await view.press(`${DOWN}${DOWN}${DOWN}${ENTER}`, 60); await view.press(`${DOWN}${ENTER}`, 60); await view.press(ENTER, 60);
+    await until(() => view.frame().includes(use), 'the use-now choice instead of a request for a taller window');
+    await view.press(ENTER, 80); expect(models.pins).toEqual([]);
+    for (let page = 0; page < 20 && calls.closed === 0; page++) await view.press(ENTER, 120);
+    expect(view.all()).toContain('LAST-WARNING'); expect(models.pins).toEqual(['fast']);
+  }, 60_000);
+
   it('later keeps the session model and says how to choose', async () => {
     const { port } = providerPort(), models = modelPort(MODELS);
     const provider: ProviderWindowPort = { ...port, connectModel: async () => ({ connected: true, title: 'CONNECTED', lines: [], summary: 'SUMMARY', approvalId: null, models: [ref('fast')] }) };

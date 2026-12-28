@@ -221,9 +221,11 @@ export function ProviderPanel({ port, labels, push, openApproval, onError, onClo
     const { title: heading, lines, summary, choice } = step, tokens = model?.largeContext?.() ?? null, locale = port.locale;
     const use = t('tui.provider.use.now', { model: choice.label }, locale);
     const next = t('tui.provider.model.next', {}, locale); // the choice below replaces the "choose it with /model" line
-    // The connection is already made: only what using the model costs must be in view for the choice; the record of the steps scrolls below it.
+    // The connection is already made: only what using the model costs must be in view for the choice; warnings, then the record of the steps, scroll
+    // below it. A connection that names no spending (a paid API) is read to its end first.
     const spend = t('tui.provider.model.field.spend', {}, locale), shown = lines.filter(line => line.text !== next);
-    const body = panelWindowLines([...shown.filter(line => line.label === spend), ...shown.filter(line => line.label !== spend)]).map((line, index) => index === 0 ? { ...line, decisionLine: true as const } : line);
+    const rank = (line: (typeof shown)[number]) => line.label === spend ? 0 : line.tone === 'warning' ? 1 : 2, free = shown.some(line => line.label === spend);
+    const body = panelWindowLines(free ? [...shown].sort((a, b) => rank(a) - rank(b)) : shown).map((line, index) => free && index === 0 ? { ...line, decisionLine: true as const } : line);
     return <PickerWindow title={title(heading)} body={body} bodyRows={USE_BODY_ROWS} wholeBody labels={labels.picker} position={labels.position} pickerKey="use"
       tree={{ title: heading, items: [...(tokens === null ? [{ id: USE, label: use }] : [{ id: USE, label: `${use} · ${labels.model.switch.keep}` }, { id: USE_FRESH, label: `${use} · ${labels.model.switch.fresh}` }]),
         { id: LATER, label: t('tui.provider.use.later', {}, locale) }] }} navigationIds={[LATER]} onResult={result => {
