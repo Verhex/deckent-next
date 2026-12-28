@@ -3,7 +3,7 @@ import { authorizeApproval } from '#engine/core/approval/index.js';
 import { modelInvocationTargetId } from '#engine/core/model-invocation/index.js';
 import { DispatchPolicyAuthorization, RunPolicyAuthorization } from '#engine/core/policy/index.js';
 import { shortId } from '#platform/index.js';
-import { DECKENT_OPERATIONS, DECKENT_TOOL_NAME, DOCTOR_ROW_NEEDS, type DeckentOperationId, type Need } from './registry.js';
+import { DECKENT_OPERATIONS, DECKENT_TOOL_NAME, DOCTOR_ROW_NEEDS, type DeckentOperationId, type DeckentOutputRight, type Need } from './registry.js';
 
 type Actors = { readonly policy: Policy; readonly scopeId: string; readonly ai: VerifiedPrincipal; readonly person: VerifiedPrincipal };
 /**
@@ -44,11 +44,15 @@ export class DeckentOperationAccess {
   visibleModel(reference: unknown) { return [this.actors.ai, this.actors.person].every(who => this.allows(who, policyResources.modelInvocation.kind, 'inspect', modelInvocationTargetId(reference))); }
   /** The spend account is read as the AI actor (its own check); this is the person's side. */
   personSeesBudget(budgetId: string) { return this.allows(this.actors.person, policyResources.providerSpendAccount.kind, 'inspect', budgetId); }
-  /** An explicit `attempt/read-output` deny or `require-approval` meets the AI actor at this attempt (more than a missing grant): then not even the state that follows from it is told. */
-  outputClosed(attemptId: string) {
-    const { decision, reason } = evaluatePolicy(this.actors.policy, { principal: this.actors.ai, scopeId: this.actors.scopeId, action: 'read-output', resource: { kind: policyResources.attempt.kind, id: attemptId } });
-    return decision !== 'allow' && reason !== 'NO_GRANT';
+  private outputDecision(who: VerifiedPrincipal, attemptId: string) {
+    return evaluatePolicy(this.actors.policy, { principal: who, scopeId: this.actors.scopeId, action: 'read-output', resource: { kind: policyResources.attempt.kind, id: attemptId } });
   }
+  /** What the AI actor may have of this attempt's output. A missing grant opens nothing; an explicit rule also closes the rows about the attempt. */
+  output(attemptId: string): DeckentOutputRight {
+    const { decision, reason } = this.outputDecision(this.actors.ai, attemptId);
+    return decision === 'allow' ? 'allowed' : reason === 'NO_GRANT' ? 'not-granted' : 'closed';
+  }
+  personSeesOutput(attemptId: string) { return this.outputDecision(this.actors.person, attemptId).decision === 'allow'; }
   /** A test of one doctor row: true only where the AI actor's right to it is proven in this chat's scope. `scopeId` is the scope the doctor measured. */
   async visibleDoctorRow(scopeId: string | null): Promise<(row: { readonly id: string; readonly run?: { readonly runId: string; readonly scopeId?: string } }) => boolean> {
     const run = await this.visibleRun(), { policy, ai } = this.actors, here = scopeId === this.actors.scopeId;
@@ -61,9 +65,12 @@ export class DeckentOperationAccess {
     };
   }
 }
-/** One approval that still waits for the person's answer at `now`, or null. */
+/** One approval that still waits for the person's answer at `now`, or null: the job and the attempt it is about, and its fields. A worker's own request
+ * (`attemptId`) puts the worker's words in the summary. */
 export function waitingApproval({ request, decision }: ApprovalRecord, now: number) {
   if (decision || request.expiresAt <= now) return null;
-  const subject = approvalSubject(request), run = 'runId' in subject ? subject.runId : 'source' in subject ? subject.source.runId : null;
-  return { approval: shortId(request.approvalId), about: subject.kind, summary: request.summary, ...(run ? { run: shortId(run) } : {}), minutesLeft: Math.floor((request.expiresAt - now) / 60_000) };
+  const subject = approvalSubject(request), source = 'origin' in request && request.origin ? request.origin.identity : 'source' in subject ? subject.source : null;
+  const runId = source?.runId ?? ('runId' in subject ? subject.runId : null);
+  return { runId, attemptId: source?.attemptId ?? null, summary: request.summary,
+    job: { approval: shortId(request.approvalId), about: subject.kind, ...(runId ? { run: shortId(runId) } : {}), minutesLeft: Math.floor((request.expiresAt - now) / 60_000) } };
 }

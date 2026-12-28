@@ -36,12 +36,12 @@ export const DECKENT_OPERATIONS = Object.freeze({
   'runs.list': define({ version: 1, effect: 'read', requires: [RUN, LISTED], rows: 'runs', summary: 'jobs (Runs) and what each waits for; input {state?: "open" | "all", limit?}; open (default) = unfinished or undelivered; awaitingApproval counts every card waiting for the person (approvals.list); requested work is no job before its yes',
     input: z.strictObject({ state: z.enum(['open', 'all']).default('open'), limit }), result: z.strictObject({ total: count, /** Cards still waiting for the person: requested work is no job before its yes. */ awaitingApproval: z.union([count, text(64)]).optional(), partial: z.literal(true).optional(), runs: z.array(run) }) }),
   'runs.show': define({ version: 1, effect: 'read', requires: [RUN, LISTED], rows: 'tasks', summary: 'one job, its tasks and delivery; input {run: "<short number from runs.list>"}',
-    input: z.strictObject({ run: z.string().min(1).max(256) }), result: run.extend({ total: count, tasks: z.array(z.strictObject({ title: text(200), phase: text(40), model: text(128).optional(),
+    input: z.strictObject({ run: z.string().min(1).max(256) }), result: run.extend({ total: count, tasks: z.array(z.strictObject({ title: text(200), phase: text(40), model: text(128).optional(), skipped: text(128).optional(),
       verdict: text(40).optional(), problem: text(128).optional(), openIssues: z.array(text(300)).max(5).optional() })) }) }),
   'workers.list': define({ version: 1, effect: 'read', requires: [RUN, LISTED, { kind: 'scope', action: 'inspect' }], rows: 'workers', summary: 'workers confirmed running now and their job; unconfirmed counts workers whose process could not be confirmed (never call them running), hidden those this chat may not see; no input',
     input: z.strictObject({}), result: z.strictObject({ total: count, partial: z.literal(true).optional(), unconfirmed: count.optional(), hidden: count.optional(), workers: z.array(z.strictObject({ run: jobId, task: text(256), process: text(32) })) }) }),
-  'approvals.list': define({ version: 1, effect: 'read', requires: [{ kind: 'approval', action: 'inspect' }], rows: 'approvals', summary: 'cards waiting for the person\'s decision; no input',
-    input: z.strictObject({}), result: z.strictObject({ total: count, partial: z.literal(true).optional(), approvals: z.array(z.strictObject({ approval: jobId, about: text(40), summary: text(300), run: jobId.optional(), minutesLeft: count })) }) }),
+  'approvals.list': define({ version: 1, effect: 'read', requires: [{ kind: 'approval', action: 'inspect' }], rows: 'approvals', summary: 'cards waiting for the person\'s decision; no summary = a worker\'s own request this chat may not read, hidden = cards it may not see: the person sees both in /approvals; no input',
+    input: z.strictObject({}), result: z.strictObject({ total: count, partial: z.literal(true).optional(), approvals: z.array(z.strictObject({ approval: jobId, about: text(40), summary: text(300).optional(), run: jobId.optional(), minutesLeft: count })), hidden: count.optional() }) }),
   'deliveries.list': define({ version: 1, effect: 'read', requires: [RUN, LISTED], rows: 'deliveries', summary: 'finished work awaiting delivery and the delivery queue; hidden = jobs whose delivery state cannot be seen here; no input',
     input: z.strictObject({}), result: z.strictObject({ total: count, partial: z.literal(true).optional(), hidden: count.optional(), deliveries: z.array(z.strictObject({ run: jobId, title: text(200), state: text(40), by: text(40).optional(), position: count.optional() })) }) }),
   'models.list': define({ version: 1, effect: 'read', requires: [{ kind: 'model-invocation', action: 'inspect' }], rows: 'models', summary: 'declared models and whether each is ready to use; no input',
@@ -54,6 +54,37 @@ export const DECKENT_OPERATIONS = Object.freeze({
 export type DeckentOperationId = keyof typeof DECKENT_OPERATIONS;
 export type DeckentOperationInput<Id extends DeckentOperationId> = z.output<(typeof DECKENT_OPERATIONS)[Id]['input']>;
 export type DeckentOperationResult<Id extends DeckentOperationId> = z.input<(typeof DECKENT_OPERATIONS)[Id]['result']>;
+/** One row of an operation's list. */
+type RowOf<Result> = { [K in keyof Result]-?: NonNullable<Result[K]> extends readonly (infer Row)[] ? Row : never }[keyof Result];
+type Row<Id extends DeckentOperationId> = RowOf<DeckentOperationResult<Id>>;
+type FieldClass = 'job' | 'output' | 'own';
+/**
+ * What each field of a row is, and so which right opens it to the AI actor (owner's line of 2026-12-28); a new field does not compile without a class.
+ * - `job`: the job's own metadata (short name, state, "running / finished / awaiting delivery"). Needs `run/inspect` for that job, nothing more.
+ * - `output`: could carry what a worker wrote or did (its verdict's reason, open issues, the call it asks about). Needs `attempt/read-output` ALLOWED for
+ *   that attempt: no grant is no field.
+ * - `own`: no job data; the operation's own grant (`requires`, and `DOCTOR_ROW_NEEDS` per doctor row) covers it.
+ * An explicit output rule against the AI actor also closes the attempt's `workers.list`, `deliveries.list` and `approvals.list` rows. `runs.show`'s head has the `runs.list` fields.
+ */
+export const DECKENT_ROW_FIELDS = Object.freeze({
+  'runs.list': { run: 'job', title: 'job', state: 'job', waitsFor: 'job', problem: 'job', cancelling: 'job', delivery: 'job', tasks: 'job' },
+  'runs.show': { title: 'job', phase: 'job', model: 'job', skipped: 'job', verdict: 'output', problem: 'output', openIssues: 'output' },
+  'workers.list': { run: 'job', task: 'job', process: 'job' },
+  'approvals.list': { approval: 'job', about: 'job', run: 'job', minutesLeft: 'job', summary: 'output' },
+  'deliveries.list': { run: 'job', title: 'job', state: 'job', by: 'job', position: 'job' },
+  'models.list': { model: 'own', connection: 'own', ready: 'own', thisChat: 'own', problem: 'own' },
+  'spending.show': { name: 'own', amount: 'own' },
+  'installation.check': { check: 'own', level: 'own', text: 'own', next: 'own' },
+} as const satisfies { readonly [Id in DeckentOperationId]: { readonly [K in keyof Required<Row<Id>>]: FieldClass } });
+type FieldsOf<Id extends DeckentOperationId, Class extends FieldClass> = { [K in keyof (typeof DECKENT_ROW_FIELDS)[Id]]: (typeof DECKENT_ROW_FIELDS)[Id][K] extends Class ? K : never }[keyof (typeof DECKENT_ROW_FIELDS)[Id]];
+/** A row's `job` fields alone: the only shape a read made with the person's right may hand on. */
+export type DeckentJobRow<Id extends DeckentOperationId> = Pick<Row<Id>, FieldsOf<Id, 'job'> & keyof Row<Id>>;
+type OutputFields<Id extends DeckentOperationId> = Partial<Pick<Row<Id>, FieldsOf<Id, 'output'> & keyof Row<Id>>>;
+/** The AI actor's right to one attempt's output: `closed` = an explicit deny or a rule that asks first. */
+export type DeckentOutputRight = 'allowed' | 'not-granted' | 'closed';
+/** A row as the AI actor may have it: its `output` fields join only where `attempt/read-output` is allowed. */
+export const deckentRow = <Id extends DeckentOperationId>(right: DeckentOutputRight, job: DeckentJobRow<Id>, output: OutputFields<Id>): DeckentJobRow<Id> & OutputFields<Id> =>
+  ({ ...job, ...(right === 'allowed' ? output : {}) }) as DeckentJobRow<Id> & OutputFields<Id>;
 export const DECKENT_TOOL_NAME = 'deckent';
 export const isDeckentOperation = (id: unknown): id is DeckentOperationId => typeof id === 'string' && Object.hasOwn(DECKENT_OPERATIONS, id);
 

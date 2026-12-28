@@ -998,7 +998,9 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   approvals, deliveries, models, spending and the doctor's open problems. `/runs`, `/approvals` and the other commands stay as optional
   shortcuts. An operation is offered only while both the AI actor (`<host>/mcp`) and you hold its inspect rights, checked again at every call
   (the job list, delivery state and running workers are read with your own `attempt/read-output`, then cut to the jobs the AI actor may
-  inspect; it hears only the state, never what a worker wrote, and nothing where an output rule names it);
+  inspect; for each such job it hears metadata only: short name, state, running / finished / awaiting delivery; anything a worker's output
+  could reach (its verdict, reasons, open issues, the call it asks about) needs an `attempt/read-output` ALLOW for the AI actor, and an
+  explicit rule against it also hides the worker, delivery and card);
   an `agent-tool` deny or `require-approval` rule for `deckent` closes the tool. The tool never cancels, approves, delivers or configures: those stay on your card or
   command until later slices. The first-run rules cover every operation. What it may not see is counted, never named: `installation.check` leaves out
   rows about other scopes, closed jobs, secret names and policy (`deckent doctor` shows you all), and a delivery state it cannot see is

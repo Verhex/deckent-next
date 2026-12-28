@@ -5,13 +5,13 @@ import { bindChatOperations } from '#composition/core/chat-operations/index.js';
 import type { PlanServiceRun } from '#composition/core/agent-turn/index.js';
 import { proposeConfiguredRun } from '#composition/core/runs/index.js';
 import { loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
-import { DECKENT_OPERATIONS, FIRST_RUN_TOOL_NAMES, type DeckentOperationId } from '#engine/index.js';
+import { DECKENT_OPERATIONS, DECKENT_ROW_FIELDS, FIRST_RUN_TOOL_NAMES, type DeckentOperationId } from '#engine/index.js';
 import { firstRunPolicyTemplate, firstRunProposalRules, mcpPrincipalRef } from '#domain/index.js';
 import { withMcpPrincipal } from '#adapters/index.js';
 import { shortId } from '#platform/index.js';
 import { closeModeRuntimes, me, modeRuntime, rule } from '../support/agent-turn-modes.js';
 import { proposalFixture } from '../support/run-proposal.js';
-import { recordJob, recordSpending } from '../support/chat-work-records.js';
+import { recordJob, recordSpending, recordWorkerCard } from '../support/chat-work-records.js';
 import { doctorVerdict } from '#surfaces/index.js';
 
 // The one replaced boundary: what the container runtime says of a recorded worker (no Docker in this test).
@@ -121,7 +121,7 @@ describe.skipIf(process.platform !== 'linux')('the deckent tool over real record
     expect(await json(f, 'workers.list')).toEqual({ operation: 'workers.list', total: 0, workers: [], unconfirmed: 1 });
     expect(await json(f, 'spending.show')).toMatchObject({ budget: 'set', amounts: expect.arrayContaining([{ name: 'limit', amount: expect.stringContaining('10') }, { name: 'settled', amount: expect.stringMatching(/2[.,]50/u) }]) });
     const shown = await ask(f, 'runs.show', { run: '5a5a5a5a' });
-    expect(JSON.parse(shown.text)).toMatchObject({ run: '5a5a5a5a', delivery: 'awaiting-delivery', tasks: [{ phase: 'accepted' }] }); expect(shown.text).not.toContain('worker-said-this');
+    expect(JSON.parse(shown.text)).toMatchObject({ run: '5a5a5a5a', delivery: 'awaiting-delivery', tasks: [{ phase: 'accepted' }] }); expect(shown.text).not.toContain('WORKER_');
   }, 60_000);
 
   it('a job the AI actor may not inspect is in no answer, and an output rule against it is told as "cannot see", never as an empty list', async () => {
@@ -159,6 +159,39 @@ describe.skipIf(process.platform !== 'linux')('the deckent tool over real record
     measured.scope = 'accounting';
     expect(await json(f, 'installation.check')).toEqual({ operation: 'installation.check', total: 1, state: 'warnings', problems: [{ check: 'setup.service', level: 'warning', text: 'row setup.service' }], hidden: 4 });
   }, 60_000);
+
+  // The owner's line (2026-12-28), field by field: job metadata needs `run/inspect`; what a worker's output could reach needs `attempt/read-output` ALLOWED; an explicit rule also closes the row; no `run/inspect`, no job.
+  describe.each(['allowed', 'not-granted', 'closed', 'no-inspect'] as const)('every operation, field by field: the AI actor\'s output right is %s', right => {
+    it('shows exactly the fields the registry opens for it', async () => {
+      const FAILED = '7c7c7c7c-1111-4222-8333-444455556666', all = [READY, LIVE, FAILED], extra = right === 'allowed' ? [grant('ai-output', 'attempt', ['read-output'], [AI])]
+        : right === 'closed' ? [grant('ai-output', 'attempt', ['read-output'], [AI], 'deny')] : right === 'no-inspect' ? [aiRule('ai-no-run', 'run', 'inspect', all), grant('ai-output', 'attempt', ['read-output'], [AI])] : [];
+      const f = await dayOne(extra); await recordJob(f, READY, 'Add the edge tests', 'ready'); await recordJob(f, FAILED, 'Fix the form', 'failed'); await recordJob(f, LIVE, 'Fix the report', 'running'); await recordWorkerCard(f, LIVE); recordSpending(f);
+      const seen = async (id: DeckentOperationId, ...inputs: object[]) => {
+        const rows: Record<string, unknown>[] = [];
+        for (const input of inputs.length ? inputs : [{}]) {
+          const { text, status } = await ask(f, id, input);
+          if (right !== 'allowed') expect(text, id).not.toContain('WORKER_');
+          for (const never of ['WORKER_SUMMARY', 'WORKER_FILE', 'WORKER_TARGET', 'write_file', 'changedFiles', 'gone']) expect(text, id).not.toContain(never);
+          if (right === 'no-inspect') for (const run of all) expect(text, id).not.toContain(shortId(run));
+          if (status === 'ok') rows.push(...(JSON.parse(text) as Record<string, Record<string, unknown>[]>)[DECKENT_OPERATIONS[id].rows]!);
+        }
+        const classes = DECKENT_ROW_FIELDS[id] as Record<string, string>, keys = [...new Set(rows.flatMap(row => Object.keys(row)))];
+        for (const key of keys) expect(classes, `${id}.${key}`).toHaveProperty(key);
+        const output = Object.keys(classes).filter(key => classes[key] === 'output');
+        expect(keys.filter(key => classes[key] === 'output').sort(), `${id}: output fields`).toEqual(right === 'allowed' ? output.filter(key => key !== 'problem').sort() : []); // no recorded job here has a task problem; deckent-operations.test.ts holds that field
+        return { rows, job: keys.filter(key => classes[key] !== 'output').sort() };
+      };
+      const jobs = right !== 'no-inspect', rowsOfAttempt = right === 'allowed' || right === 'not-granted';
+      const list = await seen('runs.list', { state: 'all' }); expect(list.rows).toHaveLength(jobs ? 3 : 0);
+      if (jobs) { expect(list.job).toEqual(expect.arrayContaining(['run', 'state', 'tasks', 'title'])); expect(list.rows.find(row => row['run'] === shortId(READY))).toMatchObject({ delivery: right === 'closed' ? 'not-visible' : 'awaiting-delivery' }); }
+      const shown = await seen('runs.show', { run: READY }, { run: FAILED }); expect(shown.job).toEqual(jobs ? ['model', 'phase', 'title'] : []);
+      const workers = await seen('workers.list'); expect(workers.rows).toEqual(rowsOfAttempt ? [{ run: shortId(LIVE), task: 't', process: 'running' }] : []);
+      const cards = await seen('approvals.list'); expect(cards.job).toEqual(rowsOfAttempt ? ['about', 'approval', 'minutesLeft', 'run'] : []);
+      if (!rowsOfAttempt) expect(await json(f, 'approvals.list')).toMatchObject({ total: 0, hidden: 1 });
+      const deliveries = await seen('deliveries.list'); expect(deliveries.rows).toEqual(rowsOfAttempt ? [{ run: shortId(READY), title: 'Add the edge tests', state: 'awaiting-delivery', by: 'human' }] : []);
+      expect((await seen('models.list')).job).toEqual(['connection', 'model', 'problem', 'ready', 'thisChat']); expect((await seen('spending.show')).job).toEqual(['amount', 'name']); expect((await seen('installation.check')).job).toEqual(['check', 'level', 'next', 'text']);
+    }, 90_000);
+  });
 
   it('a long job id that is not a UUID stays usable and never breaks the list', async () => {
     const long = `job-${'x'.repeat(90)}`, f = await dayOne(); await recordJob(f, long, 'Long name', 'ready');

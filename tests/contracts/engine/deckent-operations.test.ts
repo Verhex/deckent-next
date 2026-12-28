@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { agentSessionSnapshot, AI_PROPOSAL_TOOL_SPECS, DECKENT_OPERATIONS, deckentResultText, deckentToolSpec, planDeckentCall, type DeckentOperationId, renderAgentTurnSystemPrompt, FIRST_RUN_TOOL_NAMES, SESSION_STATE_TOOL_SPEC } from '#engine/index.js';
+import { agentSessionSnapshot, AI_PROPOSAL_TOOL_SPECS, DECKENT_OPERATIONS, DECKENT_ROW_FIELDS, deckentRow, deckentResultText, deckentToolSpec, planDeckentCall, type DeckentOperationId, renderAgentTurnSystemPrompt, FIRST_RUN_TOOL_NAMES, SESSION_STATE_TOOL_SPEC } from '#engine/index.js';
 import { agentToolSpecSchema, type AgentToolSpec } from '#domain/index.js';
 import { SCRATCH_TOOL_SPECS } from '#adapters/index.js';
 import { PACKAGE_VERSION, resolveProductLayout } from '#platform/index.js';
@@ -93,4 +93,11 @@ describe('slash command coverage', () => {
     const served = Object.values(COVERAGE).flatMap(row => 'operation' in row ? [row.operation] : []);
     expect([...new Set(served)].sort()).toEqual([...ALL].sort());
   });
+});
+
+it('a row carries its output fields only where the output right is allowed, for every such field of the registry', () => {
+  const output = Object.entries(DECKENT_ROW_FIELDS).flatMap(([id, fields]) => Object.entries(fields).flatMap(([key, kind]) => kind === 'output' ? [[id, key] as const] : []));
+  expect(output).toEqual([['runs.show', 'verdict'], ['runs.show', 'problem'], ['runs.show', 'openIssues'], ['approvals.list', 'summary']]);
+  for (const [id, key] of output) for (const right of ['allowed', 'not-granted', 'closed'] as const)
+    expect(deckentRow(right, { title: 'job' } as never, { [key]: 'WORKER' } as never), `${id}.${key} ${right}`).toEqual({ title: 'job', ...(right === 'allowed' ? { [key]: 'WORKER' } : {}) });
 });

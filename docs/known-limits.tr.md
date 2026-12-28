@@ -994,7 +994,9 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   teslimler, modeller, harcama ve doctor'ın açık sorunları. `/runs`, `/approvals` ve öteki komutlar isteğe bağlı kısayol olarak kalır. Bir
   işlem yalnız hem AI aktörü (`<host>/mcp`) hem siz onun görme hakkını taşırken sunulur ve her çağrıda yeniden denetlenir
   (çalışma listesi, teslim durumu ve süren işçiler sizin `attempt/read-output` hakkınızla okunur, sonra AI aktörünün görebildiği
-  çalışmalara indirilir; model yalnız durumu duyar, işçinin yazdığını duymaz, bir çıktı kuralı onu adıyla kapatıyorsa hiçbir şey duymaz); `deckent` için bir
+  çalışmalara indirilir; model böyle her çalışmanın yalnız üst bilgisini duyar: kısa ad, durum, çalışıyor / bitti / teslim bekliyor; işçi çıktısının
+  ulaşabileceği her şey (kararı, gerekçeleri, açık konuları, sorduğu çağrı) AI aktörü için `attempt/read-output` İZNİ ister, ona karşı açık bir
+  kural işçiyi, teslimi ve kartı da gizler); `deckent` için bir
   `agent-tool` ret ya da `require-approval` kuralı aracı kapatır. Araç iptal etmez, onaylamaz, teslim etmez, ayar değiştirmez: bunlar sonraki dilimlere kadar
   kartınızda ya da komutunuzda kalır. İlk kurulum kuralları bütün işlemleri kapsar. Göremediği şey sayıyla söylenir, adı verilmez:
   `installation.check` başka kapsamların, kapalı çalışmaların, gizli bilgi adlarının ve politikanın satırlarını dışarıda bırakır (hepsini size

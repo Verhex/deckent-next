@@ -1,7 +1,8 @@
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { FileArtifactStore, openSqliteAttemptStore } from '#adapters/index.js';
-import { createProviderSpendCheckpoint, parseProviderSpendAccount, patchExclusions, patchFile } from '#engine/index.js';
+import { FileArtifactStore, openLocalIntegrityAuthority, openSqliteApprovalStore, openSqliteAttemptStore } from '#adapters/index.js';
+import { loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
+import { createProviderSpendCheckpoint, parseProviderSpendAccount, patchExclusions, patchFile, requestAgentToolApproval } from '#engine/index.js';
 import { prepareProductDirectory, resolveProductLayout } from '#platform/index.js';
 import { custodyOrDockerProfiles, custodyPrincipal, custodyProfile, dispatchAdmission, dockerDispatchProfile } from './custody.js';
 import { fixtureExecution } from './execution-registry.js';
@@ -14,8 +15,21 @@ const plain = { schemaVersion: 2 as const, revision: 1, tasks: [task],
   criterionDefinitions: [{ id: 'verified', version: 1, description: 'fixture', evaluator: { id: 'test', version: 1 }, parameters: {} }] };
 const graphOf = (title: string) => ({ ...plain, schemaVersion: 3 as const, tasks: [{ ...task, workInput: work(title) }] });
 
-/** One coding job in the ledger as the service leaves it: `running` (its worker is started) or `ready` (accepted, its patch kept, not delivered). */
-export async function recordJob(place: Place, runId: string, title: string, until: 'running' | 'ready') {
+const REPORT = { schemaVersion: 1, kind: 'native-worker-report', status: 'reported', report: { schemaVersion: 1, summary: 'WORKER_SUMMARY', changedFiles: ['WORKER_FILE.ts'], checks: [], openIssues: ['WORKER_ISSUE'] } };
+/** The card of a running worker that asks to use a tool: the worker's words are its summary. */
+export async function recordWorkerCard(place: Place & { readonly env: NodeJS.ProcessEnv }, runId: string) {
+  const { layout, config } = await loadConfiguredScopeContext(place.project, 'scope', { env: place.env }, 'read'), integrity = await openLocalIntegrityAuthority(layout, config.approvals.keyFile, true);
+  const journal = openSqliteApprovalStore(place.ledger, config.storage.sqlite), turnId = `turn-${runId}`, argsDigest = 'e'.repeat(64), now = Date.now();
+  try {
+    requestAgentToolApproval(journal.store, integrity, { scopeId: 'scope', requester: actor, policyRevision: 'allow', summary: 'WORKER_CALL', createdAt: now, expiresAt: now + 3_600_000,
+      origin: { kind: 'worker-tool-call', identity: { scopeId: 'scope', runId, taskId: 't', attemptId: `${runId}-t`, layoutRevision: 'layout', generation: 1 }, turnId, argsDigest, resourceDigest: 'a'.repeat(64) },
+      subject: { kind: 'agent-tool-call', turnId, round: 1, index: 0, tool: 'write_file', toolVersion: 1, resource: 'WORKER_TARGET', argsDigest } });
+  } finally { journal.close(); }
+}
+
+/** One coding job in the ledger as the service leaves it: `running` (its worker is started), `ready` (accepted, its patch kept, not delivered) or
+ * `failed` (its check failed). Every word the worker wrote starts with `WORKER_`. */
+export async function recordJob(place: Place, runId: string, title: string, until: 'running' | 'ready' | 'failed') {
   const scopeId = 'scope', identity = { scopeId, runId, taskId: 't', attemptId: `${runId}-t`, layoutRevision: 'layout', generation: 1 }, graph = graphOf(title);
   const store = await openSqliteAttemptStore(place.ledger, { busyTimeoutMs: 1000, journalMode: 'delete', durability: 'full' }, { now: Date.now, timeoutMs: 86_400_000 }, 'forbid', custodyOrDockerProfiles);
   try {
@@ -28,14 +42,14 @@ export async function recordJob(place: Place, runId: string, title: string, unti
     if (until === 'running') return;
     const artifacts = new FileArtifactStore({ root: await prepareProductDirectory(resolveProductLayout({ projectRoot: place.project, root: place.data }), 'artifacts'), maxBytes: 1_048_576 });
     const put = (value: object) => artifacts.put(scopeId, Buffer.from(JSON.stringify(value)));
-    await store.retainDispatchOutput(claim, await put({ schemaVersion: 1, identity, completeness: 'complete', stdout: 'worker-said-this', stderr: '' }));
+    await store.retainDispatchOutput(claim, await put({ schemaVersion: 1, identity, completeness: 'complete', stdout: JSON.stringify(REPORT), stderr: '' }));
     await store.finishDispatch(claim, { handle: runId, exitCode: 0, interrupted: false });
     const patch = await put({ schemaVersion: 1, kind: 'workspace-patch', identity, source: { schemaVersion: 1, adapter: { id: 'fixture', version: 1 }, sourceFingerprint: 'a'.repeat(64) }, baseCommit: 'b'.repeat(40),
       snapshotDigest: 'c'.repeat(64), exclusions: patchExclusions, changes: [{ path: 'tests/a.test.ts', before: null, after: patchFile(Buffer.from('x'), '100644') }] });
     await store.retainDispatchPatch(claim, patch);
     await store.commitTaskEvaluation({ commandId: `evaluate-${runId}`, actor, expectedRevision: (await store.loadRun(scopeId, runId))!.revision, dispatch: (await store.readDispatch(claim.request))!,
-      evaluation: { schemaVersion: 1, evaluationId: `evaluate-${runId}`, identity, graphRevision: 1, attemptRevision: 1, criteria: [{ criterionId: 'verified', verdict: 'pass', evidenceIds: ['fixture-ok'] }],
-        workspaceChange: { schemaVersion: 1, patchDigest: patch.digest, changedFiles: 1 } } });
+      evaluation: { schemaVersion: 1, evaluationId: `evaluate-${runId}`, identity, graphRevision: 1, attemptRevision: 1, criteria: [{ criterionId: 'verified', verdict: until === 'failed' ? 'fail' : 'pass', evidenceIds: ['fixture-ok'] }],
+        ...(until === 'failed' ? {} : { workspaceChange: { schemaVersion: 1, patchDigest: patch.digest, changedFiles: 1 } }) } });
   } finally { store.close(); }
 }
 
