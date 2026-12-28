@@ -62,7 +62,7 @@ export async function modeRuntime(input: { grants: Record<string, unknown>[]; mo
   await mkdir(data, { recursive: true, mode: 0o700 });
   await writeFile(join(project, 'src', 'a.ts'), 'export const a = 1;\n');
   // `sent`: every request body the model endpoint received, in order (PROMPT-POSTURE reads the sent system prompt).
-  const state = { requests: 0, script: [] as { name: string; arguments: string }[], sent: [] as { messages: { role: string; content: string }[] }[] };
+  const state = { requests: 0, script: [] as { name: string; arguments: string; also?: readonly { name: string; arguments: string }[] }[], sent: [] as { messages: { role: string; content: string }[] }[] };
   const chunk = (delta: Record<string, unknown>, finish: string | null = null) => `data: ${JSON.stringify({ id: 'chatcmpl-turn',
     object: 'chat.completion.chunk', created: 1, model: 'native-chat', choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
   const usage = `data: ${JSON.stringify({ id: 'chatcmpl-turn', object: 'chat.completion.chunk', created: 1, model: 'native-chat', choices: [],
@@ -82,7 +82,8 @@ export async function modeRuntime(input: { grants: Record<string, unknown>[]; mo
       res.writeHead(200, { 'content-type': 'text/event-stream' });
       const parts = call
         ? [chunk({ role: 'assistant', content: '' }), chunk({ tool_calls: [{ index: 0, id: 'call_1', type: 'function', function: { name: call.name, arguments: '' } }] }),
-          chunk({ tool_calls: [{ index: 0, function: { arguments: call.arguments } }] }), chunk({}, 'tool_calls'), usage, 'data: [DONE]\n\n']
+          chunk({ tool_calls: [{ index: 0, function: { arguments: call.arguments } }] }),
+          ...(call.also ?? []).map((next, at) => chunk({ tool_calls: [{ index: at + 1, id: `call_${at + 2}`, type: 'function', function: next }] })), chunk({}, 'tool_calls'), usage, 'data: [DONE]\n\n']
         : [chunk({ role: 'assistant', content: input.reply ?? 'Ok.' }), chunk({}, 'stop'), usage, 'data: [DONE]\n\n'];
       res.end(parts.join(''));
     });
@@ -139,11 +140,11 @@ export async function modeRuntime(input: { grants: Record<string, unknown>[]; mo
   let turns = 0;
   /** One turn with one tool call; an approval card is answered with `decision` (default deny) so a card never runs anything. `fullAccess`:
    * the turn is launched in full access (MODES-3, v17 `chatTurn.fullAccess`). */
-  const call = async (name: string, args: Record<string, unknown>, decision: 'allow' | 'deny' = 'deny', options: { readonly fullAccess?: boolean; readonly language?: string; readonly content?: string } = {}) => {
-    state.script.push({ name, arguments: JSON.stringify(args) });
+  const call = async (name: string, args: Record<string, unknown>, decision: 'allow' | 'deny' = 'deny', options: { readonly fullAccess?: boolean; readonly language?: string; readonly content?: string; /** v36: a terminal that opens windows for the person. */ readonly personSteps?: true; /** More calls of the same tool in the same round. */ readonly also?: readonly Record<string, unknown>[] } = {}) => {
+    state.script.push({ name, arguments: JSON.stringify(args), ...(options.also ? { also: options.also.map(more => ({ name, arguments: JSON.stringify(more) })) } : {}) });
     const turnId = `turn-${++turns}`;
     const answer = await terminalRequest({ project, data, env }, 'chatTurn', { schemaVersion: 1, scopeId: 'scope', turnId,
-      messages: [{ role: 'user', content: options.content ?? 'go' }], ...(options.fullAccess ? { fullAccess: true as const } : {}), ...(options.language ? { language: options.language } : {}) }, decision);
+      messages: [{ role: 'user', content: options.content ?? 'go' }], ...(options.fullAccess ? { fullAccess: true as const } : {}), ...(options.language ? { language: options.language } : {}), ...(options.personSteps ? { personSteps: true as const } : {}) }, decision);
     // The wire error keeps its typed code and params (createError takes the params inside its options object).
     decisions = answer.decisions;
     if (!answer.response.ok) throw ErrorRegistry.createError(answer.response.error!.code, answer.response.error!.params ? { params: answer.response.error!.params } : {});

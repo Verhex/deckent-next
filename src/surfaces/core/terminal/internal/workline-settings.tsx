@@ -66,10 +66,11 @@ export function useWorklineSettings(input: { readonly panels: WorklinePanels | u
   }, [panels, permissionMode, pinnable, input.themeControl]);
   const timing = useRef<TimingTrace | undefined>(undefined);
   const approvalAfter = useRef<string | null>(null), openApprovals = useRef(input.openApprovals); openApprovals.current = input.openApprovals;
-  const open = useCallback(async (command: string, args: string, execution: LocalExecution): Promise<boolean> => {
+  const focus = useRef<Readonly<{ kind: string; address?: string }> | undefined>(undefined);
+  const open = useCallback(async (command: string, args: string, execution: LocalExecution, at?: Readonly<{ kind: string; address?: string }>): Promise<boolean> => {
     const kind = settingsPanelOf(command, args, ports);
     if (!kind) return false;
-    approvalAfter.current = null; timing.current = currentTiming();
+    approvalAfter.current = null; timing.current = currentTiming(); focus.current = at;
     await panel.pick(execution, { kind: 'settings', panel: kind }, ['close']);
     const approvalId = approvalAfter.current; approvalAfter.current = null;
     if (approvalId && !execution.signal.aborted) {
@@ -82,8 +83,8 @@ export function useWorklineSettings(input: { readonly panels: WorklinePanels | u
   const window = kind && ports && panels && !input.blocked
     // SLASH-WINDOWS: what a settings window reports when it closes (a `/model` pin, a `/config` or `/mcp` outcome, a `/provider` result) is the
     // one system summary line, never a chat notice.
-    ? <TimingFrameContext.Provider value={timing.current}><SettingsPanel kind={kind} ports={ports} labels={panels.labels} push={notices => push(notices.map(item => ({ ...systemSummaryEntry(item.text, item.level), ...(item.identity ? { identity: item.identity } : {}) })))}
+    ? <TimingFrameContext.Provider value={timing.current}><SettingsPanel kind={kind} focus={focus.current} ports={ports} labels={panels.labels} push={notices => push(notices.map(item => ({ ...systemSummaryEntry(item.text, item.level), ...(item.identity ? { identity: item.identity } : {}) })))}
       onError={error => push([systemSummaryEntry(errorText(error), 'error')])} errorText={errorText} openApproval={approvalId => { approvalAfter.current = approvalId; }}
       onClose={() => { panel.choose(handle.current, 'close'); }} /></TimingFrameContext.Provider> : null;
-  return { open, openKind: kind, window };
+  return { open, openKind: kind, window, model: ports?.model, provider: ports?.provider };
 }

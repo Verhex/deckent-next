@@ -1488,6 +1488,9 @@
     },
     "src/surfaces/core/terminal": {
       "dependencies": [
+        "src/domain/core/agent-turn",
+        "src/platform/core/i18n",
+        "src/engine/core/installation",
         "src/engine/core/worker-observation",
         "src/platform/core/errors",
         "src/surfaces/core/terminal-kit",
@@ -2249,6 +2252,8 @@
     },
     "src/composition/core/chat-operations": {
       "dependencies": [
+        "src/adapters/core/provider-connect",
+        "src/domain/core/agent-turn",
         "src/adapters/core/approval-store",
         "src/adapters/core/local-keyring",
         "src/adapters/core/local-principal",
@@ -3179,6 +3184,7 @@
     },
     "src/engine/core/chat-operations": {
       "dependencies": [
+        "src/domain/core/provider-catalog",
         "src/capabilities/core/agent-tool-result",
         "src/domain/core/agent-tool",
         "src/domain/core/approval",

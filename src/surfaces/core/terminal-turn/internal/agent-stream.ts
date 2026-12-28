@@ -40,6 +40,8 @@ export interface TerminalAgentTurnInput {
   readonly reference?: ModelReference;
   /** v32: the session's language (the terminal's `--lang` choice included); the service replies, notices and cards in it. */
   readonly language?: ChatTurnCommand['language'];
+  /** v36: this terminal opens windows and cards for the person after the turn; absent, the model is offered no step. */
+  readonly personSteps?: true;
   /** The turn's command identity once generated and, with a steer port, the way to add a person line to it (v30). */
   readonly onTurnBound?: (binding: PanelTurnBinding, steer?: TurnSteer) => void;
 }
@@ -55,7 +57,7 @@ export async function* streamTerminalAgentTurn(input: TerminalAgentTurnInput, po
   const command: ChatTurnCommand = { schemaVersion: 1, scopeId: input.scopeId, turnId: randomUUID(), messages: [...input.messages],
     ...(input.reasoning === 'off' ? { reasoning: 'off' as const } : {}), ...(input.sessionId ? { sessionId: input.sessionId } : {}),
     ...(input.fullAccess === true ? { fullAccess: true as const } : {}), ...(input.reference ? { reference: { ...input.reference } } : {}),
-    ...optionalField('language', input.language) };
+    ...optionalField('language', input.language), ...(input.personSteps ? { personSteps: true as const } : {}) };
   let cancellation: Promise<unknown> | undefined;
   const cancel = () => cancellation ??= ports.cancelChatTurn(input.projectRoot, { schemaVersion: 1, scopeId: command.scopeId, turnId: command.turnId }, input.options)
     .catch(() => undefined);
@@ -154,6 +156,7 @@ function toDelta(event: AgentTurnStreamEvent, targets: ReadonlyMap<string, strin
       ...(names.has(event.callId) ? { tool: names.get(event.callId)!, target: targets.get(event.callId) ?? null } : {}) };
     case 'approval.settled': return { kind: 'approval', phase: 'settled', callId: event.callId, approvalId: event.approvalId, outcome: event.outcome };
     case 'tool.output': return { kind: 'output', callId: event.callId, stream: event.stream, text: event.text };
+    case 'person-step': return { kind: 'person-step', callId: event.callId, named: event.named, step: event.step };
     case 'work': return { kind: 'work', callId: event.callId, phase: event.phase, ...(event.runId === undefined ? {} : { runId: event.runId }), ...(event.untilMs === undefined ? {} : { untilMs: event.untilMs }),
       ...(event.attempt === undefined ? {} : { attempt: event.attempt }), ...(event.maxAttempts === undefined ? {} : { maxAttempts: event.maxAttempts }) };
     case 'tool.started': return { kind: 'tool', phase: 'started', callId: event.callId, name: event.name, target: event.target, status: null, ms: null };

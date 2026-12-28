@@ -249,6 +249,7 @@ export function providerPanelPort(root: string, scopeId: string, host: Host & { 
           : t('secret.project.workingFolder', { workingFolder: terminalSafeText(consentTarget.workingFolder) }, locale) }] : []),
         { label: t('tui.provider.field.storage', {}, locale), text: custodyText(backend, locale), tone: 'muted' as const }] };
     } } : {}),
+    kindLabel: id => kindLabel(kindOf(id), id, locale),
     async inspect(progress, signal) {
       const checking = t('tui.model.checking', {}, locale), title = t('tui.panel.provider.title', {}, locale);
       const checkingRows: ProviderPanelKind[] = connect.kinds.filter(kind => kind.headlessLogin || (kind.presentation !== 'hidden' && kind.presentation !== 'beta')).map(kind => ({

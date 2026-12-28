@@ -17,7 +17,7 @@ import { executeConfiguredBackup, inspectConfiguredBackupSets, inspectConfigured
 import { inspectConfiguredAdminPaths } from './admin-paths.js';
 import { previewConfiguredIdentityProfile, listIdentityProfiles, listConfiguredIdentityDistributionChoices, previewConfiguredIdentityDistribution, applyConfiguredIdentityDistribution } from '#composition/core/identity-profile/index.js';
 import { ensureConfiguredTerminalIdentity, preflightConfiguredTerminalIdentity, preflightConfiguredRunControl, inspectConfiguredInstallationBinding, resolveConfiguredInstallationIdentity, loadConfiguredInstallationIdentity, loadConfiguredProjectIdentity } from '#composition/core/scoped-request/index.js';
-import { unifiedDiff, readInstallationProfileFile, isSelfSourceProject, openExternalEditor, PROVIDER_CONNECT_KINDS, PROVIDER_CONNECT_LEGACY_KEYS, probeProviderConnection, providerEndpoint, providerConnectFamily, providerConnectKind, providerConnectModelPriced, providerConnectSecretName, readProviderConnectSeed } from '#adapters/index.js';
+import { unifiedDiff, readInstallationProfileFile, isSelfSourceProject, openExternalEditor, PROVIDER_CONNECT_KINDS, providerHeadlessLogin, PROVIDER_CONNECT_LEGACY_KEYS, probeProviderConnection, providerEndpoint, providerConnectFamily, providerConnectKind, providerConnectModelPriced, providerConnectSecretName, readProviderConnectSeed } from '#adapters/index.js';
 import { openDeliveryRuns, settledProviderCacheUsage } from '#engine/index.js';
 import { composeCore, loadComposedConfig, withoutSecrets } from '#composition/core/root/index.js';
 import { createConfiguredConfigApplication, resolveConfiguredConfigPrincipal, configuredConfigChoiceSources } from '#composition/core/config/index.js';
@@ -172,7 +172,7 @@ export function createCliHost(base: CliHostBase, serviceEntry?: string): Paramet
       priceRequired: kind.connect?.priceRequired ?? false, billing: kind.billing, presentation: kind.presentation, ...(kind.connect ? { pull: kind.connect.pull } : {}),
       // PV: a CLI subscription that signs in with its own CLI and runs only inside the isolation realm (registry data).
       terminalTextChat: kind.connect?.terminalTextChat === true,
-      headlessLogin: Boolean(kind.connect?.personOnly && (kind.connect.adapter === 'native-cli-headless' || kind.connect.headless)) })),
+      headlessLogin: providerHeadlessLogin(kind) })),
     /* PV 2a/3: the isolation check before a row is offered, the Brain's own login dir before the sign-in, and the sign-in itself (the existing
        `models login` path: person check, realm seal, registry argv and time bound; the window owns the terminal hand-over around it). */
     loginMethods: connection => {

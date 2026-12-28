@@ -78,7 +78,7 @@ async function walk(name, { cwd = project, path = windowPath, lang = 'en_US.UTF-
 // On the new service a previous-version describe succeeds, but the first ordinary desktop read must refuse.
 async function previousClient(operation) {
   const requestId='smoke-'+operation;
-  const frame=Buffer.from(JSON.stringify({schemaVersion:34, requestId, channel:'desktop', operation, input:{},
+  const frame=Buffer.from(JSON.stringify({schemaVersion:35, requestId, channel:'desktop', operation, input:{},
     ...(operation==='listProjects'?{delivery:{maxResultBytes:4096}}:{})}));
   const prefix=Buffer.alloc(4);
   prefix.writeUInt32BE(frame.length);
@@ -92,7 +92,7 @@ async function previousClient(operation) {
   const bytes=Buffer.concat(chunks);
   if(bytes.length!==4+bytes.readUInt32BE()) throw new Error('incorrect response size');
   const answer=JSON.parse(bytes.subarray(4).toString('utf8'));
-  if(answer.schemaVersion!==34 || answer.requestId!==requestId) throw new Error('uncorrelated answer');
+  if(answer.schemaVersion!==35 || answer.requestId!==requestId) throw new Error('uncorrelated answer');
   return answer;
 }
 
@@ -105,7 +105,7 @@ try {
     && Number.isSafeInteger(described.result.startedAt) && described.result.limits.responseMaxBytes>0;
   const refused=await previousClient('listProjects');
   results.previousRead=refused.ok===false && refused.error.code==='RUNTIME_SERVICE_VERSION_UNSUPPORTED'
-    && refused.error.params.service===35 && refused.error.params.client===34;
+    && refused.error.params.service===36 && refused.error.params.client===35;
   const running = await walk('running-en', { state: 'running' });
   results.running = { headless: running.headless, insideTauri: running.page.tauri === 'object', instanceShown: running.text.includes(instance.slice(0, 8)),
     socketNeverReachesRenderer: !running.page.body.includes(endpoint),

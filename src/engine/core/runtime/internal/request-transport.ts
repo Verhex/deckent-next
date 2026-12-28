@@ -12,8 +12,8 @@ export function createRuntimeRequestTransport<Context extends { service: { respo
   stream(context: Context, request: RuntimeServiceRequest, sink: (deltas: readonly ModelInvocationDelta[]) => void, signal?: AbortSignal): Promise<RuntimeServiceResponse>;
   turn(context: Context, request: RuntimeServiceRequest, sink: (events: readonly AgentTurnStreamEvent[]) => void, signal?: AbortSignal): Promise<RuntimeServiceResponse>;
 }) {
-  /** Who answers after a written request got no answer. A v32 service closes today's envelope unanswered, and only it answers a describe of the protocol before its own (every later one
-   * refuses that by name). This proves who listens now, never who took the request: it adds the version to an unknown outcome and never decides one. Read-only and bounded. */
+  /** Who answers after a written request got no answer. The last published service answers a describe of the protocol before its own; this source's service
+   * refuses that by name. This proves who listens now, never who took the request: it adds the version to an unknown outcome and never decides one. Read-only and bounded. */
   const olderService = async (signal?: AbortSignal): Promise<number | null> => {
     try {
       const context = await ports.prepare(), bound = AbortSignal.timeout(context.service.headerTimeoutMs), service = RUNTIME_SERVICE_LAST_PUBLISHED.protocol;

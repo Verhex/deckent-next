@@ -176,6 +176,24 @@ async function runAnswerFlow(panel: WorklinePanel, execution: LocalExecution, le
   }
 }
 
+/** One Run's hold, resume or close card: the Run is read fresh, an action its state does not offer is said instead, and `y` sends it at the
+ * revision shown. Null: the command ended meanwhile. */
+export async function runControlCard(panel: WorklinePanel, execution: LocalExecution, ledger: WorklineLedgerPorts, work: WorkSurfaceLabels, errorText: (error: unknown) => string,
+  reason: () => string | undefined, runId: string, action: RunControlAction): Promise<string | null> {
+  const words = work.runControl!, jobs = work.jobs!;
+  const { run: fresh, controlBinding } = action !== 'close' && ledger.inspectRunControl
+    ? await ledger.inspectRunControl(runId) : { run: await ledger.inspectRun(runId), controlBinding: undefined };
+  if (execution.signal.aborted) return null;
+  if (!fresh) return fillTemplate(words.gone, { run: shortId(runId) });
+  if (!runControlActions(fresh).includes(action)) return t('run.control.noActionInState', { run: shortId(fresh.runId), state: runStateText(fresh, jobs) }, jobs.locale)
+    + (runNeedsClose(fresh) ? ` ${runExitLines(fresh, jobs.locale, 'terminal').join(' ')}` : '');
+  const answer = await panel.pick(execution, { kind: 'run-control', run: fresh, action }, ['allow', 'deny']);
+  if (execution.signal.aborted) return null;
+  if (answer !== 'allow') return fillTemplate(words.kept, { run: shortId(fresh.runId) });
+  try { return await ledger.controlRun!(fresh.runId, action, fresh.revision, action === 'hold' ? reason() : undefined, ...(controlBinding === undefined ? [] : [controlBinding])); }
+  catch (error) { return errorText(error); }
+}
+
 /**
  * `/runs` with control keys: the list is read fresh each time it opens; a key re-reads the chosen Run and opens the card if it still offers
  * the action. `y` sends the control at the revision shown, anything else keeps the Run. The list then reopens with the
@@ -223,25 +241,10 @@ export async function runRunsControl(panel: WorklinePanel, execution: LocalExecu
       if (line === null || execution.signal.aborted) break;
       status = line; results.push(status); continue;
     }
-    const chosen = runs[Number(index)]!;
-    const { run: fresh, controlBinding } = action !== 'close' && ledger.inspectRunControl
-      ? await ledger.inspectRunControl(chosen.runId) : { run: await ledger.inspectRun(chosen.runId), controlBinding: undefined };
-    selection.current = chosen.runId;
-    if (execution.signal.aborted) break;
-    if (!fresh) { status = fillTemplate(words.gone, { run: shortId(chosen.runId) }); results.push(status); continue; }
-    if (!runControlActions(fresh).includes(action)) {
-      status = t('run.control.noActionInState', { run: shortId(fresh.runId), state: runStateText(fresh, jobs) }, jobs.locale)
-        + (runNeedsClose(fresh) ? ` ${runExitLines(fresh, jobs.locale, 'terminal').join(' ')}` : '');
-      results.push(status); continue;
-    }
-    const answer = await panel.pick(execution, { kind: 'run-control', run: fresh, action }, ['allow', 'deny']);
-    if (execution.signal.aborted) break;
-    if (answer !== 'allow') status = fillTemplate(words.kept, { run: shortId(fresh.runId) });
-    else {
-      try { status = await ledger.controlRun!(fresh.runId, action, fresh.revision, action === 'hold' ? reason() : undefined, ...(controlBinding === undefined ? [] : [controlBinding])); }
-      catch (error) { status = errorText(error); }
-    }
-    results.push(status);
+    const chosen = runs[Number(index)]!; selection.current = chosen.runId;
+    const line = await runControlCard(panel, execution, ledger, work, errorText, reason, chosen.runId, action);
+    if (line === null) break;
+    status = line; results.push(status);
   }
   return results.length ? results.join(' · ') : fillTemplate(jobs.closed, { title });
 }

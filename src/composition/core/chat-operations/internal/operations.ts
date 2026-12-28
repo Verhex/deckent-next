@@ -1,6 +1,7 @@
-import { agentToolResult, atLeast, DECKENT_OPERATION_LIMITS as BOUNDS, DECKENT_TOOL_NAME, DeckentOperationAccess, deckentResultText, deckentRow, deckentToolSpec, isDeckentOperation, planDeckentCall, waitingApproval,
+import { addressRefusal, agentToolResult, atLeast, DECKENT_OPERATION_LIMITS as BOUNDS, DECKENT_STEP_LIMIT, DECKENT_TOOL_NAME, DeckentOperationAccess, deckentResultText, deckentRow, deckentTurnToolSpec, isDeckentOperation, isDeckentStep, namesStep, planDeckentStep, resolveModelStep, type DeckentStepId, planDeckentCall, waitingApproval,
   type DeckentOperationId, type DeckentOperationInput, type DeckentOperationResult, type DeckentJobRow, type RunView } from '#engine/index.js';
-import { localIntegrityKeyAbsent, openReadOnlyApprovalStore, withMcpPrincipal } from '#adapters/index.js';
+import { localIntegrityKeyAbsent, openReadOnlyApprovalStore, PROVIDER_CONNECT_LISTED, withMcpPrincipal } from '#adapters/index.js';
+import { PERSON_STEP_MODELS, type PersonStep } from '#domain/index.js';
 import { currencyAmountText, ErrorRegistry, getConfigKnownSecrets, isCodedError, redactForRecord, shortId, terminalSafeText, type ConfigLoadOptions } from '#platform/index.js';
 import type { CreateChatOperations } from '#composition/core/agent-turn/index.js';
 import { configuredApproval } from '#composition/core/approvals/index.js';
@@ -16,6 +17,12 @@ export type InstallationCheck = (projectRoot: string, options: ConfigLoadOptions
 type Context = Awaited<ReturnType<typeof loadPeerInvocationContext>>;
 type Handlers = { readonly [Id in DeckentOperationId]: (input: DeckentOperationInput<Id>) => Promise<DeckentOperationResult<Id>> };
 const refused = (detail: string) => agentToolResult({ status: 'error' as const, text: `[deckent] ${DECKENT_TOOL_NAME}: ${detail}` }, 'ordinary');
+/** The providers the terminal's `/provider` window lists. */
+/** The jobs a short number names: an exact id, else every id that starts with it. */
+async function jobsNamed(jobs: ReturnType<typeof personJobReads>, asked: string) {
+  const wanted = asked.trim().replace(/^#/u, ''), { ids, partial } = await jobs.runIds('all');
+  return { ids, partial, matches: ids.includes(wanted) ? [wanted] : wanted.length < BOUNDS.minRunPrefix ? [] : ids.filter(id => id.startsWith(wanted)) };
+}
 /** An answer in words that is not a failure of the read: no such job, or a state this actor cannot be told. */
 class Unseen extends Error {}
 
@@ -24,10 +31,11 @@ class Unseen extends Error {}
  * BOTH the AI actor and the person hold its registered grants on a policy snapshot read at that moment; no explicit `agent-tool` rule closes the
  * tool. Reads run as the AI actor and their rows are cut to what the person may inspect as well. What a first-run AI actor cannot read itself (the job
  * list, delivery and worker state) is read as the person in `person-reads.ts`, which hands on `job` fields only; this person's models and the doctor are
- * measured as the person and cut row by row to the AI actor's rights. What is left out is counted, never named. Nothing here writes.
+ * measured as the person and cut row by row to the AI actor's rights. What is left out is counted, never named. Nothing here writes: a step (`steps`) is
+ * checked and handed to the person's terminal, which opens the window or card that already decides it, as the person.
  */
 export const bindChatOperations = (checkInstallation?: InstallationCheck): CreateChatOperations => input => {
-  const { projectRoot, options, peer, scopeId, person, reference, language } = input;
+  const { projectRoot, options, peer, scopeId, person, reference, language, steps } = input, requested = new Set<DeckentStepId>();
   const load = () => withMcpPrincipal(() => loadPeerInvocationContext(projectRoot, scopeId, options, peer, 'read'));
   const accessOf = (context: Context) => new DeckentOperationAccess({ policy: context.document, scopeId, ai: context.principal, person });
   // The doctor is measured by the host's own code; without that port its operation does not exist here.
@@ -61,7 +69,7 @@ export const bindChatOperations = (checkInstallation?: InstallationCheck): Creat
           runs: (await views(page)).map(run => summary(run, states.get(run.runId)?.delivery)) };
       },
       async 'runs.show'({ run: asked }) {
-        const wanted = asked.trim().replace(/^#/u, ''), { ids, partial } = await jobs.runIds('all'), matches = ids.includes(wanted) ? [wanted] : wanted.length < BOUNDS.minRunPrefix ? [] : ids.filter(id => id.startsWith(wanted));
+        const { ids, partial, matches } = await jobsNamed(jobs, asked);
         if (matches.length !== 1) throw new Unseen(matches.length ? `error=ambiguous-job; ${matches.length} jobs start with it, use more characters` : `error=job-not-found${partial ? ` among the newest ${ids.length} jobs` : ''}; runs.list gives the short numbers`);
         const [run] = await views(matches);
         if (!run) throw new Unseen('error=job-not-found; runs.list gives the short numbers');
@@ -130,25 +138,69 @@ export const bindChatOperations = (checkInstallation?: InstallationCheck): Creat
     return answers;
   }
 
+  /**
+   * One step for the person's terminal. Refused without words the person typed for this turn, when it was already asked for in this turn (a closed
+   * window is an answer), and past the bound; otherwise the terminal opens it, and says so when the model, not the person's message, named it.
+   */
+  async function step(context: Context, access: DeckentOperationAccess, id: DeckentStepId, args: Record<string, unknown>, signal: AbortSignal, callId: string): Promise<string> {
+    const call = planDeckentStep(id, args);
+    if (call.kind === 'describe') return call.text;
+    if (call.kind === 'refused') throw new Unseen(call.text);
+    if (!steps) throw new Unseen('error=no-window-here; only the interactive deckent terminal can open this for the person; nothing was opened or changed');
+    if (!steps.words) throw new Unseen('error=not-asked; the person wrote nothing in this turn, so nothing may be opened; nothing changed');
+    if (requested.has(id)) throw new Unseen('error=already-requested in this turn; do not ask again, the person decides in the window');
+    if (requested.size >= DECKENT_STEP_LIMIT) throw new Unseen(`error=too-many-steps; at most ${DECKENT_STEP_LIMIT} in one turn`);
+    let request: PersonStep, named = namesStep(id, steps.words);
+    if (call.operation === 'model.use') {
+      const { models } = await asPerson(() => inspectConfiguredInvocableModels(projectRoot, scopeId, options));
+      const found = resolveModelStep(call.input, models.filter(model => access.visibleModel(model.reference)).map(model => ({ reference: model.reference, nativeId: model.nativeId, ready: model.availability.invocable, problem: model.availability.reason?.code ?? null })), steps.words);
+      if ('refused' in found) throw new Unseen(found.refused);
+      named = found.named; request = { operation: call.operation, candidates: found.candidates.slice(0, PERSON_STEP_MODELS).map(model => model.reference) };
+    } else if (call.operation === 'provider.connect') {
+      const { connection, address } = call.input, kind = PROVIDER_CONNECT_LISTED.find(item => item.id === connection);
+      if (!kind) throw new Unseen(`error=unknown-connection; ids: ${PROVIDER_CONNECT_LISTED.map(item => item.id).join(', ')}`);
+      if (address !== undefined && !kind.endpoint.editable) throw new Unseen('error=this connection has a fixed address; leave address out');
+      const refusal = address === undefined ? null : addressRefusal(address, steps.words);
+      if (refusal) throw new Unseen(`${refusal}; nothing was opened`);
+      request = { operation: call.operation, connection, ...(address === undefined ? {} : { address }) };
+    } else if (call.operation === 'mode.change') request = { operation: call.operation };
+    else {
+      const visible = await access.visibleRun(), jobs = personJobReads({ projectRoot, scopeId, options, access, visible, maxEntries: context.config.inspection.workers.maxEntries, pages: BOUNDS.pages, signal, say: value => value });
+      const matches = call.input.run === undefined ? [] : (await jobsNamed(jobs, call.input.run)).matches;
+      if (call.input.run !== undefined && !matches.length) throw new Unseen('error=job-not-found; runs.list gives the short numbers; leave run out to let the person pick');
+      request = { operation: call.operation, runId: matches.length === 1 ? matches[0]! : null };
+    }
+    signal.throwIfAborted(); requested.add(id); steps.request(callId, named, request);
+    return JSON.stringify({ operation: id, state: 'requested', opens: named && id === 'model.use' ? 'the terminal switches when this answer ends' : 'the terminal opens it for the person when this answer ends',
+      note: 'Not done yet: end your answer now with one short sentence on what opens. Do not say it is done and do not name a command.' });
+  }
+
   return {
-    async offered() { const ids = await load().then(context => allowed(accessOf(context))).catch(() => []); return ids.length ? [deckentToolSpec(ids)] : []; },
+    async offered() {
+      const { ids, asks } = await load().then(async context => { const access = accessOf(context); return { ids: await allowed(access), asks: steps?.words ? await access.offeredSteps(reference) : [] }; }).catch(() => ({ ids: [], asks: [] }));
+      return ids.length ? [deckentTurnToolSpec(ids, asks, PROVIDER_CONNECT_LISTED.map(kind => kind.id))] : [];
+    },
     async authorize(args) {
       try {
-        const context = await load(), ids = await allowed(accessOf(context)), asked = args?.['operation'];
+        const context = await load(), access = accessOf(context), ids = await allowed(access), asked = args?.['operation'];
+        if (steps && isDeckentStep(asked)) return { decision: (await access.offeredSteps(reference)).includes(asked) ? 'allow' : 'deny', revision: context.document.revision };
         // An id outside the registry holds no authority to refuse; its call is answered with the offered list.
         return { decision: ids.length && (!isDeckentOperation(asked) || ids.includes(asked)) ? 'allow' : 'deny', revision: context.document.revision };
       } catch { return { decision: 'deny', revision: 'unknown' }; }
     },
-    async execute(args, signal) {
+    async execute(args, signal, callId) {
+      const asked = args['operation'];
       try {
-        const context = await load(), access = accessOf(context), ids = await allowed(access), call = planDeckentCall(args, ids);
+        const context = await load(), access = accessOf(context);
+        if (isDeckentStep(asked)) return { status: 'ok', text: await step(context, access, asked, args, signal, callId) };
+        const ids = await allowed(access), call = planDeckentCall(args, ids);
         if (call.kind === 'refused') return agentToolResult({ status: 'error' as const, text: call.text }, call);
         if (call.kind === 'describe') return { status: 'ok', text: call.text };
         signal.throwIfAborted();
         const secrets = getConfigKnownSecrets(context.config), read = (await handlers(context, access, ids, signal))[call.operation] as (value: unknown) => Promise<DeckentOperationResult<DeckentOperationId>>;
         return { status: 'ok', text: deckentResultText(call.operation, await read(call.input), value => redactForRecord(value, secrets)) };
       } catch (error) {
-        return refused(error instanceof Unseen ? error.message : `error=read-failed (${queryFailure(error).code}); this is not an empty list`);
+        return refused(error instanceof Unseen ? error.message : isDeckentStep(asked) ? `error=step-failed (${queryFailure(error).code}); nothing was opened or changed` : `error=read-failed (${queryFailure(error).code}); this is not an empty list`);
       }
     },
   };

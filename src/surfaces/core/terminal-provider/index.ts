@@ -4,4 +4,5 @@ export { providerDisplayName } from './internal/provider-label.js';
 export { subscriptionReadinessPort, subscriptionReadinessText, subscriptionModelView } from './internal/readiness.js';
 export { ProviderPanel, providerPanelTree, providerModelTree } from './internal/provider-panel.js';
 export { modelPanelTree } from './internal/model-panel.js';
+export { pinSessionModel, referenceId } from './internal/session-pin.js';
 export { SettingsPanel } from './internal/host.js';

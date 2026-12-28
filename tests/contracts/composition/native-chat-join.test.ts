@@ -120,7 +120,7 @@ async function fixture(askEdits = true, headless?: { executable: string; configD
   const channel = { signal: new AbortController().signal, room: () => 1_000_000, drained: async () => true,
     emit(event: AgentTurnStreamEvent) { events.push(event); if (event.kind === 'approval.requested') offer(event); } };
   const command = { schemaVersion: 1, scopeId: 's', turnId: 'k11-turn', messages: [{ role: 'user', content: 'write the business result' }] };
-  const run = (turnId = command.turnId, messages: readonly AgentTurnMessage[] | typeof command.messages = command.messages) => runPeerConfiguredChatTurn(f.project, { ...command, turnId, messages }, peer, f.options, { maxResultBytes: 65_536 }, host, channel);
+  const run = (turnId = command.turnId, messages: readonly AgentTurnMessage[] | typeof command.messages = command.messages, extra: { personSteps?: true } = {}) => runPeerConfiguredChatTurn(f.project, { ...command, turnId, messages, ...extra }, peer, f.options, { maxResultBytes: 65_536 }, host, channel);
   const decide = (event: Awaited<typeof offered>, decision: 'allow' | 'deny') => configuredApproval(f.project, 'decide', { schemaVersion: 1, scopeId: 's', commandId: 'decide-k11', approvalId: event.approvalId,
     expectedRevision: event.revision, decision, reason: 'synthetic person decision', channel: 'local-terminal-card', decisionCapability: event.decisionCapability }, f.options, peer, undefined, {}, host.decisions, host.answers);
   return { f, profile, runtime, execution, state, host, peer, events, run, offered, decide };
@@ -166,6 +166,17 @@ it.each([['runs.list', 'Hangi işlerim bekliyor?', 'runs', 0], ['installation.ch
   expect(h.state.prompt).toContain('Operations offered now: runs.list, runs.show, workers.list, approvals.list, deliveries.list, models.list, spending.show, installation.check.');
   expect(h.state.result).toContain(operation); expect(h.state.result).toContain(rows); expect(h.state.result).not.toContain('error='); expect(person).toHaveBeenCalledTimes(checks);
   expect(h.events.some(event => event.kind === 'approval.requested')).toBe(false);
+});
+
+it('a subscription model asks for the same steps under the same checks as an API model: offered only to a window client, and only as a suggestion the message did not name (owner 379)', async () => {
+  if (await unsupportedPeer()) return;
+  const person = vi.fn(async () => ({ state: 'ok' as const, rows: [] })), call = { name: 'deckent', args: { operation: 'mode.change' }, operations: bindChatOperations(person) };
+  const asked = async (question: string, extra: { personSteps?: true }) => { const h = await fixture(false, undefined, false, call); await h.run('step-turn', [{ role: 'user', content: question }], extra);
+    return { steps: h.events.filter(event => event.kind === 'person-step'), result: String(h.state.result), prompt: String(h.state.prompt) }; };
+  const named = await asked('İzin kipini değiştir', { personSteps: true }), indirect = await asked('README dosyasını özetle', { personSteps: true }), line = await asked('İzin kipini değiştir', {});
+  expect(named.steps).toMatchObject([{ named: true, step: { operation: 'mode.change' } }]); expect(named.result).toContain('Not done yet'); expect(named.prompt).toContain('Steps offered now: model.use');
+  expect(indirect.steps).toMatchObject([{ named: false }]);
+  expect(line.steps).toEqual([]); expect(line.result).toContain('no-window-here'); expect(line.prompt).toContain('[Deckent runtime instructions v16]');
 });
 
 it('keeps an AI requester, witnessed person decider, real write, durable replay and token redaction', async () => {

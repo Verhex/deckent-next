@@ -208,6 +208,7 @@ export function renderAssistantStream(state: AssistantStreamState, delta: TurnDe
     return step(Object.freeze({ ...state, outputRecord: Object.freeze({ ...state.outputRecord, [delta.stream]: fed.state }), activeTool: Object.freeze({ ...active, output }) }), []);
   }
   if (delta.kind === 'message') return step(noteToolLine(state, delta.message), []);
+  if (delta.kind === 'person-step') return step(state, []); // v36: the workline opens it when the turn ends
   // v31: a `propose_work` plan's progress is the workline's /do wait and /tasks handoff, never a scrollback row here.
   if (delta.kind === 'work') return step((delta.phase !== 'admitted') === !!state.planning ? state : Object.freeze({ ...state, planning: delta.phase !== 'admitted' }), []);
   // DENY-WORDING: the card's settlement says who refused a call; the line then says "you declined", not a policy refusal.

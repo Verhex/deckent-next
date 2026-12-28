@@ -21,10 +21,12 @@ const DIR_BODY_ROWS = 4;
  * connect, and the person's delegated-use card: the consent in force ticked (a first connect takes ai, the default consent; workers need it), MCP never
  * grantable; a widening asks once more on an armed card.
  */
-export function SubscriptionWindow({ port, kind, labels, onDone, onBack, existing = false }: { readonly port: ProviderSubscriptionPort; readonly kind: ProviderPanelKind;
+export function SubscriptionWindow({ port, kind, labels, onDone, onBack, existing = false, guarded = false }: { readonly port: ProviderSubscriptionPort; readonly kind: ProviderPanelKind;
   readonly labels: PanelLabels; readonly onDone: (outcome: ProviderModelOutcome) => void; readonly onBack: () => void;
   /** The person chose to connect the sign-in already in deckent's own directory: no CLI sign-in, as `deckent models connect` does. */
-  readonly existing?: boolean }) {
+  readonly existing?: boolean;
+  /** Opened from the chat, not by a key: the choices that start the sign-in arm first, so a held Enter answers none of them. */
+  readonly guarded?: boolean }) {
   const words = port.words, handOver = useTerminalHandover();
   const [step, setStep] = useState<Step>({ kind: 'busy' });
   const live = useRef(true);
@@ -63,11 +65,11 @@ export function SubscriptionWindow({ port, kind, labels, onDone, onBack, existin
     position={labels.position} onAnswer={answer => { if (!answer) { onBack(); return; } show({ kind: 'busy' }); void connected(null, []); }} />;
   if (step.kind === 'other') return <EntryWindow key="login-dir" title={`${kind.label} · ${words.otherTitle}`} hints={words.otherHint} position={labels.position} problem={step.problem}
     onCancel={prepare} onSubmit={text => { if (!text.trim().startsWith('/')) return words.otherAbsolute; chooseMethod(text.trim()); return null; }} />;
-  if (step.kind === 'method') return <PickerWindow title={title(`${kind.label} · ${words.methodTitle}`)} body={[{ spans: [span(words.methodHint ?? '')] }]} bodyRows={DIR_BODY_ROWS}
+  if (step.kind === 'method') return <PickerWindow confirm={guarded} title={title(`${kind.label} · ${words.methodTitle}`)} body={[{ spans: [span(words.methodHint ?? '')] }]} bodyRows={DIR_BODY_ROWS}
     labels={labels.picker} position={labels.position} pickerKey="login-method"
     tree={{ title: words.methodTitle ?? kind.label, items: (port.methods?.(kind.id, step.configDir) ?? []).map(method => ({ id: method.id, label: method.label, detail: method.command })) }}
     onResult={result => { if (result.kind !== 'selected') { prepare(); return; } const method = methods.find(row => row.id === result.id); if (method) signIn(step.configDir, method.id); }} />;
-  if (step.kind === 'dir') return <PickerWindow title={title(`${kind.label} · ${words.dirTitle}`)} body={step.lines.map(line => ({ spans: [...(line.label ? [span(`${line.label}: `, { bold: true })] : []),
+  if (step.kind === 'dir') return <PickerWindow confirm={guarded} title={title(`${kind.label} · ${words.dirTitle}`)} body={step.lines.map(line => ({ spans: [...(line.label ? [span(`${line.label}: `, { bold: true })] : []),
     span(line.text, line.tone === 'muted' ? { role: 'muted' } : {})] }))} bodyRows={DIR_BODY_ROWS} labels={labels.picker} position={labels.position} navigationIds={methods.length > 1 ? ['owned', 'other'] : ['other']} pickerKey="login-dir"
     tree={{ title: words.dirTitle, items: [{ id: 'owned', label: words.dirOwned, detail: step.owned }, { id: 'other', label: words.dirOther }] }}
     onResult={result => { if (result.kind !== 'selected') { onBack(); return; } if (result.id === 'other') show({ kind: 'other', problem: null }); else chooseMethod(null); }} />;

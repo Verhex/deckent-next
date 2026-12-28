@@ -118,6 +118,10 @@ const billingFirst = (input: ProviderConnectRegistry): ProviderConnectRegistry =
 /** Parsed once at load: a malformed data file fails the import, never a later connect. */
 const registry = billingFirst(registrySchema.parse(asset));
 export const PROVIDER_CONNECT_KINDS: readonly ProviderConnectKind[] = Object.freeze(registry.kinds);
+/** A CLI subscription a person signs in to through that CLI itself. */
+export const providerHeadlessLogin = (kind: ProviderConnectKind): boolean => Boolean(kind.connect?.personOnly && (kind.connect.adapter === 'native-cli-headless' || kind.connect.headless));
+/** The rows a person can choose in `/provider`, by the window's own rule; the chat offers the same ones. */
+export const PROVIDER_CONNECT_LISTED = Object.freeze(PROVIDER_CONNECT_KINDS.filter(kind => providerHeadlessLogin(kind) || kind.presentation === 'listed'));
 /** The check's time bound and how much of a refusal body is read to classify it (data, not code). */
 export const PROVIDER_CONNECT_LIMITS = Object.freeze({ ...registry.limits });
 export const PROVIDER_CONNECT_LEGACY_KEYS = registry.legacyKeys;

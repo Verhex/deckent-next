@@ -112,6 +112,8 @@ export interface ProviderSubscriptionPort {
 export type ProviderWindowPort = ProviderPanelPort & { readonly subscription?: ProviderSubscriptionPort;
   readonly subscriptionReadiness?: SubscriptionReadinessPort;
   readonly locale?: Locale;
+  /** A connection id in the person's words. */
+  kindLabel?(id: string): string;
   reviewStore?(ask: (question: { title: string; lines: readonly PanelLine[]; prompt: string }) => Promise<boolean>, intent?: 'selected' | 'default'): Promise<boolean>;
   /** Optional read-only preflight. A null reason confirms ready custody; a null result leaves custody unknown. */
   inspectCustody?(): Promise<Readonly<{ id: string; reason: string | null }> | null>;
