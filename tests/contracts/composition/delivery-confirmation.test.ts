@@ -86,6 +86,15 @@ describe.skipIf(process.platform !== 'linux')('delivery/adoption verified human 
       } finally { await session.close(); }
     }
   });
+  it.each([['Ctrl+U', 'y\u0015\r', false], ['an arrow key', 'y\u001b[D\r', true]] as const)('an answer taken back with %s is no yes', async (_name, keys, told) => {
+    const f = await fixture(), before = await f.refs();
+    const session = openPtySession([process.execPath, resolve('tests/fixtures/delivery-confirmation-application.mjs'), f.root, 'deliver'], f.root, personEnv(process.env));
+    try {
+      await session.waitFor('y/N:'); await session.type(keys); await session.closed;
+      expect(session.text()).toContain('DELIVERY_CONFIRMATION_UNANSWERED'); expect(await f.refs()).toBe(before);
+      expect(session.flat().includes('(unsupported key: this line is not counted)')).toBe(told);
+    } finally { await session.close(); }
+  });
   it('cannot carry a forged confirmation through either typed command input', async () => {
     const f = await fixture(), data = JSON.parse(await readFile(join(f.root, 'input.json'), 'utf8'));
     expect(integrationDeliveryCommandSchema.safeParse({ ...data.command, confirmed: true }).success).toBe(false);

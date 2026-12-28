@@ -10,6 +10,7 @@
   "cli.policy.grants.incomplete": "Rule {id} cannot be shown in full safely.{outcome}",
   "cli.policy.grants.large": "Rule {id} is too large for one preview.{outcome} To review all pages, run this command yourself in an interactive terminal.",
   "cli.answer.earlyKeys": "(earlier keys not counted)",
+  "cli.answer.unsupportedKey": "(unsupported key: this line is not counted)",
   "cli.policy.revoke.resize": "Review stopped. Enlarge the terminal and run the command again.",
   "cli.policy.revoke.more": "Enter for the next page, q then Enter to keep the rule > ",
   "cli.policy.revoke.fingerprint": "To remove this rule from every scope, type {fingerprint} and press Enter. Leave blank to keep it > ",

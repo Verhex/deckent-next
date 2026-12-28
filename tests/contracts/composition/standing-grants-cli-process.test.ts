@@ -219,6 +219,14 @@ describe.skipIf(process.platform === 'win32')('deckent policy grants / revoke (G
       expect.soft(session.text().split('Enter for the next page').length - 1).toBe(flags.length);
       await writeFile(path, bytes);
     }
+    // A fingerprint that was edited with a key the question does not know removes nothing.
+    await replace('all', targets);
+    const edited = openPtySession([...command, '--review', '--lang', 'en'], f.project, { ...personEnv({ ...process.env, ...f.env }), TERM: 'xterm', PTY_ROWS: '24', PTY_COLUMNS: '80' });
+    try {
+      await edited.waitFor(/Leave blank to keep it >/u); await edited.type(`${/type ([0-9a-f]{8})/u.exec(edited.flat())![1]!}\u001b[D\r`);
+      expect.soft(await edited.closed).toBe(1); expect.soft(edited.flat()).toContain('(unsupported key: this line is not counted)');
+    } finally { await edited.close(); }
+    await writeFile(path, bytes);
     for (const [lang, answer, word] of [['en', 'review-quit', 'Removal was not confirmed'], ['tr', 'review-wrong', 'STANDING_FINGERPRINT_MISMATCH'],
       ['en', 'review-match', 'revoked']] as const) {
       const walked = await terminalProgram([...command, '--review', '--lang', lang], { ...f.env, TERM: 'xterm' }, f.project, 'tty', answer, true);

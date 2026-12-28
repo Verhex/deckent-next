@@ -1266,7 +1266,8 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   satırında: `deckent run resume --scope <id> --id <run> --command-id <id> --expected-revision <n> --task <id> --answer <metin>`.
 - **Düz komut satırı soruları tuşları ancak son sözcükleri göründükten sonra sayar.** Teslim, dala alma, geri alma ve kuyruk soruları ile
   `deckent policy revoke` (`--review` dâhil), `y/N:` ya da `>` görünmeden basılan her tuşu atar ve bunu soru satırında söyler. Bu işaret, kart
-  yazılıp klavye yaklaşık 0,3 saniye sessiz kalınca çıkar. Çok satırlı yapıştırma yanıt değildir. Tek satır sonlu yapıştırılmış bir `y` yazılmış
+  yazılıp klavye yaklaşık 0,3 saniye sessiz kalınca çıkar. Yanıtı Backspace ve Ctrl+U düzenler; ok, Delete ya da Ctrl+W gibi başka bir
+  düzenleme tuşu o satırı yanıtsız sayar ve satırda bunu söyler: Enter'a basıp komutu yeniden çalıştırın. Çok satırlı yapıştırma yanıt değildir. Tek satır sonlu yapıştırılmış bir `y` yazılmış
   gibi görünür ve sayılır; satırları 0,15 saniyeden uzun aralıkla gelen yapıştırma da sayılabilir. deckent kartı okuduğunuzu bilemez.
   Ctrl+C artık bu soruları yanıtsız kapatır. Linux terminalinde denendi; macOS ve Windows'ta denenmedi.
 - **Otonom teslim tasarlandı ama kapalı.** Her yeni teslim, dala alma ve geri alma, süreci yapay zekâ ajanı ya da CI işareti taşımayan

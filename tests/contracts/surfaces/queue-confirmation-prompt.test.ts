@@ -88,6 +88,25 @@ describe('an answer counts only from the question on', () => {
     const f = terminal(), first = f.ask(); await f.asked(); for (const chunk of chunks) { f.input.write(chunk); await new Promise(resolve => setTimeout(resolve, 20)); }
     expect(await first).toBe('closed'); const second = f.ask(); await f.asked(2); f.input.write('n\r'); expect(await second).toBe('no'); expect(f.text()).not.toContain(NOTE);
   });
+  it.each([['Ctrl+U clears the line', ['y', '\u0015', '\r'], 'closed', false], ['a new answer after Ctrl+U', ['y\u0015n\r'], 'no', false], ['Ctrl+W', ['y\u0017\r'], 'closed', true], ['Ctrl+K', ['\u000by\r'], 'closed', true],
+    ['an arrow before the answer', ['\u001b[D', 'y\r'], 'closed', true], ['Delete after a no', ['n', '\u001b[3~', '\r'], 'closed', true], ['a sequence in pieces that ends in y', ['\u001b', '[1;', 'y', '\r'], 'closed', true],
+    ['Ctrl+U after an arrow', ['\u001b[H', '\u0015', 'y\r'], 'closed', true], ['an invisible character', ['y', '\u200b', '\r'], 'closed', true]] as const)('an edited line never answers with what the screen no longer shows: %s', async (_name, chunks, said, told) => {
+    const f = terminal(), decision = f.ask(); await f.asked(); for (const chunk of chunks) { f.input.write(chunk); await new Promise(resolve => setTimeout(resolve, 20)); }
+    expect(await decision).toBe(said); expect(f.text().includes('(unsupported key: this line is not counted)')).toBe(told);
+  });
+  it('the answer opens only when its own mark is written: earlier keys are discarded and said so, a failed write, an abort and the time close it', async () => {
+    const slowMark = (control: object = {}) => { const f = terminal(); let text = '', done: ((error?: Error) => void) | null = null;
+      const output = new Writable({ write(chunk, _encoding, next) { text += String(chunk); if (done === null && String(chunk) === 'y/N: ') done = next; else next(); } });
+      return { ...f, text: () => text, marked: (error?: Error) => done!(error), decision: askQueueConfirmation(card('adopt'), 'en', f.input, output, { timeoutMs: 5_000, ...control }),
+        writing: () => vi.waitFor(() => { expect(done).not.toBeNull(); }, { timeout: 3_000, interval: 5 }) }; };
+    for (const [early, fresh, said] of [['y\r', 'n\r', 'no'], ['y', '\r', 'closed'], ['n\r', 'y\r', 'yes']] as const) {
+      const f = slowMark(); await f.writing(); f.input.write(early); await new Promise(resolve => setTimeout(resolve, 200)); f.marked();
+      await vi.waitFor(() => { expect(f.text()).toContain(`y/N: ${NOTE} y/N: `); }, { timeout: 3_000, interval: 5 }); f.input.write(fresh); expect(await f.decision, early).toBe(said);
+    }
+    const broken = slowMark(); await broken.writing(); broken.input.write('y\r'); broken.marked(new Error('gone')); expect(await broken.decision).toBe('closed'); expect(broken.raw).toEqual([true, false]);
+    const abort = new AbortController(), stopped = slowMark({ signal: abort.signal }); await stopped.writing(); abort.abort(); expect(await stopped.decision).toBe('closed');
+    const late = slowMark({ timeoutMs: 600 }); await late.writing(); expect(await late.decision).toBe('expired');
+  });
   it('a typing slip is corrected with Backspace; Ctrl+C, the end of input and an abort before the question close it, and early keys never extend its time', async () => {
     const slip = terminal(), said = slip.ask(); await slip.asked(); slip.input.write('nx\u007f\u007fy\r'); expect(await said).toBe('yes');
     for (const stop of [(f: ReturnType<typeof terminal>) => f.input.write('\u0003'), (f: ReturnType<typeof terminal>) => f.input.end()]) { const f = terminal(), early = f.ask(); stop(f); expect(await early).toBe('closed'); expect(f.raw).toEqual([true, false]); expect(f.text()).not.toContain('y/N: '); }
