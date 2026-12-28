@@ -49,7 +49,7 @@ export class TargetBatchConfirmation {
     // Revoke before awaiting audit, closing two-answer races. Audit failure loses this capability and never applies an effect.
     this.ring.revoke(peer.scopeId, digest); this.challenges.delete(digest);
     await this.authority.record(peer, digest, batch.operation, answer);
-    if (answer !== 'allow') throw new TargetQueueError('QUEUE_CONFIRMATION_REQUIRED');
+    if (answer !== 'allow') throw new TargetQueueError('DELIVERY_CONFIRMATION_DECLINED'); // only after its record: a surface may say that this no was kept
     return async () => {
       const currentWitness = await this.witness(peer);
       if (this.now() < challenge.issuedAt || this.now() >= challenge.batch.expiresAt || this.monotonic() >= challenge.monotonicExpiresAt) throw new TargetQueueError('QUEUE_EXPIRED');

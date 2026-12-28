@@ -159,7 +159,7 @@ export function terminalDeliveryPort(root: string, context: DeliveryPortHost, op
         throw error;
       }
     },
-    async inspect(scopeId: string, commandId: string) { return (await context.deliveryQueue!.inspectTargetQueue({ schemaVersion: 1, scopeId, commandId })).record; },
+    async inspect(scopeId: string, commandId: string, signal?: AbortSignal) { return (await context.deliveryQueue!.inspectTargetQueue({ schemaVersion: 1, scopeId, commandId }, signal)).record; },
     async behind(view: TargetQueueView) {
       if (view.position === null) return false; // one bounded read, never the whole history: what it does not show is not claimed
       const limit = (await loadConfig(root, { ...options, force: true })).targetQueue.perTarget;

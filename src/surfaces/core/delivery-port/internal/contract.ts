@@ -1,5 +1,5 @@
 import { sameAttemptIdentity, type AttemptIdentity } from '#domain/index.js';
-import { queueDeliveryCommandId, unchangedCommandId, queueTargetConfigRefusal, type AskedDelivery, type DeliveryAsk, type DeliveryDecline, type EffectAnswer, type DeliveryRecoveryRequest, type IntegrationDeliveryCommand, type IntegrationAdoptionCommand, type DeliverySummary, type EffectConfirmationView, type RunView, type TargetQueueView, type QueueConsent, type TargetBatchExecution } from '#engine/index.js';
+import { declineBound, queueDeliveryCommandId, unchangedCommandId, queueTargetConfigRefusal, type AskedDelivery, type DeliveryAsk, type DeliveryDecline, type EffectAnswer, type DeliveryRecoveryRequest, type IntegrationDeliveryCommand, type IntegrationAdoptionCommand, type DeliverySummary, type EffectConfirmationView, type RunView, type TargetQueueView, type QueueConsent, type TargetBatchExecution } from '#engine/index.js';
 import { ErrorRegistry } from '#platform/index.js';
 import PORT from './deliver-port.json' with { type: 'json' };
 
@@ -99,7 +99,7 @@ export interface TerminalDeliveryPort {
     reattempt(): Promise<boolean>;
     /** BeUser DR2-06: the queue's refusal of the configured branch known without Git (then `r` is not offered and the refusal is shown instead). */
     blocked?(): Promise<Error | null>;
-    inspect(scopeId: string, commandId: string): Promise<TargetQueueView | null>;
+    inspect(scopeId: string, commandId: string, signal?: AbortSignal): Promise<TargetQueueView | null>;
     /** `ask` also receives each asked ticket's summary, read when the card is asked: shown ABOVE the exact card, never in its place. */
     confirm(scopeId: string, commandId: string, ask: (view: Omit<QueueConsent, 'capability'>, summaries: readonly (DeliverySummary | null)[]) => Promise<EffectAnswer>): Promise<TargetBatchExecution>;
     /** Read-only: whether other open tickets of this branch stand behind this one. */
@@ -159,9 +159,9 @@ export function consumeDeliveryConsent(consent: DeliveryConsent | null, active: 
   };
 }
 
-/** A part whose card was left without an answer, as the service reads it now: it waits (and others behind it), its read failed, or it no longer asks. Never guessed. */
+/** A part whose card was left without an answer or with a recorded no, as the service reads it now: it waits (and others behind it), its read failed or took too long, or it no longer asks. Never guessed. */
 export async function leftTicket(queue: Pick<NonNullable<TerminalDeliveryPort['queue']>, 'inspect' | 'behind'>, scopeId: string, commandId: string): Promise<'waits' | 'holds' | 'unread' | TargetQueueView> {
-  const view = await queue.inspect(scopeId, commandId).catch(() => null); if (!view) return 'unread'; return view.state !== 'awaiting-confirmation' ? view : await queue.behind?.(view).catch(() => false) ? 'holds' : 'waits';
+  const view = await queue.inspect(scopeId, commandId, declineBound()).catch(() => null); if (!view) return 'unread'; return view.state !== 'awaiting-confirmation' ? view : await queue.behind?.(view).catch(() => false) ? 'holds' : 'waits';
 }
 
 /** The preview itself carries the exact Attempt and proposal. Only the effect shown on the card can reuse its answer. */

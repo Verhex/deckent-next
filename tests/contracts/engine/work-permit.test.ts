@@ -382,7 +382,7 @@ describe('owner 373: one yes covers the delivery of a job\'s small parts', () =>
     } finally { vi.restoreAllMocks(); }
   });
   // Attack review r1 (2026-12-26), P1-1 and P1-2: a no or a set-aside holds nobody else up, and no other part's yes carries that part along.
-  const three = { tasks: [task('a'), task('b'), task('c')], requeueMax: 3 }, no = async (f: Delivery, publishDigest?: string) => expect(answer(f, await open(f, publishDigest), 'decline')).rejects.toMatchObject({ code: 'QUEUE_CONFIRMATION_REQUIRED' });
+  const three = { tasks: [task('a'), task('b'), task('c')], requeueMax: 3 }, no = async (f: Delivery, publishDigest?: string) => expect(answer(f, await open(f, publishDigest), 'decline')).rejects.toMatchObject({ code: 'DELIVERY_CONFIRMATION_DECLINED' });
   const ask = (f: Delivery, taskId: string, how: 'person' | 'offer' | 'no') => f.call<object>('challengeTargetQueue', { schemaVersion: 1, scopeId: 's', runId: 'r', taskId, ask: how });
   const change = (f: Delivery, taskId: string, action: 'dismiss' | 'restore') => f.audit.record(deliveryDismissalEvent({ scopeId: 's', principal: person, policyRevision: 'p1', runId: 'r', taskId, attemptId: `r-${taskId}`, action, atMs: Date.now() }));
   const setAside = (f: Delivery, taskId: string) => { change(f, taskId, 'dismiss'); refuseWorkPermitPart(f.audit, { scopeId: 's', runId: 'r', taskId, cause: 'set-aside', principal: person, policyRevision: 'p1', atMs: Date.now() }); };
@@ -435,7 +435,7 @@ describe('owner 373: one yes covers the delivery of a job\'s small parts', () =>
   it.each((['publish', 'adopt'] as const).flatMap(step => (['expired', 'closed', 'no'] as const).map(how => [step, how] as const)))('the %s card answered with "%s": only a no reaches the service, and what nobody answered is asked afresh and delivered', async (step, how) => {
     const f = await delivery({ tasks: [task('a'), task('b')], requeueMax: 3 }), { commandId } = waiting(f).request, sent: string[] = [], shown: string[] = [];
     const confirm = runtimeTargetQueueTerminal((async (operation: string, input: { answer?: string }) => { sent.push(input.answer ?? operation); return f.call(operation, input); }) as never, async () => {}), query = { schemaVersion: 1 as const, scopeId: 's', commandId };
-    await expect(confirm(query, async view => view.operation === step ? how : 'yes')).rejects.toMatchObject({ code: how === 'no' ? 'QUEUE_CONFIRMATION_REQUIRED' : 'DELIVERY_CONFIRMATION_UNANSWERED' });
+    await expect(confirm(query, async view => view.operation === step ? how : 'yes')).rejects.toMatchObject({ code: how === 'no' ? 'DELIVERY_CONFIRMATION_DECLINED' : 'DELIVERY_CONFIRMATION_UNANSWERED' });
     expect(sent.filter(value => value === 'decline')).toHaveLength(how === 'no' ? 1 : 0); expect(sent).not.toContain('executeTargetQueue'); expect(f.moves).toEqual([]);
     await f.wait(); expect(f.refusals().map(row => (row as { cause: string }).cause)).toEqual(how === 'no' ? ['asked', 'declined'] : ['asked']);
     if (how === 'no') { expect(f.front()).toBe('b'); return; }
