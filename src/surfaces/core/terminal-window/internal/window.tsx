@@ -83,14 +83,20 @@ export function useDrawnDecision({ content, selection, subject, revision, size, 
   return { currentProof, report };
 }
 
-/** Breaks spans at exactly `width` cells, keeping every character (whitespace included) in order. */
+/** Breaks spans at `width` cells, keeping every character (whitespace included) in order. A row ends after a word where it can, and only
+ * after a single space: a short row stands for exactly one space, a longer run of spaces is never hidden at its end. */
 function hardWrapSpans(spans: readonly Span[], width: number): Span[][] {
   const limit = Math.max(1, width), rows: Span[][] = [];
-  let start = 0, offset = 0, used = 0;
-  for (const cluster of graphemes(plainText(spans))) {
+  let start = 0, offset = 0, used = 0, breakAt = 0, afterBreak = 0;
+  const text = plainText(spans);
+  for (const cluster of graphemes(text)) {
     const size = cells(cluster);
-    if (used + size > limit && offset > start) { rows.push(sliceSpans(spans, start, offset)); start = offset; used = 0; }
-    offset += cluster.length; used += size;
+    if (used + size > limit && offset > start) {
+      const end = breakAt > start ? breakAt : offset;
+      rows.push(sliceSpans(spans, start, end)); used = end === breakAt ? afterBreak : 0; start = end;
+    }
+    offset += cluster.length; used += size; afterBreak += size;
+    if (cluster === ' ' && text[offset] !== ' ' && text[offset - 2] !== ' ') { breakAt = offset; afterBreak = 0; }
   }
   rows.push(sliceSpans(spans, start, offset));
   return rows;

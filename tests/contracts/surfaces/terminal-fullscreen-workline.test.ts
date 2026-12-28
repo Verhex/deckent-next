@@ -133,21 +133,35 @@ describe('full-window Workline: fixed bar', () => {
       await settle(60);
       const before = barRow(frameOf(view), 24);
       view.stdin.write('go\r');
-      await until(() => view.stdout.frame.includes('Approval needed') && view.stdout.frame.includes('CHAT-BEFORE-CARD'), 'card'); await settle(40);
+      await until(() => view.stdout.frame.includes('Approval needed'), 'card'); await settle(40);
       const open = frameOf(view);
       // Slice 2 (Claude Code style): the focused card takes the bar's place — its bottom border sits on the bar's bottom row, the composer is
-      // hidden (kept mounted), and the card grows upward, capped at half the frame (internal scroll).
+      // hidden (kept mounted), and the card grows upward as far as its text needs (then it scrolls), leaving a conversation row and the blank one.
       const bottom = 24 - fullscreenInfoRows(fullscreenFrameRows(24, 'linux')) - 1;
       expect(open[bottom]).toMatch(/^╰/u); expect(open[bottom + 1]).toMatch(/READY|BUSY/u); expect(open.some(row => row.startsWith('│ > '))).toBe(false);
       const cardTop = open.findIndex(row => row.includes('Approval needed')) - 1;
-      expect(cardTop).toBeGreaterThan(0); expect(bottom - cardTop + 1).toBeLessThanOrEqual(12);
-      // The conversation stays anchored to its bottom: its newest rows sit right above the card.
-      expect(open.slice(0, cardTop).some(row => row.includes('CHAT-BEFORE-CARD'))).toBe(true);
+      expect(cardTop).toBe(2);
       view.stdin.write('n');
       await until(() => calls.length === 1 && !view.stdout.frame.includes('Approval needed'), 'card answered and closed');
       await settle(60);
       expect(barRow(frameOf(view), 24)).toBe(before);
       expect(calls[0]![1]).toBe('deny');
+      expect(view.stdout.frame).toContain('CHAT-BEFORE-CARD'); // the conversation is back at its end
+    } finally { gate.release(); }
+  });
+
+  it.each([['tr', 100, 30], ['en', 80, 24]] as const)('a file write card shows what changes, where, its risk, undo and diff before any key (%s, %ix%i)', async (locale, columns, rows) => {
+    const gate = hold(), work = workSurfaceLabels(locale), w = work.approvalWindow;
+    const view = mount({ clipboard: () => ({ ok: true }) as never, labels: { ...labels, work, copy: { card: cardCopyLabels(locale) } as never, decisionArm: decisionArmLabels(locale) }, ledger: ledger([]) as never, projectRoot: '/srv/acme',
+      streamTurn: async function* (): AsyncGenerator<TurnDelta> {
+        yield { kind: 'approval', phase: 'requested', callId: 'c1', approvalId: 'appr-write', revision: 0, summary: 'write_file · hello.txt · 0123456789ab', risk: 'edit', undo: 'unverified', tool: 'write_file', target: 'hello.txt',
+          call: { kind: 'edit', path: 'hello.txt', added: 1, removed: 0 }, preview: '(+1 −0 lines)\n--- /dev/null\n+++ b/hello.txt\n@@ -0,0 +1 @@\n+HELLO-TEXT', requiredAssurance: 'turn-bound', expiresAt: Date.now() + 600_000 };
+        await gate.promise; yield { kind: 'done', finish: 'stop' };
+      } }, columns, rows);
+    try {
+      await until(() => view.stdout.frame.includes('READY'), 'ready'); view.stdin.write('go\r');
+      await until(() => view.stdout.frame.includes(w.field.what), 'card'); await settle(700);
+      for (const text of [w.field.what, w.field.file, w.field.where, w.risk['edit']!, w.undo.unverified, '+HELLO-TEXT']) expect(view.stdout.frame).toContain(text);
     } finally { gate.release(); }
   });
 

@@ -435,7 +435,6 @@
   "terminal.approval.window.keys.always": "a always in this project",
   "terminal.approval.window.keys.deny": "Esc deny",
   "terminal.approval.window.keys.reason": "Tab reason",
-  "terminal.approval.window.keys.scroll": "PgUp/PgDn scroll",
   "terminal.approval.window.keys.choose": "↑↓ choose · Enter confirm",
   "terminal.approval.window.choice.once": "Yes, once",
   "terminal.approval.window.choice.session": "Yes, for this session (similar calls are not asked again)",

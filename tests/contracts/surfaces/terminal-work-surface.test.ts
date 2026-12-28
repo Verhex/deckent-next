@@ -557,8 +557,8 @@ describe('work surface: approval card with standing scopes (G6)', () => {
     }) as never, ledger: port([]) as never });
     await settle(20); await view.type('go\r');
     await view.card(W.covers, 'covers line');
-    // Exact rows break at the cell limit and keep every character: the inner rows joined give the pattern back whole.
-    const inner = view.frame().split('\n').filter(row => row.startsWith('│ ')).map(row => row.slice(2, 2 + 220 - 4)).join('');
+    // Exact rows keep every character: a row that ends short stands for one space, so the inner rows joined give the pattern back whole.
+    const inner = view.frame().split('\n').filter(row => row.startsWith('│ ')).map(row => row.slice(2, 2 + 220 - 4)).map(row => row.trimEnd() === row ? row : `${row.trimEnd()} `).join('');
     expect(inner).toContain(`${W.covers} ${pattern} in this session`);
     await view.type('n');
   });

@@ -435,7 +435,6 @@
   "terminal.approval.window.keys.always": "a bu projede her zaman",
   "terminal.approval.window.keys.deny": "Esc reddet",
   "terminal.approval.window.keys.reason": "Tab gerekçe",
-  "terminal.approval.window.keys.scroll": "PgUp/PgDn kaydır",
   "terminal.approval.window.keys.choose": "↑↓ seç · Enter onayla",
   "terminal.approval.window.choice.once": "Evet, bu sefer",
   "terminal.approval.window.choice.session": "Evet, bu oturum boyunca (benzer çağrılar yeniden sorulmaz)",

@@ -249,7 +249,7 @@ Market notes live in the private proof record `TERMINAL-UI-LANDSCAPE`.
   Standalone windows retain their modal default. TERMINAL-SABIT-DUZEN (owner 2026-10-18; the Claude Code fullscreen renderer's model,
   https://code.claude.com/docs/en/fullscreen): on a TTY `runTerminalWorkline` renders on Ink's alternate screen with incremental line
   updates and `FullscreenWorkline` (terminal-window) is exactly one frame tall (rows − 1 on win32, Ink's Windows-console clear): chat
-  viewport (flex, bottom-anchored), windows/cards (capped at half the frame through `reservedRows`, internal scroll), the composer, and
+  viewport (flex, bottom-anchored), windows (capped at half the frame through `reservedRows`, internal scroll) and decision cards (as tall as their text needs, leaving one conversation row and the blank one), the composer, and
   a fixed-height information region (`fullscreenInfoRows`: state row; Active work summary or the full-access line; focus hint). The
   bar's row therefore depends only on the terminal size and its own draft height. `ChatViewport` draws the bounded `LedgerBuffer.history`
   (`terminal.viewportRows`, default 2000) through a pure anchor model (`viewport.ts`: follow, PgUp/PgDn half view, Ctrl+Home,
@@ -304,7 +304,7 @@ Market notes live in the private proof record `TERMINAL-UI-LANDSCAPE`.
   HOME+ED2+ED3 command is preserved. Pipes and TERM=dumb bypass this adapter and retain the line fallback.
   Ink `useFocus` is deliberately unused (it takes Tab/Shift+Tab/Esc). The stack is a
   view concern; which decision is legal stays with the panel controller. `PanelPresentation` has a generic `{kind:'window'}` (y/N or
-  close); `/service-restart` confirms through it. The approval window (`terminal-work/approval-window.ts`) shows nine labelled
+  close); `/service-restart` confirms through it. The approval window (`terminal-approval/internal/approval-window.ts`) shows what the decision rests on first (what, where, risk, undo, then a change of up to `GLANCE_ROWS`; a longer change follows the request's other facts); it has nine labelled
   fields from what the producer already sends (tool/target from the call's own `tool.started`, client-side; the sealed binding line
   as fallback) and catalog dictionaries keyed by the policy cell; raw ids, digests and cells only in its details; Tab adds a reason
   that reaches the decision command's `reason` with `approverNote: true` (APPROVER-NOTE, owner 2026-10-07, v21): the sealed decision — v3 only
