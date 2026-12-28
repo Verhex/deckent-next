@@ -1,5 +1,6 @@
 import { resolve } from 'node:path';
 import { expect, it } from 'vitest';
+import { DECISION_REPEAT_MS } from '#surfaces/core/terminal-window/index.js';
 import { openPtySession } from '../support/pty-session.js';
 import { personMarkersUnset } from '../support/person-env.js';
 
@@ -25,7 +26,7 @@ it.skipIf(process.platform === 'win32')('a body two lines taller than its window
       if (first === 'y') {
         await card.waitFor('Kalan metin gösterildi. Onay verilmedi', mark);
         expect(card.flat(mark)).toContain(`line ${body}.`); expect(card.text()).not.toContain('DECIDED');
-        await pause(900); await card.type('y');
+        await pause(DECISION_REPEAT_MS + 80); await card.type('y');
       }
       await card.waitFor('CLOSED', mark);
       if (end === null) expect(card.text()).not.toContain('DECIDED'); else expect(card.text()).toContain(`DECIDED ${end}`);

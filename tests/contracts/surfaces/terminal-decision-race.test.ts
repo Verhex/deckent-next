@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createElement, useState } from 'react';
-import { render, Text } from 'ink';
+import { render, Text, useInput } from 'ink';
 import { PassThrough, Writable } from 'node:stream';
 import { workSurfaceLabels } from '#surfaces/core/work-labels/index.js';
 import { DecisionCard } from '#surfaces/core/approval-presentation-ink/index.js';
@@ -334,6 +334,25 @@ describe('queued decisions (one shown, "n/total"), each armed when it becomes vi
     await settle(760); stdin.write('y'); await until(() => answers.length === 2, 'a separate press'); // a person goes on after a short pause
     await until(() => stdout.frame.includes('Q-2'), 'the third card'); await settle(500);
     stdin.write('\u001b[B'); await settle(40); stdin.write('y'); await until(() => answers.length === 3, 'another key ended the wait');
+  });
+
+  // Whichever window, list or input took the key that opened it: a terminal reports no release, and a held key's first repeat may come a second later.
+  it.each((['list', 'input'] as const).flatMap(from => [300, 500, 700, 1000].map(delay => [from, delay] as const)))('the key that opened a decision from the %s, still held (first repeat after %s ms), never answers it; a separate press does', async (from, delay) => {
+    const answers: string[] = [];
+    function App() {
+      const [open, setOpen] = useState(false), frame = { hints: 'HINT', position: '{from}-{to}/{total}' };
+      useInput((_input, key) => { if (key.return) setOpen(true); }, { isActive: from === 'input' && !open });
+      return createElement(WindowStackProvider, { composerDefault: true }, createElement(Text, null, 'BASE'),
+        open ? createElement(Window, { key: 'decision', ...frame, title: [{ text: 'DECISION' }], decision: true, onInput: (_input, key) => { if (!key.return) return false; answers.push('enter'); return true; } })
+          : from === 'list' ? createElement(Window, { key: 'list', ...frame, title: [{ text: 'LIST' }], decision: false, onInput: (_input, key) => { if (!key.return) return false; setOpen(true); return true; } }) : null);
+    }
+    const stdout = new Tty(), stdin = Object.assign(new PassThrough(), { isTTY: true, setRawMode() { return stdin; }, ref() { return stdin; }, unref() { return stdin; } });
+    const instance = render(createElement(App), { stdout: stdout as unknown as NodeJS.WriteStream, stdin: stdin as unknown as NodeJS.ReadStream, debug: true, patchConsole: false, interactive: true, exitOnCtrlC: false });
+    mounted.push(instance);
+    await settle(DECISION_REPEAT_MS + 100); stdin.write('\r'); await until(() => stdout.frame.includes('DECISION'), 'the decision'); await settle(delay);
+    for (let held = 0; held < 20; held++) { stdin.write('\r'); await settle(30); }
+    expect(answers).toEqual([]);
+    await settle(DECISION_REPEAT_MS + 100); stdin.write('\r'); await until(() => answers.length === 1, 'a separate press');
   });
 
   it('a new question in the same window (inputRevision) is unarmed from its first frame: its keys are not drawn before they count', async () => {

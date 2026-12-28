@@ -162,9 +162,10 @@ describe('connecting a provider without dead ends', () => {
     return { view, calls, models, use };
   };
 
-  it('an Enter held since the step before never chooses "use it now"; the next separate press does', async () => {
+  it.each([0, 300, 500, 700, 1000])('an Enter held since the step before never chooses "use it now", its first repeat after %s ms; the next separate press does', async delay => {
     const { view, calls, models, use } = await offered();
-    for (let held = 0; held < 60; held++) await view.raw(ENTER, 25);
+    await settle(delay);
+    for (let held = 0; held < 30; held++) await view.raw(ENTER, 30);
     expect(view.frame()).toContain(use); expect(models.pins).toEqual([]); expect(calls.closed).toBe(0);
     await settle(DECISION_REPEAT_MS + 100); await view.press(ENTER, 80);
     await until(() => calls.closed === 1, 'one press uses the model'); expect(models.pins).toEqual(['fast']);

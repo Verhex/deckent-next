@@ -11,7 +11,7 @@ import { DECISION_TIMING as DECISION } from '#surfaces/core/terminal-kit/index.j
 export const DECISION_ARM_DEFAULT: number = DECISION.armMs;
 /** How long a drawn decision must stay unchanged before an approval counts (registry `decision.json`). */
 export const DECISION_DRAWN_MS: number = DECISION.drawnMs;
-/** The quiet time the same yes key needs after its last press, also across cards (registry `decision.json`). */
+/** The quiet time after which the same key is surely a new press, also across windows (registry `decision.json`). */
 export const DECISION_REPEAT_MS: number = DECISION.repeatMs;
 /** The arming delay in force (the test harness may set 0; production keeps the registry value). */
 export const DecisionArmContext = createContext<number>(DECISION_ARM_DEFAULT);
@@ -27,23 +27,30 @@ export const DecisionArmLabelsContext = createContext<DecisionArmLabels>(Object.
 /** The reason approving answers are unavailable in the surrounding window (its end was not shown yet); null: they count. */
 export const AnswerLockContext = createContext<string | null>(null);
 
-/** The last key that answered yes on a card (or showed more of one). One process has one keyboard, but each card may bring its own renderer
+/** The last key of the process, whichever window, list or input took it. One process has one keyboard, but each card may bring its own renderer
  * and input wrapper, so this belongs to the process: a held key must not start clean on the next card. */
-let lastYes: { readonly key: string; at: number } | null = null;
+let last: { readonly key: string; readonly at: number } | null = null;
+/** The key event being handled now: several owners (the open window, the window stack) see the same event and must count it once. */
+let current: { readonly key: string; readonly repeated: boolean } | null = null;
 /** A key's own identity; a held key whose repeats arrived in one read ("yy") is still that key. */
 const keyIdentity = (input: string, key: Key) => `${key.ctrl ? 'ctrl+' : ''}${key.meta ? 'meta+' : ''}${key.return ? key.shift ? 'shift+enter' : 'enter' : /^(.)\1*$/su.test(input) ? input[0]!.toLowerCase() : input || JSON.stringify(key)}`;
 /**
- * A yes key still held (or pressed again too soon) after it was `took` on this card or an earlier one. Every key of a card goes through
- * `pressed` once: the same key within `repeatMs` is only that repeat and restarts the wait; any other key ends it.
+ * Records one key press and says whether it may be the previous one still held (or pressed again too soon). A terminal reports no key
+ * release, so time tells: the first repeat of a held key comes after the keyboard's own delay (up to a second). The same key within
+ * `repeatMs` is therefore only that repeat and restarts the wait; any other key ends it.
  */
-export function useRepeatGuard(): Readonly<{ pressed: (input: string, key: Key) => boolean; took: (input: string, key: Key) => void }> {
-  const ms = useContext(DecisionArmContext) <= 0 ? 0 : DECISION_REPEAT_MS;
-  return { took: (input, key) => { lastYes = { key: keyIdentity(input, key), at: performance.now() }; },
-    pressed: (input, key) => {
-      const now = performance.now();
-      if (lastYes?.key === keyIdentity(input, key) && now - lastYes.at < ms) { lastYes.at = now; return true; }
-      lastYes = null; return false;
-    } };
+export function notePress(input: string, key: Key): boolean {
+  const id = keyIdentity(input, key), now = performance.now();
+  if (current?.key === id) return current.repeated;
+  const repeated = last?.key === id && now - last.at < DECISION_REPEAT_MS;
+  last = { key: id, at: now }; current = { key: id, repeated };
+  queueMicrotask(() => { current = null; });
+  return repeated;
+}
+/** `notePress` for a card: every key it receives goes through once, and a repeat of the key before never answers it, wherever that key was pressed. */
+export function useRepeatGuard(): (input: string, key: Key) => boolean {
+  const off = useContext(DecisionArmContext) <= 0;
+  return (input, key) => notePress(input, key) && !off;
 }
 
 /**
