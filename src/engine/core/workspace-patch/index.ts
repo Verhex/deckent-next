@@ -67,7 +67,7 @@ export { assertIntegrationBase } from './internal/git-integration-base.js';
 export { GitQueueTargetApplication, GIT_QUEUE_DISPLAY, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ QUEUE_PROTECTED_BASE_REFS, queueTargetConfigRefusal } from './internal/git-queue-target.js';
 export { createWorkspaceQueueEffects } from './internal/queue-effects.js';
 export { createWorkspaceQueueAdmission } from './internal/queue-admission.js';
-export { reattemptCommandIds, reattemptEligibility, reattemptGraph, stepDeliveryReattempt, stepWorkspaceQueueReattempt } from './internal/reattempt.js';
+export { reattemptCommandIds, reattemptEligibility, reattemptGraph, stepDeliveryReattempt, stepWorkspaceQueueReattempt, workRunsAgain } from './internal/reattempt.js';
 export type { /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ DeliveryReattemptPorts, ReattemptEffects, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ WorkspaceReattemptContext } from './internal/reattempt.js';
 export type { RunDeliveryGrant } from './internal/run-intent.js';
 export { assertRunDeliveryIntent, stepRunDelivery, stepWorkspaceRunDelivery } from './internal/run-intent.js';

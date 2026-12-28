@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { DatabaseSync } from 'node:sqlite';
 import { SqliteTargetQueue } from '#adapters/core/target-queue-store/index.js';
 import { migrateLedger } from '#adapters/core/sqlite-ledger/index.js';
-import { createTargetQueueService, RUNTIME_SERVICE_SCHEMA_VERSION, TargetQueueApplication, stepDeliveryReattempt, reattemptCommandIds, reattemptEligibility,
+import { workRunsAgain, createTargetQueueService, RUNTIME_SERVICE_SCHEMA_VERSION, TargetQueueApplication, stepDeliveryReattempt, reattemptCommandIds, reattemptEligibility,
   reattemptGraph, queueEnqueueSchema, selectQueueActor, type QueueServiceContext, type ReattemptEffects, type TargetQueueView } from '#engine/index.js';
 import { queueServiceActor, targetQueueRequestSchema, type RunSnapshot, type TargetQueueRecord } from '#domain/index.js';
 
@@ -261,6 +261,12 @@ describe('re-attempt scan independence', () => {
   });
 });
 
+it('the sealed Run says whether its work may run again: only a worker that reaches no more than its workspace, whose effects are settled', () => {
+  const sealed = run('r', [{ id: 't', phase: 'accepted' }]), changed = (over: object) => ({ ...sealed, ...over }) as typeof sealed;
+  expect([workRunsAgain(sealed, 't', () => 'workspace-only'), workRunsAgain(sealed, 't', () => 'unknown'), workRunsAgain(sealed, 't', () => 'external'), workRunsAgain(sealed, 'other', () => 'workspace-only')]).toEqual([true, false, false, false]);
+  expect(workRunsAgain(changed({ progress: sealed.progress.map(row => ({ ...row, unresolvedEffects: true })) }), 't', () => 'workspace-only')).toBe(false);
+  expect(workRunsAgain(changed({ graph: { ...sealed.graph, tasks: sealed.graph.tasks.map(task => ({ ...task, inputs: [{}] })) } }), 't', () => 'workspace-only')).toBe(false);
+});
 describe('chained re-attempt eligibility (accepted-patch edge)', () => {
   const record = (outcome = 'conflict-needs-reattempt') => ({ request: targetQueueRequestSchema.parse({ schemaVersion: 1, commandId: 'dep', identity: identity('chain', 'd'),
     target: binding, actor: { id: 'human', issuer: 'os', subject: '1000' }, payloadDigest: 'b'.repeat(64), policyRevision: 'p', outputDigest: 'c'.repeat(64),

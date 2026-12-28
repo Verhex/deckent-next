@@ -167,7 +167,7 @@ async function openCard(ticket: boolean, decline: () => Promise<'dropped' | 'non
   const view = targetQueueViewSchema.parse({ schemaVersion: 1, commandId: 'ticket', identity: { scopeId: 's', runId: 'r', taskId: 'task', attemptId: 'a', generation: 1, layoutRevision: 'l' }, operation: 'delivery', target: { kind: 'git-ref', id: 'refs/heads/x' }, display: { schemaVersion: 1, labelKey: 'queue.git.target', basisKey: 'queue.git.basis', versionKey: 'queue.git.version', prepareActionKey: 'queue.git.prepare' },
     state: 'awaiting-confirmation', outcome: null, revision: 0, observedAt: 0, freshness: 'last-known', position: 1, nextAction: 'confirm-batch', responsibility: 'service', basis: null, verification: null, evidenceRefs: [] });
   port.queue = { reattempt: async () => false, prepareCurrent: async () => view, inspect: async () => view, confirm: async () => { throw new Error('unused'); } } as never; if (!ticket) delete port.queue; change(recorded);
-  const ledger = { scopeId: 's', workerHeartbeatMs: 60_000, listRunIds: async () => ['r'], inspectRun: async () => awaiting(), listWorkers: async () => ({ schemaVersion: 1, scopeId: 's', sources: [] }), listApprovalPage: async () => ({ items: [], nextAfter: null }) };
+  const ledger = { scopeId: 's', workerHeartbeatMs: 25, listRunIds: async () => ['r'], inspectRun: async () => awaiting(), listWorkers: async () => ({ schemaVersion: 1, scopeId: 's', sources: [] }), listApprovalPage: async () => ({ items: [], nextAfter: null }) };
   let beat: (text: string, part: object, ticket: string | null) => void = () => {};
   const shown = mountWorkline({ labels, ledger, pollMs: 25, maxTrackedRuns: 4, delivery: { port, confirmTimeoutMs }, decisionArmMs, permitDelivered: (listener: typeof beat) => { beat = listener; return () => {}; } } as never, 160, { rows: 48 });
   shown.stdin.write('/deliver\r'); await until(() => shown.stdout.frame.includes(title) && !shown.stdout.frame.includes(labels.delivery.loading), 'card'); await until(() => shown.stdout.frame.includes(step), 'its step');
@@ -311,7 +311,7 @@ it.each(['en', 'tr'] as const)('on a small terminal a y prepares a ticket only w
   const { port } = recordingPort({ targets: ['refs/heads/x'] }), words = deliveryWindowLabels(locale), question = bare(words.queue!.reprepareAsk), made: string[] = [];
   port.ask = async ({ scopeId, runId, taskId }) => ({ state: 'asked', asked: { scopeId, runId, taskId, reason: null, commandId: null, permit: true } }) as never; port.preview = async () => { throw ErrorRegistry.createError('PATCH_BASE_ADVANCED', { locale }); };
   port.queue = { reattempt: async () => false, prepareCurrent: async (_target: unknown, id: string) => { made.push(id); throw new Error('PREPARED'); }, inspect: async () => null, confirm: async () => { throw new Error('unused'); } } as never;
-  const ledger = { scopeId: 's', workerHeartbeatMs: 60_000, listRunIds: async () => ['r'], inspectRun: async () => awaiting(), listWorkers: async () => ({ schemaVersion: 1, scopeId: 's', sources: [] }), listApprovalPage: async () => ({ items: [], nextAfter: null }) };
+  const ledger = { scopeId: 's', workerHeartbeatMs: 25, listRunIds: async () => ['r'], inspectRun: async () => awaiting(), listWorkers: async () => ({ schemaVersion: 1, scopeId: 's', sources: [] }), listApprovalPage: async () => ({ items: [], nextAfter: null }) };
   const shown = mountWorkline({ labels: { ...WORKLINE_TEST_LABELS, windows: SLASH_WINDOW_TEST_LABELS, work: workSurfaceLabels(locale), delivery: words }, ledger, pollMs: 25, maxTrackedRuns: 4, fullscreen: true, delivery: { port, confirmTimeoutMs: 60_000 }, decisionArmMs: 0 } as never, 160, { rows: 48 });
   const whole = () => bare(shown.stdout.frame).includes(question), size = async (columns: number, rows: number) => { Object.assign(shown.stdout, { columns, rows }); shown.stdout.emit('resize'); await settle(120); }, press = async (key: string) => { shown.stdin.write(key); await settle(80); };
   try {
@@ -338,6 +338,16 @@ it('a send whose outcome is not known keeps its id: neither r nor a reopen asks 
     shown.stop(PARKED); await shown.press('r'); await until(() => shown.has(PREPARE), 'a new question'); shown.lost.next = true; await shown.press('y'); await until(() => shown.made.length === 2 && shown.has('not known yet'), 'the lost send'); shown.asks.length = 0;
     await shown.press('r'); await shown.press('\u001b'); await until(() => !shown.stdout.frame.includes(title), 'closed'); await shown.press('/deliver\r'); await until(() => shown.has('not known yet'), 'still held');
     shown.lost.next = false; await shown.press('y'); await until(() => shown.made.length === 3, 'the same send'); expect(shown.made[2]).toBe(shown.made[1]); expect([shown.asks, shown.other]).toEqual([[], []]);
+  } finally { shown.instance.unmount(); }
+});
+// Review REV-362, P1: a card that does not fit shows no question, so its n is not the person's No: neither when the ticket became ready by itself just now nor later.
+it.each([['just as the question comes', 0], ['once its quiet period is over', DECISION_ARM_DEFAULT + 100]] as const)('on a terminal too small for the card an n %s only closes it; on a whole card it is a No', async (_when, wait) => {
+  let noes = 0, state: object = { state: 'verifying', nextAction: 'wait-service' }, reads = 0; const shown = await openCard(true, async () => { noes++; return 'dropped'; }, f => { const queue = f.port.queue as unknown as { inspect(): Promise<object> }, { inspect } = queue; queue.inspect = async () => { reads++; return { ...await inspect(), ...state }; }; }, {}, 'Verifying candidate', DECISION_ARM_DEFAULT);
+  const size = async (rows: number) => { Object.assign(shown.stdout, { rows }); shown.stdout.emit('resize'); await settle(120); }, ready = async () => { state = {}; const from = reads; await until(() => reads > from, 'the ticket read as ready'); await settle(60); };
+  try {
+    await size(5); await settle(DECISION_ARM_DEFAULT + 100); await ready(); await settle(wait); expect(shown.stdout.frame).not.toContain('Awaiting human confirmation'); shown.stdin.write('n'); await settle(150); expect(noes).toBe(0);
+    await size(48); await until(() => bare(shown.stdout.text).includes(bare(LEFT)), 'left waiting'); expect(shown.stdout.frame).not.toContain(title);
+    shown.stdin.write('/deliver\r'); await until(() => shown.stdout.frame.includes('Awaiting human confirmation'), 'the card'); await settle(DECISION_ARM_DEFAULT + 100); shown.stdin.write('n'); await until(() => noes === 1, 'the no');
   } finally { shown.instance.unmount(); }
 });
 it('a ticket found parked on opening says what r does', async () => {
@@ -374,25 +384,35 @@ it('a part that waits without a card in this terminal is said once; one whose ca
     expect(shown.stdout.text).not.toMatch(/CARD-HERE|SAID-AGAIN/u); expect(shown.stdout.frame).toContain(title); } finally { shown.instance.unmount(); }
 });
 const NOW = 'This part now waits for your answer: press r';
-/** A card opened while its ticket is still being checked; `ready()` ends that check at the service, and the watch says so. */
-async function checking(decline: () => void, armMs = 0) {
-  let done = false; const shown = await openCard(true, async () => { decline(); return 'dropped'; }, f => { const queue = f.port.queue as unknown as { inspect(): Promise<object> }, { inspect } = queue; queue.inspect = async () => ({ ...await inspect(), ...(done ? {} : { state: 'verifying', nextAction: 'wait-service' }) }); }, {}, 'Verifying candidate', armMs);
-  return { ...shown, ready: async () => { done = true; shown.waits(); await until(() => bare(shown.stdout.frame).includes(bare(NOW)), 'the line on the open card'); } };
+/** A card opened on an earlier step of its part: while its ticket was still being checked, or on its preview before it had one. `ready()`: the ticket now waits, and the watch says so. */
+async function earlier(step: 'checked' | 'preview', decline: () => void) {
+  let done = false; const shown = await openCard(true, async () => { decline(); return 'dropped'; }, f => { const { port } = f, { ask } = port, queue = port.queue as unknown as { inspect(): Promise<object> }, { inspect } = queue; queue.inspect = async () => ({ ...await inspect(), ...(done ? {} : { state: 'verifying', nextAction: 'wait-service' }) });
+    if (step === 'preview') port.ask = async (...args) => { const answer = await ask(...args) as { asked: object }; return { ...answer, asked: { ...answer.asked, commandId: done ? 'ticket' : null } } as never; }; }, {}, step === 'checked' ? 'Verifying candidate' : 'note.txt', DECISION_ARM_DEFAULT);
+  return { ...shown, ready: async () => { done = true; shown.waits(); await until(() => bare(shown.stdout.frame).includes(bare(step === 'checked' ? 'Awaiting human confirmation' : NOW)), 'what the open card says'); } };
 }
-it.each([['Esc', '\u001b'], ['n', 'n'], ['closing the terminal', '']] as const)('an open card whose ticket became ready stays as it is and says so; %s there is no answer', async (_how, key) => {
-  let noes = 0; const shown = await checking(() => { noes++; }, DECISION_ARM_DEFAULT);
+it.each([['Esc', '\u001b'], ['closing the terminal', '']] as const)('a card open on its preview when a ticket of the part became ready stays as it is and says so; %s there is no answer to that ticket', async (_how, key) => {
+  let noes = 0; const shown = await earlier('preview', () => { noes++; });
   try {
-    await shown.ready(); shown.waits(); await settle(DECISION_ARM_DEFAULT + 100); expect(shown.stdout.frame).toContain('Verifying candidate'); expect(shown.stdout.frame).not.toContain('Awaiting human confirmation'); expect(lines(shown)).toBe(0);
-    if (key) { shown.stdin.write(key); await until(() => !shown.stdout.frame.includes('Verifying candidate') || !shown.stdout.frame.includes('r: refresh queue'), 'closed'); shown.waits(); await until(() => lines(shown) > 0, 'the part still waits'); } else shown.instance.unmount();
+    await shown.ready(); shown.waits(); await settle(DECISION_ARM_DEFAULT + 100); expect(shown.stdout.frame).toContain('note.txt'); expect(shown.stdout.frame).not.toContain('Awaiting human confirmation'); expect(lines(shown)).toBe(0);
+    if (key) { shown.stdin.write(key); await until(() => !shown.stdout.frame.includes('note.txt'), 'closed'); shown.waits(); await until(() => lines(shown) > 0, 'the part still waits'); } else shown.instance.unmount();
     await settle(80); expect(noes).toBe(0);
   } finally { shown.instance.unmount(); }
 });
 it('r there opens the current card with the usual quiet time, and a no on it is recorded', async () => {
-  let noes = 0; const shown = await checking(() => { noes++; }, DECISION_ARM_DEFAULT);
+  let noes = 0; const shown = await earlier('preview', () => { noes++; });
   try {
     await shown.ready(); await settle(DECISION_ARM_DEFAULT + 100); shown.stdin.write('r'); await until(() => shown.stdout.frame.includes('Awaiting human confirmation'), 'the current card'); expect(bare(shown.stdout.frame)).not.toContain(bare(NOW));
     shown.stdin.write('n'); await settle(80); expect(noes).toBe(0); expect(shown.stdout.frame).toContain('Awaiting human confirmation'); // too soon: swallowed
     await settle(DECISION_ARM_DEFAULT + 100); shown.stdin.write('n'); await until(() => noes === 1, 'the no');
+  } finally { shown.instance.unmount(); }
+});
+it.each([['Esc', '\u001b'], ['n', 'n'], ['closing the terminal', '']] as const)('an open card whose own ticket became ready goes on to its question with the usual quiet time; %s: only an n after that is a no', async (_how, key) => {
+  let noes = 0; const shown = await earlier('checked', () => { noes++; });
+  try {
+    await shown.ready(); expect(bare(shown.stdout.frame)).not.toContain(bare(NOW)); expect(lines(shown)).toBe(0);
+    shown.stdin.write('n'); await settle(80); expect(noes).toBe(0); expect(shown.stdout.frame).toContain('Awaiting human confirmation'); // too soon: swallowed
+    await settle(DECISION_ARM_DEFAULT + 100); if (key) shown.stdin.write(key); else shown.instance.unmount();
+    if (key === 'n') await until(() => noes === 1, 'the no'); else { await settle(80); expect(noes).toBe(0); }
   } finally { shown.instance.unmount(); }
 });
 it('a ready part without a ticket is said where no card of it stands; the open card stays the current one', async () => {
