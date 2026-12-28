@@ -818,7 +818,7 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
         // On a delivery only a typed n is a No; Enter, Esc and Ctrl+C leave the card without an answer.
         const said = decision === 'no' && !(!key.return && !key.escape && !key.ctrl && text.toLowerCase() === 'n') ? 'closed' : decision;
         if (stage.kind === 'expired') { if (said === 'closed') close(visible); else if (text === 'r' && !key.ctrl && !key.meta) { if (stage.over) reconcile(visible); } else if (decision === null) return false; return true; }
-        if (decision === 'yes' && (!sameQuestion() || (choice && !meta?.decisionVisible) || (review && !meta?.atEnd))) return true;
+        if (decision === 'yes' && (!sameQuestion() || ((choice || reprepare) && !meta?.decisionVisible) || (review && !meta?.atEnd))) return true;
         if (stage.kind === 'recovery' && !stage.blocked && !stage.checking && (text === 'r' || stage.drop && text === 'd') && !key.ctrl && !key.meta) {
           void recover(visible, text === 'd'); return true;
         }
@@ -1026,7 +1026,7 @@ type LinesEntry = Pick<Entry, 'target' | 'stage' | 'preview' | 'delivered' | 'ad
  * where y or r act (never in a card or the diff view), and what `r` last showed of it. */
 export function deliveryLines(entry: LinesEntry, labels: DeliveryWindowLabels, known?: KnownSecretSnapshot, queueAvailable = false): WindowLine[] {
   const rows = stageLines(entry, labels, known), keys = ['ready', 'delivered', 'failed'].includes(entry.stage.kind) && (entry.diffScroll === null || entry.diffScroll === undefined);
-  if (!entry.uncertain) return keys && labels.queue && reprepares(entry, queueAvailable) ? [...rows, { spans: [span(labels.queue.reprepareAsk, { bold: true })] }] : rows;
+  if (!entry.uncertain) return keys && labels.queue && reprepares(entry, queueAvailable) ? [...rows, { spans: [span(labels.queue.reprepareAsk, { bold: true })], decisionLine: true }] : rows;
   if (entry.heldRead?.known && readOfHold(entry)) return [...rows, { spans: [span(humanRecordText(entry.heldRead.text, known))], exact: true }];
   const notice = `${fillTemplate(labels.outcomeUnknown, { title: entry.target.title, command: entry.uncertain })}${keys ? ` ${entry.stage.kind === 'failed' ? labels.outcomeReadKeys : labels.outcomeKeys}` : ''}`;
   return [...rows, { spans: [span(humanRecordText(notice, known), { role: 'warning' })] },

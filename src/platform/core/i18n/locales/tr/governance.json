@@ -1329,7 +1329,7 @@
   "queue.confirm.item": "Bilet {command}\n  {from} → {to}\n  Aday {candidate}\n  Doğrulama {verification}\n{changes}\n  Ek değişiklik: {omitted}",
   "queue.window.status": "{targetLabel}: {target}\n{basisLabel}: {basis}\n{versionLabel}: {version}\nKuyruk {command} · yetkili kapsam içindeki konum {position} · {state} · {outcome}\nSorumlu: {owner} · son bilinen durum\nSonraki: {next}",
   "queue.window.reprepare": "y: güncel tabanda yeni bilet hazırla · r: yeniden oku",
-  "queue.window.reprepareAsk": "Bu parça için güncel tabanda yeni bir kuyruk bileti hazırlansın mı? Siz y demeden hiçbir şey hazırlanmaz; teslim için ayrıca onayınız istenir.",
+  "queue.window.reprepareAsk": "Güncel tabanda yeni kuyruk bileti hazırlansın mı?",
   "queue.reason.rollbackDeadline": "Bu geri almanın kuyruktaki süresi tamamlanamadan bitti (targetQueue.ttlMs); bileti hiçbir şey yazılmadan geri alındı. Geri almayı deckent task integration-queue-rollback ve yeni bir komut kimliğiyle yeniden kuyruğa alın, sonra integration-queue-confirm ile yanıtlayın.",
   "queue.window.refresh": "r: kuyruğu yenile · y: tam partiyi incele ve onayla · n: kapat",
   "queue.window.refreshOnly": "r: kuyruğu yenile · n: kapat",

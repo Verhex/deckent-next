@@ -299,11 +299,26 @@ it.each(['r', 'a reopen'] as const)('%s leaves a parked ticket of the person and
 });
 // Review REV-360, P1: the target moved under the same file meanwhile, so the new preview is refused; that is a question too.
 it.each(['r', 'a reopen'] as const)('%s on a parked ticket whose new preview is refused prepares nothing without a yes: r only reads again, n closes, y prepares one', async how => {
-  let conflict = false; const shown = await ownTicket({ conflict: () => conflict }), ASK = 'Prepare a new queue ticket for this part', asked = () => until(() => shown.has(ASK), 'the question'); try {
+  let conflict = false; const shown = await ownTicket({ conflict: () => conflict }), ASK = 'Prepare a new queue ticket on the current base?', asked = () => until(() => shown.has(ASK), 'the question'); try {
     conflict = true; shown.stop(PARKED); if (how === 'r') await shown.press('r'); else { await shown.press('\u001b'); await until(() => !shown.stdout.frame.includes(title), 'closed'); await shown.press('/deliver\r'); }
     await asked(); for (const reads of [2, 3]) { await shown.press('r'); await settle(80); expect(shown.made).toHaveLength(1); await until(() => shown.asks.length === reads, 'read again'); await asked(); } await settle(80); expect([shown.made.length, shown.other]).toEqual([1, []]);
     await shown.press('n'); await until(() => !shown.stdout.frame.includes(title), 'n closes'); expect([shown.made.length, shown.other]).toEqual([1, []]);
     await shown.press('/deliver\r'); await asked(); await shown.press('y'); await until(() => shown.made.length === 2, 'the new ticket'); expect(shown.made[1]).not.toBe(shown.made[0]); expect(shown.other).toEqual([]);
+  } finally { shown.instance.unmount(); }
+});
+// Second review of #360: on 40x10 End showed only the last rows of that question, and a y there prepared a ticket.
+it.each(['en', 'tr'] as const)('on a small terminal a y prepares a ticket only while the whole question is on the screen (%s)', async locale => {
+  const { port } = recordingPort({ targets: ['refs/heads/x'] }), words = deliveryWindowLabels(locale), question = bare(words.queue!.reprepareAsk), made: string[] = [];
+  port.ask = async ({ scopeId, runId, taskId }) => ({ state: 'asked', asked: { scopeId, runId, taskId, reason: null, commandId: null, permit: true } }) as never; port.preview = async () => { throw ErrorRegistry.createError('PATCH_BASE_ADVANCED', { locale }); };
+  port.queue = { reattempt: async () => false, prepareCurrent: async (_target: unknown, id: string) => { made.push(id); throw new Error('PREPARED'); }, inspect: async () => null, confirm: async () => { throw new Error('unused'); } } as never;
+  const ledger = { scopeId: 's', workerHeartbeatMs: 60_000, listRunIds: async () => ['r'], inspectRun: async () => awaiting(), listWorkers: async () => ({ schemaVersion: 1, scopeId: 's', sources: [] }), listApprovalPage: async () => ({ items: [], nextAfter: null }) };
+  const shown = mountWorkline({ labels: { ...WORKLINE_TEST_LABELS, windows: SLASH_WINDOW_TEST_LABELS, work: workSurfaceLabels(locale), delivery: words }, ledger, pollMs: 25, maxTrackedRuns: 4, fullscreen: true, delivery: { port, confirmTimeoutMs: 60_000 }, decisionArmMs: 0 } as never, 160, { rows: 48 });
+  const whole = () => bare(shown.stdout.frame).includes(question), size = async (columns: number, rows: number) => { Object.assign(shown.stdout, { columns, rows }); shown.stdout.emit('resize'); await settle(120); }, press = async (key: string) => { shown.stdin.write(key); await settle(80); };
+  try {
+    await settle(80); await press('/deliver\r'); await until(whole, 'the question');
+    await size(24, 10); await press('\u001b[F'); expect(whole()).toBe(false); await press('y'); expect(made).toEqual([]); expect(bare(shown.stdout.frame)).toContain(bare(words.cramped!.split('{total}')[0]!)); // it does not fit: enlarge
+    await size(40, 10); await press('\u001b[H'); expect(whole()).toBe(false); await press('y'); expect(made).toEqual([]);
+    await press('\u001b[F'); expect(whole()).toBe(true); await press('y'); await until(() => made.length === 1, 'prepared');
   } finally { shown.instance.unmount(); }
 });
 it('r on a parked ticket opens the newer one the service names, without making another', async () => {
