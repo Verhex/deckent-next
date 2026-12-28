@@ -61,7 +61,7 @@ it.each(['y', 'n'])('/do preserves the rich-terminal intent; the actual approval
         proposal: { ...pending.proposal, status: decision === 'allow' ? 'accepted' : 'rejected', approval: null } } : pending; },
       lines: result => brainProposalLines(result, 'en'), cardLines: result => brainProposalCardLines(result, 'en'), dirty: { check: async () => 'STARTS FROM LAST COMMIT', title: 'UNCOMMITTED' } } }); mounted.push(view);
   await settle(40); view.stdin.write('/do Prepare purchase api_key=sk-fixture\r');
-  await until(() => view.stdout.frame.includes('Durable business evidence'), 'actual approval preview');
+  await until(() => view.stdout.frame.includes('Durable business evidence'), 'actual approval preview'); expect(view.quickEscape()).toBe(false);
   // Lead 2026-11-09: uncommitted changes are one line on the Run card itself (planned at once, no card before it).
   expect(view.stdout.frame).toContain('UNCOMMITTED. STARTS FROM LAST COMMIT');
   expect(decisions).toEqual([]); expect(plans).toHaveLength(1); expect(plans[0]!.intent).toBe('Prepare purchase api_key=[REDACTED]');

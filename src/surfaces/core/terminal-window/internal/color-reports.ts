@@ -22,6 +22,9 @@ export function parseTerminalColor(answer: string): string | null {
   return `#${match.slice(1, 4).map(digits => Math.round(Number.parseInt(digits!, 16) * 255 / (16 ** digits!.length - 1)).toString(16).padStart(2, '0')).join('').toUpperCase()}`;
 }
 
+/** A view that knows its open windows reports whether a lone ESC may be given on early (asked when it would be); without one it never is. */
+export type QuickEscape = (allowed: () => boolean) => () => void;
+
 export type BackgroundProbe = Readonly<{
   /** Writes the query and resolves with the reported background (`#RRGGBB`), or null when DA1 came first, `limitMs` passed or Ctrl+C was typed. */
   ask: (write: (query: string) => void, limitMs: number) => Promise<string | null>;
@@ -31,14 +34,15 @@ export type BackgroundProbe = Readonly<{
 
 /**
  * Frames terminal input before Ink. OSC/DCS strings and CSI replies never become keys, even when split or oversized. Only a lone ESC
- * expires into the Escape key: after `escapeKeyMs` once every asked answer has come, else after the whole hold. What follows a given
+ * expires into the Escape key: after the whole hold, or already after `escapeKeyMs` once every asked answer has come and every view that reported itself
+ * (`quickEscape`) says no decision is open: a card reads Escape as No, so an arrow key a slow link cuts must not become one. What follows a given
  * ESC within the hold is still framed as its sequence, so the rest of an unasked report never becomes keys. A definite reply
  * drains without retaining its payload after the time/size bound. A possible CSI key waits
  * for its final byte within the size bound. ESC starts a fresh sequence inside a broken string, except for its ST terminator.
  * Enter/Ctrl+C break a malformed frame and still pass. Ordinary keys, mouse/focus reports and keyboard CSI sequences keep their order.
  */
-export function createAnswerFilter(deliver: (text: string) => void, kittyReply: (reply: string) => void = () => {}): Readonly<{ push: (chunk: string) => void; reset: () => void; probe: BackgroundProbe }> {
-  const listeners = new Set<() => void>();
+export function createAnswerFilter(deliver: (text: string) => void, kittyReply: (reply: string) => void = () => {}): Readonly<{ push: (chunk: string) => void; reset: () => void; probe: BackgroundProbe; quickEscape: QuickEscape }> {
+  const listeners = new Set<() => void>(), quick = new Set<() => boolean>();
   let open: { color: string | null; settle: (color: string | null) => void } | null = null;
   let owed = false; // an asked terminal has not sent its DA1 yet, also after the limit of the probe
   let mode: 'text' | 'escape' | 'csi' | 'osc' | 'dcs' = 'text', held = '', expired = false, stringEscape = false, given = false;
@@ -49,7 +53,7 @@ export function createAnswerFilter(deliver: (text: string) => void, kittyReply: 
   const reset = () => { stop(); mode = 'text'; held = ''; expired = false; stringEscape = false; given = false; };
   const begin = () => {
     mode = 'escape'; held = '\u001b';
-    key = setTimeout(() => { if (mode === 'escape' && !owed) { given = true; pass('\u001b'); } }, LIMITS.escapeKeyMs);
+    key = setTimeout(() => { if (mode === 'escape' && !owed && quick.size > 0 && [...quick].every(allowed => allowed())) { given = true; pass('\u001b'); } }, LIMITS.escapeKeyMs);
     timer = setTimeout(() => {
       timer = undefined;
       if (mode === 'escape') { const late = !given; reset(); if (late) pass('\u001b'); }
@@ -107,7 +111,7 @@ export function createAnswerFilter(deliver: (text: string) => void, kittyReply: 
     flush();
   };
   return {
-    push, reset,
+    push, reset, quickEscape: allowed => { quick.add(allowed); return () => { quick.delete(allowed); }; },
     probe: {
       ask: (write, limitMs) => {
         if (open) return Promise.resolve(null);

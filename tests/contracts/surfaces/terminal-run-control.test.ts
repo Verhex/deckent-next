@@ -92,8 +92,10 @@ describe('Runs window control keys', () => {
   it('h opens the hold card (Alt+h, Ctrl+H, coalesced hh do not); Ctrl+Y, Alt+y, Ctrl+O y never hold; a single typed y holds at the shown revision', async () => {
     const control = vi.fn(async () => 'HELD-RESULT'), h = await open(ports(control));
     for (const keys of [`${ESC}h`, '\u0008', 'hh']) { await press(h, keys); expect(h.stdout.frame).not.toContain('Hold run 3f2a9c1e'); } // Alt+h, Ctrl+H, coalesced
+    expect(h.quickEscape()).toBe(true); // a list: Escape only closes it
     await press(h, 'h', 120);
     await until(() => h.stdout.frame.includes('Hold run 3f2a9c1e: Fix checkout?'), 'hold card');
+    expect(h.quickEscape()).toBe(false);
     expect(h.stdout.frame).toContain(EN.runControl!.holdDetail.slice(0, 40)); expect(h.stdout.frame).toContain('State running · revision 7');
     for (const keys of [CTRL_Y, `${ESC}y`]) { await press(h, keys, 100); expect(control).not.toHaveBeenCalled(); expect(h.stdout.frame).not.toContain('Text typed here'); }
     await press(h, `${CTRL_O}y`, 100); expect(control).not.toHaveBeenCalled();
@@ -266,7 +268,7 @@ describe('needs-input answer from the Runs window (BR2)', () => {
     const h = await openAsking({ ...answerPorts(answer), inspectRunAnswer });
     expect(h.stdout.frame).toContain(EN.runControl!.keyAnswer!);
     for (const keys of [`${ESC}a`, 'aa']) { await press(h, keys); expect(h.stdout.frame).not.toContain('Answer run'); } // Alt+a, coalesced
-    await press(h, 'a', 120); await until(() => h.stdout.frame.includes('Answer run 9c8b7a6d: Pick a branch?'), 'answer card');
+    await press(h, 'a', 120); await until(() => h.stdout.frame.includes('Answer run 9c8b7a6d: Pick a branch?'), 'answer card'); expect(h.quickEscape()).toBe(false);
     expect(inspectRunAnswer).toHaveBeenCalledExactlyOnceWith(ASKING);
     expect(h.stdout.frame).toContain('The worker asks: Which branch should I use?'); expect(h.stdout.frame).toContain('State parked · revision 5');
     await press(h, 'y', 150);

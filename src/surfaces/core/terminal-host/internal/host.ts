@@ -8,7 +8,7 @@ import type { TerminalHandover } from './handoff.js';
 import { createResizeOwnership, ResizeFrame } from './resize-frame.js';
 import { createClipboardWriter, type ClipboardResult } from './clipboard.js';
 import { mainScreenOutput, mouseFilteredInput, FOCUS_REPORTING_OFF, FOCUS_REPORTING_ON, MOUSE_REPORTING_OFF, MOUSE_REPORTING_ON, PALETTE_NOTICES_OFF, PALETTE_NOTICES_ON,
-  createWindowDrawing, WindowDrawingContext, type PointerSource, type WheelSource } from '#surfaces/core/terminal-window/index.js';
+  createWindowDrawing, QuickEscapeContext, WindowDrawingContext, type PointerSource, type WheelSource } from '#surfaces/core/terminal-window/index.js';
 import LIMITS from './host-limits.json' with { type: 'json' };
 
 /** The terminal bell: audible or a taskbar/tab flash by the terminal's own setting; the one signal every terminal and multiplexer passes through. */
@@ -130,8 +130,8 @@ export async function openTerminalHost(options: TerminalHostOptions): Promise<Te
   const tree = (view: TerminalHostOptions['view'], colors: WorklineInkPalette) => createElement(WorklinePaletteProvider, { palette: colors,
     children: createElement(RenderGlyphsContext.Provider, { value: resolveRenderGlyphs(ascii === true) },
       createElement(TerminalHandoverContext.Provider, { value: handover ?? null },
-        createElement(WindowDrawingContext.Provider, { value: drawing }, createElement(TerminalSizeProvider, null,
-          fullscreen ? createElement(ResizeFrame, { stdout: out, ownership: resizeOwnership }, view(context)) : view(context))))) });
+        createElement(QuickEscapeContext.Provider, { value: mouse?.quickEscape ?? null }, createElement(WindowDrawingContext.Provider, { value: drawing }, createElement(TerminalSizeProvider, null,
+          fullscreen ? createElement(ResizeFrame, { stdout: out, ownership: resizeOwnership }, view(context)) : view(context)))))) });
   // Ink 7 treats CI env as non-interactive even on a TTY (ink.js resolveInteractiveOption); the workline runs on a TTY, so force it there.
   // Full window: Ink's alternate screen (left on exit, as vim/htop/the Claude Code fullscreen renderer do) with incremental line updates.
   const instance: Instance = render(tree(view, palette),

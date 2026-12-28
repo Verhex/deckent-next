@@ -7,6 +7,9 @@ import { DecisionCard } from '#surfaces/core/approval-presentation-ink/index.js'
 import { decisionArmLabels } from '#surfaces/core/cli-human/index.js';
 import { DECISION_ARM_DEFAULT, DECISION_REPEAT_MS, DecisionArmLabelsContext, DecisionArmContext, QuestionWindow, Window, WindowReadHintContext, WindowStackProvider, WINDOW_PRIORITY, useFocusOwner } from '#surfaces/core/terminal-window/index.js';
 import type { TurnDelta } from '#surfaces/core/terminal-kit/index.js';
+import { WorklineApp, resolveWorklinePalette } from '#surfaces/core/terminal/index.js';
+import { openTerminalHost } from '#surfaces/core/terminal-host/index.js';
+import { panelFixture } from '../support/workline-panel-fixture.js';
 import { mountWorkline, settle, until, WORKLINE_TEST_LABELS } from '../support/workline-harness.js';
 
 /**
@@ -480,4 +483,22 @@ describe('CI 2026-10-18: a key during arming is never a silent swallow', () => {
       expect(view.stdout.frame).toContain('› 1. Yes, once (y)');
     } finally { gate.release(); }
   });
+});
+
+it('an arrow key cut after its ESC for 150 ms moves on the approval card and never answers it; a lone Escape still says No', async () => {
+  const calls: unknown[][] = [], gate = hold(); let text = '';
+  const stdout = Object.assign(new Writable({ write(chunk, _encoding, done) { text += String(chunk); done(); } }), { isTTY: true, columns: 100, rows: 40 });
+  const stdin = Object.assign(new PassThrough(), { isTTY: true, setRawMode() { return stdin; }, ref() { return stdin; }, unref() { return stdin; } });
+  const props = { labels: { ...WORKLINE_TEST_LABELS, work: workSurfaceLabels('en'), decisionArm: decisionArmLabels('en') }, target: 'scope', systemPrompt: 'system', historyMessages: 40,
+    completeTurn: async () => 'unused', streamTurn: turn(gate.promise), errorText: String, ledger: ledger(calls), decisionArmMs: ARM } as never;
+  const host = await openTerminalHost({ palette: resolveWorklinePalette('none'), fullscreen: false, stdin: stdin as never, stdout: stdout as never,
+    view: () => createElement(WorklineApp, { ...(props as object), ...panelFixture(props) } as never) });
+  try {
+    await until(() => text.includes('READY'), 'ready'); await settle(60);
+    for (const char of 'go\r') { stdin.write(char); await settle(5); }
+    await until(() => text.includes('Approval needed'), 'card'); await settle(ARM + 200);
+    text = ''; stdin.write('\u001b'); await settle(150); stdin.write('[A'); await settle(400);
+    expect(calls).toEqual([]); expect(text).toContain('› '); // the highlight moved
+    text = ''; stdin.write('\u001b'); await until(() => calls.length === 1, 'refused'); expect(calls[0]![1]).toBe('deny');
+  } finally { gate.release(); await host.close(); }
 });

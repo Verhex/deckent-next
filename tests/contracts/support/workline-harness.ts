@@ -3,6 +3,7 @@ import { panelFixture } from './workline-panel-fixture.js';
 import { PassThrough, Writable } from 'node:stream';
 import { createElement, Fragment, StrictMode } from 'react';
 import { render } from 'ink';
+import { QuickEscapeContext } from '#surfaces/core/terminal-window/index.js';
 import { WorklineApp, WorklinePaletteProvider, resolveWorklinePalette, type WorklineLabels, type WorklineProps, type WorkSurfaceLabels } from '#surfaces/core/terminal/index.js';
 import { workSurfaceLabels } from '#surfaces/core/work-labels/index.js';
 import { WORKER_LINE_EN } from './worker-line-labels.js';
@@ -69,13 +70,16 @@ export function mountWorkline(props: Partial<WorklineProps>, columns = 200, obse
   const stdout = new Screen(columns, observation.onFrame, observation.rows);
   const stdin = Object.assign(new PassThrough(), { isTTY: true, setRawMode() { return stdin; }, ref() { return stdin; }, unref() { return stdin; } });
   const wrapper = observation.strict ? StrictMode : Fragment;
-  const instance = render(createElement(wrapper, null, createElement(WorklinePaletteProvider, { palette: resolveWorklinePalette('none'), children: createElement(WorklineApp, {
+  const quick = new Set<() => boolean>();
+  const instance = render(createElement(wrapper, null, createElement(QuickEscapeContext.Provider, { value: allowed => { quick.add(allowed); return () => { quick.delete(allowed); }; } }, createElement(WorklinePaletteProvider, { palette: resolveWorklinePalette('none'), children: createElement(WorklineApp, {
     labels: WORKLINE_TEST_LABELS, target: 'scope · model', systemPrompt: 'SYSTEM', historyMessages: 40, errorText: (error: unknown) => `ERR:${(error as Error).message}`,
     // Decision arming is off unless a test sets it (terminal-decision-race keeps the production value).
     completeTurn: async () => 'unused', decisionArmMs: 0, ...props, ...panelFixture(props),
-  }) })), { stdout: stdout as unknown as NodeJS.WriteStream, stdin: stdin as unknown as NodeJS.ReadStream, debug: observation.debug ?? true,
+  }) }))), { stdout: stdout as unknown as NodeJS.WriteStream, stdin: stdin as unknown as NodeJS.ReadStream, debug: observation.debug ?? true,
     interactive: true, exitOnCtrlC: false, patchConsole: false });
-  return { stdout, stdin, instance };
+  /** Whether the host input may give a lone ESC on early now (`QuickEscapeContext`): never while a decision is open. */
+  const quickEscape = () => quick.size > 0 && [...quick].every(allowed => allowed());
+  return { stdout, stdin, instance, quickEscape };
 }
 
 /** Owner 108: the visible text line proves arming; the first Enter chooses nothing and restores the actual keys. */
