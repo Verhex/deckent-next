@@ -1303,6 +1303,8 @@
   "terminal.delivery.summaryWritten": "{title} dosyalarınıza yazıldı; commit atılmadı, index ve dallar değişmedi. Teslim komutu {command}.",
   "terminal.delivery.nextConflictFiles": "Sonraki adım: bu görevin değiştirdiği dosyalardan en az biri işçi çalışırken projenizde değişti (işçi, çalıştırma başladığında dosyalarınız nasılsa oradan başladı). Hiçbir şey yazılmadı ve dosyalarınıza dokunulmadı. Dosyalarınızın şimdiki hâline göre yeniden yaptırmak için r'ye basın: aynı istek yazma alanınıza /do olarak gelir, Enter yeni bir plan kartı gösterir (ya da isteği kendiniz /do ile yeniden gönderin). Bu görevin değişikliği: `deckent task patch-preview --scope {sh_scope} --run {sh_run} --task {sh_task}`.",
   "terminal.delivery.redoFiles": "r şimdiki dosyalarınıza göre yeniden yap (yazma alanında /do)",
+  "terminal.delivery.redoWork": "r bu işi yeniden iste (yazma alanında /do)",
+  "terminal.delivery.nextNoRerun": "Sonraki adım: hedef dalda bu işin de değiştirdiği bir dosya değişti. Hiçbir şey yazılmadı. deckent bu işi yeniden çalıştırmaz (işçisi size sorulmadan yinelenebilecek türden değil ya da yeniden deneme ayarı kapalı); yeni bir bilet de aynı biçimde sonuçlanır. İşi /do ile yeniden isteyin.",
   "terminal.delivery.dismissHint": "x kenara koy (saklanır; /deliver listeler)",
   "terminal.delivery.dismissed": "Kenara kondu: {title} ({run} işi, {task} görevi). /deliver ve monitor artık önermiyor; yaması korunuyor. /deliver içindeki kenara konanlar satırından ya da şununla geri getirin: `deckent task integration-restore --scope {sh_scope} --run {sh_run} --task {sh_task}`",
   "terminal.delivery.dismissedTitle": "{title} — kenara kondu; Enter geri getirir",

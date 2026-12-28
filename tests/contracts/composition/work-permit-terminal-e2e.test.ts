@@ -1,7 +1,9 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { OTHER_BUILD, service } from '../support/service-build.js';
-import { BEAT, CARD, closeJobs, CTRL_O, job, LIST, stateModelEvidence, until } from '../support/work-permit-job.js';
+import { configuredWorkRunsAgain } from '#composition/core/runtime-service/index.js';
+import { git, TARGET } from '../support/delivery-queue-fixture.js';
+import { BEAT, CARD, closeJobs, CTRL_O, job, LIST, SCOPE, stateModelEvidence, until } from '../support/work-permit-job.js';
 
 // Owner 373 end to end (walk finding: a card that opened by itself did not end the permit): the real service, queue, policy, approval, Git and Docker
 // worker, and the built terminal on its own PTY with its production permit wiring. Two stand-ins only: the coding template compiles to a container command
@@ -29,9 +31,14 @@ describe.skipIf(process.platform !== 'linux' || !process.env['DECKENT_TEST_DOCKE
     await tty.type('/do ship it\r'); await tty.shows('it touches a place that always asks'); expect(await f.audit('work-permit-refused')).toMatchObject([{ runId: 'r1', taskId: 't', cause: 'asked' }]);
     await tty.type(CTRL_O); await tty.shows('WINDOW-FOCUS'); await tty.type('n'); await tty.shows('It left the delivery queue'); await sleep(BEAT * 5);
     await stop(); await f.start(); await sleep(BEAT * 5); expect(await f.head()).toBe(f.base); expect((await f.tickets()).map(row => row.state)).toEqual(['cancelled']); // the service makes no new one
-    await tty.type('/deliver\r'); await tty.shows('y prepare a queue ticket'); await tty.type('y'); await f.waiting(); await tty.type('r'); await tty.shows('Awaiting human confirmation');
+    await tty.type('/deliver\r'); await tty.shows('y prepare a queue ticket'); await tty.type('y'); await tty.shows('Awaiting human confirmation'); // its question comes without a key
+    // The branch moves: the ticket is taken back, and r in the same window asks again; only the new yes makes a ticket.
+    const moved = await git(f.target, 'commit-tree', `${f.base}^{tree}`, '-p', f.base, '-m', 'moved'), made = (await f.tickets()).length; await git(f.target, 'update-ref', TARGET, moved, f.base);
+    await until(f.tickets, rows => rows.some(row => row.reason === 'QUEUE_BASE_MOVED'), 'the ticket is taken back', f.notes); await tty.type('r'); await tty.shows('y prepare a queue ticket'); expect(await f.tickets()).toHaveLength(made);
+    await tty.type('y'); await tty.shows('Awaiting human confirmation'); expect(await f.tickets()).toHaveLength(made + 1);
     await tty.type('y'); await tty.shows('y write this'); await tty.type('y'); await tty.shows('Adopt the verified'); await tty.type('y');
-    await until(f.head, head => head !== f.base, 'the person delivers', f.notes); expect(await f.audit('work-permit-decision')).toEqual([]);
+    await f.arrive('package.json'); expect(await f.audit('work-permit-decision')).toEqual([]);
+    expect(await configuredWorkRunsAgain(f.project, { scopeId: SCOPE, runId: 'r1', taskId: 't' }, f.options)).toBe(true); // a Docker worker without a network
   });
   it('a part inside the permit that the person opened first and declined is never delivered by the permit', async () => {
     const f = await job(['note.txt']); await f.start(); await f.waiting(); const first = await f.terminal(3_600_000);
