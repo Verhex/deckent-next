@@ -1,8 +1,11 @@
+import { Text } from 'ink';
+import { createElement } from 'react';
 import { describe, expect, it } from 'vitest';
 import type { ModelConnectResult } from '#domain/index.js';
 import { ErrorRegistry, t } from '#platform/index.js';
 import { type ModelPanelPort } from '#surfaces/core/terminal-panels/index.js';
 import { providerPanelPort, type ProviderWindowPort } from '#surfaces/core/terminal-provider/index.js';
+import { FullscreenWorkline } from '#surfaces/core/terminal-window/index.js';
 import { terminalPanelLabels } from '#surfaces/core/work-labels/index.js';
 import { until } from '../support/workline-harness.js';
 import { settle, ESC, enterWhenStill, armed, mount, panel, ref, MODELS, modelPort, KINDS, providerPort, inspectDelegationPermission, DOWN, ENTER } from '../support/provider-panel-harness.js';
@@ -90,6 +93,20 @@ describe('connecting a provider without dead ends', () => {
     await until(() => logins.length === 1, 'one Enter starts the sign-in');
     await until(() => ui.frame().includes(port.words.ai.slice(0, 20)), 'the consent card');
     expect(flat()).toContain(port.words.aiShared); expect(flat()).toContain(port.words.configPolicy);
+  }, 60_000);
+
+  it.each([[80, 24], [100, 30]] as const)('inside the full window at %sx%s the sign-in and consent texts are whole too, and the frame never outgrows the screen', async (columns, rows) => {
+    const { kind, subscription, logins } = signInPort(), port = subscription('tr');
+    const provider: ProviderWindowPort = { ...providerPort().port, inspect: async () => ({ ...KINDS, kinds: [kind] }), subscription: port };
+    const row = (text: string) => createElement(Text, null, text);
+    const ui = mount(createElement(FullscreenWorkline, { viewport: row('CHAT'), above: panel('provider', { provider }, 'tr').element, bar: row('BAR'), info: row('INFO') }), columns, rows), action = port.words.action.replace('…', '');
+    const flat = () => ui.frame().replace(/[│\s]+/gu, ' ');
+    await enterWhenStill(ui, kind.label, () => ui.frame().includes(action), 'subscription actions');
+    await enterWhenStill(ui, action, () => ui.frame().includes(port.words.dirTitle), 'the sign-in directory');
+    expect(flat()).toContain('models connect --connection fixture-subscription --scope scope'); expect(ui.frame().split('\n').length).toBeLessThanOrEqual(rows);
+    await ui.press(ENTER, 60); await until(() => logins.length === 1, 'one Enter starts the sign-in');
+    await until(() => ui.frame().includes(port.words.ai.slice(0, 20)), 'the consent card');
+    expect(flat()).toContain(port.words.configPolicy); expect(ui.frame()).toContain('INFO'); expect(ui.frame().split('\n').length).toBeLessThanOrEqual(rows);
   }, 60_000);
 
   for (const locale of ['en', 'tr'] as const) it(`a connected model is used now with one choice, through /model's own preparation (${locale})`, async () => {

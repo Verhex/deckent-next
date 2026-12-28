@@ -233,6 +233,8 @@ interface WindowProps {
   readonly decision?: boolean;
   /** B5 F10: a window that only shows a result (its keys just close it); default: no choices, no decision, no keys of its own. */
   readonly readOnly?: boolean;
+  /** A text to read whole before a choice does not fit the usual half of the screen: the window takes a decision's room while it holds the keyboard. */
+  readonly tall?: boolean;
   /** Told when this window starts or stops owning the keyboard (a question arms from that moment). */
   readonly onFocusChange?: (focused: boolean) => void;
 }
@@ -242,7 +244,7 @@ interface WindowProps {
  * that scrolls by keyboard, a key-hint row, widths measured in display cells. It owns input only while it is the top layer.
  */
 export function Window({ title, status = [], body = [], footer, footerRows = 0, hints, notice, consent, selection, navigationOnly, nonCommit, answers = (input, key) => !nonCommit?.(input, key) && (key.return || decisionKey(input, key) === 'yes'), scrollHint: suppliedHint, position, priority = WINDOW_PRIORITY.window, onInput, onClose, reveal, interactive = true, maxColumns, readOnly: readOnlyGiven, decision = !!onInput && !readOnlyGiven, cramped, briefHints,
-  onFocusChange, onPaste, inputRevision, burstText = false, copyOptions = [], resizeText }: WindowProps) {
+  onFocusChange, onPaste, inputRevision, burstText = false, copyOptions = [], resizeText, tall = false }: WindowProps) {
   personAsked(); // every terminal card and list is this Window: whatever was selected for it is closed before these rows are visible
   const palette = useWorklinePalette(), glyphs = useRenderGlyphs(), size = useTerminalSize();
   const columns = Math.min(size.columns || FALLBACK_COLUMNS, maxColumns ?? Number.MAX_SAFE_INTEGER), terminalRows = size.rows || FALLBACK_ROWS;
@@ -250,7 +252,7 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
   // B5 F10: no choices, no decision, no keys of its own: a read-only window waits behind the composer until Ctrl+O.
   const readOnly = readOnlyGiven ?? (!footer && !decision && priority < WINDOW_PRIORITY.approval && !onInput);
   // A window that says how tall the terminal must be is a card: it takes a decision's room, whatever its priority.
-  const card = cramped !== undefined && decision && !readOnly;
+  const card = tall || cramped !== undefined && decision && !readOnly;
   const focused = useWindowLayer(id, interactive, priority, readOnly, decision && !readOnly, card), reserve = useWindowReserve(), decisionReserve = useDecisionReserve(), answering = useAnsweringWindow();
   /** Rows left free around this window on a terminal `at` rows tall, while it holds the keyboard (a decision may take more) or not. */
   const reservedAt = (at: number, held: boolean) => held && (card || priority >= WINDOW_PRIORITY.approval) && decisionReserve ? decisionReserve(at) : reserve ?? WINDOW_RESERVED_ROWS;
