@@ -35,6 +35,7 @@ export type LineTurnIo = Readonly<{ out: Sink; err: Sink; cancel: () => void;
 export async function streamLineTurn(stream: AsyncIterable<TurnDelta>, io: LineTurnIo): Promise<LineTurnOutcome> {
   const appended: AgentChatMessage[] = [];
   let record = EMPTY_RECORD_STREAM;
+  let change: { readonly callId: string; text: string } | null = null; // owner 379: the finished edit's change, held until its line is written
   let compacted: readonly AgentChatMessage[] | null = null, finish: Finish | null = null, answer = '', held = '', lastChar = '\n', approvalRefused = false;
   const write = (text: string) => { if (text.length === 0) return; io.out.write(text); lastChar = text.at(-1)!; };
   const note = (line: string) => { io.err.write(`${io.project(line, 'exact').replace(/\s+/gu, ' ').trim()}\n`); };
@@ -52,10 +53,14 @@ export async function streamLineTurn(stream: AsyncIterable<TurnDelta>, io: LineT
     }
     else if (delta.kind === 'message') appended.push(delta.message);
     else if (delta.kind === 'compacted') { compacted = delta.messages; appended.length = 0; }
+    else if (delta.kind === 'tool' && delta.phase === 'started') change = delta.toolClass === 'edit' ? { callId: delta.callId, text: '' } : null;
+    else if (delta.kind === 'output') { if (change?.callId === delta.callId && delta.stream === 'stdout') change.text += delta.text; }
     else if (delta.kind === 'tool' && delta.phase === 'finished') {
       const last = appended.at(-1);
       const hint = last?.role === 'tool' && last.toolCallId === delta.callId && last.name === delta.name ? toolGuidance(last.name, last.content) : null;
       note(hint ? `${io.toolLine(delta)} · ${hint}` : io.toolLine(delta));
+      const shown = change?.callId === delta.callId && delta.status === 'ok' ? io.project(change.text, 'exact').trimEnd() : ''; change = null;
+      if (shown) io.err.write(`${shown}\n`);
     } else if (delta.kind === 'approval' && delta.phase === 'requested' && !approvalRefused) {
       approvalRefused = true;
       note(io.approvalLine(delta.summary));

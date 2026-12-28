@@ -289,16 +289,26 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   configured the chat still edits project files, runs shell commands and calls connected MCP tools, inside your permission mode and the
   policy; large or parallel work goes to a `propose_work` plan card. *Impact:* in standart, ordinary file edits are written at once and the
   change is shown under the edit's line, up to 40 lines (a resumed conversation shows only the line). There is no command that takes an edit
-  back: use your version control. An edit is written only while the file still has the content the chat read, and a worker delivery only
-  while the files still have the content its plan started from, so neither writes over the other's finished change; the second one is
-  refused and has to be made again. Two limits remain: the last check and the write are not one step, so a write by another program in that
+  back: use your version control. Replacing a whole existing file (`write_file`) is allowed only when this conversation read all of its
+  current content, or wrote it: after a delivery, a command or your own edit in between, the write is refused and the model reads the file
+  again. Reading a part, an outline or a search is not enough, a file with shortened very long lines or hidden characters can only be
+  changed with `edit_file`, and after a service restart the file is read again. `edit_file` needs its exact old text to be in the current
+  file once and keeps everything else, so it also works on a file that changed elsewhere. A worker delivery is written only while the files
+  still have the content its plan started from. Two limits remain: the last check and the write are not one step, so a write by another program in that
   very short moment can be lost; and nothing reserves a file, so a chat edit can make a running worker's delivery conflict. This applies to
-  the edit tools; a shell command writes as any program does. *To keep the earlier behaviour:* set `terminal.directWork` to `false`
+  the edit tools; a shell command (for example `cat > file`) writes as any program does and is not checked against what the chat read. *To keep the earlier behaviour:* set `terminal.directWork` to `false`
   (`/config`; only a person can change it). The chat then offers no edit, shell or MCP tool and starts no MCP server, a change request
   becomes the plan card, and a turn that ends in an error or without an answer names `/do` with your request. Line mode has no plan card.
-  In both settings, a plan that failed or that you declined still ends with a `/do` line; you can also just ask again in the chat.
+  There, a plan that failed or that you declined also ends with a `/do` line; with direct work open the turn asks you to send the request
+  here again, or only what is left of it when part of it may already be done.
   A project's setting overrides the installation's, so a company closes direct work for good with policy: deny these tools, or deny writing
   the setting. Without a worker registry the setting changes nothing.
+- **Commands in a chat on a Claude or Codex subscription (beta.2.3, owner 379).** Commands run only in a sandbox on this computer: bubblewrap
+  or Landlock. Docker isolates workers, not chat commands. *Impact:* without a usable sandbox, or with `terminal.shell.realm` set to `host`,
+  every command is refused and the refusal names what is missing. In standart each command asks; in full-auto, commands such as `git status`
+  or `touch` run at once, while interpreters and package managers (`node script.mjs`, `npm test`) still ask. Full access is not available in
+  a subscription chat: the turn is refused before it starts. *Workaround:* install bubblewrap (`deckent doctor` shows the state) and use
+  full-auto.
 - **Codex worker execution errors (beta.2.3).** During a turn, Codex may report a nonfatal error and continue within the notice limit.
   A failed tool call with matching identity and no result, an early execution error or too many notices fails the attempt
   without changing the shared worker seal. CLI error text is redacted and limited to 200 characters.

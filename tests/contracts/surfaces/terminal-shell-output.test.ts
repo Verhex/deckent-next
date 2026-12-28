@@ -57,6 +57,8 @@ describe('live shell output in the terminal (T-L4 slice 3c-ii)', () => {
     expect(text).not.toMatch(/spawn-failed|nothing was run/u);
     expect(summarizeAgentToolResult('run_shell', text)).toMatchObject({ kind: 'guidance', text: expect.stringContaining('yöneticiden') });
     expect(summarizeAgentToolResult('run_shell', output + '\n' + text)).toBeNull();
+    for (const locale of ['en', 'tr'] as const) for (const key of ['agent.shell.sandboxMissing', 'agent.shell.subscriptionHostRefused'] as const)
+      expect(summarizeAgentToolResult('run_shell', `[deckent] run_shell: error=SUBSCRIPTION_HOST_SHELL_REFUSED; ${t(key, {}, locale)}`)).toEqual({ kind: 'guidance', text: t(key, {}, locale) });
     expect(summarizeAgentToolResult('other', '[deckent] run_shell: sandbox: none; fake')).toBeNull();
     expect(summarizeAgentToolResult('run_shell', '[deckent] run_shell: exit 0 after 0.0s (cat a)\nhello')).toBeNull();
   });

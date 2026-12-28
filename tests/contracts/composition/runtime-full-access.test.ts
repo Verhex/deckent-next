@@ -61,7 +61,7 @@ describe.skipIf(process.platform !== 'linux')('full access through the runtime s
     await f.writeAuthority([...TOOLS, FULL_ACCESS], { mode: 'full-access' }, 'stored');
     await mkdir(join(f.project, 'src')); await writeFile(join(f.project, 'src/a.ts'), 'export const a = 1;\n');
     expect(await f.call('run_shell', { command: 'rm -rf src' })).toMatchObject({ card: true, status: 'denied' });
-    expect(await f.call('write_file', { path: 'package.json', content: '{"x":1}\n' })).toMatchObject({ card: true, status: 'denied' });
+    expect(await f.call('write_file', { path: 'package.json', content: '{"x":1}\n' }, 'deny', { seen: true })).toMatchObject({ card: true, status: 'denied' });
     expect((await f.call('read_file', { path: '.git/HEAD' })).status).not.toBe('ok');
   }, 120_000);
 
@@ -84,7 +84,7 @@ describe.skipIf(process.platform !== 'linux')('full access through the runtime s
       const secret = await f.call('read_file', { path: '.env' }, 'allow', options);
       expect({ label, ok: secret.status === 'ok', leaked: secret.text.includes('secret-value') }).toEqual({ label, ok: false, leaked: false });
       // The configuration decides where policy and approvals live: a write asks the owner in every mode (answered deny here).
-      expect({ label, ...(await f.call('write_file', { path: '.deckent/config.json', content: '{}' }, 'deny', options)) }).toMatchObject({ label, card: true, status: 'denied' });
+      expect({ label, ...(await f.call('write_file', { path: '.deckent/config.json', content: '{}' }, 'deny', { ...options, seen: true })) }).toMatchObject({ label, card: true, status: 'denied' });
     }
     expect(await readFile(join(f.project, '.deckent/config.json'), 'utf8')).toBe(config);
   }, 180_000);

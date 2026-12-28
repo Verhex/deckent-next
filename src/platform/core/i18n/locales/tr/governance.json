@@ -1398,6 +1398,7 @@
   "terminal.mode.open.keys": "y · kalıcı izin ver ve şimdi kullan · N / Enter / Esc · vazgeç",
   "policy.hint.modeOwner": "Yetki dosyalarının sahibi bu modu tanıklı terminalden açmalı: deckent → /mode.",
   "error.PERMISSION_MODE_DENIED.scoped": "{mode} modu {scope} kapsamında sizin için açık değil; hiçbir şey yazılmadı.",
+  "error.PERMISSION_MODE_DENIED.subscription": "Abonelikle çalışan sohbet henüz {mode} modunda çalışamaz; hiçbir şey çalıştırılmadı. Bunun yerine full-auto kullanın (/mode full-auto).",
   "policy.mcp.optIn": "İsteğe bağlı grup",
   "policy.mcp.narrow": "Güncel sürüme daralt",
   "policy.mcp.state.wider-earlier": "Önceki geniş izin (daralt veya geri al)",

@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import type { Socket } from 'node:net';
 import { createClaudeAgentDriver, toolSessionSchema, type ToolSessionPort } from '#capabilities/index.js';
 import { createServerTurnChannel } from '#adapters/core/local-runtime-socket/index.js';
@@ -28,7 +28,7 @@ import { headlessCapacityBinding } from '#adapters/core/sqlite-model-invocation/
 import { readLocalOsIdentity, localPrincipalChannel, LocalOsSessionAuthority } from '#adapters/core/local-principal/index.js';
 import { FIRST_RUN_TOOL_NAMES, ModelInvocationControllers, ModelInvocationPolicyAuthorization, fitChatTurnResult, modelInvocationProfileDigest } from '#engine/index.js';
 import { clearConfigCache, clockText, ErrorRegistry, headlessDiagnostic, redactForRecord, SystemTrustedClock, t } from '#platform/index.js';
-import { openSqliteAgentTurnStore } from '#adapters/index.js';
+import { openSqliteAgentTurnStore, shippedShellSandboxes, type ShellSandboxFactory } from '#adapters/index.js';
 import * as adapters from '#adapters/index.js';
 import { runDurableAgentTurn } from '#engine/index.js';
 import { bindSessionScope, streamLineTurn, type TurnDelta } from '#surfaces/core/terminal-kit/index.js';
@@ -37,6 +37,12 @@ import { mountWorkline } from '../support/workline-harness.js';
 
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => { for (const close of cleanups.splice(0).reverse()) await close(); });
+/** The company grant a stored full-auto needs (PRE-9 b); without it the mode counts as standart. */
+async function holdModes(h: Awaited<ReturnType<typeof fixture>>, principal: { issuer: string; subject: string }) {
+  const path = join(h.f.data, 'policy.json'), policy = JSON.parse(await readFile(path, 'utf8')) as { grants: object[] };
+  policy.grants.push({ id: 'person-modes', effect: 'allow', principals: [principal], scopes: ['s'], actions: ['set'], resource: { kind: 'permission-mode', ids: ['full-auto', 'full-access'] } });
+  await writeFile(path, JSON.stringify(policy), { mode: 0o600 });
+}
 async function unsupportedPeer() {
   if (process.platform === 'linux') return false;
   // Keep the unsupported native-session refusal active; never claim this as a walked PTY variant.
@@ -46,7 +52,8 @@ async function unsupportedPeer() {
   return true;
 }
 async function fixture(askEdits = true, headless?: { executable: string; configDir: string; stateDir: string; protocolFamily: string }, routed: false | 'closed' | 'direct' = false,
-  /** Owner 379: the turn's one tool call and the `deckent` tool's operations. */ chat: { name: string; args: object; operations: CreateChatOperations } | null = null) {
+  /** Owner 379: the turn's one tool call and the `deckent` tool's operations. */ chat: { name: string; args: object; operations: CreateChatOperations } | null = null,
+  /** The service's shell sandbox providers: none unless a test pins them (`shippedShellSandboxes` is the real host's). */ sandboxes: ShellSandboxFactory = () => []) {
   const owner = readLocalOsIdentity();
   const f = await brainProviderFixture({ headless: { executable: process.execPath, configDir: '/fixture-login', stateDir: '/fixture-state', ...headless,
     delegatedUse: { consentedBy: { issuer: owner.issuer, subject: owner.subject }, atMs: 1, classes: ['ai'] } },
@@ -114,24 +121,24 @@ async function fixture(askEdits = true, headless?: { executable: string; configD
       refusal: () => null,
       close: async () => { state.closes++; for (const server of state.servers.splice(0)) { server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); } } }; } };
   const host = createRuntimeChatTurnHost({ ownerId: 'k11-test-service', controllers: new ModelInvocationControllers(2) }, new AbortController().signal,
-    undefined, undefined, () => [], undefined, runtime, undefined, undefined, undefined, undefined, undefined, chat?.operations);
+    undefined, undefined, sandboxes, undefined, runtime, undefined, undefined, undefined, undefined, undefined, chat?.operations);
   const events: AgentTurnStreamEvent[] = [];
   let offer!: (event: Extract<AgentTurnStreamEvent, { kind: 'approval.requested' }>) => void;
   const offered = new Promise<Extract<AgentTurnStreamEvent, { kind: 'approval.requested' }>>(resolve => { offer = resolve; });
   const channel = { signal: new AbortController().signal, room: () => 1_000_000, drained: async () => true,
     emit(event: AgentTurnStreamEvent) { events.push(event); if (event.kind === 'approval.requested') offer(event); } };
   const command = { schemaVersion: 1, scopeId: 's', turnId: 'k11-turn', messages: [{ role: 'user', content: 'write the business result' }] };
-  const run = (turnId = command.turnId, messages: readonly AgentTurnMessage[] | typeof command.messages = command.messages) => runPeerConfiguredChatTurn(f.project, { ...command, turnId, messages }, peer, f.options, { maxResultBytes: 65_536 }, host, channel);
+  const run = (turnId = command.turnId, messages: readonly AgentTurnMessage[] | typeof command.messages = command.messages, extra: object = {}) => runPeerConfiguredChatTurn(f.project, { ...command, turnId, messages, ...extra }, peer, f.options, { maxResultBytes: 65_536 }, host, channel);
   const decide = (event: Awaited<typeof offered>, decision: 'allow' | 'deny') => configuredApproval(f.project, 'decide', { schemaVersion: 1, scopeId: 's', commandId: 'decide-k11', approvalId: event.approvalId,
     expectedRevision: event.revision, decision, reason: 'synthetic person decision', channel: 'local-terminal-card', decisionCapability: event.decisionCapability }, f.options, peer, undefined, {}, host.decisions, host.answers);
   /** One turn whose CLI makes exactly this call; a card is declined. What happened to the call: ran at once, asked, or refused without a card. */
-  const outcome = async (turnId: string, name: string, args: Record<string, unknown>) => {
+  const outcome = async (turnId: string, name: string, args: Record<string, unknown>, decision: 'allow' | 'deny' = 'deny', extra: object = {}) => {
     call = { id: 'unused', name, argumentsJson: JSON.stringify(args) };
     const from = events.length, answers: Promise<unknown>[] = [], seen = new Set<string>();
     const timer = setInterval(() => { for (const event of events.slice(from)) if (event.kind === 'approval.requested' && !seen.has(event.approvalId)) {
       seen.add(event.approvalId); answers.push(configuredApproval(f.project, 'decide', { schemaVersion: 1, scopeId: 's', commandId: `decide-${event.approvalId}`, approvalId: event.approvalId,
-        expectedRevision: event.revision, decision: 'deny', reason: 'synthetic person decision', channel: 'local-terminal-card', decisionCapability: event.decisionCapability }, f.options, peer, undefined, {}, host.decisions, host.answers)); } }, 20);
-    try { await run(turnId, command.messages); await Promise.all(answers); } finally { clearInterval(timer); }
+        expectedRevision: event.revision, decision, reason: 'synthetic person decision', channel: 'local-terminal-card', decisionCapability: event.decisionCapability }, f.options, peer, undefined, {}, host.decisions, host.answers)); } }, 20);
+    try { await run(turnId, command.messages, extra); await Promise.all(answers); } finally { clearInterval(timer); }
     const status = events.slice(from).flatMap(event => event.kind === 'tool.finished' ? [event.status] : [])[0];
     const text = events.slice(from).flatMap(event => event.kind === 'message' && event.message.role === 'tool' ? [event.message.content] : []).join('');
     return seen.size ? 'asks' : status === 'ok' ? 'runs' : `refused:${/error=([\w-]+)/u.exec(text)?.[1] ?? status ?? 'none'}`;
@@ -225,9 +232,12 @@ it('owner 379: with a worker registry the native CLI turn keeps its own tools, a
     let h!: Awaited<ReturnType<typeof fixture>>; const rows: Record<string, Record<string, string>> = {};
     for (const [mode, entry] of modes) {
       h = await fixture(false, undefined, routed); // the fixture's connection allows eight calls
+      await holdModes(h, principal);
       await writeFile(join(h.f.data, 'bindings.json'), JSON.stringify({ schemaVersion: 3, revision: `mode-${mode.replaceAll(/[^a-z]/gu, '-')}`, bindings: [], modes: [{ id: 'person-mode', principal, scopes: ['s'], ...entry }] }), { mode: 0o600 });
       clearConfigCache(); rows[mode] = {};
-      for (const [index, [label, name, args]] of calls.entries()) rows[mode]![label] = await h.outcome(`t379-${mode.replaceAll(/[^a-z]/gu, '-')}-${index}`, name, label === 'document' ? { ...args, content: `${mode}\n` } : args);
+      const session = { sessionId: `modes-${mode.replaceAll(/[^a-z]/gu, '-')}` };
+      for (const [index, [label, name, args]] of calls.entries()) { if (label === 'configuration') await h.outcome(`t379-read-${index}`, 'read_file', { path: args.path }, 'deny', session);
+        rows[mode]![label] = await h.outcome(`t379-${mode.replaceAll(/[^a-z]/gu, '-')}-${index}`, name, label === 'document' ? { ...args, content: `${mode}\n` } : args, 'deny', session); }
     }
     return { h, rows };
   };
@@ -240,6 +250,42 @@ it('owner 379: with a worker registry the native CLI turn keeps its own tools, a
   const standart = { document: 'runs', 'write floor': 'refused:denied-by-policy', configuration: 'refused:denied-by-policy', 'delete command': 'refused:SUBSCRIPTION_HOST_SHELL_REFUSED', 'MCP server proposal': 'asks' };
   expect(direct.rows).toEqual({ standart, 'standart + ask edits': { ...standart, document: 'asks' }, 'full-auto': standart });
 }, 180_000);
+
+// Owner 379: the owner chats with a Claude or Codex subscription. The CLI's calls reach run_shell through the bridge with the host's real sandbox providers.
+it.skipIf(process.platform !== 'linux')('owner 379: a subscription chat runs project commands in the real sandbox: standart asks, full-auto asks only for interpreters and package managers, full access is refused in plain words', async context => {
+  const person = readLocalOsIdentity(), principal = { issuer: person.issuer, subject: person.subject };
+  const commands = [['node scripts/lint-docs.mjs', 'lint ok'], ['git status --short', '?? '], ['npm test', 'lint ok'], ['touch made.txt', 'exit 0']] as const, rows: Record<string, Record<string, string>> = {};
+  for (const mode of ['standart', 'full-auto'] as const) {
+    const h = await fixture(false, undefined, 'direct', null, shippedShellSandboxes); await holdModes(h, principal);
+    await writeFile(join(h.f.data, 'bindings.json'), JSON.stringify({ schemaVersion: 3, revision: `shell-${mode}`, bindings: [], modes: [{ id: 'person-mode', principal, scopes: ['s'], mode }] }), { mode: 0o600 });
+    await mkdir(join(h.f.project, 'scripts')); await writeFile(join(h.f.project, 'scripts/lint-docs.mjs'), "console.log('lint ok')\n");
+    await writeFile(join(h.f.project, 'package.json'), JSON.stringify({ name: 'x', version: '1.0.0', scripts: { test: 'node scripts/lint-docs.mjs' } }));
+    execFileSync('git', ['init', '-q'], { cwd: h.f.project }); clearConfigCache(); rows[mode] = {};
+    for (const [index, [command, output]] of commands.entries()) {
+      rows[mode]![command] = await h.outcome(`t379-shell-${mode}-${index}`, 'run_shell', { command }, 'allow');
+      if (h.state.result.includes('SUBSCRIPTION_HOST_SHELL_REFUSED')) { console.log('verify-not-run: ' + JSON.stringify({ test: expect.getState().currentTestName, reason: 'no-usable-sandbox' })); context.skip(); }
+      expect(h.state.result, command).toMatch(/run_shell: sandbox: (?:bubblewrap|landlock)/u); expect(h.state.result, command).toContain(output);
+    }
+    await expect(h.run('t379-full-access', undefined, { fullAccess: true })).rejects.toMatchObject({ code: 'PERMISSION_MODE_DENIED', message: expect.stringMatching(/subscription.*full-auto/u) });
+  }
+  console.log('mode-table native-shell ' + JSON.stringify(rows));
+  const asks = Object.fromEntries(commands.map(([command]) => [command, 'asks']));
+  expect(rows).toEqual({ standart: asks, 'full-auto': { ...asks, 'git status --short': 'runs', 'touch made.txt': 'runs' } });
+  // Without a usable sandbox nothing runs, and the result names what is missing.
+  const none = await fixture(false, undefined, 'direct');
+  expect(await none.outcome('t379-shell-none', 'run_shell', { command: 'git status' })).toBe('refused:SUBSCRIPTION_HOST_SHELL_REFUSED');
+  expect(none.state.result).toContain(t('agent.shell.sandboxMissing', {}, 'en'));
+}, 180_000);
+
+it('REV-376: through the CLI bridge a whole-file write is refused after a change the conversation has not read, and goes on after a new read', async () => {
+  if (await unsupportedPeer()) return;
+  const h = await fixture(false, undefined, 'direct'), path = join(h.f.project, 'GUIDE.md'), session = { sessionId: 'bridge-session' };
+  const step = async (id: string, name: string, args: Record<string, unknown>) => { await h.outcome(`rev376-${id}`, name, args, 'deny', session); return h.state.result; };
+  await writeFile(path, 'first\n'); await step('read', 'read_file', { path: 'GUIDE.md' }); await writeFile(path, 'first\nworker section\n');
+  expect(await step('stale', 'write_file', { path: 'GUIDE.md', content: 'fixed\n' })).toContain('the file changed after this conversation'); expect(await readFile(path, 'utf8')).toBe('first\nworker section\n');
+  expect(await step('again', 'read_file', { path: 'GUIDE.md' })).toContain('worker section');
+  expect(await step('merged', 'write_file', { path: 'GUIDE.md', content: 'fixed\nworker section\n' })).toContain('wrote GUIDE.md'); expect(await readFile(path, 'utf8')).toBe('fixed\nworker section\n');
+}, 60_000);
 
 it('R4a: in the person\'s default standart the AI write runs without a card and is audited as the person\'s mode relaxation', async () => {
   if (await unsupportedPeer()) return;

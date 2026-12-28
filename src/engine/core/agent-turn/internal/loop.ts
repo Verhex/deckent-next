@@ -299,7 +299,7 @@ function createAgentToolCoordinator(input: AgentTurnInput, ports: AgentTurnPorts
     if (ports.prepare) {
       let prepared: Awaited<ReturnType<NonNullable<AgentTurnPorts['prepare']>>>;
       try { prepared = await ports.prepare(tool, checked.args, signal); } catch { prepared = { ok: false, text: `[deckent] ${call.name}: error=failed` }; }
-      if (!prepared.ok) { return result('error', prepared.text, undefined, undefined, toolErrorClass(prepared)); }
+      if (!prepared.ok) { if (tool.toolClass !== 'read') seenReads.clear(); /* it may ask for a fresh read: run that, never point at the old result */ return result('error', prepared.text, undefined, undefined, toolErrorClass(prepared)); }
       if (prepared.requireApproval && decision === 'allow') decision = 'require-approval';
     }
     if (tool.toolClass === 'read') readDecision?.(decision);

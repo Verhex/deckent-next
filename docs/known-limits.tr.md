@@ -287,16 +287,26 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   olsa da sohbet, izin kipiniz ve politika içinde proje dosyalarını düzenler, komut çalıştırır ve bağlı MCP araçlarını kullanır; büyük ya da
   paralel iş `propose_work` plan kartına gider. *Etki:* standart kipte olağan dosya düzenlemeleri hemen yazılır ve değişiklik, düzenleme
   satırının altında en çok 40 satır olarak gösterilir (sürdürülen bir konuşmada yalnız satır görünür). Bir düzenlemeyi geri alan komut
-  yoktur; sürüm denetiminizi kullanın. Düzenleme yalnız dosya hâlâ sohbetin okuduğu içerikteyken, işçi teslimi de yalnız dosyalar hâlâ
-  planının başladığı içerikteyken yazılır; bu yüzden biri ötekinin bitmiş değişikliğinin üzerine yazmaz, ikincisi reddedilir ve yeniden
-  yapılması gerekir. İki sınır kalır: son denetim ile yazma tek adım değildir, o çok kısa anda başka bir programın yazdığı kaybolabilir;
+  yoktur; sürüm denetiminizi kullanın. Var olan bir dosyanın bütünüyle yeniden yazılmasına (`write_file`) yalnız bu konuşma dosyanın
+  güncel içeriğinin tamamını okuduysa ya da kendisi yazdıysa izin verilir: arada bir teslim, komut ya da sizin düzenlemeniz olduysa yazma
+  reddedilir ve model dosyayı yeniden okur. Bir parçayı, başlıkları ya da aramayı okumak yetmez; çok uzun satırları kısaltılarak gelen ya da
+  gizli karakter içeren dosya yalnız `edit_file` ile değiştirilebilir; servis yeniden başlarsa dosya yeniden okunur. `edit_file` eski metnin
+  güncel dosyada tam olarak bir kez geçmesini ister ve geri kalan her şeyi korur; bu yüzden başka yeri değişmiş dosyada da çalışır. İşçi
+  teslimi yalnız dosyalar hâlâ planının başladığı içerikteyken yazılır. İki sınır kalır: son denetim ile yazma tek adım değildir, o çok kısa anda başka bir programın yazdığı kaybolabilir;
   ayrıca hiçbir şey dosyayı ayırmaz, sohbet düzenlemesi süren bir işçinin teslimini çakıştırabilir. Bu, düzenleme araçları için geçerlidir;
-  kabuk komutu her program gibi yazar. *Önceki davranış için:* `terminal.directWork` ayarını `false` yapın (`/config`; yalnız bir kişi
+  kabuk komutu (örneğin `cat > dosya`) her program gibi yazar ve sohbetin okuduğu içerikle karşılaştırılmaz. *Önceki davranış için:* `terminal.directWork` ayarını `false` yapın (`/config`; yalnız bir kişi
   değiştirebilir). Sohbet o zaman düzenleme, kabuk ve MCP aracı sunmaz, MCP sunucusu başlatmaz; değişiklik isteği plan kartına dönüşür,
   hatayla ya da yanıtsız biten tur isteğinizle `/do` önerir. Satır modunda plan kartı yoktur.
-  İki ayarda da tamamlanamayan ya da reddettiğiniz bir plan `/do` satırıyla biter; isteği sohbette yeniden yazmanız da yeterlidir. Projenin ayarı kurulumun ayarını geçersiz
+  Bu ayarda tamamlanamayan ya da reddettiğiniz bir plan da `/do` satırıyla biter; doğrudan iş açıkken tur, isteği buraya yeniden yazmanızı,
+  bir kısmı yapılmış olabilirse yalnız kalanı yazmanızı ister. Projenin ayarı kurulumun ayarını geçersiz
   kılar; bu yüzden şirket doğrudan işi kalıcı olarak politikayla kapatır: bu araçları ya da ayarın yazılmasını yasaklar. İşçi kaydı yoksa
   ayar hiçbir şeyi değiştirmez.
+- **Claude ya da Codex aboneliğiyle çalışan sohbette komutlar (beta.2.3, owner 379).** Komutlar yalnız bu bilgisayardaki bir yalıtım alanında
+  çalışır: bubblewrap ya da Landlock. Docker işçileri yalıtır, sohbet komutlarını değil. *Etki:* kullanılabilir yalıtım alanı yoksa ya da
+  `terminal.shell.realm` ayarı `host` ise her komut reddedilir ve ret neyin eksik olduğunu söyler. Standart kipte her komut sorar; full-auto
+  kipinde `git status` ya da `touch` gibi komutlar hemen çalışır, yorumlayıcılar ve paket yöneticileri (`node betik.mjs`, `npm test`) yine
+  sorar. Abonelik sohbetinde tam erişim yoktur: tur başlamadan reddedilir. *Yol:* bubblewrap kurun (durumu `deckent doctor` gösterir) ve
+  full-auto kullanın.
 - **Codex işçisinin yürütme hatası (beta.2.3).** Codex tur sırasında geçici bir hata bildirip bildirim sınırı içinde devam edebilir.
   Kimliği eşleşen ancak sonuç vermeyen başarısız araç çağrısı, tur öncesi yürütme hatası veya bildirim sınırının
   aşılması yalnız o denemeyi başarısız kılar. Maskelenmiş hata metni en fazla 200 karakterdir.

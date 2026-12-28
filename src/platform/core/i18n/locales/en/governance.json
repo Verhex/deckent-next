@@ -1398,6 +1398,7 @@
   "terminal.mode.open.keys": "y · grant permanent permission and use now · N / Enter / Esc · cancel",
   "policy.hint.modeOwner": "The owner of the authority files must open this mode at an attested terminal: deckent → /mode.",
   "error.PERMISSION_MODE_DENIED.scoped": "{mode} is not open for you in {scope}; nothing was written.",
+  "error.PERMISSION_MODE_DENIED.subscription": "A chat on a subscription cannot run in {mode} yet; nothing was run. Use full-auto instead (/mode full-auto).",
   "policy.mcp.optIn": "Opt-in group",
   "policy.mcp.narrow": "Narrow to current version",
   "policy.mcp.state.wider-earlier": "Earlier wider grant (review or revoke)",

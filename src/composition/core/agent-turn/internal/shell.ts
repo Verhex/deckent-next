@@ -86,7 +86,7 @@ export function createAgentShell(input: { readonly scope: WriteScope; readonly p
     }
     const realm = await resolveRealm();
     if (!realm.ok) return agentToolResult({ ok: false as const, text: `[deckent] run_shell: error=${realm.code}; nothing was run` }, 'ordinary');
-    if (subscription && realm.containment === 'host') return refusal('SUBSCRIPTION_HOST_SHELL_REFUSED', agentToolResult({ ok: false as const, text: `[deckent] run_shell: error=SUBSCRIPTION_HOST_SHELL_REFUSED; ${t('agent.shell.subscriptionHostRefused', {}, input.language)}` }, 'ordinary'));
+    if (subscription && realm.containment === 'host') return refusal('SUBSCRIPTION_HOST_SHELL_REFUSED', agentToolResult({ ok: false as const, text: `[deckent] run_shell: error=SUBSCRIPTION_HOST_SHELL_REFUSED; ${input.config.realm === 'host' ? t('agent.shell.subscriptionHostRefused', {}, input.language) : t('agent.shell.sandboxMissing', {}, input.language)}` }, 'ordinary'));
     const warning = realm.containment === 'host' && await hostGlobalStateUnresolved(command, globalRoots, scan) ? t('headless.agent.host.chatWarning', {}, input.language) : null;
     if (input.fullAccess === true && !callRealm(realm, true).ok) return agentToolResult({ ok: false as const, text: `[deckent] run_shell: error=SHELL_SANDBOX_UNAVAILABLE; ${t('agent.shell.fullAccessUnavailable', {}, input.language)}` }, 'ordinary');
     const paths = createShellPathContext(scope, undefined, roots);

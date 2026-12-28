@@ -671,7 +671,7 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
   // `secret set` off a terminal must name the vault (`--main` or `--project`): no silent scope (owner 2026-10-19).
   SECRET_PROJECT_VAULT_NEWER: 'error', SECRET_VAULT_REQUIRED: 'usage', PERMISSION_MODE_CONFLICT: 'error', PERMISSION_MODE_UNSUPPORTED: 'error',
 }), {
-  PERMISSION_MODE_DENIED: { category: 'error', render: (p, l) => ({ message: (p['scope'] === undefined ? t('error.PERMISSION_MODE_DENIED', p, l) : t('error.PERMISSION_MODE_DENIED.scoped', p, l))
+  PERMISSION_MODE_DENIED: { category: 'error', render: (p, l) => ({ message: (p['hint'] === 'subscription' ? t('error.PERMISSION_MODE_DENIED.subscription', p, l) : p['scope'] === undefined ? t('error.PERMISSION_MODE_DENIED', p, l) : t('error.PERMISSION_MODE_DENIED.scoped', p, l))
     + (p['hint'] === 'modeOwner' ? ` ${t('policy.hint.modeOwner', p, l)}` : '') }) },
 }, plainErrors('error.', {
   PERMISSION_MODE_LOCKED: 'error', PERMISSION_MODE_INVALID: 'usage', AUDIT_INVALID: 'error', AUDIT_INTEGRITY: 'error', AUDIT_CONFLICT: 'error',

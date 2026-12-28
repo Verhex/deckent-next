@@ -1,4 +1,5 @@
 import { isAbsolute, relative, sep } from 'node:path';
+import { AI_PROPOSAL_TOOL_SPECS } from './proposals.js';
 import { AI_PROPOSAL_REGISTRY, type AgentToolSpec, type AgentTurnMessage, type ShellRealm } from '#domain/index.js';
 import { PACKAGE_VERSION, type ProductLayout } from '#platform/index.js';
 import { AGENT_CONTEXT_CARRY_VERSION, AGENT_CONTEXT_RENDER_VERSION } from './carry.js';
@@ -87,13 +88,15 @@ function changeRoute(tools: readonly AgentToolSpec[], session: AgentSessionSnaps
     : [ROUTE.cliNone])];
 }
 
+const directNames = (tools: readonly AgentToolSpec[], session: AgentSessionSnapshot | null | undefined) => tools.filter(tool => (tool.toolClass === 'edit' && !SCRATCH_EDIT_TOOLS.has(tool.name)) || tool.toolClass === 'shell' || tool.toolClass === 'mcp').filter(usableIn(session)).map(tool => tool.name);
+/** A turn's tools with open direct work: without a usable direct tool the work tool keeps its "any change" description, the same choice as the prompt's route. */
+export const directWorkToolSpecs = (tools: readonly AgentToolSpec[], session: AgentSessionSnapshot | null | undefined): readonly AgentToolSpec[] =>
+  directNames(tools, session).length ? tools : tools.map(tool => AI_PROPOSAL_TOOL_SPECS.find(spec => spec.name === tool.name) ?? tool);
 /** v17 (owner 379): the registry is configured and direct work is open. The model makes a small, clear change with the offered tools that policy does not
  * refuse in every cell, proposes large work, and never sends the person to a command. Without a usable change tool the work tool takes every change. */
 function directRoute(tools: readonly AgentToolSpec[], session: AgentSessionSnapshot | null | undefined, bridged: boolean): string[] {
-  const names = tools.filter(tool => (tool.toolClass === 'edit' && !SCRATCH_EDIT_TOOLS.has(tool.name)) || tool.toolClass === 'shell' || tool.toolClass === 'mcp').filter(usableIn(session)).map(tool => tool.name);
-  const work = tools.some(tool => tool.name === AI_PROPOSAL_REGISTRY.tools.work), named = names.length > NAMED_HOSTS_MAX ? `the ${names.length} edit, shell and MCP tools` : names.join(', ');
-  return ['', 'Changes in this session:', ...(bridged ? [ROUTE.bridged] : []), ...(names.length ? [ROUTE.direct.replace('{names}', named), ...(work ? [route(ROUTE.directPropose)] : [])]
-    : [work ? route(ROUTE.propose) : ROUTE.directNone]), ROUTE.directCommand];
+  const names = directNames(tools, session), work = tools.some(tool => tool.name === AI_PROPOSAL_REGISTRY.tools.work), named = names.length > NAMED_HOSTS_MAX ? `the ${names.length} edit, shell and MCP tools` : names.join(', ');
+  return ['', 'Changes in this session:', ...(bridged ? [ROUTE.bridged] : []), ...(names.length ? [ROUTE.direct.replace('{names}', named), ...(work ? [route(ROUTE.directPropose)] : [])] : [work ? route(ROUTE.propose) : ROUTE.directNone]), ROUTE.directCommand];
 }
 
 /**

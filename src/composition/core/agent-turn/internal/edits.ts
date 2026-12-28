@@ -5,10 +5,14 @@ import { openConfiguredLedger } from '#composition/core/scoped-request/index.js'
 import { PRINCIPAL_EFFECT_PRODUCER, EffectError, type AgentToolOutcome, type EffectProducer, type EffectCommand } from '#domain/index.js';
 import { EffectApplication, OperationPolicyAuthorization, SessionAuthenticationError, type SessionVerifier, type SessionAuthority, agentToolArgumentsDigest, type EffectApprovalGate } from '#engine/index.js';
 import { SystemTrustedClock, prepareProductDirectory, t, type Locale } from '#platform/index.js';
-import { agentFileEffectCommandId, createLocalPeerSession, type LocalPeerIdentity, type WorkspaceEditArea, type WorkspaceEditPlan } from '#adapters/index.js';
+import { agentFileEffectCommandId, createLocalPeerSession, type LocalPeerIdentity, type WorkspaceEditArea, type WorkspaceEditPlan, type WorkspaceSeenFiles } from '#adapters/index.js';
 import type { loadPeerInvocationContext } from '#composition/core/model-invocation/index.js';
 /** Bounds of the change shown after an edit: inside the terminal's live output tail (2 048 characters), the last line's count included. */
 const CHANGE_VIEW = Object.freeze({ lines: 40, lineChars: 300, chars: 1_900 });
+/** Why a whole-file write of an existing file is refused, and the step that lets the model go on by itself (protocol text). */
+const UNSEEN = Object.freeze({ changed: 'the file changed after this conversation last read or wrote it (a delivery, a command or the person); nothing was written. Read the whole file again, keep the new content and retry',
+  unread: 'the file exists and this conversation has not read it; nothing was written. Read the whole file first; a file whose lines come back shortened or marked can only be changed with edit_file',
+  partial: 'only a part of the file was read; nothing was written. Read the remaining lines first (startLine), or change a part with edit_file' });
 /**
  * Agent file edits of one turn in one area (T-L4 slice 2; SCR-A: the project, or the conversation's scratch area): the plan (version +
  * diff) is computed before authority is asked and reused for the write, so the owner approves exactly the diff that is written; the
@@ -21,12 +25,16 @@ export function createAgentFileEdits(input: { readonly area: WorkspaceEditArea; 
   readonly context: Awaited<ReturnType<typeof loadPeerInvocationContext>>; readonly producer?: EffectProducer; readonly scopeId: string; readonly turnId: string;
   /** MODES-3: the area's paths that decide authority (the installation's configuration file): a write there asks in every mode. */
   readonly authority?: (rel: string) => boolean; readonly selfSource?: (rel: string) => boolean;
+  /** REV-376 P1: what this conversation has read or written; given, a whole-file write of an existing file replaces only a version it saw whole. */
+  readonly seen?: { readonly files: WorkspaceSeenFiles; readonly session: string };
   /** The person's language for the card preview's count line (F2-10); the model-facing tool result stays the protocol's English. */ readonly locale?: Locale }) {
   const { area, context, scopeId, turnId } = input, descriptor = area.operation;
   const plans = new Map<string, WorkspaceEditPlan>();
   const key = (tool: string, args: Record<string, unknown>) => agentToolArgumentsDigest(tool, args);
   const plan = async (tool: string, args: Record<string, unknown>, observe?: (refusal: LocalRefusal) => void) => {
     const planned = await area.plan(tool, args);
+    const known = planned.ok && tool === 'write_file' ? input.seen?.files.state(input.seen.session, planned.rel, planned.beforeVersion) ?? 'whole' : 'whole';
+    if (known !== 'whole') { plans.delete(key(tool, args)); return agentToolResult({ ok: false as const, error: UNSEEN[known] }, 'ordinary'); }
     if (planned.ok) { plans.set(key(tool, args), planned); return planned; }
     plans.delete(key(tool, args));
     if (['protected-state', 'denied', 'outside-workspace', 'parent-path-denied', 'parent-path-outside-workspace', 'parent-is-link', 'is-link', 'hard-linked'].includes(planned.error))
@@ -93,6 +101,7 @@ export function createAgentFileEdits(input: { readonly area: WorkspaceEditArea; 
         } }, { resolve: kind => kind === descriptor.targetKind ? target : null }, store, gate, sessions,
         new OperationPolicyAuthorization(context.policy), clock, { producer: input.producer ?? PRINCIPAL_EFFECT_PRODUCER });
         const result = await effects.execute(command);
+        input.seen?.files.wrote(input.seen.session, planned.rel, planned.beforeVersion, String(result.version), tool === 'write_file');
         const made = planned.folders?.length ? `, created folder ${planned.folders.map(folder => `${area.shown(folder)}/`).join(', ')}` : '';
         return { status: 'ok', text: `[deckent] ${tool}: wrote ${area.shown(planned.rel)} (+${planned.added} −${planned.removed} lines${made}, version ${String(result.version).slice(0, 12)})` };
       } catch (error) {

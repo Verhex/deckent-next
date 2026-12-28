@@ -16,7 +16,7 @@ export type { /** @deprecated No importer in Core; barrel name kept for one rele
 export { AGENT_CONTEXT_CARRY_VERSION, AGENT_CONTEXT_RENDER_VERSION } from './internal/carry.js';
 export { agentTurnAdmission, type AgentTurnAdmission } from './internal/admission.js';
 export { prepareApprovalPreview, APPROVAL_PREVIEW_MAX_BYTES, boundApprovalPreview, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ boundApprovalPreviewFacts, agentToolApprovalSummary, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ type ApprovalPreviewCut } from './internal/approval-preview.js';
-export { AGENT_TURN_REPLY_LANGUAGES, AGENT_TURN_SYSTEM_PROMPT_VERSION, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ agentTurnReplyLanguageRule, renderAgentTurnSystemPrompt, withAgentTurnSystemPrompt, type AgentTurnReplyLanguage,
+export { AGENT_TURN_REPLY_LANGUAGES, AGENT_TURN_SYSTEM_PROMPT_VERSION, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ agentTurnReplyLanguageRule, renderAgentTurnSystemPrompt, directWorkToolSpecs, withAgentTurnSystemPrompt, type AgentTurnReplyLanguage,
   type AgentTurnShellPosture } from './internal/system-prompt.js';
 export { canonicalTurnRequest, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ TURN_NOTE_MAX_CHARS, fitChatTurnResult, chatTurnRoundFailureState, classifyProviderRejection, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ PROVIDER_REJECTION_KINDS } from './internal/metadata.js';
 export type { ProviderRejectionKind } from './internal/metadata.js';

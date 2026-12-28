@@ -71,6 +71,9 @@ export function toolGuidance(name: string, content: string): string | null {
       for (const text of [t('shell.stateRootRefused', {}, locale), t('shell.writeSetUnavailable', {}, locale)]) {
         if (first === `[deckent] run_shell: ${text}`) return text;
       }
+      for (const text of [t('agent.shell.sandboxMissing', {}, locale), t('agent.shell.subscriptionHostRefused', {}, locale)]) {
+        if (first === `[deckent] run_shell: error=SUBSCRIPTION_HOST_SHELL_REFUSED; ${text}`) return text;
+      }
     } else {
       const text = t('agent.edit.stateRefused', {}, locale);
       if (first === `[deckent] ${name}: error=denied: ${text}`) return text;

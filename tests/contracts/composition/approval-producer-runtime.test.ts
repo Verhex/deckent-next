@@ -25,7 +25,7 @@ it.skipIf(process.platform !== 'linux')('[requires host real PTY, socket and pro
     await writeFile(configPath, JSON.stringify(config), { mode: 0o600 }); clearConfigCache();
     f.script('write_file', { path: 'package.json', content: enabled ? '{"approved":true}\n' : '{"forbidden":true}\n' });
     const pending: Promise<void>[] = [];
-    await f.client.chatTurn({ schemaVersion: 1, scopeId: 'scope', turnId: enabled ? 'enabled' : 'disabled', messages: [{ role: 'user', content: 'go' }] }, (event: AgentTurnStreamEvent) => {
+    await f.client.chatTurn({ schemaVersion: 1, scopeId: 'scope', turnId: enabled ? 'enabled' : 'disabled', sessionId: 'one', messages: [{ role: 'user', content: 'go' }] }, (event: AgentTurnStreamEvent) => {
       if (event.kind !== 'approval.requested') return;
       pending.push((async () => {
         const command = { schemaVersion: 1, scopeId: 'scope', approvalId: event.approvalId, expectedRevision: event.revision,
