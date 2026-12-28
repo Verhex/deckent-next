@@ -7,11 +7,12 @@ import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
-import { afterAll, beforeAll, describe, expect, it, type TestContext } from 'vitest';
+import { afterAll, beforeAll, describe, expect } from 'vitest';
 import { modelActivationTargetId, modelCatalogTargetId, type ModelActivationInspection, type ModelActivationResult,
   type ModelBindingInspection } from '#engine/index.js';
 import { openSqliteModelActivationStore } from '#adapters/index.js';
 import { clearConfigCache, prepareProductFile, resolveProductLayout } from '#platform/index.js';
+import { orderedSteps } from '../support/ordered-steps.js';
 import { runInTerminal, lastJson } from '../support/terminal-cli.js';
 import { mcpPrincipalRef } from '#domain/index.js';
 
@@ -70,12 +71,7 @@ async function callMcp(project: string, env: Record<string, string>, name: strin
 
 describe.skipIf(process.platform === 'win32')('requires POSIX managed storage; MANAGED_FILE_UNSUPPORTED — shares exact activation state across SDK, compiled CLI and stdio MCP without catalog resurrection', () => {
   // One activation ledger flows through the steps in order; each step spawns its own SDK, CLI and MCP children under the default test bound.
-  let stepFailed = false;
-  const step = (name: string, body: () => Promise<void>) => it(name, async (context: TestContext) => {
-    if (stepFailed) context.skip('an earlier step of the shared activation ledger failed');
-    context.onTestFailed(() => { stepFailed = true; }); // Also covers a timed-out step, which never reaches a catch.
-    await body();
-  });
+  const step = orderedSteps('activation ledger');
   const env: Record<string, string> = {}, reference = { providerId: 'provider', providerVersion: 1, modelId: 'model', modelVersion: 1 };
   const catalog = { schemaVersion: 1 as const, revision: 'catalog-1', providers: [{ id: 'provider', version: 1,
     models: [{ id: 'model', version: 1, nativeId: 'vendor/native:model', protocols: [{ family: 'responses', version: '1', capabilities: [] }] }] }] };
@@ -124,7 +120,8 @@ describe.skipIf(process.platform === 'win32')('requires POSIX managed storage; M
     } finally { await writeFile(policyPath, policy); }
   });
 
-  step('SDK activates the declared binding and the compiled CLI inspection equals the SDK inspection', async () => {
+  // Nine processes in one case took 17.6 to 29.8 s on hosted runners, so the activation, its replays and the inspection are three steps.
+  step('SDK activates the declared binding once', async () => {
     const observedResult = await callSdk<ModelBindingInspection>(project, env, 'binding', reference); expect(observedResult.ok).toBe(true);
     const binding = (observedResult as { ok: true; value: ModelBindingInspection }).value;
     if (binding.status !== 'declared') throw new Error('FIXTURE_BINDING_MISSING');
@@ -148,6 +145,9 @@ describe.skipIf(process.platform === 'win32')('requires POSIX managed storage; M
         { channel_id: 'provider', model_id: 'vendor/native:model', revision: 1, state: 'active' },
       ]);
     } finally { db.close(); }
+  });
+
+  step('an SDK replay needs a person only where it writes: an active binding stays, a missing worker child is repaired', async () => {
     const written = await readFile(ledger);
     expect(await callSdk(project, env, 'admit', activate)).toEqual({ ok: true, value: { ...activated, replayed: true } });
     expect(await callSdk(project, env, 'admit', { ...activate, commandId: 'new-receipt-for-active-binding', expectedRevision: 1 }))
@@ -171,6 +171,9 @@ describe.skipIf(process.platform === 'win32')('requires POSIX managed storage; M
       expect(repaired.prepare('SELECT revision,state FROM model_catalog_activations WHERE model_id=?').get('vendor/native:model'))
         .toEqual({ revision: 1, state: 'active' });
     } finally { repaired.close(); }
+  });
+
+  step('the compiled CLI inspection equals the SDK inspection', async () => {
     const cliInspection = JSON.parse((await execute(process.execPath, [cli, 'models', 'activation', ...flags],
       { cwd: project, env, timeout: 10_000, maxBuffer: 1_048_576 })).stdout);
     const inspected = await callSdk<ModelActivationInspection>(project, env, 'inspect', { schemaVersion: 1, scopeId: 'scope-a', reference });

@@ -1,6 +1,6 @@
 import { simulateDevices } from '../../fixtures/attachment-devices.js';
 import { cliIn, checkCurrentTarget, checkWitnessedTarget, checkReconciled, checkPartial, prepareRebindHistory, snapshotBytes } from '../support/rebind-history.js';
-import { sourceModel } from '../support/attachment-model.js';
+import { personAtTerminal, sourceModel } from '../support/attachment-model.js'; import { exerciseAttachedLease } from '../support/attached-lease.js'; import { orderedSteps } from '../support/ordered-steps.js';
 import { witnessedModelActivation } from '../support/witnessed-model-activation.js';
 import { configuredGitDeliveryPermission } from '#composition/core/workspace-patch/index.js';
 import { execFileSync } from 'node:child_process';
@@ -28,7 +28,7 @@ import { cp, mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, writeFile }
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { PassThrough, Writable } from 'node:stream';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { applyPolicyTemplateInstallation, applyPolicyTemplateInstallationWithSecretDefault, configuredProjectAttachment, relocateConfiguredProjectAttachment, executeConfiguredProjectAttachment, previewConfiguredUninstall, applyConfiguredUninstall, verifiedFirstPublicationPolicy } from '#composition/core/installation/index.js';
 import { configuredAttachmentStore, ensureConfiguredTerminalIdentity, inspectConfiguredInstallationSource, loadConfiguredScopeContext, loadConfiguredInstallationIdentity, resolveConfiguredInstallationIdentity } from '#composition/core/scoped-request/index.js';
 import { loadComposedConfig } from '#composition/core/root/index.js'; import { listConfiguredProjects } from '#composition/core/runtime-service/index.js';
@@ -63,7 +63,7 @@ vi.mock('#surfaces/index.js', async importOriginal => {
 });
 /** A publication may name its target through the folder it holds open (`/proc/self/fd/N/…`). */
 const landsAt = async (to: unknown, path: string) => basename(String(to)) === basename(path) && await fs.realpath(dirname(String(to))) === await fs.realpath(dirname(path));
-const roots: string[] = [];
+const roots: string[] = [], BACKUP_PASSPHRASE = 'fixture-only-passphrase';
 afterEach(async () => {
   resetCaseMocks();
   await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true })));
@@ -137,17 +137,18 @@ async function exerciseA3AttachedFolder(f: AttachmentFixture, target: Awaited<Re
   await writeFile(configPath, JSON.stringify({ ...parsed, installation: { ...parsed.installation, sharedRegistrationId: undefined } })); await rename(refPath, `${refPath}.held`); clearConfigCache();
   expect(await wizardWitness(f.b, f.root, f.options)).toEqual({ witness: null, history: 'unknown' }); await writeFile(configPath, config); await rename(`${refPath}.held`, refPath); clearConfigCache();
 }
-/** The attached project's real backup/removal/recovery sequence, from the registration row's end state. */
-async function exerciseAttachedLifecycle(input: { f: AttachmentFixture; target: Awaited<ReturnType<AttachmentFixture['make']>>;
+type AttachedLifecycle = { f: AttachmentFixture; target: Awaited<ReturnType<AttachmentFixture['make']>>;
   attached: Awaited<ReturnType<ProjectAttachmentApplication['apply']>>; original: Awaited<ReturnType<typeof loadConfiguredInstallationIdentity>>;
   leasedContext: Awaited<ReturnType<typeof loadConfiguredScopeContext>>; sourceProfile: ReturnType<typeof configuredModelProfiles>[number];
-  sourcePath: string; sourceBytes: Buffer; installationId: string | null }) {
-  const { f, target, attached, original, leasedContext, sourceProfile, sourcePath, sourceBytes, installationId } = input;
+  sourcePath: string; sourceBytes: Buffer; installationId: string | null };
+/** The attached project's real backup, move and restore, from the registration row's end state. */
+async function exerciseAttachedBackup(input: AttachedLifecycle) {
+  const { f, original, leasedContext, sourcePath, sourceBytes } = input;
   const sourceBackup = join(f.root, 'source-backup');
   await executeConfiguredBackup(f.a, { schemaVersion: 1, action: 'create', scopeId: 'source', set: sourceBackup }, 'fixture-source-passphrase', f.options);
   await executeConfiguredBackup(f.a, { schemaVersion: 1, action: 'verify', scopeId: 'source', set: sourceBackup }, 'fixture-source-passphrase', f.options);
   const sourceState = await snapshotBytes(f.a);
-  const backupSet = join(f.root, 'target-backup'), passphrase = 'fixture-only-passphrase';
+  const backupSet = join(f.root, 'target-backup'), passphrase = BACKUP_PASSPHRASE;
   await executeConfiguredBackup(f.b, { schemaVersion: 1, action: 'create', scopeId: 'target', set: backupSet }, passphrase, f.options);
   const verified = await verifyBackupSet(backupSet, passphrase, leasedContext.config.installation.packageMeasurement);
   try { expect(verified.state.schemaVersion).toBe(3); expect(verified.state.entries.some(item => item.resource === 'installationIdentity')).toBe(false);
@@ -174,19 +175,10 @@ async function exerciseAttachedLifecycle(input: { f: AttachmentFixture; target: 
   await expect(loadConfiguredInstallationIdentity(f.b, f.options)).rejects.toBeDefined();
   await expect(readFile(sourceIdentity)).rejects.toMatchObject({ code: 'ENOENT' });
   await rename(`${sourceIdentity}.held`, sourceIdentity); expect(await readFile(sourceIdentity)).toEqual(bytes);
-  await target.app.detach(attached.attachment.projectId);
-  expect((await target.store.registration())?.entries[0]?.modelLease?.state).toBe('revoked');
-  const restoreApp = await configuredProjectAttachment(f.b, f.options), restorePlan = await restoreApp.preview('target');
-  await executeConfiguredProjectAttachment(f.b, { action: 'restore', projectId: attached.attachment.projectId, expect: restorePlan.planDigest }, f.options);
-  const renewedContext = await loadConfiguredScopeContext(f.b, 'target', f.options, 'read'), renewed = configuredModelProfiles(renewedContext.config).find(profile => profile.scopeId === 'target')!;
-  expect((await resolveConfiguredModelUse(f.b, renewed, renewedContext.principal, f.options))?.sourceProfile).toEqual(sourceProfile);
-  await executeConfiguredProjectAttachment(f.b, { action: 'restore', projectId: attached.attachment.projectId, expect: restorePlan.planDigest }, f.options);
-  await revokeConfiguredModelUse(f.b, attached.attachment.projectId, f.options);
-  await expect(executeConfiguredProjectAttachment(f.b, { action: 'restore', projectId: attached.attachment.projectId, expect: restorePlan.planDigest }, f.options)).rejects.toMatchObject({ code: 'PROJECT_ATTACHMENT_CHANGED' });
-  const freshRestore = await restoreApp.preview('target');
-  expect(freshRestore.existing).toBe('revoked');
-  await executeConfiguredProjectAttachment(f.b, { action: 'restore', projectId: attached.attachment.projectId, expect: freshRestore.planDigest }, f.options);
-  const all = { schemaVersion: 2, tier: 'all', force: false, disableUnit: false } as const;
+}
+/** Then its removal and the recovery from the removal's own backup, until nothing of it is registered. */
+async function exerciseAttachedRemoval({ f, target, attached, original, installationId }: AttachedLifecycle) {
+  const sourceState = await snapshotBytes(f.a), passphrase = BACKUP_PASSPHRASE, all = { schemaVersion: 2, tier: 'all', force: false, disableUnit: false } as const;
   let removal = await previewConfiguredUninstall(f.b, all, f.options);
   expect(removal.blockers).toEqual([]); personEffectWitness.allowed = true;
   await expect(applyConfiguredUninstall(f.b, { schemaVersion: 2, commandId: 'interrupt-before-backup', planDigest: removal.planDigest }, {
@@ -591,7 +583,15 @@ describe.skipIf(process.platform !== 'linux')('shared installation / isolated pr
     await expect(use()).rejects.toMatchObject({ code: 'PROJECT_ATTACHMENT_DENIED' }); const fresh = configuredModelProfiles((await loadConfiguredScopeContext(f.b, 'target', f.options, 'read')).config).find(profile => profile.scopeId === 'target')!;
     expect((await resolveConfiguredModelUse(f.b, fresh, seen.principal, f.options))?.sourceProfile).toEqual(sourceProfile); await executeConfiguredProjectAttachment(f.b, restore, f.options); expect(await record()).toEqual(given);
   });
-  it('the attached installation backs up, moves, restores, uninstalls and recovers without touching the source or its identity', async () => { await exerciseAttachedLifecycle(await revokedLeaseAttachment()); });
+  // One attached installation goes through the steps in order: as one case they took 12.4 to 20.4 s on hosted runners, and over 30 s on a slow one.
+  describe('the attached installation', () => {
+    let state: AttachedLifecycle | undefined; const kept: string[] = []; afterAll(async () => { await Promise.all(kept.map(root => rm(root, { recursive: true, force: true }))); });
+    const step = orderedSteps('attached installation', () => { if (state) personAtTerminal(state.leasedContext.config); }); // the reset after each case takes it away
+    step('is attached, leased and then revoked', async () => { state = await revokedLeaseAttachment(); kept.push(...roots.splice(0)); });
+    step('backs up, moves and restores without touching the source or its identity, and never through a clone', async () => { await exerciseAttachedBackup(state!); });
+    step('is detached and given back only under a fresh preview', async () => { await exerciseAttachedLease(state!); });
+    step('is uninstalled and recovered from its own backup without touching the source or its identity', async () => { await exerciseAttachedRemoval(state!); });
+  });
   it('recovers a pending reservation with the same command and rejects scope, principal, drift, symlink and concurrent attachment', async () => {
     const f = await fixture(), target = await f.make(f.b, true), preview = await target.app.preview('target'), commandId = randomUUID();
     await expect(target.app.apply('target', preview.planDigest, commandId)).rejects.toThrow('injected before installer');

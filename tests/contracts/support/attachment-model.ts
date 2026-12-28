@@ -11,6 +11,12 @@ import { clearConfigCache } from '#platform/index.js';
 import { runtime } from './chat-turn-harness.js';
 import { witnessedModelActivation } from './witnessed-model-activation.js';
 
+/** A synthetic person's terminal (this test's own install only): no agent or CI marker, and the witness says yes. */
+export function personAtTerminal(config: { readonly cli: { readonly agentEnvironment: readonly string[] } }) {
+  for (const key of [...config.cli.agentEnvironment, 'CI']) vi.stubEnv(key, undefined);
+  vi.spyOn(localPrincipal, 'attestLocalInteractiveTerminal').mockResolvedValue(true);
+}
+
 /** The source's model for an attached target's lease: a real profile, its active chat activation and its ledger catalog row (channel and model on). */
 export async function sourceModel(f: { a: string; b: string; options: { env: Record<string, string> } }) {
   // A real profile and active-set fixture: no provider execution, no credential copied.
@@ -21,8 +27,7 @@ export async function sourceModel(f: { a: string; b: string; options: { env: Rec
   const sourceProfile = configuredModelProfiles(sourceContext.config)[0]!; const binding = await new ModelBindingApplication({ read: async () => sourceContext.config['provider_catalog'] }).inspect(sourceProfile.reference); if (binding.status !== 'declared') throw new Error('fixture binding missing');
   await witnessedModelActivation('carryConfiguredModelActivation', f.a, f.options, { schemaVersion: 1, scopeId: 'source', commandId: 'source-active', action: 'activate',
     reference: sourceProfile.reference, catalogRevision: binding.catalogRevision, expectedBinding: binding.binding, expectedRevision: 0 });
-  for (const key of [...sourceContext.config.cli.agentEnvironment, 'CI']) vi.stubEnv(key, undefined); // a synthetic person's terminal (this test's own install only): no agent or CI marker
-  vi.spyOn(localPrincipal, 'attestLocalInteractiveTerminal').mockResolvedValue(true);
+  personAtTerminal(sourceContext.config);
   const channelId = sourceProfile.reference.providerId, on = async (root: string, scopeId: string, modelId: string) => { for (const [index, id] of [null, modelId].entries())
     await applyConfiguredModelCatalog(root, { schemaVersion: 1, commandId: `k5-on-${index}`, scopeId, action: 'activate', channelId, modelId: id, expectedRevision: 0 }, f.options); };
   // The fixture's model as a ledger catalog row: a shipped seed's channel and model facts under the fixture's own identities.
