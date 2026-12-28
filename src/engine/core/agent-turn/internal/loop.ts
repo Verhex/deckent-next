@@ -11,7 +11,7 @@ import { agentTurnApproverNote, type AgentToolOwnerAnswer } from './approver-not
 import { createInlineReasoningRouter, splitInlineReasoning } from '#engine/core/inline-reasoning/index.js';
 import { optionalField, resolveLocale, LOCALES, t, turnCauseText, workTurnNote, ErrorRegistry, type Locale } from '#platform/index.js';
 import { chatTurnResultSchema, agentToolCallSchema, type AgentContextQuality, type AgentToolCall, type AgentToolCleanup, type AgentToolDiagnostic, type AgentToolOutcome, type AgentToolSpec, type AgentToolCallStatus, type ApprovalSubject, type AgentTurnEvent, type AgentTurnFinish,
-  type AgentTurnMessage, type AgentMessageContinuation, type AgentProviderStop, type ChatTurnResult, type ChatTurnSteerOutcome } from '#domain/index.js';
+  agentCompactionTail, type AgentTurnMessage, type AgentMessageContinuation, type AgentProviderStop, type ChatTurnResult, type ChatTurnSteerOutcome } from '#domain/index.js';
 
 const providerStopWords = (language: Locale | undefined) => ({ 'content-filter': t('agent.turn.outcome.contentFilter', {}, language), 'context-window': t('agent.turn.outcome.providerContext', {}, language),
   'network-error': t('agent.turn.outcome.providerNetwork', {}, language), 'resource-exhausted': t('agent.turn.outcome.providerResource', {}, language), 'aborted': t('agent.turn.outcome.providerAborted', {}, language) });
@@ -541,7 +541,7 @@ export async function prepareAgentTurn(input: AgentTurnInput, ports: AgentTurnPo
           ? t('agent.turn.outcome.compactionFailedDiagnosis', { reached, diagnosis, summary: summary() }, input.language)
           : t('agent.turn.outcome.compactionFailed', { reached, summary: summary() }, input.language), diagnosis, undefined, 'summary');
       }
-      const next = [...(plan.system ? [plan.system] : []), renderAgentCompaction(plan, summaryOf === 'unreadable' ? null : summaryOf, canonical), ...plan.request, ...plan.tail];
+      const next = [...(plan.system ? [plan.system] : []), renderAgentCompaction(plan, summaryOf === 'unreadable' ? null : summaryOf, canonical), ...plan.request, ...agentCompactionTail(plan.tail)];
       const tooLarge = byteBound !== undefined && agentHistoryBytes(next) > byteBound;
       const count = tooLarge ? null : await measure(next);
       if (signal.aborted) return finish('cancelled', cancelled());

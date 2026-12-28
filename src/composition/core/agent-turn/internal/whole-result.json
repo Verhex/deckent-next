@@ -1,0 +1,4 @@
+{
+  "$comment": "Bytes of a tool result, framing included, that an agent CLI surely shows its model whole, by bridge transport. Codex keeps the start and the end of a longer result and cuts its middle (10,000 bytes for some models, 10,000 tokens for others). Claude Code is not listed: it replaces a too long result as a whole.",
+  "maxBytes": { "codex-mcp": 8000 }
+}

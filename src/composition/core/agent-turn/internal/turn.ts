@@ -11,13 +11,13 @@ import { SessionStanding, SessionApprovalAnswers, agentCallPermissionMode, agent
   renderAgentTurnSystemPrompt, directWorkToolSpecs, SESSION_STATE_TOOL_SPEC, DECKENT_TOOL_NAME, deckentToolSpec, AI_PROPOSAL_TOOL_SPECS, agentSessionSnapshot, agentSessionStateText, requestAgentToolApproval, replayMayHaveEffects, runDurableAgentTurn, withAgentTurnSystemPrompt, projectModelIngressField, type AgentRoundOutcome, type AgentTurnPorts, type TurnDecisionCapabilities,
   ModelInvocationPolicyAuthorization, type ModelInvocationDelivery, type RunPlanningResult } from '#engine/index.js';
 import { liveEnvironment, DeckentError, isHeadlessDiagnosticCode, t, messageText, workTurnNote, turnCauseText, getConfigKnownSecrets, ErrorRegistry, LOCALES, prepareProductDirectory, resolveLocale, sha256, SystemTrustedClock, type ConfigLoadOptions, type Locale, type ResolvedConfig } from '#platform/index.js';
-import { agentMcpToolScope, agentGlobalStateRoots, terminalTextChatFamilies, agentTurnWriteFloor, isSelfSourceProject, agentAuthorityPaths, agentProductStateDeny, agentShellSandboxLayout, sealedRootEntryRefused, agentWorkspaceDeny, createWorkspaceReadTools, WORKSPACE_READ_TOOL_SPECS, WORKSPACE_EDIT_TOOL_SPECS, openLocalIntegrityAuthority, openSqliteApprovalStore, openSqliteAgentTurnStore, OPENAI_CHAT_COMPLETIONS_FAMILY, ANTHROPIC_MESSAGES_FAMILY,
+import { agentMcpToolScope, agentGlobalStateRoots, terminalTextChatFamilies, agentTurnWriteFloor, isSelfSourceProject, agentAuthorityPaths, agentProductStateDeny, agentShellSandboxLayout, sealedRootEntryRefused, agentWorkspaceDeny, createWorkspaceReadTools, WORKSPACE_READ_TOOL_SPECS, CHAT_EDIT_TOOL_SPECS, withWorkspaceFileToken, openLocalIntegrityAuthority, openSqliteApprovalStore, openSqliteAgentTurnStore, OPENAI_CHAT_COMPLETIONS_FAMILY, ANTHROPIC_MESSAGES_FAMILY,
   OPENAI_CHAT_ENABLE_THINKING_CAPABILITY, OPENAI_CHAT_TOOL_CALLS_CAPABILITY, openScratchSession, projectEditArea, readTerminalChatConfig, readTerminalDirectWork, readTerminalResponseStyle, effectiveTerminalOutputCap, readTerminalScratchConfig,
   readTerminalFetchConfig, FETCH_URL_TOOL_SPEC, HOST_SHELL_RUN_OPERATION, NETWORK_FETCH_OPERATION, PROPOSE_MCP_SERVER_TOOL_SPEC, SYSTEM_FETCH_TRANSPORT, readTerminalShellConfig, installationShellCapabilities, RUN_SHELL_TOOL_SPEC, SCRATCH_TOOL_SPECS, scratchSessionKey, createScratchActivity,
   withMcpPrincipal, withLocalPrincipalChannel, localPrincipalPeer, isWriteApprovalFloored, isSelfSourceWriteFloored, shippedShellSandboxes, McpClientPool, type HttpFetchTransport, type LocalPeerIdentity,
-  sandboxWriteSetRoot, dropFullPreview, keepFullPreview, ServiceFrameError, type RuntimeServiceTurnChannel, type ScratchActivity, type ShellSandboxFactory, type WorkspaceEditArea, type WorkspaceReadView, WorkspaceSeenFiles } from '#adapters/index.js';
+  sandboxWriteSetRoot, dropFullPreview, keepFullPreview, ServiceFrameError, type RuntimeServiceTurnChannel, type ScratchActivity, type ShellSandboxFactory, type WorkspaceEditArea, type WorkspaceReadView } from '#adapters/index.js';
 import { createAgentShell } from './shell.js';
-import { withNativeChatInvocation, nativeChatReasonText, nativeChatPreflightReason, type NativeChatRuntime } from './native.js';
+import { withNativeChatInvocation, nativeResultIsWhole, nativeChatReasonText, nativeChatPreflightReason, type NativeChatRuntime } from './native.js';
 import { SAME_TURN_CHALLENGE_PREFIX, type ClaudeRateLimit, type NativeAgentExecution } from '#capabilities/index.js';
 import { createAgentFetch } from './fetch.js';
 import { createAgentMcp } from './mcp.js';
@@ -50,7 +50,7 @@ export interface RuntimeChatTurnHost {
   readonly shellSandboxes: ShellSandboxFactory;
   /** MCP-CLIENT: the owner's local MCP servers, started by the turns that need them and closed with the service. */
   readonly mcp: McpClientPool;
-  /** B1: one-time decision capabilities of the running turns' cards (service memory; every decision of this service reads them). */ readonly decisions: TurnDecisionCapabilities; readonly answers: SessionApprovalAnswers; /** REV-376 P1: the file versions each conversation has seen (service memory). */ readonly seenFiles: WorkspaceSeenFiles;
+  /** B1: one-time decision capabilities of the running turns' cards (service memory; every decision of this service reads them). */ readonly decisions: TurnDecisionCapabilities; readonly answers: SessionApprovalAnswers;
   /** alpha.64 B: the service's plan application `propose_work` runs (the CLI host binds it; absent: the tool is not offered). */ readonly planWork?: PlanServiceRun; /** The proposal card and choice views the CLI host lends (absent: the proposal tools answer unavailable). */ readonly proposalViews?: () => Promise<AgentProposalViews>;
   readonly planSameTurn?: CreateServiceSameTurnPlanning;
   /** Owner 379: the `deckent` tool's operations (the CLI host binds them; absent: the tool is not offered). */ readonly chatOperations?: CreateChatOperations;
@@ -74,7 +74,7 @@ export function createRuntimeChatTurnHost(model: RuntimeModelInvocationHost, sig
   signRefusalTarget?: RuntimeChatTurnHost['signRefusalTarget'], onPlanningRefused?: RuntimeChatTurnHost['onPlanningRefused'], chatOperations?: CreateChatOperations): RuntimeChatTurnHost {
   void installationShellCapabilities().catch(() => undefined); // Start once with the service; turns await the same bounded observation (BWRAP-SELECT: launcher under the global state root).
   return Object.freeze({ model, ...(nativeAgent ? { nativeAgent } : {}), ...(planWork ? { planWork } : {}),
-    ...(signRefusalTarget ? { signRefusalTarget } : {}), ...(onPlanningRefused ? { onPlanningRefused } : {}), ...(planSameTurn ? { planSameTurn } : {}), ...(chatOperations ? { chatOperations } : {}), ...(proposalViews ? { proposalViews } : {}), signal, running: new Map(), seenFiles: new WorkspaceSeenFiles(), scratch, fetchTransport, shellSandboxes, mcp: new McpClientPool(signal, mcpMaxServers ? { maxServers: mcpMaxServers } : {}), decisions: createTurnDecisionCapabilities(), answers: new SessionApprovalAnswers(signal) });
+    ...(signRefusalTarget ? { signRefusalTarget } : {}), ...(onPlanningRefused ? { onPlanningRefused } : {}), ...(planSameTurn ? { planSameTurn } : {}), ...(chatOperations ? { chatOperations } : {}), ...(proposalViews ? { proposalViews } : {}), signal, running: new Map(), scratch, fetchTransport, shellSandboxes, mcp: new McpClientPool(signal, mcpMaxServers ? { maxServers: mcpMaxServers } : {}), decisions: createTurnDecisionCapabilities(), answers: new SessionApprovalAnswers(signal) });
 }
 /** v30: a running turn's steered lines; `closed` once the loop ended, so a later line is `not-running` (never accepted and lost). `room`: the
  * result bytes the steer ids may take — a line is accepted only while every accepted id still fits it, returned whole (Astra 2882). */
@@ -101,7 +101,7 @@ async function admitFullAccess(context: Awaited<ReturnType<typeof loadPeerInvoca
 export function chatTurnApprovalPreview(tool: string, args: Record<string, unknown>): string { return projectModelIngressField(boundApprovalPreview(`${tool} ${JSON.stringify(args, null, 2)}`)).modelText; }
 /** alpha.59 L6: the declared class of each built-in agent tool (the same specs the turn offers), for the terminal's presentation only — the
  * tool line groups consecutive read-class calls. MCP tools (`mcp__…` wire names) are not built in and stay unknown (null), so never grouped. */
-const BUILTIN_TOOL_CLASSES: ReadonlyMap<string, AgentToolClass> = new Map([...WORKSPACE_READ_TOOL_SPECS, ...WORKSPACE_EDIT_TOOL_SPECS, RUN_SHELL_TOOL_SPEC, ...SCRATCH_TOOL_SPECS,
+const BUILTIN_TOOL_CLASSES: ReadonlyMap<string, AgentToolClass> = new Map([...WORKSPACE_READ_TOOL_SPECS, ...CHAT_EDIT_TOOL_SPECS, RUN_SHELL_TOOL_SPEC, ...SCRATCH_TOOL_SPECS,
   FETCH_URL_TOOL_SPEC, PROPOSE_MCP_SERVER_TOOL_SPEC, SESSION_STATE_TOOL_SPEC, deckentToolSpec([]), ...AI_PROPOSAL_TOOL_SPECS].map(spec => [spec.name, spec.toolClass]));
 export const builtinAgentToolClass = (name: string): AgentToolClass | null => BUILTIN_TOOL_CLASSES.get(name) ?? null;
 /** Round command id (Astra 2074 D3): the same turn and round is the same governed invocation, so a replay never bills twice. */
@@ -260,11 +260,11 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
     // Owner 379: deckent's own state, read by the model itself; decided per operation for the AI actor and the person, in both loops.
     const operations = workspace && host.chatOperations ? host.chatOperations({ projectRoot, options, peer, scopeId: command.scopeId, person: native?.witness ?? context.principal, reference, language }) : null;
     // NATIVE-BAGLAM: `session_state` is offered only where policy allows it now (decided like every call; never a default grant).
-    const toolAuthority = new AgentToolPolicyAuthorization(context.policy), candidates: readonly AgentToolSpec[] = workspace ? [...workspace.specs, ...WORKSPACE_EDIT_TOOL_SPECS, RUN_SHELL_TOOL_SPEC, ...SCRATCH_TOOL_SPECS,
+    const toolAuthority = new AgentToolPolicyAuthorization(context.policy), candidates: readonly AgentToolSpec[] = workspace ? [...workspace.specs, ...CHAT_EDIT_TOOL_SPECS, RUN_SHELL_TOOL_SPEC, ...SCRATCH_TOOL_SPECS,
       ...(fetcher ? [FETCH_URL_TOOL_SPEC] : []), ...mcpTools.specs, PROPOSE_MCP_SERVER_TOOL_SPEC, ...(await agentProposals?.offered() ?? []), ...(await operations?.offered() ?? []), ...(await toolAuthority.decide(SESSION_STATE_TOOL_SPEC, command.scopeId, context.principal) === 'allow' ? [SESSION_STATE_TOOL_SPEC] : [])] : [];
-    const seen = host.seenFiles.turn(SessionStanding.sessionKey(command.scopeId, context.principal, command.sessionId ?? command.turnId), command.messages);
+    const wholeResult = (text: string) => !native || nativeResultIsWhole(native.profile.protocol.family, text, getConfigKnownSecrets(context.config));
     const editsIn = (area: WorkspaceEditArea | null | undefined, project = false) => area ? createAgentFileEdits({ area, context, peer, scopeId: command.scopeId, turnId: command.turnId, locale: language,
-      ...(project ? { seen, authority, ...(mcp ? { launched: mcp.launched } : {}), selfSource: selfSource && !fullAccess ? isSelfSourceWriteFloored : () => false } : {}) }) : null;
+      ...(project ? { tokens: true, authority, ...(mcp ? { launched: mcp.launched } : {}), selfSource: selfSource && !fullAccess ? isSelfSourceWriteFloored : () => false } : {}) }) : null;
     // A file a trusted MCP server starts runs with it: a change of one asks like the rest of the floor (full access keeps only the configuration file).
     const turnFloor = mcp && !fullAccess ? (rel: string) => writeFloor(rel) || mcp.launched(rel) : writeFloor;
     const sandboxLayout = workspace && agentShellSandboxLayout(projectRoot, context.layout, workspace.scope, turnFloor, fullAccess, scratch?.dir ?? null, options.env ?? process.env);
@@ -520,7 +520,7 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
           usage };
       };
     const ports: AgentTurnPorts = {
-      invokeRound: (...round) => { seen.modelCall(round[0].messages); return invokeRound(...round); },
+      invokeRound,
       ...(sameTurn && agentProposals ? { planning: sameTurn.planning, finishPlanning: agentProposals.finishSameTurn } : {}),
       ...(native && runtime ? { invokeAgent: (input: Parameters<NonNullable<AgentTurnPorts['invokeAgent']>>[0],
         onDelta: Parameters<AgentTurnPorts['invokeRound']>[1], agentSignal: AbortSignal) => withNativeChatInvocation({ runtime, profile: native.profile, onPaidUsage, paidExtraUsage: config.models.headless.paidExtraUsage,
@@ -651,8 +651,7 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
         decisions.ranAllowed(tool, args, execution, callId); return scratch?.reads(tool.name) ? scratch.read(tool.name, args, toolSignal) : workspace.execute(tool.name, args, toolSignal,
           reason => observe({ basis: 'workspace-read-guard', reason, role: 'workspace-path', operationClass: 'read' }), view => { read = view; }).then(done => {
           // Text the model gets marked (hidden characters) was not seen as it is in the file.
-          if (read && done.status === 'ok' && projectModelIngressField(done.text).disposition === 'unchanged') seen.read(read, done.text);
-          return done;
+          return tool.name === 'read_file' && done.status === 'ok' ? { ...done, text: withWorkspaceFileToken(done.text, read, wholeResult(done.text) && projectModelIngressField(done.text).disposition === 'unchanged') } : done;
         });
       },
       // v30 steer: the engine takes a line only at its model-call boundary; taking is synchronous, so a line joins once or stays pending.

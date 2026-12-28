@@ -1,4 +1,5 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -148,49 +149,51 @@ describe.skipIf(process.platform !== 'linux')('direct chat work beside a worker 
       'full-access': { document: 'runs', configuration: 'asks', 'MCP server proposal': 'asks' } });
   }, 240_000);
 
-  it('REV-376: a whole-file write replaces only what this conversation read completely or wrote; after a change in between the model reads again and goes on by itself', async () => {
-    const f = await modeRuntime({ ...HOST, grants, mode: { mode: 'standart' }, planWork: plan }), path = join(f.project, 'GUIDE.md'), at = () => readFile(path, 'utf8');
-    const write = (content: string): [string, Record<string, unknown>] => ['write_file', { path: 'GUIDE.md', content }], read: [string, Record<string, unknown>] = ['read_file', { path: 'GUIDE.md' }];
-    const history: unknown[] = [];
-    const turn = async (...rounds: { before?: () => Promise<void>; calls: [string, Record<string, unknown>][] }[]) => { const done = await f.call('', {}, 'deny', { sessionId: 'one', rounds, history });
-      history.push({ role: 'user', content: 'go' }, ...done.events.flatMap(event => event.kind === 'message' ? [event.message] : []));
-      return done.events.flatMap(event => event.kind === 'message' && event.message.role === 'tool' ? [event.message.content] : []); };
-    const outside = (text: string) => async () => { await writeFile(path, text); };
-    await writeFile(path, 'one\ntwo\n');
-    // Never read; read in the same batch as the write; an outline, a search and a part: none is a read of the file.
-    expect((await turn({ calls: [write('x\n')] }))[0]).toContain('has not read it');
-    expect((await turn({ calls: [read, write('x\n')] }))[1]).toContain('does not say that its content is based on that read');
-    const f2 = await f.call('', {}, 'deny', { sessionId: 'two', rounds: [{ calls: [['read_file', { path: 'GUIDE.md', mode: 'outline' }], ['read_file', { path: 'GUIDE.md', pattern: 'one' }]] }, { calls: [write('x\n')] },
-      { calls: [['read_file', { path: 'GUIDE.md', endLine: 1 }]] }, { calls: [write('x\n')] }, { calls: [['read_file', { path: 'GUIDE.md', startLine: 2 }]] }, { calls: [write('ranges\n')] }] });
-    const parts = f2.events.flatMap(event => event.kind === 'message' && event.message.role === 'tool' ? [event.message.content] : []);
-    expect(parts[2]).toContain('has not read it'); expect(parts[4]).toContain('only a part'); expect(parts[6]).toContain('wrote GUIDE.md'); expect(await at()).toBe('ranges\n');
-    // The review's order inside one turn: read, a change arrives while the model writes its answer, the old text is refused, the same read runs again, the merged text is written.
-    const merged = await turn({ calls: [read] }, { before: outside('ranges\nworker section\n'), calls: [write('ranges, fixed\n')] }, { calls: [read] }, { calls: [write('ranges, fixed\nworker section\n')] });
-    expect(merged[1]).toContain('the file changed after this conversation last read or wrote it'); expect(merged[2]).toContain('worker section'); expect(merged[3]).toContain('wrote GUIDE.md');
-    expect(await at()).toBe('ranges, fixed\nworker section\n');
-    // Its own write counts in the next turn, a change by the person in between does not; a new file needs no read, and edit_file keeps what others added.
-    expect((await turn({ calls: [write('own\n')] }))[0]).toContain('wrote GUIDE.md');
-    await outside('own\nperson\n')(); expect((await turn({ calls: [write('stale\n')] }))[0]).toContain('the file changed');
-    expect((await turn({ calls: [['edit_file', { path: 'GUIDE.md', old_string: 'own', new_string: 'mine' }], ['write_file', { path: 'NEW.md', content: 'new\n' }]] })).every(text => text.includes(': wrote '))).toBe(true);
-    expect(await at()).toBe('mine\nperson\n'); expect((await turn({ calls: [write('stale\n')] }))[0]).toContain('the file changed');
-    // Hidden characters reach the model as a mark, so the file was not seen as it is.
-    await outside('a\u200Bb\n')(); expect((await turn({ calls: [read] }, { calls: [write('ab\n')] }))[1]).toContain('error='); expect(await at()).toBe('a\u200Bb\n');
+  // REV-376 P1: nothing is remembered. An existing file is replaced only by a call that names its token, and only a result that showed all of it carries one.
+  type Calls = [string, Record<string, unknown>][];
+  const guide = async (text: string) => {
+    const f = await modeRuntime({ ...HOST, grants, mode: { mode: 'standart' }, planWork: plan }), path = join(f.project, 'GUIDE.md'); await writeFile(path, text);
+    const turn = async (...rounds: { before?: () => Promise<void>; calls: Calls }[]) => (await f.call('', {}, 'deny', { sessionId: 'one', rounds })).events
+      .flatMap(event => event.kind === 'message' && event.message.role === 'tool' ? [event.message.content] : []);
+    return { f, turn, at: () => readFile(path, 'utf8'), outside: (next: string) => async () => { await writeFile(path, next); } };
+  };
+  const write = (content: string, version: unknown = '$version'): Calls[number] => ['write_file', { path: 'GUIDE.md', content, version }], read = (more: object = {}): Calls[number] => ['read_file', { path: 'GUIDE.md', ...more }];
+  const UNNAMED = 'this call names no version', CHANGED = 'does not have the version this call names';
+
+  it('REV-376: read, write and write again goes on; a new file needs no version, one that appeared meanwhile does; edit_file is unchanged and shows no token', async () => {
+    const { turn, at, outside } = await guide('one\n');
+    const usual = await turn({ calls: [read()] }, { calls: [write('two\n')] }, { calls: [write('three\n')] });
+    expect(usual[0]).toMatch(/^\[deckent\] read_file: mode=range .* version=fv1-[0-9a-f]{16}\n/u); expect(usual[1]).toContain('wrote GUIDE.md'); expect(usual[2]).toContain('wrote GUIDE.md'); expect(await at()).toBe('three\n');
+    const fresh = (content = 'new\n'): Calls => [['write_file', { path: 'NEW.md', content }]];
+    expect((await turn({ calls: fresh() }))[0]).toContain('wrote NEW.md'); expect((await turn({ calls: fresh('other\n') }))[0]).toContain(UNNAMED);
+    await outside('three\nperson\n')(); const edited = await turn({ calls: [['edit_file', { path: 'GUIDE.md', old_string: 'three', new_string: 'four' }]] });
+    expect(edited[0]).toContain('wrote GUIDE.md'); expect(edited[0]).not.toContain('fv1-'); expect(await at()).toBe('four\nperson\n');
   }, 60_000);
 
-  // A whole-file write is bound to what the model call that wrote it could see, never to what the conversation read elsewhere.
-  it('REV-376: a concurrent turn of the same conversation, or a history without the read, never makes an old text writable; read, write and write again goes on', async () => {
-    const f = await modeRuntime({ ...HOST, grants, mode: { mode: 'standart' }, planWork: plan }), path = join(f.project, 'GUIDE.md'), at = () => readFile(path, 'utf8');
-    const write = (content: string): [string, Record<string, unknown>] => ['write_file', { path: 'GUIDE.md', content }], read: [string, Record<string, unknown>] = ['read_file', { path: 'GUIDE.md' }];
-    const turn = async (rounds: { before?: () => Promise<void>; calls: [string, Record<string, unknown>][] }[]) => (await f.call('', {}, 'deny', { sessionId: 'one', rounds })).events
-      .flatMap(event => event.kind === 'message' && event.message.role === 'tool' ? [event.message.content] : []);
-    await writeFile(path, 'one\n'); let other: string[] = [];
-    // Turn A read the file and its model writes the answer; a delivery lands and turn B of the same conversation reads the new text.
-    const a = await turn([{ calls: [read] }, { before: async () => { await writeFile(path, 'one\nworker section\n'); other = await turn([{ calls: [read] }]); }, calls: [write('one, fixed\n')] }]);
-    expect(other[0]).toContain('worker section'); expect(a[1]).toContain('the file changed after this conversation'); expect(await at()).toBe('one\nworker section\n');
-    // The next turn's messages do not hold B's read either (another window, or a compacted history).
-    expect((await turn([{ calls: [write('one, fixed\n')] }]))[0]).toContain('has not read it'); expect(await at()).toBe('one\nworker section\n');
-    const usual = await turn([{ calls: [read] }, { calls: [write('two\n')] }, { calls: [write('three\n'), write('four\n')] }]);
-    expect(usual.slice(1).every(text => text.includes('wrote GUIDE.md'))).toBe(true); expect(usual).toHaveLength(4); expect(await at()).toBe('four\n');
+  it('REV-376: no order of reads and writes replaces content the model did not see whole', async () => {
+    const { f, turn, at, outside } = await guide('one\ntwo\n'), refused: string[] = [];
+    const none = /version=none \(to replace the whole file read all of it in one call, or use edit_file\)/u;
+    // (1) one answer: the read and the write.
+    refused.push((await turn({ calls: [read(), write('x\n')] }))[1]!);
+    // (2) parts: no part names the version, also when the last part and the write are one answer.
+    const parts = await turn({ calls: [read({ endLine: 1 })] }, { calls: [read({ startLine: 2 }), write('x\n')] }, { calls: [write('x\n')] });
+    expect(parts[0]).toMatch(none); expect(parts[1]).toMatch(none); refused.push(parts[2]!, parts[3]!);
+    // An outline, a search and an earlier turn's read the messages no longer hold name none either.
+    refused.push((await turn({ calls: [read({ mode: 'outline' }), read({ pattern: 'one' })] }, { calls: [write('x\n')] }))[2]!, (await turn({ calls: [write('x\n')] }))[0]!);
+    for (const text of refused) expect(text).toContain(UNNAMED);
+    // (3) a concurrent turn of the same conversation reads the delivered text while this one writes its answer.
+    let other: string[] = [];
+    const a = await turn({ calls: [read()] }, { before: async () => { await outside('one\ntwo\nworker\n')(); other = await turn({ calls: [read()] }); }, calls: [write('x\n')] });
+    expect(other[0]).toContain('worker'); expect(a[1]).toContain(CHANGED);
+    // (4) a delivery after the read; the refusal names no token and the model goes on after a new read.
+    const b = await turn({ calls: [read()] }, { before: outside('one\ntwo\nworker 2\n'), calls: [write('x\n')] }, { calls: [read()] }, { calls: [write('one\nworker 2\n')] });
+    expect(b[1]).toContain(CHANGED); expect(b[3]).toContain('wrote GUIDE.md'); expect(await at()).toBe('one\nworker 2\n');
+    for (const text of [...refused, a[1], b[1]]) expect(text).not.toContain('fv1-');
+    // The content's own digest is no token, nor is another file's; a file with hidden characters or shortened lines names none.
+    const digest = createHash('sha256').update('one\nworker 2\n').digest('hex');
+    for (const named of [digest, digest.slice(0, 12), `fv1-${digest.slice(0, 16)}`]) expect((await turn({ calls: [write('x\n', named)] }))[0]).toContain(CHANGED);
+    await writeFile(join(f.project, 'COPY.md'), 'one\nworker 2\n'); expect((await turn({ calls: [['read_file', { path: 'COPY.md' }]] }, { calls: [write('x\n')] }))[1]).toContain(CHANGED);
+    for (const text of ['a\u200Bb\n', `${'x'.repeat(20_000)}\n`]) { await outside(text)(); expect((await turn({ calls: [read()] }, { calls: [write('x\n')] }))[1]).toContain(UNNAMED); expect(await at()).toBe(text); }
   }, 60_000);
 
   it('REV-376: propose_work says "any change" when policy leaves the chat no direct change tool, as the prompt does', async () => {

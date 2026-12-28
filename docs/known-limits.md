@@ -290,12 +290,12 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   configured the chat still edits project files, runs shell commands and calls connected MCP tools, inside your permission mode and the
   policy; large or parallel work goes to a `propose_work` plan card. *Impact:* in standart, ordinary file edits are written at once and the
   change is shown under the edit's line, up to 40 lines (a resumed conversation shows only the line). There is no command that takes an edit
-  back: use your version control. Replacing a whole existing file (`write_file`) is allowed only when this conversation read all of its
-  current content, or wrote it: after a delivery, a command or your own edit in between, the write is refused and the model reads the file
-  again. A read counts only for an answer the model writes after it saw the result; a subscription CLI does not show where one answer ends, so
-  there the model names the version it read, or reads once more. After older messages are compacted the file is read again too.
-  Reading a part, an outline or a search is not enough, a file with shortened very long lines or hidden characters can only be
-  changed with `edit_file`, and after a service restart the file is read again. `edit_file` needs its exact old text to be in the current
+  back: use your version control. Replacing a whole existing file (`write_file`)
+  needs the version of its current content. The model gets that version only from a read that showed the whole file in one result, or from its
+  own last whole write; after a delivery, a command or your own edit in between, the write is refused and the model reads the file again.
+  A partial read, an outline, a search, and a file with shortened very long lines, hidden characters or (through a subscription CLI) a masked
+  secret give no version: such a file, and one too large for one read, can only be changed with `edit_file`. Through a Codex subscription this
+  already applies from about 8 KB, because Codex cuts the middle out of longer results. After older messages are compacted the file is read again. `edit_file` needs its exact old text to be in the current
   file once and keeps everything else, so it also works on a file that changed elsewhere. A worker delivery is written only while the files
   still have the content its plan started from. Two limits remain: the last check and the write are not one step, so a write by another program in that
   very short moment can be lost; and nothing reserves a file, so a chat edit can make a running worker's delivery conflict. This applies to

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { execFileSync, spawn } from 'node:child_process';
 import type { Socket } from 'node:net';
 import { createClaudeAgentDriver, toolSessionSchema, type ToolSessionPort } from '#capabilities/index.js';
@@ -16,7 +17,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { brainProviderFixture } from '../support/brain-provider.js';
 import { createTerminalRuntimeClient, terminalRuntimePeer } from '../support/terminal-runtime-client.js';
 import { NATIVE_CLI_HEADLESS_ADAPTER_ID, firstRunPolicyTemplate, modelInvocationProfileSchema, type ModelInvocationClaim, type AgentTurnMessage, type AgentTurnStreamEvent, type AgentToolCall } from '#domain/index.js';
-import { createRuntimeChatTurnHost, runPeerConfiguredChatTurn, cancelPeerConfiguredChatTurn, type CreateChatOperations, type NativeChatRuntime } from '#composition/core/agent-turn/index.js';
+import { createRuntimeChatTurnHost, nativeResultIsWhole, runPeerConfiguredChatTurn, cancelPeerConfiguredChatTurn, type CreateChatOperations, type NativeChatRuntime } from '#composition/core/agent-turn/index.js';
 import { bindChatOperations } from '#composition/core/chat-operations/index.js';
 import { describeTerminalChat, inspectNativeChat } from '#composition/core/terminal-chat/index.js';
 import { configuredApproval } from '#composition/core/approvals/index.js';
@@ -28,7 +29,7 @@ import { bindCapacityResource, openSqliteLedger } from '#adapters/core/sqlite-le
 import { headlessCapacityBinding } from '#adapters/core/sqlite-model-invocation/index.js';
 import { readLocalOsIdentity, localPrincipalChannel, LocalOsSessionAuthority } from '#adapters/core/local-principal/index.js';
 import { FIRST_RUN_TOOL_NAMES, ModelInvocationControllers, ModelInvocationPolicyAuthorization, fitChatTurnResult, modelInvocationProfileDigest } from '#engine/index.js';
-import { clearConfigCache, clockText, ErrorRegistry, headlessDiagnostic, redactForRecord, SystemTrustedClock, t } from '#platform/index.js';
+import { clearConfigCache, clockText, ErrorRegistry, headlessDiagnostic, redactForRecord, snapshotKnownSecrets, SystemTrustedClock, t } from '#platform/index.js';
 import { openSqliteAgentTurnStore, shippedShellSandboxes, type ShellSandboxFactory } from '#adapters/index.js';
 import * as adapters from '#adapters/index.js';
 import { runDurableAgentTurn } from '#engine/index.js';
@@ -242,10 +243,9 @@ it('owner 379: with a worker registry the native CLI turn keeps its own tools, a
       clearConfigCache(); rows[mode] = {};
       const session = { sessionId: `modes-${mode.replaceAll(/[^a-z]/gu, '-')}` };
       for (const [index, [label, name, args]] of calls.entries()) {
-        const from = h.events.length; let extra: object = session; // the next turn's history holds the read
-        if (label === 'configuration') { await h.outcome(`t379-read-${index}`, 'read_file', { path: args.path }, 'deny', session);
-          extra = { ...session, messages: [{ role: 'user', content: 'go' }, ...h.events.slice(from).flatMap(event => event.kind === 'message' ? [event.message] : []), { role: 'user', content: 'go' }] }; }
-        rows[mode]![label] = await h.outcome(`t379-${mode.replaceAll(/[^a-z]/gu, '-')}-${index}`, name, label === 'document' ? { ...args, content: `${mode}\n` } : args, 'deny', extra); }
+        // The configuration exists: the write names its version.
+        const named = label === 'configuration' ? { ...args, version: adapters.workspaceFileToken('.deckent/config.json', createHash('sha256').update(await readFile(join(h.f.project, '.deckent/config.json'))).digest('hex')) } : args;
+        rows[mode]![label] = await h.outcome(`t379-${mode.replaceAll(/[^a-z]/gu, '-')}-${index}`, name, label === 'document' ? { ...args, content: `${mode}\n` } : named, 'deny', session); }
     }
     return { h, rows };
   };
@@ -293,27 +293,36 @@ it.skipIf(process.platform !== 'linux')('owner 379: a subscription chat runs pro
   expect(none.state.result).toContain(t('agent.shell.sandboxMissing', {}, 'en'));
 }, 180_000);
 
-it('REV-376: through the CLI bridge a whole-file write is refused after a change the conversation has not read, and goes on after a new read', async () => {
+it('REV-376: a result the CLI may cut or the bridge masks is not whole; Codex cuts the middle of a long one, Claude Code does not', () => {
+  const known = snapshotKnownSecrets([{ name: 'FIXTURE_KEY', value: 'fixture-known-value-1234' }]), text = (bytes: number) => 'a\n'.repeat(bytes / 2);
+  expect(['codex-jsonl', 'claude-code-stream-json'].map(family => [100, 20_000].map(bytes => nativeResultIsWhole(family, text(bytes), known)))).toEqual([[true, false], [true, true]]);
+  expect(nativeResultIsWhole('claude-code-stream-json', 'x fixture-known-value-1234 y', known)).toBe(false);
+});
+
+it('REV-376: through the CLI bridge a whole-file write names the token of a result that showed the whole file; one answer, parts, another turn, a compacted history and a delivery never have it', async () => {
   if (await unsupportedPeer()) return;
-  const h = await fixture(false, undefined, 'direct'), path = join(h.f.project, 'GUIDE.md'), session = { sessionId: 'bridge-session' };
-  const history: AgentTurnMessage[] = [];
-  const step = async (id: string, name: string, args: Record<string, unknown>) => { const from = h.events.length; await h.outcome(`rev376-${id}`, name, args, 'deny', { ...session, messages: [...history, { role: 'user', content: 'go' }] });
-    history.push({ role: 'user', content: 'go' }, ...h.events.slice(from).flatMap(event => event.kind === 'message' ? [event.message] : [])); return h.state.result; };
-  await writeFile(path, 'first\n'); await step('read', 'read_file', { path: 'GUIDE.md' }); await writeFile(path, 'first\nworker section\n');
-  expect(await step('stale', 'write_file', { path: 'GUIDE.md', content: 'fixed\n' })).toContain('the file changed after this conversation'); expect(await readFile(path, 'utf8')).toBe('first\nworker section\n');
-  expect(await step('again', 'read_file', { path: 'GUIDE.md' })).toContain('worker section');
-  expect(await step('merged', 'write_file', { path: 'GUIDE.md', content: 'fixed\nworker section\n' })).toContain('wrote GUIDE.md'); expect(await readFile(path, 'utf8')).toBe('fixed\nworker section\n');
-  // One CLI turn: the bridge cannot tell whether a read and a write came from one model answer. The read alone does not count; naming the version it showed does.
-  const write = (content: string, more: object = {}) => ({ path: 'GUIDE.md', content, ...more }), read = async () => ['read_file', { path: 'GUIDE.md' }] as const;
-  await writeFile(path, 'worker section again\n'); h.state.steps = [read];
-  await h.outcome('rev376-same-answer', 'write_file', write('fixed\nworker section\nmore\n'));
-  expect(h.state.result).toContain('does not say that its content is based on that read'); expect(h.state.result).not.toMatch(/version=[0-9a-f]/u); expect(await readFile(path, 'utf8')).toBe('worker section again\n');
-  h.state.results = [];
-  h.state.steps = [read, async results => ['write_file', write('one\n', { version: /version=([0-9a-f]{12})/u.exec(results[0]!)![1] })], async () => ['write_file', write('two\n')]];
-  await h.outcome('rev376-usual', 'write_file', write('three\n'));
-  expect(h.state.results[1]).toContain('wrote GUIDE.md'); expect(h.state.results[2]).toContain('wrote GUIDE.md'); expect(h.state.result).toContain('wrote GUIDE.md'); expect(await readFile(path, 'utf8')).toBe('three\n');
-  h.state.results = []; h.state.steps = [read, async results => { await writeFile(path, 'three\nworker\n'); return ['write_file', write('old\n', { version: /version=([0-9a-f]{12})/u.exec(results[0]!)![1] })]; }];
-  await h.outcome('rev376-delivered', 'write_file', write('old\n')); expect(h.state.results[1]).toContain('the file changed after'); expect(await readFile(path, 'utf8')).toBe('three\nworker\n');
+  const h = await fixture(false, undefined, 'direct'), path = join(h.f.project, 'GUIDE.md'), at = () => readFile(path, 'utf8');
+  const token = (text: string | undefined) => /version=(fv1-[0-9a-f]{16})/u.exec(text ?? '')?.[1];
+  const write = (content: string, version?: string) => ({ path: 'GUIDE.md', content, ...(version ? { version } : {}) }), read = (more: object = {}) => async () => ['read_file', { path: 'GUIDE.md', ...more }] as const;
+  let turns = 0;
+  /** One CLI turn: these calls, then a write; every tool result in order. */
+  const turn = async (steps: typeof h.state.steps, last: object, messages: AgentTurnMessage[] = []) => { h.state.results = []; h.state.steps = [...steps];
+    await h.outcome(`rev376-${++turns}`, 'write_file', last as Record<string, unknown>, 'deny', { sessionId: 'bridge-session', messages: [...messages, { role: 'user', content: 'go' }] }); return [...h.state.results, h.state.result]; };
+  await writeFile(path, 'one\ntwo\n');
+  const unnamed = [(await turn([read()], write('x\n')))[1], (await turn([read({ endLine: 1 }), read({ startLine: 2 })], write('x\n')))[2],
+    (await turn([], write('x\n'), [{ role: 'user', content: '[Deckent context summary: replaces 4 earlier messages.]\nread GUIDE.md version=none' }]))[0]];
+  for (const text of unnamed) { expect(text).toContain('this call names no version'); expect(token(text)).toBeUndefined(); }
+  // The bridge masks a secret in the result: the model did not get the file as it is.
+  await writeFile(join(h.f.project, 'notes.txt'), `github ghp_${'a1B2'.repeat(9)}\n`); await turn([async () => ['read_file', { path: 'notes.txt' }]], write('x\n'));
+  expect(h.state.results[0]).not.toContain('a1B2a1B2'); expect(h.state.results[0]).toContain('version=none');
+  let old: string | undefined;
+  await turn([read(), async results => { old = token(results[0]); return ['read_file', { path: 'GUIDE.md', endLine: 1 }]; }], write('x\n')); expect(old).toBeDefined(); expect(token(h.state.results[1])).toBeUndefined();
+  // A delivery, also one that another turn of the conversation has read: the older token replaces nothing.
+  await writeFile(path, 'one\ntwo\nworker\n'); const later = await turn([read()], write('x\n', old));
+  expect(later[1]).toContain('does not have the version this call names'); expect(token(later[1])).toBeUndefined(); expect(await at()).toBe('one\ntwo\nworker\n');
+  const usual = await turn([read(), async results => ['write_file', write('two\n', token(results[0]))]], write('three\n', 'fv1-0000000000000000')); expect(usual[1]).toContain('wrote GUIDE.md'); expect(usual[2]).toContain('does not have the version');
+  const again = await turn([read(), async results => ['write_file', write('three\n', token(results[0]))], async results => ['write_file', write('four\n', token(results[1]))]], { path: 'NEW.md', content: 'new\n' });
+  expect(again[1]).toContain('wrote GUIDE.md'); expect(again[2]).toContain('wrote GUIDE.md'); expect(again[3]).toContain('wrote NEW.md'); expect(await at()).toBe('four\n');
 }, 60_000);
 
 it('R4a: in the person\'s default standart the AI write runs without a card and is audited as the person\'s mode relaxation', async () => {

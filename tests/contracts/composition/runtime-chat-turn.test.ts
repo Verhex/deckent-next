@@ -8,7 +8,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { encodeModelBindingDefinition } from '#domain/core/provider-catalog/index.js';
 import type { AgentTurnMessage, AgentTurnStreamEvent } from '#domain/index.js';
-import { agentFileEffectCommandId, agentShellEffectCommandId, landlockShellSandbox, openSqliteAgentTurnStore, openSqliteModelActivationStore, openTerminalSessionStore, type ShellSandboxFactory } from '#adapters/index.js';
+import { agentFileEffectCommandId, agentShellEffectCommandId, landlockShellSandbox, openSqliteAgentTurnStore, openSqliteModelActivationStore, openTerminalSessionStore, workspaceFileToken, type ShellSandboxFactory } from '#adapters/index.js';
 import { bindSessionScope } from '#surfaces/core/terminal/index.js';
 import { mountWorkline, until } from '../support/workline-harness.js';
 import { AGENT_TURN_INTERRUPTED_NOTE, ModelActivationApplication, ModelBindingApplication, ModelInvocationControllers, modelInvocationTargetId } from '#engine/index.js';
@@ -1009,9 +1009,10 @@ describe.skipIf(process.platform !== 'linux')('agent chat turn through the runti
 
   it('writes the same change again after the file returned to the same version, never answering it as a replay of the first write (Astra 2113)', async () => {
     const f = await runtime({ toolGrant: false, extraGrants: editGrants('allow') }); await f.start();
-    const write = (content: string) => ({ toolCall: { name: 'write_file', arguments: JSON.stringify({ path: 'src/a.ts', content }) } });
-    await rm(join(f.project, 'src', 'a.ts')); // the turn writes every version itself, so it knows each one it replaces
-    f.state.script = [write('export const a = 1;\n'), write('export const a = 2;\n'), write('export const a = 1;\n'), write('export const a = 2;\n'), { content: 'Done.' }];
+    // Each write names the version it replaces.
+    const write = (content: string, replaced: string) => ({ toolCall: { name: 'write_file', arguments: JSON.stringify({ path: 'src/a.ts', content, version: workspaceFileToken('src/a.ts', createHash('sha256').update(replaced).digest('hex')) }) } });
+    await writeFile(join(f.project, 'src', 'a.ts'), 'export const a = 0;\n');
+    f.state.script = [write('export const a = 1;\n', 'export const a = 0;\n'), write('export const a = 2;\n', 'export const a = 1;\n'), write('export const a = 1;\n', 'export const a = 2;\n'), write('export const a = 2;\n', 'export const a = 1;\n'), { content: 'Done.' }];
     const events: AgentTurnStreamEvent[] = [];
     await f.client().chatTurn(ask('turn-edit-aba'), event => events.push(event));
     expect(events.filter(event => event.kind === 'tool.finished').map(event => event.kind === 'tool.finished' && event.status)).toEqual(['ok', 'ok', 'ok', 'ok']);

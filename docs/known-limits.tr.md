@@ -288,12 +288,12 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   olsa da sohbet, izin kipiniz ve politika içinde proje dosyalarını düzenler, komut çalıştırır ve bağlı MCP araçlarını kullanır; büyük ya da
   paralel iş `propose_work` plan kartına gider. *Etki:* standart kipte olağan dosya düzenlemeleri hemen yazılır ve değişiklik, düzenleme
   satırının altında en çok 40 satır olarak gösterilir (sürdürülen bir konuşmada yalnız satır görünür). Bir düzenlemeyi geri alan komut
-  yoktur; sürüm denetiminizi kullanın. Var olan bir dosyanın bütünüyle yeniden yazılmasına (`write_file`) yalnız bu konuşma dosyanın
-  güncel içeriğinin tamamını okuduysa ya da kendisi yazdıysa izin verilir: arada bir teslim, komut ya da sizin düzenlemeniz olduysa yazma
-  reddedilir ve model dosyayı yeniden okur. Okuma, yalnız modelin sonucu gördükten sonra yazdığı yanıt için sayılır; abonelik CLI'ı bir
-  yanıtın nerede bittiğini göstermediği için orada model okuduğu sürümü adıyla söyler ya da bir kez daha okur. Eski iletiler özetlendiğinde
-  de dosya yeniden okunur. Bir parçayı, başlıkları ya da aramayı okumak yetmez; çok uzun satırları kısaltılarak gelen ya da
-  gizli karakter içeren dosya yalnız `edit_file` ile değiştirilebilir; servis yeniden başlarsa dosya yeniden okunur. `edit_file` eski metnin
+  yoktur; sürüm denetiminizi kullanın. Var olan bir dosyayı bütünüyle yeniden yazmak
+  (`write_file`) güncel içeriğin sürümünü ister. Model bu sürümü yalnız dosyanın tamamını tek sonuçta gösteren bir okumadan ya da kendi son
+  bütün yazmasından öğrenir; arada bir teslim, komut ya da sizin düzenlemeniz olduysa yazma reddedilir ve model dosyayı yeniden okur.
+  Kısmi okuma, başlıklar, arama ve çok uzun satırları kısaltılan, gizli karakter ya da (abonelik CLI'ında) maskelenen bir gizli bilgi içeren
+  dosya sürüm vermez: böyle bir dosya ve tek okumaya sığmayan dosya yalnız `edit_file` ile değiştirilebilir. Codex aboneliğinde bu sınır
+  yaklaşık 8 KB'tan başlar, çünkü Codex daha uzun sonuçların ortasını keser. Eski iletiler özetlendiğinde dosya yeniden okunur. `edit_file` eski metnin
   güncel dosyada tam olarak bir kez geçmesini ister ve geri kalan her şeyi korur; bu yüzden başka yeri değişmiş dosyada da çalışır. İşçi
   teslimi yalnız dosyalar hâlâ planının başladığı içerikteyken yazılır. İki sınır kalır: son denetim ile yazma tek adım değildir, o çok kısa anda başka bir programın yazdığı kaybolabilir;
   ayrıca hiçbir şey dosyayı ayırmaz, sohbet düzenlemesi süren bir işçinin teslimini çakıştırabilir. Bu, düzenleme araçları için geçerlidir;

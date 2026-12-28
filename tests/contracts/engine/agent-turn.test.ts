@@ -5,7 +5,7 @@ import { expect, it } from 'vitest';
 import { agentToolResult, AGENT_TURN_NO_PROGRESS_NOTE, agentTurnNoProgressNote, AGENT_TURN_REPLY_LANGUAGES, AGENT_TURN_SYSTEM_PROMPT_VERSION, agentCompactionInstruction, agentCompactionSummarySchema, agentCompactionTranscript, parseAgentCompactionSummary, planAgentCompaction, renderAgentCompaction, runAgentTurn,
   renderAgentTurnSystemPrompt, AI_PROPOSAL_TOOL_SPECS, aiProposalToolSpecs, type AgentRoundOutcome, type AgentTurnPorts } from '#engine/index.js';
 import { PACKAGE_VERSION, resolveProductLayout } from '#platform/index.js';
-import type { AgentToolSpec, AgentTurnEvent, AgentTurnMessage } from '#domain/index.js';
+import { agentCompactionTail, type AgentToolSpec, type AgentTurnEvent, type AgentTurnMessage } from '#domain/index.js';
 
 const readFile: AgentToolSpec = { name: 'read_file', version: 1, toolClass: 'read', description: 'Read a file.',
   inputSchema: { type: 'object', required: ['path'], properties: { path: { type: 'string' }, startLine: { type: 'integer' } } } };
@@ -492,6 +492,18 @@ it('never counts a denied call, a round with text, or a cancelled turn as no pro
   expect(stopped.result).toMatchObject({ finish: 'cancelled' }); expect(cancelled.invoked).toEqual([1, 2]);
   expect(stopped.events.filter(event => event.kind === 'tool.finished').map(event => event.kind === 'tool.finished' && event.status)).toEqual(['invalid-arguments', 'error']);
   expect(stopped.events.some(event => event.kind === 'message' && event.message.role === 'user')).toBe(false);
+});
+
+it('REV-376: no file token outlives the read that showed the file: not in the summary input, the summary, the excerpt or the kept tail', () => {
+  const read = 'fv1-0123456789abcdef', wrote = 'fv1-fedcba9876543210', old = call('w0', 'write_file', { path: 'a', content: 'x', version: read });
+  const older: AgentTurnMessage[] = [{ role: 'user', content: 'go' }, { role: 'assistant', content: `it is ${read}`, toolCalls: [call('r', 'read_file', { path: 'a', note: read })] },
+    { role: 'tool', toolCallId: 'r', name: 'read_file', content: `meta version=${read}\n1\tx` }];
+  const tail: AgentTurnMessage[] = [{ role: 'assistant', content: read, toolCalls: [old] }, { role: 'tool', toolCallId: 'w0', name: 'write_file', content: `wrote a (version=${wrote})` },
+    { role: 'assistant', content: `now ${wrote}`, toolCalls: [] }];
+  expect(agentCompactionTranscript(older, 1_000_000)).not.toContain('fv1-');
+  const plan = { system: null, older, request: [], tail };
+  for (const summary of [null, { objective: read, findings: [read], decisions: [], unresolved: [], nextActions: [`write a with ${read}`], inspectedAreas: [] }]) expect(renderAgentCompaction(plan, summary).content).not.toContain('fv1-');
+  const kept = agentCompactionTail(tail); expect(JSON.stringify(kept)).not.toContain(read); expect(kept[1]).toBe(tail[1]); expect(kept[2]).toBe(tail[2]);
 });
 
 // COMPOSITION-BUDGET-2: both ends of the summary call's protocol live with the compaction contract (moved from the runtime agent turn).

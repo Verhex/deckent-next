@@ -63,7 +63,7 @@ export async function modeRuntime(input: { grants: Record<string, unknown>[]; mo
   await writeFile(join(project, 'src', 'a.ts'), 'export const a = 1;\n');
   // `sent`: every request body the model endpoint received, in order (PROMPT-POSTURE reads the sent system prompt).
   const state = { requests: 0, script: [] as { name: string; arguments: string }[],
-    /** One turn's rounds: `before` runs while the model writes the round's calls (what happens to the project meanwhile). */ rounds: null as { before?: () => Promise<void>; calls: [string, Record<string, unknown>][] }[] | null, sent: [] as { messages: { role: string; content: string }[] }[] };
+    /** One turn's rounds (`version: '$version'`: the last file token this call's own messages show, as a model would copy it; none shown, none sent): `before` runs while the model writes the round's calls (what happens to the project meanwhile). */ rounds: null as { before?: () => Promise<void>; calls: [string, Record<string, unknown>][] }[] | null, sent: [] as { messages: { role: string; content: string }[] }[] };
   const chunk = (delta: Record<string, unknown>, finish: string | null = null) => `data: ${JSON.stringify({ id: 'chatcmpl-turn',
     object: 'chat.completion.chunk', created: 1, model: 'native-chat', choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
   const usage = `data: ${JSON.stringify({ id: 'chatcmpl-turn', object: 'chat.completion.chunk', created: 1, model: 'native-chat', choices: [],
@@ -80,8 +80,10 @@ export async function modeRuntime(input: { grants: Record<string, unknown>[]; mo
       }
       if (state.rounds) {
         const round = state.rounds.shift(), n = state.sent.length; await round?.before?.(); if (!round) state.rounds = null;
+        const token = sent.messages.flatMap(message => message.role === 'tool' ? [...message.content.matchAll(/version=(fv1-[0-9a-f]{16})/gu)].map(found => found[1]) : []).at(-1);
+        const written = (args: Record<string, unknown>) => JSON.stringify(args['version'] === '$version' ? { ...args, version: token } : args);
         res.writeHead(200, { 'content-type': 'text/event-stream' });
-        res.end([...(round ? [chunk({ role: 'assistant', content: '' }), ...round.calls.map(([name, args], index) => chunk({ tool_calls: [{ index, id: `call_${n}_${index}`, type: 'function', function: { name, arguments: JSON.stringify(args) } }] })), chunk({}, 'tool_calls')]
+        res.end([...(round ? [chunk({ role: 'assistant', content: '' }), ...round.calls.map(([name, args], index) => chunk({ tool_calls: [{ index, id: `call_${n}_${index}`, type: 'function', function: { name, arguments: written(args) } }] })), chunk({}, 'tool_calls')]
           : [chunk({ role: 'assistant', content: 'Ok.' }), chunk({}, 'stop')]), usage, 'data: [DONE]\n\n'].join('')); return;
       }
       // Odd requests are the call round of a turn, even ones its closing round.
@@ -147,8 +149,8 @@ export async function modeRuntime(input: { grants: Record<string, unknown>[]; mo
   /** One turn with one tool call; an approval card is answered with `decision` (default deny) so a card never runs anything. `fullAccess`:
    * the turn is launched in full access (MODES-3, v17 `chatTurn.fullAccess`). */
   const call = async (name: string, args: Record<string, unknown>, decision: 'allow' | 'deny' = 'deny', options: { readonly fullAccess?: boolean; readonly language?: string; readonly content?: string; readonly sessionId?: string; readonly rounds?: NonNullable<typeof state.rounds>;
-    /** The same turn reads the call's file first: a whole-file write replaces only a version the conversation read (REV-376). */ readonly seen?: boolean; /** What the conversation's earlier turns left in the client's history. */ readonly history?: readonly unknown[] } = {}) => {
-    if (options.seen) state.rounds = [{ calls: [['read_file', { path: args['path'] }]] }, { calls: [[name, args]] }];
+    /** The same turn reads the call's file first: a whole-file write names the version it replaces (REV-376). */ readonly seen?: boolean; /** What the conversation's earlier turns left in the client's history. */ readonly history?: readonly unknown[] } = {}) => {
+    if (options.seen) state.rounds = [{ calls: [['read_file', { path: args['path'] }]] }, { calls: [[name, { ...args, version: '$version' }]] }];
     else if (options.rounds) state.rounds = [...options.rounds]; else state.script.push({ name, arguments: JSON.stringify(args) });
     const turnId = `turn-${++turns}`;
     const answer = await terminalRequest({ project, data, env }, 'chatTurn', { schemaVersion: 1, scopeId: 'scope', turnId,

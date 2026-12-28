@@ -229,11 +229,9 @@ export const WORKSPACE_EDIT_TOOL_SPECS: readonly AgentToolSpec[] = Object.freeze
     old_string: { type: 'string', description: 'Exact text to replace' }, new_string: { type: 'string', description: 'Replacement text' },
     replace_all: { type: 'boolean', description: 'Replace every occurrence' } } } },
   { name: 'write_file', version: 1, toolClass: 'edit' as const, description: 'Create a new UTF-8 file or replace a whole file of the project with content. '
-    + 'Prefer edit_file for changes to existing files. To replace an existing file, read all of it first and pass the version= value of that read_file result as version. '
-    + 'Shown to the owner as a diff before it is written.',
+    + 'Prefer edit_file for changes to existing files. Shown to the owner as a diff before it is written.',
   inputSchema: { type: 'object', required: ['path', 'content'], properties: { path: { type: 'string', description: 'Workspace-relative path' },
-    content: { type: 'string', description: 'The complete new file content' },
-    version: { type: 'string', description: 'For an existing file: the version= value of the read_file (or the version of the write) this content is based on' } } } },
+    content: { type: 'string', description: 'The complete new file content' } } } },
 ]);
 
 export type WorkspaceEditPlan = { readonly ok: true; readonly rel: string; readonly beforeVersion: string; readonly before: string | null; readonly after: string; readonly preview: string;

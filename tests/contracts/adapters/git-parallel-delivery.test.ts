@@ -1,4 +1,5 @@
 import { unpermittedAsk } from '../support/delivery-ask.js';
+import { createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { chmod, lstat, symlink, mkdtemp, mkdir, open, readFile, readdir, rename, rm, utimes, writeFile, type FileHandle } from 'node:fs/promises';
@@ -7,7 +8,7 @@ import { join, relative } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { GitIntegrationTarget, GitIntegrationDelivery, GitIntegrationAdoption, GitWorkspaceBroker, GitRunWorkspaceProvider, LocalOsSessionAuthority, fingerprintGitSource,
-  createWorkspaceScope, projectEditArea, WorkspaceSeenFiles, createWorkspaceReadTools, inspectGitDeliveryDirectory, GitQueueTarget, GitWorkingTreeDelivery, captureWorkingTreeBase, removeRunBase, sweepRunBases, workerTreeDenied, openSqliteAttemptStore, resolveGitWorkTarget, type GitWorkspaceOptions } from '#adapters/index.js';
+  createWorkspaceScope, projectEditArea, workspaceFileToken, inspectGitDeliveryDirectory, GitQueueTarget, GitWorkingTreeDelivery, captureWorkingTreeBase, removeRunBase, sweepRunBases, workerTreeDenied, openSqliteAttemptStore, resolveGitWorkTarget, type GitWorkspaceOptions } from '#adapters/index.js';
 import { deliveryMode } from '#platform/index.js';
 import { withExclusiveFileLock } from '#adapters/core/file-lock/index.js';
 import { workingTreeRemovalPatterns } from '#adapters/core/git-patch/index.js';
@@ -568,14 +569,13 @@ describe.skipIf(process.platform !== 'linux')('working-tree delivery beside a di
     expect(await edits.apply('edit_file', args, { round: 1, index: 0 }, refuseRequiredApproval)).toMatchObject({ status: 'error', text: expect.stringContaining('the file changed since it was read; read it again and retry') });
     expect(await readFile(join(a.sourceRoot, 'a.txt'), 'utf8')).toBe('a worker\n');
     // REV-376 P1: the delivery lands between the chat's read and its whole-file write. The write is refused, the chat reads again and keeps the worker's text.
-    const r = await fixture(false, 'sha1', true), seen = new WorkspaceSeenFiles().turn('s', []), tools = await createWorkspaceReadTools(r.sourceRoot), whole = (content: string) => ({ path: 'a.txt', content });
-    const reading = createAgentFileEdits({ ...chat, seen, area: projectEditArea(await createWorkspaceScope(r.sourceRoot)) }), read = async () => { let view: Parameters<typeof seen.read>[0] | undefined; const done = await tools.execute('read_file', { path: 'a.txt' }, undefined, undefined, found => { view = found; });
-      seen.read(view!, done.text); seen.modelCall([{ role: 'tool', content: done.text }]); return done; };
-    expect((await read()).text).toContain('a before'); await r.deliver(r.patch('wt', 'a.txt', 'a before\n', 'a before\nworker section\n'));
-    for (const step of ['plan', 'apply'] as const) expect(JSON.stringify(step === 'plan' ? await reading.plan('write_file', whole('a fixed\n')) : await reading.apply('write_file', whole('a fixed\n'), { round: 3, index: 0 }, refuseRequiredApproval))).toContain('the file changed after this conversation');
+    const r = await fixture(false, 'sha1', true), reading = createAgentFileEdits({ ...chat, tokens: true, area: projectEditArea(await createWorkspaceScope(r.sourceRoot)) });
+    const token = async () => workspaceFileToken('a.txt', createHash('sha256').update(await readFile(join(r.sourceRoot, 'a.txt'))).digest('hex')), read = await token();
+    await r.deliver(r.patch('wt', 'a.txt', 'a before\n', 'a before\nworker section\n'));
+    const stale = { path: 'a.txt', content: 'a fixed\n', version: read };
+    for (const answer of [await reading.plan('write_file', stale), await reading.apply('write_file', stale, { round: 3, index: 0 }, refuseRequiredApproval)]) expect(JSON.stringify(answer)).toContain('does not have the version this call names');
     expect(await readFile(join(r.sourceRoot, 'a.txt'), 'utf8')).toBe('a before\nworker section\n');
-    expect((await read()).text).toContain('worker section');
-    expect(await reading.apply('write_file', whole('a fixed\nworker section\n'), { round: 4, index: 0 }, refuseRequiredApproval)).toMatchObject({ status: 'ok' });
+    expect(await reading.apply('write_file', { path: 'a.txt', content: 'a fixed\nworker section\n', version: await token() }, { round: 4, index: 0 }, refuseRequiredApproval)).toMatchObject({ status: 'ok' });
     expect(await readFile(join(r.sourceRoot, 'a.txt'), 'utf8')).toBe('a fixed\nworker section\n');
     // The other order: the chat edits first; the delivery of a patch made from the earlier text writes nothing.
     const b = await fixture(false, 'sha1', true), p = b.patch('wt', 'a.txt', 'a before\n', 'a worker\n'), prepared = await b.prepare(p);
