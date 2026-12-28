@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { Writable, PassThrough } from 'node:stream';
 import { cells } from '#surfaces/core/terminal-render/index.js';
-import { fullscreenFrameRows, fullscreenInfoRows, mouseFilteredInput, promptJump, scrollViewport, searchViewport, takeMouseReports, viewportLines, viewportStart, type ViewportBlocks } from '#surfaces/core/terminal-window/index.js';
+import { fullscreenFrameRows, fullscreenInfoRows, mouseFilteredInput, promptJump, scrollViewport, searchViewport, takeMouseReports, viewportLines, viewportStart, type PointerSource, type ViewportBlocks } from '#surfaces/core/terminal-window/index.js';
 import { runTerminalWorkline, resolveWorklinePalette } from '#surfaces/core/terminal/index.js';
 import { beuserPanelPort } from '#surfaces/core/terminal-beuser/index.js';
 import { terminalPanelLabels } from '#surfaces/core/work-labels/index.js';
@@ -118,6 +118,29 @@ describe('full-window Workline: fixed bar', () => {
     view.stdin.write(CTRL_END); await until(() => view.stdout.frame.includes('r2-row-29') && !view.stdout.frame.includes('BELOW'), 'follow again');
     view.stdin.write(PGUP); await settle(40); view.stdin.write(PGDN); view.stdin.write(PGDN); view.stdin.write(PGDN);
     await until(() => !view.stdout.frame.includes('BELOW'), 'paging down to the end follows');
+  });
+
+  it.each(['one piece', 'width change'] as const)('N1 2026-12-28: every line of a long answer is there when scrolling back and in a copied selection (%s)', async arrival => {
+    const box = (part: number) => [`## Part ${part}`, '', '```text', ...Array.from({ length: 15 }, (_, line) => `row-${part}-${line}.`), '```', ''].join('\n');
+    const answer = Array.from({ length: 14 }, (_, part) => box(part + 1)).join('\n'), rowsOf = (text: string) => [...text.matchAll(/row-\d+-\d+\./gu)].map(match => match[0]), all = rowsOf(answer);
+    type PointerEvent = Parameters<Parameters<PointerSource['subscribe']>[0]>[0];
+    const pointers: ((event: PointerEvent) => void)[] = [], copies: string[] = [];
+    const view = mount({ pointer: { subscribe: listener => { pointers.push(listener); return () => undefined; } }, copyText: text => { copies.push(text); return { ok: true, bytes: text.length }; },
+      streamTurn: async function* (): AsyncGenerator<TurnDelta> { yield { kind: 'text', text: answer }; yield { kind: 'done', finish: 'stop' }; } });
+    await until(() => view.stdout.frame.includes('READY'), 'ready');
+    view.stdin.write('go\r'); await until(() => view.stdout.frame.includes('row-14-14.') && view.stdout.frame.includes('READY'), 'answer');
+    if (arrival === 'width change') { Object.assign(view.stdout, { columns: 70 }); view.stdout.emit('resize'); await settle(120); }
+    const seen = new Set<string>(), look = () => { for (const row of rowsOf(view.stdout.frame)) seen.add(row); };
+    look();
+    for (let page = 0; page < 80 && !view.stdout.frame.includes('Part 1\n'); page++) { view.stdin.write(PGUP); await settle(30); look(); }
+    expect(all.filter(row => !seen.has(row))).toEqual([]);
+    // Drag from the first screen to the last one: a selection carries the lines between them, seen or not.
+    const top = frameOf(view).findIndex(line => line.includes('row-1-0.')), event = (kind: PointerEvent['kind'], row: number, column: number) => { for (const listener of pointers) listener({ kind, row, column } as PointerEvent); };
+    event('press', top, 0); view.stdin.write(CTRL_END); await settle(60);
+    if (arrival === 'width change') { Object.assign(view.stdout, { columns: 76 }); view.stdout.emit('resize'); await settle(120); }
+    const last = frameOf(view).findIndex(line => line.includes('row-14-14.'));
+    event('drag', last, 60); event('release', last, 60); await until(() => copies.length > 0, 'copied');
+    expect(rowsOf(copies[0]!)).toEqual(all);
   });
 
   it('resize keeps the bar at the new bottom; 40 columns, long lines and wide characters fit; NO_COLOR has no colour codes', async () => {

@@ -19,6 +19,8 @@ type TranscriptBlocks = SearchableBlocks & Readonly<{ text: () => string }>;
 type Laid = Readonly<{ columns: number; style: unknown; variant: string; lines: readonly string[] }>;
 const NO_VARIANT: TranscriptVariant = () => '';
 const BANNER_KEY = 'banner', BANNER_SEQ = -1, PLACEHOLDER: readonly string[] = Object.freeze(['']);
+/** Rows laid out between two renders: keys stay responsive while a long history is laid out at a new width. */
+const LAYOUT_BATCH_ROWS = 64;
 
 function splitRendered(text: string): readonly string[] {
   const lines = text.split('\n');
@@ -32,6 +34,20 @@ export function useTranscriptBlocks(rows: readonly LedgerRow[], columns: number,
   const previousBanner = useRef(banner);
   const renderRef = useRef(render); renderRef.current = render;
   const [version, setVersion] = useState(0);
+  const mounted = useRef(true), scheduled = useRef(false);
+  /** Lays out what a render asked for, right after it. The view that asks (a scroll) need not be drawn by this hook's owner, so the request
+   * itself starts the work. A bounded batch at a time, the shown rows first: the next render asks again for what is still missing. */
+  const request = () => {
+    if (scheduled.current) return;
+    scheduled.current = true;
+    queueMicrotask(() => {
+      scheduled.current = false;
+      const batch = [...wanted.current].slice(0, LAYOUT_BATCH_ROWS); wanted.current.clear();
+      if (!mounted.current) return;
+      for (const [seq, { columns: width, style, variant, draw }] of batch) cache.current.set(seq, { columns: width, style, variant, lines: splitRendered(draw()) });
+      setVersion(value => value + 1);
+    });
+  };
   const blocks = useMemo(() => {
     // A height-only resize can change the banner while cached conversation rows stay valid.
     if (previousBanner.current !== banner) { cache.current.delete(BANNER_SEQ); previousBanner.current = banner; }
@@ -50,7 +66,7 @@ export function useTranscriptBlocks(rows: readonly LedgerRow[], columns: number,
       if (!item) return [];
       const hit = fresh(item.seq, item.variant);
       if (hit) return hit;
-      wanted.current.set(item.seq, { columns: width, style: styleKey, variant: item.variant, draw: item.draw });
+      wanted.current.set(item.seq, { columns: width, style: styleKey, variant: item.variant, draw: item.draw }); request();
       return PLACEHOLDER;
     };
     // After the view closed (outside any render): a row laid out at an earlier width is reused as it is (laying out ~2000 rows again costs
@@ -61,7 +77,7 @@ export function useTranscriptBlocks(rows: readonly LedgerRow[], columns: number,
       const laid = cache.current.get(item.seq);
       return (fresh(item.seq, item.variant) ?? (laid?.variant === item.variant ? laid.lines : null) ?? splitRendered(item.draw())).join('\n');
     }).join('\n');
-    // Search (outside any render): a row not laid out yet is laid out now and cached like the viewport's own rows.
+    // Search, scrolling and copying (outside any render): a row not laid out yet is laid out now and cached like the viewport's own rows.
     const layout = (index: number): readonly string[] => {
       const item = source(index);
       if (!item) return [];
@@ -75,16 +91,6 @@ export function useTranscriptBlocks(rows: readonly LedgerRow[], columns: number,
     void version;
     return Object.freeze({ keys, linesOf, text, layout, isPrompt });
   }, [rows, columns, banner, styleKey, variantOf, version]);
-  useEffect(() => {
-    if (wanted.current.size === 0) return undefined;
-    let cancelled = false;
-    queueMicrotask(() => {
-      if (cancelled) return;
-      for (const [seq, { columns: width, style, variant, draw }] of wanted.current) cache.current.set(seq, { columns: width, style, variant, lines: splitRendered(draw()) });
-      wanted.current.clear();
-      setVersion(value => value + 1);
-    });
-    return () => { cancelled = true; };
-  });
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   return blocks;
 }

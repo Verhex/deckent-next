@@ -62,14 +62,14 @@ export async function* streamTerminalAgentTurn(input: TerminalAgentTurnInput, po
   const local = new AbortController(), signal = input.signal ? AbortSignal.any([input.signal, local.signal]) : local.signal;
   // Preserve engine targets; the renderer derives display targets from message events.
   const queue: Array<{ delta: TurnDelta; usageRound: number | null }> = [], targets = new Map<string, string | null>(), names = new Map<string, string>();
-  let outcome: Outcome | null = null, wake: (() => void) | null = null, roundText = '';
+  let outcome: Outcome | null = null, wake: (() => void) | null = null, roundText = '', turnText = '';
   // Follow measured history and mark at most one compaction per round using the service admission.
   const history: AgentTurnMessage[] = [...input.messages];
   let round = 0, compactedRound = 0;
   const compactionGuard = createAgentCompactionGuard(history);
   const notify = () => { const resume = wake; wake = null; resume?.(); };
   const onEvent = (event: AgentTurnStreamEvent) => {
-    if (event.kind === 'text') roundText += event.text;
+    if (event.kind === 'text') { roundText += event.text; turnText += event.text; }
     if (event.kind === 'tool.started') { roundText = ''; targets.set(event.callId, event.target); names.set(event.callId, event.name); }
     if (event.kind === 'message') { history.push(event.message); if (event.steerId) compactionGuard.steered(event.message); }
     if (event.kind === 'compacted') {
@@ -111,8 +111,10 @@ export async function* streamTerminalAgentTurn(input: TerminalAgentTurnInput, po
     const { result } = settled;
     if (result.turnId !== command.turnId) throw ErrorRegistry.createError('AGENT_TURN_INVALID');
     // The answer came as text events; a replay or a lost tail is completed from the bounded result, never merged when it differs.
-    if (result.answer !== null && result.answer.startsWith(roundText) && result.answer.length > roundText.length) {
-      yield { kind: 'text', text: result.answer.slice(roundText.length) };
+    // A subscription turn's answer is the text of the whole turn, also when its last event was a tool; other answers are the last round's.
+    const shown = turnText && result.answer?.startsWith(turnText) ? turnText : roundText;
+    if (result.answer !== null && result.answer.startsWith(shown) && result.answer.length > shown.length) {
+      yield { kind: 'text', text: result.answer.slice(shown.length) };
     }
     const { notices, steer: lines } = result;
     // Human note projection strips the diagnostic code before the footer is rendered.
