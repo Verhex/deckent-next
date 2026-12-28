@@ -1,0 +1,5 @@
+{
+  "$comment": "Blank rows kept under the opening banner: the launch's late lines (saved conversation, service, setup) fill them, so no drawn row moves.",
+  "schemaVersion": 1,
+  "openingRows": 6
+}

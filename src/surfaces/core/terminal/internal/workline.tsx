@@ -35,7 +35,7 @@ import { useReasoningPreview, type WorklineReasoningLabels } from './workline-re
 import { runScratchWindow, useWorklineScratch, type WorklineScratchLabels, type WorklineScratchPort } from '#surfaces/core/terminal-session/index.js';
 import { askGrantWindow, askSlashWindow, isReasoningChoice, reasoningSpec, reasoningStatus, unknownCommandSpec, useWindowSlot, type SlashPickSpec, type SlashWindowLabels } from '#surfaces/core/terminal-session/index.js';
 import { CLEAR_SCREEN_AND_SCROLLBACK, CLEAR_SCROLLBACK, startupFrame, writeStartup, type WorklineStartup } from '#surfaces/core/terminal-host/index.js';
-import { useTranscriptBlocks } from './workline-transcript.js';
+import { BANNER_KEY, splitRendered, useTranscriptBlocks } from './workline-transcript.js';
 import { useWorklineSettings, type WorklinePanels } from './workline-settings.js';
 import type { ModelPanelChoice, ModelPanelReference } from '#surfaces/core/terminal-panels/index.js';
 import { openTaskAction, type TaskWindowAction } from '#surfaces/core/terminal-work/index.js';
@@ -205,6 +205,7 @@ export interface WorklineProps {
   /** T1 `/copy`: the clipboard request writer of the host (any real TTY); absent = `/copy` says it is unavailable. */ readonly clipboard?: (text: string) => ClipboardResult;
   /** The opening frame drawn as the first block of the full-window conversation (until `/clear`). */
   readonly startup?: WorklineStartup;
+  /** The banner's lines as the launch shell shows them now; drawn until this view laid its own out. */ readonly bannerLines?: readonly string[];
   /** The full-window conversation as text, read once after the view closes so it is left in the terminal's own scrollback. */
   readonly transcriptExit?: { current: (() => string) | null };
   /** T2: ask for terminal focus reports and ring BEL when work finishes or a card waits while the window is unfocused (`terminal.notify`). */
@@ -977,11 +978,8 @@ export function WorklineApp(props: WorklineProps) {
   const renderRow = (row: LedgerRow, exit?: boolean) => { const groupView = groupViewOf(row, exit); return <WorklinePaletteProvider palette={palette}><RenderGlyphsContext.Provider value={glyphs}>
     <HumanTextContext.Provider value={props.knownSecrets}><LedgerEntryRow entry={row.entry} labels={ledgerLabels} spaceBefore={rowSpaceBefore(buffer, row)} {...(groupView ? { groupView } : {})} /></HumanTextContext.Provider></RenderGlyphsContext.Provider></WorklinePaletteProvider>; };
   // The conversation opens with the opening frame (until `/clear`) and the workline's own how-to line (how to cancel and quit), once, at its top.
-  const startup = props.startup, bannerLine = labels.banner, bannerOf = useMemo(() => fullscreenMode ? (columns: number) => {
-    const frame = bannerShown && startup && startup.banner !== 'off' ? startupFrame({ ...startup, clear: false }, palette, columns, size.rows || 24) : '';
-    return `${frame}${renderToString(<Text {...palette.accent}>{bannerLine}</Text>, { columns })}\n`;
-  } : null, [fullscreenMode, bannerShown, startup, palette, bannerLine, size.rows]);
-  const transcript = useTranscriptBlocks(fullscreenMode ? buffer.history : EMPTY_ROWS, size.columns || 80, renderRow, bannerOf, palette, variantOf);
+  const startup = props.startup, bannerLine = labels.banner, bannerOf = useMemo(() => fullscreenMode ? (columns: number) => openingBanner(bannerShown ? startup : undefined, bannerLine, palette, columns, size.rows || 24) : null, [fullscreenMode, bannerShown, startup, palette, bannerLine, size.rows]);
+  const transcript = useTranscriptBlocks(fullscreenMode ? buffer.history : EMPTY_ROWS, size.columns || 80, renderRow, bannerOf, palette, variantOf, props.bannerLines);
   const transcriptExit = props.transcriptExit;
   useLayoutEffect(() => { if (transcriptExit && fullscreenMode) transcriptExit.current = transcript.text; }, [transcriptExit, fullscreenMode, transcript]);
   const statusNode = <StatusStrip target={target} model={pinnedLabels.current.get(sessionId())?.model ?? (configuredLabels === null ? props.model : configuredLabels.model)} provider={pinnedLabels.current.get(sessionId())?.provider ?? (configuredLabels === null ? props.provider : configuredLabels.provider)}
@@ -1049,7 +1047,7 @@ export function WorklineApp(props: WorklineProps) {
   const activityNode = activeLabels && stripItems.length ? <ActiveWorkSummary items={stripItems} labels={activeLabels} /> : fullAccessNode ?? <Text> </Text>;
   const layout = fullscreenMode
     ? <FullscreenWorkline
-      viewport={<WheelContext.Provider value={props.wheel ?? null}><PointerContext.Provider value={pointerSelection}><ChatViewport blocks={transcript} live={liveNode} active={!stripFocused} labels={labels.viewport ?? NEUTRAL_VIEWPORT_LABELS} onSearch={onSearch} onClick={toggleGroup} /></PointerContext.Provider></WheelContext.Provider>}
+      viewport={<WheelContext.Provider value={props.wheel ?? null}><PointerContext.Provider value={pointerSelection}><ChatViewport blocks={transcript} live={liveNode} active={!stripFocused} labels={labels.viewport ?? NEUTRAL_VIEWPORT_LABELS} onSearch={onSearch} onClick={toggleGroup} opening={BANNER_KEY} /></PointerContext.Provider></WheelContext.Provider>}
       above={<>
         {activeLabels ? <ActiveWorkStrip items={stripItems} labels={activeLabels} rows={activeWorkRows(size.rows)} focused={stripFocused} onFocus={focusStrip} onOpen={openActive} collapsed /> : null}
         {windowsNode}{queueNode}</>}
@@ -1093,6 +1091,12 @@ export function WorklineApp(props: WorklineProps) {
   );
 }
 
+/** The full window's first block: the opening frame (until `/clear`) and the workline's how-to line. */
+function openingBanner(startup: WorklineStartup | undefined, line: string, palette: WorklineInkPalette, columns: number, rows: number): string {
+  const frame = startup && startup.banner !== 'off' ? startupFrame({ ...startup, clear: false }, palette, columns, rows) : '';
+  return `${frame}${renderToString(<Text {...palette.accent}>{line}</Text>, { columns })}\n`;
+}
+
 const EMPTY_ROWS: readonly LedgerRow[] = Object.freeze([]);
 const NEUTRAL_ARM_LABELS: DecisionArmLabels = Object.freeze({ arming: '…', ignored: '… ×', typedText: '… × ↵ ↑↓', unchosen: '×' });
 const NEUTRAL_QUEUE_LABELS: QueueLabels = Object.freeze({ service: '…', window: '…', command: '…', withdraw: 'Alt+Up', more: '+{count}', steered: '+', steerFull: '{limit} × {text}',
@@ -1125,13 +1129,16 @@ export interface WorklineRunOptions extends Omit<WorklineProps, 'labels'> {
 /** The workline is the host's view: the host owns start-up, mouse, OSC 52 copy, the alternate screen and the terminal restore (`terminal-host`). */
 export async function runTerminalWorkline(options: WorklineRunOptions): Promise<void> {
   const { palette, stdin, stdout, signal, ascii, startup, shell, theme, ...props } = options;
-  const view = (context: TerminalHostContext, handed?: ReturnType<TerminalShell['take']>) => createElement(WorklineApp, { ...props, themeControl: context.theme, fullscreen: context.fullscreen, ...(context.fullscreen && startup ? { startup } : {}),
-    transcriptExit: context.transcriptExit, ...(handed ? { initialDraft: handed.draft, queuedInputs: handed.queued, armedAt: handed.armedAt } : {}),
+  const view = (context: TerminalHostContext, handed?: ReturnType<TerminalShell['take']>, bannerLines?: readonly string[]) => createElement(WorklineApp, { ...props, themeControl: context.theme, fullscreen: context.fullscreen, ...(context.fullscreen && startup ? { startup } : {}),
+    transcriptExit: context.transcriptExit, ...(bannerLines ? { bannerLines } : {}), ...(handed ? { initialDraft: handed.draft, queuedInputs: handed.queued, armedAt: handed.armedAt } : {}),
     ...(context.wheel ? { wheel: context.wheel } : {}), ...(context.handover ? { handover: context.handover } : {}), ...(context.pointer ? { pointer: context.pointer } : {}), ...(context.copyText ? { copyText: context.copyText } : {}),
     ...(context.clipboard ? { clipboard: context.clipboard } : {}), ...(context.notify ? { notify: context.notify } : {}) });
   // alpha.60 C: the launch shell's host is taken as it is (closed in the shell with Ctrl+D: nothing opens); otherwise the host opens here.
   // The shell's host keeps the palette it draws (TH-A: its theme request and later background answers); passing one here would replace it.
-  if (shell) { if (!shell.host.open()) return; const handed = shell.take(); shell.host.setView(context => view(context, handed)); await shell.host.wait(); }
+  if (shell) { if (!shell.host.open()) return; const handed = shell.take(), screen = stdout ?? process.stdout;
+    // Laid out here, outside any render: the banner the shell shows stays on the screen through the hand-over.
+    const bannerLines = splitRendered(openingBanner(startup, props.labels.banner, shell.host.palette, screen.columns || 80, screen.rows || 24));
+    shell.host.setView(context => view(context, handed, bannerLines)); await shell.host.wait(); }
   else await runTerminalHost({ palette, ...(theme ? { theme } : {}), ...(stdin ? { stdin } : {}), ...(stdout ? { stdout } : {}), ...(signal ? { signal } : {}), ...optionalField('ascii', ascii),
     ...(props.attention ? { attention: true } : {}),
     ...(props.clearScreen !== undefined ? { clearScreen: props.clearScreen } : {}), ...(props.fullscreen !== undefined ? { fullscreen: props.fullscreen } : {}),

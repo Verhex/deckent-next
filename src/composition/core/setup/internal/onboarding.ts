@@ -34,7 +34,7 @@ export async function configuredOnboarding(host: object, setup: Pick<ReturnType<
   };
   const observe = async (answers: Readonly<Record<string, unknown>>, signal?: AbortSignal) => { // alpha.60 B: `signal` (terminal closed) stops further steps; writes nothing
     const before = await snapshotConfiguredConfig(root, options);
-    const observed = await setup.observeSetup(root, { ...options, person: true, answers, ...(signal ? { signal } : {}) }); signal?.throwIfAborted();
+    const observed = await setup.observeSetup(root, { ...options, person: true, answers, finalCheck: false, ...(signal ? { signal } : {}) }); signal?.throwIfAborted();
     const config = await loadConfig(root, { ...options, force: true, heal: false });
     const after = await snapshotConfiguredConfig(root, options);
     if (before.digest !== after.digest || JSON.stringify(before.global) !== JSON.stringify(after.global)) throw ErrorRegistry.createError('CONFIG_CONCURRENT_REVISION_HOLD');
@@ -74,12 +74,13 @@ export async function configuredOnboarding(host: object, setup: Pick<ReturnType<
         pending.push(intent);
       }
     } finally { reader.close(); }
+    signal?.throwIfAborted(); const [permissions, owner, ai, localRun] = await Promise.all([observeSetupPermissions(root, scopeId, options), rights(), execution(), terminal.localRunOffer?.(root, scopeId, options).catch(() => false) ?? false]);
     return { configBasis, plan: planned, observation: observed.observation, answers: values, attached: Boolean((config as { installation?: { sharedRegistrationId?: unknown } }).installation?.sharedRegistrationId), deferred: (await store.list(principal, folder)).map(row => row.stageId),
-      modelUsable, localRun: await terminal.localRunOffer?.(root, scopeId, options).catch(() => false) ?? false, folder, folderFacts: { kind, entries: visible }, scopeId,
+      modelUsable, localRun, folder, folderFacts: { kind, entries: visible }, scopeId,
       connections: work?.connections ?? [], ready: { provider: typeof values['work:kind'] === 'string' ? values['work:kind'] : work?.connection?.provider ?? null, connection: work?.connection?.id ?? null, imageId: selectedImage, fallbackBefore: config.execution?.docker?.imageId ?? null, fallbackAfter: stages.find(row => row.id === 'execution:worker-settings')?.operation ? selectedImage : config.execution?.docker?.imageId ?? selectedImage },
       admittedProviders: work?.providers ?? [],
       hosts: coding?.hosts ?? [], budget: { needed: onboardingNeedsBudget(profiles, scopeId, chat?.reference ?? null, legacyMetered, currentUsd), presetUsd: SCOPE_BUDGET_CHOICES.defaultPresetUsd,
-        presetsUsd: SCOPE_BUDGET_CHOICES.presetsUsd, currentUsd, ...(budgetReason ? { reason: budgetReason } : {}) }, permissions: await observeSetupPermissions(root, scopeId, options), pending, ...await rights(), ...await execution() };
+        presetsUsd: SCOPE_BUDGET_CHOICES.presetsUsd, currentUsd, ...(budgetReason ? { reason: budgetReason } : {}) }, permissions, pending, ...owner, ...ai };
   };
   const baseline = (apply: boolean, expect?: string) => terminal.openOwnerBaselineInstallation!(root, scopeId, { families: OWNER_BASELINE_DEFAULT_FAMILIES, apply, ...(expect ? { expect } : {}) }); // BeUser ZEY-02/D-04: the existing founder card
   const rights = async () => { const view = terminal.openOwnerBaselineInstallation ? await baseline(false).catch(() => null) : null; return view ? { rights: { state: view.status === 'preview' ? 'needed' as const : view.status === 'current' ? 'current' as const : 'unavailable' as const, ...(view.expect ? { digest: view.expect } : {}), rules: view.added.length } } : {}; };

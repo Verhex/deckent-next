@@ -388,3 +388,40 @@ it('local windows bypass pending startup; a real turn still waits and can be can
   release!();
   expect(await gate('hello', new AbortController().signal, () => waiting++)).toBe(true);
 });
+
+it('no drawn row moves or vanishes from the launch shell to the last opening line (every written frame)', async () => {
+  class Tty extends Writable {
+    isTTY = true; rows = 40; columns = 120; chunks: string[] = [];
+    override _write(chunk: Buffer, _encoding: string, done: () => void) { this.chunks.push(chunk.toString('utf8')); done(); }
+  }
+  for (const [columns, rows] of [[120, 40], [90, 24]] as const) for (const model of [null, 'local-openai/chat@1']) {
+    const stdout = Object.assign(new Tty(), { columns, rows }), stdin = Object.assign(new PassThrough(), { isTTY: true, isRaw: false,
+      setRawMode() { return stdin; }, ref() { return stdin; }, unref() { return stdin; } });
+    const controller = new AbortController(), labels = worklineLabels('en', ''), at = `${columns}x${rows} ${model}`;
+    const streams = { stdin: stdin as unknown as NodeJS.ReadStream, stdout: stdout as unknown as NodeJS.WriteStream, signal: controller.signal };
+    const opening = (name: string | null): WorklineStartup => ({ clear: true, banner: 'full', ...terminalStartupLabels('en', { ...facts, model: name }, false) });
+    const shell = await openTerminalShell({ ...streams, palette: plain, startup: opening('reading…'), labels: { composer: labels.composer, prompt: labels.prompt,
+      banner: labels.banner, hint: labels.hint, status: 'STATUS preparing', queued: '{count}', dropped: '{count}' } });
+    await until(() => stdout.chunks.join('').includes('Enter send'), 'shell frame'); await settle(60);
+    const drawn = stdout.chunks.length;
+    let answer!: () => void; const service = new Promise<void>(resolve => { answer = resolve; });
+    const running = runTerminalWorkline({ ...streams, labels, shell, startup: opening(model), palette: plain,
+      context: { installationId: 'i', projectId: 'p', scopeId: 's' }, target: 'STATUS', systemPrompt: 'system', historyMessages: 40, completeTurn: async () => 'unused', errorText: String,
+      opening: { ready: service, wait: 'WAIT', notices: () => service.then(() => [{ level: 'info' as const, text: 'SAVED conversation' }, { level: 'info' as const, text: `SERVICE ${'word '.repeat(30)}` }]) },
+      onboarding: { modelDraft: 'unused', open: async () => null, opening: service.then(() => settle(60)).then(() => ({ total: 0, notice: { level: 'info' as const, text: 'DEFERRED steps' }, show: async () => ({ intent: null, notice: null }) })) } });
+    await settle(120); answer();
+    await until(() => stdout.chunks.join('').includes('DEFERRED steps'), 'last opening line'); await settle(60);
+    const written = stdout.chunks.length; controller.abort(); await running;
+    const screen = new BeuserScreenRenderer({ columns, rows, scrollback: 100 }, 1_000_000), anchors = ['deckent 1.0.0-alpha.9', 'Project deckent-next', '/help · Shift+Tab mode', 'deckent workline.', '╭', 'STATUS', 'Enter send'];
+    const places = () => { const lines = screen.snapshot().text.split('\n'); return anchors.map(anchor => lines.findIndex(line => line.includes(anchor))); };
+    try {
+      await screen.write(Buffer.from(stdout.chunks.slice(0, drawn).join('').replaceAll('\n', '\r\n')));
+      const first = places(); expect(Math.min(...first), at).toBeGreaterThanOrEqual(0);
+      for (const chunk of stdout.chunks.slice(drawn, written)) {
+        await screen.write(Buffer.from(chunk.replaceAll('\n', '\r\n')));
+        if (chunk.includes('\u001b[?2026h') === chunk.includes('\u001b[?2026l')) expect(places(), `${at}\n${screen.snapshot().text}`).toEqual(first);
+      }
+      expect(screen.snapshot().text, at).toMatch(/SAVED[\s\S]*SERVICE[\s\S]*DEFERRED/u);
+    } finally { screen.dispose(); }
+  }
+});

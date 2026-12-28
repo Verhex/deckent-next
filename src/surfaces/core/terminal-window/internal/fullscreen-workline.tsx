@@ -8,6 +8,7 @@ import { MainScreenContext, type CardCopy } from './card-copy.js';
 import { laidOutBlocks, promptJump, scrollViewport, searchViewport, viewportLines, viewportStart, type SearchableBlocks, type ViewportAnchor } from './viewport.js';
 import type { PointerEvent, PointerSource, WheelSource } from './mouse.js';
 import { highlightCells, lineRange, selectedText, type SelectionPoint } from './selection.js';
+import OPENING from './opening-layout.json' with { type: 'json' };
 
 /**
  * Full-window Workline (TERMINAL-SABIT-DUZEN, owner 2026-10-18; the Claude Code fullscreen renderer's model): the view owns the alternate
@@ -59,6 +60,13 @@ function AboveSlot({ children }: { readonly children: ReactNode }) {
   </>;
 }
 
+/** The launch shell's conversation area: the opening banner over the rows `ChatViewport` keeps for the late opening lines (the blank rows go first on
+ * a short terminal). */
+export function OpeningViewport({ children }: { readonly children: ReactNode }) {
+  return <Box flexDirection="column" flexGrow={1} flexShrink={1} minHeight={1} overflow="hidden" justifyContent="flex-end">
+    <Box flexDirection="column" flexShrink={0}>{children}</Box><Box height={OPENING.openingRows} flexShrink={1} /></Box>;
+}
+
 /** A decision that holds the keyboard takes the bar's place (Claude Code style): the composer stays mounted, so its draft returns with it. */
 function BarSlot({ children }: { readonly children: ReactNode }) {
   const deciding = useDeciding();
@@ -103,10 +111,11 @@ const WHEEL_LINES = 3;
  * view, Ctrl+Home goes to the first line, Ctrl+End returns to the newest line and follows again (the Claude Code fullscreen keys). While
  * scrolled back the view stays put as lines arrive and the last row says how many lines are below. `active`: the composer owns the keyboard
  * (a focused window keeps its own PgUp/PgDn). `onClick`: a plain left click (press and release on the same cell) on a drawn line names that
- * line's block (alpha.59 L6: a click on a read group's row shows or hides its calls); a drag stays a selection.
+ * line's block (alpha.59 L6: a click on a read group's row shows or hides its calls); a drag stays a selection. `opening`: the banner block's
+ * key; the first lines after it fill the blank rows kept under it instead of pushing it up.
  */
-export function ChatViewport({ blocks, live, active, labels, onSearch, onClick }: { readonly blocks: SearchableBlocks; readonly live?: ReactNode; readonly active: boolean;
-  readonly labels: ChatViewportLabels; readonly onSearch?: (open: boolean) => void; readonly onClick?: (key: string) => void }) {
+export function ChatViewport({ blocks, live, active, labels, onSearch, onClick, opening }: { readonly blocks: SearchableBlocks; readonly live?: ReactNode; readonly active: boolean;
+  readonly labels: ChatViewportLabels; readonly onSearch?: (open: boolean) => void; readonly onClick?: (key: string) => void; readonly opening?: string }) {
   const palette = useWorklinePalette(), size = useTerminalSize();
   const ref = useRef<DOMElement | null>(null), metrics = useBoxMetrics(ref), innerRef = useRef<DOMElement | null>(null), inner = useBoxMetrics(innerRef);
   const height = Math.max(1, metrics.height || Math.floor((size.rows || 24) / 2));
@@ -179,11 +188,12 @@ export function ChatViewport({ blocks, live, active, labels, onSearch, onClick }
     else if (anchored.current && key.home) move((current, _from, view) => viewportStart(current, view));
   }, { isActive: active && owner.composing });
   const { lines, at, below } = viewportLines(blocks, anchor, height), fresh = anchor ? Math.max(0, blocks.keys.length - seen.current) : 0;
+  const banner = anchor ? 0 : at.filter(place => place.key === opening).length, kept = banner ? banner + OPENING.openingRows : 0;
   // Where the drawn lines are: the inner column is bottom-aligned (and clipped at the top while following), so its measured top is the offset.
   drawn.current = { top: metrics.top + inner.top, at, lines };
   const shown = selection && blocks.keys.includes(selection.anchor.key) && blocks.keys.includes(selection.focus.key) ? selection : null;
   return <Box ref={ref} flexDirection="column" flexGrow={1} flexShrink={1} minHeight={1} overflow="hidden" justifyContent="flex-end">
-    <Box ref={innerRef} flexDirection="column" flexShrink={0}>
+    <Box ref={innerRef} flexDirection="column" flexShrink={0} minHeight={metrics.height ? Math.min(kept, metrics.height) : kept}>
       {lines.map((line, index) => {
         const range = shown ? lineRange(blocks, shown.anchor, shown.focus, at[index]!.key, at[index]!.line) : null, text = line === '' ? ' ' : line;
         return <Text key={index} wrap="truncate">{range ? highlightCells(text, range.start, range.end, palette.selection) : text}</Text>;

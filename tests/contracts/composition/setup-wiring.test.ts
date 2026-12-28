@@ -57,6 +57,13 @@ describe.skipIf(process.platform !== 'linux')('I-S3 deckent init: unattended --y
     expect(await configuredSetup({}).inspectCodingRepository(f.root, { env: { ...f.env, PATH: f.empty } }))
       .toMatchObject({ state: 'skipped', reason: { code: 'setup.coding.noCommitsInfo' } });
     expect(view.folderFacts.kind).toBe('coding');
+    // Opening setup never measures doctor: its one stage belongs to the install phase, so the onboarding plan is the same with and without it.
+    expect(view.observation.check).toEqual({ state: 'not-run' });
+    const setup = configuredSetup(host), plans = await Promise.all([{}, { finalCheck: false as const }].map(async check => {
+      const observed = await setup.observeSetup(f.root, { env: { ...f.env, PATH: f.empty }, person: true, ...check });
+      return { check: observed.observation.check.state, digest: planSetup(observed.observation, { schemaVersion: 2, values: {} }, observed.registry, { phase: 'onboarding' }).planDigest };
+    }));
+    expect(plans[0]!.check).not.toBe('not-run'); expect(plans[1]!.check).toBe('not-run'); expect(plans[1]!.digest).toBe(plans[0]!.digest);
     expect(view.hosts.every(row => row.cli !== 'found')).toBe(true);
     expect(view.plan.stages.find(row => row.id === 'coding:first-commit')).toMatchObject({ state: 'ready' });
     expect(view.plan.stages.find(row => row.id === 'work:kind')).toMatchObject({ state: 'needs-answer' });
