@@ -528,6 +528,29 @@ it('a constant stream of one Run\'s changes, or of Runs the list lacks, keeps th
   expect(h.feeds.length).toBeGreaterThan(1); expect(usable).toBeGreaterThan(20); await h.end();
 });
 
+it('a view just read that would draw another row renews it at the same revision: a held pool, a pending cancel, a new diagnosis; the same or an older view does not', async () => {
+  const h = liveRuns([RUNNING, HELD], 60), base = h.state[RUNNING]!; await until(() => h.feeds.length === 1 && h.row(1).actions.includes('resume'), 'rows'); h.reads.length = 0;
+  const text = () => (h.row(0) as unknown as { spans: { text: string }[] }).spans.map(item => item.text).join('');
+  const told = async (over: object, shows: (row: string) => boolean) => {
+    h.state[RUNNING] = { ...base, ...over } as RunView; h.feeds[0]!.compare([h.state[RUNNING]!, h.state[HELD]!]);
+    expect(h.row(0)).toMatchObject({ actions: [], refreshing: 'refreshing…' }); expect(h.row(1).refreshing).toBeUndefined();
+    await until(() => !h.row(0).refreshing, 'read again'); expect(shows(text()), text()).toBe(true);
+    h.feeds[0]!.compare([h.state[RUNNING]!, h.state[HELD]!]); expect(h.row(0).refreshing).toBeUndefined();
+  };
+  const pool = { poolId: 'p1', waiting: [{ taskId: 'task-id', reason: { code: 'pool-held', poolId: 'p1' } }] };
+  await told({ pool }, row => row.includes('p1')); await told({}, row => !row.includes('p1')); await told({ cancellationRequested: true }, row => row !== '');
+  await told({ progression: { state: 'unknown' } }, row => row.includes('service diagnosis')); expect(h.reads).toEqual(Array(4).fill(RUNNING)); expect(h.feeds).toHaveLength(1);
+  h.feeds[0]!.compare([{ ...base, revision: 6, pool } as unknown as RunView, h.state[HELD]!]); expect(h.row(0).refreshing).toBeUndefined(); await h.end();
+});
+
+it('a view that comes while its row is being read is not lost: the row stays marked and is read once more', async () => {
+  const h = liveRuns([RUNNING, HELD], 60), pool = { poolId: 'p1', waiting: [{ taskId: 'task-id', reason: { code: 'pool-held', poolId: 'p1' } }] };
+  await until(() => h.reads.length === 1, 'first read'); h.state[RUNNING] = { ...h.state[RUNNING]!, pool } as unknown as RunView; h.feeds[0]!.compare([h.state[RUNNING]!, h.state[HELD]!]);
+  let clean = 0; const text = () => (h.row(0) as unknown as { spans: { text: string }[] }).spans.map(item => item.text).join('');
+  for (let beat = 0; beat < 60; beat++) { await settle(5); if (!h.row(0).refreshing && text().includes('[') && !text().includes('p1')) clean++; }
+  expect(clean).toBe(0); expect(text()).toContain('p1'); expect(h.reads.filter(id => id === RUNNING)).toHaveLength(2); await h.end();
+});
+
 it('a gap in the events marks every open row until the list is read again', async () => {
   const h = liveRuns([RUNNING, HELD], 20); await until(() => h.feeds.length === 1 && h.row(1).actions.includes('resume'), 'rows');
   h.feeds[0]!.renew(); expect(h.row(0).refreshing).toBeDefined(); expect(h.row(1).refreshing).toBeDefined();

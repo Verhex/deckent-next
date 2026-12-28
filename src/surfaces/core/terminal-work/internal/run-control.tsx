@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { useState } from 'react';
 import type { RunView } from '#engine/index.js';
 import { ErrorRegistry, shortId, t, type Locale } from '#platform/index.js';
@@ -47,6 +48,7 @@ export interface RunAnswerLabels {
 /** A row key of the Runs window: the three Y1 controls, the answer to a worker's question and a person's accept of an unconfirmed worker check. */
 type RunRowAction = RunControlAction | 'answer' | 'accept';
 type RunsWindowRow = Readonly<{ runId: string; spans: readonly Span[]; actions: readonly RunRowAction[]; note?: string;
+  /** The attempt whose check waits has no patch to show. */ patchless?: true;
   /** A row from the reading before, drawn while its Run is read again: the word that says so. It offers no key. */ refreshing?: string }>;
 export type RunsWindowPresentation = Readonly<{ kind: 'runs-window'; title: string; feed: RowFeed<RunsWindowRow>; status: string;
   empty: string; selected: number; detailHint?: string; locale?: Locale | undefined }>;
@@ -189,17 +191,22 @@ export async function runRunsControl(panel: WorklinePanel, execution: LocalExecu
   errorText: (error: unknown) => string, reason: () => string | undefined, selection: { current: string | null } = { current: null }): Promise<string> {
   const words = work.runControl!, jobs = work.jobs!, title = work.live!.runsTitle, results: string[] = [];
   const answerable = Boolean(ledger.answerTask && work.runAnswer && words.keyAnswer), acceptable = Boolean(ledger.acceptTask && ledger.inspectTaskPatch && work.runAccept && words.keyAccept);
+  /** Everything a row shows of a Run, and its keys: the window compares a newer view by drawing it here too. */
+  const paint = (run: ObservedRun, noPatch?: boolean): RunsWindowRow => {
+    const task = acceptable ? uncheckedTask(run) : undefined, patchless = task !== undefined && noPatch === true;
+    const note = run.state.kind === 'parked' && run.state.reason === 'worker-approval-expired' ? run.state.operatorHold ? t('approval.restart.held', {}, jobs.locale)
+      : restartWaitText(run.workerApprovalWaits?.find(w => w.status === 'awaiting-decision'), jobs.locale, true) : patchless ? fillTemplate(work.runAccept!.noPatch, { attempt: task!.resultBrief?.attemptId ?? '-' }) : undefined;
+    return { runId: run.runId, ...(patchless ? { patchless } : {}), actions: [...runControlActions(run), ...(answerable && openTaskQuestion(run) ? ['answer' as const] : []), ...(task && !patchless ? ['accept' as const] : [])], ...(note === undefined ? {} : { note }),
+      spans: [span(runTitle(run, jobs), { bold: true }), span(` [${runStateText(run, jobs)}]`, { role: run.cancellationRequested ? 'warning' : 'accent' }),
+        ...runProgressionLines(run, run.progression, jobs.locale).slice(0, 1).map(text => span(` · ${text}`)), span(` · ${shortId(run.runId)}`, { role: 'muted' })] };
+  };
   const rowOf = async (runId: string, run: ObservedRun | null): Promise<RunsWindowRow> => {
     if (!run) return { runId, actions: [], spans: readingRow(runId, work.unavailable) };
     // Owner 266: an unconfirmed check whose attempt has no retained patch to show (the same read's typed PATCH_UNAVAILABLE) offers no `k`; the row
     // says why and names the next steps. Any other read failure keeps `k`, whose card surfaces it as before.
     const task = acceptable ? uncheckedTask(run) : undefined;
     const patchless = task && await ledger.inspectTaskPatch!(run.runId, task.id).then(() => false, (error: unknown) => (error as { code?: unknown } | null)?.code === 'PATCH_UNAVAILABLE');
-    const note = run.state.kind === 'parked' && run.state.reason === 'worker-approval-expired' ? run.state.operatorHold ? t('approval.restart.held', {}, jobs.locale)
-      : restartWaitText(run.workerApprovalWaits?.find(w => w.status === 'awaiting-decision'), jobs.locale, true) : patchless ? fillTemplate(work.runAccept!.noPatch, { attempt: task!.resultBrief?.attemptId ?? '-' }) : undefined;
-    return { runId, actions: [...runControlActions(run), ...(answerable && openTaskQuestion(run) ? ['answer' as const] : []), ...(task && !patchless ? ['accept' as const] : [])], ...(note === undefined ? {} : { note }),
-      spans: [span(runTitle(run, jobs), { bold: true }), span(` [${runStateText(run, jobs)}]`, { role: run.cancellationRequested ? 'warning' : 'accent' }),
-        ...runProgressionLines(run, run.progression, jobs.locale).slice(0, 1).map(text => span(` · ${text}`)), span(` · ${shortId(run.runId)}`, { role: 'muted' })] };
+    return paint(run, patchless);
   };
   // The rows this open window has shown. A refresh draws them, marked and without their keys, until each Run is read again; a finished Run's row is
   // final, and the ids it is listed by are the Runs this person may inspect under the policy of now.
@@ -219,7 +226,7 @@ export async function runRunsControl(panel: WorklinePanel, execution: LocalExecu
     const choice = await pickRunRow<RunsWindowRow>(panel, execution, ledger, ids, { order, again: shown, pending: runId => {
       const row = drawn.get(runId);
       return !row ? { runId, actions: [], spans: readingRow(runId, reading) } : !again.has(runId) ? row : stale(row);
-    }, stale, row: rowOf, read: (runId, run, row) => {
+    }, stale, row: rowOf, differs: (run, row) => !isDeepStrictEqual(paint(run, row.patchless), row), read: (runId, run, row) => {
       shown = true; drawn.set(runId, row); if (run?.state.kind === 'terminal' && !unfinished.has(runId)) final.add(runId); else final.delete(runId);
     } }, feed => ({ kind: 'runs-window', title, feed, status, empty: work.live!.empty, selected, detailHint: t('run.progression.openDetail', {}, jobs.locale), locale: jobs.locale }), choices);
     if (choice === null || choice === 'close' || execution.signal.aborted) break;
