@@ -99,8 +99,8 @@ function journeyTurns() {
     { when: 'JOURNEY-A', textFrom: BRAIN, calls: [notes('first line', 'person line', 'second line')], answer: report },
     { when: 'JOURNEY-C', textFrom: BRAIN, delayMs: 10_000, calls: [notes('first line', 'person line', 'third line')], answer: report },
     { when: 'JOURNEY-D', textFrom: BRAIN, calls: [notes('first line', 'person line', 'agent line')], answer: report },
-    // D1 (owner 245, 245a): project C has a worker path (its registry), so the chat offers no write tool; the request goes to propose_work and the
-    // chat drafts the plan in the same turn (shared Claude sign-in). A project without a worker path keeps the chat's edit card (native-chat-join).
+    // Project C has a worker path (its registry): here the model hands the request to workers with propose_work and drafts the plan in the same turn
+    // (shared Claude sign-in). A small change the model makes itself (owner 379) is mcp-trust-pty-process and native-chat-join.
     { when: 'JOURNEY-HELLO', calls: [{ name: 'propose_work', arguments: { request: 'JOURNEY-HELLO write hello into hello.txt' } }], planFrom: BRAIN },
     // J5 chat turns answer with their own words (a repainted earlier answer never satisfies a later wait), ending in '.': a trailing character
     // that starts a known secret (the random bridge token) is shown masked, so a wait never ends on a letter.

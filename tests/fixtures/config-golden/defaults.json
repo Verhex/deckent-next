@@ -343,6 +343,7 @@
       "schemaVersion": 1
     },
     "clearOnStart": true,
+    "directWork": true,
     "layout": "fullscreen",
     "maxTrackedRuns": 128,
     "notify": "bell",

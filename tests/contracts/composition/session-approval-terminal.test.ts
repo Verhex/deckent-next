@@ -1,5 +1,6 @@
 import { decisionArmLabels } from '#surfaces/core/cli-human/index.js';
 import { createTerminalRuntimeClient, terminalRuntimePeer } from '../support/terminal-runtime-client.js';
+import { createHash } from 'node:crypto';
 import { appendFileSync } from 'node:fs';
 import { hostname, tmpdir, userInfo } from 'node:os';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
@@ -71,10 +72,12 @@ async function fixture(locale: Locale, settings: { fullAccess?: boolean; path?: 
   // U9C: the agent turn calls the feature entry (SIWC limit continuation); the fixture answers there.
   vi.spyOn(modelInvocation, 'invokePeerConfiguredFeatureModel').mockImplementation(async () => {
     invocation++;
-    const tool = invocation % 2 === 1;
+    const tool = invocation % 2 === 1, rel = (settings.path ?? './src/a.ts').replace(/^\.\//u, '');
+    // A model that read the file: an existing one is replaced by its version.
+    const old = await readFile(join(project, rel)).catch(() => null), version = old && adapters.workspaceFileToken(rel, createHash('sha256').update(old).digest('hex'));
     return { receipt: { outcome: { state: 'responded' } }, response: { native: { choices: [{ finish_reason: tool ? 'tool_calls' : 'stop', message: {
       role: 'assistant', content: tool ? '' : `Done ${invocation / 2}.`, ...(tool ? { tool_calls: [{ id: `call-${invocation}`, type: 'function', function: {
-        name: 'write_file', arguments: JSON.stringify({ path: settings.path ?? './src/a.ts', content: `value-${invocation}\n` }) } }] } : {}) } }] } } } as never;
+        name: 'write_file', arguments: JSON.stringify({ path: settings.path ?? './src/a.ts', content: `value-${invocation}\n`, ...(version ? { version } : {}) }) } }] } : {}) } }] } } } as never;
   });
   const controller = new AbortController(), host = createRuntimeChatTurnHost({} as never, controller.signal, undefined, undefined, () => []);
   const witness = await terminalRuntimePeer(createTerminalRuntimeClient(project, { env }));

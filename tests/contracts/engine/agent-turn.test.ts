@@ -3,9 +3,9 @@ import { readFileSync as readFixture } from 'node:fs';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import { agentToolResult, AGENT_TURN_NO_PROGRESS_NOTE, agentTurnNoProgressNote, AGENT_TURN_REPLY_LANGUAGES, AGENT_TURN_SYSTEM_PROMPT_VERSION, agentCompactionInstruction, agentCompactionSummarySchema, agentCompactionTranscript, parseAgentCompactionSummary, planAgentCompaction, renderAgentCompaction, runAgentTurn,
-  renderAgentTurnSystemPrompt, type AgentRoundOutcome, type AgentTurnPorts } from '#engine/index.js';
+  renderAgentTurnSystemPrompt, AI_PROPOSAL_TOOL_SPECS, aiProposalToolSpecs, type AgentRoundOutcome, type AgentTurnPorts } from '#engine/index.js';
 import { PACKAGE_VERSION, resolveProductLayout } from '#platform/index.js';
-import type { AgentToolSpec, AgentTurnEvent, AgentTurnMessage } from '#domain/index.js';
+import { agentCompactionTail, messageWithoutFileTokens, type AgentToolSpec, type AgentTurnEvent, type AgentTurnMessage } from '#domain/index.js';
 
 const readFile: AgentToolSpec = { name: 'read_file', version: 1, toolClass: 'read', description: 'Read a file.',
   inputSchema: { type: 'object', required: ['path'], properties: { path: { type: 'string' }, startLine: { type: 'integer' } } } };
@@ -494,6 +494,29 @@ it('never counts a denied call, a round with text, or a cancelled turn as no pro
   expect(stopped.events.some(event => event.kind === 'message' && event.message.role === 'user')).toBe(false);
 });
 
+it('REV-376: no file token outlives the read that showed the file: not in the summary input, the summary, the excerpt or the kept tail', () => {
+  const read = 'fv1-0123456789abcdef', wrote = 'fv1-fedcba9876543210', old = call('w0', 'write_file', { path: 'a', content: 'x', version: read });
+  const older: AgentTurnMessage[] = [{ role: 'user', content: 'go' }, { role: 'assistant', content: `it is ${read}`, toolCalls: [call('r', 'read_file', { path: 'a', note: read })] },
+    { role: 'tool', toolCallId: 'r', name: 'read_file', content: `meta version=${read}\n1\tx` }];
+  const tail: AgentTurnMessage[] = [{ role: 'assistant', content: read, toolCalls: [old] }, { role: 'tool', toolCallId: 'w0', name: 'write_file', content: `wrote a (version=${wrote})` },
+    { role: 'assistant', content: `now ${wrote}`, toolCalls: [] }];
+  expect(agentCompactionTranscript(older, 1_000_000)).not.toContain('fv1-');
+  const plan = { system: null, older, request: [], tail };
+  for (const summary of [null, { objective: read, findings: [read], decisions: [], unresolved: [], nextActions: [`write a with ${read}`], inspectedAreas: [] }]) expect(renderAgentCompaction(plan, summary).content).not.toContain('fv1-');
+  const kept = agentCompactionTail(tail); expect(JSON.stringify(kept)).not.toContain(read); expect(kept[1]).toBe(tail[1]); expect(kept[2]).toBe(tail[2]);
+  const continued = (thought: string): AgentTurnMessage => ({ role: 'assistant', content: 'a', toolCalls: [], continuation: { schemaVersion: 1, scopeId: 's', profileDigest: 'a'.repeat(64),
+    reference: { providerId: 'p', providerVersion: 1, modelId: 'm', modelVersion: 1 }, native: { reasoning_content: thought } } });
+  expect(messageWithoutFileTokens(continued(`use ${read}`))).toEqual({ role: 'assistant', content: 'a', toolCalls: [] }); const plain = continued('x'); expect(messageWithoutFileTokens(plain)).toBe(plain);
+});
+
+it('REV-376: a history result the model gets marked (hidden characters) names no file token; an unchanged one keeps it', async () => {
+  const token = 'fv1-0123456789abcdef', sent: string[] = [];
+  for (const text of ['x', 'a\u200Bb']) await runAgentTurn({ messages: [...user, { role: 'assistant', content: '', toolCalls: [call('r', 'read_file', { path: 'a' })] },
+    { role: 'tool', toolCallId: 'r', name: 'read_file', content: `version=${token}\n${text}` }, ...user], tools, signal: new AbortController().signal, emit: () => undefined },
+  ports([messages => { sent.push(messages.find(message => message.role === 'tool')!.content); return answer('ok'); }]).value);
+  expect(sent[0]).toContain(token); expect(sent[1]).toContain('hidden-unicode'); expect(sent[1]).not.toContain(token);
+});
+
 // COMPOSITION-BUDGET-2: both ends of the summary call's protocol live with the compaction contract (moved from the runtime agent turn).
 it('writes the summary input newest-first within its byte bound and reads the summary object out of a fenced answer', () => {
   const older: AgentTurnMessage[] = [{ role: 'user', content: 'first question' },
@@ -810,6 +833,35 @@ it('tells the model its per-answer output limit and how to write large content i
     + ' Your next and last message is then that first line copied exactly, one line break, and the one BrainDraft JSON object the result describes. Write nothing'
     + ' before or after it (no summary, no note that a plan was requested) and call no other tool; deckent checks that message and shows the person the plan card from it.');
   expect(inTurn(kept.slice(0, 2)).join('\n')).toBe(worker(kept.slice(0, 2), true).join('\n'));
+});
+
+it('v17 (owner 379): beside a worker registry the model makes a small change itself, proposes large work, and never sends the person to a command', () => {
+  const layout = resolveProductLayout({ projectRoot: '/p', root: '/p/.deckent/live-data' });
+  const model = { providerId: 'local', providerVersion: 1, modelId: 'chat', modelVersion: 1, nativeId: 'native' };
+  const all: [string, AgentToolSpec['toolClass']][] = [['read_file', 'read'], ['edit_file', 'edit'], ['write_file', 'edit'], ['run_shell', 'shell'], ['scratch_write', 'edit'], ['mcp__erp__read', 'mcp'], ['propose_work', 'read']];
+  const render = (names: [string, AgentToolSpec['toolClass']][], extra: Record<string, unknown> = {}, refused: string[] = []) => renderAgentTurnSystemPrompt({ projectRoot: '/p', layout, model, language: 'tr',
+    tools: names.map(([name, toolClass]) => ({ name, version: 1, toolClass, description: name, inputSchema: { type: 'object', required: [], properties: {} } })), directWork: true,
+    session: { schemaVersion: 2, deckent: 'v', scopeId: 's', sessionId: null, mode: null, thinking: 'on', model: { nativeId: 'n', providerId: 'p', modelId: 'm', capabilities: [] }, sessionState: false, surfaces: [], rules: [],
+      tools: names.map(([name]) => ({ name, effects: [{ cell: 'read' as const, effect: refused.includes(name) ? 'refused' as const : 'asks' as const }] })) }, ...extra }).split('\n');
+  const section = (lines: string[]) => lines.slice(lines.indexOf('Changes in this session:') + 1, lines.indexOf('Working style:') - 1);
+  const lines = render(all), [direct, propose, command] = section(lines);
+  expect(lines[0]).toBe('[Deckent runtime instructions v17]'); expect(section(lines)).toHaveLength(3);
+  expect(direct).toContain('do it yourself in this turn'); expect(direct).toContain('edit_file, write_file, run_shell, mcp__erp__read'); expect(direct).not.toContain('scratch_write');
+  expect(propose).toMatch(/many files.*long.*parallel.*propose_work/u); expect(command).toMatch(/Never tell the person to type \/do/u);
+  // No line of v17 offers /do as the way to get work done.
+  expect(lines.filter(line => line.includes('/do') && !line.startsWith('- Active work:'))).toEqual([command]);
+  // Native agent CLI and same-turn planning: the CLI's own tools stay named as off, and the plan is still written in the turn, without "call it for any change".
+  const native = render(all, { bridgedCli: true, planInTurn: { challengePrefix: 'DECKENT-PLAN-CHALLENGE/1 ' } });
+  expect(native[0]).toBe('[Deckent runtime instructions v17]'); expect(section(native)[0]).toContain('own built-in tools are off');
+  expect(section(native).at(-1)).toMatch(/^- When the result of propose_work begins with the line DECKENT-PLAN-CHALLENGE\/1 <value>/u);
+  // A tool policy refuses everywhere is not named; with no usable change tool the work tool takes every change; with neither, the model says so.
+  expect(section(render(all, {}, ['run_shell', 'mcp__erp__read']))[0]).toContain(': edit_file, write_file. ');
+  expect(section(render([['read_file', 'read'], ['propose_work', 'read']]))[0]).toContain('go to a worker: call propose_work');
+  expect(section(render([['read_file', 'read']]))[0]).toContain('No tool that changes project files');
+  // The work tool's own description follows the same rule; the closed setting keeps v3 byte for byte.
+  expect(aiProposalToolSpecs(false)).toEqual(AI_PROPOSAL_TOOL_SPECS);
+  const work = aiProposalToolSpecs(true)[0]!; expect(work).toMatchObject({ name: 'propose_work', version: 4 }); expect(work.description).toMatch(/small, clear change is made directly/u);
+  expect(work.description).not.toContain('/do'); expect(aiProposalToolSpecs(true).slice(1)).toEqual(AI_PROPOSAL_TOOL_SPECS.slice(1));
 });
 
 it('keeps the text streamed before a cancellation in the history, ending with the cancelled-mid-answer line', async () => {

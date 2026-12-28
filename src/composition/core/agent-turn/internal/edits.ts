@@ -1,12 +1,14 @@
 import type { LocalRefusal } from './refusal-audit.js';
 import { effectToolError, isRefusedEffect } from './effect-error.js';
-import { agentToolResult } from '#engine/index.js';
+import { agentToolResult, projectModelIngressField } from '#engine/index.js';
 import { openConfiguredLedger } from '#composition/core/scoped-request/index.js';
 import { PRINCIPAL_EFFECT_PRODUCER, EffectError, type AgentToolOutcome, type EffectProducer, type EffectCommand } from '#domain/index.js';
 import { EffectApplication, OperationPolicyAuthorization, SessionAuthenticationError, type SessionVerifier, type SessionAuthority, agentToolArgumentsDigest, type EffectApprovalGate } from '#engine/index.js';
-import { SystemTrustedClock, prepareProductDirectory, t, type Locale } from '#platform/index.js';
-import { agentFileEffectCommandId, createLocalPeerSession, type LocalPeerIdentity, type WorkspaceEditArea, type WorkspaceEditPlan } from '#adapters/index.js';
+import { getConfigKnownSecrets, SystemTrustedClock, prepareProductDirectory, t, type Locale } from '#platform/index.js';
+import { agentFileEffectCommandId, createLocalPeerSession, type LocalPeerIdentity, shownChange, type WorkspaceEditArea, type WorkspaceEditPlan, workspaceFileToken, workspaceFileTokenRefusal } from '#adapters/index.js';
 import type { loadPeerInvocationContext } from '#composition/core/model-invocation/index.js';
+/** Bounds of the change shown after an edit: inside the terminal's live output tail (2 048 characters), the last line's count included. */
+const CHANGE_VIEW = Object.freeze({ lines: 40, lineChars: 300, chars: 1_900 });
 /**
  * Agent file edits of one turn in one area (T-L4 slice 2; SCR-A: the project, or the conversation's scratch area): the plan (version +
  * diff) is computed before authority is asked and reused for the write, so the owner approves exactly the diff that is written; the
@@ -18,20 +20,30 @@ import type { loadPeerInvocationContext } from '#composition/core/model-invocati
 export function createAgentFileEdits(input: { readonly area: WorkspaceEditArea; readonly peer?: LocalPeerIdentity; readonly sessions?: () => Promise<SessionVerifier & SessionAuthority>;
   readonly context: Awaited<ReturnType<typeof loadPeerInvocationContext>>; readonly producer?: EffectProducer; readonly scopeId: string; readonly turnId: string;
   /** MODES-3: the area's paths that decide authority (the installation's configuration file): a write there asks in every mode. */
-  readonly authority?: (rel: string) => boolean; readonly selfSource?: (rel: string) => boolean;
+  readonly authority?: (rel: string) => boolean; readonly selfSource?: (rel: string) => boolean; /** Files a trusted MCP server starts: on the approval floor. */ readonly launched?: (rel: string) => boolean;
+  /** REV-376 P1: a whole-file write of an existing file must name the token of its current content. */
+  readonly tokens?: boolean;
   /** The person's language for the card preview's count line (F2-10); the model-facing tool result stays the protocol's English. */ readonly locale?: Locale }) {
   const { area, context, scopeId, turnId } = input, descriptor = area.operation;
   const plans = new Map<string, WorkspaceEditPlan>();
   const key = (tool: string, args: Record<string, unknown>) => agentToolArgumentsDigest(tool, args);
   const plan = async (tool: string, args: Record<string, unknown>, observe?: (refusal: LocalRefusal) => void) => {
     const planned = await area.plan(tool, args);
+    const unnamed = input.tokens && planned.ok && tool === 'write_file' ? workspaceFileTokenRefusal(planned.rel, planned.beforeVersion, args['version']) : null;
+    if (unnamed) { plans.delete(key(tool, args)); return agentToolResult({ ok: false as const, error: unnamed }, 'ordinary'); }
     if (planned.ok) { plans.set(key(tool, args), planned); return planned; }
     plans.delete(key(tool, args));
     if (['protected-state', 'denied', 'outside-workspace', 'parent-path-denied', 'parent-path-outside-workspace', 'parent-is-link', 'is-link', 'hard-linked'].includes(planned.error))
       observe?.({ basis: 'workspace-edit-guard', reason: planned.error, role: tool === 'scratch_write' ? 'session-scratch' : 'workspace-path',
         operationClass: 'write', operation: descriptor.operation });
     if (planned.error === 'protected-state') return agentToolResult({ ...planned, error: 'denied: ' + t('agent.edit.stateRefused', undefined, input.locale ?? 'en') }, planned);
+    // Only a folder that is itself a protected place is not made with its file (`.vscode/`, `.github/`): the card would not show it as one.
+    if (planned.error === 'parent-not-found' && tool === 'write_file') return agentToolResult({ ...planned, error: 'parent-not-found: the folder does not exist and is a protected place; nothing was written. Create the folder first (mkdir asks the person) or ask the person to create it, then retry' }, planned);
     return planned;
+  };
+  const heading = (planned: Extract<WorkspaceEditPlan, { ok: true }>) => {
+    const folders = planned.folders?.length ? `${t('agent.edit.createsFolders', { folders: planned.folders.map(folder => `${area.shown(folder)}/`).join(', ') }, input.locale ?? 'en')}\n` : '';
+    return `${t('agent.edit.previewCounts', { added: planned.added, removed: planned.removed }, input.locale ?? 'en')}\n${folders}`;
   };
   return {
     /** The area's Core operation (one side of the call's decision). */
@@ -41,7 +53,7 @@ export function createAgentFileEdits(input: { readonly area: WorkspaceEditArea; 
     /** True when the planned call writes a path of the approval floor (prepare plans before authorize, on the resolved path). */
     floored(tool: string, args: Record<string, unknown>): boolean {
       const planned = plans.get(key(tool, args));
-      return planned?.ok === true && area.floored(planned.rel);
+      return planned?.ok === true && (area.floored(planned.rel) || input.launched?.(planned.rel) === true);
     },
     /** F1 (B5): the folders the planned call creates (what the card and the audit name); empty when none. */
     folders(tool: string, args: Record<string, unknown>): readonly string[] { const planned = plans.get(key(tool, args)); return planned?.ok ? planned.folders ?? [] : []; },
@@ -55,8 +67,17 @@ export function createAgentFileEdits(input: { readonly area: WorkspaceEditArea; 
     preview(tool: string, args: Record<string, unknown>): string | undefined {
       const planned = plans.get(key(tool, args));
       if (!planned?.ok) return undefined;
-      const folders = planned.folders?.length ? `${t('agent.edit.createsFolders', { folders: planned.folders.map(folder => `${area.shown(folder)}/`).join(', ') }, input.locale ?? 'en')}\n` : '';
-      return `${t('agent.edit.previewCounts', { added: planned.added, removed: planned.removed }, input.locale ?? 'en')}\n${folders}${planned.preview}`;
+      return heading(planned) + planned.preview;
+    },
+    /** Owner 379: the applied change for the person's screen — the card preview, projected as every displayed text is, cut to whole lines with a count
+     * of the rest so the terminal's bounded live output keeps all of it. */
+    change(tool: string, args: Record<string, unknown>): string | undefined {
+      const planned = plans.get(key(tool, args));
+      if (!planned?.ok) return undefined;
+      const lines = projectModelIngressField(heading(planned) + shownChange(planned, getConfigKnownSecrets(context.config))).modelText.split('\n').map(line => line.length > CHANGE_VIEW.lineChars ? `${line.slice(0, CHANGE_VIEW.lineChars).replace(/\p{Cs}$/u, '')}…` : line);
+      let kept = 0, size = 0;
+      while (kept < lines.length && kept < CHANGE_VIEW.lines && size + lines[kept]!.length + 1 <= CHANGE_VIEW.chars) size += lines[kept++]!.length + 1;
+      return [...lines.slice(0, kept), ...(kept < lines.length ? [t('agent.edit.moreLines', { count: lines.length - kept }, input.locale ?? 'en')] : [])].join('\n') + '\n';
     },
     /** Astra 2431: the card's fields as data — the target and the planned line counts (undefined when not planned). */
     cardCall(tool: string, args: Record<string, unknown>): { readonly kind: 'edit'; readonly path: string; readonly added: number; readonly removed: number } | undefined {
@@ -82,7 +103,7 @@ export function createAgentFileEdits(input: { readonly area: WorkspaceEditArea; 
         new OperationPolicyAuthorization(context.policy), clock, { producer: input.producer ?? PRINCIPAL_EFFECT_PRODUCER });
         const result = await effects.execute(command);
         const made = planned.folders?.length ? `, created folder ${planned.folders.map(folder => `${area.shown(folder)}/`).join(', ')}` : '';
-        return { status: 'ok', text: `[deckent] ${tool}: wrote ${area.shown(planned.rel)} (+${planned.added} −${planned.removed} lines${made}, version ${String(result.version).slice(0, 12)})` };
+        return { status: 'ok', text: `[deckent] ${tool}: wrote ${area.shown(planned.rel)} (+${planned.added} −${planned.removed} lines${made}, ${input.tokens && tool === 'write_file' ? `version=${workspaceFileToken(planned.rel, String(result.version))}` : `version ${String(result.version).slice(0, 12)}`})` };
       } catch (error) {
         const code = error instanceof EffectError ? error.code : (error as { code?: unknown })?.code;
         const why = code === 'EFFECT_PRECONDITION_CHANGED' ? 'the file changed since it was read; read it again and retry'

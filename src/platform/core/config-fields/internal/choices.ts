@@ -303,6 +303,7 @@ export const CONFIG_VALUE_CHOICES: Readonly<Record<string, ConfigChoiceDeclarati
   'terminal.theme': { kind: 'schema' },
   'terminal.banner': { kind: 'schema' },
   'terminal.clearOnStart': { kind: 'schema' },
+  'terminal.directWork': { kind: 'schema' },
   'terminal.responseStyle': { kind: 'schema' },
   'terminal.layout': { kind: 'schema' },
   'terminal.notify': { kind: 'schema' },

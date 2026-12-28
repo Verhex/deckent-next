@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { toolErrorClass } from '#capabilities/index.js';
 import { ABSENT_FILE_VERSION, WorkspaceFileTarget, createWorkspaceScope, DEFAULT_WORKSPACE_READ_DENY, fileContentVersion, planWorkspaceEdit,
-  readWritableFile, resolveWritable } from '#adapters/index.js';
+  isWriteApprovalFloored, readWritableFile, resolveWritable } from '#adapters/index.js';
 
 const roots: string[] = [];
 afterEach(async () => Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))));
@@ -213,5 +213,19 @@ describe.skipIf(process.platform !== 'linux')('workspace write (T-L4 slice 2)', 
     expect(await readFile(join(outside, 'a.ts'), 'utf8')).toBe('after\n');
     expect(JSON.parse(await readFile(join(journal, `${key}.json`), 'utf8'))).toMatchObject({ state: 'escaped', escapedTo: outside });
     expect(await target.lookup(ref('src/a.ts'), key)).toBeNull();
+  });
+});
+
+describe('the write floor and the deny list as protected places (REV-376)', () => {
+  it('keeps every place of the earlier list, adds the files that run or steer unnoticed, and leaves everyday code', () => {
+    const earlier = ['.github/a', '.github/a/.github/b', '.github/scripts/x.sh', '.github/x.config.js', '.github/.gitignore', '.gitlab-ci.yml', '.circleci/a', '.husky/a', 'x/.husky/a.sh', 'package.json', 'scripts/package.json', 'package-lock.json', '.deckent/a.sh', '.claude/a.sh', '.cursor/a.config.js',
+      '.agents/scripts/a', 'DECKENT.md', 'AGENTS.md', 'CLAUDE.md', 'Makefile', 'Dockerfile'];
+    for (const path of [...earlier, 'x/.gitattributes', 'x/.gitmodules', 'Package.JSON', '.G\u200Bithub/a', '.\uFF47ithub/a']) expect(isWriteApprovalFloored(path), path).toBe(true);
+    for (const path of ['src/a.ts', 'scripts/a.sh', 'x/tsconfig.json', 'x/.github/workflows/a.yml', 'eslint.config.js', 'x/.gitignore', 'src/package.ts']) expect(isWriteApprovalFloored(path), path).toBe(false);
+  });
+  it('denies a secret or repository path in any letter case', async () => {
+    const { scope } = await workspace();
+    for (const path of ['.env', '.ENV', 'a/.Env.local', '.GIT/config', 'x/ID_RSA', 'K.PEM']) expect(scope.denied(path), path).toBe(true);
+    expect(scope.denied('src/A.ts')).toBe(false);
   });
 });
