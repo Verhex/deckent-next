@@ -1,5 +1,5 @@
 import { inspectExitReconciliation, queryFailure } from '#composition/core/query-errors/index.js';
-import { SystemTrustedClock, ErrorRegistry, isCodedError, inspectProductDirectory, type ConfigLoadOptions } from '#platform/index.js';
+import { SystemTrustedClock, ErrorRegistry, isAuthorizationRefusal, isCodedError, PERSON_AUTHORIZATION_REFUSALS, inspectProductDirectory, type ConfigLoadOptions } from '#platform/index.js';
 import { workerLoginWaits, openLocalIntegrityAuthority, readMonitorRunPage, FileArtifactStore, GIT_QUEUE_DISPLAY, SqliteTargetQueue, inventoryReadsPerCall, withInventoryReads, openSqliteLedgerReadOnly } from '#adapters/index.js';
 import { verifyApproval, runtimeRunListSchema, authenticate, verifiedPrincipal, DispatchPolicyAuthorization, RunInspectionApplication, needsExitReconciliation, observeRunQueue, queueObservationReadLimit, runQuerySchema, RunPolicyAuthorization, type DispatchIdentityAuthorization, type RunObservation, type RunQuery, type RunView } from '#engine/index.js';
 import { contextPolicySource } from '#composition/core/policy/index.js';
@@ -18,7 +18,8 @@ async function observeConfiguredQueueRun(query: RunQuery, config: ScopeContext['
 export async function inspectConfiguredExitReconciliation(root: string, query: RunQuery, options: ConfigLoadOptions) {
   return inspectExitReconciliation(query, await loadConfiguredScopeContext(root, query.scopeId, options, 'read'));
 }
-type RunReads = Readonly<{ context: ScopeContext; store: ReturnType<typeof inventoryReadsPerCall>; authorization: DispatchPolicyAuthorization; dismissed: (runId: string) => (limit: number) => Promise<ReadonlySet<string>> }>;
+type RunReads = Readonly<{ context: ScopeContext; store: ReturnType<typeof inventoryReadsPerCall>; authorization: DispatchPolicyAuthorization; dismissed: (runId: string) => (limit: number) => Promise<ReadonlySet<string>>;
+  /** The caller tells a refused delivery queue apart itself: the view then comes without the tickets, instead of no view at all. */ closedQueue?: 'omit' }>;
 function runReads(projectRoot: string, scopeId: string, options: ConfigLoadOptions, context: ScopeContext, store: RunReads['store'], policy: ConstructorParameters<typeof DispatchPolicyAuthorization>[0]): RunReads {
   // BeUser M-33: the tasks a person set aside (the same records /deliver and the monitor read), read at most once per call.
   let rows: ReturnType<typeof inspectConfiguredDismissedDeliveries> | undefined;
@@ -36,18 +37,21 @@ async function observeRun(query: RunQuery, inspected: RunView, reads: RunReads, 
   let observation: RunObservation | undefined;
   let run = await observeConfiguredRunResults(config, options.env, inspected, principal, authorization, undefined, reads.dismissed(query.runId), value => { observation = value; });
   // K09 R9: this read already holds the Run, so a ticket's repeat-work reason takes its exit-evidence state from it.
-  const targetQueue = await observeConfiguredQueueRun(query, config, path, principal, authorization, needsExitReconciliation(inspected) ? 'pending' : undefined);
+  const targetQueue = await observeConfiguredQueueRun(query, config, path, principal, authorization, needsExitReconciliation(inspected) ? 'pending' : undefined).catch((error: unknown) => {
+    if (reads.closedQueue === 'omit' && isAuthorizationRefusal(queryFailure(error).code, { include: PERSON_AUTHORIZATION_REFUSALS })) return { records: [], truncated: false };
+    throw error;
+  });
   if (targetQueue.records.length || targetQueue.truncated) run = { ...run, targetQueue };
   return { run, ...(observation ? { observation } : {}) };
 }
 /** The Runs /deliver lists, under one admitted context and one open ledger: their recorded views only, never what the service process alone knows
  * (progression, sign-in waits). Every Run still passes its own inspect and read-output decisions, against the policy read when the call began;
  * anything a person then acts on is checked again by its own read. */
-export async function readConfiguredDeliveryRuns(projectRoot: string, scopeId: string, runIds: readonly string[], options: ConfigLoadOptions = {}) {
+export async function readConfiguredDeliveryRuns(projectRoot: string, scopeId: string, runIds: readonly string[], options: ConfigLoadOptions = {}, closedQueue?: 'omit') {
   try {
     const context = await loadConfiguredScopeContext(projectRoot, scopeId, options, 'read');
     return await withInventoryReads(await context.path(), { busyTimeoutMs: context.config.storage.sqlite.busyTimeoutMs }, async store => {
-      const reads = runReads(projectRoot, scopeId, options, context, store, { async load() { return context.document; } }), app = runInspection(reads), found: RunView[] = [];
+      const reads = { ...runReads(projectRoot, scopeId, options, context, store, { async load() { return context.document; } }), ...(closedQueue ? { closedQueue } : {}) }, app = runInspection(reads), found: RunView[] = [];
       for (const runId of runIds) {
         const query = runQuerySchema.parse({ schemaVersion: 1, scopeId, runId }), inspected = await app.inspect(query);
         if (inspected) found.push((await observeRun(query, inspected, reads, options)).run);

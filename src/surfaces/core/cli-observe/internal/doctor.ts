@@ -6,7 +6,7 @@ import { isCodedError,
 } from '#platform/index.js';
 import { executionRegistrySchema, NATIVE_CODING_TEMPLATE_ADAPTER_ID } from '#domain/index.js';
 import { activeWorkerModels, configuredInvocationProfiles, configServiceState, hasCapacityRoom } from '#engine/index.js';
-import { firstJobKind, DOCTOR_NATIVE_PLUGIN_SCAN, DOCTOR_BACKUP_PASSPHRASE_SECRET, DOCTOR_RETIREMENT_STATES, doctorChecks, doctorReadinessChecks, doctorCounts, doctorNeedsAttention, renderDoctorChecks, renderDoctorReport, type DoctorCheckFacts } from '#surfaces/core/doctor/index.js';
+import { firstJobKind, DOCTOR_NATIVE_PLUGIN_SCAN, DOCTOR_BACKUP_PASSPHRASE_SECRET, DOCTOR_RETIREMENT_STATES, doctorChecks, doctorReadinessChecks, doctorCounts, doctorNeedsAttention, renderDoctorChecks, renderDoctorReport, type DoctorCheck, type DoctorCheckFacts } from '#surfaces/core/doctor/index.js';
 import { assessPoolReadiness, poolReadinessLines } from '#surfaces/core/cli-admin/index.js';
 import { modelRetirementWarnings, scopeHasMeteredModel, spendPeriodLines } from '#surfaces/core/cli-models/index.js';
 import { cliMode } from '#surfaces/core/cli-human/index.js';
@@ -113,13 +113,13 @@ async function checkFacts(root: string, config: DoctorConfig, context: KernelCom
         const unknownAttempt = (run.tasks ?? []).some(task => task.phase === 'active' && task.lastAttempt?.startedAtMs != null);
         // 246a: a slot the person's cancel freed on a machine proof: the outcome stays unknown, nothing holds a slot (its own row below).
         if ((run.tasks ?? []).some(task => task.custodyDisposition === 'released')) return [];
-        return code && (/^[A-Z][A-Z0-9_]+$/u.test(code) || isHeadlessDiagnosticIdentifier(code)) ? [{ runId: run.runId, code, ...(unknownAttempt ? { unknownAttempt } : {}) }] : [];
+        return code && (/^[A-Z][A-Z0-9_]+$/u.test(code) || isHeadlessDiagnosticIdentifier(code)) ? [{ runId: run.runId, scopeId: run.scopeId, code, ...(unknownAttempt ? { unknownAttempt } : {}) }] : [];
       }) ?? null,
     // Law 5: the Runs whose tasks hold a pool slot (active or reconciling, not released), named when the first worker waits for a slot.
     slotHolders: monitor?.installs.flatMap(install => install.runs).filter(run => !['accepted', 'failed', 'cancelled'].includes(run.state)
       && (run.tasks ?? []).some(task => (task.phase === 'active' || task.phase === 'reconciling') && task.custodyDisposition !== 'released')).map(run => run.runId) ?? null,
     releasedRuns: monitor?.installs.flatMap(install => install.runs).filter(run => !['accepted', 'failed', 'cancelled'].includes(run.state) && (run.tasks ?? []).some(task => task.custodyDisposition === 'released'))
-      .map(run => run.runId) ?? null,
+      .map(run => ({ runId: run.runId, scopeId: run.scopeId })) ?? null,
     // F-R1: the chat's tool surface as `deckent terminal status` reads it (null: no chat model configured or unreadable); F7-5: with the time of a
     // verification that only aged out.
     ...await (async () => {
@@ -225,13 +225,16 @@ async function measure(call: KernelCall, context: KernelCommandContext) {
 
 /** I-S3: `deckent init`'s final check reads the same measurement as the grouped view (read-only, heal:false), never printing or offering a fix:
  * any error row → errors, else warnings or untested rows marked needsAttention → warnings, else ok. Untested optional checks do not count as pending. */
-export async function doctorVerdict(root: string, context: KernelCommandContext, options: ConfigLoadOptions): Promise<{ state: 'ok' | 'warnings' | 'errors'; pending: number; items: readonly string[] }> {
+export async function doctorVerdict(root: string, context: KernelCommandContext, options: ConfigLoadOptions): Promise<{ state: 'ok' | 'warnings' | 'errors'; pending: number; items: readonly string[];
+  /** Owner 379 (additive): the counted checks in words and the scope they were measured in, for the chat's own answer (it cuts them to its AI actor's rights). */
+  scopeId: string | null; rows: readonly Readonly<Pick<DoctorCheck, 'id' | 'state' | 'text' | 'next' | 'run'>>[] }> {
   const env = options.env ?? process.env, call: KernelCall = { args: { positionals: ['doctor'], json: true, global: false, dryRun: false, toolchains: false, verbose: false },
     root, env, options: { env }, locale: 'en', mode: 'json', output: () => undefined };
-  const { checks } = await measure(call, context);
+  const { checks, config } = await measure(call, context);
   const counted = checks.filter(check => check.state === 'warning' || check.state === 'error' || check.needsAttention === true), pending = counted.length;
   // Walk B7 F5 (additive): the ids of the counted checks, so setup's closing line can say which ones are offered next.
-  return { state: checks.some(check => check.state === 'error') ? 'errors' : pending ? 'warnings' : 'ok', pending, items: counted.map(check => check.id) };
+  return { state: checks.some(check => check.state === 'error') ? 'errors' : pending ? 'warnings' : 'ok', pending, items: counted.map(check => check.id),
+    scopeId: (config.terminal as { scopeId?: string } | undefined)?.scopeId ?? null, rows: counted.map(({ id, state, text, next, run }) => ({ id, state, text, ...(next ? { next } : {}), ...(run ? { run } : {}) })) };
 }
 
 /**

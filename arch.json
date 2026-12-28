@@ -313,6 +313,8 @@
     },
     "src/composition/core/cli": {
       "dependencies": [
+        "src/adapters/core/setup-detect-execution",
+        "src/composition/core/chat-operations",
         "src/adapters/core/project-attachment",
         "src/adapters/core/installation-files",
         "src/platform/core/output",
@@ -2245,8 +2247,35 @@
       ],
       "plan": "PROVIDERS"
     },
+    "src/composition/core/chat-operations": {
+      "dependencies": [
+        "src/adapters/core/approval-store",
+        "src/adapters/core/local-keyring",
+        "src/adapters/core/local-principal",
+        "src/composition/core/agent-turn",
+        "src/composition/core/approvals",
+        "src/composition/core/model-invocation",
+        "src/composition/core/monitor",
+        "src/composition/core/provider-spend",
+        "src/composition/core/query-errors",
+        "src/composition/core/runs",
+        "src/composition/core/worker-observation",
+        "src/engine/core/agent-turn",
+        "src/engine/core/chat-operations",
+        "src/engine/core/runs",
+        "src/engine/core/worker-observation",
+        "src/platform/core/common",
+        "src/platform/core/config",
+        "src/platform/core/errors",
+        "src/platform/core/i18n",
+        "src/platform/core/output",
+        "src/platform/core/redaction"
+      ],
+      "plan": "SURFACES"
+    },
     "src/composition/core/agent-turn": {
       "dependencies": [
+        "src/engine/core/chat-operations",
         "src/platform/core/redaction",
         "src/adapters/core/approval-store",
         "src/adapters/core/local-keyring",
@@ -3148,8 +3177,25 @@
       ],
       "plan": "CONTRACT"
     },
+    "src/engine/core/chat-operations": {
+      "dependencies": [
+        "src/capabilities/core/agent-tool-result",
+        "src/domain/core/agent-tool",
+        "src/domain/core/approval",
+        "src/domain/core/policy",
+        "src/domain/core/principal",
+        "src/domain/core/provider-spend",
+        "src/engine/core/approval",
+        "src/engine/core/model-invocation",
+        "src/engine/core/policy",
+        "src/platform/core/common",
+        "src/platform/core/validate"
+      ],
+      "plan": "SURFACES"
+    },
     "src/engine/core/agent-turn": {
       "dependencies": [
+        "src/engine/core/chat-operations",
         "src/platform/core/integrity",
         "src/engine/core/inline-reasoning",
         "src/capabilities/core/native-agent-execution",
