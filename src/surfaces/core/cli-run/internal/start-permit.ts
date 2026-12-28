@@ -12,10 +12,11 @@ const jobs = (ids: readonly string[]) => ids.map(shortId).join(', ');
 
 /** The limit in words: the same lines on the card and in the status. */
 function termLines(terms: StartPermitTerms | StartPermit, locale: Locale): string[] {
-  const { delivery, folders } = terms;
+  const { delivery, folders, check } = terms;
   return [t('cli.permit.draw.classes', { classes: terms.workClasses.join(', ') }, locale), t('cli.permit.draw.counts', { total: terms.maxJobs, day: terms.maxJobsPerDay, once: terms.maxJobsAtOnce, tasks: terms.tasksPerJob }, locale),
     t('cli.permit.draw.until', { until: formatClock(terms.endsAt, locale, terms.timeZone), zone: terms.timeZone }, locale),
     ...(folders ? [t('cli.permit.draw.folders', {}, locale), ...folders.paths.map(path => `- ${path}`)] : []), // one line each: a name may hold a comma
+    ...(check ? [t('cli.permit.draw.check', { id: terminalSafeText(check.id), version: check.version, command: terminalSafeText(check.command) }, locale)] : []),
     delivery ? t('cli.permit.draw.delivery', { target: delivery.target, classes: delivery.workClasses.join(', '), files: delivery.maxFiles, lines: delivery.maxLines, bytes: formatBytes(delivery.maxBytes, locale), reattempts: delivery.reattempts }, locale) : t('cli.permit.draw.noDelivery', {}, locale),
     ...(delivery ? [t('approval.plan.permit.sensitive', { places: sensitivePlaces(locale) }, locale), ...(delivery.addedPlaces ? [t('approval.plan.permit.added', { count: delivery.addedPlaces }, locale)] : [])] : [])];
 }

@@ -330,7 +330,8 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   (iTerm2'de "Applications in terminal may access clipboard" açılmalı; tmux'ta `set -g set-clipboard on`, `/copy` için ayrıca
   `allow-passthrough on` gerekir). deckent terminalin metni alıp almadığını soramaz; bu yüzden `/copy` "gönderildi" der, hiçbir zaman
   "kopyalandı" demez. Tek istek en çok 64 KiB taşır ve `/copy` en çok 99 yanıt geriye gider; daha büyük yanıt reddedilir, etkileşimli
-  olmayan terminalde hiçbir şey gönderilmez. Sürükleyerek seçimde otomatik kaydırma ve çift/üçlü tıklama yok. *Etki:* "… karakter
+  olmayan terminalde hiçbir şey gönderilmez. Sürükleyerek seçimde otomatik kaydırma ve çift/üçlü tıklama yok. Pencerenin
+  genişliği değişince sarılmış bir paragrafın içinde başlayan ya da biten seçim başka karakterleri kapsayabilir; yeniden seçin. *Etki:* "… karakter
   panoya kopyalandı" ya da "… terminal panosuna gönderildi" sonrasında yapıştırma boş gelebilir. *Yol:* Shift'e (iTerm2'de Option) basılı tutup
   sürükleyerek terminalin kendi seçimini kullanın ya da `terminal.layout` değerini `inline` yapın. Tam pencere bölünmemiş düz giriş
   bağlantısı yazmaz (owner tercihi): orada bağlantı kart satırlarına bölünmüş bir OSC 8 bağlantısıdır; Ctrl+Y'yi ya da bağlantıyı bir kez
@@ -828,8 +829,9 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   süre dolunca düşmez ve CLI'ın kendi giriş dosyası yazmalarını saymaz. Her tur ve her işçi çalışmadan önce yeniden doğrular. *Etki:* ekrandaki
   "doğrulandı" şu an yapılmış bir kontrol değildir; sonraki tur yine tipli bir nedenle durabilir.
 - **Model metni araç satırının iki yanına bölünebilir (alpha.63, R5d; owner 2026-11-06).** Ekrandaki gizli bilgi filtresi bir metin
-  bloğunun son kelimesini tur bitene kadar tutar; cümle araç satırından sonra bitebilir. Filtrenin araçlar arasında bağlamı koruması
-  güvenlik tabanıdır (Astra 3030); bu sıralama sınırı devam eder. Alpha.64 giriş anahtarını `~` ile başlatır; böylece normal
+  bloğunun son kelimesini tutar, çünkü bir sırrın başı olabilir; bu bağlamı araçlar arasında korumak güvenlik tabanıdır (Astra 3030).
+  Beta.2.4'ten beri cümlesini bitiren kelime (`.`, `:`, `!`, `?`, `,`, `;`, `…`) araç satırından önce yazılır. Yalnız böyle bitmeyen ya da
+  hâlâ bir sırra dönüşebilecek son kelime araç satırından sonra gelebilir. Metnin kendisi değişmez; filtre yalnız ne zaman gösterileceğine karar verir. Alpha.64 giriş anahtarını `~` ile başlatır; böylece normal
   bir cevabın son harfinin rastgele anahtarın ilk base64url harfiyle çakışıp maskelenmesi düzelir. Sır filtresinin bağlamı korunur.
 - **Brain planı ve işçi raporunun sizin dilinizde olması istenir, garanti edilmez (alpha.63, D4).** Brain şablonu v5 (v6 korur) ve işçi rapor talimatı
   başlıkları, görev metnini, ölçüt açıklamalarını ve rapor özetini sizin dilinizde ister; JSON anahtarları ve kimlikler değişmez. Gerçek
@@ -1391,6 +1393,13 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   kapsamıyorsa kart nedenini yazar. Aynı anda gönderilen iki öneri birbirini sonuçlanmamış iş olarak görebilir; o zaman biri sorulur. Sınır, iş teslim izni
   (bu maddenin yanındaki) açıkken `--delivery` ile çizilmedikçe hiçbir teslimi kapsamaz ve o iznin yaptığından fazlasını asla teslim edemez; teslim yalnız terminaliniz açıkken olur. Böyle başlayan
   iş, sınırınızın izniyle, kimseye sorulmadan diye kaydedilir; asla sizin onayınız olarak yazılmaz. İş, çalışması kaydedildiğinde sayılır.
+  Böyle bir işin içindeki soruları kimse yanıtlamaz. İşçinin size sorulacak komutu ya da düzenlemesi hemen reddedilir, kart açılmaz; işçi sürdürür ve yapamadığını bildirir. Gizli yönerge taşıyan
+  içeriği işçi görmez. Bir işin nasıl başladığı okunamazsa işçisinin çağrıları da aynı biçimde reddedilir. `execution.adoption.workerCheck`, `admission.registry.profiles` içindeki sade bir Docker profilini adlandırıyorsa, bundan sonra çizilen sınırın işlerinde işçi yalnız o denetimi
+  (`run_check`) koşabilir; kart ve `deckent permit status` adını, sürümünü ve komutunun başını gösterir. Denetim ağsız, işçinin değişikliklerinin salt okunur kopyasında koşar; bu yüzden projeye yazan komut orada
+  başarısız olur. Profilin süresi ve `approvals.requestTtlMs` içinde bitmelidir. Kopya önce işçinin sır taramasından geçer; bulgu varsa, profilin salt okunur klasörlerinde de olsa, denetim koşmaz. Docker yoksa işçiye koşmadığı söylenir; ana makinede hiçbir şey koşmaz. Profil, imajı da dahil, değişirse çizilmiş sınırlarda denetim biter:
+  yeni sınır çizin. Geçen denetim yalnız işçinin kendi kanıtıdır, teslim denetiminin yerine geçmez. İşçinin koşamadığı kabul denetimi koşulmadı olarak kalır ve
+  görev kabul edilmez. Denetimin kapsayıcısının kaldırıldığı doğrulanamazsa iş belirsiz biter ve denetim bu arada yeniden başlamaz. Denetim betiği sabitlenmiş değildir, işçinin proje kopyasından gelir: iş, komutun adını verdiği betiği, yanındaki
+  bir dosyayı ya da `package.json` dosyasını değiştirdiyse sonuç bunu söyler; başka yerden yüklenen koddaki değişiklik fark edilmez. Eski deckent sürümü bu ayarı reddeder ve böyle bir sınırın denetim kaydını doğrulayamaz. Kendi kartıyla başlattığınız iş eskisi gibi sorar; kartla yeniden başlattığınız parça da öyle.
   Böyle bir işin hiçbir parçası başlamadan servis yeniden başlarsa iş kendiliğinden ilerlemez: iptal edin ve yeniden önerilmesini isteyin. Sınırdaki işlerden biri harcanmış olur.
   `deckent permit withdraw` size gösterdiği sınırı bitirir (bu arada başka bir sınır çizildiyse hiçbir şeyi değiştirmez ve bunu söyler), ona dayanan teslimleri durdurur ve `--keep` ile yazılan bir iş dışında açık işlerinden durmalarını ister; durması istenemeyen
   iş varsa komut onu adıyla yazar ve hatayla biter. Ayarı kapatmak yalnız yeni başlatmaları durdurur: sınırı geri almaz, başlamış işlerin teslimleri ona uymayı sürdürür. İş sınıfları

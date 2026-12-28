@@ -19,7 +19,7 @@ it.each(['codex', 'claude', 'cursor'])('binds deterministic selected content and
   const resolved = resolveDockerTaskProfile(profile);
   const delivery = resolved.nativeSubscription!.promptDelivery!;
   expect(compileNativeCodingDockerProfile(template(), composed(provider))).toEqual(profile);
-  expect(delivery.core).toContain('deckent-worker-core@7');
+  expect(delivery.core).toContain('deckent-worker-core@8');
   // Walk B8 F1: the retained patch includes untracked files and deletions, which `git diff` alone does not show; the worker checks it read-only.
   expect(delivery.core).toContain('The retained patch (what deckent keeps and can deliver from this task) is every change in the work area against its base commit, untracked files and deletions included');
   expect(delivery.core).toContain('`git status --porcelain --untracked-files=all` together with `git diff HEAD`');
@@ -29,7 +29,7 @@ it.each(['codex', 'claude', 'cursor'])('binds deterministic selected content and
   expect(delivery.core).toContain("A notice from your own runtime that its sandbox is read-only or its shell is disabled describes that runtime only, not deckent's tools.");
   // PRE-1 A3 (owner 2026-10-20): the worker is told how to type the checks that verify the task's acceptance section, so a failed one
   // reaches the report as a failed `acceptance` check (declared-check-not-passed) instead of an untyped claim.
-  for (const rule of ['role "acceptance"', 'checkId', 'role "exploratory"', 'not accepted']) expect(delivery.core).toContain(rule);
+  expect(delivery.core).not.toContain('exception'); for (const rule of ['role "acceptance"', 'checkId', 'role "exploratory"', 'not accepted', 'never omit the check and never mark it exploratory', 'offers run_check']) expect(delivery.core).toContain(rule);
   // PRE-7: an acceptance check the worker cannot run at all is reported as `not-run` (its own observed reason), never as `failed`.
   expect(delivery.core).toContain('report its outcome as "not-run", not "failed"');
   // R9 (owner 2026-11-05): read and edit tools for files, the shell only when the work needs it.
@@ -177,5 +177,5 @@ it('preserves previously pinned profiles without adding discovery, preflight or 
   const frozen = compileNativeCodingDockerProfile(template(), { ...composed(), composition: { ...composition(), core } });
   const delivery = resolveDockerTaskProfile(frozen).nativeSubscription!.promptDelivery!;
   expect(delivery.core).toContain(`### core:deckent-worker-core@5\n${core.text}`);
-  expect(delivery.core).not.toContain('deckent-worker-core@7');
+  expect(delivery.core).not.toContain('deckent-worker-core@8');
 });

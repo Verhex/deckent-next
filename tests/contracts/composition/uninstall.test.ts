@@ -13,9 +13,13 @@ const AREA = `state/scratch/${'a'.repeat(32)}/${'b'.repeat(32)}`;
 const KEEP = { schemaVersion: 2, tier: 'keep-data', force: false, disableUnit: false } as const, ALL = { ...KEEP, tier: 'all' } as const;
 // R7: the AI/CI floor reads the real process too; these fixtures stand for a person, so the test runner's own markers are cleared (CI, agent shells).
 const MARKERS = [...getConfigFieldDefault('cli').agentEnvironment, 'CI'];
-beforeEach(() => { for (const name of MARKERS) vi.stubEnv(name, ''); }); afterEach(() => { vi.unstubAllEnvs(); });
+beforeEach(() => { for (const name of MARKERS) vi.stubEnv(name, ''); }); afterEach(async () => { await body.catch(() => {}); vi.unstubAllEnvs(); }, 120_000);
+// Vitest fails a case at its time limit but cannot stop its body. The cases share the crash faults, call counts and caches below, so the next one starts
+// only after the last body has ended; otherwise one slow case also spoils its successor (run 52302797314: its unlinks used up the next case's `tail.left`).
+let body: Promise<void> = Promise.resolve();
+const whole = <Args extends unknown[]>(run: (...args: Args) => Promise<void>) => (...args: Args) => (body = run(...args));
 
-it.skipIf(process.platform !== 'linux')('previews real recorded global caches without writing or exposing an installation name, and always preserves project/unknown global data [verify-not-run: platform custody unavailable]', async () => {
+it.skipIf(process.platform !== 'linux')('previews real recorded global caches without writing or exposing an installation name, and always preserves project/unknown global data [verify-not-run: platform custody unavailable]', whole(async () => {
   const root = await mkdtemp(join(tmpdir(), 'deckent-uninstall-preview-'));
   try {
     const project = join(root, 'project'), data = join(root, 'global');
@@ -58,7 +62,7 @@ it.skipIf(process.platform !== 'linux')('previews real recorded global caches wi
     await expect(loadConfig(project, options)).rejects.toMatchObject({ code: 'UNINSTALL_LIFECYCLE_HOLD' });
     expect((await lstat(uninstallHoldPath(data))).size).toBe(10);
   } finally { tail.at = null; clearConfigCache(); await rm(root, { recursive: true, force: true }); }
-});
+}));
 
 // A trusted-witness fixture only; actual controlling-terminal acceptance remains a separate lead check.
 vi.mock('#adapters/core/local-principal/internal/interactive.js', () => ({ attestLocalInteractiveTerminal: async () => true }));
@@ -76,7 +80,7 @@ vi.mock('node:crypto', async original => { const actual = await original<typeof 
 /** A member still there for a resumed tail: under its name, or moved aside by a removal the crash interrupted (resumed, never left as a stray). */
 const unremoved = async (path: string) => !!await lstat(path).catch(() => null) || (await readdir(dirname(path)).catch(() => [] as string[])).some(name => name.startsWith(`.${basename(path)}.`) && name.endsWith('.removing'));
 
-it.skipIf(process.platform !== 'linux')('applies the confirmed real temp cache through the production broker and generic store, then replays without another removal [verify-not-run: platform custody unavailable]', async () => {
+it.skipIf(process.platform !== 'linux')('applies the confirmed real temp cache through the production broker and generic store, then replays without another removal [verify-not-run: platform custody unavailable]', whole(async () => {
   const { openSqliteLedger } = await import('#adapters/core/sqlite-ledger/index.js');
   const root = await mkdtemp(join(tmpdir(), 'deckent-uninstall-admission-'));
   try {
@@ -138,9 +142,9 @@ it.skipIf(process.platform !== 'linux')('applies the confirmed real temp cache t
     expect(effects.body.records).toHaveLength(2);   // one settled removal per cache resource (scratch, compileCache)
     for (const record of effects.body.records) expect(record).toMatchObject({ state: 'settled', intent: { approval: { approvalId: expect.any(String) } } });
   } finally { tail.at = null; clearConfigCache(); await rm(root, { recursive: true, force: true }); }
-});
+}));
 
-it.skipIf(process.platform !== 'linux')('purges only the exact backed-up authority files, keeps every unrecorded or shared file, reconciles an interrupted final tail without deleting again and restores through deckent backup restore [verify-not-run: platform custody unavailable]', async () => {
+it.skipIf(process.platform !== 'linux')('purges only the exact backed-up authority files, keeps every unrecorded or shared file, reconciles an interrupted final tail without deleting again and restores through deckent backup restore [verify-not-run: platform custody unavailable]', whole(async () => {
   const { openSqliteLedger } = await import('#adapters/core/sqlite-ledger/index.js');
   const { verifyBackupSet } = await import('#adapters/core/backup-store/index.js');
   const { uninstallRecoveryDirectory } = await import('#adapters/core/installation-removal/index.js');
@@ -231,9 +235,9 @@ it.skipIf(process.platform !== 'linux')('purges only the exact backed-up authori
     for (const path of [strays[0]!, strays[3]!]) expect(await readFile(path, 'utf8')).toBe('FOREIGN KEEP');
     expect(await readFile(join(data, 'secrets.json'), 'utf8')).toBe('SHARED KEEP');
   } finally { tail.at = null; clearConfigCache(); await rm(root, { recursive: true, force: true }); }
-});
+}));
 
-it.skipIf(process.platform !== 'linux')('keeps purge closed before any backup or hold when a legal hold names a company scope no allow lists, and when recorded scopes cannot be read [verify-not-run: platform custody unavailable]', async () => {
+it.skipIf(process.platform !== 'linux')('keeps purge closed before any backup or hold when a legal hold names a company scope no allow lists, and when recorded scopes cannot be read [verify-not-run: platform custody unavailable]', whole(async () => {
   const { openSqliteLedger } = await import('#adapters/core/sqlite-ledger/index.js');
   const { DatabaseSync } = await import('node:sqlite');
   const { uninstallRecoveryDirectory } = await import('#adapters/core/installation-removal/index.js');
@@ -267,9 +271,9 @@ it.skipIf(process.platform !== 'linux')('keeps purge closed before any backup or
     expect(await readFile(join(data, AREA, 'cache'), 'utf8')).toBe('DISPOSABLE');
     await expect(lstat(uninstallHoldPath(data))).rejects.toMatchObject({ code: 'ENOENT' });
   } finally { tail.at = null; clearConfigCache(); await rm(root, { recursive: true, force: true }); }
-});
+}));
 
-it.skipIf(process.platform !== 'linux')('blocks the whole purge before any backup, hold or cache removal when an authority file is unsafe or relocated, naming its exact path [verify-not-run: platform custody unavailable]', async () => {
+it.skipIf(process.platform !== 'linux')('blocks the whole purge before any backup, hold or cache removal when an authority file is unsafe or relocated, naming its exact path [verify-not-run: platform custody unavailable]', whole(async () => {
   const { openSqliteLedger } = await import('#adapters/core/sqlite-ledger/index.js');
   const { uninstallRecoveryDirectory } = await import('#adapters/core/installation-removal/index.js');
   const root = await mkdtemp(join(tmpdir(), 'deckent-purge-unsafe-'));
@@ -311,9 +315,9 @@ it.skipIf(process.platform !== 'linux')('blocks the whole purge before any backu
     expect((await previewConfiguredUninstall(project, KEEP, options)).blockers).toEqual([]);
     expect(await lstat(join(data, 'bindings.json'))).toBeTruthy(); expect(await lstat(ledger)).toBeTruthy();
   } finally { tail.at = null; clearConfigCache(); await rm(root, { recursive: true, force: true }); }
-});
+}));
 
-it.skipIf(process.platform !== 'linux' || !existsSync('/usr/bin/git'))('deletes an in-project installation (K1) after archiving every owned file, but keeps Git-tracked and unknown files (and so the folder), with the archive outside the project [verify-not-run: platform custody unavailable]', async () => {
+it.skipIf(process.platform !== 'linux' || !existsSync('/usr/bin/git'))('deletes an in-project installation (K1) after archiving every owned file, but keeps Git-tracked and unknown files (and so the folder), with the archive outside the project [verify-not-run: platform custody unavailable]', whole(async () => {
   const { openSqliteLedger } = await import('#adapters/core/sqlite-ledger/index.js');
   const { verifyBackupSet } = await import('#adapters/core/backup-store/index.js');
   const root = await mkdtemp(join(tmpdir(), 'deckent-purge-in-project-'));
@@ -380,7 +384,7 @@ it.skipIf(process.platform !== 'linux' || !existsSync('/usr/bin/git'))('deletes 
     await install(elsewhere);
     expect((await previewConfiguredUninstall(project, ALL, options)).blockers).toContain(`authority-relocated:${elsewhere}`);
   } finally { tail.at = null; clearConfigCache(); await rm(root, { recursive: true, force: true }); }
-});
+}));
 
 async function checkRemovalRestore(root: string) {
   const { openSqliteLedger, verifyBackupSet } = await import('#adapters/index.js');
@@ -485,7 +489,13 @@ async function checkRemovalRestore(root: string) {
   } finally { base.close(); }
 }
 
-it.skipIf(process.platform !== 'linux')('keep-work archives conversation data and retires the folder; ALL force preserves unproven workspaces and backup restore brings owned files back [verify-not-run: platform custody unavailable]', async () => {
+it.skipIf(process.platform !== 'linux')('restore after a removal refuses a set with a missing companion or another target, and an interrupted restore stays held until the same set completes it [verify-not-run: platform custody unavailable]', whole(async () => {
+  const root = await mkdtemp(join(tmpdir(), 'deckent-removal-restore-'));
+  try { await checkRemovalRestore(root); }
+  finally { tail.at = null; clearConfigCache(); await rm(root, { recursive: true, force: true }); }
+}));
+
+it.skipIf(process.platform !== 'linux')('keep-work archives conversation data and retires the folder; ALL force preserves unproven workspaces and backup restore brings owned files back [verify-not-run: platform custody unavailable]', whole(async () => {
   const { openSqliteLedger } = await import('#adapters/core/sqlite-ledger/index.js');
   const { executeConfiguredBackup } = await import('#composition/core/backup/index.js');
   const root = await mkdtemp(join(tmpdir(), 'deckent-archive-'));
@@ -555,11 +565,10 @@ it.skipIf(process.platform !== 'linux')('keep-work archives conversation data an
     await writeFile(set + '.archive', companion.subarray(0, companion.length / 2));
     expect.soft(await verify().then(() => null, error => error.code)).toBe('BACKUP_COVERAGE_INCOMPLETE');
     await writeFile(set + '.archive', companion);
-    await checkRemovalRestore(root);
   } finally { tail.at = null; clearConfigCache(); await rm(root, { recursive: true, force: true }); }
-});
+}));
 
-it.skipIf(process.platform !== 'linux')('resumes an interrupted final tail only through a second card that lists the remaining members, verifies the final set with the passphrase and decides the delete permission again [verify-not-run: platform custody unavailable]', async () => {
+it.skipIf(process.platform !== 'linux')('resumes an interrupted final tail only through a second card that lists the remaining members, verifies the final set with the passphrase and decides the delete permission again [verify-not-run: platform custody unavailable]', whole(async () => {
   const { openSqliteLedger } = await import('#adapters/core/sqlite-ledger/index.js');
   const root = await mkdtemp(join(tmpdir(), 'deckent-purge-resume-'));
   try {
@@ -602,9 +611,9 @@ it.skipIf(process.platform !== 'linux')('resumes an interrupted final tail only 
     const replay = await previewConfiguredUninstall(project, ALL, options);
     expect(replay.items.every(item => item.action === 'keep')).toBe(true);
   } finally { tail.left = null; clearConfigCache(); await rm(root, { recursive: true, force: true }); }
-});
+}));
 
-it.skipIf(process.platform !== 'linux')('purges a tree only through its owner\'s signed records that the final set restores; unsigned, renamed and unready trees stay and are listed [verify-not-run: platform custody unavailable]', async () => {
+it.skipIf(process.platform !== 'linux')('purges a tree only through its owner\'s signed records that the final set restores; unsigned, renamed and unready trees stay and are listed [verify-not-run: platform custody unavailable]', whole(async () => {
   const { openSqliteLedger } = await import('#adapters/core/sqlite-ledger/index.js');
   const { executeConfiguredBackup } = await import('#composition/core/backup/index.js');
   const { verifyAuditRecord } = await import('#engine/index.js');
@@ -643,7 +652,7 @@ it.skipIf(process.platform !== 'linux')('purges a tree only through its owner\'s
     const restored = await openLocalIntegrityAuthority(layout, keyFile);
     expect(verifyAuditRecord(JSON.parse(await readFile(record, 'utf8')), restored).event.eventId).toBe(eventId);
   } finally { tail.at = null; clearConfigCache(); await rm(root, { recursive: true, force: true }); }
-});
+}));
 
 /** A project-folder installation (İ-6): its data root is the project's own .deckent. */
 async function projectInstallation(root: string) {
@@ -662,7 +671,7 @@ async function projectInstallation(root: string) {
   return { project, local, options, phrase, install };
 }
 
-it.skipIf(process.platform !== 'linux')('allows a fresh identity once tier-all removal has verified and removed both identity members', async () => {
+it.skipIf(process.platform !== 'linux')('allows a fresh identity once tier-all removal has verified and removed both identity members', whole(async () => {
   const { openSqliteLedger } = await import('#adapters/core/sqlite-ledger/index.js');
   const root = await mkdtemp(join(tmpdir(), 'deckent-purge-binding-'));
   try {
@@ -683,9 +692,9 @@ it.skipIf(process.platform !== 'linux')('allows a fresh identity once tier-all r
     expect(fresh.installationId).not.toBe(retained.installationId);
     await expect(lstat(companion)).rejects.toMatchObject({ code: 'ENOENT' });
   } finally { clearConfigCache(); await rm(root, { recursive: true, force: true }); }
-});
+}));
 
-it.skipIf(process.platform !== 'linux').each(['without', 'with'] as const)('installs again in the same folder after tier-all removal %s a used encrypted store; the backup returns both identity companions and unproven ones stay', async store => {
+it.skipIf(process.platform !== 'linux').each(['without', 'with'] as const)('installs again in the same folder after tier-all removal %s a used encrypted store; the backup returns both identity companions and unproven ones stay', whole(async store => {
   const { executeConfiguredBackup } = await import('#composition/core/backup/index.js'), { applyPolicyTemplateInstallationWithSecretDefault, executeConfiguredProjectAttachment } = await import('#composition/core/installation/index.js');
   const { configuredAttachmentStore } = await import('#composition/core/scoped-request/index.js'), { loadComposedConfig } = await import('#composition/core/root/index.js'), { canonicalLocation, sha256 } = await import('#platform/index.js');
   const root = await mkdtemp(join(tmpdir(), 'deckent-reinstall-'));
@@ -726,9 +735,9 @@ it.skipIf(process.platform !== 'linux').each(['without', 'with'] as const)('inst
     await executeConfiguredBackup(project, { schemaVersion: 1, action: 'restore', scopeId: 's', set, target: project, confirmTarget: project }, phrase, options);
     expect(await Promise.all(own.map(path => readFile(path)))).toEqual(last);
   } finally { clearConfigCache(); await rm(root, { recursive: true, force: true }); }
-}, 120_000);
+}), 120_000);
 
-it.skipIf(process.platform !== 'linux')('fails closed when a kept policy file changed before an interrupted keep-work tail resumes: nothing more is deleted, the tail stays unknown [verify-not-run: platform custody unavailable]', async () => {
+it.skipIf(process.platform !== 'linux')('fails closed when a kept policy file changed before an interrupted keep-work tail resumes: nothing more is deleted, the tail stays unknown [verify-not-run: platform custody unavailable]', whole(async () => {
   const { openSqliteLedger } = await import('#adapters/core/sqlite-ledger/index.js');
   const root = await mkdtemp(join(tmpdir(), 'deckent-tail-authority-'));
   try {
@@ -761,9 +770,9 @@ it.skipIf(process.platform !== 'linux')('fails closed when a kept policy file ch
     const { assertNotRetired } = await import('#platform/index.js');
     await expect(assertNotRetired(local)).rejects.toMatchObject({ code: 'UNINSTALL_RETIRED' });
   } finally { tail.left = null; clearConfigCache(); await rm(root, { recursive: true, force: true }); }
-});
+}));
 
-it.skipIf(process.platform !== 'linux')('R13: an unknown result recorded in a scope the configuration no longer names stays under an all-scopes company restriction: force cannot delete data [verify-not-run: platform custody unavailable]', async () => {
+it.skipIf(process.platform !== 'linux')('R13: an unknown result recorded in a scope the configuration no longer names stays under an all-scopes company restriction: force cannot delete data [verify-not-run: platform custody unavailable]', whole(async () => {
   const { openSqliteLedger } = await import('#adapters/core/sqlite-ledger/index.js');
   const { DatabaseSync } = await import('node:sqlite');
   const root = await mkdtemp(join(tmpdir(), 'deckent-managed-history-'));
@@ -784,9 +793,9 @@ it.skipIf(process.platform !== 'linux')('R13: an unknown result recorded in a sc
     }
     expect((await previewConfiguredUninstall(project, { ...KEEP, force: true }, options)).blockers).not.toContain('uncertain-managed');
   } finally { clearConfigCache(); await rm(root, { recursive: true, force: true }); }
-});
+}));
 
-it.skipIf(process.platform !== 'linux')('F6: queued-withdraw preflight writes nothing, denies without the owner grant, and cancellation uses the queue owner after approval [verify-not-run: platform custody unavailable]', async () => {
+it.skipIf(process.platform !== 'linux')('F6: queued-withdraw preflight writes nothing, denies without the owner grant, and cancellation uses the queue owner after approval [verify-not-run: platform custody unavailable]', whole(async () => {
   const { openSqliteLedger } = await import('#adapters/core/sqlite-ledger/index.js');
   const { DatabaseSync } = await import('node:sqlite');
   const { fixtureDockerRegistry } = await import('../support/execution-registry.js');
@@ -874,9 +883,9 @@ it.skipIf(process.platform !== 'linux')('F6: queued-withdraw preflight writes no
     } finally { live.close(); }
 
   } finally { clearConfigCache(); await rm(root, { recursive: true, force: true }); }
-});
+}));
 
-it.skipIf(process.platform !== 'linux')('F8: an admitted keep-data whose only cache vanished after the card still completes through the common owner: the folder is retired [verify-not-run: platform custody unavailable]', async () => {
+it.skipIf(process.platform !== 'linux')('F8: an admitted keep-data whose only cache vanished after the card still completes through the common owner: the folder is retired [verify-not-run: platform custody unavailable]', whole(async () => {
   const root = await mkdtemp(join(tmpdir(), 'deckent-admitted-noop-'));
   try {
     const { openSqliteLedger } = await import('#adapters/core/sqlite-ledger/index.js');
@@ -892,9 +901,9 @@ it.skipIf(process.platform !== 'linux')('F8: an admitted keep-data whose only ca
     const { assertNotRetired } = await import('#platform/index.js');
     await expect(assertNotRetired(local)).rejects.toMatchObject({ code: 'UNINSTALL_RETIRED' }); await expect(lstat(uninstallHoldPath(local))).rejects.toMatchObject({ code: 'ENOENT' });
   } finally { clearConfigCache(); await rm(root, { recursive: true, force: true }); }
-});
+}));
 
-it.skipIf(process.platform !== 'linux' || !existsSync('/usr/bin/git'))('delete everything removes the bridges init wrote (a file init created whole, else only its line) and this folder\'s own vault slice; a changed DECKENT.md or bridge line and a repository-shared slice stay and are listed [verify-not-run: platform custody unavailable]', async () => {
+it.skipIf(process.platform !== 'linux' || !existsSync('/usr/bin/git'))('delete everything removes the bridges init wrote (a file init created whole, else only its line) and this folder\'s own vault slice; a changed DECKENT.md or bridge line and a repository-shared slice stay and are listed [verify-not-run: platform custody unavailable]', whole(async () => {
   const { openSqliteLedger } = await import('#adapters/core/sqlite-ledger/index.js');
   const { projectVaultDirectory, admitProjectVault, directoryLocation, createWorkspaceScope, WorkspaceFileTarget, WORKSPACE_FILE_WRITE_OPERATION } = await import('#adapters/index.js');
   const root = await mkdtemp(join(tmpdir(), 'deckent-bridges-'));
@@ -998,9 +1007,9 @@ it.skipIf(process.platform !== 'linux' || !existsSync('/usr/bin/git'))('delete e
     // R6: the restored folder record alone never reopens the committed ref read (its legacy entry stays forgotten: that trust is asked again).
     expect(await committed()).toBe('trust-required');
   } finally { tail.at = null; clearConfigCache(); await rm(root, { recursive: true, force: true }); }
-});
+}));
 
-it.skipIf(process.platform !== 'linux')('F7: ALL + force preserves and reports a rejected real lease and clone while backing up and removing verified pending work [verify-not-run: Linux custody unavailable]', async () => {
+it.skipIf(process.platform !== 'linux')('F7: ALL + force preserves and reports a rejected real lease and clone while backing up and removing verified pending work [verify-not-run: Linux custody unavailable]', whole(async () => {
   const { GitWorkspaceBroker, FileArtifactStore, openSqliteAttemptStore } = await import('#adapters/index.js');
   const { DispatchApplication, TaskEvaluationApplication } = await import('#engine/index.js');
   const { admitRunAttempts } = await import('../support/admission.js'), { custodyProfile, custodyOrDockerProfiles } = await import('../support/custody.js');
@@ -1088,4 +1097,4 @@ it.skipIf(process.platform !== 'linux')('F7: ALL + force preserves and reports a
     const { sha256 } = await import('#platform/index.js');
     expect(removed).toContain(sha256(join(pending.workspace, 'pending.txt'))); expect(removed).not.toContain(sha256(join(lease.workspace, 'work.txt')));
   } finally { clearConfigCache(); await rm(root, { recursive: true, force: true }); }
-});
+}));

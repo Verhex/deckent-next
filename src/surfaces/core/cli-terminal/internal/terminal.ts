@@ -188,7 +188,8 @@ async function runSession(locale: Locale, context: TerminalLaunchContext, turn: 
           const messages = boundAgentHistory(system, [...agentHistory, { role: 'user', content: trimmed }], historyMessages);
           const stop = new AbortController(), signal = context.signal ? AbortSignal.any([context.signal, stop.signal]) : stop.signal;
           try {
-            const turn = await streamLineTurn(stream(messages, signal), { out: context.stdout ?? process.stdout, err: context.stderr ?? process.stderr, cancel: () => stop.abort(), ...(known ? { knownSecrets: known } : {}), project,
+            const turn = await streamLineTurn(stream(messages, signal), { out: context.stdout ?? process.stdout, err: context.stderr ?? process.stderr,
+              sameScreen: [context.stdout ?? process.stdout, context.stderr ?? process.stderr].every(sink => (sink as { isTTY?: boolean }).isTTY === true), cancel: () => stop.abort(), ...(known ? { knownSecrets: known } : {}), project,
               toolLine: call => t('terminal.line.tool', { name: call.name, target: call.target ?? '-', status: call.status ?? '-', ms: call.ms ?? 0 }, locale),
               approvalLine: summary => t('terminal.line.approvalRefused', { summary }, locale) });
             turnFailed ||= turn.approvalRefused || turn.finish !== 'stop';

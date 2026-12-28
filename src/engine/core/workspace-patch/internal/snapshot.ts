@@ -10,8 +10,8 @@ export type BaseListing = Map<string, BaseEntry>;
  * patch (changed or added files, base blobs of changed paths) — never the unchanged repository. Each refusal names its limit and value. */
 export class SnapshotBudget {
   bytes = 0; entries = 0; readonly started = Date.now();
-  constructor(readonly limits: PatchLimits, readonly deadline: number) {}
-  time() { if (Date.now() >= this.deadline) throw new WorkspacePatchError('PATCH_LIMIT', 'time', { observed: Date.now() - this.started, limit: this.deadline - this.started }); }
+  constructor(readonly limits: PatchLimits, readonly deadline: number, readonly signal?: AbortSignal) {}
+  time() { this.signal?.throwIfAborted(); if (Date.now() >= this.deadline) throw new WorkspacePatchError('PATCH_LIMIT', 'time', { observed: Date.now() - this.started, limit: this.deadline - this.started }); }
   /** `history`: a path another commit changed is bounded and well formed, but may lie under a patch exclusion (never written by the patch). */
   path(path: string, origin: 'patch' | 'history' = 'patch') {
     this.time();
