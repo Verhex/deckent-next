@@ -28,7 +28,8 @@ try: os.kill(pid, signal.SIGKILL)
 except ProcessLookupError: pass
 os.waitpid(pid, 0)
 `;
-export function livePty(argv: readonly string[], cwd: string, env: NodeJS.ProcessEnv) {
+/** `notes`: what the service behind the program reported so far; a missing text is shown with it. */
+export function livePty(argv: readonly string[], cwd: string, env: NodeJS.ProcessEnv, notes: readonly unknown[] = []) {
   const child = spawn('python3', ['-c', RELAY, JSON.stringify(argv)], { cwd, env: { ...personEnv(process.env), ...env }, stdio: ['pipe', 'pipe', 'inherit'] });
   const closed = new Promise<void>(resolve => { child.once('close', () => resolve()); });
   let raw = '', mark = 0; child.stdout.setEncoding('utf8').on('data', (chunk: string) => { raw += chunk; });
@@ -39,7 +40,7 @@ export function livePty(argv: readonly string[], cwd: string, env: NodeJS.Proces
     screen: () => terminalBuffers(raw, COLUMNS, ROWS).text,
     /** Waits for the text in what was drawn after the last keys. */
     async shows(text: string, timeoutMs = 40_000) {
-      for (const end = Date.now() + timeoutMs; !output().slice(mark).includes(text); await sleep(50)) if (Date.now() > end) throw new Error(`waited for ${JSON.stringify(text)}\n${output().slice(-6000)}`);
+      for (const end = Date.now() + timeoutMs; !output().slice(mark).includes(text); await sleep(50)) if (Date.now() > end) throw new Error(`waited for ${JSON.stringify(text)}${notes.length ? ` (the service reported ${JSON.stringify(notes)})` : ''}\n${output().slice(-6000)}`);
     },
     /** A `y` is a separate press: the same yes key counts again only `DECISION_REPEAT_MS` after the last one (a card that follows at once would
      * swallow it, and the journey would wait for ever). The wait starts after the card was seen, so the product has taken the earlier key by then. */

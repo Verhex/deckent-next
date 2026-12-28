@@ -10,9 +10,12 @@ import { inspectConfiguredInventory } from '#composition/core/inventory/index.js
 import { inspectConfiguredRun } from '#composition/core/runs/index.js';
 import { configuredTargetQueueTerminal } from '#composition/core/runtime-service/index.js';
 import { personWitness } from '#composition/core/scoped-request/index.js';
+import { errorCauseCodes } from '#composition/core/query-errors/index.js';
 import { unifiedDiff } from '#adapters/core/workspace-write/index.js';
 
-const root = process.cwd(), options = { env: process.env }, person = personWitness(root, options), errorText = error => `ERR ${error?.code ?? ''}: ${error?.message ?? error}`;
+const root = process.cwd(), options = { env: process.env }, person = personWitness(root, options);
+// The card names its own refusal only; a failed journey also needs what caused it (codes, never a message).
+const errorText = error => `ERR ${error?.code ?? ''}: ${error?.message ?? error} [${errorCauseCodes(error)}]`;
 const queue = configuredTargetQueueTerminal(root, options, person);
 const context = { ...queue, inspectInventory: inspectConfiguredInventory, previewWorkspacePatch: previewConfiguredWorkspacePatch, checkWorkspaceIntegration: checkConfiguredWorkspaceIntegration,
   prepareWorkspaceIntegration: prepareConfiguredWorkspaceIntegration, renderUnifiedDiff: unifiedDiff, inspectRun: inspectConfiguredRun,

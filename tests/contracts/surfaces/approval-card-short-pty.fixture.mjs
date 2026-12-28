@@ -1,7 +1,8 @@
 // The compiled full-window Workline (TR) on this process's own terminal with one 40-line approval card; SCOPES=1 also offers the standing answers, INLINE=1 takes the main-screen layout, HOLD names a file: the card waits
-// until the parent test writes it, so that the person can queue messages first; they stay queued after the answer.
+// until the parent test writes it, so that the person can queue messages first; they stay queued after the answer, and the program ends only once the parent wrote `<HOLD>.seen`.
 // DELIVERY=1: no approval; one finished Run whose 25 changed files await delivery (/deliver opens its card, answered within the default 60 s); DELIVERY=done: the delivery succeeds and its result stays on screen; HELD names why the job's permit left the part to the person; TICKET=1: its own queue ticket waits, behind another part; CARRIES=declined, set-aside or unknown: the part starts from a refused part's patch. The parent test is the person.
 import { existsSync } from 'node:fs';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { deliveryAskClient } from '#engine/index.js';
 import { runTerminalWorkline, resolveWorklinePalette } from '#surfaces/core/terminal/index.js';
 import { worklineLabels } from '#surfaces/core/terminal-labels/index.js';
@@ -24,7 +25,7 @@ await runTerminalWorkline({ labels: { ...worklineLabels('tr', '-'), work: workSu
   ...(runs.length ? { delivery: { port, confirmTimeoutMs: 60_000 } } : {}),
   ledger: { scopeId: 's', workerHeartbeatMs: 60_000, listRunIds: async () => runs.map(run => run.runId), listApprovalPage: async () => ({ items: [], nextAfter: null }), async listWorkers() { return { schemaVersion: 1, scopeId: 's', sources: [] }; }, async inspectRun(id) { return runs.find(run => run.runId === id) ?? null; },
     async decideApproval(approval, decision) {
-      decided = decision; setTimeout(() => abort.abort(), process.env.HOLD ? 2500 : 50);
+      decided = decision; void (async () => { while (process.env.HOLD && !existsSync(`${process.env.HOLD}.seen`)) await sleep(50); setTimeout(() => abort.abort(), 50); })();
       return { approvalId: approval.approvalId, runId: '-', taskId: '-', summary: '', requester: '-', revision: 1, status: 'decided', decision, expiresAt: 0 };
     } },
   async *streamTurn(_messages, _signal, turn) {

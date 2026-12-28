@@ -191,17 +191,22 @@ describe.skipIf(process.platform !== 'linux')('/scratch in a real pseudo-termina
       // TERMINAL-SABIT R2 (owner 2026-10-14): the shell card arrives during the model turn and leaves the composer focused; Ctrl+O moves
       // focus to that same card, then y approves it (a y typed in the composer would decide nothing).
       // Slice 2: the card takes the keyboard by itself; its keys show (and count) once it is armed.
-      ['touch "$TMPDIR/from-shell.txt"', ''], ['Enter confirm', '\u001b[F', 'next'], ['', 'y'],
+      ['touch "$TMPDIR/from-shell.txt"', ''], ['Enter confirm', '\u001b[F', 'next'],
+      // Yes counts once the text was shown to its end: the last details row is on the screen then.
+      ['Shell classifier: ', 'y', 'next'],
       // SLASH-WINDOWS: `/scratch` is a list window (no `path` / `clear` arguments): the folder and the files show, Enter on a file names its path,
       // the last row clears after a y.
+      // Each step waits for what its own window draws after the last keys: the file and window names are already in the output from the turn and the
+      // first list, so on a slow host such a step sent its keys to a window that was not there yet (CI run 52178156277). A window's key hints show
+      // once its keys count, and Enter takes the last row only after that row was drawn as the chosen one.
       ['Scratch turn done.', '/scratch\r'],
-      ['from-shell.txt', '\r'],
-      ['Scratch file path', '\u001b'],
-      ['Scratch files', '\u001b[B\u001b[B\r'],
-      ['Clear the scratch area?', 'y'],
-      ['2 files', '/scratch\r'],
-      ['is empty', '\u001b'],
-      ['deckent workline', '/exit\r'],
+      ['↑↓ choose · Enter select', '\r', 'fresh'],
+      ['Scratch file path', '', 'fresh'], ['Esc or Enter close', '\u001b', 'next'],
+      ['↑↓ choose · Enter select', '\u001b[B\u001b[B', 'fresh'], ['>   Clear all scratch files…', '\r', 'fresh'],
+      ['y clears', 'y', 'fresh'],
+      ['2 files (7 bytes) removed', '/scratch\r', 'fresh'],
+      ['is empty', '', 'fresh'], ['↑↓ choose · Enter select', '\u001b', 'next'],
+      ['deckent workline', '/exit\r', 'fresh'],
     ]);
     expect(run.timeout, run.output).toBeUndefined();
     expect(run.status, run.output).toBe(0);

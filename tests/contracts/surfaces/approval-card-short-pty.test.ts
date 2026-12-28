@@ -18,7 +18,7 @@ async function openCard(rows: number, scopes = false, inline = false, queued = 0
   for (let index = 1; index <= queued; index++) { await pause(150); await session.type(`mesaj-${index}\r`); }
   if (hold) { await vi.waitFor(() => expect(screen()).toContain('mesaj-1'), { timeout: 20_000, interval: 100 }); await pause(500); expect(screen()).not.toContain('Hayır (n)'); await writeFile(hold, ''); } // the card comes only now, however slow the machine is
   await session.waitFor('Hayır (n)'); await pause(780);
-  return { ...session, screen };
+  return { ...session, screen, /** What stands after the answer was seen: the program may end now. */ seen: async () => { if (hold) await writeFile(`${hold}.seen`, ''); } };
 }
 
 /** The card's body rows as the terminal shows them now: everything between its title row and its counter row. */
@@ -54,7 +54,9 @@ it.skipIf(process.platform === 'win32').concurrent.each([[18, false, false, 0], 
     expect(seen.flatMap(row => /\bline \d+\./u.exec(row)?.[0] ?? [])).toEqual(Array.from({ length: 20 }, (_, index) => `line ${index + 1}.`));
     expect(card.text()).not.toContain('CLOSED');
     await card.type('y');
-    if (queued) await vi.waitFor(() => { expect(card.screen()).not.toContain('Onay gerekiyor'); expect(card.screen()).toContain('mesaj-1'); }, { timeout: 2000, interval: 50 }); // the queue is back, nothing was lost
+    // The queue is back, nothing was lost. The program ends only after this was seen: when it ended 2.5 s after the answer, it could draw the queue and
+    // be gone while this process was still replaying another case's screen (CI runs 52211028513 and 52239070780).
+    if (queued) { await vi.waitFor(() => { const now = card.screen(); expect(now).not.toContain('Onay gerekiyor'); expect(now).toContain('mesaj-1'); }, { timeout: 20_000, interval: 100 }); await card.seen(); }
     await card.waitFor('CLOSED allow');
   } finally { await card.close(); }
 }, 90_000);
