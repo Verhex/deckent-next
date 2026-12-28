@@ -1,6 +1,6 @@
 import { globalConfigOptions, ErrorRegistry, messageText, t, type ConfigLoadOptions, type Locale } from '#platform/index.js';
-import { parseConfigInput, type ConfigWritePermission } from '#engine/index.js';
-import { CONFIG_VALUE_CHOICES, configChoiceDeclaration, parseConfigEntry, configEntryAllowed } from '#platform/index.js';
+import { parseConfigInput, type ConfigFieldView, type ConfigWritePermission } from '#engine/index.js';
+import { CONFIG_VALUE_CHOICES, SLOW_CONFIG_SOURCES, configChoiceDeclaration, parseConfigEntry, configEntryAllowed } from '#platform/index.js';
 import { configValueModel, type ConfigChoiceSourcePort, type ConfigValueModel } from './choices.js';
 export { configSchemaChoices } from './choices.js';
 import { CONFIG_RECORD_KEYS, CONFIG_IMPORT_KEYS, configRecordPort, configRecordSupported } from './records.js';
@@ -12,6 +12,8 @@ import { isProtectedConfigWrite } from '#engine/index.js';
 type Layer = 'project' | 'global';
 const LAYERS: readonly Layer[] = ['project', 'global'];
 /** The panel's view of one key (the shape the terminal's `/config` window takes; localized words only). */
+const slowChoices = ({ key }: ConfigFieldView) => { const rule = configChoiceDeclaration(key); return rule?.kind === 'reference' && SLOW_CONFIG_SOURCES.has(rule.source); };
+type ConfigWindowView = Readonly<{ title: string; fields: readonly ConfigPanelFieldView[]; notes: readonly string[] }>;
 export type ConfigPanelFieldView = Readonly<{ key: string; section: string; description: string; value: string; source: string; apply: string; expected: string;
   records: boolean; choices: ConfigValueModel['choices']; free: boolean;
   /** BeUser E-07: a protected key's confirm lines (who may change it, and for a model-calling switch what is sent and spent); empty otherwise. */
@@ -42,7 +44,8 @@ export function configPanelPort(root: string, context: ConfigCommandContext, opt
   const expected = new Map<string, string>(), current = new Map<string, unknown>(), sensitive = new Set<string>();
   return {
     records: configRecordPort(root, context, options, locale, sources, surface),
-    async inspect() {
+    /** `progress` gets the whole view first when a slow source is still being asked; that key is closed until its choices are here. */
+    async inspect(progress?: (view: ConfigWindowView) => void) {
       const selected = await globalConfigOptions(options), application = create(root, selected);
       const view = await application.inspect({ include: [...Object.entries(CONFIG_VALUE_CHOICES).filter(([parent, rule]) => !parent.includes('*') && ['document', 'container', 'reference'].includes(rule.kind)).map(([parent]) => parent), ...CONFIG_RECORD_KEYS, ...CONFIG_IMPORT_KEYS] }), readOnly = !context.resolveConfigPrincipal, notes: string[] = [];
       const scope = view.fields.find(field => field.key === 'terminal.scopeId')?.value, scopeId = typeof scope === 'string' ? scope : undefined;
@@ -61,10 +64,10 @@ export function configPanelPort(root: string, context: ConfigCommandContext, opt
       const projectName = view.fields.find(field => field.key === 'projectName')?.value;
       expected.clear(); current.clear(); sensitive.clear();
       const discovery = sources ?? context.configChoiceSources?.(root, selected);
-      const fields = (await Promise.all(inspected.map(async field => {
+      const viewOf = async (field: ConfigFieldView, pending: boolean) => {
         current.set(field.key, field.value); if (field.redacted) sensitive.add(field.key);
         expected.set(field.key, schemaWord(field.schema, locale));
-        const model = await configValueModel(field, root, locale, discovery);
+        const read = await configValueModel(field, root, locale, pending ? undefined : discovery), model = pending ? { ...read, choices: [], readOnly: t('config.select.reading', {}, locale) } : read;
         if (model.hidden && !configRecordSupported(field.key)) return null;
         const value = configValueWord(field.value, field.redacted, locale);
         const of = (layer: Layer) => permissions?.find(item => item.keyPath === field.key && item.layer === layer);
@@ -72,9 +75,15 @@ export function configPanelPort(root: string, context: ConfigCommandContext, opt
           expected: schemaWord(field.schema, locale), choices: model.choices, stepper: model.stepper, readOnly: configRecordSupported(field.key) ? null : model.readOnly, records: configRecordSupported(field.key), generated: model.generated, choiceNotice: model.notice,
           free: model.free, guard: guardLines(field.key, locale), unsettable: field.source === 'project' || field.source === 'global', sensitive: field.redacted,
           locks: { project: layerLock(of('project'), readOnly, locale), global: layerLock(of('global'), readOnly, locale) } };
-      }))).filter((field): field is ConfigPanelFieldView => field !== null);
+      };
+      const viewed = (fields: readonly (ConfigPanelFieldView | null)[]): ConfigWindowView => ({ title: t('config.surface.title', { project: typeof projectName === 'string' ? projectName : '-' }, locale),
+        fields: fields.filter((field): field is ConfigPanelFieldView => field !== null), notes });
       inspectedOptions = selected;
-      return { title: t('config.surface.title', { project: typeof projectName === 'string' ? projectName : '-' }, locale), fields, notes };
+      const read = inspected.map(field => viewOf(field, false)), whole = Promise.all(read); whole.catch(() => undefined); // awaited below, after the first view
+      if (progress && inspected.some(slowChoices)) {
+        progress(viewed(await Promise.all(inspected.map((field, index) => slowChoices(field) ? viewOf(field, true) : read[index]!))));
+      }
+      return viewed(await whole);
     },
     parse(keyPath: string, text: string) {
       if (!configEntryAllowed(keyPath, sensitive.has(keyPath))) return { ok: false as const, reason: t('config.select.selectionOnly', {}, locale) };

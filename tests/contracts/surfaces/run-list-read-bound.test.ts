@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
-import { readScopeRunPage } from '#surfaces/core/cli-run/index.js';
+import { ErrorRegistry } from '#platform/index.js';
+import { readScopeRunPage, wholeRunReads } from '#surfaces/core/cli-run/index.js';
 import { loadDeliveryRunViews, loadLiveRunViews, loadUnfinishedRunViews, type WorklineLedgerPorts } from '#surfaces/core/terminal-ledger/index.js';
 import { withSurfaceSnapshot } from '#surfaces/core/terminal-admin/index.js';
 
@@ -15,6 +16,39 @@ it('inspects only the shown Runs of a 300-Run scope: waiting ones first, then th
   expect(page.runs.map(run => run.runId)).toEqual(['run-7', 'run-250', 'run-0', ...ids.slice(2, 7), ...ids.slice(8, 20)]);
   expect(page.ids).toHaveLength(299); // the Run that could not be read is not counted
   expect(inspected).toHaveLength(21); expect(new Set(inspected).size).toBe(21);
+});
+
+it('run list reads the finished Runs of its page in one call and asks the service only for open ones and the first', async () => {
+  const inspected: string[] = [], asked: string[][] = [];
+  const context = { root: '/x', env: {}, inspectSurfaceRunIds: async (_r: string, _s: string, _o: unknown, _b: unknown, select?: string) => select === 'waiting' ? waiting : select === 'unfinished' ? open : ids,
+    inspectRun: async (_r: string, query: { runId: string }) => { inspected.push(query.runId); return { run: view(query.runId) }; },
+    // `run-3` was reopened after the ids were read: it is inspected after all.
+    readDeliveryRuns: async (_r: string, _s: string, runIds: readonly string[]) => { asked.push([...runIds]); return runIds.map(runId => runId === 'run-3' ? { ...view(runId), state: { kind: 'running' } } : view(runId)); } } as unknown as Parameters<typeof readScopeRunPage>[0];
+  const page = await readScopeRunPage(context, 's', 20), shown = page.runs.map(run => run.runId);
+  expect(shown).toEqual(['run-7', 'run-250', 'run-0', ...ids.slice(1, 7), ...ids.slice(8, 19)]); expect(inspected.sort()).toEqual([...open, 'run-3'].sort()); expect(asked).toHaveLength(1);
+  // Nothing open: the service is still asked once, so a stopped one is met.
+  inspected.length = asked.length = 0; const none = { ...context, inspectSurfaceRunIds: async (_r: string, _s: string, _o: unknown, _b: unknown, select?: string) => select ? [] : ids.slice(100) } as typeof context;
+  await readScopeRunPage(none, 's', 20); expect(inspected).toEqual(['run-100']); expect(asked).toEqual([ids.slice(101, 120)]);
+  // `--json` prints whole inspections (the recorded read has no cost report), so every Run is inspected.
+  inspected.length = asked.length = 0; await readScopeRunPage(wholeRunReads(none, true), 's', 20); expect(inspected).toHaveLength(20); expect(asked).toEqual([]); expect(wholeRunReads(none, false)).toBe(none);
+  // A damaged record in the page's one read: each Run is read on its own, the damaged one is named and the page is still full.
+  const damagedPage = { ...none, readDeliveryRuns: async () => { throw ErrorRegistry.createError('RUN_STORE_CORRUPT'); },
+    inspectRun: async (_r: string, query: { runId: string }) => { if (query.runId === 'run-105') throw ErrorRegistry.createError('RUN_STORE_CORRUPT'); return { run: view(query.runId) }; } } as unknown as typeof context;
+  const damagedRead = await readScopeRunPage(damagedPage, 's', 20); expect(damagedRead.damaged).toEqual(['run-105']); expect(damagedRead.runs).toHaveLength(20);
+  const stopped = { ...none, inspectRun: async () => { throw ErrorRegistry.createError('LOCAL_RUNTIME_UNAVAILABLE'); } } as unknown as typeof context; await expect(readScopeRunPage(stopped, 's', 20)).rejects.toMatchObject({ code: 'LOCAL_RUNTIME_UNAVAILABLE' });
+});
+
+it('one damaged record is named and keeps no other Run from being read; any other failure still ends the read', async () => {
+  let code = 'RUN_STORE_CORRUPT'; const broken = ['run-1', 'run-7'], read = (runId: string) => { if (broken.includes(runId)) throw ErrorRegistry.createError(code); return view(runId); };
+  const context = { root: '/x', env: {}, inspectSurfaceRunIds: async (_r: string, _s: string, _o: unknown, _b: unknown, select?: string) => select === 'waiting' ? waiting : ids,
+    inspectRun: async (_r: string, query: { runId: string }) => ({ run: read(query.runId) }) } as unknown as Parameters<typeof readScopeRunPage>[0];
+  const page = await readScopeRunPage(context, 's', 20); expect(page.runs).toHaveLength(20); expect(page.damaged).toEqual(broken); expect(page.ids).toHaveLength(300);
+  const base = { scopeId: 's', listWorkers: async () => ({}), listRunIds: async (select?: string) => select === 'unfinished' ? open : ids, inspectRun: async (runId: string) => read(runId),
+    readDeliveryRuns: async (runIds: readonly string[]) => runIds.map(read) } as unknown as WorklineLedgerPorts;
+  const good = (list: readonly string[]) => list.filter(id => !broken.includes(id));
+  expect((await loadUnfinishedRunViews(base)).map(run => run.runId)).toEqual(good(open)); expect((await loadDeliveryRunViews(base, ['run-9'])).map(run => run.runId)).toEqual([...good(open), 'run-9']);
+  expect((await loadLiveRunViews(base)).views.map(run => run.runId)).toEqual(good(ids));
+  code = 'ATTEMPT_STORE_READ_UNAVAILABLE'; for (const list of [() => readScopeRunPage(context, 's', 20), () => loadUnfinishedRunViews(base), () => loadDeliveryRunViews(base), () => loadLiveRunViews(base)]) await expect(list()).rejects.toMatchObject({ code });
 });
 
 it('reads only unfinished Runs for the push and /deliver, and re-reads a shown closed Run only under another policy or person', async () => {

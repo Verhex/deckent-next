@@ -6,7 +6,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { resolveWorklinePalette, WorklinePaletteProvider } from '#surfaces/core/terminal-kit-ink/index.js';
 import { cells, resolveRenderGlyphs, RenderGlyphsContext } from '#surfaces/core/terminal-render-ink/index.js';
 import { WindowStackProvider } from '#surfaces/core/terminal-window/index.js';
-import { ConfigRecordWindow, type ConfigPanelPort } from '#surfaces/core/terminal-panels/index.js';
+import { ConfigPanel, ConfigRecordWindow, type ConfigPanelPort } from '#surfaces/core/terminal-panels/index.js';
+import { DECISION_TIMING } from '#surfaces/core/terminal-kit/index.js';
 import { SettingsPanel } from '#surfaces/core/terminal-provider/index.js';
 import { terminalPanelLabels } from '#surfaces/core/work-labels/index.js';
 import type { ConfigRecordPort } from '#surfaces/core/config/index.js';
@@ -93,5 +94,20 @@ describe('record window Ink render and keyboard boundary', () => {
     await pause(); await view.press(ENTER, ENTER, ENTER); await vi.waitFor(() => expect(view.frame()).toContain('choose scope')); await view.press(ENTER); expect(view.frame()).toContain('Add a member');
     await view.press(ENTER, ENTER, ENTER, DOWN, ENTER); await vi.waitFor(() => expect(view.frame()).toContain('Enter confirms')); await view.press(ENTER);
     await vi.waitFor(() => expect(approvals).toEqual(['approval-1'])); expect(notices).toEqual([{ level: 'warning', text: 'Config: Nothing written' }]);
+  });
+  it('/config draws its keys from the first view, and a read that a later one or a closed window has overtaken changes nothing', async () => {
+    const open = { blocked: null, note: null }, reads: { first(view: string): void; whole(view: string): void; fail(): void }[] = [], errors: unknown[] = [], closed = vi.fn();
+    const view = (value: string) => ({ title: 'Configuration', notes: [], fields: [{ key: 'language', section: 'language', description: 'Language', value, source: 'project', apply: 'live', expected: 'a language',
+      choices: [{ id: 'tr', label: 'tr', value: 'tr' }], free: false, unsettable: false, sensitive: false, locks: { project: open, global: open } }] });
+    const config: ConfigPanelPort = { inspect: progress => new Promise((resolve, reject) => { reads.push({ first: value => progress?.(view(value)), whole: value => { resolve(view(value)); }, fail: () => { reject(new Error('late')); } }); }),
+      parse: () => ({ ok: false, reason: '' }), write: async () => ({ status: 'applied', approvalId: null, lines: ['saved'] }) };
+    const window = mount(createElement(ConfigPanel, { port: config, labels: terminalPanelLabels('en'), push: () => undefined, openApproval: () => undefined, onError: error => { errors.push(error); }, onClose: closed }));
+    await vi.waitFor(() => expect(reads).toHaveLength(1)); reads[0]!.first('before-write'); await pause(); await window.press(ENTER); expect(window.frame()).toContain('before-write');
+    await window.press(ENTER, ENTER); await vi.waitFor(() => expect(window.frame()).toContain('choose scope')); await pause(DECISION_TIMING.repeatMs + 100); // the last test's yes key was Enter too
+    await window.press(ENTER); await vi.waitFor(() => expect(reads).toHaveLength(2));
+    reads[1]!.whole('after-write'); await vi.waitFor(() => expect(window.frame()).toContain('after-write'));
+    reads[0]!.whole('before-write'); await pause(); expect(window.frame()).toContain('after-write'); expect(window.frame()).not.toContain('before-write');
+    const late = mount(createElement(ConfigPanel, { port: config, labels: terminalPanelLabels('en'), push: () => undefined, openApproval: () => undefined, onError: error => { errors.push(error); }, onClose: closed }));
+    await vi.waitFor(() => expect(reads).toHaveLength(3)); reads[2]!.first('x'); await pause(); mounted.pop()!.unmount(); reads[2]!.fail(); await pause(); expect(late.frame()).toBeDefined(); expect(errors).toEqual([]); expect(closed).not.toHaveBeenCalled();
   });
 });

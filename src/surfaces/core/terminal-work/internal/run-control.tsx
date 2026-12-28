@@ -6,7 +6,7 @@ import { approvalTemplateLine, projectApprovalDecisionText, type ApprovalDecisio
 import { fillTemplate, openTaskQuestion, runControlActions, runNeedsClose, type RunControlAction, type TaskPatchEvidence, type WorklineLedgerPorts } from '#surfaces/core/terminal-ledger/index.js';
 import { projectHumanPickerText, span, type Span, useHumanTextSecrets } from '#surfaces/core/terminal-render-ink/index.js';
 import { Window, type WindowLine } from '#surfaces/core/terminal-window/index.js';
-import { runExitLines, type ObservedRun, restartWaitText, runProgressionLines } from '#surfaces/core/recovery-text/index.js';
+import { runExitLines, isDamagedRun, runReadError, type ObservedRun, restartWaitText, runProgressionLines } from '#surfaces/core/recovery-text/index.js';
 import { runHoldText, runStateText, runTitle, runDetailLines, queueRowSummaries, readingRow } from './job-windows.js';
 import { pickRunRow, useFeedReady, useRowFeed, type RowFeed } from './run-rows.js';
 import RUN_CONTROL from './run-control.json' with { type: 'json' };
@@ -200,8 +200,8 @@ export async function runRunsControl(panel: WorklinePanel, execution: LocalExecu
       spans: [span(runTitle(run, jobs), { bold: true }), span(` [${runStateText(run, jobs)}]`, { role: run.cancellationRequested ? 'warning' : 'accent' }),
         ...runProgressionLines(run, run.progression, jobs.locale).slice(0, 1).map(text => span(` · ${text}`)), span(` · ${shortId(run.runId)}`, { role: 'muted' })] };
   };
-  const rowOf = async (runId: string, run: ObservedRun | null): Promise<RunsWindowRow> => {
-    if (!run) return { runId, actions: [], spans: readingRow(runId, work.unavailable) };
+  const rowOf = async (runId: string, run: ObservedRun | null, damaged: boolean): Promise<RunsWindowRow> => {
+    if (!run) return { runId, actions: [], spans: readingRow(runId, damaged ? t('run.control.damaged', {}, jobs.locale) : work.unavailable) };
     // Owner 266: an unconfirmed check whose attempt has no retained patch to show (the same read's typed PATCH_UNAVAILABLE) offers no `k`; the row
     // says why and names the next steps. Any other read failure keeps `k`, whose card surfaces it as before.
     const task = acceptable ? uncheckedTask(run) : undefined;
@@ -235,8 +235,10 @@ export async function runRunsControl(panel: WorklinePanel, execution: LocalExecu
     if (action !== 'inspect') { drawn.delete(ids[Number(index)]!); final.delete(ids[Number(index)]!); }
     if (action === 'inspect') {
       const chosen = { runId: ids[Number(index)]! }; selection.current = chosen.runId;
-      const fresh = await (ledger.inspectRunObservation ?? ledger.inspectRun)(chosen.runId);
-      if (fresh) await panel.pick(execution, { kind: 'job-window', title: runTitle(fresh, jobs), lines: runDetailLines(fresh, work, await queueRowSummaries(fresh, ledger.queueSummaryLines)) }, ['close']);
+      let damaged = '';
+      const fresh = await (ledger.inspectRunObservation ?? ledger.inspectRun)(chosen.runId).catch((error: unknown) => { if (!isDamagedRun(error)) throw error; damaged = errorText(runReadError(error, chosen.runId)); return null; });
+      if (damaged) status = damaged;
+      else if (fresh) await panel.pick(execution, { kind: 'job-window', title: runTitle(fresh, jobs), lines: runDetailLines(fresh, work, await queueRowSummaries(fresh, ledger.queueSummaryLines)) }, ['close']);
       else status = fillTemplate(words.gone, { run: shortId(chosen.runId) });
       continue;
     }

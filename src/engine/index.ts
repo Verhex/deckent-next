@@ -49,6 +49,7 @@ export * from '#engine/core/provider-spend/index.js';
 export * from '#engine/core/model-allocation/index.js';
 export * from '#engine/core/inference-serving/index.js';
 
+export { createPacedWait, IDLE_PACE, type PacedWait, type ServiceActivity } from '#engine/core/idle-pace/index.js';
 export { RunLifecycleRuntimeLoop, RunProgressionTurn, RunProgressionFailure, reservationRefusalOutcome } from '#engine/core/run-progression/index.js';
 export type { RunProgressionOperations, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ RunProgressionRuntime } from '#engine/core/run-progression/index.js';
 export { progressionQuerySchema, progressionCursorSchema } from '#engine/core/run-progression/index.js';

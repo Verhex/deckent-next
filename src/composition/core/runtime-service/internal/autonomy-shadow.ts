@@ -9,3 +9,6 @@ export function readAutonomyShadow(layout: ProductLayout, scopeId: string, comma
     catch (error) { if (error instanceof ManagedFileError && error.code === 'MANAGED_FILE_MISSING') return null; throw error; }
   }).latest(scopeId, commandId);
 }
+/** The same for the tickets of one list, under one resolved layout; an unreadable record leaves its own ticket without one. */
+export const readAutonomyShadows = (layout: ProductLayout, tickets: readonly Readonly<{ scopeId: string; commandId: string }>[]) =>
+  Promise.all(tickets.map(ticket => readAutonomyShadow(layout, ticket.scopeId, ticket.commandId).catch(() => null)));
