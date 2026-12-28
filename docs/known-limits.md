@@ -1371,6 +1371,7 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   After an upgrade, a service still running from the older version follows its own rules until it is restarted. A newer terminal, command, SDK or MCP server gives such a service no new job and no delivery under a permit,
   and `deckent permit status` says so. That cannot stop terminals and MCP servers left open from the older version, a chat that proposes work in the service, work the service already carries, or a service exchanged in
   the instant between the check and the request: stop the service before you upgrade, or run `deckent runtime restart` right after, and reopen those programs.
+  If you approve a job you asked for yourself while such a service runs, your approval is recorded but the job does not start; you read why, and after the restart you send the same request with the same command id.
   If the system clock is set back, the daily count and the last day can be passed; the count of jobs in all still holds.
   A policy restriction saved in the instant after a start's last policy check does not stop that one job; it holds for the next one.
   Any program running under your operating-system account can use the limit; it cannot tell one such program from another.

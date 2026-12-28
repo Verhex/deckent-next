@@ -1364,6 +1364,7 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   Yükseltmeden sonra eski sürümden çalışır kalan servis, yeniden başlatılana dek kendi kurallarını uygular. Yeni sürümün terminali, komutu, SDK'sı ve MCP sunucusu böyle bir servise yeni iş ve izinle teslim
   isteği vermez; `deckent permit status` da bunu söyler. Ama eski sürümden açık kalmış terminalleri ve MCP sunucularını, serviste iş öneren sohbeti, servisin zaten yürüttüğü işleri ve denetim ile istek arasındaki
   anda değişen servisi bu durduramaz: servisi yükseltmeden önce durdurun ya da hemen ardından `deckent runtime restart` çalıştırın ve o programları yeniden açın.
+  Böyle bir servis çalışırken kendi istediğiniz işi onaylarsanız onayınız kaydedilir ama iş başlamaz; nedenini okursunuz, yeniden başlatmadan sonra aynı isteği aynı komut kimliğiyle yeniden gönderirsiniz.
   Sistem saati geri alınırsa günlük sayı ve son gün aşılabilir; toplam iş sayısı yine tutar.
   Bir başlatmanın son politika denetiminden hemen sonra kaydedilen kısıtlama o tek işi durdurmaz; sonraki iş için geçerlidir.
   İşletim sistemi hesabınızla çalışan her program bu sınırı kullanabilir; sınır böyle bir programı diğerinden ayıramaz.
