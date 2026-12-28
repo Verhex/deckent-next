@@ -1354,8 +1354,8 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
 - **A yes starts a job proposed over MCP only while the service that recorded it runs.** After your yes the service checks the job again
   and starts it once; the proposing client may be closed. A changed policy, budget or catalog, or withdrawn authority of the proposer, stops
   it: you read that the approval is recorded and the job did not start, or a new card opens. If the service stops between your yes and the
-  start, no later service starts that job: ask for it again with a new command id and approve the new card. If the old request is repeated, the job is accepted but does not progress:
-  cancel it; the new request then needs a new job id too. A service still running from an older version may only record your yes; after you renew it, the way is the same. A Run created directly with MCP `create_run` stores no
+  start, no later service starts that job: send it again as a new request with every id new (`commandId` and, where the request carries them, `proposalId` and `runId`;
+  `plan_run` makes the other two itself) and approve the new card. If the old request is repeated, the job is accepted but does not progress: cancel it and do the same. A service still running from an older version may only record your yes; after you renew it, the way is the same. A Run created directly with MCP `create_run` stores no
   proposal, so its client still repeats the same command after your yes. When the service could not finish the start, its reason is in the
   service log, not in the answer you read. Your surface waits, without a time limit, until the service has recorded your yes
   and finished that one start; the service's answer timeout counts only the sending of its answer. If the connection breaks while you wait, your

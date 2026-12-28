@@ -597,8 +597,8 @@ async function sessionRuntime(progress = true) {
     return undefined as never;
   });
   const ai = withMcpPrincipal(readLocalOsIdentity);
-  const draft = (id: string, runId: string) => ({ ...proposalFixture('business', { id: ai.id, issuer: ai.issuer, subject: ai.subject }), scopeId: 'scope', commandId: id, proposalId: id, runId });
-  const propose = (id: string, runId = id) => withMcpPrincipal(() => w.client.proposeRun(draft(id, runId)));
+  const draft = (id: string, runId: string, proposalId = id) => ({ ...proposalFixture('business', { id: ai.id, issuer: ai.issuer, subject: ai.subject }), scopeId: 'scope', commandId: id, proposalId, runId });
+  const propose = (id: string, runId = id, proposalId = id) => withMcpPrincipal(() => w.client.proposeRun(draft(id, runId, proposalId)));
   const ask = async (id: string, runId = id) => {
     const pending = await propose(id, runId);
     expect(pending.proposal).toMatchObject({ status: 'pending', reason: 'RUN_APPROVAL_REQUIRED' });
@@ -770,9 +770,9 @@ it.skipIf(process.platform !== 'linux').each(['policy', 'requester authority', '
   expect(runsOf(f)).toEqual([]); expect(f.launched).toEqual([]);
   const seen = f.rows('SELECT record FROM run_proposals').map(row => JSON.parse(String((row as { record: string }).record)) as { status: string; reason: string; approval: { approvalId: string } | null });
   expect(response).toMatchObject({ ok: true }); expect(seen).toHaveLength(1);
-  const text = response.ok ? await startText(f, response.result) : '', expected = { policy: ['pending', 'RUN_APPROVAL_REQUIRED', 'Answer the new card'], 'requester authority': ['pending', 'RUN_APPROVAL_REQUIRED', 'the job has not started yet'],
-    budget: ['rejected', 'RUN_PROPOSAL_BUDGET_EXCEEDED', 'the job did not start'], catalog: ['parked', 'RUN_PROPOSAL_BASIS_STALE', 'the job did not start'] }[changed];
-  expect([seen[0]!.status, seen[0]!.reason]).toEqual(expected.slice(0, 2)); expect(text).toContain('The approval is recorded, but'); expect(text).toContain(expected[2]);
+  const text = response.ok ? await startText(f, response.result) : '', expected = { policy: ['pending', 'RUN_APPROVAL_REQUIRED', 'Answer the new card'], 'requester authority': ['pending', 'RUN_APPROVAL_REQUIRED', 'The job has not started yet'],
+    budget: ['rejected', 'RUN_PROPOSAL_BUDGET_EXCEEDED', 'The job did not start'], catalog: ['parked', 'RUN_PROPOSAL_BASIS_STALE', 'The job did not start'] }[changed];
+  expect([seen[0]!.status, seen[0]!.reason]).toEqual(expected.slice(0, 2)); expect(text).toContain(expected[2]);
   expect(f.errors).toEqual(changed === 'requester authority' ? [{ id, code: 'POLICY_DENIED' }] : []); // the service tried and was refused; its log carries the reason
   if (changed === 'policy') expect(seen[0]!.approval!.approvalId).not.toBe(answer.approvalId);
 }, 30000);
@@ -797,7 +797,7 @@ it.skipIf(process.platform !== 'linux')('119-C1 ii: approval before restart and 
   vi.spyOn(runs, 'startApprovedRunProposal').mockResolvedValueOnce(undefined);
   const decided = (await terminalRequest(f, 'decideApproval', answer)).response; expect(decided).toMatchObject({ ok: true }); await f.restart();
   await new Promise(resolve => setTimeout(resolve, 1500)); expect(runsOf(f)).toEqual([]); expect(f.launched).toEqual([]);
-  for (const [locale, words] of [['en', 'ask for the job again with a new command id'], ['tr', 'yeni bir komut kimliğiyle yeniden isteyin']] as const) expect(await startText(f, decided.result, locale)).toContain(words);
+  for (const [locale, words] of [['en', 'as a new request with every id new'], ['tr', 'bütün kimlikleri yeni vererek']] as const) expect(await startText(f, decided.result, locale)).toContain(words);
   expect((await terminalRequest(f, 'decideApproval', answer)).response).toMatchObject({ ok: true });
   expect((await terminalRequest(f, 'decideApproval', { ...answer, commandId: 'another-allow' })).response).toMatchObject({ ok: false, error: { code: 'APPROVAL_CONFLICT' } });
   await f.propose('approved-before');
@@ -809,15 +809,19 @@ it.skipIf(process.platform !== 'linux').each([['the job was never created', fals
   try {
     vi.spyOn(runs, 'startApprovedRunProposal').mockResolvedValueOnce(undefined); // the older service records the answer and starts nothing
     const decided = (await terminalRequest(f, 'decideApproval', answer)).response; expect(decided).toMatchObject({ ok: true });
-    for (const [locale, recorded, words, wrong] of [['en', /approval is recorded/gu, 'new command id', 'same command id'], ['tr', /Onay kaydedildi/gu, 'yeni bir komut kimliğiyle', 'aynı komut kimliğiyle']] as const) {
-      const text = (await startText(f, decided.result, locale))!; expect(text.match(recorded), text).toHaveLength(1);
-      for (const part of [words, 'deckent runtime restart', 'deckent run cancel --scope scope --id before-renewal']) expect(text).toContain(part);
+    for (const [locale, words, wrong] of [['en', 'as a new request with every id new', 'same command id'], ['tr', 'bütün kimlikleri yeni vererek', 'aynı komut kimliğiyle']] as const) {
+      const text = (await startText(f, decided.result, locale))!;
+      for (const part of [words, 'commandId', 'proposalId', 'runId', 'deckent runtime restart', 'deckent run cancel --scope scope --id before-renewal']) expect(text).toContain(part);
       expect(text).not.toContain(wrong);
     }
   } finally { program.build = null; }
   await f.restart();
   if (repeated) {
     await f.propose('before-renewal'); await expect.poll(() => f.errors, { timeout: 6000 }).toContainEqual({ id: 'before-renewal', code: 'RUN_PROGRESSION_REPROPOSE_REQUIRED' });
+    // The job exists now: only the request the text names, with every id new, opens a card.
+    const old = 'before-renewal';
+    for (const [command, runId, proposalId] of [['n1', old, old], [old, 'n2', old], [old, old, 'n3'], ['n4', 'n4', old], ['n5', old, 'n5'], [old, 'n6', 'n6']] as const)
+      await expect(f.propose(command, runId, proposalId), `${command} ${runId} ${proposalId}`).rejects.toMatchObject({ code: expect.stringMatching(/^(RUN_PROPOSAL_COMMAND_CONFLICT|RUN_STORE_CORRUPT)$/u) });
   }
   const runId = repeated ? 'after-renewal' : 'before-renewal', again = await f.ask('after-renewal', runId); expect(f.launched).toEqual([]);
   expect((await terminalRequest(f, 'decideApproval', again)).response).toMatchObject({ ok: true });
