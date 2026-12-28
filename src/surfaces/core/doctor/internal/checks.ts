@@ -236,7 +236,9 @@ function workChecks(r: DoctorRenderInput, f: DoctorCheckFacts, l: Locale): Docto
     : f.poolStatus === 'ready' ? row('work', 'work.pool', 'ok', t('doctor.check.pool.ok', {}, l))
     : (f.poolStatus === 'unconfigured' || f.poolStatus === 'missing') && first ? row('work', 'work.pool', 'warning',
       f.poolStatus === 'missing' ? t('doctor.check.pool.missing', {}, l) : t('doctor.check.pool.unconfigured', {}, l), onboardingNext(firstJobTitle(first, l), l))
-      : row('work', 'work.pool', 'error', f.poolStatus === 'drift' ? t('doctor.check.pool.drift', {}, l) : f.poolDamaged ? t('doctor.check.pool.damaged', {}, l) : t('doctor.check.pool.unavailable', {}, l), scoped('deckent pool status', f)));
+      : row('work', 'work.pool', 'error', f.poolStatus === 'drift' ? t('doctor.check.pool.drift', {}, l) : f.poolDamaged ? t('doctor.check.pool.damaged', {}, l) : t('doctor.check.pool.unavailable', {}, l),
+      // `pool status` counts the same records and refuses, so a damaged one is named by its own inspection.
+      f.poolDamaged && f.poolStatus === 'unavailable' ? f.unreadableRuns?.[0] ? scoped(`deckent run inspect --id ${shellWord(f.unreadableRuns[0].runId)}`, f) : 'deckent backup' : scoped('deckent pool status', f)));
   // BeUser D-05: a Run the crash-loop breaker or the bounded failure path parked waits for the person; DISPATCH_PREPARATION_ABORTED means the
   // runtime service stopped repeatedly while starting its work. Each names the inspect step; resume follows once the cause is fixed.
   for (const { runId, code, unknownAttempt } of f.stuckRuns ?? []) {

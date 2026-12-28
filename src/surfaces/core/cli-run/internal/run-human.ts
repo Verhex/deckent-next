@@ -105,6 +105,11 @@ export async function readScopeRuns(context: RunCommandContext, scopeId: string,
   return (await readScopeRunPage(context, scopeId, Infinity, observed, answerTaskId)).runs;
 }
 type RunObserver = (data: Awaited<ReturnType<NonNullable<RunCommandContext['inspectRun']>>>) => void;
+/** `--json` prints each Run's whole inspection. The recorded read of finished Runs leaves the cost report out, so a JSON list does not use it. */
+export function wholeRunReads(context: RunCommandContext, json: boolean): RunCommandContext {
+  if (!json) return context;
+  const whole = { ...context }; delete whole.readDeliveryRuns; return whole;
+}
 /** The first `limit` Runs of that order. Only these are inspected (each inspection is a full authorized read); `ids` names every Run of the scope found. */
 export async function readScopeRunPage(context: RunCommandContext, scopeId: string, limit: number, observed?: RunObserver,
   answerTaskId?: string): Promise<Readonly<{ runs: readonly RunView[]; ids: readonly string[]; /** Runs met on the way whose own record cannot be read; the others are listed. */ damaged: readonly string[] }>> {

@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { ErrorRegistry } from '#platform/index.js';
-import { readScopeRunPage } from '#surfaces/core/cli-run/index.js';
+import { readScopeRunPage, wholeRunReads } from '#surfaces/core/cli-run/index.js';
 import { loadDeliveryRunViews, loadLiveRunViews, loadUnfinishedRunViews, type WorklineLedgerPorts } from '#surfaces/core/terminal-ledger/index.js';
 import { withSurfaceSnapshot } from '#surfaces/core/terminal-admin/index.js';
 
@@ -29,6 +29,12 @@ it('run list reads the finished Runs of its page in one call and asks the servic
   // Nothing open: the service is still asked once, so a stopped one is met.
   inspected.length = asked.length = 0; const none = { ...context, inspectSurfaceRunIds: async (_r: string, _s: string, _o: unknown, _b: unknown, select?: string) => select ? [] : ids.slice(100) } as typeof context;
   await readScopeRunPage(none, 's', 20); expect(inspected).toEqual(['run-100']); expect(asked).toEqual([ids.slice(101, 120)]);
+  // `--json` prints whole inspections (the recorded read has no cost report), so every Run is inspected.
+  inspected.length = asked.length = 0; await readScopeRunPage(wholeRunReads(none, true), 's', 20); expect(inspected).toHaveLength(20); expect(asked).toEqual([]); expect(wholeRunReads(none, false)).toBe(none);
+  // A damaged record in the page's one read: each Run is read on its own, the damaged one is named and the page is still full.
+  const damagedPage = { ...none, readDeliveryRuns: async () => { throw ErrorRegistry.createError('RUN_STORE_CORRUPT'); },
+    inspectRun: async (_r: string, query: { runId: string }) => { if (query.runId === 'run-105') throw ErrorRegistry.createError('RUN_STORE_CORRUPT'); return { run: view(query.runId) }; } } as unknown as typeof context;
+  const damagedRead = await readScopeRunPage(damagedPage, 's', 20); expect(damagedRead.damaged).toEqual(['run-105']); expect(damagedRead.runs).toHaveLength(20);
   const stopped = { ...none, inspectRun: async () => { throw ErrorRegistry.createError('LOCAL_RUNTIME_UNAVAILABLE'); } } as unknown as typeof context; await expect(readScopeRunPage(stopped, 's', 20)).rejects.toMatchObject({ code: 'LOCAL_RUNTIME_UNAVAILABLE' });
 });
 

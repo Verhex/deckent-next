@@ -6,7 +6,7 @@ import type { RunView } from '#engine/index.js';
 import { renderCostReport } from '#surfaces/core/monitor/index.js';
 import type { RunCommandContext } from './context.js';
 import { refusedLines, refusedRequests } from './run-list.js';
-import { familyScope, pickRun, readScopeRunPage, resolveRunId, runHumanIo, runRowLabel, scopeLine, shownId } from './run-human.js';
+import { familyScope, pickRun, readScopeRunPage, wholeRunReads, resolveRunId, runHumanIo, runRowLabel, scopeLine, shownId } from './run-human.js';
 import REGISTRY from './run.json' with { type: 'json' };
 
 type Attempt = WorkCostReport['attempts'][number];
@@ -115,7 +115,7 @@ export async function reportCommand(argv: readonly string[], context: RunCommand
   if (!context.inspectRun) throw ErrorRegistry.createError('INVENTORY_UNAVAILABLE');
   let runId = values.get('--run') ? await resolveRunId(context, scope.scopeId, values.get('--run')!) : undefined;
   if (!runId) {
-    const { runs, ids: known } = await readScopeRunPage(context, scope.scopeId, io ? REGISTRY.list.runsShown : REGISTRY.report.recentShown);
+    const { runs, ids: known } = await readScopeRunPage(wholeRunReads(context, json), scope.scopeId, io ? REGISTRY.list.runsShown : REGISTRY.report.recentShown);
     if (!io) {
       const shown = runs, ids = shown.map(run => run.runId), refused = await refusedRequests(context, scope.scopeId);
       emit({ schemaVersion: 1 as const, scopeId: scope.scopeId, runs: shown, refused }, { json, ...(context.stdout ? { stdout: context.stdout } : {}), render: data => terminalSafeText([

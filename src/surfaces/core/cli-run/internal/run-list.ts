@@ -4,7 +4,7 @@ import { cliMode, cliTableStyle, renderCliTable } from '#surfaces/core/cli-human
 import { runProgressionLines } from '#surfaces/core/recovery-text/index.js';
 import type { RunProgressionDiagnostic, RunView } from '#engine/index.js';
 import type { RunCommandContext } from './context.js';
-import { familyScope, readScopeRunPage, runHumanIo, runStateWord, runTitle, scopeLine, shownId } from './run-human.js';
+import { familyScope, readScopeRunPage, wholeRunReads, runHumanIo, runStateWord, runTitle, scopeLine, shownId } from './run-human.js';
 import REGISTRY from './run.json' with { type: 'json' };
 
 /** A table of Runs as a person reads it: short id (git-like), state in the `/runs` words, accepted tasks, title. Cells are made safe by the table. */
@@ -35,7 +35,7 @@ export async function runList(values: ReadonlyMap<string, string>, json: boolean
     inspectRun(root, query, options, answerTaskId).catch(error => {
       if (!isCodedError(error, 'LOCAL_RUNTIME_UNAVAILABLE')) throw error;
       stopped = true; return inspectRunControl(root, query, options, answerTaskId);
-    }) } : context;
+    }) } : wholeRunReads(context, json);
   const { runs, ids, damaged } = await readScopeRunPage(reader, scope.scopeId, limit, data => { if (data.run && data.progression) observations.set(data.run.runId, data.progression); });
   const refused = await refusedRequests(context, scope.scopeId);
   emit({ schemaVersion: 1 as const, scopeId: scope.scopeId, runs, refused, progression: runs.flatMap(run => observations.get(run.runId) ?? []), ...(damaged.length ? { damaged } : {}) }, { json, ...(context.stdout ? { stdout: context.stdout } : {}), render: data => terminalSafeText([
