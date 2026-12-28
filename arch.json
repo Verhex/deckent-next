@@ -313,6 +313,7 @@
     },
     "src/composition/core/cli": {
       "dependencies": [
+        "src/adapters/core/setup-detect-execution",
         "src/composition/core/chat-operations",
         "src/adapters/core/project-attachment",
         "src/adapters/core/installation-files",
@@ -399,6 +400,8 @@
     },
     "src/composition/core/execution": {
       "dependencies": [
+        "src/engine/core/work-permit",
+        "src/domain/core/agent-tool",
         "src/engine/core/model-activation",
         "src/adapters/core/sqlite-model-activation",
         "src/adapters/core/native-cli-headless",
@@ -2246,6 +2249,7 @@
     },
     "src/composition/core/chat-operations": {
       "dependencies": [
+        "src/adapters/core/approval-store",
         "src/adapters/core/local-keyring",
         "src/adapters/core/local-principal",
         "src/composition/core/agent-turn",
@@ -4740,6 +4744,7 @@
     },
     "src/engine/core/work-permit": {
       "dependencies": [
+        "src/domain/core/agent-tool",
         "src/platform/core/i18n",
         "src/platform/core/common",
         "src/engine/core/run-approval",

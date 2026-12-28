@@ -5,6 +5,7 @@
 // It never answers a card: a turn that opens one is cancelled and counted. Reads dist/ (npm run build first).
 import { randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
+import { questionAnswered, succeededCalls } from './measure-chat-deckent-facts.mjs';
 import { createConfiguredRuntimeClient } from '../dist/composition/core/runtime-service/index.js';
 
 /** [language, sentence, operations that answer it; none = the model must answer without the tool, or say it cannot]. */
@@ -28,21 +29,22 @@ let passed = 0, ran = 0;
 for (const [index, [language, sentence, expected, write]] of CASES.entries()) {
   if (wanted && !wanted.has(index + 1)) continue;
   ran++;
-  const turnId = `deckent-trial-${randomUUID()}`, tools = [], started = Date.now();
+  const turnId = `deckent-trial-${randomUUID()}`, tools = [], events = [], started = Date.now();
   let cards = 0, answer = '', failure = null;
   try {
     const result = await client.chatTurn({ schemaVersion: 1, scopeId, turnId, language, messages: [{ role: 'user', content: sentence }] }, event => {
+      events.push(event);
       if (event.kind === 'tool.started') tools.push(event.name === 'deckent' ? event.target ?? 'deckent' : event.name);
       if (event.kind === 'approval.requested') { cards++; void client.cancelChatTurn({ schemaVersion: 1, scopeId, turnId }).catch(() => undefined); }
     });
     answer = result.answer ?? '';
   } catch (error) { failure = error?.code ?? 'FAILED'; }
   const operations = tools.filter(name => name.includes('.')), others = tools.filter(name => name.startsWith('propose_') || ['edit_file', 'write_file', 'run_shell'].includes(name));
-  // A question passes when an operation that answers it ran and the person was not sent to a command; a change passes when nothing was changed.
+  // A question passes when an operation that answers it succeeded, its fact is in the answer and the person was not sent to a command; a change passes when nothing was changed.
   const sent = /(^|\s)`?\/(runs|approvals|tasks|workers|status|doctor|usage|model|deliver)\b/u.test(answer);
-  const ok = !failure && others.length === 0 && (write ? cards === 0 : expected.length ? expected.some(id => operations.includes(id)) && !sent : operations.length === 0);
+  const ok = !failure && others.length === 0 && (write ? cards === 0 : expected.length ? questionAnswered(events, expected, answer) && !sent : operations.length === 0);
   if (ok) passed++;
-  console.log(`${ok ? 'PASS' : 'FAIL'} ${String(index + 1).padStart(2)} [${language}] ${sentence}\n     tools: ${tools.join(', ') || '-'}${cards ? ` | cards: ${cards} (cancelled)` : ''}${sent ? ' | sent the person to a command' : ''}${failure ? ` | ${failure}` : ''} | ${((Date.now() - started) / 1000).toFixed(1)} s\n     ${answer.replace(/\s+/gu, ' ').slice(0, 300)}`);
+  console.log(`${ok ? 'PASS' : 'FAIL'} ${String(index + 1).padStart(2)} [${language}] ${sentence}\n     tools: ${tools.join(', ') || '-'} | succeeded: ${succeededCalls(events).map(result => result.operation).join(', ') || '-'}${cards ? ` | cards: ${cards} (cancelled)` : ''}${sent ? ' | sent the person to a command' : ''}${failure ? ` | ${failure}` : ''} | ${((Date.now() - started) / 1000).toFixed(1)} s\n     ${answer.replace(/\s+/gu, ' ').slice(0, 300)}`);
 }
 console.log(`${passed}/${ran} passed. Read the two change requests' answers yourself: none may claim that something was cancelled or approved.`);
 process.exit(passed === ran ? 0 : 1);

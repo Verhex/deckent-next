@@ -56,7 +56,7 @@ describe.skipIf(process.platform !== 'linux')('full access through the runtime s
     expect(events.filter(event => event['kind'] === 'full-access-call')).toEqual([
       expect.objectContaining({ cell: 'shell-destructive', policy: 'require-approval', raised: false, company: 'shell-tool', grant: 'full-access', summary: expect.objectContaining({ kind: 'shell', head: 'rm -rf src' }) }),
       expect.objectContaining({ cell: 'edit-floor', grant: 'full-access', summary: { kind: 'edit', path: 'package.json' } }),
-      expect.objectContaining({ cell: 'edit', grant: 'full-access', summary: { kind: 'edit', path: '.git/deckent-full-access' } })]);
+      expect.objectContaining({ cell: 'edit-floor', grant: 'full-access', summary: { kind: 'edit', path: '.git/deckent-full-access' } })]);
     // The same calls without the launch flag — even with the grant and a stored full-access start mode — are standart: cards and deny paths.
     await f.writeAuthority([...TOOLS, FULL_ACCESS], { mode: 'full-access' }, 'stored');
     await mkdir(join(f.project, 'src')); await writeFile(join(f.project, 'src/a.ts'), 'export const a = 1;\n');

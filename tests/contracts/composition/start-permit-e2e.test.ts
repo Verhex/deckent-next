@@ -29,7 +29,9 @@ const until_ = new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10);
 /** The shared installation (its own job `r1` was answered on a card), with the setting on and the first-run rules of an MCP client. */
 async function installation(on = true) {
   const f = await job(['note.txt']), file = join(f.project, '.deckent/config.json'), config = JSON.parse(await readFile(file, 'utf8')), policyPath = productResourcePath(f.layout, 'policy'), policy = JSON.parse(await readFile(policyPath, 'utf8')), ai = [mcpPrincipalRef(principals[0]!)];
-  config.approvals = { ...config.approvals, startPermit: { schemaVersion: 1, enabled: on } }; await writeFile(file, JSON.stringify(config)); await chmod(file, 0o600);
+  config.approvals = { ...config.approvals, startPermit: { schemaVersion: 1, enabled: on } };
+  const [verify] = config.admission.registry.profiles; config.admission.registry.profiles.push({ ...verify, id: 'quick' }); config.execution.adoption.workerCheck = { schemaVersion: 1, id: 'quick', version: 1 }; // every limit here seals a worker check
+  await writeFile(file, JSON.stringify(config)); await chmod(file, 0o600);
   const rule = (kind: string, actions: readonly string[], effect = 'allow', who: readonly object[] = ai) => ({ id: `extra-${kind}-${who === ai ? 'ai' : 'person'}-${effect}`, effect, actions, scopes: [SCOPE], principals: who, resource: { kind, ids: 'all' } });
   policy.grants.push(rule('scope', ['inspect']), rule('run', ['create'], 'require-approval'), rule('run', ['inspect', 'reserve', 'cancel']), rule('pool', ['use']), rule('attempt', attemptActions), rule('work-target', ['use']), rule('run', ['cancel'], 'allow', principals), { ...rule('backup', ['create', 'verify', 'restore'], 'allow', principals), scopes: 'all' });
   await writeFile(policyPath, JSON.stringify(policy), { mode: 0o600 }); await writeFile(productResourcePath(f.layout, 'bindings'), JSON.stringify({ schemaVersion: 1, revision: 'b', bindings: [] }), { mode: 0o600 }); clearConfigCache(); // a backup carries both
@@ -120,7 +122,7 @@ describe.skipIf(process.platform !== 'linux' || !process.env['DECKENT_TEST_DOCKE
 
   it.each(['the job permit of the plan card', 'the start limit'] as const)('backup, take back, restore over the same folder (waiting delivery from %s): no job starts and nothing is delivered by itself, not even after the settings go off and on; a new limit works and a service restart keeps it', async source => {
     const f = await installation(), phrase = 'CANARY-start-limit', set = join(f.root, 'set'), command = { schemaVersion: 1, scopeId: SCOPE } as const, yes = { attest: async () => true }, limit = async () => (await inspectConfiguredStartPermit(f.project, SCOPE, f.options)).status!;
-    const drawIt = async () => { const draw = f.command(...DRAW, '--delivery'); await draw.shows('Let jobs start without asking you'); await draw.shows('- jobs'); await draw.type('y'); await draw.shows('The limit is drawn.'); };
+    const drawIt = async () => { const draw = f.command(...DRAW, '--delivery'); await draw.shows('Let jobs start without asking you'); await draw.shows('- jobs'); await draw.shows('quick (version 1)'); await draw.type('y'); await draw.shows('The limit is drawn.'); };
     const epoch = () => localPermitEpoch(f.layout), waiting = (runId: string) => until(f.tickets, rows => rows.some(row => row.identity.runId === runId && row.state === 'awaiting-confirmation'), `${runId} waits`, f.notes);
     let stop = await f.start(); await drawIt(); const held = source === 'the start limit' ? 'm1' : 'r1';
     if (held === 'm1') { const open = await f.terminal(BEAT); await until(f.head, head => head !== f.base, 'r1 is delivered', f.notes); await open.close(); } // the same way in delivers by itself before the backup

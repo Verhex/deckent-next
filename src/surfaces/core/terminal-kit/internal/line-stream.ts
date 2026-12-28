@@ -1,5 +1,5 @@
 import { toolGuidance } from './tool-line.js';
-import { terminalLineEnd, terminalSafeText, EMPTY_RECORD_STREAM, feedRecordStream, finishRecordStream, type KnownSecretSnapshot } from '#platform/index.js';
+import { terminalLineEnd, terminalSafeText, EMPTY_KNOWN_SECRETS, recordTextField, type KnownSecretSnapshot } from '#platform/index.js';
 import type { AgentChatMessage, TurnDelta } from './turn-stream.js';
 
 type Sink = { write(text: string): unknown };
@@ -25,6 +25,8 @@ export type LineTurnOutcome = Readonly<{
  * the turn's own answer text, which the outcome already carries.
  */
 export type LineTurnIo = Readonly<{ out: Sink; err: Sink; cancel: () => void;
+  /** `out` and `err` are the same terminal screen: only then is the line break around a note drawn. A pipe carries the answer verbatim. */
+  sameScreen?: boolean;
   knownSecrets?: KnownSecretSnapshot;
   /** The caller's human-surface projection of untrusted text (record redaction, escapes/controls removed, hidden characters marked):
    * `prose` for the answer, `exact` for tool targets and approval summaries. */
@@ -34,22 +36,32 @@ export type LineTurnIo = Readonly<{ out: Sink; err: Sink; cancel: () => void;
   approvalLine: (summary: string) => string }>;
 export async function streamLineTurn(stream: AsyncIterable<TurnDelta>, io: LineTurnIo): Promise<LineTurnOutcome> {
   const appended: AgentChatMessage[] = [];
-  let record = EMPTY_RECORD_STREAM;
   let change: { readonly callId: string; text: string } | null = null; // owner 379: the finished edit's change, held until its line is written
-  let compacted: readonly AgentChatMessage[] | null = null, finish: Finish | null = null, answer = '', held = '', lastChar = '\n', approvalRefused = false;
-  const write = (text: string) => { if (text.length === 0) return; io.out.write(text); lastChar = text.at(-1)!; };
-  const note = (line: string) => { io.err.write(`${io.project(line, 'exact').replace(/\s+/gu, ' ').trim()}\n`); };
+  let compacted: readonly AgentChatMessage[] | null = null, finish: Finish | null = null, answer = '', held = '', lineOpen = false, approvalRefused = false;
+  let broken = false;
+  const write = (text: string) => {
+    if (text.length === 0) return;
+    // On one screen, the line a note already ended is not ended a second time by the answer's own newline.
+    io.out.write(broken && text.startsWith('\n') ? text.slice(1) : text); lineOpen = !text.endsWith('\n'); broken = false;
+  };
   const feed = (text: string) => {
     // Only complete visible lines are written; an open OSC holds its line (it shows nothing until BEL, ST or the next ESC anyway).
     const buffer = held + text, cut = terminalLineEnd(buffer);
     held = buffer.slice(cut);
     write(io.project(buffer.slice(0, cut), 'prose'));
   };
+  const field = recordTextField(io.knownSecrets ?? EMPTY_KNOWN_SECRETS, feed, terminalSafeText, terminalLineEnd);
+  const flush = () => { if (held) { write(io.project(held, 'prose')); held = ''; } };
+  /** The sentence before a note is written whole first, unless its end may still become a secret. */
+  const note = (line: string) => {
+    if (field.settle()) flush();
+    if (io.sameScreen && lineOpen && !broken) { io.err.write('\n'); broken = true; }
+    io.err.write(`${io.project(line, 'exact').replace(/\s+/gu, ' ').trim()}\n`);
+  };
+  const finishText = () => { field.finish(); flush(); };
   for await (const delta of stream) {
     if (delta.kind === 'text') {
-      answer += delta.text;
-      const next = feedRecordStream(record, delta.text, io.knownSecrets, terminalSafeText, terminalLineEnd);
-      record = next.state; feed(next.text);
+      answer += delta.text; field.push(delta.text);
     }
     else if (delta.kind === 'message') appended.push(delta.message);
     else if (delta.kind === 'compacted') { compacted = delta.messages; appended.length = 0; }
@@ -67,13 +79,11 @@ export async function streamLineTurn(stream: AsyncIterable<TurnDelta>, io: LineT
       io.cancel();
     } else if (delta.kind === 'done') {
       finish = delta.finish;
-      feed(finishRecordStream(record, io.knownSecrets, terminalSafeText)); record = EMPTY_RECORD_STREAM;
-      if (held) { write(io.project(held, 'prose')); held = ''; }
+      finishText();
       if (answer.length === 0 && delta.note) { write(io.project(delta.note, 'prose')); answer = delta.note; }
     }
   }
-  feed(finishRecordStream(record, io.knownSecrets, terminalSafeText));
-  if (held) write(io.project(held, 'prose'));
-  if (lastChar !== '\n') write('\n');
+  finishText();
+  if (lineOpen && !broken) write('\n');
   return Object.freeze({ appended, compacted, finish, answer, approvalRefused });
 }

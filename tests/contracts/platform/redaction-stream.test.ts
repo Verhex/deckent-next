@@ -1,7 +1,8 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { workerRedactForRecord, workerSnapshotKnownSecrets } from '#adapters/core/native-connection/index.js';
-import { EMPTY_RECORD_STREAM, feedRecordStream, finishRecordStream, previewRecordStream, RECORD_STREAM_LOOKBACK,
-  redactForRecord, redactForDecision, snapshotKnownSecrets, terminalSafeText } from '#platform/index.js';
+import { EMPTY_RECORD_STREAM, feedRecordStream, finishRecordStream, openMatch, previewRecordStream, RECORD_STREAM_LOOKBACK,
+  redactForRecord, redactForDecision, recordTextField, snapshotKnownSecrets, terminalLineEnd, terminalSafeText } from '#platform/index.js';
 
 const VALUE = 'w12-Fictitious.Q7x8Y9z0', MULTILINE = 'w12-first-line\nsecond-line-012345';
 const known = snapshotKnownSecrets([{ name: 'W12', value: VALUE }, { name: 'MULTILINE', value: MULTILINE }]);
@@ -76,5 +77,137 @@ describe('bounded record stream boundary', () => {
       expect(first.text + last.text + finishRecordStream(last.state, crlfKnown, terminalSafeText)).toBe('‹secret:CRLF›');
     }
     for (let cut = 0; cut <= withEscape.length; cut++) expect(stream([withEscape.slice(0, cut), withEscape.slice(cut)], known, terminalSafeText)).toBe('‹secret:W12›\n');
+  });
+});
+
+/** One field fed in `parts` with a tool step after each index of `tools`; the retained text is read before `finish`, as the driver does. */
+function toolField(parts: readonly string[], tools: ReadonlySet<number>, prepare?: (text: string) => string) {
+  let shown = ''; const field = recordTextField(known, text => { shown += text; }, prepare, prepare && terminalLineEnd), atTool: string[] = [];
+  parts.forEach((part, index) => { field.push(part); if (tools.has(index)) { field.settle(); atTool.push(shown); } });
+  const kept = field.text(); field.finish();
+  return { shown, kept, atTool };
+}
+/** The filter without any tool step (the main line's algorithm): a tool step may only show text earlier, never change it. */
+function plainField(parts: readonly string[], prepare?: (text: string) => string) {
+  let state = EMPTY_RECORD_STREAM, shown = '';
+  for (const part of parts) { const fed = feedRecordStream(state, part, known, prepare, prepare && terminalLineEnd); state = fed.state; shown += fed.text; }
+  return shown + finishRecordStream(state, known, prepare);
+}
+/** Every two- and three-piece split (empty pieces included) and single characters, with tool steps at every boundary or at the first only. */
+function* arrivals(text: string): Generator<readonly [readonly string[], ReadonlySet<number>]> {
+  const singles = [...text]; yield [singles, new Set(singles.keys())];
+  for (let at = 0; at < singles.length; at++) yield [singles, new Set([at])];
+  for (let first = 0; first <= text.length; first++) {
+    yield [[text.slice(0, first), text.slice(first)], new Set([0])];
+    for (let second = first; second <= text.length; second += 3) for (const tools of [[0], [0, 1], [0, 1, 2]]) yield [[text.slice(0, first), text.slice(first, second), text.slice(second)], new Set(tools)];
+  }
+}
+/** The rule of every case: the field may close after any prefix of the text, with tool steps anywhere up to that very end, and the output is
+ * the one without tool steps; nothing shown at a tool is ever outside it. */
+function expectSameAsWithoutTools(text: string, prepare?: (value: string) => string) {
+  for (let end = 0; end <= text.length; end++) {
+    const check = (parts: readonly string[], tools: readonly number[], plain: string) => {
+      const got = toolField(parts, new Set(tools), prepare), why = JSON.stringify([parts, tools]);
+      expect(got.kept, why).toBe(text.slice(0, end)); expect(got.shown, why).toBe(plain);
+      for (const early of got.atTool) expect(plain.startsWith(early), why).toBe(true);
+    };
+    for (let cut = 0; cut <= end; cut++) {
+      const parts = [text.slice(0, cut), text.slice(cut, end)], plain = plainField(parts, prepare);
+      check(parts, [0], plain); check(parts, [0, 1], plain);
+    }
+    const singles = [...text.slice(0, end)]; check(singles, [...singles.keys()], plainField(singles, prepare));
+  }
+}
+describe('N1 2026-12-28: a tool step between the pieces of one text field', () => {
+  let seed = 20_261_228; const next = (size: number) => { seed = (Math.imul(seed, 1_103_515_245) + 12_345) & 0x7fffffff; return (seed >> 8) % size; };
+  const words = ['Örnek:', '// açıklama', '/', '//', '://', ':', ' ', '\n', '\n\n', '    if (x) {', '\treturn y;', 'ığüşöç.', 'İstanbul,', '`a.ts`.', '**önemli.**', '…', '(https:', '- ', '| a | b |', '😀.', 'x', '=', '1.', 'eyJ', 'sk', '\r\n'];
+  const random = Array.from({ length: 40 }, () => Array.from({ length: 1 + next(7) }, () => words[next(words.length)]!).join(''));
+  const ordinary = ['Örnek:// açıklama', 'Örnek:\n    if (x) {\n\treturn 1;\n    }', 'Dizin:/', 'Dizin:/ev/a.', 'Bakıyorum: https://example.invalid/a.', 'edeceğim.  Şimdi', 'a.b.c.', 'Son.', ...random];
+  it.each(ordinary)('shows and keeps ordinary text unchanged: %j', text => {
+    expectSameAsWithoutTools(text); expectSameAsWithoutTools(text, terminalSafeText);
+    for (const [parts, tools] of arrivals(text)) {
+      const got = toolField(parts, tools), plain = plainField(parts);
+      expect(got.kept).toBe(text); expect(got.shown, JSON.stringify([parts, [...tools]])).toBe(plain);
+      if (redactForRecord(text, known) === text) expect(got.shown).toBe(text);
+    }
+  });
+  const PEM = '-----BEGIN PRIVATE KEY-----\nTESTFictionalKEY0123456789\n-----END PRIVATE KEY-----';
+  it.each(['Basic dTpGaWN0aW9uYWwwMTIz', 'Bearer w12.Fictional0123456789', 'Bearer\nw12Fictional0123456789', 'sk-w12Fictional0123456789.', 'eyJfictional.payload.signature', PEM, 'API_KEY = w12.Fictional0123456789',
+    'https://user:w12.Fictional0123456789@example.invalid/p', 'AKIAABCDEFGHIJKLMNOP', 'ghp_Fictional0123456789', 'password: Fictional0123456789', 'Authorization: Bearer Fictional0123456789', '"token": "Fictional0123456789"', VALUE, MULTILINE])('shows no more of a credential than the filter without tool steps, at any time: %j', text => {
+    expectSameAsWithoutTools(text); expectSameAsWithoutTools(`önce: (${text}.`);
+    const input = `önce: ${text} sonra.`, safe = redactForRecord(input, known);
+    for (const [parts, tools] of arrivals(input)) {
+      const got = toolField(parts, tools), plain = plainField(parts);
+      expect(got.kept).toBe(input); expect(got.shown, JSON.stringify([parts, [...tools]])).toBe(plain);
+      for (const early of got.atTool) expect(plain.startsWith(early)).toBe(true);
+      if (safe !== input) for (const fragment of ['Fictional', '0123456789', 'ABCDEFG', 'payload', 'signature', 'Q7x8', 'second-line']) expect(got.shown).not.toContain(fragment);
+    }
+  });
+  it('shows the sentence end at the tool, and holds what may still become a credential', () => {
+    const early = (text: string, prepare?: (value: string) => string) => toolField([text, ' x'], new Set([0]), prepare).atTool[0];
+    for (const end of ['edeceğim.', 'bakalım:', '`known-limits.md`.', '**önemli.**']) expect(early(`kontrol ${end}`)).toBe(`kontrol ${end}`);
+    for (const end of ['AK', 's', 'sk-w12', 'kontrol', 'TOKEN=w12.', 'eyJabc.', 'https://user:w12.', VALUE.slice(0, 5), VALUE.slice(0, 15), 'w12-first-line']) expect(early(`see ${end}`), end).toBe('see ');
+    for (const open of ['Bearer', 'Bearer w12.', 'password =']) expect(early(open), open).toBe('');
+    expect(early('x.\u001b]0;open.', terminalSafeText)).toBe('');
+  });
+
+  type Row = { id: string; source: string; recordSource?: string; flags: string; replacement?: string };
+  const table = JSON.parse(readFileSync(new URL('../../../src/platform/core/redaction/internal/patterns.json', import.meta.url), 'utf8')) as Record<'patterns' | 'gatePatterns' | 'diagnosticPatterns', Row[]>;
+  /** Texts the row's own expression matches, made from that expression: a row added to the table is covered without touching this test. */
+  function samples(row: Row, count = 12): string[] {
+    const source = row.recordSource ?? row.source, flags = row.flags.replace('g', ''), pool = [...'aB7_-./+=~@:;,!Q z"\n'];
+    const make = (): string => {
+      let at = 0;
+      const all = (): string => {
+        const options = [''];
+        while (at < source.length && source[at] !== ')') {
+          const from = at;
+          if (source[at] === '|') { at++; options.push(''); continue; }
+          let one: () => string;
+          if (source[at] === '(') {
+            const kind = /^\((?:\?(?:<?[=!]|:))?/u.exec(source.slice(at))![0]; at += kind.length; const start = at;
+            all(); const end = at++; one = /[=!]$/u.test(kind) ? () => '' : () => { const back = at; at = start; const text = all(); at = back; return text; };
+            void end;
+          } else {
+            const atom = /^(?:\\x[\da-f]{2}|\\.|\[(?:\\.|[^\]\\])*\]|[^])/iu.exec(source.slice(at))![0]; at += atom.length;
+            if (/^(?:\\[bB]|[\^$])$/u.test(atom)) continue;
+            const literal = /^\\?[^]$/u.test(atom) && !/^(?:\\[a-z]|\.)$/iu.test(atom) ? atom.at(-1)! : null, fits = literal ? [] : pool.filter(char => new RegExp(`^${atom}$`, flags).test(char));
+            one = () => literal ?? fits[next(fits.length)] ?? '';
+          }
+          const quantifier = /^(?:([*+?])|\{(\d+)(?:,(\d*))?\})\??/u.exec(source.slice(at)); at += quantifier?.[0].length ?? 0;
+          const least = !quantifier ? 1 : quantifier[2] ? Number(quantifier[2]) : quantifier[1] === '+' ? 1 : 0, extra = !quantifier ? 0 : quantifier[1] === '?' || quantifier[3] === undefined && quantifier[2] ? Number(quantifier[1] === '?') : 6;
+          for (let left = least + next(extra + 1); left > 0; left--) options[options.length - 1] += one();
+          expect(at).toBeGreaterThan(from);
+        }
+        return options[next(options.length)]!;
+      };
+      return all();
+    };
+    const found = new Set<string>();
+    for (let tries = 0; tries < 6_000 && found.size < count; tries++) { const text = make(); if (new RegExp(source, flags).exec(text)?.[0] === text) found.add(text); }
+    return [...found];
+  }
+  const EXTRA: Row[] = [ // Shapes a later row may bring: an address, a random run with punctuation, a password with punctuation.
+    { id: 'email', source: '[\\w.!+-]+@[\\w.-]+', flags: 'gi', replacement: '[REDACTED]' }, { id: 'random run', source: '[A-Za-z0-9.,:;!?/+=-]{24,}', flags: 'g', replacement: '[REDACTED]' },
+    { id: 'colon password', source: '(\\bpass(?:word)?:)(?!//)\\S{6,}', flags: 'gi', replacement: '$1[REDACTED]' }, { id: 'any url', source: '\\b[a-z]+://\\S+', flags: 'gi', replacement: '[REDACTED]' }];
+  it.each([...table.patterns, ...table.gatePatterns, ...table.diagnosticPatterns, ...EXTRA].map(row => [row.id, row] as const))('table row %s: a tool step at any point shows nothing the filter alone would not', (_id, row) => {
+    const open = openMatch({ ...row, replacement: row.replacement ?? '' }), found = samples(row); expect(found.length).toBeGreaterThan(0);
+    for (const text of found) {
+      expectSameAsWithoutTools(text);
+      const match = new RegExp(row.recordSource ?? row.source, row.flags.replace('g', '')).exec(text)!, masked = row.replacement?.startsWith('$1') ? match[1]!.length : 0;
+      // Whatever part of the masked value has arrived, the word is known to be open.
+      for (let cut = masked + 1; cut < text.length; cut++) expect(open(text.slice(0, cut)), JSON.stringify(text.slice(0, cut))).toBe(true);
+      for (const input of [text, `Bak: ${text} son.`]) for (let cut = 0; cut <= input.length; cut++) for (const parts of [[input.slice(0, cut), input.slice(cut)], [input.slice(0, cut), ...input.slice(cut)]]) {
+        const got = toolField(parts, new Set([0])), plain = plainField(parts);
+        expect(got.kept).toBe(input); expect(got.shown, JSON.stringify(parts)).toBe(plain); expect(plain.startsWith(got.atTool[0]!)).toBe(true);
+      }
+    }
+  });
+  it.each(['eyJ.', 'eyJ:', 'x-eyJ.', 'eyJa..', 'sk-.', 'AKIA.', 'https://u:.', 'ghp_.', '(eyJ.)', '"eyJ,"'])('a cut credential start that the field end masks is not shown at the tool: %s', text => {
+    expectSameAsWithoutTools(text); expectSameAsWithoutTools(`${text}abc.def.ghi son.`);
+  });
+  it('an expression the check cannot read never lets a word out', () => {
+    for (const source of ['(a)\\1', '(?<name>a)', 'a(', '\\k<x>']) expect(openMatch({ source, flags: '', replacement: '' })('edeceğim.')).toBe(true);
+    for (const row of table.patterns) expect(openMatch({ ...row, replacement: row.replacement! })('edeceğim.'), row.id).toBe(false);
   });
 });

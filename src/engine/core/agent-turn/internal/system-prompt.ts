@@ -18,8 +18,7 @@ import ROUTE from './worker-route.json' with { type: 'json' };
  * rendered text.
  */
 export const AGENT_TURN_SYSTEM_PROMPT_VERSION = 12;
-/** v13 CHAT-ROUTE: only a text that carries the change-route section (a native agent CLI turn) is v13; every text without it stays v12, byte for byte. */
-const CHANGE_ROUTE_PROMPT_VERSION = 13, /** v16 (owner 379): only a text whose turn offers the `deckent` tool; every other text keeps its version, byte for byte. */ DECKENT_TOOL_PROMPT_VERSION = 16, route = (text: string) => text.replaceAll('{tool}', AI_PROPOSAL_REGISTRY.tools.work); // v14 D1: worker-route.json
+const CHANGE_ROUTE_PROMPT_VERSION = 13, /* v13: only a text with the change-route section (a native agent CLI turn); every other stays v12, byte for byte */ /** v16 (owner 379): only a text whose turn offers the `deckent` tool; every other text keeps its version, byte for byte. */ DECKENT_TOOL_PROMPT_VERSION = 16, route = (text: string) => text.replaceAll('{tool}', AI_PROPOSAL_REGISTRY.tools.work); // v14 D1: worker-route.json
 /**
  * v6 PROMPT-POSTURE (live 2026-09-30: a full-access model refused `curl` "by policy" because v5 said "Network access: none" whenever fetch_url
  * was absent): where this turn's shell commands run, as composition resolved it from the realm the turn's shell calls take (the same
@@ -90,10 +89,8 @@ function changeRoute(tools: readonly AgentToolSpec[], session: AgentSessionSnaps
 
 const directNames = (tools: readonly AgentToolSpec[], session: AgentSessionSnapshot | null | undefined) => tools.filter(tool => (tool.toolClass === 'edit' && !SCRATCH_EDIT_TOOLS.has(tool.name)) || tool.toolClass === 'shell' || tool.toolClass === 'mcp').filter(usableIn(session)).map(tool => tool.name);
 /** A turn's tools with open direct work: without a usable direct tool the work tool keeps its "any change" description, the same choice as the prompt's route. */
-export const directWorkToolSpecs = (tools: readonly AgentToolSpec[], session: AgentSessionSnapshot | null | undefined): readonly AgentToolSpec[] =>
-  directNames(tools, session).length ? tools : tools.map(tool => AI_PROPOSAL_TOOL_SPECS.find(spec => spec.name === tool.name) ?? tool);
-/** v17 (owner 379): the registry is configured and direct work is open. The model makes a small, clear change with the offered tools that policy does not
- * refuse in every cell, proposes large work, and never sends the person to a command. Without a usable change tool the work tool takes every change. */
+export const directWorkToolSpecs = (tools: readonly AgentToolSpec[], session: AgentSessionSnapshot | null | undefined): readonly AgentToolSpec[] => directNames(tools, session).length ? tools : tools.map(tool => AI_PROPOSAL_TOOL_SPECS.find(spec => spec.name === tool.name) ?? tool);
+/** v17 (owner 379): the registry is configured and direct work is open. A small, clear change goes to a usable direct tool, large work (or, without one, every change) to the work tool. */
 function directRoute(tools: readonly AgentToolSpec[], session: AgentSessionSnapshot | null | undefined, bridged: boolean): string[] {
   const names = directNames(tools, session), work = tools.some(tool => tool.name === AI_PROPOSAL_REGISTRY.tools.work), named = names.length > NAMED_HOSTS_MAX ? `the ${names.length} edit, shell and MCP tools` : names.join(', ');
   return ['', 'Changes in this session:', ...(bridged ? [ROUTE.bridged] : []), ...(names.length ? [ROUTE.direct.replace('{names}', named), ...(work ? [route(ROUTE.directPropose)] : [])] : [work ? route(ROUTE.propose) : ROUTE.directNone]), ROUTE.directCommand];
@@ -155,7 +152,7 @@ export function renderAgentTurnSystemPrompt(input: { readonly projectRoot: strin
       + ' intermediate data and diagrams (Mermaid .mmd or SVG source as text) there with scratch_write, and read them with scratch_read and'
       + ` scratch_list (paths relative to it)${routeToWorker && !offers('run_shell') ? '' : '; run_shell gets it as TMPDIR, and shell commands may address it by this absolute path'}. It never`
       + ` changes the project; an area unused for ${scratch.retentionDays} days is removed.`] : []),
-    ...(operations.length ? ['', 'deckent\'s live state:', ROUTE.live.replace('{operations}', operations.join(', ')), ROUTE.liveReads] : []),
+    ...(operations.length ? ['', 'deckent\'s live state:', ROUTE.live.replace('{operations}', operations.join(', ')), ROUTE.liveReads, ROUTE.liveTitles] : []),
     '', 'deckent features you may point the user to (commands for the user; they are not among your tools):',
     // v13: line mode runs only /status, /context, /help and /exit (or /quit) locally and cancels a turn at its first approval (cli-terminal runSession, line-stream).
     ...(bridgedCli ? ['- These slash commands, and those in the session context below, work only in the interactive deckent terminal; line mode supports only'

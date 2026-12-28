@@ -85,7 +85,7 @@ async function runtime(options: { toolGrant?: boolean | 'approval'; tokenize?: b
       }
       res.writeHead(200, { 'content-type': 'text/event-stream' }); res.on('close', () => { state.closed++; });
       const parts = step.hold ? [] : step.toolCall
-        ? [chunk({ role: 'assistant', content: '' }), chunk({ tool_calls: [{ index: 0, id: 'call_1', type: 'function', function: { name: step.toolCall.name, arguments: '' } }] }),
+        ? [chunk({ role: 'assistant', content: step.content ?? '' }), chunk({ tool_calls: [{ index: 0, id: 'call_1', type: 'function', function: { name: step.toolCall.name, arguments: '' } }] }),
           chunk({ tool_calls: [{ index: 0, function: { arguments: step.toolCall.arguments } }] }), chunk({}, 'tool_calls'), usage, 'data: [DONE]\n\n']
         : [chunk({ role: 'assistant', content: '' }), chunk({ content: step.content!.slice(0, 3) }), chunk({ content: step.content!.slice(3) }), chunk({}, 'stop'), usage, 'data: [DONE]\n\n'];
       let index = 0;
@@ -202,6 +202,13 @@ it.skipIf(process.platform !== 'linux')('keeps the complete ordinary fitted resu
 }, 60_000);
 
 describe.skipIf(process.platform !== 'linux')('agent chat turn through the runtime service', () => {
+  it('N1 2026-12-28: a generic endpoint writes its whole sentence before the tool starts', async () => {
+    const f = await runtime(), order: string[] = []; await f.start();
+    f.state.script = [{ content: 'I will check.', toolCall: { name: 'read_file', arguments: '{"path":"src/a.ts"}' } }, { content: 'It exports a.' }];
+    await f.client().chatTurn(ask('turn-order'), event => { if (event.kind === 'text') order.push(event.text); else if (event.kind === 'tool.started') order.push('<tool>'); });
+    expect(order.join('')).toBe('I will check.<tool>It exports a.');
+  });
+
   it('runs a governed tool round and answers, streaming the history as events, and replays the finished turn without a model call', async () => {
     const f = await runtime(); await f.start();
     f.state.script = [{ toolCall: { name: 'read_file', arguments: '{"path":"src/a.ts"}' } }, { content: 'It exports a.' }];

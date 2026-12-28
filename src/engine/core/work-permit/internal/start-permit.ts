@@ -1,8 +1,8 @@
-import { APPROVAL_ASSURANCE, AuditError, auditEventVersion, STANDING_PERMIT_ACTOR, aiExecutionGap, encodeCommandProjection, evaluatePolicy, isAiPrincipal, resolveTaskWorkClass, separationOfDutiesViolation, standingApprovalPrefix,
-  type AuditEvent, type Policy, type StandingDecision, type VerifiedPrincipal, type WorkClassRegistry } from '#domain/index.js';
-import { ErrorRegistry, hasGlobWildcard, sha256, t, type KnownSecretSnapshot, type Locale } from '#platform/index.js';
+import { APPROVAL_ASSURANCE, ApprovalError, AuditError, auditEventVersion, STANDING_PERMIT_ACTOR, aiExecutionGap, encodeCommandProjection, evaluatePolicy, isAiPrincipal, resolveTaskWorkClass, separationOfDutiesViolation, standingApprovalPrefix,
+  standingDecision, type AuditEvent, type Policy, type RunSnapshot, type StandingDecision, type VerifiedPrincipal, type WorkClassRegistry } from '#domain/index.js';
+import { ErrorRegistry, hasGlobWildcard, sha256, t, type IntegrityAuthority, type KnownSecretSnapshot, type Locale } from '#platform/index.js';
 import type { AuditApplication } from '#engine/core/audit/index.js';
-import { minimumApprovalAssurance, type StandingStart } from '#engine/core/approval/index.js';
+import { minimumApprovalAssurance, verifyApproval, type ApprovalStore, type StandingStart } from '#engine/core/approval/index.js';
 import { cardPathLimits, pathFitsCard } from '#engine/core/permit-card/index.js';
 import { AUTONOMY_RULE, autonomyRuleDigest } from '#engine/core/delivery-summary/index.js';
 import type { StandingStarts, StandingStartRequest } from '#engine/core/run-approval/index.js';
@@ -65,6 +65,11 @@ export function loadStartPermit(audit: Pick<AuditApplication, 'load'>, scopeId: 
   if (subject.kind !== 'work-permit-granted' || subject.permitId !== permitId || event.principal.issuer !== subject.grantedBy.issuer || event.principal.subject !== subject.grantedBy.subject) throw new AuditError('AUDIT_INTEGRITY');
   return Object.freeze({ ...subject, scopeId, digest: sha256(encodeCommandProjection('standing-permit:1', { scopeId, subject })) });
 }
+/** The check a job's workers may run: only what its own limit names, and not after it was taken back. */
+export function startPermitCheck(audit: Pick<AuditApplication, 'load'>, scopeId: string, permitId: string): StartPermit['check'] | null {
+  const permit = loadStartPermit(audit, scopeId, permitId);
+  return permit?.check && !startPermitWithdrawn(audit, permit) ? permit.check : null;
+}
 /** Grants of a scope are numbered from 1 without gaps, so the newest is found with a few keyed reads and only it can ever apply. */
 function newest(audit: Pick<AuditApplication, 'load'>, scopeId: string): Readonly<{ ordinal: number; permit: StartPermit | null }> {
   const at = (ordinal: number) => loadStartPermit(audit, scopeId, permitIdAt(scopeId, ordinal));
@@ -105,12 +110,12 @@ function endOfDay(day: string, timeZone: string): number | null {
   return last;
 }
 /** The full terms of what a person asked for, from the installation as it is now. Delivery terms come only on request and only from the job permit setting. */
-export function composeStartPermitTerms(ask: StartPermitAsk, now: Readonly<{ epoch: string; known?: KnownSecretSnapshot | undefined; registry?: WorkClassRegistry | undefined; setting: WorkPermitSetting | undefined; targetRef: string | null; reattempts: number; locale?: Locale }>): StartPermitTerms {
+export function composeStartPermitTerms(ask: StartPermitAsk, now: Readonly<{ epoch: string; known?: KnownSecretSnapshot | undefined; registry?: WorkClassRegistry | undefined; setting: WorkPermitSetting | undefined; targetRef: string | null; reattempts: number; check?: StartPermitTerms['check']; locale?: Locale }>): StartPermitTerms {
   const { until, delivery, paths, ...asked } = ask, folders = paths.map(path => drawnFolder(path, now.known)); let endsAt: number | null;
   try { endsAt = endOfDay(until, ask.timeZone); } catch { throw refuse('time-zone', now.locale); }
   if (endsAt === null) throw refuse('end', now.locale);
   if (!folders.length || folders.includes(null)) throw refuse('folders', now.locale);
-  const terms = { ...asked, epoch: now.epoch, folders: { matcher: 1 as const, paths: [...new Set(folders as string[])].sort() }, registryDigest: workClassRegistryDigest(now.registry), endsAt };
+  const terms = { ...asked, epoch: now.epoch, folders: { matcher: 1 as const, paths: [...new Set(folders as string[])].sort() }, registryDigest: workClassRegistryDigest(now.registry), endsAt, ...(now.check ? { check: now.check } : {}) };
   if (!delivery) return terms;
   const added = new Set(now.setting?.alwaysAskPaths ?? []).size, size = permitLimits(), workClasses = permitWorkClasses(now.setting).filter(id => ask.workClasses.includes(id));
   if (!size || !now.targetRef || !workClasses.length) throw refuse('delivery', now.locale);
@@ -181,6 +186,12 @@ export function fitStartPermit(permit: StartPermit, job: Pick<StandingStartReque
   const refused = policyRefusal(job.policy, permit, { ...permit.grantedBy, assurance: 'os-user', scopeIds: [permit.scopeId] });
   if (refused) return refused;
   return separationOfDutiesViolation(job.policy, { scopeId: permit.scopeId, requester: { issuer: job.principal.issuer, subject: job.principal.subject }, decider: { issuer: permit.grantedBy.issuer, subject: permit.grantedBy.subject } }) === null ? null : 'second-person';
+}
+/** The verified decision of the limit this job started inside; null = a person answered its card, or no card was needed. A record that is missing or not intact rejects. */
+export function standingStartOf(approvals: Pick<ApprovalStore, 'load'>, integrity: IntegrityAuthority, run: Pick<RunSnapshot, 'identity' | 'authority'>): StandingDecision | null {
+  const id = run.authority?.approval?.approvalId; if (!id) return null;
+  const record = approvals.load(run.identity.scopeId, id); if (!record) throw new ApprovalError('APPROVAL_MISSING');
+  return standingDecision(verifyApproval(record, integrity).decision);
 }
 /** The one owner of standing start permits: the Run admission asks it, and never reads a permit itself. */
 export class StartPermits implements StandingStarts {

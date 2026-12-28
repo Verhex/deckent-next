@@ -350,7 +350,8 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   "Applications in terminal may access clipboard" is on; tmux needs `set -g set-clipboard on`, and for `/copy` also
   `allow-passthrough on`). deckent cannot ask the terminal whether it took the text, so `/copy` says "sent", never "copied". One
   request carries at most 64 KiB and `/copy` reaches back at most 99 answers; a larger answer is refused, and off an interactive
-  terminal nothing is sent. Drag selection has no autoscroll and no double/triple click.
+  terminal nothing is sent. Drag selection has no autoscroll and no double/triple click. When the window's width changes, a selection that
+  starts or ends inside a wrapped paragraph can cover other characters than before; select again.
   *Impact:* after "Copied … characters" or "Sent answer …" the paste may be empty. *Workaround:* hold Shift (Option in iTerm2) and drag to use the
   terminal's own selection, or set `terminal.layout` to `inline`. The full window prints no unbroken plain sign-in link (owner choice):
   there the link is an OSC 8 link split over the card's rows; use Ctrl+Y, or the inline layout, where it is printed once unbroken.
@@ -849,8 +850,9 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   it does not age out on screen and ignores the CLI's own login-file writes. Each turn and each worker still verifies again before it runs.
   *Impact:* "verified" on screen is not a check made now; a later turn can still stop with a typed reason.
 - **Model text can split around a tool line (alpha.63, R5d; owner 2026-11-06).** The display's secret filter holds the last word of a
-  text block until the turn ends, so a sentence may finish after the tool line. Keeping the filter's context across tools is a security
-  floor (Astra 3030); this ordering limit remains. Alpha.64 starts the sign-in token with `~`, fixing ordinary answer endings
+  text block, because it may be the start of a secret; keeping that context across tools is a security floor (Astra 3030). Since beta.2.4 a
+  word that ends its sentence (`.`, `:`, `!`, `?`, `,`, `;`, `…`) is written before the tool line. Only a last word without such an end, or one
+  that may still become a secret, can follow the tool line. The text itself never changes: the filter only decides when it is shown. Alpha.64 starts the sign-in token with `~`, fixing ordinary answer endings
   masked because their last character happened to match the token's first base64url character. The secret filter keeps its context.
 - **Brain plans and worker reports in your language are requested, not guaranteed (alpha.63, D4).** Brain template v5 (v6 keeps it) and the worker report
   instruction ask for titles, task text, criterion descriptions and the report summary in your language; JSON keys and ids stay unchanged.
@@ -1017,12 +1019,18 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   waiting?", "Is anything wrong with the installation?") and the model uses its `deckent` tool: jobs, one job, running workers, waiting
   approvals, deliveries, models, spending and the doctor's open problems. `/runs`, `/approvals` and the other commands stay as optional
   shortcuts. An operation is offered only while both the AI actor (`<host>/mcp`) and you hold its inspect rights, checked again at every call
-  (the job list is read with your own `attempt/read-output` and then cut to the jobs the AI actor may inspect);
+  (the job list, delivery state and running workers are read with your own `attempt/read-output`, then cut to the jobs the AI actor may
+  inspect; for each such job it hears metadata only: short name, state, running / finished / awaiting delivery; anything a worker's output
+  could reach (its verdict, reasons, open issues, the call it asks about) needs an `attempt/read-output` ALLOW for the AI actor, and an
+  explicit rule against it also hides the worker, delivery and card);
   an `agent-tool` deny or `require-approval` rule for `deckent` closes the tool. The tool never cancels, approves, delivers or configures: those stay on your card or
-  command until later slices. The first-run rules cover everything except running workers, which also need the AI actor's
-  `attempt/read-output` (the AI execution rules, template v21). A result carries at most 12 KiB and says how much was left out; the
-  delivery list looks at your 50 newest unfinished jobs. A model that cannot use tools gets none of this. Asking the same thing twice
-  inside one turn returns the first answer; ask again in a new message for a fresh one. *Workaround:* `/monitor` shows running workers; `/runs`, `/usage` and `deckent doctor` show the rest.
+  command until later slices. The first-run rules cover every operation. What it may not see is counted, never named: `installation.check` leaves out
+  rows about other scopes, closed jobs, secret names and policy (`deckent doctor` shows you all), and a delivery state it cannot see is
+  told as such, not as an empty list. Because the delivery list walks your unfinished jobs, an accepted job that still appears there also
+  tells the model that its delivery is open, even when the state itself is closed to it. With a Docker endpoint on another machine the
+  chat does not ask it and says that Docker was not tested. A result carries at most 12 KiB and says how much was left out; the
+  delivery list looks at your 50 newest unfinished jobs; a count that stopped at a bound reads "at least N". A model that cannot use tools gets none of this. Asking the same thing twice
+  inside one turn returns the first answer; ask again in a new message for a fresh one. *Workaround:* `/monitor`, `/runs`, `/usage` and `deckent doctor` show everything you may see yourself.
 - **The chat AI proposes work and three settings only on your card (template v20, owner 2026-11-09).** Since v20 the AI actor
   (`<host>/mcp`: the chat agent and every external MCP client) holds two `require-approval` rules with no mode eligibility: create a
   Run, and write `language`, `output_mode` or `terminal.responseStyle` (project or global layer). No mode, full access included,
@@ -1427,6 +1435,13 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   limit exists and does not cover the job, the card says why. Two proposals sent at the same moment can see each other as unsettled work, and then one asks. The limit covers no
   delivery unless you draw it with `--delivery` while the job delivery permit (next to this item) is on; it can never deliver more than that permit does, and only while your terminal is open. Work started
   this way is recorded as allowed by your limit with no person asked, never as approved by you. A job counts when its Run is recorded.
+  Nobody answers questions inside such a job. A worker's command or edit that would ask you is refused at once, opens no card, and the worker goes on and reports what it could not do. Content with
+  hidden instructions is withheld from it. If deckent cannot read how a job was started, its worker's calls are refused in the same way. With `execution.adoption.workerCheck` naming a plain Docker profile from `admission.registry.profiles`, a limit drawn after that lets the workers of its jobs run that one
+  check (`run_check`); the card and `deckent permit status` show its name, version and the start of its command. It runs without network on a read-only copy of the worker's changes, so a command that writes into the project
+  fails there, and it must end within the profile's deadline and `approvals.requestTtlMs`. The copy passes the worker's secret scan first; with a finding, also in the profile's read-only folders, the check does not run. Without Docker the worker is told that it did not run; nothing runs on the host. Changing the profile, also its image, ends the check
+  for limits already drawn: draw a new one. A passed check is only the worker's own evidence and never replaces the delivery check. An acceptance check the worker could not run stays not run, and the task is
+  not accepted. If the check's container cannot be proven removed, the work ends as unknown and the check does not start again meanwhile. The check's script is the worker's copy of the project, not a pinned one: when the job changed the script
+  the command names, a file beside it or `package.json`, the result says so; a change in code loaded from elsewhere is not noticed. An older deckent version refuses the setting and cannot verify the audit record of such a limit. A job you started on its own card asks as before, and so does a part you restarted on a card.
   If the service restarts before any part of such a job began, the job does not go on by itself: cancel it and have it proposed again. It has used one of the limit's jobs.
   `deckent permit withdraw` ends the limit it shows you (if another one was drawn meanwhile, it changes nothing and says so), holds the deliveries that stood on it and asks its open jobs to stop, except one named with `--keep`; if a job cannot be asked to stop the
   command names it and ends with an error. Turning the setting off stops new starts only: it does not take the limit back, and deliveries of jobs already started continue to follow it. A changed

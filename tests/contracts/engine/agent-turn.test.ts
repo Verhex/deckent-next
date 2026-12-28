@@ -87,6 +87,14 @@ it('does not re-run an identical read in the same turn, and still runs a read wi
   expect(events.find(event => event.kind === 'tool.finished' && event.callId === 'c2')).toMatchObject({ status: 'duplicate' });
 });
 
+it('an identical read is refused once policy denies it: the earlier result is not pointed to again', async () => {
+  let asked = 0;
+  const p = ports([answer('', [call('c1', 'read_file', { path: 'a' })]), answer('', [call('c2', 'read_file', { path: 'a' })]), answer('ok')], { decision: async () => asked++ ? 'deny' : 'allow' });
+  const { events } = await run(p);
+  expect(p.executed).toHaveLength(1);
+  expect(events.find(event => event.kind === 'tool.finished' && event.callId === 'c2')).toMatchObject({ status: 'denied' });
+});
+
 it('closes deterministically when reasoning spent the output budget or a round has no answer, with no extra billed round (legacy RC1)', async () => {
   const spent = ports([{ status: 'responded', content: '', reasoning: 'long thought', toolCalls: [], finish: 'length', usage: { promptTokens: 1, completionTokens: 4096 } }]);
   const first = await run(spent);

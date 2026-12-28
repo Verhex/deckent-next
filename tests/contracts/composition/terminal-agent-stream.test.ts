@@ -207,6 +207,19 @@ describe('terminal agent turn stream', () => {
     expect(out).toBe('Done.\n'); expect(err).toBe('edit_file ok\n-teh c1\n+  the [hidden]\nedit_file denied\nrun_shell ok\n');
   });
 
+  it('N1 2026-12-28: a turn whose whole text came before its last tool is not written again; a lost tail after a tool still is completed', async () => {
+    const texts = async (answer: string, ...after: string[]) => (await collect(streamTerminalAgentTurn(input, ports(async (command, onEvent) => {
+      onEvent({ kind: 'text', text: 'I will check.' });
+      onEvent({ kind: 'tool.started', callId: 'c1', name: 'read_file', target: 'a.ts' });
+      onEvent({ kind: 'tool.finished', callId: 'c1', name: 'read_file', status: 'ok', ms: 1 });
+      for (const text of after) onEvent({ kind: 'text', text });
+      return result({ turnId: command.turnId, answer });
+    }).value))).flatMap(delta => delta.kind === 'text' ? [delta.text] : []);
+    expect(await texts('I will check.')).toEqual(['I will check.']);
+    expect(await texts('I will check.\n\nIt is readable.', '\n\nIt is ')).toEqual(['I will check.', '\n\nIt is ', 'readable.']);
+    expect(await texts('It is readable.', 'It is ')).toEqual(['I will check.', 'It is ', 'readable.']);
+  });
+
   it('cancels this exact turn at once on abort and when the consumer stops early; a service error surfaces as is', async () => {
     const held = () => ports((_command, onEvent, signal) => new Promise<ChatTurnResult>((_resolve, reject) => {
       onEvent({ kind: 'text', text: 'partial' }); signal?.addEventListener('abort', () => reject(new Error('disconnected')), { once: true });

@@ -2,7 +2,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { LIVE_OUTPUT_TAIL_CHARS, renderAssistantStream, startAssistantStream, terminalSafeText } from '#surfaces/core/terminal-render/index.js';
 import { streamLineTurn, summarizeAgentToolResult } from '#surfaces/core/terminal-kit/index.js';
 import { describeHostShellResult } from '#adapters/index.js';
-import { t } from '#platform/index.js';
+import { snapshotKnownSecrets, t } from '#platform/index.js';
+import type { TurnDelta } from '#surfaces/index.js';
 import { mountWorkline, settle, until } from '../support/workline-harness.js';
 
 const mounted: Array<{ unmount(): void }> = [];
@@ -45,6 +46,28 @@ describe('live shell output in the terminal (T-L4 slice 3c-ii)', () => {
     expect(answer).toBe('Done.\n');
     expect(notes).toContain('Use /config');
     expect(notes).toContain('yöneticiden');
+  });
+
+  it('N1 2026-12-28: line mode ends the sentence before each tool or approval line; the pipe carries the answer unchanged', async () => {
+    const tool = (callId: string) => (['started', 'finished'] as const).map(phase => ({ kind: 'tool' as const, phase, callId, name: 'read_file', target: 'a', status: phase === 'started' ? null : 'ok' as const, ms: null }));
+    const text = (value: string) => ({ kind: 'text' as const, text: value }), done = { kind: 'done' as const, finish: 'stop' as const, note: null };
+    const run = async (deltas: readonly TurnDelta[], sameScreen = false, secret?: string) => {
+      let screen = '', out = '';
+      await streamLineTurn((async function* () { yield* deltas; })(), { out: { write: value => { screen += value; out += value; } }, err: { write: value => { screen += value; } }, project: value => value, cancel() {}, sameScreen,
+        toolLine: call => `· ${call.name}`, approvalLine: summary => `? ${summary}`, ...(secret ? { knownSecrets: snapshotKnownSecrets([{ name: 'W12', value: secret }]) } : {}) });
+      return { screen, out };
+    };
+    expect((await run([text('Sınırlarını kontrol '), text('edeceğim.'), ...tool('c1'), ...tool('c2'), text('\n\nBelgede bölümler var.'), done], true)).screen)
+      .toBe('Sınırlarını kontrol edeceğim.\n· read_file\n· read_file\n\nBelgede bölümler var.\n');
+    expect((await run([text('Bitti.'), ...tool('c1'), done], true)).screen).toBe('Bitti.\n· read_file\n');
+    expect((await run([text('Dosyayı yazacağım.'), { kind: 'approval', phase: 'requested', callId: 'c1', approvalId: 'a', revision: 0, summary: 'Yaz', preview: '', expiresAt: 1 } as TurnDelta, done], true)).screen)
+      .toBe('Dosyayı yazacağım.\n? Yaz\n');
+    for (const answer of ['Örnek:// açıklama', 'Örnek:    if (x) {\n\treturn 1;\n    }', 'Dizin:/', 'Bak: https://a.invalid/b.\n\n- madde.', 'edeceğim.\n\nŞimdi']) {
+      for (let cut = 0; cut <= answer.length; cut++) expect((await run([text(answer.slice(0, cut)), ...tool('c1'), text(''), text(answer.slice(cut)), ...tool('c2'), done])).out, String(cut)).toBe(`${answer}\n`);
+      expect((await run([...[...answer].flatMap(char => [text(char), ...tool('c1')]), done])).out).toBe(`${answer}\n`);
+    }
+    const split = (await run([text('Gördüm fragment.'), ...tool('c1'), text('continuation-572394abc'), done], true, 'fragment.continuation-572394abc')).screen;
+    expect(split).not.toMatch(/fragment|continuation/u); expect(split).toContain('‹secret:W12›');
   });
 
   it('S5 never infers posture from command output or another tool, and leaves explicit host results unchanged', () => {

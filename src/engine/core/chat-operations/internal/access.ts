@@ -1,9 +1,9 @@
-import { approvalSubject, evaluatePolicy, policyResources, PROVIDER_SPEND_SCOPE_BUDGET_ID, type ApprovalRecord, type Policy, type VerifiedPrincipal } from '#domain/index.js';
+import { approvalSubject, delegationWithin, evaluatePolicy, policyResources, PROVIDER_SPEND_SCOPE_BUDGET_ID, type ApprovalRecord, type Policy, type VerifiedPrincipal } from '#domain/index.js';
 import { authorizeApproval } from '#engine/core/approval/index.js';
 import { modelInvocationTargetId } from '#engine/core/model-invocation/index.js';
 import { DispatchPolicyAuthorization, RunPolicyAuthorization } from '#engine/core/policy/index.js';
 import { shortId } from '#platform/index.js';
-import { DECKENT_OPERATIONS, DECKENT_TOOL_NAME, type DeckentOperationId } from './registry.js';
+import { DECKENT_OPERATIONS, DECKENT_TOOL_NAME, DOCTOR_ROW_NEEDS, type DeckentOperationId, type DeckentOutputRight, type Need } from './registry.js';
 
 type Actors = { readonly policy: Policy; readonly scopeId: string; readonly ai: VerifiedPrincipal; readonly person: VerifiedPrincipal };
 /**
@@ -44,10 +44,33 @@ export class DeckentOperationAccess {
   visibleModel(reference: unknown) { return [this.actors.ai, this.actors.person].every(who => this.allows(who, policyResources.modelInvocation.kind, 'inspect', modelInvocationTargetId(reference))); }
   /** The spend account is read as the AI actor (its own check); this is the person's side. */
   personSeesBudget(budgetId: string) { return this.allows(this.actors.person, policyResources.providerSpendAccount.kind, 'inspect', budgetId); }
+  private outputDecision(who: VerifiedPrincipal, attemptId: string) {
+    return evaluatePolicy(this.actors.policy, { principal: who, scopeId: this.actors.scopeId, action: 'read-output', resource: { kind: policyResources.attempt.kind, id: attemptId } });
+  }
+  /** What the AI actor may have of this attempt's output. A missing grant opens nothing; an explicit rule also closes the rows about the attempt. */
+  output(attemptId: string): DeckentOutputRight {
+    const { decision, reason } = this.outputDecision(this.actors.ai, attemptId);
+    return decision === 'allow' ? 'allowed' : reason === 'NO_GRANT' ? 'not-granted' : 'closed';
+  }
+  personSeesOutput(attemptId: string) { return this.outputDecision(this.actors.person, attemptId).decision === 'allow'; }
+  /** A test of one doctor row: true only where the AI actor's right to it is proven in this chat's scope. `scopeId` is the scope the doctor measured. */
+  async visibleDoctorRow(scopeId: string | null): Promise<(row: { readonly id: string; readonly run?: { readonly runId: string; readonly scopeId?: string } }) => boolean> {
+    const run = await this.visibleRun(), { policy, ai } = this.actors, here = scopeId === this.actors.scopeId;
+    const whole = (need: Need) => delegationWithin(policy, ai, [{ id: 'doctor-row', effect: 'allow', scopes: [this.actors.scopeId], actions: [need.action], resource: { kind: need.kind, ids: 'all' } }]).ok;
+    return row => {
+      if (row.run) return row.run.scopeId === this.actors.scopeId && run(row.run.runId);
+      const need = Object.hasOwn(DOCTOR_ROW_NEEDS, row.id) ? DOCTOR_ROW_NEEDS[row.id]! : null;
+      // `installation.check` itself is offered only with `scope/inspect`; every other right is asked over all its resources, since a row may name any.
+      return need === 'installation' || !!need && here && whole(need);
+    };
+  }
 }
-/** One approval that still waits for the person's answer at `now`, or null. */
-export function waitingApproval({ request, decision }: ApprovalRecord, now: number) {
+/** One approval that still waits for the person's answer at `now`, or null: the job and the attempt it is about, and its fields. A worker's own request
+ * puts the worker's words in the summary: `right` opens it by the attempt, and a tool call whose record names no attempt is not taken for readable. */
+export function waitingApproval({ request, decision }: ApprovalRecord, now: number, output: (attemptId: string) => DeckentOutputRight) {
   if (decision || request.expiresAt <= now) return null;
-  const subject = approvalSubject(request), run = 'runId' in subject ? subject.runId : 'source' in subject ? subject.source.runId : null;
-  return { approval: shortId(request.approvalId), about: subject.kind, summary: request.summary, ...(run ? { run: shortId(run) } : {}), minutesLeft: Math.floor((request.expiresAt - now) / 60_000) };
+  const subject = approvalSubject(request), source = 'origin' in request && request.origin ? request.origin.identity : 'source' in subject ? subject.source : null;
+  const runId = source?.runId ?? ('runId' in subject ? subject.runId : null);
+  return { runId, right: source ? output(source.attemptId) : subject.kind === 'agent-tool-call' ? 'not-granted' as const : 'allowed' as const, summary: request.summary,
+    job: { approval: shortId(request.approvalId), about: subject.kind, ...(runId ? { run: shortId(runId) } : {}), minutesLeft: Math.floor((request.expiresAt - now) / 60_000) } };
 }

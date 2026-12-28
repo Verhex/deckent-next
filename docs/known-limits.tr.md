@@ -350,7 +350,8 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   (iTerm2'de "Applications in terminal may access clipboard" açılmalı; tmux'ta `set -g set-clipboard on`, `/copy` için ayrıca
   `allow-passthrough on` gerekir). deckent terminalin metni alıp almadığını soramaz; bu yüzden `/copy` "gönderildi" der, hiçbir zaman
   "kopyalandı" demez. Tek istek en çok 64 KiB taşır ve `/copy` en çok 99 yanıt geriye gider; daha büyük yanıt reddedilir, etkileşimli
-  olmayan terminalde hiçbir şey gönderilmez. Sürükleyerek seçimde otomatik kaydırma ve çift/üçlü tıklama yok. *Etki:* "… karakter
+  olmayan terminalde hiçbir şey gönderilmez. Sürükleyerek seçimde otomatik kaydırma ve çift/üçlü tıklama yok. Pencerenin
+  genişliği değişince sarılmış bir paragrafın içinde başlayan ya da biten seçim başka karakterleri kapsayabilir; yeniden seçin. *Etki:* "… karakter
   panoya kopyalandı" ya da "… terminal panosuna gönderildi" sonrasında yapıştırma boş gelebilir. *Yol:* Shift'e (iTerm2'de Option) basılı tutup
   sürükleyerek terminalin kendi seçimini kullanın ya da `terminal.layout` değerini `inline` yapın. Tam pencere bölünmemiş düz giriş
   bağlantısı yazmaz (owner tercihi): orada bağlantı kart satırlarına bölünmüş bir OSC 8 bağlantısıdır; Ctrl+Y'yi ya da bağlantıyı bir kez
@@ -848,8 +849,9 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   süre dolunca düşmez ve CLI'ın kendi giriş dosyası yazmalarını saymaz. Her tur ve her işçi çalışmadan önce yeniden doğrular. *Etki:* ekrandaki
   "doğrulandı" şu an yapılmış bir kontrol değildir; sonraki tur yine tipli bir nedenle durabilir.
 - **Model metni araç satırının iki yanına bölünebilir (alpha.63, R5d; owner 2026-11-06).** Ekrandaki gizli bilgi filtresi bir metin
-  bloğunun son kelimesini tur bitene kadar tutar; cümle araç satırından sonra bitebilir. Filtrenin araçlar arasında bağlamı koruması
-  güvenlik tabanıdır (Astra 3030); bu sıralama sınırı devam eder. Alpha.64 giriş anahtarını `~` ile başlatır; böylece normal
+  bloğunun son kelimesini tutar, çünkü bir sırrın başı olabilir; bu bağlamı araçlar arasında korumak güvenlik tabanıdır (Astra 3030).
+  Beta.2.4'ten beri cümlesini bitiren kelime (`.`, `:`, `!`, `?`, `,`, `;`, `…`) araç satırından önce yazılır. Yalnız böyle bitmeyen ya da
+  hâlâ bir sırra dönüşebilecek son kelime araç satırından sonra gelebilir. Metnin kendisi değişmez; filtre yalnız ne zaman gösterileceğine karar verir. Alpha.64 giriş anahtarını `~` ile başlatır; böylece normal
   bir cevabın son harfinin rastgele anahtarın ilk base64url harfiyle çakışıp maskelenmesi düzelir. Sır filtresinin bağlamı korunur.
 - **Brain planı ve işçi raporunun sizin dilinizde olması istenir, garanti edilmez (alpha.63, D4).** Brain şablonu v5 (v6 korur) ve işçi rapor talimatı
   başlıkları, görev metnini, ölçüt açıklamalarını ve rapor özetini sizin dilinizde ister; JSON anahtarları ve kimlikler değişmez. Gerçek
@@ -1014,13 +1016,19 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   bekliyor?", "Kurulumda sorun var mı?"); model `deckent` aracını kullanır: çalışmalar, tek çalışma, süren işçiler, bekleyen onaylar,
   teslimler, modeller, harcama ve doctor'ın açık sorunları. `/runs`, `/approvals` ve öteki komutlar isteğe bağlı kısayol olarak kalır. Bir
   işlem yalnız hem AI aktörü (`<host>/mcp`) hem siz onun görme hakkını taşırken sunulur ve her çağrıda yeniden denetlenir
-  (çalışma listesi sizin `attempt/read-output` hakkınızla okunur, sonra AI aktörünün görebildiği çalışmalara indirilir); `deckent` için bir
+  (çalışma listesi, teslim durumu ve süren işçiler sizin `attempt/read-output` hakkınızla okunur, sonra AI aktörünün görebildiği
+  çalışmalara indirilir; model böyle her çalışmanın yalnız üst bilgisini duyar: kısa ad, durum, çalışıyor / bitti / teslim bekliyor; işçi çıktısının
+  ulaşabileceği her şey (kararı, gerekçeleri, açık konuları, sorduğu çağrı) AI aktörü için `attempt/read-output` İZNİ ister, ona karşı açık bir
+  kural işçiyi, teslimi ve kartı da gizler); `deckent` için bir
   `agent-tool` ret ya da `require-approval` kuralı aracı kapatır. Araç iptal etmez, onaylamaz, teslim etmez, ayar değiştirmez: bunlar sonraki dilimlere kadar
-  kartınızda ya da komutunuzda kalır. İlk kurulum kuralları süren işçiler dışında hepsini kapsar; işçiler için AI aktörünün
-  `attempt/read-output` hakkı da gerekir (AI yürütme kuralları, şablon v21). Bir sonuç en çok 12 KiB taşır ve ne kadarının dışarıda kaldığını
-  söyler; teslim listesi en yeni 50 bitmemiş çalışmanıza bakar. Aynı tur içinde aynı soru ikinci kez
-  sorulursa ilk yanıt geçerlidir; tazesi için yeni ileti yazın. Araç kullanamayan bir modelde bunların hiçbiri yoktur. *Yol:* süren
-  işçileri `/monitor` gösterir; gerisini `/runs`, `/usage` ve `deckent doctor` gösterir.
+  kartınızda ya da komutunuzda kalır. İlk kurulum kuralları bütün işlemleri kapsar. Göremediği şey sayıyla söylenir, adı verilmez:
+  `installation.check` başka kapsamların, kapalı çalışmaların, gizli bilgi adlarının ve politikanın satırlarını dışarıda bırakır (hepsini size
+  `deckent doctor` gösterir); göremediği teslim durumunu da boş liste diye değil, göremediğini söyleyerek bildirir. Teslim listesi bitmemiş
+  çalışmalarınız üzerinde yürüdüğü için, orada hâlâ görünen kabul edilmiş bir çalışma, durumu modele kapalı olsa bile tesliminin açık
+  olduğunu belli eder. Docker ucu başka bir makinedeyse sohbet ona sormaz ve Docker'ın sınanmadığını söyler. Bir sonuç en çok 12 KiB taşır ve ne kadarının dışarıda kaldığını
+  söyler; teslim listesi en yeni 50 bitmemiş çalışmanıza bakar; sınırda duran bir sayı "en az N" diye yazılır. Aynı tur içinde aynı soru ikinci kez
+  sorulursa ilk yanıt geçerlidir; tazesi için yeni ileti yazın. Araç kullanamayan bir modelde bunların hiçbiri yoktur. *Yol:* sizin
+  görebildiğiniz her şeyi `/monitor`, `/runs`, `/usage` ve `deckent doctor` gösterir.
 - **Sohbetteki yapay zekâ iş ve üç ayarı yalnız sizin kartınızla önerir (şablon v20, owner 2026-11-09).** V20'den beri AI aktörü
   (`<host>/mcp`: sohbet ajanı ve her dış MCP istemcisi) moda açık olmayan iki `require-approval` kuralı taşır: Çalışma oluşturmak ve
   `language`, `output_mode` ya da `terminal.responseStyle` yazmak (proje ya da genel katman). Hiçbir mod, tam erişim dahil, bunları
@@ -1422,6 +1430,13 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   kapsamıyorsa kart nedenini yazar. Aynı anda gönderilen iki öneri birbirini sonuçlanmamış iş olarak görebilir; o zaman biri sorulur. Sınır, iş teslim izni
   (bu maddenin yanındaki) açıkken `--delivery` ile çizilmedikçe hiçbir teslimi kapsamaz ve o iznin yaptığından fazlasını asla teslim edemez; teslim yalnız terminaliniz açıkken olur. Böyle başlayan
   iş, sınırınızın izniyle, kimseye sorulmadan diye kaydedilir; asla sizin onayınız olarak yazılmaz. İş, çalışması kaydedildiğinde sayılır.
+  Böyle bir işin içindeki soruları kimse yanıtlamaz. İşçinin size sorulacak komutu ya da düzenlemesi hemen reddedilir, kart açılmaz; işçi sürdürür ve yapamadığını bildirir. Gizli yönerge taşıyan
+  içeriği işçi görmez. Bir işin nasıl başladığı okunamazsa işçisinin çağrıları da aynı biçimde reddedilir. `execution.adoption.workerCheck`, `admission.registry.profiles` içindeki sade bir Docker profilini adlandırıyorsa, bundan sonra çizilen sınırın işlerinde işçi yalnız o denetimi
+  (`run_check`) koşabilir; kart ve `deckent permit status` adını, sürümünü ve komutunun başını gösterir. Denetim ağsız, işçinin değişikliklerinin salt okunur kopyasında koşar; bu yüzden projeye yazan komut orada
+  başarısız olur. Profilin süresi ve `approvals.requestTtlMs` içinde bitmelidir. Kopya önce işçinin sır taramasından geçer; bulgu varsa, profilin salt okunur klasörlerinde de olsa, denetim koşmaz. Docker yoksa işçiye koşmadığı söylenir; ana makinede hiçbir şey koşmaz. Profil, imajı da dahil, değişirse çizilmiş sınırlarda denetim biter:
+  yeni sınır çizin. Geçen denetim yalnız işçinin kendi kanıtıdır, teslim denetiminin yerine geçmez. İşçinin koşamadığı kabul denetimi koşulmadı olarak kalır ve
+  görev kabul edilmez. Denetimin kapsayıcısının kaldırıldığı doğrulanamazsa iş belirsiz biter ve denetim bu arada yeniden başlamaz. Denetim betiği sabitlenmiş değildir, işçinin proje kopyasından gelir: iş, komutun adını verdiği betiği, yanındaki
+  bir dosyayı ya da `package.json` dosyasını değiştirdiyse sonuç bunu söyler; başka yerden yüklenen koddaki değişiklik fark edilmez. Eski deckent sürümü bu ayarı reddeder ve böyle bir sınırın denetim kaydını doğrulayamaz. Kendi kartıyla başlattığınız iş eskisi gibi sorar; kartla yeniden başlattığınız parça da öyle.
   Böyle bir işin hiçbir parçası başlamadan servis yeniden başlarsa iş kendiliğinden ilerlemez: iptal edin ve yeniden önerilmesini isteyin. Sınırdaki işlerden biri harcanmış olur.
   `deckent permit withdraw` size gösterdiği sınırı bitirir (bu arada başka bir sınır çizildiyse hiçbir şeyi değiştirmez ve bunu söyler), ona dayanan teslimleri durdurur ve `--keep` ile yazılan bir iş dışında açık işlerinden durmalarını ister; durması istenemeyen
   iş varsa komut onu adıyla yazar ve hatayla biter. Ayarı kapatmak yalnız yeni başlatmaları durdurur: sınırı geri almaz, başlamış işlerin teslimleri ona uymayı sürdürür. İş sınıfları
