@@ -11,15 +11,20 @@ import { withMcpPrincipal } from '#adapters/index.js';
 import { shortId } from '#platform/index.js';
 import { closeModeRuntimes, me, modeRuntime, rule } from '../support/agent-turn-modes.js';
 import { proposalFixture } from '../support/run-proposal.js';
-import { recordJob, recordSpending, recordWorkerCard } from '../support/chat-work-records.js';
+import { advanceJob, recordJob, recordSpending, recordTicket, recordWorkerCard } from '../support/chat-work-records.js';
 import { doctorVerdict } from '#surfaces/index.js';
 
 // The one replaced boundary: what the container runtime says of a recorded worker (no Docker in this test).
-const worker = vi.hoisted(() => ({ state: 'running' }));
-vi.mock('#adapters/index.js', async original => ({ ...await original<object>(), inspectRecordedTaskActivity: async () => ({ state: worker.state, handle: null }) }));
+// `between` runs after a Run was read and before its results are: the moment another process may move the job on.
+const worker = vi.hoisted(() => ({ state: 'running', between: null as null | (() => Promise<void>) }));
+vi.mock('#adapters/index.js', async original => {
+  const real = await original<typeof import('#adapters/index.js')>();
+  return { ...real, inspectRecordedTaskActivity: async () => ({ state: worker.state, handle: null }),
+    readMonitorRunResults: async (...args: Parameters<typeof real.readMonitorRunResults>) => { const step = worker.between; worker.between = null; await step?.(); return real.readMonitorRunResults(...args); } };
+});
 
 // Owner 379: the model answers "which jobs wait?" from deckent's real state through one read tool, inside BOTH the AI actor's and the person's authority.
-afterEach(async () => { worker.state = 'running'; await closeModeRuntimes(); vi.restoreAllMocks(); });
+afterEach(async () => { worker.state = 'running'; worker.between = null; await closeModeRuntimes(); vi.restoreAllMocks(); });
 const AI = mcpPrincipalRef(me[0]!), SECRET = 'ghp_0123456789abcdefghijklmnopqrstuvwxyzAB';
 const grant = (id: string, kind: string, actions: string[], principals: readonly object[], effect = 'allow') => ({ id, effect, actions, scopes: ['scope'], principals, resource: { kind, ids: 'all' } });
 const OBSERVE = [['run', 'inspect'], ['attempt', 'read-output'], ['approval', 'inspect'], ['provider-spend-account', 'inspect'], ['model-invocation', 'inspect'], ['scope', 'inspect']] as const;
@@ -131,6 +136,21 @@ describe.skipIf(process.platform !== 'linux')('the deckent tool over real record
     const closed = await dayOne([aiRule('ai-no-output', 'attempt', 'read-output', [`${READY}-t`])]); await recordJob(closed, READY, 'Add the edge tests', 'ready');
     expect(await ask(closed, 'deliveries.list')).toMatchObject({ status: 'error', text: expect.stringContaining('delivery-state-not-visible') });
     expect(await json(closed, 'runs.list')).toMatchObject({ total: 1, runs: [{ delivery: 'not-visible' }] });
+  }, 90_000);
+
+  it('a queued delivery is judged by its own attempt, also when the job moves on between the two reads: what could not be checked is not visible, never open', async () => {
+    const queued = async (extra: Record<string, unknown>[]) => { const f = await dayOne(extra); await recordJob(f, LIVE, 'Fix the report', 'running'); recordTicket(f, LIVE); return f; };
+    const open = await queued([]);
+    expect(await json(open, 'deliveries.list')).toEqual({ operation: 'deliveries.list', total: 1, deliveries: [{ run: '6b6b6b6b', title: 'Fix the report', state: 'queued', by: 'service' }] });
+    worker.between = () => advanceJob(open, LIVE);
+    expect(await ask(open, 'deliveries.list')).toMatchObject({ status: 'error', text: expect.stringContaining('delivery-state-not-visible') });
+    await closeModeRuntimes();
+    const closed = await queued([aiRule('ai-no-output', 'attempt', 'read-output', [`${LIVE}-t`])]);
+    for (const step of [null, () => advanceJob(closed, LIVE)]) {
+      worker.between = step; const answer = await ask(closed, 'deliveries.list');
+      expect(answer).toMatchObject({ status: 'error', text: expect.stringContaining('delivery-state-not-visible') }); expect(answer.text).not.toContain('queued');
+    }
+    expect(await json(closed, 'runs.list')).toMatchObject({ runs: [{ delivery: 'not-visible' }] });
   }, 90_000);
 
   it('the doctor report is cut row by row to what the AI actor may see: no other scope, no closed job, and the count of the rest', async () => {

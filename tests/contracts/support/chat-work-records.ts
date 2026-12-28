@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { FileArtifactStore, openLocalIntegrityAuthority, openSqliteApprovalStore, openSqliteAttemptStore } from '#adapters/index.js';
+import { FileArtifactStore, openLocalIntegrityAuthority, openSqliteApprovalStore, openSqliteAttemptStore, SqliteTargetQueue } from '#adapters/index.js';
 import { loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
 import { createProviderSpendCheckpoint, parseProviderSpendAccount, patchExclusions, patchFile, requestAgentToolApproval } from '#engine/index.js';
 import { prepareProductDirectory, resolveProductLayout } from '#platform/index.js';
@@ -25,6 +25,21 @@ export async function recordWorkerCard(place: Place & { readonly env: NodeJS.Pro
       origin: { kind: 'worker-tool-call', identity: { scopeId: 'scope', runId, taskId: 't', attemptId: `${runId}-t`, layoutRevision: 'layout', generation: 1 }, turnId, argsDigest, resourceDigest: 'a'.repeat(64) },
       subject: { kind: 'agent-tool-call', turnId, round: 1, index: 0, tool: 'write_file', toolVersion: 1, resource: 'WORKER_TARGET', argsDigest } });
   } finally { journal.close(); }
+}
+
+/** One open delivery ticket of the job's attempt, as the person submitted it. */
+export function recordTicket(place: Place, runId: string) {
+  const db = new DatabaseSync(place.ledger);
+  try {
+    new SqliteTargetQueue(db).enqueue({ schemaVersion: 1, commandId: `deliver-${runId}`, identity: { scopeId: 'scope', runId, taskId: 't', attemptId: `${runId}-t`, layoutRevision: 'layout', generation: 1 },
+      target: { schemaVersion: 1, installationId: 'i', adapter: { id: 'git', version: 1 }, resourceBinding: 'a'.repeat(64), target: { kind: 'git-ref', id: 'refs/heads/main' } }, actor, payloadDigest: 'b'.repeat(64), policyRevision: 'allow',
+      outputDigest: 'c'.repeat(64), acceptedRevision: 1, submittedAt: Date.now(), deadline: Date.now() + 600_000 }, { capacity: 8, perTarget: 4, activeTargets: 2, batchSize: 2, batchWindowMs: 1, leaseMs: 1000, verificationTimeoutMs: 60_000, revalidations: 2, reattempts: 1 } as never, () => {});
+  } finally { db.close(); }
+}
+/** The job moves on: a cancel request, which gives the Run its next revision. */
+export async function advanceJob(place: Place, runId: string) {
+  const store = await openSqliteAttemptStore(place.ledger, { busyTimeoutMs: 1000, journalMode: 'delete', durability: 'full' }, { now: Date.now, timeoutMs: 86_400_000 }, 'forbid', custodyOrDockerProfiles);
+  try { await store.cancelRun({ commandId: `advance-${runId}`, scopeId: 'scope', runId, expectedRevision: (await store.loadRun('scope', runId))!.revision, actor }); } finally { store.close(); }
 }
 
 /** One coding job in the ledger as the service leaves it: `running` (its worker is started), `ready` (accepted, its patch kept, not delivered) or

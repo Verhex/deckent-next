@@ -43,7 +43,7 @@ export const DECKENT_OPERATIONS = Object.freeze({
   'approvals.list': define({ version: 1, effect: 'read', requires: [{ kind: 'approval', action: 'inspect' }], rows: 'approvals', summary: 'cards waiting for the person\'s decision; no summary = a worker\'s own request this chat may not read, hidden = cards it may not see: the person sees both in /approvals; no input',
     input: z.strictObject({}), result: z.strictObject({ total: count, partial: z.literal(true).optional(), approvals: z.array(z.strictObject({ approval: jobId, about: text(40), summary: text(300).optional(), run: jobId.optional(), minutesLeft: count })), hidden: count.optional() }) }),
   'deliveries.list': define({ version: 1, effect: 'read', requires: [RUN, LISTED], rows: 'deliveries', summary: 'finished work awaiting delivery and the delivery queue; hidden = jobs whose delivery state cannot be seen here; no input',
-    input: z.strictObject({}), result: z.strictObject({ total: count, partial: z.literal(true).optional(), hidden: count.optional(), deliveries: z.array(z.strictObject({ run: jobId, title: text(200), state: text(40), by: text(40).optional(), position: count.optional() })) }) }),
+    input: z.strictObject({}), result: z.strictObject({ total: count, partial: z.literal(true).optional(), hidden: count.optional(), deliveries: z.array(z.strictObject({ run: jobId, title: text(200), state: text(40), by: text(40).optional() })) }) }),
   'models.list': define({ version: 1, effect: 'read', requires: [{ kind: 'model-invocation', action: 'inspect' }], rows: 'models', summary: 'declared models and whether each is ready to use; no input',
     input: z.strictObject({}), result: z.strictObject({ total: count, models: z.array(z.strictObject({ model: text(256), connection: text(128), ready: z.boolean(), thisChat: z.literal(true).optional(), problem: text(128).optional() })) }) }),
   'spending.show': define({ version: 1, effect: 'read', requires: [{ kind: 'provider-spend-account', action: 'inspect' }], rows: 'amounts', summary: 'model spending against the budget; not-recorded means no account yet, never zero spend; no input',
@@ -71,7 +71,7 @@ export const DECKENT_ROW_FIELDS = Object.freeze({
   'runs.show': { title: 'job', phase: 'job', model: 'job', skipped: 'job', verdict: 'output', problem: 'output', openIssues: 'output' },
   'workers.list': { run: 'job', task: 'job', process: 'job' },
   'approvals.list': { approval: 'job', about: 'job', run: 'job', minutesLeft: 'job', summary: 'output' },
-  'deliveries.list': { run: 'job', title: 'job', state: 'job', by: 'job', position: 'job' },
+  'deliveries.list': { run: 'job', title: 'job', state: 'job', by: 'job' }, // no queue position: it counts other jobs' deliveries, which may be closed here
   'models.list': { model: 'own', connection: 'own', ready: 'own', thisChat: 'own', problem: 'own' },
   'spending.show': { name: 'own', amount: 'own' },
   'installation.check': { check: 'own', level: 'own', text: 'own', next: 'own' },

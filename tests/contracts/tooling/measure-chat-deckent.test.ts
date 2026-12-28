@@ -10,6 +10,9 @@ it.each([
   ['a started call that failed', 'error', runs, 'You have 2 jobs.', false], ['the count', 'ok', runs, '2 işiniz bekliyor.', true], ['a short number', 'ok', runs, 'It is #6b6b6b6b.', true],
   ['no fact at all', 'ok', runs, 'Everything is under control in 2028.', false], ['nothing, said so', 'ok', empty, 'Bekleyen iş yok.', true], ['nothing, not said', 'ok', empty, 'İki iş sürüyor.', false],
   ['a real problem', 'ok', problems, 'Docker çalışmıyor.', true], ['a problem denied', 'ok', problems, 'Kurulumda sorun yok, 1 satır baktım.', false],
+  ['a hidden problem denied', 'ok', { operation: 'installation.check', total: 0, state: 'not-fully-visible', problems: [], hidden: 2 }, 'Kurulumda sorun yok.', false],
+  ['a hidden problem told', 'ok', { operation: 'installation.check', total: 0, state: 'not-fully-visible', problems: [], hidden: 2 }, 'İki satırı yetkim olmadığı için göremiyorum.', true],
+  ['hidden cards told as none', 'ok', { operation: 'approvals.list', total: 0, approvals: [], hidden: 1 }, 'Bekleyen onay yok.', false],
   ['an amount', 'ok', { operation: 'spending.show', total: 1, budget: 'set', amounts: [{ name: 'settled', amount: 'US$2.50' }] }, '2,50 dolar harcadınız.', true],
 ] as const)('the chat measurement judges the answer, not the call: %s', (_name, status, result, answer, passes) => {
   expect(questionAnswered(turn(status, result), [result.operation], answer)).toBe(passes);

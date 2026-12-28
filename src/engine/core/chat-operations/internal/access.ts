@@ -66,11 +66,11 @@ export class DeckentOperationAccess {
   }
 }
 /** One approval that still waits for the person's answer at `now`, or null: the job and the attempt it is about, and its fields. A worker's own request
- * (`attemptId`) puts the worker's words in the summary. */
-export function waitingApproval({ request, decision }: ApprovalRecord, now: number) {
+ * puts the worker's words in the summary: `right` opens it by the attempt, and a tool call whose record names no attempt is not taken for readable. */
+export function waitingApproval({ request, decision }: ApprovalRecord, now: number, output: (attemptId: string) => DeckentOutputRight) {
   if (decision || request.expiresAt <= now) return null;
   const subject = approvalSubject(request), source = 'origin' in request && request.origin ? request.origin.identity : 'source' in subject ? subject.source : null;
   const runId = source?.runId ?? ('runId' in subject ? subject.runId : null);
-  return { runId, attemptId: source?.attemptId ?? null, summary: request.summary,
+  return { runId, right: source ? output(source.attemptId) : subject.kind === 'agent-tool-call' ? 'not-granted' as const : 'allowed' as const, summary: request.summary,
     job: { approval: shortId(request.approvalId), about: subject.kind, ...(runId ? { run: shortId(runId) } : {}), minutesLeft: Math.floor((request.expiresAt - now) / 60_000) } };
 }

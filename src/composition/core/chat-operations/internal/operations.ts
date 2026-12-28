@@ -85,9 +85,9 @@ export const bindChatOperations = (checkInstallation?: InstallationCheck): Creat
           const rows = await withMcpPrincipal(() => configuredApproval(projectRoot, 'list', { schemaVersion: 1, scopeId, afterId, limit }, options, peer))
             .catch(async (error: unknown) => { if (isCodedError(error, 'INTEGRITY_KEY_UNAVAILABLE') && await localIntegrityKeyAbsent(context.layout, context.config.approvals.keyFile) && !await approvalsRecorded()) return []; throw error; }) as Extract<Awaited<ReturnType<typeof configuredApproval>>, readonly unknown[]>;
           for (const record of rows) {
-            const card = waitingApproval(record, now), right = card?.attemptId ? access.output(card.attemptId) : 'allowed';
-            if (card && (right === 'closed' || card.runId && !visible(card.runId))) hidden++;
-            else if (card) waiting.push(deckentRow<'approvals.list'>(right, card.job, { summary: say(card.summary, 300) }));
+            const card = waitingApproval(record, now, attemptId => access.output(attemptId));
+            if (card && (card.right === 'closed' || card.runId && !visible(card.runId))) hidden++;
+            else if (card) waiting.push(deckentRow<'approvals.list'>(card.right, card.job, { summary: say(card.summary, 300) }));
           }
           if (rows.length < limit) break;
           if (page + 1 >= BOUNDS.pages) { partial = true; break; }
