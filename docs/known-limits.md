@@ -1135,8 +1135,10 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   position counts this authorized scope only. Explicit refresh is currently needed in the delivery window.
   A ticket prepared on top of another part stops when that part leaves the queue (`QUEUE_AHEAD_REMOVED`). The service prepares its own tickets again, within `targetQueue.requeueMax`; one you made
   yourself is yours: `r` on it, or `/deliver` again, opens the part's current ticket or a new preview, and nothing is prepared before your new yes. An expired or cancelled ticket still needs `/deliver` in a new terminal
-  when its window made it. The verification bound (`targetQueue.verificationTimeoutMs`, 5 minutes by default) counts from the moment a ticket was queued, so one that waited longer behind other parts can
-  stop as soon as its turn comes, and its view names no reason.
+  when its window made it. The verification bound (`targetQueue.verificationTimeoutMs`, 5 minutes by default) counts from the start of the ticket's
+  verification, and past it the ticket stops with `QUEUE_VERIFICATION_TIMED_OUT`; the wait in the queue counts only against the ticket's own deadline (`targetQueue.ttlMs`, 10 minutes by default), which stops it with
+  `QUEUE_DEADLINE_PASSED`, or as expired while it is still queued. A ticket whose verification began under an older version still counts from when it was queued. A service that restarts takes back every ticket it was preparing, without a reason in its view.
+  An older deckent cannot read a ticket whose verification began under this version and refuses the queue (`QUEUE_CORRUPT`): going back needs a ledger backup from before the upgrade.
 - **Queue verification needs an installed profile and normal Run authority.** The original evaluator criteria and the current
   adoption bar are conjunctive. An unsupported profile/changed evaluator refuses; a Run-create approval can leave the ticket
   waiting. After answering that ordinary approval, replay the same enqueue command; no policy is bypassed. Unknown effects

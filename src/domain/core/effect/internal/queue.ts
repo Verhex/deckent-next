@@ -52,7 +52,9 @@ export const targetQueueRecordSchema = z.strictObject({ schemaVersion: z.literal
   candidate: candidateBindingSchema.nullable(), verification: candidateEvidenceSchema.nullable(), batchDigest: digest.nullable(),
   effectCommandIds: z.array(identitySchema), evidenceRefs: z.array(digest), outcome: targetQueueOutcomeSchema.nullable(),
   /** Additive (BENIMSEME-DEPO-KIMLIGI): the typed code of the failure an effect stopped on, or why a started ticket parked as not applied. */
-  reason: queueReasonSchema.nullable().optional() }).readonly();
+  reason: queueReasonSchema.nullable().optional(),
+  /** Additive: when this ticket's verification began (ms), written once with `verifying`; absent on a ticket from before it, whose bound counts from `submittedAt`. */
+  verifyingSince: counterSchema.optional() }).readonly();
 export type TargetQueueRecord = z.infer<typeof targetQueueRecordSchema>;
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export type TargetQueueState = z.infer<typeof targetQueueStateSchema>;
 export type TargetQueueOutcome = z.infer<typeof targetQueueOutcomeSchema>;
@@ -68,7 +70,7 @@ export function queueRequeueCause(record: Pick<TargetQueueRecord, 'state' | 'bat
 }
 /** Why the service took a waiting ticket back: its candidate no longer stands on the target as it is now, so a yes could only be refused. */
 export const QUEUE_BASE_MOVED = 'QUEUE_BASE_MOVED';
-/** Why a ticket stopped with the one ahead of it: that one left the queue, and this one had been prepared on its change. Unlike a moved target it adds no re-queue. */
+/** Why a ticket stopped with the one ahead of it: that one left the queue, and this one was prepared, or about to be, on its change. Unlike a moved target it adds no re-queue. */
 export const QUEUE_AHEAD_REMOVED = 'QUEUE_AHEAD_REMOVED';
 /** How many re-queues a stopped delegated ticket's lineage may have: `requeueMax`, plus one for each stop because the target moved, at most `revalidations` of those.
  * So one move does not use up the re-queues, and a target that keeps moving still ends. Read from the stopped tickets themselves, never from a request.

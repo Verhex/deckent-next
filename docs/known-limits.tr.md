@@ -1131,8 +1131,10 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   görünüm son bilinen durumdur. Teslim penceresi şu an açıkça yenileme gerektirir.
   Başka bir parçanın üzerine hazırlanan bilet, o parça kuyruktan çıkınca durur (`QUEUE_AHEAD_REMOVED`). Servis kendi biletlerini `targetQueue.requeueMax` sınırı içinde yeniden hazırlar; sizin
   hazırladığınız bilet sizindir: üzerinde `r` ya da yeniden `/deliver`, parçanın güncel biletini veya yeni bir önizleme açar ve yeni Evet yanıtınızdan önce hiçbir şey hazırlanmaz. Penceresinin kendi hazırladığı, süresi dolmuş ya da
-  iptal edilmiş bilet için hâlâ yeni bir terminalde `/deliver` gerekir. Doğrulama süresi (`targetQueue.verificationTimeoutMs`, varsayılan 5 dakika) biletin sıraya girdiği andan sayılır; bu yüzden başka
-  parçaların arkasında daha uzun bekleyen bilet, sırası gelir gelmez durabilir ve görünümünde neden yazmaz.
+  iptal edilmiş bilet için hâlâ yeni bir terminalde `/deliver` gerekir. Doğrulama süresi (`targetQueue.verificationTimeoutMs`, varsayılan 5 dakika) biletin doğrulamasının başlamasından
+  sayılır; geçince bilet `QUEUE_VERIFICATION_TIMED_OUT` ile durur. Sırada bekleme yalnız biletin kendi son saatinden (`targetQueue.ttlMs`, varsayılan 10 dakika) düşer; o geçince bilet `QUEUE_DEADLINE_PASSED` ile, hâlâ sıradaysa süresi dolmuş olarak
+  durur. Doğrulaması eski sürümde başlamış bilet yine sıraya girişinden sayılır. Yeniden başlayan servis hazırlamakta olduğu bütün biletleri geri alır; görünümlerinde neden yazmaz.
+  Eski bir deckent, doğrulaması bu sürümde başlamış bileti okuyamaz ve kuyruğu reddeder (`QUEUE_CORRUPT`): geri dönüş, yükseltmeden önceki defter yedeğini gerektirir.
 - **Kuyruk doğrulaması kurulu profil ve normal çalışma yetkisi ister.** Özgün evaluator kriterleri ve güncel benimseme bar'ı
   birlikte aranır. Desteklenmeyen profil/değişmiş evaluator reddedilir; `run create` onayı bileti bekletebilir. Normal onayı
   cevapladıktan sonra aynı enqueue komutunu yineleyin; politika atlanmaz. Belirsiz etki uzlaştırmada kalır; TTL'nin geçmesi

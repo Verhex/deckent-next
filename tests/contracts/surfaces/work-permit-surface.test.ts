@@ -292,7 +292,7 @@ it.each(['r', 'a reopen'] as const)('%s leaves a parked ticket of the person and
   const shown = await ownTicket(); try {
     shown.stop(PARKED); if (how === 'r') await shown.press('r'); else { await shown.press('\u001b'); await until(() => !shown.stdout.frame.includes(title), 'closed'); await shown.press('/deliver\r'); }
     await until(() => shown.has('note.txt') && shown.has(PREPARE), 'a new question'); expect(shown.asks).toEqual(['person']);
-    expect(bare(shown.stdout.text)).toContain(bare('The part ahead of this one was taken out of the queue')); // the old ticket's end is said once
+    expect(bare(shown.stdout.text)).toContain(bare('The part ahead of this one left the queue')); // the old ticket's end is said once
     await settle(80); expect([shown.made.length, shown.other]).toEqual([1, []]);
     await shown.press('y'); await until(() => shown.made.length === 2, 'the new ticket'); expect(shown.made[1]).not.toBe(shown.made[0]); expect(shown.other).toEqual([]);
   } finally { shown.instance.unmount(); }
@@ -318,7 +318,7 @@ it('a send whose outcome is not known keeps its id: neither r nor a reopen asks 
 });
 it('a ticket found parked on opening says what r does', async () => {
   const shown = await openCard(true, async () => 'none', f => { const queue = f.port.queue as unknown as { inspect(): Promise<object> }, { inspect } = queue; queue.inspect = async () => ({ ...await inspect(), ...PARKED, position: null }); }, {}, 'Parked');
-  try { const text = bare(shown.stdout.frame); for (const said of [REASK, 'The part ahead of this one was taken out of the queue', 'Responsible: Human']) expect(text).toContain(bare(said)); } finally { shown.instance.unmount(); }
+  try { const text = bare(shown.stdout.frame); for (const said of [REASK, 'The part ahead of this one left the queue', 'Responsible: Human']) expect(text).toContain(bare(said)); } finally { shown.instance.unmount(); }
 });
 // Second round: the person reads the current card, never what an earlier read of the part said.
 const refused = [{ taskId: 'part-a', how: 'declined' }] as const, bare = (text: string) => text.replace(/[│┃\s]+/gu, ''), warning = bare('contains the change of part-a, which you said No to');

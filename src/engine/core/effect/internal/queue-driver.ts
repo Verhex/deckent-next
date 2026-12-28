@@ -1,4 +1,4 @@
-import { QUEUE_BASE_MOVED, TargetQueueError, queueTerminal, type TargetQueueRecord, type CandidateBinding, type CandidateEvidence } from '#domain/index.js';
+import { QUEUE_AHEAD_REMOVED, QUEUE_BASE_MOVED, TargetQueueError, queueTerminal, type TargetQueueRecord, type CandidateBinding, type CandidateEvidence } from '#domain/index.js';
 import type { TargetQueueApplication, TargetQueueBounds } from './target-queue.js';
 import { reasonOf } from './batch-execution.js';
 export interface TargetQueuePreparation {
@@ -36,7 +36,7 @@ export class TargetQueueDriver {
       if (record.epoch !== records[0]!.epoch || record.ownerInstance !== this.owner || queueTerminal(record.state)) break;
       if (record.state === 'reconciling' || record.state === 'publishing' || record.state === 'adopting') return;
       if (this.now() >= record.request.deadline) {
-        this.parkSuffix(records, record.ordinal); return;
+        this.parkSuffix(records, record.ordinal, 'QUEUE_DEADLINE_PASSED'); return;
       }
       // The same comparison a yes is checked with: a ticket prepared on another version can only be refused, and until it leaves nothing behind it moves.
       if (waited && standing !== (record.request.operation === 'rollback' ? record.candidate?.candidateVersion : record.candidate?.effectiveVersion)) {
@@ -56,7 +56,7 @@ export class TargetQueueDriver {
           const outcome = refused === 'PATCH_BASE_ADVANCED' ? 'conflict-needs-reattempt' : reason === 'QUEUE_AUTHORITY_REQUIRED' ? 'target-protected' : 'stale-refused';
           this.app.transition(record, { state: 'settled', outcome, reason }); this.parkSuffix(records, record.ordinal + 1); return;
         }
-        record = this.app.transition(record, { state: 'verifying', candidate, effectCommandIds: [...this.preparation.effectIds(record)] });
+        record = this.app.transition(record, { state: 'verifying', verifyingSince: this.now(), candidate, effectCommandIds: [...this.preparation.effectIds(record)] });
         // The immutable candidate is durable BEFORE a verification Run can acquire it. Interrupted admission is not silently repeated:
         // a failed admission parks the ticket with its typed code (view and audit), instead of waiting silently for the verification timeout.
         try { await this.preparation.admitVerification(record); }
@@ -68,7 +68,8 @@ export class TargetQueueDriver {
       if (record.state === 'verifying') {
         const proof = await this.preparation.evidence(record);
         if (proof.phase === 'pending' || proof.phase === 'unknown') {
-          if (this.now() >= record.request.submittedAt + this.bounds.verificationTimeoutMs) this.parkSuffix(records, record.ordinal);
+          // Counted from the ticket's own record, so neither its wait in the queue nor a new service changes it; the deadline above still ends it first.
+          if (this.now() >= (record.verifyingSince ?? record.request.submittedAt) + this.bounds.verificationTimeoutMs) this.parkSuffix(records, record.ordinal, 'QUEUE_VERIFICATION_TIMED_OUT');
           return;
         }
         if (proof.phase !== 'accepted') {
@@ -82,10 +83,11 @@ export class TargetQueueDriver {
       previous = record; if (standing !== null) standing = record.candidate!.candidateVersion;
     }
   }
-  private parkSuffix(records: readonly TargetQueueRecord[], ordinal: number, reason?: string) {
+  /** `reason` is why the ticket at `ordinal` stops; those behind it stop because it left, except on a moved target, which stops each of them itself. */
+  private parkSuffix(records: readonly TargetQueueRecord[], ordinal: number, reason: string = QUEUE_AHEAD_REMOVED) {
     for (const before of records) {
       const record = this.app.current(before);
-      if (record.ordinal >= ordinal && ['revalidating', 'verifying', 'awaiting-confirmation'].includes(record.state)) this.app.transition(record, { state: 'parked', ...(reason ? { reason } : {}) });
+      if (record.ordinal >= ordinal && ['revalidating', 'verifying', 'awaiting-confirmation'].includes(record.state)) this.app.transition(record, { state: 'parked', reason: record.ordinal === ordinal || reason === QUEUE_BASE_MOVED ? reason : QUEUE_AHEAD_REMOVED });
     }
   }
 }

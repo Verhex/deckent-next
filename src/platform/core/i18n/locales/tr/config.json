@@ -97,7 +97,7 @@
   "config.field.targetQueue.batchWindowMs": "Bir hedefin kuyruktaki ilk biletinin, iş başlamadan önce partisine başkalarının katılmasını beklediği süre (ms); ayrıca servisin en kısa yeniden tarama aralığı.",
   "config.field.targetQueue.leaseMs": "Bir servis örneğinin aldığı partiyi tuttuğu süre (ms); geçince başka bir örnek partiyi devralabilir.",
   "config.field.targetQueue.ttlMs": "Yeni bir biletin son süresi (kuyruğa girdikten sonra ms).",
-  "config.field.targetQueue.verificationTimeoutMs": "Bir biletin kuyruğa girdikten sonra doğrulama kanıtını bekleyebileceği süre (ms); geçince o ve arkasındaki biletler bir kişi için bekletilir.",
+  "config.field.targetQueue.verificationTimeoutMs": "Bir biletin doğrulamasının sürebileceği süre (ms); biletin kuyruğa girişinden değil, doğrulamasının başlamasından sayılır. Geçince o ve arkasındaki biletler gerekçesiyle geri alınır. Biletin kendi son saati (ttlMs) daha önce gelirse yine o geçerlidir.",
   "config.field.targetQueue.revalidations": "0: adayı hazırlandıktan sonra hedef dalı ilerlemiş bir bilet reddedilir (CANDIDATE_MISMATCH); 0'ın üstünde böyle bir bilet yeni taban üzerinde yeniden hazırlanabilir. Dal ilerlediği için bir teslime requeueMax'ın üstüne eklenebilecek yeniden sıraya alma sayısı da budur.",
   "config.field.targetQueue.candidateSlots": "Servisin bir geçişte paralel ele aldığı hedef sayısı.",
   "config.field.targetQueue.reattempts": "Hedef tabanı ilerledikten sonra teslim niyeti başına otomatik yeniden deneme (0: yok; yeniden siz kuyruğa alırsınız).",
