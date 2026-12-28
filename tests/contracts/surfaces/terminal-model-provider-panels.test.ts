@@ -1,3 +1,4 @@
+import { filterPickerNodes } from '#surfaces/core/terminal-picker/index.js';
 import { createElement } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import type { ModelConnectResult } from '#domain/index.js';
@@ -92,6 +93,14 @@ describe('/model window', () => {
     // More than one provider: one section per provider.
     const two = modelPanelTree({ ...MODELS, choices: [...MODELS.choices, { ...MODELS.choices[0]!, reference: ref('chat', 'anthropic'), group: 'anthropic' }] }, null, labels, 'T', true);
     expect(two.items.map(item => [item.label, item.children?.length])).toEqual([['local-openai', 3], ['anthropic', 1]]);
+    // A provider is listed by its readable name; its raw id, like a model of it, only finds it. Two providers of one name stay apart.
+    const named = (group: string, providerLabel: string) => ({ ...MODELS.choices[0]!, reference: ref('chat', group), group, providerLabel });
+    const read = modelPanelTree({ ...MODELS, choices: [named('local-openai-40ecdcf050cc2214', 'Local server'), named('claude-cli-subscription', 'Claude sign-in')] }, null, labels, 'T', true);
+    expect(read.items.map(item => [item.label, item.childTitle, item.detail])).toEqual([['Local server', 'Local server', 'models: 1'], ['Claude sign-in', 'Claude sign-in', 'models: 1']]);
+    expect(filterPickerNodes(read.items, '40ecdcf').map(item => item.label)).toEqual(['Local server']); expect(filterPickerNodes(read.items, 'chat')).toHaveLength(2);
+    expect(modelPanelTree({ ...MODELS, choices: [named('local-openai-aaaaaaaa11111111', 'Local server'), named('local-openai-bbbbbbbb22222222', 'Local server')] }, null, labels, 'T', true).items.map(item => item.label)).toEqual(['Local server · …11111111', 'Local server · …22222222']);
+    // A row says its state in a few words; the whole reason belongs to the focused model's text.
+    expect(modelPanelTree({ ...MODELS, choices: [{ ...MODELS.choices[0]!, detail: 'LONG REASON', state: 'SHORT' }] }, null, labels, 'T', true).items[0]!.detail).toBe('SHORT');
   });
 
   it('session and default: the pin comes first, the default goes through the governed writer; a held write opens its approval', async () => {

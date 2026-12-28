@@ -18,6 +18,12 @@ export function subscriptionReadinessText(value: LocalReadiness, locale: Locale,
   const reason = value.diagnostic?.localize?.(locale).message ?? nativeAgentReasonText(value.reason, locale, value.state === 'unknown');
   return value.state === 'unknown' ? t('headless.agent.readiness.unknown', { reason }, locale) : t('headless.agent.readiness.unavailable', { reason }, locale);
 }
+/** The same readiness in a few words, for a list row. */
+function readinessState(value: LocalReadiness, locale: Locale): string {
+  if (value.state === 'ready') return t('tui.model.row.ready', {}, locale);
+  const firstUse = !value.governedUse && !value.diagnostic && (presentation.firstUseReasons as readonly string[]).includes(value.reason);
+  return firstUse ? t('tui.model.row.firstUse', {}, locale) : t('tui.model.row.unknown', {}, locale);
+}
 /** The host owns K7's scoped observation read. No inspection can mint a seal or refresh a login. */
 export function subscriptionReadinessPort(root: string, scopeId: string, host: ProviderPanelHost, options: ConfigLoadOptions): SubscriptionReadinessPort {
   const inspectMany: SubscriptionReadinessPort['inspectMany'] = async (surface, references) => {
@@ -49,6 +55,7 @@ export async function subscriptionModelView(view: ModelPanelView, provider: Prov
   return { ...view, choices: view.choices.map(choice => {
     const at = logins.indexOf(choice); if (at < 0) return choice;
     const text = subscriptionReadinessText(readiness[at]!, locale, choice.reference.providerId);
-    return { ...choice, detail: text, blocked: choice.blocked ?? (readiness[at]!.state === 'unavailable' ? text : null) }; // unknown stays selectable: the guarded first turn verifies it
+    const refused = readiness[at]!.state === 'unavailable';
+    return { ...choice, detail: text, ...(refused ? {} : { state: readinessState(readiness[at]!, locale) }), blocked: choice.blocked ?? (refused ? text : null) }; // unknown stays selectable: the guarded first turn verifies it
   }) };
 }

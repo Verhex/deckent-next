@@ -148,6 +148,8 @@ export type ModelPanelChoice = Readonly<{ reference: ModelPanelReference; label:
   /** Shown dimmed under the list for the focused row only (owner 2026-10-08: human labels first, exact ids and digests never in front): the exact
    * reference, and for a locked row the governed command that would fix it. */
   exact: string; command: string | null; stateToken?: string;
+  /** The state in a few words for the row, where `detail` is a whole sentence (shown for the focused row). */
+  state?: string;
   fixes?: readonly Readonly<{ id: 'activate' | 'deactivate' | 'reconcile' | 'price' | 'budget' | 'provider' | 'brain-global' | 'brain-project' | 'brain-off' | 'brain-on'; label: string }>[];
   /** R2c: the exact scoped profile's billing axis (absent: not declared, read as metered). */
   billing?: 'subscription' | 'local' | 'metered';
@@ -233,6 +235,8 @@ export interface ModelPanelLabels {
   readonly switch: ModelSwitchLabels;
   /** BeUser alpha.56.1 (3t): the empty list's action row that opens the `/provider` connect flow. */
   readonly connect?: string;
+  /** `{count}`: how many models a provider's row opens. */
+  readonly groupCount: string;
 }
 
 /** One `/provider` kind (T4 PROVIDER-CONNECT): its state in words, the key's store name (never a value) and what the connect flow asks. */

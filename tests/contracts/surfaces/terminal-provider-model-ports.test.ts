@@ -1025,7 +1025,7 @@ it('K13: text invocability never mints agent readiness; the model and provider s
     state = { state: 'unknown', reason: 'NATIVE_AGENT_CLI_UNAVAILABLE' };
     const unchecked = await subscriptionModelView(plain, port, locale);
     // Owner (beta.2.2): a connection not yet verified for this scope and model says it is verified on first use, not "unknown".
-    expect(unchecked.choices[0]!.detail).toBe(t('headless.agent.readiness.firstUse', {}, locale));
+    expect(unchecked.choices[0]!.detail).toBe(t('headless.agent.readiness.firstUse', {}, locale)); expect(unchecked.choices[0]!.state).toBe({ en: 'checked on first use', tr: 'ilk kullanımda denenir' }[locale]); expect(unknown.choices[0]!.state).toBe({ en: 'readiness unknown', tr: 'hazır mı bilinmiyor' }[locale]);
     expect(unchecked.choices[0]!.detail).not.toContain(t('headless.agent.unknown.cli', {}, locale));
     expect(unchecked.choices[0]!.detail).not.toContain(t('headless.agent.reason.NATIVE_AGENT_CLI_UNAVAILABLE', {}, locale)); expect(unchecked.choices[0]!.blocked).toBeNull();
     state = { state: 'unavailable', reason: 'NATIVE_AGENT_PLUGIN_UNEXPECTED' };
@@ -1035,7 +1035,7 @@ it('K13: text invocability never mints agent readiness; the model and provider s
     state = { state: 'ready', execution: { schemaVersion: 1, capability: 'NativeAgentExecution', executable: '/fixture/cli', cliVersion: '1.2.3',
       profileDigest: 'a'.repeat(64), flagSetDigest: 'b'.repeat(64), ownerUid: 1000 } };
     const ready = await subscriptionModelView(plain, port, locale);
-    expect(ready.choices[0]!.blocked).toBeNull(); expect(ready.choices[0]!.detail).toBe(t('headless.agent.readiness.ready', {}, locale));
+    expect(ready.choices[0]!.blocked).toBeNull(); expect(ready.choices[0]!.state).toBe({ en: 'ready', tr: 'hazır' }[locale]); expect(ready.choices[0]!.detail).toBe(t('headless.agent.readiness.ready', {}, locale));
     expect(calls.at(-1)).toEqual({ scopeId: 'scope', surface: 'chat', references: [reference] });
     const readyFacts = state;
     state = { ...readyFacts, diagnostic: { message: CANARY } } as NativeAgentReadiness;
