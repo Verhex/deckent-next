@@ -21,7 +21,8 @@ type DoctorCheckState = 'ok' | 'warning' | 'error' | 'untested';
  * registry fix the interactive doctor may offer on a terminal; it is offered only when its port is wired and it is not a hard-floor item. */
 export type DoctorCheck = Readonly<{ group: DoctorGroup; id: string; state: DoctorCheckState; text: string; next?: string; fix?: string;
   /** Unverified health needs attention even when there is no installation error. */
-  needsAttention?: true }>;
+  needsAttention?: true; /** The one job the row is about, so a reader with narrower rights than the person can be shown it or not. */ run?: DoctorRun }>;
+type DoctorRun = Readonly<{ runId: string; scopeId?: string }>;
 
 /** Facts the grouped view reads besides the collected report; each is null when it was not measured (the row then says "not tested"). */
 export interface DoctorCheckFacts {
@@ -92,11 +93,11 @@ export interface DoctorCheckFacts {
   readonly progressionRuns?: { run: Pick<import('#engine/index.js').RunView, 'runId' | 'scopeId' | 'revision'> & Partial<Pick<import('#engine/index.js').RunView, 'state' | 'cancellationRequested'>>; progression?: import('#engine/index.js').RunProgressionDiagnostic }[] | null;
   /** Open Runs whose own record could not be read, with the typed code; the other Runs' rows stay. */
   readonly unreadableRuns?: readonly Readonly<{ runId: string; code: string }>[];
-  readonly stuckRuns?: readonly Readonly<{ runId: string; code: string; unknownAttempt?: boolean }>[] | null;
+  readonly stuckRuns?: readonly (DoctorRun & Readonly<{ code: string; unknownAttempt?: boolean }>)[] | null;
   /** F-R1: the chat model's tool surface (`deckent terminal status`); null: no chat model or unreadable. */ readonly chatTools?: 'available' | 'none' | 'unknown' | 'unverified' | null;
   /** F7-5 (NF-7): with `unverified` only because the last verification passed its age, when it was recorded (each turn still checks again). */ readonly chatToolsVerifiedAtMs?: number;
   /** Law 5: Runs whose tasks hold a pool slot, named when the first worker waits for one. */ readonly slotHolders?: readonly string[] | null;
-  /** 246a: Runs whose attempt slot the person's cancel freed on a machine proof; the outcome stays unknown. */ readonly releasedRuns?: readonly string[] | null;
+  /** 246a: Runs whose attempt slot the person's cancel freed on a machine proof; the outcome stays unknown. */ readonly releasedRuns?: readonly DoctorRun[] | null;
   /** BeUser S-11: where data can leave this machine, read from configuration (hosts and names only, never a path, key or value). */
   readonly egress?: DoctorEgress | null;
 }
@@ -241,20 +242,21 @@ function workChecks(r: DoctorRenderInput, f: DoctorCheckFacts, l: Locale): Docto
       f.poolDamaged && f.poolStatus === 'unavailable' ? f.unreadableRuns?.[0] ? scoped(`deckent run inspect --id ${shellWord(f.unreadableRuns[0].runId)}`, f) : 'deckent backup' : scoped('deckent pool status', f)));
   // BeUser D-05: a Run the crash-loop breaker or the bounded failure path parked waits for the person; DISPATCH_PREPARATION_ABORTED means the
   // runtime service stopped repeatedly while starting its work. Each names the inspect step; resume follows once the cause is fixed.
-  for (const { runId, code, unknownAttempt } of f.stuckRuns ?? []) {
+  const about = (check: DoctorCheck, { runId, scopeId }: { runId: string; scopeId?: string | undefined }): DoctorCheck => ({ ...check, run: { runId, ...(scopeId === undefined ? {} : { scopeId }) } });
+  for (const { runId, scopeId, code, unknownAttempt } of f.stuckRuns ?? []) {
     const run = runId, diagnosis = readFailureReasonText(code, l);
     // 246a: an attempt whose outcome is unknown keeps the pool slot until the person's cancel proves its worker ended; the row names that step.
-    if (unknownAttempt) { rows.push(row('work', 'work.stuckRun', 'warning', t('doctor.check.run.unknownAttempt', { run, code }, l), `${scoped('deckent run cancel', f)} --id ${shellWord(run)}`)); continue; }
+    if (unknownAttempt) { rows.push(about(row('work', 'work.stuckRun', 'warning', t('doctor.check.run.unknownAttempt', { run, code }, l), `${scoped('deckent run cancel', f)} --id ${shellWord(run)}`), { runId, scopeId })); continue; }
     const text = code === 'DISPATCH_PREPARATION_ABORTED' ? t('doctor.check.run.crashLoop', { run, code }, l)
       : t('doctor.check.run.parked', { run, code }, l) + (diagnosis ? ' ' + diagnosis : '');
-    rows.push(row('work', 'work.stuckRun', 'warning', text, scoped(`deckent run inspect --id ${shellWord(run)}`, f)));
+    rows.push(about(row('work', 'work.stuckRun', 'warning', text, scoped(`deckent run inspect --id ${shellWord(run)}`, f)), { runId, scopeId }));
   }
   // F-R1: doctor does not say all is well while the chat cannot verify its tools: the chat tool surface is its own row.
   if (f.chatTools === 'available') rows.push(row('tools', 'tools.chat', 'ok', t('doctor.check.chatTools.verified', {}, l)));
   else if (f.chatTools === 'unverified' && f.chatToolsVerifiedAtMs !== undefined) rows.push(row('tools', 'tools.chat', 'ok', t('doctor.check.chatTools.earlier', { time: clockText(f.chatToolsVerifiedAtMs) }, l)));
   else if (f.chatTools === 'unverified') rows.push(row('tools', 'tools.chat', 'untested', t('doctor.check.chatTools.unverified', {}, l), 'deckent'));
   else if (f.chatTools === 'none') rows.push(row('tools', 'tools.chat', 'warning', t('doctor.check.chatTools.none', {}, l), '/do in deckent'));
-  for (const runId of f.releasedRuns ?? []) rows.push(row('work', 'work.stuckRun', 'warning', t('doctor.check.run.releasedUnknown', { run: runId }, l), `${scoped('deckent run inspect', f)} --id ${shellWord(runId)}`));
+  for (const { runId, scopeId } of f.releasedRuns ?? []) rows.push(about(row('work', 'work.stuckRun', 'warning', t('doctor.check.run.releasedUnknown', { run: runId }, l), `${scoped('deckent run inspect', f)} --id ${shellWord(runId)}`), { runId, scopeId }));
   if (f.progressionRuns === null) rows.push(row('work', 'work.progression', 'untested', t('run.progression.unknown', {}, l), 'deckent run list'));
   const unreadable = f.unreadableRuns ?? [];
   for (const code of new Set(unreadable.map(item => item.code))) {
@@ -265,8 +267,8 @@ function workChecks(r: DoctorRenderInput, f: DoctorCheckFacts, l: Locale): Docto
   for (const entry of f.progressionRuns ?? []) {
     const diagnostic = readRunProgressionDiagnostic(entry.run, entry.progression);
     const lines = runProgressionLines(entry.run, entry.progression, l); // a stale diagnosis stays "unknown"; none given is no row
-    if (lines.length) rows.push(row('work', 'work.progression', !diagnostic || diagnostic.state === 'unknown' ? 'untested' : diagnostic.state === 'eligible' ? 'ok' : 'warning',
-      lines.join(' ')));
+    if (lines.length) rows.push(about(row('work', 'work.progression', !diagnostic || diagnostic.state === 'unknown' ? 'untested' : diagnostic.state === 'eligible' ? 'ok' : 'warning',
+      lines.join(' ')), entry.run));
   }
   const image = r.imageRefresh;
   // Owner 114: a failed refresh names its code, offers no step (`toolchains update` re-pins nothing, a restart is not known to rerun it) and is not "ready".

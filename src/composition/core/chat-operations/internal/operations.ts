@@ -1,0 +1,155 @@
+import { agentToolResult, atLeast, DECKENT_OPERATION_LIMITS as BOUNDS, DECKENT_TOOL_NAME, DeckentOperationAccess, deckentResultText, deckentRow, deckentToolSpec, isDeckentOperation, planDeckentCall, waitingApproval,
+  type DeckentOperationId, type DeckentOperationInput, type DeckentOperationResult, type DeckentJobRow, type RunView } from '#engine/index.js';
+import { localIntegrityKeyAbsent, openReadOnlyApprovalStore, withMcpPrincipal } from '#adapters/index.js';
+import { currencyAmountText, ErrorRegistry, getConfigKnownSecrets, isCodedError, redactForRecord, shortId, terminalSafeText, type ConfigLoadOptions } from '#platform/index.js';
+import type { CreateChatOperations } from '#composition/core/agent-turn/index.js';
+import { configuredApproval } from '#composition/core/approvals/index.js';
+import { inspectConfiguredInvocableModels, loadPeerInvocationContext } from '#composition/core/model-invocation/index.js';
+import { inspectPeerConfiguredProviderSpendAccount } from '#composition/core/provider-spend/index.js';
+import { queryFailure } from '#composition/core/query-errors/index.js';
+import { readConfiguredDeliveryRuns } from '#composition/core/runs/index.js';
+import { asPerson, jobTitle, personJobReads, type JobDelivery } from './person-reads.js';
+
+/** The doctor's own measurement, lent by the CLI host (its checks live in the surfaces, which composition never imports). */
+export type InstallationCheck = (projectRoot: string, options: ConfigLoadOptions, signal: AbortSignal) => Promise<{ readonly state: 'ok' | 'warnings' | 'errors'; readonly scopeId: string | null;
+  readonly rows: readonly Readonly<{ id: string; state: string; text: string; next?: string; run?: { readonly runId: string; readonly scopeId?: string } }>[] }>;
+type Context = Awaited<ReturnType<typeof loadPeerInvocationContext>>;
+type Handlers = { readonly [Id in DeckentOperationId]: (input: DeckentOperationInput<Id>) => Promise<DeckentOperationResult<Id>> };
+const refused = (detail: string) => agentToolResult({ status: 'error' as const, text: `[deckent] ${DECKENT_TOOL_NAME}: ${detail}` }, 'ordinary');
+/** An answer in words that is not a failure of the read: no such job, or a state this actor cannot be told. */
+class Unseen extends Error {}
+
+/**
+ * Owner 379: the `deckent` tool's operations over the application reads every other surface uses. An operation is offered, and answers, only while
+ * BOTH the AI actor and the person hold its registered grants on a policy snapshot read at that moment; no explicit `agent-tool` rule closes the
+ * tool. Reads run as the AI actor and their rows are cut to what the person may inspect as well. What a first-run AI actor cannot read itself (the job
+ * list, delivery and worker state) is read as the person in `person-reads.ts`, which hands on `job` fields only; this person's models and the doctor are
+ * measured as the person and cut row by row to the AI actor's rights. What is left out is counted, never named. Nothing here writes.
+ */
+export const bindChatOperations = (checkInstallation?: InstallationCheck): CreateChatOperations => input => {
+  const { projectRoot, options, peer, scopeId, person, reference, language } = input;
+  const load = () => withMcpPrincipal(() => loadPeerInvocationContext(projectRoot, scopeId, options, peer, 'read'));
+  const accessOf = (context: Context) => new DeckentOperationAccess({ policy: context.document, scopeId, ai: context.principal, person });
+  // The doctor is measured by the host's own code; without that port its operation does not exist here.
+  const allowed = async (access: DeckentOperationAccess) => (await access.offered(reference)).filter(id => id !== 'installation.check' || checkInstallation);
+
+  async function handlers(context: Context, access: DeckentOperationAccess, offered: readonly DeckentOperationId[], signal: AbortSignal): Promise<Handlers> {
+    const secrets = getConfigKnownSecrets(context.config);
+    // Redacted before it is cut, so a cut never leaves half of a secret behind.
+    const say = (value: string, max: number) => { const safe = redactForRecord(terminalSafeText(value), secrets).replace(/\s+/gu, ' ').trim(); return safe.length > max ? `${safe.slice(0, max - 1)}…` : safe; };
+    const maybe = <K extends string>(key: K, value: string | null | undefined, max: number) => (value ? { [key]: say(value, max) } : {}) as { [P in K]?: string };
+    // An actor who may inspect no job at all sees none here, and keeps the operations that need no job.
+    const visible = await access.visibleRun().catch(() => () => false), jobs = personJobReads({ projectRoot, scopeId, options, access, visible, maxEntries: context.config.inspection.workers.maxEntries, pages: BOUNDS.pages, signal, say });
+    /** Read as the AI actor itself: its own decisions cut them. */
+    const views = (ids: readonly string[]) => withMcpPrincipal(() => readConfiguredDeliveryRuns(projectRoot, scopeId, ids, options, 'omit'));
+    async function approvalsRecorded() {
+      const { store, close } = openReadOnlyApprovalStore(await context.path(), context.config.storage.sqlite);
+      try { return store.list(scopeId, null, 1).length > 0; } finally { close(); }
+    }
+    function summary(run: RunView, known: JobDelivery | null | undefined): DeckentJobRow<'runs.list'> {
+      const { state } = run, waitsFor = state.kind === 'parked' ? state.reason : run.workerApprovalWaits?.some(wait => wait.status === 'awaiting-decision') ? 'worker-approval'
+        : run.quotaWaits?.length || run.channelWaits?.length ? 'quota' : run.exitEvidenceWaits?.length ? 'exit-evidence' : null;
+      const delivery = known ? known.open[0]?.state ?? known.delivered : 'not-visible';
+      return { run: shortId(run.runId), title: say(jobTitle(run), 200), state: state.kind === 'terminal' ? state.outcome : state.kind, ...maybe('waitsFor', waitsFor, 80),
+        ...maybe('problem', state.kind === 'parked' ? state.failureCode : null, 128), ...(run.cancellationRequested && state.kind !== 'terminal' ? { cancelling: true as const } : {}), ...maybe('delivery', delivery, 40),
+        tasks: { total: run.tasks.length, done: run.tasks.filter(task => task.phase === 'accepted').length } };
+    }
+    const answers: Handlers = {
+      async 'runs.list'({ state, limit }) {
+        const { ids, partial } = await jobs.runIds(state === 'open' ? 'unfinished' : 'all'), page = ids.slice(0, limit), states = await jobs.deliveries(page), waiting = offered.includes('approvals.list') ? await answers['approvals.list']({}) : null;
+        return { total: ids.length, ...(waiting ? { awaitingApproval: waiting.partial ? atLeast(waiting.total) : waiting.total } : {}), ...(partial ? { partial: true as const } : {}),
+          runs: (await views(page)).map(run => summary(run, states.get(run.runId)?.delivery)) };
+      },
+      async 'runs.show'({ run: asked }) {
+        const wanted = asked.trim().replace(/^#/u, ''), { ids, partial } = await jobs.runIds('all'), matches = ids.includes(wanted) ? [wanted] : wanted.length < BOUNDS.minRunPrefix ? [] : ids.filter(id => id.startsWith(wanted));
+        if (matches.length !== 1) throw new Unseen(matches.length ? `error=ambiguous-job; ${matches.length} jobs start with it, use more characters` : `error=job-not-found${partial ? ` among the newest ${ids.length} jobs` : ''}; runs.list gives the short numbers`);
+        const [run] = await views(matches);
+        if (!run) throw new Unseen('error=job-not-found; runs.list gives the short numbers');
+        return { ...summary(run, (await jobs.deliveries(matches)).get(run.runId)?.delivery), total: run.tasks.length, tasks: run.tasks.map(task => {
+          const brief = task.resultBrief, issues = brief?.openIssues?.slice(0, 5).map(issue => say(issue, 300));
+          return deckentRow<'runs.show'>(brief?.attemptId ? access.output(brief.attemptId) : 'not-granted',
+            { title: say(task.taskBrief?.title ?? task.taskBrief?.task ?? task.id, 200), phase: say(task.phase, 40), ...maybe('model', task.taskBrief?.model?.modelId, 128), ...maybe('skipped', task.skippedReason, 128) },
+            { ...maybe('verdict', brief?.evaluation.verdict, 40), ...maybe('problem', task.notAcceptedReason ?? brief?.evaluation.reason, 128), ...(issues?.length ? { openIssues: issues } : {}) });
+        }) };
+      },
+      async 'workers.list'() {
+        const { active, partial, unconfirmed, hidden } = await jobs.workers();
+        return { total: active.length, ...(partial ? { partial } : {}), ...(unconfirmed ? { unconfirmed } : {}), ...(hidden ? { hidden } : {}), workers: active };
+      },
+      async 'approvals.list'() {
+        const limit = context.config.approvals.pageSize, now = Date.now(), waiting: DeckentOperationResult<'approvals.list'>['approvals'] = [];
+        let afterId: string | null = null, partial = false, hidden = 0;
+        for (let page = 0; ; page++) {
+          signal.throwIfAborted();
+          // No key and no card in the ledger: nothing was ever sealed here. A key that is unusable, or gone while cards exist, stays a failure, never "no approvals".
+          const rows = await withMcpPrincipal(() => configuredApproval(projectRoot, 'list', { schemaVersion: 1, scopeId, afterId, limit }, options, peer))
+            .catch(async (error: unknown) => { if (isCodedError(error, 'INTEGRITY_KEY_UNAVAILABLE') && await localIntegrityKeyAbsent(context.layout, context.config.approvals.keyFile) && !await approvalsRecorded()) return []; throw error; }) as Extract<Awaited<ReturnType<typeof configuredApproval>>, readonly unknown[]>;
+          for (const record of rows) {
+            const card = waitingApproval(record, now, attemptId => access.output(attemptId));
+            if (card && (card.right === 'closed' || card.runId && !visible(card.runId))) hidden++;
+            else if (card) waiting.push(deckentRow<'approvals.list'>(card.right, card.job, { summary: say(card.summary, 300) }));
+          }
+          if (rows.length < limit) break;
+          if (page + 1 >= BOUNDS.pages) { partial = true; break; }
+          afterId = rows.at(-1)!.request.approvalId;
+        }
+        return { total: waiting.length, ...(partial ? { partial } : {}), ...(hidden ? { hidden } : {}), approvals: waiting };
+      },
+      async 'deliveries.list'() {
+        const { ids, partial } = await jobs.runIds('unfinished'), page = ids.slice(0, BOUNDS.deliveryRuns), states = await jobs.deliveries(page);
+        const deliveries = page.flatMap(id => { const known = states.get(id); return known?.delivery?.open.map(row => ({ run: shortId(id), title: known.title, ...row })) ?? []; });
+        const hidden = page.filter(id => !states.get(id)?.delivery).length;
+        if (hidden && !deliveries.length) throw new Unseen('error=delivery-state-not-visible; the delivery state cannot be seen in this installation, which is not an empty list: say so');
+        return { total: deliveries.length, ...(partial || ids.length > page.length ? { partial: true as const } : {}), ...(hidden ? { hidden } : {}), deliveries };
+      },
+      async 'models.list'() {
+        const { models } = await asPerson(() => inspectConfiguredInvocableModels(projectRoot, scopeId, options));
+        const shown = models.filter(model => access.visibleModel(model.reference));
+        return { total: shown.length, models: shown.map(model => ({ model: say(model.nativeId, 256), connection: say(model.reference.providerId, 128), ready: model.availability.invocable,
+          ...(model.reference.providerId === reference.providerId && model.reference.modelId === reference.modelId ? { thisChat: true as const } : {}), ...maybe('problem', model.availability.reason?.code, 128) })) };
+      },
+      async 'spending.show'() {
+        const { budgetId, checkpoint, period } = await withMcpPrincipal(() => inspectPeerConfiguredProviderSpendAccount(projectRoot, { schemaVersion: 1, scopeId, current: true }, peer, options));
+        if (!access.personSeesBudget(budgetId)) throw ErrorRegistry.createError('POLICY_DENIED');
+        if (!checkpoint) return { total: 0, budget: 'not-recorded', amounts: [] };
+        const { account } = checkpoint, amount = (name: 'limit' | 'settled' | 'reserved' | 'period-remaining', minor: number) => ({ name, amount: currencyAmountText(minor, account.budget.currency, language) });
+        const amounts = [amount('limit', account.budget.limitMinorUnits), amount('settled', account.settledMinorUnits), amount('reserved', account.reservedMinorUnits),
+          ...(period ? [amount('period-remaining', period.remainingMinorUnits)] : [])];
+        return { total: amounts.length, budget: 'set', amounts };
+      },
+      async 'installation.check'() {
+        // The doctor probes tools and the service; past the bound the chat hears "could not be read" instead of waiting on.
+        const bounded = AbortSignal.any([signal, AbortSignal.timeout(BOUNDS.installationCheckTimeoutMs)]);
+        const { scopeId: measured, rows } = await Promise.race([asPerson(() => checkInstallation!(projectRoot, options, bounded)),
+          new Promise<never>((_, reject) => { bounded.addEventListener('abort', () => reject(bounded.reason as Error), { once: true }); })]);
+        // Another scope's name stays out: its rows are left out, and an installation row comes without its command, which carries `--scope`.
+        const shows = await access.visibleDoctorRow(measured), elsewhere = measured !== null && measured !== scopeId ? measured : null, shown = rows.filter(row => shows(row) && !(elsewhere && row.text.includes(elsewhere))), hidden = rows.length - shown.length;
+        return { total: shown.length, state: shown.some(row => row.state === 'error') ? 'errors' : shown.length ? 'warnings' : hidden ? 'not-fully-visible' : 'ok', ...(hidden ? { hidden } : {}), problems: shown.map(row => ({ check: say(row.id, 80), level: say(row.state, 20), text: say(row.text, 400), ...maybe('next', elsewhere ? null : row.next, 400) })) };
+      },
+    };
+    return answers;
+  }
+
+  return {
+    async offered() { const ids = await load().then(context => allowed(accessOf(context))).catch(() => []); return ids.length ? [deckentToolSpec(ids)] : []; },
+    async authorize(args) {
+      try {
+        const context = await load(), ids = await allowed(accessOf(context)), asked = args?.['operation'];
+        // An id outside the registry holds no authority to refuse; its call is answered with the offered list.
+        return { decision: ids.length && (!isDeckentOperation(asked) || ids.includes(asked)) ? 'allow' : 'deny', revision: context.document.revision };
+      } catch { return { decision: 'deny', revision: 'unknown' }; }
+    },
+    async execute(args, signal) {
+      try {
+        const context = await load(), access = accessOf(context), ids = await allowed(access), call = planDeckentCall(args, ids);
+        if (call.kind === 'refused') return agentToolResult({ status: 'error' as const, text: call.text }, call);
+        if (call.kind === 'describe') return { status: 'ok', text: call.text };
+        signal.throwIfAborted();
+        const secrets = getConfigKnownSecrets(context.config), read = (await handlers(context, access, ids, signal))[call.operation] as (value: unknown) => Promise<DeckentOperationResult<DeckentOperationId>>;
+        return { status: 'ok', text: deckentResultText(call.operation, await read(call.input), value => redactForRecord(value, secrets)) };
+      } catch (error) {
+        return refused(error instanceof Unseen ? error.message : `error=read-failed (${queryFailure(error).code}); this is not an empty list`);
+      }
+    },
+  };
+};
