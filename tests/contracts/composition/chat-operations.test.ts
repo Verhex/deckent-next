@@ -152,6 +152,14 @@ describe.skipIf(process.platform !== 'linux')('the deckent tool over real record
     expect(await json(f, 'installation.check')).toMatchObject({ total: 0, state: 'not-fully-visible', problems: [], hidden: 3 });
   }, 60_000);
 
+  it('on the untouched first-run policy the rows whose right the AI actor holds are shown; measured in another scope, that scope is not named', async () => {
+    const ids = ['work.models', 'work.delivery', 'work.budgetPeriod', 'security.audit'], measured = { scope: 'scope' };
+    const f = await dayOne([], async () => ({ state: 'warnings', scopeId: measured.scope, rows: [...ids, 'setup.service'].map(id => ({ id, state: 'warning', text: `row ${id}`, next: `deckent x --scope ${measured.scope}` })) }));
+    expect(await json(f, 'installation.check')).toMatchObject({ total: 5, problems: [...ids, 'setup.service'].map(check => ({ check, next: 'deckent x --scope scope' })) });
+    measured.scope = 'accounting';
+    expect(await json(f, 'installation.check')).toEqual({ operation: 'installation.check', total: 1, state: 'warnings', problems: [{ check: 'setup.service', level: 'warning', text: 'row setup.service' }], hidden: 4 });
+  }, 60_000);
+
   it('a long job id that is not a UUID stays usable and never breaks the list', async () => {
     const long = `job-${'x'.repeat(90)}`, f = await dayOne(); await recordJob(f, long, 'Long name', 'ready');
     expect(await json(f, 'runs.list')).toMatchObject({ total: 1, runs: [{ run: long }] }); expect(await json(f, 'runs.show', { run: long })).toMatchObject({ run: long });

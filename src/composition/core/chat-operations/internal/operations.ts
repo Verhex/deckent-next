@@ -154,8 +154,9 @@ export const bindChatOperations = (checkInstallation?: InstallationCheck): Creat
         const bounded = AbortSignal.any([signal, AbortSignal.timeout(BOUNDS.installationCheckTimeoutMs)]);
         const { scopeId: measured, rows } = await Promise.race([asPerson(() => checkInstallation!(projectRoot, options, bounded)),
           new Promise<never>((_, reject) => { bounded.addEventListener('abort', () => reject(bounded.reason as Error), { once: true }); })]);
-        const visible = await access.visibleDoctorRow(measured), shown = rows.filter(visible), hidden = rows.length - shown.length;
-        return { total: shown.length, state: shown.some(row => row.state === 'error') ? 'errors' : shown.length ? 'warnings' : hidden ? 'not-fully-visible' : 'ok', ...(hidden ? { hidden } : {}), problems: shown.map(row => ({ check: say(row.id, 80), level: say(row.state, 20), text: say(row.text, 400), ...maybe('next', row.next, 400) })) };
+        // Another scope's name stays out: its rows are left out, and an installation row comes without its command, which carries `--scope`.
+        const visible = await access.visibleDoctorRow(measured), elsewhere = measured !== null && measured !== scopeId ? measured : null, shown = rows.filter(row => visible(row) && !(elsewhere && row.text.includes(elsewhere))), hidden = rows.length - shown.length;
+        return { total: shown.length, state: shown.some(row => row.state === 'error') ? 'errors' : shown.length ? 'warnings' : hidden ? 'not-fully-visible' : 'ok', ...(hidden ? { hidden } : {}), problems: shown.map(row => ({ check: say(row.id, 80), level: say(row.state, 20), text: say(row.text, 400), ...maybe('next', elsewhere ? null : row.next, 400) })) };
       },
     };
     return answers;
