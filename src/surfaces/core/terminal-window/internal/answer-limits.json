@@ -1,5 +1,5 @@
 {
   "answerHoldMs": 250,
-  "escapeKeyMs": 30,
+  "escapeKeyMs": 100,
   "answerMaxBytes": 64
 }
