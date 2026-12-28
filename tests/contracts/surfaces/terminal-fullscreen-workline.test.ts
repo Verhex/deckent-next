@@ -7,7 +7,8 @@ import { cardCopyLabels, decisionArmLabels } from '#surfaces/core/cli-human/inde
 import { beuserPanelPort } from '#surfaces/core/terminal-beuser/index.js';
 import { terminalPanelLabels } from '#surfaces/core/work-labels/index.js';
 import { workSurfaceLabels } from '#surfaces/core/work-labels/index.js';
-import type { TurnDelta } from '#surfaces/core/terminal-kit/index.js';
+import { terminalComposerLabels } from '#surfaces/core/terminal-labels/index.js';
+import { WORKLINE_SLASH_COMMANDS, type TurnDelta } from '#surfaces/core/terminal-kit/index.js';
 import { mountWorkline, settle, until, WORKLINE_TEST_LABELS } from '../support/workline-harness.js';
 import { terminalBuffers } from '../../fixtures/terminal-screen.js';
 
@@ -54,17 +55,29 @@ describe('short full window', () => {
     expect(calls).toEqual(['standart:true']);
   });
 
+  it.each([['tr', 80, 24, 12], ['en', 100, 30, 18]] as const)('the / menu takes the rows that fit and never moves the bar (%s, %ix%i)', async (locale, columns, rows, least) => {
+    const composer = terminalComposerLabels(locale), view = mount({ labels: { ...labels, composer: { ...labels.composer, slash: composer.slash } } }, columns, rows);
+    await until(() => view.stdout.frame.includes('READY'), 'ready');
+    const resting = barRow(frameOf(view), rows), listed = () => frameOf(view).filter(row => /^[> ] \/[a-z-]+ /u.test(row));
+    view.stdin.write('/'); await until(() => listed().length >= least, 'menu rows');
+    expect(listed()[0]).toContain('/model'); expect(listed().every(row => !row.includes('…'))).toBe(true);
+    expect(barRow(frameOf(view), rows)).toBe(resting);
+    expect(frameOf(view).some(row => row.trim() === `+${WORKLINE_SLASH_COMMANDS.length - listed().length}`)).toBe(true);
+    for (let press = 0; press < 40 && !listed().some(row => row.startsWith('> /uninstall')); press++) { view.stdin.write('\u001b[B'); await settle(5); }
+    expect(listed().some(row => row.startsWith('> /uninstall'))).toBe(true); // every command is reachable
+  });
+
   it('the ? panel draws whole lines only and Up/Down reach the rest', async () => {
     const lines = Array.from({ length: 20 }, (_, index) => `KEY-${String(index).padStart(2, '0')} does a thing`);
     const view = mount({ labels: { ...labels, composer: { ...labels.composer, shortcuts: ['KEYS', ...lines].join('\n'), shortcutsMore: 'LINES {from}-{to} OF {total}' } } }, 80, 24);
     await until(() => view.stdout.frame.includes('READY'), 'ready');
     view.stdin.write('?'); await until(() => view.stdout.frame.includes('KEYS'), 'panel');
     const panel = () => frameOf(view).filter(row => /KEY-|LINES/u.test(row));
-    expect(panel()).toEqual([lines[0], lines[1], lines[2], 'LINES 1-3 OF 20']);
+    expect(panel()).toEqual([...lines.slice(0, 12), 'LINES 1-12 OF 20']);
     for (let press = 0; press < 30; press++) { view.stdin.write('\u001b[B'); await settle(5); }
     await until(() => view.stdout.frame.includes(lines[19]!), 'last line');
-    expect(panel()).toEqual([lines[17], lines[18], lines[19], 'LINES 18-20 OF 20']);
-    view.stdin.write('\u001b[A'); await until(() => view.stdout.frame.includes('LINES 17-19 OF 20'), 'one up');
+    expect(panel()).toEqual([...lines.slice(8), 'LINES 9-20 OF 20']);
+    view.stdin.write('\u001b[A'); await until(() => view.stdout.frame.includes('LINES 8-19 OF 20'), 'one up');
     view.stdin.write('?'); await until(() => !view.stdout.frame.includes('KEYS'), 'closed');
   });
 });

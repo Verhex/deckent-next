@@ -537,7 +537,7 @@ details heading. `/status`: one sentence (running or not read, version, model) t
 full identities in the details. `/model`: catalog display name, channel kind and tool support from the ledger entry (channel evidence,
 not a probe), exact `provider@v/model@v` reference in the details. `/usage`: locale thousands separator and units. `/help`: commands
 under `SLASH_GROUPS` headings (info, jobs, approvals, settings, session; a command without a group falls under "other"), one catalog line
-each; the palette and the help share the row text. `/transcript <n|attemptId> [page]`: page 1 is the newest `TRANSCRIPT_PAGE_LINES` (40)
+each; a bare `/` lists the frequent commands first (registry data `slash-menu.json`), then the rest in registry order, each with a short menu text (`terminal.slash.menu.*`); `/help` keeps the whole description. In the full window the open `/`, `@` or `?` list takes the rows the conversation can spare (`composerListRows`) above the unmoved bar. `/transcript <n|attemptId> [page]`: page 1 is the newest `TRANSCRIPT_PAGE_LINES` (40)
 lines, a footer names the earlier page; the headline carries short identities, a details line the full ones. `/mcp`: one line per server
 (scope, state in words, tool count, command), the six trust statuses and the recorded start failure in catalog words. Run cards print a
 short run id, the revision with a requested cancellation and the task phases as counts in words; worker cards print the worker number,

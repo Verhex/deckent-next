@@ -34,6 +34,11 @@ function aboveRows(terminalRows: number, deciding: boolean): number {
   const rows = fullscreenFrameRows(terminalRows), half = Math.max(3, Math.floor(rows / 2));
   return deciding ? Math.max(half, Math.min(DECISION_ROWS, rows - fullscreenInfoRows(rows) - 1)) : half;
 }
+/** The input bar's rows while its `/`, `@` or `?` list is open: the conversation keeps a few rows, a short terminal gives the list more. */
+export function composerListRows(terminalRows: number): number {
+  const rows = fullscreenFrameRows(terminalRows), room = rows - fullscreenInfoRows(rows) - 1;
+  return Math.max(room - 3, Math.min(room, 6));
+}
 const decisionReserve = (terminalRows: number) => Math.max(0, terminalRows - aboveRows(terminalRows, true));
 
 export function FullscreenWorkline({ viewport, above, bar, info }: { readonly viewport: ReactNode; readonly above: ReactNode; readonly bar: ReactNode; readonly info: ReactNode }) {

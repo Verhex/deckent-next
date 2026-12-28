@@ -5,7 +5,7 @@ import { timingEnabled, startTiming, runWithTiming } from '#platform/index.js';
  */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Box, Text, useInput, usePaste, useStdout } from 'ink';
-import { slashCommandRow, useWorklinePalette, useStreamSize } from '#surfaces/core/terminal-kit-ink/index.js';
+import { slashMenuRow, useWorklinePalette, useStreamSize } from '#surfaces/core/terminal-kit-ink/index.js';
 import { cleanText, mentionText, paletteCommand, type ComposerMentionPort, type PastePolicy } from './assist.js';
 import { composerKey } from './keys.js';
 import { COMPOSER_LIMITS, composerMenu, EMPTY_COMPOSER, exitArmed, reduceComposer, searchMatches, type ComposerHistoryEntry, type ComposerHistoryPort, type ComposerKey, type ComposerMenu } from './reducer.js';
@@ -41,6 +41,8 @@ export interface ComposerProps {
   readonly acceptsInput?: () => boolean;
   /** Total visible rows, including the frame. The full draft remains editable behind this caret-following viewport. */
   readonly maxRows?: number | undefined;
+  /** Total rows while the `/` or `@` menu or the `?` panel is open: a list the person opened may use the rows the conversation can spare. */
+  readonly menuMaxRows?: number | undefined;
   /** `mentions`: the draft's `@path` tokens outside paste chips (attached by the owner through the service, never read here). */
   /** `entry`: the draft as typed (chips unexpanded), before `historyText`. */
   readonly onSubmit: (text: string, mentions: readonly string[], entry: ComposerHistoryEntry) => void;
@@ -74,7 +76,8 @@ export interface ComposerProps {
   readonly policy?: PastePolicy;
 }
 
-const MENU_ROWS = 6;
+/** The menu's rows where the owner gives no height (a terminal without the fixed bar). */
+const MENU_ROWS = 10;
 const MENTION_DELAY_MS = 60;
 const ignore = () => undefined;
 
@@ -86,14 +89,16 @@ function CaretRow({ text, at, marker }: { readonly text: string; readonly at: nu
 
 function MenuRows({ menu, labels, limit = MENU_ROWS }: { readonly menu: ComposerMenu; readonly labels: ComposerLabels; readonly limit?: number }): ReactNode {
   const palette = useWorklinePalette();
-  const first = Math.max(0, Math.min(menu.selected - limit + 1, menu.items.length - limit));
+  // The counter row belongs to the same height, so the list never grows or shrinks while it scrolls.
+  const counted = menu.items.length > limit && limit > 1, shown = counted ? limit - 1 : limit;
+  const first = Math.max(0, Math.min(menu.selected - shown + 1, menu.items.length - shown));
   const rows = menu.kind === 'slash'
-    ? menu.items.map(command => slashCommandRow(paletteCommand(command), labels.slash))
+    ? menu.items.map(command => slashMenuRow(paletteCommand(command), labels.slash))
     : menu.items.map(path => ({ name: mentionText(path), detail: '' }));
   const width = Math.max(...rows.map(row => displayWidth(row.name)));
   return (
     <Box flexDirection="column">
-      {rows.slice(first, first + limit).map((row, index) => {
+      {rows.slice(first, first + shown).map((row, index) => {
         const selected = first + index === menu.selected;
         return (
           <Text key={row.name} wrap="truncate">
@@ -102,7 +107,7 @@ function MenuRows({ menu, labels, limit = MENU_ROWS }: { readonly menu: Composer
           </Text>
         );
       })}
-      {rows.length > first + limit ? <Text {...palette.muted}>{`  +${rows.length - first - limit}`}</Text> : null}
+      {counted ? <Text {...palette.muted}>{`  +${rows.length - shown}`}</Text> : null}
     </Box>
   );
 }
@@ -219,11 +224,12 @@ export function Composer(props: ComposerProps): ReactNode {
   const rows = layoutRows(state.text.replace(/\t/gu, ' '), (columns || 80) - 5 - displayWidth(prompt));
   const caretAt = caretRow(rows, state.cursor);
   const cap = props.maxRows === undefined ? Number.MAX_SAFE_INTEGER : Math.max(1, props.maxRows);
+  const listCap = props.maxRows !== undefined && (menu || state.shortcuts) ? Math.max(cap, props.menuMaxRows ?? 0) : cap;
   const framed = cap >= 3, borderRows = framed ? 2 : 0;
   const armed = exitArmed(state, clock()), exitRows = armed && cap > borderRows + 1 ? 1 : 0;
   const visible = Math.min(rows.length, Math.max(1, cap - borderRows - exitRows));
   const first = Math.max(0, Math.min(caretAt - visible + 1, rows.length - visible));
-  const auxiliary = Math.max(0, cap - borderRows - visible - exitRows);
+  const auxiliary = Math.max(0, listCap - borderRows - visible - exitRows);
   // The keyboard help draws whole lines only: its title, as many shortcuts as fit and, when some do not, a counter row (Up/Down scroll).
   const [helpTitle = '', ...helpLines] = labels.shortcuts.split('\n');
   const helpRows = auxiliary > helpLines.length ? helpLines.length : Math.max(0, auxiliary - (auxiliary > 2 ? 2 : 1));
@@ -239,7 +245,7 @@ export function Composer(props: ComposerProps): ReactNode {
       <Box flexDirection="column" maxHeight={auxiliary} overflow="hidden" flexShrink={0}>
         {state.shortcuts && auxiliary > 0 ? <ShortcutRows title={helpTitle} lines={helpLines.slice(helpFrom, helpFrom + helpRows)} more={helpRows < helpLines.length && auxiliary > 2
           ? (labels.shortcutsMore ?? '{from}-{to} / {total}').replace('{from}', String(helpFrom + 1)).replace('{to}', String(helpFrom + helpRows)).replace('{total}', String(helpLines.length)) : null} /> : null}
-        {menu && auxiliary > 0 ? <MenuRows menu={menu} labels={labels} limit={Math.min(MENU_ROWS, auxiliary)} /> : null}
+        {menu && auxiliary > 0 ? <MenuRows menu={menu} labels={labels} limit={props.menuMaxRows === undefined ? Math.min(MENU_ROWS, auxiliary) : auxiliary} /> : null}
         {state.search ? <Text wrap="truncate">{`${labels.search} '${state.search.query}': ${match.split('\n')[0]}`}</Text> : null}
         {state.stash && !state.text && labels.stashed ? <Text {...palette.muted} wrap="truncate">{labels.stashed}</Text> : null}
       </Box>
