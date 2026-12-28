@@ -301,3 +301,11 @@ describe('Run delivery intent (D2b): the service enqueues accepted work for the 
     } finally { f.close(); }
   });
 });
+it('the Run view lists its tickets in the order they were submitted, whatever their ids sort like, so the last one of a part is its current one', async () => {
+  const f = fixture(run([{ id: 'approve', phase: 'accepted' }]));
+  try {
+    await f.tick(); const ticket = f.tickets()[0]!, made = (commandId: string, submittedAt: number, ordinal: number) => ({ ...ticket, ordinal, request: { ...ticket.request, commandId, submittedAt } });
+    const view = await observeRunQueue([made('a', 3, 1), made('b', 2, 9), made('c', 2, 8)], f.queue, 8, human, { async authorizeIdentity() {} } as never, display); // `a`: another branch, its own ordinals
+    expect(view.records.map(record => record.commandId)).toEqual(['c', 'b', 'a']);
+  } finally { f.db.close(); }
+});

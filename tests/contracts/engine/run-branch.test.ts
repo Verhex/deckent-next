@@ -105,7 +105,7 @@ it('unblocks join only after retained selected-attempt evidence is accepted, wit
   expect(() => runSnapshotSchema.parse({ ...after, branch: { ...after.branch, selectedTaskId: 'no' } })).toThrow();
 });
 
-it.each(['before', 'after'] as const)('survives SIGKILL %s the atomic decision/Run commit', async boundary => {
+it.each(['before', 'after'] as const)('survives SIGKILL %s the atomic decision/Run commit', { timeout: 40_000 }, async boundary => {
   const f = await fixture(); const resolved = resolveAdmissionBranch(graph, branch);
   const input = { commandId: 'create', actor, identity: { scopeId: 's', runId: 'r', layoutRevision: 'l' },
     graph: resolved.graph, branch: resolved.decision, execution: fixtureExecution(resolved.graph), now: 0,
@@ -137,9 +137,11 @@ it.each(['before', 'after'] as const)('survives SIGKILL %s the atomic decision/R
   };
   try {
     let reached = false;
-    for (let step = 0; step < 150; step++) {
+    // A slow machine may need seconds to load the build; a child that ended by itself never gets there.
+    for (const end = Date.now() + 20_000; Date.now() < end;) {
       try { reached = (await readFile(ready, 'utf8')) === boundary; } catch { /* The exact transaction boundary has not been reached. */ }
       if (reached) break;
+      if (child.exitCode !== null || child.signalCode !== null) { await drain(); throw new Error(`the child ended before the boundary (${child.exitCode ?? child.signalCode}): ${stderr}`); }
       await new Promise<void>(resolve => setTimeout(resolve, 20));
     }
     expect(reached, stderr).toBe(true);

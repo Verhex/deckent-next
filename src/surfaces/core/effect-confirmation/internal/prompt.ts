@@ -1,7 +1,7 @@
 import preview from './preview.json' with { type: 'json' };
 import type { Readable, Writable } from 'node:stream';
 import { ErrorRegistry, getConfigFieldDefault, redactForRecord, shortId, t, type Locale, messageText } from '#platform/index.js';
-import { askAnswerLine } from '#surfaces/core/cli-human/index.js';
+import { askAnswerLine, displayId } from '#surfaces/core/cli-human/index.js';
 import { consentCarriesText, permitCarriesText } from './permit-held.js';
 import type { EffectAnswer, EffectConfirmationView, QueueConsent, TargetBatchExecution, TargetQueueView } from '#engine/index.js';
 const word = (key: string, locale: Locale) => messageText(key, locale) ?? key;
@@ -97,6 +97,7 @@ const TICKET_PREFIX = 'terminal-queue-';
 export function renderWindowExecution(execution: TargetBatchExecution, job: Readonly<{ title: string; target: string }>, locale: Locale): string {
   const [only, ...others] = execution.items;
   if (only && !others.length && only.state === 'settled' && only.published && !only.reason) return t('queue.window.deliveredJob', { title: job.title, branch: branchName(job.target) }, locale);
+  const short = (id: string) => text(id).replace(TICKET_PREFIX, ''), ids = execution.items.map(item => short(item.commandId));
   return renderQueueExecution(execution, locale, t('queue.window.unconfirmed', {}, locale), t('queue.window.returned', { settled: execution.settledPrefix, total: execution.items.length }, locale),
-    params => t('queue.window.settledReason', params, locale), id => shortId(text(id).replace(TICKET_PREFIX, '')));
+    params => t('queue.window.settledReason', params, locale), id => displayId(short(id), ids));
 }
