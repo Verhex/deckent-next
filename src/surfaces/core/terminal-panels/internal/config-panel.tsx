@@ -68,10 +68,15 @@ export function ConfigPanel({ port, labels, push, openApproval, onError, onClose
   const [state, setState] = useState<PickerState>(PICKER_INITIAL);
   const [generation, setGeneration] = useState(0);
   const [step, setStep] = useState<Step>({ kind: 'pick' });
-  const reload = useCallback(async () => { setView(await port.inspect()); }, [port]);
+  // Only the latest read shows its views: one that a write or the closed window has overtaken says nothing more.
+  const reading = useRef(0);
+  const reload = useCallback(async () => {
+    const mine = ++reading.current, show = (next: ConfigPanelView) => { if (mine === reading.current) setView(next); };
+    try { show(await port.inspect(show)); } catch (error) { if (mine === reading.current) throw error; }
+  }, [port]);
   const exits = useRef({ onError, onClose });
   exits.current = { onError, onClose };
-  useEffect(() => { reload().catch(error => { exits.current.onError(error); exits.current.onClose(); }); }, [reload]);
+  useEffect(() => { reload().catch(error => { exits.current.onError(error); exits.current.onClose(); }); return () => { reading.current++; }; }, [reload]);
   if (!view) return <PickerWindow title={[span(labels.loading)]} bodyRows={FOCUS_ROWS} tree={null} labels={labels.picker} listHints={words.hints} position={labels.position} onClose={onClose}
     onResult={onClose} />;
   const focusedKey = state.trail.length >= 2 ? state.trail[1]!.id : null;

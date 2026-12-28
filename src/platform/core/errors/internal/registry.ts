@@ -548,11 +548,9 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
   ADOPTION_VERIFICATION_MISMATCH: { category: 'error', render: (p, l) => ({ message: p.reason === 'profile'
     ? t('error.ADOPTION_VERIFICATION_MISMATCH.profile', p, l) : t('error.ADOPTION_VERIFICATION_MISMATCH', p, l) }) },
   ADOPTION_TARGET_DENIED: { category: 'config', render: (p, l) => ({ message: p['application'] === 'working-tree' ? t('error.ADOPTION_TARGET_DENIED.files', p, l) : t('error.ADOPTION_TARGET_DENIED', p, l) }) },
-  PATCH_UNSAFE: { category: 'error', render: (p, l) => {
-    if (p['reason'] === 'git-directory-declined') return { message: p['command'] ? t('error.PATCH_UNSAFE.gitDirectoryDeclined', p, l) : t('error.PATCH_UNSAFE.gitDirectoryDeclinedUnsafePath', p, l) };
-    if (p['reason'] === 'git-directory-write') return { message: p['command'] ? t('error.PATCH_UNSAFE.gitDirectoryWrite', p, l) : t('error.PATCH_UNSAFE.gitDirectoryWriteUnsafePath', p, l) };
-    return { message: t('error.PATCH_UNSAFE', p, l) };
-  } },
+  PATCH_UNSAFE: { category: 'error', render: (p, l) => ({ message: p['reason'] === 'git-directory-declined' ? p['command'] ? t('error.PATCH_UNSAFE.gitDirectoryDeclined', p, l) : t('error.PATCH_UNSAFE.gitDirectoryDeclinedUnsafePath', p, l)
+    : p['reason'] === 'git-directory-write' ? p['command'] ? t('error.PATCH_UNSAFE.gitDirectoryWrite', p, l) : t('error.PATCH_UNSAFE.gitDirectoryWriteUnsafePath', p, l)
+      : t('error.PATCH_UNSAFE', p, l) }) },
   PATCH_LIMIT: { category: 'error', render: (p, l) => ({ message: patchLimit(p, l) }) },
 }, plainErrors('error.', {
   WORKER_OBSERVATION_INVALID: 'error', WORKER_OBSERVATION_UNAVAILABLE: 'error', WORKER_EVENTS_SEAL_FAILED: 'error', PATCH_UNAVAILABLE: 'error',
@@ -565,10 +563,12 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
     ? t('error.BRAIN_GRAPH_INVALID.unusableKind', { ...p, detail: workerKindIssues(p, l) }, l)
     : p['rule'] === 'TASK_KIND_NOT_REGISTERED' && typeof p['kinds'] === 'string' ? t('error.BRAIN_GRAPH_INVALID.kind', p, l) : t('error.BRAIN_GRAPH_INVALID', p, l) }) },
 }, plainErrors('error.', {
-  BRAIN_PROVIDER_REJECTED: 'error', BRAIN_CANCELLED: 'error', RUN_ADMISSION_NOT_CONFIGURED: 'error', RUN_STORE_CORRUPT: 'error',
+  BRAIN_PROVIDER_REJECTED: 'error', BRAIN_CANCELLED: 'error', RUN_ADMISSION_NOT_CONFIGURED: 'error',
   RUN_PROPOSAL_BUDGET_SCOPE: 'error', RUN_PROPOSAL_BUDGET_CURRENCY: 'error', RUN_PROPOSAL_VERSION: 'error', RUN_PROPOSAL_GRAPH_INVALID: 'error',
   RUN_PROPOSAL_INVALID: 'error', RUN_PROPOSAL_PERMISSION_UNKNOWN: 'error', RUN_PROPOSAL_BUDGET_MISSING: 'error',
 }), {
+  // A surface that read one Run passes its id: the record that is damaged and what a person can do.
+  RUN_STORE_CORRUPT: { category: 'error', render: (p, l) => ({ message: typeof p['run'] === 'string' ? t('error.RUN_STORE_CORRUPT.run', p, l) : t('error.RUN_STORE_CORRUPT', p, l) }) },
   RUN_PROPOSAL_WORK_CLASS_REQUIRED: { category: 'error', render: (p, l) => ({ message: typeof p['allowed'] === 'string' ? t('error.RUN_PROPOSAL_WORK_CLASS_REQUIRED.available', p, l) : t('error.RUN_PROPOSAL_WORK_CLASS_REQUIRED', p, l) }) },
   RUN_PROPOSAL_BUDGET_EXCEEDED: { category: 'error', render: (p, l) => {
     const money = (key: string) => typeof p[key] === 'number' && typeof p['currency'] === 'string' ? currencyAmountText(p[key], p['currency'], l) : null, remaining = money('remaining'), ceiling = money('ceiling');

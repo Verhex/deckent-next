@@ -3,7 +3,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { stripVTControlCharacters } from 'node:util';
 import { personEnv } from './person-env.js';
 import { terminalBuffers } from '../../fixtures/terminal-screen.js';
-import { DECISION_REPEAT_MS } from '#surfaces/core/terminal-window/index.js';
+import { DECISION_CARRIED_MS } from '#surfaces/core/terminal-window/index.js';
 
 // A program on its own controlling PTY that stays open while the test acts elsewhere (the shared DRIVER types a fixed list of steps instead).
 const ROWS = 50, COLUMNS = 160;
@@ -42,9 +42,9 @@ export function livePty(argv: readonly string[], cwd: string, env: NodeJS.Proces
     async shows(text: string, timeoutMs = 40_000) {
       for (const end = Date.now() + timeoutMs; !output().slice(mark).includes(text); await sleep(50)) if (Date.now() > end) throw new Error(`waited for ${JSON.stringify(text)}${notes.length ? ` (the service reported ${JSON.stringify(notes)})` : ''}\n${output().slice(-6000)}`);
     },
-    /** A `y` is a separate press: the same yes key counts again only `DECISION_REPEAT_MS` after the last one (a card that follows at once would
+    /** A `y` is a separate press: the same yes key counts again only `DECISION_CARRIED_MS` after the last one (a card that follows at once would
      * swallow it, and the journey would wait for ever). The wait starts after the card was seen, so the product has taken the earlier key by then. */
-    async type(keys: string) { await sleep(keys === 'y' ? DECISION_REPEAT_MS + 100 : 500); mark = output().length; for (const key of keys) { child.stdin.write(key); await sleep(15); } },
+    async type(keys: string) { await sleep(keys === 'y' ? DECISION_CARRIED_MS + 100 : 500); mark = output().length; for (const key of keys) { child.stdin.write(key); await sleep(15); } },
     async close() { child.stdin.end(); await closed; },
   };
 }

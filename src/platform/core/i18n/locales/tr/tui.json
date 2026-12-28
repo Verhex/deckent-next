@@ -769,6 +769,7 @@
   "terminal.jobs.state.waiting": "bekliyor",
   "terminal.jobs.state.pool-held": "bekliyor — havuz {pool} bekletmede (deckent pool status; açmak için: deckent pool resume --pool {sh_pool})",
   "terminal.jobs.state.parked": "bekletildi",
+  "terminal.jobs.state.outcome-unknown": "sonucu belirsiz, kararınızı bekliyor",
   "terminal.jobs.state.completed": "tamamlandı",
   "terminal.jobs.state.incomplete": "eksik tamamlandı",
   "terminal.jobs.state.failed": "başarısız",

@@ -1,4 +1,5 @@
 import { createTargetQueueHost } from './queue-host.js';
+import { pacedServiceWaits } from './paced-waits.js';
 import { checkpointConfiguredAudit, signRefusalTarget } from '#composition/core/audit/index.js';
 import { withRunProgressionObservation, withRunProgressionSession, AuditCheckpointMonitor, requireAuthorityWitness, type AuditServiceStatus, isRuntimeServiceQueueOperation, RUNTIME_SERVICE_SCHEMA_VERSION, expireOrphanedToolCallApprovals, isRuntimeServiceScratchOperation, isRuntimeServiceSecretOperation, runtimeServiceErrorParams, ModelInvocationControllers, runtimeServiceModelOwnerId, RuntimeServiceLifecycle, classifyRuntimeServiceOperation, isRuntimeServiceEffectOperation, isRuntimeServicePermissionModeOperation, runtimeServiceDescriptorSchema, runtimeServiceDescriptionInputSchema, serviceInstanceSchema, ServiceShutdownError, RuntimeServiceIdlePolicy, type RuntimeServiceIdleOptions, RUNTIME_SERVICE_AUTOSTART_ENV, restartConfigDigest, isRuntimeServiceDesktopOperation, type ShutdownAdmission, type RuntimeServiceDrainResult } from '#engine/index.js';
 import { withLocalPrincipalChannel, acquireLocalRuntimeSocketGuard, openServiceLedgerAnchor, LocalRuntimeSocketError, prepareRuntimeSocket, upgradeExistingProductLedger, validateExecutionSupervisorProfile, type LedgerUpgrade, type LocalRuntimeSocketGuard, openSqliteAgentTurnStore, openSqliteApprovalStore, openLocalIntegrityAuthority, createScratchActivity, readTerminalScratchConfig, resolveGitWorkTarget, startScratchSweeper, sweepScratch, createRuntimeWorkspaceFileHost, sweepFullPreviews, type HttpFetchTransport, type ScratchSweepResult, type ShellSandboxFactory } from '#adapters/index.js';
@@ -126,8 +127,9 @@ async function startUnderCustody(projectRoot: string, observer: ConfiguredRuntim
   const swept = scratchRoot ? await sweepScratch(scratchRoot, scratchLimits, Date.now(), scratchActivity) : null;
   if (swept && (swept.removedSessions || swept.unreadable)) await observer.onScratchSwept?.(swept);
   const runSession = createConfiguredRunSession(projectRoot, options);
-  const preparedRecovery = await prepareConfiguredCancellationRuntime(projectRoot, observer, options);
-  const preparedReconciliation = await prepareConfiguredReconciliationRuntime(projectRoot, { onPage: (command, result) => observer.onReconciliationPage?.(command, result), onError: (command, error) => observer.onReconciliationError?.(command, error), }, options, scopes?.policyScopeIds ?? []);
+  const paced = pacedServiceWaits(config, anchor);
+  const preparedRecovery = await prepareConfiguredCancellationRuntime(projectRoot, observer, options, paced());
+  const preparedReconciliation = await prepareConfiguredReconciliationRuntime(projectRoot, { onPage: (command, result) => observer.onReconciliationPage?.(command, result), onError: (command, error) => observer.onReconciliationError?.(command, error), }, options, scopes?.policyScopeIds ?? [], paced());
   const instanceId = randomUUID();
   const targetQueue = await createTargetQueueHost(projectRoot, instanceId, options); for (const error of await targetQueue.recover()) await reportQueryError(queryFailure(error), async () => getConfigKnownSecrets(config), observer.onQueryFailure);
   /* The send owner names this instance and the custody it holds: only a later start holding that custody proves its open calls ended. */ const modelHost = { ownerId: runtimeServiceModelOwnerId(guard.custodyId, instanceId), controllers: new ModelInvocationControllers(config.service.maxConcurrentExecutions),
@@ -138,7 +140,7 @@ async function startUnderCustody(projectRoot: string, observer: ConfiguredRuntim
     ports.planWork ? (...args) => withRunProgressionSession(runSession, () => ports.planWork!(...args)) : undefined,
     ports.proposalViews, ports.planSameTurn, signRefusalTarget, event => { void Promise.resolve(observer.onSameTurnRefused?.(event)).catch(() => undefined); }, ports.chatOperations);
   const workspaceFiles = createRuntimeWorkspaceFileHost();
-  const preparedModelCancellation = await prepareConfiguredModelCancellationRuntime(projectRoot, modelHost.controllers, { onPage: (command, result) => observer.onModelCancellationPage?.(command, result), onError: (command, error) => observer.onModelCancellationError?.(command, error), }, options);
+  const preparedModelCancellation = await prepareConfiguredModelCancellationRuntime(projectRoot, modelHost.controllers, { onPage: (command, result) => observer.onModelCancellationPage?.(command, result), onError: (command, error) => observer.onModelCancellationError?.(command, error), }, options, paced());
   const build = readRunningBuild();
   /* K6 = A: only a service the terminal started itself (launch marker) ever stops by idleness; a hand- or config-started one never does. */ const autoStarted = options.env?.[RUNTIME_SERVICE_AUTOSTART_ENV] === '1';
   const idle = new RuntimeServiceIdlePolicy({ autoStarted, afterMs: config.service.idleShutdown.afterMs, now: ports.idleClock?.now ?? (() => performance.now()),
@@ -177,7 +179,7 @@ async function startUnderCustody(projectRoot: string, observer: ConfiguredRuntim
     ...(observer.onRunProgression ? { onRun: observer.onRunProgression } : {}),
     onError: async (query, failure, reconcile) => { await reportFailure(failure); await observer.onRunProgressionError?.(query, failure, reconcile); },
     onScopeSkipped: (note: DeckentError) => observer.onRunProgressionError?.(null, note),
-  }, (work, onSlotWait) => lifecycle.admitExecution(() => idle.track(work), onSlotWait), options, runSession, descriptor.startedAt);
+  }, (work, onSlotWait) => lifecycle.admitExecution(() => idle.track(work), onSlotWait), options, runSession, descriptor.startedAt, paced());
   /* v33: `desktop` is a label on the host actor (never the MCP actor, never a person witness); its closed allow list is checked before anything else. */
   const server = await guard.start((request, peer, stream, turn, surface) => withLocalPrincipalChannel(request.channel === 'mcp' ? 'mcp' : undefined, () => withRunProgressionSession(runSession, () => withRunProgressionObservation(preparedRunRuntime, () => idle.track(async () => {
     try {
@@ -233,7 +235,7 @@ async function startUnderCustody(projectRoot: string, observer: ConfiguredRuntim
     onSweep: result => { void observer.onScratchSwept?.(result); } });
   /* WORKER-AUTO-REFRESH: never awaited by readiness; the controller's signal ends its interval timer and a running build when the service stops, and the stop waits for what is left (above). */ auditSchedule = auditMonitor.run(config.audit.checkpointIntervalMs, controller.signal,
     async (ms, signal) => { try { await wait(ms, undefined, { signal }); } catch (error) { if (!signal.aborted) throw error; } });
-  queueSchedule = targetQueue.run(controller.signal, async (ms, signal) => { try { await wait(ms, undefined, { signal }); } catch (error) { if (!signal.aborted) throw error; } }, async error => { await reportFailure(queryFailure(error)); });
+  queueSchedule = targetQueue.run(controller.signal, paced(), async error => { await reportFailure(queryFailure(error)); });
   backupSchedule = startBackupSchedule(projectRoot, options, controller.signal, observer);
   toolchainRefresh = startToolchainRefresh(projectRoot, options, observer, controller.signal, ports.toolchainRefresh).done;
   let resolveDone!: () => void; let rejectDone!: (error: unknown) => void; let resolveSettled!: () => void; const settled = new Promise<void>(resolve => { resolveSettled = resolve; });

@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useInput } from 'ink';
+import { notePress } from './arming.js';
 import type { QuickEscape } from './color-reports.js';
 
 /**
@@ -72,7 +73,8 @@ export function WindowStackProvider({ children, reservedRows, decisionReserve, c
   useLayoutEffect(() => quickEscape?.(() => !currentLayers.current.some(layer => layer.decision || layer.priority >= WINDOW_PRIORITY.approval)), [quickEscape]);
   const topLayer = topWindowLayer(layers), top = topLayer?.id ?? null;
   const decisions = useMemo(() => layers.filter(layer => layer.priority >= WINDOW_PRIORITY.approval).sort((a, b) => a.sequence - b.sequence).map(layer => layer.id), [layers]);
-  useInput(() => { afterDecision.current = false; }, { isActive: composerDefault });
+  // Every key counts for the repeat rule, also one no window took (the input, a list of its own): a decision that opens next knows it.
+  useInput((input, key) => { afterDecision.current = false; notePress(input, key); }, { isActive: composerDefault });
   useInput((input, key) => {
     if (!key.ctrl || key.meta || input !== 'o' || currentLayers.current.length === 0) return;
     focus.current = !focus.current; setWindowFocused(focus.current);

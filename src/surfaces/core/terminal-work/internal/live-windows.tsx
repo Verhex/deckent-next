@@ -1,4 +1,5 @@
 import { runProgressionStand, type ObservedRun } from '#surfaces/core/recovery-text/index.js';
+import { runStatusKey } from '#surfaces/core/cli-human/index.js';
 import type { JobWindowLabels } from './job-windows.js';
 import { runViewToLedgerEntry, LEDGER_TAIL_LIMIT, fillTemplate, formatRunCardLines, formatWorkerLine, type WorkerLineLabels, type WorkLedgerRunEntry, type WorkLedgerWorkerEntry } from '#surfaces/core/terminal-ledger/index.js';
 import { useState, type ReactElement } from 'react';
@@ -55,7 +56,7 @@ type LiveRunEntry = WorkLedgerRunEntry & Readonly<{ title?: string; state?: stri
 /** Display facts stay private to this unit; canonical ledger DTOs and bridge contracts are unchanged. */
 export function liveRunEntry(run: ObservedRun, id: string): LiveRunEntry {
   const title = run.tasks.find(task => task.taskBrief?.task)?.taskBrief?.task;
-  const state = run.state?.kind === 'terminal' ? run.state.outcome : runProgressionStand(run) ?? run.state?.kind;
+  const state = run.state?.kind === 'terminal' ? run.state.outcome : runStatusKey(run) === 'outcome-unknown' ? 'outcome-unknown' : runProgressionStand(run) ?? run.state?.kind;
   return { ...runViewToLedgerEntry(run, id), ...(title ? { title } : {}), ...(state ? { state } : {}) };
 }
 

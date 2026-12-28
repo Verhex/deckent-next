@@ -1,4 +1,4 @@
-import { runExitLines, workerCheckGuidance, runProgressionLines, runProgressionStand, type ObservedRun } from '#surfaces/core/recovery-text/index.js';
+import { runExitLines, runReadError, workerCheckGuidance, runProgressionLines, runProgressionStand, type ObservedRun } from '#surfaces/core/recovery-text/index.js';
 import { renderQueueStatus } from '#surfaces/core/effect-confirmation/index.js';
 import type { RunView } from '#engine/index.js';
 import { readWorkerToolCard } from '#capabilities/index.js';
@@ -51,6 +51,8 @@ export const parkReasonText = (run: RunView, labels: JobWindowLabels): string | 
 /** S6R-6: a held Run's hold in words (the shared renderer: a system hold's catalog text and case reference, never its raw code). */
 export const runHoldText = (run: RunView, labels: JobWindowLabels) => runHoldReasonText(run.state, labels.locale);
 export function runStateText(run: ObservedRun, labels: JobWindowLabels): string {
+  const key = runStatusKey(run);
+  if (key === 'outcome-unknown') return labels.runStates[key] ?? labels.unknown;
   // 246a: a slot the person's cancel freed on a machine proof: the outcome stays unknown, said next to the state.
   const released = run.tasks && runReleasedUnknownAttempt(run) ? labels.releasedUnknown : undefined;
   // Law 5: a Run that is not parked but holds a pool slot says so; after a cancel that freed nothing, that its worker is not proven gone.
@@ -58,7 +60,7 @@ export function runStateText(run: ObservedRun, labels: JobWindowLabels): string 
   if (stand) return stand === 'stopped' ? t('terminal.jobs.state.stalled', {}, labels.locale) : t('terminal.jobs.state.waiting', {}, labels.locale);
   const holding = run.state?.kind !== 'parked' && run.state?.kind !== 'terminal' && (run.pool?.occupancy?.execution ?? 0) > 0
     ? run.cancellationRequested ? labels.cancelHeld : labels.holdsSlot : undefined;
-  return [fillTemplate(labels.runStates[runStatusKey(run)] ?? labels.unknown, { pool: heldPoolId(run) ?? '' }), released, holding] // BeUser DR3-02: one status mapping
+  return [fillTemplate(labels.runStates[key] ?? labels.unknown, { pool: heldPoolId(run) ?? '' }), released, holding] // BeUser DR3-02: one status mapping
     .filter((part): part is string => Boolean(part)).join(' · ');
 }
 /**
@@ -137,7 +139,7 @@ const runRow = (run: ObservedRun, labels: JobWindowLabels): readonly Span[] => [
 export const readingRow = (runId: string, text: string): readonly Span[] => [span(text, { role: 'muted' }), span(` · ${displayId(runId)}`, { role: 'muted' })];
 const openRunRows = (panel: WorklinePanel, execution: LocalExecution, ledger: WorklineLedgerPorts, work: WorkSurfaceLabels, ids: readonly string[],
   window: (feed: RowFeed<readonly Span[]>) => JobWindowPresentation, choices: readonly string[]) => pickRunRow(panel, execution, ledger, ids, {
-  pending: runId => readingRow(runId, t('tui.panel.loading', {}, work.jobs!.locale)), row: (runId, run) => run ? runRow(run, work.jobs!) : readingRow(runId, work.unavailable),
+  pending: runId => readingRow(runId, t('tui.panel.loading', {}, work.jobs!.locale)), row: (runId, run, damaged) => run ? runRow(run, work.jobs!) : readingRow(runId, damaged ? t('run.record.damaged', {}, work.jobs!.locale) : work.unavailable),
 }, window, choices);
 export async function pickRun(panel: WorklinePanel, execution: LocalExecution, ledger: WorklineLedgerPorts, work: WorkSurfaceLabels, cancellable = false): Promise<RunView | null> {
   const runs = cancellable ? (await loadUnfinishedRunViews(ledger)).filter(run => run.state?.kind !== 'terminal' && !run.cancellationRequested) : [];
@@ -151,7 +153,7 @@ export async function pickRun(panel: WorklinePanel, execution: LocalExecution, l
     : await openRunRows(panel, execution, ledger, work, ids, feed => ({ kind: 'job-picker', title: work.live!.runsTitle, rows: feed.read(), feed }), handles);
   if (choice === null || execution.signal.aborted) return null;
   // Refresh revision and cancellation eligibility after the choice; the service remains the authority at mutation time.
-  const selected = await (ledger.inspectRunObservation ?? ledger.inspectRun)(ids[Number(choice)]!);
+  const chosen = ids[Number(choice)]!, selected = await (ledger.inspectRunObservation ?? ledger.inspectRun)(chosen).catch((error: unknown) => { throw runReadError(error, chosen); });
   return selected ?? null; // a Run that ended meanwhile is still returned: `/cancel` says so instead of closing in silence
 }
 

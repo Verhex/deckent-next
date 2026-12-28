@@ -336,7 +336,7 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
   const crampedText = typeof cramped !== 'string' || enoughRows === terminalRows ? null : fillTemplate(cramped, { total: rows.length, rows: enoughRows });
   const [offset, setOffset] = useState(0);
   // An approving key pressed before the end was shown: it brought the next page into view and answered nothing.
-  const [revealed, setRevealed] = useState(false), [quick, setQuick] = useState(false), repeats = useRepeatGuard();
+  const [revealed, setRevealed] = useState(false), [quick, setQuick] = useState(false), repeats = useRepeatGuard(focused && guarded && !queue.hidden ? `question:${inputRevision}` : null);
   useEffect(() => { setOffset(0); setRevealed(false); setQuick(false); }, [inputRevision]);
   // Follow the choice and its refusal on change. Manual paging can still move away and disables consent.
   useEffect(() => {
@@ -418,7 +418,7 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
     // The same key again too soon (held, or a second press at once) decides nothing on any card, and says so; a plain list may take it.
     if (approving(input, key)) {
       if (current.unreadable) { typing.settle(); return; } // the card already says how tall the window must be; waiting would not help
-      if (current.unread) { typing.settle(); repeats.took(input, key); setRevealed(true); setOffset(current.decisionStart ?? clampScroll(current.first + current.visible, current.total, current.visible)); return; }
+      if (current.unread) { typing.settle(); repeats.took(); setRevealed(true); setOffset(current.decisionStart ?? clampScroll(current.first + current.visible, current.total, current.visible)); return; }
       if (repeated && guarded) { typing.settle(); setQuick(true); return; }
     }
     const confirmed = readProof !== null && readProof === current.currentProof();
@@ -430,7 +430,7 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
       if (printable(input, key) && !/^[ynsa1-9]$/iu.test(input)) typing.set(true);
       return;
     }
-    if (guarded && approving(input, key)) repeats.took(input, key);
+    if (guarded && approving(input, key)) repeats.took();
     if (current.onInput?.(input, key, { burst: false, atEnd: confirmed && current.atEnd, decisionVisible: confirmed && current.decisionVisible, unseen: current.unreadable }) === true) { typing.settle(); return; }
     if (guarded && !current.burstText && printable(input, key)) typing.set(true);
     const scroll = scrollKeyOf(key);

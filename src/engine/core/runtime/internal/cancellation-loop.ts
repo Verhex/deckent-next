@@ -1,6 +1,6 @@
 import { CodedError } from '#platform/index.js';
 import type { CancellationRecoveryCommand } from '#engine/core/runs/index.js';
-import { parseScopedLoopOptions, ScopedRuntimeLoop, type ScopedRuntimeLoopOptions } from './scoped-loop.js';
+import { parseScopedLoopOptions, ScopedRuntimeLoop, type ScopedRuntimeLoopOptions, type ScopedRuntimeLoopWait } from './scoped-loop.js';
 
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export type CancellationRuntimeLoopOptions = ScopedRuntimeLoopOptions;
 export type CancellationRecoveryPageResult = Readonly<{ nextAfterAttemptId: string | null;
@@ -10,7 +10,7 @@ export type CancellationRecoveryPageResult = Readonly<{ nextAfterAttemptId: stri
   onPage(command: CancellationRecoveryCommand, result: CancellationRecoveryPageResult): void | Promise<void>;
   onError(command: CancellationRecoveryCommand, error: unknown): void | Promise<void>;
 }
-/** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export type CancellationRuntimeWait = (milliseconds: number, signal: AbortSignal) => Promise<void>;
+/** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export type CancellationRuntimeWait = ScopedRuntimeLoopWait;
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export interface CancellationRuntimeClock { now(): number }
 export class CancellationRuntimeLoopError extends CodedError {
   constructor(override readonly code: 'CANCELLATION_RUNTIME_LOOP_OPTIONS' | 'CANCELLATION_RUNTIME_LOOP_RUNNING') { super(code); this.name = 'CancellationRuntimeLoopError'; }
