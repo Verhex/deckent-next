@@ -1,11 +1,12 @@
 import { Text } from 'ink';
-import { createElement } from 'react';
+import { createElement, type ReactElement } from 'react';
 import { describe, expect, it } from 'vitest';
 import type { ModelConnectResult } from '#domain/index.js';
-import { ErrorRegistry, t } from '#platform/index.js';
+import { ErrorRegistry, snapshotKnownSecrets, t } from '#platform/index.js';
 import { type ModelPanelPort } from '#surfaces/core/terminal-panels/index.js';
 import { providerPanelPort, type ProviderWindowPort } from '#surfaces/core/terminal-provider/index.js';
-import { FullscreenWorkline } from '#surfaces/core/terminal-window/index.js';
+import { HumanTextContext } from '#surfaces/core/terminal-render-ink/index.js';
+import { DECISION_ARM_DEFAULT, DECISION_REPEAT_MS, FullscreenWorkline, QuickEscapeContext, WindowStackProvider } from '#surfaces/core/terminal-window/index.js';
 import { terminalPanelLabels } from '#surfaces/core/work-labels/index.js';
 import { until } from '../support/workline-harness.js';
 import { settle, ESC, enterWhenStill, armed, mount, panel, ref, MODELS, modelPort, KINDS, providerPort, inspectDelegationPermission, DOWN, ENTER } from '../support/provider-panel-harness.js';
@@ -109,9 +110,9 @@ describe('connecting a provider without dead ends', () => {
     expect(flat()).toContain(port.words.configPolicy); expect(ui.frame()).toContain('INFO'); expect(ui.frame().split('\n').length).toBeLessThanOrEqual(rows);
   }, 60_000);
 
-  for (const locale of ['en', 'tr'] as const) it(`a connected model is used now with one choice, through /model's own preparation (${locale})`, async () => {
+  for (const [locale, settled] of [['en', false], ['tr', true]] as const) it(`a connected model is used now with one choice, through /model's own preparation, and only a connection that left work keeps its summary (${locale})`, async () => {
     const { port } = providerPort(), models = modelPort(MODELS), prepared: string[] = [];
-    const provider: ProviderWindowPort = { ...port, locale, connectModel: async () => ({ connected: true, title: 'CONNECTED', summary: 'SUMMARY', approvalId: null, models: [ref('coder'), ref('fast')],
+    const provider: ProviderWindowPort = { ...port, locale, connectModel: async () => ({ connected: true, settled, title: 'CONNECTED', summary: 'SUMMARY', approvalId: null, models: [ref('coder'), ref('fast')],
       lines: [...Array.from({ length: 14 }, (_, index) => ({ label: 'Step', text: `written ${index}` })), { label: t('tui.provider.model.field.spend', {}, locale), text: 'SPENDING-RULE' }] }) };
     const model: ModelPanelPort = { ...models.port, prepare: async choice => { prepared.push(choice.reference.modelId); } };
     const { element, calls } = panel('provider', { provider, model }, locale), view = mount(element, 100, 30), use = t('tui.provider.use.now', { model: 'fast' }, locale);
@@ -122,10 +123,11 @@ describe('connecting a provider without dead ends', () => {
     await until(() => view.frame().includes(use), 'the use-now choice'); // the inactive model is never the one offered
     // What using it costs is in view at once; the record of what was written stays below it and holds nothing back.
     expect(view.frame()).toContain('CONNECTED'); expect(view.frame()).toContain('SPENDING-RULE'); expect(models.pins).toEqual([]);
+    await settle(DECISION_ARM_DEFAULT + 60); // a person's own press, after the one that connected
     await view.press(ENTER, 80);
     await until(() => calls.closed === 1, 'the window closes');
     expect(prepared).toEqual(['fast']); expect(models.pins).toEqual(['fast']);
-    expect(calls.notices.map(row => row.text)).toEqual([terminalPanelLabels(locale).model.pinned.replace('{model}', 'fast').replace('{provider}', 'local-openai')]);
+    expect(calls.notices.map(row => row.text)).toEqual([...(settled ? [] : ['SUMMARY']), terminalPanelLabels(locale).model.pinned.replace('{model}', 'fast').replace('{provider}', 'local-openai')]);
   }, 60_000);
 
   it('a connection that names no spending is read to its end first, and never asks for a taller window at 80x24', async () => {
@@ -137,7 +139,7 @@ describe('connecting a provider without dead ends', () => {
     await view.press(`${DOWN}${DOWN}${DOWN}${ENTER}`, 60); await view.press(`${DOWN}${ENTER}`, 60); await view.press(ENTER, 60);
     await until(() => view.frame().includes(use), 'the use-now choice instead of a request for a taller window');
     await view.press(ENTER, 80); expect(models.pins).toEqual([]);
-    for (let page = 0; page < 20 && calls.closed === 0; page++) await view.press(ENTER, 120);
+    for (let page = 0; page < 20 && calls.closed === 0; page++) await view.press(ENTER, DECISION_REPEAT_MS + 60); // separate presses, not a held key
     expect(view.all()).toContain('LAST-WARNING'); expect(models.pins).toEqual(['fast']);
   }, 60_000);
 
@@ -150,13 +152,53 @@ describe('connecting a provider without dead ends', () => {
     await until(() => view.frame().includes(t('tui.provider.use.now', { model: 'chat' }, 'en')), 'the project default is the one offered');
   }, 60_000);
 
+  const offered = async (over: { model?: Partial<ModelPanelPort>; text?: string; wrap?: (node: ReactElement) => ReactElement } = {}) => {
+    const models = modelPort(MODELS), use = t('tui.provider.use.now', { model: 'fast' }, 'en');
+    const provider: ProviderWindowPort = { ...providerPort().port, connectModel: async () => ({ connected: true, title: 'CONNECTED', summary: 'PARTLY-CONNECTED', approvalId: null, models: [ref('fast')],
+      lines: [{ label: t('tui.provider.model.field.spend', {}, 'en'), text: over.text ?? 'SPENDING-RULE' }] }) };
+    const { element, calls } = panel('provider', { provider, model: { ...models.port, ...over.model } }), view = mount(over.wrap ? over.wrap(element) : element);
+    await settle(80);
+    await view.press(`${DOWN}${DOWN}${DOWN}${ENTER}`, 60); await view.press(`${DOWN}${ENTER}`, 60); await view.press(ENTER, 0);
+    return { view, calls, models, use };
+  };
+
+  it('an Enter held since the step before never chooses "use it now"; the next separate press does', async () => {
+    const { view, calls, models, use } = await offered();
+    for (let held = 0; held < 60; held++) await view.raw(ENTER, 25);
+    expect(view.frame()).toContain(use); expect(models.pins).toEqual([]); expect(calls.closed).toBe(0);
+    await settle(DECISION_REPEAT_MS + 100); await view.press(ENTER, 80);
+    await until(() => calls.closed === 1, 'one press uses the model'); expect(models.pins).toEqual(['fast']);
+  }, 60_000);
+
+  it('"use it now" is an open decision for a lone Escape on a slow link', async () => {
+    let quick: (() => boolean) | null = null;
+    const { view, use } = await offered({ wrap: node => createElement(QuickEscapeContext.Provider, { value: allowed => { quick = allowed; return () => undefined; } }, createElement(WindowStackProvider, { children: node })) });
+    await until(() => view.frame().includes(use), 'the choice'); await settle(40); expect(quick!()).toBe(false);
+  }, 60_000);
+
+  it('the result above "use it now" hides a known secret as the result window does', async () => {
+    const secret = 'KNOWN-canary-7f3a91c2', known = snapshotKnownSecrets([{ name: 'CONNECT_TEST', value: secret }]);
+    const { view, use } = await offered({ text: `http://127.0.0.1/${secret}/v1`, wrap: node => createElement(HumanTextContext.Provider, { value: known }, node) });
+    await until(() => view.frame().includes(use), 'the choice'); expect(view.all()).not.toContain(secret);
+  }, 60_000);
+
+  it('Esc leaves while the new model is looked up or prepared; nothing is chosen later and the connection stays said', async () => {
+    const looking = Promise.withResolvers<typeof MODELS>(), first = await offered({ model: { inspect: () => looking.promise } });
+    await settle(60); await first.view.press(ESC, 80); expect(first.view.frame()).toContain('CONNECTED');
+    looking.resolve(MODELS); await settle(80); expect(first.view.frame()).not.toContain(first.use);
+    const preparing = Promise.withResolvers<void>(), second = await offered({ model: { prepare: () => preparing.promise } });
+    await until(() => second.view.frame().includes(second.use), 'the choice'); await settle(DECISION_REPEAT_MS + 100); await second.view.press(ENTER, 80); await second.view.press(ESC, 80);
+    expect(second.calls.closed).toBe(1); preparing.resolve(); await settle(80);
+    expect(second.models.pins).toEqual([]); expect(second.calls.notices.map(row => row.text)).toEqual(['PARTLY-CONNECTED']);
+  }, 60_000);
+
   it('later keeps the session model and says how to choose', async () => {
     const { port } = providerPort(), models = modelPort(MODELS);
     const provider: ProviderWindowPort = { ...port, connectModel: async () => ({ connected: true, title: 'CONNECTED', lines: [], summary: 'SUMMARY', approvalId: null, models: [ref('fast')] }) };
     const { element, calls } = panel('provider', { provider, model: models.port }), view = mount(element, 100, 40);
     await settle(80);
     await view.press(`${DOWN}${DOWN}${DOWN}${ENTER}`, 60); await view.press(`${DOWN}${ENTER}`, 60); await view.press(ENTER, 60);
-    await until(() => view.frame().includes(t('tui.provider.use.now', { model: 'fast' }, 'en')), 'the use-now choice');
+    await until(() => view.frame().includes(t('tui.provider.use.now', { model: 'fast' }, 'en')), 'the use-now choice'); await settle(DECISION_ARM_DEFAULT + 60);
     await view.press(ESC, 80);
     expect(models.pins).toEqual([]); expect(calls.closed).toBe(1); expect(calls.notices.map(row => row.text)).toEqual(['SUMMARY']);
   }, 60_000);

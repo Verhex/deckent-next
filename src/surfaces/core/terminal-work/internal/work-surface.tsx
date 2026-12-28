@@ -12,12 +12,13 @@ import { approvalCallOf, ApprovalDecisionCard, ApprovalDecisionPicker, approvalR
 import { JobWindow, pickRun, runTitle } from './job-windows.js';
 import { RunAcceptDecisionCard, RunAnswerDecisionCard, RunControlDecisionCard, RunsControlWindow, runRunsControl } from './run-control.js';
 import { systemSummaryEntry } from './system-summary.js';
-import { plainText } from '#surfaces/core/terminal-render/index.js';
+import { humanRecordText, plainText } from '#surfaces/core/terminal-render/index.js';
 import { useSingleFlightPoll } from '#surfaces/core/terminal-kit-ink/index.js';
 interface WorkSurfaceInput {
   readonly panel: WorklinePanel;
   readonly state: PanelSnapshot<TerminalLocalContext>;
   readonly ledger: WorklineLedgerPorts | undefined;
+  readonly known?: Parameters<typeof humanRecordText>[1];
   readonly labels: WorklineActionLabels & { readonly render?: ApprovalDecisionLabels };
   readonly push: (entries: readonly WorkLedgerEntry[]) => void;
   readonly errorText: (error: unknown) => string;
@@ -53,7 +54,7 @@ function approvalNotice(work: WorkSurfaceLabels, count: number, partial: boolean
   return partial ? count ? fillTemplate(work.approvalNotifyPartial ?? work.approvalsTruncated, { count, pages: APPROVAL_SCAN_MAX_PAGES }) : work.approvalCountUnknown ?? work.approvalPollFailed
     : count ? fillTemplate(work.approvalNotify, { count }) : '';
 }
-export function useWorkSurface({ panel, state, ledger, labels, push, errorText, pollMs, watchingWorkers, approvalPollMs, pushLive, context, onPending, onDenied, onStarted }: WorkSurfaceInput) {
+export function useWorkSurface({ panel, state, ledger, known, labels, push, errorText, pollMs, watchingWorkers, approvalPollMs, pushLive, context, onPending, onDenied, onStarted }: WorkSurfaceInput) {
   const work = labels.work;
   const [workers, setWorkers] = useState<readonly WorkLedgerWorkerEntry[]>([]);
   const presentation = panel.presentation(state);
@@ -158,10 +159,12 @@ export function useWorkSurface({ panel, state, ledger, labels, push, errorText, 
     }
   };
   // A decision is one plain line that names the work; the approval's id and who decided stay in the card's details and the approval record.
+  // Known secrets are hidden in the whole text before it is cut: a cut one is no longer recognised.
   const decided = useCallback((template: string, approval: WorklineApproval) => {
-    const call = approvalCallOf(approval), said = [...(call ? [call.tool, call.target ?? ''].filter(Boolean).join(' ') : approval.plan && work?.decidedPlan || approval.summary).split('\n')[0]!];
+    const call = approvalCallOf(approval), 
+      said = [...humanRecordText(call ? [call.tool, call.target ?? ''].filter(Boolean).join(' ') : approval.plan && work?.decidedPlan || approval.summary, known).split('\n')[0]!];
     return fillTemplate(template, { id: shortId(approval.approvalId), what: said.length > DECIDED_TEXT ? `${said.slice(0, DECIDED_TEXT - 1).join('')}…` : said.join('') });
-  }, [work]);
+  }, [work, known]);
   const decideApproval = useCallback(async (approval: WorklineApproval, remaining: number, yes: boolean, standing?: StandingScope, reason?: string) => {
     const result: string[] = [];
     try {

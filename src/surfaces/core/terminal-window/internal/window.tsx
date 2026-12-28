@@ -91,7 +91,8 @@ function hardWrapSpans(spans: readonly Span[], width: number): Span[][] {
   const text = plainText(spans);
   for (const cluster of graphemes(text)) {
     const size = cells(cluster);
-    if (used + size > limit && offset > start) {
+    // What is left after a break at a word may still be too wide for a wide character: it is broken again, before that character.
+    while (used + size > limit && offset > start) {
       const end = breakAt > start ? breakAt : offset;
       rows.push(sliceSpans(spans, start, end)); used = end === breakAt ? afterBreak : 0; start = end;
     }
