@@ -92,6 +92,7 @@ export function ProviderPanel({ port, labels, push, openApproval, onError, onClo
   const [operationCustody, setOperationCustody] = useState<OperationCustodyRefusal | null>(null);
   const connecting = useRef<string | null>(null);
   /** The last typed address of each kind: a key that confirms nothing never loses it. */
+  const endpointFilter = useRef('');
   const typed = useRef(new Map<string, Readonly<{ text: string; base: string | null }>>());
   // Stage 1: the scope budget row (create / change) above the kinds; a budget read failure only hides the row.
   const [budget, setBudget] = useState<BudgetPanelView | null>(null);
@@ -220,7 +221,10 @@ export function ProviderPanel({ port, labels, push, openApproval, onError, onClo
     const { title: heading, lines, summary, choice } = step, tokens = model?.largeContext?.() ?? null, locale = port.locale;
     const use = t('tui.provider.use.now', { model: choice.label }, locale);
     const next = t('tui.provider.model.next', {}, locale); // the choice below replaces the "choose it with /model" line
-    return <PickerWindow title={title(heading)} body={panelWindowLines(lines.filter(line => line.text !== next))} bodyRows={USE_BODY_ROWS} wholeBody labels={labels.picker} position={labels.position} pickerKey="use"
+    // The connection is already made: only what using the model costs must be in view for the choice; the record of the steps scrolls below it.
+    const spend = t('tui.provider.model.field.spend', {}, locale), shown = lines.filter(line => line.text !== next);
+    const body = panelWindowLines([...shown.filter(line => line.label === spend), ...shown.filter(line => line.label !== spend)]).map((line, index) => index === 0 ? { ...line, decisionLine: true as const } : line);
+    return <PickerWindow title={title(heading)} body={body} bodyRows={USE_BODY_ROWS} wholeBody labels={labels.picker} position={labels.position} pickerKey="use"
       tree={{ title: heading, items: [...(tokens === null ? [{ id: USE, label: use }] : [{ id: USE, label: `${use} · ${labels.model.switch.keep}` }, { id: USE_FRESH, label: `${use} · ${labels.model.switch.fresh}` }]),
         { id: LATER, label: t('tui.provider.use.later', {}, locale) }] }} navigationIds={[LATER]} onResult={result => {
         if (result.kind !== 'selected' || result.id === LATER || !model) { if (summary) push([{ level: 'info', text: summary }]); onClose(); return; }
@@ -263,14 +267,15 @@ export function ProviderPanel({ port, labels, push, openApproval, onError, onClo
         failed);
     }} />;
   if (step.kind === 'endpoint') {
-    const target = step.target;
+    const target = step.target, address = (text: string) => setStep({ kind: 'address', target, text, problem: null, ...(step.forModel ? { forModel: true } : {}) });
     return <PickerWindow title={title(`${target.label} · ${words.endpointTitle}`)} bodyRows={BODY_ROWS} labels={labels.picker} position={labels.position} pickerKey="endpoint"
-      tree={providerEndpointTree(target, words)} onResult={result => {
+      tree={providerEndpointTree(target, words)} onState={next => { endpointFilter.current = next.filter; }}
+      onOutcome={outcome => { if (outcome.kind === 'invalid') address(endpointFilter.current); /* an address typed into the list itself */ }} onResult={result => {
         if (result.kind !== 'selected') { back(); return; }
         const choice = target.endpointChoices.find(item => item.id === result.id);
         if (choice && step.forModel) { chooseModels(target, choice.url); return; }
         if (choice) beginConnection(target, choice.url);
-        else setStep({ kind: 'address', target, text: typed.current.get(target.id)?.text ?? '', problem: null, ...(step.forModel ? { forModel: true } : {}) });
+        else address(typed.current.get(target.id)?.text ?? '');
       }} />;
   }
   // Each entry step is its own window instance (key): an accepted entry stays deaf, and the key step never inherits the address's text.

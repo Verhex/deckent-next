@@ -67,15 +67,19 @@ def read_for(seconds):
             if not chunk: return False
             out += chunk
     return True
-for wait, send in steps:
+sent_at = 0
+for step in steps:
+    wait, send = step[0], step[1]
+    since = sent_at if len(step) > 2 else 0  # 'fresh': shown after the previous step's keys
     deadline = time.time() + 25
-    while wait.encode() not in out:
+    while wait.encode() not in out[since:]:
         if time.time() > deadline or not read_for(0.1):
             sys.stdout.write(json.dumps({'timeout': wait, 'output': out.decode('utf8', 'replace')})); sys.exit(3)
     read_for(0.3)  # let the view settle (raw mode, input subscription) before typing
     # One write per key: an escape sequence stays whole, as a terminal sends it (CI 2026-10-18).
     for char in re.findall(r'\x1b\[[A-Z0-9~;<]+|.', send, re.S):
         os.write(fd, char.encode()); time.sleep(0.01)
+    sent_at = len(out)
 deadline = time.time() + 25
 status = None
 while status is None and time.time() < deadline:
@@ -100,7 +104,7 @@ async function project(config: Record<string, unknown> = {}) {
   return { projectRoot, env };
 }
 
-async function inPty(cwd: string, env: NodeJS.ProcessEnv, args: readonly string[], steps: ReadonlyArray<readonly [string, string]>) {
+async function inPty(cwd: string, env: NodeJS.ProcessEnv, args: readonly string[], steps: ReadonlyArray<readonly [string, string, 'fresh'?]>) {
   const { stdout } = await execute('python3', ['-c', DRIVER, JSON.stringify([process.execPath, cli, ...args]), JSON.stringify(steps)],
     { cwd, env, timeout: 90_000, maxBuffer: 16 * 1024 * 1024 }).catch(error => ({ stdout: String(error.stdout ?? '') }));
   return JSON.parse(stdout) as { status?: number | string; timeout?: string; output: string };
@@ -298,10 +302,10 @@ describe.skipIf(process.platform === 'win32')('deckent terminal in a real pseudo
       ['deckent workline', '/hel'],
       ['/help', '\r'],
       // SW-1: /help opens its window (registry rows: name, two spaces, detail; the palette pads names to a column); Esc closes it and leaves
-      // the one framed system summary line, then the composer owns the keyboard again. The anchor is the first Info row: later rows can sit
+      // no line, then the composer owns the keyboard again (its status row is drawn anew). The anchor is the first Info row: later rows can sit
       // past the window's first page.
       ['/status  Show whether deckent is running', '\u001b'],
-      ['Help: ', 'see @READ'],
+      ['Ready', 'see @READ', 'fresh'],
       ['> @README.md', '\r'],
       ['see @README.md |', '\r'],
       ['pty-ok', '/exit\r'],

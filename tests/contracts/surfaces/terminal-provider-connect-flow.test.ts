@@ -30,6 +30,17 @@ describe('connecting a provider without dead ends', () => {
     expect(view.frame()).toContain(typed); expect(requests).toEqual([]);
   }, 90_000);
 
+  it('an address typed straight into the address list goes on to the address field instead of a list with no rows', async () => {
+    const { port, requests } = providerPort(), view = mount(panel('provider', { provider: port }).element, 100, 40), typed = 'http://127.0.0.1:18478';
+    await settle(80);
+    await view.press(`${DOWN}${ENTER}${ENTER}`, 60);
+    await until(() => view.frame().includes('A new address…'), 'the address list');
+    await view.press(typed, 60); await view.press(ENTER, 60);
+    expect(view.frame()).toContain('Local server · A new address…'); expect(view.frame()).toContain(typed);
+    await view.press(ENTER, 60); await armed(view.frame, 'y use it');
+    expect(requests).toEqual([]);
+  }, 60_000);
+
   const signInPort = (loginProgram?: () => Promise<{ name: string; problem: Error | null }>) => {
     const logins: string[] = [], kind = { ...KINDS.kinds[0]!, id: 'fixture-subscription', label: 'Fixture subscription', keyName: null };
     const subscription = (locale: 'en' | 'tr') => providerPanelPort('fixture-project', 'scope', { inspectDelegationPermission: inspectDelegationPermission('allow'), providerConnect: {
@@ -73,15 +84,17 @@ describe('connecting a provider without dead ends', () => {
 
   for (const locale of ['en', 'tr'] as const) it(`a connected model is used now with one choice, through /model's own preparation (${locale})`, async () => {
     const { port } = providerPort(), models = modelPort(MODELS), prepared: string[] = [];
-    const provider: ProviderWindowPort = { ...port, locale, connectModel: async () => ({ connected: true, title: 'CONNECTED', lines: [{ label: 'Model', text: 'fast' }], summary: 'SUMMARY', approvalId: null, models: [ref('coder'), ref('fast')] }) };
+    const provider: ProviderWindowPort = { ...port, locale, connectModel: async () => ({ connected: true, title: 'CONNECTED', summary: 'SUMMARY', approvalId: null, models: [ref('coder'), ref('fast')],
+      lines: [...Array.from({ length: 14 }, (_, index) => ({ label: 'Step', text: `written ${index}` })), { label: t('tui.provider.model.field.spend', {}, locale), text: 'SPENDING-RULE' }] }) };
     const model: ModelPanelPort = { ...models.port, prepare: async choice => { prepared.push(choice.reference.modelId); } };
-    const { element, calls } = panel('provider', { provider, model }, locale), view = mount(element, 100, 40), use = t('tui.provider.use.now', { model: 'fast' }, locale);
+    const { element, calls } = panel('provider', { provider, model }, locale), view = mount(element, 100, 30), use = t('tui.provider.use.now', { model: 'fast' }, locale);
     await settle(80);
     await view.press(`${DOWN}${DOWN}${DOWN}${ENTER}`, 60);
     await until(() => view.frame().includes(terminalPanelLabels(locale).provider.actions.model), 'the kind actions');
     await view.press(`${DOWN}${ENTER}`, 60); await view.press(ENTER, 60);
     await until(() => view.frame().includes(use), 'the use-now choice'); // the inactive model is never the one offered
-    expect(view.frame()).toContain('CONNECTED'); expect(models.pins).toEqual([]);
+    // What using it costs is in view at once; the record of what was written stays below it and holds nothing back.
+    expect(view.frame()).toContain('CONNECTED'); expect(view.frame()).toContain('SPENDING-RULE'); expect(models.pins).toEqual([]);
     await view.press(ENTER, 80);
     await until(() => calls.closed === 1, 'the window closes');
     expect(prepared).toEqual(['fast']); expect(models.pins).toEqual(['fast']);
