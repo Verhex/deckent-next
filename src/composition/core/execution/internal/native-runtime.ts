@@ -3,7 +3,7 @@ import { workerLaunchDiagnostic } from '#engine/index.js';
 import { openSqliteModelCatalogReader, nativeCliWorkerFence, withMcpPrincipal, type NativeCliWorkerBinding, type NativeCliWorkerPorts, type SqliteAttemptStore } from '#adapters/index.js';
 import { inspectSubscriptionReadiness, nativeReadinessQuery, type SubscriptionReadinessReader } from '#composition/core/subscription-readiness/index.js';
 import { ErrorRegistry, type ConfigLoadOptions, type HeadlessDiagnosticIdentifier } from '#platform/index.js';
-import { recheckNativeWorkerUse, resolveNativeWorkerUse, assertNativeWorkerReservation, type NativeWorkerUse } from '#composition/core/runs/index.js';
+import { loadConfiguredStandingStart, recheckNativeWorkerUse, resolveNativeWorkerUse, assertNativeWorkerReservation, type NativeWorkerUse, type StandingJobStart } from '#composition/core/runs/index.js';
 /** K16 owns the shared isolated driver/readiness; K1 owns the tool session. No invocation claim is opened for this Run worker. */
 export interface NativeCliWorkerRuntime {
   reserveLogin?(binding: NativeCliWorkerBinding, signal: AbortSignal): Promise<null | ((() => Promise<void>) & { markTerminationUnconfirmed?(): Promise<void> })>;
@@ -14,7 +14,8 @@ export interface NativeCliWorkerRuntime {
     execution?: NativeAgentExecution }>): Promise<NativeAgentExecution | null>;
   readonly verification?: NativeCliWorkerPorts['verification'];
   readonly driver: NativeCliWorkerPorts['driver'];
-  /** `plan`: the Run's recorded worker ceiling (R9; null: none recorded). */ readonly openTools: (...args: [...Parameters<NativeCliWorkerPorts['openTools']>, plan?: import('#domain/index.js').RunExecutionSnapshot['workerMode'] | null, restarted?: boolean]) => ReturnType<NativeCliWorkerPorts['openTools']>;
+  /** `plan`: the Run's recorded worker ceiling (R9; null: none recorded). */ readonly openTools: (...args: [...Parameters<NativeCliWorkerPorts['openTools']>, plan?: import('#domain/index.js').RunExecutionSnapshot['workerMode'] | null, restarted?: boolean,
+    /** The limit the job started inside: nobody answers its worker's calls. */ start?: StandingJobStart]) => ReturnType<NativeCliWorkerPorts['openTools']>;
   readonly bridgeLimits: NativeCliWorkerPorts['bridgeLimits'];
   readonly checkEnvironment?: NativeCliWorkerPorts['checkEnvironment'];
 }
@@ -60,7 +61,8 @@ export function createConfiguredNativeCliWorkerPorts(root: string, scopeId: stri
     async openTools(request, binding, signal, context) {
       await recheck(request, binding, signal); const run = await store.loadRun(scopeId, request.identity.runId);
       const restarted = run?.previousBindings?.some(b => b.identity.taskId === request.identity.taskId && b.restartRequired !== undefined) ?? false;
-      const tools = await withMcpPrincipal(() => runtime.openTools(request, binding, signal, context, run?.execution.workerMode ?? null, restarted));
+      const start = run ? await loadConfiguredStandingStart(root, run, options) : null;
+      const tools = await withMcpPrincipal(() => runtime.openTools(request, binding, signal, context, run?.execution.workerMode ?? null, restarted, start));
       return { ...tools, terminalFailure: () => tools.terminalFailure?.() ?? null, propose: (...args) => withMcpPrincipal(() => tools.propose(...args)),
         cancel: () => withMcpPrincipal(() => tools.cancel()), revoke: () => withMcpPrincipal(() => tools.revoke()) };
     },

@@ -1,5 +1,6 @@
-import { localPermitEpoch, localPrincipalChannel, openReadOnlyApprovalStore } from '#adapters/index.js';
-import { assertAuthorityWitness, assertStartPermitDrawable, authorizeApproval, composeStartPermitTerms, drawStartPermit, startPermitStatus, withdrawStartPermit,
+import type { RunSnapshot, StandingDecision } from '#domain/index.js';
+import { localPermitEpoch, localPrincipalChannel, openLocalIntegrityAuthority, openReadOnlyApprovalStore } from '#adapters/index.js';
+import { assertAuthorityWitness, assertStartPermitDrawable, authorizeApproval, composeStartPermitTerms, drawStartPermit, standingStartOf, startPermitStatus, withdrawStartPermit,
   type AuthorityWitness, type StartPermit, type StartPermitAsk, type StartPermitStatus, type StartPermitTerms } from '#engine/index.js';
 import { ErrorRegistry, getConfigKnownSecrets, resolveLocale, type ConfigLoadOptions } from '#platform/index.js';
 import { queryFailure } from '#composition/core/query-errors/index.js';
@@ -32,6 +33,16 @@ export async function drawConfiguredStartPermit(root: string, input: Readonly<{ 
     if (JSON.stringify(draw.terms) !== JSON.stringify(input.shown)) throw ErrorRegistry.createError('APPROVAL_STALE');
     await withScopeAudit(c, audit => { drawStartPermit(audit, draw); });
   } catch (error) { throw queryFailure(error); }
+}
+/** The limit's decision the job started on; null = its worker's calls ask a person. */
+export type StandingJobStart = StandingDecision | null;
+/** The limit a job started inside, for its worker's tools. An unreadable record is null: the worker's calls then ask, as for any job. */
+export async function loadConfiguredStandingStart(root: string, run: Pick<RunSnapshot, 'identity' | 'authority'>, options: ConfigLoadOptions): Promise<StandingJobStart> {
+  if (!run.authority?.approval) return null;
+  try {
+    const c = await loadConfiguredScopeContext(root, run.identity.scopeId, options, 'read'), approvals = openReadOnlyApprovalStore(await c.path(), c.config.storage.sqlite);
+    try { return standingStartOf(approvals.store, await openLocalIntegrityAuthority(c.layout, c.config.approvals.keyFile), run); } finally { approvals.close(); }
+  } catch { return null; }
 }
 async function status(c: Context, scopeId: string): Promise<StartPermitStatus | null> {
   authorizeApproval(c.document, 'inspect', scopeId, 'standing-permit', c.principal);

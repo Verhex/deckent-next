@@ -1,8 +1,8 @@
 import { APPROVAL_ASSURANCE, AuditError, auditEventVersion, STANDING_PERMIT_ACTOR, aiExecutionGap, encodeCommandProjection, evaluatePolicy, isAiPrincipal, resolveTaskWorkClass, separationOfDutiesViolation, standingApprovalPrefix,
-  type AuditEvent, type Policy, type StandingDecision, type VerifiedPrincipal, type WorkClassRegistry } from '#domain/index.js';
-import { ErrorRegistry, hasGlobWildcard, sha256, t, type KnownSecretSnapshot, type Locale } from '#platform/index.js';
+  standingDecision, type AuditEvent, type Policy, type RunSnapshot, type StandingDecision, type VerifiedPrincipal, type WorkClassRegistry } from '#domain/index.js';
+import { ErrorRegistry, hasGlobWildcard, sha256, t, type IntegrityAuthority, type KnownSecretSnapshot, type Locale } from '#platform/index.js';
 import type { AuditApplication } from '#engine/core/audit/index.js';
-import { minimumApprovalAssurance, type StandingStart } from '#engine/core/approval/index.js';
+import { minimumApprovalAssurance, verifyApproval, type ApprovalStore, type StandingStart } from '#engine/core/approval/index.js';
 import { cardPathLimits, pathFitsCard } from '#engine/core/permit-card/index.js';
 import { AUTONOMY_RULE, autonomyRuleDigest } from '#engine/core/delivery-summary/index.js';
 import type { StandingStarts, StandingStartRequest } from '#engine/core/run-approval/index.js';
@@ -181,6 +181,11 @@ export function fitStartPermit(permit: StartPermit, job: Pick<StandingStartReque
   const refused = policyRefusal(job.policy, permit, { ...permit.grantedBy, assurance: 'os-user', scopeIds: [permit.scopeId] });
   if (refused) return refused;
   return separationOfDutiesViolation(job.policy, { scopeId: permit.scopeId, requester: { issuer: job.principal.issuer, subject: job.principal.subject }, decider: { issuer: permit.grantedBy.issuer, subject: permit.grantedBy.subject } }) === null ? null : 'second-person';
+}
+/** The verified decision of the limit this job started inside; null = a person answered its card, or no card was needed. */
+export function standingStartOf(approvals: Pick<ApprovalStore, 'load'>, integrity: IntegrityAuthority, run: Pick<RunSnapshot, 'identity' | 'authority'>): StandingDecision | null {
+  const id = run.authority?.approval?.approvalId, record = id ? approvals.load(run.identity.scopeId, id) : null;
+  return record && standingDecision(verifyApproval(record, integrity).decision);
 }
 /** The one owner of standing start permits: the Run admission asks it, and never reads a permit itself. */
 export class StartPermits implements StandingStarts {

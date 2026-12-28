@@ -1390,6 +1390,8 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   kapsamıyorsa kart nedenini yazar. Aynı anda gönderilen iki öneri birbirini sonuçlanmamış iş olarak görebilir; o zaman biri sorulur. Sınır, iş teslim izni
   (bu maddenin yanındaki) açıkken `--delivery` ile çizilmedikçe hiçbir teslimi kapsamaz ve o iznin yaptığından fazlasını asla teslim edemez; teslim yalnız terminaliniz açıkken olur. Böyle başlayan
   iş, sınırınızın izniyle, kimseye sorulmadan diye kaydedilir; asla sizin onayınız olarak yazılmaz. İş, çalışması kaydedildiğinde sayılır.
+  Böyle bir işin içindeki soruları kimse yanıtlamaz. İşçinin size sorulacak komutu ya da düzenlemesi hemen reddedilir, kart açılmaz; işçi sürdürür ve yapamadığını bildirir. Gizli yönerge taşıyan
+  içeriği işçi görmez. Kendi kartıyla başlattığınız iş eskisi gibi sorar; kartla yeniden başlattığınız parça da öyle.
   Böyle bir işin hiçbir parçası başlamadan servis yeniden başlarsa iş kendiliğinden ilerlemez: iptal edin ve yeniden önerilmesini isteyin. Sınırdaki işlerden biri harcanmış olur.
   `deckent permit withdraw` size gösterdiği sınırı bitirir (bu arada başka bir sınır çizildiyse hiçbir şeyi değiştirmez ve bunu söyler), ona dayanan teslimleri durdurur ve `--keep` ile yazılan bir iş dışında açık işlerinden durmalarını ister; durması istenemeyen
   iş varsa komut onu adıyla yazar ve hatayla biter. Ayarı kapatmak yalnız yeni başlatmaları durdurur: sınırı geri almaz, başlamış işlerin teslimleri ona uymayı sürdürür. İş sınıfları

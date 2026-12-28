@@ -1397,6 +1397,8 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   limit exists and does not cover the job, the card says why. Two proposals sent at the same moment can see each other as unsettled work, and then one asks. The limit covers no
   delivery unless you draw it with `--delivery` while the job delivery permit (next to this item) is on; it can never deliver more than that permit does, and only while your terminal is open. Work started
   this way is recorded as allowed by your limit with no person asked, never as approved by you. A job counts when its Run is recorded.
+  Nobody answers questions inside such a job. A worker's command or edit that would ask you is refused at once, opens no card, and the worker goes on and reports what it could not do. Content with
+  hidden instructions is withheld from it. A job you started on its own card asks as before, and so does a part you restarted on a card.
   If the service restarts before any part of such a job began, the job does not go on by itself: cancel it and have it proposed again. It has used one of the limit's jobs.
   `deckent permit withdraw` ends the limit it shows you (if another one was drawn meanwhile, it changes nothing and says so), holds the deliveries that stood on it and asks its open jobs to stop, except one named with `--keep`; if a job cannot be asked to stop the
   command names it and ends with an error. Turning the setting off stops new starts only: it does not take the limit back, and deliveries of jobs already started continue to follow it. A changed
