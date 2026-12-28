@@ -1357,10 +1357,14 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   içeride kalan yerleri yazmalıdır; dışarıdaki tek yer ya da dışarı çıkabilecek bir kalıp bütün işi sordurur. `src/ui`, `src/ui2` klasörünü kapsamaz ve
   büyük küçük harf ayrımı vardır. Teslimde parçanın gerçekten değiştirdiği dosyalar da denetlenir; adı değişen dosyanın iki adı da bakılır. Klasörler neyin
   sorulmadan başlayıp teslim edileceğini sınırlar; işçinin kendi çalışma alanında neyi okuyup değiştireceğini sınırlamaz.
-  Aynı ya da başka klasöre yedekten her dönüş ve her `deckent init identity --keep` ya da `--new`, önce verilmiş başlatma sınırlarını ve iş teslim izinlerini bitirir; yeni sürümün ilk kullanımı da eski sürümün
-  verdiklerini bitirir. Geçmişte okunabilir kalırlar, `deckent permit status` nedenini söyler ve yeni sınırı siz çizersiniz; bekleyen teslimler size sorulur. deckent bunu kaydedemezse
+  Aynı ya da başka klasöre yedekten her dönüş ve her `deckent init identity --keep` ya da `--new`, önce verilmiş başlatma sınırlarını ve iş teslim izinlerini bitirir.
+  İzni henüz bu kuruluma bağlamayan eski bir sürümün verdikleri ve klasörsüz başlatma sınırları da yeni sürümün servisi çalışmaya başlayınca geçmez olur; izinlerin biçimini koruyan yükseltme hiçbirini bitirmez. Sınırın çizildiği iş sınıflarını ya da teslim kuralını değiştirirse, buna dayananlar size sorulur. Bitenler geçmişte okunabilir kalırlar, `deckent permit status` nedenini söyler ve yeni sınırı siz çizersiniz; bekleyen teslimler size sorulur. deckent bunu kaydedemezse
   dönüş yarım ya da kimlik belirlenmemiş, kurulum da işlem başarılana dek kapalı kalır. `deckent backup restore` kullanmadan elle geri koyduğunuz defter dosyası dönüş sayılmaz: içindeki, sonradan geri aldığınız sınır
   yeniden çalışır. Aynı yola geri konan eski disk ya da sanal makine görüntüsünde de öyledir: deckent en çok yeni bir aygıt numarası görür, bu numara olağan yeniden başlatmalarda da değişir ve hiçbir izni bitirmez. Başka projelerin bağlı olduğu ve `deckent terminal attach --relocate` ile kabul ettiğiniz kopya kurulumda da öyledir. Sınırı orada `deckent permit withdraw` ile geri alın.
+  Yükseltmeden sonra eski sürümden çalışır kalan servis, yeniden başlatılana dek kendi kurallarını uygular. Yeni sürümün terminali, komutu, SDK'sı ve MCP sunucusu böyle bir servise yeni iş ve izinle teslim
+  isteği vermez; `deckent permit status` da bunu söyler. Ama eski sürümden açık kalmış terminalleri ve MCP sunucularını, serviste iş öneren sohbeti, servisin zaten yürüttüğü işleri ve denetim ile istek arasındaki
+  anda değişen servisi bu durduramaz: servisi yükseltmeden önce durdurun ya da hemen ardından `deckent runtime restart` çalıştırın ve o programları yeniden açın.
+  Böyle bir servis çalışırken kendi istediğiniz işi onaylarsanız onayınız kaydedilir ama iş başlamaz; nedenini okursunuz, yeniden başlatmadan sonra aynı isteği aynı komut kimliğiyle yeniden gönderirsiniz.
   Sistem saati geri alınırsa günlük sayı ve son gün aşılabilir; toplam iş sayısı yine tutar.
   Bir başlatmanın son politika denetiminden hemen sonra kaydedilen kısıtlama o tek işi durdurmaz; sonraki iş için geçerlidir.
   İşletim sistemi hesabınızla çalışan her program bu sınırı kullanabilir; sınır böyle bir programı diğerinden ayıramaz.

@@ -114,8 +114,8 @@ it.each([['size', /over the size limit/u], ['scope', /outside/u], ['ask-each', /
 it.each([['en', 'Used: 2 of 9 in all, 1 of 4 today, 1 of 3 open now', 'active, drawn by owner'], ['tr', 'toplam 9 işten 2, bugün 4 işten 1, şu an açık 3 işten 1', 'etkin, çizen owner']] as const)('deckent permit draw, status and withdraw: only status answers without a person at a terminal (%s)', async (lang, used, active) => {
   const root = mkdtempSync(join(tmpdir(), 'deckent-start-permit-cli-')); roots.push(root); mkdirSync(join(root, '.deckent')); writeFileSync(join(root, '.deckent', 'config.json'), '{}');
   const permit = { workClasses: ['small'], maxJobs: 9, maxJobsPerDay: 4, maxJobsAtOnce: 3, tasksPerJob: 2, folders: { matcher: 1, paths: ['src/ui', 'tests/ui'] }, timeZone: 'UTC', endsAt: 1_800_000_000_000, grantedBy: { id: 'owner', issuer: 'i', subject: 's' } };
-  let view: object = { enabled: true, status: { permit, state: 'active', started: 2, today: 1, open: ['run-7'] } }, out = '', err = '';
-  const startPermit = { status: vi.fn(async () => view), preview: vi.fn(), draw: vi.fn(), withdraw: vi.fn() };
+  let build = 'same', view: object = { enabled: true, status: { permit, state: 'active', started: 2, today: 1, open: ['run-7'] } }, out = '', err = '';
+  const startPermit = { status: vi.fn(async () => view), serviceBuild: vi.fn(async () => build), preview: vi.fn(), draw: vi.fn(), withdraw: vi.fn() };
   const run = async (tty: boolean, ...argv: string[]) => { out = ''; err = ''; return main(['permit', ...argv, '--scope', 's', '--lang', lang], { root, env: { ...homeEnv(join(root, 'home')), TERM: 'xterm-256color' }, startPermit, agentEnvironment: [], stdin: { isTTY: tty },
     stdout: { write: (value: string) => { out += value; }, isTTY: tty }, stderr: { write: (value: string) => { err += value; } } } as never); };
   const draw = ['draw', '--class', 'small', '--total', '9', '--day', '4', '--at-once', '3', '--tasks', '2', '--path', 'src/ui', '--path', 'tests/ui', '--until', '2027-01-10'];
@@ -126,6 +126,9 @@ it.each([['en', 'Used: 2 of 9 in all, 1 of 4 today, 1 of 3 open now', 'active, d
   expect(await run(false, 'status')).toBe(0); expect(out).toContain(used); expect(out).toContain(active); expect(out).toContain('- src/ui\n- tests/ui\n'); expect(await run(false, 'status', '--json')).toBe(0); expect(JSON.parse(out)).toMatchObject({ scopeId: 's', enabled: true, status: { started: 2, open: ['run-7'] } });
   for (const [state, text] of [['restored', /restored from a backup|Yedekten dönüldü/u], ['no-folders', /older version|Eski bir sürümle/u]] as const) { view = { enabled: true, status: { permit, state, started: 0, today: 0, open: [] } }; expect(await run(false, 'status')).toBe(0); expect(out).toMatch(text); expect(out).not.toContain(active); }
   view = { enabled: false, status: null }; expect(await run(false)).toBe(0); expect(out).toContain('approvals.startPermit');
+  // Another build runs, or it cannot be told which: what is written here does not bind it. A stopped service and this build's own say nothing.
+  for (const [state, may] of [['other', true], ['unknown', true], ['same', false], ['stopped', false]] as const) { build = state;
+    expect(await run(false, 'status')).toBe(0); expect(out.includes('deckent runtime restart')).toBe(may); expect(await run(false, 'status', '--json')).toBe(0); expect(JSON.parse(out)).toMatchObject({ service: { build: state, mayUseEarlierPermits: may } }); }
 });
 
 it('the setting is off unless written, versioned and bounded; the permit request carries no consent', () => {

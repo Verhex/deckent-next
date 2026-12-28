@@ -19,10 +19,10 @@ function termLines(terms: StartPermitTerms | StartPermit, locale: Locale): strin
     delivery ? t('cli.permit.draw.delivery', { target: delivery.target, classes: delivery.workClasses.join(', '), files: delivery.maxFiles, lines: delivery.maxLines, bytes: formatBytes(delivery.maxBytes, locale), reattempts: delivery.reattempts }, locale) : t('cli.permit.draw.noDelivery', {}, locale),
     ...(delivery ? [t('approval.plan.permit.sensitive', { places: sensitivePlaces(locale) }, locale), ...(delivery.addedPlaces ? [t('approval.plan.permit.added', { count: delivery.addedPlaces }, locale)] : [])] : [])];
 }
-function statusText(scope: string, view: Readonly<{ enabled: boolean; status: StartPermitStatus | null }>, locale: Locale): string {
-  const { status } = view; if (!status) return [...(view.enabled ? [] : [t('cli.permit.status.off', {}, locale)]), t('cli.permit.status.none', { scope }, locale)].join('\n');
+function statusText(scope: string, view: Readonly<{ enabled: boolean; status: StartPermitStatus | null }>, otherService: boolean, locale: Locale): string {
+  const { status } = view, service = otherService ? [t('cli.permit.status.otherService', {}, locale)] : []; if (!status) return [...service, ...(view.enabled ? [] : [t('cli.permit.status.off', {}, locale)]), t('cli.permit.status.none', { scope }, locale)].join('\n');
   const { permit, state } = status, who = { scope, person: permit.grantedBy.id };
-  return [...(view.enabled ? [] : [t('cli.permit.status.off', {}, locale)]), state === 'active' ? t('cli.permit.status.active', who, locale) : state === 'withdrawn' ? t('cli.permit.status.withdrawn', who, locale) : state === 'restored' ? t('cli.permit.status.restored', who, locale) : state === 'no-folders' ? t('cli.permit.status.noFolders', who, locale) : t('cli.permit.status.expired', who, locale),
+  return [...service, ...(view.enabled ? [] : [t('cli.permit.status.off', {}, locale)]), state === 'active' ? t('cli.permit.status.active', who, locale) : state === 'withdrawn' ? t('cli.permit.status.withdrawn', who, locale) : state === 'restored' ? t('cli.permit.status.restored', who, locale) : state === 'no-folders' ? t('cli.permit.status.noFolders', who, locale) : t('cli.permit.status.expired', who, locale),
     ...termLines(permit, locale), t('cli.permit.status.used', { total: status.started, totalMax: permit.maxJobs, day: status.today, dayMax: permit.maxJobsPerDay, once: status.open.length, onceMax: permit.maxJobsAtOnce }, locale),
     ...(status.open.length ? [t('cli.permit.status.open', { runs: jobs(status.open) }, locale)] : [])].join('\n');
 }
@@ -71,8 +71,8 @@ export async function startPermitCommand(argv: readonly string[], context: RunCo
   if (!scope) { if (action !== 'status') io?.print(t('cli.permit.unchanged', {}, locale)); return EXIT_CODES.error; }
   const { scopeId } = scope;
   if (action === 'status') {
-    const view = await port.status(root, scopeId, options);
-    emit({ schemaVersion: 1, scopeId, ...view }, { json, ...(context.stdout ? { stdout: context.stdout } : {}), render: () => terminalSafeText(statusText(scopeId, view, locale)) });
+    const [view, build] = await Promise.all([port.status(root, scopeId, options), port.serviceBuild(root, options)]), mayUseEarlierPermits = build === 'other' || build === 'unknown';
+    emit({ schemaVersion: 1, scopeId, ...view, service: { build, mayUseEarlierPermits } }, { json, ...(context.stdout ? { stdout: context.stdout } : {}), render: () => terminalSafeText(statusText(scopeId, view, mayUseEarlierPermits, locale)) });
     return;
   }
   const human = io!, card = async (title: string, body: readonly string[], yes: string, no: string, reviewToEnd = false) => await human.ask({ title, ...(reviewToEnd ? { reviewToEnd } : {}), body: body.map(line => terminalSafeText(line)), options: [{ id: 'yes', label: yes, role: 'yes' }, { id: 'no', label: no, role: 'no' }] }) === 'yes';

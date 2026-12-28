@@ -7,6 +7,7 @@ import { git, principals, TARGET } from '../support/delivery-queue-fixture.js';
 import { BEAT, CARD, closeJobs, job, SCOPE, stateModelEvidence, until } from '../support/work-permit-job.js';
 
 // A part built on another part of its job (owner 2026-12-26): the permit, the card and the delivery read one change, the one that really moves the branch. Same fixture as work-permit-terminal-e2e.
+vi.mock('#platform/index.js', async original => (await import('../support/service-build.js')).withServiceBuild(original as () => Promise<object>));
 vi.mock('#adapters/index.js', async original => (await import('../support/container-coding-worker.js')).withContainerCodingWorker(original as () => Promise<object>));
 beforeAll(stateModelEvidence); afterEach(closeJobs, 60_000);
 

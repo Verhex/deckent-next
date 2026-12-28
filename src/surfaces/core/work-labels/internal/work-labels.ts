@@ -1,7 +1,7 @@
 import { directoryPermissionCard } from '#surfaces/core/cli-human/index.js';
 import { permitBehindText, permitCarriesText, permitHeldText, permitLeftText } from '#surfaces/core/effect-confirmation/index.js';
 import { cardSummaryLabels, queueWindowLabels } from './queue-labels.js';
-import { t, type Locale } from '#platform/index.js';
+import { matchRuntimeBuild, t, type Locale } from '#platform/index.js';
 import type { WorkSurfaceLabels, LedgerCardLabels } from '#surfaces/core/terminal/index.js';
 import type { PickerLabels } from '#surfaces/core/terminal-picker/index.js';
 import type { DeliveryWindowLabels } from '#surfaces/core/terminal-delivery/index.js';
@@ -259,7 +259,7 @@ function approvalWindowLabels(locale: Locale): WorkSurfaceLabels['approvalWindow
 /** A terminal from a compiled build talking to a service from another (or an unknown, older) build. Source runs never warn. */
 export function runtimeBuildSkew(own: { readonly sourceTreeSha256: string } | null, service: { readonly sourceTreeSha256: string } | null):
   { readonly service: string | null; readonly terminal: string } | null {
-  if (!own || service?.sourceTreeSha256 === own.sourceTreeSha256) return null;
+  if (!own || matchRuntimeBuild(own, service) === 'same') return null;
   return { service: service ? service.sourceTreeSha256.slice(0, 12) : null, terminal: own.sourceTreeSha256.slice(0, 12) };
 }
 
