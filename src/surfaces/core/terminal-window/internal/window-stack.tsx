@@ -14,7 +14,7 @@ export const WINDOW_PRIORITY = Object.freeze({ window: 0, approval: 100 } as con
 
 type Layer = Readonly<{ id: string; priority: number; sequence: number; decision?: boolean; card?: boolean }>;
 type Stack = Readonly<{ register: (id: string, priority: number, foreground: boolean, readOnly?: boolean, decision?: boolean, card?: boolean) => () => void; top: string | null; open: number; reservedRows: number | undefined;
-  composing: boolean; composerWindows: boolean; accepts: (id: string | null) => boolean; focusTop: () => boolean;
+  composing: boolean; composerWindows: boolean; accepts: (id: string | null) => boolean; focusTop: () => boolean; focusInput: () => void;
   /** The top layer's priority (null: no window); approval-priority layers in opening order (one shown at a time, "1/3"). */
   topPriority: number | null; decisions: readonly string[]; decisionReserve: DecisionReserve | undefined;
   /** The window that takes answers and holds the keyboard now; it is drawn alone in the window area. */ answering: string | null;
@@ -54,6 +54,7 @@ export function WindowStackProvider({ children, reservedRows, decisionReserve, c
     // A new automatic card never inherits the previous window's focus. A foreground picker/card takes it immediately, and so does a decision
     // (approval priority, TERMINAL-SABIT-DUZEN slice 2, owner 2026-10-18): it arms before its keys count, so no Ctrl+O is needed to answer it.
     if (composerDefault && topWindowLayer(currentLayers.current) === layer) { const takes = foreground || priority >= WINDOW_PRIORITY.approval; focus.current = takes; setWindowFocused(takes); }
+    if (!composerDefault) { focus.current = true; setWindowFocused(true); } // a new window takes the keyboard again after `focusInput`
     setLayers(currentLayers.current);
     return () => {
       const wasTop = topWindowLayer(currentLayers.current) === layer;
@@ -68,9 +69,9 @@ export function WindowStackProvider({ children, reservedRows, decisionReserve, c
   const decisions = useMemo(() => layers.filter(layer => layer.priority >= WINDOW_PRIORITY.approval).sort((a, b) => a.sequence - b.sequence).map(layer => layer.id), [layers]);
   useInput(() => { afterDecision.current = false; }, { isActive: composerDefault });
   useInput((input, key) => {
-    if (!composerDefault || !key.ctrl || key.meta || input !== 'o' || currentLayers.current.length === 0) return;
+    if (!key.ctrl || key.meta || input !== 'o' || currentLayers.current.length === 0) return;
     focus.current = !focus.current; setWindowFocused(focus.current);
-  }, { isActive: composerDefault });
+  }, { isActive: composerDefault || !windowFocused });
   const accepts = useCallback((id: string | null) => {
     const owner = topWindowLayer(currentLayers.current)?.id ?? null;
     return id === null ? owner === null || !focus.current : owner === id && focus.current;
@@ -80,12 +81,14 @@ export function WindowStackProvider({ children, reservedRows, decisionReserve, c
     if (!composerDefault || currentLayers.current.length === 0) return false;
     focus.current = true; setWindowFocused(true); return true;
   }, [composerDefault]);
+  /** The keyboard goes to the input and the window stays open, also where windows normally keep it; Ctrl+O comes back. Never a decision. */
+  const focusInput = useCallback(() => { focus.current = false; setWindowFocused(false); }, []);
   const composing = top === null || !windowFocused;
   const topPriority = topLayer?.priority ?? null;
   const answering = topLayer !== null && !composing && (topLayer.priority >= WINDOW_PRIORITY.approval || topLayer.decision === true) ? topLayer.id : null;
   const deciding = topLayer !== null && !composing && (topLayer.priority >= WINDOW_PRIORITY.approval || topLayer.card === true);
-  const value = useMemo<Stack>(() => ({ register, top, open: layers.length, reservedRows, composing, composerWindows: composerDefault, accepts, focusTop, topPriority, decisions, decisionReserve, answering, deciding }),
-    [register, top, layers.length, reservedRows, composing, composerDefault, accepts, focusTop, topPriority, decisions, decisionReserve, answering, deciding]);
+  const value = useMemo<Stack>(() => ({ register, top, open: layers.length, reservedRows, composing, composerWindows: composerDefault, accepts, focusTop, focusInput, topPriority, decisions, decisionReserve, answering, deciding }),
+    [register, top, layers.length, reservedRows, composing, composerDefault, accepts, focusTop, focusInput, topPriority, decisions, decisionReserve, answering, deciding]);
   return <WindowStackContext.Provider value={value}>{children}</WindowStackContext.Provider>;
 }
 
@@ -137,11 +140,11 @@ export function BesideWindows({ children }: { readonly children: ReactNode }) {
 }
 
 /** One input owner: the composer listens when no window exists or the person has returned focus to it. */
-export function useFocusOwner(): Readonly<{ idle: boolean; top: string | null; composing: boolean; composerWindows: boolean; inputAllowed: () => boolean; focusTop: () => boolean;
+export function useFocusOwner(): Readonly<{ idle: boolean; top: string | null; composing: boolean; composerWindows: boolean; inputAllowed: () => boolean; focusTop: () => boolean; focusInput: () => void;
   topPriority: number | null }> {
   const stack = useContext(WindowStackContext);
   return { idle: !stack || stack.open === 0, top: stack?.top ?? null, composing: stack?.composing ?? true, composerWindows: stack?.composerWindows ?? false,
-    inputAllowed: () => stack?.accepts(null) ?? true, focusTop: () => stack?.focusTop() ?? false, topPriority: stack?.topPriority ?? null };
+    inputAllowed: () => stack?.accepts(null) ?? true, focusTop: () => stack?.focusTop() ?? false, focusInput: () => { stack?.focusInput(); }, topPriority: stack?.topPriority ?? null };
 }
 
 /** A decision's place in the queue: decisions wait one at a time (the one on top shows, the rest hide behind it), counted "n/total". */

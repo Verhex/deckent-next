@@ -29,6 +29,8 @@ vi.mock('#adapters/index.js', async importOriginal => {
     return actual.requestLocalRuntime(...args);
   } };
 });
+/** The question before a delivery card is recorded by the service only for a job with a permit. */
+vi.mock('#composition/core/workspace-patch/index.js', async original => ({ ...await original<typeof import('#composition/core/workspace-patch/index.js')>(), configuredRunCarriesPermit: async () => true }));
 const { createConfiguredRuntimeClient, startConfiguredRuntimeService } = await import('../../../src/index.js');
 const { configuredTargetQueueTerminal, inspectRuntimeServiceBuild } = await import('#composition/core/runtime-service/index.js');
 const { ensureConfiguredRuntimeService } = await import('#composition/core/cli/index.js');
@@ -80,6 +82,25 @@ it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket] a
       expect(launch).not.toHaveBeenCalled(); expect(mocked.versions).toEqual(skew === 32 ? [35, 35, 31] : [35]);
     }
     mocked.skew = 0;
+  } finally { await service.stop(); await service.done; }
+}, 10000);
+
+it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket] the question before a delivery card and the card itself wait out a BUSY answer; a persistent one names itself as the cause', async () => {
+  const f = await fixture(2), logged: { code: string; detail: string }[] = [], service = await startConfiguredRuntimeService(f.project, { ...observer, onQueryFailure(event) { logged.push(event); } }, { env: f.env });
+  try {
+    const queue = configuredTargetQueueTerminal(f.project, { env: f.env }, { attest: async () => true }), part = { scopeId: 's', runId: 'r', taskId: 't' };
+    const caused = (error: unknown) => (error as DeckentError).cause as DeckentError | undefined;
+    mocked.busy = 2; mocked.sent = [];
+    expect(caused(await queue.askDelivery(part, 'person').catch((error: unknown) => error))?.code).not.toBe('RUNTIME_SERVICE_BUSY');
+    expect(mocked.sent).toEqual(['challengeTargetQueue', 'challengeTargetQueue', 'challengeTargetQueue']);
+    mocked.busy = 2; mocked.sent = [];
+    expect(await queue.confirmDeliveryQueue({ schemaVersion: 1, scopeId: 's', commandId: 'c' }, async () => 'no').catch((error: unknown) => error)).not.toMatchObject({ code: 'RUNTIME_SERVICE_BUSY' });
+    expect(mocked.sent.slice(0, 3)).toEqual(['inspectTargetQueue', 'inspectTargetQueue', 'inspectTargetQueue']);
+    // The service log names why a question was not recorded: codes only.
+    expect(logged[0]).toMatchObject({ code: 'POLICY_UNAVAILABLE', detail: 'POLICY_UNAVAILABLE' });
+    mocked.busy = 100;
+    const lost = await queue.askDelivery(part, 'person').catch((error: unknown) => error);
+    expect(lost).toMatchObject({ code: 'QUEUE_ASK_NOT_RECORDED' }); expect(caused(lost)?.code).toBe('RUNTIME_SERVICE_BUSY');
   } finally { await service.stop(); await service.done; }
 }, 10000);
 

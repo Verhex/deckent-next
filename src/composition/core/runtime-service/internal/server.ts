@@ -14,7 +14,7 @@ import { detectServiceManager, SERVICE_MANAGER_QUERY_BOUNDS } from '#platform/in
 import { setTimeout as wait } from 'node:timers/promises';
 import { ErrorRegistry, setupInitStep, reportQueryError, getConfigKnownSecrets, resolveLocale, type DeckentError, inspectProductFile, ManagedFileError, readRunningBuild, productResourcePath, prepareProductCompanionPath, prepareProductDirectory, type ConfigLoadOptions, type TrustedClock, assertNoUninstallHold, assertNotRetired } from '#platform/index.js';
 import { prepareConfiguredCancellationRuntime, prepareConfiguredReconciliationRuntime, prepareConfiguredModelCancellationRuntime, type ConfiguredReconciliationRuntimeObserver, type ConfiguredCancellationRuntimeObserver, type ConfiguredModelCancellationRuntimeObserver } from '#composition/core/runtime/index.js';
-import { queryFailure } from '#composition/core/query-errors/index.js';
+import { errorCauseCodes, queryFailure } from '#composition/core/query-errors/index.js';
 import { releaseSettledModelSlots } from '#composition/core/model-invocation/index.js';
 import { loadConfiguredInstallationIdentity, loadConfiguredProjectIdentity, personWitness, registerConfiguredScopesAtStart, withScopeAudit } from '#composition/core/scoped-request/index.js';
 import { startApprovedRunProposal, sweepConfiguredAttemptCustody, sweepConfiguredRunBases } from '#composition/core/runs/index.js';
@@ -162,6 +162,12 @@ async function startUnderCustody(projectRoot: string, observer: ConfiguredRuntim
   });
   const subscriptions = createSurfaceSubscriptions(projectRoot, config, options, controller.signal);
   const reportFailure = (failure: DeckentError) => reportQueryError(failure, async () => getConfigKnownSecrets(await loadComposedConfig(projectRoot, { ...options, heal: false })), observer.onQueryFailure);
+  /* A person's delivery card that did not open says only that its question was not recorded; the log names why, in codes. Left out: the terminals' own
+   * repeated look (`waiting`), and a missing work target, which is an answer: the client then records the question itself. */
+  const reportLostAsk = async ({ operation, input }: Readonly<{ operation: string; input?: unknown }>, error: unknown, failure: DeckentError) => {
+    if (operation !== 'challengeTargetQueue' || (input as { ask?: unknown } | null)?.ask === 'waiting' || ['QUERY_UNEXPECTED_FAILURE', 'QUEUE_WORK_TARGET_REQUIRED'].includes(failure.code)) return;
+    await observer.onQueryFailure?.({ code: failure.code, diagnosticId: randomUUID(), detail: errorCauseCodes(error) });
+  };
   /* A refused start after a person's yes is a job that did not move on: the same log line as any other, with its reason. */
   const reportStart = async (request: Parameters<typeof startApprovedRunProposal>[1]['request'], failure: DeckentError) => {
     await reportFailure(failure);
@@ -217,7 +223,7 @@ async function startUnderCustody(projectRoot: string, observer: ConfiguredRuntim
           : executeConfiguredRuntimeOperation(projectRoot, admitted, selected, controller.signal), classifyRuntimeServiceOperation(request.operation));
       return { schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION, requestId: request.requestId, ok: true, result };
     } catch (error) {
-      const failure = queryFailure(error), report = reportFailure(failure).catch(() => undefined); reports.add(report); void report.then(() => reports.delete(report));
+      const failure = queryFailure(error), report = Promise.all([reportFailure(failure), reportLostAsk(request, error, failure)]).then(() => undefined, () => undefined); reports.add(report); void report.then(() => reports.delete(report));
       const params = runtimeServiceErrorParams(failure.params);
       return { schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION, requestId: request.requestId, ok: false,
         error: { code: failure.code, category: failure.category, ...(params ? { params } : {}) } };

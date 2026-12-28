@@ -1,7 +1,7 @@
 import { classifyDockerTaskEffects, openSqliteInventoryReader, localPrincipalChannel, readTerminalConfig, LocalRuntimeSocketError, prepareRuntimeSocket, querySystemdMainPid, requestLocalRuntime, streamLocalRuntime, turnLocalRuntime } from '#adapters/index.js';
 import { ErrorRegistry, isCodedError, ManagedFileError, matchRuntimeBuild, readRunningBuild, type RuntimeBuildMatch, globalConfigOptions, readGlobalFolder, assertRuntimeServiceStoppable, detectServiceManager, SERVICE_MANAGER_QUERY_BOUNDS, type ConfigLoadOptions, type ServiceManagerUnit } from '#platform/index.js';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { workRunsAgain, runtimeTargetQueueTerminal, deliveryAskClient, permitDeliveryClient, waitingDeliveriesClient, createRuntimeQueueSubmission, createRuntimeRequestTransport, createRuntimeServiceClient,
+import { workRunsAgain, runtimeTargetQueueTerminal, busyRetrying, deliveryAskClient, permitDeliveryClient, waitingDeliveriesClient, createRuntimeQueueSubmission, createRuntimeRequestTransport, createRuntimeServiceClient,
   type AuthorityWitness, type RuntimeServiceDelivery, type EffectOutcome, type RuntimeOperationQuery, type ShutdownCommand } from '#engine/index.js';
 import type { EffectCommand, EffectRecord } from '#domain/index.js';
 import { loadComposedConfig } from '#composition/core/root/index.js';
@@ -86,9 +86,10 @@ export async function configuredWorkRunsAgain(root: string, part: Readonly<{ sco
 }
 export function configuredTargetQueueTerminal(projectRoot: string, options: ConfigLoadOptions = {}, person: AuthorityWitness = { attest: async () => false }) {
   const ports = clientPorts(projectRoot, options), interactive = async () => { if (localPrincipalChannel() === 'mcp' || !await person.attest()) throw ErrorRegistry.createError('DELIVERY_INTERACTIVE_REQUIRED'); };
-  const confirm = runtimeTargetQueueTerminal(ports.attempt, interactive);
+  // A person waits for these answers, so a full service is asked again like every other request of theirs; the two watches below repeat by themselves.
+  const patient = busyRetrying(ports.readPolicy, ports.wait, ports.attempt), confirm = runtimeTargetQueueTerminal(patient, interactive);
   return { workRunsAgain: configuredWorkRunsAgain, deliveryQueue: createRuntimeQueueSubmission(ports), permitDeliveryQueue: permitDeliveryClient(ports.attempt, interactive), waitingDeliveries: waitingDeliveriesClient(ports.attempt, interactive),
-    askDelivery: deliveryAskClient({ carriesPermit: part => configuredRunCarriesPermit(projectRoot, part, options), queued: async () => Boolean((await loadComposedConfig(projectRoot, { ...options, heal: false })).execution?.workTargets?.targets[0]), interactive, direct: (part, ask) => recordDirectDeliveryAsked(projectRoot, part, options, ask), call: ports.attempt }),
+    askDelivery: deliveryAskClient({ carriesPermit: part => configuredRunCarriesPermit(projectRoot, part, options), queued: async () => Boolean((await loadComposedConfig(projectRoot, { ...options, heal: false })).execution?.workTargets?.targets[0]), interactive, direct: (part, ask) => recordDirectDeliveryAsked(projectRoot, part, options, ask), call: patient }),
     confirmDeliveryQueue: (query: Parameters<typeof confirm>[0], ask: Parameters<typeof confirm>[1]) => confirm(query, async view => {
       await interactive(); const said = await ask(view); if (said === 'yes' || said === 'no') await interactive(); return said;
     }) };

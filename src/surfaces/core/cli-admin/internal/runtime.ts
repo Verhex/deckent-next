@@ -212,7 +212,8 @@ export async function runtimeCommand(argv: readonly string[], context: AdminComm
   if (!context.startRuntimeService || !context.signal) throw ErrorRegistry.createError('RUNTIME_SERVICE_TRANSPORT');
   const host = await context.startRuntimeService(root, {
     onQueryFailure: async event => { output({ schemaVersion: 1, event: 'query-failed', ...event },
-      () => `${t('error.QUERY_UNEXPECTED_FAILURE', { errorClass: 'Error', diagnosticId: event.diagnosticId }, locale)}: ${event.detail}`, 'error'); },
+      () => event.code === 'QUERY_UNEXPECTED_FAILURE' ? `${t('error.QUERY_UNEXPECTED_FAILURE', { errorClass: 'Error', diagnosticId: event.diagnosticId }, locale)}: ${event.detail}`
+        : `${event.code} (${event.diagnosticId}): ${event.detail}`, 'error'); },
     onRunProgression: async (query, result) => {
       if (result.attempted || result.run.tasks.every(task => ['accepted', 'failed', 'cancelled'].includes(task.phase))) {
         output({ schemaVersion: 1, event: 'run-progression', query, result },

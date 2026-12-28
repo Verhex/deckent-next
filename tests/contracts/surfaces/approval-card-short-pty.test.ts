@@ -18,7 +18,7 @@ async function openCard(rows: number, scopes = false, inline = false, queued = 0
   for (let index = 1; index <= queued; index++) { await pause(150); await session.type(`mesaj-${index}\r`); }
   if (hold) { await vi.waitFor(() => expect(screen()).toContain('mesaj-1'), { timeout: 20_000, interval: 100 }); await pause(500); expect(screen()).not.toContain('Hayır (n)'); await writeFile(hold, ''); } // the card comes only now, however slow the machine is
   await session.waitFor('Hayır (n)'); await pause(780);
-  return { ...session, screen };
+  return { ...session, screen, /** What stands after the answer was seen: the program may end now. */ seen: async () => { if (hold) await writeFile(`${hold}.seen`, ''); } };
 }
 
 /** The card's body rows as the terminal shows them now: everything between its title row and its counter row. */
@@ -54,20 +54,22 @@ it.skipIf(process.platform === 'win32').concurrent.each([[18, false, false, 0], 
     expect(seen.flatMap(row => /\bline \d+\./u.exec(row)?.[0] ?? [])).toEqual(Array.from({ length: 20 }, (_, index) => `line ${index + 1}.`));
     expect(card.text()).not.toContain('CLOSED');
     await card.type('y');
-    if (queued) await vi.waitFor(() => { expect(card.screen()).not.toContain('Onay gerekiyor'); expect(card.screen()).toContain('mesaj-1'); }, { timeout: 2000, interval: 50 }); // the queue is back, nothing was lost
+    // The queue is back, nothing was lost. The program ends only after this was seen: when it ended 2.5 s after the answer, it could draw the queue and
+    // be gone while this process was still replaying another case's screen (CI runs 52211028513 and 52239070780).
+    if (queued) { await vi.waitFor(() => { const now = card.screen(); expect(now).not.toContain('Onay gerekiyor'); expect(now).toContain('mesaj-1'); }, { timeout: 20_000, interval: 100 }); await card.seen(); }
     await card.waitFor('CLOSED allow');
   } finally { await card.close(); }
 }, 90_000);
 
-it.skipIf(process.platform === 'win32').concurrent('12 rows: one readable line is not a card; it says how tall the window must be, no key says "too quick", and n and Esc answer', async () => {
-  for (const [key, end] of [['n', 'deny'], ['\u001b', 'deny']] as const) {
+it.skipIf(process.platform === 'win32').concurrent('12 rows: one readable line is not a card; it says how tall the window must be, no key says "too quick", and n and Esc record no answer either', async () => {
+  for (const no of ['n', '\u001b']) {
     const card = await openCard(12);
     try {
       const said = () => card.screen().replace(/[│\s]+/gu, ' ');
-      expect(said()).toContain('Pencereyi en az 13 satır yapın; Hayır (n) ve Esc reddeder.');
+      expect(said()).toContain('Pencereyi en az 13 satır yapın; o zamana kadar hiçbir tuş yanıt sayılmaz.');
       for (const yes of ['y', '\u001b[A', '\r']) { await card.type(yes); await pause(780); expect(said()).not.toContain(QUICK); expect(said()).toContain('en az 13 satır'); }
+      await card.type(no); await pause(780); expect(said()).toContain('en az 13 satır');
       expect(card.text()).not.toContain('CLOSED');
-      await card.type(key); await card.waitFor(`CLOSED ${end}`);
     } finally { await card.close(); }
   }
 }, 90_000);

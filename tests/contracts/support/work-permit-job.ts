@@ -52,7 +52,7 @@ export async function job(paths: readonly string[], leaseMs = 2000, /** These pa
   expect((await proposeRun(f.project, proposal, f.options)).proposal.status).toBe('accepted');
   const notes: unknown[] = [], client = configuredTargetQueueTerminal(f.project, f.options).deliveryQueue;
   const start = async () => {
-    const service = await startConfiguredRuntimeService(f.project, { onPage() {}, onError() {}, onRunProgressionError(query, error) { notes.push([query?.runId, error.code]); }, onQueryFailure(event) { notes.push(event.code); } }, { env });
+    const service = await startConfiguredRuntimeService(f.project, { onPage() {}, onError() {}, onRunProgressionError(query, error) { notes.push([query?.runId, error.code]); }, onQueryFailure(event) { notes.push(`${event.code}: ${event.detail}`); } }, { env });
     const stop = async () => { await service.stop(); await service.done; }; cleanup.push(stop); return stop;
   };
   /** Every part accepted, then a new service: its first scan makes the tickets of all parts at once, whatever the lease is. */
@@ -70,9 +70,9 @@ export async function job(paths: readonly string[], leaseMs = 2000, /** These pa
   });
   const audit = async (kind: string) => { const { path: ledger, store } = await openConfiguredAttemptStore(f.project, f.options); store.close(); const db = new DatabaseSync(ledger, { readOnly: true });
     try { return db.prepare('SELECT record FROM audit_events WHERE kind=? ORDER BY sequence').all(kind).map(row => (JSON.parse(String(row.record)).event as { subject: object }).subject); } finally { db.close(); } };
-  const terminal = async (beat: number, ...setting: ['off'?] | ['on', /** Time to answer a card, in ms. */ `${number}`]) => { const pty = livePty([process.execPath, resolve('tests/fixtures/permit-terminal-application.mjs'), String(beat), ...setting as string[]], f.project, env); cleanup.push(pty.close); await pty.shows('READY'); return pty; };
+  const terminal = async (beat: number, ...setting: ['off'?] | ['on', /** Time to answer a card, in ms. */ `${number}`]) => { const pty = livePty([process.execPath, resolve('tests/fixtures/permit-terminal-application.mjs'), String(beat), ...setting as string[]], f.project, env, notes); cleanup.push(pty.close); await pty.shows('READY'); return pty; };
   /** The built command on the person's own terminal. */
-  const command = (...argv: string[]) => { const pty = livePty([process.execPath, resolve('dist/composition/core/cli/internal/entry.js'), ...argv, '--lang', 'en'], f.project, { ...env, TERM: 'xterm-256color' }); cleanup.push(pty.close); return pty; };
+  const command = (...argv: string[]) => { const pty = livePty([process.execPath, resolve('dist/composition/core/cli/internal/entry.js'), ...argv, '--lang', 'en'], f.project, { ...env, TERM: 'xterm-256color' }, notes); cleanup.push(pty.close); return pty; };
   const files = async () => String(await git(f.target, 'ls-tree', '--name-only', TARGET)).split('\n'), ready = (taskId: string) => until(tickets, rows => rows.some(row => row.identity.taskId === taskId && row.state === 'awaiting-confirmation'), `${taskId} waits`, notes);
   /** The part's ticket that waits on the branch as it is now; one prepared before the branch moved, or a taken-back one, is not it. */
   const standing = async (taskId: string) => { const found = await until(async () => { const tip = String(await git(f.target, 'rev-parse', TARGET)); return (await tickets()).find(row => row.identity.taskId === taskId && row.state === 'awaiting-confirmation' && row.basis?.effective === tip) ?? null; }, row => row !== null, `${taskId} waits on the branch as it is`, notes); return found!; };

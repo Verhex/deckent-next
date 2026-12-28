@@ -82,6 +82,8 @@ for step in steps:
         with open(os.open(path + '.next', os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), 'w') as handle: handle.write(text)
         os.replace(path + '.next', path)
     read_for(0.5)
+    # A mark is a screen the test replays: a frame still being written (synchronized output, ?2026h without its ?2026l) is read to its end first.
+    while out.rfind(b'\x1b[?2026h') > out.rfind(b'\x1b[?2026l') and time.time() < deadline and read_for(0.05): pass
     marks.append(len(out.decode('utf8', 'replace')))
     # One write per key: an escape sequence (an arrow) stays whole, so the terminal reads it as one key (T3 L4 windows).
     # An Alt+key (ESC + one character) is one write, as a terminal sends it; split, a busy view may flush the ESC alone before the key arrives.
@@ -547,7 +549,10 @@ describe.skipIf(process.platform !== 'linux')('T2 surfaces together in a real ps
     const run = await inPty(f.projectRoot, { ...f.env, DECKENT_LANGUAGE: language }, ['terminal', 'workline', '--scope', 'scope'], [
       // SW-1: /help and /status open information windows; Esc closes each and leaves one framed system summary line before the next step
       // (waited on its text alone: the raw bytes carry colour codes between the label and the text).
-      ['deckent workline', '/help\r'], [words.help, '\u001b'], [words.helpSummary, '/status\r'], [words.status, '\u001b'], [words.statusSummary, 'go\r'],
+      // The /status step waits for the window's own chips: "deckent is running" is also the command's description in the /help list, so on a slow
+      // host that text matched at once and the Esc cancelled /status before its window opened (CI run 52233868899).
+      // The first screen is read once its status row names the mode, which on a slow host comes after the opening line.
+      [words.careful, '/help\r'], [words.help, '\u001b'], [words.helpSummary, '/status\r'], ['[✓ ', '\u001b', 'fresh'], [words.statusSummary, 'go\r'],
       // TERMINAL-SABIT-DUZEN slice 2: the card takes the keyboard by itself; its keys show (and count) once it is armed, then n declines.
       [words.window, ''], [words.armed, 'n', 'next'], ['Mode turn done.', '/exit\r']], 100);
     expect(run.timeout, run.output).toBeUndefined();

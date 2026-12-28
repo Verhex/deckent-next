@@ -5,7 +5,7 @@ import { Client } from '@modelcontextprotocol/client';
 import { InMemoryTransport } from '@modelcontextprotocol/server';
 import { afterEach, expect, it, vi } from 'vitest';
 import * as adapters from '#adapters/index.js';
-import { queryFailure } from '#composition/core/query-errors/index.js';
+import { errorCauseCodes, queryFailure } from '#composition/core/query-errors/index.js';
 import { startConfiguredRuntimeService } from '#composition/core/runtime-service/index.js';
 import { deliveryAskClient, RUNTIME_SERVICE_SCHEMA_VERSION, runtimeServiceErrorParams, WORK_PERMIT_HOLD_REASONS } from '#engine/index.js';
 import { clearConfigCache, ConfigValidationError, ErrorRegistry, loadConfig, resolveGlobalConfigPaths } from '#platform/index.js';
@@ -90,4 +90,5 @@ it('the work permit\'s failures carry defined reasons only: no place the person 
   const ask = deliveryAskClient({ carriesPermit: async () => true, interactive: async () => {}, direct: async () => null, call: async () => { throw new Error('/home/ayse/acme/ledger.sqlite is full'); } });
   const lost = await ask({ scopeId: 's', runId: 'r', taskId: 't' }, 'person').then(() => undefined, (error: unknown) => error) as InstanceType<typeof ConfigValidationError>;
   expect(lost).toMatchObject({ code: 'QUEUE_ASK_NOT_RECORDED' }); expect(runtimeServiceErrorParams(lost.params)).toBeUndefined(); expect(ErrorRegistry.describe(lost, 'tr')!.message).not.toMatch(PRIVATE);
+  expect(errorCauseCodes(lost)).toBe('QUEUE_ASK_NOT_RECORDED < Error'); // what the log and a failed journey may name
 });

@@ -200,6 +200,8 @@ interface WindowProps {
   /** B7 F6: `{total}`, `{rows}`: said in place of the body when at most one of its rows fits (a short terminal), naming the height the card
    * needs and what still works. `null`: a card whose step waits for no answer (its rows may tell an outcome): they always show, one at a time if need be. */
   readonly cramped?: string | null | undefined;
+  /** Said in place of a card that does not fit at all, when its keys do not do what the usual line says. */
+  readonly resizeText?: string | undefined;
   /** `{from}`, `{to}`, `{total}`: shown when the body does not fit. */
   readonly position: string;
   readonly priority?: number;
@@ -234,7 +236,7 @@ interface WindowProps {
  * that scrolls by keyboard, a key-hint row, widths measured in display cells. It owns input only while it is the top layer.
  */
 export function Window({ title, status = [], body = [], footer, footerRows = 0, hints, notice, consent, selection, navigationOnly, nonCommit, answers = (input, key) => !nonCommit?.(input, key) && (key.return || decisionKey(input, key) === 'yes'), scrollHint: suppliedHint, position, priority = WINDOW_PRIORITY.window, onInput, onClose, reveal, interactive = true, maxColumns, readOnly: readOnlyGiven, decision = !!onInput && !readOnlyGiven, cramped, briefHints,
-  onFocusChange, onPaste, inputRevision, burstText = false, copyOptions = [] }: WindowProps) {
+  onFocusChange, onPaste, inputRevision, burstText = false, copyOptions = [], resizeText }: WindowProps) {
   personAsked(); // every terminal card and list is this Window: whatever was selected for it is closed before these rows are visible
   const palette = useWorklinePalette(), glyphs = useRenderGlyphs(), size = useTerminalSize();
   const columns = Math.min(size.columns || FALLBACK_COLUMNS, maxColumns ?? Number.MAX_SAFE_INTEGER), terminalRows = size.rows || FALLBACK_ROWS;
@@ -489,7 +491,7 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
   // A decision waiting behind the shown one draws nothing (its layer and keys stay registered); the shown one says "1/3".
   // So does any other window beside one that takes answers: that one is drawn alone (window-stack.tsx useAnsweringWindow).
   if (queue.hidden || (answering !== null && answering !== id)) return null;
-  if (resize) return <Text {...palette.warning}>{crampedText ?? consent?.resize ?? armLabels.resize ?? '↕ Esc'}</Text>;
+  if (resize) return <Text {...palette.warning}>{crampedText ?? consent?.resize ?? resizeText ?? armLabels.resize ?? '↕ Esc'}</Text>;
   const statusWords = copied ?? plainText(status), counted = queue.total > 1 ? `${queue.position}/${queue.total} ${statusWords}`.trim() : statusWords;
   const statusText = truncateEnd(counted, Math.max(0, Math.floor(width / 2)), glyphs.ellipsis);
   const titleRoom = Math.max(1, width - (statusText ? cells(statusText) + 1 : 0));
