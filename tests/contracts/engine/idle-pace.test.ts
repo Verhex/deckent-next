@@ -64,3 +64,10 @@ it('the queue loop reads its re-attempt work list once a lease although nothing 
     preparation: async () => { throw new Error('no-preparation'); }, captureProcess: async () => null, isMcp: () => false, record: async () => {}, reattempts: async () => { at.push(0); return []; } } as never).run(signal, wait, async error => { throw error; }), 10_000);
   expect(scans).toEqual([0, 3000, 6000, 9000]);
 });
+
+it('a timed step nearer than one interval ends the first sleep too; a failed pass keeps the interval', async () => {
+  // The next timed step is at every multiple of 10 s, the interval is 3 s: the pass at 8 s is followed by one at 10 s, not 11 s.
+  const start = Date.now(); vi.useFakeTimers({ now: start }); const due = () => 10_000 - (Date.now() - start) % 10_000;
+  expect(await passes(() => ({ mark: 'a', open: () => false }), async (at, wait, signal) => { while (!signal.aborted) { at.push(0); await wait(3000, signal, false, due()); } }, 12_000)).toEqual([0, 3000, 8000, 10_000]);
+  expect(await passes(() => ({ mark: 'a', open: () => false }), async (at, wait, signal) => { while (!signal.aborted) { at.push(0); await wait(3000, signal, true, 0); } }, 6000)).toEqual([0, 3000, 6000]);
+});

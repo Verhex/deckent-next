@@ -24,7 +24,8 @@ export function createPacedWait(activity: () => ServiceActivity | null, sleep: (
   return async (milliseconds, signal, pending = false, dueInMs = Infinity) => {
     const limit = Math.min(maxIdleMs, dueInMs);
     for (let waited = 0; ; ) {
-      const step = waited === 0 ? milliseconds : Math.min(milliseconds, limit - waited);
+      // A loop that is not done (a failed pass among them) keeps its interval, so a step that stays due cannot spin.
+      const step = waited === 0 ? pending ? milliseconds : Math.min(milliseconds, dueInMs) : Math.min(milliseconds, limit - waited);
       await sleep(step, signal);
       waited += step;
       const { mark, quiet } = look();
