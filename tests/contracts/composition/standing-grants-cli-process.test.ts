@@ -215,7 +215,7 @@ describe.skipIf(process.platform === 'win32')('deckent policy grants / revoke (G
       if (!flags.length) await replace('all', targets);
       const session = openPtySession([...command, ...flags, '--lang', 'en'], f.project, { ...personEnv({ ...process.env, ...f.env }), TERM: 'xterm', PTY_ROWS: '24', PTY_COLUMNS: '80' });
       try { await session.type(early); await session.waitFor(asked); await session.type(answer); expect.soft(await session.closed).toBe(1); } finally { await session.close(); }
-      expect.soft(session.text()).toContain('Removal was not confirmed'); expect.soft(session.flat()).toContain('(keys pressed before this were not counted)');
+      expect.soft(session.text()).toContain('Removal was not confirmed'); expect.soft(session.flat()).toContain('(earlier keys not counted)');
       expect.soft(session.text().split('Enter for the next page').length - 1).toBe(flags.length);
       await writeFile(path, bytes);
     }

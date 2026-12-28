@@ -67,7 +67,7 @@ describe('an answer counts only from the question on', () => {
     let written = ''; output.on('data', chunk => { written += String(chunk); });
     return { input, output, raw, text: () => written, asked: (count = 1) => vi.waitFor(() => { expect(written.split('y/N: ').length - 1).toBe(count); }, { timeout: 3_000, interval: 5 }),
       ask: (control: object = {}) => askQueueConfirmation(card('adopt'), 'en', input, output, { timeoutMs: 5_000, ...control }) }; };
-  const NOTE = '(keys pressed before this were not counted)';
+  const NOTE = '(earlier keys not counted)';
 
   it('keys waiting before the card are neither a yes nor a no nor the start of the answer, and the question says they were not counted', async () => {
     const f = terminal(); f.input.write('y'); const first = f.ask(); await f.asked(); f.input.write('\r'); expect(await first).toBe('closed');

@@ -82,7 +82,7 @@ describe.skipIf(process.platform !== 'linux')('delivery/adoption verified human 
         await session.waitFor('y/N:'); await session.type(answer); await session.closed;
         const line = session.text().split(/\r?\n/u).find(value => value.startsWith('{"response":'));
         expect(JSON.parse(line!).response).toMatchObject(code ? { ok: false, error: { code } } : { ok: true }); if (code) expect(await f.refs()).toBe(before);
-        expect(session.flat()).toContain('(keys pressed before this were not counted) y/N:'); expect(session.text()).toMatch(/[; ]icanon[\s\S]*[; \n]echo /u);
+        expect(session.flat()).toContain('(earlier keys not counted) y/N:'); expect(session.text()).toMatch(/[; ]icanon[\s\S]*[; \n]echo /u);
       } finally { await session.close(); }
     }
   });
