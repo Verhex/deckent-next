@@ -69,7 +69,7 @@ export function useWorkSurface({ panel, state, ledger, labels, push, errorText, 
     approvalWatch.current = approvalWatchStep(EMPTY_APPROVAL_WATCH, { items: pending, nextAfter: null }, Date.now()).state;
     if (work) setApprovalStatus(approvalNotice(work!, pending.length, truncated)); onPending?.(pending, !truncated);
   }, [work, onPending]);
-  const observeRuns = useCallback(() => { const snapshot = panel.controller.snapshot(); if (panel.presentation(snapshot)?.kind === 'runs-window') panel.choose(snapshot.picker?.pickerHandle, 'refresh'); }, [panel]);
+  const observeRuns = useCallback(() => { const open = panel.presentation(panel.controller.snapshot()); if (open?.kind === 'runs-window') open.feed.renew(); }, [panel]);
   const observeWorkers = useCallback((entries: readonly WorkLedgerEntry[]) => { setWorkers(entries.filter((entry): entry is WorkLedgerWorkerEntry => entry.kind === 'worker')); }, []);
   // Without push snapshots: one bounded approval page per tick, never faster than APPROVAL_NOTIFY_MIN_MS.
   const connected = pushLive ?? Boolean(ledger?.followEvents);

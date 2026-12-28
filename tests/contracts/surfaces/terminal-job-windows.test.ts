@@ -324,7 +324,8 @@ describe('SW-2 job windows', () => {
     const view = await open(command, { ...base, listWorkers: async () => { await gate.promise; return base.listWorkers(); } });
     await until(() => view.stdout.frame.includes('Loading…'), 'window before the read');
     view.stdin.write(ESC); await until(() => !view.stdout.frame.includes('Loading…'), 'left');
-    gate.resolve(); await settle(60);
+    // Ending the command while it reads is a cancel: no window was read, so no summary line; the input goes on.
+    gate.resolve(); await settle(60); expect(captured.entries).toEqual([]); view.stdin.write('next'); await until(() => view.stdout.frame.includes('> next'), 'input');
     expect(view.stdout.frame).not.toContain('Loading…'); expect(view.stdout.frame).not.toContain('Task 1');
   });
   it.each(['en', 'tr'] as const)('%s: run picker opens sections with human titles and muted short IDs', async locale => {

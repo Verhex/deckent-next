@@ -488,3 +488,15 @@ it('a key pressed on a row that is being refreshed opens nothing; the row says i
   await press(h, 'r', 120); expect(h.stdout.frame).not.toContain('Resume run'); expect(control).not.toHaveBeenCalled();
   again.resolve(); await until(() => !h.stdout.frame.includes('refreshing…') && h.stdout.frame.includes(EN.runControl!.keyResume), 'read again');
 });
+
+it('changes that come faster than the Runs are read keep neither the rows nor their keys away', async () => {
+  let pass = 0; const feeds: { read(): readonly { actions: readonly string[] }[]; renew(): void }[] = []; let answer: (choice: string | null) => void = () => undefined, value: unknown, usable = 0;
+  const panel = { controller: { snapshot: () => ({ picker: { pickerHandle: 'p' } }) }, presentation: () => value, choose: (_handle: string, choice: string) => { answer(choice); return true; },
+    pick: (_execution: unknown, next: { feed: (typeof feeds)[number] }) => new Promise<string | null>(resolve => { value = next; feeds.push(next.feed); answer = resolve; }) };
+  const ledger = { ...ports(vi.fn()), listRunIds: async () => [RUNNING, HELD], inspectRun: async (id: string) => { if (id === RUNNING) pass++; await settle(60); return runs[id]!; } } as unknown as WorklineLedgerPorts;
+  const done = runRunsControl(panel as never, { signal: new AbortController().signal } as never, ledger, EN, String, () => undefined);
+  await until(() => feeds.length === 1, 'window');
+  for (let beat = 0; beat < 80; beat++) { feeds.at(-1)!.renew(); await settle(10); if (feeds.at(-1)!.read()[0]!.actions.includes('hold')) usable++; }
+  expect(pass).toBeGreaterThan(1); expect(usable).toBeGreaterThan(20); // about half of the beats
+  answer(null); await done;
+});
