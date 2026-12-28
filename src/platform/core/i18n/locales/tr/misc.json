@@ -644,6 +644,7 @@
   "config.select.preview": "Değişiklik önizlemesi",
   "config.select.previewHint": "Enter onayla · Esc vazgeç",
   "config.select.unavailable": "Seçenek kaynağına ulaşılamıyor",
+  "config.select.reading": "Seçenekler okunuyor…",
   "config.select.empty": "Kullanılabilir seçenek yok",
   "config.select.partial": "Süre sınırından önce bulunan {count} seçenek gösteriliyor; başka bir değer için config set {key} <json> kullanın.",
   "config.select.partialNone": "Süre sınırından önce bir şey bulunamadı; değer için config set {key} <json> kullanın.",

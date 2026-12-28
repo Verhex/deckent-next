@@ -553,6 +553,8 @@
   "run.sessionCapacity.proposalNextStep": "Yer açıldıktan sonra öneriyi yeniden deneyin.",
   "run.sessionCapacity.approvalNextStep": "Kart hâlâ geçerliyse aynı kartı yeniden cevaplayın; süresi dolduysa yeniden önerin.",
   "run.control.refreshing": "yenileniyor…",
+  "run.control.damaged": "kayıt bozuk; Enter ne yapabileceğinizi gösterir",
+  "run.record.damaged": "kayıt bozuk",
   "run.control.noActionInState": "{run} işinin durumu: {state}. İşlem gönderilmedi.",
   "run.control.reservationResume": "Devam etmek için `deckent run resume --scope {sh_scope} --id {sh_run}` komutunu çalıştırın.",
   "run.exitEvidence.wait": "İşçinin kesilme ve onay bilgileri {deadline} tarihine kadar bekleniyor.",

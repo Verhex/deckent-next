@@ -4,6 +4,7 @@ import { cliMode, matchIdPrefix, renderInputSchema } from '#surfaces/core/cli-hu
 import { randomUUID } from 'node:crypto';
 import { deliveryVerificationGraph, projectInputSchema } from '#engine/index.js';
 import { ErrorRegistry, EXIT_CODES, emit, loadConfig, shortId, t, type ConfigLoadOptions, type ExitCode, type Locale, type ProductLayout } from '#platform/index.js';
+import { runReadError } from '#surfaces/core/recovery-text/index.js';
 import { runLifecycleCommandSchema, runAdmissionSchema, runDeliveryAdmissionSchema, runReservationCommandSchema, type RunAdmission, type RunDeliveryAdmission, type RunView, type RunReservationCommand, type WorkerAdmissionWarning } from '#engine/index.js';
 import { resolve } from 'node:path';
 import { readGraphInput } from './graph-input.js';
@@ -213,11 +214,13 @@ async function inspectRunAction(values: ReadonlyMap<string, string>, json: boole
   let runId = typed ? await resolveRunId(context, scope.scopeId, typed) : undefined;
   if (!runId) {
     if (!io) throw usage('--id');
-    const picked = await pickRun(io, scope.scopeId, (await readScopeRunPage(context, scope.scopeId, REGISTRY.list.runsShown)).runs, t('cli.run.inspect.pick', { scope: scope.scopeId }, locale));
+    const page = await readScopeRunPage(context, scope.scopeId, REGISTRY.list.runsShown);
+    const picked = await pickRun(io, scope.scopeId, page.runs, t('cli.run.inspect.pick', { scope: scope.scopeId }, locale), page.damaged);
     if (!picked) return;
     runId = picked.runId;
   }
-  const result = await context.inspectRun(context.root ?? process.cwd(), { schemaVersion: 1, scopeId: scope.scopeId, runId }, { env: context.env ?? process.env });
+  const result = await context.inspectRun(context.root ?? process.cwd(), { schemaVersion: 1, scopeId: scope.scopeId, runId }, { env: context.env ?? process.env })
+    .catch((error: unknown) => { throw runReadError(error, runId); });
   if (!result.run) {
     // B4 F6: the plan card showed this id before it was approved; the Run exists only after that card is answered.
     const card = typed && context.listApprovals ? await waitingPlanCard(context.listApprovals, context.root ?? process.cwd(), { env: context.env ?? process.env }, scope.scopeId, typed).catch(() => null) : null;

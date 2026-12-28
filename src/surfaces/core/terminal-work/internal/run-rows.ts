@@ -19,7 +19,7 @@ export const useFeedReady = <T>(feed: RowFeed<T> | undefined): boolean => useSyn
  * command) ends the reads; a failed read ends the command with its error, as a read before the window does.
  */
 export async function pickRunRow<T>(panel: WorklinePanel, execution: LocalExecution, ledger: WorklineLedgerPorts, ids: readonly string[], rows: Readonly<{
-  pending: (runId: string) => T; row: (runId: string, run: ObservedRun | null) => T | Promise<T>;
+  pending: (runId: string) => T; row: (runId: string, run: ObservedRun | null, damaged: boolean) => T | Promise<T>;
   /** A row this window read while it was still the open one; a row that was still being made when the window left is dropped. */
   read?: (runId: string, run: ObservedRun | null, row: T) => void;
   /** The row while its Run is known to have changed and is not read again yet. */ stale?: (row: T) => T;
@@ -59,8 +59,8 @@ export async function pickRunRow<T>(panel: WorklinePanel, execution: LocalExecut
       for (const runId of stale) { // A Run that changed again while it was read is at the end once more, still marked.
         if (!active) return;
         stale.delete(runId); told.delete(runId); alone.add(runId);
-        current = runId; await readRunViewParts(ledger, [runId], () => active && !execution.signal.aborted, async part => {
-          const run = part.get(runId) ?? null, row = await rows.row(runId, run);
+        current = runId; await readRunViewParts(ledger, [runId], () => active && !execution.signal.aborted, async (part, damaged) => {
+          const run = part.get(runId) ?? null, row = await rows.row(runId, run, damaged.has(runId));
           if (!active) return;
           const kept = keep(runId, run, row); ready = true; draw(new Map([[runId, kept]])); current = null;
         }, undefined, new Set([runId]));
@@ -84,10 +84,10 @@ export async function pickRunRow<T>(panel: WorklinePanel, execution: LocalExecut
     for (const [runId, run] of [...seen]) if (run && run.state.kind !== 'terminal' && !now.has(runId)) renew(runId);
   };
   const opened: Parameters<WorklinePanel['pick']>[1] = window({ subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; }, read: () => shown, ready: () => ready, renew, compare }), picked = panel.pick(execution, opened, choices);
-  const reads = readRunViewParts(ledger, order, () => active && !execution.signal.aborted, async part => {
+  const reads = readRunViewParts(ledger, order, () => active && !execution.signal.aborted, async (part, damaged) => {
     const made = new Map<string, T>(), done: (() => void)[] = [];
     for (const [runId, run] of part) {
-      const row = await rows.row(runId, run);
+      const row = await rows.row(runId, run, damaged.has(runId));
       if (!active) return;
       done.push(() => { if (alone.has(runId)) return; // its own later read is the one to show
         made.set(runId, keep(runId, run, row)); });

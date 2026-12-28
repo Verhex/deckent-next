@@ -1,5 +1,5 @@
-import { restartWaitText } from '#surfaces/core/recovery-text/index.js';
-import { ErrorRegistry, HOST_LIMITS_REGISTRY, isCodedError, getConfigKnownSecrets, loadConfig, type KnownSecretSnapshot, mapBounded, t, type ConfigLoadOptions, type Locale } from '#platform/index.js';
+import { isDamagedRun, restartWaitText } from '#surfaces/core/recovery-text/index.js';
+import { ErrorRegistry, HOST_LIMITS_REGISTRY, isCodedError, getConfigKnownSecrets, loadConfig, type KnownSecretSnapshot, mapBounded, shellWord, t, type ConfigLoadOptions, type Locale } from '#platform/index.js';
 import { askCliCard, displayId, listRunIds, matchIdPrefix, orderPendingFirst, requireIdPrefix, resolveCommandScope, scopeLister, scopeNotice, untitledWorkName,
   heldPoolId, runStatusKey, type CliCardRequest, type ScopeResolution } from '#surfaces/core/cli-human/index.js';
 import { runQuerySchema, type RunView } from '#engine/index.js';
@@ -40,7 +40,9 @@ export function runStateWord(run: RunView, locale: Locale): string {
     running: () => t('terminal.jobs.state.running', {}, locale), parked: () => t('terminal.jobs.state.parked', {}, locale),
     completed: () => t('terminal.jobs.state.completed', {}, locale), incomplete: () => t('terminal.jobs.state.incomplete', {}, locale),
     failed: () => t('terminal.jobs.state.failed', {}, locale), cancelled: () => t('terminal.jobs.state.cancelled', {}, locale) };
-  if (runStatusKey(run) === 'pool-held') return t('terminal.jobs.state.pool-held', { pool: heldPoolId(run) ?? '' }, locale); // BeUser DR3-02: one status mapping
+  const key = runStatusKey(run);
+  if (key === 'outcome-unknown') return t('terminal.jobs.state.outcome-unknown', {}, locale);
+  if (key === 'pool-held') return t('terminal.jobs.state.pool-held', { pool: heldPoolId(run) ?? '' }, locale); // BeUser DR3-02: one status mapping
   const state = states[run.state.kind === 'terminal' ? run.state.outcome : run.state.kind]();
   if (run.state.kind !== 'parked') return state;
   const reasons: Readonly<Record<typeof run.state.reason, () => string>> = {
@@ -101,13 +103,18 @@ export const scopeLine = (scope: ScopeResolution, locale: Locale): string[] => s
  * The scope's Runs as the terminal's `/runs` window reads them: the same id query (`listRunIds`), each Run read through the same inspect application,
  * then waiting Runs first and newest first (the id query is newest first). One query for both surfaces; a Run that is gone is skipped.
  */
-export async function readScopeRuns(context: RunCommandContext, scopeId: string, observed?: RunObserver, answerTaskId?: string): Promise<readonly RunView[]> {
-  return (await readScopeRunPage(context, scopeId, Infinity, observed, answerTaskId)).runs;
+export async function readScopeRuns(context: RunCommandContext, scopeId: string, observed?: RunObserver, answerTaskId?: string) {
+  return readScopeRunPage(context, scopeId, Infinity, observed, answerTaskId);
 }
 type RunObserver = (data: Awaited<ReturnType<NonNullable<RunCommandContext['inspectRun']>>>) => void;
+/** `--json` prints each Run's whole inspection. The recorded read of finished Runs leaves the cost report out, so a JSON list does not use it. */
+export function wholeRunReads(context: RunCommandContext, json: boolean): RunCommandContext {
+  if (!json) return context;
+  const whole = { ...context }; delete whole.readDeliveryRuns; return whole;
+}
 /** The first `limit` Runs of that order. Only these are inspected (each inspection is a full authorized read); `ids` names every Run of the scope found. */
 export async function readScopeRunPage(context: RunCommandContext, scopeId: string, limit: number, observed?: RunObserver,
-  answerTaskId?: string): Promise<Readonly<{ runs: readonly RunView[]; ids: readonly string[] }>> {
+  answerTaskId?: string): Promise<Readonly<{ runs: readonly RunView[]; ids: readonly string[]; /** Runs met on the way whose own record cannot be read; the others are listed. */ damaged: readonly string[] }>> {
   if (!context.inspectRun) throw ErrorRegistry.createError('INVENTORY_UNAVAILABLE');
   const root = context.root ?? process.cwd(), options = { env: context.env ?? process.env }, repaired = context.repairedRunControlBinding, bound = context.inspectRunControl;
   // After an entry repair the list and each Run are read only under the repaired binding (owner decision on the picker), each Run checked
@@ -119,25 +126,39 @@ export async function readScopeRunPage(context: RunCommandContext, scopeId: stri
     return data;
   };
   const ids = repaired === undefined ? await listRunIds(context, root, scopeId, options) : await context.inspectSurfaceRunIds!(root, scopeId, options, repaired);
-  const order = new Map(ids.map((id, index) => [id, index])), gone = new Set<string>(), views: RunView[] = [];
+  const order = new Map(ids.map((id, index) => [id, index])), gone = new Set<string>(), damaged = new Set<string>(), views: RunView[] = [];
   // Without the waiting ids the order is known only once every Run is read.
   const some = limit < ids.length && !!context.inspectSurfaceRunIds;
   const waiting = some ? (await context.inspectSurfaceRunIds!(root, scopeId, options, repaired, 'waiting')).filter(id => order.has(id)) : [];
   const queue = [...new Set([...waiting, ...ids])];
+  // A finished Run needs no answer only the service process has: those of a page come in one authorized read, as in the terminal's lists. The page's first
+  // Run is always asked of the service, so that a stopped one is met as before; a damaged record sends each Run to its own read.
+  const open = some && repaired === undefined && answerTaskId === undefined && context.readDeliveryRuns ? new Set(await context.inspectSurfaceRunIds!(root, scopeId, options, undefined, 'unfinished')) : null;
+  const recorded = async (part: readonly string[]): Promise<ReadonlyMap<string, RunView>> => {
+    const finished = open ? part.slice(1).filter(id => !open.has(id)) : [];
+    const read = finished.length ? await context.readDeliveryRuns!(root, scopeId, finished, options).catch((error: unknown) => { if (!isDamagedRun(error)) throw error; return []; }) : [];
+    return new Map(read.filter(run => run.state.kind === 'terminal').map(run => [run.runId, run]));
+  };
   while (queue.length && (!some || views.length < limit)) {
     const part = queue.splice(0, some ? limit - views.length : queue.length);
-    const read = await mapBounded(part, HOST_LIMITS_REGISTRY.observationConcurrency, async id => {
-      const data = await inspect(root, runQuerySchema.parse({ schemaVersion: 1, scopeId, runId: id }), options, answerTaskId);
+    const known = await recorded(part), read = await mapBounded(part, HOST_LIMITS_REGISTRY.observationConcurrency, async id => {
+      if (known.has(id)) return known.get(id)!;
+      const data = await inspect(root, runQuerySchema.parse({ schemaVersion: 1, scopeId, runId: id }), options, answerTaskId).catch((error: unknown) => { if (!isDamagedRun(error)) throw error; damaged.add(id); return null; });
+      if (!data) return null;
       observed?.(data);
       return data.run;
     });
     read.forEach((view, index) => { if (view) views.push(view); else gone.add(part[index]!); });
   }
-  return { runs: orderPendingFirst(views, { pending: runWaits, time: view => -(order.get(view.runId) ?? 0) }).slice(0, limit), ids: ids.filter(id => !gone.has(id)) };
+  return { runs: orderPendingFirst(views, { pending: runWaits, time: view => -(order.get(view.runId) ?? 0) }).slice(0, limit), ids: ids.filter(id => !gone.has(id) || damaged.has(id)), damaged: ids.filter(id => damaged.has(id)) };
 }
 
 /** The id a person sees: git-like short form of an opaque id, long enough to tell it from the others listed; any other id unchanged. */
 export const shownId = (id: string, among: readonly string[] = []): string => displayId(id, among);
+
+/** One line for each Run left out of a list because its own record is damaged, with the command that says what can be done. */
+export const damagedRunLines = (damaged: readonly string[], ids: readonly string[], scopeId: string, locale: Locale): string[] => damaged.map(run => t('cli.run.list.damaged',
+  { run: shownId(run, ids), command: `deckent run inspect --scope ${shellWord(scopeId)} --id ${shellWord(run)}` }, locale));
 
 /** One Run row in a person's words: short id, state, accepted tasks, title. */
 export function runRowLabel(run: RunView, ids: readonly string[], locale: Locale): string {
@@ -146,7 +167,9 @@ export function runRowLabel(run: RunView, ids: readonly string[], locale: Locale
 }
 
 /** The person picks one of the given Runs on a card (waiting first, newest first); null when there is none or the person cancels. */
-export async function pickRun(io: RunHumanIo, scopeId: string, runs: readonly RunView[], title: string): Promise<RunView | null> {
+export async function pickRun(io: RunHumanIo, scopeId: string, runs: readonly RunView[], title: string, damaged: readonly string[] = []): Promise<RunView | null> {
+  for (const line of damagedRunLines(damaged, [...runs.map(run => run.runId), ...damaged], scopeId, io.locale)) io.print(line);
+  if (!runs.length && damaged.length) return null;
   if (!runs.length) { io.print(t('cli.run.list.empty', { scope: scopeId }, io.locale)); return null; }
   const ids = runs.map(run => run.runId);
   // The first Run (waiting first, then newest) is preselected: Enter takes it, ↑↓ move; nothing is changed by a pick itself.

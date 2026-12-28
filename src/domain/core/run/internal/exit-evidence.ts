@@ -5,4 +5,10 @@ export interface ExitEvidenceTask {
 }
 /** Both pending decisions and closed tasks can require reconciliation in the target system. Pure: the CLI cold path may load it. */
 export const taskExitEvidenceDeadline = (task: ExitEvidenceTask) => task.decision?.exitEvidenceDeadline ?? task.unreconciledExitDeadline;
+/** A cancelled Run whose worker is proven gone and its slot freed, with only the outcome unknown: nothing runs any more, a person decides. Pure display
+ * rule over a Run view; the recorded state stays `running`. The service's idle check asks the ledger the same question (`ledgerActivity`). */
+export const runAwaitsOutcomeDecision = (run: { readonly state?: { readonly kind: string } | undefined; readonly cancellationRequested?: boolean | undefined;
+  readonly tasks?: readonly { readonly phase?: string | undefined; readonly custodyDisposition?: string | undefined }[] | undefined }): boolean =>
+  run.state?.kind === 'running' && run.cancellationRequested === true && !!run.tasks?.some(task => task.custodyDisposition === 'released')
+  && run.tasks.every(task => task.phase === 'reconciling' ? task.custodyDisposition === 'released' : ['accepted', 'failed', 'cancelled', 'skipped'].includes(task.phase ?? ''));
 export const runAwaitsExitReconciliation = (run: { readonly tasks: readonly ExitEvidenceTask[] }) => run.tasks.some(task => taskExitEvidenceDeadline(task) !== undefined);
