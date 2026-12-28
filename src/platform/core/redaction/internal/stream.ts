@@ -70,3 +70,38 @@ export function finishRecordStream(state: RecordStreamState, known: KnownSecretS
   prepare: (text: string) => string = identity): string {
   return previewRecordStream(state, known, prepare);
 }
+/** One word that ends a sentence. No credential of the table continues after such an end, except the kinds excluded here: an assignment's
+ * value, a URL's user part and a JWT; a value after a header (`Bearer x.`) is held together with its header, so it is not one word. */
+const SENTENCE_END = /^(?!.*(?:=|:\/\/|eyJ))\S*[.!?:;,…]["'’”»)\]*_`]*$/u;
+/** The held end of a sentence that a tool step is about to follow; null while it may still be the start of a credential (a known value's
+ * prefix, a header, a word without sentence punctuation), which keeps its context across the tool (Astra 3030). The caller drops the state
+ * when it writes the text, and feeds the field's next text through `resumeRecordStream`, so nothing continues the released word. */
+export function breakRecordStream(state: RecordStreamState, known: KnownSecretSnapshot = EMPTY_KNOWN_SECRETS,
+  prepare: (text: string) => string = identity, stableEnd?: (text: string) => number): string | null {
+  if (state.withheld) return null;
+  if (!state.held) return '';
+  if (!SENTENCE_END.test(state.held)) return null;
+  const next = feedRecordStream(state, '\n\n', known, prepare, stableEnd), text = next.text + next.state.held;
+  return next.state.withheld || next.state.held.trim() || !text.endsWith('\n\n') ? null : text.slice(0, -2);
+}
+/** The field's next text after `breakRecordStream` released `word`: it starts a new paragraph. A path right after a colon could make the word
+ * a URL's scheme (`https:` then `//user:value@`), so the word is repeated and its user part is masked as in one piece. */
+export function resumeRecordStream(word: string, next: string): string {
+  if (word.endsWith(':') && next.startsWith('/')) return `\n\n${word}${next}`;
+  return /^[^\S\n]*\n/u.test(next) ? next : `\n\n${next.trimStart()}`;
+}
+/** One shown text field of a turn that tool steps interrupt. `text()` is the retained raw text; what is emitted is its record projection. */
+export function recordTextField(known: KnownSecretSnapshot, emit: (text: string) => void) {
+  let state = EMPTY_RECORD_STREAM, text = '', released = '';
+  return Object.freeze({
+    text: () => text,
+    push(part: string) {
+      if (!part) return;
+      const next = released ? resumeRecordStream(released, part) : part, fed = feedRecordStream(state, next, known);
+      released = ''; text += next; state = fed.state; emit(fed.text);
+    },
+    /** A tool is about to start: the sentence before it is written whole. */
+    settle() { const tail = breakRecordStream(state, known); if (tail) { state = EMPTY_RECORD_STREAM; released = tail; emit(tail); } },
+    finish() { emit(finishRecordStream(state, known)); },
+  });
+}

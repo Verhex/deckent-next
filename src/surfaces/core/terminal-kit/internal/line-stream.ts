@@ -1,5 +1,5 @@
 import { toolGuidance } from './tool-line.js';
-import { terminalLineEnd, terminalSafeText, EMPTY_RECORD_STREAM, feedRecordStream, finishRecordStream, type KnownSecretSnapshot } from '#platform/index.js';
+import { terminalLineEnd, terminalSafeText, breakRecordStream, resumeRecordStream, EMPTY_RECORD_STREAM, feedRecordStream, finishRecordStream, type KnownSecretSnapshot } from '#platform/index.js';
 import type { AgentChatMessage, TurnDelta } from './turn-stream.js';
 
 type Sink = { write(text: string): unknown };
@@ -35,8 +35,19 @@ export type LineTurnIo = Readonly<{ out: Sink; err: Sink; cancel: () => void;
 export async function streamLineTurn(stream: AsyncIterable<TurnDelta>, io: LineTurnIo): Promise<LineTurnOutcome> {
   const appended: AgentChatMessage[] = [];
   let record = EMPTY_RECORD_STREAM;
-  let compacted: readonly AgentChatMessage[] | null = null, finish: Finish | null = null, answer = '', held = '', lastChar = '\n', approvalRefused = false;
-  const write = (text: string) => { if (text.length === 0) return; io.out.write(text); lastChar = text.at(-1)!; };
+  let compacted: readonly AgentChatMessage[] | null = null, finish: Finish | null = null, answer = '', held = '', lastChar = '\n', released = '', ended = false, approvalRefused = false;
+  const write = (value: string) => {
+    // The line a tool note ended early is not ended a second time by the answer's own newline.
+    const text = ended && value.startsWith('\n') ? value.slice(1) : value; if (value.length) ended = false;
+    if (text.length === 0) return; io.out.write(text); lastChar = text.at(-1)!;
+  };
+  /** A note follows a finished line: the sentence before it is written whole, unless its tail may still become a secret. */
+  const settle = () => {
+    const tail = breakRecordStream(record, io.knownSecrets, terminalSafeText, terminalLineEnd); if (tail === null) return;
+    record = EMPTY_RECORD_STREAM; released = tail || released; feed(tail);
+    if (held) { write(io.project(held, 'prose')); held = ''; }
+    if (lastChar !== '\n') { write('\n'); ended = true; }
+  };
   const note = (line: string) => { io.err.write(`${io.project(line, 'exact').replace(/\s+/gu, ' ').trim()}\n`); };
   const feed = (text: string) => {
     // Only complete visible lines are written; an open OSC holds its line (it shows nothing until BEL, ST or the next ESC anyway).
@@ -47,18 +58,19 @@ export async function streamLineTurn(stream: AsyncIterable<TurnDelta>, io: LineT
   for await (const delta of stream) {
     if (delta.kind === 'text') {
       answer += delta.text;
-      const next = feedRecordStream(record, delta.text, io.knownSecrets, terminalSafeText, terminalLineEnd);
+      const text = released && delta.text ? resumeRecordStream(released, delta.text) : delta.text; if (delta.text) released = '';
+      const next = feedRecordStream(record, text, io.knownSecrets, terminalSafeText, terminalLineEnd);
       record = next.state; feed(next.text);
     }
     else if (delta.kind === 'message') appended.push(delta.message);
     else if (delta.kind === 'compacted') { compacted = delta.messages; appended.length = 0; }
     else if (delta.kind === 'tool' && delta.phase === 'finished') {
-      const last = appended.at(-1);
+      settle(); const last = appended.at(-1);
       const hint = last?.role === 'tool' && last.toolCallId === delta.callId && last.name === delta.name ? toolGuidance(last.name, last.content) : null;
       note(hint ? `${io.toolLine(delta)} · ${hint}` : io.toolLine(delta));
     } else if (delta.kind === 'approval' && delta.phase === 'requested' && !approvalRefused) {
       approvalRefused = true;
-      note(io.approvalLine(delta.summary));
+      settle(); note(io.approvalLine(delta.summary));
       io.cancel();
     } else if (delta.kind === 'done') {
       finish = delta.finish;

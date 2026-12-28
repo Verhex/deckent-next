@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { workerRedactForRecord, workerSnapshotKnownSecrets } from '#adapters/core/native-connection/index.js';
-import { EMPTY_RECORD_STREAM, feedRecordStream, finishRecordStream, previewRecordStream, RECORD_STREAM_LOOKBACK,
-  redactForRecord, redactForDecision, snapshotKnownSecrets, terminalSafeText } from '#platform/index.js';
+import { breakRecordStream, EMPTY_RECORD_STREAM, feedRecordStream, finishRecordStream, previewRecordStream, RECORD_STREAM_LOOKBACK,
+  redactForRecord, redactForDecision, resumeRecordStream, snapshotKnownSecrets, terminalLineEnd, terminalSafeText } from '#platform/index.js';
 
 const VALUE = 'w12-Fictitious.Q7x8Y9z0', MULTILINE = 'w12-first-line\nsecond-line-012345';
 const known = snapshotKnownSecrets([{ name: 'W12', value: VALUE }, { name: 'MULTILINE', value: MULTILINE }]);
@@ -76,5 +76,25 @@ describe('bounded record stream boundary', () => {
       expect(first.text + last.text + finishRecordStream(last.state, crlfKnown, terminalSafeText)).toBe('‹secret:CRLF›');
     }
     for (let cut = 0; cut <= withEscape.length; cut++) expect(stream([withEscape.slice(0, cut), withEscape.slice(cut)], known, terminalSafeText)).toBe('‹secret:W12›\n');
+  });
+  it('N1 2026-12-28: a tool break releases a finished sentence end, never the start of a credential', () => {
+    const held = (text: string, prepare?: (value: string) => string) => feedRecordStream(EMPTY_RECORD_STREAM, text, known, prepare).state;
+    for (const end of ['edeceğim.', 'bakalım:', '`known-limits.md`.', '**önemli.**']) expect(breakRecordStream(held(`kontrol ${end}`), known)).toBe(end);
+    expect(breakRecordStream(held('done sk-w12Fictional0123456789.'), known)).toBe('[REDACTED].');
+    for (const text of ['AK', 's', 'sk-w12', 'kontrol', 'Bearer', 'Bearer w12.', 'password =', 'TOKEN=w12.', 'eyJabc.', 'https://user:', VALUE.slice(0, 5), VALUE.slice(0, 15), 'w12-first-line']) {
+      expect(breakRecordStream(held(`see ${text}`), known), text).toBeNull();
+    }
+    expect(breakRecordStream(held('x.\u001b]0;open.', terminalSafeText), known, terminalSafeText, terminalLineEnd)).toBeNull();
+    expect(breakRecordStream(EMPTY_RECORD_STREAM, known)).toBe('');
+  });
+  it.each(['sk-w12Fictional0123456789', 'Bearer w12.Fictional0123456789', 'API_KEY = w12.Fictional0123456789', 'Bearer\nw12Fictional0123456789',
+    'https://user:w12.Fictional0123456789@example.invalid/p', 'AKIAABCDEFGHIJKLMNOP', 'eyJfictional.payload.signature', VALUE])('N1 2026-12-28: a tool break at any point of a credential shows none of it: %s', text => {
+    const input = `before ${text} after\n`;
+    for (let cut = 0; cut <= input.length; cut++) {
+      const first = feedRecordStream(EMPTY_RECORD_STREAM, input.slice(0, cut), known), tail = breakRecordStream(first.state, known);
+      const rest = feedRecordStream(tail ? EMPTY_RECORD_STREAM : first.state, tail && cut < input.length ? resumeRecordStream(tail, input.slice(cut)) : input.slice(cut), known);
+      const shown = first.text + (tail ?? '') + rest.text + finishRecordStream(rest.state, known);
+      for (const fragment of ['Fict', '0123456789', 'ABCDE', 'fictional', 'payload', 'signature', 'Q7x8']) expect(shown, String(cut)).not.toContain(fragment);
+    }
   });
 });

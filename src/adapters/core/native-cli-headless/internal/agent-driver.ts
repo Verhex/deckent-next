@@ -5,7 +5,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { headlessEgressReasons, nativeCallObservation, type ModelInvocationDeltaSink, type ModelInvocationNativeResult, type NativeCallObservation } from '#domain/index.js';
 import { modelInvocationProfileDigest, createModelInvocationResponseEvidence, type ModelInvocationNativePort } from '#engine/index.js';
 import { CODEX_TOOL_ITEM_RESERVATION, proposalHolds, type SameTurnPlanningCall, type SameTurnPlanningPort, type SameTurnPlanningPin, type SameTurnToolSessionPort, type NativeAgentToolResult, nativeQuotaRejection, nativeAgentExecutionSchema, toolSessionSchema, type ClaudeRateLimit, type NativeAgentExecution, type NativeAgentReadinessReason, type ToolSessionPort } from '#capabilities/index.js';
-import { ErrorRegistry, headlessDiagnostic, feedRecordStream, finishRecordStream, EMPTY_RECORD_STREAM, redactForRecord, combineKnownSecrets, type KnownSecretSnapshot } from '#platform/index.js';
+import { ErrorRegistry, headlessDiagnostic, finishRecordStream, recordTextField, redactForRecord, combineKnownSecrets, type KnownSecretSnapshot } from '#platform/index.js';
 import { createClaudeAgentDriver } from '#adapters/core/native-cli-claude-agent/index.js';
 import { codexAgentTurn, type CodexAgentResultLookup } from './codex-agent.js';
 import { nativeAgentLaunch } from './launch.js';
@@ -58,6 +58,7 @@ export function createNativeAgentDriver(input: Readonly<{ profile: Prepared['pro
   const lifetime = new AbortController(), calls = new Map<string, NonNullable<ReturnType<CodexAgentResultLookup>>>(), holds = proposalHolds(); // a call that outruns its stdout proposal waits for it
   let projectToolResult = (value: Awaited<ReturnType<ToolSessionPort['propose']>>) => value;
   let codex: ReturnType<typeof codexAgentTurn> | undefined;
+  let settleText = (): void => undefined; // writes the sentence the record filter still holds, right before a tool starts
   let claude: ReturnType<typeof createClaudeAgentDriver> | undefined, refusal: NativeAgentReadinessReason | null = null, refusalCheck: string | null = null, used = false, handedOver = false, unmatched = false;
   const deliveries = new WeakMap<Awaited<ReturnType<ToolSessionPort['propose']>>, () => string | undefined>();
   // A classified refusal can precede cancellation, receipt settlement or an unavailable receipt read.
@@ -74,7 +75,7 @@ export function createNativeAgentDriver(input: Readonly<{ profile: Prepared['pro
       // Until the real hand-over a call that did not run keeps why: refused by its decision, unmatched at the output's end, or cancelled.
       const held = codex ? await holds.hold(() => codex!.accepts(call), AbortSignal.any([signal, lifetime.signal])) : 'refused';
       if (held !== 'accepted') { if (held === 'refused') { refusal ??= 'NATIVE_AGENT_TOOL_SURFACE_UNEXPECTED'; lifetime.abort(); } else unmatched ||= held === 'ended'; refuse('HEADLESS_REQUEST_INVALID', { reason: 'agent-order' }); }
-      handedOver = true; const result = await input.session.propose(call, correlation, AbortSignal.any([signal, lifetime.signal]));
+      handedOver = true; settleText(); const result = await input.session.propose(call, correlation, AbortSignal.any([signal, lifetime.signal]));
       // Retain the exact facade result; JSONL item ids never stand in for Deckent call custody.
       const frozen = Object.freeze({ ...call });
       calls.set(call.id, { call: frozen, active: () => !signal.aborted && !lifetime.signal.aborted, result: projectToolResult(result), recordedError: () => input.session.recordedError?.(frozen, result),
@@ -123,11 +124,10 @@ export function createNativeAgentDriver(input: Readonly<{ profile: Prepared['pro
           // Profiles sharing a login may wait for its lock. Each owns its files before entering that wait.
           const runDir = await realpath(await mkdtemp(join(definition.stateDir, 'agent-run-')));
           const wire = planning && pin ? planningWire(planning, pin, known) : undefined;
-          let stream = EMPTY_RECORD_STREAM, text = '', responded = false;
+          const shown = recordTextField(known, part => emitDelta(onDelta, part)); let responded = false;
           const abandonPlanning = () => { if (planning?.active && pin) planning.abandon(pin, combined.aborted ? 'cancelled' : 'completion-unknown'); };
-          const delta: ModelInvocationDeltaSink = part => { if (planning?.active || part.kind !== 'text') return; text += part.text;
-            const fed = feedRecordStream(stream, part.text, known); stream = fed.state; emitDelta(onDelta, fed.text); };
-          claude = entry.agent.transport.kind === 'claude-mcp' ? createClaudeAgentDriver({ entry, port: input.session, model: prepared.model,
+          const delta: ModelInvocationDeltaSink = part => { if (!planning?.active && part.kind === 'text') shown.push(part.text); }; settleText = () => { if (!combined.aborted) shown.settle(); };
+          claude = entry.agent.transport.kind === 'claude-mcp' ? createClaudeAgentDriver({ entry, port: { session: input.session.session, propose: (...call) => { settleText(); return input.session.propose(...call); }, cancel: () => input.session.cancel(), revoke: () => input.session.revoke() }, model: prepared.model,
             cliVersion: preflight.version, runDir, outputMaxBytes: profile.limits.responseMaxBytes, ...(wire ? { planning: wire } : {}), quotaPolicy: nativeQuotaPolicy(), ...(input.onPaidUsage ? { onPaidUsage: input.onPaidUsage } : {}), ...(prepared.paidExtraUsage ? { paidExtraUsage: prepared.paidExtraUsage } : {}), onDelta: delta }) : undefined;
           const turn = codex = claude ? undefined : codexAgentTurn(prepared, preflight, port.session, id => calls.get(id), delta, known, combined, wire);
           let stopped: Refusal | null = null, dispose: (() => Promise<void>) | undefined;
@@ -203,14 +203,14 @@ export function createNativeAgentDriver(input: Readonly<{ profile: Prepared['pro
               const usage = finished.usage, inputTokens = usage['input_tokens']! + usage['cache_read_input_tokens']! + usage['cache_creation_input_tokens']!;
               const atLength = finished.stopReason !== null && 'lengthStopReasons' in headless.guards && headless.guards.lengthStopReasons.includes(finished.stopReason);
               response = { schemaVersion: 1, native: { object: 'chat.completion', model: prepared.model,
-                choices: [{ index: 0, message: { role: 'assistant', content: wire?.active ? wire.response() : text || finished.text }, finish_reason: atLength ? 'length' : 'stop' }],
+                choices: [{ index: 0, message: { role: 'assistant', content: wire?.active ? wire.response() : shown.text() || finished.text }, finish_reason: atLength ? 'length' : 'stop' }],
                 headless: { cliVersion: execution.cliVersion, flagSetDigest: execution.flagSetDigest, guard: 'passed', builtinPlugins: claude!.builtinPlugins(), ...(claude!.paidExtraUsage() ? { paidExtraUsage: claude!.paidExtraUsage() } : {}), egress: { ...evidence.egress, ...headlessEgressReasons(evidence.egress) } } },
                 usage: { prompt_tokens: inputTokens, completion_tokens: usage['output_tokens']!, total_tokens: inputTokens + usage['output_tokens']!,
                   cache_read: usage['cache_read_input_tokens']!, cache_write: usage['cache_creation_input_tokens']! } };
             } else if (ended && 'response' in ended) {
               // Only derived response fields leave the adapter; raw stdout/stderr are never persisted or displayed.
               response = wire?.active ? ended.response : { ...ended.response, native: { ...ended.response.native,
-                choices: [{ index: 0, message: { role: 'assistant', content: text }, finish_reason: 'stop' }] } };
+                choices: [{ index: 0, message: { role: 'assistant', content: shown.text() }, finish_reason: 'stop' }] } };
             } else if (ended && 'refusal' in ended) return rejectResult(ended.refusal);
             // A failed Claude result keeps its registered provider classification; the evidence stays incomplete as before.
             else return rejectResult((finished?.kind === 'failed' ? providerRefusal : null)
@@ -233,7 +233,7 @@ export function createNativeAgentDriver(input: Readonly<{ profile: Prepared['pro
             await saveReadiness();
             if (planning?.active && combined.aborted) throw ErrorRegistry.createError('BRAIN_SAME_TURN_REFUSED', { params: { reason: 'cancelled' } });
           } catch (error) { abandonPlanning(); throw error; }
-          if (!planning?.active) emitDelta(onDelta, finishRecordStream(stream, known));
+          if (!planning?.active) shown.finish();
           return response;
           } finally { const first = claude?.observedFacts().callPaidExtraUsage ?? null, observed = fresh && claude ? nativeCallObservation({ cliVersion: execution.cliVersion, builtinPlugins: claude.builtinPlugins(), paidExtraUsage: first && planning && pin ? { ...first, window: '?' } : first }, text => redactForRecord(text, known)) : null; if (observed) onObservation?.(observed); } // however this (only) send ends; the first paid fact whatever became of its notice, planning-masked as shown
         },

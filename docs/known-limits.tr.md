@@ -827,8 +827,9 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   süre dolunca düşmez ve CLI'ın kendi giriş dosyası yazmalarını saymaz. Her tur ve her işçi çalışmadan önce yeniden doğrular. *Etki:* ekrandaki
   "doğrulandı" şu an yapılmış bir kontrol değildir; sonraki tur yine tipli bir nedenle durabilir.
 - **Model metni araç satırının iki yanına bölünebilir (alpha.63, R5d; owner 2026-11-06).** Ekrandaki gizli bilgi filtresi bir metin
-  bloğunun son kelimesini tur bitene kadar tutar; cümle araç satırından sonra bitebilir. Filtrenin araçlar arasında bağlamı koruması
-  güvenlik tabanıdır (Astra 3030); bu sıralama sınırı devam eder. Alpha.64 giriş anahtarını `~` ile başlatır; böylece normal
+  bloğunun son kelimesini tutar, çünkü bir sırrın başı olabilir; bu bağlamı araçlar arasında korumak güvenlik tabanıdır (Astra 3030).
+  Beta.2.4'ten beri cümlesini bitiren kelime (`.`, `:`, `!`, `?`, `,`, `;`, `…`) araç satırından önce yazılır. Yalnız böyle bitmeyen ya da
+  hâlâ bir sırra dönüşebilecek son kelime araç satırından sonra gelebilir. Alpha.64 giriş anahtarını `~` ile başlatır; böylece normal
   bir cevabın son harfinin rastgele anahtarın ilk base64url harfiyle çakışıp maskelenmesi düzelir. Sır filtresinin bağlamı korunur.
 - **Brain planı ve işçi raporunun sizin dilinizde olması istenir, garanti edilmez (alpha.63, D4).** Brain şablonu v5 (v6 korur) ve işçi rapor talimatı
   başlıkları, görev metnini, ölçüt açıklamalarını ve rapor özetini sizin dilinizde ister; JSON anahtarları ve kimlikler değişmez. Gerçek

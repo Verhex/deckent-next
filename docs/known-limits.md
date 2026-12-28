@@ -829,8 +829,9 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   it does not age out on screen and ignores the CLI's own login-file writes. Each turn and each worker still verifies again before it runs.
   *Impact:* "verified" on screen is not a check made now; a later turn can still stop with a typed reason.
 - **Model text can split around a tool line (alpha.63, R5d; owner 2026-11-06).** The display's secret filter holds the last word of a
-  text block until the turn ends, so a sentence may finish after the tool line. Keeping the filter's context across tools is a security
-  floor (Astra 3030); this ordering limit remains. Alpha.64 starts the sign-in token with `~`, fixing ordinary answer endings
+  text block, because it may be the start of a secret; keeping that context across tools is a security floor (Astra 3030). Since beta.2.4 a
+  word that ends its sentence (`.`, `:`, `!`, `?`, `,`, `;`, `…`) is written before the tool line. Only a last word without such an end, or one
+  that may still become a secret, can follow the tool line. Alpha.64 starts the sign-in token with `~`, fixing ordinary answer endings
   masked because their last character happened to match the token's first base64url character. The secret filter keeps its context.
 - **Brain plans and worker reports in your language are requested, not guaranteed (alpha.63, D4).** Brain template v5 (v6 keeps it) and the worker report
   instruction ask for titles, task text, criterion descriptions and the report summary in your language; JSON keys and ids stay unchanged.
