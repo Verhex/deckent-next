@@ -10,7 +10,8 @@ const sources = (dir: string): string[] => readdirSync(dir, { withFileTypes: tru
   entry.isDirectory() ? sources(join(dir, entry.name)) : entry.name.endsWith('.ts') ? [join(dir, entry.name)] : []);
 const files = sources(join(ROOT, 'src')).map(path => ({ path: relative(ROOT, path).split(sep).join('/'), text: readFileSync(path, 'utf8') }));
 const sites = (needle: RegExp) => files.filter(file => needle.test(file.text)).map(file => file.path).sort();
-const TASK = 'src/composition/core/execution/internal/task.ts', BEUSER = 'src/composition/core/beuser/internal/application.ts';
+const TASK = 'src/composition/core/execution/internal/task.ts', BEUSER = 'src/composition/core/beuser/internal/application.ts',
+  CHECK = 'src/composition/core/execution/internal/worker-check.ts';
 
 it('keeps coding-tree and isolated BeUser launches behind their own admitted gates', () => {
   // A container launch happens only through DispatchApplication.execute (it claims the one dispatch fence of an attempt). Every module
@@ -48,9 +49,12 @@ it('keeps coding-tree and isolated BeUser launches behind their own admitted gat
   // A provider connection for a worker and a launch-capable supervisor are built only there (open.ts is the test/runtime assembly that never
   // launches; its supervisor is not exported from the public SDK).
   expect(sites(/\bopenNativeConnection\(\{/u)).toEqual([TASK]);
+  // worker-check.ts runs no worker: a registered check on a copy of its changes (`check`, no network or credential), behind the same scan.
+  const check = files.find(file => file.path === CHECK)!.text, scanned = check.indexOf("if (scan.status !== 'clean') return notRun(");
+  expect(check).toContain('scanWorkerTree(views,'); expect(scanned).toBeGreaterThan(-1); expect(check.indexOf('docker.check(')).toBeGreaterThan(scanned); expect(check).not.toMatch(/\.execute\(/u);
   // docker.ts is `restoreProfile` of an already-claimed recorded dispatch (reconcile/cancel/recover/release) and the removal-only probe
   // sweep entry (`sweepPreflightProbes`), never a new claim.
-  expect(sites(/new DockerSupervisor\(/u)).toEqual(['src/adapters/core/docker-supervisor/internal/docker.ts', 'src/composition/core/execution/internal/open.ts', TASK]);
+  expect(sites(/new DockerSupervisor\(/u)).toEqual(['src/adapters/core/docker-supervisor/internal/docker.ts', 'src/composition/core/execution/internal/open.ts', TASK, CHECK]);
   // REVISE 2691: the service-start probe sweep removes only and goes through the adapter's removal-only entry, never a supervisor of its own.
   expect(sites(/DockerSupervisor\.sweepPreflightProbes\(/u)).toEqual(['src/composition/core/execution/internal/preflight.ts']);
   expect(sites(/openConfiguredExecution/u)).toEqual(['src/composition/core/execution/index.ts', 'src/composition/core/execution/internal/open.ts']);

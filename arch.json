@@ -398,6 +398,8 @@
     },
     "src/composition/core/execution": {
       "dependencies": [
+        "src/engine/core/work-permit",
+        "src/domain/core/agent-tool",
         "src/engine/core/model-activation",
         "src/adapters/core/sqlite-model-activation",
         "src/adapters/core/native-cli-headless",
@@ -4694,6 +4696,7 @@
     },
     "src/engine/core/work-permit": {
       "dependencies": [
+        "src/domain/core/agent-tool",
         "src/platform/core/i18n",
         "src/platform/core/common",
         "src/engine/core/run-approval",

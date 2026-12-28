@@ -118,7 +118,7 @@ it('R4a: a customer worker edit follows its owning person\'s mode: default stand
   } finally { if (port) await adapters.withMcpPrincipal(() => port!.cancel()); await f.close(); }
 }, 30_000);
 
-async function workerFixture(ttl = 5000) {
+async function workerFixture(ttl = 5000, unattended: { refusal: string; check: null } | null = null, restarted = false) {
   const { modeRuntime, principal } = await import('../support/agent-turn-modes.js');
   // R4a: the real first-run template (v19) for the person, no injected MCP grant.
   const f = await modeRuntime({ mode: null, grants: [] });
@@ -137,7 +137,7 @@ async function workerFixture(ttl = 5000) {
   await adapters.openLocalIntegrityAuthority(context.layout, context.config.approvals.keyFile, true);
   const port = await adapters.withMcpPrincipal(() => createConfiguredNativeCliWorkerRuntime(f.project, options)!.openTools({ protocolVersion: 1,
     identity: { scopeId: 'scope', runId: 'worker-run', taskId: 'worker-task', attemptId: 'worker-attempt', generation: 1, layoutRevision: 'layout' }, workspace: attempt, argv: [] },
-  {} as adapters.NativeCliWorkerBinding, new AbortController().signal, {}));
+  {} as adapters.NativeCliWorkerBinding, new AbortController().signal, {}, null, restarted, unattended));
   const propose = (id: string, path: string, signal = new AbortController().signal) => adapters.withMcpPrincipal(() => port.propose({ id, name: 'write_file', argumentsJson: JSON.stringify({ path, content: id }) },
     { kind: 'claude-tool-use', toolUseId: id, deckentCallId: id }, signal));
   const pending = async () => {
@@ -308,6 +308,28 @@ it('K23 worker mint refuses AI, expiry, foreign subject and forged capability wh
       expect(mintAttendedWorkerDecision({ ...typed, request: { ...typed.request, origin: { ...origin, ...change } } } as never, principal, 10, true, ring, 50)).toBeNull();
   }
 });
+
+it('a job that started inside a standing limit is refused what would ask, at once and without a card, and works on; a policy refusal reads as before', async () => {
+  const f = await workerFixture(20_000, { refusal: 'nobody is asked here', check: null });
+  try {
+    const call = (id: string, name: string, args: object) => Promise.race([adapters.withMcpPrincipal(() => f.port.propose({ id, name, argumentsJson: JSON.stringify(args) },
+      { kind: 'claude-tool-use', toolUseId: id, deckentCallId: id }, new AbortController().signal)), new Promise<never>((_, reject) => setTimeout(() => reject(new Error('the call waits for a person')), 8000).unref())]);
+    const command = { command: 'node scripts/lint-docs.mjs' }, refused = await call('lint', 'run_shell', command);
+    expect(refused.outcome).toMatchObject({ status: 'error', text: expect.stringContaining('nobody is asked here') });
+    expect(f.port.recordedError?.({ id: 'lint', name: 'run_shell', argumentsJson: JSON.stringify(command) }, refused)).toBe('ordinary');
+    expect((await call('floor', 'write_file', { path: 'package.json', content: '{}' })).outcome.text).toContain('error=denied-by-policy');
+    expect(await f.client.listApprovals({ schemaVersion: 1, scopeId: 'scope', afterId: null, limit: 100 })).toEqual([]);
+    expect(f.port.terminalFailure?.()).toBeNull(); expect((await call('read', 'list_dir', { path: '.' })).outcome.status).toBe('ok');
+    expect(await adapters.withMcpPrincipal(() => f.port.cancel())).toMatchObject({ effects: 'settled', pendingCallIds: [] });
+  } finally { await adapters.withMcpPrincipal(() => f.port.cancel()); }
+}, 30_000);
+
+it('a part a person restarted asks that person again, also when its job started inside a standing limit', async () => {
+  const f = await workerFixture(20_000, { refusal: 'nobody is asked here', check: null }, true), stop = new AbortController();
+  const asked = f.propose('lint', 'asked.txt', stop.signal);
+  try { await vi.waitFor(async () => expect(await f.client.listApprovals({ schemaVersion: 1, scopeId: 'scope', afterId: null, limit: 100 })).toHaveLength(1), { timeout: 10_000 }); }
+  finally { stop.abort(); await asked.catch(() => {}); await adapters.withMcpPrincipal(() => f.port.cancel()); }
+}, 30_000);
 
 it('K24 oversized worker diff is redacted, retained owner-only, and cannot mint or allow a cut card', async () => {
   const platform = await import('#platform/index.js'), { terminalRequest } = await import('../support/approval-terminal.js');

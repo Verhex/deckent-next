@@ -1,9 +1,11 @@
-import { localPermitEpoch, localPrincipalChannel, openReadOnlyApprovalStore } from '#adapters/index.js';
-import { assertAuthorityWitness, assertStartPermitDrawable, authorizeApproval, composeStartPermitTerms, drawStartPermit, startPermitStatus, withdrawStartPermit,
+import type { RunSnapshot, StandingDecision } from '#domain/index.js';
+import { localPermitEpoch, localPrincipalChannel, openLocalIntegrityAuthority, openReadOnlyApprovalStore } from '#adapters/index.js';
+import { assertAuthorityWitness, assertStartPermitDrawable, authorizeApproval, composeStartPermitTerms, drawStartPermit, standingStartOf, startPermitStatus, withdrawStartPermit,
   type AuthorityWitness, type StartPermit, type StartPermitAsk, type StartPermitStatus, type StartPermitTerms } from '#engine/index.js';
 import { ErrorRegistry, getConfigKnownSecrets, resolveLocale, type ConfigLoadOptions } from '#platform/index.js';
 import { queryFailure } from '#composition/core/query-errors/index.js';
 import { loadConfiguredScopeContext, withScopeAudit } from '#composition/core/scoped-request/index.js';
+import { configuredWorkerCheck } from './worker-check.js';
 import { workPermitRegistry, workPermitSetting, workPermitTargetRef } from './work-permit.js';
 
 type Context = Awaited<ReturnType<typeof loadConfiguredScopeContext>>;
@@ -12,7 +14,7 @@ const enabled = (c: Context) => c.config.approvals.startPermit?.enabled === true
 async function drawing(c: Context, scopeId: string, ask: StartPermitAsk) {
   authorizeApproval(c.document, 'inspect', scopeId, 'standing-permit', c.principal);
   const { execution } = c.config, registry = workPermitRegistry(c.config), locale = resolveLocale(undefined, {}, c.config.language);
-  const terms = composeStartPermitTerms(ask, { epoch: (await localPermitEpoch(c.layout, true))!, known: getConfigKnownSecrets(c.config), registry, setting: workPermitSetting(execution), targetRef: workPermitTargetRef(execution), reattempts: c.config.targetQueue.reattempts, locale });
+  const check = configuredWorkerCheck(c.config)?.sealed, terms = composeStartPermitTerms(ask, { ...(check ? { check } : {}), epoch: (await localPermitEpoch(c.layout, true))!, known: getConfigKnownSecrets(c.config), registry, setting: workPermitSetting(execution), targetRef: workPermitTargetRef(execution), reattempts: c.config.targetQueue.reattempts, locale });
   return { scopeId, principal: c.principal, policyRevision: c.document.revision, atMs: Date.now(), terms, enabled: enabled(c), policy: c.document, registry, locale };
 }
 /** What the installation would seal for this request; refuses whatever the drawing itself would refuse. Writes no permit; the installation's first permit epoch is made here, because the terms name it. */
@@ -32,6 +34,12 @@ export async function drawConfiguredStartPermit(root: string, input: Readonly<{ 
     if (JSON.stringify(draw.terms) !== JSON.stringify(input.shown)) throw ErrorRegistry.createError('APPROVAL_STALE');
     await withScopeAudit(c, audit => { drawStartPermit(audit, draw); });
   } catch (error) { throw queryFailure(error); }
+}
+/** The limit a job started inside, for its worker's tools. Null: a person answered its card, or none was needed; an unreadable record rejects. */
+export async function loadConfiguredStandingStart(root: string, run: Pick<RunSnapshot, 'identity' | 'authority'>, options: ConfigLoadOptions): Promise<StandingDecision | null> {
+  if (!run.authority?.approval) return null;
+  const c = await loadConfiguredScopeContext(root, run.identity.scopeId, options, 'read'), approvals = openReadOnlyApprovalStore(await c.path(), c.config.storage.sqlite);
+  try { return standingStartOf(approvals.store, await openLocalIntegrityAuthority(c.layout, c.config.approvals.keyFile), run); } finally { approvals.close(); }
 }
 async function status(c: Context, scopeId: string): Promise<StartPermitStatus | null> {
   authorizeApproval(c.document, 'inspect', scopeId, 'standing-permit', c.principal);
