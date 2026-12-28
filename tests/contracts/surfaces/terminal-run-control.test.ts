@@ -489,14 +489,58 @@ it('a key pressed on a row that is being refreshed opens nothing; the row says i
   again.resolve(); await until(() => !h.stdout.frame.includes('refreshing…') && h.stdout.frame.includes(EN.runControl!.keyResume), 'read again');
 });
 
-it('changes that come faster than the Runs are read keep neither the rows nor their keys away', async () => {
-  let pass = 0; const feeds: { read(): readonly { actions: readonly string[] }[]; renew(): void }[] = []; let answer: (choice: string | null) => void = () => undefined, value: unknown, usable = 0;
+type LiveFeed = { read(): readonly { actions: readonly string[]; refreshing?: string }[]; renew(runId?: string): void; compare(runs: readonly RunView[]): void };
+/** The Runs window's loop on a bare panel: every window's feed, and how often each Run was read. */
+function liveRuns(ids: string[], readMs: number, state: Record<string, RunView> = { ...runs }) {
+  const feeds: LiveFeed[] = [], reads: string[] = []; let answer: (choice: string | null) => void = () => undefined, value: unknown;
   const panel = { controller: { snapshot: () => ({ picker: { pickerHandle: 'p' } }) }, presentation: () => value, choose: (_handle: string, choice: string) => { answer(choice); return true; },
-    pick: (_execution: unknown, next: { feed: (typeof feeds)[number] }) => new Promise<string | null>(resolve => { value = next; feeds.push(next.feed); answer = resolve; }) };
-  const ledger = { ...ports(vi.fn()), listRunIds: async () => [RUNNING, HELD], inspectRun: async (id: string) => { if (id === RUNNING) pass++; await settle(60); return runs[id]!; } } as unknown as WorklineLedgerPorts;
+    pick: (_execution: unknown, next: { feed: LiveFeed }) => new Promise<string | null>(resolve => { value = next; feeds.push(next.feed); answer = resolve; }) };
+  const ledger = { ...ports(vi.fn()), listRunIds: async () => [...ids], inspectRun: async (id: string) => { reads.push(id); const now = state[id]!; await settle(readMs); return now; } } as unknown as WorklineLedgerPorts;
   const done = runRunsControl(panel as never, { signal: new AbortController().signal } as never, ledger, EN, String, () => undefined);
-  await until(() => feeds.length === 1, 'window');
-  for (let beat = 0; beat < 80; beat++) { feeds.at(-1)!.renew(); await settle(10); if (feeds.at(-1)!.read()[0]!.actions.includes('hold')) usable++; }
-  expect(pass).toBeGreaterThan(1); expect(usable).toBeGreaterThan(20); // about half of the beats
-  answer(null); await done;
+  return { feeds, reads, state, row: (at: number) => feeds.at(-1)!.read()[at]!, end: async () => { answer(null); await done; } };
+}
+
+it('a changed Run is marked and loses its keys at once, is read again alone, and the other rows stay as they are', async () => {
+  const h = liveRuns([RUNNING, HELD], 60);
+  await until(() => h.feeds.length === 1 && h.row(1).actions.includes('resume'), 'rows'); h.reads.length = 0;
+  h.state[RUNNING] = view(RUNNING, { kind: 'terminal', outcome: 'completed', reason: 'completed' }, 'Fix checkout', 8); h.feeds[0]!.renew(RUNNING);
+  expect(h.row(0)).toMatchObject({ actions: [], refreshing: 'refreshing…' }); expect(h.row(1).actions).toContain('resume'); expect(h.row(1).refreshing).toBeUndefined();
+  await until(() => !h.row(0).refreshing, 'read again'); expect(h.row(0).actions).not.toContain('hold');
+  expect(h.reads).toEqual([RUNNING]); expect(h.feeds).toHaveLength(1);
+  // A view just read with another revision, or a Run no longer among the open ones, says the same.
+  h.state[HELD] = view(HELD, { kind: 'running' }, 'Ship invoices', 5); h.feeds[0]!.compare([h.state[HELD]!]); expect(h.row(1).refreshing).toBeDefined();
+  await until(() => h.row(1).actions.includes('hold'), 'compared'); h.feeds[0]!.compare([h.state[HELD]!]); expect(h.row(1).refreshing).toBeUndefined();
+  h.feeds[0]!.compare([]); expect(h.row(1).refreshing).toBeDefined(); expect(h.row(0).refreshing).toBeUndefined(); await h.end();
+});
+
+it('a change while the Run is being read leaves its row marked until a read that began after it', async () => {
+  const h = liveRuns([RUNNING, HELD], 60); await until(() => h.feeds.length === 1 && h.reads.length === 1, 'first read');
+  h.state[RUNNING] = view(RUNNING, { kind: 'parked', reason: 'operator-hold', note: 'x', since: 1, deadline: 2 } as never, 'Fix checkout', 8); h.feeds[0]!.renew(RUNNING);
+  for (let beat = 0; beat < 60; beat++) { await settle(5); expect(h.row(0).actions).not.toContain('hold'); }
+  expect(h.row(0).actions).toContain('resume'); await h.end();
+});
+
+it('a constant stream of one Run\'s changes, or of Runs the list lacks, keeps the other rows and their keys', async () => {
+  const h = liveRuns([RUNNING, HELD], 60); await until(() => h.feeds.length === 1 && h.row(1).actions.includes('resume'), 'rows');
+  for (let beat = 0; beat < 60; beat++) { h.feeds.at(-1)!.renew(RUNNING); await settle(10); expect(h.row(1).actions).toContain('resume'); }
+  expect(h.feeds).toHaveLength(1); let usable = 0;
+  for (let beat = 0; beat < 80; beat++) { h.feeds.at(-1)!.renew('new-run'); await settle(10); if (h.row(1).actions.includes('resume')) usable++; }
+  expect(h.feeds.length).toBeGreaterThan(1); expect(usable).toBeGreaterThan(20); await h.end();
+});
+
+it('a gap in the events marks every open row until the list is read again', async () => {
+  const h = liveRuns([RUNNING, HELD], 20); await until(() => h.feeds.length === 1 && h.row(1).actions.includes('resume'), 'rows');
+  h.feeds[0]!.renew(); expect(h.row(0).refreshing).toBeDefined(); expect(h.row(1).refreshing).toBeDefined();
+  await until(() => h.feeds.length === 2 && h.row(0).actions.includes('hold') && h.row(1).actions.includes('resume'), 'read again'); await h.end();
+});
+
+it('the terminal marks the row when the event arrives, before the snapshot the event asks for', async () => {
+  const event = Promise.withResolvers<void>(), snapshot = Promise.withResolvers<void>(), again = Promise.withResolvers<void>(); let blocked = false;
+  const h = await open({ ...ports(vi.fn(async () => 'RESULT')), inspectRunObservation: async (id: string) => { if (blocked) await again.promise; return runs[id] as never; },
+    readSurfaceSnapshot: async () => { if (blocked) await snapshot.promise; return { scopeId: 'scope-a', denied: [], runs: [runs[RUNNING]!, runs[HELD]!] }; },
+    followEvents: async function* () { yield { control: 'start', scopeId: 'scope-a', cursors: { approval: 0, run: 0, worker: 0 } }; await event.promise;
+      yield { kind: 'run', scopeId: 'scope-a', sequence: 1, id: RUNNING, text: '' }; await new Promise(() => undefined); } } as unknown as WorklineLedgerPorts);
+  await until(() => h.stdout.frame.includes(EN.runControl!.keyHold), 'rows'); blocked = true; event.resolve();
+  await until(() => h.stdout.frame.includes('refreshing… Fix checkout'), 'marked'); expect(h.stdout.frame).not.toContain(EN.runControl!.keyHold); expect(h.stdout.frame).not.toContain('refreshing… Ship invoices');
+  again.resolve(); await until(() => h.stdout.frame.includes(EN.runControl!.keyHold), 'read again'); snapshot.resolve();
 });

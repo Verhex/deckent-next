@@ -203,7 +203,9 @@ export async function runRunsControl(panel: WorklinePanel, execution: LocalExecu
   };
   // The rows this open window has shown. A refresh draws them, marked and without their keys, until each Run is read again; a finished Run's row is
   // final, and the ids it is listed by are the Runs this person may inspect under the policy of now.
-  const drawn = new Map<string, RunsWindowRow>(), final = new Set<string>();
+  const refreshing = t('run.control.refreshing', {}, jobs.locale), drawn = new Map<string, RunsWindowRow>(), final = new Set<string>();
+  const stale = (row: RunsWindowRow): RunsWindowRow => row.refreshing ? row
+    : { ...row, actions: [], refreshing, spans: [span(`${refreshing} `, { role: 'warning' }), ...row.spans.map(item => ({ ...item, role: 'muted' as const }))] };
   let status = '', shown = false;
   selection.current = null; // Every new window starts at its first row.
   while (!execution.signal.aborted) {
@@ -211,14 +213,13 @@ export async function runRunsControl(panel: WorklinePanel, execution: LocalExecu
     if (execution.signal.aborted) break;
     const selected = Math.max(0, ids.indexOf(selection.current ?? ''));
     selection.current = ids[selected] ?? null; // A vanished row resets to the first remaining row.
-    const reading = t('tui.panel.loading', {}, jobs.locale), refreshing = t('run.control.refreshing', {}, jobs.locale);
+    const reading = t('tui.panel.loading', {}, jobs.locale);
     const order = [...ids.slice(selected), ...ids.slice(0, selected)].filter(id => unfinished.has(id) || !final.has(id)), again = new Set(order);
     const choices = ['close', 'refresh', ...ids.flatMap((_, index) => ROW_CHOICES.map(action => `${action}:${index}`))];
     const choice = await pickRunRow<RunsWindowRow>(panel, execution, ledger, ids, { order, again: shown, pending: runId => {
       const row = drawn.get(runId);
-      return !row ? { runId, actions: [], spans: readingRow(runId, reading) } : !again.has(runId) ? row
-        : { ...row, actions: [], refreshing, spans: [span(`${refreshing} `, { role: 'warning' }), ...row.spans.map(item => ({ ...item, role: 'muted' as const }))] };
-    }, row: rowOf, read: (runId, run, row) => {
+      return !row ? { runId, actions: [], spans: readingRow(runId, reading) } : !again.has(runId) ? row : stale(row);
+    }, stale, row: rowOf, read: (runId, run, row) => {
       shown = true; drawn.set(runId, row); if (run?.state.kind === 'terminal' && !unfinished.has(runId)) final.add(runId); else final.delete(runId);
     } }, feed => ({ kind: 'runs-window', title, feed, status, empty: work.live!.empty, selected, detailHint: t('run.progression.openDetail', {}, jobs.locale), locale: jobs.locale }), choices);
     if (choice === null || choice === 'close' || execution.signal.aborted) break;
