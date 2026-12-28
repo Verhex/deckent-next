@@ -9,7 +9,7 @@ import { APPROVAL_SCAN_MAX_PAGES, scanPendingApprovals, loadUnfinishedRunViews, 
 import { ArrowPicker, ARROW_PICKER_ROWS } from '#surfaces/core/terminal-picker/index.js';
 import { projectHumanPickerText, span, type Span, useHumanTextSecrets } from '#surfaces/core/terminal-render-ink/index.js';
 import { Window, type WindowLine } from '#surfaces/core/terminal-window/index.js';
-import { pickRunRow, readBehind, useRowFeed, type RowFeed } from './run-rows.js';
+import { pickRunRow, readBehind, useFeedReady, useRowFeed, type RowFeed } from './run-rows.js';
 import { liveWindowLines } from './live-windows.js';
 import type { LocalExecution, WorklinePanel } from './workline-panel.js';
 import { pinWorkerOrdinal, showWorkerNumbering, workerDisplayOrdinal, type WorkSurfaceLabels } from './workline-actions.js';
@@ -28,7 +28,7 @@ export interface JobWindowLabels {
   /** alpha.54 g: a hold laid over another park (`operatorHold`), said next to the park's own reason. */
   readonly heldOver?: string;
 }
-export type JobWindowPresentation = Readonly<{ kind: 'job-window'; title: string; lines: readonly WindowLine[]; feed?: RowFeed<readonly Span[]> }>
+export type JobWindowPresentation = Readonly<{ kind: 'job-window'; title: string; lines: readonly WindowLine[]; feed?: RowFeed<readonly Span[]>; /** Its lines are still being read. */ loading?: true }>
   | Readonly<{ kind: 'job-picker'; title: string; rows: readonly (readonly Span[])[]; feed?: RowFeed<readonly Span[]>;
     projectDrawnRow?: (index: number) => { readonly spans: readonly Span[]; readonly onDrawn: (visibleText: string) => void } }>;
 
@@ -115,10 +115,11 @@ export function runDetailLines(run: ObservedRun, work: WorkSurfaceLabels, summar
 export function JobWindow({ value, work, onAnswer }: { readonly value: JobWindowPresentation; readonly work: WorkSurfaceLabels; readonly onAnswer: (choice: string | null) => void }) {
   const known = useHumanTextSecrets(), project = (text: string) => projectHumanPickerText(text, known);
   const projectSpans = (spans: readonly Span[]) => spans.flatMap(item => project(item.text).spans.map(part => ({ ...item, ...part })));
-  const title = project(value.title).spans, fed = useRowFeed(value.feed);
+  const title = project(value.title).spans, fed = useRowFeed(value.feed), ready = useFeedReady(value.feed);
+  const loading = !ready || (value.kind === 'job-window' && value.loading === true), loadingHints = t('terminal.render.cancelHint', {}, work.jobs?.locale);
   if (value.kind === 'job-picker') {
     const rows = (fed ?? value.rows).map(projectSpans), projectDrawnRow = value.projectDrawnRow;
-    return <Window title={title} hints={work.window.pick} position={work.window.position} footerRows={ARROW_PICKER_ROWS + 2}
+    return <Window title={title} loading={loading} hints={loading ? loadingHints : work.window.pick} position={work.window.position} footerRows={ARROW_PICKER_ROWS + 2}
       footer={(active, width) => <ArrowPicker rows={rows.map(row => row.map(item => item.text).join(''))} styledRows={rows} active={active}
         {...(projectDrawnRow ? { maxColumns: width + 1 } : {})}
         projectDrawnRow={projectDrawnRow && (index => {
@@ -127,7 +128,7 @@ export function JobWindow({ value, work, onAnswer }: { readonly value: JobWindow
         })} onSelect={index => onAnswer(String(index))} onCancel={() => onAnswer(null)} />} />;
   }
   return <Window title={title} body={(fed?.map((spans): WindowLine => ({ spans })) ?? value.lines).map(line => ({ ...line, spans: projectSpans(line.spans), ...(line.label ? { label: projectSpans(line.label) } : {}) }))}
-    hints={work.jobs?.hints ?? work.window.pick} position={work.window.position} onClose={() => onAnswer(null)} />;
+    loading={loading} hints={loading ? loadingHints : work.jobs?.hints ?? work.window.pick} position={work.window.position} onClose={() => onAnswer(null)} />;
 }
 
 /** One row of the Runs list and picker. */
@@ -157,7 +158,7 @@ export async function pickRun(panel: WorklinePanel, execution: LocalExecution, l
 type JobWindowCommand = 'workers' | 'runs' | 'run' | 'transcript';
 type JobWindowOpen = (command: JobWindowCommand, panel: WorklinePanel, execution: LocalExecution, ledger: WorklineLedgerPorts, work: WorkSurfaceLabels, onSeen?: (runId?: string) => void) => Promise<string>;
 const readWorkers = (panel: WorklinePanel, execution: LocalExecution, ledger: WorklineLedgerPorts, work: WorkSurfaceLabels, title: string, idPrefix: string) =>
-  readBehind(panel, execution, { kind: 'job-window', title, lines: [{ spans: [span(t('tui.panel.loading', {}, work.jobs!.locale), { role: 'muted' })] }] }, ledgerEntriesForWorkers(ledger, idPrefix));
+  readBehind(panel, execution, { kind: 'job-window', title, lines: [{ spans: [span(t('tui.panel.loading', {}, work.jobs!.locale), { role: 'muted' })] }], loading: true }, ledgerEntriesForWorkers(ledger, idPrefix));
 const listWindow: JobWindowOpen = async (command, panel, execution, ledger, work, onSeen) => {
   const title = command === 'workers' ? work.panel.title : work.live!.runsTitle;
   const observed = command === 'workers' ? await readWorkers(panel, execution, ledger, work, title, 'list') : { value: [] };

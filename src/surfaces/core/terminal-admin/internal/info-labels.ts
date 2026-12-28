@@ -3,7 +3,7 @@ import type { InfoSurfaceLabels } from '#surfaces/core/terminal-window/index.js'
 
 /** Every word the terminal's information windows take from the catalog (`terminal.info.*`), in one locale. */
 export function terminalInfoLabels(locale: Locale): InfoSurfaceLabels {
-  return { hints: t('terminal.info.hints', {}, locale), pickHints: t('terminal.info.pickHints', {}, locale), position: t('terminal.info.position', {}, locale), systemLabel: t('terminal.info.systemLabel', {}, locale), loading: t('tui.panel.loading', {}, locale),
+  return { hints: t('terminal.info.hints', {}, locale), pickHints: t('terminal.info.pickHints', {}, locale), position: t('terminal.info.position', {}, locale), systemLabel: t('terminal.info.systemLabel', {}, locale), loading: t('tui.panel.loading', {}, locale), loadingHints: t('terminal.render.cancelHint', {}, locale),
     help: { note: t('terminal.info.help.note', {}, locale), summary: t('terminal.info.help.summary', {}, locale) },
     context: { locale, title: t('terminal.info.context.title', {}, locale),
       section: { window: t('terminal.info.context.section.window', {}, locale), split: t('terminal.info.context.section.split', {}, locale), summaries: t('terminal.info.context.section.summaries', {}, locale),

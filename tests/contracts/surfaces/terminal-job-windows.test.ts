@@ -323,7 +323,7 @@ describe('SW-2 job windows', () => {
     const base = ports(), gate = Promise.withResolvers<void>();
     const view = await open(command, { ...base, listWorkers: async () => { await gate.promise; return base.listWorkers(); } });
     await until(() => view.stdout.frame.includes('Loading…'), 'window before the read');
-    await close(view); await until(() => !view.stdout.frame.includes('Loading…'), 'left');
+    view.stdin.write(ESC); await until(() => !view.stdout.frame.includes('Loading…'), 'left');
     gate.resolve(); await settle(60);
     expect(view.stdout.frame).not.toContain('Loading…'); expect(view.stdout.frame).not.toContain('Task 1');
   });
@@ -512,6 +512,32 @@ it.each([['/run', {}], ['/runs', {}], ['/runs', { controlRun: vi.fn() }]] as con
   await settle(40); view.stdin.write(ESC); await until(() => !view.stdout.frame.includes('Fix checkout'), 'closed');
   gate.resolve(); await settle(40);
   expect(asked).toHaveLength(2); expect(inspectRun).not.toHaveBeenCalled();
+});
+it.each([['/workers', {}, 'Task 1'], ['/transcript', {}, 'Task 1'], ['/run', {}, 'Fix checkout'], ['/runs', {}, 'Fix checkout'], ['/runs', { controlRun: vi.fn() }, 'Fix checkout']] as const)(
+  '%s leaves the keyboard to the input until its data is there: a line typed meanwhile is sent once, after the window (%#)', async (command, extra, data) => {
+    const base = ports(), gate = Promise.withResolvers<void>(), sent: string[] = [];
+    const view = mountWorkline({ labels: { ...WORKLINE_TEST_LABELS, work: EN }, pollMs: 60_000, completeTurn: async messages => { sent.push(String(messages.at(-1)!.content)); return 'REPLY'; },
+      ledger: { ...base, ...extra, listWorkers: async () => { await gate.promise; return base.listWorkers(); }, inspectRun: async id => { await gate.promise; return base.inspectRun(id); } } }, 100, { rows: 60 });
+    mounted.push(view); await settle(30); view.stdin.write(`${command}\r`);
+    await until(() => view.stdout.frame.includes('Loading…'), 'loading window'); expect(view.stdout.frame).toContain('Esc cancels');
+    for (const char of 'after\r') { view.stdin.write(char); await settle(3); }
+    await until(() => view.stdout.frame.includes('• after'), 'line queued'); for (const char of 'draft') { view.stdin.write(char); await settle(3); }
+    await until(() => view.stdout.frame.includes('> draft'), 'draft kept in the input'); expect(sent).toEqual([]);
+    gate.resolve(); await until(() => view.stdout.frame.includes(data) && !view.stdout.frame.includes('Loading…'), 'data'); await settle(40);
+    view.stdin.write('x'); await settle(40); expect(view.stdout.frame).not.toContain('draftx'); // the window has the keyboard now
+    view.stdin.write(ESC); await until(() => sent.length === 1, 'queued line sent'); await settle(60);
+    expect(sent).toEqual(['after']); expect(view.stdout.frame).toContain('> draft');
+  });
+it('the typed-argument note belongs to the window with the data, not to the loading one', async () => {
+  const base = ports(), gate = Promise.withResolvers<void>(), note = SLASH_WINDOW_TEST_LABELS.typedArgument;
+  const view = await open('/workers extra', { ...base, listWorkers: async () => { await gate.promise; return base.listWorkers(); } }, 'en', 60, true);
+  await until(() => view.stdout.frame.includes('Loading…'), 'loading window'); expect(view.stdout.frame).not.toContain(note);
+  gate.resolve(); await until(() => view.stdout.frame.includes('Task 1'), 'data'); await until(() => view.stdout.frame.includes(note), 'note');
+});
+it.each(['/run', '/runs'] as const)('%s: Esc while its first Runs are read ends it at once', async command => {
+  const view = await open(command, ports({ controlRun: vi.fn(), inspectRun: () => new Promise(() => undefined) }));
+  await until(() => view.stdout.frame.includes('Loading…'), 'loading window'); view.stdin.write(ESC);
+  await until(() => !view.stdout.frame.includes('Loading…'), 'left', 60);
 });
 it('a Runs window whose read fails ends with that error, not with rows that never fill in', async () => {
   const view = await open('/run', ports({ inspectRun: async () => { throw Object.assign(new Error('x'), { code: 'LOCAL_RUNTIME_UNAVAILABLE' }); } }));

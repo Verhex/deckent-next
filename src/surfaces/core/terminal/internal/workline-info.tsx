@@ -74,12 +74,12 @@ export function useInfoWindow(host: Readonly<{ info: WorklineInfo | undefined; s
       }
     } finally { signal.removeEventListener('abort', aborted); }
   }, [push, slot]);
-  /** A window of its own while the view is read: drawn at once; closing it leaves the command (the read-only answer is dropped). */
+  /** A window of its own while the view is read: drawn at once, the composer keeps the keyboard; ending the command leaves it (the read-only answer is dropped). */
   const reading = useCallback(async (title: string, labels: InfoSurfaceLabels, signal: AbortSignal, read: Promise<InfoView>): Promise<InfoView | null> => {
     const close = () => slot.close();
     signal.addEventListener('abort', close, { once: true });
     let view: InfoView | null = null;
-    const left = slot.ask(answer => <InfoWindow model={{ title, sections: [{ notes: [labels.loading] }], summary: '' }} labels={labels} onClose={answer} />);
+    const left = slot.ask(answer => <InfoWindow model={{ title, sections: [{ notes: [labels.loading] }], summary: '' }} labels={labels} onClose={answer} loading={labels.loadingHints} />);
     const settled = read.then(answer => { view = answer; });
     settled.catch(() => undefined);
     try { return await Promise.race([settled.then(() => view), left.then(() => null)]); }

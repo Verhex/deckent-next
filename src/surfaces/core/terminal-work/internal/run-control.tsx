@@ -1,13 +1,13 @@
 import { useState } from 'react';
 import type { RunView } from '#engine/index.js';
-import { ErrorRegistry, shortId, t } from '#platform/index.js';
+import { ErrorRegistry, shortId, t, type Locale } from '#platform/index.js';
 import { approvalTemplateLine, projectApprovalDecisionText, type ApprovalDecisionLabels, DecisionCard } from '#surfaces/core/approval-presentation-ink/index.js';
 import { fillTemplate, openTaskQuestion, runControlActions, runNeedsClose, type RunControlAction, type TaskPatchEvidence, type WorklineLedgerPorts } from '#surfaces/core/terminal-ledger/index.js';
 import { projectHumanPickerText, span, type Span, useHumanTextSecrets } from '#surfaces/core/terminal-render-ink/index.js';
 import { Window, type WindowLine } from '#surfaces/core/terminal-window/index.js';
 import { runExitLines, type ObservedRun, restartWaitText, runProgressionLines } from '#surfaces/core/recovery-text/index.js';
 import { runHoldText, runStateText, runTitle, runDetailLines, queueRowSummaries, readingRow } from './job-windows.js';
-import { pickRunRow, useRowFeed, type RowFeed } from './run-rows.js';
+import { pickRunRow, useFeedReady, useRowFeed, type RowFeed } from './run-rows.js';
 import RUN_CONTROL from './run-control.json' with { type: 'json' };
 import type { LocalExecution, WorklinePanel } from './workline-panel.js';
 import type { WorkSurfaceLabels } from './workline-actions.js';
@@ -48,7 +48,7 @@ export interface RunAnswerLabels {
 type RunRowAction = RunControlAction | 'answer' | 'accept';
 type RunsWindowRow = Readonly<{ runId: string; spans: readonly Span[]; actions: readonly RunRowAction[]; note?: string }>;
 export type RunsWindowPresentation = Readonly<{ kind: 'runs-window'; title: string; feed: RowFeed<RunsWindowRow>; status: string;
-  empty: string; selected: number; detailHint?: string }>;
+  empty: string; selected: number; detailHint?: string; locale?: Locale | undefined }>;
 export type RunControlPresentation = Readonly<{ kind: 'run-control'; run: RunView; action: RunControlAction }>;
 export type RunAnswerPresentation = Readonly<{ kind: 'run-answer'; run: RunView; question: string; reread?: string }>;
 export type RunAcceptPresentation = Readonly<{ kind: 'run-accept'; run: RunView; taskId: string; patch: TaskPatchEvidence }>;
@@ -70,7 +70,7 @@ function runsHints(labels: RunControlLabels, actions: readonly RunRowAction[]): 
 /** The Runs list with a selection; `h`/`r`/`c`/`a` answer `<action>:<row>` when the selected row offers it, Esc closes (`null`). */
 export function RunsControlWindow({ value, labels, position, onAnswer, onSelect }: { readonly value: RunsWindowPresentation; readonly labels: RunControlLabels; readonly position: string;
   readonly onAnswer: (choice: string | null) => void; readonly onSelect?: (runId: string) => void }) {
-  const known = useHumanTextSecrets(), rows = useRowFeed(value.feed)!, [selected, setSelected] = useState(() => Math.min(value.selected, Math.max(0, rows.length - 1)));
+  const known = useHumanTextSecrets(), rows = useRowFeed(value.feed)!, loading = !useFeedReady(value.feed), [selected, setSelected] = useState(() => Math.min(value.selected, Math.max(0, rows.length - 1)));
   const project = (spans: readonly Span[]) => spans.flatMap(item => projectHumanPickerText(item.text, known).spans.map(part => ({ ...item, ...part })));
   const count = rows.length, row = rows[Math.min(selected, Math.max(0, count - 1))];
   // The last result (or typed refusal, possibly several lines) stays above the list until the next key's result replaces it.
@@ -78,7 +78,7 @@ export function RunsControlWindow({ value, labels, position, onAnswer, onSelect 
   const body: WindowLine[] = [...notes, ...rows.flatMap((item, index) => [{ spans: [span(index === selected ? '› ' : '  ', index === selected ? { role: 'accent', bold: true } : {}), ...project(item.spans)] },
     ...(item.note ? [{ spans: project([span(`    ${item.note}`, { role: 'muted' })]) }] : [])]), ...(count ? [] : [{ spans: [span(value.empty, { role: 'muted' })] }])];
   const reveal = notes.length + selected + rows.slice(0, selected).filter(item => item.note).length;
-  return <Window decision={false} title={[span(value.title)]} status={[span(String(count))]} body={body} hints={[runsHints(labels, row?.actions ?? []), ...(value.detailHint && count ? [value.detailHint] : [])].join(' · ')} position={position} reveal={reveal}
+  return <Window decision={false} title={[span(value.title)]} status={[span(String(count))]} body={body} loading={loading} hints={loading ? t('terminal.render.cancelHint', {}, value.locale) : [runsHints(labels, row?.actions ?? []), ...(value.detailHint && count ? [value.detailHint] : [])].join(' · ')} position={position} reveal={reveal}
     onClose={() => onAnswer(null)} onInput={(input, key) => {
       if ((key.upArrow || key.downArrow) && !key.ctrl && !key.meta && count) { const next = (selected + (key.upArrow ? count - 1 : 1)) % count; setSelected(next); onSelect?.(rows[next]!.runId); return true; }
       if (key.return && !key.ctrl && !key.meta && count) { onAnswer(`inspect:${selected}`); return true; }
@@ -212,12 +212,12 @@ export async function runRunsControl(panel: WorklinePanel, execution: LocalExecu
     selection.current = ids[selected] ?? null; // A vanished row resets to the first remaining row.
     const reading = t('tui.panel.loading', {}, jobs.locale), order = [...ids.slice(selected), ...ids.slice(0, selected)].filter(id => unfinished.has(id) || !final.has(id));
     const choices = ['close', 'refresh', ...ids.flatMap((_, index) => ROW_CHOICES.map(action => `${action}:${index}`))];
-    const choice = await pickRunRow<RunsWindowRow>(panel, execution, ledger, ids, { order, pending: runId => drawn.get(runId) ?? { runId, actions: [], spans: readingRow(runId, reading) },
+    const choice = await pickRunRow<RunsWindowRow>(panel, execution, ledger, ids, { order, again: drawn.size > 0, pending: runId => drawn.get(runId) ?? { runId, actions: [], spans: readingRow(runId, reading) },
       row: async (runId, run) => {
         const row = await rowOf(runId, run);
         drawn.set(runId, row); if (run?.state.kind === 'terminal' && !unfinished.has(runId)) final.add(runId); else final.delete(runId);
         return row;
-      } }, feed => ({ kind: 'runs-window', title, feed, status, empty: work.live!.empty, selected, detailHint: t('run.progression.openDetail', {}, jobs.locale) }), choices);
+      } }, feed => ({ kind: 'runs-window', title, feed, status, empty: work.live!.empty, selected, detailHint: t('run.progression.openDetail', {}, jobs.locale), locale: jobs.locale }), choices);
     if (choice === null || choice === 'close' || execution.signal.aborted) break;
     if (choice === 'refresh') continue;
     const [action, index] = choice.split(':') as [RunRowAction | 'inspect', string];

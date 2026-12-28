@@ -106,6 +106,17 @@ describe('information windows on the real workline (SW-1)', () => {
     expect(view.stdout.frame).not.toContain('Loading…');
   });
 
+  it.each(['status', 'doctor', 'usage', 'scope'] as const)('/%s leaves the keyboard to the input until it is read: a line typed meanwhile is sent once, after the window', async name => {
+    const root = await project(), gate = Promise.withResolvers<void>(), sent: string[] = [], { info } = admin(root, running), port = info.ports[name]!;
+    const view = await open({ info: { ...info, ports: { ...info.ports, [name]: async (input: never) => { await gate.promise; return port(input); } } },
+      completeTurn: async messages => { sent.push(String(messages.at(-1)!.content)); return 'REPLY'; } });
+    await type(view, `/${name}\r`); await until(() => view.stdout.frame.includes('Loading…'), 'loading window'); expect(view.stdout.frame).toContain('Esc cancels');
+    await type(view, 'after\r'); await until(() => view.stdout.frame.includes('• after'), 'line queued'); expect(sent).toEqual([]);
+    gate.resolve(); await until(() => !view.stdout.frame.includes('Loading…'), 'data'); await settle(60);
+    await type(view, 'zz'); await settle(40); expect(view.stdout.frame).not.toContain('> zz'); expect(sent).toEqual([]);
+    await type(view, ESC); await until(() => sent.length === 1, 'queued line sent'); await settle(60); expect(sent).toEqual(['after']);
+  });
+
   it('/help lists the commands by group; Enter runs the highlighted command (no typed argument), Esc leaves the help summary', async () => {
     const root = await project();
     const view = await open({ info: admin(root, running).info });

@@ -4,10 +4,12 @@ import { readRunViewParts, type WorklineLedgerPorts } from '#surfaces/core/termi
 import type { LocalExecution, WorklinePanel } from './workline-panel.js';
 
 /** Rows of an open window that fill in while the Runs are read; their number and order never change, so an index keeps its Run. */
-export type RowFeed<T> = Readonly<{ subscribe: (listener: () => void) => () => void; read: () => readonly T[] }>;
+export type RowFeed<T> = Readonly<{ subscribe: (listener: () => void) => () => void; read: () => readonly T[];
+  /** Something was read (or nothing has to be): the window takes the keyboard from now on; before, the composer keeps it. */ ready: () => boolean }>;
 const none = () => () => undefined;
 /** The rows as read so far, or `null` for a window without a feed. */
 export const useRowFeed = <T>(feed: RowFeed<T> | undefined): readonly T[] | null => useSyncExternalStore<readonly T[] | null>(feed?.subscribe ?? none, feed ? feed.read : () => null);
+export const useFeedReady = <T>(feed: RowFeed<T> | undefined): boolean => useSyncExternalStore(feed?.subscribe ?? none, feed ? feed.ready : () => true);
 
 /**
  * A list of Runs whose window opens as soon as the ids are known: each row says its Run is being read until it is. Leaving the window (or cancelling the
@@ -15,14 +17,15 @@ export const useRowFeed = <T>(feed: RowFeed<T> | undefined): readonly T[] | null
  */
 export async function pickRunRow<T>(panel: WorklinePanel, execution: LocalExecution, ledger: WorklineLedgerPorts, ids: readonly string[], rows: Readonly<{
   pending: (runId: string) => T; row: (runId: string, run: ObservedRun | null) => T | Promise<T>;
-  /** The Runs to read, in this order; default every listed one. */ order?: readonly string[] }>, window: (feed: RowFeed<T>) => Parameters<WorklinePanel['pick']>[1], choices: readonly string[]): Promise<string | null> {
+  /** The Runs to read, in this order; default every listed one. */ order?: readonly string[];
+  /** The window redraws rows the person already had, so it keeps the keyboard. */ again?: boolean }>, window: (feed: RowFeed<T>) => Parameters<WorklinePanel['pick']>[1], choices: readonly string[]): Promise<string | null> {
   const listeners = new Set<() => void>(), index = new Map(ids.map((id, at) => [id, at]));
-  let shown: readonly T[] = ids.map(rows.pending), active = true;
-  const opened = window({ subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; }, read: () => shown }), picked = panel.pick(execution, opened, choices);
+  let shown: readonly T[] = ids.map(rows.pending), active = true, ready = rows.again === true || (rows.order ?? ids).length === 0;
+  const opened = window({ subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; }, read: () => shown, ready: () => ready }), picked = panel.pick(execution, opened, choices);
   const reads = readRunViewParts(ledger, rows.order ?? ids, () => active && !execution.signal.aborted, async part => {
     const next = [...shown];
     for (const [runId, run] of part) next[index.get(runId)!] = await rows.row(runId, run);
-    if (active) { shown = next; for (const listener of [...listeners]) listener(); }
+    if (active) { shown = next; ready = true; for (const listener of [...listeners]) listener(); }
   });
   try { return await Promise.race([picked, reads.then(() => picked)]); }
   catch (error) { // this window gives way to the one that names the error
@@ -31,7 +34,8 @@ export async function pickRunRow<T>(panel: WorklinePanel, execution: LocalExecut
   } finally { active = false; reads.catch(() => undefined); }
 }
 
-/** Opens `window` at once and gives what `read` answers, closing it; `null`: the person left before the answer, which is then dropped. */
+/** Opens `window` (a loading one: the composer keeps the keyboard) at once and gives what `read` answers, closing it; `null`: the person ended the command
+ * before the answer, which is then dropped. */
 export async function readBehind<T>(panel: WorklinePanel, execution: LocalExecution, window: Parameters<WorklinePanel['pick']>[1], read: Promise<T>): Promise<Readonly<{ value: T }> | null> {
   const picked = panel.pick(execution, window, ['close']);
   read.catch(() => undefined);

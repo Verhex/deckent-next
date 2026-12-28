@@ -355,19 +355,17 @@ describe('workline view rendered by Ink', () => {
     const sent: string[] = []; let calls = 0, release: () => void = () => undefined;
     const gate = new Promise<void>(resolve => { release = resolve; });
     const view = mount({ completeTurn: async messages => { sent.push(messages.at(-1)!.content); return 'REPLY-AFTER'; },
-      ledger: { scopeId: 'scope-a', async listWorkers() { return workers(0, 0); }, async inspectRun() { return null; },
-        async listRunIds() { calls++; await gate; return []; }, async cancelRun() { throw new Error('never'); } } as never });
-    await view.type('/cancel\r'); await until(() => calls === 1, '/cancel pending'); // reads before it opens a window
-    await view.type('after\r'); await until(() => view.stdout.frame.includes('• after'), 'text queued behind /cancel'); expect(view.stdout.frame).not.toContain('QUEUED');
+      ledger: { scopeId: 'scope-a', async listWorkers() { calls++; await gate; return workers(1, 0); }, async inspectRun() { return null; } } });
+    await view.type('/workers\r'); await until(() => calls === 1, '/workers pending');
+    await view.type('after\r'); await until(() => view.stdout.frame.includes('• after'), 'text queued behind /workers'); expect(view.stdout.frame).not.toContain('QUEUED');
     await settle(40);
     expect(sent).toEqual([]);
     release();
-    const empty = labels.work!.live!.empty;
-    await until(() => view.stdout.frame.includes(empty), 'empty Run list'); await settle(40); view.stdin.write(ESC);
-    await until(() => sent.length === 1 && view.stdout.text.includes('REPLY-AFTER'), 'queued text runs after /cancel');
+    await until(() => view.stdout.frame.includes('Task 1'), 'worker list'); await settle(40); view.stdin.write(ESC);
+    await until(() => sent.length === 1 && view.stdout.text.includes('REPLY-AFTER'), 'queued text runs after /workers');
     await settle(40);
     expect(calls).toBe(1); expect(sent).toEqual(['after']);
-    expect(view.stdout.text.indexOf(empty)).toBeLessThan(view.stdout.text.indexOf('REPLY-AFTER'));
+    expect(view.stdout.text.indexOf('Task 1')).toBeLessThan(view.stdout.text.indexOf('REPLY-AFTER'));
   });
 
   it('applies queued slash commands in order and exits on a queued /exit without running what follows it', async () => {
