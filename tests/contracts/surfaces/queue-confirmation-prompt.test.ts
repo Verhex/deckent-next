@@ -107,6 +107,16 @@ describe('an answer counts only from the question on', () => {
     const abort = new AbortController(), stopped = slowMark({ signal: abort.signal }); await stopped.writing(); abort.abort(); expect(await stopped.decision).toBe('closed');
     const late = slowMark({ timeoutMs: 600 }); await late.writing(); expect(await late.decision).toBe('expired');
   });
+  it.each([['Esc', ['\u001b'], 'y'], ['Esc[', ['\u001b['], 'y'], ['Esc[1; in pieces', ['\u001b', '[1;'], 'y'], ['EscO', ['n\u001bO'], 'n']] as const)('the end of an escape sequence begun before the question (%s) is no answer', async (_name, begun, last) => {
+    const f = terminal(), wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms)), decision = f.ask(); await wait(50);
+    for (const chunk of begun) f.input.write(chunk);
+    await wait(350); f.input.write(last); await f.asked(); f.input.write('\r'); expect(await decision).toBe('closed');
+  });
+  it('an Esc pressed alone before the question is forgotten: a fresh y answers, and the wait never extends the time', async () => {
+    const f = terminal(); f.input.write('\u001b'); const decision = f.ask(); await f.asked(); f.input.write('y\r'); expect(await decision).toBe('yes');
+    const short = terminal(), from = performance.now(); short.input.write('\u001b['); expect(await short.ask({ timeoutMs: 400 })).toBe('expired');
+    expect(performance.now() - from).toBeLessThan(1_500); expect(short.text()).not.toContain('y/N: ');
+  });
   it('a typing slip is corrected with Backspace; Ctrl+C, the end of input and an abort before the question close it, and early keys never extend its time', async () => {
     const slip = terminal(), said = slip.ask(); await slip.asked(); slip.input.write('nx\u007f\u007fy\r'); expect(await said).toBe('yes');
     for (const stop of [(f: ReturnType<typeof terminal>) => f.input.write('\u0003'), (f: ReturnType<typeof terminal>) => f.input.end()]) { const f = terminal(), early = f.ask(); stop(f); expect(await early).toBe('closed'); expect(f.raw).toEqual([true, false]); expect(f.text()).not.toContain('y/N: '); }

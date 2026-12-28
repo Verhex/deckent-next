@@ -1269,7 +1269,7 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
 - **Answering a worker's question.** In `/runs` press `a` on the Run: Tab writes the answer and a single `y` sends it. On the
   command line: `deckent run resume --scope <id> --id <run> --command-id <id> --expected-revision <n> --task <id> --answer <text>`.
 - **Plain command-line questions count keys only from their last word on.** The delivery, adoption, rollback and queue questions and
-  `deckent policy revoke` (with `--review` too) discard every key pressed before `y/N:` or `>` appears, about 0.3 s after the card is
+  `deckent policy revoke` (with `--review` too) discard every key pressed before `y/N:` or `>` appears, about 0.3 s (0.5 s after a lone Esc) after the card is
   written and the keyboard is quiet, and say so on the question's line. Backspace and Ctrl+U edit the answer; any other editing key, such as an
   arrow, Delete or Ctrl+W, makes that line count as no answer, which the line says: press Enter and run the command again. A paste of several lines is no answer. One pasted `y` with a single
   line end looks like typing and counts, and so may a paste whose lines arrive more than 0.15 s apart. deckent cannot know that you read the card.
