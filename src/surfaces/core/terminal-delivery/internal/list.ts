@@ -8,7 +8,8 @@ import WINDOW from './window.json' with { type: 'json' };
 export function foldDeliveries(targets: readonly DeliveryTarget[], runs: readonly RunView[], pending: readonly string[]): { readonly shown: readonly DeliveryTarget[]; readonly older: readonly DeliveryTarget[] } {
   const place = new Map<string, number>(), held = new Set(pending), answers = new Set<string>();
   runs.forEach((run, index) => {
-    if (!place.has(run.runId)) place.set(run.runId, index);
+    if (place.has(run.runId)) return; // The first view of a Run wins: callers pass the fresh read model before the session's own.
+    place.set(run.runId, index);
     // In submission order: a newer ticket that is not the person's takes the part off the top.
     for (const ticket of run.targetQueue?.records ?? []) answers[ticket.responsibility === 'human' ? 'add' : 'delete'](deliveryTargetKey(ticket.identity));
   });

@@ -59,3 +59,9 @@ it('never counts a result that waits for the person among the older ones; set-as
   const ids = (list: readonly DeliveryTarget[]) => list.map(target => target.runId), folded = foldDeliveries(targets, [...runs.slice(0, 8), confirm], [targets[7]!.key]);
   expect(ids(folded.shown)).toEqual(['r7', 'r8', 'r1', 'r2', 'r3', 'r4', 'r5']); expect(ids(folded.older)).toEqual(['r6', 'r0']);
 });
+it('the fresh view of a Run decides: an older view this session still tracks never takes a waiting ticket off the top', () => {
+  const view = (runId: string, state: string, responsibility: string) => ({ ...awaiting(runId), targetQueue: { truncated: false, records: [{ state, nextAction: 'confirm-batch', responsibility, identity: { scopeId: 's', runId, taskId: 'task' } }] } }) as unknown as RunView;
+  const runs = [...Array.from({ length: 6 }, (_, index) => awaiting(`r${index}`)), view('waits', 'awaiting-confirmation', 'human')];
+  const folded = foldDeliveries(awaitingDeliveryTargets(runs, 'T'), [...runs, view('waits', 'verifying', 'service')], []);
+  expect(folded.shown[0]?.runId).toBe('waits'); expect(folded.older.map(target => target.runId)).toEqual(['r5']);
+});
