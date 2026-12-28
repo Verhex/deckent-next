@@ -118,7 +118,7 @@ export function subscriptionPort(input: Readonly<{ root: string; policy: Provide
       const skipped = result.models?.some(row => row.state !== 'connected');
       if (mixed || skipped) {
         const summary = mixed ? t('headless.connect.mixed', {}, locale) : t('tui.provider.login.partial', {}, locale);
-        return { ...outcome, title: summary, summary: skipped ? `${outcome.summary} ${summary}` : summary, delegationBlocked: blocked, state: 'applied', delegate: classes,
+        return { ...outcome, settled: false, title: summary, summary: skipped ? `${outcome.summary} ${summary}` : summary, delegationBlocked: blocked, state: 'applied', delegate: classes,
           partial: { lines: outcome.lines.filter(line => !line.label && line.tone === 'warning').map(line => line.text),
             common: classes.filter(id => result.models!.every(row => row.state !== 'connected' || !row.delegate || row.delegate.includes(id))) } };
       }

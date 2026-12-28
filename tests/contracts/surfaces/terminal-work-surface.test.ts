@@ -11,7 +11,7 @@ import { WorklineApp, WorklinePaletteProvider, resolveWorklinePalette, type Work
   type WorkSurfaceLabels } from '#surfaces/core/terminal/index.js';
 import type { RunProposalResult, RunView, WorkerObservationReport } from '#engine/index.js';
 import { mcpPrincipalRef, type ApprovalRecord } from '#domain/index.js';
-import { ErrorRegistry } from '#platform/index.js';
+import { snapshotKnownSecrets, ErrorRegistry } from '#platform/index.js';
 import { startApprovedWork } from '#surfaces/core/run-planning/index.js';
 import { workSurfaceLabels } from '#surfaces/core/work-labels/index.js';
 import { WORKER_LINE_EN as EN } from '../support/worker-line-labels.js';
@@ -185,6 +185,15 @@ describe('work surface: approvals', () => {
     await view.type('/approvals\r'); await view.card('> A-ITEM', 'picker'); await view.type('\r'); await until(() => view.frame().includes('second job'), 'card'); await settle(60); await view.type('n');
     await until(() => fake.decisions.length > 0, 'denied'); await settle(60);
     expect(view.frame()).toContain(line); expect(view.frame()).not.toContain('If you approve');
+  });
+
+  it('a known secret that crosses the cut of the decision line is hidden whole', async () => {
+    const secret = 'KNOWN-canary-7f3a91c2-long-value', known = snapshotKnownSecrets([{ name: 'DECIDED_TEST', value: secret }]);
+    const fake = approvals([{ ...approval('plan-1'), summary: `${'x'.repeat(60)} ${secret}` }]), real = workSurfaceLabels('en');
+    const view = mount({ labels: { ...labels, work: { ...work, approvalDenied: real.approvalDenied } }, knownSecrets: known, ledger: fake.ledger, pollMs: 60, approvalPollMs: 10_000, maxTrackedRuns: 4 });
+    await view.type('/approvals\r'); await view.card('> A-ITEM', 'picker'); await view.type('\r'); await until(() => view.frame().includes('xxxx'), 'card'); await settle(60); await view.type('n');
+    await until(() => view.frame().includes('Denied and recorded'), 'the line'); await settle(60);
+    expect(view.frame()).not.toContain('KNOWN-');
   });
 
   // Owner 373: a plan card whose yes also grants a delivery permit offers "start, ask me at each delivery"; the permit is taken out before the yes.

@@ -279,7 +279,8 @@ export interface ProviderSecretGrantPort {
 /** T4-B `models.connect` from the window: the model chosen from the kind's list (and the address, where the kind takes one). */
 export type ProviderModelRequest = Readonly<{ kind: string; endpoint: string | null; model: string; workspaceId?: string }>;
 /** Its typed result as labelled rows, the one system summary line it leaves, and the approval to answer when policy asked for one. */
-export type ProviderModelOutcome = Readonly<{ models?: readonly ModelPanelReference[]; connected: boolean; title: string; lines: readonly PanelLine[]; summary: string; approvalId: string | null }>;
+/** `settled`: every model is connected and nothing is left to do; the summary then only says how to choose the model. */
+export type ProviderModelOutcome = Readonly<{ models?: readonly ModelPanelReference[]; connected: boolean; settled?: boolean; title: string; lines: readonly PanelLine[]; summary: string; approvalId: string | null }>;
 export interface ProviderPanelPort {
   readonly siwc?: import('#surfaces/core/siwc/index.js').SiwcWindowPort;
   inspect(progress?: (view: ProviderPanelView) => void | Promise<void>, signal?: AbortSignal): Promise<ProviderPanelView>;
