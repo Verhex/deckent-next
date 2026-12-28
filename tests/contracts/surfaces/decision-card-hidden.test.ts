@@ -1,5 +1,4 @@
 import { PassThrough, Writable } from 'node:stream';
-import { resolve } from 'node:path';
 import { createElement, Fragment, type ReactElement } from 'react';
 import { render, Text, useInput } from 'ink';
 import { describe, expect, it } from 'vitest';
@@ -10,13 +9,10 @@ import { workSurfaceLabels } from '#surfaces/core/work-labels/index.js';
 import { worklineLabels } from '#surfaces/core/terminal-labels/index.js';
 import { resolveWorklinePalette, WorklinePaletteProvider } from '#surfaces/core/terminal-kit-ink/index.js';
 import { DECISION_ARM_DEFAULT, DecisionArmLabelsContext, useFocusOwner, WindowStackProvider } from '#surfaces/core/terminal-window/index.js';
-import { terminalBuffers } from '../../fixtures/terminal-screen.js';
-import { DRIVER, execute } from '../support/init-pty.js';
-import { personMarkersUnset } from '../support/person-env.js';
 import { awaiting } from '../support/delivery-window-runs.js';
 import { until } from '../support/workline-harness.js';
 
-// Rule (REV-362 follow-up): while the person cannot see the question, no key writes a decision for them.
+// Rule (REV-362 follow-up): while the person cannot see the question, no key writes a decision for them. On a real terminal: decision-card-hidden-pty.test.ts.
 const work = workSurfaceLabels('en'), labels = {}, settle = (ms = 40) => new Promise(done => setTimeout(done, ms)), ARMED = DECISION_ARM_DEFAULT + 150;
 type Decide = (yes: boolean) => void;
 const run = { ...awaiting(), state: { kind: 'running' } } as never;
@@ -68,21 +64,3 @@ describe.each(Object.keys(CARDS))('the %s card', name => {
     const view = mount(CARDS[name]!, 48); try { await settle(5); await view.press('n'); expect(view.said).toEqual([]); } finally { view.close(); }
   });
 });
-
-// The compiled Workline on a real terminal: the card comes while the window is 5 or 12 rows tall, then the person enlarges it.
-const FIXTURE = resolve('tests/contracts/surfaces/approval-card-short-pty.fixture.mjs'), WAIT = 1.2;
-async function pty(steps: readonly (readonly [string, string, number])[], rows: number) {
-  const env = { ...process.env, ...personMarkersUnset(), TERM: 'xterm-256color' };
-  const { stdout } = await execute('python3', ['-c', DRIVER, JSON.stringify([['HAZIR-HEDEF', 'RAW:git', 0.5], ['git', 'RAW:\r', 0.5], ...steps]), JSON.stringify([process.execPath, FIXTURE]), process.cwd(), JSON.stringify([rows, 100])], { env, maxBuffer: 1 << 25 }).catch((error: { stdout: string }) => { throw new Error(error.stdout.slice(-3000)); });
-  return JSON.parse(stdout) as { status: number; output: string; marks: number[] };
-}
-it.skipIf(process.platform === 'win32').each([5, 12])('on a real terminal of %i rows n and Esc leave the approval waiting; enlarged, the card is there and its n denies', async rows => {
-  const { output, status, marks } = await pty([['Pencereyi', 'RAW:n', WAIT], ['', 'RAW:\u001b', WAIT], ['', 'RESIZE:[60, 100]', WAIT], ['Hayır (n)', 'RAW:\r', WAIT], ['', 'RAW:n', WAIT]], rows);
-  expect(output.slice(0, marks[4])).not.toContain('CLOSED'); expect(terminalBuffers(output.slice(0, marks[5]), 100, 60).text).toContain('line 9.');
-  expect(output).toContain('CLOSED deny'); expect(status).toBe(0);
-}, 60_000);
-it.skipIf(process.platform === 'win32')('on a real terminal of 5 rows Ctrl+C goes to the input, which takes text; enlarged, Ctrl+O comes back to the card', async () => {
-  const { output, status, marks } = await pty([['Pencereyi', 'RAW:\u0003', WAIT], ['', 'RAW:taslak', WAIT], ['', 'RESIZE:[60, 100]', WAIT], ['', 'RAW:\u000f', WAIT], ['', 'RAW:n', WAIT]], 5);
-  expect(output.slice(0, marks[6])).not.toContain('CLOSED'); const shown = terminalBuffers(output.slice(0, marks[5]), 100, 60).text; expect(shown).toContain('Onay gerekiyor'); expect(shown).toContain('taslak');
-  expect(output).toContain('CLOSED deny'); expect(status).toBe(0);
-}, 60_000);

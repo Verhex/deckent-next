@@ -9,12 +9,13 @@ const CORE = ['domain', 'engine', 'evaluation', 'installation', 'platform', 'pol
 const QUICK = ['surfaces'], QUICK_MS = 4000;
 // The container's heap ceiling is meant for one process. Two test forks under it reached 2.9 of 3 GiB and were killed in a full run; with 1 GiB each they peak at 2.2.
 const FORKS = '2', FORK_HEAP = '--max-old-space-size=1024';
-// Measured in that container: these need `dist/` or the compiled addons. CI runs all of them.
+// Measured in that container: these need `dist/` or the compiled addons. CI runs all of them, and tests/contracts/tooling/delivery-tests.test.ts
+// refuses a new test that starts either and is missing here.
 const NEEDS_BUILD = new Set([
   ...['cancellation-delivery-process', 'dispatch-store', 'parallel-dag-capacity', 'resource-observation-process', 'run-branch', 'run-progression',
     'run-workspace-custody', 'service-shutdown-store', 'uninstall-application'].map(name => `engine/${name}`),
   'platform/config-directory-process',
-  ...['beuser-rendered-screen', 'doctor-human', 'model-login-cli', 'policy-vocabulary', 'setup-worker-image', 'terminal-info-windows-workline'].map(name => `surfaces/${name}`),
+  ...['beuser-rendered-screen', 'decision-card-hidden-pty', 'doctor-human', 'model-login-cli', 'policy-vocabulary', 'setup-worker-image', 'terminal-info-windows-workline'].map(name => `surfaces/${name}`),
 ].map(name => `tests/contracts/${name}.test.ts`));
 
 export function deliveryTests(files, durations) {
