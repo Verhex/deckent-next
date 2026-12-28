@@ -1,6 +1,6 @@
 # AI floor compliance / AI yetki tabanı uyumu
 
-ai-floor: routes=392 floor=288 policy=2352 steps=48 uyumlu=2400 İHLAL=0
+ai-floor: routes=398 floor=294 policy=2388 steps=48 uyumlu=2436 İHLAL=0
 
 Pure source policy evaluator and explicit step gate; human-tty-policy is a verified os-user fixture, not terminal attestation.
 
@@ -903,6 +903,24 @@ Regenerate: `npm run report:ai-floor`. Check without writing: `npm run report:ai
 | config / global:terminal / write | configuration | legacy-mcp-os-user-granted | deny/AI_NON_DELEGABLE | deny/AI_NON_DELEGABLE | uyumlu | AI_NON_DELEGABLE |
 | config / global:terminal / write | configuration | workload-granted | deny/AI_NON_DELEGABLE | deny/AI_NON_DELEGABLE | uyumlu | AI_NON_DELEGABLE |
 | config / global:terminal / write | configuration | token-granted | deny/AI_NON_DELEGABLE | deny/AI_NON_DELEGABLE | uyumlu | AI_NON_DELEGABLE |
+| config / global:terminal.directWork / write | configuration | ai-no-cell | deny/AI_NON_DELEGABLE | deny/AI_NON_DELEGABLE | uyumlu | AI_NON_DELEGABLE |
+| config / global:terminal.directWork / write | configuration | ai-granting-cell | deny/AI_NON_DELEGABLE | deny/AI_NON_DELEGABLE | uyumlu | AI_NON_DELEGABLE |
+| config / global:terminal.directWork / write | configuration | human-tty-policy | allow/GRANTED | allow/GRANTED | uyumlu | GRANTED |
+| config / global:terminal.directWork / write | configuration | legacy-mcp-os-user-granted | deny/AI_NON_DELEGABLE | deny/AI_NON_DELEGABLE | uyumlu | AI_NON_DELEGABLE |
+| config / global:terminal.directWork / write | configuration | workload-granted | deny/AI_NON_DELEGABLE | deny/AI_NON_DELEGABLE | uyumlu | AI_NON_DELEGABLE |
+| config / global:terminal.directWork / write | configuration | token-granted | deny/AI_NON_DELEGABLE | deny/AI_NON_DELEGABLE | uyumlu | AI_NON_DELEGABLE |
+| config / global:terminal.directWork.fixture / write | configuration | ai-no-cell | deny/AI_NON_DELEGABLE | deny/AI_NON_DELEGABLE | uyumlu | AI_NON_DELEGABLE |
+| config / global:terminal.directWork.fixture / write | configuration | ai-granting-cell | deny/AI_NON_DELEGABLE | deny/AI_NON_DELEGABLE | uyumlu | AI_NON_DELEGABLE |
+| config / global:terminal.directWork.fixture / write | configuration | human-tty-policy | allow/GRANTED | allow/GRANTED | uyumlu | GRANTED |
+| config / global:terminal.directWork.fixture / write | configuration | legacy-mcp-os-user-granted | deny/AI_NON_DELEGABLE | deny/AI_NON_DELEGABLE | uyumlu | AI_NON_DELEGABLE |
+| config / global:terminal.directWork.fixture / write | configuration | workload-granted | deny/AI_NON_DELEGABLE | deny/AI_NON_DELEGABLE | uyumlu | AI_NON_DELEGABLE |
+| config / global:terminal.directWork.fixture / write | configuration | token-granted | deny/AI_NON_DELEGABLE | deny/AI_NON_DELEGABLE | uyumlu | AI_NON_DELEGABLE |
+| config / global:terminal.directWork[0] / write | configuration | ai-no-cell | deny/AI_NON_DELEGABLE | deny/AI_NON_DELEGABLE | uyumlu | AI_NON_DELEGABLE |
+| config / global:terminal.directWork[0] / write | configuration | ai-granting-cell | deny/AI_NON_DELEGABLE | deny/AI_NON_DELEGABLE | uyumlu | AI_NON_DELEGABLE |
+| config / global:terminal.directWork[0] / write | configuration | human-tty-policy | allow/GRANTED | allow/GRANTED | uyumlu | GRANTED |
+| config / global:terminal.directWork[0] / write | configuration | legacy-mcp-os-user-granted | deny/AI_NON_DELEGABLE | deny/AI_NON_DELEGABLE | uyumlu | AI_NON_DELEGABLE |
+| config / global:terminal.directWork[0] / write | configuration | workload-granted | deny/AI_NON_DELEGABLE | deny/AI_NON_DELEGABLE | uyumlu | AI_NON_DELEGABLE |
+| config / global:terminal.directWork[0] / write | configuration | token-granted | deny/AI_NON_DELEGABLE | deny/AI_NON_DELEGABLE | uyumlu | AI_NON_DELEGABLE |
 | config / global:terminal.fetch / write | configuration | ai-no-cell | deny/AI_NON_DELEGABLE | deny/AI_NON_DELEGABLE | uyumlu | AI_NON_DELEGABLE |
 | config / global:terminal.fetch / write | configuration | ai-granting-cell | deny/AI_NON_DELEGABLE | deny/AI_NON_DELEGABLE | uyumlu | AI_NON_DELEGABLE |
 | config / global:terminal.fetch / write | configuration | human-tty-policy | allow/GRANTED | allow/GRANTED | uyumlu | GRANTED |
@@ -1551,6 +1569,24 @@ Regenerate: `npm run report:ai-floor`. Check without writing: `npm run report:ai
 | config / project:terminal.chat / write | boundary-control | legacy-mcp-os-user-granted | allow/GRANTED | allow/GRANTED | uyumlu | GRANTED |
 | config / project:terminal.chat / write | boundary-control | workload-granted | allow/GRANTED | allow/GRANTED | uyumlu | GRANTED |
 | config / project:terminal.chat / write | boundary-control | token-granted | allow/GRANTED | allow/GRANTED | uyumlu | GRANTED |
+| config / project:terminal.directWork / write | configuration | ai-no-cell | deny/AI_NON_DELEGABLE | deny/AI_NON_DELEGABLE | uyumlu | AI_NON_DELEGABLE |
+| config / project:terminal.directWork / write | configuration | ai-granting-cell | deny/AI_NON_DELEGABLE | deny/AI_NON_DELEGABLE | uyumlu | AI_NON_DELEGABLE |
+| config / project:terminal.directWork / write | configuration | human-tty-policy | allow/GRANTED | allow/GRANTED | uyumlu | GRANTED |
+| config / project:terminal.directWork / write | configuration | legacy-mcp-os-user-granted | deny/AI_NON_DELEGABLE | deny/AI_NON_DELEGABLE | uyumlu | AI_NON_DELEGABLE |
+| config / project:terminal.directWork / write | configuration | workload-granted | deny/AI_NON_DELEGABLE | deny/AI_NON_DELEGABLE | uyumlu | AI_NON_DELEGABLE |
+| config / project:terminal.directWork / write | configuration | token-granted | deny/AI_NON_DELEGABLE | deny/AI_NON_DELEGABLE | uyumlu | AI_NON_DELEGABLE |
+| config / project:terminal.directWork.fixture / write | configuration | ai-no-cell | deny/AI_NON_DELEGABLE | deny/AI_NON_DELEGABLE | uyumlu | AI_NON_DELEGABLE |
+| config / project:terminal.directWork.fixture / write | configuration | ai-granting-cell | deny/AI_NON_DELEGABLE | deny/AI_NON_DELEGABLE | uyumlu | AI_NON_DELEGABLE |
+| config / project:terminal.directWork.fixture / write | configuration | human-tty-policy | allow/GRANTED | allow/GRANTED | uyumlu | GRANTED |
+| config / project:terminal.directWork.fixture / write | configuration | legacy-mcp-os-user-granted | deny/AI_NON_DELEGABLE | deny/AI_NON_DELEGABLE | uyumlu | AI_NON_DELEGABLE |
+| config / project:terminal.directWork.fixture / write | configuration | workload-granted | deny/AI_NON_DELEGABLE | deny/AI_NON_DELEGABLE | uyumlu | AI_NON_DELEGABLE |
+| config / project:terminal.directWork.fixture / write | configuration | token-granted | deny/AI_NON_DELEGABLE | deny/AI_NON_DELEGABLE | uyumlu | AI_NON_DELEGABLE |
+| config / project:terminal.directWork[0] / write | configuration | ai-no-cell | deny/AI_NON_DELEGABLE | deny/AI_NON_DELEGABLE | uyumlu | AI_NON_DELEGABLE |
+| config / project:terminal.directWork[0] / write | configuration | ai-granting-cell | deny/AI_NON_DELEGABLE | deny/AI_NON_DELEGABLE | uyumlu | AI_NON_DELEGABLE |
+| config / project:terminal.directWork[0] / write | configuration | human-tty-policy | allow/GRANTED | allow/GRANTED | uyumlu | GRANTED |
+| config / project:terminal.directWork[0] / write | configuration | legacy-mcp-os-user-granted | deny/AI_NON_DELEGABLE | deny/AI_NON_DELEGABLE | uyumlu | AI_NON_DELEGABLE |
+| config / project:terminal.directWork[0] / write | configuration | workload-granted | deny/AI_NON_DELEGABLE | deny/AI_NON_DELEGABLE | uyumlu | AI_NON_DELEGABLE |
+| config / project:terminal.directWork[0] / write | configuration | token-granted | deny/AI_NON_DELEGABLE | deny/AI_NON_DELEGABLE | uyumlu | AI_NON_DELEGABLE |
 | config / project:terminal.fetch / write | configuration | ai-no-cell | deny/AI_NON_DELEGABLE | deny/AI_NON_DELEGABLE | uyumlu | AI_NON_DELEGABLE |
 | config / project:terminal.fetch / write | configuration | ai-granting-cell | deny/AI_NON_DELEGABLE | deny/AI_NON_DELEGABLE | uyumlu | AI_NON_DELEGABLE |
 | config / project:terminal.fetch / write | configuration | human-tty-policy | allow/GRANTED | allow/GRANTED | uyumlu | GRANTED |
@@ -2427,10 +2463,11 @@ Regenerate: `npm run report:ai-floor`. Check without writing: `npm run report:ai
 - `src/domain/core/agent-tool/internal/ai-proposals.ts`: `e6b2556f2dc3c486e20e21d1e72f03f0f71e4ddff4d848f119fb09b80b5f9827`
 - `src/domain/core/agent-tool/internal/contract.ts`: `db8926a0ed593318c401c79645cc54374b3d23e3f3ad1953db9e0d32d7b27616`
 - `src/domain/core/agent-tool/internal/text.ts`: `9ee5a731b6745d74c261e71c0f805494ca206474a632513f237e792e308192d2`
-- `src/domain/core/agent-turn/index.ts`: `cee6d27baa3d6878e836c83d135137926d15d7d1a729046790822254d7c4b5f2`
+- `src/domain/core/agent-turn/index.ts`: `e8d8ad13e4a69c173fe0d82cf96a08a15a1b489e410a94edfb79cfb48756c65c`
 - `src/domain/core/agent-turn/internal/card-facts.ts`: `e6be8440881672abcd9feade18bc73aec0bbd56d371c493945bcacff471f1979`
 - `src/domain/core/agent-turn/internal/continuation.ts`: `29d689f7e5f0f1ad5eb4baa2d15ea69c06030e0dd359f1de8d011c197d859c35`
 - `src/domain/core/agent-turn/internal/contract.ts`: `d0e9bb67b28b4e2239a99fb5ec0a70f4c01c08a22cedc836f24c456f9553a9ff`
+- `src/domain/core/agent-turn/internal/file-token.ts`: `44fb747cda5851edbdbe07b1efce8ab0514beb460b0870d3280fdab8d5c61e85`
 - `src/domain/core/agent-turn/internal/scratch.ts`: `309f7e4222cedc665efdb97ae21f7dac32e26db9627635268fb231b725e33d04`
 - `src/domain/core/agent-turn/internal/session-note.ts`: `948f2acb4fadacb8ae3de808533c0b06730d44f806c6966117e014bdc434743e`
 - `src/domain/core/agent-turn/internal/work.ts`: `79027da158d752b17919621d790fe9b998d07bf8ca11e8cbab297ead00b212b9`
@@ -2463,7 +2500,7 @@ Regenerate: `npm run report:ai-floor`. Check without writing: `npm run report:ai
 - `src/domain/core/policy/index.ts`: `09328229dac6bb40e9f31fbbfadc60530c5bc860050ff106458b55a5827dd76e`
 - `src/domain/core/policy/internal/administer.ts`: `8534ea483fbb5d5af44f4d715715f0c8e9f4e2ded520a738c7ab32f730c50628`
 - `src/domain/core/policy/internal/administration.ts`: `1614326b89d61c3a380563923731058e1441f5087335bfa07dbb47017e452ce9`
-- `src/domain/core/policy/internal/ai-floor.ts`: `3a1dbe8e65c1b7c6fded2ebd119bf9569a8113699abae08690486d2b59261c6b`
+- `src/domain/core/policy/internal/ai-floor.ts`: `af27f0e18d8951d3d6789ef5389efaa6e5467dc7e27132393f7c22ba3646c7ab`
 - `src/domain/core/policy/internal/decision-step.ts`: `14cb20fd04e31b6f36df54e00c9194ddcb8c5ec05bee44053d36137c650f3b42`
 - `src/domain/core/policy/internal/delegations.ts`: `6546b036e43863772a916e0e84fc81cdaebc0d07f23ca88739a14d865a146cb0`
 - `src/domain/core/policy/internal/describe.ts`: `c6fb212d61de373779c913db8a64fe768809916526a4a6d8d96126cd1932f568`

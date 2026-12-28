@@ -100,6 +100,8 @@ const PROTECTED_CONFIG_PATHS = Object.freeze(['policy', 'approvals', 'identity',
   'models.headless', 'toolchains.image', 'toolchains.currency.registryEndpoint', 'toolchains.packageAllowances',
   // S8-2 (S8-DESIGN §9): the catalog aggregator switch and the `catalog-evolution` registry overlay (thresholds, calibration) — no AI changes either.
   'catalogEvolution', 'beuser',
+  // Owner 379: whether the chat model may change files and run commands itself beside a worker registry; no AI opens or closes it.
+  'terminal.directWork',
   'terminal.shell.realm', 'terminal.shell.environment', 'terminal.fetch.egress', 'terminal.fetch.allowedHosts']);
 export function protectedConfigKey(keyPath: string): boolean {
   const key = keyPath.replace(/\[[^\]]*\]/gu, '.0').replace(/\.+$/u, '');

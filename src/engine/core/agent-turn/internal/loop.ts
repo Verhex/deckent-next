@@ -11,7 +11,7 @@ import { agentTurnApproverNote, type AgentToolOwnerAnswer } from './approver-not
 import { createInlineReasoningRouter, splitInlineReasoning } from '#engine/core/inline-reasoning/index.js';
 import { optionalField, resolveLocale, LOCALES, t, turnCauseText, workTurnNote, ErrorRegistry, type Locale } from '#platform/index.js';
 import { chatTurnResultSchema, agentToolCallSchema, type AgentContextQuality, type AgentToolCall, type AgentToolCleanup, type AgentToolDiagnostic, type AgentToolOutcome, type AgentToolSpec, type AgentToolCallStatus, type ApprovalSubject, type AgentTurnEvent, type AgentTurnFinish,
-  type AgentTurnMessage, type AgentMessageContinuation, type AgentProviderStop, type ChatTurnResult, type ChatTurnSteerOutcome } from '#domain/index.js';
+  agentCompactionTail, withoutFileTokens, type AgentTurnMessage, type AgentMessageContinuation, type AgentProviderStop, type ChatTurnResult, type ChatTurnSteerOutcome } from '#domain/index.js';
 
 const providerStopWords = (language: Locale | undefined) => ({ 'content-filter': t('agent.turn.outcome.contentFilter', {}, language), 'context-window': t('agent.turn.outcome.providerContext', {}, language),
   'network-error': t('agent.turn.outcome.providerNetwork', {}, language), 'resource-exhausted': t('agent.turn.outcome.providerResource', {}, language), 'aborted': t('agent.turn.outcome.providerAborted', {}, language) });
@@ -46,7 +46,7 @@ export interface AgentTurnPorts {
     signal: AbortSignal): Promise<AgentRoundOutcome>;
   /** Per call, with its checked arguments so a resource floor (e.g. writes to CI or hooks) can raise `allow` to `require-approval`, and the
    * call's position in the turn (the identity the turn's decision record names; never used for authority). */
-  authorize(tool: AgentToolSpec, args?: Record<string, unknown>, call?: { readonly round: number; readonly index: number; readonly callId: string }): Promise<'allow' | 'deny' | 'require-approval'>;
+  authorize(tool: AgentToolSpec, args?: Record<string, unknown>, call?: { readonly round: number; readonly index: number; readonly callId: string }): Promise<'allow' | 'deny' | 'require-approval'>; /** Why a call was denied and what the model can do instead, in one sentence. */ denied?(tool: AgentToolSpec, args: Record<string, unknown>): string | null;
   /** Host observation of a coordinator decision after its position is allocated. */
   refusal?(decision: 'AGENT_TOOL_NOT_OFFERED' | 'AGENT_TOOL_ARGUMENT_QUARANTINED' | 'AGENT_TOOL_APPROVAL_UNAVAILABLE' | 'AGENT_TOOL_APPROVAL_DECLINED' | 'AGENT_TOOL_APPROVAL_EXPIRED',
     tool: AgentToolSpec | undefined, args: Record<string, unknown> | undefined, position: { round: number; index: number; callId: string }): void;
@@ -208,7 +208,7 @@ async function presentModelIngress(content: string, pause: IngressPause | null, 
   const projected = projectModelIngressField(content);
   if (projected.disposition === 'unchanged') return content;
   try { await ports.recordIngress?.(projected); } catch { return projected.withheld; }
-  if (projected.disposition === 'note') return projected.modelText;
+  if (projected.disposition === 'note') return withoutFileTokens(projected.modelText); // the model does not get the file as it is
   if (!pause || input.fullAccess) return projected.withheld;
   if (!ports.requestApproval) { if (!ports.unattended) pause.blocked('uncertain'); return projected.withheld; }
   let answer: 'allow' | 'deny' | 'expired' | 'cancelled' | 'policy-deny' | null;
@@ -216,7 +216,7 @@ async function presentModelIngress(content: string, pause: IngressPause | null, 
   try { answer = ownerOutcome(await ports.requestApproval({ round, index: pause.index, call: pause.call, tool: pause.tool, args: pause.args,
     argsDigest: pause.argsDigest, target: pause.target, personDenied: proof => { personDenied = pause.matchesDenial(proof); } }, input.signal)).outcome; }
   catch { answer = null; }
-  if (answer === 'allow') return projected.modelText;
+  if (answer === 'allow') return withoutFileTokens(projected.modelText);
   if (answer !== 'deny' || !personDenied) pause.blocked(answer === 'cancelled' ? 'cancelled' : 'uncertain');
   return projected.withheld;
 }
@@ -294,7 +294,7 @@ function createAgentToolCoordinator(input: AgentTurnInput, ports: AgentTurnPorts
     ports.planning?.beforeTool(call.id, digest);
     // Policy first: a denied call learns nothing from the target (a plan error would reveal content).
     let decision = await ports.authorize(tool, checked.args, { round, index, callId: call.id });
-    if (decision === 'deny') { return result('denied', `[deckent] ${call.name}: error=denied-by-policy`); }
+    if (decision === 'deny') { const why = ports.denied?.(tool, checked.args); return result('denied', `[deckent] ${call.name}: error=denied-by-policy${why ? `; ${why}` : ''}`); }
     // A repeat is answered from the earlier result only while policy still allows the read.
     if (tool.toolClass === 'read' && seenReads.has(digest)) {
       return result('duplicate', `[deckent] ${call.name}: same call as ${seenReads.get(digest)!.callId} earlier in this turn; its result is above. Change the arguments to read something else.`);
@@ -302,7 +302,7 @@ function createAgentToolCoordinator(input: AgentTurnInput, ports: AgentTurnPorts
     if (ports.prepare) {
       let prepared: Awaited<ReturnType<NonNullable<AgentTurnPorts['prepare']>>>;
       try { prepared = await ports.prepare(tool, checked.args, signal); } catch { prepared = { ok: false, text: `[deckent] ${call.name}: error=failed` }; }
-      if (!prepared.ok) { return result('error', prepared.text, undefined, undefined, toolErrorClass(prepared)); }
+      if (!prepared.ok) { if (tool.toolClass !== 'read') seenReads.clear(); /* it may ask for a fresh read: run that, never point at the old result */ return result('error', prepared.text, undefined, undefined, toolErrorClass(prepared)); }
       if (prepared.requireApproval && decision === 'allow') decision = 'require-approval';
     }
     if (tool.toolClass === 'read') readDecision?.(decision);
@@ -541,7 +541,7 @@ export async function prepareAgentTurn(input: AgentTurnInput, ports: AgentTurnPo
           ? t('agent.turn.outcome.compactionFailedDiagnosis', { reached, diagnosis, summary: summary() }, input.language)
           : t('agent.turn.outcome.compactionFailed', { reached, summary: summary() }, input.language), diagnosis, undefined, 'summary');
       }
-      const next = [...(plan.system ? [plan.system] : []), renderAgentCompaction(plan, summaryOf === 'unreadable' ? null : summaryOf, canonical), ...plan.request, ...plan.tail];
+      const next = [...(plan.system ? [plan.system] : []), renderAgentCompaction(plan, summaryOf === 'unreadable' ? null : summaryOf, canonical), ...plan.request, ...agentCompactionTail(plan.tail)];
       const tooLarge = byteBound !== undefined && agentHistoryBytes(next) > byteBound;
       const count = tooLarge ? null : await measure(next);
       if (signal.aborted) return finish('cancelled', cancelled());
