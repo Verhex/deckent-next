@@ -73,11 +73,14 @@ export function finishRecordStream(state: RecordStreamState, known: KnownSecretS
 }
 /** One word that ends a sentence, short enough to check against every row. */
 const SENTENCE_END = /^\S{0,255}[.!?:;,…]["'’”»)\]*_`]{0,8}$/u;
-const OPEN = REDACTION_PATTERNS.map(openMatch);
+/** Both expressions of every row that can mask: the record's, and the wider one a field end uses for a value cut short. */
+const OPEN = REDACTION_PATTERNS.flatMap(row => [openMatch(row), ...('streamPreviewSource' in row && row.streamPreviewSource
+  ? [openMatch({ source: row.streamPreviewSource, flags: row.flags, replacement: row.replacement })] : [])]);
 /**
  * One shown text field of a turn that tool steps interrupt. The filter runs exactly as without them (its context crosses a tool step, Astra
  * 3030), so the emitted text is always the filter's own output: nothing is added, trimmed or repeated. A tool step only shows the held end
- * of a finished sentence early, and only when no row of the table and no known value could still mask a part of it; what was shown early is taken off when the filter commits it. `text()` is the retained input, verbatim.
+ * of a finished sentence early, and only when the field's end would leave it untouched and no later text could make a row or a known value
+ * mask a part of it; what was shown early is taken off when the filter commits it. `text()` is the retained input, verbatim.
  */
 export function recordTextField(known: KnownSecretSnapshot, emit: (text: string) => void, prepare: (text: string) => string = identity, stableEnd?: (text: string) => number) {
   let state = EMPTY_RECORD_STREAM, text = '', early = '';
@@ -99,8 +102,8 @@ export function recordTextField(known: KnownSecretSnapshot, emit: (text: string)
       const { held } = state;
       if (state.withheld) return false;
       if (held === early) return true;
-      if (!held.startsWith(early) || !SENTENCE_END.test(held) || prepare(held) !== held || known.pendingStart(held) !== held.length || redactForRecord(held, known) !== held
-        || OPEN.some(open => open(held))) return false;
+      if (!held.startsWith(early) || !SENTENCE_END.test(held) || prepare(held) !== held || known.pendingStart(held) !== held.length
+        || finishRecordStream(state, known, prepare) !== held || OPEN.some(open => open(held))) return false;
       const rest = held.slice(early.length); early = held; emit(rest);
       return true;
     },

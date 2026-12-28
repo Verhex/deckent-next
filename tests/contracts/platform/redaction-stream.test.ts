@@ -102,12 +102,29 @@ function* arrivals(text: string): Generator<readonly [readonly string[], Readonl
     for (let second = first; second <= text.length; second += 3) for (const tools of [[0], [0, 1], [0, 1, 2]]) yield [[text.slice(0, first), text.slice(first, second), text.slice(second)], new Set(tools)];
   }
 }
+/** The rule of every case: the field may close after any prefix of the text, with tool steps anywhere up to that very end, and the output is
+ * the one without tool steps; nothing shown at a tool is ever outside it. */
+function expectSameAsWithoutTools(text: string, prepare?: (value: string) => string) {
+  for (let end = 0; end <= text.length; end++) {
+    const check = (parts: readonly string[], tools: readonly number[], plain: string) => {
+      const got = toolField(parts, new Set(tools), prepare), why = JSON.stringify([parts, tools]);
+      expect(got.kept, why).toBe(text.slice(0, end)); expect(got.shown, why).toBe(plain);
+      for (const early of got.atTool) expect(plain.startsWith(early), why).toBe(true);
+    };
+    for (let cut = 0; cut <= end; cut++) {
+      const parts = [text.slice(0, cut), text.slice(cut, end)], plain = plainField(parts, prepare);
+      check(parts, [0], plain); check(parts, [0, 1], plain);
+    }
+    const singles = [...text.slice(0, end)]; check(singles, [...singles.keys()], plainField(singles, prepare));
+  }
+}
 describe('N1 2026-12-28: a tool step between the pieces of one text field', () => {
   let seed = 20_261_228; const next = (size: number) => { seed = (Math.imul(seed, 1_103_515_245) + 12_345) & 0x7fffffff; return (seed >> 8) % size; };
   const words = ['Örnek:', '// açıklama', '/', '//', '://', ':', ' ', '\n', '\n\n', '    if (x) {', '\treturn y;', 'ığüşöç.', 'İstanbul,', '`a.ts`.', '**önemli.**', '…', '(https:', '- ', '| a | b |', '😀.', 'x', '=', '1.', 'eyJ', 'sk', '\r\n'];
   const random = Array.from({ length: 40 }, () => Array.from({ length: 1 + next(7) }, () => words[next(words.length)]!).join(''));
   const ordinary = ['Örnek:// açıklama', 'Örnek:\n    if (x) {\n\treturn 1;\n    }', 'Dizin:/', 'Dizin:/ev/a.', 'Bakıyorum: https://example.invalid/a.', 'edeceğim.  Şimdi', 'a.b.c.', 'Son.', ...random];
   it.each(ordinary)('shows and keeps ordinary text unchanged: %j', text => {
+    expectSameAsWithoutTools(text); expectSameAsWithoutTools(text, terminalSafeText);
     for (const [parts, tools] of arrivals(text)) {
       const got = toolField(parts, tools), plain = plainField(parts);
       expect(got.kept).toBe(text); expect(got.shown, JSON.stringify([parts, [...tools]])).toBe(plain);
@@ -117,6 +134,7 @@ describe('N1 2026-12-28: a tool step between the pieces of one text field', () =
   const PEM = '-----BEGIN PRIVATE KEY-----\nTESTFictionalKEY0123456789\n-----END PRIVATE KEY-----';
   it.each(['Basic dTpGaWN0aW9uYWwwMTIz', 'Bearer w12.Fictional0123456789', 'Bearer\nw12Fictional0123456789', 'sk-w12Fictional0123456789.', 'eyJfictional.payload.signature', PEM, 'API_KEY = w12.Fictional0123456789',
     'https://user:w12.Fictional0123456789@example.invalid/p', 'AKIAABCDEFGHIJKLMNOP', 'ghp_Fictional0123456789', 'password: Fictional0123456789', 'Authorization: Bearer Fictional0123456789', '"token": "Fictional0123456789"', VALUE, MULTILINE])('shows no more of a credential than the filter without tool steps, at any time: %j', text => {
+    expectSameAsWithoutTools(text); expectSameAsWithoutTools(`önce: (${text}.`);
     const input = `önce: ${text} sonra.`, safe = redactForRecord(input, known);
     for (const [parts, tools] of arrivals(input)) {
       const got = toolField(parts, tools), plain = plainField(parts);
@@ -175,6 +193,7 @@ describe('N1 2026-12-28: a tool step between the pieces of one text field', () =
   it.each([...table.patterns, ...table.gatePatterns, ...table.diagnosticPatterns, ...EXTRA].map(row => [row.id, row] as const))('table row %s: a tool step at any point shows nothing the filter alone would not', (_id, row) => {
     const open = openMatch({ ...row, replacement: row.replacement ?? '' }), found = samples(row); expect(found.length).toBeGreaterThan(0);
     for (const text of found) {
+      expectSameAsWithoutTools(text);
       const match = new RegExp(row.recordSource ?? row.source, row.flags.replace('g', '')).exec(text)!, masked = row.replacement?.startsWith('$1') ? match[1]!.length : 0;
       // Whatever part of the masked value has arrived, the word is known to be open.
       for (let cut = masked + 1; cut < text.length; cut++) expect(open(text.slice(0, cut)), JSON.stringify(text.slice(0, cut))).toBe(true);
@@ -183,6 +202,9 @@ describe('N1 2026-12-28: a tool step between the pieces of one text field', () =
         expect(got.kept).toBe(input); expect(got.shown, JSON.stringify(parts)).toBe(plain); expect(plain.startsWith(got.atTool[0]!)).toBe(true);
       }
     }
+  });
+  it.each(['eyJ.', 'eyJ:', 'x-eyJ.', 'eyJa..', 'sk-.', 'AKIA.', 'https://u:.', 'ghp_.', '(eyJ.)', '"eyJ,"'])('a cut credential start that the field end masks is not shown at the tool: %s', text => {
+    expectSameAsWithoutTools(text); expectSameAsWithoutTools(`${text}abc.def.ghi son.`);
   });
   it('an expression the check cannot read never lets a word out', () => {
     for (const source of ['(a)\\1', '(?<name>a)', 'a(', '\\k<x>']) expect(openMatch({ source, flags: '', replacement: '' })('edeceğim.')).toBe(true);
