@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SqliteTargetQueue, openSqliteAttemptStore, openSqliteRunProposalStore } from '#adapters/index.js';
 import { createProviderSpendAccount, createProviderSpendCheckpoint, ApprovalApplication, RunAdmissionApplication, RunProposalApplication, WorkPermitApplication, admitDecided, approvalRequestDigest, assertStartPermitDrawable, composeRunWorkPermit, composeStartPermitTerms, drawStartPermit, loadStartPermit,
-  sealApproval, workspacePatchChangeFacts, startPermitStatus, verifyApproval, withdrawStartPermit, withdrawWorkPermit, witnessedPersonDecision, type StartPermit, type StartPermitAsk, type WorkPermitConditions } from '#engine/index.js';
+  sealApproval, workspacePatchChangeFacts, standingStartOf, startPermitCheck, startPermitStatus, verifyApproval, withdrawStartPermit, withdrawWorkPermit, witnessedPersonDecision, type StartPermit, type StartPermitAsk, type WorkPermitConditions } from '#engine/index.js';
 import { auditEventSchema, encodeCommandProjection, approvalDecisionClass, approvalRecordSchema, mcpPrincipalRef, resolvePolicyBindings, standingDecision, type ApprovalRecord, type RunProposal, type VerifiedPrincipal } from '#domain/index.js';
 import { sha256 } from '#platform/index.js';
 import { fitStartPermit, workClassRegistryDigest } from '#engine/core/work-permit/index.js';
@@ -62,6 +62,15 @@ async function installation(options: { metered?: boolean; delivery?: boolean; /*
 }
 
 describe('inside the limit', () => {
+  it('the limit seals the check it showed; one without a check names none, and one taken back names none any more', async () => {
+    const f = await installation(), check = { id: 'quick', version: 1, digest: 'd'.repeat(64), command: 'node lint.mjs' }, input = await f.drawing();
+    const plain = drawStartPermit(f.audit, input); expect(startPermitCheck(f.audit, 's', plain.permitId)).toBeNull(); await f.withdraw();
+    const permit = drawStartPermit(f.audit, { ...input, terms: composeStartPermitTerms(limit(), { epoch: f.state.on.epoch!, setting, targetRef: ref, reattempts: 1, check }) });
+    expect(startPermitCheck(f.audit, 's', permit.permitId)).toEqual(check); expect(f.audit.load('s', `permit-granted:${permit.permitId}`)!.event.schemaVersion).toBe(5);
+    expect(f.audit.load('s', `permit-granted:${plain.permitId}`)!.event.schemaVersion).toBe(4);
+    await f.withdraw(); expect(startPermitCheck(f.audit, 's', permit.permitId)).toBeNull();
+  });
+
   it('one call starts the job: no card was open, no person is named as its decider, and the job counts', async () => {
     const f = await installation(); await f.draw();
     expect((await f.propose(1)).status).toBe('accepted');
@@ -71,7 +80,7 @@ describe('inside the limit', () => {
     expect(decision.reason).toBe("Inside owner's standing limit. No person was asked for this job."); expect(decision.reason).not.toMatch(/approved|started/iu); // it is sealed before the job's Run is written
     expect(record.request.summary).toContain('Decision: a standing limit allows this job; nobody was asked.'); expect(record.request.summary).not.toMatch(/approval required|asks you|this yes|this card/iu);
     expect(approvalDecisionClass(record.decision!)).not.toBe('human-tty'); expect(witnessedPersonDecision(record, false)).toBe(false);
-    expect(run.authority!.approval!.approvalId).toBe(record.request.approvalId); expect(run.execution.workerMode).toBeUndefined(); // no card showed a ceiling, so none is recorded
+    expect(run.authority!.approval!.approvalId).toBe(record.request.approvalId); expect(standingStartOf(f.approvals, f.integrity, run)?.permitId).toBe(decision.permitId); expect(() => standingStartOf({ load: () => null }, f.integrity, run)).toThrow(expect.objectContaining({ code: 'APPROVAL_MISSING' })); expect(run.execution.workerMode).toBeUndefined(); // no card showed a ceiling, so none is recorded
     expect(run.proposal!.origin).toBe('no-person-witness');
     expect(f.status()).toMatchObject({ state: 'active', started: 1, today: 1, open: ['r1'] });
     expect((await f.propose(2, [task('b', 'feature')])).status).toBe('accepted'); expect(standingDecision(f.card(2).decision)!.permitId).toBe(decision.permitId); expect(f.status().started).toBe(2);
@@ -134,7 +143,7 @@ describe('outside the limit every job gets the ordinary card', () => {
   it('a command that already has a card keeps it: a limit drawn later starts nothing the person was asked about', async () => {
     const f = await installation(); expect((await f.propose(1)).status).toBe('pending'); const asked = f.card(1).request.approvalId; await f.draw();
     expect((await f.propose(1)).status).toBe('pending'); expect(f.card(1).request.approvalId).toBe(asked); expect(f.count('runs')).toBe(0);
-    await f.decide(1); expect((await f.propose(1)).status).toBe('accepted'); expect(standingDecision(f.card(1).decision)).toBeNull(); expect(f.status().started).toBe(0);
+    await f.decide(1); expect((await f.propose(1)).status).toBe('accepted'); expect(standingDecision(f.card(1).decision)).toBeNull(); expect(standingStartOf(f.approvals, f.integrity, (await f.store.loadRun('s', 'r1'))!)).toBeNull(); expect(f.status().started).toBe(0);
   });
 
   it('the last place goes to one of two processes; the other one, which had already passed the check, gets a card and stays answerable', async () => {

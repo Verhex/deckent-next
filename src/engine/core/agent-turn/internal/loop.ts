@@ -69,6 +69,8 @@ export interface AgentTurnPorts {
   requestApproval?(input: { readonly round: number; readonly index: number; readonly call: AgentToolCall; readonly tool: AgentToolSpec;
     readonly args: Record<string, unknown>; readonly argsDigest: string; readonly target: string | null; readonly personDenied?: (proof: PersonDenial) => void }, signal: AbortSignal):
     Promise<'allow' | 'deny' | 'expired' | 'cancelled' | 'policy-deny' | AgentToolOwnerAnswer>;
+  /** Why nobody can be asked in this turn: with it and no `requestApproval`, a call that would ask is refused at once with these words and the work goes on. */
+  readonly unattended?: string;
   /** Durable projection of every settled call (optional for pure tests; the runtime composition always records). */
   settled?(call: { readonly round: number; readonly index: number; readonly call: AgentToolCall; readonly tool: AgentToolSpec | null;
     readonly argsDigest: string | null; readonly target: string | null; readonly status: AgentToolCallStatus; readonly content: string;
@@ -208,7 +210,7 @@ async function presentModelIngress(content: string, pause: IngressPause | null, 
   try { await ports.recordIngress?.(projected); } catch { return projected.withheld; }
   if (projected.disposition === 'note') return projected.modelText;
   if (!pause || input.fullAccess) return projected.withheld;
-  if (!ports.requestApproval) { pause.blocked('uncertain'); return projected.withheld; }
+  if (!ports.requestApproval) { if (!ports.unattended) pause.blocked('uncertain'); return projected.withheld; }
   let answer: 'allow' | 'deny' | 'expired' | 'cancelled' | 'policy-deny' | null;
   let personDenied = false;
   try { answer = ownerOutcome(await ports.requestApproval({ round, index: pause.index, call: pause.call, tool: pause.tool, args: pause.args,
@@ -306,7 +308,7 @@ function createAgentToolCoordinator(input: AgentTurnInput, ports: AgentTurnPorts
     if (tool.toolClass === 'read') readDecision?.(decision);
     if (decision === 'require-approval') {
       // No bypass: without an approval port the call stays blocked; with one it runs only on an explicit, call-exact allow.
-      if (!ports.requestApproval) { observe('AGENT_TOOL_APPROVAL_UNAVAILABLE'); return result('approval-required', `[deckent] ${call.name}: error=approval-required (tool approvals are not available here)`, undefined, undefined, 'ordinary'); }
+      if (!ports.requestApproval) { observe('AGENT_TOOL_APPROVAL_UNAVAILABLE'); return result('approval-required', `[deckent] ${call.name}: error=approval-required (${ports.unattended ?? 'tool approvals are not available here'})`, undefined, undefined, 'ordinary'); }
       let answer: 'allow' | 'deny' | 'expired' | 'cancelled' | 'policy-deny' | null;
       try { const owner = ownerOutcome(await ports.requestApproval({ round, index, call, tool, args: checked.args, argsDigest: digest, target: targetOf,
           personDenied: proof => { if (matchesDenial(proof)) personDecision = proof; } }, signal));

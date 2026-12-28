@@ -89,10 +89,10 @@ it('K17: worker ports use fresh K5 workload authority and the existing K6 reserv
     expect(await contested.capacity.acquire(request, frozen, signal)).toEqual({ state: 'waiting' });
     const slot = await ports.capacity.acquire(request, frozen, signal); expect(slot.state).toBe('acquired');
     await ports.openTools(request, frozen, signal, { inputs: [] }); expect(runtime.openTools).toHaveBeenCalledOnce();
-    expect(runtime.openTools).toHaveBeenLastCalledWith(request, frozen, signal, { inputs: [] }, ceiling, false);
+    expect(runtime.openTools).toHaveBeenLastCalledWith(request, frozen, signal, { inputs: [] }, ceiling, false, null);
     store.loadRun.mockResolvedValueOnce(run).mockResolvedValueOnce({ ...run, previousBindings: [{ identity, restartRequired: 'a'.repeat(64) }] } as typeof run);
     await ports.openTools(request, frozen, signal, { inputs: [] });
-    expect(runtime.openTools).toHaveBeenLastCalledWith(request, frozen, signal, { inputs: [] }, ceiling, true);
+    expect(runtime.openTools).toHaveBeenLastCalledWith(request, frozen, signal, { inputs: [] }, ceiling, true, null);
     const restarted = { ...run, bindings: [{ identity, restartReceipt: { renewal: { expiresAt: 1 } } }] };
     const granted = { launch: 'granted', owner: 'owner', request } as never;
     store.loadRun.mockResolvedValueOnce(restarted);

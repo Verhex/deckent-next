@@ -65,6 +65,15 @@ it('marks a bidi mark in the model request and shows the same warning in English
   expect(zwnj.decoded).toBe('');
 });
 
+it('a job nobody watches never sees a tag payload and works on without a question', async () => {
+  payload = `secret ${tags} tail`;
+  const { ports, seen } = harness([answer('', [call]), answer('done')]), finished: string[] = [];
+  const { requestApproval: _asks, ...rest } = ports; void _asks;
+  await runAgentTurn({ messages: [{ role: 'user', content: 'read' }], tools: [readFile], signal: new AbortController().signal, emit(event) { if (event.kind === 'tool.finished') finished.push(event.status); } }, { ...rest, unattended: 'nobody is asked' });
+  expect(finished).toEqual(['ok']);
+  const shown = seen[1]!.at(-1)!.content; expect(shown).toContain('result withheld'); expect(shown).not.toContain('pwn');
+});
+
 it('quarantines a tag payload outside the model and does not pause a full-access turn', async () => {
   const typed = harness([answer('ok')]);
   await runAgentTurn({ messages: [{ role: 'user', content: `see ${tags}` }], tools: [readFile], signal: new AbortController().signal, emit() {} }, typed.ports);

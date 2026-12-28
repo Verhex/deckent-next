@@ -20,8 +20,8 @@ function sourceGit(lease: GitWorkspaceLease, options: GitWorkspaceOptions, budge
     budget.time();
     try {
       return (await exec(options.gitExecutable, localGitArgs(root, args),
-      { env: GIT_LOCAL_ENV, timeout: Math.max(1, budget.deadline - Date.now()), maxBuffer, encoding: 'buffer' })).stdout;
-    } catch (error) { throw gitFailure(error); }
+      { env: GIT_LOCAL_ENV, timeout: Math.max(1, budget.deadline - Date.now()), maxBuffer, encoding: 'buffer', ...(budget.signal ? { signal: budget.signal } : {}) })).stdout;
+    } catch (error) { budget.signal?.throwIfAborted(); throw gitFailure(error); }
   };
 }
 /** Lists the base tree once (paths, modes, object ids, sizes) without reading any blob. */
