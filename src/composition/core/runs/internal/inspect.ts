@@ -1,3 +1,4 @@
+import { setImmediate as yieldRead } from 'node:timers/promises';
 import { inspectExitReconciliation, queryFailure } from '#composition/core/query-errors/index.js';
 import { SystemTrustedClock, ErrorRegistry, isCodedError, inspectProductDirectory, type ConfigLoadOptions } from '#platform/index.js';
 import { workerLoginWaits, openLocalIntegrityAuthority, readMonitorRunPage, FileArtifactStore, GIT_QUEUE_DISPLAY, SqliteTargetQueue, inventoryReadsPerCall, withInventoryReads, openSqliteLedgerReadOnly } from '#adapters/index.js';
@@ -51,6 +52,7 @@ export async function readConfiguredDeliveryRuns(projectRoot: string, scopeId: s
       for (const runId of runIds) {
         const query = runQuerySchema.parse({ schemaVersion: 1, scopeId, runId }), inspected = await app.inspect(query);
         if (inspected) found.push((await observeRun(query, inspected, reads, options)).run);
+        await yieldRead(); // the ledger reads are synchronous; the terminal that asked still answers its keys between Runs
       }
       return Object.freeze(found);
     });

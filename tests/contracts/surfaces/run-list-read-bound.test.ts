@@ -31,12 +31,16 @@ it('reads only unfinished Runs for the push and /deliver, and re-reads a shown c
   access = { ...access, binding: 'other' }; expect(await reads(() => ports.readSurfaceSnapshot!(['run'], signal))).toBe(300);
 });
 
-it('reads the Runs of /deliver in one call when the host offers it; every other list keeps the service inspection, which alone knows why a Run stands', async () => {
+it('reads the Runs of /deliver in one call when the host offers it; every other list inspects open Runs through the service, which alone knows why a Run stands, and reads finished ones part by part', async () => {
   const asked: string[][] = [], base = { scopeId: 's', listWorkers: async () => ({}), listRunIds: async (select?: string) => select === 'unfinished' ? open : ids, inspectRunObservation: async (runId: string) => ({ ...view(runId), progression: 'service' }),
     readDeliveryRuns: async (runIds: readonly string[]) => { asked.push([...runIds]); return runIds.map(view); } } as unknown as WorklineLedgerPorts;
   expect((await loadDeliveryRunViews(base, ['run-9'])).map(run => run.runId)).toEqual([...open, 'run-9']); expect(asked).toEqual([[...open, 'run-9']]);
-  for (const listed of [await loadUnfinishedRunViews(base), (await loadLiveRunViews(base)).views]) expect(listed.every(run => 'progression' in run)).toBe(true);
-  expect(asked).toHaveLength(1);
+  const listed = (await loadLiveRunViews(base)).views; expect(listed.map(run => run.runId)).toEqual(ids);
+  for (const list of [await loadUnfinishedRunViews(base), listed]) expect(list.filter(run => 'progression' in run).map(run => run.runId).sort()).toEqual([...open].sort());
+  expect(asked.slice(1).flat()).toEqual(ids.filter(id => !open.includes(id))); expect(asked.length).toBeLessThanOrEqual(1 + 300 / 10);
+  // A Run that was finished when listed and is open when read is inspected after all.
+  const reopened = { ...base, readDeliveryRuns: async (runIds: readonly string[]) => runIds.map(runId => ({ ...view(runId), state: { kind: 'running' } })) } as unknown as WorklineLedgerPorts;
+  expect((await loadLiveRunViews(reopened)).views.every(run => 'progression' in run)).toBe(true);
 });
 
 it('keeps no view of a Run that was still open when it was read, whatever the unfinished list said', async () => {

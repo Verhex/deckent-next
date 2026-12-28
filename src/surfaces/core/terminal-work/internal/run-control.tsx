@@ -2,11 +2,12 @@ import { useState } from 'react';
 import type { RunView } from '#engine/index.js';
 import { ErrorRegistry, shortId, t } from '#platform/index.js';
 import { approvalTemplateLine, projectApprovalDecisionText, type ApprovalDecisionLabels, DecisionCard } from '#surfaces/core/approval-presentation-ink/index.js';
-import { fillTemplate, loadRunViewsForWatch, openTaskQuestion, runControlActions, runNeedsClose, type RunControlAction, type TaskPatchEvidence, type WorklineLedgerPorts } from '#surfaces/core/terminal-ledger/index.js';
+import { fillTemplate, openTaskQuestion, runControlActions, runNeedsClose, type RunControlAction, type TaskPatchEvidence, type WorklineLedgerPorts } from '#surfaces/core/terminal-ledger/index.js';
 import { projectHumanPickerText, span, type Span, useHumanTextSecrets } from '#surfaces/core/terminal-render-ink/index.js';
 import { Window, type WindowLine } from '#surfaces/core/terminal-window/index.js';
-import { runExitLines, restartWaitText, runProgressionLines } from '#surfaces/core/recovery-text/index.js';
-import { runHoldText, runStateText, runTitle, runDetailLines, queueRowSummaries } from './job-windows.js';
+import { runExitLines, type ObservedRun, restartWaitText, runProgressionLines } from '#surfaces/core/recovery-text/index.js';
+import { runHoldText, runStateText, runTitle, runDetailLines, queueRowSummaries, readingRow } from './job-windows.js';
+import { pickRunRow, useRowFeed, type RowFeed } from './run-rows.js';
 import RUN_CONTROL from './run-control.json' with { type: 'json' };
 import type { LocalExecution, WorklinePanel } from './workline-panel.js';
 import type { WorkSurfaceLabels } from './workline-actions.js';
@@ -45,7 +46,8 @@ export interface RunAnswerLabels {
 }
 /** A row key of the Runs window: the three Y1 controls, the answer to a worker's question and a person's accept of an unconfirmed worker check. */
 type RunRowAction = RunControlAction | 'answer' | 'accept';
-export type RunsWindowPresentation = Readonly<{ kind: 'runs-window'; title: string; rows: readonly Readonly<{ runId: string; spans: readonly Span[]; actions: readonly RunRowAction[]; note?: string }>[]; status: string;
+type RunsWindowRow = Readonly<{ runId: string; spans: readonly Span[]; actions: readonly RunRowAction[]; note?: string }>;
+export type RunsWindowPresentation = Readonly<{ kind: 'runs-window'; title: string; feed: RowFeed<RunsWindowRow>; status: string;
   empty: string; selected: number; detailHint?: string }>;
 export type RunControlPresentation = Readonly<{ kind: 'run-control'; run: RunView; action: RunControlAction }>;
 export type RunAnswerPresentation = Readonly<{ kind: 'run-answer'; run: RunView; question: string; reread?: string }>;
@@ -54,6 +56,7 @@ export type RunAcceptPresentation = Readonly<{ kind: 'run-accept'; run: RunView;
 const uncheckedTask = (run: RunView) => run.state.kind === 'terminal' || run.cancellationRequested ? undefined
   : run.tasks.find(task => task.phase === 'awaiting-decision' && task.decision?.reason === 'worker-check-unknown' && !task.unresolvedEffects);
 
+const ROW_CHOICES = ['inspect', 'hold', 'resume', 'close', 'answer', 'accept'] as const;
 const KEYS: Readonly<Record<string, RunRowAction>> = Object.freeze({ h: 'hold', r: 'resume', c: 'close', a: 'answer', k: 'accept' });
 /** One typed letter selects a key; Ctrl/Alt chords, pasted or coalesced text never do (the decision-key rule for an opening key). */
 function runControlKey(input: string, key: Readonly<{ ctrl?: boolean; meta?: boolean }>): RunRowAction | null {
@@ -67,17 +70,17 @@ function runsHints(labels: RunControlLabels, actions: readonly RunRowAction[]): 
 /** The Runs list with a selection; `h`/`r`/`c`/`a` answer `<action>:<row>` when the selected row offers it, Esc closes (`null`). */
 export function RunsControlWindow({ value, labels, position, onAnswer, onSelect }: { readonly value: RunsWindowPresentation; readonly labels: RunControlLabels; readonly position: string;
   readonly onAnswer: (choice: string | null) => void; readonly onSelect?: (runId: string) => void }) {
-  const known = useHumanTextSecrets(), [selected, setSelected] = useState(() => Math.min(value.selected, Math.max(0, value.rows.length - 1)));
+  const known = useHumanTextSecrets(), rows = useRowFeed(value.feed)!, [selected, setSelected] = useState(() => Math.min(value.selected, Math.max(0, rows.length - 1)));
   const project = (spans: readonly Span[]) => spans.flatMap(item => projectHumanPickerText(item.text, known).spans.map(part => ({ ...item, ...part })));
-  const count = value.rows.length, row = value.rows[Math.min(selected, Math.max(0, count - 1))];
+  const count = rows.length, row = rows[Math.min(selected, Math.max(0, count - 1))];
   // The last result (or typed refusal, possibly several lines) stays above the list until the next key's result replaces it.
   const notes: WindowLine[] = value.status ? [...value.status.split('\n').map(text => ({ spans: project([span(text, { role: 'accent' })]) })), { spans: [] }] : [];
-  const body: WindowLine[] = [...notes, ...value.rows.flatMap((item, index) => [{ spans: [span(index === selected ? '› ' : '  ', index === selected ? { role: 'accent', bold: true } : {}), ...project(item.spans)] },
+  const body: WindowLine[] = [...notes, ...rows.flatMap((item, index) => [{ spans: [span(index === selected ? '› ' : '  ', index === selected ? { role: 'accent', bold: true } : {}), ...project(item.spans)] },
     ...(item.note ? [{ spans: project([span(`    ${item.note}`, { role: 'muted' })]) }] : [])]), ...(count ? [] : [{ spans: [span(value.empty, { role: 'muted' })] }])];
-  const reveal = notes.length + selected + value.rows.slice(0, selected).filter(item => item.note).length;
+  const reveal = notes.length + selected + rows.slice(0, selected).filter(item => item.note).length;
   return <Window decision={false} title={[span(value.title)]} status={[span(String(count))]} body={body} hints={[runsHints(labels, row?.actions ?? []), ...(value.detailHint && count ? [value.detailHint] : [])].join(' · ')} position={position} reveal={reveal}
     onClose={() => onAnswer(null)} onInput={(input, key) => {
-      if ((key.upArrow || key.downArrow) && !key.ctrl && !key.meta && count) { const next = (selected + (key.upArrow ? count - 1 : 1)) % count; setSelected(next); onSelect?.(value.rows[next]!.runId); return true; }
+      if ((key.upArrow || key.downArrow) && !key.ctrl && !key.meta && count) { const next = (selected + (key.upArrow ? count - 1 : 1)) % count; setSelected(next); onSelect?.(rows[next]!.runId); return true; }
       if (key.return && !key.ctrl && !key.meta && count) { onAnswer(`inspect:${selected}`); return true; }
       const action = runControlKey(input, key);
       if (action && row?.actions.includes(action)) { onAnswer(`${action}:${selected}`); return true; }
@@ -184,46 +187,56 @@ async function runAnswerFlow(panel: WorklinePanel, execution: LocalExecution, le
 export async function runRunsControl(panel: WorklinePanel, execution: LocalExecution, ledger: WorklineLedgerPorts, work: WorkSurfaceLabels,
   errorText: (error: unknown) => string, reason: () => string | undefined, selection: { current: string | null } = { current: null }): Promise<string> {
   const words = work.runControl!, jobs = work.jobs!, title = work.live!.runsTitle, results: string[] = [];
+  const answerable = Boolean(ledger.answerTask && work.runAnswer && words.keyAnswer), acceptable = Boolean(ledger.acceptTask && ledger.inspectTaskPatch && work.runAccept && words.keyAccept);
+  const rowOf = async (runId: string, run: ObservedRun | null): Promise<RunsWindowRow> => {
+    if (!run) return { runId, actions: [], spans: readingRow(runId, work.unavailable) };
+    // Owner 266: an unconfirmed check whose attempt has no retained patch to show (the same read's typed PATCH_UNAVAILABLE) offers no `k`; the row
+    // says why and names the next steps. Any other read failure keeps `k`, whose card surfaces it as before.
+    const task = acceptable ? uncheckedTask(run) : undefined;
+    const patchless = task && await ledger.inspectTaskPatch!(run.runId, task.id).then(() => false, (error: unknown) => (error as { code?: unknown } | null)?.code === 'PATCH_UNAVAILABLE');
+    const note = run.state.kind === 'parked' && run.state.reason === 'worker-approval-expired' ? run.state.operatorHold ? t('approval.restart.held', {}, jobs.locale)
+      : restartWaitText(run.workerApprovalWaits?.find(w => w.status === 'awaiting-decision'), jobs.locale, true) : patchless ? fillTemplate(work.runAccept!.noPatch, { attempt: task!.resultBrief?.attemptId ?? '-' }) : undefined;
+    return { runId, actions: [...runControlActions(run), ...(answerable && openTaskQuestion(run) ? ['answer' as const] : []), ...(task && !patchless ? ['accept' as const] : [])], ...(note === undefined ? {} : { note }),
+      spans: [span(runTitle(run, jobs), { bold: true }), span(` [${runStateText(run, jobs)}]`, { role: run.cancellationRequested ? 'warning' : 'accent' }),
+        ...runProgressionLines(run, run.progression, jobs.locale).slice(0, 1).map(text => span(` · ${text}`)), span(` · ${shortId(run.runId)}`, { role: 'muted' })] };
+  };
+  // The rows this open window has shown. A refresh draws them until each Run is read again; a finished Run's row is final, and the ids it is listed
+  // by are the Runs this person may inspect under the policy of now.
+  const drawn = new Map<string, RunsWindowRow>(), final = new Set<string>();
   let status = '';
   selection.current = null; // Every new window starts at its first row.
   while (!execution.signal.aborted) {
-    const runs = await loadRunViewsForWatch(ledger);
+    const ids = [...await ledger.listRunIds?.() ?? []], unfinished = new Set(ids.length ? await ledger.listRunIds?.('unfinished') : []);
     if (execution.signal.aborted) break;
-    const selected = Math.max(0, runs.findIndex(run => run.runId === selection.current));
-    selection.current = runs[selected]?.runId ?? null; // A vanished row resets to the first remaining row.
-    const answerable = Boolean(ledger.answerTask && work.runAnswer && words.keyAnswer), acceptable = Boolean(ledger.acceptTask && ledger.inspectTaskPatch && work.runAccept && words.keyAccept);
-    // Owner 266: an unconfirmed check whose attempt has no retained patch to show (the same read's typed PATCH_UNAVAILABLE) offers no `k`; the row
-    // says why and names the next steps. Any other read failure keeps `k`, whose card surfaces it as before.
-    const patchless = new Map<string, string>();
-    for (const run of acceptable ? runs : []) {
-      const task = uncheckedTask(run);
-      if (task && await ledger.inspectTaskPatch!(run.runId, task.id).then(() => false, (error: unknown) => (error as { code?: unknown } | null)?.code === 'PATCH_UNAVAILABLE'))
-        patchless.set(run.runId, fillTemplate(work.runAccept!.noPatch, { attempt: task.resultBrief?.attemptId ?? '-' }));
-    }
-    if (execution.signal.aborted) break;
-    const rows = runs.map(run => ({ runId: run.runId, actions: [...runControlActions(run), ...(answerable && openTaskQuestion(run) ? ['answer' as const] : []), ...(acceptable && uncheckedTask(run) && !patchless.has(run.runId) ? ['accept' as const] : [])], ...(run.state.kind === 'parked' && run.state.reason === 'worker-approval-expired' ? { note: run.state.operatorHold ? t('approval.restart.held', {}, jobs.locale)
-        : restartWaitText(run.workerApprovalWaits?.find(w => w.status === 'awaiting-decision'), jobs.locale, true) } : patchless.has(run.runId) ? { note: patchless.get(run.runId)! } : {}), spans: [span(runTitle(run, jobs), { bold: true }), span(` [${runStateText(run, jobs)}]`, { role: run.cancellationRequested ? 'warning' as const : 'accent' as const }),
-      ...runProgressionLines(run, run.progression, jobs.locale).slice(0, 1).map(text => span(` · ${text}`)), span(` · ${shortId(run.runId)}`, { role: 'muted' as const })] }));
-    const choices = ['close', 'refresh', ...rows.map((_, index) => `inspect:${index}`), ...rows.flatMap((row, index) => row.actions.map(action => `${action}:${index}`))];
-    const choice = await panel.pick(execution, { kind: 'runs-window', title, rows, status, empty: work.live!.empty, selected, detailHint: t('run.progression.openDetail', {}, jobs.locale) }, choices);
+    const selected = Math.max(0, ids.indexOf(selection.current ?? ''));
+    selection.current = ids[selected] ?? null; // A vanished row resets to the first remaining row.
+    const reading = t('tui.panel.loading', {}, jobs.locale), order = [...ids.slice(selected), ...ids.slice(0, selected)].filter(id => unfinished.has(id) || !final.has(id));
+    const choices = ['close', 'refresh', ...ids.flatMap((_, index) => ROW_CHOICES.map(action => `${action}:${index}`))];
+    const choice = await pickRunRow<RunsWindowRow>(panel, execution, ledger, ids, { order, pending: runId => drawn.get(runId) ?? { runId, actions: [], spans: readingRow(runId, reading) },
+      row: async (runId, run) => {
+        const row = await rowOf(runId, run);
+        drawn.set(runId, row); if (run?.state.kind === 'terminal' && !unfinished.has(runId)) final.add(runId); else final.delete(runId);
+        return row;
+      } }, feed => ({ kind: 'runs-window', title, feed, status, empty: work.live!.empty, selected, detailHint: t('run.progression.openDetail', {}, jobs.locale) }), choices);
     if (choice === null || choice === 'close' || execution.signal.aborted) break;
     if (choice === 'refresh') continue;
     const [action, index] = choice.split(':') as [RunRowAction | 'inspect', string];
+    if (action !== 'inspect') { drawn.delete(ids[Number(index)]!); final.delete(ids[Number(index)]!); }
     if (action === 'inspect') {
-      const chosen = runs[Number(index)]!; selection.current = chosen.runId;
+      const chosen = { runId: ids[Number(index)]! }; selection.current = chosen.runId;
       const fresh = await (ledger.inspectRunObservation ?? ledger.inspectRun)(chosen.runId);
       if (fresh) await panel.pick(execution, { kind: 'job-window', title: runTitle(fresh, jobs), lines: runDetailLines(fresh, work, await queueRowSummaries(fresh, ledger.queueSummaryLines)) }, ['close']);
       else status = fillTemplate(words.gone, { run: shortId(chosen.runId) });
       continue;
     }
     if (action === 'answer' || action === 'accept') {
-      const chosen = runs[Number(index)]!; selection.current = chosen.runId;
+      const chosen = { runId: ids[Number(index)]! }; selection.current = chosen.runId;
       const line = await (action === 'answer' ? runAnswerFlow(panel, execution, ledger, work, chosen.runId, errorText, reason) : runAcceptFlow(panel, execution, ledger, work, chosen.runId, errorText))
         .catch((error: unknown) => errorText(error));
       if (line === null || execution.signal.aborted) break;
       status = line; results.push(status); continue;
     }
-    const chosen = runs[Number(index)]!;
+    const chosen = { runId: ids[Number(index)]! };
     const { run: fresh, controlBinding } = action !== 'close' && ledger.inspectRunControl
       ? await ledger.inspectRunControl(chosen.runId) : { run: await ledger.inspectRun(chosen.runId), controlBinding: undefined };
     selection.current = chosen.runId;

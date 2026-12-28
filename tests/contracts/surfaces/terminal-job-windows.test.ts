@@ -488,3 +488,25 @@ it('/runs shows the fresh cancelled state without a close card or control write'
   expect(view.stdout.frame).toContain(notice);
   expect(controlRun).not.toHaveBeenCalled();
 });
+it.each([['/run', {}], ['/runs', {}], ['/runs', { controlRun: vi.fn() }]] as const)('%s draws its window from the ids of 300 Runs before any Run is read, and leaving it ends the reads (%#)', async (command, extra) => {
+  const listed = Array.from({ length: 300 }, (_, index) => `${String(index).padStart(8, '0')}-run`), asked: string[][] = [], inspectRun = vi.fn(async () => run);
+  let gate = Promise.withResolvers<void>();
+  const view = await open(command, ports({ ...extra, inspectRun, listRunIds: async select => select === 'unfinished' ? [] : listed, readDeliveryRuns: async runIds => {
+    asked.push([...runIds]); await gate.promise;
+    return runIds.map(id => ({ ...run, runId: id, state: { kind: 'terminal', outcome: 'completed', reason: 'completed' } }) as RunView);
+  } }));
+  await until(() => view.stdout.frame.includes('Loading… · 00000000'), 'rows before the reads');
+  const height = view.stdout.frame.split('\n').length;
+  expect(asked).toHaveLength(1); expect(asked[0]!.length).toBeLessThanOrEqual(20); expect(inspectRun).not.toHaveBeenCalled();
+  const first = gate; gate = Promise.withResolvers(); first.resolve();
+  await until(() => view.stdout.frame.includes('Fix checkout'), 'first part'); await until(() => asked.length === 2, 'second part');
+  expect(view.stdout.frame.split('\n')).toHaveLength(height); // the rows filled in; nothing moved
+  await settle(40); view.stdin.write(ESC); await until(() => !view.stdout.frame.includes('Fix checkout'), 'closed');
+  gate.resolve(); await settle(40);
+  expect(asked).toHaveLength(2); expect(inspectRun).not.toHaveBeenCalled();
+});
+it('a Runs window whose read fails ends with that error, not with rows that never fill in', async () => {
+  const view = await open('/run', ports({ inspectRun: async () => { throw Object.assign(new Error('x'), { code: 'LOCAL_RUNTIME_UNAVAILABLE' }); } }));
+  await until(() => view.stdout.frame.includes('/run'), 'error window');
+  expect(view.stdout.frame).not.toContain('Loading…'); await close(view); onlySummary();
+});
