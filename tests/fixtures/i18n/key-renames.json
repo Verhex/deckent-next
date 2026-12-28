@@ -479,6 +479,7 @@
       "recovery.state.line": {"before": "Lost-worker recovery: safety system {nervous} · recovery {recovery} · standing grant {grant}", "after": "Lost-worker recovery: safety system {nervous} · recovery {recovery} · standing grant {grant}."}
     },
     "tr": {
+      "proposal.status.accepted": {"before": "İş başlatıldı; görev sonuçları henüz kabul edilmedi", "after": "İş kabul edildi; görevlerin sonucu henüz belli değil"},
       "cli.run.cancel.notice": {"before": "  Teslim, görevin kabul edildiği veya etkilerin geri alındığı anlamına gelmez. Kayıtlı durum: run inspect --scope {scope} --id {run}.", "after": "  Teslim, görevin kabul edildiği veya etkilerin geri alındığı anlamına gelmez. Kayıtlı durum:\n  deckent run inspect --scope {sh_scope} --id {sh_run}"},
       "cli.run.control.none": {"before": "{scope} kapsamında şu an 'deckent run {action}' alabilecek iş yok.", "after": "{scope} kapsamında şu an 'deckent run {sh_action}' alabilecek iş yok."},
       "cli.run.control.pick": {"before": "deckent run {action}: bir iş seçin (kapsam {scope})", "after": "deckent run {sh_action}: bir iş seçin (kapsam {scope})"},

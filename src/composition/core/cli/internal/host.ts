@@ -294,7 +294,7 @@ export function createCliHost(base: CliHostBase, serviceEntry?: string): Paramet
       const { document, principal } = await loadConfiguredScopeAuthority(root, scopeId, options);
       return isPackageScopeAdministrator(document, scopeId, principal);
     },
-    inspectExecutionPermission: inspectConfiguredExecutionPermission, inspectRequesterExecution: inspectConfiguredRequesterExecution, inspectPolicyAdministration: inspectConfiguredPolicyAdministration,
+    inspectExecutionPermission: inspectConfiguredExecutionPermission, inspectRequesterExecution: inspectConfiguredRequesterExecution, inspectServiceBuild: inspectRuntimeServiceBuild, inspectPolicyAdministration: inspectConfiguredPolicyAdministration,
     previewPersonPolicyUpgrade,
     upgradePolicyTemplate: (root, scopeId, input, options, reviewedRules) => typed(reviewedRules === undefined
       ? configuredPolicyTemplateUpgrade(root, scopeId, options, input)

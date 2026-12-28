@@ -1347,7 +1347,8 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
 - **Evet demeniz, MCP üzerinden önerilen işi yalnız kararı kaydeden servis çalışırken başlatır.** Evet dedikten sonra servis işi yeniden
   denetler ve bir kez başlatır; öneren istemci kapalı olabilir. Politika, bütçe veya katalog değiştiyse ya da önerenin yetkisi kaldırıldıysa
   iş durur: onayın kaydedildiğini ama işin başlamadığını okursunuz ya da yeni bir kart açılır. Servis, Evet ile başlatma arasında durursa
-  sonraki servis o işi başlatmaz: işi yeni bir komut kimliğiyle yeniden isteyin. MCP `create_run` ile doğrudan oluşturulan iş öneri kaydı
+  sonraki servis o işi başlatmaz: işi yeni bir komut kimliğiyle yeniden isteyin ve yeni kartı onaylayın. Eski istek yinelenirse iş kabul edilir ama ilerlemez:
+  onu iptal edin; yeni istekte iş kimliği de yeni olmalıdır. Eski sürümden çalışır kalan servis yalnız Evet'inizi kaydedebilir; o zaman da servisi yeniledikten sonra yol budur. MCP `create_run` ile doğrudan oluşturulan iş öneri kaydı
   bırakmaz; istemcisi Evet'ten sonra aynı komutu yine tekrarlar. Servis başlatmayı tamamlayamadıysa nedeni okuduğunuz yanıtta değil,
   servis günlüğündedir. Ekranınız, servis Evet'inizi kaydedip o tek başlatmayı bitirene kadar
   süre sınırı olmadan bekler; servisin yanıt süresi yalnız yanıtın gönderilmesini sayar. Beklerken bağlantı koparsa Evet'iniz kaydedilmiş olabileceği

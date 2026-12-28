@@ -4125,7 +4125,8 @@
         "src/platform/core/output",
         "src/platform/core/redaction",
         "src/engine/core/run-proposal",
-        "src/platform/core/common"
+        "src/platform/core/common",
+        "src/platform/core/host"
       ],
       "plan": "M5-D5 Brain ve Auditor",
       "ink": false
