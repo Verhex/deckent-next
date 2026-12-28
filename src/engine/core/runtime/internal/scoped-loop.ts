@@ -1,5 +1,6 @@
 import { persistedInteger, identitySchema } from '#domain/index.js';
 import { z } from 'zod';
+import type { PacedWait } from '#engine/core/idle-pace/index.js';
 
 const interval = () => persistedInteger().positive().min(Number.MIN_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER);
 const optionsSchema = z.strictObject({ scopeIds: z.array(identitySchema).min(1), pollIntervalMs: interval(), failureBackoffMs: interval() });
@@ -11,7 +12,7 @@ export function parseScopedLoopOptions(options: ScopedRuntimeLoopOptions, invali
   return { ...parsed.data, scopeIds: [...parsed.data.scopeIds] };
 }
 export interface ScopedRuntimeLoopClock { now(): number }
-export type ScopedRuntimeLoopWait = (milliseconds: number, signal: AbortSignal) => Promise<void>;
+export type ScopedRuntimeLoopWait = PacedWait;
 interface ScopedRuntimeLoopObserver<Command, Result> {
   onPage(command: Command, result: Result): void | Promise<void>;
   onError(command: Command, error: unknown): void | Promise<void>;
@@ -38,6 +39,10 @@ export class ScopedRuntimeLoop<Command, Result> {
     const work = this.drainUntilStopped(signal); this.running = work;
     try { await work; } finally { this.running = null; }
   }
+  private retryLater(scopeId: string): void {
+    this.cursors.set(scopeId, null);
+    this.retryNotBefore.set(scopeId, this.clock.now() + this.options.failureBackoffMs);
+  }
   private async drainUntilStopped(signal: AbortSignal): Promise<void> {
     while (!signal.aborted) {
       for (const scopeId of this.options.scopeIds) {
@@ -46,20 +51,12 @@ export class ScopedRuntimeLoop<Command, Result> {
         const command = this.contract.command(scopeId, this.cursors.get(scopeId) ?? null);
         let result: Result;
         try { result = await this.drain(command); }
-        catch (error) {
-          this.cursors.set(scopeId, null);
-          this.retryNotBefore.set(scopeId, this.clock.now() + this.options.failureBackoffMs);
-          await this.observer.onError(command, error);
-          continue;
-        }
-        this.cursors.set(scopeId, this.contract.nextCursor(result));
-        if (this.contract.unavailable(result)) {
-          this.cursors.set(scopeId, null);
-          this.retryNotBefore.set(scopeId, this.clock.now() + this.options.failureBackoffMs);
-        } else this.retryNotBefore.delete(scopeId);
+        catch (error) { this.retryLater(scopeId); await this.observer.onError(command, error); continue; }
+        if (this.contract.unavailable(result)) this.retryLater(scopeId);
+        else { this.cursors.set(scopeId, this.contract.nextCursor(result)); this.retryNotBefore.delete(scopeId); }
         await this.observer.onPage(command, result);
       }
-      if (!signal.aborted) await this.wait(this.options.pollIntervalMs, signal);
+      if (!signal.aborted) await this.wait(this.options.pollIntervalMs, signal, this.retryNotBefore.size > 0 || [...this.cursors.values()].some(Boolean));
     }
   }
 }

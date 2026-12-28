@@ -1,6 +1,6 @@
 import { abortableRuntimeWait } from './wait.js';
 import { SystemTrustedClock, ErrorRegistry, loadConfig, withBackgroundWrites, type ConfigLoadOptions, type DeckentError } from '#platform/index.js';
-import { ReconciliationRuntimeLoop, type ReconciliationRecoveryCommand, type ReconciliationRecoveryPage } from '#engine/index.js';
+import { ReconciliationRuntimeLoop, type ReconciliationRecoveryCommand, type ReconciliationRecoveryPage, type PacedWait } from '#engine/index.js';
 import { prepareConfiguredNervous, prepareConfiguredRecovery, recoverConfiguredReconciliation } from '#composition/core/runs/index.js';
 import { queryFailure } from '#composition/core/query-errors/index.js';
 import { prepareConfiguredMemoryEvaluation, prepareConfiguredMemoryExtraction, replayConfiguredMemoryPurges } from '#composition/core/memory/index.js';
@@ -13,7 +13,7 @@ export interface ConfiguredReconciliationRuntimeObserver {
 /** Preflight before binding a service. Explicit reconciliation scopes win; otherwise the service
  * supplies its installation-owned start-registration scopes, never cancellation scopes. */
 export async function prepareConfiguredReconciliationRuntime(projectRoot: string,
-  observer: ConfiguredReconciliationRuntimeObserver, options: ConfigLoadOptions = {}, serviceScopeIds?: readonly string[]) {
+  observer: ConfiguredReconciliationRuntimeObserver, options: ConfigLoadOptions = {}, serviceScopeIds?: readonly string[], wait: PacedWait = abortableRuntimeWait) {
   const config = await loadConfig(projectRoot, { ...options, heal: false });
   const runtime = config.reconciliationRuntime ?? (serviceScopeIds ? {
     scopeIds: [...serviceScopeIds], pageSize: Math.min(config.runRuntime.pageSize, config.inspection.maxPageSize),
@@ -42,7 +42,7 @@ export async function prepareConfiguredReconciliationRuntime(projectRoot: string
   const aggregation = prepareConfiguredCatalogAggregation(projectRoot, options, config.catalogEvolution.mode);
   const loop = new ReconciliationRuntimeLoop(async command =>
     (await recoverConfiguredReconciliation(projectRoot, command, options, serviceScopeIds)).recovery,
-  abortableRuntimeWait, { now: () => clock.sample().monotonicMs }, {
+  wait, { now: () => clock.sample().monotonicMs }, {
     async onPage(command, result) { await observer.onPage(command, result); await nervous?.observe(command).catch(error => observer.onError(command, queryFailure(error)));
       if (command.after === null) { await recovery?.run(command.scopeId).catch(error => observer.onError(command, queryFailure(error)));
         await memory?.run(command.scopeId).catch(error => observer.onError(command, queryFailure(error)));

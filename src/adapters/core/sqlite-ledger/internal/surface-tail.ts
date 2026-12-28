@@ -11,7 +11,8 @@ export type LedgerSurfaceKind = 'approval' | 'run' | 'worker';
 export type LedgerSubscriptionKind = LedgerSurfaceKind | 'delivery' | 'operation';
 /** One new publication row. `missed` is how many earlier revisions of this row were not returned. */
 type LedgerSurfaceRow<K> = { readonly kind: K; readonly id: string; readonly missed: number };
-interface LedgerSurfaceTail<K> { read(): readonly LedgerSurfaceRow<K>[]; close(): void }
+interface LedgerSurfaceTail<K> { read(): readonly LedgerSurfaceRow<K>[];
+  /** Another value once any connection committed: without one, `read` has nothing new. */ version(): number; close(): void }
 
 type IdRow = { n: number; id: string };
 type RunRow = { run_id: string; revision: number };
@@ -56,6 +57,7 @@ function tracked(db: DatabaseSync, scopeId: string, table: 'dispatches' | 'works
 export function openLedgerSurfaceTail<K extends LedgerSubscriptionKind>(path: string, options: SqliteLedgerOptions, scopeId: string, kinds: readonly K[]): LedgerSurfaceTail<K> {
   if (!identitySchema.safeParse(scopeId).success) throw new AttemptStoreError('ATTEMPT_STORE_OPTIONS');
   const db = openSqliteLedgerReadOnly(path, options), has = (kind: LedgerSubscriptionKind) => (kinds as readonly LedgerSubscriptionKind[]).includes(kind);
+  const changes = db.prepare('PRAGMA data_version');
   let approvalRow = has('approval') ? tip(db, 'approval_outbox', scopeId) : 0;
   let workerRow = has('worker') ? tip(db, 'worker_event_logs', scopeId) : 0;
   let deliveryRow = has('delivery') ? tip(db, 'target_queue_events', scopeId) : 0;
@@ -96,6 +98,7 @@ export function openLedgerSurfaceTail<K extends LedgerSubscriptionKind>(path: st
       if (deliveries) deliveries(id => push('run', id));
       return found;
     },
+    version: () => Number(changes.get()!.data_version),
     close() { db.close(); },
   };
 }

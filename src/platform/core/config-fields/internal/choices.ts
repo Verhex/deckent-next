@@ -4,6 +4,8 @@ import { WORKER_PACKAGE_ALLOWANCE_KEY } from './worker-consent.js';
 export type ConfigChoiceSource = 'scopes' | 'models' | 'pools' | 'companies' | 'task-kinds' | 'key-files' | 'branches'
   | 'docker-executables' | 'git-executables' | 'images' | 'identity-profiles' | 'serving-profiles' | 'environment'
   | 'project-names' | 'paths' | 'machine-files';
+/** Sources that ask another program about every entry it holds: a window shows its keys first and these choices when they arrive. */
+export const SLOW_CONFIG_SOURCES: ReadonlySet<ConfigChoiceSource> = new Set(['images']);
 export type ConfigNumberUnit = 'ms' | 'bytes' | 'KiB' | 'days' | 'count';
 export type ConfigChoiceDeclaration = Readonly<
   { kind: 'schema' | 'hidden' | 'document' | 'container' | 'generated' }

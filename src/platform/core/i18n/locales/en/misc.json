@@ -644,6 +644,7 @@
   "config.select.preview": "Preview change",
   "config.select.previewHint": "Enter confirms · Esc cancels",
   "config.select.unavailable": "Choice source unavailable",
+  "config.select.reading": "Reading the choices…",
   "config.select.empty": "No available choices",
   "config.select.partial": "Showing the {count} found before the time limit; set another with config set {key} <json>.",
   "config.select.partialNone": "Nothing found before the time limit; set a value with config set {key} <json>.",

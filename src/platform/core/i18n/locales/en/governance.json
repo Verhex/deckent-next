@@ -421,6 +421,7 @@
   "error.DISPATCH_PROFILE_VALIDATION_REQUIRED": "The execution profile could not be validated; dispatch was not started.",
   "error.RUN_ADMISSION_NOT_CONFIGURED": "Background workers are not set up for this scope. Background workers do coding work in a Git project: open `deckent` in that project and use /setup, which sets up the first work kind and its worker pool. `deckent init --phase onboarding --json` lists the remaining setup steps with their exact commands.",
   "error.RUN_STORE_CORRUPT": "Run records are inconsistent; no successful update is claimed.",
+  "error.RUN_STORE_CORRUPT.run": "The stored record of Run {run} is damaged. Its state, tasks and history cannot be read; nothing was changed. The other Runs can still be read, but new work in the same worker pool may be refused, because its free slots cannot be counted. What you can do: `deckent doctor` names every damaged record. `deckent backup` lists the recovery sets; restoring one made before the damage brings the record back, and everything recorded after that set is lost. Do not edit the ledger by hand.",
   "error.RUN_STORE_CONFLICT": "The Run changed or is unavailable. Reload its recorded state.",
   "error.RUN_CONTROL_BINDING_CHANGED": "The target or authority facts read for this operation changed. Read the work again in the project you mean and confirm.",
   "error.RUN_NOT_FOUND": "No recorded Run found: {run}.",

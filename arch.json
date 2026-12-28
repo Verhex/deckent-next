@@ -765,6 +765,7 @@
     },
     "src/composition/core/runtime": {
       "dependencies": [
+        "src/engine/core/idle-pace",
         "src/composition/core/agent-catalog",
         "src/composition/core/model-invocation",
         "src/composition/core/query-errors",
@@ -782,6 +783,7 @@
     },
     "src/composition/core/runtime-service": {
       "dependencies": [
+        "src/engine/core/idle-pace",
         "src/adapters/core/approval-store",
         "src/adapters/core/attempt-store",
         "src/adapters/core/contract",
@@ -1062,8 +1064,13 @@
       ],
       "plan": "CONTRACT"
     },
+    "src/engine/core/idle-pace": {
+      "dependencies": [],
+      "plan": "EXECUTION"
+    },
     "src/engine/core/runtime": {
       "dependencies": [
+        "src/engine/core/idle-pace",
         "src/platform/core/redaction",
         "src/platform/core/host",
         "src/platform/core/utils",
@@ -2552,6 +2559,7 @@
     },
     "src/composition/core/run-progression": {
       "dependencies": [
+        "src/engine/core/idle-pace",
         "src/composition/core/execution",
         "src/composition/core/runs",
         "src/composition/core/scoped-request",
@@ -3515,6 +3523,7 @@
     },
     "src/adapters/core/monitor-ledger": {
       "dependencies": [
+        "src/engine/core/idle-pace",
         "src/domain/core/policy",
         "src/engine/core/workspaces",
         "src/adapters/core/sqlite-ledger",
@@ -4517,6 +4526,7 @@
     },
     "src/surfaces/core/cli-human": {
       "dependencies": [
+        "src/domain/core/run",
         "src/domain/core/model-activation",
         "src/platform/core/i18n",
         "src/platform/core/output",

@@ -4,6 +4,7 @@ import { createElement } from 'react';
 import { Text, render } from 'ink';
 import { PassThrough, Writable } from 'node:stream';
 import type { RunView } from '#engine/index.js';
+import { activeWorkModelNote } from '#surfaces/core/terminal-work/index.js';
 import type { WorklineApproval, WorklineLedgerPorts } from '#surfaces/core/terminal-ledger/index.js';
 import { ActiveWorkStrip, activeWorkItems, activeWorkRows, activeWorkWindow, runDetailLines, runParkText } from '#surfaces/core/terminal-work/index.js';
 import { formatDuration } from '#surfaces/core/terminal-ledger/index.js';
@@ -124,6 +125,9 @@ describe('active work rows: one line per Run (owner 2026-10-17)', () => {
       // 246a: released on the proof: the slot is free and the state says the outcome stays unknown.
       const freed = { ...holding, state: { kind: 'running' }, tasks: [{ ...holding.tasks[0]!, phase: 'reconciling', custodyDisposition: 'released' }], pool: { poolId: 'w', occupancy: { execution: 0, inFlight: 0 }, drift: [], waiting: [] } } as RunView;
       expect(items(labels, [{ run: freed, sinceMs: 0 }])[0]!.state).toContain(labels.jobs!.releasedUnknown!);
+      // Cancelled as well, only the outcome is open: it no longer reads as running, to the person or to the model.
+      const waits = { ...freed, cancellationRequested: true } as RunView; expect(items(labels, [{ run: waits, sinceMs: 0 }])[0]!.state).toBe(labels.jobs!.runStates['outcome-unknown']);
+      expect(activeWorkModelNote({ active: null, runs: [{ run: waits, sinceMs: 0 }], nowMs: 0 })).toContain('needs the person');
       // Law 5: a running Run that holds a pool slot says so; after a cancel that freed nothing, that its worker is not proven gone.
       const holdingRun = { ...freed, tasks: [{ ...holding.tasks[0]!, phase: 'active' }], pool: { poolId: 'w', occupancy: { execution: 1, inFlight: 1 }, drift: [], waiting: [] } } as RunView;
       expect(items(labels, [{ run: holdingRun, sinceMs: 0 }])[0]!.state).toBe(`${labels.jobs!.runStates['running']} · ${labels.jobs!.holdsSlot}`);

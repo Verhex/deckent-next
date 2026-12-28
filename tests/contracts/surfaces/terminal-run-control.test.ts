@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createRun, type RunSnapshot } from '#domain/index.js';
+import { ErrorRegistry } from '#platform/index.js';
 import { RunInspectionApplication, runLifecycleCommandSchema, type RunView } from '#engine/index.js';
 import type { WorklineLedgerPorts } from '#surfaces/core/terminal-ledger/index.js';
 import { workSurfaceLabels } from '#surfaces/core/work-labels/index.js';
@@ -549,6 +550,17 @@ it('a view that comes while its row is being read is not lost: the row stays mar
   let clean = 0; const text = () => (h.row(0) as unknown as { spans: { text: string }[] }).spans.map(item => item.text).join('');
   for (let beat = 0; beat < 60; beat++) { await settle(5); if (!h.row(0).refreshing && text().includes('[') && !text().includes('p1')) clean++; }
   expect(clean).toBe(0); expect(text()).toContain('p1'); expect(h.reads.filter(id => id === RUNNING)).toHaveLength(2); await h.end();
+});
+
+it.each(['en', 'tr'] as const)('/runs names a Run whose record is damaged, keeps the others and their keys, and Enter says what a person can do (%s)', async locale => {
+  const words = locale === 'en' ? { row: 'damaged record; Enter says what you can do', next: ['deckent doctor', 'deckent backup', 'Do not edit the ledger by hand'] }
+    : { row: 'kayıt bozuk; Enter ne yapabileceğinizi gösterir', next: ['deckent doctor', 'deckent backup'] };
+  const h = await open({ ...ports(vi.fn()), inspectRun: async (id: string) => { if (id === HELD) throw ErrorRegistry.createError('RUN_STORE_CORRUPT'); return runs[id] ?? null; } }, locale);
+  await until(() => h.stdout.frame.includes(words.row), 'damaged row'); expect(h.stdout.frame).toContain(`${words.row} · ${HELD.slice(0, 8)}`);
+  expect(h.stdout.frame).toContain('Fix checkout'); expect(h.stdout.frame).toContain((locale === 'en' ? EN : TR).runControl!.keyHold);
+  await press(h, DOWN); expect(h.stdout.frame).not.toContain((locale === 'en' ? EN : TR).runControl!.keyResume); await press(h, '\r');
+  await until(() => squeeze(h.stdout.frame).includes(squeeze(words.next[0]!)), 'what to do'); for (const text of [...words.next, HELD]) expect(squeeze(h.stdout.frame)).toContain(squeeze(text));
+  expect(h.stdout.frame).toContain('Old report');
 });
 
 it('a gap in the events marks every open row until the list is read again', async () => {

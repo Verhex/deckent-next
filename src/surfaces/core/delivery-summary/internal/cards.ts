@@ -10,9 +10,9 @@ import limits from './limits.json' with { type: 'json' };
  */
 /** Each card's DeliverySummary, in request order; null = no summary for that card (Run absent or not readable). */
 export type DeliverySummaryReader = (root: string, requests: readonly DeliverySummaryRequest[], options: ConfigLoadOptions) => Promise<readonly (DeliverySummary | null)[]>;
-/** OTONOM-TESLIM shadow (lane B1): the latest autonomy@1 evaluation of one queue ticket. Shown in list and inspect only, never on a consent card. */
+/** OTONOM-TESLIM shadow (lane B1): the latest autonomy@1 evaluation of each queue ticket, in request order; null = none or unreadable. Shown in list and inspect only, never on a consent card. */
 export type AutonomyShadowView = Pick<AutonomyEvaluation, 'verdict' | 'reasons'>;
-export type AutonomyShadowReader = (root: string, scopeId: string, commandId: string, options: ConfigLoadOptions) => Promise<AutonomyShadowView | null>;
+export type AutonomyShadowReader = (root: string, tickets: readonly Readonly<{ scopeId: string; commandId: string }>[], options: ConfigLoadOptions) => Promise<readonly (AutonomyShadowView | null)[]>;
 
 /**
  * The request of one queue ticket. A delivery ticket moves its target branch (`adopt`); the consent's own operation wins on a consent card.
