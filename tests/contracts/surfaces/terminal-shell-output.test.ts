@@ -70,6 +70,28 @@ describe('live shell output in the terminal (T-L4 slice 3c-ii)', () => {
     expect(terminalSafeText('nul\u0000 bell\u0007 c1\u009b31m tab\tok\n')).toBe('nul bell c131m tab\tok\n');
   });
 
+  it('keeps the change a finished edit reported under its line, coloured as a diff; a failed edit and a shell call keep none (owner 379)', async () => {
+    const diff = '(+1 −1 lines)\n--- a/GUIDE.md\n+++ b/GUIDE.md\n@@ -1,1 +1,1 @@\n-teh guide\u001b[2J\n+the guide\n';
+    const run = (toolClass: 'edit' | 'shell', status: 'ok' | 'error') => {
+      let state = startAssistantStream(0);
+      state = renderAssistantStream(state, { kind: 'tool', phase: 'started', callId: 'c1', name: 'edit_file', target: 'GUIDE.md', status: null, ms: null, toolClass }, 1).state;
+      state = renderAssistantStream(state, { kind: 'output', callId: 'c1', stream: 'stdout', text: diff }, 2).state;
+      return renderAssistantStream(state, { kind: 'tool', phase: 'finished', callId: 'c1', name: 'edit_file', target: 'GUIDE.md', status, ms: 5, toolClass }, 3).staticUnits;
+    };
+    expect(run('edit', 'ok')).toEqual([{ kind: 'tool', name: 'edit_file', target: 'GUIDE.md', status: 'ok', ms: 5, diff: diff.replace('\u001b[2J', '').trimEnd() }]);
+    for (const units of [run('edit', 'error'), run('shell', 'ok')]) expect(units[0]).not.toHaveProperty('diff');
+    const view = mountWorkline({ toolClass: () => 'edit', streamTurn: async function* () {
+      yield { kind: 'tool' as const, phase: 'started' as const, callId: 'c1', name: 'edit_file', target: 'GUIDE.md', status: null, ms: null, toolClass: 'edit' as const };
+      yield { kind: 'output' as const, callId: 'c1', stream: 'stdout' as const, text: diff };
+      yield { kind: 'tool' as const, phase: 'finished' as const, callId: 'c1', name: 'edit_file', target: 'GUIDE.md', status: 'ok' as const, ms: 5, toolClass: 'edit' as const };
+      yield { kind: 'text' as const, text: 'Fixed.' }; yield { kind: 'done' as const, finish: 'stop' as const };
+    } } as never); mounted.push(view.instance);
+    await until(() => view.stdout.text.includes('READY'), 'ready'); view.stdin.write('go\r');
+    await until(() => view.stdout.text.includes('Fixed.'), 'done');
+    const settled = view.stdout.text.slice(view.stdout.text.lastIndexOf('edit_file GUIDE.md'));
+    expect(settled).toContain('-teh guide'); expect(settled).toContain('+the guide');
+  });
+
   it('keeps a bounded, sanitized tail of the running call\'s output and forgets it when the call finishes', () => {
     let state = startAssistantStream(0);
     state = renderAssistantStream(state, { kind: 'tool', phase: 'started', callId: 'c1', name: 'run_shell', target: 'make', status: null, ms: null }, 1).state;

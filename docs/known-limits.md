@@ -285,17 +285,19 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   bind-worker-…`) opens a new approval and again reports that it waits for approval. If the layer changes while that run is writing, it
   stops with `CONFIG_APPROVAL_STALE`. The work kind stays bound and nothing else is written. *Workaround:* have the new approval allowed,
   then run the same continuation command again; it previews against the current configuration.
-- **A plain chat request that changes something goes to the worker plan card (beta.2.2, owner 245 and 245a).** Precondition: the worker
-  registry is configured (`deckent setup` finished the coding work). *Impact:* the chat no longer edits project files, runs shell commands
-  or calls MCP tools itself, in every permission mode and in every surface that uses the chat turn (every client that runs a chat turn
-  through the service, the terminal and line mode included). It keeps reading and searching the project, its scratch area and `fetch_url`; a
-  change request becomes a `propose_work` plan card (the same card, approval and delivery as `/do`), and the change reaches your files only
-  after you deliver it. Two proposals stay (owner 245b): adding an MCP server (`propose_mcp_server`) and changing a setting
-  (`propose_setting`); each has its own card and audit and applies nothing until you approve it. A routed turn starts no MCP server. In
-  line mode there is no plan card, so the chat asks you to use `/do` in the interactive terminal. A routed turn that ends in an error or
-  with no answer names `/do` with your request as its next step, except when the model provider could not be reached and nothing was
-  sent: that turn names only its own step (check the provider, send again), since `/do` plans with the same model (owner 2026-12-19).
-  A sandboxed read-only shell for the chat is a candidate for beta.2.3. Without a worker registry the chat keeps its tools as before.
+- **The chat changes your files itself, and there is no undo yet (beta.2.3, owner 379; amends 245 and 245a).** With a worker registry
+  configured the chat still edits project files, runs shell commands and calls connected MCP tools, inside your permission mode and the
+  policy; large or parallel work goes to a `propose_work` plan card. *Impact:* in standart, ordinary file edits are written at once and the
+  change is shown under the edit's line, up to 40 lines (a resumed conversation shows only the line). There is no command that takes an edit
+  back: use your version control. An edit is written only while the file still has the content the chat read, and a worker delivery only
+  while the files still have the content its plan started from, so neither writes over the other's finished change; the second one is
+  refused and has to be made again. Two limits remain: the last check and the write are not one step, so a write by another program in that
+  very short moment can be lost; and nothing reserves a file, so a chat edit can make a running worker's delivery conflict. This applies to
+  the edit tools; a shell command writes as any program does. *To keep the earlier behaviour:* set `terminal.directWork` to `false`
+  (`/config`; only a person can change it). The chat then offers no edit, shell or MCP tool and starts no MCP server, a change request
+  becomes the plan card, and a turn that ends in an error or without an answer names `/do` with your request. Line mode has no plan card.
+  A project's setting overrides the installation's, so a company closes direct work for good with policy: deny these tools, or deny writing
+  the setting. Without a worker registry the setting changes nothing.
 - **Codex worker execution errors (beta.2.3).** During a turn, Codex may report a nonfatal error and continue within the notice limit.
   A failed tool call with matching identity and no result, an early execution error or too many notices fails the attempt
   without changing the shared worker seal. CLI error text is redacted and limited to 200 characters.

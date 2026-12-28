@@ -12,7 +12,7 @@ import { SessionStanding, SessionApprovalAnswers, agentCallPermissionMode, agent
   ModelInvocationPolicyAuthorization, type ModelInvocationDelivery, type RunPlanningResult } from '#engine/index.js';
 import { liveEnvironment, DeckentError, isHeadlessDiagnosticCode, t, messageText, workTurnNote, turnCauseText, getConfigKnownSecrets, ErrorRegistry, LOCALES, prepareProductDirectory, resolveLocale, sha256, SystemTrustedClock, type ConfigLoadOptions, type ResolvedConfig } from '#platform/index.js';
 import { agentMcpToolScope, agentGlobalStateRoots, terminalTextChatFamilies, agentTurnWriteFloor, isSelfSourceProject, agentAuthorityPaths, agentProductStateDeny, agentShellSandboxLayout, sealedRootEntryRefused, agentWorkspaceDeny, createWorkspaceReadTools, WORKSPACE_READ_TOOL_SPECS, WORKSPACE_EDIT_TOOL_SPECS, openLocalIntegrityAuthority, openSqliteApprovalStore, openSqliteAgentTurnStore, OPENAI_CHAT_COMPLETIONS_FAMILY, ANTHROPIC_MESSAGES_FAMILY,
-  OPENAI_CHAT_ENABLE_THINKING_CAPABILITY, OPENAI_CHAT_TOOL_CALLS_CAPABILITY, openScratchSession, projectEditArea, readTerminalChatConfig, readTerminalResponseStyle, effectiveTerminalOutputCap, readTerminalScratchConfig,
+  OPENAI_CHAT_ENABLE_THINKING_CAPABILITY, OPENAI_CHAT_TOOL_CALLS_CAPABILITY, openScratchSession, projectEditArea, readTerminalChatConfig, readTerminalDirectWork, readTerminalResponseStyle, effectiveTerminalOutputCap, readTerminalScratchConfig,
   readTerminalFetchConfig, FETCH_URL_TOOL_SPEC, HOST_SHELL_RUN_OPERATION, NETWORK_FETCH_OPERATION, PROPOSE_MCP_SERVER_TOOL_SPEC, SYSTEM_FETCH_TRANSPORT, readTerminalShellConfig, installationShellCapabilities, RUN_SHELL_TOOL_SPEC, SCRATCH_TOOL_SPECS, scratchSessionKey, createScratchActivity,
   withMcpPrincipal, withLocalPrincipalChannel, localPrincipalPeer, isWriteApprovalFloored, isSelfSourceWriteFloored, shippedShellSandboxes, McpClientPool, type HttpFetchTransport, type LocalPeerIdentity,
   sandboxWriteSetRoot, dropFullPreview, keepFullPreview, ServiceFrameError, type RuntimeServiceTurnChannel, type ScratchActivity, type ShellSandboxFactory, type WorkspaceEditArea } from '#adapters/index.js';
@@ -217,7 +217,9 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
     // MCP-CLIENT: the scoped registry files; a server nobody decided on asks now (first-use trust cards), trusted ones offer their pinned tools.
     // MCP-SANDBOX-PATHS: a server that could not be decided or started is named by a typed notice of the result (v30; never in `note`).
     // D1 (245a) and Astra 4019 a: a routed turn offers no MCP tool, so it opens no MCP server either (no trust card, no discovery, no process start).
-    const routed = executionRegistrySchema.safeParse(config.admission?.registry).success; // the complement of RUN_ADMISSION_NOT_CONFIGURED
+    // Owner 379 (amends 245/245a): the registry alone routes nothing; `terminal.directWork: false` does. Read once here, so the offer and every call of
+    // this turn share one decision (a tool that is not offered is refused before the loop).
+    const workers = executionRegistrySchema.safeParse(config.admission?.registry).success, routed = workers && !readTerminalDirectWork(config); // workers: the complement of RUN_ADMISSION_NOT_CONFIGURED
     let mcpNotices: readonly ChatTurnNotice[] = [];
     const mcp = workspace && !routed ? await createAgentMcp({ onNotices: notices => { mcpNotices = notices; }, pool: host.mcp, projectRoot, options, resultMaxBytes: chat.readResultMaxBytes, peer, context, scopeId: command.scopeId,
       turnId: command.turnId, ...(command.sessionId ? { sessionId: command.sessionId } : {}), signal, emit: emitApproval, sandboxes: host.shellSandboxes(agentShellSandboxLayout(projectRoot, context.layout, workspace.scope, fullAccess ? isWriteApprovalFloored : writeFloor, false, null, options.env ?? process.env)), cwd: workspace.scope.root }) : null;
@@ -243,7 +245,7 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
     const proposals = workspace ? createMcpProposals({ projectRoot, options, context, scopeId: command.scopeId, turnId: command.turnId, signal, emit: emitApproval,
       proposer: `model ${reference.modelId}`, locale: language }) : null;
     // alpha.64 B + C (owner S4/S5): work and setting proposals, decided and applied as the AI actor in both loops; the person's card decides.
-    const agentProposals = workspace ? createAgentProposals({ projectRoot, options, peer, scopeId: command.scopeId, turnId: command.turnId, signal, locale: language, sameTurn, ...(host.proposalViews ? { views: host.proposalViews } : {}),
+    const agentProposals = workspace ? createAgentProposals({ projectRoot, options, peer, scopeId: command.scopeId, turnId: command.turnId, signal, locale: language, sameTurn, directWork: workers && !routed, ...(host.proposalViews ? { views: host.proposalViews } : {}),
       recordWorkIntent: async (id, disposition) => store!.recordWorkIntent(command.scopeId, command.turnId, id, language, disposition,
         disposition && await openLocalIntegrityAuthority(context.layout, context.config.approvals.keyFile).catch(() => undefined)),
       emit: event => event.kind === 'work' || event.kind === 'text' ? channel.emit(event) : emitApproval(event),
@@ -256,7 +258,7 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
       ...(project ? { authority, selfSource: selfSource && !fullAccess ? isSelfSourceWriteFloored : () => false } : {}) }) : null;
     const sandboxLayout = workspace && agentShellSandboxLayout(projectRoot, context.layout, workspace.scope, writeFloor, fullAccess, scratch?.dir ?? null, options.env ?? process.env);
     const edits = editsIn(workspace && sandboxLayout && projectEditArea(workspace.scope, sandboxLayout.hardFloor.editDenied), true), scratchEdits = editsIn(scratch?.writes), editsOf = (name: string) => name === 'scratch_write' ? scratchEdits : edits;
-    // D1 (owner 245, 245a): with the worker registry configured, a change the chat would make goes to the worker plan card (propose_work). A tool whose
+    // D1 (owner 245, 245a): with the worker registry configured and direct work closed (owner 379), a change the chat would make goes to the worker plan card (propose_work). A tool whose
     // operation is write or irreversible and not chat-local (CHAT_LOCAL_OPERATIONS: scratch, fetch) is not offered; MCP tools reach external systems
     // through no Core descriptor, so they are routed too (fail closed). Without a registry the chat keeps every tool (the "Run here" path).
     const effectOf = (tool: AgentToolSpec): Readonly<{ id: string; effectClass: string }> | 'external' | null => {
@@ -322,7 +324,7 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
       // v6 PROMPT-POSTURE: the shell's posture from the realm its calls resolve (the shell owns it), apart from fetch_url.
       shell: posture, session: await sessionOf(), responseStyle: readTerminalResponseStyle(config),
       // CHAT-ROUTE: the registry's agent entry runs the CLI with its own tools off (its only tools are this turn's, through the bridge), so the prompt says how changes happen.
-      bridgedCli: !!native && nativeCliAgent(native.profile.protocol.family) !== null, ...(routed ? { routeToWorker: true } : {}),
+      bridgedCli: !!native && nativeCliAgent(native.profile.protocol.family) !== null, ...(routed ? { routeToWorker: true } : workers ? { directWork: true } : {}),
       // v15 B7: the CLI's own turn writes the plan after propose_work's result; the system prompt says so (a tool result alone was read as data).
       ...(sameTurn ? { planInTurn: { challengePrefix: SAME_TURN_CHALLENGE_PREFIX } } : {}) });
     const requestDigest = sha256(`chat-turn-request:1\0${canonical({ messages: command.messages, reference, catalogRevision: binding.catalogRevision,
@@ -613,7 +615,12 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
         if (tool.name === SESSION_STATE_TOOL_SPEC.name) return { status: 'ok', text: agentSessionStateText(await sessionOf()) };
         if ((tool.toolClass === 'edit' && editsOf(tool.name)) || (tool.toolClass === 'shell' && shell)) {
           return decisions.execute(tool, args, execution, callId, (gate, authority, writes, track) => tool.toolClass === 'edit'
-            ? editsOf(tool.name)!.apply(tool.name, args, execution, gate) : shell!.apply(tool.name, args, toolSignal, callId, execution, gate, authority, writes, track));
+            ? editsOf(tool.name)!.apply(tool.name, args, execution, gate).then(done => {
+              // Owner 379: the person sees what an edit changed also when no card showed it, through the card preview's own projection; never part of the model's result.
+              const change = done.status === 'ok' && editsOf(tool.name) === edits ? edits?.change(tool.name, args) : undefined;
+              if (change) channel.emit({ kind: 'tool.output', callId, stream: 'stdout', text: change });
+              return done;
+            }) : shell!.apply(tool.name, args, toolSignal, callId, execution, gate, authority, writes, track));
         }
         const observe = (observation: LocalRefusal) => decisions.observeCall(tool, args, { ...execution, callId }, observation);
         if (fetches(tool)) return decisions.execute(tool, args, execution, callId, (gate, _authority, _writes, _track, report) => fetcher!.apply(args, toolSignal, execution, gate, report));

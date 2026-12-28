@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import type { ToolErrorClass } from '#capabilities/index.js';
 import { AI_PROPOSAL_REGISTRY, agentTurnStreamEventSchema, type AgentToolOutcome, type AgentToolSpec, type AgentTurnStreamEvent, type BrainPlanCommand, type BrainPlanObserver, type BrainPlanProgress } from '#domain/index.js';
-import { agentTurnWorkCommand, AI_PROPOSAL_TOOL_SPECS, agentToolResult, aiProposalToolDecision, AuditApplication, awaitAgentToolApproval, isRunIntentResult, planAiProposal, verifyApproval, type AgentTurnStore, type RunPackageCardCheck, type RunPlanningResult } from '#engine/index.js';
+import { agentTurnWorkCommand, AI_PROPOSAL_TOOL_SPECS, aiProposalToolSpecs, agentToolResult, aiProposalToolDecision, AuditApplication, awaitAgentToolApproval, isRunIntentResult, planAiProposal, verifyApproval, type AgentTurnStore, type RunPackageCardCheck, type RunPlanningResult } from '#engine/index.js';
 import { openLocalIntegrityAuthority, openReadOnlyAuditStore, openSqliteApprovalStore, withMcpPrincipal, type LocalPeerIdentity } from '#adapters/index.js';
 import { globalConfigOptions, CodedError, ErrorRegistry, workTurnNote, sha256, SystemTrustedClock, t, type ConfigLoadOptions, type Locale } from '#platform/index.js';
 import { createConfiguredConfigApplication, resolveConfiguredConfigPrincipal } from '#composition/core/config/index.js';
@@ -45,10 +45,12 @@ const AI_CORRECTABLE: ReadonlySet<string> = new Set(['RUN_PROPOSAL_SOURCE_INVALI
 export function createAgentProposals(input: { readonly projectRoot: string; readonly options: ConfigLoadOptions; readonly peer: LocalPeerIdentity; readonly scopeId: string;
   readonly recordWorkIntent: (commandId: string, disposition?: 'refused') => ReturnType<AgentTurnStore['recordWorkIntent']>;
   readonly turnId: string; readonly signal: AbortSignal; readonly emit: Emit; readonly locale: Locale; /** Absent (no service plan port): `propose_work` is not offered. */ readonly plan?: Plan;
+  /** Owner 379: a worker registry with direct work open: `propose_work` is described for large work only, and no answer sends the person to /do. */ readonly directWork?: boolean;
   readonly sameTurn?: SameTurnProposal | null; /** Absent: the proposal tools answer unavailable. */ readonly views?: () => Promise<AgentProposalViews> }) {
   const { projectRoot, options, peer, scopeId, signal } = input;
   const ai = () => withMcpPrincipal(() => loadPeerInvocationContext(projectRoot, scopeId, options, peer, 'write'));
   const tag = (tool: string, text: string, kind: ToolErrorClass = 'ordinary'): AgentToolOutcome => agentToolResult({ status: 'error' as const, text: `[deckent] ${tool}: ${text}` }, kind);
+  const retry = input.directWork ? 'say what stopped it; the person can ask for the work again in this chat' : 'the person can start the work with /do';
   const origin = t('agent.proposal.origin', {}, input.locale);
   const refusal = (code: string, params?: Params) => ErrorRegistry.createError(code, { locale: input.locale, ...(params ? { params } : {}) });
   let workCommand: { commandId: string; uncertain: boolean; recovered?: true } | null = null;
@@ -84,7 +86,7 @@ export function createAgentProposals(input: { readonly projectRoot: string; read
     const reason = AI_CORRECTABLE.has(code) ? t('agent.proposal.aiCorrectable', { code }, input.locale) : refusal(code, { reason: unset, approvalId: unset, ...params }).message;
     const message = showWorkFailure(t('agent.proposal.refused', { reason }, input.locale));
     if (workCommand) return tag(name, message, kind);
-    return tag(name, `error=${code}; no Run was admitted (the person can start the work with /do)`, kind);
+    return tag(name, `error=${code}; no Run was admitted (${retry})`, kind);
   };
   function assertPackageCard(event: ApprovalCard) {
     const parsed = agentTurnStreamEventSchema.safeParse(event);
@@ -199,7 +201,7 @@ export function createAgentProposals(input: { readonly projectRoot: string; read
     const kind = KNOWN_WORK_REFUSALS[reason];
     if (kind) return refusedWork(name, reason, kind, { ...result.reasonParams, ...(result.proposal.approval ? { approvalId: result.proposal.approval.approvalId } : {}) });
     if (workCommand) return tag(name, workTurnNote('notice', workCommand.commandId, input.locale), 'uncertain');
-    return tag(name, `error=${reason}; no Run was admitted (the person can start the work with /do)`, 'uncertain');
+    return tag(name, `error=${reason}; no Run was admitted (${retry})`, 'uncertain');
   }
   async function completeSameTurn(parentSignal: AbortSignal) {
     const turn = input.sameTurn!;
@@ -264,7 +266,7 @@ export function createAgentProposals(input: { readonly projectRoot: string; read
     },
     async offered(): Promise<readonly AgentToolSpec[]> {
       const offered: AgentToolSpec[] = [];
-      for (const spec of AI_PROPOSAL_TOOL_SPECS) if (this.owns(spec.name) && (await this.authorize(spec)).decision === 'allow') offered.push(spec);
+      for (const spec of aiProposalToolSpecs(!!input.directWork)) if (this.owns(spec.name) && (await this.authorize(spec)).decision === 'allow') offered.push(spec);
       return offered;
     },
     async apply(name: string, args: Record<string, unknown>, callId: string): Promise<AgentToolOutcome> {

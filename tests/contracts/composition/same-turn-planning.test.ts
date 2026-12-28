@@ -73,7 +73,8 @@ async function run(cli: 'codex' | 'claude', decision: Outcome, variant?: 'lost-a
   const stateDir = join(emptyRealm, 'scratch');
   await mkdir(stateDir);
   cleanups.push(async () => { await rmdir(stateDir); await rmdir(emptyRealm); });
-  const f = await brainProviderFixture({ maxInFlight: 1, headless: {
+  // B9's /do ending belongs to closed direct work (owner 379); every other outcome runs with it open, the default.
+  const f = await brainProviderFixture({ maxInFlight: 1, ...(decision === 'question' ? { directWork: false as const } : {}), headless: {
     executable: process.execPath, configDir: emptyRealm, stateDir, protocolFamily: family, nativeModel: meta.nativeModel,
     delegatedUse: { consentedBy: { issuer: owner.issuer, subject: owner.subject }, atMs: 1, classes: ['ai'] },
   } });

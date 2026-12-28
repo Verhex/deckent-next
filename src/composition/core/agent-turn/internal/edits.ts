@@ -1,12 +1,14 @@
 import type { LocalRefusal } from './refusal-audit.js';
 import { effectToolError, isRefusedEffect } from './effect-error.js';
-import { agentToolResult } from '#engine/index.js';
+import { agentToolResult, projectModelIngressField } from '#engine/index.js';
 import { openConfiguredLedger } from '#composition/core/scoped-request/index.js';
 import { PRINCIPAL_EFFECT_PRODUCER, EffectError, type AgentToolOutcome, type EffectProducer, type EffectCommand } from '#domain/index.js';
 import { EffectApplication, OperationPolicyAuthorization, SessionAuthenticationError, type SessionVerifier, type SessionAuthority, agentToolArgumentsDigest, type EffectApprovalGate } from '#engine/index.js';
 import { SystemTrustedClock, prepareProductDirectory, t, type Locale } from '#platform/index.js';
 import { agentFileEffectCommandId, createLocalPeerSession, type LocalPeerIdentity, type WorkspaceEditArea, type WorkspaceEditPlan } from '#adapters/index.js';
 import type { loadPeerInvocationContext } from '#composition/core/model-invocation/index.js';
+/** Bounds of the change shown after an edit: inside the terminal's live output tail (2 048 characters), the last line's count included. */
+const CHANGE_VIEW = Object.freeze({ lines: 40, lineChars: 300, chars: 1_900 });
 /**
  * Agent file edits of one turn in one area (T-L4 slice 2; SCR-A: the project, or the conversation's scratch area): the plan (version +
  * diff) is computed before authority is asked and reused for the write, so the owner approves exactly the diff that is written; the
@@ -57,6 +59,16 @@ export function createAgentFileEdits(input: { readonly area: WorkspaceEditArea; 
       if (!planned?.ok) return undefined;
       const folders = planned.folders?.length ? `${t('agent.edit.createsFolders', { folders: planned.folders.map(folder => `${area.shown(folder)}/`).join(', ') }, input.locale ?? 'en')}\n` : '';
       return `${t('agent.edit.previewCounts', { added: planned.added, removed: planned.removed }, input.locale ?? 'en')}\n${folders}${planned.preview}`;
+    },
+    /** Owner 379: the applied change for the person's screen — the card preview, projected as every displayed text is, cut to whole lines with a count
+     * of the rest so the terminal's bounded live output keeps all of it. */
+    change(tool: string, args: Record<string, unknown>): string | undefined {
+      const preview = this.preview(tool, args);
+      if (preview === undefined) return undefined;
+      const lines = projectModelIngressField(preview).modelText.split('\n').map(line => line.length > CHANGE_VIEW.lineChars ? `${line.slice(0, CHANGE_VIEW.lineChars).replace(/\p{Cs}$/u, '')}…` : line);
+      let kept = 0, size = 0;
+      while (kept < lines.length && kept < CHANGE_VIEW.lines && size + lines[kept]!.length + 1 <= CHANGE_VIEW.chars) size += lines[kept++]!.length + 1;
+      return [...lines.slice(0, kept), ...(kept < lines.length ? [t('agent.edit.moreLines', { count: lines.length - kept }, input.locale ?? 'en')] : [])].join('\n') + '\n';
     },
     /** Astra 2431: the card's fields as data — the target and the planned line counts (undefined when not planned). */
     cardCall(tool: string, args: Record<string, unknown>): { readonly kind: 'edit'; readonly path: string; readonly added: number; readonly removed: number } | undefined {

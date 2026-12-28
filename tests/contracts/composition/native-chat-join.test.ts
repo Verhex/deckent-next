@@ -44,12 +44,13 @@ async function unsupportedPeer() {
     variant: 'native-chat-linux-PTY', reason: 'platform-unsupported', platform: process.platform }));
   return true;
 }
-async function fixture(askEdits = true, headless?: { executable: string; configDir: string; stateDir: string; protocolFamily: string }, routed = false) {
+async function fixture(askEdits = true, headless?: { executable: string; configDir: string; stateDir: string; protocolFamily: string }, routed: false | 'closed' | 'direct' = false) {
   const owner = readLocalOsIdentity();
   const f = await brainProviderFixture({ headless: { executable: process.execPath, configDir: '/fixture-login', stateDir: '/fixture-state', ...headless,
     delegatedUse: { consentedBy: { issuer: owner.issuer, subject: owner.subject }, atMs: 1, classes: ['ai'] } },
     // D1 (owner 245): with a worker registry the chat routes changes to the plan card; these rows test the chat's own write, so unless `routed` the registry is unconfigured.
-    ...(routed ? {} : { workerRegistry: false as const }) });
+    // Owner 379: `direct` is the default with a registry; `closed` sets `terminal.directWork: false`.
+    ...(routed ? routed === 'closed' ? { directWork: false as const } : {} : { workerRegistry: false as const }) });
   cleanups.push(f.close);
   // No CLI/preflight/login runs: a code-only fake native port exercises the real composition, facade and durable stores.
   const profile = modelInvocationProfileSchema.parse(f.config.provider_invocation_profiles.profiles[0]);
@@ -74,7 +75,7 @@ async function fixture(askEdits = true, headless?: { executable: string; configD
     if (check.action === 'pin') return pin;
     expect(check.pin).toBe(pin);
   });
-  const call: AgentToolCall = { id: 'unused', name: 'write_file', argumentsJson: JSON.stringify({ path: 'result.txt', content: 'approved business result\n' }) };
+  let call: AgentToolCall = { id: 'unused', name: 'write_file', argumentsJson: JSON.stringify({ path: 'result.txt', content: 'approved business result\n' }) };
   const runtime: NativeChatRuntime = { readiness, limits: { idleMs: 30_000, maxConnections: 4, replayMaxEntries: 8, replayMaxBytes: 16 * entry.bridge.frameMaxBytes }, resolveModelUse,
     driver: async ({ session, paidExtraUsage, onPaidUsage }) => { expect(paidExtraUsage).toBe('continue'); state.tools = session.session.tools.map(tool => tool.name); return { port: session, admit: async () => undefined,
       native: (bridge, secrets) => ({ billingAxis: 'subscription', prepare: async (_profile, _definition, request) => { state.prompt = JSON.stringify(request); return {}; },
@@ -118,10 +119,21 @@ async function fixture(askEdits = true, headless?: { executable: string; configD
   const channel = { signal: new AbortController().signal, room: () => 1_000_000, drained: async () => true,
     emit(event: AgentTurnStreamEvent) { events.push(event); if (event.kind === 'approval.requested') offer(event); } };
   const command = { schemaVersion: 1, scopeId: 's', turnId: 'k11-turn', messages: [{ role: 'user', content: 'write the business result' }] };
-  const run = (turnId = command.turnId, messages: readonly AgentTurnMessage[] | typeof command.messages = command.messages) => runPeerConfiguredChatTurn(f.project, { ...command, turnId, messages }, peer, f.options, { maxResultBytes: 65_536 }, host, channel);
+  const run = (turnId = command.turnId, messages: readonly AgentTurnMessage[] | typeof command.messages = command.messages, extra: { readonly fullAccess?: true } = {}) => runPeerConfiguredChatTurn(f.project, { ...command, turnId, messages, ...extra }, peer, f.options, { maxResultBytes: 65_536 }, host, channel);
   const decide = (event: Awaited<typeof offered>, decision: 'allow' | 'deny') => configuredApproval(f.project, 'decide', { schemaVersion: 1, scopeId: 's', commandId: 'decide-k11', approvalId: event.approvalId,
     expectedRevision: event.revision, decision, reason: 'synthetic person decision', channel: 'local-terminal-card', decisionCapability: event.decisionCapability }, f.options, peer, undefined, {}, host.decisions, host.answers);
-  return { f, profile, runtime, execution, state, host, peer, events, run, offered, decide };
+  /** One turn whose CLI makes exactly this call; a card is declined. What happened to the call: ran at once, asked, or refused without a card. */
+  const outcome = async (turnId: string, name: string, args: Record<string, unknown>, extra: { readonly fullAccess?: true } = {}) => {
+    call = { id: 'unused', name, argumentsJson: JSON.stringify(args) };
+    const from = events.length, answers: Promise<unknown>[] = [], seen = new Set<string>();
+    const timer = setInterval(() => { for (const event of events.slice(from)) if (event.kind === 'approval.requested' && !seen.has(event.approvalId)) {
+      seen.add(event.approvalId); answers.push(configuredApproval(f.project, 'decide', { schemaVersion: 1, scopeId: 's', commandId: `decide-${event.approvalId}`, approvalId: event.approvalId,
+        expectedRevision: event.revision, decision: 'deny', reason: 'synthetic person decision', channel: 'local-terminal-card', decisionCapability: event.decisionCapability }, f.options, peer, undefined, {}, host.decisions, host.answers)); } }, 20);
+    try { await run(turnId, command.messages, extra); await Promise.all(answers); } finally { clearInterval(timer); }
+    const status = events.slice(from).flatMap(event => event.kind === 'tool.finished' ? [event.status] : [])[0];
+    return seen.size ? 'asks' : status === 'ok' ? 'runs' : `refused:${status ?? 'none'}`;
+  };
+  return { f, profile, runtime, execution, state, host, peer, events, run, offered, decide, outcome };
 }
 
 it('shows tools only for a matching capability, and does not spawn on inspection', async () => {
@@ -185,6 +197,34 @@ it('keeps an AI requester, witnessed person decider, real write, durable replay 
   finally { db.close(); }
 });
 
+it('owner 379: with a worker registry the native CLI turn keeps its own tools, and every call is decided for the AI actor as without a registry', async () => {
+  if (await unsupportedPeer()) return;
+  const person = readLocalOsIdentity(), principal = { issuer: person.issuer, subject: person.subject };
+  const calls: readonly (readonly [string, string, Record<string, unknown>])[] = [
+    ['document', 'write_file', { path: 'notes.md', content: 'fixed\n' }], ['write floor', 'write_file', { path: 'package.json', content: '{}\n' }],
+    ['configuration', 'write_file', { path: '.deckent/config.json', content: '{}\n' }], ['delete command', 'run_shell', { command: 'rm -rf src' }],
+    ['MCP server proposal', 'propose_mcp_server', { name: 'docs-search', transport: 'stdio', command: 'npx', reason: 'Search' }]];
+  const modes = [['standart', { mode: 'standart' }], ['standart + ask edits', { mode: 'standart', askEdits: true }], ['full-auto', { mode: 'full-auto' }]] as const;
+  const table = async (routed: false | 'direct') => {
+    let h!: Awaited<ReturnType<typeof fixture>>; const rows: Record<string, Record<string, string>> = {};
+    for (const [mode, entry] of modes) {
+      h = await fixture(false, undefined, routed); // the fixture's connection allows eight calls
+      await writeFile(join(h.f.data, 'bindings.json'), JSON.stringify({ schemaVersion: 3, revision: `mode-${mode.replaceAll(/[^a-z]/gu, '-')}`, bindings: [], modes: [{ id: 'person-mode', principal, scopes: ['s'], ...entry }] }), { mode: 0o600 });
+      clearConfigCache(); rows[mode] = {};
+      for (const [index, [label, name, args]] of calls.entries()) rows[mode]![label] = await h.outcome(`t379-${mode.replaceAll(/[^a-z]/gu, '-')}-${index}`, name, label === 'document' ? { ...args, content: `${mode}\n` } : args);
+    }
+    return { h, rows };
+  };
+  const direct = await table('direct');
+  expect(direct.h.state.tools).toEqual(expect.arrayContaining(['write_file', 'edit_file', 'run_shell', 'propose_mcp_server']));
+  expect(direct.h.state.prompt).toContain('[Deckent runtime instructions v16]');
+  console.log('mode-table native-cli ' + JSON.stringify(direct.rows));
+  expect(direct.rows).toEqual((await table(false)).rows);
+  // The AI actor is stricter than a person's own turn on protected paths: refused, no card. The shell needs a sandbox for a subscription CLI, so its row is the host's.
+  const standart = { document: 'runs', 'write floor': 'refused:denied', configuration: 'refused:denied', 'MCP server proposal': 'asks' };
+  expect(direct.rows).toMatchObject({ standart, 'standart + ask edits': { ...standart, document: 'asks' }, 'full-auto': standart });
+}, 180_000);
+
 it('R4a: in the person\'s default standart the AI write runs without a card and is audited as the person\'s mode relaxation', async () => {
   if (await unsupportedPeer()) return;
   const h = await fixture(false);
@@ -198,9 +238,9 @@ it('R4a: in the person\'s default standart the AI write runs without a card and 
     expect(JSON.stringify(records[0])).toMatch(/"mode":"standart","cell":"edit-non-floor"/u);
     expect(JSON.stringify(records[0])).toContain('"company":"first-run-mcp-edit-shell-tools"');
   } finally { db.close(); }
-  // D1 (owner 245, 245a): with the worker registry configured, the CLI's tool list has no write, shell or MCP tool, a write_file call is refused by the
+  // D1 (owner 245, 245a): with the worker registry configured and direct work closed (owner 379), the CLI's tool list has no write, shell or MCP tool, a write_file call is refused by the
   // bridge as unknown and nothing is written; the prompt is v14 and routes changes to propose_work or /do.
-  const r = await fixture(false, undefined, true), routedRun = await r.run('k11-routed');
+  const r = await fixture(false, undefined, 'closed'), routedRun = await r.run('k11-routed');
   expect(r.state.tools.length).toBeGreaterThan(0); expect(r.state.tools.filter(name => ['write_file', 'edit_file', 'run_shell'].includes(name) || name.startsWith('mcp'))).toEqual([]);
   expect(r.state.result).toContain('NATIVE_BRIDGE_TOOL_UNKNOWN'); expect(routedRun.toolCalls ?? 0).toBe(0);
   expect(await readFile(join(r.f.project, 'result.txt'), 'utf8').catch(() => null)).toBeNull(); expect(r.state.prompt).toContain('[Deckent runtime instructions v14]');

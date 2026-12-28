@@ -10,6 +10,7 @@
   "agent.shell.subscriptionHostRefused": "Bu abonelik ajanı için yalıtım alanı yok; ajan bilgisayarda komut çalıştıramaz. Hiçbir komut çalıştırılmadı.",
   "agent.shell.productStateProtected": "Hiçbir onay deckent durumunu açamaz. HOME, DECKENT_GLOBAL_HOME veya DECKENT_HOME üzerinden bu durumu adlandıran yollar da korunur. Hiçbir komut çalıştırılmadı.",
   "agent.edit.previewCounts": "(+{added} −{removed} satır)",
+  "agent.edit.moreLines": "… {count} satır daha",
   "agent.edit.createsFolders": "Ayrıca şu klasör(ler)i oluşturur: {folders}",
   "agent.shell.fullAccessUnavailable": "Tam erişim için açık yalıtım alanı gerekir; hiçbir komut çalıştırılmadı.",
   "agent.shell.sandboxNotStarted": "Yalıtım alanı bu komutu başlatamadı: {reason}. Hiçbir şey çalışmadı, host kabuğuna geçilmedi.",

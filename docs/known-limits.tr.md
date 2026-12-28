@@ -283,17 +283,19 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   --command-id bind-worker-…`) yeni bir onay açar ve yine onay beklediğini bildirir. Katman bu çalıştırma yazarken değişirse
   `CONFIG_APPROVAL_STALE` ile durur. İş türü bağlı kalır, başka hiçbir şey yazılmaz. *Yol:* yeni onayın verilmesini sağlayın, sonra aynı
   devam komutunu yeniden çalıştırın; komut güncel yapılandırmaya göre önizler.
-- **Değişiklik yapan düz bir sohbet isteği işçi plan kartına gider (beta.2.2, owner 245 ve 245a).** Önkoşul: işçi kaydı kurulu (`deckent
-  setup` kodlama işini tamamlamış). *Etki:* sohbet artık hiçbir izin modunda ve sohbet turunu kullanan hiçbir yüzeyde (sohbet turunu servis
-  üzerinden çalıştıran her istemci; terminal ve satır modu dahil) proje dosyalarını kendisi düzenlemez, shell komutu çalıştırmaz ve MCP
-  araçlarını çağırmaz. Projeyi okumayı ve aramayı, kendi geçici alanını ve `fetch_url`'yi korur; bir değişiklik isteği `propose_work` plan
-  kartına dönüşür (`/do` ile aynı kart, onay ve teslim) ve değişiklik dosyalarınıza ancak siz teslim ettiğinizde ulaşır. İki öneri kalır
-  (owner 245b): MCP sunucusu ekleme (`propose_mcp_server`) ve ayar değiştirme (`propose_setting`); her birinin kendi kartı ve audit kaydı
-  vardır ve siz onaylamadan hiçbir şey uygulamaz. Yönlendirilmiş bir tur hiçbir MCP sunucusunu başlatmaz. Satır modunda plan
-  kartı olmadığından sohbet sizden etkileşimli terminalde `/do` kullanmanızı ister. Hatayla ya da yanıtsız biten yönlendirilmiş bir tur,
-  sonraki adım olarak isteğinizle `/do` önerir; yalnız model sağlayıcısına ulaşılamadığında ve hiçbir şey gönderilmediğinde tur yalnız kendi
-  adımını (sağlayıcıyı denetleyin, yeniden gönderin) verir, çünkü `/do` aynı modelle planlar (owner 2026-12-19). Sohbet için korumalı,
-  salt okunur bir shell beta.2.3 adayıdır. İşçi kaydı yoksa sohbet araçlarını eskisi gibi korur.
+- **Sohbet dosyalarınızı kendisi değiştirir ve henüz geri alma yoktur (beta.2.3, owner 379; 245 ve 245a'yı değiştirir).** İşçi kaydı kurulu
+  olsa da sohbet, izin kipiniz ve politika içinde proje dosyalarını düzenler, komut çalıştırır ve bağlı MCP araçlarını kullanır; büyük ya da
+  paralel iş `propose_work` plan kartına gider. *Etki:* standart kipte olağan dosya düzenlemeleri hemen yazılır ve değişiklik, düzenleme
+  satırının altında en çok 40 satır olarak gösterilir (sürdürülen bir konuşmada yalnız satır görünür). Bir düzenlemeyi geri alan komut
+  yoktur; sürüm denetiminizi kullanın. Düzenleme yalnız dosya hâlâ sohbetin okuduğu içerikteyken, işçi teslimi de yalnız dosyalar hâlâ
+  planının başladığı içerikteyken yazılır; bu yüzden biri ötekinin bitmiş değişikliğinin üzerine yazmaz, ikincisi reddedilir ve yeniden
+  yapılması gerekir. İki sınır kalır: son denetim ile yazma tek adım değildir, o çok kısa anda başka bir programın yazdığı kaybolabilir;
+  ayrıca hiçbir şey dosyayı ayırmaz, sohbet düzenlemesi süren bir işçinin teslimini çakıştırabilir. Bu, düzenleme araçları için geçerlidir;
+  kabuk komutu her program gibi yazar. *Önceki davranış için:* `terminal.directWork` ayarını `false` yapın (`/config`; yalnız bir kişi
+  değiştirebilir). Sohbet o zaman düzenleme, kabuk ve MCP aracı sunmaz, MCP sunucusu başlatmaz; değişiklik isteği plan kartına dönüşür,
+  hatayla ya da yanıtsız biten tur isteğinizle `/do` önerir. Satır modunda plan kartı yoktur. Projenin ayarı kurulumun ayarını geçersiz
+  kılar; bu yüzden şirket doğrudan işi kalıcı olarak politikayla kapatır: bu araçları ya da ayarın yazılmasını yasaklar. İşçi kaydı yoksa
+  ayar hiçbir şeyi değiştirmez.
 - **Codex işçisinin yürütme hatası (beta.2.3).** Codex tur sırasında geçici bir hata bildirip bildirim sınırı içinde devam edebilir.
   Kimliği eşleşen ancak sonuç vermeyen başarısız araç çağrısı, tur öncesi yürütme hatası veya bildirim sınırının
   aşılması yalnız o denemeyi başarısız kılar. Maskelenmiş hata metni en fazla 200 karakterdir.

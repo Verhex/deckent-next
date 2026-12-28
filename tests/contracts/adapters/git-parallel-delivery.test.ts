@@ -7,7 +7,7 @@ import { join, relative } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { GitIntegrationTarget, GitIntegrationDelivery, GitIntegrationAdoption, GitWorkspaceBroker, GitRunWorkspaceProvider, LocalOsSessionAuthority, fingerprintGitSource,
-  inspectGitDeliveryDirectory, GitQueueTarget, GitWorkingTreeDelivery, captureWorkingTreeBase, removeRunBase, sweepRunBases, workerTreeDenied, openSqliteAttemptStore, resolveGitWorkTarget, type GitWorkspaceOptions } from '#adapters/index.js';
+  createWorkspaceScope, projectEditArea, inspectGitDeliveryDirectory, GitQueueTarget, GitWorkingTreeDelivery, captureWorkingTreeBase, removeRunBase, sweepRunBases, workerTreeDenied, openSqliteAttemptStore, resolveGitWorkTarget, type GitWorkspaceOptions } from '#adapters/index.js';
 import { deliveryMode } from '#platform/index.js';
 import { withExclusiveFileLock } from '#adapters/core/file-lock/index.js';
 import { workingTreeRemovalPatterns } from '#adapters/core/git-patch/index.js';
@@ -16,6 +16,10 @@ import { integrationManifestSchema, integrationDeliveryPlanSchema, patchDigest, 
 import type { RunSnapshot, TargetQueueRecord } from '#domain/index.js';
 import { askedCard, awaitingDeliveryTargets, terminalDeliveryPort } from '#surfaces/core/delivery-port/index.js';
 import { homeEnv } from '../support/host-platform.js';
+import { toolProducer } from '../support/tool-producer.js';
+import { me } from '../support/chat-turn-harness.js';
+import { createAgentFileEdits } from '#composition/core/agent-turn/index.js';
+import { refuseRequiredApproval } from '#engine/index.js';
 
 // F1 (Astra 3015): the person's save is injected exactly between the working-tree writer's steps; every other call is the real one.
 type Hook = null | ((from: string, to: string) => Promise<void>);
@@ -553,6 +557,24 @@ describe.skipIf(process.platform !== 'linux')('working-tree delivery (owner 2026
     expect(['PATCH_WORKING_TREE_FILTER', 'PATCH_WORKING_TREE_GIT_VERSION'].map(code => classifyLaunchRefusal(new WorkspacePatchError(code as never)).disposition)).toEqual(['permanent', 'permanent']);
   });
 });
+describe.skipIf(process.platform !== 'linux')('working-tree delivery beside a direct chat edit of the same file (owner 379)', () => {
+  it('neither writer overwrites the other: the chat edit planned before the delivery is refused, and a delivery planned before the chat edit conflicts', async () => {
+    const chat = await toolProducer([{ id: 'file-write', effect: 'allow', actions: ['execute'], scopes: ['scope'], principals: me, resource: { kind: 'operation', ids: ['workspace.file.write'] } }]);
+    const editsIn = async (root: string) => createAgentFileEdits({ ...chat, area: projectEditArea(await createWorkspaceScope(root)) });
+    const a = await fixture(false, 'sha1', true), edits = await editsIn(a.sourceRoot), args = { path: 'a.txt', old_string: 'a before', new_string: 'a chat' };
+    // The chat read and planned (its approval card is open); the worker's accepted patch is delivered into the same file meanwhile.
+    expect(await edits.plan('edit_file', args)).toMatchObject({ ok: true });
+    await a.deliver(a.patch('wt', 'a.txt', 'a before\n', 'a worker\n'));
+    expect(await edits.apply('edit_file', args, { round: 1, index: 0 }, refuseRequiredApproval)).toMatchObject({ status: 'error', text: expect.stringContaining('the file changed since it was read; read it again and retry') });
+    expect(await readFile(join(a.sourceRoot, 'a.txt'), 'utf8')).toBe('a worker\n');
+    // The other order: the chat edits first; the delivery of a patch made from the earlier text writes nothing.
+    const b = await fixture(false, 'sha1', true), p = b.patch('wt', 'a.txt', 'a before\n', 'a worker\n'), prepared = await b.prepare(p);
+    expect(await (await editsIn(b.sourceRoot)).apply('edit_file', args, { round: 2, index: 0 }, refuseRequiredApproval)).toMatchObject({ status: 'ok' });
+    await expect(b.deliver(p, prepared)).rejects.toMatchObject({ code: 'PATCH_CONFLICT' });
+    expect(await readFile(join(b.sourceRoot, 'a.txt'), 'utf8')).toBe('a chat\n');
+  });
+});
+
 describe.skipIf(process.platform !== 'linux')('working-tree delivery conflicts (R9p, Astra 3015)', () => {
   it('one touched path differing from its base writes nothing (PATCH_CONFLICT before any write)', async () => {
     const f = await fixture(false, 'sha1', true), p = f.patch('wt', 'a.txt', 'a before\n', 'a after\n');
