@@ -1,6 +1,6 @@
 import { configSchemaNode, ProjectedConfigNode, projectConfigSchema, type ConfigSchemaNode } from './schema-node.js';
 import { z } from 'zod';
-import { AGENT_ENVIRONMENT_KEY, CONFIG_FIELDS, agentEnvironmentFloor, agentEnvironmentInLayer, isAgentEnvironmentIndex, configSections, configRegistryGeneration, createDefaultConfig, isRecord, isSensitiveConfigKey, redactSensitive, resolveLocale, messageText } from '#platform/index.js';
+import { AGENT_ENVIRONMENT_KEY, CONFIG_FIELDS, agentEnvironmentFloor, agentEnvironmentInLayer, isAgentEnvironmentIndex, configSections, configRegistryGeneration, createDefaultConfig, isRecord, isSensitiveConfigKey, getConfigKnownSecrets, redactForRecord, type KnownSecretSnapshot, resolveLocale, messageText } from '#platform/index.js';
 import { ConfigApplicationError, type ConfigDefinition, type ConfigFieldView, type ConfigSnapshot } from './contract.js';
 import RESTART_EXEMPT from './restart-exempt.json' with { type: 'json' };
 
@@ -100,13 +100,13 @@ function jsonSchemaView(schema: ConfigSchemaNode, schemaKey: string): unknown {
   if (!schemaViews.has(schemaKey)) schemaViews.set(schemaKey, projectConfigSchema(schema));
   return schemaViews.get(schemaKey);
 }
-function redact(value: unknown, path: readonly string[], secrets: ReadonlySet<string> = new Set()): unknown {
+function redact(value: unknown, path: readonly string[], secrets: ReadonlySet<string> = new Set(), known?: KnownSecretSnapshot): unknown {
   const pointer = '/' + path.map(part => part.replace(/~/g, '~0').replace(/\//g, '~1')).join('/');
   if (secrets.has(pointer)) return '[REDACTED]';
   if (path.some(isSensitiveConfigKey) || typeof value === 'string' && /^\$DECK:|^\$ENV:/.test(value)) return '[REDACTED]';
-  if (typeof value === 'string') return redactSensitive(value);
-  if (Array.isArray(value)) return value.map((item, i) => redact(item, [...path, String(i)], secrets));
-  if (isRecord(value)) return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, redact(item, [...path, key], secrets)]));
+  if (typeof value === 'string') return redactForRecord(value, known);
+  if (Array.isArray(value)) return value.map((item, i) => redact(item, [...path, String(i)], secrets, known));
+  if (isRecord(value)) return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, redact(item, [...path, key], secrets, known)]));
   return value;
 }
 /** Schema defaults are values too: keep type/range structure while masking credential-bearing annotations. */
@@ -137,7 +137,7 @@ export function configFieldView(snapshot: ConfigSnapshot, keyPath: string): Conf
   const declaredDefault = schema.safeParse(undefined);
   const toolchains = snapshot.effective.toolchains, providers = [...new Set(toolchains.image.consents.flatMap(record => record.providers))];
   const derived = own ? element : atConfigPath({ ...snapshot.effective, toolchains: { ...toolchains, image: { ...toolchains.image, providers } } }, path);
-  const value = redact(derived, path, secretPaths), defaultValue = own ? undefined : redact(atConfigPath(defaults, path) ?? (declaredDefault.success ? declaredDefault.data : undefined), path);
+  const value = redact(derived, path, secretPaths, getConfigKnownSecrets(snapshot.effective)), defaultValue = own ? undefined : redact(atConfigPath(defaults, path) ?? (declaredDefault.success ? declaredDefault.data : undefined), path);
   const descriptionKey = schema.description ?? definition.descriptionKey;
   return { key: keyPath, value, defaultValue, source, descriptionKey,
     description: messageText(descriptionKey, resolveLocale(undefined, snapshot.env, snapshot.effective.language)) ?? descriptionKey, schema: schemaDisplayView(jsonSchemaView(schema, schemaKey), path, secretPaths),
@@ -148,7 +148,7 @@ export function configFieldView(snapshot: ConfigSnapshot, keyPath: string): Conf
 export function configDisplayText(snapshot: ConfigSnapshot, keyPath: string, value: unknown, max: number): string {
   const provenance = snapshot.effective['secretPaths'];
   const secretPaths = new Set<string>(Array.isArray(provenance) ? provenance.filter((item): item is string => typeof item === 'string') : []);
-  const text = JSON.stringify(redact(value, configPath(keyPath), secretPaths) ?? null);
+  const text = JSON.stringify(redact(value, configPath(keyPath), secretPaths, getConfigKnownSecrets(snapshot.effective)) ?? null);
   return text.length > max ? `${text.slice(0, max - 1)}…` : text;
 }
 export function allConfigKeys(snapshot: ConfigSnapshot): string[] {

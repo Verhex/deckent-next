@@ -526,6 +526,12 @@ describe.skipIf(process.platform === 'win32')('work class of a coding kind', () 
     const f = await setup(), secret = 'fictitious-opaque-value'; await configureNativeCodingTemplate(f.root, { ...own, kind: secret }, f.options, person);
     await f.mutate(config => { config.execution.adoption = { workPermit: { schemaVersion: 1, enabled: true, validityMs: 3_600_000 } }; delete config.service?.identity; });
     await mkdir(join(f.root, 'global'), { recursive: true }); await writeFile(join(f.root, 'global/config.json'), JSON.stringify({ service: { identity: { scopeId: 's', serviceId: '$DECK:KIND_TEST' } } })); clearConfigCache();
+    const args = ['--kind', secret, '--work-class', 'feature'], env = { KIND_TEST: secret };
+    const card = await cli(f, args, 'no', env), json = await cli(f, [...args, '--preview', '--json'], 'no', env);
+    expect.soft(card.cards[0]?.body?.join('\n'), card.error).toContain('‹secret:KIND_TEST›');
+    expect.soft(JSON.stringify(card.cards)).not.toContain(secret);
+    expect.soft(JSON.parse(json.output), json.error).toMatchObject({ kind: { kind: '‹secret:KIND_TEST›' } });
+    expect.soft(json.output).not.toContain(secret);
     const coverage = (await inspectConfiguredPermitCoverage(f.root, { ...f.options, secretResolver: async () => secret }))!;
     const rows = permitCoverageRows(coverage, 'en'), next = rows.find(row => row.id === 'unbound')!.next!;
     expect(next).toContain('deckent coding template --kind'); expect(JSON.stringify([coverage, rows])).not.toContain(secret);

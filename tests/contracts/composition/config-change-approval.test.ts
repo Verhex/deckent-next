@@ -64,6 +64,19 @@ async function setup(extra: (principals: unknown) => readonly Grant[] = principa
 const bytesOf = async (path: string) => { try { return await readFile(path, 'utf8'); } catch { return null; } };
 
 describe('config-change approval: request, decision, apply', () => {
+  it('masks a known name in both copies of the stored policy approval before any display cut', async () => {
+    const keyPath = 'cli.agentEnvironment', secret = ['FICTIONAL', 'MARKER'].join('_');
+    const f = await setup(principals => [{ id: 'company-marker', effect: 'require-approval', actions: ['write'], scopes: ['installation'], principals,
+      resource: { kind: 'config', ids: ['project:' + keyPath] } }]);
+    await mkdir(f.options.env.DECKENT_GLOBAL_HOME, { recursive: true });
+    await writeFile(join(f.options.env.DECKENT_GLOBAL_HOME, 'config.json'), JSON.stringify({ projectName: '$DECK:TEST_MARKER' }));
+    const app = createConfiguredConfigApplication(f.root, { ...f.options, secretResolver: async () => secret }, undefined, { attest: async () => true });
+    const pending = await app.submit('set', { ...f.command, commandId: 'marker', keyPath, value: [secret] });
+    expect(pending.status).toBe('approval-pending');
+    const stored = await f.list();
+    expect.soft(JSON.stringify([pending, stored])).not.toContain(secret);
+    expect(stored[0]?.request.summary).toContain('‹secret:TEST_MARKER›');
+  });
   it('opens a pending config-change approval and writes nothing; the window/approvals record says what changes; an allow applies the same command once, audited', async () => {
     const f = await setup();
     await f.app.set({ ...f.command, commandId: 'seed', keyPath: 'language', value: 'en' }); // an allowed key writes directly, as before
