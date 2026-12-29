@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Box, Text, render, useInput, usePaste } from 'ink';
 import { personAsked, t, terminalSafeText, type Locale } from '#platform/index.js';
 import { cardCopyLabels, cliCardGate, type CliCardIo } from '#surfaces/core/cli-human/index.js';
+import { welcomeInput } from './welcome-input.js';
 import presentation from './presentation.json' with { type: 'json' };
 import { fillTemplate, humanRecordText, truncateEnd, wrapCells, useSpinnerGlyph, useTerminalSize, TerminalSizeProvider } from '#surfaces/core/terminal-render-ink/index.js';
 import { createWindowDrawing, DrawnText, useDrawnDecision, useRepeatGuard, WindowDrawingContext, cardCopyText, isCardCopyKey, type CardCopy } from '#surfaces/core/terminal-window/index.js';
@@ -10,15 +11,19 @@ export type OnboardingQuestion = Readonly<{ title: string; body: readonly string
   step: number; total: number; initial?: string | null; text?: boolean }>;
 export type QuestionAnswer = Readonly<{ id: string; text?: string }>;
 type CardWork = 'applying' | 'preparing';
-/** The welcome alone yields to typing; every onboarding card guards selection keys for `cardInputGuardMs` after it has drawn (owner 2026-11-02). */
-type WelcomeInput = Readonly<{ typed(): void }>;
+/** `typed`: set only while cards open by themselves (the opening). Typing or a paste on such a card is the person's message, not an answer: the
+ * card closes as `exit` (nothing deferred or applied) and every byte, its Enter too, goes back to the terminal for the composer. A card the
+ * person opened (/setup) keeps the keys and says that typing is not possible there (owner 107). */
+export type OnboardingCardIo = CliCardIo & Readonly<{ typed?: () => void }>;
+/** The welcome and the opening's cards yield to typing; every onboarding card guards selection keys for `cardInputGuardMs` after it has drawn (owner 2026-11-02). */
+type TypingYield = Readonly<{ typed(): void; answer: 'later' | 'exit' }>;
 type CardGuard = Readonly<{ guardMs: number; openedAt(): number }>;
 /** How long the copy result stays on the key line. */
 const COPIED_MS = 4_000;
 /** `finish` takes the one answer and says whether its apply now runs behind this card: the card then shows that it is applying and every key is
  * visibly not used (BeUser walk19R: never a silent drop, and never kept for the next card, which is another question). */
-function OnboardingQuestionView({ question, locale, finish, copy = null, known, work = 'applying', welcome, guard }: { readonly question: OnboardingQuestion; readonly locale: Locale; readonly finish: (answer: QuestionAnswer) => boolean;
-  readonly welcome?: WelcomeInput | undefined; readonly guard?: CardGuard | undefined;
+function OnboardingQuestionView({ question, locale, finish, copy = null, known, work = 'applying', yielding, guard }: { readonly question: OnboardingQuestion; readonly locale: Locale; readonly finish: (answer: QuestionAnswer) => boolean;
+  readonly yielding?: TypingYield | undefined; readonly guard?: CardGuard | undefined;
   /** The process's known secrets: the Ctrl+Y copy passes the same record projection as every card's copy (`humanRecordText`). */ readonly known?: CliCardIo['known'];
   /** What the card says while that work runs: a write (`applying`) or a preview or check that writes nothing (`preparing`). */ readonly work?: CardWork;
   /** Ctrl+Y sends the step's title, body and visible option labels (never the typed text) through the host's clipboard writer; absent off a TTY. */ readonly copy?: CardCopy | null }) {
@@ -32,17 +37,18 @@ function OnboardingQuestionView({ question, locale, finish, copy = null, known, 
   const bodyLines = [...(unavailable ? [t('onboarding.session.unavailableChoice', {}, locale)] : question.body), ...detail].flatMap(line => line.split('\n')).flatMap(line => wrapCells(terminalSafeText(line), width)); // walk A4: a bullet never splits from its words
   const first = Math.min(bodyAt, Math.max(0, bodyLines.length - bodyHeight));
   const body = bodyLines.slice(first, first + bodyHeight), atEnd = first + body.length >= bodyLines.length;
-  const { currentProof, report } = useDrawnDecision({ content: JSON.stringify(bodyLines), selection: question.text ? text : at, subject: question, size, first, visible: body.length });
-  const [revealed, setRevealed] = useState(false), [quick, setQuick] = useState(false), repeats = useRepeatGuard(question);
+  const { currentProof, report, proof } = useDrawnDecision({ content: JSON.stringify(bodyLines), selection: question.text ? text : at, subject: question, size, first, visible: body.length });
+  const [revealed, setRevealed] = useState(false), [quick, setQuick] = useState(false), repeats = useRepeatGuard(question, proof);
   const send = (answer: QuestionAnswer) => { if (done.current) return; done.current = true; if (finish(answer)) { busy.current = true; setApplying(true); } };
-  const yieldToTyping = () => { if (!done.current && welcome) { welcome.typed(); send({ id: 'later' }); } };
+  const yieldToTyping = () => { if (!done.current && yielding) { yielding.typed(); send({ id: yielding.answer }); } };
   const ignoreTyping = () => { ignoredTyping.current = true; setTypingHint(false); };
   const liveText = useRef('');
   const edit = (value: string) => { liveText.current = value.slice(0, 4096); setText(liveText.current); };
   usePaste(value => {
+    repeats.cancel();
     if (!value) return;
     if (done.current) { if (busy.current) setRefused(true); return; }
-    if (welcome) yieldToTyping();
+    if (yielding) yieldToTyping();
     else if (question.text) edit(liveText.current + terminalSafeText(value));
     else ignoreTyping();
   });
@@ -53,9 +59,9 @@ function OnboardingQuestionView({ question, locale, finish, copy = null, known, 
     const repeated = repeats.pressed(input, key);
     setQuick(false);
     if (done.current) { if (busy.current) setRefused(true); return; }
-    if (welcome && !key.ctrl && !key.meta && /[^\p{C}]/u.test(input)) { yieldToTyping(); return; }
+    if (yielding && !key.ctrl && !key.meta && /[^\p{C}]/u.test(input)) { yieldToTyping(); return; }
     if (guard && (key.upArrow || key.downArrow || key.return) && performance.now() - guard.openedAt() < guard.guardMs) return;
-    if (!question.text && (input.length > 1 || (!key.ctrl && !key.meta && /[^\p{C}]/u.test(input)))) { if (!welcome) ignoreTyping(); return; }
+    if (!question.text && (input.length > 1 || (!key.ctrl && !key.meta && /[^\p{C}]/u.test(input)))) { if (!yielding) ignoreTyping(); return; }
     if (copy && isCardCopyKey(input, key)) {
       // Astra 2834 R1: file names and error messages reach this body unprojected; the copy redacts like the Window cards' copy (patterns + known values).
       const text = humanRecordText(cardCopyText([{ text: question.title }], question.body.map(text => ({ spans: [{ text }] })),
@@ -79,9 +85,13 @@ function OnboardingQuestionView({ question, locale, finish, copy = null, known, 
         if (!atEnd) { repeats.took(); setRevealed(true); scroll(first + bodyHeight); return; }
         if (repeated || !currentProof()) { setQuick(true); return; }
       }
-      if (question.text) { if (text !== liveText.current) return; if (text.trim()) { repeats.took(); send({ id: 'submit', text: text.trim() }); } else setEmpty(true); }
-      else if (question.choices[at] && !question.choices[at]!.disabled) { repeats.took(); send({ id: question.choices[at]!.id }); }
-      else if (question.choices[at]?.disabled && detail.length) { setUnavailable(true); scroll(0); }
+      const confirm = () => {
+        if (question.text) { if (text !== liveText.current) return; if (text.trim()) { repeats.took(); send({ id: 'submit', text: text.trim() }); } else setEmpty(true); }
+        else if (question.choices[at] && !question.choices[at]!.disabled) { repeats.took(); send({ id: question.choices[at]!.id }); }
+        else if (question.choices[at]?.disabled && detail.length) { setUnavailable(true); scroll(0); }
+      };
+      if (id !== 'later' && id !== 'exit' && repeats.defer(() => { if (!done.current && currentProof()) confirm(); })) return;
+      confirm();
     } else if (question.text && (key.backspace || key.delete)) edit(Array.from(liveText.current).slice(0, -1).join(''));
     else if (question.text && !key.ctrl && !key.meta && !input.includes('\u001b')) edit(liveText.current + terminalSafeText(input));
   });
@@ -110,7 +120,7 @@ function OnboardingQuestionView({ question, locale, finish, copy = null, known, 
  * when it closes, so the next card draws where it was instead of under it; what was on the terminal before the card stays. `apply` (optional)
  * runs a chosen answer (not Later or exit) while this card stays up and says it is applying; its failure rejects after the card is gone.
  */
-export async function askOnboardingQuestion(question: OnboardingQuestion, io: CliCardIo, apply?: (answer: QuestionAnswer) => Promise<void>, work: CardWork = 'applying', welcome?: WelcomeInput): Promise<QuestionAnswer> {
+export async function askOnboardingQuestion(question: OnboardingQuestion, io: OnboardingCardIo, apply?: (answer: QuestionAnswer) => Promise<void>, work: CardWork = 'applying', welcome?: Readonly<{ typed(): void }>): Promise<QuestionAnswer> {
   if (io.signal?.aborted) return { id: 'exit' };
   cliCardGate({ title: question.title, options: [{ id: 'later', label: '-' }] }, io);
   personAsked(); // this card is not a `Window`: whatever was selected before it is closed once, before it is drawn
@@ -123,17 +133,19 @@ export async function askOnboardingQuestion(question: OnboardingQuestion, io: Cl
     return true;
   };
   let openedAt = Infinity;
+  const stdin = (io.stdin ?? process.stdin) as NodeJS.ReadStream, wrapped = !welcome && io.typed && !question.text ? welcomeInput(stdin) : null;
+  const yielding: TypingYield | undefined = welcome ? { typed: welcome.typed, answer: 'later' } : wrapped ? { typed: () => { wrapped.typed(); io.typed?.(); }, answer: 'exit' } : undefined;
   const drawing = createWindowDrawing(), stdout = (io.stdout ?? process.stdout) as NodeJS.WriteStream;
-  const view = render(<WindowDrawingContext.Provider value={drawing}><TerminalSizeProvider><OnboardingQuestionView question={question} locale={io.locale} finish={finish} work={work} known={io.known} welcome={welcome} guard={{ guardMs: presentation.cardInputGuardMs, openedAt: () => openedAt }}
+  const view = render(<WindowDrawingContext.Provider value={drawing}><TerminalSizeProvider><OnboardingQuestionView question={question} locale={io.locale} finish={finish} work={work} known={io.known} yielding={yielding} guard={{ guardMs: presentation.cardInputGuardMs, openedAt: () => openedAt }}
     copy={streamCardCopy((io.stdout ?? process.stdout) as NodeJS.WriteStream, cardCopyLabels(io.locale), io.env ?? process.env)} /></TerminalSizeProvider></WindowDrawingContext.Provider>,
-    { stdin: (io.stdin ?? process.stdin) as NodeJS.ReadStream, stdout, onRender: () => drawing.finish(stdout.isTTY && stdout.writable && !stdout.destroyed),
+    { stdin: wrapped?.stdin ?? stdin, stdout, onRender: () => drawing.finish(stdout.isTTY && stdout.writable && !stdout.destroyed),
       interactive: true, patchConsole: false, exitOnCtrlC: false });
   void view.waitUntilRenderFlush().then(() => { openedAt = performance.now(); });
   // An abort closes an open question (exit); an apply already running is waited for, as before the card stayed up for it.
   const stop = () => { if (!applying) settle(); };
   io.signal?.addEventListener('abort', stop, { once: true });
   // A frame still queued by the renderer (the "applying" line of a short apply) is written first, so the erase takes it too.
-  try { await Promise.race([answered, view.waitUntilExit()]); await view.waitUntilRenderFlush(); } finally { view.clear(); view.unmount(); io.signal?.removeEventListener('abort', stop); }
+  try { await Promise.race([answered, view.waitUntilExit()]); await view.waitUntilRenderFlush(); } finally { view.clear(); view.unmount(); io.signal?.removeEventListener('abort', stop); await wrapped?.close(); }
   if (applying) await applying;
   return answer;
 }

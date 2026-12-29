@@ -122,7 +122,7 @@ Developer:
   paths       Inspect installation paths
       [--global]
   runtime     Manage the local runtime service (without an action: describe)
-      serve | describe | shutdown | restart
+      serve | describe | shutdown | stop | restart
   coding      Prepare native coding profiles
       prepare | template | instructions status|trust|revoke
       --input <file|-> | --provider <id> --kind <id>

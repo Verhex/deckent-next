@@ -73,6 +73,14 @@ describe('the system prompt of a turn with the deckent tool (v16)', () => {
       expect(text).not.toContain('spending.show');
     }
   });
+  it('v17: beside open direct work the same text says to read the state and to make a small change itself, and offers no command for either', async () => {
+    const text = await prompt({ directWork: true, bridgedCli: true, planInTurn: { challengePrefix: 'PLAN:' } }, [...BASE, deckentToolSpec(['runs.list', 'approvals.list'])]);
+    expect(text.startsWith('[Deckent runtime instructions v17]')).toBe(true); expect(text).toContain('Session context v3');
+    expect(text).toContain('Operations offered now: runs.list, approvals.list.'); expect(text).toContain('do it yourself in this turn with the deckent tools offered here: edit_file, run_shell.');
+    expect(text).toContain('Never tell the person to type a command to see'); expect(text).toContain('Never tell the person to type /do or another command to get work done');
+    expect(text).toContain('- Work: the person asks for it in this chat in their own words; the person decides waiting cards in /approvals and deliveries in /deliver.');
+    expect(text).not.toContain('/runs shows'); expect(text).not.toContain('/approvals shows what waits');
+  });
 });
 
 // Every slash command has its answer in the chat, or says why not. A new command without a row here is red.

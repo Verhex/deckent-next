@@ -2,7 +2,7 @@ import { nativeCliLoginReadDeny } from '#adapters/core/native-cli-registry/index
 import { existsSync } from 'node:fs';
 import { constants, open, readdir, readFile, readlink, realpath, type FileHandle } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { createGlobMatcher, globLiteralHead, PRODUCT_LAYOUT_REGISTRY, WORKSPACE_CREDENTIAL_DENY } from '#platform/index.js';
+import { createFoldedGlobMatcher, globLiteralHead, PRODUCT_LAYOUT_REGISTRY, WORKSPACE_CREDENTIAL_DENY } from '#platform/index.js';
 
 /** Generated/vendored directory names skipped by walks (legacy baseline), plus unambiguous directory names from the root .gitignore. */
 export const BASELINE_IGNORED_DIRS: ReadonlySet<string> = new Set(['node_modules', '.git', '.hg', '.svn', 'dist', 'build', 'out', 'coverage',
@@ -65,7 +65,7 @@ export const MAX_WALK_DEPTH = 32;
 export async function createWorkspaceScope(rootInput: string, deny: readonly string[] = DEFAULT_WORKSPACE_READ_DENY): Promise<WorkspaceScope> {
   const supported = process.platform === 'linux' && existsSync('/proc/self/fd');
   const root = await realpath(rootInput);
-  const denyMatchers = deny.map(createGlobMatcher);
+  const denies = createFoldedGlobMatcher(deny);
   const ignoredDirs = new Set(BASELINE_IGNORED_DIRS);
   try {
     for (const raw of (await readFile(join(root, '.gitignore'), 'utf8')).split('\n')) {
@@ -80,7 +80,7 @@ export async function createWorkspaceScope(rootInput: string, deny: readonly str
     return head.includes('/') ? [head] : [];
   }));
   const inside = (abs: string, allowRoot: boolean) => { const rel = relative(root, abs); return rel === '' ? allowRoot : !rel.startsWith('..') && !isAbsolute(rel); };
-  const denied = (rel: string) => rel !== '' && denyMatchers.some(match => match(rel));
+  const denied = (rel: string) => rel !== '' && denies(rel);
   const close = async (handle: FileHandle | undefined) => { await handle?.close().catch(() => undefined); };
   /** The descriptor must still be the workspace path it was opened as: its kernel path is re-read and compared. */
   const compareDescriptor = async (handle: FileHandle, rel: string) => {

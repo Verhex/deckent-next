@@ -1,6 +1,6 @@
 export { PACKAGE_NAME, PACKAGE_VERSION, displayAddress } from '#platform/core/common/index.js';
 export { enableDeckentCompileCache, resolveGlobalStateRoot, probeProcessExistence } from '#platform/core/state-root/index.js';
-export { resolveLocale, fillTemplate, t, currencyAmountText, clockText } from '#platform/core/i18n/index.js';
+export { resolveLocale, fillTemplate, t, currencyAmountText, turnWaitText, clockText } from '#platform/core/i18n/index.js';
 export type { Locale, MessageKey } from '#platform/core/i18n/index.js';
 export { PRODUCT_LAYOUT_REGISTRY, DECKENT_DIR, DOCS_DIR, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ CONFIG_FILE, PROJECT_CONFIG_PATH, CONFIG_SCHEMA_VERSION, CONFIG_CONTRACT_SINCE, OUTPUT_MODES } from '#platform/core/common/index.js';
 export type { OutputMode } from '#platform/core/common/index.js';
@@ -94,7 +94,7 @@ export type { TrustedClock, ClockSample } from '#platform/core/clock/index.js';
 export { sha256, constantTimeDigestEqual, createHmacIntegrity } from '#platform/core/integrity/index.js';
 export type { IntegrityAuthority } from '#platform/core/integrity/index.js';
 export { ED25519_PKCS8_BYTES, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ ED25519_SPKI_BYTES, ed25519KeyId, ed25519Signer, generateEd25519Pair, signatureMessage, verifyEd25519, type Ed25519Signer } from '#platform/core/integrity/index.js';
-export { /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ GLOB_WILDCARD, globLiteralHead, hasGlobWildcard, createGlobMatcher } from '#platform/core/common/index.js';
+export { /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ GLOB_WILDCARD, globLiteralHead, hasGlobWildcard, createGlobMatcher, createFoldedGlobMatcher, foldedPath } from '#platform/core/common/index.js';
 export { shortId, mapBounded, HOST_LIMITS_REGISTRY } from '#platform/core/common/index.js';
 
 export { isRecord, assertSafeKeys, digestText, pathsShareTree, physicalAncestors, canonicalLocation, pathWithin, relativeInside, privateLocationSafe, privateFile, privateDirectory, digestPrivateFile, readPrivateFile, PrivateFileError, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ type PrivateFileMode, PRIVATE_PERMISSION_MASK, openPinnedParent, readPinnedFile, removePinnedFile, removeEmptyPinnedDirectory, restorePinnedFile, writePinnedFile, boundState, removeBoundMembers, fileDigest, type BoundMember, lineCut, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ PinnedFileError, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ type PinnedFileIdentity, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ type PinnedRemoval } from '#platform/core/utils/index.js';

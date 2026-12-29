@@ -137,10 +137,12 @@ async function literalGlobNote(scope: WorkspaceScope, prefix: string, pattern: s
   return `${named} filter=none open=${opened.error}${d ? ` step=${d.step}${d.errno ? ` errno=${d.errno}` : ''}` : ''}`;
 }
 
+/** The file version and the lines a read_file result shows in full (what a later whole-file write may replace). */
+type ObserveView = (view: { readonly rel: string; readonly version: string; readonly from: number; readonly to: number; readonly total: number }) => void;
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export interface WorkspaceReadTools {
   readonly specs: readonly AgentToolSpec[];
   readonly scope: WorkspaceScope;
-  execute(name: string, args: Record<string, unknown>, signal?: AbortSignal, observe?: ObserveRefusal): Promise<AgentToolOutcome>;
+  execute(name: string, args: Record<string, unknown>, signal?: AbortSignal, observe?: ObserveRefusal, viewed?: ObserveView): Promise<AgentToolOutcome>;
 }
 
 export async function createWorkspaceReadTools(root: string, options: { deny?: readonly string[]; limits?: Partial<WorkspaceReadLimits> } = {}): Promise<WorkspaceReadTools> {
@@ -148,7 +150,7 @@ export async function createWorkspaceReadTools(root: string, options: { deny?: r
   const scope = await createWorkspaceScope(root, options.deny ?? DEFAULT_WORKSPACE_READ_DENY);
   const cancelled = (tool: string) => fail(tool, 'cancelled', 'cancelled');
 
-  const readFileTool = async (args: Record<string, unknown>, signal?: AbortSignal, observe?: ObserveRefusal): Promise<AgentToolOutcome> => {
+  const readFileTool = async (args: Record<string, unknown>, signal?: AbortSignal, observe?: ObserveRefusal, viewed?: ObserveView): Promise<AgentToolOutcome> => {
     const target = await scope.resolve(args['path']);
     if (!target.ok) return pathFail('read_file', target, quote(args['path']), observe);
     const opened = await scope.open(target.rel, 'file');
@@ -164,7 +166,11 @@ export async function createWorkspaceReadTools(root: string, options: { deny?: r
       catch (error) { if (error instanceof RegexCancelled) return cancelled('read_file'); throw error; }
       finally { await runner.close(); }
     }
-    return { status: 'ok', text: renderReadFileView(read.text, request, resolveReadFileBudget(limits.maxResultBytes), matching) };
+    const text = renderReadFileView(read.text, request, resolveReadFileBudget(limits.maxResultBytes), matching);
+    // Which lines this result really shows, from the renderer's own first line; a shortened line shows none.
+    const shown = request.lineByteOffset === 0 ? /^\[deckent\] read_file: mode=range totalLines=(\d+) range=(?:empty|(\d+)-(\d+)) .* elidedLines=0(?: |$)/u.exec(text.split('\n', 1)[0]!) : null;
+    if (shown) viewed?.({ rel: target.rel, version: read.version, total: Number(shown[1]), from: Number(shown[2] ?? 1), to: Number(shown[3] ?? 0) });
+    return { status: 'ok', text };
   };
 
   const listDir = async (args: Record<string, unknown>, _signal?: AbortSignal, observe?: ObserveRefusal): Promise<AgentToolOutcome> => {
@@ -290,10 +296,10 @@ export async function createWorkspaceReadTools(root: string, options: { deny?: r
     return { status: 'ok', text: rowsWithin(matched, trailer, limits.maxResultBytes, 'narrow the pattern') };
   };
 
-  const run: Record<string, (args: Record<string, unknown>, signal?: AbortSignal, observe?: ObserveRefusal) => Promise<AgentToolOutcome>> = { read_file: readFileTool, list_dir: listDir, grep, glob };
+  const run: Record<string, (args: Record<string, unknown>, signal?: AbortSignal, observe?: ObserveRefusal, viewed?: ObserveView) => Promise<AgentToolOutcome>> = { read_file: readFileTool, list_dir: listDir, grep, glob };
   return Object.freeze({
     specs: WORKSPACE_READ_TOOL_SPECS, scope,
-    async execute(name: string, args: Record<string, unknown>, signal?: AbortSignal, observe?: ObserveRefusal) {
+    async execute(name: string, args: Record<string, unknown>, signal?: AbortSignal, observe?: ObserveRefusal, viewed?: ObserveView) {
       const label = sliceUtf8(Buffer.from(String(name), 'utf8'), 64);
       const tool = Object.hasOwn(run, name) ? run[name] : undefined;
       if (!tool) return fail(label, 'unknown-tool', 'session');
@@ -302,7 +308,7 @@ export async function createWorkspaceReadTools(root: string, options: { deny?: r
       const problem = argumentProblem(args);
       if (problem) return fail(label, problem, 'limit');
       let outcome: AgentToolOutcome;
-      try { outcome = await tool(args, signal, observe); } catch { outcome = fail(label, 'failed', 'uncertain'); }
+      try { outcome = await tool(args, signal, observe, viewed); } catch { outcome = fail(label, 'failed', 'uncertain'); }
       return capped(signal?.aborted && outcome.status === 'ok' ? cancelled(label) : outcome, limits.maxResultBytes);
     },
   });

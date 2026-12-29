@@ -6,7 +6,7 @@ import { loadComposedConfig } from '#composition/core/root/index.js';
 import { PRINCIPAL_EFFECT_PRODUCER, EffectError, type AgentToolOutcome } from '#domain/index.js';
 import { EffectApplication, OperationPolicyAuthorization, agentToolApprovalFacts, assertAuthorityWitness, agentToolArgumentsDigest, type EffectApprovalGate } from '#engine/index.js';
 import { getConfigKnownSecrets, globalConfigOptions, globalWriterOptions, ManagedFileError, resolveLocale, SystemTrustedClock, t, type ConfigLoadOptions, type Locale } from '#platform/index.js';
-import { agentWorkspaceDeny, createLocalPeerSession, localPrincipalChannel, localPrincipalPeer, createWorkspaceReadTools, describeMcpRefusal, describeMcpResult, isWriteApprovalFloored, MCP_TOOL_CALL_OPERATION, MCP_TOOL_TARGET_KIND, mcpInspectSandboxes, McpToolTarget, mcpImportEntry, MCP_SERVER_NAME, mcpSendAuthority, mcpTrustAuditWriter, mcpTurnTools, openTurnMcp, readLocalOsIdentity, readMcpImportSources, runMcpCommand, type LocalPeerIdentity, type McpImportFrom, type McpCallOutcome, type McpClientPool, type McpCommandContext, type McpCommandRequest, type McpLaunchContext, type McpStartNotice } from '#adapters/index.js';
+import { agentWorkspaceDeny, createLocalPeerSession, localPrincipalChannel, localPrincipalPeer, createWorkspaceReadTools, describeMcpRefusal, describeMcpResult, isWriteApprovalFloored, MCP_TOOL_CALL_OPERATION, MCP_TOOL_TARGET_KIND, mcpInspectSandboxes, McpToolTarget, mcpImportEntry, MCP_SERVER_NAME, mcpLaunchedFiles, mcpSendAuthority, mcpTrustAuditWriter, mcpTurnTools, openTurnMcp, readLocalOsIdentity, readMcpImportSources, runMcpCommand, type LocalPeerIdentity, type McpImportFrom, type McpCallOutcome, type McpClientPool, type McpCommandContext, type McpCommandRequest, type McpLaunchContext, type McpStartNotice } from '#adapters/index.js';
 import type { loadPeerInvocationContext } from '#composition/core/model-invocation/index.js';
 import { queryFailure } from '#composition/core/query-errors/index.js';
 import { projectCredentialResolver } from '#composition/core/secrets/index.js'; import { openConfiguredLedger, loadConfiguredScopeContext, personWitness } from '#composition/core/scoped-request/index.js';
@@ -86,7 +86,8 @@ export async function createAgentMcp(input: { readonly pool: McpClientPool; read
   if (!opened.settings) return null;
   // MCP-REVOKE: every call re-reads the current registry and trust at its send (the same registry context the turn opened with).
   const { offered } = opened, settings = opened.settings, tools = mcpTurnTools(offered), authority = mcpSendAuthority(registry);
-  return { ...tools, async apply(name: string, args: Record<string, unknown>, signal: AbortSignal, execution: { readonly round: number; readonly index: number },
+  return { ...tools, /** The project files a trusted server's command or arguments name: they run with the server. */ launched: mcpLaunchedFiles(settings, input.cwd),
+    async apply(name: string, args: Record<string, unknown>, signal: AbortSignal, execution: { readonly round: number; readonly index: number },
     gate: EffectApprovalGate, observe?: (decision: LocalRefusal) => void): Promise<AgentToolOutcome> {
     const entry = tools.entry(name);
     if (!entry) return agentToolResult({ status: 'error' as const, text: `[deckent] ${name}: error=unknown-tool` }, 'session');

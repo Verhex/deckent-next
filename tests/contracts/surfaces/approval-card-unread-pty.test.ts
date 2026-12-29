@@ -1,6 +1,6 @@
 import { resolve } from 'node:path';
 import { expect, it } from 'vitest';
-import { DECISION_CARRIED_MS } from '#surfaces/core/terminal-window/index.js';
+import { DECISION_REPEAT_MS } from '#surfaces/core/terminal-window/index.js';
 import { openPtySession } from '../support/pty-session.js';
 import { personMarkersUnset } from '../support/person-env.js';
 
@@ -41,6 +41,6 @@ it.skipIf(process.platform === 'win32')('a held y decides one card only: its del
     const mark = cards.mark(); await cards.type('y'); await cards.waitFor('CARD 2', mark); await pause(200); // waitFor adds 300 ms: about a keyboard's repeat delay
     for (let i = 0; i < 25; i++) { await cards.type('y'); await pause(30); }
     await cards.waitFor('Çok hızlı: bir an bekleyip yeniden basın', mark); expect(decided()).toBe(1);
-    await pause(DECISION_CARRIED_MS + 80); await cards.type('y'); await cards.waitFor(/CLOSED[\s\S]*CLOSED/u, mark); expect(decided()).toBe(2);
+    await pause(DECISION_REPEAT_MS + 80); await cards.type('y'); await cards.waitFor(/CLOSED[\s\S]*CLOSED/u, mark); expect(decided()).toBe(2);
   } finally { await cards.close(); }
 }, 60_000);

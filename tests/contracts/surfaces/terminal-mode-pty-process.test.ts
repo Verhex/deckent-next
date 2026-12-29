@@ -543,11 +543,11 @@ describe.skipIf(process.platform !== 'linux')('T2 surfaces together in a real ps
     await startRuntime(f.projectRoot, f.env);
     const run = await inPty(f.projectRoot, { ...f.env, DECKENT_LANGUAGE: language }, ['terminal', 'workline', '--scope', 'scope'], [
       // SW-1: /help and /status open information windows; Esc closes each and leaves no line in the conversation;
-      // the status row the next step waits for is drawn again once the window is gone.
+      // Ink can keep an unchanged mode row. The composer hint replaces the window hint when the window closes.
       // The /status step waits for the window's own chips: "deckent is running" is also the command's description in the /help list, so on a slow
       // host that text matched at once and the Esc cancelled /status before its window opened (CI run 52233868899).
       // The first screen is read once its status row names the mode, which on a slow host comes after the opening line.
-      [words.careful, '/help\r'], [words.help, '\u001b'], [words.careful, '/status\r', 'fresh'], ['[✓ ', '\u001b', 'fresh'], [words.careful, 'go\r', 'fresh'],
+      [words.careful, '/help\r'], [words.help, '\u001b'], ['Alt+Enter', '/status\r', 'fresh'], ['[✓ ', '\u001b', 'fresh'], ['Alt+Enter', 'go\r', 'fresh'],
       // TERMINAL-SABIT-DUZEN slice 2: the card takes the keyboard by itself; its keys show (and count) once it is armed, then n declines.
       [words.window, ''], [words.armed, 'n', 'next'], ['Mode turn done.', '/exit\r']], 100);
     expect(run.timeout, run.output).toBeUndefined();

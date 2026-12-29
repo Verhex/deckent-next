@@ -2259,3 +2259,8 @@ Source: the K05 review rounds (Astra 4202–4204, 4213), the Desktop S1a BeUser 
   this changes S4/S6 (an AI proposal always needs the start card), 160 (low-risk classes only) and 159 (verified chat proposals only). Accepted risk:
   another program running under the same account can start jobs inside the limit. High-risk classes cannot be named, policy denials stand, and secrets,
   money, policy, `main`, publication and the live installation stay the person's. The product default is off; merging the code switches it on nowhere.
+- **379: the chat does small work itself beside a worker registry (2026-12-28; amends 245 and 245a)**
+  With the worker registry configured, the chat model edits project files, runs commands and uses connected MCP tools directly, inside the chosen
+  permission mode and policy. Large or parallel work, or work the person wants workers to do, goes through `propose_work`. No permission, card or
+  always-ask class is relaxed. One setting closes it (`terminal.directWork`, open by default); closed keeps 245/245a as they were. 245b stands.
+  Undo and file reservation between the chat and workers are separate work.

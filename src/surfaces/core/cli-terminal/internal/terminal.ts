@@ -324,7 +324,8 @@ export async function terminalCommand(argv: readonly string[], context: Terminal
   // Presence follows the switch the store reads (`terminal.persistHistory`); the store opens on its first use.
   const sessionStore = parsed.action === 'workline' && context.openTerminalSessions && (config['terminal'] as { persistHistory?: unknown } | undefined)?.persistHistory !== false
     ? lazySessionStore(() => settled.then(() => context.openTerminalSessions!(root, options, context.rootResolution?.folder ?? ''))) : null, sessions = sessionStore ? bindSessionScope(sessionStore, scopeId) : null; // Astra 2858 B-R3: identity → service attempt → session store
-  const previous = lazy(() => sessions ? sessions.list().then(list => list.some(session => session.messages > 0) ? t('terminal.session.previous', {}, locale) : undefined, () => undefined) : Promise.resolve(undefined));
+  const latestConversation = lazy(() => sessions ? sessions.list().then(list => list.find(session => session.messages > 0)?.sessionId, () => undefined) : Promise.resolve(undefined));
+  const previous = lazy(() => latestConversation().then(id => id ? t('terminal.session.previous', {}, locale) : undefined));
   // R2d: a connected model that is not chosen yet is picked with /model; /provider is for connecting the first one.
   const connected = async () => context.inspectDeclaredModels ? await context.inspectDeclaredModels(root, options).then(declared => declared.status === 'declared' && declared.catalog.providers.some(provider => provider.models.length > 0), () => false) : false;
   let onboarding: import('#surfaces/core/terminal-onboarding/index.js').OnboardingHandoff | undefined;
@@ -376,7 +377,10 @@ export async function terminalCommand(argv: readonly string[], context: Terminal
       if (mismatch) return { total: 0, notice: null, unavailable: true as const, show: async () => ({ intent: null, notice: null }) };
       closing.signal.throwIfAborted(); const prepared = await (await surface.loadOnboardingScreens()).prepareOnboardingSession(await port(), false, undefined, closing.signal);
       return { total: prepared.total, welcome: prepared.welcome, notice: prepared.total || prepared.welcome ? null : await deferred(prepared.snapshot), show: async (signal: AbortSignal) => {
-        try { const intent = await prepared.show(ui(), { ...io, signal }, await previous()), notice = await deferred(await (await port()).observe({})), results = drained();
+        let typed = false;
+        try { const intent = await prepared.show(ui(), { ...io, signal, typed: () => { typed = true; } }, await previous());
+          if (typed) return { intent: null, notice: drained(), waiting: prepared.left() };
+          const notice = await deferred(await (await port()).observe({})), results = drained();
           return { intent, notice: results && notice ? { level: notice.level, text: `${results.text}\n${notice.text}` } : results ?? notice }; } catch (error) { return { intent: null, notice: drained() ?? unavailable(error) }; }
       } };
     }).catch((error: unknown) => ({ total: 0, notice: unavailable(error), unavailable: true as const, show: async () => ({ intent: null, notice: null }) }));
@@ -480,7 +484,7 @@ export async function terminalCommand(argv: readonly string[], context: Terminal
   const ascii = prefersAsciiGlyphs(env);
   const home = homeOf(env), where = shortenHomePath(root, home);
   const startup: WorklineStartup = { clear: presentation.clearOnStart !== false && env['TERM']?.trim().toLowerCase() !== 'dumb', banner: presentation.banner ?? STARTUP_BANNERS[0],
-    ...terminalStartupLabels(locale, { version: PACKAGE_VERSION, project: basename(root), path: where, model: chat?.reference ? chatName : null }, ascii) };
+    ...terminalStartupLabels(locale, { version: PACKAGE_VERSION, project: basename(root), path: where, model: chat?.reference ? chatName : null }, ascii, getConfigKnownSecrets(config)) };
   // History is a convenience: an unavailable history file never blocks the terminal.
   const history = context.openTerminalHistory ? lazy(() => context.openTerminalHistory!(root, options).catch(() => null)) : null;
   const inputHistory = history ? { load: async () => await (await history())?.load() ?? [], append: async (entry: Parameters<NonNullable<Awaited<ReturnType<typeof history>>>['append']>[0]) => { await (await history())?.append(entry); } } : null;
@@ -541,8 +545,13 @@ export async function terminalCommand(argv: readonly string[], context: Terminal
     ...(context.findTerminalMentions ? { mentions: (query: string, signal: AbortSignal) => context.findTerminalMentions!(root, { scopeId, query }, options, signal) } : {}),
     ...(context.attachTerminalMentions ? { attachMentions: (text: string, paths: readonly string[], signal: AbortSignal) =>
       context.attachTerminalMentions!(root, { scopeId, text, paths }, options, signal) } : {}),
-    ...(sessions ? { sessions } : {}),
+    ...(sessions ? { sessions, latestConversation } : {}),
     ...(modePort ? { permissionMode: modePort } : {}), ...(fullAccess ? { fullAccess } : {}),
+    ...(context.reconnectChat ? { reconnectChat: async (signal: AbortSignal, requested: () => boolean) => {
+      const ready = await context.reconnectChat!(root, options, signal, requested);
+      serviceWatch.arm();
+      return t('terminal.turn.connected', { instance: ready.instanceId }, locale);
+    } } : {}),
     ...(context.streamTerminalChat ? { streamTurn: (messages: readonly AgentChatMessage[], signal: AbortSignal, turn?: Parameters<WorklineStreamTurn>[2]) =>
       humanTurnNotes(context.streamTerminalChat!(root, { scopeId, messages, language: locale, ...(turn?.reasoning ? { reasoning: turn.reasoning } : {}),
         ...(turn?.sessionId ? { sessionId: turn.sessionId } : {}), ...(turn?.fullAccess ? { fullAccess: true as const } : {}), ...(turn?.reference ? { reference: turn.reference } : {}),

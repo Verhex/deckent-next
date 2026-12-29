@@ -139,25 +139,31 @@ async function startRuntime(projectRoot: string, env: NodeJS.ProcessEnv): Promis
 }
 
 /** Local priced OpenAI fixture and a governed activation. No external network. */
-async function governedChat() {
+async function governedChat(interrupt?: () => void) {
   await access(cli).catch(() => { throw new Error('BUILD_REQUIRED'); });
   const root = await mkdtemp(join(tmpdir(), 'deckent-terminal-governed-'));
   roots.push(root);
   const projectRoot = join(root, 'project'), data = join(root, 'data'), home = join(root, 'home');
   await Promise.all([mkdir(join(projectRoot, '.deckent'), { recursive: true, mode: 0o700 }), mkdir(data, { mode: 0o700 }), mkdir(home, { mode: 0o700 })]);
-  const tls = await createPricedProviderTls(root); let requests = 0;
+  const tls = await createPricedProviderTls(root); let requests = 0, lastRequest = '';
   const server = createServer({ key: tls.key, cert: tls.caPem }, (request, reply) => {
     if (request.url !== '/chat' || request.method !== 'POST') { reply.writeHead(404); reply.end(); return; }
     requests++;
     const chunks: Buffer[] = [];
     request.on('data', (chunk: Buffer) => chunks.push(chunk));
     request.on('end', () => {
-      const streamed = (JSON.parse(Buffer.concat(chunks).toString('utf8')) as { stream?: boolean }).stream === true;
+      lastRequest = Buffer.concat(chunks).toString('utf8');
+      const streamed = (JSON.parse(lastRequest) as { stream?: boolean }).stream === true;
       if (streamed) {
         // The interactive terminal streams (S-STREAM): reasoning, then the answer in two pieces, finish, usage, [DONE] (vLLM shape).
         const chunk = (choices: unknown[], extra: Record<string, unknown> = {}) =>
           `data: ${JSON.stringify({ id: 'pty', object: 'chat.completion.chunk', created: 1, model: 'vendor/model', choices, ...extra })}\n\n`;
         reply.writeHead(200, { 'content-type': 'text/event-stream' });
+        if (requests === 1 && interrupt) {
+          reply.write(chunk([{ index: 0, delta: { role: 'assistant', content: 'received-before-crash' }, finish_reason: null }]));
+          setTimeout(interrupt, 300);
+          return;
+        }
         reply.end([chunk([{ index: 0, delta: { role: 'assistant', content: '' }, finish_reason: null }]),
           chunk([{ index: 0, delta: { reasoning: 'thinking' }, finish_reason: null }]),
           chunk([{ index: 0, delta: { content: 'pty-' }, finish_reason: null }]),
@@ -204,7 +210,7 @@ async function governedChat() {
   ] }), { mode: 0o600 });
   const env = { PATH: process.env['PATH'] ?? '', HOME: home, XDG_CONFIG_HOME: join(home, '.config'), DECKENT_GLOBAL_HOME: join(home, 'global'),
     DECKENT_LANGUAGE: 'en', TERM: 'xterm-256color', NO_COLOR: '1' };
-  return { projectRoot, env, requests: () => requests };
+  return { projectRoot, env, requests: () => requests, lastRequest: () => lastRequest };
 }
 
 describe.skipIf(process.platform === 'win32')('deckent terminal in a real pseudo-terminal', () => {
@@ -261,6 +267,37 @@ describe.skipIf(process.platform === 'win32')('deckent terminal in a real pseudo
     expect(result.timeout, result.output).toBeUndefined();
     expect(result.status).toBe(0);
   });
+
+  it.skipIf(process.platform !== 'linux')('offers a saved interruption when the terminal reopens', async () => {
+    const f = await governedChat(() => { runtimes[0]!.kill('SIGKILL'); });
+    await startRuntime(f.projectRoot, f.env);
+    const args = ['terminal', 'workline', '--scope', 'scope'];
+    const cut = await inPty(f.projectRoot, f.env, args, [['deckent workline', 'hello\r'], ['Continue where you left off?', 'n'], ['deckent workline', '/exit\r']]);
+    expect(cut.status, cut.output).toBe(0);
+    expect(f.requests()).toBe(1);
+    await startRuntime(f.projectRoot, f.env);
+    const reopened = await inPty(f.projectRoot, f.env, args, [['Continue where you left off?', 'y'], ['pty-ok', '/exit\r']]);
+    expect(reopened.status, reopened.output).toBe(0);
+    expect(f.requests()).toBe(2);
+    expect(f.lastRequest()).toContain('received-before-crash');
+  }, 60000);
+
+  it.skipIf(process.platform !== 'linux')('reconnects after a service crash and continues from received text with one key', async () => {
+    const f = await governedChat(() => { runtimes[0]!.kill('SIGKILL'); });
+    await startRuntime(f.projectRoot, f.env);
+    const replacement = new Promise<void>((done, reject) => runtimes[0]!.once('exit', () => {
+      void startRuntime(f.projectRoot, f.env).then(done, reject);
+    }));
+    const [result] = await Promise.all([inPty(f.projectRoot, f.env, ['terminal', 'workline', '--scope', 'scope'], [
+      ['deckent workline', 'hello\r'], ['Connected to service', 'y'], ['pty-ok', '/exit\r'],
+    ]), replacement]);
+    expect(result.timeout, result.output).toBeUndefined();
+    expect(result.status).toBe(0);
+    expect(result.output).toContain('Continue where you left off?');
+    expect(f.requests()).toBe(2);
+    expect(f.lastRequest()).toContain('received-before-crash');
+    expect(JSON.parse(f.lastRequest()).messages.at(-1).content).toMatch(/^\n\n--- deckent session note: active work /u);
+  }, 60000);
 
   it.skipIf(process.platform !== 'linux')('exits 0 after a successful governed chat turn (requires Linux local runtime transport)', async () => {
     const f = await governedChat();
@@ -369,6 +406,17 @@ describe.skipIf(process.platform === 'win32')('deckent terminal in a real pseudo
     expect(second.timeout, second.output).toBeUndefined();
     expect(second.status, second.output).toBe(0);
     expect(second.output).not.toContain('started in the background');
+    // No drawn row moves or vanishes between the shell's first frame and the last opening line: every frame the terminal received is replayed.
+    const received = ['\u001b[?1000h', '\u001b[?1002h', '\u001b[?1006h', '\u001b[?1006l', '\u001b[?1002l', '\u001b[?1000l'].reduce((rest, mode) => rest.replaceAll(mode, ''), second.output);
+    const frames: number[][] = [], settledAt = received.indexOf('Runtime service connected');
+    for (let end = received.indexOf('\u001b[?2026l'); end >= 0; end = received.indexOf('\u001b[?2026l', end + 1)) {
+      const lines = terminalBuffers(received.slice(0, end + 8), 120, 40).text.split('\n');
+      frames.push(['deckent 1.', 'Project ', 'deckent workline.', '╭', 'Enter send'].map(anchor => lines.findIndex(line => line.includes(anchor))));
+      if (end > settledAt) break;
+    }
+    const drawn = frames.findIndex(places => places.every(place => place >= 0));
+    expect(drawn).toBeGreaterThanOrEqual(0); expect(frames.length - drawn).toBeGreaterThan(2);
+    for (const places of frames.slice(drawn)) expect(places, second.output).toEqual(frames[drawn]);
     // Governed stop without hand-written command fields; the endpoint stops answering and the process exits.
     await execute(process.execPath, [cli, 'runtime', 'shutdown', '--reason', 'test teardown', '--json'], { cwd: f.projectRoot, env: f.env, timeout: 20_000 });
     const deadline = Date.now() + 20_000;

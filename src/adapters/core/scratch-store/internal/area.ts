@@ -143,7 +143,7 @@ async function planIntoNewDirectories(scope: WorkspaceScope, path: unknown, cont
     return withToolErrorClass({ ok: false as const, error: found.ok ? 'parent-is-link' : `parent-${found.error}` }, 'ordinary');
   }
   const preview = unifiedDiff(target.rel, null, content), lines = preview.split('\n');
-  return { ok: true, rel: target.rel, beforeVersion: ABSENT_FILE_VERSION, after: content, preview,
+  return { ok: true, rel: target.rel, beforeVersion: ABSENT_FILE_VERSION, before: null, after: content, preview,
     added: lines.filter(line => line.startsWith('+') && !line.startsWith('+++')).length, removed: 0 };
 }
 

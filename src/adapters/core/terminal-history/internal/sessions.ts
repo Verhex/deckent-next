@@ -3,7 +3,7 @@ import { constants } from 'node:fs';
 import { open, readdir, rename, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
-import { counterSchema, isAgentContextSummary, agentTurnMessageSchema, type AgentTurnMessage } from '#domain/index.js';
+import { counterSchema, isAgentContextSummary, messageWithoutFileTokens, agentTurnMessageSchema, type AgentTurnMessage } from '#domain/index.js';
 import titleLimits from './session-title-limits.json' with { type: 'json' };
 import { sessionOriginMatches, writeSessionOrigin, type TerminalSessionFilter, type TerminalSessionOrigin } from './session-origin.js';
 
@@ -68,7 +68,9 @@ export function openTerminalSessionStore(directory: string, limits = TERMINAL_SE
       if (!stat.isFile() || stat.size > limits.maxFileBytes) return null;
       const parsed = snapshotSchema.safeParse(JSON.parse(await handle.readFile({ encoding: 'utf8' })));
       if (!parsed.success) return null;
-      return parsed.data.schemaVersion === 1 ? { ...parsed.data, schemaVersion: 2, messages: parsed.data.messages.flatMap(legacyPair) } : parsed.data;
+      // REV-376: a saved conversation is redacted, so what it shows of a file never lets the model replace the file; also for files written before the save dropped tokens.
+      const messages = (parsed.data.schemaVersion === 1 ? parsed.data.messages.flatMap(legacyPair) : parsed.data.messages).map(message => messageWithoutFileTokens(message));
+      return { ...parsed.data, schemaVersion: 2, messages };
     } catch { return null; } finally { await handle.close(); }
   };
   const titlePath = (sessionId: string) => `${pathOf(sessionId)}${TITLE_SUFFIX}`;
@@ -93,7 +95,7 @@ export function openTerminalSessionStore(directory: string, limits = TERMINAL_SE
     async save(input, origin) {
       // An oversized history is refused before any redaction work (redaction never grows text beyond a small constant).
       if (Buffer.byteLength(JSON.stringify(input.messages), 'utf8') > limits.maxFileBytes) throw new RangeError('TERMINAL_SESSION_TOO_LARGE');
-      const messages = input.messages.filter(message => message.role !== 'system' && (message.role !== 'assistant' || message.content.trim() || message.toolCalls.length)).map(redacted);
+      const messages = input.messages.filter(message => message.role !== 'system' && (message.role !== 'assistant' || message.content.trim() || message.toolCalls.length)).map(message => messageWithoutFileTokens(redacted(message)));
       const snapshot = snapshotSchema.parse({ ...input, schemaVersion: 2, messages });
       const body = JSON.stringify(snapshot);
       if (Buffer.byteLength(body, 'utf8') > limits.maxFileBytes) throw new RangeError('TERMINAL_SESSION_TOO_LARGE');

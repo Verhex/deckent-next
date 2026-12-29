@@ -1,5 +1,5 @@
 import { approvalTemplateLine, projectApprovalDecisionText, type ApprovalDecisionLine, type ApprovalDecisionProjection } from '#surfaces/core/approval-presentation/index.js';
-import { shortId, type KnownSecretSnapshot } from '#platform/index.js';
+import { LOCALES, t, shortId, type KnownSecretSnapshot } from '#platform/index.js';
 import { AGENT_TOOL_UNDO, type AgentShellPosture, type AgentToolCardCall, type AgentToolUndo, type ApprovalPreviewCutFacts } from '#domain/index.js';
 import { agentToolUndo } from '#engine/index.js';
 import type { StandingScope } from '#surfaces/core/terminal-kit/index.js';
@@ -87,10 +87,17 @@ type ApprovalWindowInput = Readonly<{
 const MCP_NAME = /^mcp__(?=[a-z0-9_-]{1,32}__)([a-z][a-z0-9]*(?:[-_][a-z0-9]+)*)__(.+)$/u;
 /** The sealed binding line of a tool-call approval (`agentToolApprovalSummary`: `tool · resource · digest12`, a self-source reason may follow). */
 const BINDING = /^([a-z][a-z0-9_-]{1,63}) · ([^\n]*) · [0-9a-f]{12}(?:\n|$)/u;
+// The service seals the localized warning above the binding, including on a reopened card.
+const repeatWarnings = LOCALES.map(locale => t('terminal.turn.unknown', {}, locale));
+const repeatWarning = (summary: string) => repeatWarnings.find(text => summary.startsWith(text + '\n'));
+const bindingSummary = (summary: string) => {
+  const warning = repeatWarning(summary);
+  return warning ? summary.slice(warning.length + 1) : summary;
+};
 /** The call's tool and target: what the client saw (`tool.started`, or the stored subject), else the sealed binding line; null for a task. */
 export function approvalCallOf(input: Pick<ApprovalWindowInput, 'tool' | 'target' | 'summary'>): Readonly<{ tool: string; target: string | null }> | null {
   if (input.tool) return { tool: input.tool, target: input.target ?? null };
-  const bound = BINDING.exec(input.summary);
+  const bound = BINDING.exec(bindingSummary(input.summary));
   return bound ? { tool: bound[1]!, target: bound[2] || null } : null;
 }
 export function approvalToolKind(name: string | undefined): ApprovalToolKind {
@@ -204,6 +211,8 @@ export function approvalWindowLines(input: ApprovalWindowInput, labels: Approval
     tool: p(card?.kind === 'mcp' ? card.tool : parts.tool), server: p(card?.kind === 'mcp' ? card.server : parts.server), changes: { spans: changes, hiddenCount: 0, patternMatches: [] } });
   const rows: (ApprovalDecisionLine & { countdownUntil?: number })[] = [];
   // A task or operation (or a producer this window does not know) keeps its own whole summary as the sentence, character for character.
+  const warning = call && repeatWarning(input.summary);
+  if (warning) rows.push(lineOf([span(warning, { role: 'warning', bold: true })]));
   if (call) rows.push(lineOf(what.spans, what.fields, f.what));
   else projectedRows(p(input.summary)).forEach((row, index) => rows.push({ ...row, label: [span(index === 0 ? f.what : '', { bold: true })] }));
   // The full value from the producer: the whole command, the path, the URL. Without producer fields (a stored card, an older service) the call's own
@@ -276,7 +285,7 @@ export function approvalWindowLines(input: ApprovalWindowInput, labels: Approval
   const detail = (template: string, values: Parameters<typeof approvalTemplateLine>[1]) => { const line = approvalTemplateLine(template, values); rows.push({ ...line, spans: withRole(line.spans, 'muted') }); };
   detail(labels.detail.id, { id: p(input.approvalId) });
   if (input.previewNotice) rows.push(lineOf([span(input.previewNotice, { role: 'warning' })]));
-  if (call) detail(labels.detail.binding, { summary: p(input.summary) });
+  if (call) detail(labels.detail.binding, { summary: p(bindingSummary(input.summary)) });
   if (input.runId !== '-') detail(input.taskId === '-' ? labels.detail.runOnly : labels.detail.run, { run: p(shortId(input.runId)), task: p(input.taskId) }); // F-W2: a Run-create card has no task to name
   if (cell) detail(labels.detail.cell, { risk: p(risk), cell: p(cell) }); // F2-10: the rule in words, its id beside it
   if (input.undo && input.undo !== 'none' && !TOOL_UNDO.has(input.undo)) detail(labels.detail.compensation, { operation: p(input.undo) });

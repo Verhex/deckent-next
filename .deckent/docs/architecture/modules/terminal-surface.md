@@ -202,7 +202,12 @@ Market notes live in the private proof record `TERMINAL-UI-LANDSCAPE`.
   are gathered and looked at after the read — one event is a key press; several (escape sequence + letter, "text⌫y") are dropped whole unless
   the owner takes plain text right now (`burstText`: only an open reason field), and then only as text, never a decision — except a read of
   navigation keys only (↑↓, PgUp/PgDn, Home/End without modifiers: a held key or coalesced arrows), delivered as ordinary keys because they
-  only scroll or move the highlight and never decide (armed and focused still required); a paste consumer stays active (paste never decides); Ctrl+O in a read drops it. `DecisionCard` lists its
+  only scroll or move the highlight and never decide (armed and focused still required); a paste consumer stays active (paste never decides); Ctrl+O in a read drops it.
+  A key that answered or paged a decision needs `repeatMs` of quiet before it can answer again, including across cards.
+  For `carriedMs` after a matching key from before opening, a possible approval waits `singlePressMs` for a second event.
+  Repeats discard the press and keep the guard active. A lone press still requires the same drawn choice and input owner.
+  A different key, paste, focus loss, resize, changed content or closing the card cancels the wait. The same rule protects onboarding.
+  `DecisionCard` lists its
   answers through the shared question contract (`question.tsx`: ↑↓, Enter, Esc, option letters; `j` and `k` are ordinary letters since owner decision 111, and 1–9 answering with the shown row (owner
   2026-10-29) only once the card is armed; multi: Space toggles, a number only moves, Enter submits) with the highlight on
   No; session/always only as the service offers (G6). Yes/no letters belong to the contract, not the call site (alpha.58, BeUser walk16): a

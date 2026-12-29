@@ -287,17 +287,42 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   --command-id bind-worker-…`) yeni bir onay açar ve yine onay beklediğini bildirir. Katman bu çalıştırma yazarken değişirse
   `CONFIG_APPROVAL_STALE` ile durur. İş türü bağlı kalır, başka hiçbir şey yazılmaz. *Yol:* yeni onayın verilmesini sağlayın, sonra aynı
   devam komutunu yeniden çalıştırın; komut güncel yapılandırmaya göre önizler.
-- **Değişiklik yapan düz bir sohbet isteği işçi plan kartına gider (beta.2.2, owner 245 ve 245a).** Önkoşul: işçi kaydı kurulu (`deckent
-  setup` kodlama işini tamamlamış). *Etki:* sohbet artık hiçbir izin modunda ve sohbet turunu kullanan hiçbir yüzeyde (sohbet turunu servis
-  üzerinden çalıştıran her istemci; terminal ve satır modu dahil) proje dosyalarını kendisi düzenlemez, shell komutu çalıştırmaz ve MCP
-  araçlarını çağırmaz. Projeyi okumayı ve aramayı, kendi geçici alanını ve `fetch_url`'yi korur; bir değişiklik isteği `propose_work` plan
-  kartına dönüşür (`/do` ile aynı kart, onay ve teslim) ve değişiklik dosyalarınıza ancak siz teslim ettiğinizde ulaşır. İki öneri kalır
-  (owner 245b): MCP sunucusu ekleme (`propose_mcp_server`) ve ayar değiştirme (`propose_setting`); her birinin kendi kartı ve audit kaydı
-  vardır ve siz onaylamadan hiçbir şey uygulamaz. Yönlendirilmiş bir tur hiçbir MCP sunucusunu başlatmaz. Satır modunda plan
-  kartı olmadığından sohbet sizden etkileşimli terminalde `/do` kullanmanızı ister. Hatayla ya da yanıtsız biten yönlendirilmiş bir tur,
-  sonraki adım olarak isteğinizle `/do` önerir; yalnız model sağlayıcısına ulaşılamadığında ve hiçbir şey gönderilmediğinde tur yalnız kendi
-  adımını (sağlayıcıyı denetleyin, yeniden gönderin) verir, çünkü `/do` aynı modelle planlar (owner 2026-12-19). Sohbet için korumalı,
-  salt okunur bir shell beta.2.3 adayıdır. İşçi kaydı yoksa sohbet araçlarını eskisi gibi korur.
+- **Sohbet dosyalarınızı kendisi değiştirir ve henüz geri alma yoktur (beta.2.3, owner 379; 245 ve 245a'yı değiştirir).** İşçi kaydı kurulu
+  olsa da sohbet, izin kipiniz ve politika içinde proje dosyalarını düzenler, komut çalıştırır ve bağlı MCP araçlarını kullanır; büyük ya da
+  paralel iş `propose_work` plan kartına gider. *Etki:* standart kipte olağan dosya düzenlemeleri hemen yazılır ve değişiklik, düzenleme
+  satırının altında en çok 40 satır olarak gösterilir (sürdürülen bir konuşmada yalnız satır görünür). Bir düzenlemeyi geri alan komut
+  yoktur; sürüm denetiminizi kullanın. Var olan bir dosyayı bütünüyle yeniden yazmak
+  (`write_file`) güncel içeriğin sürümünü ister. Model bu sürümü yalnız dosyanın tamamını tek sonuçta gösteren bir okumadan ya da kendi son
+  bütün yazmasından öğrenir; arada bir teslim, komut ya da sizin düzenlemeniz olduysa yazma reddedilir ve model dosyayı yeniden okur.
+  Kısmi okuma, başlıklar, arama ve çok uzun satırları kısaltılan, gizli karakter ya da (abonelik CLI'ında) maskelenen bir gizli bilgi içeren
+  dosya sürüm vermez: böyle bir dosya ve tek okumaya sığmayan dosya yalnız `edit_file` ile değiştirilebilir. Codex aboneliğinde bu sınır
+  yaklaşık 8 KB'tan başlar, çünkü Codex daha uzun sonuçların ortasını keser. Codex kendi tek betiğinde hem okuyup hem yazabilir; o zaman sürüm, model metne
+  bakmadan okumadan yazmaya geçer ve Deckent bunu göremez. Sürdürülen konuşmada da dosya yeniden okunur. Eski iletiler özetlendiğinde dosya yeniden okunur. `edit_file` eski metnin
+  güncel dosyada tam olarak bir kez geçmesini ister ve geri kalan her şeyi korur; bu yüzden başka yeri değişmiş dosyada da çalışır. İşçi
+  teslimi yalnız dosyalar hâlâ planının başladığı içerikteyken yazılır. İki sınır kalır: son denetim ile yazma tek adım değildir, o çok kısa anda başka bir programın yazdığı kaybolabilir;
+  ayrıca hiçbir şey dosyayı ayırmaz, sohbet düzenlemesi süren bir işçinin teslimini çakıştırabilir. Bu, düzenleme araçları için geçerlidir;
+  kabuk komutu (örneğin `cat > dosya`) her program gibi yazar ve sohbetin okuduğu içerikle karşılaştırılmaz. *Önceki davranış için:* `terminal.directWork` ayarını `false` yapın (`/config`; yalnız bir kişi
+  değiştirebilir). Sohbet o zaman düzenleme, kabuk ve MCP aracı sunmaz, MCP sunucusu başlatmaz; değişiklik isteği plan kartına dönüşür,
+  hatayla ya da yanıtsız biten tur isteğinizle `/do` önerir. Satır modunda plan kartı yoktur.
+  Bu ayarda tamamlanamayan ya da reddettiğiniz bir plan da `/do` satırıyla biter; doğrudan iş açıkken tur, isteği buraya yeniden yazmanızı,
+  bir kısmı yapılmış olabilirse yalnız kalanı yazmanızı ister. Projenin ayarı kurulumun ayarını geçersiz
+  kılar; bu yüzden şirket doğrudan işi kalıcı olarak politikayla kapatır: bu araçları ya da ayarın yazılmasını yasaklar. İşçi kaydı yoksa
+  ayar hiçbir şeyi değiştirmez.
+- **Claude ya da Codex aboneliğiyle çalışan sohbette komutlar (beta.2.3, owner 379).** Komutlar yalnız bu bilgisayardaki bir yalıtım alanında
+  çalışır: bubblewrap ya da Landlock. Docker işçileri yalıtır, sohbet komutlarını değil. *Etki:* kullanılabilir yalıtım alanı yoksa ya da
+  `terminal.shell.realm` ayarı `host` ise her komut reddedilir ve ret neyin eksik olduğunu söyler. Standart kipte her komut sorar; full-auto
+  kipinde `git status` ya da `touch` gibi komutlar hemen çalışır, yorumlayıcılar ve paket yöneticileri (`node betik.mjs`, `npm test`) yine
+  sorar. Abonelik sohbetinde tam erişim yoktur: tur başlamadan reddedilir. *Yol:* bubblewrap kurun (durumu `deckent doctor` gösterir) ve
+  full-auto kullanın.
+- **Sohbetin değiştirmeden önce sorduğu dosyalar (beta.2.3, owner 379).** Siz fark etmeden çalışan ya da başka bir aracı yöneten dosyalar standart
+  ve full-auto kiplerinde sorulur: paket bildirimleri ve kilit dosyaları, CI tanımları, Git ve düzenleyici kancaları, `.vscode`, `.idea`, `.zed`, `.mcp.json`,
+  her klasördeki ajan yönerge dosyaları ve güvenilen bir MCP sunucusunun komutunda ya da argümanlarında adı geçen dosya. Abonelik sohbeti
+  bunları kendisi değiştiremez, plan kartı önerir. *Etki:* `scripts/`, `tests/` ve araç ayarları (`*.config.*`, `tsconfig*.json`, `.eslintrc*`,
+  `*.sh`) gündelik koddur ve sorulmaz; ama sonra sizin kendi komutunuzla çalışabilir. Böyle bir betiğin ya da MCP sunucusunun içe aktardığı
+  dosyalar izlenmez. Abonelik sohbetinde bir yorumlayıcıya ya da paket yöneticisine (`npm install`) verdiğiniz evet, onun yazdığı korumalı
+  dosyaları da kapsar; böyle bir dosyanın adını değişkende gizleyen kabuk satırı o dosyayı yazmaz ve bunu söyler. Sohbet, eksik olan korumalı bir klasörü (örneğin `.vscode/`) oluşturmaz. *Yol:* böyle bir dosyayı çalıştırmadan önce
+  düzenlemenin altında gösterilen değişikliği ya da sürüm denetiminizin farkını inceleyin; eksik klasörü kendiniz oluşturun ya da sohbete
+  `mkdir` çalıştırtın.
 - **Codex işçisinin yürütme hatası (beta.2.3).** Codex tur sırasında geçici bir hata bildirip bildirim sınırı içinde devam edebilir.
   Kimliği eşleşen ancak sonuç vermeyen başarısız araç çağrısı, tur öncesi yürütme hatası veya bildirim sınırının
   aşılması yalnız o denemeyi başarısız kılar. Maskelenmiş hata metni en fazla 200 karakterdir.
@@ -2011,8 +2036,22 @@ denetim kayıtlarında olduğu gibi politika dosyasında yazıldığı biçimde 
 - **Bu sürümden önce onay bekleyen ve yalnız görev düzeyindeki bir onay kuralı yüzünden bekleyen bir /do planı yükseltmeden sonra
   devam etmez:** yeniden gönderilince park edilir (`APPROVAL_CONFLICT`). *Yol:* yeni bir /do başlatın; görev onayı bu kez görev
   çalışmadan hemen önce bir kez sorulur. Politikasında `task` kuralı olmayan kurulumlar etkilenmez.
+- **Sohbet sırasında servis kapanırsa.** Planlı kapanışta ve SIGTERM alındığında servis yeni tur almaz. Açık tur ve araçlar için
+  `service.shutdownGraceMs` kadar bekler. Servis, sohbet ve durdurma ya da yeniden başlatma komutu beklenen yanıt sayısını
+  ve süre sınırını gösterir. Bu sırada süren turun açık kartını olağan denetimlerle okuyup yanıtlayabilirsiniz. Diğer
+  kartlar ve yeni istekler kapalı kalır. Süre dolduğunda servis kalan turları keser. Temizlik için aynı süre ayrıca uygulanır.
+  Çöküşte terminal yalnızca bağlantının kesildiğini biliyor olabilir. Açık terminal, kendisine ulaşmış metni ve araç sonuçlarını
+  konuşmada tutar. Disk kaydı `terminal.persistHistory` ayarına ve mevcut kayıt sınırlarına bağlıdır. Ulaşmayan yanıt kurtarılamaz.
+  Terminal geri dönen servise bağlanır. **y** aynı konuşmadan yeni bir tur başlatır. Protokoller uyumluysa derleme değişebilir.
+  Araçlar, izin kipi, politika ve onay kartları geçerlidir. Model biten araç sonuçlarını görür, yine de bir işlemi tekrarlayabilir.
+  Araç başladıktan sonra sonucu ulaşmazsa, çalışırken iptal edilirse veya temizlik doğrulanamazsa etki belirsiz kalabilir.
+  Yanıtsız kart, hiç çalışmamış çağrı veya komutun sıfırdan farklı çıkış kodu tek başına belirsizlik sayılmaz.
+  Tekrara onay vermeden önce hedefi kontrol edin. Kesinti notu konuşmadaysa ve sonrasında aynı araç ve argümanların
+  kesin sonucu yoksa tekrar her kipte onay gerektirir. Enter, n veya Esc ile burada durabilirsiniz.
+  Protokoller uyuşmuyorsa kurulu sürümün terminalini yeniden açın. Son kayıtlı konuşma kesilmişse sürdürme teklifi gelir.
+  Önceki konuşmalar için `/resume` kullanın. Otomatik başlatma kapalıysa servisi kendiniz başlatın.
 - **`runtime restart` süren işi bekler, ama sınırsız değil.** Yeni servisi yalnız eskisi bittikten sonra başlatır; en çok
-  `service.shutdownGraceMs` ile `terminal.serviceStartTimeoutMs` toplamı kadar bekler (varsayılan 30 + 20 sn; güncel ayardan okunur, eski servis
+  `2 × service.shutdownGraceMs + terminal.serviceStartTimeoutMs` kadar bekler (varsayılan 60 + 20 sn, güncel ayardan okunur, eski servis
   ise başladığı andaki süreyi kullanır). Süre dolarsa servis başlatılmaz ve ileti bunu söyler. Eski servis kapanırken açılan yeni bir terminal
   ya da `run create` böyle beklemez; servisin başlatılamadığını bildirebilir. Terminalde `/service-restart` onaylandıktan
   sonra Ctrl+C beklemeyi kesmez; yeniden başlatma arka planda sürer. *Yol:* `deckent runtime restart` komutunu yeniden
