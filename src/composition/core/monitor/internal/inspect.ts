@@ -1,8 +1,8 @@
 import { loadComposedConfig } from '#composition/core/root/index.js';
 import { resolve } from 'node:path';
 import { ErrorRegistry, SystemTrustedClock, inspectProductDirectory, ManagedFileError, isAuthorizationRefusal, PERSON_AUTHORIZATION_REFUSALS, type ConfigLoadOptions } from '#platform/index.js';
-import { FileBrainQuotaWaitStore, readClosedMonitorRuns, indexMonitorInstall, listSurfaceRunIds, prepareMonitorInstall, stampMonitorInstall, followLedgerSurface as readLedgerSurface } from '#adapters/index.js';
-import { MonitorApplication, DispatchInventoryPolicyAuthorization, projectRunWithDismissals, monitorQuerySchema, authorizeApproval, runtimeConfigFreshness, PoolControlPolicyAuthorization, RunPolicyAuthorization, assertPoolControlAllowed, MonitorSourceMemo, monitorScopeDiagnosticsAllowed, type SurfaceNotInitialized, type MonitorQuery, type MonitorSnapshot, type MonitorRecall } from '#engine/index.js';
+import { FileBrainQuotaWaitStore, readMonitorStatus, indexMonitorInstall, listSurfaceRunIds, prepareMonitorInstall, stampMonitorInstall, followLedgerSurface as readLedgerSurface } from '#adapters/index.js';
+import { MonitorApplication, DispatchInventoryPolicyAuthorization, type MonitorLedgerReading, monitorQuerySchema, authorizeApproval, runtimeConfigFreshness, PoolControlPolicyAuthorization, RunPolicyAuthorization, assertPoolControlAllowed, MonitorSourceMemo, monitorScopeDiagnosticsAllowed, type SurfaceNotInitialized, type MonitorQuery, type MonitorSnapshot, type MonitorRecall } from '#engine/index.js';
 import { inspectWorkerLoginWaits, inspectConfiguredWorkers } from '#composition/core/worker-observation/index.js';
 import { createConfiguredRuntimeClient } from '#composition/core/runtime-service/index.js';
 import { queryFailure } from '#composition/core/query-errors/index.js';
@@ -27,25 +27,14 @@ export async function* followLedgerSurface(root: string, scopeId: string, option
   if (!initial) { yield { access: 'denied' as const, scopeId, kinds: ['approval', 'run', 'worker'] as const, stopped: true }; return; } if ('access' in initial) { yield initial; return; }
   yield* readLedgerSurface(initial, async () => { const current = await authorize(); return current && !('access' in current) ? current : null; }, signal, onReady); }
 type ResolvedInstall = { readonly config: Awaited<ReturnType<typeof loadComposedConfig>>; readonly home: readonly string[] };
-/* A closed, single-scope page needs no live blocker evidence. Other pages keep the full monitor's selection and admission. */
-export async function inspectStatusRuns(root: string, scopeId: string, options: ConfigLoadOptions) {
-  const c = await loadConfiguredScopeContext(root, scopeId, options, 'read');
-  const index = await indexMonitorInstall(c.config);
-  if (index.scopeIds.length !== 1 || index.scopeIds[0] !== scopeId) return undefined;
-  await new DispatchInventoryPolicyAuthorization({ async load() { return c.document; } }).authorize(scopeId, c.principal);
-  const auth = contextDispatchAuthorization(c, c.document);
-  const runs = await readClosedMonitorRuns(c.config, scopeId, identity => granted(() => auth.authorizeIdentity('read-output', identity, c.principal)));
-  if (!runs) return undefined;
-  let rows: ReturnType<typeof inspectConfiguredDismissedDeliveries> | undefined;
-  const observedAt = new SystemTrustedClock().sample().wallMs;
-  const projected = [];
-  for (const run of runs) projected.push((await projectRunWithDismissals({ run, workers: new Map(), approvals: [], pool: null, observedAt },
-    async limit => new Set((await (rows ??= inspectConfiguredDismissedDeliveries(root, scopeId, limit, options)))
-      .filter(row => row.runId === run.snapshot.identity.runId).map(row => row.taskId)))).projected);
-  return projected.sort((a, b) => (b.lastActivityMs ?? -1) - (a.lastActivityMs ?? -1));
+export function inspectStatusRuns(root: string, scopeId: string, options: ConfigLoadOptions) {
+  return inspectMonitor(root, options, { schemaVersion: 1, install: 'current' }, undefined, scopeId);
 }
 /** `memo` (the live view's, MON-CPU-FIX): ledger/policy/config-derived reads are recalled while a target's generation holds; without it every read is fresh. */
-export async function inspectMonitor(root: string, options: ConfigLoadOptions = {}, query: MonitorQuery = { schemaVersion: 1 }, memo?: MonitorSourceMemo): Promise<MonitorSnapshot> {
+export async function inspectFullMonitor(root: string, options: ConfigLoadOptions = {}, query: MonitorQuery = { schemaVersion: 1 }, memo?: MonitorSourceMemo): Promise<MonitorSnapshot> {
+  return inspectMonitor(root, options, query, memo);
+}
+async function inspectMonitor(root: string, options: ConfigLoadOptions, query: MonitorQuery, memo?: MonitorSourceMemo, statusScope?: string) {
   const selection = monitorQuerySchema.parse(query);
   const config = await loadComposedConfig(root, { ...options, heal: false }).catch(error => { throw queryFailure(error); });
   const targets = [{ id: 'current', path: resolve(root) }, ...config.inspection.workers.sources.filter(source => source.kind === 'next-project')
@@ -83,11 +72,18 @@ export async function inspectMonitor(root: string, options: ConfigLoadOptions = 
       if (failure) throw queryFailure(failure); return false; }); },
     readLedger: async (target, readScope) => { const { config: installedConfig, home } = await installed(target.path);
       // The ledger capture is recalled (a reading with an unavailable part is not kept); readShown below still reads open workers' live tails every call.
-      const captured = await (await recall(target.path))(JSON.stringify(['ledger', readScope]), () => prepareMonitorInstall(installedConfig, options.env, identity => granted(async () => {
-        const c = await scope(target.path, identity.scopeId); await contextDispatchAuthorization(c, c.document).authorizeIdentity('read-output', identity, c.principal); }), undefined, readScope),
-      value => !value.reading.diagnostics.some(code => code.includes('unavailable')));
-      const reading = captured.reading, ceiling = installedConfig.max_workers === 'auto' ? Infinity : installedConfig.max_workers;
-      const modelScopes = [...new Set([...readScope.scopeIds, ...home])];
+      const readOutput = (identity: import('#domain/index.js').AttemptIdentity) => granted(async () => {
+        const c = await scope(target.path, identity.scopeId); await contextDispatchAuthorization(c, c.document).authorizeIdentity('read-output', identity, c.principal); });
+      const ceiling = installedConfig.max_workers === 'auto' ? Infinity : installedConfig.max_workers;
+      const effectivePools = (reading: MonitorLedgerReading) => reading.pools.map(pool => ({ ...pool,
+        capacity: { executionSlots: pool.executionSlots, inFlightSlots: pool.inFlightSlots }, executionSlots: Math.min(pool.executionSlots, ceiling), inFlightSlots: Math.min(pool.inFlightSlots, ceiling) }));
+      if (statusScope !== undefined) {
+        const reading = await readMonitorStatus(installedConfig, readScope, statusScope, readOutput);
+        return { ...reading, pools: effectivePools(reading), runs: reading.runs.map(run => run.snapshot.state.kind === 'terminal' ? run : { ...run, workerWaits: inspectWorkerLoginWaits(run.snapshot.execution.tasks) }) };
+      }
+      const captured = await (await recall(target.path))(JSON.stringify(['ledger', readScope]), () => prepareMonitorInstall(installedConfig, options.env, readOutput, undefined, readScope),
+        value => !value.reading.diagnostics.some(code => code.includes('unavailable')));
+      const reading = captured.reading, modelScopes = [...new Set([...readScope.scopeIds, ...home])];
       const models: import('#engine/index.js').MonitorMap['models'][number][] = [];
       const modelDiagnostics: string[] = [];
       for (const scopeId of modelScopes) {
@@ -113,8 +109,7 @@ export async function inspectMonitor(root: string, options: ConfigLoadOptions = 
         const [code, count] = line.split(':') as [string, string | undefined]; catalog.set(code, (catalog.get(code) ?? 0) + (count === undefined ? 0 : Number(count)));
       }
       for (const [code, count] of catalog) modelDiagnostics.push(count ? `${code}:${count}` : code);
-      const effective = { ...reading, runs: reading.runs.map(run => ({ ...run, workerWaits: inspectWorkerLoginWaits(run.snapshot.execution.tasks), costComparison: { registry: installedConfig.admission?.registry, policy: installedConfig.resourceObservation.recommendation } })), pools: reading.pools.map(pool => ({ ...pool,
-        capacity: { executionSlots: pool.executionSlots, inFlightSlots: pool.inFlightSlots }, executionSlots: Math.min(pool.executionSlots, ceiling), inFlightSlots: Math.min(pool.inFlightSlots, ceiling) })),
+      const effective = { ...reading, runs: reading.runs.map(run => ({ ...run, workerWaits: inspectWorkerLoginWaits(run.snapshot.execution.tasks), costComparison: { registry: installedConfig.admission?.registry, policy: installedConfig.resourceObservation.recommendation } })), pools: effectivePools(reading),
         ...(reading.map ? { map: { ...reading.map, models } } : {}), diagnostics: [...reading.diagnostics, ...modelDiagnostics] };
       captures.set(target.path, { ...captured, reading: effective }); return effective; },
     readShown: async (target, identities, failures) => { const captured = captures.get(target.path)!, hydrated = await captured.readShown(identities, failures);
@@ -123,11 +118,25 @@ export async function inspectMonitor(root: string, options: ConfigLoadOptions = 
     async observeScope(target, scopeId) {
       // One walk per scope: one context and reader for all its pages up to `maxEntries` (was one inventory call per page).
       const recalled = await recall(target.path); let page;
-      try { page = (await inspectConfiguredWorkers(target.path, { schemaVersion: 1, scopeId, source: 'current', after: null, open: true }, options, { recall: recalled, entries: config.inspection.workers.maxEntries })).sources[0]!; }
+      try {
+        if (statusScope !== undefined) {
+          const c = await scope(target.path, scopeId);
+          await new DispatchInventoryPolicyAuthorization({ async load() { return c.document; } }).authorize(scopeId, c.principal);
+          page = { workers: [], status: 'available', nextAfter: null };
+        } else page = (await inspectConfiguredWorkers(target.path, { schemaVersion: 1, scopeId, source: 'current', after: null, open: true }, options, { recall: recalled, entries: config.inspection.workers.maxEntries })).sources[0]!; }
       catch (error) { const reason = queryFailure(error).code; if (denied(reason)) return { access: 'denied', reason, workers: [], workerStatus: 'denied', truncated: false }; throw error; }
       return { access: 'admitted', workers: page.workers, workerStatus: page.status, truncated: page.nextAfter !== null, approvals: await recalled(`approvals\0${scopeId}`, () => granted(async () => {
         const c = await scope(target.path, scopeId); authorizeApproval(c.document, 'inspect', scopeId, scopeId, c.principal); })) };
-    } }).inspect(targets, selection);
+    },
+    ...(statusScope === undefined ? {} : { async readStatusWorkers(target, runs) {
+      const attemptIds = runs.flatMap(run => run.snapshot.state.kind === 'terminal' ? [] : run.attempts
+        .filter(attempt => attempt.dispatch?.launch === 'granted' && !attempt.dispatch.terminal).map(attempt => attempt.attemptId));
+      if (!attemptIds.length) return [];
+      const report = await inspectConfiguredWorkers(target.path, { schemaVersion: 1, scopeId: statusScope, source: 'current', after: null, open: true },
+        options, { recall: await recall(target.path), entries: config.inspection.workers.maxEntries, attemptIds });
+      return report.sources[0]!.workers;
+    } }),
+  }).inspect(targets, selection);
 }
 /** Snapshot reads use the stream's fresh collection admission. */ export async function inspectSurfaceAccess(root: string, scopeId: string, options: ConfigLoadOptions) { const read = await authorizeSurfaceRead(root, scopeId, options); return read && !('access' in read) ? { binding: read.binding, policy: read.policy, kinds: read.kinds } : null; }
 /** Only the Runs the person may inspect, before any count; a person who may inspect none is refused, as a Run's own inspection would. */

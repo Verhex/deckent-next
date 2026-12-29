@@ -26,12 +26,11 @@ const recent = (events: readonly { readonly atMs: number | null; readonly event:
 const scanLimits = (config: ResolvedConfig) => ({ busyTimeoutMs: config.storage.sqlite.busyTimeoutMs, maxRuns: config.inspection.maxPageSize,
   maxObservationAttempts: config.inspection.workers.maxEntries, maxDeliveries: config.cancellation?.maxAttempts });
 
-/* Closed Runs need the same validated snapshots, dispatches and authorized delivery evidence, without worker files or the installation map. */
-export async function readClosedMonitorRuns(config: ResolvedConfig, scopeId: string, readOutput: (identity: AttemptIdentity) => Promise<boolean>) {
+/* The same admitted page and output decisions as the monitor, without its installation map and worker content. */
+export async function readMonitorStatus(config: ResolvedConfig, scope: MonitorReadScope, scopeId: string, readOutput: (identity: AttemptIdentity) => Promise<boolean>) {
   const path = await inspectProductFile(config.productLayout, 'ledger', ['-wal', '-shm', '-journal']);
-  const { reading } = scanMonitorLedger(path, { ...scanLimits(config), scope: { scopeIds: [scopeId], poolIds: [] } }, undefined, 'status');
-  if (reading.diagnostics.some(code => !code.startsWith('info:')) || reading.runs.some(run => run.snapshot.state.kind !== 'terminal')) return undefined;
-  return (await authorizeMonitorDelivery(reading, readOutput)).runs;
+  const { reading } = scanMonitorLedger(path, { ...scanLimits(config), scope }, undefined, scopeId);
+  return authorizeMonitorDelivery(reading, readOutput);
 }
 
 /** Capture one read-only ledger transaction and its file identities. Content is deferred until readShown:

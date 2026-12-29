@@ -10,7 +10,7 @@ import { userInfo } from 'node:os';
 import { createInterface } from 'node:readline';
 import { basename } from 'node:path';
 import { loadMonitorSurface, monitorSlash } from '#surfaces/core/monitor/index.js';
-import { scopeRunSummary, statusRunSummary } from '#surfaces/core/run-result/index.js';
+import { scopeRunSummary } from '#surfaces/core/run-result/index.js';
 import { optionalField, DeckentError, ErrorRegistry, EXIT_CODES, FatalErrorWithDetails, isCodedError, deliveryMode, emit, getConfigMetadata, getConfigKnownSecrets, headlessGovernedUseText, loadConfig, readBuildIdentity, resolveLocale, t, formatValue, colorCapability, clockText, PACKAGE_VERSION, type ConfigLoadOptions, type ResolvedConfig, type ExitCode, type Locale } from '#platform/index.js';
 import { buildInferenceServingPlan, estimateReplicaCapacity, readInferenceServingProfile, runtimeConfigFreshness, inspectedServiceInstance, RUNTIME_SERVICE_HEARTBEAT_MS, type IdentityRead, type InstallationIdentityRead, type ProjectInstructionPort, type SourceRepairKind } from '#engine/index.js';
 import { prefersAsciiGlyphs, runTerminalWorkline, STARTUP_BANNERS, TERMINAL_THEME_SETTINGS, type TerminalThemeSetting, type WorklineStartup, buildWorklineBridgeSnapshot, streamLineTurn, boundAgentHistory, boundChatHistory, bindSessionScope, type AgentChatMessage, type ChatTurnMessage, type TurnDelta } from '#surfaces/core/terminal/index.js';
@@ -418,9 +418,9 @@ export async function terminalCommand(argv: readonly string[], context: Terminal
   };
   const jobStatus = async () => {
     try {
-      const runs = await context.inspectStatusRuns?.(root, scopeId, options);
-      if (runs) return statusRunSummary(runs, locale);
-      return context.inspectMonitor ? scopeRunSummary(await context.inspectMonitor(root, options, { schemaVersion: 1, install: 'current' }), scopeId, locale) : [];
+      const snapshot = await (context.inspectStatusRuns?.(root, scopeId, options)
+        ?? context.inspectMonitor?.(root, options, { schemaVersion: 1, install: 'current' }));
+      return snapshot ? scopeRunSummary(snapshot, scopeId, locale) : [];
     } catch { return [t('monitor.result.unavailable', {}, locale)]; }
   };
   if (parsed.action === 'session') {

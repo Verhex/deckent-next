@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { createServer, type Socket } from 'node:net';
 import { createHash } from 'node:crypto';
-import { DatabaseSync } from 'node:sqlite';
+import { DatabaseSync, StatementSync } from 'node:sqlite';
 import { chmod } from 'node:fs/promises';
 import { main } from '../../../src/surfaces/index.js';
 import { type WorkerEvent } from '#domain/index.js';
@@ -19,9 +19,10 @@ import { createConfiguredRuntimeClient, inspectConfiguredWorkers, inspectConfigu
 import { mcpApplications } from '#composition/core/mcp/index.js';
 import { openConfiguredAttemptStore } from '../support/configured-open.js';
 import { openSqliteAttemptStore } from '#adapters/index.js';
-import { CURRENT_LEDGER_VERSION } from '#adapters/core/sqlite-ledger/index.js';
+import { CURRENT_LEDGER_VERSION, openLedgerDatabase } from '#adapters/core/sqlite-ledger/index.js';
 import { loadConfig, clearConfigCache, prepareProductDirectory, productResourcePath, t } from '#platform/index.js';
 import { prepareMonitorInstall, readMonitorRunResults, FileArtifactStore } from '#adapters/index.js';
+import { scopeRunSummary } from '#surfaces/core/run-result/index.js';
 import { loadMonitorSurface } from '#surfaces/core/monitor/index.js';
 import { patchExclusions, patchFile } from '#engine/index.js';
 import { fixtureExecution } from '../support/execution-registry.js';
@@ -756,21 +757,75 @@ describe('monitor delivery outlook and failed tests (M2/M3)', () => {
     .flatMap(block => block.kind === 'table' ? block.rows : []).flatMap(row => row.detail().map(line => line.map(item => item.text).join(''))).join('\n');
   /** A ledger written before patches were retained at evaluation (the state a legacy accepted Run is in): the dispatch record has no retained patch. */
   const withoutPatchRecord = (ledger: string, runId: string) => { const db = new DatabaseSync(ledger); try { db.prepare("UPDATE dispatches SET record=json_remove(record,'$.patch') WHERE attempt_id=?").run(runId + '-t'); } finally { db.close(); } };
+  async function statusText(current: Awaited<ReturnType<typeof project>>, scopeId = 's', locale = 'tr') {
+    let output = '';
+    const stdout = new Writable({ write(chunk, _encoding, done) { output += chunk.toString(); done(); } });
+    const stdin = Object.assign(Readable.from(['/status\n', '/exit\n']), { isTTY: false });
+    expect(await main(['terminal', 'session', '--scope', scopeId, '--lang', locale], { ...monitor, root: current.dir, env: current.options.env,
+      stdin, stdout, async completeTerminalChat() { throw new Error('unexpected turn'); } })).toBe(0);
+    return output;
+  }
+  it('/status reads one open job once and adds no queries as closed jobs accumulate', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'deckent-status-')); roots.push(root);
+    const workspace = join(root, 'live', 'workspace');
+    const current = await project(root, 'current', ['s'], ['s'], ['output', 'runs'], workspace);
+    const measure = async () => {
+      const all = vi.spyOn(StatementSync.prototype, 'all'), get = vi.spyOn(StatementSync.prototype, 'get');
+      const prepared = vi.spyOn(DatabaseSync.prototype, 'prepare');
+      try {
+        expect(await statusText(current)).toContain('1 sırada');
+        const count = (pattern: RegExp) => prepared.mock.calls.filter(([sql]) => pattern.test(sql)).length;
+        return { reads: all.mock.calls.length + get.mock.calls.length, pages: count(/ORDER BY open DESC/iu),
+          resources: count(/FROM attempt_resource_receipts/iu), intents: count(/FROM run_execution_intents/iu) };
+      } finally { prepared.mockRestore(); all.mockRestore(); get.mockRestore(); }
+    };
+    await finished(current, 'pending', { exitCode: 0, accept: true, patch: true });
+    const first = await measure();
+    for (let i = 0; i < 5; i++) await finished(current, 'closed-' + i, { exitCode: 0, accept: true, work: false });
+    const more = await measure();
+    expect.soft(more).toEqual(first);
+    expect(more).toMatchObject({ pages: 1, resources: 0, intents: 1 });
+    const identity = { scopeId: 's', runId: 'current-s', taskId: 't', attemptId: 'current-s-t', layoutRevision: 'layout', generation: 1 };
+    const store = await openSqliteAttemptStore(current.ledger, { busyTimeoutMs: 100, journalMode: 'wal', durability: 'full' }, { now: Date.now, timeoutMs: 86400000 }, 'allow', custodyProfiles);
+    try { await grantTestLaunch(store, { owner: 'worker', request: { protocolVersion: 1, identity, workspace, argv: ['x'] } }, 30_000); }
+    finally { store.close(); }
+    const live = await monitor.inspectStatusRuns(current.dir, 's', current.options);
+    expect(live.installs[0]!.workers.map(worker => worker.identity?.attemptId)).toEqual([identity.attemptId]);
+    expect(scopeRunSummary(live, 's', 'tr')).toEqual(scopeRunSummary(await inspectMonitor(current.dir, current.options), 's', 'tr'));
+  });
+  it('/status matches the full monitor on the same mixed ledger and counts only this scope’s corrupt jobs', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'deckent-status-')); roots.push(root);
+    const current = await project(root, 'current', ['s', 'second', 'hidden'], ['s', 'second'], ['output', 'runs']);
+    await finished(current, 'pending', { exitCode: 0, accept: true, patch: true });
+    await finished(current, 'done', { exitCode: 0, accept: true, work: false });
+    await finished(current, 'bad', { exitCode: 0, accept: true, work: false });
+    const db = openLedgerDatabase(current.ledger);
+    try {
+      db.prepare("UPDATE runs SET list_v1=NULL,snapshot=json_set(snapshot,'$.state',json(?)) WHERE scope_id='second'")
+        .run(JSON.stringify({ kind: 'parked', reason: 'operator-hold', note: 'wait', since: 1, deadline: 2 }));
+      db.prepare("UPDATE dispatches SET record='{}' WHERE attempt_id='bad-t'").run();
+    } finally { db.close(); }
+    const full = await inspectMonitor(current.dir, current.options, { schemaVersion: 1, install: 'current' });
+    expect(full.installs[0]!.runs.map(run => run.state).sort()).toEqual(['accepted', 'accepted', 'parked', 'progressing']);
+    for (const scopeId of ['s', 'second', 'hidden']) {
+      const fast = await monitor.inspectStatusRuns(current.dir, scopeId, current.options);
+      const lines = scopeRunSummary(fast, scopeId, 'tr');
+      expect(lines).toEqual(scopeRunSummary(full, scopeId, 'tr'));
+      expect(lines.includes('1 iş okunamadı')).toBe(scopeId === 's');
+      if (scopeId === 's') expect(scopeRunSummary(fast, scopeId, 'en')).toContain('1 run not read');
+    }
+  });
   it('/status reads delivery afresh without reading the worker inventory or its resource receipts', async () => {
     const root = await mkdtemp(join(tmpdir(), 'deckent-status-')); roots.push(root);
     const current = await project(root, 'current', [], ['s'], ['output', 'runs']);
     await finished(current, 'pending', { exitCode: 0, accept: true, patch: true });
     const status = async () => {
-      let output = '';
-      const stdout = new Writable({ write(chunk, _encoding, done) { output += chunk.toString(); done(); } });
-      const stdin = Object.assign(Readable.from(['/status\n', '/exit\n']), { isTTY: false });
       const queries = vi.spyOn(DatabaseSync.prototype, 'prepare');
       try {
-        expect(await main(['terminal', 'session', '--scope', 's', '--lang', 'en'], { ...monitor, root: current.dir, env: current.options.env,
-          stdin, stdout, async completeTerminalChat() { throw new Error('unexpected turn'); } })).toBe(0);
+        const output = await statusText(current, 's', 'en');
         expect.soft(queries.mock.calls.filter(([sql]) => /FROM attempt_resource_receipts/iu.test(sql))).toHaveLength(0);
+        return output;
       } finally { queries.mockRestore(); }
-      return output;
     };
     expect(await status()).toContain('1 on hold · 0 done');
     withoutPatchRecord(current.ledger, 'pending');

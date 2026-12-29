@@ -48,8 +48,8 @@ export class SqliteInventoryReader implements DispatchInventoryStore {
     return readRunBoundTask(this.db, identity);
   }
   async loadAttemptResourceReceipt(identity: import('#domain/index.js').AttemptIdentity) { return readAttemptResourceReceipt(this.db, identity); }
-  async listDispatches(query: DispatchInventoryQuery) {
-    try { return await new SqliteDispatchJournal(this.db).listDispatches(query); }
+  async listDispatches(query: DispatchInventoryQuery, selection?: Parameters<SqliteDispatchJournal['listDispatches']>[1]) {
+    try { return await new SqliteDispatchJournal(this.db).listDispatches(query, selection); }
     catch (error) { throw readFailure(error); }
   }
   async receipt(scopeId: string, commandId: string) {
