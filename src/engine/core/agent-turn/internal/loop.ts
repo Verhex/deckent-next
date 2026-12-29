@@ -480,7 +480,7 @@ export async function prepareAgentTurn(input: AgentTurnInput, ports: AgentTurnPo
     const fallback = value === 'cancelled' ? 'cancelled' : value === 'length' || coordinator.cut ? 'output'
       : mechanical ? 'excerpt' : value === 'error' ? 'interrupted' : 'notice';
     const joined = work && !work.uncertain && !work.recovered && !closure && !extra.length
-      ? t('agent.work.check', { command: work.commandId }, input.language)
+      ? value === 'stop' ? `${turnCauseText('accepted', input.language)} ${t('cli.do.command', { command: work.commandId }, input.language)}` : t('agent.work.check', { command: work.commandId }, input.language)
       : work
       ? workTurnNote(cause ?? (native?.failedSettlement ? 'settlement' : reason) ?? ((work.uncertain || work.recovered) && !closure ? 'admission' : fallback),
         work.commandId, input.language, work.uncertain, work.recovered)
@@ -624,7 +624,7 @@ export async function prepareAgentTurn(input: AgentTurnInput, ports: AgentTurnPo
               const { code, params } = (error as { code?: unknown; params?: { reason?: unknown } } | null) ?? {};
               if (code === 'BRAIN_SAME_TURN_REFUSED' && params?.reason === 'read-refused')
                 return finish('error', t('brain.sameTurn.readRefused', {}, input.language), undefined, undefined, 'readRefused');
-              const reason = ports.planning?.refusal ?? (typeof params?.reason === 'string' ? params.reason as SameTurnPlanningRefusal : null), rendered = code === 'BRAIN_SAME_TURN_REFUSED' ? sameTurnRefusalText(reason ?? 'not-admitted', input.language) : typeof code === 'string' ? ErrorRegistry.get(code, input.language)?.message : undefined; // B6: the cause in words
+              const reason = ports.planning?.refusal ?? (typeof params?.reason === 'string' ? params.reason as SameTurnPlanningRefusal : null), rendered = code === 'BRAIN_SAME_TURN_REFUSED' ? sameTurnRefusalText(reason ?? 'not-admitted', input.language) : typeof code === 'string' ? ErrorRegistry.describe(error, input.language)?.message : undefined; // B6: the cause in words
               return finish('error', rendered ?? t('error.RUN_PROPOSAL_OUTCOME_UNKNOWN', {}, input.language), undefined, undefined, reason === 'cancelled' || signal.aborted ? 'cancelled' : 'admission');
             }
           }
