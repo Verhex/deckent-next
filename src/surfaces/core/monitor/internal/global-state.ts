@@ -70,9 +70,10 @@ export function globalRunCell(run: MonitorRun, locale: Locale): MonitorSpan {
 export function scopeRunSummary(snapshot: MonitorSnapshot, scopeId: string, locale: Locale): string[] {
   const install = snapshot.installs.find(row => row.id === 'current');
   if (install?.status !== 'available' || (!install.scopeIds.includes(scopeId) && install.diagnostics.some(note =>
-    /^(scopes-denied|scopes-unavailable):/u.test(note) || /^scope-(refused|failed):/u.test(note) && note.split(':').slice(2).join(':') === scopeId)))
+    /^(scopes-denied|scopes-unavailable|ledger-version-unsupported):/u.test(note) || /^scope-(refused|failed):/u.test(note) && note.split(':').slice(2).join(':') === scopeId)))
     return [t('monitor.result.unavailable', {}, locale)];
   const runs = install.runs.filter(run => run.scopeId === scopeId);
+  if (!runs.length && install.diagnostics.some(note => note.startsWith(`run-corrupt:${scopeId}/`))) return [t('monitor.result.unavailable', {}, locale)];
   const counts = new Map<string, number>();
   for (const run of runs) {
     const status = monitorDeliveryStatus(run);

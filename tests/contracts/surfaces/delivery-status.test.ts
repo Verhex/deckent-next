@@ -60,7 +60,8 @@ it('distinguishes a fresh scope from a refused or failed read', () => {
   const summary = (...diagnostics: string[]) => scopeRunSummary({ ...emptySnapshot, installs: [{ ...emptySnapshot.installs[0]!, diagnostics }] }, 's', 'tr')[0];
   expect(summary()).toContain('0 beklemede · 0 tamam');
   expect(summary('scope-refused:DENIED:other')).toContain('0 beklemede');
-  for (const note of ['scope-refused:DENIED:s', 'scope-failed:IO:s', 'scopes-denied:1', 'scopes-unavailable:1:IO'])
+  expect(summary('run-corrupt:other/r')).toContain('0 beklemede');
+  for (const note of ['scope-refused:DENIED:s', 'scope-failed:IO:s', 'scopes-denied:1', 'scopes-unavailable:1:IO', 'ledger-version-unsupported:99', 'run-corrupt:s/r'])
     expect(summary(note)).toBe('İş durumu okunamadı');
 });
 
