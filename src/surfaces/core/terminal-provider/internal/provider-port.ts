@@ -105,6 +105,10 @@ function discoveryPort(root: string, scopeId: string, connect: NonNullable<Host[
       label: model.displayName, detail: model.nativeId, ...(model.priced ? {} : { blocked: t('tui.provider.model.priceRequired', {}, locale) }) }));
   } };
 }
+/** What a connection made usable, its own reference first (the window offers the first one that can be used now). */
+const connectedModels = (result: ModelConnectResult): Readonly<{ models?: readonly ModelReference[] }> => result.status !== 'connected' ? {}
+  : { models: [result.reference, ...(result.models ?? []).flatMap(row => row.state === 'connected' && row.reference ? [row.reference] : [])] };
+const pulledOutcome = (pull: Pick<ProviderConnectOutcome, 'models' | 'workspaces'> | undefined) => ({ ...(pull?.workspaces ? { workspaces: pull.workspaces } : {}), ...(pull?.models ? { models: pull.models } : {}) });
 export function providerPanelPort(root: string, scopeId: string, host: Host & { providerConnect: NonNullable<Host['providerConnect']> }, options: ConfigLoadOptions, locale: Locale,
   errorText: (error: unknown) => string, secretGrant?: ProviderSecretGrantPort, onboarding = false): ProviderWindowPort {
   const supplied = options;
@@ -127,7 +131,7 @@ export function providerPanelPort(root: string, scopeId: string, host: Host & { 
   };
   /** `connected`: the governed connection's own status (R2b), never inferred from the tone of a readiness row. */
   const pullModels = async (kind: ProviderConnectKindView, endpoint: string | null, lines: PanelLine[], workspaceRequired: boolean):
-    Promise<Readonly<{ connected: boolean; workspaces?: readonly Readonly<{ id: string; name: string }>[] }>> => {
+    Promise<Readonly<{ connected: boolean; models?: readonly ModelReference[]; workspaces?: readonly Readonly<{ id: string; name: string }>[] }>> => {
     if (!host.connectModel || kind.pull !== 'available' || !kind.connectFamily) return { connected: false };
     try {
       const workspaces = workspaceRequired && connect.workspaces ? await connect.workspaces(root, scopeId, kind.id, endpoint, options) : [];
@@ -138,7 +142,7 @@ export function providerPanelPort(root: string, scopeId: string, host: Host & { 
       lines.push(...modelConnectLines(result, kindLabel(kind, kind.id, locale), locale, kind.billing, await workerNote(result)).filter(row => row.text !== t('tui.provider.model.next', {}, locale))); for (const model of result.models ?? []) if (model.reference) answered.add(model.reference.providerId);
       const reading = await host.inspectInvocableModels?.(root, scopeId, options);
       const usable = reading?.models.find(row => row.availability.invocable && result.models?.some(model => model.reference && referenceKey(model.reference) === referenceKey(row.reference)));
-      const done = { connected: result.status === 'connected' };
+      const done = { connected: result.status === 'connected', ...connectedModels(result) };
       if (kind.headlessLogin && kind.terminalTextChat && result.status === 'connected') {
         const readiness = await subscriptionReadiness.inspect('chat', result.reference);
         lines.push({ label: '', text: subscriptionReadinessText(readiness, locale, kind.id), tone: readiness.state === 'unavailable' || readiness.state !== 'ready' && readiness.governedUse ? 'warning' : 'success' }); return done;
@@ -204,7 +208,7 @@ export function providerPanelPort(root: string, scopeId: string, host: Host & { 
     // Walk A7 E7-2: inside onboarding the next card offers the chat model itself, so the window does not also send the person to /model.
     if (result.status === 'connected' && !(usable && onboarding)) lines.push({ label: '', text: usable ? t('tui.provider.model.next', {}, locale) : unavailable, tone: usable || brain ? 'success' : 'warning' });
     return { result, outcome: result.status === 'connected'
-      ? { connected: true, title: t('tui.provider.model.connected', { model: named }, locale), lines, approvalId: null,
+      ? { connected: true, ...(usable ? connectedModels(result) : {}), settled: usable && !partial && !result.notCarried.length && !result.staleActivations?.length, title: t('tui.provider.model.connected', { model: named }, locale), lines, approvalId: null,
         summary: [partial, !usable ? unavailable : result.notCarried.length + (result.staleActivations?.length ?? 0) // K4: a model left at an older revision needs activation too
           ? t('tui.provider.model.summaryNotCarried', { model: named, count: result.notCarried.length + (result.staleActivations?.length ?? 0) }, locale)
           : onboarding ? t('tui.provider.model.summaryOnboarding', { model: named }, locale) : t('tui.provider.model.summary', { model: named }, locale)].filter(Boolean).join(' ') }
@@ -386,7 +390,7 @@ export function providerPanelPort(root: string, scopeId: string, host: Host & { 
       catch (error) {
         const code = String((error as { code?: unknown })?.code), reason = String((error as { reason?: unknown })?.reason ?? ''), lines: PanelLine[] = [];
         if (code === 'PROVIDER_KIND_UNAVAILABLE' && !kind.secretName && kind.pull === 'available' && kind.connectFamily && host.connectModel) { const pulled = await pullModels(kind, request.endpoint, lines, false); // BeUser M-01: a key-less CLI subscription's Connect is its model connection (its own check names the cause)
-          return pulled.connected ? { stored: false, title: t('tui.provider.result.ok', { kind: label }, locale), lines } : refused(lines); }
+          return pulled.connected ? { ...pulledOutcome(pulled), stored: false, title: t('tui.provider.result.ok', { kind: label }, locale), lines } : refused(lines); }
         return refused([{ label: t('tui.provider.field.check', {}, locale), text: code === 'PROVIDER_ENDPOINT_INVALID' ? endpointWord(reason, locale) : code === 'PROVIDER_KEY_REQUIRED' ? t('tui.panel.provider.keyRequired', {}, locale)
           : code === 'PROVIDER_KEY_INSECURE' ? t('models.connect.keyInsecure', {}, locale) : ErrorRegistry.has(code) ? errorText(ErrorRegistry.createError(code)) : t('tui.provider.unavailable', {}, locale), tone: 'warning' }]); // BeUser M-01: the typed cause and its next step, never "Not available yet"
       }
@@ -411,8 +415,8 @@ export function providerPanelPort(root: string, scopeId: string, host: Host & { 
               : errorText(ErrorRegistry.createError(failed.code, { params: { ...failed, path: failed.path ?? '', scope: scopeId, reason: failed.reason ?? '', client: failed.client ?? '-', service: failed.service ?? '-', name, project: consentTarget?.anchor.projectRoot ?? root, scopeId, backend } })), tone: 'warning' });
             const title = !stored ? t('tui.provider.result.refused', { kind: label }, locale) : result.grant.state === 'granted'
               ? t('tui.provider.result.ok', { kind: label }, locale) : t('tui.provider.result.grantMissing', { kind: label }, locale);
-            const workspaces = stored && result.grant.state === 'granted' ? (await pullModels(kind, request.endpoint, lines, probe.workspaceRequired === true)).workspaces : undefined;
-            return { stored, title, lines, ...(workspaces ? { workspaces } : {}), ...(stored ? { keyName: name } : {}) };
+            const pull = stored && result.grant.state === 'granted' ? await pullModels(kind, request.endpoint, lines, probe.workspaceRequired === true) : undefined;
+            return { stored, title, lines, ...pulledOutcome(pull), ...(stored ? { keyName: name } : {}) };
           }
           const change = await host.setSecret!(root, { schemaVersion: 1, scopeId, name, value: request.key }, options);
           stored = true; backend = change.backend;
@@ -424,13 +428,13 @@ export function providerPanelPort(root: string, scopeId: string, host: Host & { 
       }
       const ok = stored || request.key === null, pulled = ok && Boolean(host.connectModel) && kind.pull === 'available' && Boolean(kind.connectFamily);
       const lines: PanelLine[] = [check, ...where, keyLine];
-      const workspaces = ok ? (await pullModels(kind, request.endpoint, lines, probe.workspaceRequired === true)).workspaces : undefined;
+      const pull = ok ? await pullModels(kind, request.endpoint, lines, probe.workspaceRequired === true) : undefined;
       // After the pull: a pull reports its own models and next step, so "no model uses the key yet" never contradicts it (FIX8c).
       const using = name ? (await refs().catch(() => [] as readonly string[])).filter(ref => ref === name).length : 0;
       const next = kind.connectFamily === null ? t('tui.provider.state.modelsNextSlice', {}, locale) : probe.workspaceRequired ? t('tui.workspace.required', {}, locale)
         : pulled ? null : using > 0 ? t('tui.provider.next.bound', { count: using }, locale) : t('tui.provider.next.unbound', { name: name ?? '-', scope: scopeId }, locale);
       if (next) lines.splice(2 + where.length, 0, { label: t('tui.provider.field.next', {}, locale), text: next, tone: 'muted' });
-      return { ...(workspaces ? { workspaces } : {}), stored, title: ok ? t('tui.provider.result.ok', { kind: label }, locale) : t('tui.provider.result.refused', { kind: label }, locale), lines,
+      return { ...pulledOutcome(pull), stored, title: ok ? t('tui.provider.result.ok', { kind: label }, locale) : t('tui.provider.result.refused', { kind: label }, locale), lines,
         ...(stored ? { keyName: name } : {}) };
     },
     async disconnect(id) {

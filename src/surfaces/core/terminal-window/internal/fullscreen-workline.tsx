@@ -8,11 +8,12 @@ import { MainScreenContext, type CardCopy } from './card-copy.js';
 import { laidOutBlocks, promptJump, scrollViewport, searchViewport, viewportLines, viewportStart, type SearchableBlocks, type ViewportAnchor } from './viewport.js';
 import type { PointerEvent, PointerSource, WheelSource } from './mouse.js';
 import { highlightCells, lineRange, selectedText, type SelectionPoint } from './selection.js';
+import OPENING from './opening-layout.json' with { type: 'json' };
 
 /**
  * Full-window Workline (TERMINAL-SABIT-DUZEN, owner 2026-10-18; the Claude Code fullscreen renderer's model): the view owns the alternate
  * screen and is exactly one frame tall. Top to bottom: the chat viewport (only the conversation; it takes what is left and keeps its newest
- * line at the bottom), one blank row, windows and cards (capped at half the frame, they shrink the viewport, never move the bar), the input bar, and a
+ * line at the bottom), one blank row, windows and cards (a window is capped at half the frame, they shrink the viewport, never move the bar), the input bar, and a
  * fixed-height information region (state, mode, work, hints). The bar's bottom row therefore depends only on the terminal size and the
  * information height: a growing chat, a streamed answer or a window opening and closing never moves it.
  */
@@ -26,13 +27,16 @@ export function fullscreenInfoRows(rows: number): number {
   return rows >= 12 ? 3 : rows >= 8 ? 2 : 1;
 }
 
-/** The most rows a decision takes where half the frame would leave its text no room (a terminal shorter than 24 rows). */
-const DECISION_ROWS = 12;
-/** A card or window takes at most half the frame (it scrolls inside). A decision that holds the keyboard has the input bar's rows too, so on a
- * short terminal it takes up to `DECISION_ROWS`; the information rows and one conversation row stay. */
+/** A window takes at most half the frame (it scrolls inside). A decision that holds the keyboard has the input bar's rows too and takes what its
+ * text needs, so what is decided is read at once; the information rows, one conversation row and (from 18 rows) the blank row stay. */
 function aboveRows(terminalRows: number, deciding: boolean): number {
-  const rows = fullscreenFrameRows(terminalRows), half = Math.max(3, Math.floor(rows / 2));
-  return deciding ? Math.max(half, Math.min(DECISION_ROWS, rows - fullscreenInfoRows(rows) - 1)) : half;
+  const rows = fullscreenFrameRows(terminalRows), room = rows - fullscreenInfoRows(rows) - 1;
+  return deciding ? Math.max(3, rows < 18 ? room : room - 1) : Math.max(3, Math.floor(rows / 2));
+}
+/** The input bar's rows while its `/`, `@` or `?` list is open: the conversation keeps a few rows, a short terminal gives the list more. */
+export function composerListRows(terminalRows: number): number {
+  const rows = fullscreenFrameRows(terminalRows), room = rows - fullscreenInfoRows(rows) - 1;
+  return Math.max(room - 3, Math.min(room, 6));
 }
 const decisionReserve = (terminalRows: number) => Math.max(0, terminalRows - aboveRows(terminalRows, true));
 
@@ -57,6 +61,13 @@ function AboveSlot({ children }: { readonly children: ReactNode }) {
     <Box height={deciding && rows - fullscreenInfoRows(rows) - 2 < cap ? 0 : 1} flexShrink={0} />
     <Box flexDirection="column" flexShrink={0} maxHeight={cap} overflow="hidden" justifyContent="flex-end">{children}</Box>
   </>;
+}
+
+/** The launch shell's conversation area: the opening banner over the rows `ChatViewport` keeps for the late opening lines (the blank rows go first on
+ * a short terminal). */
+export function OpeningViewport({ children }: { readonly children: ReactNode }) {
+  return <Box flexDirection="column" flexGrow={1} flexShrink={1} minHeight={1} overflow="hidden" justifyContent="flex-end">
+    <Box flexDirection="column" flexShrink={0}>{children}</Box><Box height={OPENING.openingRows} flexShrink={1} /></Box>;
 }
 
 /** A decision that holds the keyboard takes the bar's place (Claude Code style): the composer stays mounted, so its draft returns with it. */
@@ -103,12 +114,13 @@ const WHEEL_LINES = 3;
  * view, Ctrl+Home goes to the first line, Ctrl+End returns to the newest line and follows again (the Claude Code fullscreen keys). While
  * scrolled back the view stays put as lines arrive and the last row says how many lines are below. `active`: the composer owns the keyboard
  * (a focused window keeps its own PgUp/PgDn). `onClick`: a plain left click (press and release on the same cell) on a drawn line names that
- * line's block (alpha.59 L6: a click on a read group's row shows or hides its calls); a drag stays a selection.
+ * line's block (alpha.59 L6: a click on a read group's row shows or hides its calls); a drag stays a selection. `opening`: the banner block's
+ * key; the first lines after it fill the blank rows kept under it instead of pushing it up.
  */
-export function ChatViewport({ blocks, live, active, labels, onSearch, onClick }: { readonly blocks: SearchableBlocks; readonly live?: ReactNode; readonly active: boolean;
-  readonly labels: ChatViewportLabels; readonly onSearch?: (open: boolean) => void; readonly onClick?: (key: string) => void }) {
+export function ChatViewport({ blocks, live, active, labels, onSearch, onClick, opening }: { readonly blocks: SearchableBlocks; readonly live?: ReactNode; readonly active: boolean;
+  readonly labels: ChatViewportLabels; readonly onSearch?: (open: boolean) => void; readonly onClick?: (key: string) => void; readonly opening?: string }) {
   const palette = useWorklinePalette(), size = useTerminalSize();
-  const ref = useRef<DOMElement | null>(null), metrics = useBoxMetrics(ref), innerRef = useRef<DOMElement | null>(null), inner = useBoxMetrics(innerRef);
+  const ref = useRef<DOMElement | null>(null), metrics = useBoxMetrics(ref), keptRef = useRef<DOMElement | null>(null), keptBox = useBoxMetrics(keptRef), innerRef = useRef<DOMElement | null>(null), inner = useBoxMetrics(innerRef);
   const height = Math.max(1, metrics.height || Math.floor((size.rows || 24) / 2));
   const [anchor, setAnchorState] = useState<ViewportAnchor>(null);
   // Entries present when the person scrolled back: what arrived since is "new" for the jump-to-latest row (Claude Code: "N new messages").
@@ -179,11 +191,13 @@ export function ChatViewport({ blocks, live, active, labels, onSearch, onClick }
     else if (anchored.current && key.home) move((current, _from, view) => viewportStart(current, view));
   }, { isActive: active && owner.composing });
   const { lines, at, below } = viewportLines(blocks, anchor, height), fresh = anchor ? Math.max(0, blocks.keys.length - seen.current) : 0;
+  const banner = anchor ? 0 : at.filter(place => place.key === opening).length, kept = banner ? banner + OPENING.openingRows : 0;
   // Where the drawn lines are: the inner column is bottom-aligned (and clipped at the top while following), so its measured top is the offset.
-  drawn.current = { top: metrics.top + inner.top, at, lines };
+  drawn.current = { top: metrics.top + keptBox.top + inner.top, at, lines };
   const shown = selection && blocks.keys.includes(selection.anchor.key) && blocks.keys.includes(selection.focus.key) ? selection : null;
   return <Box ref={ref} flexDirection="column" flexGrow={1} flexShrink={1} minHeight={1} overflow="hidden" justifyContent="flex-end">
-    <Box ref={innerRef} flexDirection="column" flexShrink={0}>
+    {/* As tall as the lines or the kept rows, whichever is more, but never taller than the view: the layout itself gives the blank rows up first. */}
+    <Box ref={keptRef} flexDirection="row" flexShrink={1}><Box flexDirection="column" flexGrow={1} flexShrink={1} justifyContent="flex-end"><Box ref={innerRef} flexDirection="column" flexShrink={0}>
       {lines.map((line, index) => {
         const range = shown ? lineRange(blocks, shown.anchor, shown.focus, at[index]!.key, at[index]!.line) : null, text = line === '' ? ' ' : line;
         return <Text key={index} wrap="truncate">{range ? highlightCells(text, range.start, range.end, palette.selection) : text}</Text>;
@@ -191,7 +205,7 @@ export function ChatViewport({ blocks, live, active, labels, onSearch, onClick }
       {search && labels.search ? <Text {...palette.accent} wrap="truncate-end">{fillTemplate(labels.search, { query: search.query, state: search.none ? labels.searchNone ?? '' : '' })}</Text>
         : below === null ? live : <Text {...palette.accent} wrap="truncate-end">{fresh > 0 && labels.newMessages
         ? fillTemplate(labels.newMessages, { count: fresh }) : fillTemplate(labels.below, { count: below })}</Text>}
-    </Box>
+    </Box><Box flexGrow={1} flexShrink={1} /></Box><Box width={0} height={kept} flexShrink={0} /></Box>
   </Box>;
 }
 

@@ -6,7 +6,7 @@ import { DEFAULT_DELEGATED_CLASSES, executionRegistrySchema, type ExecutionRegis
 import { ModelConnectError, assertAuthorityWitness, configuredInvocationProfiles, modelInvocationProfileDigest, prepareSubscriptionConsent, type AuthorityWitness, type ConnectedAdapter } from '#engine/index.js';
 import { PROVIDER_CONNECT_REGISTRY, attestLocalInteractiveTerminal, headlessConnectionAdapter, headlessOwnedLoginDir, localPrincipalChannel, localPrincipalPeer,
   auditLogin, workerLogin, bindCapacityResource, headlessCapacityBinding, invocationCapacityResource, nativeCliAgent, openSqliteLedger, openSqliteLedgerReadOnly, readHeadlessSealedVersion,
-  prepareHeadlessConnection, readHeadlessLogins, readProviderConnectSeed, runHeadlessLogin, isNativeCodingTemplate, rebindNativeCodingTemplate, type HeadlessLoginResult,
+  headlessExecutable, nativeCliHeadless, prepareHeadlessConnection, readHeadlessLogins, readProviderConnectSeed, runHeadlessLogin, isNativeCodingTemplate, rebindNativeCodingTemplate, type HeadlessLoginResult,
   type ProviderConnectKind } from '#adapters/index.js';
 import { nativeCliHeadlessDefinitionSchema, nativeCliWorkerBindingSchema, type NativeCliHeadlessDefinition } from '#capabilities/index.js';
 import { configuredBubblewrap } from '#composition/core/model-invocation/index.js';
@@ -141,6 +141,13 @@ export async function headlessLoginDir(connection: string, options: ConfigLoadOp
   const planned = use === 'show' ? join(configuredHeadlessLoginRoot(options), nativeCliAgent(family)?.id ?? family) : null;
   const missing = planned !== null && await lstat(planned).then(() => false, (error: NodeJS.ErrnoException) => error.code === 'ENOENT');
   return { family, ...(kind.id === connection ? {} : { canonical: kind.id }), owned: missing ? planned! : await ownedLoginDir(family, options.env ?? process.env) };
+}
+/** The program `models login` would start for this connection, looked up as the sign-in does (no spawn): its name, and why it cannot be used now. */
+export async function headlessLoginProgram(connection: string, options: ConfigLoadOptions): Promise<Readonly<{ name: string; problem: Error | null }>> {
+  const family = PROVIDER_CONNECT_REGISTRY.kinds.find(item => item.id === connection)?.connect?.protocolFamily, entry = family ? nativeCliHeadless(family) : null;
+  if (!entry) throw ErrorRegistry.createError('MODEL_CONNECT_NOT_CONNECTABLE');
+  const problem = await headlessExecutable(entry, { env: (await globalConfigOptions(options)).env ?? process.env }).then(() => null, (error: unknown) => error as Error);
+  return { name: entry.command.executable, problem };
 }
 /** The doctor's Brain-login rows (no spawn, nothing created): s3c each connection says whether it uses the Brain's own login dir. */
 export async function readConfiguredHeadlessLogins(section: unknown, scopeId: string, options: ConfigLoadOptions = {}) {

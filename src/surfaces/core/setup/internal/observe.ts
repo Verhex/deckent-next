@@ -51,17 +51,19 @@ export async function observeCoreSetup(context: SetupCommandContext, root: strin
   const template = config && context.inspectPolicyTemplate ? await context.inspectPolicyTemplate(root, options) : null;
   const anchored = !template && policyFile && scopeId && context.inspectAnchoredPolicyTemplate ? await context.inspectAnchoredPolicyTemplate(root, scopeId, options) : null;
   const policy = pending ? 'pending' : template ? template.version < FIRST_RUN_POLICY_TEMPLATE_VERSION ? 'upgradable' : 'current' : anchored ?? (policyFile ? 'hand-built' : 'absent');
-  const realm = context.inspectShellRealm && !pending ? await context.inspectShellRealm(root, options).catch(() => null) : null;
-  const instructions = context.openProjectInstructions && context.projectInstructionsHeld === undefined && !pending ? await context.openProjectInstructions(root, options)
-    .then(port => port.preview([], projectSkeleton('en'))).catch(() => null) : null;
-  // I-S7: the first-job steps after setup, from configuration and the pool ledger only (never the registry preview: it starts a container).
-  const poolStatus = config && scopeId ? (await assessPoolReadiness(root, context.inspectPoolCapacity ? { inspectPoolCapacity: context.inspectPoolCapacity } : {}, options, config.admission, scopeId)).status : null;
+  // Independent reads run together; each keeps its own refusal handling.
+  const [realm, instructions, poolStatus, catalog, chat] = await Promise.all([
+    context.inspectShellRealm && !pending ? context.inspectShellRealm(root, options).catch(() => null) : null,
+    context.openProjectInstructions && context.projectInstructionsHeld === undefined && !pending ? context.openProjectInstructions(root, options)
+      .then(port => port.preview([], projectSkeleton('en'))).catch(() => null) : null,
+    // I-S7: the first-job steps after setup, from configuration and the pool ledger only (never the registry preview: it starts a container).
+    config && scopeId ? assessPoolReadiness(root, context.inspectPoolCapacity ? { inspectPoolCapacity: context.inspectPoolCapacity } : {}, options, config.admission, scopeId).then(pool => pool.status) : null,
+    scopeId ? context.inspectModelCatalog?.(root, { schemaVersion: 1, scopeId }, options).catch(() => null) : null,
+    scopeId ? context.describeTerminalChatPlan?.(root, options, scopeId).catch(() => null) : null]);
   const firstJob = { execution: !!config?.execution?.docker, registry: !!config?.admission?.registry, pool: poolProvisioned(poolStatus ?? ''),
     ...(poolStatus ? { poolMissing: poolStatus === 'missing' || poolStatus === 'unconfigured' } : {}) };
-  const catalog = scopeId && await context.inspectModelCatalog?.(root, { schemaVersion: 1, scopeId }, options).catch(() => null);
   const channels = catalog ? catalog.channels.filter(channel => channel.access === 'allowed') : [];
   const activeWorkerModels = catalog ? activeWorkerModelIds(catalog) : [];
-  const chat = scopeId && await context.describeTerminalChatPlan?.(root, options, scopeId).catch(() => null);
   const selection = chat ? chat.status === 'ready' && chat.reference ? `${chat.reference.providerId}/${chat.reference.modelId}` : null : undefined;
   const externalConnections = new Set(channels.filter(channel => channel.models.some(model => model.governedUse)).map(channel => channel.channelId));
   if (chat && chat.governedUse && chat.reference) externalConnections.add(chat.reference.providerId);

@@ -15,11 +15,11 @@ import type { LocalExecution, WorklinePanel } from './workline-panel.js';
 import { pinWorkerOrdinal, showWorkerNumbering, workerDisplayOrdinal, type WorkSurfaceLabels } from './workline-actions.js';
 
 export interface JobWindowLabels {
-  readonly locale: Locale; readonly completed: string; readonly deliveryCounts: string; readonly deliveryParts: Readonly<Record<'none' | 'patch' | 'awaiting' | 'unknown', string>>; readonly deliveryNext: string; readonly deliveryCard: string; readonly deliveryPermit?: string; readonly deliveryUnknown: string; readonly detailsUnavailable: string; readonly acceptanceEvidence: string; readonly trackingFull: string;
+  readonly locale: Locale; readonly unnamed: string; readonly countParts: Readonly<Record<'accepted' | 'rejected' | 'failed' | 'cancelled', string>>; readonly deliveryCounts: string; readonly deliveryParts: Readonly<Record<'none' | 'patch' | 'awaiting' | 'unknown', string>>; readonly deliveryNext: string; readonly deliveryCard: string; readonly deliveryPermit?: string; readonly deliveryUnknown: string; readonly detailsUnavailable: string; readonly acceptanceEvidence: string; readonly trackingFull: string;
   readonly hints: string; readonly watchStatus: string; readonly push: string; readonly poll: string;
   readonly cancelPickerTitle: string; readonly system: string; readonly runTitle: string; readonly runFallback: string; readonly transcriptTitle: string;
   readonly state: string; readonly tasks: string; readonly attempts: string; readonly delivery: string; readonly unknown: string;
-  readonly clearSession: string; readonly clearDetail: string; readonly kept: string; readonly closed: string;
+  readonly clearSession: string; readonly clearDetail: string; readonly kept: string;
   /** I-5: the opening line when work is running or unverifiable: `{runs}`, `{workers}`, `{unknown}`. */
   readonly opening: string;
   readonly runStates: Readonly<Record<string, string>>;
@@ -154,17 +154,17 @@ export async function pickRun(panel: WorklinePanel, execution: LocalExecution, l
   if (choice === null || execution.signal.aborted) return null;
   // Refresh revision and cancellation eligibility after the choice; the service remains the authority at mutation time.
   const chosen = ids[Number(choice)]!, selected = await (ledger.inspectRunObservation ?? ledger.inspectRun)(chosen).catch((error: unknown) => { throw runReadError(error, chosen); });
-  return selected && (!cancellable || (selected.state?.kind !== 'terminal' && !selected.cancellationRequested)) ? selected : null;
+  return selected ?? null; // a Run that ended meanwhile is still returned: `/cancel` says so instead of closing in silence
 }
 
 type JobWindowCommand = 'workers' | 'runs' | 'run' | 'transcript';
-type JobWindowOpen = (command: JobWindowCommand, panel: WorklinePanel, execution: LocalExecution, ledger: WorklineLedgerPorts, work: WorkSurfaceLabels, onSeen?: (runId?: string) => void) => Promise<string>;
+type JobWindowOpen = (command: JobWindowCommand, panel: WorklinePanel, execution: LocalExecution, ledger: WorklineLedgerPorts, work: WorkSurfaceLabels, onSeen?: (runId?: string) => void) => Promise<void>;
 const readWorkers = (panel: WorklinePanel, execution: LocalExecution, ledger: WorklineLedgerPorts, work: WorkSurfaceLabels, title: string, idPrefix: string) =>
   readBehind(panel, execution, { kind: 'job-window', title, lines: [{ spans: [span(t('tui.panel.loading', {}, work.jobs!.locale), { role: 'muted' })] }], loading: true }, ledgerEntriesForWorkers(ledger, idPrefix));
 const listWindow: JobWindowOpen = async (command, panel, execution, ledger, work, onSeen) => {
   const title = command === 'workers' ? work.panel.title : work.live!.runsTitle;
   const observed = command === 'workers' ? await readWorkers(panel, execution, ledger, work, title, 'list') : { value: [] };
-  if (!observed) return fillTemplate(work.jobs!.closed, { title });
+  if (!observed) return;
   const workers = observed.value.filter((row): row is WorkLedgerWorkerEntry => row.kind === 'worker');
   const runs = command === 'runs' ? [...await ledger.listRunIds?.() ?? []] : [];
   const lines = command === 'workers' ? liveWindowLines('workers', { workers, runs: [] }, { live: work.live!, panel: work.panel, workerLine: work.workerLine }, Number.POSITIVE_INFINITY)
@@ -173,20 +173,18 @@ const listWindow: JobWindowOpen = async (command, panel, execution, ledger, work
   if (runs.length && !execution.signal.aborted) await openRunRows(panel, execution, ledger, work, runs, feed => ({ kind: 'job-window', title, lines: [], feed }), ['close']);
   else await panel.pick(execution, { kind: 'job-window', title, lines }, ['close']);
   if (command === 'runs') onSeen?.();
-  return `${title}: ${command === 'workers' ? workers.length : runs.length}`;
 };
 const runWindow: JobWindowOpen = async (_command, panel, execution, ledger, work, onSeen) => {
   const labels = work.jobs!, run = await pickRun(panel, execution, ledger, work);
   if (run && !execution.signal.aborted) { await panel.pick(execution, { kind: 'job-window', title: runTitle(run, labels), lines: [...runDetailLines(run, work, await queueRowSummaries(run, ledger.queueSummaryLines)), ...await workerApprovalWaitLines(ledger, run.runId, work)] }, ['close']); onSeen?.(run.runId); }
-  return run ? `${labels.runTitle}: ${runTitle(run, labels)} [${runStateText(run, labels)}]` : fillTemplate(labels.closed, { title: labels.runTitle });
 };
 const transcriptWindow: JobWindowOpen = async (_command, panel, execution, ledger, work) => {
   const labels = work.jobs!, observed = await readWorkers(panel, execution, ledger, work, labels.transcriptTitle, 'transcript');
-  if (!observed) return fillTemplate(labels.closed, { title: labels.transcriptTitle });
+  if (!observed) return;
   const workers = observed.value.filter((row): row is WorkLedgerWorkerEntry => row.kind === 'worker' && Boolean(row.attempt));
   if (!workers.length || execution.signal.aborted) {
     await panel.pick(execution, { kind: 'job-window', title: labels.transcriptTitle, lines: [{ spans: [span(work.live!.empty, { role: 'muted' })] }] }, ['close']);
-    return fillTemplate(labels.closed, { title: labels.transcriptTitle });
+    return;
   }
   const ordinals = workers.map(worker => workerDisplayOrdinal(ledger, worker.attempt!, worker.ordinal));
   const ordinalPrefix = work.workerLine.ordinal.split('{n}', 1)[0]!;
@@ -208,7 +206,7 @@ const transcriptWindow: JobWindowOpen = async (_command, panel, execution, ledge
       } };
     },
   }, workers.map((_, index) => String(index)));
-  if (choice === null || execution.signal.aborted) return fillTemplate(labels.closed, { title: labels.transcriptTitle });
+  if (choice === null || execution.signal.aborted) return;
   const index = Number(choice), worker = workers[index]!, text = await ledger.inspectTranscript!(worker.attempt!);
   const ordinal = safeOrdinal(index);
   const ref = ordinal ?? worker.attempt!.attemptId;
@@ -233,11 +231,10 @@ const transcriptWindow: JobWindowOpen = async (_command, panel, execution, ledge
   };
   await panel.pick(execution, { kind: 'job-window', title: labels.transcriptTitle, lines: [heading,
     ...text.split(/\r?\n/u).map(line => ({ spans: [span(line)], exact: true }))] }, ['close']);
-  return `${labels.transcriptTitle}: ${fillTemplate(work.workerLine.ordinal, { n: ref })}`;
 };
 /** `onSeen`: the person opened a Run window (its id) or the Run list (no id); the session's active-work strip drops finished Runs then. */
 export const runJobWindow = (command: JobWindowCommand, panel: WorklinePanel, execution: LocalExecution, ledger: WorklineLedgerPorts, work: WorkSurfaceLabels,
-  onSeen?: (runId?: string) => void): Promise<string> => ({ workers: listWindow, runs: listWindow, run: runWindow, transcript: transcriptWindow })[command](command, panel, execution, ledger, work, onSeen);
+  onSeen?: (runId?: string) => void): Promise<void> => ({ workers: listWindow, runs: listWindow, run: runWindow, transcript: transcriptWindow })[command](command, panel, execution, ledger, work, onSeen);
 
 /** Read the same bounded pending-card projection; the run window never manufactures a worker phase or extends its TTL. */
 export async function workerApprovalWaitLines(ledger: WorklineLedgerPorts, runId: string, work: WorkSurfaceLabels): Promise<WindowLine[]> {

@@ -5,7 +5,7 @@ import { createElement, Fragment, useState, type ReactElement } from 'react';
 import { Box, render, Text, useInput } from 'ink';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { resolveWorklinePalette, WorklinePaletteProvider } from '#surfaces/core/terminal-kit-ink/index.js';
-import { cells, resolveRenderGlyphs, span, HumanTextContext, RenderGlyphsContext } from '#surfaces/core/terminal-render-ink/index.js';
+import { cells, plainText, resolveRenderGlyphs, span, HumanTextContext, RenderGlyphsContext } from '#surfaces/core/terminal-render-ink/index.js';
 import { createWindowDrawing, DecisionArmContext, WindowDrawingContext, CardCopyContext, DECISION_ARM_DEFAULT, DECISION_REPEAT_MS, DecisionArmLabelsContext, QuestionRows, questionGuard, cardCopyText, Window, WindowStackProvider, WINDOW_PRIORITY, layoutWindowLines, scrollBy, topWindowLayer, useFocusOwner, type WindowLine } from '#surfaces/core/terminal-window/index.js';
 
 import { ArrowPicker, ListPicker } from '#surfaces/core/terminal-picker/index.js';
@@ -300,6 +300,19 @@ describe('terminal window frame', () => {
 });
 
 describe('window layout and scroll model', () => {
+  it('a wrapped row never passes the cell limit and never loses a character, whatever the width and the text', () => {
+    const wrap = (text: string, width: number) => layoutWindowLines([{ spans: [span(text)], exact: true }], width).map(row => plainText(row));
+    const wide = ` ${'a'.repeat(75)}界b`;
+    expect(wrap(wide, 76).map(row => cells(row)).every(size => size <= 76)).toBe(true); expect(wrap(wide, 76).join('')).toBe(wide);
+    let seed = 377; const next = (below: number) => { seed = (Math.imul(seed, 1_103_515_245) + 12_345) >>> 0; return (seed >>> 8) % below; };
+    const parts = [' ', ' ', '  ', 'a', 'kart', 'ş', '界', '한글', '👩‍💻', 'e\u0301', '-', 'x'.repeat(9)];
+    for (let run = 0; run < 3000; run++) {
+      const width = 2 + next(40), text = Array.from({ length: 1 + next(30) }, () => parts[next(parts.length)]!).join(''), rows = wrap(text, width);
+      expect(rows.join(''), `${run}: ${JSON.stringify(text)} @${width}`).toBe(text);
+      for (const row of rows) expect(cells(row), `${run}: ${JSON.stringify(row)} @${width}`).toBeLessThanOrEqual(width);
+    }
+  });
+
   it('labelled rows share one value column on a wide terminal', () => {
     const rows = layoutWindowLines([{ label: [span('What:')], spans: [span('run a shell command')] }, { label: [span('Expires:')], spans: [span('4:32')] }], 80)
       .map(row => row.map(part => part.text).join(''));

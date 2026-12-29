@@ -85,6 +85,8 @@ export interface ComposerContext {
   readonly editor?: boolean;
   /** Owner S5: a running turn takes an added line now; without it Ctrl+Enter sends and Alt+Enter is a new line. */
   readonly steer?: boolean;
+  /** The last first line of the open keyboard help when it is longer than its rows: Up/Down scroll it instead of closing it. */
+  readonly shortcutsLast?: number;
 }
 
 export interface ComposerStep {
@@ -306,9 +308,12 @@ export function reduceComposer(state: ComposerState, key: ComposerKey, context: 
     : reduceComposer(state, key.via === 'ctrl' ? { type: 'submit' } : { type: 'newline' }, context);
   if (state.search) return searchKey(state, key);
   if (state.shortcuts) {
-    state = { ...state, shortcuts: false };
+    if (key.type === 'move' && (key.to === 'up' || key.to === 'down') && context.shortcutsLast) {
+      return step({ ...state, selected: Math.max(0, Math.min(context.shortcutsLast, state.selected + (key.to === 'up' ? -1 : 1))) });
+    }
+    state = { ...state, shortcuts: false, selected: 0 };
     if (key.type === 'escape' || (key.type === 'text' && key.text === '?')) return step(state);
-  } else if (key.type === 'text' && key.text === '?' && !state.text) return step({ ...state, shortcuts: true });
+  } else if (key.type === 'text' && key.text === '?' && !state.text) return step({ ...state, shortcuts: true, selected: 0 });
   const menu = composerMenu(state, context.commands);
   // While walking history, Up/Down keep walking even when a recalled `/command` opens the popup.
   const walking = state.browsing !== null && key.type === 'move' && (key.to === 'up' || key.to === 'down');

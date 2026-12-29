@@ -10,7 +10,8 @@ import type { LedgerRow } from '#surfaces/core/terminal-ledger/index.js';
  * render of the live view: a row the viewport asks for is a one-line placeholder in that render and is laid out right after it, outside
  * React's call stack, and the view renders again. `banner`: the opening frame as the first block (until `/clear`). `variantOf` (alpha.59 L6): how a row
  * shows now (a read group collapsed or expanded by a click), part of its cache key so a click lays out that row alone; `exit` asks for the form
- * written to the main screen when the view closes (every read group open, so its calls reach the scrollback without a click).
+ * written to the main screen when the view closes (every read group open, so its calls reach the scrollback without a click). `bannerLines`: the
+ * banner already on the screen (the launch shell's), shown only until this view laid its own out, so the hand-over never blanks it.
  */
 type TranscriptRender = (row: LedgerRow, exit?: boolean) => ReactElement;
 type TranscriptVariant = (row: LedgerRow, exit?: boolean) => string;
@@ -18,20 +19,22 @@ type TranscriptBlocks = SearchableBlocks & Readonly<{ text: () => string }>;
 
 type Laid = Readonly<{ columns: number; style: unknown; variant: string; lines: readonly string[] }>;
 const NO_VARIANT: TranscriptVariant = () => '';
-const BANNER_KEY = 'banner', BANNER_SEQ = -1, PLACEHOLDER: readonly string[] = Object.freeze(['']);
+/** The opening banner's block key. */
+export const BANNER_KEY = 'banner';
+const BANNER_SEQ = -1, PLACEHOLDER: readonly string[] = Object.freeze(['']);
 /** Rows laid out between two renders: keys stay responsive while a long history is laid out at a new width. */
 const LAYOUT_BATCH_ROWS = 64;
 
-function splitRendered(text: string): readonly string[] {
+export function splitRendered(text: string): readonly string[] {
   const lines = text.split('\n');
   while (lines.length > 1 && lines.at(-1) === '') lines.pop();
   return Object.freeze(lines);
 }
 
 export function useTranscriptBlocks(rows: readonly LedgerRow[], columns: number, render: TranscriptRender, banner: ((columns: number) => string) | null, styleKey: unknown,
-  variantOf: TranscriptVariant = NO_VARIANT): TranscriptBlocks {
+  variantOf: TranscriptVariant = NO_VARIANT, bannerLines: readonly string[] = PLACEHOLDER): TranscriptBlocks {
   const cache = useRef(new Map<number, Laid>()), wanted = useRef(new Map<number, Readonly<{ columns: number; style: unknown; variant: string; draw: () => string }>>());
-  const previousBanner = useRef(banner);
+  const previousBanner = useRef(banner), handedBanner = useRef(bannerLines);
   const renderRef = useRef(render); renderRef.current = render;
   const [version, setVersion] = useState(0);
   const mounted = useRef(true), scheduled = useRef(false);
@@ -44,13 +47,16 @@ export function useTranscriptBlocks(rows: readonly LedgerRow[], columns: number,
       scheduled.current = false;
       const batch = [...wanted.current].slice(0, LAYOUT_BATCH_ROWS); wanted.current.clear();
       if (!mounted.current) return;
-      for (const [seq, { columns: width, style, variant, draw }] of batch) cache.current.set(seq, { columns: width, style, variant, lines: splitRendered(draw()) });
+      for (const [seq, { columns: width, style, variant, draw }] of batch) {
+        cache.current.set(seq, { columns: width, style, variant, lines: splitRendered(draw()) });
+        if (seq === BANNER_SEQ) handedBanner.current = PLACEHOLDER;
+      }
       setVersion(value => value + 1);
     });
   };
   const blocks = useMemo(() => {
     // A height-only resize can change the banner while cached conversation rows stay valid.
-    if (previousBanner.current !== banner) { cache.current.delete(BANNER_SEQ); previousBanner.current = banner; }
+    if (previousBanner.current !== banner) { cache.current.delete(BANNER_SEQ); previousBanner.current = banner; handedBanner.current = PLACEHOLDER; }
     const first = rows[0]?.seq ?? Number.MAX_SAFE_INTEGER;
     for (const seq of cache.current.keys()) if (seq < first && seq !== BANNER_SEQ) cache.current.delete(seq);
     const width = Math.max(1, columns), offset = banner ? 1 : 0;
@@ -67,7 +73,7 @@ export function useTranscriptBlocks(rows: readonly LedgerRow[], columns: number,
       const hit = fresh(item.seq, item.variant);
       if (hit) return hit;
       wanted.current.set(item.seq, { columns: width, style: styleKey, variant: item.variant, draw: item.draw }); request();
-      return PLACEHOLDER;
+      return item.seq === BANNER_SEQ ? handedBanner.current : PLACEHOLDER;
     };
     // After the view closed (outside any render): a row laid out at an earlier width is reused as it is (laying out ~2000 rows again costs
     // seconds at exit); only a row never laid out is drawn now.

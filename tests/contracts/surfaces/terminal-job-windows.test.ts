@@ -53,7 +53,8 @@ const open = async (command: string, ledger = ports(), locale: 'en' | 'tr' = 'en
   await settle(30); view.stdin.write(`${command}\r`); return view;
 };
 const choose = async (view: ReturnType<typeof mountWorkline>) => { await settle(40); view.stdin.write('\r'); };
-const close = async (view: ReturnType<typeof mountWorkline>) => { await settle(40); view.stdin.write(ESC); await until(() => captured.entries.length > 0, 'summary'); };
+/** Esc closes the window and the composer's own rows end the frame again; a window that was only closed leaves no line. */
+const close = async (view: ReturnType<typeof mountWorkline>) => { const said = captured.entries.length; await settle(40); view.stdin.write(ESC); await until(() => (view.stdout.frame.match(/╭/gu) ?? []).length === 1, 'the window closes'); await settle(40); expect(captured.entries).toHaveLength(said); };
 async function snapshot(name: string, view: ReturnType<typeof mountWorkline>) {
   await writeFile(join(renderDir, `${name}.txt`), view.stdout.frame);
   const captureRoot = process.env['SW2_CAPTURE_DIR'];
@@ -158,7 +159,7 @@ async function checkClippedTranscriptPickerHeightAndRefusal() {
 
   const refused = await open('/transcript', ports({ inspectTranscript: async () => { throw new Error('POLICY_DENIED'); } }));
   await until(() => refused.stdout.frame.includes('> Task 1'), 'picker'); await choose(refused);
-  await until(() => refused.stdout.frame.includes('ERR:POLICY_DENIED'), 'refusal window'); expect(captured.entries).toEqual([]); await close(refused); onlySummary();
+  await until(() => refused.stdout.frame.includes('ERR:POLICY_DENIED'), 'refusal window'); expect(captured.entries).toEqual([]); await settle(40); refused.stdin.write(ESC); await until(() => captured.entries.length > 0, 'the refusal stays said'); onlySummary();
 }
 
 async function checkTranscriptNumber(presentation: 'resize-hidden' | 'editor' | 'accessible' | 'both digits' | 'first digit' | 'last digit') {
@@ -240,7 +241,7 @@ async function checkListedTranscriptPicker({ view, inspect, first, observe }: Aw
   const replacement = { ...first, identity: { ...first.identity!, attemptId: '6b0c9811-1b2c-4d3e-8f90-a1b2c3d4e5f6', generation: 3 } };
   const windowFocused = () => view.stdout.frame.includes('WINDOW FOCUS');
   const composerReady = () => !windowFocused() && view.stdout.frame.includes('READY');
-  const summaryCount = captured.entries.length;
+  const said = captured.entries.length;
   inspect.mockClear();
 
   // A fresh /workers list supplies the numbering for the rest of this Workline session.
@@ -249,7 +250,7 @@ async function checkListedTranscriptPicker({ view, inspect, first, observe }: Aw
   view.stdin.write('/workers\r');
   await until(() => view.stdout.frame.includes('Task 2') && windowFocused(), 'listed worker 2 with window focus');
   view.stdin.write(ESC);
-  await until(() => captured.entries.length === summaryCount + 1 && composerReady(), 'workers summary and composer ready');
+  await until(() => composerReady(), 'composer ready after the workers list');
 
   observe(second, first);
   view.stdin.write('/transcript\r');
@@ -258,8 +259,7 @@ async function checkListedTranscriptPicker({ view, inspect, first, observe }: Aw
   await until(() => view.stdout.frame.includes('TRANSCRIPT 0') && windowFocused(), 'worker 2 output with window focus');
   expect(view.stdout.frame).toContain('Transcript · worker 2 · task task-id · attempt 5b0c9811');
   view.stdin.write(ESC);
-  await until(() => captured.entries.length === summaryCount + 2 && composerReady(), 'worker 2 summary and composer ready');
-  expect(captured.entries.at(-1)).toMatchObject({ text: 'Transcript: Task 2' });
+  await until(() => composerReady(), 'composer ready after the worker 2 transcript');
 
   observe(replacement, first);
   view.stdin.write('/transcript\r');
@@ -269,8 +269,8 @@ async function checkListedTranscriptPicker({ view, inspect, first, observe }: Aw
   expect(view.stdout.frame).toContain(`Transcript · worker ${replacement.identity.attemptId}`);
   expect(inspect.mock.calls).toEqual([[second.identity], [replacement.identity]]);
   view.stdin.write(ESC);
-  await until(() => captured.entries.length === summaryCount + 3, 'replacement summary');
-  expect(captured.entries.at(-1)).toMatchObject({ text: expect.stringContaining(replacement.identity.attemptId) });
+  await until(() => composerReady(), 'composer ready after the replacement transcript');
+  expect(captured.entries).toHaveLength(said); // closing the windows wrote nothing
 
   const tr = workSurfaceLabels('tr');
   expect(fillTemplate(tr.transcriptHeader, { n: 2, task: 'task-id', attempt: '5b0c9811' }))
@@ -312,12 +312,12 @@ describe('SW-2 job windows', () => {
     view.stdin.write('\r'); await tick(20);
     await ready(() => view.stdout.frame.includes(EN.jobs!.delivery));
   });
-  it.each(['/workers', '/runs'] as const)('%s opens a list, never appends cards, and closes with one labelled line', async command => {
+  it.each(['/workers', '/runs'] as const)('%s opens a list, never appends cards, and closes without a line', async command => {
     const view = await open(command);
     await until(() => view.stdout.frame.includes(command === '/workers' ? 'Task 1' : 'Fix checkout'), 'list');
     expect(captured.entries).toEqual([]); expect(view.stdout.frame).not.toContain('Info:');
     await snapshot(command.slice(1), view);
-    await close(view); onlySummary(); await snapshot(`${command.slice(1)}-summary`, view); expect(view.stdout.frame).toContain('◆ deckent ·'); expect(view.stdout.frame).not.toContain('rows 1');
+    await close(view); await snapshot(`${command.slice(1)}-summary`, view); expect(view.stdout.frame).not.toContain('rows 1');
   });
   it.each(['/workers', '/transcript'] as const)('%s draws its window before the workers are read; Esc leaves it and the late answer opens nothing', async command => {
     const base = ports(), gate = Promise.withResolvers<void>();
@@ -344,7 +344,7 @@ describe('SW-2 job windows', () => {
     const reason = lines.flatMap(line => line.spans.map(span => span.text)).join(' ');
     for (const text of ['newer', '1.0.0', '2.0.0', locale === 'en' ? 'Update the CLI' : 'CLI’ı güncelleyip']) expect(reason).toContain(text);
     expect(detail.filter(text => text.includes('Fix checkout'))).toHaveLength(1); expect(detail).toContain(locale === 'en' ? 'Task 1' : 'Görev 1');
-    await close(view); onlySummary();
+    await close(view);
   });
   it.each(['en', 'tr'] as const)('%s: /run shows the summary of a queue row read through the ledger port, and its not-available state when the read fails', async locale => {
     const subject = { scopeId: 'scope-a', runId, layoutRevision: 'layout', taskId: 'task-id', attemptId, generation: 1 };
@@ -360,7 +360,7 @@ describe('SW-2 job windows', () => {
     const read = vi.fn(async () => [ticketSummaryBlock(summary, undefined, locale)]), shown = await open('/run', ports({ inspectRun: async () => queued, queueSummaryLines: read }), locale);
     await until(() => shown.stdout.frame.includes('> Fix checkout'), 'run picker'); await choose(shown);
     await until(() => shown.stdout.frame.includes('Queue row headline'), 'queue row summary'); expect(read).toHaveBeenCalledTimes(1); await snapshot(`run-queue-summary-${locale}`, shown);
-    await close(shown); onlySummary();
+    await close(shown);
     captured.entries = []; captured.seen = new WeakSet();
     const failing = await open('/run', ports({ inspectRun: async () => queued, queueSummaryLines: async () => { throw new Error('unreadable'); } }), locale);
     await until(() => failing.stdout.frame.includes('> Fix checkout'), 'run picker'); await choose(failing);
@@ -372,7 +372,7 @@ describe('SW-2 job windows', () => {
     await until(() => view.stdout.frame.includes('TRANSCRIPT 0'), 'transcript'); await snapshot('transcript', view); expect(view.stdout.frame).not.toContain('TRANSCRIPT 89');
     expect(view.stdout.frame).toContain(`Transcript · worker ${attemptId}`);
     await settle(40); view.stdin.write('\u001B[F'); await until(() => view.stdout.frame.includes('TRANSCRIPT 89'), 'last page');
-    expect(inspect.mock.calls.at(-1)![0].attemptId).toBe(attemptId); expect(captured.entries).toEqual([]); await close(view); onlySummary();
+    expect(inspect.mock.calls.at(-1)![0].attemptId).toBe(attemptId); expect(captured.entries).toEqual([]); await close(view);
     await checkListedTranscriptPicker(picker);
     for (const presentation of ['both digits', 'first digit', 'last digit'] as const) await checkTranscriptNumber(presentation);
   });
@@ -389,7 +389,8 @@ describe('SW-2 job windows', () => {
     const inspect = vi.fn().mockResolvedValueOnce(run).mockResolvedValue({ ...run, state: { kind: 'terminal', outcome: 'completed' } }), cancel = vi.fn();
     const view = await open('/cancel', ports({ inspectRun: inspect, cancelRun: cancel }));
     await until(() => view.stdout.frame.includes('> Fix checkout'), 'picker'); await choose(view);
-    await until(() => captured.entries.length > 0, 'closed'); expect(cancel).not.toHaveBeenCalled(); onlySummary();
+    await until(() => captured.entries.length > 0, 'the reason'); expect(cancel).not.toHaveBeenCalled(); onlySummary();
+    expect(captured.entries[0]).toMatchObject({ text: 'Fix checkout has already finished; there is nothing to cancel.' });
     // R9m: `x` in /tasks on a finished Run says it already finished, never "Run details closed".
     const tasks = await open('/tasks', ports({ inspectRun: async () => ({ ...run, state: { kind: 'terminal', outcome: 'failed' } }) as RunView, cancelRun: cancel }));
     await until(() => tasks.stdout.frame.includes('Task 1'), 'task rows'); await settle(40); tasks.stdin.write('x');
@@ -414,15 +415,15 @@ describe('SW-2 job windows', () => {
     const decide = vi.fn(), inspect = vi.fn(), view = await open(command, ports({ decideApproval: decide, inspectTranscript: inspect }), 'en', 60, true);
     await until(() => view.stdout.frame.includes(TYPED_ARGUMENT_NOTE), 'window with the note'); expect(captured.entries).toEqual([]);
     expect(view.stdout.frame).not.toContain('ARG-TYPED'); expect(decide).not.toHaveBeenCalled(); expect(inspect).not.toHaveBeenCalled();
-    await close(view); onlySummary(); await settle(40);
+    await close(view); await settle(40);
     expect(view.stdout.frame).not.toContain(TYPED_ARGUMENT_NOTE);
   });
-  it('/tasks keeps started/delivery words inside the window and leaves one summary when closed (Esc)', async () => {
+  it('/tasks keeps started/delivery words inside the window and leaves no line when closed (Esc)', async () => {
     const view = await open('/tasks');
     await until(() => view.stdout.frame.includes('Watching · polling'), 'window status'); await snapshot('tasks', view);
-    expect(captured.entries).toEqual([]); await close(view); onlySummary();
+    expect(captured.entries).toEqual([]); await close(view);
   });
-  it('monitor rereads on a Run publication and uses one close summary without printing its body', async () => {
+  it('monitor rereads on a Run publication and closes without printing its body', async () => {
     const surface = await loadMonitorSurface(), published = Promise.withResolvers<void>();
     const pending = { ...fullSnapshot.installs[0]!.runs[0]!, runId, state: 'accepted' as const, blocker: null, delivery: null, deliveryOutlook: 'awaiting-delivery' as const };
     let current = pending as typeof fullSnapshot.installs[number]['runs'][number];
@@ -442,7 +443,7 @@ describe('SW-2 job windows', () => {
     await until(() => view.stdout.frame.includes('delivered'), 'delivery in the same Monitor Summary before the read timer');
     expect(view.stdout.frame).not.toContain('awaiting delivery');
     await snapshot('monitor', view);
-    expect(captured.entries).toEqual([]); await close(view); onlySummary(); expect(view.stdout.frame).not.toContain('delivered');
+    expect(captured.entries).toEqual([]); await close(view); expect(view.stdout.frame).not.toContain('delivered');
   });
   it('the opening snapshot leaves one system line for running work (I-5), never cards, and the window shows the rows', async () => {
     const report = await ports().listWorkers(), source = report.sources[0]!, worker = source.workers[0]!;
@@ -459,8 +460,7 @@ describe('SW-2 job windows', () => {
     expect(openingWorkText([], 0, EN.jobs!, 1)).toBe('Work: 0 unfinished runs, 0 active workers, 1 workers unknown · /runs /workers');
     expect(openingWorkText([], 0, workSurfaceLabels('tr').jobs!, 1)).toBe('İş durumu: 0 bitmemiş iş, 0 etkin işçi, 1 durumu bilinmeyen işçi · /runs /workers');
     expect(openingWorkText([], 0, EN.jobs!, 0)).toBeNull();
-    view.stdin.write(ESC); await until(() => captured.entries.length === 2, 'close summary');
-    expect(captured.entries.every(entry => entry.kind === 'notice' && entry.id === 'system-summary')).toBe(true);
+    await close(view);
   });
   it('the opening line counts only running, created and paused processes as active workers', async () => {
     const report = await ports().listWorkers(), source = report.sources[0]!, worker = source.workers[0]!;
@@ -543,5 +543,5 @@ it.each(['/run', '/runs'] as const)('%s: Esc while its first Runs are read ends 
 it('a Runs window whose read fails ends with that error, not with rows that never fill in', async () => {
   const view = await open('/run', ports({ inspectRun: async () => { throw Object.assign(new Error('x'), { code: 'LOCAL_RUNTIME_UNAVAILABLE' }); } }));
   await until(() => view.stdout.frame.includes('/run'), 'error window');
-  expect(view.stdout.frame).not.toContain('Loading…'); await close(view); onlySummary();
+  expect(view.stdout.frame).not.toContain('Loading…'); await settle(40); view.stdin.write(ESC); await until(() => captured.entries.length > 0, 'the error stays said'); onlySummary();
 });

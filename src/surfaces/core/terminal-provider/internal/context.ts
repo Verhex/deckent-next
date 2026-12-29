@@ -48,6 +48,8 @@ export interface ProviderConnectHost {
   isolationRefusal?(options: ConfigLoadOptions): Promise<Error | null>;
   /** PV 3: after the person check, the Brain's own login dir of a CLI subscription. */
   loginDir?(connection: string, options: ConfigLoadOptions): Promise<Readonly<{ owned: string }>>;
+  /** The CLI program that sign-in would start: its name, and the typed reason when it cannot be found now (null: found). Nothing is started. */
+  loginProgram?(connection: string, options: ConfigLoadOptions): Promise<Readonly<{ name: string; problem: Error | null }>>;
   /** PV 3: the CLI's own sign-in (`models login`, inherited stdio); the caller hands the terminal over around it. */
   loginMethods?(connection: string): readonly NativeAgentLoginMethod[];
   login?(command: Readonly<{ connection: string; configDir?: string; loginMethod?: NativeAgentLoginMethod }>, options: ConfigLoadOptions): Promise<import('#surfaces/core/cli-models/index.js').HeadlessLoginView | null>;
@@ -103,7 +105,7 @@ export interface ProviderSubscriptionPort {
     | 'consentNow' | 'consentConfirm' | 'configPolicy' | 'onlyYou' | 'youAnd' | 'system' | 'ai' | 'aiShared' | 'mcp' | 'mcpBlocked' | 'question' | 'questionKeys', string>> & Readonly<{ revokeCompatible: string; aiSharedPartial: string; methodTitle?: string; methodHint?: string }>;
   refusal(kind: string, usable: readonly string[]): Readonly<{ title: string; lines: readonly PanelLine[] }>;
   /** The person check, then what the sign-in will do and its shell twin; the Brain's own dir (null: refused, with its typed reason). */
-  prepare(kind: string, existing?: boolean): Promise<Readonly<{ owned: string; lines: readonly PanelLine[] }> | Readonly<{ owned: null; title: string; lines: readonly PanelLine[] }>>;
+  prepare(kind: string, existing?: boolean): Promise<Readonly<{ owned: string; lines: readonly PanelLine[] }> | Readonly<{ owned: null; title: string; lines: readonly PanelLine[]; retry?: true }>>;
   /** The CLI's own sign-in (null dir: the Brain's own); `refused`: nothing started (person check, isolation, a missing CLI). */
   login(kind: string, configDir: string | null, method?: NativeAgentLoginMethod): Promise<Readonly<{ signedIn: boolean; refused: boolean; title: string; lines: readonly PanelLine[] }>>;
   /** The governed connect; `delegate` absent keeps the earlier choice. `delegate` in the outcome: who may use the login now. */

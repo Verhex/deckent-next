@@ -11,6 +11,8 @@ import { pinSessionModel, referenceId } from './session-pin.js';
 const SESSION = 'session', DEFAULT = 'default', CONNECT = ':connect', BUDGET = ':budget', CACHE = ':cache', PROTOCOL = ':protocol', WORKSPACE = ':workspace', FRESH = 'fresh', FRESH_DEFAULT = 'fresh-default';
 /** Body: the focused model's exact reference and, for a locked one, the command that fixes it (both dimmed). */
 const BODY_ROWS = 2;
+/** Characters of a provider id that tell two providers of one name apart. */
+const ID_TAIL = 8;
 const keyOf = referenceId;
 const same = (left: ModelPanelReference | null, right: ModelPanelReference) => left !== null && keyOf(left) === keyOf(right);
 
@@ -24,13 +26,16 @@ export function modelPanelTree(view: ModelPanelView, pinned: ModelPanelReference
     const marks = [...(same(pinned, choice.reference) ? [labels.pinnedMark] : []), ...(choice.configured ? [labels.configuredMark] : []), ...(choice.brain && labels.brainMark ? [labels.brainMark] : [])];
     const provider = choice.providerLabel ?? choice.group, label = `${choice.label} (${provider})`;
     const fixes = (choice.fixes ?? []).map(fix => ({ id: `:fix:${fix.id}:${keyOf(choice.reference)}`, label: fix.label, unscoped: true }));
-    return { ...(fixes.length ? { children: [...(choice.blocked ? [] : [{ id: keyOf(choice.reference), label: labels.chatChoice ?? label }]), ...fixes] } : {}), id: keyOf(choice.reference), label: marks.length ? `${label} · ${marks.join(' · ')}` : label, identity: { model: choice.label, provider }, detail: choice.detail,
+    return { ...(fixes.length ? { children: [...(choice.blocked ? [] : [{ id: keyOf(choice.reference), label: labels.chatChoice ?? label }]), ...fixes] } : {}), id: keyOf(choice.reference), label: marks.length ? `${label} · ${marks.join(' · ')}` : label, identity: { model: choice.label, provider }, detail: choice.blocked === null ? choice.state ?? choice.detail : choice.detail,
       keywords: [choice.reference.modelId, choice.reference.providerId, choice.group], ...(choice.blocked && !fixes.length ? { blocked: { reason: choice.blocked } } : {}) };
   };
-  const groups = [...new Set(view.choices.map(choice => choice.group))];
+  const groups = [...new Set(view.choices.map(choice => choice.group))], names = groups.map(group => view.choices.find(choice => choice.group === group)!.providerLabel ?? group);
+  // A provider's row has its readable name (two of one name are told apart by the end of their id); its id and its models only find it.
+  const named = (at: number) => names.indexOf(names[at]!) === names.lastIndexOf(names[at]!) ? names[at]! : `${names[at]!} · …${groups[at]!.slice(-ID_TAIL)}`;
   const items: PickerNode[] = groups.length > 1
-    ? groups.map(group => { const children = view.choices.filter(choice => choice.group === group).map(node);
-      return { id: `group:${group}`, label: group, detail: String(children.length), childTitle: group, children }; })
+    ? groups.map((group, at) => { const children = view.choices.filter(choice => choice.group === group).map(node);
+      return { id: `group:${group}`, label: named(at), detail: fillTemplate(labels.groupCount, { count: children.length }), childTitle: named(at), children,
+        keywords: [group, ...children.flatMap(child => [child.label, ...(child.keywords ?? [])])] }; })
     : view.choices.map(node);
   const offered = defaultOffered && view.defaultBlocked === null, blocked = offered ? {} : { blocked: { reason: view.defaultBlocked ?? labels.sessionAndDefault } };
   const session = { id: SESSION, label: largeContext ? `${labels.session} · ${labels.switch.keep}` : labels.session },
@@ -89,7 +94,7 @@ export function ModelPanel({ port, labels, push, openApproval, onError, onClose 
   const loading = useLoadingText(labels, !view || preparing);
   if (!view) return <PickerWindow title={[span(loading)]} bodyRows={BODY_ROWS} tree={null} labels={labels.picker} listHints={words.hints} position={labels.position}
     onClose={onClose} onResult={onClose} />;
-  if (providerOpen && port.provider) return <ProviderPanel port={port.provider} labels={labels} push={push} openApproval={openApproval} onError={onError} onClose={() => { setProviderOpen(false); void inspect(setView); }} />;
+  if (providerOpen && port.provider) return <ProviderPanel port={port.provider} model={port} labels={labels} push={push} openApproval={openApproval} onError={onError} onClose={() => { setProviderOpen(false); void inspect(setView); }} />;
   if (budgetOpen && budget && port.budget) return <BudgetWindow port={port.budget} view={budget} labels={labels} push={push} onDone={onClose} />;
   if (cacheOpen && cache && port.cache) return <CacheWindow port={port.cache} view={cache} labels={labels} push={push} openApproval={openApproval} onError={onError} onDone={onClose} />;
   if (workspaceOpen && port.workspace && labels.workspace) return <WorkspaceWindow port={port.workspace} profiles={workspaces} labels={labels} push={push} openApproval={openApproval} onError={onError} onDone={onClose} />;
@@ -186,6 +191,7 @@ export function ModelPanel({ port, labels, push, openApproval, onError, onClose 
   const shown = pickerView(tree, state), focused = shown.stage === 'list' ? view.choices.find(item => keyOf(item.reference) === shown.rows[shown.pos]?.id) : undefined;
   const body = [...view.notes.map(note => ({ spans: [span(note, { role: 'warning' as const })] })),
     ...(tokens !== null && focused ? [{ spans: [span(fillTemplate(words.switch.title, { model: focused.label, tokens }), { role: 'warning' as const })] }] : []),
+    ...(focused?.state ? [{ spans: [span(focused.detail)] }] : []),
     ...(focused ? [{ spans: [span(focused.exact, { role: 'muted' as const })] }, ...(focused.command ? [{ spans: [span(focused.command, { role: 'muted' as const })] }] : [])] : [])];
   return <PickerWindow submitFilter navigationIds={[CONNECT, BUDGET, CACHE, WORKSPACE, PROTOCOL]} title={[span(view.title, { bold: true })]} body={body} bodyRows={BODY_ROWS} tree={tree} labels={labels.picker} position={labels.position}
     initial={state} onState={setState} onResult={result => chosen(result)} />;

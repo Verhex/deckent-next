@@ -1,19 +1,20 @@
 import { openingGate } from '#surfaces/core/terminal-kit/index.js';
 import { stripVTControlCharacters } from 'node:util';
 import { describe, expect, it, vi } from 'vitest';
-import { CLEAR_VISIBLE_SCREEN, clearVisibleScreen, resolveWorklinePalette, startupFrame, STARTUP_BANNERS, TERMINAL_THEME_SETTINGS, writeStartup, type WorklineStartup } from '#surfaces/core/terminal/index.js';
+import { CLEAR_VISIBLE_SCREEN, WorklineApp, WorklinePaletteProvider, clearVisibleScreen, resolveWorklinePalette, startupFrame, STARTUP_BANNERS, TERMINAL_THEME_SETTINGS, writeStartup, type WorklineStartup } from '#surfaces/core/terminal/index.js';
 import { terminalStartupLabels } from '#surfaces/core/terminal-labels/index.js';
 import { terminalConfigSchema, TERMINAL_BANNERS, TERMINAL_THEMES } from '#adapters/index.js';
 import { terminalScreen } from '../../fixtures/terminal-screen.js';
 import { PassThrough, Writable } from 'node:stream';
 import { createElement } from 'react';
-import { Box, measureElement, Text, type DOMElement } from 'ink';
-import { openTerminalHost, openTerminalShell } from '#surfaces/core/terminal-host/index.js';
+import { Box, measureElement, render, Text, type DOMElement } from 'ink';
+import { CLEAR_SCROLLBACK, openTerminalHost, openTerminalShell } from '#surfaces/core/terminal-host/index.js';
 import { displayWidth } from '#surfaces/core/terminal-composer/index.js';
 import { useTerminalHandover, useTerminalSize } from '#surfaces/core/terminal-render-ink/index.js';
 import { runTerminalWorkline } from '#surfaces/core/terminal/index.js';
 import { worklineLabels } from '#surfaces/core/terminal-labels/index.js';
 import { settle, until } from '../support/workline-harness.js';
+import { panelFixture } from '../support/workline-panel-fixture.js';
 import { SLASH_WINDOW_TEST_LABELS } from '../support/slash-window-labels.js';
 // eslint-disable-next-line no-restricted-imports -- Existing streaming VT renderer supplies real resize and screen state.
 import { BeuserScreenRenderer } from '#adapters/core/beuser-surface/internal/screen.js';
@@ -204,7 +205,7 @@ it('keeps one startup mark and help region through width and height changes on t
       expect((await replay()).split('RESIZE-CARD')).toHaveLength(2);
       stdin.write('n'); await until(() => stdout.text.includes('STREAM-DONE'), 'stream finished'); await settle(80);
       const final = await replay(); expect(final).toContain('BUSY-DRAFT-KEPT|'); expect(final).toContain('STREAM-DONE');
-      expect(final).not.toContain('RESIZE-CARD'); expect(decisions).toEqual(['deny']);
+      expect(final).not.toContain('Approval needed'); expect(decisions).toEqual(['deny']);
       expect(stdout.text.split('\u001b[?1049h')).toHaveLength(2);
       // Real editor and /setup callers must bracket the whole Ink suspension, including its async resume.
       for (const kind of ['editor', 'setup'] as const) {
@@ -316,6 +317,8 @@ describe('opening frame (T2 T-STARTUP)', () => {
     expect(terminalStartupLabels('en', { ...facts, model: null }, false).lines.join('\n')).not.toContain('Model:');
     expect(tr).toContain('/help · Shift+Tab mod · ? kısayollar');
     expect(en).not.toContain('standard'); expect(tr).not.toContain('standart');
+    // The facts pass the shared projection: no terminal control and no second row from a name.
+    expect(terminalStartupLabels('en', { ...facts, model: 'a\u001b[2Jb\nc' }, false).lines[2]).toBe('Model: ab c');
     // NO_COLOR: the `none` palette leaves no escape at all in the banner.
     expect(startupFrame(startup('tr', { clear: false }), plain, 100, 30)).not.toContain('\u001b');
     const ascii = stripVTControlCharacters(startupFrame(startup('en', { clear: false }, true), plain, 100, 30));
@@ -387,4 +390,101 @@ it('local windows bypass pending startup; a real turn still waits and can be can
   abort.abort(); await send; expect(proceeded).toBe(false);
   release!();
   expect(await gate('hello', new AbortController().signal, () => waiting++)).toBe(true);
+});
+
+it('no drawn row moves or vanishes from the launch shell to the last opening line (every written frame)', async () => {
+  class Tty extends Writable {
+    isTTY = true; rows = 40; columns = 120; chunks: string[] = [];
+    override _write(chunk: Buffer, _encoding: string, done: () => void) { this.chunks.push(chunk.toString('utf8')); done(); }
+  }
+  for (const [columns, rows] of [[120, 40], [90, 24]] as const) for (const model of [null, 'local-openai/chat@1']) {
+    const stdout = Object.assign(new Tty(), { columns, rows }), stdin = Object.assign(new PassThrough(), { isTTY: true, isRaw: false,
+      setRawMode() { return stdin; }, ref() { return stdin; }, unref() { return stdin; } });
+    const controller = new AbortController(), labels = worklineLabels('en', ''), at = `${columns}x${rows} ${model}`;
+    const streams = { stdin: stdin as unknown as NodeJS.ReadStream, stdout: stdout as unknown as NodeJS.WriteStream, signal: controller.signal };
+    const opening = (name: string | null): WorklineStartup => ({ clear: true, banner: 'full', ...terminalStartupLabels('en', { ...facts, model: name }, false) });
+    const shell = await openTerminalShell({ ...streams, palette: plain, startup: opening('reading…'), labels: { composer: labels.composer, prompt: labels.prompt,
+      banner: labels.banner, hint: labels.hint, status: 'STATUS preparing', queued: '{count}', dropped: '{count}' } });
+    await until(() => stdout.chunks.join('').includes('Enter send'), 'shell frame'); await settle(60);
+    const drawn = stdout.chunks.length;
+    let answer!: () => void; const service = new Promise<void>(resolve => { answer = resolve; });
+    const running = runTerminalWorkline({ ...streams, labels, shell, startup: opening(model), palette: plain,
+      context: { installationId: 'i', projectId: 'p', scopeId: 's' }, target: 'STATUS', systemPrompt: 'system', historyMessages: 40, completeTurn: async () => 'unused', errorText: String,
+      opening: { ready: service, wait: 'WAIT', notices: () => service.then(() => [{ level: 'info' as const, text: 'SAVED conversation' }, { level: 'info' as const, text: `SERVICE ${'word '.repeat(30)}` }]) },
+      onboarding: { modelDraft: 'unused', open: async () => null, opening: service.then(() => settle(60)).then(() => ({ total: 0, notice: { level: 'info' as const, text: 'DEFERRED steps' }, show: async () => ({ intent: null, notice: null }) })) } });
+    await settle(120); answer();
+    await until(() => stdout.chunks.join('').includes('DEFERRED steps'), 'last opening line'); await settle(60);
+    const written = stdout.chunks.length; controller.abort(); await running;
+    const screen = new BeuserScreenRenderer({ columns, rows, scrollback: 100 }, 1_000_000), anchors = ['deckent 1.0.0-alpha.9', 'Project deckent-next', '/help · Shift+Tab mode', 'deckent workline.', '╭', 'STATUS', 'Enter send'];
+    const places = () => { const lines = screen.snapshot().text.split('\n'); return anchors.map(anchor => lines.findIndex(line => line.includes(anchor))); };
+    try {
+      await screen.write(Buffer.from(stdout.chunks.slice(0, drawn).join('').replaceAll('\n', '\r\n')));
+      const first = places(); expect(Math.min(...first), at).toBeGreaterThanOrEqual(0);
+      for (const chunk of stdout.chunks.slice(drawn, written)) {
+        await screen.write(Buffer.from(chunk.replaceAll('\n', '\r\n')));
+        if (chunk.includes('\u001b[?2026h') === chunk.includes('\u001b[?2026l')) expect(places(), `${at}\n${screen.snapshot().text}`).toEqual(first);
+      }
+      expect(screen.snapshot().text, at).toMatch(/SAVED[\s\S]*SERVICE[\s\S]*DEFERRED/u);
+    } finally { screen.dispose(); }
+  }
+});
+
+/** The launch shell handed to the Workline on one fake terminal; `frames` replays every complete frame written from chunk `from` on. */
+async function handedOver(columns: number, rows: number, notices: readonly string[]) {
+  const chunks: { text: string; columns: number; rows: number }[] = [];
+  class Tty extends Writable {
+    isTTY = true; rows = rows; columns = columns;
+    override _write(chunk: Buffer, _encoding: string, done: () => void) { chunks.push({ text: chunk.toString('utf8'), columns: this.columns, rows: this.rows }); done(); }
+  }
+  const stdout = new Tty(), stdin = Object.assign(new PassThrough(), { isTTY: true, isRaw: false, setRawMode() { return stdin; }, ref() { return stdin; }, unref() { return stdin; } });
+  const controller = new AbortController(), labels = worklineLabels('en', '');
+  const streams = { stdin: stdin as unknown as NodeJS.ReadStream, stdout: stdout as unknown as NodeJS.WriteStream, signal: controller.signal };
+  const shell = await openTerminalShell({ ...streams, palette: plain, startup: startup('en'), labels: { composer: labels.composer, prompt: labels.prompt,
+    banner: labels.banner, hint: labels.hint, status: 'STATUS preparing', queued: '{count}', dropped: '{count}' } });
+  await settle(80); const handed = chunks.length;
+  const running = runTerminalWorkline({ ...streams, labels, shell, startup: startup('en'), palette: plain, clearScreen: true, context: { installationId: 'i', projectId: 'p', scopeId: 's' }, target: 'STATUS',
+    systemPrompt: 'system', historyMessages: 40, completeTurn: async () => 'unused', errorText: String, openingNotices: notices.map(text => ({ level: 'info' as const, text })) });
+  await settle(200);
+  return { stdin, stdout, handed, count: () => chunks.length, close: async () => { controller.abort(); await running; },
+    frames: async (from: number, to: number) => {
+      const screen = new BeuserScreenRenderer({ columns, rows, scrollback: 0 }, 1_000_000), shown: string[] = []; let size = `${columns}x${rows}`, own = true;
+      try {
+        for (const [index, chunk] of chunks.slice(0, to).entries()) {
+          if (size !== `${chunk.columns}x${chunk.rows}`) { screen.resize(chunk.columns, chunk.rows); size = `${chunk.columns}x${chunk.rows}`; own = false; }
+          own ||= chunk.text.includes(CLEAR_VISIBLE_SCREEN); // until then the terminal shows the cut remains of the other size's frame
+          await screen.write(Buffer.from(chunk.text.replaceAll('\n', '\r\n')));
+          const text = screen.snapshot().text; if (own && index >= from && text.includes('╭')) shown.push(text);
+        }
+      } finally { screen.dispose(); }
+      return shown;
+    } };
+}
+
+it('the rows kept under the banner never take a row from the conversation: 40x10 hand-over and height-only changes, every frame', async () => {
+  const small = await handedOver(40, 10, []), drawn = small.count(); await small.close();
+  const handover = await small.frames(small.handed - 1, drawn); expect(handover.length).toBeGreaterThan(1);
+  for (const text of handover) expect(text, text).toContain('idle quits.');
+  const view = await handedOver(40, 24, ['NOTICE-ONE', 'NOTICE-TWO']), from = view.count();
+  for (const rows of [10, 24, 10]) { Object.assign(view.stdout, { rows }); view.stdout.emit('resize'); await settle(160); }
+  const to = view.count(); await view.close();
+  const resized = await view.frames(from, to); expect(resized.length).toBeGreaterThan(2);
+  for (const text of resized) expect(text, text).toContain('NOTICE-TWO');
+});
+
+it('/clear after a long conversation never draws the old banner again, in any render', async () => {
+  class Tty extends Writable { isTTY = true; rows = 40; columns = 120; text = ''; override _write(chunk: Buffer, _encoding: string, done: () => void) { this.text += chunk.toString('utf8'); done(); } }
+  for (const count of [2, 60]) {
+    const stdout = new Tty(), stdin = Object.assign(new PassThrough(), { isTTY: true, isRaw: false, setRawMode() { return stdin; }, ref() { return stdin; }, unref() { return stdin; } });
+    const props = { labels: worklineLabels('en', ''), target: 'STATUS', systemPrompt: 'system', historyMessages: 40, completeTurn: async () => 'unused', errorText: String, startup: startup('en'),
+      fullscreen: true, clearScreen: true, bannerLines: ['Project deckent-next'], openingNotices: Array.from({ length: count }, (_, index) => ({ level: 'info' as const, text: `LONG-${index}` })) };
+    // `debug` writes every render, also the ones a real terminal's frame rate would merge.
+    const view = render(createElement(WorklinePaletteProvider, { palette: plain, children: createElement(WorklineApp, { ...props, ...panelFixture(props) }) }),
+      { stdout: stdout as unknown as NodeJS.WriteStream, stdin: stdin as unknown as NodeJS.ReadStream, debug: true, exitOnCtrlC: false, patchConsole: false });
+    try {
+      await until(() => stdout.text.includes(`LONG-${count - 1}`), 'conversation'); await settle(60);
+      stdin.write('/clear\r'); await until(() => stdout.text.includes(CLEAR_SCROLLBACK), 'clear'); await settle(150);
+      const after = stdout.text.slice(stdout.text.lastIndexOf(CLEAR_SCROLLBACK));
+      expect(after).toContain('deckent workline.'); expect(after, after).not.toContain('Project deckent-next'); expect(after).not.toContain('Model: local-openai');
+    } finally { view.unmount(); }
+  }
 });

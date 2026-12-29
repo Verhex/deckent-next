@@ -24,11 +24,12 @@ describe('focus reports', () => {
   it('the filtered input never hands a focus report or a terminal colour answer to Ink, cut at any byte; held bytes are bounded and Ctrl+C always passes', async () => {
     const real = Object.assign(new PassThrough(), { isTTY: true, isRaw: false, setRawMode() { return real; } }) as unknown as NodeJS.ReadStream;
     const filtered = mouseFilteredInput(real), seen: string[] = [], queries: string[] = [], wheel: number[] = [];
+    const blur = vi.fn(); filtered.input.on('blur', blur);
     filtered.input.on('data', chunk => seen.push(String(chunk)));
     filtered.wheel.subscribe(step => wheel.push(step));
     (real as unknown as PassThrough).write('x\u001b[Oy');
     await settle(20);
-    expect(seen.join('')).toBe('xy'); expect(filtered.focus.state()).toBe('unfocused');
+    expect(seen.join('')).toBe('xy'); expect(filtered.focus.state()).toBe('unfocused'); expect(blur).toHaveBeenCalledOnce();
     const read = (bytes: string) => real.emit('data', Buffer.from(bytes)), ask = (limitMs: number) => filtered.background.ask(query => queries.push(query), limitMs);
     // TEMA-OKUNURLUK §3.2: OSC 11 then DA1; keys typed before and after the answer reach Ink in order; the DA1 answer ends the probe.
     let probe = ask(1_000);

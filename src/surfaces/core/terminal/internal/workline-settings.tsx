@@ -6,7 +6,7 @@ import { notice, type WorkLedgerEntry } from '#surfaces/core/terminal-ledger/ind
 import { systemSummaryEntry, type LocalExecution, type WorklinePanel } from '#surfaces/core/terminal-work/index.js';
 import type { PanelSnapshot, TerminalLocalContext } from '#surfaces/core/terminal-kit/index.js';
 import { type ModelPanelChoice, type ModelPanelReference, type ModelPanelSource, type PanelKind, type PanelLabels, type PanelPorts, type ThemePanelPort } from '#surfaces/core/terminal-panels/index.js';
-import { SettingsPanel } from '#surfaces/core/terminal-provider/index.js';
+import { SettingsPanel, type ProviderPanelFocus } from '#surfaces/core/terminal-provider/index.js';
 import type { TerminalHostContext } from '#surfaces/core/terminal-host/index.js';
 import type { PermissionModeStop } from '#surfaces/core/terminal-render/index.js';
 import type { WorklinePermissionModePort } from './workline-mode.js';
@@ -66,8 +66,8 @@ export function useWorklineSettings(input: { readonly panels: WorklinePanels | u
   }, [panels, permissionMode, pinnable, input.themeControl]);
   const timing = useRef<TimingTrace | undefined>(undefined);
   const approvalAfter = useRef<string | null>(null), openApprovals = useRef(input.openApprovals); openApprovals.current = input.openApprovals;
-  const focus = useRef<Readonly<{ kind: string; address?: string }> | undefined>(undefined);
-  const open = useCallback(async (command: string, args: string, execution: LocalExecution, at?: Readonly<{ kind: string; address?: string }>): Promise<boolean> => {
+  const focus = useRef<ProviderPanelFocus | undefined>(undefined);
+  const open = useCallback(async (command: string, args: string, execution: LocalExecution, at?: ProviderPanelFocus): Promise<boolean> => {
     const kind = settingsPanelOf(command, args, ports);
     if (!kind) return false;
     approvalAfter.current = null; timing.current = currentTiming(); focus.current = at;

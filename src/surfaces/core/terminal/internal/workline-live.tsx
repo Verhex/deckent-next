@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type MutableRefObject } from 'react';
-import { systemSummaryEntry, LiveWatchWindow, MonitorWindow, liveWindowClosedText, type LiveWindowKind, type MonitorWindowLoader, type MonitorWindowRender, type WatchState,
+import { systemSummaryEntry, LiveWatchWindow, MonitorWindow, type LiveWindowKind, type MonitorWindowLoader, type MonitorWindowRender, type WatchState,
   type WorkSurfaceLabels, type TaskWindowAction } from '#surfaces/core/terminal-work/index.js';
 import { span } from '#surfaces/core/terminal-render/index.js';
 import { Window, WindowOpeningContext } from '#surfaces/core/terminal-window/index.js';
@@ -37,10 +37,10 @@ export function useLiveWindows({ work, workers, watch, watchRef, setWatch, push,
     const current = latest.current;
     if (!current.kind) return;
     latest.current = { ...current, kind: null }; setKind(null);
-    if (current.kind === 'monitor') { if (current.work?.live) push([systemSummaryEntry(current.work.live.closedMonitor ?? current.work.live.monitorTitle)]); return; }
+    if (current.kind === 'monitor') return;
     const off: WatchState = { workers: false, runs: false };
     watchRef.current = off; setWatch(off);
-    if (current.work?.live) push([systemSummaryEntry([reason, liveWindowClosedText({ workers: current.workers, runs: current.runs }, current.work.live)].filter(Boolean).join(' · '))]);
+    if (reason) push([systemSummaryEntry(reason)]); // closing a window says nothing; a reason the feed gave does
   }, [push, setWatch, watchRef]);
   /** Opens the `/tasks` window; the watch flags are the caller's (`immediateSlashAction`). */
   const show = useCallback((next: Exclude<LiveWindowKind, 'monitor'>, cause: 'foreground' | 'background' = 'foreground') => {

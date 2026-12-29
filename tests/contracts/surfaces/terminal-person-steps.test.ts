@@ -54,12 +54,12 @@ it('a turn the terminal started itself never shows in a resumed conversation as 
 
 type Played = Readonly<{ steps?: readonly string[]; mcp?: string; tokens?: number; trust?: string; hang?: true; finish?: 'error' }>;
 /** A terminal with one ready model whose provider windows really open; `play` says what the service streams for each turn. */
-function connecting(play: (turn: number) => Played, options: Readonly<{ defaultSet?: true; alsoReady?: ModelPanelChoice }> = {}) {
+function connecting(play: (turn: number) => Played, options: Readonly<{ defaultSet?: true; alsoReady?: ModelPanelChoice; /** The connection names no model, so its window cannot offer one. */ silent?: true }> = {}) {
   const sent: string[] = [], references: (ModelPanelReference | undefined)[] = [], ready: ModelPanelChoice[] = [NOW], defaults: string[] = [];
   const made = (kind: string): ModelPanelChoice => ({ ...row(`${kind}-model`, 'subscription'), reference: { ...NOW.reference, providerId: kind, modelId: `${kind}-model` }, group: kind });
   const provider = { transparency: [], prepareKey: async () => ({ grant: false, lines: [] }), kindLabel: (id: string) => id, provides: (kind: string, reference: ModelPanelReference) => reference.providerId === kind,
     inspect: async () => ({ title: 'Providers', notes: [], kinds: ['one', 'two'].map(id => ({ id, label: id, detail: '', blocked: null, keyName: null, keyStored: false, endpointEditable: false, endpointDefault: null, keyRequired: false, endpointChoices: [], models: [], modelBlocked: null })) }),
-    connect: async ({ kind }: { kind: string }) => { if (options.alsoReady) ready.push(options.alsoReady); ready.push(made(kind)); return { stored: true, title: `Connected: ${kind}`, lines: [] }; } };
+    connect: async ({ kind }: { kind: string }) => { if (options.alsoReady) ready.push(options.alsoReady); ready.push(made(kind)); return { stored: true, title: `Connected: ${kind}`, lines: [], ...(options.silent ? {} : { models: [made(kind).reference] }) }; } };
   const view = mountWorkline({ labels: { ...WORKLINE_TEST_LABELS, windows: SLASH_WINDOW_TEST_LABELS }, model: 'plan-model',
     panels: { labels: terminalPanelLabels('en'), ports: { provider, model: { pinned: () => null, pin: () => undefined, makeDefault: async (choice: ModelPanelChoice) => { defaults.push(choice.label); return { status: 'applied', lines: ['DEFAULT-SAVED'] }; },
       // One model is the default by itself; with two and none chosen, a new session has none.
@@ -77,14 +77,25 @@ function connecting(play: (turn: number) => Played, options: Readonly<{ defaultS
     } } as unknown as Partial<WorklineProps>);
   open.push(view);
   const say = async (text: string) => { await settle(60); view.stdin.write(text); await settle(30); view.stdin.write('\r'); };
-  /** The person's part of one connection: yes in its window, then the result closed. */
-  const connect = async (id: string) => { await until(() => view.stdout.frame.includes(`Connect ${id} now?`), `the window of ${id}`); await settle(80); view.stdin.write('y');
-    await until(() => view.stdout.frame.includes(`Connected: ${id}`), `${id} connected`); await settle(80); view.stdin.write('\r'); };
+  /** The person's part of one connection: yes in its window, then the answer to the window's own "use it now" (without one, the result closed). */
+  const connect = async (id: string, answer = '\r') => { await until(() => view.stdout.frame.includes(`Connect ${id} now?`), `the window of ${id}`); await settle(80); view.stdin.write('y');
+    await until(() => view.stdout.frame.includes(`Connected: ${id}`), `${id} connected`); if (!options.silent) await until(() => view.stdout.frame.includes(`Use ${id}-model now`), 'use it now'); await settle(80); if (answer !== '\r') { view.stdin.write(answer); await settle(80); } view.stdin.write('\r'); };
   return { view, sent, references, defaults, say, connect, text: () => view.stdout.text.replace(/[┃\s]+/gu, ' ') };
 }
 
-it('a connection made in a large conversation still asks whether the new model gets a new context', async () => {
-  const turn = connecting(at => at === 1 ? { steps: ['one'], tokens: 60_000 } : {});
+it('the connection window asks once whether to use the model, also with a new context in a large conversation; its no is the answer', async () => {
+  const large = connecting(at => at === 1 ? { steps: ['one', 'two'], tokens: 60_000 } : {});
+  // The second window still knows the size, although the first answer already moved the session (a pin forgets the measurement).
+  await large.say('connect one and two'); for (const id of ['one', 'two']) { await until(() => large.view.stdout.frame.includes(`Connect ${id} now?`), id); await settle(80); large.view.stdin.write('y');
+    await until(() => large.view.stdout.frame.includes(`Use ${id}-model now`), 'use it now'); expect(large.view.stdout.frame).toContain('New context'); await settle(80); large.view.stdin.write('\r'); }
+  await until(() => large.sent.length === 2, 'the follow-up'); expect(large.references[1]).toMatchObject({ modelId: 'two-model' }); expect(large.text()).toContain('The earlier model was plan-model');
+  const later = connecting(at => at === 1 ? { steps: ['one'] } : {}, { defaultSet: true }); await later.say('connect one'); await later.connect('one', '\u001b[B');
+  await settle(400); expect(later.sent).toHaveLength(1); expect(later.text()).not.toContain('Which model should this chat use');
+  await later.say('next'); await until(() => later.sent.length === 2, 'the next message'); expect(later.sent[1]).toContain('the person kept the current model'); expect(later.references[1]).toEqual(NOW.reference);
+});
+
+it('a connection whose window could not offer its model is settled after it, still asking about a new context', async () => {
+  const turn = connecting(at => at === 1 ? { steps: ['one'], tokens: 60_000 } : {}, { silent: true });
   await turn.say('connect one'); await turn.connect('one');
   await until(() => turn.view.stdout.frame.includes('one-model') && turn.view.stdout.frame.includes('Which model'), 'the context question');
   expect(turn.sent).toHaveLength(1);
@@ -116,7 +127,7 @@ it('stopping the follow-up turn also returns to the earlier model', async () => 
 });
 
 it('only a model of the provider that was connected is used, not one that became ready elsewhere meanwhile', async () => {
-  const turn = connecting(at => at === 1 ? { steps: ['one'] } : {}, { alsoReady: { ...row('elsewhere', 'subscription'), reference: { ...NOW.reference, providerId: 'other', modelId: 'elsewhere' } } });
+  const turn = connecting(at => at === 1 ? { steps: ['one'] } : {}, { silent: true, alsoReady: { ...row('elsewhere', 'subscription'), reference: { ...NOW.reference, providerId: 'other', modelId: 'elsewhere' } } });
   await turn.say('connect one'); await turn.connect('one'); await until(() => turn.sent.length === 2, 'the follow-up'); expect(turn.references[1]).toMatchObject({ modelId: 'one-model' });
 });
 

@@ -1,5 +1,5 @@
-import { createContext, useContext, useEffect, useRef, useState } from 'react';
-import type { Key } from 'ink';
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useStdin, useStdout, type Key } from 'ink';
 import { DECISION_TIMING as DECISION } from '#surfaces/core/terminal-kit/index.js';
 
 /**
@@ -11,8 +11,10 @@ import { DECISION_TIMING as DECISION } from '#surfaces/core/terminal-kit/index.j
 export const DECISION_ARM_DEFAULT: number = DECISION.armMs;
 /** How long a drawn decision must stay unchanged before an approval counts (registry `decision.json`). */
 export const DECISION_DRAWN_MS: number = DECISION.drawnMs;
-/** The quiet time the same yes key needs after its last press, also across cards (registry `decision.json`). */
+/** The quiet time after a yes key counts, including across cards (registry `decision.json`). */
 export const DECISION_REPEAT_MS: number = DECISION.repeatMs;
+/** How long to watch for a delayed first repeat from before the question opened (registry `decision.json`). */
+export const DECISION_CARRIED_MS: number = DECISION.carriedMs;
 /** The arming delay in force (the test harness may set 0; production keeps the registry value). */
 export const DecisionArmContext = createContext<number>(DECISION_ARM_DEFAULT);
 /** Only lists opened by a queued command opt in; direct commands and onboarding keep their own opening rules. */
@@ -27,23 +29,60 @@ export const DecisionArmLabelsContext = createContext<DecisionArmLabels>(Object.
 /** The reason approving answers are unavailable in the surrounding window (its end was not shown yet); null: they count. */
 export const AnswerLockContext = createContext<string | null>(null);
 
-/** The last key that answered yes on a card (or showed more of one). One process has one keyboard, but each card may bring its own renderer
+type Press = Readonly<{ key: string; at: number; /** When this key was first pressed, its repeats included. */ since: number;
+  /** It answered, showed more or repeated during the wait for a lone press. */ took: boolean }>;
+/** The last key of the process, whichever window, list or input took it. One process has one keyboard, but each card may bring its own renderer
  * and input wrapper, so this belongs to the process: a held key must not start clean on the next card. */
-let lastYes: { readonly key: string; at: number } | null = null;
-/** A key's own identity; a held key whose repeats arrived in one read ("yy") is still that key. */
-const keyIdentity = (input: string, key: Key) => `${key.ctrl ? 'ctrl+' : ''}${key.meta ? 'meta+' : ''}${key.return ? key.shift ? 'shift+enter' : 'enter' : /^(.)\1*$/su.test(input) ? input[0]!.toLowerCase() : input || JSON.stringify(key)}`;
-/**
- * A yes key still held (or pressed again too soon) after it was `took` on this card or an earlier one. Every key of a card goes through
- * `pressed` once: the same key within `repeatMs` is only that repeat and restarts the wait; any other key ends it.
- */
-export function useRepeatGuard(): Readonly<{ pressed: (input: string, key: Key) => boolean; took: (input: string, key: Key) => void }> {
-  const ms = useContext(DecisionArmContext) <= 0 ? 0 : DECISION_REPEAT_MS;
-  return { took: (input, key) => { lastYes = { key: keyIdentity(input, key), at: performance.now() }; },
-    pressed: (input, key) => {
-      const now = performance.now();
-      if (lastYes?.key === keyIdentity(input, key) && now - lastYes.at < ms) { lastYes.at = now; return true; }
-      lastYes = null; return false;
-    } };
+let last: Press | null = null;
+/** The key event being handled now: several owners (the open window, the window stack) see the same event and must count it once. */
+let current: Press | null = null;
+/** A second read while a carried press is pending identifies a repeat train. Its tail must not look like a single press. */
+let pending: Press | null = null;
+/** A key's own identity; a held key whose repeats arrived in one read ("yy", or Enters that Ink hands over as text) is still that key. */
+const keyIdentity = (input: string, key: Key) => `${key.ctrl ? 'ctrl+' : ''}${key.meta ? 'meta+' : ''}${key.return || /^\r+$/u.test(input) ? key.shift ? 'shift+enter' : 'enter' : /^(.)\1*$/su.test(input) ? input[0]!.toLowerCase() : input || JSON.stringify(key)}`;
+/** Records one key press; every input owner reports its keys here. */
+export function notePress(input: string, key: Key): Press {
+  const id = keyIdentity(input, key), at = performance.now();
+  if (current?.key === id) return current;
+  const gap = last?.key === id ? at - last.at : Infinity;
+  last = current = { key: id, at, since: last && gap < DECISION_CARRIED_MS ? last.since : at, took: last !== null && (last.took || pending === last) && gap < DECISION_REPEAT_MS };
+  pending = null;
+  queueMicrotask(() => { current = null; });
+  return last;
+}
+/** A key already used on a card keeps the full repeat guard. For a matching key from before opening, wait for
+ * the repeat stream to start. Only a lone press may decide, on the very same drawn question. */
+export function useRepeatGuard(opening: unknown, proof: object) {
+  const off = useContext(DecisionArmContext) <= 0, opened = useRef<Readonly<{ opening: unknown; at: number }> | null>(null);
+  if (opened.current === null || opened.current.opening !== opening) opened.current = { opening, at: performance.now() };
+  const { stdout } = useStdout(), { stdin } = useStdin();
+  const waiting = useRef<(() => void) | null>(null);
+  const cancel = () => waiting.current?.();
+  useLayoutEffect(() => cancel, [opening, proof, stdout, stdin]);
+  const pressed = (input: string, key: Key) => {
+    const press = notePress(input, key);
+    cancel();
+    return !off && press.took;
+  };
+  const defer = (accept: () => void) => {
+    const press = last;
+    if (off || !press || press.since >= opened.current!.at) return false;
+    pending = press;
+    const timer = setTimeout(() => {
+      const alone = pending === press;
+      cancel();
+      if (alone) accept();
+    }, DECISION.singlePressMs);
+    waiting.current = () => {
+      if (pending === press) pending = null;
+      clearTimeout(timer);
+      stdout.off('resize', cancel); stdin.off('blur', cancel);
+      waiting.current = null;
+    };
+    stdout.on('resize', cancel); stdin.on('blur', cancel);
+    return true;
+  };
+  return { pressed, defer, cancel, took: () => { if (last) last = { ...last, took: true }; } };
 }
 
 /**

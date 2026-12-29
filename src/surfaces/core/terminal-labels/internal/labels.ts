@@ -2,7 +2,7 @@ import { messageText, t, type Locale } from '#platform/index.js';
 import type { AssistantRenderLabels } from '#surfaces/core/terminal-render-ink/index.js';
 import type { ComposerLabels } from '#surfaces/core/terminal-composer/index.js';
 import type { ConversationSessionLabels, WorklineLabels } from '#surfaces/core/terminal/index.js';
-import { SLASH_GROUPS, SLASH_HELP_TITLE_KEY, WORKLINE_SLASH_COMMANDS, slashSearchKey, slashHelpText, searchSlashCommands } from '#surfaces/core/terminal-kit/index.js';
+import { SLASH_GROUPS, SLASH_HELP_TITLE_KEY, WORKLINE_SLASH_COMMANDS, slashMenuKey, slashSearchKey, slashHelpText, searchSlashCommands } from '#surfaces/core/terminal-kit/index.js';
 
 /** Catalog strings of the rendered answer (terminal.render.*): narration, footer, tool lines, context, compaction. */
 export function terminalRenderLabels(locale: Locale): AssistantRenderLabels {
@@ -46,10 +46,10 @@ export function terminalRenderLabels(locale: Locale): AssistantRenderLabels {
 export function terminalComposerLabels(locale: Locale): ComposerLabels {
   // Registry descriptions/hints contain no interpolation, so they are read unfilled, like the CLI help.
   return { pasteChip: t('terminal.composer.pasteChip', {}, locale), search: t('terminal.composer.search', {}, locale),
-    exitArmed: t('terminal.composer.exitArmed', {}, locale), shortcuts: composerShortcuts(locale),
+    exitArmed: t('terminal.composer.exitArmed', {}, locale), shortcuts: composerShortcuts(locale), shortcutsMore: t('terminal.composer.shortcutsMore', {}, locale),
     placeholder: t('terminal.workline.placeholder', {}, locale), stashed: t('terminal.composer.stashed', {}, locale),
     steerPlaceholder: { kitty: t('tuiqueue.steerPlaceholder.kitty', {}, locale), other: t('tuiqueue.steerPlaceholder.other', {}, locale) },
-    slash: Object.fromEntries([...WORKLINE_SLASH_COMMANDS.flatMap(command => [command.descriptionKey, ...(command.argumentKey ? [command.argumentKey] : []), ...(messageText(slashSearchKey(command.name), locale) ? [slashSearchKey(command.name)] : [])]), ...SLASH_GROUPS.map(group => group.labelKey), SLASH_HELP_TITLE_KEY]
+    slash: Object.fromEntries([...WORKLINE_SLASH_COMMANDS.flatMap(command => [command.descriptionKey, ...(command.argumentKey ? [command.argumentKey] : []), ...[slashMenuKey(command.name), slashSearchKey(command.name)].filter(key => messageText(key, locale))]), ...SLASH_GROUPS.map(group => group.labelKey), SLASH_HELP_TITLE_KEY]
       .map(key => [key, messageText(key, locale) ?? key])) };
 }
 

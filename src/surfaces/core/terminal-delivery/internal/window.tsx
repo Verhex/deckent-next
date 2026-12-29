@@ -29,7 +29,7 @@ export interface DeliveryWindowLabels {
   readonly cardSummary?: { lines(summary: DeliverySummary | null, brief: boolean, ownActions?: boolean): readonly string[]; consent(summaries: readonly (DeliverySummary | null)[]): readonly string[] };
   readonly title: string; readonly ids: string; readonly loading: string; readonly check: string; readonly outOfScope: string; readonly summary: string; readonly summaryOne?: string;
   readonly file: string; readonly moreFiles: string; readonly where: string; readonly adoptionLater: string; readonly reattempt: string; readonly previewReattempt: string; readonly previewNoReattempt: string; readonly hints: string;
-  readonly working: string; readonly sending?: string; readonly previewExpired?: string; readonly cramped?: string; readonly crampedDelivered?: string; readonly brief?: string; readonly briefChoice?: string; readonly verifyUnchosen?: string; readonly confirmBody: string; readonly confirmRef: string; readonly confirmHints: string;
+  readonly working: string; readonly previewExpired?: string; readonly cramped?: string; readonly crampedDelivered?: string; readonly brief?: string; readonly briefChoice?: string; readonly verifyUnchosen?: string; readonly confirmBody: string; readonly confirmRef: string; readonly confirmHints: string;
   /** An open exact card's time left (`{clock}`), that it ran out, and the keys of the card that then stays readable. */
   readonly timeLeft: string; readonly timeUp: string; readonly expiredHints: string;
   readonly resize: string; readonly choiceScroll: string; readonly reviewScroll: string;
@@ -585,7 +585,6 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
     // M1: the command is held until its outcome is known; its ids are reused by every repeat. DW: a repeat names its prepared candidate, so the port asks the
     // engine (which reads the command's durable record first) without a new candidate check.
     const binding = held ?? { ...ids, preview }; track(key, 'delivery', binding);
-    if (words.sending) latest.current.summary(humanRecordText(fillTemplate(words.sending, { ...ids, attempt: preview.identity.attemptId }), latest.current.known));
     const sent = held ? Object.freeze({ ...preview, target: Object.freeze({ ...preview.target, candidateCommandId: preview.target.candidateCommandId ?? ids.candidate }) }) : preview;
     let accepted: EffectConfirmationView | undefined;
     const expires = entry.readyUntil ?? Infinity;

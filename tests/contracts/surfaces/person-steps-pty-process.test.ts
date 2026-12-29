@@ -70,19 +70,19 @@ const wait = (ms: number) => new Promise(done => setTimeout(done, ms));
 async function until(check: () => boolean | Promise<boolean>) { for (const end = Date.now() + 20_000; !await check(); await wait(200)) if (Date.now() > end) throw new Error('waited too long'); }
 /** A new card says its keys do not count yet; a person answers once that line is gone. */
 const armed = (ui: ReturnType<typeof livePty>) => until(async () => { await wait(300); return !ui.screen().includes('tuşları birazdan çalışır'); });
-/** The person's part of a Claude connection: the sign-in folder, who may use it, the result, the model. */
+/** The person's part of a Claude connection: the sign-in folder, who may use it, the window's own "use it now". */
 async function signIn(ui: ReturnType<typeof livePty>, say: (text: string) => Promise<void>) {
   await say("Claude'u bağla"); await ui.shows('önerilen'); await ui.type('\r'); await ui.shows('Onayla: siz ve ai'); await armed(ui); await ui.type('\r');
-  await ui.shows('Enter ya da Esc kapatır'); await ui.type('\r'); await ui.shows('Bu sohbet hangi modeli kullansın?'); await armed(ui); await ui.type('\r');
+  await ui.shows('(bu oturumda)'); await armed(ui); await ui.type('\r');
 }
 
 describe.skipIf(process.platform !== 'linux')('steps the model asks for, opened inside the chat (owner 379)', { timeout: 240_000 }, () => {
-  it('connects a local model at the typed address with two answers, uses it at once, and goes back to a named model with no key at all', async () => {
+  it('connects a local model at the typed address with three answers, uses it at once, and goes back to a named model with no key at all', async () => {
     const beta = await endpoint('beta-coder', said => said.startsWith("alpha-chat'e") ? { operation: 'model.use', input: { model: 'alpha-chat' } } : { text: 'BETA-ANSWERS' });
     const alpha = await endpoint('alpha-chat', said => said.startsWith('Use my local') ? { operation: 'provider.connect', input: { connection: 'local-openai', address: beta.url } } : { text: 'ALPHA-ANSWERS' });
     const { ui, say, project, env } = await installation('en', alpha);
     await say(`Use my local model at ${beta.url}`); await ui.shows('y use it'); await ui.type('y'); await ui.shows('n without key'); await ui.type('n');
-    await ui.shows('Enter or Esc close'); expect(beta.turns).toEqual([]); await ui.type('\r');
+    await ui.shows('Use beta-coder now'); expect(beta.turns).toEqual([]); await wait(1500); await ui.type('\r');
     // The new model itself answers next: that is the connection's test, and the person wrote nothing for it.
     await ui.shows('BETA-ANSWERS'); expect(beta.turns.at(-1)).toMatch(/^\s*--- deckent session note[\s\S]*provider\.connect local-openai: connected/u);
     // No default was ever chosen: one question, and the yes is saved as the person's own default.
@@ -116,7 +116,7 @@ describe.skipIf(process.platform !== 'linux')('steps the model asks for, opened 
     await wait(1000); await ui.type('\u001b[B'); await ui.shows('dikkatli'); await ui.type('\r'); await ui.shows('Mod: standart → dikkatli');
   });
 
-  it("opens Claude's own sign-in from the sentence; four Enters later Claude itself answers through the subscription", async () => {
+  it("opens Claude's own sign-in from the sentence; three Enters later Claude itself answers through the subscription", async () => {
     const alpha = await endpoint('alpha-chat', said => said.startsWith("Claude'u") ? { operation: 'provider.connect', input: { connection: 'claude-cli-subscription' } } : { text: 'ALPHA-ANSWERS' });
     const { ui, say } = await installation('tr', alpha, async place => { const bin = join(place.home, 'bin');
       await rename(await writeFakeAgentCli(bin, FAMILY, { answer: 'UNEXPECTED', turns: [{ when: 'claude-cli-subscription: connected', answer: 'CLAUDE-IN-USE' }] }), join(bin, 'claude')); });

@@ -16,14 +16,14 @@ import { openAssistantStream, renderAssistantStream, renderCompleteReply, type A
 import { humanRecordText, projectHumanPickerText, HumanTextContext, RenderGlyphsContext, useRenderGlyphs } from '#surfaces/core/terminal-render-ink/index.js';
 import { optionalField, ErrorRegistry, isUnconfirmedAdmission, admissionRecovery, redactForRecord, type KnownSecretSnapshot } from '#platform/index.js';
 import { FIRST_RUN_TOOL_NAMES, isRunIntentResult, workerKind, type RunPlanningResult } from '#engine/index.js';
-import type { BrainPlanProgress } from '#domain/index.js';
+import { interruptedCalls, type BrainPlanProgress } from '#domain/index.js';
 import { assistantLedgerEntries, streamStepEntries, workerReportToLedgerEntries, WORK_LEDGER_SCHEMA_VERSION, type WorkLedgerEntry, type WorklineApproval, ledgerEntriesForWorkers, capacityHolderLines, loadRunViewsForWatch, loadDeliveryRunViews, type WorklineLedgerPorts, fillTemplate, agentHistory, appendLedger, boundAgentHistory, compactLedger, EMPTY_LEDGER, LEDGER_TAIL_LIMIT, plainChatHistory, remarkAttachments, type AgentChatMessage, type ChatTurnMessage, type LedgerBuffer, type LedgerRow, notice } from '#surfaces/core/terminal-ledger/index.js';
 import { useConversationSession, type ConversationSessionLabels, type ConversationSessionPort } from '#surfaces/core/terminal-session/index.js';
 import { freshContextHistory } from '#surfaces/core/terminal-conversation/index.js';
 import MODEL_SWITCH from './model-switch.json' with { type: 'json' };
 import { ArrowPicker, ARROW_PICKER_ROWS } from '#surfaces/core/terminal-picker/index.js';
 import { CardCopyContext, Window, WindowDecideHintContext, WindowReadHintContext, WindowLayerIdContext, WindowOpeningContext, WindowNoteContext, QueuedListOpeningContext, PinnedWorkline, WindowFocusHint, useFocusOwner, type WindowNote,
-  BesideWindows, FooterDecoration, FullscreenWorkline, ChatViewport, fullscreenFrameRows, fullscreenInfoRows, type ChatViewportLabels, DecisionArmContext, DECISION_ARM_DEFAULT, DecisionArmLabelsContext, type DecisionArmLabels,
+  BesideWindows, FooterDecoration, FullscreenWorkline, ChatViewport, composerListRows, fullscreenFrameRows, fullscreenInfoRows, type ChatViewportLabels, DecisionArmContext, DECISION_ARM_DEFAULT, DecisionArmLabelsContext, type DecisionArmLabels,
   WheelContext, PointerContext, usePointerCopy, CopiedNotice, type PointerSource, type WheelSource } from '#surfaces/core/terminal-window/index.js';
 import { turnRefusal } from './turn-refusal.js';
 import { INFO_WINDOW_COMMANDS, useInfoWindow, type WorklineInfo } from './workline-info.js';
@@ -35,17 +35,18 @@ import { useReasoningPreview, type WorklineReasoningLabels } from './workline-re
 import { runScratchWindow, useWorklineScratch, type WorklineScratchLabels, type WorklineScratchPort } from '#surfaces/core/terminal-session/index.js';
 import { askGrantWindow, askSlashWindow, isReasoningChoice, reasoningSpec, reasoningStatus, unknownCommandSpec, useWindowSlot, type SlashPickSpec, type SlashWindowLabels } from '#surfaces/core/terminal-session/index.js';
 import { CLEAR_SCREEN_AND_SCROLLBACK, CLEAR_SCROLLBACK, startupFrame, writeStartup, type WorklineStartup } from '#surfaces/core/terminal-host/index.js';
-import { useTranscriptBlocks } from './workline-transcript.js';
+import { BANNER_KEY, splitRendered, useTranscriptBlocks } from './workline-transcript.js';
 import { useWorklineSettings, type WorklinePanels } from './workline-settings.js';
 import type { ModelPanelChoice, ModelPanelReference } from '#surfaces/core/terminal-panels/index.js';
 import { openTaskAction, type TaskWindowAction } from '#surfaces/core/terminal-work/index.js';
 import { foldDeliveries, useDeliveryWindows, type DeliveryTarget, type DeliveryWindowLabels, type TerminalDeliveryPort } from '#surfaces/core/terminal-delivery/index.js';
 import { shortId, t } from '#platform/index.js';
 import { referenceId, type ProviderWindowPort } from '#surfaces/core/terminal-provider/index.js';
-import { offerSessionDefault, runPersonSteps, type StepFollowUp, type StepRequest } from './workline-person-steps.js';
+import { offerSessionDefault, runPersonSteps, type StepFollowUp, type StepRequest } from '#surfaces/core/terminal-person-steps/index.js';
 import { QueuedLines, useTurnSteer, type QueueLabels, type QueueReason } from './workline-queue.js';
 
 export interface WorklineLabels extends WorklineActionLabels {
+  readonly continuation?: Readonly<{ title: string; detail: string; unknown: string; prompt: string; waiting: string }>;
   readonly banner: string;
   readonly prompt: string;
   readonly statusReady: string;
@@ -133,6 +134,8 @@ export interface WorklineProps {
   readonly ledger?: WorklineLedgerPorts;
   readonly pollMs?: number;
   /** Streamed form of the governed turn (S-STREAM); when present it replaces `completeTurn` for chat. */
+  readonly latestConversation?: () => Promise<string | undefined>;
+  readonly reconnectChat?: (signal: AbortSignal, requested: () => boolean) => Promise<string>;
   readonly streamTurn?: WorklineStreamTurn;
   /** PRE-8: the first-use card of a main-vault key without a grant in this project (streamed turns; absent: the typed refusal only). */
   readonly secretGrant?: SecretGrantCardPort;
@@ -207,6 +210,7 @@ export interface WorklineProps {
   /** T1 `/copy`: the clipboard request writer of the host (any real TTY); absent = `/copy` says it is unavailable. */ readonly clipboard?: (text: string) => ClipboardResult;
   /** The opening frame drawn as the first block of the full-window conversation (until `/clear`). */
   readonly startup?: WorklineStartup;
+  /** The banner's lines as the launch shell shows them now; drawn until this view laid its own out. */ readonly bannerLines?: readonly string[];
   /** The full-window conversation as text, read once after the view closes so it is left in the terminal's own scrollback. */
   readonly transcriptExit?: { current: (() => string) | null };
   /** T2: ask for terminal focus reports and ring BEL when work finishes or a card waits while the window is unfocused (`terminal.notify`). */
@@ -219,9 +223,9 @@ export interface WorklineProps {
   readonly modelTools?: 'available' | 'none' | 'unknown' | 'unverified';
 }
 /** The stack routes input by the window's opening cause; Ctrl+O transfers the one input owner. */
-function StackComposer({ elsewhere, ...props }: ComponentProps<typeof Composer> & { readonly elsewhere?: () => boolean }) {
+function StackComposer({ elsewhere, menuMaxRows, ...props }: ComponentProps<typeof Composer> & { readonly elsewhere?: () => boolean }) {
   const owner = useFocusOwner();
-  return <Composer {...props} active={(props.active ?? true) && owner.composing} acceptsInput={() => owner.inputAllowed() && !elsewhere?.()} />;
+  return <Composer {...props} menuMaxRows={owner.idle ? menuMaxRows : undefined} active={(props.active ?? true) && owner.composing} acceptsInput={() => owner.inputAllowed() && !elsewhere?.()} />;
 }
 function chat(role: 'user' | 'assistant', text: string): WorkLedgerEntry {
   return Object.freeze({ schemaVersion: WORK_LEDGER_SCHEMA_VERSION, kind: 'chat' as const, id: 'chat', role, text });
@@ -383,7 +387,7 @@ export function WorklineApp(props: WorklineProps) {
       (question, signal) => askGrantWindow(slotNow.current, labels.work?.window.position ?? '{from}-{to}/{total}', question, signal)) } : {}) } : undefined,
   [props.permissionMode, labels.work?.window.position]);
   const mode = useWorklineMode(permissionMode, push, errorText, labels.work?.unavailable ?? labels.ledgerUnavailable, labels.mode, props.fullAccess === true, sessionId, props.opening?.ready);
-  const work = useWorkSurface({ panel, state, ledger, labels, push, errorText, pollMs, pushLive, watchingWorkers: watch.workers,
+  const work = useWorkSurface({ panel, state, ledger, known: props.knownSecrets, labels, push, errorText, pollMs, pushLive, watchingWorkers: watch.workers,
     context: { ...(props.projectRoot ? { project: props.projectRoot } : {}), ...(props.homeDirectory ? { home: props.homeDirectory } : {}), ...(mode.stop ? { mode: mode.stop } : {}) },
     ...(props.approvalPollMs === undefined ? {} : { approvalPollMs: props.approvalPollMs }), onPending: offerApprovals, onDenied, onStarted: completion.register });
   workRef.current = work; decide.current = work.decideApproval;
@@ -474,15 +478,15 @@ export function WorklineApp(props: WorklineProps) {
   const takeFacts = (session: string) => { const facts = stepFacts.current.get(session) ?? []; stepFacts.current.delete(session); return facts; };
   const followUp = (session: string, next: StepFollowUp, text: string) => { const inputId = `step-${++inputSequence.current}`; followUps.current.set(inputId, { session, next });
     panel.controller.send({ kind: 'submit', context: panel.controller.snapshot().context, inputId, text, mentions: [] }); };
-  const stepLocale = labels.work?.jobs?.locale ?? 'en', openSteps = useRef<(requests: readonly StepRequest[], execution: LocalExecution) => Promise<StepFollowUp | null>>(async () => null);
-  const offerDefault = useRef<(choice: ModelPanelChoice, execution: LocalExecution) => Promise<void>>(async () => undefined);
+  const stepLocale = labels.work?.jobs?.locale ?? 'en', openSteps = useRef<(requests: readonly StepRequest[], execution: LocalExecution, session: string) => Promise<StepFollowUp | null>>(async () => null);
+  const offerDefault = useRef<(choice: ModelPanelChoice, execution: LocalExecution, session: string) => Promise<void>>(async () => undefined);
   const stepPorts = (session: string): Parameters<typeof runPersonSteps>[2] => ({ locale: stepLocale, hints: labels.windows?.hints ?? '', labels: props.panels?.labels, model: settings.model, provider: settings.provider as ProviderWindowPort | undefined, push,
     ask: windows.ask, confirm: (question, signal) => askGrantWindow(slot, labels.work?.window.position ?? '{from}-{to}/{total}', question, signal),
     openProvider: (focus, at) => settings.open('provider', '', at, focus), openMode: at => settings.open('mode', '', at),
     job: async (action, runId, at) => { if (action === 'cancel') await work.run('cancel', '', at, undefined, runId ?? undefined); else await work.run('runs', action, at, undefined, runId ?? undefined); },
     openApproval: async (approvalId, at) => { await work.openApproval(approvalId, at); }, note: fact => { noteFact(session, fact); } });
-  openSteps.current = (requests, execution) => runPersonSteps(requests, execution, stepPorts(execution.input.context.sessionId));
-  offerDefault.current = (choice, execution) => offerSessionDefault(choice, execution, stepPorts(execution.input.context.sessionId));
+  openSteps.current = (requests, execution, id) => runPersonSteps(requests, execution, stepPorts(id));
+  offerDefault.current = (choice, execution, id) => offerSessionDefault(choice, execution, stepPorts(id));
   /** The follow-up turn failed or was stopped: the session returns to the model it had, unless the person chose another one meanwhile. */
   const restoreModel = ({ previous, using }: StepFollowUp, stopped: boolean) => {
     const now = sessionModel.pinned();
@@ -490,17 +494,39 @@ export function WorklineApp(props: WorklineProps) {
     const model = `${previous.label} (${previous.providerLabel ?? previous.group})`;
     sessionModel.pin(previous); push([systemSummaryEntry(stopped ? t('terminal.step.restoredStopped', { model }, stepLocale) : t('terminal.step.restored', { model }, stepLocale), 'warning')]);
   };
-  const runTurn = useCallback(async (text: string, mentioned: readonly string[], execution: LocalExecution, follow?: StepFollowUp) => {
-    if (!follow) push([chat('user', text)]); setChatting(true);
+  const interrupted = useRef<{ id: string; history: readonly AgentChatMessage[]; note: string; calls: string[]; savedId?: string } | null>(null);
+  // A fresh panel input retires the old turn binding and any orphaned approval before the question opens.
+  const offerContinuation = useCallback((messages: readonly AgentChatMessage[], savedId?: string) => {
+    const last = messages.at(-1), calls = interruptedCalls(last);
+    if (!last || !calls || !labels.continuation || !props.streamTurn) return;
+    const id = `continue-${++inputSequence.current}`;
+    interrupted.current = { id, history: history.current, note: last.content, calls, ...(savedId ? { savedId } : {}) };
+    panel.controller.send({ kind: 'submit', context: panel.controller.snapshot().context, inputId: id, text: labels.continuation.title });
+  }, [labels.continuation, panel, props.streamTurn]);
+  useEffect(() => {
+    let live = true;
+    if (props.sessions && props.latestConversation && labels.continuation && !props.initialDraft) {
+      void opened.then(async () => {
+        const id = await props.latestConversation!();
+        if (!live || !id || inputSequence.current) return;
+        const messages = await props.sessions!.load(id);
+        if (live && messages && !inputSequence.current) offerContinuation(messages, id);
+      }).catch(() => undefined); // opening and /resume report their own failures
+    }
+    return () => { live = false; };
+  }, [opened, props.sessions, props.latestConversation, labels.continuation, props.initialDraft, offerContinuation]);
+  const runTurn = useCallback(async (text: string, mentioned: readonly string[], execution: LocalExecution, { continuation = false, follow }: Readonly<{ continuation?: boolean; follow?: StepFollowUp }> = {}) => {
+    if (!continuation && !follow) push([chat('user', text)]);
+    setChatting(true);
     const startedAtMs = Date.now();
-    const signal = execution.signal, conversation = execution.input.context.sessionId; let answered = false;
+    const signal = execution.signal, conversation = session.id(); let answered = false;
     const stream = panel.stream(execution);
     // T-L5 `@file`: the service attaches the mentioned files (bounded, labelled); a failure sends the line alone. 267: the files are their own user
     // message, marked as the attachment, just before the person's line, which stays what they typed (plus the session note): a /do step names only it.
     const attachments = await mentionAttachments(text, mentioned, props.attachMentions, signal, push, errorText, labels.mentions);
     // Agent history stays whole for runtime compaction (Astra 2091 R1; the registry token threshold bounds growth); only plain turns use the window.
     const system: AgentChatMessage = { role: 'system', content: systemPrompt + await instructions.prepare(signal) },
-      asked = [...history.current, ...(attachments ? [{ role: 'user' as const, content: attachments, attachment: true as const }] : []),
+      asked = [...(continuation ? history.current.slice(0, -1) : history.current), ...(attachments ? [{ role: 'user' as const, content: attachments, attachment: true as const }] : []),
         { role: 'user' as const, content: text + activeWorkModelNote({ ...workNote.current, nowMs: Date.now(), facts: [...takeFacts(conversation), ...(follow?.facts ?? [])] }) }];
     const messages = props.streamTurn ? agentHistory(system, asked) : boundAgentHistory(system, asked, historyMessages);
     try {
@@ -512,13 +538,13 @@ export function WorklineApp(props: WorklineProps) {
         let state = opened.state, answer = '';
         setLive({ step: opened, lead: true }); setTurnRunning(true);
         let base: readonly AgentChatMessage[] = messages, appended: AgentChatMessage[] = [], noted = false;
-        const turnIdentity = pinnedLabels.current.get(execution.input.context.sessionId)
+        const turnIdentity = pinnedLabels.current.get(session.id())
           ?? (props.model && props.provider ? { model: props.model, provider: props.provider } : undefined);
         // Forward the session and reasoning choices with the composition's generated binding callback.
         // PRE-8: a turn refused by its local preflight (never bound to the service) may start once more after the first-use grant card.
-        let bound = false;
-        const start = () => props.streamTurn!(wireAgentHistory(messages), signal, { ...(reasoning.current.current ? {} : { reasoning: 'off' as const }), sessionId: execution.input.context.sessionId, ...(labels.windows ? { personSteps: true as const } : {}),
-          onTurnBound: (binding, steer) => { bound = true; stream.onTurnBound(binding); turnSteer.bind(steer ?? null); }, ...(mode.fullAccess.current ? { fullAccess: true as const } : {}), ...pinnedFor(execution.input.context.sessionId) });
+        let bound = false, resume = false;
+        const start = () => props.streamTurn!(wireAgentHistory(messages), signal, { ...(reasoning.current.current ? {} : { reasoning: 'off' as const }), sessionId: session.id(), ...(labels.windows ? { personSteps: true as const } : {}),
+          onTurnBound: (binding, steer) => { bound = true; stream.onTurnBound(binding); turnSteer.bind(steer ?? null); }, ...(mode.fullAccess.current ? { fullAccess: true as const } : {}), ...pinnedFor(session.id()) });
         // While the card waits the turn waits for the person, not the model: the open tail is hidden and comes back for the restarted turn.
         const position = labels.work?.window.position ?? '{from}-{to}/{total}', ask = (question: SecretGrantQuestion, cancel: AbortSignal) => {
           setLive(null); return askGrantWindow(slot, position, question, cancel).finally(() => setLive({ step: opened, lead: true })); };
@@ -547,8 +573,9 @@ export function WorklineApp(props: WorklineProps) {
           if (delta.kind === 'approval') { const card = /^(propose-mcp-server|mcp-trust)-(.+)-(?:proposal|launch|tools)$/u.exec(delta.callId);
             if (card?.[1] === 'mcp-trust' && delta.phase === 'requested') trustAsked.add(card[2]!); else if (card?.[1] === 'propose-mcp-server' && delta.phase === 'settled' && delta.outcome === 'allow') mcpAllowed.push(card[2]!); }
           if (delta.kind === 'text') answer += delta.text; if (delta.kind === 'done' && delta.note) noted = true;
+          if (delta.kind === 'done') resume = Boolean(delta.interruption);
           if (delta.kind === 'message') appended.push(delta.message);
-          session.noteContext(delta); if (delta.kind === 'usage') { const id = execution.input.context.sessionId;
+          session.noteContext(delta); if (delta.kind === 'usage') { const id = session.id();
             usages.current.set(id, addSessionUsage(usages.current.get(id) ?? EMPTY_SESSION_USAGE, { ...delta, identity: turnIdentity })); }
           if (delta.kind === 'approval') {
             stream.approval(delta);
@@ -567,14 +594,15 @@ export function WorklineApp(props: WorklineProps) {
         const next = appended.length ? appended : answer ? [{ role: 'assistant' as const, content: answer, toolCalls: [] }] : [];
         history.current = next.length || base !== messages ? agentHistory(base[0]!, [...base, ...next]) : messages;
         push(await session.save(history.current));
+        if (resume && !signal.aborted) offerContinuation(history.current);
         if (admitted.length && ledger) await handOff((await Promise.all(admitted.map(runId => ledger.inspectRun(runId).catch(() => null)))).filter((run): run is AdmittedRun => run !== null), execution);
         answered = finish === 'stop' || finish === 'length';
         // What really happened, not what should have: a server whose trust question this turn never opened is not usable, and both hear it.
         if (answered) for (const name of follow?.mcp ?? []) if (!trustAsked.has(name)) { push([systemSummaryEntry(t('terminal.step.trustNotAsked', { server: name }, stepLocale), 'warning')]);
           noteFact(conversation, `The trust question for ${name} did not open in this chat; its tools are not usable until the person trusts it in /mcp`); }
         if (answered && (requested.length || follow?.using)) setTurnRunning(false); // the answer is over: its windows take the keyboard, as a command's do
-        if (answered && follow?.using && !requested.length && !signal.aborted) await offerDefault.current(follow.using, execution);
-        const nextTurn = answered && requested.length ? await openSteps.current(requested, execution) : null;
+        if (answered && follow?.using && !requested.length && !signal.aborted) await offerDefault.current(follow.using, execution, conversation);
+        const nextTurn = answered && requested.length ? await openSteps.current(requested, execution, conversation) : null;
         // One turn for everything this message connected. A new MCP server's trust question belongs to that turn's own start, so it starts now
         // instead of waiting for a message; its fact claims nothing about the question.
         const servers = answered && !signal.aborted ? mcpAdded : [];
@@ -590,11 +618,11 @@ export function WorklineApp(props: WorklineProps) {
       } serviceStarted.current = false;
     } catch (error) {
       const { code: refused, next } = turnRefusal(error);
-      const waitsForModel = next === 'draft' && !signal.aborted && await onboarding.usable();
-      history.current = (next === 'start-service' && props.startService) || waitsForModel ? messages.slice(0, attachments ? -2 : -1) : messages; // D11-M2: the resent line (and its attachment) is added once, by its own turn
+      const waitsForModel = !continuation && next === 'draft' && !signal.aborted && await onboarding.usable();
+      if (!continuation) history.current = (next === 'start-service' && props.startService) || waitsForModel ? messages.slice(0, attachments ? -2 : -1) : messages; // D11-M2: the resent line (and its attachment) is added once, by its own turn
       // Owner 2026-11-02: keep the unsent draft and name /provider without opening a card.
       if (waitsForModel) { push([notice('info', props.onboarding!.modelDraft)]); setDraft(last => ({ seq: (last?.seq ?? 0) + 1, entry: { text, pastes: [] } })); return; }
-      if (next === 'start-service' && props.startService && !signal.aborted && !serviceStarted.current) { serviceStarted.current = true; // BeUser M-09: absent (nothing reached it) → start it as at open, send the line again as a new turn
+      if (!continuation && next === 'start-service' && props.startService && !signal.aborted && !serviceStarted.current) { serviceStarted.current = true; // BeUser M-09: absent (nothing reached it) → start it as at open, send the line again as a new turn
         const line = await props.startService().catch((failure: unknown) => { push([notice('error', errorText(error)), notice('error', errorText(failure))]); return null; });
         if (line) { push([notice('info', line)]); panel.controller.send({ kind: 'submit', context: panel.controller.snapshot().context, inputId: `input-${++inputSequence.current}`, text, mentions: mentioned }); return; } throw error; }
       push([notice('error', errorText(error)), ...await capacityHolders(refused, signal)]);
@@ -609,7 +637,7 @@ export function WorklineApp(props: WorklineProps) {
       // The mode may have been changed elsewhere meanwhile; the status row follows the service.
       void refreshMode();
     }
-  }, [completeTurn, errorText, historyMessages, labels.mentions, mode.fullAccess, props.attachMentions, props.streamTurn, props.startService, props.onboarding, props.spending, props.info, infoWindow.show, push, refreshMode, session, systemPrompt, work, panel, dirtyLine, planProgress, handOff, ledger, capacityHolders]);
+  }, [offerContinuation, completeTurn, errorText, historyMessages, labels.mentions, mode.fullAccess, props.attachMentions, props.streamTurn, props.startService, props.onboarding, props.spending, props.info, infoWindow.show, push, refreshMode, session, systemPrompt, work, panel, dirtyLine, planProgress, handOff, ledger, capacityHolders]);
 
   const [remember, setRemember] = useState<Readonly<{ seq: number; entry: ComposerHistoryEntry }> | null>(null); // AYSE-R3-02: the first job is recalled with Up
   const [draft, setDraft] = useState<Readonly<{ seq: number; entry: ComposerHistoryEntry }> | null>(() => props.initialDraft ? { seq: 1, entry: props.initialDraft } : null);
@@ -621,7 +649,7 @@ export function WorklineApp(props: WorklineProps) {
     if (allowed) { currentTiming()?.phase('gate-passed'); currentTiming()?.phase('dispatch'); }
     return allowed;
   }, [gate, props.opening, push, errorText]);
-  const onboarding = useOnboardingHandoff({ port: props.onboarding, submit: (inputId, text) => (setRemember(last => ({ seq: (last?.seq ?? 0) + 1, entry: { text: redactForRecord(text, props.knownSecrets), pastes: [] } })), panel.controller.send({ kind: 'submit', context: panel.controller.snapshot().context, inputId, text, mentions: [] })), release: () => props.handover?.release(), reclaim: () => props.handover?.reclaim(), hold, typed: Boolean(props.initialDraft || props.queuedInputs?.length), say: (level, text) => push([notice(level, text)]),
+  const onboarding = useOnboardingHandoff({ port: props.onboarding, submit: (inputId, text) => (setRemember(last => ({ seq: (last?.seq ?? 0) + 1, entry: { text: redactForRecord(text, props.knownSecrets), pastes: [] } })), panel.controller.send({ kind: 'submit', context: panel.controller.snapshot().context, inputId, text, mentions: [] })), release: () => props.handover?.release(), reclaim: () => props.handover?.reclaim(), hold, held: () => props.handover?.held?.() ?? '', typed: Boolean(props.initialDraft || props.queuedInputs?.length), say: (level, text) => push([notice(level, text)]),
     opened: async () => { await refreshMode(); const current = props.panels?.ports.model ? await props.panels.ports.model.inspect().catch(() => null) : null, configured = current?.choices.find(choice => choice.configured);
       if (configured) setConfiguredLabels({ model: configured.label, provider: configured.providerLabel ?? configured.group });
       else if (current?.choices.length && props.modelUnchosen) setConfiguredLabels({ model: props.modelUnchosen });
@@ -645,7 +673,8 @@ export function WorklineApp(props: WorklineProps) {
     const choice = rich ? await windows.ask({ title: words.title, hints: rich.hints, card: true, body: () => [...words.lines.map(text => ({ spans: [span(text)] })),
       { label: [span(words.label)], spans: [span(command, { bold: true })] }], tree: { title: words.title, items: [{ id: 'copy', label: words.copy, detail: command }, { id: 'close', label: words.close }] } }) : null;
     const copied = choice === 'copy' ? props.clipboard?.(command) : undefined;
-    push([copied?.ok ? notice('info', fillTemplate(words.copied, { command })) : systemSummaryEntry(summary)]);
+    if (copied?.ok) push([notice('info', fillTemplate(words.copied, { command }))]);
+    else if (!rich || choice === 'copy') push([systemSummaryEntry(summary)]); // no window, or a copy that did not work: the command itself
   };
   // Runs exactly one line: a chat turn, an immediate slash command or an awaited slash operation. `false` means the view is closing.
   const performLine = useCallback(async (line: string, mentioned: readonly string[], execution: LocalExecution): Promise<boolean> => {
@@ -654,7 +683,7 @@ export function WorklineApp(props: WorklineProps) {
     if (follow) { followUps.current.delete(execution.input.inputId);
       // The person moved to another conversation first: nothing starts here; the one that asked hears the facts with its next message.
       if (follow.session !== execution.input.context.sessionId) { noteFact(follow.session, ...follow.next.facts); return true; }
-      push([systemSummaryEntry(line)]); await runTurn('', [], execution, follow.next); return true; }
+      push([systemSummaryEntry(line)]); await runTurn('', [], execution, { follow: follow.next }); return true; }
     const chatIntent = onboarding.intent(execution.input.inputId)?.destination === 'chat', slash = chatIntent ? null : parseSlashLine(line);
     if (chatIntent) onboarding.settled(execution.input.inputId);
     if (!slash) { await runTurn(line, mentioned, execution); return true; }
@@ -828,6 +857,7 @@ export function WorklineApp(props: WorklineProps) {
     }
     if (isSessionCommand(slash.command)) {
       try {
+        const before = history.current;
         const sessionResult = await session.run(slash.command, rich && slash.command === 'resume' ? '' : slash.args, history, execution);
         const result = slash.command === 'context' ? { ...sessionResult, entries: [...sessionResult.entries, ...instructions.sourceLines().map(line => notice('info', line))] } : sessionResult;
         // `/clear` really clears: the visible screen is wiped and Ink forgets the earlier conversation; only the summary line follows.
@@ -854,6 +884,7 @@ export function WorklineApp(props: WorklineProps) {
             if (!resumed.resumePicker) break; else picker = resumed.resumePicker;
           }
         } else push(result.entries);
+        if (slash.command === 'resume' && before !== history.current && !execution.signal.aborted) offerContinuation(history.current);
       }
       catch (error) { push([notice('error', errorText(error))]); }
       return true;
@@ -908,6 +939,45 @@ export function WorklineApp(props: WorklineProps) {
   execute.current = async execution => {
     queuedListOpening.current = execution.openedByQueue === true;
     executionTiming.current = currentTiming();
+    if (execution.input.inputId.startsWith('continue-')) {
+      const saved = interrupted.current, words = labels.continuation;
+      if (!saved || saved.id !== execution.input.inputId || !words) return;
+      interrupted.current = null;
+      if (history.current !== saved.history) return;
+      const close = new AbortController(), signal = AbortSignal.any([execution.signal, close.signal]);
+      let requested = false;
+      const connect = () => props.reconnectChat?.(signal, () => requested).then(line => {
+        if (!signal.aborted) push([notice('info', line)]);
+        return true;
+      });
+      const watching = connect()?.catch((error: unknown) => {
+        if (!ErrorRegistry.namesServiceVersion(error)) return false;
+        if (!signal.aborted) push([notice('error', errorText(error))]);
+        return null;
+      });
+      try {
+        const choice = await panel.pick(execution, { kind: 'window', title: words.title, confirm: true, hints: words.prompt,
+          body: [...(saved.savedId ? [saved.savedId.slice(0, 8)] : []),
+            ...(saved.calls.length ? [words.unknown, ...new Set(saved.calls.map(call => call.split('#')[0]!))] : []), words.detail] }, ['allow', 'deny']);
+        if (choice !== 'allow' || signal.aborted) return;
+        requested = true;
+        if (watching) {
+          push([notice('info', words.waiting)]);
+          const ready = await watching;
+          if (ready === null) return;
+          if (!ready && !signal.aborted) await connect();
+        }
+      } catch (error) { if (!signal.aborted) push([notice('error', errorText(error))]); return; }
+      finally { close.abort(); }
+      if (saved.savedId && !execution.signal.aborted) {
+        const resumed = await session.run('resume', saved.savedId, history, execution);
+        push(resumed.entries);
+        if (session.id() !== saved.savedId || history.current.at(-1)?.content !== saved.note) return;
+      }
+      // A declined or unopened note describes the interruption only. Never put a request in history before consent.
+      if (!execution.signal.aborted) await runTurn(saved.note + '\nContinue the unfinished work without repeating completed actions.', [], execution, { continuation: true });
+      return;
+    }
     const action = taskActions.current.get(execution.input.inputId), approvalId = approvalOpens.current.get(execution.input.inputId);
     taskActions.current.delete(execution.input.inputId); approvalOpens.current.delete(execution.input.inputId);
     const reopened = resultReopens.current.get(execution.input.inputId); resultReopens.current.delete(execution.input.inputId);
@@ -1028,11 +1098,8 @@ export function WorklineApp(props: WorklineProps) {
   const renderRow = (row: LedgerRow, exit?: boolean) => { const groupView = groupViewOf(row, exit); return <WorklinePaletteProvider palette={palette}><RenderGlyphsContext.Provider value={glyphs}>
     <HumanTextContext.Provider value={props.knownSecrets}><LedgerEntryRow entry={row.entry} labels={ledgerLabels} spaceBefore={rowSpaceBefore(buffer, row)} {...(groupView ? { groupView } : {})} /></HumanTextContext.Provider></RenderGlyphsContext.Provider></WorklinePaletteProvider>; };
   // The conversation opens with the opening frame (until `/clear`) and the workline's own how-to line (how to cancel and quit), once, at its top.
-  const startup = props.startup, bannerLine = labels.banner, bannerOf = useMemo(() => fullscreenMode ? (columns: number) => {
-    const frame = bannerShown && startup && startup.banner !== 'off' ? startupFrame({ ...startup, clear: false }, palette, columns, size.rows || 24) : '';
-    return `${frame}${renderToString(<Text {...palette.accent}>{bannerLine}</Text>, { columns })}\n`;
-  } : null, [fullscreenMode, bannerShown, startup, palette, bannerLine, size.rows]);
-  const transcript = useTranscriptBlocks(fullscreenMode ? buffer.history : EMPTY_ROWS, size.columns || 80, renderRow, bannerOf, palette, variantOf);
+  const startup = props.startup, bannerLine = labels.banner, bannerOf = useMemo(() => fullscreenMode ? (columns: number) => openingBanner(bannerShown ? startup : undefined, bannerLine, palette, columns, size.rows || 24) : null, [fullscreenMode, bannerShown, startup, palette, bannerLine, size.rows]);
+  const transcript = useTranscriptBlocks(fullscreenMode ? buffer.history : EMPTY_ROWS, size.columns || 80, renderRow, bannerOf, palette, variantOf, props.bannerLines);
   const transcriptExit = props.transcriptExit;
   useLayoutEffect(() => { if (transcriptExit && fullscreenMode) transcriptExit.current = transcript.text; }, [transcriptExit, fullscreenMode, transcript]);
   const statusNode = <StatusStrip target={target} model={pinnedLabels.current.get(sessionId())?.model ?? (configuredLabels === null ? props.model : configuredLabels.model)} provider={pinnedLabels.current.get(sessionId())?.provider ?? (configuredLabels === null ? props.provider : configuredLabels.provider)}
@@ -1048,6 +1115,7 @@ export function WorklineApp(props: WorklineProps) {
   const composerNode = <StackComposer elsewhere={() => stripFocus.current || searchFocus.current} active={!stripFocused && !searchOpen} prompt={labels.prompt} labels={{ ...labels.composer,
     slash: Object.fromEntries(Object.entries(labels.composer.slash).map(([key, text]) => [key, projectHumanPickerText(text, props.knownSecrets).label])) }}
     busy={busy} historyText={bareSlash} remember={remember} restore={draft} armedAt={props.armedAt ?? null} maxRows={pinned ? Math.max(1, Math.floor(size.rows / 3)) : undefined}
+    menuMaxRows={fullscreenMode && pinned && state.queued.length + turnSteer.steered.length === 0 ? composerListRows(size.rows) : undefined}
     onSubmit={(text, mentioned, entry) => void submit(text, mentioned, entry)} steer={turnSteer.steerable} onSteer={turnSteer.add} onWithdraw={withdraw} {...(handoffs.edit ? { onEditor: handoffs.edit } : {})} onCancel={cancel} onExit={() => { panel.close(); exit(); }}
     {...(props.inputHistory ? { history: props.inputHistory } : {})} {...(props.mentions ? { mentions: props.mentions } : {})}
     {...(props.mentionDelayMs === undefined ? {} : { mentionDelayMs: props.mentionDelayMs })} />;
@@ -1100,7 +1168,7 @@ export function WorklineApp(props: WorklineProps) {
   const activityNode = activeLabels && stripItems.length ? <ActiveWorkSummary items={stripItems} labels={activeLabels} /> : fullAccessNode ?? <Text> </Text>;
   const layout = fullscreenMode
     ? <FullscreenWorkline
-      viewport={<WheelContext.Provider value={props.wheel ?? null}><PointerContext.Provider value={pointerSelection}><ChatViewport blocks={transcript} live={liveNode} active={!stripFocused} labels={labels.viewport ?? NEUTRAL_VIEWPORT_LABELS} onSearch={onSearch} onClick={toggleGroup} /></PointerContext.Provider></WheelContext.Provider>}
+      viewport={<WheelContext.Provider value={props.wheel ?? null}><PointerContext.Provider value={pointerSelection}><ChatViewport blocks={transcript} live={liveNode} active={!stripFocused} labels={labels.viewport ?? NEUTRAL_VIEWPORT_LABELS} onSearch={onSearch} onClick={toggleGroup} opening={BANNER_KEY} /></PointerContext.Provider></WheelContext.Provider>}
       above={<>
         {activeLabels ? <ActiveWorkStrip items={stripItems} labels={activeLabels} rows={activeWorkRows(size.rows)} focused={stripFocused} onFocus={focusStrip} onOpen={openActive} collapsed /> : null}
         {windowsNode}{queueNode}</>}
@@ -1144,6 +1212,12 @@ export function WorklineApp(props: WorklineProps) {
   );
 }
 
+/** The full window's first block: the opening frame (until `/clear`) and the workline's how-to line. */
+function openingBanner(startup: WorklineStartup | undefined, line: string, palette: WorklineInkPalette, columns: number, rows: number): string {
+  const frame = startup && startup.banner !== 'off' ? startupFrame({ ...startup, clear: false }, palette, columns, rows) : '';
+  return `${frame}${renderToString(<Text {...palette.accent}>{line}</Text>, { columns })}\n`;
+}
+
 const EMPTY_ROWS: readonly LedgerRow[] = Object.freeze([]);
 const NEUTRAL_ARM_LABELS: DecisionArmLabels = Object.freeze({ arming: '…', ignored: '… ×', typedText: '… × ↵ ↑↓', unchosen: '×' });
 const NEUTRAL_QUEUE_LABELS: QueueLabels = Object.freeze({ service: '…', window: '…', command: '…', withdraw: 'Alt+Up', more: '+{count}', steered: '+', steerFull: '{limit} × {text}',
@@ -1176,13 +1250,16 @@ export interface WorklineRunOptions extends Omit<WorklineProps, 'labels'> {
 /** The workline is the host's view: the host owns start-up, mouse, OSC 52 copy, the alternate screen and the terminal restore (`terminal-host`). */
 export async function runTerminalWorkline(options: WorklineRunOptions): Promise<void> {
   const { palette, stdin, stdout, signal, ascii, startup, shell, theme, ...props } = options;
-  const view = (context: TerminalHostContext, handed?: ReturnType<TerminalShell['take']>) => createElement(WorklineApp, { ...props, themeControl: context.theme, fullscreen: context.fullscreen, ...(context.fullscreen && startup ? { startup } : {}),
-    transcriptExit: context.transcriptExit, ...(handed ? { initialDraft: handed.draft, queuedInputs: handed.queued, armedAt: handed.armedAt } : {}),
+  const view = (context: TerminalHostContext, handed?: ReturnType<TerminalShell['take']>, bannerLines?: readonly string[]) => createElement(WorklineApp, { ...props, themeControl: context.theme, fullscreen: context.fullscreen, ...(context.fullscreen && startup ? { startup } : {}),
+    transcriptExit: context.transcriptExit, ...(bannerLines ? { bannerLines } : {}), ...(handed ? { initialDraft: handed.draft, queuedInputs: handed.queued, armedAt: handed.armedAt } : {}),
     ...(context.wheel ? { wheel: context.wheel } : {}), ...(context.handover ? { handover: context.handover } : {}), ...(context.pointer ? { pointer: context.pointer } : {}), ...(context.copyText ? { copyText: context.copyText } : {}),
     ...(context.clipboard ? { clipboard: context.clipboard } : {}), ...(context.notify ? { notify: context.notify } : {}) });
   // alpha.60 C: the launch shell's host is taken as it is (closed in the shell with Ctrl+D: nothing opens); otherwise the host opens here.
   // The shell's host keeps the palette it draws (TH-A: its theme request and later background answers); passing one here would replace it.
-  if (shell) { if (!shell.host.open()) return; const handed = shell.take(); shell.host.setView(context => view(context, handed)); await shell.host.wait(); }
+  if (shell) { if (!shell.host.open()) return; const handed = shell.take(), screen = stdout ?? process.stdout;
+    // Laid out here, outside any render: the banner the shell shows stays on the screen through the hand-over.
+    const bannerLines = splitRendered(openingBanner(startup, props.labels.banner, shell.host.palette, screen.columns || 80, screen.rows || 24));
+    shell.host.setView(context => view(context, handed, bannerLines)); await shell.host.wait(); }
   else await runTerminalHost({ palette, ...(theme ? { theme } : {}), ...(stdin ? { stdin } : {}), ...(stdout ? { stdout } : {}), ...(signal ? { signal } : {}), ...optionalField('ascii', ascii),
     ...(props.attention ? { attention: true } : {}),
     ...(props.clearScreen !== undefined ? { clearScreen: props.clearScreen } : {}), ...(props.fullscreen !== undefined ? { fullscreen: props.fullscreen } : {}),

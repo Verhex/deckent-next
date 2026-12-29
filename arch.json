@@ -1298,6 +1298,7 @@
     },
     "src/surfaces/core/terminal-turn": {
       "dependencies": [
+        "src/platform/core/i18n",
         "src/domain/core/agent-turn",
         "src/domain/core/agent-tool",
         "src/domain/core/provider-catalog",
@@ -1332,6 +1333,8 @@
     },
     "src/surfaces/core/terminal-labels": {
       "dependencies": [
+        "src/platform/core/redaction",
+        "src/surfaces/core/terminal-render",
         "src/surfaces/core/terminal-host",
         "src/platform/core/i18n",
         "src/surfaces/core/terminal-kit",
@@ -1470,6 +1473,7 @@
     },
     "src/surfaces/core/terminal-work": {
       "dependencies": [
+        "src/domain/core/agent-turn",
         "src/surfaces/core/terminal-ledger",
         "src/surfaces/core/terminal-render",
         "src/surfaces/core/approval-presentation",
@@ -1493,8 +1497,24 @@
       "plan": "SURFACES",
       "ink": true
     },
+    "src/surfaces/core/terminal-person-steps": {
+      "dependencies": [
+        "src/domain/core/agent-turn",
+        "src/platform/core/i18n",
+        "src/platform/core/common",
+        "src/surfaces/core/terminal-ledger",
+        "src/surfaces/core/terminal-panels",
+        "src/surfaces/core/terminal-provider",
+        "src/surfaces/core/terminal-render",
+        "src/surfaces/core/terminal-session",
+        "src/surfaces/core/terminal-work"
+      ],
+      "plan": "SURFACES",
+      "ink": true
+    },
     "src/surfaces/core/terminal": {
       "dependencies": [
+        "src/surfaces/core/terminal-person-steps",
         "src/domain/core/agent-turn",
         "src/platform/core/i18n",
         "src/engine/core/installation",

@@ -33,7 +33,7 @@ export function SubscriptionWindow({ port, kind, labels, onDone, onBack, existin
   const show = (next: Step) => { if (live.current) setStep(next); };
   const ended = (title: string, lines: readonly PanelLine[], retry: boolean) => show({ kind: 'ended', title, lines, retry });
   // A refusal before anything starts (an AI or CI environment, no person terminal, a kind without a sign-in) ends here with its typed reason.
-  const prepare = () => { show({ kind: 'busy' }); void port.prepare(kind.id, existing).then(ready => ready.owned === null ? ended(ready.title, ready.lines, false)
+  const prepare = () => { show({ kind: 'busy' }); void port.prepare(kind.id, existing).then(ready => ready.owned === null ? ended(ready.title, ready.lines, ready.retry === true)
     : show(existing ? { kind: 'existing', lines: ready.lines } : { kind: 'dir', owned: ready.owned, lines: ready.lines })); };
   const opened = useRef(prepare);
   useEffect(() => { opened.current(); return () => { live.current = false; }; }, []);
@@ -65,12 +65,12 @@ export function SubscriptionWindow({ port, kind, labels, onDone, onBack, existin
     position={labels.position} onAnswer={answer => { if (!answer) { onBack(); return; } show({ kind: 'busy' }); void connected(null, []); }} />;
   if (step.kind === 'other') return <EntryWindow key="login-dir" title={`${kind.label} · ${words.otherTitle}`} hints={words.otherHint} position={labels.position} problem={step.problem}
     onCancel={prepare} onSubmit={text => { if (!text.trim().startsWith('/')) return words.otherAbsolute; chooseMethod(text.trim()); return null; }} />;
-  if (step.kind === 'method') return <PickerWindow confirm={guarded} title={title(`${kind.label} · ${words.methodTitle}`)} body={[{ spans: [span(words.methodHint ?? '')] }]} bodyRows={DIR_BODY_ROWS}
+  if (step.kind === 'method') return <PickerWindow confirm={guarded} title={title(`${kind.label} · ${words.methodTitle}`)} body={[{ spans: [span(words.methodHint ?? '')] }]} bodyRows={DIR_BODY_ROWS} wholeBody
     labels={labels.picker} position={labels.position} pickerKey="login-method"
     tree={{ title: words.methodTitle ?? kind.label, items: (port.methods?.(kind.id, step.configDir) ?? []).map(method => ({ id: method.id, label: method.label, detail: method.command })) }}
     onResult={result => { if (result.kind !== 'selected') { prepare(); return; } const method = methods.find(row => row.id === result.id); if (method) signIn(step.configDir, method.id); }} />;
   if (step.kind === 'dir') return <PickerWindow confirm={guarded} title={title(`${kind.label} · ${words.dirTitle}`)} body={step.lines.map(line => ({ spans: [...(line.label ? [span(`${line.label}: `, { bold: true })] : []),
-    span(line.text, line.tone === 'muted' ? { role: 'muted' } : {})] }))} bodyRows={DIR_BODY_ROWS} labels={labels.picker} position={labels.position} navigationIds={methods.length > 1 ? ['owned', 'other'] : ['other']} pickerKey="login-dir"
+    span(line.text, line.tone === 'muted' ? { role: 'muted' } : {})] }))} bodyRows={DIR_BODY_ROWS} wholeBody labels={labels.picker} position={labels.position} navigationIds={methods.length > 1 ? ['owned', 'other'] : ['other']} pickerKey="login-dir"
     tree={{ title: words.dirTitle, items: [{ id: 'owned', label: words.dirOwned, detail: step.owned }, { id: 'other', label: words.dirOther }] }}
     onResult={result => { if (result.kind !== 'selected') { onBack(); return; } if (result.id === 'other') show({ kind: 'other', problem: null }); else chooseMethod(null); }} />;
   if (step.kind === 'confirm') {
@@ -84,7 +84,7 @@ export function SubscriptionWindow({ port, kind, labels, onDone, onBack, existin
   const { outcome, configDir, now, ticked } = step, box = (id: ProviderDelegateClass) => `[${ticked.includes(id) ? 'x' : ' '}] `;
   const partial = outcome.state === 'applied' && outcome.partial;
   return <PickerWindow confirm title={title(fillTemplate(words.consentTitle, { kind: kind.label }))} body={[...(partial ? [outcome.title, ...partial.lines] : [fillTemplate(words.consentNow, { who: who(now) })]), ...now.includes('ai') ? [partial ? words.aiSharedPartial : words.aiShared] : [], words.configPolicy,
-    ...(outcome.delegationBlocked ? [outcome.delegationBlocked] : [])].map(text => ({ spans: [span(text)] }))} bodyRows={partial ? 8 : 4} bodyPages
+    ...(outcome.delegationBlocked ? [outcome.delegationBlocked] : [])].map(text => ({ spans: [span(text)] }))} bodyRows={partial ? 8 : 4} bodyPages wholeBody
     labels={labels.picker} position={labels.position} pickerKey={`consent:${ticked.join(',')}`} initial={{ ...PICKER_INITIAL, pos: step.pos }}
     tree={{ title: words.consentTitle, items: [{ id: 'confirm', label: partial && !ticked.length ? words.revokeCompatible : fillTemplate(words.consentConfirm, { who: who(ticked) }) },
       ...CLASSES.map(id => ({ id, label: `${box(id)}${words[id]}`, ...(outcome.delegationBlocked ? { blocked: { reason: outcome.delegationBlocked } } : {}) })),

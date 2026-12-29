@@ -5,7 +5,7 @@ import { planSetup, SetupStageRegistry, WORK_SETUP_FAMILY, type SetupStage } fro
 import { t } from '#platform/index.js';
 import { DECISION_REPEAT_MS } from '#surfaces/core/terminal-window/index.js';
 import { personEnv, unsetRunnerMarkers } from '../support/person-env.js';
-import { until, settle } from '../support/workline-harness.js';
+import { until, settle, WORKLINE_TEST_LABELS } from '../support/workline-harness.js';
 // M1: in-process person journeys: the runner's own markers are not this person's.
 beforeEach(unsetRunnerMarkers); afterEach(() => { vi.unstubAllEnvs(); });
 /** Selection starts only after the visible card's registry-defined input guard. */
@@ -669,6 +669,106 @@ it.skipIf(process.platform === 'win32')('107: ignored typing and paste cannot co
     } finally { stop.abort(); await result; stdin.destroy(); stdout.destroy(); clearConfigCache(); await rm(root, { recursive: true, force: true }); }
   }
 });
+/** CI 2026-12-28: setup became ready just as the person started to write; the management rights card took the text and its Enter. */
+it('a message typed as the opening\'s card opens, or on it, goes whole and once to the chat; the card closes unanswered and nothing is deferred', async () => {
+  const { PassThrough, Writable } = await import('node:stream'), { createElement } = await import('react');
+  const { openTerminalHost } = await import('#surfaces/core/terminal-host/index.js'), { WorklineApp, resolveWorklinePalette } = await import('#surfaces/core/terminal/index.js');
+  const { prepareOnboardingSession } = await loadOnboardingScreens(), title = t('onboarding.rights.title', {}, 'en');
+  const needed = { ...snapshot, budget: { ...snapshot.budget, needed: false }, deferred: ['onboarding:first-task:done'], rights: { state: 'needed' as const, digest: 'd'.repeat(64), rules: 9 } };
+  for (const fullscreen of [false, true]) for (const variant of ['gap', 'gap-enter', 'drawn', 'later', 'one-read', 'pasted', 'second-card', 'calm'] as const) {
+    let output = '', prepared!: (value: unknown) => void, card = () => {}, showing = false; const asked: string[] = [], effects: string[] = [];
+    const drawn = new Promise<void>(resolve => { card = resolve; }), opening = new Promise(resolve => { prepared = resolve; });
+    const stdout = Object.assign(new Writable({ write(chunk, _encoding, next) { output += String(chunk); if (stripVTControlCharacters(output).includes(title)) card(); next(); } }), { isTTY: true, columns: 100, rows: 40 });
+    const stdin = Object.assign(new PassThrough(), { isTTY: true, isRaw: false, setRawMode() { return stdin; }, ref() { return stdin; }, unref() { return stdin; } });
+    const current = variant === 'second-card' ? { ...needed, permissions: { state: 'needs-confirmation' as const, reason: '' } } : needed;
+    const port = { assertPerson: async () => {}, observe: async () => current, defer: async (id: string) => { effects.push(`defer:${id}`); },
+      rights: async () => { effects.push('rights'); return { status: 'applied' }; } } as unknown as OnboardingPort;
+    const host = await openTerminalHost({ palette: resolveWorklinePalette('none'), stdin: stdin as never, stdout: stdout as never, fullscreen,
+      view: context => createElement(WorklineApp, { context: { installationId: 'i', projectId: 'p', scopeId: 's' }, labels: WORKLINE_TEST_LABELS, target: 'scope', systemPrompt: 'S', historyMessages: 10,
+        completeTurn: async (messages: readonly { content: string }[]) => { asked.push(messages.at(-1)!.content); return 'ANSWERED'; }, errorText: String, ...(context.handover ? { handover: context.handover } : {}),
+        onboarding: { opening, modelDraft: 'D', waiting: (count: number) => `SETUP WAITING ${count}`, pending: () => stdin.readableLength > 0,
+          open: async (signal: AbortSignal) => (await prepareOnboardingSession(port, true)).show({ locale: 'en' } as never, { locale: 'en', agentEnvironment: undefined, env: personEnv({ TERM: 'xterm-256color' }), stdin: stdin as never, stdout: stdout as never, signal }) } } as never) });
+    const write = async (text: string) => { for (const char of text) { stdin.write(char); await settle(3); } };
+    try {
+      await host.flushed(); await until(() => output.includes('READY'), 'first frame');
+      const session = await prepareOnboardingSession(port);
+      prepared({ total: session.total, notice: null, show: async (signal: AbortSignal) => {
+        showing = true; if (variant === 'gap') stdin.write('K16-'); if (variant === 'gap-enter') stdin.write('\r'); // the card is about to open: nothing reads yet
+        let typed = false; const io = { locale: 'en' as const, agentEnvironment: undefined, env: personEnv({ TERM: 'xterm-256color' }), stdin: stdin as never, stdout: stdout as never, signal, typed: () => { typed = true; } };
+        const intent = await session.show({ locale: 'en' } as never, io); return { intent, notice: null, ...(typed ? { waiting: session.left() } : {}) };
+      } });
+      if (variant === 'second-card') { await until(() => stripVTControlCharacters(output).includes(t('onboarding.permissions.title', {}, 'en')), 'first card'); await settle(60); stdin.write('\u001b'); }
+      if (variant === 'calm') { // nothing typed: the card opens by itself, and one Enter after its guard still answers it
+        await waitForCard(() => stripVTControlCharacters(output), title); stdin.write('\r');
+        await until(() => effects.length > 0, 'the calm Enter answers'); await settle(60);
+        expect(effects).toEqual(['rights']); expect(asked).toEqual([]); expect(output).not.toContain('SETUP WAITING'); continue;
+      }
+      if (variant === 'gap') { await until(() => showing, 'the card is opening'); await write('WAIT\r'); }
+      else { await drawn; if (variant === 'later') await settle(700); if (variant === 'gap-enter') await settle(80); if (variant === 'one-read') stdin.write('K16-WAIT\r');
+        else if (variant === 'pasted') for (const part of ['\u001b[20', '0~K16', '-WA', 'IT\u001b[2', '01~', '\r']) { stdin.write(part); await settle(5); } else await write('K16-WAIT\r'); }
+      await until(() => asked.length > 0 && output.includes('ANSWERED'), `the message (${fullscreen}/${variant})`); await settle(60);
+      expect(asked, variant).toEqual(['K16-WAIT']); expect(output).toContain('SETUP WAITING 1');
+      expect(effects, variant).toEqual(variant === 'second-card' ? ['defer:permissions:start-mode'] : []);
+      if (variant === 'drawn') { // the closed card is not lost: /setup shows it again, and there it keeps the keys (owner 107)
+        const at = output.length; await write('/setup\r'); await until(() => stripVTControlCharacters(output.slice(at)).includes(title), 'the card again');
+        await settle(60); await write('/help\r'); await settle(60); expect(asked).toEqual(['K16-WAIT']); expect(effects).toEqual([]); stdin.write('\u001b');
+        await until(() => effects.length > 0, 'Esc is Later'); expect(effects).toEqual(['defer:permissions:owner-rights']);
+      }
+    } finally { await host.close(); stdin.destroy(); stdout.destroy(); }
+  }
+});
+it('a paste begun before the opening\'s card would open keeps the card closed and reaches the chat as one paste; its own line break never sends', async () => {
+  const { PassThrough, Writable } = await import('node:stream'), { createElement } = await import('react');
+  const { openTerminalHost } = await import('#surfaces/core/terminal-host/index.js'), { WorklineApp, resolveWorklinePalette } = await import('#surfaces/core/terminal/index.js');
+  for (const fullscreen of [false, true]) for (const [before, after] of [['\u001b[200~K16-ONE\n', 'K16-TWO\n\u001b[201~'], ['\u001b[200', '~K16-ONE\nK16-TWO\n\u001b[201~'],
+    ['\u001b[', '200~K16-ONE\nK16-TWO\n\u001b[201~']] as const) {
+    let output = '', prepared!: (value: unknown) => void; const asked: string[] = [], shown: string[] = [], opening = new Promise(resolve => { prepared = resolve; });
+    const stdout = Object.assign(new Writable({ write(chunk, _encoding, next) { output += String(chunk); next(); } }), { isTTY: true, columns: 100, rows: 40 });
+    const stdin = Object.assign(new PassThrough(), { isTTY: true, isRaw: false, setRawMode() { return stdin; }, ref() { return stdin; }, unref() { return stdin; } });
+    const { askOnboardingQuestion } = await import('../../../src/surfaces/core/terminal-onboarding/internal/question.js');
+    const host = await openTerminalHost({ palette: resolveWorklinePalette('none'), stdin: stdin as never, stdout: stdout as never, fullscreen,
+      view: context => createElement(WorklineApp, { context: { installationId: 'i', projectId: 'p', scopeId: 's' }, labels: WORKLINE_TEST_LABELS, target: 'scope', systemPrompt: 'S', historyMessages: 10,
+        completeTurn: async (messages: readonly { content: string }[]) => { asked.push(messages.at(-1)!.content); return 'ANSWERED'; }, errorText: String, ...(context.handover ? { handover: context.handover } : {}),
+        onboarding: { opening, modelDraft: 'D', waiting: (count: number) => `SETUP WAITING ${count}`, pending: () => stdin.readableLength > 0, open: async () => null } } as never) });
+    try {
+      await host.flushed(); await until(() => output.includes('READY'), 'first frame');
+      stdin.write(before); await settle(20);
+      prepared({ total: 1, notice: null, show: async (signal: AbortSignal) => { shown.push('card'); // the real card, so the source before this rule shows its half message
+        await askOnboardingQuestion({ title: 'CARD', body: [], choices: [{ id: 'apply', label: 'Apply' }], step: 1, total: 1 }, { locale: 'en', agentEnvironment: undefined, env: personEnv({ TERM: 'xterm-256color' }),
+          stdin: stdin as never, stdout: stdout as never, signal, typed: () => {} }); return { intent: null, notice: null, waiting: 1 }; } });
+      // The end has not come and may never come: the line is said at once, nothing waits for it and nothing is sent.
+      await until(() => shown.length > 0 || output.includes('SETUP WAITING 1'), 'the opening settles'); await settle(60);
+      for (const part of after.match(/.{1,5}/gsu)!) { stdin.write(part); await settle(5); }
+      await settle(120); expect(asked).toEqual([]); expect(shown).toEqual([]); expect(output).toContain('SETUP WAITING 1');
+      stdin.write('\r'); await until(() => asked.length > 0, 'the person\'s own Enter'); await settle(60);
+      expect(asked.map(text => text.trim())).toEqual(['K16-ONE\nK16-TWO']);
+    } finally { await host.close(); stdin.destroy(); stdout.destroy(); }
+  }
+});
+it('typing never appears on an opening card, and a text field of the opening keeps its own text', async () => {
+  const { askOnboardingQuestion } = await import('../../../src/surfaces/core/terminal-onboarding/internal/question.js'), { PassThrough, Writable } = await import('node:stream');
+  for (const text of [false, true]) {
+    let frame = '', yielded = 0;
+    const stdout = Object.assign(new Writable({ write(chunk, _encoding, next) { frame += String(chunk); next(); } }), { isTTY: true, columns: 80, rows: 24 });
+    const stdin = Object.assign(new PassThrough(), { isTTY: true, isRaw: false, setRawMode() { return stdin; }, ref() { return stdin; }, unref() { return stdin; } });
+    const stop = new AbortController(), answer = askOnboardingQuestion({ title: 'CARD', body: [], choices: text ? [] : [{ id: 'apply', label: 'Apply' }], step: 1, total: 1, ...(text ? { text } : {}) },
+      { locale: 'en', agentEnvironment: undefined, env: personEnv({ TERM: 'xterm-256color' }), stdin: stdin as never, stdout: stdout as never, signal: stop.signal, typed: () => { yielded++; } });
+    try {
+      await waitForCard(() => frame, 'CARD'); stdin.write('private words');
+      if (text) { await until(() => frame.includes('private words'), 'field text'); await settle(220); stdin.write('\r'); expect(await answer).toEqual({ id: 'submit', text: 'private words' }); expect(yielded).toBe(0); }
+      else { expect(await answer).toEqual({ id: 'exit' }); expect(yielded).toBe(1); expect(frame).not.toContain('private'); expect(String(stdin.read())).toBe('private words'); }
+    } finally { stop.abort(); await answer; stdin.destroy(); stdout.destroy(); }
+  }
+});
+it('keys no reader took before an opening card closed stay for the next owner; the answer itself does not', async () => {
+  const { welcomeInput } = await import('../../../src/surfaces/core/terminal-onboarding/internal/welcome-input.js'), { PassThrough } = await import('node:stream');
+  const source = new PassThrough(), input = welcomeInput(source as never);
+  source.write('\u001b'); await settle(5); expect(String(input.stdin.read())).toBe('\u001b');
+  source.write('K16'); await settle(5); await input.close(); expect(String(source.read())).toBe('K16');
+  // A paste that began in the answering read belongs to the next owner whole, so its rest is never read as keys.
+  const next = welcomeInput(source as never); source.write('\r\u001b[200~K16\n'); await settle(5); expect(String(next.stdin.read())).toContain('K16');
+  await next.close(); expect(String(source.read())).toBe('\u001b[200~K16\n'); source.destroy();
+});
 it('A62: first work is never a setup step; the separate welcome routes describe, scan and typed work to ordinary chat', async () => {
   const done = { ...snapshot, budget: { ...snapshot.budget, needed: false }, deferred: ['onboarding:first-task:done'] };
   expect(onboardingSteps(done).some(row => row.kind === 'first-task')).toBe(false);
@@ -814,5 +914,5 @@ it('Enter on a choice before the end of a long card shows the rest and answers n
   // The same held Enter reaches the next card: its delayed first repeat and the fast ones after it answer nothing there.
   const following = askOnboardingQuestion({ title: 'Next', body: ['short.'], choices: [{ id: 'go', label: 'Go' }], step: 1, total: 1 }, { locale: 'en', stdin, stdout, env: { TERM: 'xterm' }, agentEnvironment: [] }).then(value => { answers.push(value.id); });
   await settle(560); for (let i = 0; i < 20; i++) { stdin.write('\r'); await settle(30); }
-  expect(answers).toEqual(['apply']); await settle(760); stdin.write('\r'); await following; expect(answers).toEqual(['apply', 'go']);
+  expect(answers).toEqual(['apply']); await settle(DECISION_REPEAT_MS + 60); stdin.write('\r'); await following; expect(answers).toEqual(['apply', 'go']);
 });

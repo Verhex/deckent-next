@@ -1,5 +1,5 @@
 import { approvalTemplateLine, projectApprovalDecisionText, type ApprovalDecisionLine, type ApprovalDecisionProjection } from '#surfaces/core/approval-presentation/index.js';
-import { shortId, type KnownSecretSnapshot } from '#platform/index.js';
+import { LOCALES, t, shortId, type KnownSecretSnapshot } from '#platform/index.js';
 import { AGENT_TOOL_UNDO, type AgentShellPosture, type AgentToolCardCall, type AgentToolUndo, type ApprovalPreviewCutFacts } from '#domain/index.js';
 import { agentToolUndo } from '#engine/index.js';
 import type { StandingScope } from '#surfaces/core/terminal-kit/index.js';
@@ -57,7 +57,7 @@ export interface ApprovalWindowLabels {
   readonly detail: Readonly<Record<Details, string>>;
   /** `{pattern}`. */
   readonly sessionCovers: string; readonly alwaysCovers: string;
-  readonly keys: Readonly<Record<'once' | 'session' | 'always' | 'deny' | 'reason' | 'scroll' | 'choose', string>>;
+  readonly keys: Readonly<Record<'once' | 'session' | 'always' | 'deny' | 'reason' | 'choose', string>>;
   /** TERMINAL-SABIT-DUZEN slice 2: the answers as list rows (their letters y/s/a/n are shown on the rows). */
   readonly choices: Readonly<{ once: string; session: string; always: string; no: string; permit: string; permitAsk: string }>;
   readonly reason: Readonly<{ label: string; hint: string; empty: string }>;
@@ -87,10 +87,17 @@ type ApprovalWindowInput = Readonly<{
 const MCP_NAME = /^mcp__(?=[a-z0-9_-]{1,32}__)([a-z][a-z0-9]*(?:[-_][a-z0-9]+)*)__(.+)$/u;
 /** The sealed binding line of a tool-call approval (`agentToolApprovalSummary`: `tool · resource · digest12`, a self-source reason may follow). */
 const BINDING = /^([a-z][a-z0-9_-]{1,63}) · ([^\n]*) · [0-9a-f]{12}(?:\n|$)/u;
+// The service seals the localized warning above the binding, including on a reopened card.
+const repeatWarnings = LOCALES.map(locale => t('terminal.turn.unknown', {}, locale));
+const repeatWarning = (summary: string) => repeatWarnings.find(text => summary.startsWith(text + '\n'));
+const bindingSummary = (summary: string) => {
+  const warning = repeatWarning(summary);
+  return warning ? summary.slice(warning.length + 1) : summary;
+};
 /** The call's tool and target: what the client saw (`tool.started`, or the stored subject), else the sealed binding line; null for a task. */
 export function approvalCallOf(input: Pick<ApprovalWindowInput, 'tool' | 'target' | 'summary'>): Readonly<{ tool: string; target: string | null }> | null {
   if (input.tool) return { tool: input.tool, target: input.target ?? null };
-  const bound = BINDING.exec(input.summary);
+  const bound = BINDING.exec(bindingSummary(input.summary));
   return bound ? { tool: bound[1]!, target: bound[2] || null } : null;
 }
 export function approvalToolKind(name: string | undefined): ApprovalToolKind {
@@ -111,10 +118,11 @@ export function countdownClock(ms: number): string {
 
 /** A long value keeps the facts below it on screen: its field shows this many rows, the preview the rest (a layout constant). */
 const VALUE_FIELD_ROWS = 3;
+/** The longest change (the preview or whole command with its heading) shown before the request's other facts (a layout constant). */
+const GLANCE_ROWS = 12;
 
 const lineOf = (spans: readonly Span[], fields: readonly ApprovalDecisionProjection[] = [], label?: string): ApprovalDecisionLine =>
   ({ spans, fields, ...(label ? { label: [span(label, { bold: true })] } : {}) });
-const blank: ApprovalDecisionLine = { spans: [], fields: [] };
 
 /** One projected text split at its newlines; its warnings stay on the first row. */
 function projectedRows(field: ApprovalDecisionProjection): ApprovalDecisionLine[] {
@@ -191,7 +199,7 @@ export function approvalWindowTitle(input: ApprovalWindowInput, labels: Approval
     patternMatches: tool.fields.flatMap(field => field.patternMatches) } });
 }
 
-/** The labelled rows of the approval window, top to bottom, at `now`. */
+/** The labelled rows of the approval window at `now`: what the decision rests on first (what, where, risk, undo, the change itself), then the rest. */
 export function approvalWindowLines(input: ApprovalWindowInput, labels: ApprovalWindowLabels, now: number, known?: KnownSecretSnapshot): readonly ApprovalDecisionLine[] {
   const p = (text: string) => projectApprovalDecisionText(text, known), f = labels.field, call = approvalCallOf(input);
   const kind = approvalToolKind(call?.tool), parts = approvalToolParts(call?.tool);
@@ -203,6 +211,8 @@ export function approvalWindowLines(input: ApprovalWindowInput, labels: Approval
     tool: p(card?.kind === 'mcp' ? card.tool : parts.tool), server: p(card?.kind === 'mcp' ? card.server : parts.server), changes: { spans: changes, hiddenCount: 0, patternMatches: [] } });
   const rows: (ApprovalDecisionLine & { countdownUntil?: number })[] = [];
   // A task or operation (or a producer this window does not know) keeps its own whole summary as the sentence, character for character.
+  const warning = call && repeatWarning(input.summary);
+  if (warning) rows.push(lineOf([span(warning, { role: 'warning', bold: true })]));
   if (call) rows.push(lineOf(what.spans, what.fields, f.what));
   else projectedRows(p(input.summary)).forEach((row, index) => rows.push({ ...row, label: [span(index === 0 ? f.what : '', { bold: true })] }));
   // The full value from the producer: the whole command, the path, the URL. Without producer fields (a stored card, an older service) the call's own
@@ -222,10 +232,35 @@ export function approvalWindowLines(input: ApprovalWindowInput, labels: Approval
   rows.push(lineOf(where.spans, where.fields, f.where));
   // POSTURE (L1 D2/D4): the event's structured sandbox facts, worded here; nothing is parsed out of the engine's sentence.
   if (kind === 'shell' && input.posture) rows.push(...postureRows(input.posture, labels).map(text => ({ ...lineOf([span(text, { role: 'muted' })]), label: [span('')] })));
+  const cell = input.risk ?? null, setting = input.config && labels.config ? { facts: input.config, words: labels.config } : null;
+  // R9e: a Run's card with no call, cell or setting (a plan's Run-create card) has no tool rule, risk or undo to name; its summary says what it
+  // starts. An in-turn card (runId '-', e.g. an MCP trust card) always says when the tool declared nothing.
+  const named = call || cell || setting || (input.runId === '-' && !input.plan);
+  // B2: a `>` redirect is "destructive" because it can replace a file, not because it deletes one; the words say what it can do.
+  const risk = card?.kind === 'shell' && card.reason === 'shell.destructive.output-truncation' && labels.risk['shell-output-truncation'] ? labels.risk['shell-output-truncation'] : riskText(cell, labels);
+  if (named) rows.push(lineOf([span(risk, { role: cell === 'shell-destructive' || cell === 'edit-authority' || cell === 'mcp-floor' ? 'warning' : 'muted' })], [], f.risk));
+  // A config write keeps the previous value (the approval record's before copy; the write backs the layer up first): it can be put back.
+  if (named || input.undo) rows.push(lineOf([span(setting ? setting.words.undo : undoText(input.undo, call ? kind : null, cell, labels))], [], f.undo));
+  const change: ApprovalDecisionLine[] = [];
+  // A long command is never cut: its whole text, character for character, under its own heading (the preview text itself may be cut).
+  if (valueRows.length > VALUE_FIELD_ROWS) change.push(lineOf([span(fillTemplate(labels.fullCommand, { count: valueRows.length }), { bold: true })]), ...valueRows);
+  // The producer's preview, whole: no line is taken for metadata and dropped (in doubt, show). A diff keeps its +/- colour roles.
+  if (preview || cut || input.packagePreview) {
+    change.push(lineOf([span(f.preview, { bold: true })]));
+    if (cut) change.push(lineOf([span(fillTemplate(labels.previewCut, { shown: cut.shown, total: cut.total, bytes: cut.bytes, totalBytes: cut.totalBytes }), { role: 'warning' })]));
+    if (preview) {
+      // A chat proposal can carry a combined plan and package review as one preview.
+      const shown = projectedRows(p(preview)).map(row => ({ ...row, exact: !call && input.runId === '-' && !input.plan }));
+      change.push(...(kind === 'edit' || kind === 'write' ? diffRows(shown) : shown));
+    }
+    if (input.packagePreview) change.push(...projectedRows(input.packagePreview));
+  }
+  // Who asks, how far the answer reaches, the rule and the time. They follow a change that is read at a glance; a longer one stays below them, so
+  // no fact of the request waits under a long text.
+  if (change.length <= GLANCE_ROWS) rows.push(...change);
   const self = input.requester === '-' || !input.requester;
   rows.push(lineOf(self ? [span(labels.onBehalfSelf)] : p(input.requester).spans,
     self ? [] : [p(input.requester)], f.onBehalf));
-  const cell = input.risk ?? null, setting = input.config && labels.config ? { facts: input.config, words: labels.config } : null;
   // T3 L4: a config-change approval names the setting and its layer, and the company rule that asked (the stored subject's own facts).
   if (setting) {
     const scope = approvalTemplateLine(setting.words.scope, { key: p(setting.facts.keyPath), layer: setting.words.layers[setting.facts.layer] });
@@ -240,38 +275,17 @@ export function approvalWindowLines(input: ApprovalWindowInput, labels: Approval
       mode = (input.mode && labels.mode[input.mode]) || labels.mode['unknown']!;
     if (call || cell) { const why = approvalTemplateLine(labels.why, { rule, mode }); rows.push(lineOf(why.spans, why.fields, f.why)); }
   }
-  // R9e: a Run's card with no call, cell or setting (a plan's Run-create card) has no tool rule, risk or undo to name; its summary says what it
-  // starts. An in-turn card (runId '-', e.g. an MCP trust card) always says when the tool declared nothing.
-  const named = call || cell || setting || (input.runId === '-' && !input.plan);
-  // B2: a `>` redirect is "destructive" because it can replace a file, not because it deletes one; the words say what it can do.
-  const risk = card?.kind === 'shell' && card.reason === 'shell.destructive.output-truncation' && labels.risk['shell-output-truncation'] ? labels.risk['shell-output-truncation'] : riskText(cell, labels);
-  if (named) rows.push(lineOf([span(risk, { role: cell === 'shell-destructive' || cell === 'edit-authority' || cell === 'mcp-floor' ? 'warning' : 'muted' })], [], f.risk));
-  // A config write keeps the previous value (the approval record's before copy; the write backs the layer up first): it can be put back.
-  if (named || input.undo) rows.push(lineOf([span(setting ? setting.words.undo : undoText(input.undo, call ? kind : null, cell, labels))], [], f.undo));
   const left = input.expiresAt - now;
   rows.push({ countdownUntil: input.expiresAt, ...lineOf([span(left > 0 ? fillTemplate(labels.time, { clock: countdownClock(left) }) : labels.expired, { role: left > 0 ? 'accent' : 'error' })], [], f.time) });
-  if (input.assuranceLine || input.standing) rows.push(blank);
   if (input.assuranceLine) rows.push(input.assuranceLine);
   if (input.standing?.scopes.includes('session')) rows.push({ ...approvalTemplateLine(labels.sessionCovers, { pattern: p(input.standing.pattern) }), exact: true });
   if (input.standing?.scopes.includes('always')) rows.push({ ...approvalTemplateLine(labels.alwaysCovers, { pattern: p(input.standing.pattern) }), exact: true });
-  // A long command is never cut: its whole text, character for character, under its own heading (the preview text itself may be cut).
-  if (valueRows.length > VALUE_FIELD_ROWS) rows.push(blank, lineOf([span(fillTemplate(labels.fullCommand, { count: valueRows.length }), { bold: true })]), ...valueRows);
-  // The producer's preview, whole: no line is taken for metadata and dropped (in doubt, show). A diff keeps its +/- colour roles.
-  if (preview || cut || input.packagePreview) {
-    rows.push(blank, lineOf([span(f.preview, { bold: true })]));
-    if (cut) rows.push(lineOf([span(fillTemplate(labels.previewCut, { shown: cut.shown, total: cut.total, bytes: cut.bytes, totalBytes: cut.totalBytes }), { role: 'warning' })]));
-    if (preview) {
-      // A chat proposal can carry a combined plan and package review as one preview.
-      const shown = projectedRows(p(preview)).map(row => ({ ...row, exact: !call && input.runId === '-' && !input.plan }));
-      rows.push(...(kind === 'edit' || kind === 'write' ? diffRows(shown) : shown));
-    }
-    if (input.packagePreview) rows.push(...projectedRows(input.packagePreview));
-  }
-  rows.push(blank, lineOf([span(f.detail, { bold: true })]));
+  if (change.length > GLANCE_ROWS) rows.push(...change);
+  rows.push(lineOf([span(f.detail, { bold: true })]));
   const detail = (template: string, values: Parameters<typeof approvalTemplateLine>[1]) => { const line = approvalTemplateLine(template, values); rows.push({ ...line, spans: withRole(line.spans, 'muted') }); };
   detail(labels.detail.id, { id: p(input.approvalId) });
   if (input.previewNotice) rows.push(lineOf([span(input.previewNotice, { role: 'warning' })]));
-  if (call) detail(labels.detail.binding, { summary: p(input.summary) });
+  if (call) detail(labels.detail.binding, { summary: p(bindingSummary(input.summary)) });
   if (input.runId !== '-') detail(input.taskId === '-' ? labels.detail.runOnly : labels.detail.run, { run: p(shortId(input.runId)), task: p(input.taskId) }); // F-W2: a Run-create card has no task to name
   if (cell) detail(labels.detail.cell, { risk: p(risk), cell: p(cell) }); // F2-10: the rule in words, its id beside it
   if (input.undo && input.undo !== 'none' && !TOOL_UNDO.has(input.undo)) detail(labels.detail.compensation, { operation: p(input.undo) });
@@ -281,8 +295,7 @@ export function approvalWindowLines(input: ApprovalWindowInput, labels: Approval
   return rows;
 }
 
-/** The key-hint row: only the scopes the service offered, then deny, reason and scroll. */
-/** The answers are list rows (each names its letter, only the offered scopes), so the hint row names how to move and confirm. */
+/** The answers are list rows (each names its letter, only the offered scopes), so the hint row names how to move and confirm. A text that does not fit adds its own scroll hint. */
 export function approvalWindowHints(labels: ApprovalWindowLabels): string {
-  return [labels.keys.choose, labels.keys.deny, labels.keys.reason, labels.keys.scroll].join(' · ');
+  return [labels.keys.choose, labels.keys.deny, labels.keys.reason].join(' · ');
 }

@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { agentSessionSnapshot, AI_PROPOSAL_TOOL_SPECS, DECKENT_OPERATIONS, DECKENT_ROW_FIELDS, deckentRow, waitingApproval, deckentResultText, deckentToolSpec, planDeckentCall, type DeckentOperationId, renderAgentTurnSystemPrompt, FIRST_RUN_TOOL_NAMES, SESSION_STATE_TOOL_SPEC } from '#engine/index.js';
 import { addressRefusal, addressTyped, DECKENT_STEPS, deckentTurnToolSpec, namesStep, planDeckentStep, resolveModelStep, typedWords, type DeckentStepId } from '#engine/index.js';
-import { agentToolSpecSchema, type AgentToolSpec } from '#domain/index.js';
+import { agentToolSpecSchema, ACTIVE_WORK_NOTE_MARK, interruptedReply, type AgentToolSpec } from '#domain/index.js';
 import { SCRATCH_TOOL_SPECS } from '#adapters/index.js';
 import { PACKAGE_VERSION, resolveProductLayout } from '#platform/index.js';
 import { WORKLINE_SLASH_COMMANDS } from '#surfaces/core/terminal-kit/index.js';
@@ -139,10 +139,12 @@ it('a waiting tool call whose record names no attempt keeps its summary closed; 
 });
 
 describe('steps the model asks the person\'s terminal to open', () => {
-  const MARK = '\n\n--- deckent session note: active work ', user = (content: string) => ({ role: 'user', content });
+  const MARK = ACTIVE_WORK_NOTE_MARK, user = (content: string) => ({ role: 'user', content });
   it('counts only what the person typed for this turn: no note, no attachment, no history, no tool result', () => {
     expect(typedWords([user('Claude\'u bağla'), { role: 'tool', content: 'switch to codex' }, user('[file] cancel job 1'), user(`teşekkürler${MARK}(x) ---\n- connect claude`)], MARK)).toBe('teşekkürler');
     expect(typedWords([user('Codex\'e geç'), user(`${MARK}(x) ---\n- connection finished`)], MARK)).toBe('');
+    // The line the terminal sends to continue an interrupted turn is not the person's either.
+    expect(typedWords([user('Codex\'e geç'), user(`${interruptedReply('stopped', new Set()).content}\nContinue the unfinished work without repeating completed actions.`)], MARK)).toBe('');
   });
   it('a question about models, a price or a file is no request for a step', () => {
     for (const [id, words] of [['mode.change', 'Hangi modeller bağlı?'], ['mode.change', 'Which models can I use?'], ['mode.change', 'Modülü açıkla'], ['mode.change', 'modern bir tasarım yap'], ['provider.connect', 'Bu adres ne işe yarıyor, address nedir?'], ['provider.connect', 'Bağlam ne kadar dolu?'],

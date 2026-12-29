@@ -1,6 +1,6 @@
 import type { PersonStep } from '#domain/index.js';
 import { shortId, t, type Locale } from '#platform/index.js';
-import { pinSessionModel, referenceId, type ProviderWindowPort } from '#surfaces/core/terminal-provider/index.js';
+import { pinSessionModel, referenceId, type ProviderPanelFocus, type ProviderWindowPort } from '#surfaces/core/terminal-provider/index.js';
 import type { ModelPanelChoice, ModelPanelPort, PanelLabels } from '#surfaces/core/terminal-panels/index.js';
 import { span } from '#surfaces/core/terminal-render/index.js';
 import type { SlashPickSpec } from '#surfaces/core/terminal-session/index.js';
@@ -18,7 +18,7 @@ type Ports = Readonly<{
   push(entries: readonly WorkLedgerEntry[]): void;
   /** A single-choice list window. */ ask(spec: SlashPickSpec): Promise<string | null>;
   /** A y/N card with nothing chosen beforehand; only `y` is yes. */ confirm(question: Readonly<{ title: string; lines: readonly Readonly<{ label: string; text: string }>[]; prompt: string }>, signal: AbortSignal): Promise<boolean>;
-  openProvider(focus: Readonly<{ kind: string; address?: string }>, execution: LocalExecution): Promise<boolean>; openMode(execution: LocalExecution): Promise<boolean>;
+  openProvider(focus: ProviderPanelFocus, execution: LocalExecution): Promise<boolean>; openMode(execution: LocalExecution): Promise<boolean>;
   job(action: 'cancel' | 'hold' | 'resume', runId: string | null, execution: LocalExecution): Promise<void>;
   openApproval(approvalId: string, execution: LocalExecution): Promise<void>;
   /** A fact for the model with the person's next message. */ note(fact: string): void;
@@ -75,15 +75,18 @@ export async function runPersonSteps(requests: readonly StepRequest[], execution
     if (!ports.model || !ports.provider) { tell(t('terminal.step.unavailable', {}, locale), 'warning'); return; }
     if (!named && !await suggested(title, step.address ? [step.address] : [])) { tell(t('terminal.step.notOpened', { what: title }, locale)); ports.note(`provider.connect ${step.connection}: the person closed it; do not open it again unless they ask`); return; }
     const before = await choices(), ready = new Set(before.filter(usable).map(choice => referenceId(choice.reference))), pinned = ports.model.pinned(), was = current(before);
-    if (!await ports.openProvider({ kind: step.connection, ...(step.address ? { address: step.address } : {}) }, execution)) { tell(t('terminal.step.unavailable', {}, locale), 'warning'); return; }
+    let answer: Parameters<ProviderPanelFocus['answered']>[0] | null = null;
+    if (!await ports.openProvider({ kind: step.connection, ...(step.address ? { address: step.address } : {}), largeContext: large, answered: use => { answer = use; } }, execution)) { tell(t('terminal.step.unavailable', {}, locale), 'warning'); return; }
     if (execution.signal.aborted) return;
     const after = await choices(), added = after.filter(choice => usable(choice) && !ready.has(referenceId(choice.reference)) && (ports.provider!.provides?.(step.connection, choice.reference) ?? true));
     const now = ports.model.pinned(), chosen = now && (!pinned || referenceId(now) !== referenceId(pinned)) ? after.find(choice => referenceId(choice.reference) === referenceId(now)) ?? null : null;
-    if (!added.length && !chosen) { tell(t('terminal.step.nothingConnected', { connection }, locale)); ports.note(`provider.connect ${step.connection}: the window was closed and no new model became usable`); return; }
+    if (!added.length && !chosen && answer === null) { tell(t('terminal.step.nothingConnected', { connection }, locale)); ports.note(`provider.connect ${step.connection}: the window was closed and no new model became usable`); return; }
     // With one connected model the default is implied; a second connection makes it ambiguous. So the session names the model it was using.
     if (!pinned && was && !chosen) ports.model.pin(was);
-    // The window itself may already have switched the session; the person is never asked twice.
-    const next = chosen ?? await use(added, after, true);
+    // The window asks "use it now" itself; that answer is the answer. Only a connection whose window could not ask is settled here.
+    if (answer === 'fresh') large = null;
+    if (chosen && was && chosen !== was && referenceId(chosen.reference) !== referenceId(was.reference)) tell(t('terminal.step.back', { model: was.label }, locale));
+    const next = chosen ?? (answer === null ? await use(added, after, true) : null);
     if (!next) { stayed = was; ports.note(`provider.connect ${step.connection}: connected; the person kept the current model`); return; }
     if (!using) previous = was;
     using = next; connected.push(`provider.connect ${step.connection}: connected`);
