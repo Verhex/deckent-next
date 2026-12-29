@@ -287,7 +287,7 @@ function runRow(w: Words, install: MonitorInstall, run: MonitorRun, cells: reado
     facets: { state, install: install.id.toLowerCase(), kind: run.tasks.map(task => task.kind).join(' ').toLowerCase(), run: run.runId.toLowerCase(),
       stateLabel: globalRunCell(run, w.locale).text },
     sort: { age: run.createdAtMs ?? run.lastActivityMs, state: STATE_RANK[run.state], name: run.runId },
-    signature: `${run.state}|${run.deliveryStatus ?? ''}|${run.blocker?.code ?? ''}|${run.delivery?.state ?? ''}|${shownOutlook(run.deliveryOutlook, run.deliverySetAside) ?? ''}|${run.tasks.map(task => `${task.phase}/${task.lastAttempt?.workerPhase ?? ''}`).join(',')}` };
+    signature: `${run.state}|${run.deliveryStatus ?? ''}|${run.deliveryPending ?? ''}|${run.blocker?.code ?? ''}|${run.delivery?.state ?? ''}|${shownOutlook(run.deliveryOutlook, run.deliverySetAside) ?? ''}|${run.tasks.map(task => `${task.phase}/${task.lastAttempt?.workerPhase ?? ''}`).join(',')}` };
 }
 
 function runsBlock(w: Words, runs: readonly Entry<MonitorRun>[]): MonitorBlock {
@@ -428,7 +428,7 @@ function summaryBlocks(w: Words, installs: readonly MonitorInstall[], runs: read
   // PRE-34: the same projection as the counter line, so "N durdu" and this section always agree (failed, cancelled, incomplete, rolled back).
   const failed = runs.flatMap(entry => { const stop = projectRunStop(entry.value); return stop ? [{ ...entry, stop }] : []; });
   const running = workers.filter(entry => entry.value.process === 'running');
-  const deliveries = runs.filter(({ value }) => value.delivery || value.deliveryOutlook === 'awaiting-delivery' || value.deliveryStatus === 'not-visible');
+  const deliveries = runs.filter(({ value }) => value.delivery || value.deliveryPending || value.deliveryOutlook === 'awaiting-delivery' || value.deliveryStatus === 'not-visible');
   // "Why did it stop": the first stopped task's cause from the shared projection (recorded first failing line first), or an honest "not recorded".
   const firstFailure = (run: MonitorRun, { taskId, cause }: NonNullable<ReturnType<typeof projectRunStop>>) => `${run.state === 'accepted' ? marks.warn : marks.states[run.state]} ${cause.kind === 'tests' && taskId
     ? t('monitor.summary.failedTests', { task: taskId, count: cause.count, name: cause.name ?? '—' }, locale) : `${taskId ? `${taskId}: ` : ''}${stopCauseText(cause, locale)}`}`;

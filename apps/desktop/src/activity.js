@@ -255,11 +255,13 @@ export const headline=run=>{const shown=phase(run);return shown==='completed'?fi
 // delivery reads as pending, and missing evidence says only that the execution finished.
 const RESULT={none:'completed','awaiting-delivery':'deliveryPending','patch-not-prepared':'patchMissing',delivered:'delivered',
   partial:'deliveryPartial',unknown:'deliveryUnknown','set-aside':'setAside','rolled-back':'rolledBack','not-visible':'notVisible','reference-only':'referenceOnly'};
+export const deliveryPending=run=>run.deliveryStatus==='awaiting-delivery' || (run.deliveryStatus!=='not-visible'
+  && (run.tasks??[]).some(task=>task.phase==='accepted' && task.delivery==='awaiting-delivery' && waiting(task)));
 export function finished(run){
   if(run.deliveryStatus) return Object.hasOwn(RESULT,run.deliveryStatus)?RESULT[run.deliveryStatus]:'executed';
   // Older services have no summary. Preserve their waiting indication and require evidence before claiming success.
   const accepted=(run.tasks??[]).filter(task=>task.phase==='accepted');
-  if(accepted.some(task=>task.delivery==='awaiting-delivery' && waiting(task))) return 'deliveryPending';
+  if(deliveryPending(run)) return 'deliveryPending';
   return accepted.length>0 && accepted.every(task=>RECEIPT_DONE.has(task.receipt) || (!task.receipt && task.delivery==='none'))?'completed':'executed';
 }
 

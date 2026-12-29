@@ -55,3 +55,35 @@ it('keeps the same delivery result through the engine, narrow monitor, /runs, CL
     expect(finished(view)).toBe(desktop);
   }
 });
+
+it('distinguishes a fresh scope from a refused or failed read', () => {
+  const summary = (...diagnostics: string[]) => scopeRunSummary({ ...emptySnapshot, installs: [{ ...emptySnapshot.installs[0]!, diagnostics }] }, 's', 'tr')[0];
+  expect(summary()).toContain('0 beklemede · 0 tamam');
+  expect(summary('scope-refused:DENIED:other')).toContain('0 beklemede');
+  for (const note of ['scope-refused:DENIED:s', 'scope-failed:IO:s', 'scopes-denied:1', 'scopes-unavailable:1:IO'])
+    expect(summary(note)).toBe('İş durumu okunamadı');
+});
+
+const pair = evidence(accepted([{ id: 'a', work: true }, { id: 'b', work: true }]), ['a', 'b'].map(id => done(id, {}, { patchRecorded: true })));
+const receipt = { state: 'delivered', commit: null } as const;
+const partial = { ...pair, run: { ...pair.run, delivery: receipt, deliveryReceipts: [{ identity: identity('a'), receipt }] } };
+it('keeps a pending decision visible beside a delivered or missing patch', () => {
+  const missing = evidence(pair.run.snapshot, [done('a', {}, { patchRecorded: false }), done('b', {}, { patchRecorded: true })]);
+  for (const [source, status] of [[partial, 'partial'], [missing, 'patch-not-prepared']] as const) {
+    const run = projectMonitorRun(source);
+    expect(run.deliveryStatus).toBe(status);
+    expect.soft(projectHumanState({ kind: 'run', value: run })).toMatchObject({ state: 'held', waitingOn: 'you' });
+    const snapshot = { ...emptySnapshot, installs: [{ ...emptySnapshot.installs[0]!, scopeIds: ['s'], runs: [run] }] };
+    const view = { state: pair.run.snapshot.state, deliveryStatus: status, tasks: [{ phase: 'accepted', resultBrief: { deliveryOutlook: 'awaiting-delivery', runDelivery: null } }] } as unknown as RunView;
+    expect.soft(scopeRunSummary(snapshot, 's', 'tr')[1]).toContain('/deliver');
+    expect.soft(runListStateText(view, workSurfaceLabels('en').jobs!)).toContain('/deliver');
+    expect.soft(runStateWord(view, 'tr')).toContain('/deliver');
+  }
+});
+
+it('keeps partial delivery but stops waiting once the last pending task is set aside', () => {
+  const run = projectMonitorRun({ ...partial, dismissed: new Set(['s\0r\0b']) });
+  const summary = scopeRunSummary({ ...emptySnapshot, installs: [{ ...emptySnapshot.installs[0]!, scopeIds: ['s'], runs: [run] }] }, 's', 'tr');
+  expect(summary[1]).toContain('Kısmi teslim');
+  expect(summary[0]).toContain('0 beklemede · 0 tamam · 1 durdu');
+});

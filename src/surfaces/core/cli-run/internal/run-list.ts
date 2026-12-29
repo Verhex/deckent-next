@@ -12,7 +12,7 @@ function renderRunTable(runs: readonly RunView[], context: RunCommandContext, lo
   const ids = runs.map(run => run.runId);
   return renderCliTable([{ header: t('cli.run.list.col.id', {}, locale), shrink: false }, { header: t('cli.run.list.col.state', {}, locale), shrink: false },
     { header: t('cli.run.list.col.tasks', {}, locale), align: 'right', shrink: false }, { header: t('cli.run.list.col.title', {}, locale) }],
-  runs.map(run => [shownId(run.runId, ids), [runStateWord(run, locale), ...runProgressionLines(run, observations.get(run.runId), locale).slice(0, 1)].join(' · '), `${run.tasks.filter(task => task.phase === 'accepted').length}/${run.tasks.length}`, runTitle(run, locale)]),
+  runs.map(run => [shownId(run.runId, ids), [runStateWord(run, locale, true), ...runProgressionLines(run, observations.get(run.runId), locale).slice(0, 1)].join(' · '), `${run.tasks.filter(task => task.phase === 'accepted').length}/${run.tasks.length}`, runTitle(run, locale)]),
   cliTableStyle(context));
 }
 

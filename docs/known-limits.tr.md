@@ -2349,6 +2349,7 @@ bileşenlerle denendi (abonelik Brain'i ayrıca lead'in gerçek yalıtılmış �
   terminalde `/deliver` ile inceleyin. “Yama yok” kayıtta saklanmış bir yama bulunmadığını anlatır. Nedeni kaydedilmez.
   Ayrıntı için işi `/runs` içinde açın. Makine çıktısında `state` yürütmeyi, `deliveryStatus` teslim sonucunu gösterir.
   Sonuç eksik, gizli veya belirsizse teslim doğrulanamaz.
+  `noChangeAllowed` açıkken kaydedilen boş bir yama da “Teslim bekliyor” görünebilir.
 - **`deckent run list`, `report` ve çalışma seçicileri yalnız `/runs` sorgusunun döndürdüğü çalışmaları gösterir** (en yeni önce, en çok
   `inspection.workers.maxEntries`) ve her birini `/runs` gibi bir kez okur; kısa kimlik yalnız bu çalışmalar arasında çözülür, daha eski
   bir çalışma tam kimliğini ister. Büyük bir kapsamda ölçülmedi. *Geçici çözüm:* `deckent run inspect --id <tam kimlik>`; `deckent

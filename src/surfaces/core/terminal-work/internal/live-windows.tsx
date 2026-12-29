@@ -55,13 +55,13 @@ export interface LiveWindowRenderLabels {
   readonly live: LiveWindowLabels; readonly panel: WorkerPanelLabels; readonly workerLine: WorkerLineLabels; readonly jobs?: JobWindowLabels | undefined;
 }
 
-type LiveRunEntry = WorkLedgerRunEntry & Readonly<{ title?: string; state?: string; result?: ObservedRun['deliveryStatus'] }>;
+type LiveRunEntry = WorkLedgerRunEntry & Readonly<{ title?: string; state?: string; result?: ReturnType<typeof runResult> }>;
 /** Display facts stay private to this unit; canonical ledger DTOs and bridge contracts are unchanged. */
 export function liveRunEntry(run: ObservedRun, id: string): LiveRunEntry {
   const title = run.tasks.find(task => task.taskBrief?.task)?.taskBrief?.task;
   const state = run.state?.kind === 'terminal' ? run.state.outcome : runStatusKey(run) === 'outcome-unknown' ? 'outcome-unknown' : runProgressionStand(run) ?? run.state?.kind;
-  const result = runResult(run).status;
-  return { ...runViewToLedgerEntry(run, id), ...(result ? { result } : {}), ...(title ? { title } : {}), ...(state ? { state } : {}) };
+  const result = runResult(run);
+  return { ...runViewToLedgerEntry(run, id), ...(result.status ? { result } : {}), ...(title ? { title } : {}), ...(state ? { state } : {}) };
 }
 
 function workerLines(workers: readonly WorkLedgerWorkerEntry[], labels: LiveWindowRenderLabels, limit: number): WindowLine[] {

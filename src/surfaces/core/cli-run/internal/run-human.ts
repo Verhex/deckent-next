@@ -36,12 +36,12 @@ export function runTitle(run: RunView, locale: Locale): string {
 }
 
 /** The Run state in the `/runs` window's words (one catalog: `terminal.jobs.state.*`), with the park reason when parked. */
-export function runStateWord(run: RunView, locale: Locale): string {
+export function runStateWord(run: RunView, locale: Locale, short = false): string {
   const states: Readonly<Record<'running' | 'parked' | 'completed' | 'incomplete' | 'failed' | 'cancelled', () => string>> = {
     running: () => t('terminal.jobs.state.running', {}, locale), parked: () => t('terminal.jobs.state.parked', {}, locale),
     completed: () => t('terminal.jobs.state.completed', {}, locale), incomplete: () => t('terminal.jobs.state.incomplete', {}, locale),
     failed: () => t('terminal.jobs.state.failed', {}, locale), cancelled: () => t('terminal.jobs.state.cancelled', {}, locale) };
-  const result = runResultText(run, locale);
+  const result = runResultText(run, locale, short ? 'short' : true);
   if (result) return result;
   const key = runStatusKey(run);
   if (key === 'outcome-unknown') return t('terminal.jobs.state.outcome-unknown', {}, locale);

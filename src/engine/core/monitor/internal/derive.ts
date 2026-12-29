@@ -1,4 +1,4 @@
-import { aggregateDelivery, deliverySummary, hasDeliveryReceipt, taskDeliveryOutlook } from './result.js';
+import { aggregateDelivery, deliverySummary, hasDeliveryReceipt, taskDeliveryOutlook, taskDeliveryStatus } from './result.js';
 import { sameAttemptIdentity } from '#domain/index.js';
 import { workerBillingAxis } from '#engine/core/provider-spend/index.js';
 import { runObservationSchema, runExecutionSlot, derivePoolWait, hasRunReservationRoom } from '#engine/core/runs/index.js';
@@ -226,7 +226,7 @@ function closeReasonOf(attempt: MonitorLedgerAttempt): MonitorCloseReason | null
  * one whose dispatch recorded no retained patch is `patch-not-prepared` (the preparation failure itself is not recorded in the ledger, so no cause is claimed),
  * else a retained patch awaits delivery; no such task means nothing to deliver. Unknown evidence (an older reader without the patch record) yields no outlook.
  */
-function deliveryOf(e: MonitorRunEvidence, state: MonitorRunState): Pick<MonitorRun, 'deliveryOutlook' | 'deliverySetAside' | 'deliveryStatus'> {
+function deliveryOf(e: MonitorRunEvidence, state: MonitorRunState): Pick<MonitorRun, 'deliveryOutlook' | 'deliverySetAside' | 'deliveryPending' | 'deliveryStatus'> {
   if (state !== 'accepted') return {};
   const { snapshot, deliveryReceipts, delivery } = e.run;
   if (e.run.deliveryOutputPermitted === false) return { deliveryStatus: 'not-visible' };
@@ -246,6 +246,7 @@ function deliveryOf(e: MonitorRunEvidence, state: MonitorRunState): Pick<Monitor
   const outlook = parts.some(part => part.deliveryOutlook === 'patch-not-prepared') ? 'patch-not-prepared'
     : ready.length ? 'awaiting-delivery' : parts.some(part => !part.deliveryOutlook && !hasDeliveryReceipt(part.runDelivery)) ? undefined : 'none';
   return { deliveryStatus: deliverySummary(parts), ...(outlook ? { deliveryOutlook: outlook } : {}),
+    ...(ready.length ? { deliveryPending: ready.some(part => taskDeliveryStatus(part) === 'awaiting-delivery') } : {}),
     ...(outlook === 'awaiting-delivery' && ready.every(part => part.setAside) ? { deliverySetAside: true } : {}) };
 }
 /** The model a worker ran: the sealed usage, else its init, else the requested pin (named honestly: a pin is what was asked for). */
@@ -314,11 +315,11 @@ export function projectMonitorRun(e: MonitorRunEvidence): MonitorRun {
     lastActivityMs: times.length ? Math.max(...times) : null, createdAtMs: e.run.createdAtMs, finishedAtMs, delivery: e.run.delivery ?? null, ...deliveryOf(e, state) });
 }
 /**
- * BeUser M-33: one inspected Run's projection and which of its tasks a person set aside (task ids from `dismissed`, the latest-record rule): only a task of an
- * awaiting Run is set aside (no other Run reads the records); the outlook keeps its value. A failed read sets nothing aside and returns its typed code.
+ * BeUser M-33: one inspected Run's projection and which of its tasks a person set aside (task ids from `dismissed`, the latest-record rule): a pending patch still needs
+ * its own dismissal check when another task has no patch; the outlook keeps its value. A failed read sets nothing aside and returns its typed code.
  */
 export async function projectRunWithDismissals(e: MonitorRunEvidence, dismissed?: (limit: number) => Promise<ReadonlySet<string>>) {
-  const projected = projectMonitorRun(e), awaiting = projected.deliveryOutlook === 'awaiting-delivery' || !!e.run.snapshot.proposal?.permit; // a permit's part is delivered before its Run ends
+  const projected = projectMonitorRun(e), awaiting = projected.deliveryPending || projected.deliveryOutlook === 'awaiting-delivery' || !!e.run.snapshot.proposal?.permit; // a permit's part is delivered before its Run ends
   let aside: ReadonlySet<string> = new Set(), unread: string | undefined;
   if (dismissed && awaiting) try { aside = await dismissed(MONITOR_DISMISSED_READ); } catch (error) { const code = (error as { code?: unknown } | null)?.code; unread = typeof code === 'string' ? code : 'AUDIT_UNAVAILABLE'; }
   const { scopeId, runId } = e.run.snapshot.identity;

@@ -21,7 +21,7 @@ export function taskDeliveryOutlook(work: boolean, receipt: ResultBrief['runDeli
 }
 
 type Part = Pick<ResultBrief, 'runDelivery' | 'deliveryOutlook' | 'setAside' | 'verificationFor'>;
-function partStatus(part: Part): DeliveryStatus {
+export function taskDeliveryStatus(part: Part): DeliveryStatus {
   const receipt = part.runDelivery;
   switch (receipt?.state) {
     case 'delivering': case 'adopting': case 'rolling-back': case 'integrating': return 'unknown';
@@ -38,8 +38,8 @@ function partStatus(part: Part): DeliveryStatus {
 export function deliverySummary(parts: readonly (Part | undefined)[]): DeliveryStatus {
   const states = new Set<DeliveryStatus>();
   for (const part of parts) {
-    if (!part) return 'not-visible';
-    states.add(partStatus(part));
+    if (!part) return 'unknown';
+    states.add(taskDeliveryStatus(part));
   }
   states.delete('none');
   if (states.has('unknown')) return 'unknown';
@@ -63,5 +63,5 @@ export function monitorDeliveryStatus(run: MonitorRun): DeliveryStatus | undefin
   const receipt = run.delivery ?? null;
   const remaining = { deliveryOutlook: run.deliveryOutlook, setAside: run.deliverySetAside, runDelivery: null };
   return receipt && (run.deliveryOutlook === 'awaiting-delivery' || run.deliveryOutlook === 'patch-not-prepared') && ['delivered', 'adopted'].includes(receipt.state)
-    ? deliverySummary([{ runDelivery: receipt }, remaining]) : partStatus({ ...remaining, runDelivery: receipt });
+    ? deliverySummary([{ runDelivery: receipt }, remaining]) : taskDeliveryStatus({ ...remaining, runDelivery: receipt });
 }

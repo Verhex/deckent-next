@@ -685,6 +685,19 @@ it('run list and inspect keep execution and delivery separate in human and machi
         expect(output.code).toBe(0);
         expect(output.text).toContain(label);
         expect(output.text).toContain(next);
+        if (deliveryStatus !== 'patch-not-prepared') continue;
+        const cause = locale === 'tr' ? 'Neden kaydedilmemiş' : 'Cause not recorded';
+        if (command === 'inspect') expect(output.text).toContain(cause);
+        else {
+          const out = sinks();
+          await runList(new Map([['--scope', 's']]), false, { ...context, root, env: { NO_COLOR: '1' }, stdin: { isTTY: false },
+            stdout: { ...out.stdout, isTTY: true, columns: 80 } } as never, locale);
+          const row = out.out.join('').split('\n').find(line => line.includes('a1b2c3'));
+          expect.soft(row).toContain(label); expect.soft(row).toContain('/runs');
+          expect.soft(row).toContain('1/1');
+          expect.soft(row).toContain('Update the document');
+          expect.soft(output.text).not.toContain(cause);
+        }
       }
       const json = await run([...argv, '--json'], context, root);
       const data = JSON.parse(json.text);

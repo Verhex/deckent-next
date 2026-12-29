@@ -73,9 +73,9 @@ export function projectHumanState(subject: HumanStateSubject): HumanState {
       const status = monitorDeliveryStatus(run);
       if (status) {
         if (status === 'none' || status === 'delivered') return plain('done');
-        if (status === 'rolled-back' || status === 'set-aside') return plain('stopped');
+        if (status === 'rolled-back' || status === 'set-aside' || (status === 'partial' && run.deliverySetAside)) return plain('stopped');
         const decision = status === 'awaiting-delivery' || status === 'reference-only'
-          || (status === 'partial' && run.deliveryOutlook === 'awaiting-delivery' && !run.deliverySetAside);
+          || (run.deliveryPending ?? (status === 'partial' && run.deliveryOutlook === 'awaiting-delivery' && !run.deliverySetAside));
         return Object.freeze({ state: 'held', waitingOn: decision ? 'you' : 'system', reason: decision ? 'awaiting-decision' : 'unknown',
           deliveryStatus: status, detail: status, since: null, deadline: null, nextAction: 'inspect-run' });
       }
@@ -112,7 +112,7 @@ export function projectStopCause(task: MonitorTask): StopCause {
 /** The stopped Run's first stopped task and its cause (failed before cancelled/skipped); null unless the Run's human state is `stopped`. */
 export function projectRunStop(run: MonitorRun): Readonly<{ taskId: string | null; cause: StopCause }> | null {
   if (projectHumanState({ kind: 'run', value: run }).state !== 'stopped') return null;
-  if (run.state === 'accepted') return { taskId: null, cause: { kind: monitorDeliveryStatus(run) === 'set-aside' ? 'set-aside' : 'rolled-back' } };
+  if (run.state === 'accepted') return { taskId: null, cause: { kind: monitorDeliveryStatus(run) === 'rolled-back' ? 'rolled-back' : 'set-aside' } };
   const task = run.tasks.find(value => value.phase === 'failed' || value.evaluation.verdict === 'rejected')
     ?? run.tasks.find(value => value.phase === 'cancelled' || value.phase === 'skipped');
   return task ? { taskId: task.taskId, cause: projectStopCause(task) } : { taskId: null, cause: { kind: run.state === 'cancelled' ? 'cancelled' : 'unrecorded' } };

@@ -383,6 +383,13 @@ async function checkRenderedDesktop(sample,advance){
     const service={changed:true,current:{name:'project',scopeId:'s'}};
     for(const locale of ['en','tr']){
       const t=(key,params)=>desktopText(key,locale,params);
+      for(const [deliveryStatus,delivery] of [['partial','awaiting-delivery'],['patch-not-prepared','awaiting-delivery'],['partial','set-aside'],['patch-not-prepared','set-aside']]){
+        const tasks=[{id:'a',phase:'accepted',delivery},{id:'b',phase:'accepted',...(deliveryStatus==='partial'?{receipt:'delivered'}:{delivery:'patch-not-prepared'})}];
+        const state={...sample,runs:[{id:'a',phase:'completed',revision:1,deliveryStatus,tasks}]};
+        const html=renderToStaticMarkup(createElement(WorkDetails,{kind:'run',id:'a',state,t,locale}));
+        assert.ok(html.includes(t(deliveryStatus==='partial'?'desktop.run.deliveryPartial':'desktop.run.patchMissing')));
+        assert.equal(html.includes('>/deliver<'),delivery==='awaiting-delivery');
+      }
       for(const cancelling of [true,false]){
         const cancelStatus={revision:8,cancelling};
         const state={...sample,live:true,runs:[{id:'a',phase:'unknown',limited:true,cancelStatus}]};

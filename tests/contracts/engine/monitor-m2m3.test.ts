@@ -49,8 +49,9 @@ describe('delivery outlook of an accepted Run (M2)', () => {
     expect([one.setAside('w'), one.setAside('x'), one.unread, one.projected.deliveryOutlook]).toEqual([true, false, undefined, 'awaiting-delivery']);
     const failed = await projectRunWithDismissals(e, async () => { throw Object.assign(new Error('x'), { code: 'INTEGRITY_KEY_UNSAFE' }); });
     expect([failed.setAside('w'), failed.unread]).toEqual([false, 'INTEGRITY_KEY_UNSAFE']);
-    const none = await projectRunWithDismissals(evidence(run, [done('w', {}, { patchRecorded: false }), done('x', {}, { patchRecorded: true })]), async () => new Set(['x']));
-    expect(none.setAside('x')).toBe(false); // only an awaiting Run's task is set aside
+    const mixed = await projectRunWithDismissals(evidence(run, [done('w', {}, { patchRecorded: false }), done('x', {}, { patchRecorded: true })]), async () => new Set(['x']));
+    expect(mixed.setAside('x')).toBe(true);
+    expect(mixed.projected).toMatchObject({ deliveryStatus: 'patch-not-prepared', deliveryPending: false });
   });
   it('BeUser M-33 wire compatibility: a set-aside brief keeps a deliveryOutlook value an older reader knows, and an older brief still parses', () => {
     const OLDER_OUTLOOKS = ['none', 'patch-not-prepared', 'awaiting-delivery']; // the v1 values before M-33
