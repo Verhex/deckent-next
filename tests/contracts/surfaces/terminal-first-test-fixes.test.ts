@@ -1,3 +1,4 @@
+import { interruptedReply } from '#domain/index.js';
 import { humanTurnNotes } from '#surfaces/core/cli-terminal/index.js';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { PassThrough, Writable } from 'node:stream';
@@ -279,4 +280,62 @@ it.each(['ready', 'cancel', 'failed', 'stored', 'shell'] as const)('alpha.60 B/C
     if (scenario === 'stored') expect(output).toContain(t('terminal.fullAccess.banner', {}, 'en').slice(0, 40));
   } finally { stop.abort(); hostReady(); await run; returned = true; input.destroy(); }
   if (scenario === 'ready') { await settle(300); expect(writes).toEqual(['before-return']); } // the turn's save settled before `main` returned
+});
+
+const continuation = { title: 'CONTINUE?', detail: 'NORMAL TOOLS', unknown: 'UNKNOWN EFFECT', prompt: 'y continue', waiting: 'WAIT' };
+const interrupted = interruptedReply('disconnected', new Set(['write_file']));
+it('shows the unknown effect before y, then sends only a session note with the same permission mode', async () => {
+  const calls: (string | undefined)[] = [];
+  const view = mountWorkline({ labels: { ...WORKLINE_TEST_LABELS, continuation }, fullAccess: true,
+    reconnectChat: async () => 'RECONNECTED',
+    streamTurn: async function* (messages, _signal, input) {
+      calls.push(input?.fullAccess ? messages.at(-1)?.content : undefined);
+      if (calls.length === 1) {
+        yield { kind: 'message', message: { role: 'assistant', content: 'partial', toolCalls: [] } };
+        yield { kind: 'message', message: interrupted };
+        yield { kind: 'done', finish: 'error', interruption: { cause: 'disconnected', uncertain: true } };
+      } else {
+        yield { kind: 'text', text: messages.at(-2)?.content === 'partial' ? 'FINISHED' : 'MISSING' };
+        yield { kind: 'done', finish: 'stop' };
+      }
+    } });
+  views.push(view);
+  await settle(60); view.stdin.write('hello\r');
+  await until(() => view.stdout.text.includes('UNKNOWN EFFECT') && view.stdout.text.includes('RECONNECTED'), 'reconnect before consent');
+  expect(calls).toEqual(['hello']);
+  await settle(400); view.stdin.write('y');
+  await until(() => view.stdout.text.includes('FINISHED'), 'ordinary turn');
+  expect(calls).toEqual(['hello', expect.stringContaining(interrupted.content + '\nContinue')]);
+  expect(view.stdout.text).not.toContain('deckent session note');
+});
+
+it('/resume offers the selected interruption and reports protocol mismatch without sending a turn', async () => {
+  const sessionId = '11111111-2222-4333-8444-555555555555';
+  const streamTurn = vi.fn(async function* () { yield { kind: 'done' as const, finish: 'stop' as const }; });
+  const sessions = { async save() {}, async list() { return [{ sessionId, updatedAtMs: 1, messages: 2, preview: 'saved' }]; },
+    async load() { return [{ role: 'user' as const, content: 'saved' }, interrupted]; } };
+  const view = mountWorkline({ labels: { ...WORKLINE_TEST_LABELS, continuation }, sessions,
+    reconnectChat: async () => { throw ErrorRegistry.createError('RUNTIME_SERVICE_VERSION_UNSUPPORTED', { params: { service: 36, client: 35 } }); },
+    errorText: error => ErrorRegistry.describe(error, 'en')?.message ?? 'error', streamTurn });
+  views.push(view);
+  await settle(60); view.stdin.write('/resume\r');
+  await until(() => view.stdout.text.includes('SESSION 1'), 'picker');
+  await settle(100); view.stdin.write('\r');
+  await until(() => view.stdout.text.includes('CONTINUE?') && view.stdout.text.includes('protocol 36'), 'version refusal');
+  await settle(200); view.stdin.write('y'); await settle(200);
+  expect(streamTurn).not.toHaveBeenCalled();
+  view.instance.unmount(); views.pop();
+  const sent: string[] = [];
+  const reopened = mountWorkline({ labels: { ...WORKLINE_TEST_LABELS, continuation }, sessions, latestConversation: async () => sessionId,
+    streamTurn: async function* (messages, _signal, input) {
+      sent.push(input?.sessionId ?? '', messages.at(-2)?.content ?? '');
+      yield { kind: 'text', text: 'REOPENED' };
+      yield { kind: 'done', finish: 'stop' };
+    } });
+  views.push(reopened);
+  await until(() => reopened.stdout.text.includes('UNKNOWN EFFECT'), 'reopened offer');
+  expect(sent).toEqual([]);
+  await settle(200); reopened.stdin.write('y');
+  await until(() => reopened.stdout.text.includes('REOPENED'), 'resumed');
+  expect(sent).toEqual([sessionId, 'saved']);
 });

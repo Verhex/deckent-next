@@ -1,4 +1,4 @@
-import { diffRows as splitDiffRows } from '#surfaces/core/terminal-approval/index.js';
+import { approvalWindowLines, approvalWindowTitle, diffRows as splitDiffRows } from '#surfaces/core/terminal-approval/index.js';
 import { appendFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { WorklineApproval, TurnDelta } from '#surfaces/core/terminal/index.js';
@@ -62,6 +62,9 @@ describe('approval window fields per tool kind (catalog EN and TR)', () => {
         expect(planCard).toContain({ en: 'Run ab12ab12', tr: 'İş ab12ab12' }[locale]); expect(planCard.join('\n')).not.toMatch(/(task|görev) -/u);
         // Raw codes stay out of the primary rows: the digest and the policy cell appear only after the details heading.
         const details = lines.indexOf(w.field.detail);
+        // What the decision rests on comes first: what, its value, where, risk, undo, then the text that changes; who, scope, rule and time follow.
+        const at = (name: string) => lines.findIndex(line => line.startsWith(name)), order = [w.field.what, ...(value ? [value] : []), w.field.where, w.field.risk, w.field.undo, w.field.preview, w.field.onBehalf, w.field.scope, w.field.why, w.field.time, w.field.detail].map(at);
+        expect(order).toEqual([...order].sort((a, b) => a - b)); expect(order).not.toContain(-1);
         expect(details).toBeGreaterThan(0);
         // (A hyphenated cell is a code; `edit` is also an ordinary word, so only codes are checked.)
         lines.forEach((line, index) => { if (index < details) { expect(line).not.toContain('0123456789ab'); if (fixture.approval.risk!.includes('-')) expect(line).not.toContain(fixture.approval.risk!); } });
@@ -217,6 +220,10 @@ describe('approval window in the real Workline', () => {
     // Exact wrapping remains available for command/pattern rows: it retains repeated whitespace.
     const exact = layoutWindowLines([{ spans: [span('echo  keep  spaces')], exact: true }], 7).map(plainText);
     expect(exact.join('')).toBe('echo  keep  spaces');
+    // A run of spaces is never left invisible at the end of a row.
+    expect(layoutWindowLines([{ spans: [span('echo  keep it')], exact: true }], 7).map(plainText)).toEqual(['echo  k', 'eep it']);
+    // No word is cut in two while it fits a row; a longer one is, and every character stays.
+    expect(layoutWindowLines([{ spans: [span('run the uygulanan plan abcdefghijkl')], exact: true }], 10).map(plainText)).toEqual(['run the ', 'uygulanan ', 'plan ', 'abcdefghij', 'kl']);
   });
 
   for (const locale of ['en', 'tr'] as const) it(`${locale}: literal hyphenated MCP server has an MCP approval window title`, async () => {
@@ -479,5 +486,17 @@ it('K23 worker card shows exact Run/Task/Attempt and argsDigest with witnessed-t
     expect(waits.map(line => plainText(line.spans)).join(' ')).toContain(locale === 'tr' ? 'Onayınız bekleniyor' : 'Waiting for your approval');
     expect(waits.map(line => plainText(line.spans)).join(' ')).toContain('worker-attempt');
     expect(await workerApprovalWaitLines(ledger as never, 'another-run', workSurfaceLabels(locale))).toEqual([]);
+  }
+});
+
+it('shows the repeat warning above the action and keeps the same title with or without live tool fields', () => {
+  const labels = workSurfaceLabels('en').approvalWindow, warning = 'An earlier call may already have taken effect. Check the result before approving a repeat.';
+  const binding = 'write_file · src/new.ts · 0123456789ab';
+  for (const fields of [{ tool: 'write_file', target: 'src/new.ts' }, {}]) {
+    const original = base({ ...fields, summary: binding }), card = { ...original, summary: warning + '\n' + binding };
+    expect(approvalWindowTitle(card, labels)).toEqual(approvalWindowTitle(original, labels));
+    const lines = approvalWindowLines(card, labels, NOW);
+    expect(plainText(lines[0]!.spans)).toBe(warning);
+    expect(plainText(lines[1]!.spans)).toContain('src/new.ts');
   }
 });

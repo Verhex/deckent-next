@@ -157,6 +157,8 @@ describe('W6: in-process terminal model switch with governed owners', () => {
       await f.press(ENTER);
       await until(() => f.view.stdout.frame.includes('local ›') && !f.view.stdout.frame.includes(t('tui.model.checking', {}, locale)), 'refreshed list');
       expect((await f.source.inspect()).choices.find(choice => choice.group === 'local')?.blocked).toBeNull();
+      // The list says it in a few words; the whole state (not probed, tools) is the focused row's detail.
+      expect((await f.source.inspect()).choices.find(choice => choice.group === 'local')).toMatchObject({ state: t('tui.model.row.on', {}, locale), detail: expect.stringContaining(t('model.invocable.ready', {}, locale)) });
       expect(f.preparations).toEqual(['claude']); expect(f.sends).toHaveLength(0);
       await f.press(ESC);
     }

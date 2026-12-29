@@ -599,7 +599,7 @@ describe.skipIf(process.platform !== 'linux' || !sandbox)('S3-3 models connect c
       // The PTY wraps long notices; wait for the catalog's first sentence, including the fixture's window.
       const quota = platform.t('headless.chat.quota', { window: platform.t('headless.chat.quotaWindow.five_hour', {}, 'en') }, 'en').split('. ')[0]!;
       const outside = 'Governed chat and workers are not ready';
-      const steps = [[outside, '/model\r'], ['Models · scope', '\r'], [outside, '\u001b', 'fresh'], ['claude-cli-subscription ›', '\u001b', 'fresh'],
+      const steps = [[outside, '/model\r'], ['Claude subscription ›', '\r', 'fresh'], ['readiness unknown', '\u001b', 'fresh'], ['Claude subscription ›', '\u001b', 'fresh'],
         ['Ready', '/provider\r', 'fresh'], ['deckent never reads, copies or shares it.', '\u001b'], ['Ready', 'first hello\r', 'fresh'], ['CLAUDE-CHAT-FIRST', 'wait please\r'],
         ['CLAUDE-CHAT-WAIT', '\u001b'], ['cancelled (model response)', 'remember first hello\r'],
         ['CLAUDE-CHAT-SECOND', 'quota please\r'], [quota, '/exit\r', 'fresh']];
@@ -815,6 +815,10 @@ describe.skipIf(process.platform !== 'linux' || !sandbox)('S3-3 models connect c
     await expect(run({ PATH: join(h.f.data, 'empty-bin') }, 'c-0')).rejects.toMatchObject({
       code: 'HEADLESS_CLI_UNAVAILABLE', params: { check: 'path-search-empty' },
     });
+    // `/provider` names the missing program before any choice, with the same lookup and nothing started.
+    const program = (PATH: string) => modelConnect.headlessLoginProgram('claude-cli-subscription', { env: { ...h.f.env, PATH } });
+    expect(await program(join(h.f.data, 'empty-bin'))).toMatchObject({ name: 'claude', problem: { code: 'HEADLESS_CLI_UNAVAILABLE', params: { check: 'path-search-empty' } } });
+    expect(await program(bin)).toEqual({ name: 'claude', problem: null });
     expect(await h.spawns()).toEqual([]);
     const owned = join(await realpath(home), '.deckent', 'headless', 'logins', 'claude');
     await expect(run({ PATH: bin }, 'c-1')).resolves.toMatchObject({ status: 'connected', cli: { configDir: owned, owned: true } });

@@ -1,7 +1,7 @@
 import { createTargetQueueHost } from './queue-host.js';
 import { pacedServiceWaits } from './paced-waits.js';
 import { checkpointConfiguredAudit, signRefusalTarget } from '#composition/core/audit/index.js';
-import { withRunProgressionObservation, withRunProgressionSession, AuditCheckpointMonitor, requireAuthorityWitness, type AuditServiceStatus, isRuntimeServiceQueueOperation, RUNTIME_SERVICE_SCHEMA_VERSION, expireOrphanedToolCallApprovals, isRuntimeServiceScratchOperation, isRuntimeServiceSecretOperation, runtimeServiceErrorParams, ModelInvocationControllers, runtimeServiceModelOwnerId, RuntimeServiceLifecycle, classifyRuntimeServiceOperation, isRuntimeServiceEffectOperation, isRuntimeServicePermissionModeOperation, runtimeServiceDescriptorSchema, runtimeServiceDescriptionInputSchema, serviceInstanceSchema, ServiceShutdownError, RuntimeServiceIdlePolicy, type RuntimeServiceIdleOptions, RUNTIME_SERVICE_AUTOSTART_ENV, restartConfigDigest, isRuntimeServiceDesktopOperation, type ShutdownAdmission, type RuntimeServiceDrainResult } from '#engine/index.js';
+import { withRunProgressionObservation, withRunProgressionSession, AuditCheckpointMonitor, requireAuthorityWitness, type AuditServiceStatus, isRuntimeServiceQueueOperation, RUNTIME_SERVICE_SCHEMA_VERSION, expireOrphanedToolCallApprovals, isRuntimeServiceScratchOperation, isRuntimeServiceSecretOperation, runtimeServiceErrorParams, ModelInvocationControllers, runtimeServiceModelOwnerId, RuntimeServiceLifecycle, classifyRuntimeServiceOperation, isRuntimeServiceEffectOperation, isRuntimeServicePermissionModeOperation, runtimeServiceDescriptorSchema, runtimeServiceDescriptionInputSchema, serviceInstanceSchema, ServiceShutdownError, RuntimeServiceIdlePolicy, type RuntimeServiceIdleOptions, RUNTIME_SERVICE_AUTOSTART_ENV, restartConfigDigest, isRuntimeServiceDesktopOperation, type RuntimeTurnWait, type ShutdownAdmission, type RuntimeServiceDrainResult } from '#engine/index.js';
 import { withLocalPrincipalChannel, acquireLocalRuntimeSocketGuard, openServiceLedgerAnchor, LocalRuntimeSocketError, prepareRuntimeSocket, upgradeExistingProductLedger, validateExecutionSupervisorProfile, type LedgerUpgrade, type LocalRuntimeSocketGuard, openSqliteAgentTurnStore, openSqliteApprovalStore, openLocalIntegrityAuthority, createScratchActivity, readTerminalScratchConfig, resolveGitWorkTarget, startScratchSweeper, sweepScratch, createRuntimeWorkspaceFileHost, sweepFullPreviews, type HttpFetchTransport, type ScratchSweepResult, type ShellSandboxFactory } from '#adapters/index.js';
 import { prepareScheduledBackup, startBackupSchedule, type BackupScheduleObserver } from '#composition/core/backup/index.js';
 import { loadComposedConfig, settleStoreAudits } from '#composition/core/root/index.js';
@@ -13,7 +13,7 @@ import { randomUUID } from 'node:crypto';
 import { queryDelegatedUserServiceMainPid, prepareNativeWorkerObservation } from '#adapters/index.js';
 import { detectServiceManager, SERVICE_MANAGER_QUERY_BOUNDS } from '#platform/index.js';
 import { setTimeout as wait } from 'node:timers/promises';
-import { ErrorRegistry, setupInitStep, reportQueryError, getConfigKnownSecrets, resolveLocale, type DeckentError, inspectProductFile, ManagedFileError, readRunningBuild, productResourcePath, prepareProductCompanionPath, prepareProductDirectory, type ConfigLoadOptions, type TrustedClock, assertNoUninstallHold, assertNotRetired } from '#platform/index.js';
+import { turnWaitText, ErrorRegistry, setupInitStep, reportQueryError, getConfigKnownSecrets, resolveLocale, type DeckentError, inspectProductFile, ManagedFileError, readRunningBuild, productResourcePath, prepareProductCompanionPath, prepareProductDirectory, type ConfigLoadOptions, type TrustedClock, assertNoUninstallHold, assertNotRetired } from '#platform/index.js';
 import { prepareConfiguredCancellationRuntime, prepareConfiguredReconciliationRuntime, prepareConfiguredModelCancellationRuntime, type ConfiguredReconciliationRuntimeObserver, type ConfiguredCancellationRuntimeObserver, type ConfiguredModelCancellationRuntimeObserver } from '#composition/core/runtime/index.js';
 import { errorCauseCodes, queryFailure } from '#composition/core/query-errors/index.js';
 import { releaseSettledModelSlots } from '#composition/core/model-invocation/index.js';
@@ -24,7 +24,7 @@ import { startToolchainRefresh, type ToolchainRefreshDependencies, type Toolchai
 import { executeConfiguredRuntimeOperation } from './operations.js';
 import { executeConfiguredRuntimeModelOperation } from './model-invocation.js';
 import { executeConfiguredRuntimeProviderSpendOperation } from './provider-spend.js';
-import { executeConfiguredRuntimeChatTurnOperation } from './chat-turn.js';
+import { executeConfiguredRuntimeChatTurnOperation, openTurnCard, type ActiveTurns } from './chat-turn.js';
 import { createConfiguredNativeChatRuntime, createRuntimeChatTurnHost, scratchResource, type AgentProposalViews, type CreateChatOperations, type CreateServiceSameTurnPlanning, type PlanServiceRun } from '#composition/core/agent-turn/index.js';
 import { executeConfiguredRuntimeWorkspaceFileOperation } from './workspace-files.js';
 import { executeConfiguredRuntimeEffectOperation } from './effect-operations.js';
@@ -45,6 +45,7 @@ export interface ConfiguredRuntimeServiceObserver extends ConfiguredCancellation
   onLedgerUpgraded?(upgrade: LedgerUpgrade): void | Promise<void>; /** RESTART-HUNT: the start re-created its own empty runtime-socket directory 0700. */ onRuntimeSocketHealed?(event: { readonly reason: 'parent-mode' }): void | Promise<void>;
   /** B6: a same-turn plan ended unsettled: turn and invocation ids and the recorded refusal reason, never model content. */
   onSameTurnRefused?(event: Readonly<{ turnId: string; invocationId: string | null; reason: string | null }>): void | Promise<void>;
+  onTurnWait?(event: RuntimeTurnWait): void | Promise<void>;
   /** K6 = A: an automatically started service found itself idle for `afterMs` and begins its governed stop. */ onIdleShutdown?(event: { readonly afterMs: number }): void | Promise<void>;
   /** Close turns left by a stopped service as interrupted; report damaged rows without closing them. */ onAgentTurnsInterrupted?(result: { readonly interrupted: number; readonly corrupt: readonly { readonly scopeId: string; readonly turnId: string }[] }): void | Promise<void>;
   /** Pending tool-call approvals of turns no longer running, closed as expired at this start; `failed` counts records not verified or not closed; `keyUnavailable`: the integrity key could not be opened, so nothing was closed. */ onToolCallApprovalsExpired?(result: { readonly expired: number; readonly failed: number; readonly keyUnavailable: boolean }): void | Promise<void>;
@@ -134,7 +135,9 @@ async function startUnderCustody(projectRoot: string, observer: ConfiguredRuntim
   const targetQueue = await createTargetQueueHost(projectRoot, instanceId, options); for (const error of await targetQueue.recover()) await reportQueryError(queryFailure(error), async () => getConfigKnownSecrets(config), observer.onQueryFailure);
   /* The send owner names this instance and the custody it holds: only a later start holding that custody proves its open calls ended. */ const modelHost = { ownerId: runtimeServiceModelOwnerId(guard.custodyId, instanceId), controllers: new ModelInvocationControllers(config.service.maxConcurrentExecutions),
     ...(ports.modelInvocationClock ? { clock: ports.modelInvocationClock } : {}) };
-  /* Service stop cancels running turns (they close as cancelled, not interrupted). */ const turnStop = new AbortController();
+  const turns: ActiveTurns = new Map();
+  const turnWait = (): RuntimeTurnWait => ({ count: turns.size, graceMs: config.service.shutdownGraceMs });
+  const turnStop = new AbortController();
   const chatTurnHost = createRuntimeChatTurnHost(modelHost, turnStop.signal, scratchActivity, ports.fetchTransport, ports.shellSandboxes, config.mcp.maxServers,
     createConfiguredNativeChatRuntime(projectRoot, options),
     ports.planWork ? (...args) => withRunProgressionSession(runSession, () => ports.planWork!(...args)) : undefined,
@@ -157,7 +160,7 @@ async function startUnderCustody(projectRoot: string, observer: ConfiguredRuntim
   /* WORKER-AUTO-REFRESH: the background refresh started below; a stop waits for it (its build is ended by the controller's signal) so no refresh write lands after this service released its custody. */ let toolchainRefresh: Promise<void> = Promise.resolve();
   let backupSchedule: Promise<void> = Promise.resolve(), auditSchedule: Promise<void> = Promise.resolve(), queueSchedule: Promise<void> = Promise.resolve();
   const lifecycle = new RuntimeServiceLifecycle({ maxConcurrentRequests: config.service.maxConcurrentRequests, maxConcurrentExecutions: config.service.maxConcurrentExecutions, admissionWaitMs: config.service.admissionWaitMs }, () => {
-    /* A scratch removal in flight, every MCP server the turns started (stdin closed, then SIGTERM/SIGKILL) and a toolchain refresh in flight end before the endpoint and ledger custody are released (finalize runs after this settles). */ controller.abort(); turnStop.abort();
+    /* A scratch removal in flight, every MCP server the turns started (stdin closed, then SIGTERM/SIGKILL) and a toolchain refresh in flight end before the endpoint and ledger custody are released (finalize runs after this settles). */ turnStop.abort();
     return Promise.allSettled([recovery, scratchActivity.close(), chatTurnHost.mcp.close(), toolchainRefresh, backupSchedule, auditSchedule, queueSchedule]).then(([settled]) => { closeAnchor(anchor); if (settled.status === 'rejected') throw settled.reason; });
   }, {
     async wait(milliseconds, signal) { try { await wait(milliseconds, undefined, { signal }); } catch (error) { if (!signal.aborted) throw error; } },
@@ -191,28 +194,34 @@ async function startUnderCustody(projectRoot: string, observer: ConfiguredRuntim
       if (request.operation === 'shutdownService') {
         if (!shutdown) throw new ServiceShutdownError('SERVICE_SHUTDOWN_INVALID');
         const result = await lifecycle.admitBounded(() => shutdown.admit(request.input, peer));
-        return { response: { schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION, requestId: request.requestId, ok: true, result },
+        return { response: { schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION, requestId: request.requestId, ok: true, result: turns.size ? { ...result, waiting: turnWait() } : result },
           afterResponseOrDisconnect: () => finishRemoteShutdown(result.admission) };
       }
       /* SEC-1 (A48-D5): an authority write needs the service-held witness of the peer process (its terminal and an unmarked launch environment under the fresh K3 floor), and the MCP actor never grants authority; refused before any store, audit record or secret is touched. */ const person = personWitness(projectRoot, options, peer);
       // A marked terminal (agent or CI launch marker at a real terminal) may only make its own mode stricter: one classification, the application judges the direction.
       const grade = request.operation === 'setPermissionMode' && request.channel !== 'mcp' ? await person.grade() : null;
       await requireAuthorityWitness(request.operation, request.channel === 'mcp' ? 'mcp' : undefined, grade === null ? person : { attest: async () => grade !== 'none' });
+      if (controller.signal.aborted && request.operation === 'followSurfaceEvents') throw ErrorRegistry.createError('RUNTIME_SERVICE_STOPPING');
       /* A subscription holds no request slot for its lifetime (its own configured share) and ends at the stop signal, never awaited by the stop. */ if (request.operation === 'followSurfaceEvents') return { schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION, requestId: request.requestId, ok: true, result: await subscriptions.follow(request, surface) };
       const { request: admitted, options: selected } = await admitGlobalFolder(request, options, person);
       if (request.operation === 'checkGlobalFolder') return { schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION, requestId: request.requestId, ok: true, result: await lifecycle.admitBounded(() => runtimeServiceDescriptionInputSchema.parse(admitted.input)) };
+      const approval = () => executeRuntimeApproval(projectRoot, admitted, peer, config.service.responseMaxBytes, selected, chatTurnHost.decisions, chatTurnHost.answers,
+          record => startApprovedRunProposal(projectRoot, record, { ...options, signal: controller.signal }).catch(error => reportStart(record.request, queryFailure(error))).catch(() => undefined));
+      if (controller.signal.aborted && openTurnCard(turns, admitted)) {
+        const result = await lifecycle.admit(approval, 'turn-control');
+        return { schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION, requestId: request.requestId, ok: true, result };
+      }
       const result = await lifecycle.admitBounded(() => request.operation === 'listProjects' ? listConfiguredProjects(projectRoot, admitted, config.service.responseMaxBytes, selected)
         : request.operation === 'listRuns' ? listPeerRuns(projectRoot, admitted, config.service.responseMaxBytes, selected, peer, () => lifecycle.hasConcurrentRequests)
         : request.operation === 'inspectWorkers' ? inspectConfiguredPeerWorkers(projectRoot, admitted, config.service.responseMaxBytes, selected)
         : request.operation === 'renewApproval' || request.operation === 'listApprovals' || request.operation === 'inspectApproval' || request.operation === 'decideApproval' || request.operation === 'clearSessionStanding'
-        ? executeRuntimeApproval(projectRoot, admitted, peer, config.service.responseMaxBytes, selected, chatTurnHost.decisions, chatTurnHost.answers,
-          record => startApprovedRunProposal(projectRoot, record, { ...options, signal: controller.signal }).catch(error => reportStart(record.request, queryFailure(error))).catch(() => undefined))
+        ? approval()
         : request.operation === 'inspectProviderSpendAccount' || request.operation === 'auditProviderSpendAccount' || request.operation === 'manageProviderSpend'
         ? executeConfiguredRuntimeProviderSpendOperation(projectRoot, admitted, peer, config.service.responseMaxBytes, selected)
         : request.operation === 'invokeModel' || request.operation === 'invokeModelStream' || request.operation === 'inspectModelInvocation' || request.operation === 'purgeModelInvocationContent' || request.operation === 'cancelModelInvocation'
           ? executeConfiguredRuntimeModelOperation(projectRoot, admitted, peer, config.service.responseMaxBytes, selected, modelHost, stream)
           : request.operation === 'chatTurn' || request.operation === 'cancelChatTurn' || request.operation === 'steerChatTurn'
-          ? executeConfiguredRuntimeChatTurnOperation(projectRoot, admitted, peer, config.service.responseMaxBytes, selected, chatTurnHost, turn)
+          ? executeConfiguredRuntimeChatTurnOperation(projectRoot, admitted, peer, config.service.responseMaxBytes, selected, chatTurnHost, turn, turns)
           : request.operation === 'findWorkspaceFiles' || request.operation === 'attachWorkspaceFile' || isRuntimeServiceScratchOperation(request.operation)
           ? executeConfiguredRuntimeWorkspaceFileOperation(projectRoot, admitted, peer, config.service.responseMaxBytes, selected, workspaceFiles, turnStop.signal)
           : isRuntimeServiceEffectOperation(request.operation)
@@ -243,10 +252,20 @@ async function startUnderCustody(projectRoot: string, observer: ConfiguredRuntim
   void done.catch(() => undefined);
   let stopping: Promise<RuntimeServiceDrainResult> | null = null;
   let transportFailure: ReturnType<typeof queryFailure> | null = null;
-  const stop = () => {
-    if (stopping) return stopping;
+  const drain = async () => {
+    // Keep the turn socket and its tools alive. Other callers still get the typed STOPPING refusal.
+    if (turns.size && !transportFailure) {
+      const timer = new AbortController(), waiting = turnWait();
+      void Promise.resolve().then(() => observer.onTurnWait?.(waiting)).catch(() => undefined);
+      for (const { channel, language } of turns.values()) {
+        const text = '\n' + turnWaitText(waiting, resolveLocale(language, options.env ?? process.env, config.language)) + '\n';
+        if (channel.room() >= Buffer.byteLength(JSON.stringify({ kind: 'text', text }))) channel.emit({ kind: 'text', text });
+      }
+      try { await Promise.race([Promise.allSettled(turns.keys()), wait(config.service.shutdownGraceMs, undefined, { signal: timer.signal })]); }
+      finally { timer.abort(); }
+    }
     server.stopAccepting();
-    stopping = lifecycle.stop(config.service.shutdownGraceMs, () => server.dispose()).then(result => {
+    const outcome = lifecycle.stop(config.service.shutdownGraceMs, () => server.dispose()).then(result => {
       /* Drop transport clients at the same deadline without aborting their admitted worker operations. */ if (result.state === 'incomplete') {
         server.disconnectClients();
         /* Fatal transport has no signal caller to observe stop()'s deadline result. Release the foreground host with an honest incomplete outcome, not an unbounded done wait. */ if (transportFailure) rejectDone(queryFailure(ErrorRegistry.createError('RUNTIME_SERVICE_SHUTDOWN_INCOMPLETE')));
@@ -256,7 +275,13 @@ async function startUnderCustody(projectRoot: string, observer: ConfiguredRuntim
     /* Finalization shares the grace deadline. The guard remains until admitted work and recovery settle; `settled` reports that end on every outcome. */ const finished = lifecycle.whenSettled(); void finished.catch(() => undefined).then(() => Promise.allSettled([...remoteShutdowns.values(), ...reports])).then(() => resolveSettled());
     void finished.then(async () => { await Promise.all([...remoteShutdowns.values(), ...reports]); if (transportFailure) throw transportFailure; resolveDone(); })
       .catch(error => rejectDone(queryFailure(error)));
-    return stopping;
+    return outcome;
+  };
+  const stop = () => {
+    lifecycle.stopAdmission();
+    controller.abort();
+    // A request may already own its slot with its start microtask still pending.
+    return stopping ??= Promise.resolve().then(drain);
   };
   const finishRemoteShutdown = (admission: ShutdownAdmission) => {
     if (!shutdown || remoteShutdowns.has(admission.command.commandId)) return;

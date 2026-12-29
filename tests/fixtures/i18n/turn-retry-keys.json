@@ -349,6 +349,7 @@
   "terminal.session.started",
   "terminal.slash.clear",
   "terminal.slash.do.execution",
+  "terminal.slash.menu.clear",
   "terminal.viewport.newMessages",
   "terminal.workline.toolsNone",
   "terminal.workline.watchAccessStopped",

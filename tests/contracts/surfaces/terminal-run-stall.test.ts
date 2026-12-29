@@ -167,7 +167,7 @@ it('a job started from /approvals is followed like a /do job: its end and its wa
   h.view.stdin.write('y'); await until(() => h.flat().includes('The job has started'), 'started');
   h.publish({ run: { ...run({ revision: 2, state: { kind: 'terminal', outcome: 'completed', reason: 'completed' } } as never, 'accepted'),
     tasks: [{ ...run({}, 'accepted').tasks[0]!, resultBrief: { deliveryOutlook: 'awaiting-delivery', evaluation: { verdict: 'accepted' } } }] } as unknown as RunView });
-  await until(() => h.flat().includes('Run r [Delivery pending]'), 'completion'); expect(h.flat()).toContain('awaiting delivery 1');
+  await until(() => h.flat().includes('ORDER-TASK · completed. Delivery is pending: open it with /deliver.'), 'completion');
 });
 
 it('a worker its time limit ended says so in the terminal once its Run waits for the evaluation', async () => {

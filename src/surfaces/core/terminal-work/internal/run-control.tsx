@@ -269,7 +269,7 @@ export async function runRunsControl(panel: WorklinePanel, execution: LocalExecu
     }
     results.push(status);
   }
-  return results.length ? results.join(' · ') : fillTemplate(jobs.closed, { title });
+  return results.join(' · ');
 }
 
 export { runControlActions } from '#surfaces/core/terminal-ledger/index.js';

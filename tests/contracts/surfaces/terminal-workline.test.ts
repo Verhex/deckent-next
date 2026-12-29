@@ -266,7 +266,7 @@ describe('workline view rendered by Ink', () => {
     const view = mount({ completeTurn: async () => 'unused', ledger: { scopeId: 'scope-a', async listWorkers() { return workers(300, 0); }, async inspectRun() { return null; } } });
     await view.type('/workers\r'); await until(() => view.stdout.frame.includes('Task 1'), 'list'); await settle(40);
     view.stdin.write('\u001B[F'); await until(() => view.stdout.frame.includes('Task 300'), 'last row');
-    view.stdin.write(ESC); await until(() => view.stdout.frame.includes('◆ deckent ·') && view.stdout.frame.includes(': 300'), 'list summary');
+    view.stdin.write(ESC); await until(() => !view.stdout.frame.includes('Task 300'), 'list closed'); expect(view.stdout.frame).not.toContain('◆ deckent ·');
     expect(view.stdout.frame).not.toContain('task-299');
   });
 
@@ -401,7 +401,7 @@ describe('workline view rendered by Ink', () => {
     await view.type('/tasks\r'); await until(() => calls >= 5, 'several polls');
     expect(reported).toBe(1); expect(overlap).toBe(0);
     // Esc closes the window and stops the polling.
-    view.stdin.write(ESC); await until(() => view.stdout.text.includes('Background work window closed'), 'stopped');
+    view.stdin.write(ESC); await until(() => !view.stdout.frame.includes(liveLabels.work!.live!.tasksTitle), 'stopped');
     const after = calls; await settle(120);
     expect(calls - after).toBeLessThanOrEqual(1);
   });

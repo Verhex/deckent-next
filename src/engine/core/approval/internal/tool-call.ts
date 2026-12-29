@@ -1,12 +1,36 @@
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import { approvalRequestSchema, approvalSubject, requiresPersonProposalDecision, encodeCommandProjection, isEffectOpen, samePrincipalRef, ApprovalError, EffectError, type ApprovalActor, type ApprovalFacts, type ApprovalRecord, type ApprovalSubject,
+import { interruptedCalls, type AgentTurnMessage, approvalRequestSchema, approvalSubject, requiresPersonProposalDecision, encodeCommandProjection, isEffectOpen, samePrincipalRef, ApprovalError, EffectError, type ApprovalActor, type ApprovalFacts, type ApprovalRecord, type ApprovalSubject,
   type EffectCommand, type EffectIntentApproval, type VerifiedPrincipal } from '#domain/index.js';
-import { sha256, type ClockSample, type TrustedClock, type IntegrityAuthority } from '#platform/index.js';
+import { LOCALES, t, sha256, type ClockSample, type TrustedClock, type IntegrityAuthority } from '#platform/index.js';
 import type { EffectApprovalGate } from '#engine/core/effect/index.js';
 import type { ApprovalStore } from './store.js';
 import { approvalRequestDigest, admitDecided, agentToolApprovalLeft, approvalActorRef, expireApproval, sealApproval, verifyApproval, witnessedPersonDecision } from './integrity.js';
 import { undeclaredAgentToolApprovalFacts } from './assurance.js';
+
+const placeholders = new Set(LOCALES.flatMap(locale => [t('terminal.turn.missingResult', {}, locale), t('terminal.turn.notStarted', {}, locale)]));
+
+/** History is untrusted. Its only effect on authorization is to require a fresh decision for an uncertain repeat. */
+export function uncertainToolRepeat(messages: readonly AgentTurnMessage[], digestOf: (name: string, args: Record<string, unknown>) => string) {
+  const calls = new Set<string>();
+  const pending = new Map<string, { name: string; argumentsJson: string }>();
+  const resolved = (name: string, digest: string) => calls.delete(name + '#' + digest);
+  for (const message of messages) {
+    if (message.role !== 'tool') {
+      pending.clear();
+      for (const key of interruptedCalls(message) ?? []) calls.add(key);
+      if (calls.size && message.role === 'assistant') for (const call of message.toolCalls) pending.set(call.id, call);
+      continue;
+    }
+    const call = pending.get(message.toolCallId);
+    pending.delete(message.toolCallId);
+    if (!call || call.name !== message.name || !message.content.trim() || placeholders.has(message.content)
+      || message.content.includes('[deckent] cleanup unverified:') || message.content.startsWith(`[deckent] ${call.name}: error=`)) continue;
+    try { resolved(call.name, digestOf(call.name, JSON.parse(call.argumentsJson || '{}'))); }
+    catch { /* Unreadable arguments cannot settle an earlier call. */ }
+  }
+  return Object.assign((name: string, digest: string) => calls.has(name) || calls.has(name + '#' + digest), { resolved });
+}
 
 type ToolCallSubject = Extract<ApprovalSubject, { kind: 'agent-tool-call' }>;
 /** The action an agent tool-call approval authorizes: exactly this call of this turn, tool version, resource and arguments (C12). */

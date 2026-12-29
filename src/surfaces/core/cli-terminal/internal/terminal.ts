@@ -324,7 +324,8 @@ export async function terminalCommand(argv: readonly string[], context: Terminal
   // Presence follows the switch the store reads (`terminal.persistHistory`); the store opens on its first use.
   const sessionStore = parsed.action === 'workline' && context.openTerminalSessions && (config['terminal'] as { persistHistory?: unknown } | undefined)?.persistHistory !== false
     ? lazySessionStore(() => settled.then(() => context.openTerminalSessions!(root, options, context.rootResolution?.folder ?? ''))) : null, sessions = sessionStore ? bindSessionScope(sessionStore, scopeId) : null; // Astra 2858 B-R3: identity → service attempt → session store
-  const previous = lazy(() => sessions ? sessions.list().then(list => list.some(session => session.messages > 0) ? t('terminal.session.previous', {}, locale) : undefined, () => undefined) : Promise.resolve(undefined));
+  const latestConversation = lazy(() => sessions ? sessions.list().then(list => list.find(session => session.messages > 0)?.sessionId, () => undefined) : Promise.resolve(undefined));
+  const previous = lazy(() => latestConversation().then(id => id ? t('terminal.session.previous', {}, locale) : undefined));
   // R2d: a connected model that is not chosen yet is picked with /model; /provider is for connecting the first one.
   const connected = async () => context.inspectDeclaredModels ? await context.inspectDeclaredModels(root, options).then(declared => declared.status === 'declared' && declared.catalog.providers.some(provider => provider.models.length > 0), () => false) : false;
   let onboarding: import('#surfaces/core/terminal-onboarding/index.js').OnboardingHandoff | undefined;
@@ -547,8 +548,13 @@ export async function terminalCommand(argv: readonly string[], context: Terminal
     ...(context.findTerminalMentions ? { mentions: (query: string, signal: AbortSignal) => context.findTerminalMentions!(root, { scopeId, query }, options, signal) } : {}),
     ...(context.attachTerminalMentions ? { attachMentions: (text: string, paths: readonly string[], signal: AbortSignal) =>
       context.attachTerminalMentions!(root, { scopeId, text, paths }, options, signal) } : {}),
-    ...(sessions ? { sessions } : {}),
+    ...(sessions ? { sessions, latestConversation } : {}),
     ...(modePort ? { permissionMode: modePort } : {}), ...(fullAccess ? { fullAccess } : {}),
+    ...(context.reconnectChat ? { reconnectChat: async (signal: AbortSignal, requested: () => boolean) => {
+      const ready = await context.reconnectChat!(root, options, signal, requested);
+      serviceWatch.arm();
+      return t('terminal.turn.connected', { instance: ready.instanceId }, locale);
+    } } : {}),
     ...(context.streamTerminalChat ? { streamTurn: (messages: readonly AgentChatMessage[], signal: AbortSignal, turn?: Parameters<WorklineStreamTurn>[2]) =>
       humanTurnNotes(context.streamTerminalChat!(root, { scopeId, messages, language: locale, ...(turn?.reasoning ? { reasoning: turn.reasoning } : {}),
         ...(turn?.sessionId ? { sessionId: turn.sessionId } : {}), ...(turn?.fullAccess ? { fullAccess: true as const } : {}), ...(turn?.reference ? { reference: turn.reference } : {}),

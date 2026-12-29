@@ -1,4 +1,5 @@
-import { agentToolResult } from '#engine/index.js';
+import { ACTIVE_WORK_NOTE_MARK as SESSION_NOTE_MARK, CHAT_STOP_NOTE } from '#domain/index.js';
+import { agentToolResult, agentToolArgumentsDigest, uncertainToolRepeat } from '#engine/index.js';
 import { aiProposalRequester, textOnlyModelInvocationRequest, canonicalTurnRequest as canonical, classifyProviderRejection, chatTurnRoundFailureState, fitChatTurnResult, freshModelInvocationCancelled, freshModelInvocationDiagnostic, modelInvocationProfileDigest, isolatesAsSubscription } from '#engine/index.js';
 export { chatTurnRoundFailureState } from '#engine/index.js';
 import { randomUUID } from 'node:crypto';
@@ -18,7 +19,7 @@ import { agentMcpToolScope, agentGlobalStateRoots, terminalTextChatFamilies, age
   sandboxWriteSetRoot, dropFullPreview, keepFullPreview, ServiceFrameError, type RuntimeServiceTurnChannel, type ScratchActivity, type ShellSandboxFactory, type WorkspaceEditArea, type WorkspaceReadView } from '#adapters/index.js';
 import { createAgentShell } from './shell.js';
 import { withNativeChatInvocation, nativeResultIsWhole, nativeChatReasonText, nativeChatPreflightReason, type NativeChatRuntime } from './native.js';
-import { SAME_TURN_CHALLENGE_PREFIX, type ClaudeRateLimit, type NativeAgentExecution } from '#capabilities/index.js';
+import { toolEffectSettled, SAME_TURN_CHALLENGE_PREFIX, type ClaudeRateLimit, type NativeAgentExecution } from '#capabilities/index.js';
 import { createAgentFetch } from './fetch.js';
 import { createAgentMcp } from './mcp.js';
 import { createMcpProposals } from './mcp-propose.js';
@@ -35,8 +36,6 @@ import { createAgentCallDecisions, withAgentAudit } from './mode.js';
 import { withRefusalAuditLoss, type LocalRefusal } from './refusal-audit.js';
 import { nativeCliAgent, extractOpenAiChatTextFromInvocation, openAiChatMessageFromInvocation, openAiChatNativeMessages, openAiChatPromptUpperBound, openAiProviderRefusal, providerRequestDiagnosis,
   openAiChatUsageFromInvocation } from '#adapters/index.js';
-/** The terminal's session-note marker (terminal-work ACTIVE_WORK_NOTE_MARK; the same text, kept equal by the runtime-chat-turn-modes row). */
-const SESSION_NOTE_MARK = '\n\n--- deckent session note: active work ';
 /** Service-owned state of running turns: cancellation by the starting principal, service stop, the scratch custody (areas they hold are never
  * swept), and how `fetch_url` reaches the network (the system transport; only an in-process test passes another). */
 export interface RuntimeChatTurnHost {
@@ -292,6 +291,7 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
     const roundStream = !profile || profile.protocol.family === OPENAI_CHAT_COMPLETIONS_FAMILY || profile.protocol.family === ANTHROPIC_MESSAGES_FAMILY
       ? { stream: true, stream_options: { include_usage: true } } : { stream: false };
     const textTransport = profile && (profile.adapter.id === NATIVE_CLI_HEADLESS_ADAPTER_ID || terminalTextChatFamilies.includes(profile.protocol.family));
+    // Without tool declarations the provider rejects native tool history. Frame the public transcript as data, keeping streaming.
     const shapeRequest = (request: JsonObject) => textTransport ? textOnlyModelInvocationRequest(request) : request;
     /** The one governed command of a round: measured and sent identically (the count is of exactly what is sent). */
     const roundCommand = (round: number, messages: readonly AgentTurnMessage[], declared: readonly AgentToolSpec[]): ModelInvocationCommand => ({
@@ -324,7 +324,8 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
     };
     const approvals = createAgentCallApprovals({ context, clock, scopeId: command.scopeId, turnId: command.turnId, describe });
     // One permission decision per call (T-L4 slice 4a): strict policy, floor raise and permission-mode lowering, again at the effect.
-    const decisions = createAgentCallDecisions({ context, clock, scopeId: command.scopeId, turnId: command.turnId, edits: editsOf, shell, approvals, fetch: fetcher, mcp, fullAccess, ...(native ? { person: native.witness } : {}), standing: { memory: host.answers.memory, session: SessionStanding.sessionKey(command.scopeId, context.principal, command.sessionId ?? command.turnId) } }); flushPolicy = decisions.flush; flushRefusals = decisions.flushRefusals;
+    const uncertain = uncertainToolRepeat(command.messages, agentToolArgumentsDigest);
+    const decisions = createAgentCallDecisions({ uncertain, context, clock, scopeId: command.scopeId, turnId: command.turnId, edits: editsOf, shell, approvals, fetch: fetcher, mcp, fullAccess, ...(native ? { person: native.witness } : {}), standing: { memory: host.answers.memory, session: SessionStanding.sessionKey(command.scopeId, context.principal, command.sessionId ?? command.turnId) } }); flushPolicy = decisions.flush; flushRefusals = decisions.flushRefusals;
     // NATIVE-BAGLAM: the descriptive session snapshot over one fresh policy snapshot (mode, thinking, model facts, each tool's effect now); the prompt states it, `session_state` returns it fresh; a native turn's mode is the witnessed person's (R5c).
     const posture = shell && admitted.some(tool => tool.toolClass === 'shell') ? await shell.posture() : null, sessionOf = async () => { const policy = await context.policy.load().catch(() => null); return agentSessionSnapshot({ policy, principal: native?.witness ?? context.principal, scopeId: command.scopeId, sessionId: command.sessionId ?? null, fullAccess, tools: admitted, shell: posture,
       thinking: command.reasoning === 'off' ? 'off' : thinkingSwitch ? 'on' : 'model-default', model: { ...reference, nativeId: binding.definition.model.nativeId, protocols: binding.definition.model.protocols }, decide: (tool, cell, shellInput) => agentProposals?.owns(tool.name) ? agentProposals.authorize(tool).then(decided => decided.decision) : operations && tool.name === DECKENT_TOOL_NAME ? operations.authorize(undefined).then(decided => decided.decision) : decisions.probe(policy, tool, cell, shellInput) }); };
@@ -536,6 +537,9 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
       // alpha.64: the proposal tools are decided by the AI actor's v20 rules; the turn's `policy-turn` record names them like every other call.
       authorize: (tool, args, call) => agentProposals?.owns(tool.name) || operations && tool.name === DECKENT_TOOL_NAME ? (tool.name === DECKENT_TOOL_NAME ? operations!.authorize(args) : agentProposals!.authorize(tool)).then(decided => { decisions.proposal(tool, args, call, decided); return decided.decision; }) : decisions.authorize(tool, args, call),
       refusal: decisions.coordinatorRefusal,
+      async settled({ call, tool, argsDigest, status }) {
+        if (tool?.toolClass !== 'shell' && argsDigest && status === 'ok') uncertain.resolved(call.name, argsDigest);
+      },
       denied(tool, args) {
         const cell = native && tool.toolClass === 'edit' ? decisions.cell(tool, args) : null, offered = tools.some(each => each.name === AI_PROPOSAL_REGISTRY.tools.work);
         return cell === 'edit-authority' ? 'only the person changes this configuration file; use propose_setting or tell the person'
@@ -556,12 +560,13 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
           const policy = await context.policy.load();
           const callSubject = approvals.subject({ round, index }, tool, target, argsDigest), resource = callSubject.resource, started = clock.sample(), now = started.wallMs;
           const { id, issuer, subject } = tool.name === PROPOSE_MCP_SERVER_TOOL_SPEC.name || agentProposals?.owns(tool.name) ? aiProposalRequester(context.principal) : context.principal, facts = agentToolApprovalFacts(policy, command.scopeId, decisions.cell(tool, args));
+          const repeat = uncertain(tool.name, argsDigest);
           const record = requestAgentToolApproval(journal.store, integrity, { scopeId: command.scopeId, requester: { id, issuer, subject }, subject: callSubject, facts,
             policyRevision: policy.revision,
-            summary: agentToolApprovalSummary({ tool: tool.name, resource, argsDigest, cell: decisions.cell(tool, args), selfSourceReason: decisions.cell(tool, args) === 'edit-self-source' ? t('terminal.approval.selfSource',
+            summary: (repeat ? t('terminal.turn.unknown', {}, language) + '\n' : '') + agentToolApprovalSummary({ tool: tool.name, resource, argsDigest, cell: decisions.cell(tool, args), selfSourceReason: decisions.cell(tool, args) === 'edit-self-source' ? t('terminal.approval.selfSource',
               { path: resource, mode: fullAccess ? 'full-access' : agentCallPermissionMode(policy, native?.witness ?? context.principal, command.scopeId) }, language) : '' }), createdAt: now, expiresAt: now + context.config.approvals.requestTtlMs });
           const diff = editsOf(tool.name)?.preview(tool.name, args);
-          const offer = await decisions.sessionOffer(tool, args);
+          const offer = repeat ? null : await decisions.sessionOffer(tool, args);
           if (offer) answer = host.answers.register({ record, principal: native?.witness ?? context.principal, peerPid: peer.pid,
             session: SessionStanding.sessionKey(command.scopeId, context.principal, command.sessionId ?? command.turnId), key: offer.key, signal: approvalSignal, clock, started,
             remember: (valid, refused) => decisions.remember(tool, args, { round, index }, call.id, record.request.approvalId, { valid, refused }) });
@@ -632,7 +637,7 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
         if (!workspace) return agentToolResult({ status: 'error' as const, text: `[deckent] ${tool.name}: error=unknown-tool` }, 'session');
         if (tool.name === SESSION_STATE_TOOL_SPEC.name) return { status: 'ok', text: agentSessionStateText(await sessionOf()) };
         if ((tool.toolClass === 'edit' && editsOf(tool.name)) || (tool.toolClass === 'shell' && shell)) {
-          return decisions.execute(tool, args, execution, callId, (gate, authority, writes, track) => tool.toolClass === 'edit'
+          const outcome = await decisions.execute(tool, args, execution, callId, (gate, authority, writes, track) => tool.toolClass === 'edit'
             ? editsOf(tool.name)!.apply(tool.name, args, execution, gate).then(done => {
               // Owner 379: the person sees what an edit changed also when no card showed it, through the card preview's own projection; never part of the model's result.
               const wrote = done.status === 'ok' && editsOf(tool.name) === edits, change = wrote ? edits?.change(tool.name, args) : undefined;
@@ -640,6 +645,11 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
               if (change) channel.emit({ kind: 'tool.output', callId, stream: 'stdout', text: change });
               return done;
             }) : (acted ||= !shell!.tier(tool.name, args)?.startsWith('read'), shell!).apply(tool.name, args, toolSignal, callId, execution, gate, authority, writes, track));
+          // An exited shell command can have a definite result even with a nonzero exit code.
+          if (tool.toolClass === 'shell' && outcome.cleanup !== 'unverified' && toolEffectSettled(outcome)) {
+            uncertain.resolved(tool.name, agentToolArgumentsDigest(tool.name, args));
+          }
+          return outcome;
         }
         const observe = (observation: LocalRefusal) => decisions.observeCall(tool, args, { ...execution, callId }, observation);
         if (fetches(tool)) return decisions.execute(tool, args, execution, callId, (gate, _authority, _writes, _track, report) => fetcher!.apply(args, toolSignal, execution, gate, report));
@@ -684,7 +694,7 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
     const unproposed = routed && result.finish === 'stop' && result.toolCalls === 0 && tools.some(tool => tool.name === AI_PROPOSAL_REGISTRY.tools.work);
     // Owner decision 2026-12-19: a turn ended by a fresh "provider unreachable" diagnosis names no /do step (/do plans with the same saved model;
     // the diagnosis already names its own step). Every other error, empty answer and the B9 no-tool-call ending keep the step.
-    const doRequest = unreached || mayHaveRun ? null : unplanned ? own ?? unplanned : routed && !channel.signal.aborted && (result.finish === 'error' || !result.answer?.trim() || unproposed) ? own : null;
+    const doRequest = host.signal.aborted || unreached || mayHaveRun ? null : unplanned ? own ?? unplanned : routed && !channel.signal.aborted && (result.finish === 'error' || !result.answer?.trim() || unproposed) ? own : null;
     // Astra 4019 b: a plan the person declined on its card says so and still ends with the /do step, to plan it again in their own words. A card
     // closed by the turn's cancel names the cancel as its cause (proposals); a turn the person cancels with no plan open ends with no step.
     const declined = !mayHaveRun && !doRequest && !channel.signal.aborted && agentProposals?.declinedPlanIntent?.() ? own ?? agentProposals.declinedPlanIntent() : null;
@@ -702,7 +712,8 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
     const audit = policyRecorded === false && !auditOnly
       ? mayHaveRun ? turnCauseText('audit', language) : t('agent.policyTurn.auditFailed', {}, language) : null;
     const said = audit ? [audit, closing].filter(Boolean).join(' ') : closing;
-    const note = nextStep ? [said, nextStep].filter(Boolean).join('\n') : said; // the cause first, the one next step last
+    const stopped = host.signal.aborted && !cancel.signal.aborted && result.finish === 'error' && !result.replayed;
+    const note = stopped ? CHAT_STOP_NOTE + (said ?? turnCauseText('stopped', language)) : nextStep ? [said, nextStep].filter(Boolean).join('\n') : said; // the cause first, the one next step last
     // The answer came as text events; the result repeats it only while the whole serialized result (JSON escaping included) fits the delivery.
     const fitted = fitChatTurnResult(Object.freeze({ schemaVersion: 1, turnId: command.turnId, finish: result.finish, ...(result.finish === 'error' ? { reason: result.reason ?? 'unknown' as const } : {}), note, rounds: result.rounds, toolCalls: result.toolCalls,
       answer: answerBytes <= AGENT_TURN_ANSWER_MAX_BYTES ? answer : null, answerBytes, replayed: result.replayed, recorded: result.recorded, notices, steer: result.steer }),

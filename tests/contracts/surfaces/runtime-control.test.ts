@@ -30,6 +30,20 @@ describe('runtime control surfaces', () => {
     expect(accepted.values.join('')).not.toContain('stopped');
   });
 
+  it('reports the admitted service wait on stop and before restart completes', async () => {
+    const out = sink(), waiting = { count: 2, graceMs: 3500 };
+    const base = { env: { HOME: '/tmp/deckent-runtime-control' }, stdout: out.output, stderr: out.output, initialize() {} };
+    expect(await main(['runtime', 'stop', '--reason', 'test', '--lang', 'tr'], { ...base,
+      async stopRuntimeService() { return { command, result: { ...admission, waiting } }; } })).toBe(0);
+    expect(out.values.join('')).toContain('2 yanıt bekleniyor, en çok 3.5 sn.');
+    expect(await main(['runtime', 'restart', '--lang', 'en'], { ...base,
+      async restartRuntimeService(_root, _options, _instance, report) {
+        report?.(waiting);
+        expect(out.values.join('')).toContain('Waiting for 2 replies, up to 3.5 s.');
+        return { mode: 'started', instanceId: 'instance-b', pid: 4242, logPath: null, shutdownAvailable: true, build: null };
+      } })).toBe(0);
+  });
+
   it('CLI restart goes through the managed restart handler only, and refuses shutdown fields or an unwired host', async () => {
     let restarts = 0; const output = sink();
     const base = { env: { HOME: '/tmp/deckent-runtime-control' }, stdout: output.output, stderr: output.output, initialize() {} };

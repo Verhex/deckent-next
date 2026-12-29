@@ -1,0 +1,4 @@
+{
+  "note": "The order of the bare / menu: these everyday commands first, then every other command in registry order. A typed name keeps the registry order. Nothing is hidden: the menu scrolls and typing finds each command. Data, not code.",
+  "frequent": ["model", "provider", "runs", "mode", "mcp", "resume", "clear", "config", "status", "help", "exit"]
+}

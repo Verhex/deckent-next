@@ -194,8 +194,8 @@ describe.skipIf(process.platform !== 'linux')('MCP first-use trust card and /mcp
       // TERMINAL-SABIT R2 (owner 2026-10-14): trust cards raised during the turn keep the composer focused; Ctrl+O moves to each card, then y.
       // Slice 2: the card takes the keyboard by itself; its hint row shows the keys only once they count (armed), so each key waits for it.
       ['mcp_trust · mcp:fx · launch', ''], ['Enter confirm', '\u001b[F', 'next'], ['', 'y'],
-      // TERMINAL-SABIT-DUZEN: a card takes at most half the full window and scrolls; the tool list is read with PgDn before y.
-      ['mcp_trust · mcp:fx · tools', ''], ['Enter confirm', '\u001b[6~\u001b[6~\u001b[6~', 'next'], ['echo', 'y', 'fresh'],
+      // A card that holds the keyboard takes the rows its text needs: the tool list is on screen before y, without paging.
+      ['mcp_trust · mcp:fx · tools', ''], ['— Echo the arguments', ''], ['Enter confirm', 'y', 'next'],
       // SLASH-WINDOWS I-1 (owner 2026-10-08): in the terminal a typed `/mcp list` opens the /mcp window with the one-time note (the CLI keeps `list`).
       ['Trusted turn done.', '/mcp list\r'],
       ['Typed arguments are not used in the terminal', ''],

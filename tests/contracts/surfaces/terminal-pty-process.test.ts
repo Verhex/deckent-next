@@ -67,15 +67,19 @@ def read_for(seconds):
             if not chunk: return False
             out += chunk
     return True
-for wait, send in steps:
+sent_at = 0
+for step in steps:
+    wait, send = step[0], step[1]
+    since = sent_at if len(step) > 2 else 0  # 'fresh': shown after the previous step's keys
     deadline = time.time() + 25
-    while wait.encode() not in out:
+    while wait.encode() not in out[since:]:
         if time.time() > deadline or not read_for(0.1):
             sys.stdout.write(json.dumps({'timeout': wait, 'output': out.decode('utf8', 'replace')})); sys.exit(3)
     read_for(0.3)  # let the view settle (raw mode, input subscription) before typing
     # One write per key: an escape sequence stays whole, as a terminal sends it (CI 2026-10-18).
     for char in re.findall(r'\x1b\[[A-Z0-9~;<]+|.', send, re.S):
         os.write(fd, char.encode()); time.sleep(0.01)
+    sent_at = len(out)
 deadline = time.time() + 25
 status = None
 while status is None and time.time() < deadline:
@@ -100,7 +104,7 @@ async function project(config: Record<string, unknown> = {}) {
   return { projectRoot, env };
 }
 
-async function inPty(cwd: string, env: NodeJS.ProcessEnv, args: readonly string[], steps: ReadonlyArray<readonly [string, string]>) {
+async function inPty(cwd: string, env: NodeJS.ProcessEnv, args: readonly string[], steps: ReadonlyArray<readonly [string, string, 'fresh'?]>) {
   const { stdout } = await execute('python3', ['-c', DRIVER, JSON.stringify([process.execPath, cli, ...args]), JSON.stringify(steps)],
     { cwd, env, timeout: 90_000, maxBuffer: 16 * 1024 * 1024 }).catch(error => ({ stdout: String(error.stdout ?? '') }));
   return JSON.parse(stdout) as { status?: number | string; timeout?: string; output: string };
@@ -135,25 +139,31 @@ async function startRuntime(projectRoot: string, env: NodeJS.ProcessEnv): Promis
 }
 
 /** Local priced OpenAI fixture and a governed activation. No external network. */
-async function governedChat() {
+async function governedChat(interrupt?: () => void) {
   await access(cli).catch(() => { throw new Error('BUILD_REQUIRED'); });
   const root = await mkdtemp(join(tmpdir(), 'deckent-terminal-governed-'));
   roots.push(root);
   const projectRoot = join(root, 'project'), data = join(root, 'data'), home = join(root, 'home');
   await Promise.all([mkdir(join(projectRoot, '.deckent'), { recursive: true, mode: 0o700 }), mkdir(data, { mode: 0o700 }), mkdir(home, { mode: 0o700 })]);
-  const tls = await createPricedProviderTls(root); let requests = 0;
+  const tls = await createPricedProviderTls(root); let requests = 0, lastRequest = '';
   const server = createServer({ key: tls.key, cert: tls.caPem }, (request, reply) => {
     if (request.url !== '/chat' || request.method !== 'POST') { reply.writeHead(404); reply.end(); return; }
     requests++;
     const chunks: Buffer[] = [];
     request.on('data', (chunk: Buffer) => chunks.push(chunk));
     request.on('end', () => {
-      const streamed = (JSON.parse(Buffer.concat(chunks).toString('utf8')) as { stream?: boolean }).stream === true;
+      lastRequest = Buffer.concat(chunks).toString('utf8');
+      const streamed = (JSON.parse(lastRequest) as { stream?: boolean }).stream === true;
       if (streamed) {
         // The interactive terminal streams (S-STREAM): reasoning, then the answer in two pieces, finish, usage, [DONE] (vLLM shape).
         const chunk = (choices: unknown[], extra: Record<string, unknown> = {}) =>
           `data: ${JSON.stringify({ id: 'pty', object: 'chat.completion.chunk', created: 1, model: 'vendor/model', choices, ...extra })}\n\n`;
         reply.writeHead(200, { 'content-type': 'text/event-stream' });
+        if (requests === 1 && interrupt) {
+          reply.write(chunk([{ index: 0, delta: { role: 'assistant', content: 'received-before-crash' }, finish_reason: null }]));
+          setTimeout(interrupt, 300);
+          return;
+        }
         reply.end([chunk([{ index: 0, delta: { role: 'assistant', content: '' }, finish_reason: null }]),
           chunk([{ index: 0, delta: { reasoning: 'thinking' }, finish_reason: null }]),
           chunk([{ index: 0, delta: { content: 'pty-' }, finish_reason: null }]),
@@ -200,7 +210,7 @@ async function governedChat() {
   ] }), { mode: 0o600 });
   const env = { PATH: process.env['PATH'] ?? '', HOME: home, XDG_CONFIG_HOME: join(home, '.config'), DECKENT_GLOBAL_HOME: join(home, 'global'),
     DECKENT_LANGUAGE: 'en', TERM: 'xterm-256color', NO_COLOR: '1' };
-  return { projectRoot, env, requests: () => requests };
+  return { projectRoot, env, requests: () => requests, lastRequest: () => lastRequest };
 }
 
 describe.skipIf(process.platform === 'win32')('deckent terminal in a real pseudo-terminal', () => {
@@ -258,6 +268,37 @@ describe.skipIf(process.platform === 'win32')('deckent terminal in a real pseudo
     expect(result.status).toBe(0);
   });
 
+  it.skipIf(process.platform !== 'linux')('offers a saved interruption when the terminal reopens', async () => {
+    const f = await governedChat(() => { runtimes[0]!.kill('SIGKILL'); });
+    await startRuntime(f.projectRoot, f.env);
+    const args = ['terminal', 'workline', '--scope', 'scope'];
+    const cut = await inPty(f.projectRoot, f.env, args, [['deckent workline', 'hello\r'], ['Continue where you left off?', 'n'], ['deckent workline', '/exit\r']]);
+    expect(cut.status, cut.output).toBe(0);
+    expect(f.requests()).toBe(1);
+    await startRuntime(f.projectRoot, f.env);
+    const reopened = await inPty(f.projectRoot, f.env, args, [['Continue where you left off?', 'y'], ['pty-ok', '/exit\r']]);
+    expect(reopened.status, reopened.output).toBe(0);
+    expect(f.requests()).toBe(2);
+    expect(f.lastRequest()).toContain('received-before-crash');
+  }, 60000);
+
+  it.skipIf(process.platform !== 'linux')('reconnects after a service crash and continues from received text with one key', async () => {
+    const f = await governedChat(() => { runtimes[0]!.kill('SIGKILL'); });
+    await startRuntime(f.projectRoot, f.env);
+    const replacement = new Promise<void>((done, reject) => runtimes[0]!.once('exit', () => {
+      void startRuntime(f.projectRoot, f.env).then(done, reject);
+    }));
+    const [result] = await Promise.all([inPty(f.projectRoot, f.env, ['terminal', 'workline', '--scope', 'scope'], [
+      ['deckent workline', 'hello\r'], ['Connected to service', 'y'], ['pty-ok', '/exit\r'],
+    ]), replacement]);
+    expect(result.timeout, result.output).toBeUndefined();
+    expect(result.status).toBe(0);
+    expect(result.output).toContain('Continue where you left off?');
+    expect(f.requests()).toBe(2);
+    expect(f.lastRequest()).toContain('received-before-crash');
+    expect(JSON.parse(f.lastRequest()).messages.at(-1).content).toMatch(/^\n\n--- deckent session note: active work /u);
+  }, 60000);
+
   it.skipIf(process.platform !== 'linux')('exits 0 after a successful governed chat turn (requires Linux local runtime transport)', async () => {
     const f = await governedChat();
     await startRuntime(f.projectRoot, f.env);
@@ -298,10 +339,10 @@ describe.skipIf(process.platform === 'win32')('deckent terminal in a real pseudo
       ['deckent workline', '/hel'],
       ['/help', '\r'],
       // SW-1: /help opens its window (registry rows: name, two spaces, detail; the palette pads names to a column); Esc closes it and leaves
-      // the one framed system summary line, then the composer owns the keyboard again. The anchor is the first Info row: later rows can sit
+      // no line, then the composer owns the keyboard again (its status row is drawn anew). The anchor is the first Info row: later rows can sit
       // past the window's first page.
       ['/status  Show whether deckent is running', '\u001b'],
-      ['Help: ', 'see @READ'],
+      ['Ready', 'see @READ', 'fresh'],
       ['> @README.md', '\r'],
       ['see @README.md |', '\r'],
       ['pty-ok', '/exit\r'],

@@ -4,7 +4,7 @@ import { shellWord, readFailureReasonText, isCodedError, isAuthorizationRefusal,
 import type { RunView } from '#engine/index.js';
 import { fillTemplate, runHoldsUnknownAttempt, runNeedsClose, type WorkLedgerEntry, type WorklineLedgerPorts } from '#surfaces/core/terminal-ledger/index.js';
 import { acceptanceEvidenceQualifier } from '#surfaces/core/cli-human/index.js';
-import { notAcceptedLabel, workerEndLines } from '#surfaces/core/monitor/index.js';
+import { notAcceptedLabel, runResult, workerEndLines } from '#surfaces/core/monitor/index.js';
 import { useSingleFlightPoll } from '#surfaces/core/terminal-kit-ink/index.js';
 import { parkReasonText, runStateText, runTitle, type JobWindowLabels } from './job-windows.js';
 import { systemSummaryEntry } from './system-summary.js';
@@ -41,6 +41,7 @@ export function runParkText(run: ObservedRun, labels: JobWindowLabels, denied: r
 /** Counts use canonical task phases; unavailable output never implies zero delivery work. */
 /** `cards`: this terminal opens an awaiting delivery's card by itself (F-W3), so the line points at that card instead of /deliver. */
 export function runCompletionText(run: ObservedRun, labels: JobWindowLabels, denied: readonly Readonly<{ tool: string; approvalId: string }>[] = [], cards = false, permit = false): string {
+  const { status, pending } = runResult(run);
   const counts = { accepted: 0, rejected: 0, failed: 0, cancelled: 0, none: 0, patch: 0, awaiting: 0, unknown: 0 };
   for (const task of run.tasks) {
     if (task.phase === 'accepted') counts.accepted++;
@@ -48,25 +49,38 @@ export function runCompletionText(run: ObservedRun, labels: JobWindowLabels, den
     if (task.phase === 'cancelled') counts.cancelled++;
     if (task.resultBrief?.evaluation.verdict === 'rejected') counts.rejected++;
     // A4: only an accepted, not yet delivered task owes a delivery; failed, rejected and cancelled tasks are not "unknown" deliveries.
-    if (task.phase !== 'accepted' || task.resultBrief?.runDelivery) continue;
+    if (task.phase !== 'accepted' || status === 'not-visible' || task.resultBrief?.runDelivery || task.resultBrief?.setAside) continue;
     const outlook = task.resultBrief?.deliveryOutlook;
-    if (outlook === 'none' || (outlook === 'awaiting-delivery' && task.resultBrief?.setAside)) counts.none++; // BeUser M-33: a set-aside patch is owed nothing more
+    if (outlook === 'none') counts.none++;
     else if (outlook === 'patch-not-prepared') counts.patch++;
     else if (outlook === 'awaiting-delivery') counts.awaiting++;
-    // A failed or cancelled Run computes no delivery outlook, so its accepted task's is not "not known yet": it is no line at all.
-    else if (run.state.kind !== 'terminal' || run.state.outcome === 'completed') counts.unknown++;
+    else if (status === 'unknown' && !task.resultBrief?.verificationFor) counts.unknown++;
   }
   // Same words as the CLI/monitor: what an accepted verdict rests on (law 1). Only tasks whose accepted verdict has criteria qualify.
   const evaluators = run.tasks.filter(task => task.resultBrief?.evaluation.verdict === 'accepted').flatMap(task => task.taskBrief?.criteria.map(row => row.evaluator) ?? []);
   const details = run.tasks.some(task => !task.resultBrief);
-  return [fillTemplate(labels.completed, { run: shortId(run.runId), state: runStateText(run, labels, false), ...counts, rejected: details ? labels.unknown : counts.rejected }),
-    ...runExitLines(run, labels.locale), ...workerEnds(run, labels.locale),
-    ...(evaluators.length ? [fillTemplate(labels.acceptanceEvidence, { evidence: acceptanceEvidenceQualifier(evaluators, labels.locale) })] : []),
+  // One plain line: the work's title, how it ended and what its acceptance rests on. Its id and its other counts are in /runs and /run; the counts
+  // are said here only when they add something: several tasks, a task that was not accepted, or a verdict this person cannot read.
+  const title = details ? labels.runFallback : runTitle(run, labels), name = title === labels.runFallback ? fillTemplate(labels.unnamed, { run: shortId(run.runId) }) : title;
+  const told = details || run.tasks.length > 1 || counts.accepted < run.tasks.length ? (['accepted', 'rejected', 'failed', 'cancelled'] as const)
+    .flatMap(part => part === 'rejected' && details ? [fillTemplate(labels.countParts[part], { count: labels.unknown })] : counts[part] > 0 ? [fillTemplate(labels.countParts[part], { count: counts[part] })] : []) : [];
+  const parts = (['none', 'patch', 'awaiting', 'unknown'] as const).filter(part => counts[part] > 0);
+  // The next sentence already names a pending delivery. Other outcomes keep the shared result and at most one hint.
+  const awaiting = status === 'awaiting-delivery' || pending || (!status && counts.awaiting > 0);
+  const breakdown = counts.patch > 1 || (counts.patch + counts.awaiting > 0 && parts.length > 1);
+  const unknown = counts.unknown > 0 && (details || run.tasks.length > 1);
+  const state = status === 'awaiting-delivery' || status === 'none' ? labels.runStates['completed']
+    : runStateText(run, labels, awaiting || unknown ? false : 'short');
+  const head = [name, state, ...(told.length ? [told.join(', ')] : []),
+    ...(evaluators.length ? [fillTemplate(labels.acceptanceEvidence, { evidence: acceptanceEvidenceQualifier(evaluators, labels.locale) })] : [])].join(' · ');
+  const rest = [...runExitLines(run, labels.locale), ...workerEnds(run, labels.locale),
     // A5 #14: a worker call this terminal denied is named on the completed Run too (it never ran; the worker's claims about it are unverified).
     ...denied.map(row => t('terminal.jobs.parkedDenied', { tool: row.tool, approval: shortId(row.approvalId) }, labels.locale)),
-    // F-W6: only the counts that are not zero (a long all-counts line wrapped as "unknown\n 0").
-    ...(counts.patch + counts.awaiting > 0 ? [fillTemplate(labels.deliveryCounts, { parts: (['none', 'patch', 'awaiting', 'unknown'] as const).filter(part => counts[part] > 0).map(part => fillTemplate(labels.deliveryParts[part], { count: counts[part] })).join(', ') })] : counts.unknown > 0 ? [fillTemplate(labels.deliveryUnknown, { unknown: counts.unknown, run: shortId(run.runId) })] : []),
-    ...(counts.patch > 0 && !counts.awaiting ? [t('monitor.result.noPatch', {}, labels.locale)] : counts.awaiting > 0 ? [fillTemplate(permit && counts.patch === 0 && labels.deliveryPermit ? labels.deliveryPermit : cards && counts.patch === 0 ? labels.deliveryCard : labels.deliveryNext, { run: shortId(run.runId) })] : [])].join('\n');
+    // F-W6: only the counts that are not zero; a lone awaiting delivery is said by the next line alone.
+    ...(breakdown ? [fillTemplate(labels.deliveryCounts, { parts: parts.map(part => fillTemplate(labels.deliveryParts[part], { count: counts[part] })).join(', ') }).concat('.')] : unknown ? [fillTemplate(labels.deliveryUnknown, { unknown: counts.unknown, run: shortId(run.runId) })] : []),
+    ...(awaiting ? [fillTemplate(permit && counts.patch === 0 && labels.deliveryPermit ? labels.deliveryPermit : cards && counts.patch === 0 ? labels.deliveryCard : labels.deliveryNext, { run: shortId(run.runId) })] : [])];
+  // The conversation folds the rows into one paragraph, so the first one ends as a sentence when more follow.
+  return rest.length ? [`${head}.`, ...rest].join('\n') : head;
 }
 
 /** A Run this session admitted, as last observed (active work strip); `sinceMs` is when this session registered it. */

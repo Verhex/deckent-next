@@ -88,8 +88,8 @@ describe.skipIf(process.platform === 'win32')('full window on a real PTY (produc
   it('wheel and clicks over an approval card never answer it; a deliberate key does', async () => {
     // The mouse reports go in once the card's keys count (armed: its key hints show), so they could have answered it if they reached it.
     // alpha.59 L3: Ctrl+Y on the armed card sends its drawn text with OSC 52 (the host's one writer) and neither answers nor re-arms it; a
-    // left-drag over its body rows (screen rows 12-15, under the title) selects them and the release copies them the same way.
-    const DRAG_CARD = '\u001b[<0;3;12M\u001b[<32;40;14M\u001b[<32;80;15M\u001b[<0;80;15m';
+    // left-drag over its body rows (screen rows 5-8, under the title) selects them and the release copies them the same way.
+    const DRAG_CARD = '\u001b[<0;3;5M\u001b[<32;40;7M\u001b[<32;80;8M\u001b[<0;80;8m';
     const run = await pty([['READY', 'card\r', 0.2], ['Enter confirm', `${WHEEL_UP}${CLICK}${WHEEL_DOWN}${CLICK}`, 0.6], ['Approval needed', '', 0.5], ['Enter confirm', '\u0019', 0.5],
       ['Enter confirm', DRAG_CARD, 0.6], ['Enter confirm', 'n', 0.2], ['READY', '', 0.5]]);
     const before = run.screen(2).join('\n');

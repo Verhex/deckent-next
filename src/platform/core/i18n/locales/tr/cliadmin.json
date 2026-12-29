@@ -468,5 +468,7 @@
   "cli.audit.rebind.policy": "Kural kimliği: {rule}; politika revizyonu: {revision}.",
   "cli.audit.rebind.failure": "Hata kodu: {code}.",
   "cli.audit.rebind.project": "Proje kimliği: {id}.",
+  "cli.runtime.waitingReply": "{count} yanıt bekleniyor, en çok {seconds} sn.",
+  "cli.runtime.waitingReplies": "{count} yanıt bekleniyor, en çok {seconds} sn.",
   "cli.runtime.restartWaiting": "deckent servisinin yeniden başlaması bekleniyor: çalışan servis varsa işleri tamamlanacak, ardından yeni servisin yanıtı beklenecek."
 }

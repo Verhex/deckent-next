@@ -50,11 +50,13 @@ export function createAgentCallDecisions(input: { readonly context: Context; rea
   readonly fullAccess?: boolean; /** R4a: the person who started a native turn; the AI actor follows their mode. */ readonly person?: VerifiedPrincipal; /** R9: a Run worker's call and its plan ceiling. */ readonly origin?: AgentToolCallRequest['origin'];
   /** No stable equivalence proof across worker generations. Gate every possible effect again. */
   readonly requireFreshApproval?: boolean;
+  readonly uncertain?: (name: string, argsDigest: string) => boolean;
   readonly attempt?: Parameters<typeof createRefusalAudit>[0]['attempt'] }) {
   const { context, clock, scopeId, turnId, edits, shell, approvals, fetch } = input, mcp = input.mcp ?? null;
   const fetches = (tool: AgentToolSpec) => tool.name === FETCH_URL_TOOL_SPEC.name, mcps = (tool: AgentToolSpec) => tool.toolClass === 'mcp';
   const stored = new Map<string, Stored>(), knownSecrets = getConfigKnownSecrets(context.config), turnRecord = new PolicyTurnRecord({ scopeId, turnId, principal: context.principal });
   const keyOf = (tool: AgentToolSpec, args: Record<string, unknown>) => agentToolArgumentsDigest(tool.name, args);
+  const freshRequired = (tool: AgentToolSpec, key: string) => input.requireFreshApproval || input.uncertain?.(tool.name, key);
   // An edit tool no area serves still carries the project's write operation (never a one-sided decision).
   const operationOf = (tool: AgentToolSpec) => tool.toolClass === 'edit' ? edits(tool.name)?.operation ?? WORKSPACE_FILE_WRITE_OPERATION.operation
     : tool.toolClass === 'shell' ? HOST_SHELL_RUN_OPERATION.operation : fetches(tool) ? NETWORK_FETCH_OPERATION.operation
@@ -211,7 +213,8 @@ export function createAgentCallDecisions(input: { readonly context: Context; rea
       const shellInput = tool.toolClass === 'shell' ? shell?.containment(tool.name, args) : undefined, decision = await decide(tool, cell, snapshot, args, shellInput);
       if (decision?.decision === 'deny') policyRefused(tool, call, decision.revision);
       if (!decision || decision.decision !== 'allow') turnRecord.note(tool, call, cell, decision, 'cell', key); if (!decision) return 'deny';
-      if (input.requireFreshApproval && decision.decision === 'allow') {
+      if (freshRequired(tool, key) && decision.decision === 'allow') {
+        turnRecord.note(tool, call, cell, { ...decision, decision: 'require-approval' }, 'cell', key);
         stored.set(key, { cell, shell: shellInput, decision: { ...decision, decision: 'require-approval' } });
         return 'require-approval';
       }
@@ -271,7 +274,7 @@ export function createAgentCallDecisions(input: { readonly context: Context; rea
       const observe = (revision: string) => (decision: LocalRefusal) => observed(decision, revision, tool, position);
       const { gate: inner, close, approvalId } = approvals.gate(tool, args, execution);
       try {
-        if (input.requireFreshApproval && !approvalId) throw new EffectError('EFFECT_APPROVAL_REQUIRED');
+        if (freshRequired(tool, key) && !approvalId) throw new EffectError('EFFECT_APPROVAL_REQUIRED');
         if (!kept || 'planError' in kept || kept.decision.decision !== 'allow') {
           // SBX-05 x company policy (lead 2026-10-09): the card lifts only the destructive-risk gate; outside full access the call's writes are kept
           // aside and decided (`approvedWriteSet`) wherever the realm can keep them aside.
