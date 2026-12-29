@@ -114,6 +114,7 @@ export function providerPanelPort(root: string, scopeId: string, host: Host & { 
   const supplied = options;
   let consentTarget: SecretProjectTarget | undefined;
   const connect = host.providerConnect; let backend = '-', isolation: unknown = null; // PV 2a: the last isolation refusal read for the list
+  const measureIsolation = async () => isolation = connect.isolationRefusal && connect.kinds.some(kind => kind.headlessLogin) ? await connect.isolationRefusal(options).catch((error: unknown) => error) : null;
   const unstored = (unknown: boolean, name: string) => unknown ? t('tui.provider.key.unknown', { name }, locale) : t('tui.provider.key.notStored', {}, locale);
   // The selection of the last refresh, read at each call: a readiness read never follows the name to another folder.
   const selectedReadiness = () => subscriptionReadinessPort(root, scopeId, host, options);
@@ -257,7 +258,7 @@ export function providerPanelPort(root: string, scopeId: string, host: Host & { 
     } } : {}),
     kindLabel: id => kindLabel(kindOf(id), id, locale),
     provides: (id, reference) => providesModel(kindOf(id) ?? { id }, reference.providerId),
-    async inspect(progress, signal) {
+    async inspect(progress, signal, unmeasured = false) {
       const checking = t('tui.model.checking', {}, locale), title = t('tui.panel.provider.title', {}, locale);
       const checkingRows: ProviderPanelKind[] = connect.kinds.filter(kind => kind.headlessLogin || (kind.presentation !== 'hidden' && kind.presentation !== 'beta')).map(kind => ({
         id: kind.id, label: kindLabel(kind, kind.id, locale), detail: checking, blocked: checking, keyName: kind.secretName, keyStored: false,
@@ -310,7 +311,8 @@ export function providerPanelPort(root: string, scopeId: string, host: Host & { 
         const models = new Map(await Promise.all(connect.kinds.map(async kind => [kind.id,
           await connectionModelRows(kind, connect, Boolean(host.connectModel), declared, locale)] as const)));
         // PV 2a: a CLI subscription that runs only isolated is disabled with its reason on a host without usable isolation (refusal card on Enter).
-        isolation = connect.isolationRefusal && connect.kinds.some(kind => kind.headlessLogin) ? await connect.isolationRefusal(options).catch((error: unknown) => error) : null;
+        // It runs programs on this host, so a window the chat opened leaves it until the person's first choice.
+        if (unmeasured) isolation = null; else await measureIsolation();
         const isolationReason = isolation instanceof DeckentError ? ErrorRegistry.describe(isolation, locale)?.message ?? t('tui.provider.isolation.blocked', {}, locale)
           : t('tui.provider.isolation.blocked', {}, locale);
         const reading = await reads.inspectInvocableModels?.(root, scopeId, options), catalogView = await reads.inspectModelCatalog?.(root, { schemaVersion: 1, scopeId }, options).catch(() => null); // M-28 tail: a worker-only CLI channel's count
@@ -449,7 +451,7 @@ export function providerPanelPort(root: string, scopeId: string, host: Host & { 
     keyName(kind, endpoint) { return connect.secretName?.(kind, endpoint) ?? kindOf(kind)?.secretName ?? null; },
     ...(host.connectModel ? { connectModel: (request: ProviderModelRequest) => connectChosen(request).then(chosen => chosen.outcome) } : {}),
     ...(host.connectModel && connect.login && connect.loginDir ? { subscription: subscriptionPort({ root, policy: host, scopeId, get options() { return options; }, locale, errorText: connectErrorText, connect: { ...connect, login: connect.login, loginDir: connect.loginDir },
-      kindLabel: id => kindLabel(kindOf(id), id, locale), refusal: () => isolation,
+      kindLabel: id => kindLabel(kindOf(id), id, locale), refusal: () => isolation, measure: measureIsolation,
       connectModel: (kind, cli, delegate) => connectChosen({ kind, endpoint: null, model: PULL }, { ...(cli ? { cli } : {}), ...(delegate ? { delegate: [...delegate] } : {}) }) }) } : {}),
     get transparency(): readonly PanelLine[] {
       return [{ label: t('tui.provider.field.storage', {}, locale), text: custodyText(backend, locale), tone: 'muted' }];

@@ -118,7 +118,7 @@ export function ProviderPanel({ port, labels, push, openApproval, onError, onClo
       if (reason === null) setOperationCustody(previous => previous?.id === id && preflightCanClear(previous) ? null : previous);
     }).catch(() => {});
     try {
-      const result = await port.inspect(publish, abort.signal);
+      const result = await port.inspect(publish, abort.signal, focused.current !== undefined);
       if (!active()) return;
       setView(result); setChecked(true);
       const budget = port.budget ? await port.budget.inspect().catch(() => null) : null;
@@ -190,7 +190,7 @@ export function ProviderPanel({ port, labels, push, openApproval, onError, onClo
   const offerUse = (models: readonly ModelPanelReference[] | undefined, title: string, lines: ProviderModelOutcome['lines'], summary: string | null, settled: boolean, otherwise: Step) => {
     if (!model || !models?.length) { setStep(otherwise); return; }
     let left = false; // Esc while the model is looked up shows the result alone
-    setStep({ kind: 'busy', leave: () => { left = true; setStep(otherwise); } });
+    setStep({ kind: 'busy', leave: () => { left = true; focus?.answered('kept'); setStep(otherwise); } });
     const pinned = model.pinned(), current = (row: ModelPanelChoice) => pinned ? referenceId(row.reference) === referenceId(pinned) : row.configured;
     model.inspect().then(({ choices }) => {
       const usable = models.flatMap(reference => choices.filter(row => row.blocked === null && referenceId(row.reference) === referenceId(reference)));
@@ -225,6 +225,8 @@ export function ProviderPanel({ port, labels, push, openApproval, onError, onClo
   if (step.kind === 'grant') return <QuestionWindow title={step.question.title} lines={step.question.lines} hints={step.question.prompt} position={labels.position}
     onAnswer={value => step.answer(value === true)} />;
   if (step.kind === 'subscription' && port.subscription) return <SubscriptionWindow port={port.subscription} kind={step.target} labels={labels} onBack={back} existing={step.existing === true} guarded={focus !== undefined}
+    {...(focus && port.subscription.isolated ? { unsupported: async () => await port.subscription!.isolated!() ? null
+      : port.subscription!.refusal(step.target.id, view.kinds.filter(kind => !kind.blocked && !kind.legacy && !port.subscription!.kinds.includes(kind.id)).map(kind => kind.label)) } : {})}
     onDone={connected} />;
   if (step.kind === 'refusal') return <LinesWindow title={step.title} lines={step.lines} hints={words.resultHints} position={labels.position} onClose={back} />;
   if (step.kind === 'result') return <LinesWindow title={step.outcome.title} lines={step.outcome.lines} hints={words.resultHints} position={labels.position} onClose={back} />;
@@ -255,7 +257,7 @@ export function ProviderPanel({ port, labels, push, openApproval, onError, onClo
         if (!used || !model) { say(); onClose(); return; }
         if (!settled) say(); // what the connection left to do stays said; "choose it with /model" does not, once it is chosen
         let left = false; // Esc while the model is prepared leaves it unpinned
-        setStep({ kind: 'busy', leave: () => { left = true; if (settled) say(); onClose(); } });
+        setStep({ kind: 'busy', leave: () => { left = true; focus?.answered('kept'); if (settled) say(); onClose(); } });
         pinSessionModel(model, port, choice, result.id === USE_FRESH, labels.model, () => mounted.current && !left)
           .then(notices => { if (notices) { push(notices); onClose(); } }, error => { if (!left) { onError(error); onClose(); } });
       }} />;

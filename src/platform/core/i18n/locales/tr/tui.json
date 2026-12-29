@@ -1396,6 +1396,7 @@
   "terminal.step.connectTitle": "{connection} için bağlantı penceresi açılsın mı?",
   "terminal.step.notOpened": "Açılmadı: {what}",
   "terminal.step.nothingConnected": "{connection}: pencere kapandı, kullanılabilir yeni model yok.",
+  "terminal.step.movedOn": "Bağlantı hazır; bu arada {model} seçtiğiniz için sohbet onunla sürüyor.",
   "terminal.step.followUp": "Yeni bağlantı deneniyor…",
   "terminal.step.followUpMcp": "Yeni MCP sunucusuyla sürdürülüyor…",
   "terminal.step.restored": "Yeni model cevap vermedi; bu sohbet yeniden {model} kullanıyor.",

@@ -1396,6 +1396,7 @@
   "terminal.step.connectTitle": "Open the connection window for {connection}?",
   "terminal.step.notOpened": "Not opened: {what}",
   "terminal.step.nothingConnected": "{connection}: the window was closed and no new model became usable.",
+  "terminal.step.movedOn": "The connection is ready; you chose {model} meanwhile, so this chat stays on it.",
   "terminal.step.followUp": "Trying the new connection…",
   "terminal.step.followUpMcp": "Continuing with the new MCP server…",
   "terminal.step.restored": "The new model did not answer; this chat is back on {model}.",

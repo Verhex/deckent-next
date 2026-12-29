@@ -415,7 +415,7 @@ export function WorklineApp(props: WorklineProps) {
       // Naming the model already in use changes nothing about the conversation: its measured size stays known.
       const now = pinnedModels.current.get(sessionId());
       if (fresh || !(now ? referenceId(now) === referenceId(choice.reference) : choice.configured)) sessionNow.current.forgetContext();
-      pinnedModels.current.set(sessionId(), choice.reference);
+      pinnedModels.current.set(sessionId(), { ...choice.reference }); // its own object: naming the same model again is a new choice
       pinnedLabels.current.set(sessionId(), { model: choice.label, provider: choice.providerLabel ?? choice.group }); setModelGeneration(value => value + 1);
     } }), [sessionId]);
   const scratch = useWorklineScratch(props.scratch, session.id, push, errorText, labels.work?.unavailable ?? labels.ledgerUnavailable, labels.scratch);
@@ -476,7 +476,7 @@ export function WorklineApp(props: WorklineProps) {
   const stepFacts = useRef(new Map<string, string[]>()), followUps = useRef(new Map<string, Readonly<{ session: string; next: StepFollowUp }>>());
   const noteFact = (session: string, ...facts: string[]) => { stepFacts.current.set(session, [...stepFacts.current.get(session) ?? [], ...facts]); };
   const takeFacts = (session: string) => { const facts = stepFacts.current.get(session) ?? []; stepFacts.current.delete(session); return facts; };
-  const followUp = (session: string, next: StepFollowUp, text: string) => { const inputId = `step-${++inputSequence.current}`; followUps.current.set(inputId, { session, next });
+  const followUp = (session: string, next: StepFollowUp, text: string) => { const inputId = `step-${++inputSequence.current}`; followUps.current.set(inputId, { session, next: { ...next, pin: sessionModel.pinned() } });
     panel.controller.send({ kind: 'submit', context: panel.controller.snapshot().context, inputId, text, mentions: [] }); };
   const stepLocale = labels.work?.jobs?.locale ?? 'en', openSteps = useRef<(requests: readonly StepRequest[], execution: LocalExecution, session: string) => Promise<StepFollowUp | null>>(async () => null);
   const offerDefault = useRef<(choice: ModelPanelChoice, execution: LocalExecution, session: string) => Promise<void>>(async () => undefined);
@@ -488,9 +488,9 @@ export function WorklineApp(props: WorklineProps) {
   openSteps.current = (requests, execution, id) => runPersonSteps(requests, execution, stepPorts(id));
   offerDefault.current = (choice, execution, id) => offerSessionDefault(choice, execution, stepPorts(id));
   /** The follow-up turn failed or was stopped: the session returns to the model it had, unless the person chose another one meanwhile. */
-  const restoreModel = ({ previous, using }: StepFollowUp, stopped: boolean) => {
+  const restoreModel = ({ previous, using, pin }: StepFollowUp, stopped: boolean) => {
     const now = sessionModel.pinned();
-    if (!previous || !using || !now || referenceId(now) !== referenceId(using.reference)) return;
+    if (!previous || !using || !now || now !== pin) return;
     const model = `${previous.label} (${previous.providerLabel ?? previous.group})`;
     sessionModel.pin(previous); push([systemSummaryEntry(stopped ? t('terminal.step.restoredStopped', { model }, stepLocale) : t('terminal.step.restored', { model }, stepLocale), 'warning')]);
   };
@@ -683,7 +683,11 @@ export function WorklineApp(props: WorklineProps) {
     if (follow) { followUps.current.delete(execution.input.inputId);
       // The person moved to another conversation first: nothing starts here; the one that asked hears the facts with its next message.
       if (follow.session !== execution.input.context.sessionId) { noteFact(follow.session, ...follow.next.facts); return true; }
-      push([systemSummaryEntry(line)]); await runTurn('', [], execution, { follow: follow.next }); return true; }
+      const { running, ...next } = follow.next, now = sessionModel.pinned();
+      // The turn is about the model that was connected; the person chose another one while it waited, so theirs stays and nothing starts.
+      if (next.using && (!now || referenceId(now) !== referenceId(next.using.reference))) { const model = pinnedLabels.current.get(follow.session)?.model ?? '';
+        noteFact(follow.session, ...next.facts, `The person then chose ${model} for this chat; keep it`); push([systemSummaryEntry(t('terminal.step.movedOn', { model }, stepLocale))]); return true; }
+      push([systemSummaryEntry(line)]); await runTurn('', [], execution, { follow: { ...next, facts: [...next.facts, ...(running ? [running] : [])] } }); return true; }
     const chatIntent = onboarding.intent(execution.input.inputId)?.destination === 'chat', slash = chatIntent ? null : parseSlashLine(line);
     if (chatIntent) onboarding.settled(execution.input.inputId);
     if (!slash) { await runTurn(line, mentioned, execution); return true; }

@@ -878,6 +878,23 @@ it('a window the chat opened starts nothing before the person chooses in it: no 
   await armed(signIn.frame, 'own folder'); await signIn.press(ENTER, 150); await until(() => signIns === 1, 'the lone Enter after the held ones');
 });
 
+it('a sign-in window the chat opened tries out isolation only after the first choice, and still shows why this host cannot run it', async () => {
+  for (const refused of [true, false]) {
+    let measured = 0, signIns = 0; const id = 'fixture-subscription';
+    const port = providerPanelPort('fixture-project', 'scope', { connectModel: async () => { throw new Error('NOT_REACHED'); }, providerConnect: {
+      kinds: [{ id, labelKey: 'Fixture subscription', available: true, endpointDefault: null, endpointEditable: false, keyRequired: false, secretName: null, probePath: null, endpointChoices: [], headlessLogin: true, billing: 'subscription' }],
+      endpoint: () => ({ ok: false, reason: 'not-a-url' }), probe: async () => { throw new Error('NOT_REACHED'); }, loginDir: async () => ({ owned: '/own-folder' }), login: async () => { signIns++; return null; },
+      isolationRefusal: async () => { measured++; return refused ? ErrorRegistry.createError('HEADLESS_ISOLATION_UNAVAILABLE', { params: { check: 'launcher', reason: 'platform' } }) : null; } } } as never, {}, 'en', error => `ERR:${String((error as { code?: unknown }).code)}`);
+    const open = (focus?: { kind: string }) => mount(createElement(ProviderPanel, { port, labels: terminalPanelLabels('en'), push: () => undefined, onError: () => undefined, onClose: () => undefined, ...(focus ? { focus: { largeContext: null, answered: () => undefined, ...focus } } : {}) }), 100, 40);
+    const chat = open({ kind: id }); await until(() => chat.frame().includes('/own-folder'), 'the first choice'); await settle(150); expect(measured).toBe(0);
+    await stillFrame(chat.frame); await settle(400); await chat.press(ENTER, 150); await until(() => measured === 1, 'the measurement');
+    if (refused) { await until(() => chat.frame().includes('ERR:HEADLESS_ISOLATION_UNAVAILABLE'), 'the refusal'); expect(chat.frame()).toContain('cannot run on this computer'); expect(signIns).toBe(0); }
+    else await until(() => signIns === 1, 'the sign-in');
+    // The person's own /provider still says it in the list, before anything is chosen.
+    if (refused) { const typed = open(); await until(() => measured === 2, 'the list'); await until(() => typed.frame().includes('[blocked]') || typed.frame().includes('cannot'), 'the blocked row'); }
+  }
+});
+
 it('U1 optional-key local connections can skip custody and key entry explicitly', async () => {
   const { port, requests } = providerPort();
   let prepared = 0;
