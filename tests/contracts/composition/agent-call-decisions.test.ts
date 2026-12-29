@@ -793,7 +793,8 @@ it('K15: subscription profiles refuse explicit and fallback host realms before p
     expect(await shell.posture()).toEqual({ kind: 'unavailable' });
     expect(shell.preview('run_shell', { command: 'cat /etc/passwd' })).toBeUndefined();
   }
-  expect(await make(subscription, 'host', false, 'tr').plan('run_shell', { command: 'pwd' })).toMatchObject({ ok: false, text: expect.stringContaining('ajan bilgisayarda komut çalıştıramaz') });
+  expect(await make(subscription, 'host', false, 'tr').plan('run_shell', { command: 'pwd' })).toMatchObject({ ok: false, text: expect.stringContaining('terminal.shell.realm') });
+  expect(await make(subscription, 'prefer-sandbox', false, 'tr').plan('run_shell', { command: 'pwd' })).toMatchObject({ ok: false, text: expect.stringContaining('bubblewrap da Landlock da çalışmıyor') });
   expect(await make(subscription, 'prefer-sandbox', true).plan('run_shell', { command: 'pwd' })).toMatchObject({ ok: true });
   expect(await make({ schemaVersion: 2, billingAxis: 'metered', adapter: { id: 'fixture-api' } }, 'host').plan('run_shell', { command: 'pwd' })).toMatchObject({ ok: true });
 });

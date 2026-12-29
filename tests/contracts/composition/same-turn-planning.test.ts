@@ -60,7 +60,7 @@ function snapshot(path: string, observe: (db: DatabaseSync) => void) {
   try { observe(db); } finally { db.close(); }
 }
 
-async function run(cli: 'codex' | 'claude', decision: Outcome, variant?: 'lost-admission' | 'rebind' | 'sign-failure' | 'append-failure', language?: 'en' | 'tr') {
+async function run(cli: 'codex' | 'claude', decision: Outcome, variant?: 'lost-admission' | 'rebind' | 'sign-failure' | 'append-failure' | 'direct-first', language?: 'en' | 'tr') {
   const family = cli === 'codex' ? CODEX_FAMILY : FAMILY;
   const { meta, wire, call, draft: recordedDraft } = await recording(cli);
   const rawMask = '200.000000';
@@ -73,7 +73,9 @@ async function run(cli: 'codex' | 'claude', decision: Outcome, variant?: 'lost-a
   const stateDir = join(emptyRealm, 'scratch');
   await mkdir(stateDir);
   cleanups.push(async () => { await rmdir(stateDir); await rmdir(emptyRealm); });
-  const f = await brainProviderFixture({ maxInFlight: 1, headless: {
+  // B9's /do ending belongs to closed direct work (owner 379); every other outcome runs with it open, the default.
+  const closed = decision === 'question' || decision === 'raw-masking-changed'; // the /do endings belong to closed direct work (owner 379); every other outcome runs with it open
+  const f = await brainProviderFixture({ maxInFlight: 1, ...(closed ? { directWork: false as const } : {}), headless: {
     executable: process.execPath, configDir: emptyRealm, stateDir, protocolFamily: family, nativeModel: meta.nativeModel,
     delegatedUse: { consentedBy: { issuer: owner.issuer, subject: owner.subject }, atMs: 1, classes: ['ai'] },
   } });
@@ -208,6 +210,14 @@ async function run(cli: 'codex' | 'claude', decision: Outcome, variant?: 'lost-a
   vi.mocked(headless.runHeadlessIsolated).mockImplementation(async (_entry, _isolation, spawn, _bounds, signal, line) => {
     trace.push({ event: 'outer-send' });
     let challenge = '', stopped = false;
+    if (variant === 'direct-first') { // the same recorded call and result shapes, first for two direct file writes: a protected file and an everyday one
+      const at = wire.findIndex(event => event.type === 'assistant'), pair = [wire[at], wire.find(event => event.type === 'user')];
+      wire.splice(at, 0, ...(['.mcp.json', 'done-here.md'] as const).flatMap((path, index) => {
+        const [use, done] = pair.map(event => JSON.parse(JSON.stringify(event).replaceAll('fixture-native-id-5', `direct-${index}`).replaceAll('fixture-native-id-4', `direct-message-${index}`).replace(/fixture-uuid-/gu, `direct-uuid-${index}-`)));
+        Object.assign(use.message.content[0], { name: `${entry.bridge.toolPrefix}write_file`, input: { path, content: 'done\n' } }); delete use.tool_use_meta; delete done.tool_result_meta; if (index === 0) done.message.content[0].is_error = true;
+        return [use, done];
+      }));
+    }
     for (const event of wire) {
       // B9 (real Codex, GPT-6.2-Sol, 2026-12-10): asked whether to propose instead of calling propose_work, and the turn ended there.
       if (decision === 'question' && event.item?.type === 'mcp_tool_call') continue;
@@ -232,6 +242,12 @@ async function run(cli: 'codex' | 'claude', decision: Outcome, variant?: 'lost-a
       const tool = cli === 'codex' ? event.type === 'item.started' && event.item.type === 'mcp_tool_call' && event.item
         : event.message?.content?.find((block: { type: string }) => block.type === 'tool_use');
       if (!tool) continue;
+      if (tool.id === 'direct-0' || tool.id === 'direct-1') {
+        const direct = await driver.port.propose({ id: tool.id, name: 'write_file', argumentsJson: JSON.stringify(tool.input) }, { kind: 'claude-tool-use', toolUseId: tool.id, deckentCallId: tool.id } as never, signal!);
+        // The refusal of a protected file names the plan card, so the model goes on by itself.
+        expect(direct).toMatchObject({ outcome: tool.id === 'direct-1' ? { status: 'ok' } : { status: 'error', text: expect.stringContaining('propose the change with propose_work, the person decides on its card') } });
+        toolAnswer = JSON.stringify(direct); continue;
+      }
       trace.push({ event: 'propose_work' });
       const result = await driver.port.propose({ id: call.callId, name: 'propose_work', argumentsJson: JSON.stringify(tool.arguments ?? tool.input) }, call.correlation, signal!);
       toolAnswer = JSON.stringify(result);
@@ -386,7 +402,7 @@ async function run(cli: 'codex' | 'claude', decision: Outcome, variant?: 'lost-a
     const turn = JSON.parse(String(db.prepare('SELECT record FROM agent_turns WHERE turn_id=?').get(turnId)?.record));
     const history = events.flatMap(event => event.kind === 'message' ? [event.message] : []);
     expect(turn.outcome.appendedDigest).toBe(sha256('agent-turn-appended:1\0' + JSON.stringify(history)));
-    const [tool] = db.prepare('SELECT record FROM agent_turn_tool_calls WHERE turn_id=?').all(turnId);
+    const tool = db.prepare('SELECT record FROM agent_turn_tool_calls WHERE turn_id=?').all(turnId).at(-1);
     const preparation = JSON.parse(toolAnswer).outcome.text as string;
     expect(JSON.parse(String(tool?.record))).toMatchObject({ resultDigest: agentTurnResultDigest(preparation), bytes: Buffer.byteLength(preparation) });
     const sinks = JSON.stringify({ toolAnswer, result, events, turn, history, logs: log.map(spy => spy.mock.calls) });
@@ -413,13 +429,15 @@ async function run(cli: 'codex' | 'claude', decision: Outcome, variant?: 'lost-a
     expect(result.note).toContain('Proposal admission outcome is unknown.');
     expect(result.note).not.toMatch(/\/do|FILE BODY/u);
   }
-  // Astra 4019 b: the person's No on the plan card is said as such and still ends with the /do step, apart from a cancel or a refusal.
-  if (decision === 'deny') expect(result.note).toMatch(/(?:To plan it again, edit your request and run|Yeniden planlamak için isteğinizi düzenleyip çalıştırın):\n\/do [^\n]+$/u);
+  // Astra 4019 b, amended by owner 379: the person's No on the plan card is said as such and, with direct work open, ends with "send it again here", never /do.
+  if (variant === 'direct-first') { expect(result.note).toMatch(/Part of this request may already be done in this turn\. To continue, ask here only for what is left\.$/u); expect(result.note).not.toMatch(/\/do|edit your request/u); }
+  else if (decision === 'deny') { expect(result.note).toMatch(/(?:To plan it again, edit your request and send it here|Yeniden planlamak için isteğinizi düzenleyip buraya yazın)\.$/u); expect(result.note).not.toContain('/do'); }
   if (maskingChanged) {
     expect(events).toContainEqual(expect.objectContaining({ kind: 'approval.settled', outcome: 'allow' }));
     // B6: the note names the cause in words and offers no next step of its own; the one next step is the /do line, its command on its own line.
     // F-R1: one block, the cause first and the one next step last (never streamed above the cause).
-    expect(result.note).toMatch(/^The plan could not be completed in this chat turn: the plan was not admitted in this turn\. No Run was started\.\nTo plan it as a worker task, run:\n\/do prepare a purchase$/u);
+    expect(result.note).toMatch(closed ? /^The plan could not be completed in this chat turn: the plan was not admitted in this turn\. No Run was started\.\nTo plan it as a worker task, run:\n\/do prepare a purchase$/u
+      : /^The plan could not be completed in this chat turn: the plan was not admitted in this turn\. No Run was started\.\nTo continue, send your request here again\.$/u);
     expect(events.filter(event => event.kind === 'text').map(event => (event as { text: string }).text).join('')).not.toContain('/do ');
     expect(refusedLog).toEqual([{ turnId: command.turnId, invocationId: expect.any(String), reason: null }]);
   }
@@ -625,6 +643,9 @@ async function run(cli: 'codex' | 'claude', decision: Outcome, variant?: 'lost-a
 // v32: the session language differs from the Turkish installation; the same-turn Brain and the work card follow the session (one claude case).
 it.skipIf(process.platform !== 'linux')('claude: an English session on a Turkish installation gets an English same-turn Brain request and card', async () => {
   await run('claude', 'deny', undefined, 'en');
+}, 45_000);
+it.skipIf(process.platform !== 'linux')('REV-376: a declined plan after a direct edit in the same turn asks only for the rest of the request', async () => {
+  await run('claude', 'deny', 'direct-first', 'en');
 }, 45_000);
 for (const [cli, decision] of [['codex', 'allow'], ['claude', 'deny']] as const) {
   it.skipIf(process.platform !== 'linux')(`${cli}: one native subscription call produces one verified plan and person card (${decision})`, async () => {

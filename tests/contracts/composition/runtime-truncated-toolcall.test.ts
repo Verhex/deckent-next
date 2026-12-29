@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { AGENT_TURN_SYSTEM_PROMPT_VERSION } from '#engine/index.js';
@@ -53,6 +53,7 @@ describe.skipIf(process.platform !== 'linux')('a tool call cut at the completion
 
   it('writes a call below the limit (positive control) and shows a cut call and the note on the terminal surface', async () => {
     const f = await runtime({ toolGrant: false, extraGrants: editGrants }); await f.start();
+    await rm(join(f.project, 'src', 'a.ts')); // a new file: this test is about the cut, not about replacing one
     f.state.script = [write('export const a = 2;\n', 127), { content: 'Written.' }];
     const events: AgentTurnStreamEvent[] = [];
     const written = await f.client().chatTurn(ask('turn-below'), event => events.push(event));

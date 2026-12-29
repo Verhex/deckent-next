@@ -394,7 +394,7 @@ describe('REVIEW2561 R1: the AI floor over the real terminal boundary keys, on t
       { id: 'company-mcp-approvals', effect: 'allow', actions: ['inspect', 'decide'], scopes: ['installation'], principals: both, resource: { kind: 'approval', ids: 'all' } }]);
     const asMcp = { ...f.command, principal: mcp }, before = await bytesOf(f.path);
     const widening: readonly [string, unknown][] = [['beuser.limits.maxSteps', 30], ['beuser.limits', { maxSteps: 30 }], ['beuser', { limits: { maxSteps: 30 } }], ['terminal.shell.realm', 'host'], ['terminal.shell.environment', ['AWS_SECRET_ACCESS_KEY']],
-      ['terminal.fetch.egress', 'approval'], ['terminal.fetch.allowedHosts', ['evil.example']], ['terminal.shell', { schemaVersion: 1, realm: 'host' }],
+      ['terminal.directWork', true], ['terminal.fetch.egress', 'approval'], ['terminal.fetch.allowedHosts', ['evil.example']], ['terminal.shell', { schemaVersion: 1, realm: 'host' }],
       ['terminal.fetch', { schemaVersion: 1, egress: 'allowlist', allowedHosts: ['evil.example'] }], ['terminal', { shell: { schemaVersion: 1, realm: 'host' } }]];
     for (const [keyPath, value] of widening) {
       // alpha.55.1: on the human write path the MCP actor is refused by the terminal witness before policy is read (the floor still holds on `set`).

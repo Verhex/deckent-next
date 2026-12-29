@@ -54,7 +54,7 @@ export async function runtime(options: { toolGrant?: boolean | 'approval'; token
   /** LANG-CRASH: the service's own locale (its environment); absent = no locale in the environment (English). */
   serviceLanguage?: string;
   /** D1 (245a): the `admission` section; with a worker registry the chat is routed. */
-  admission?: Record<string, unknown> } = {}) {
+  admission?: Record<string, unknown>; /** Owner 379: `false` closes direct work (`terminal.directWork`). */ directWork?: false } = {}) {
   const model = modelWith(options.tokenize === true, options.thinkingSwitch === true), catalog = catalogWith(options.tokenize === true, options.thinkingSwitch === true);
   const root = await mkdtemp(join(tmpdir(), 'deckent-chat-turn-')); roots.push(root);
   const project = join(root, 'project'), data = options.dataRoot ? join(project, options.dataRoot) : options.dataInside ? join(project, '.deckent', 'live-data') : join(root, 'data'), home = join(root, 'home');
@@ -130,7 +130,7 @@ export async function runtime(options: { toolGrant?: boolean | 'approval'; token
   await writeFile(join(project, '.deckent/config.json'), JSON.stringify({ layout: { root: data }, storage: { driver: 'sqlite', sqlite },
     provider_catalog: catalog, provider_invocation_profiles: { schemaVersion: 1, profiles: [profile] }, provider_spending: fixtureBudget(),
     terminal: { chat: { schemaVersion: 1, reference, maxCompletionTokens: 128 }, ...(options.scratch ? { scratch: options.scratch } : {}),
-      ...(options.shell ? { shell: options.shell } : {}), ...(options.fetch ? { fetch: options.fetch } : {}) },
+      ...(options.directWork === false ? { directWork: false } : {}), ...(options.shell ? { shell: options.shell } : {}), ...(options.fetch ? { fetch: options.fetch } : {}) },
     cancellation: { maxConcurrentDeliveries: 1, recoveryPageSize: 1, maxAttempts: 1, retryDelayMs: 10, claimTtlMs: 100 },
     cancellationRuntime: { scopeIds: ['scope'], pollIntervalMs: 1000, failureBackoffMs: 1000 },
     ...(options.approvalTtlMs ? { approvals: { requestTtlMs: options.approvalTtlMs } } : {}),

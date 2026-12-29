@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { FileHandle } from 'node:fs/promises';
 
 // Ported from the legacy terminal (deckent-dev src/cli/repl/native-read-file.ts, native-grep.ts): every rendered result is
@@ -46,7 +47,7 @@ export function boundLine(line: string, lineNumber: number, byteOffset: number, 
 }
 
 type ReadSkipKind = 'binary' | 'too-large' | 'read-error' | 'cancelled';
-type BoundedRead = { readonly ok: true; readonly text: string } | { readonly ok: false; readonly kind: ReadSkipKind; readonly detail: string };
+type BoundedRead = { readonly ok: true; readonly text: string; /** sha256 of the bytes: the version a file write is conditional on. */ readonly version: string } | { readonly ok: false; readonly kind: ReadSkipKind; readonly detail: string };
 
 const BINARY_PROBE_BYTES = 8192, READ_CHUNK_BYTES = 1 << 20;
 /**
@@ -72,7 +73,7 @@ export async function readBoundedTextFile(handle: FileHandle, maxFileBytes: numb
     }
     const body = buf.subarray(0, read);
     if (body.subarray(0, BINARY_PROBE_BYTES).includes(0)) return { ok: false, kind: 'binary', detail: 'contains NUL byte' };
-    return { ok: true, text: body.toString('utf8') };
+    return { ok: true, text: body.toString('utf8'), version: createHash('sha256').update(body).digest('hex') };
   } catch { return { ok: false, kind: 'read-error', detail: 'read failed' }; }
   finally { await handle.close().catch(() => undefined); }
 }

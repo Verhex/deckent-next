@@ -150,7 +150,7 @@ describe('the edit tools cannot make a floor-named directory either (Astra 2182 
       const f = await modeRuntime({ grants: [...GRANTS, rule('edit-tool', 'agent-tool', ['write_file'], 'require-approval', true)], mode: 'full-auto' });
       const result = await f.call('write_file', { path: 'src/package.json/payload.txt', content: 'bad\n' }, decision);
       // Before any card: descriptor hosts see the absent parent; unsupported hosts fail closed before looking it up.
-      const reason = WORKSPACE_DESCRIPTOR_CUSTODY_AVAILABLE ? 'parent-not-found' : 'parent-platform-unsupported';
+      const reason = WORKSPACE_DESCRIPTOR_CUSTODY_AVAILABLE ? 'parent-not-found: the folder does not exist and is a protected place; nothing was written. Create the folder first (mkdir asks the person) or ask the person to create it, then retry' : 'parent-platform-unsupported';
       expect(result).toMatchObject({ card: false, status: 'error', text: `[deckent] write_file: error=${reason}` });
       expect(existsSync(join(f.project, 'src', 'package.json'))).toBe(false);
       // F1 (B5): a plain new folder is planned with the file; the floored file asks on a card that names the folder, and only an
