@@ -6,7 +6,7 @@ import { authorityAdmissionSchema, runSafetyHoldSourceSchema } from '#domain/cor
 import { CodedError, persistedString, identitySchema, counterSchema } from '#domain/core/primitives/index.js';
 import { attemptIdentitySchema, sameAttemptIdentity } from '#domain/core/attempt/index.js';
 import { recoveryEffectGateSchema, recoveryNoteCodeSchema } from '#domain/core/recovery/index.js';
-import { taskGraphSchema, taskProgressSchema, inspectTaskReadiness, branchDecisionSchema, assertAdmissionBranch } from '#domain/core/task-graph/index.js';
+import { taskSlot, taskGraphSchema, taskProgressSchema, inspectTaskReadiness, branchDecisionSchema, assertAdmissionBranch } from '#domain/core/task-graph/index.js';
 import { workerReportLimits } from '#domain/core/worker-event/index.js';
 import environmentLimits from './environment-requirements.json' with { type: 'json' };
 export const runIdentitySchema = z.strictObject({ runId: identitySchema, scopeId: identitySchema, layoutRevision: identitySchema }).readonly();
@@ -50,6 +50,7 @@ export const runStateSchema = z.discriminatedUnion('kind', [
 ]).readonly();
 /** S2-D1: task phases with work in flight; with `unresolvedEffects` they hold a Run in custody (close refuses, a deadline never ends it). */
 export const RUN_LIVE_PHASES: ReadonlySet<string> = new Set(['active', 'evaluating', 'reconciling']);
+export const runHoldsSlot = (run: { readonly tasks?: readonly Parameters<typeof taskSlot>[0][] }) => !!run.tasks?.some(taskSlot);
 export const hasLiveWork = (task: Readonly<{ phase: string; unresolvedEffects: boolean }>) => task.unresolvedEffects || RUN_LIVE_PHASES.has(task.phase);
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). Phases that stand only with an attempt binding. */
 export const RUN_BOUND_PHASES: ReadonlySet<string> = new Set([...RUN_LIVE_PHASES, 'awaiting-decision']);
@@ -141,6 +142,7 @@ export const runSnapshotSchema = z.strictObject({ schemaVersion: z.literal(4), i
     if (task.inputAnswer && (task.inputAnswer.source.taskId !== task.taskId || task.inputAnswer.source.runId !== run.identity.runId
       || task.inputAnswer.source.scopeId !== run.identity.scopeId || task.inputAnswer.source.layoutRevision !== run.identity.layoutRevision)) invalid();
     const binding = run.bindings.find(value => value.identity.taskId === task.taskId);
+    if (task.phase === 'evaluating' && task.deferredExit && (binding?.observedKind !== 'exited' || binding.identity.attemptId !== task.deferredExit.attemptId)) invalid();
     if (task.inputAnswer && binding && !(run.previousBindings ?? []).some(row => row.identity.taskId === task.taskId && row.identity.generation >= task.inputAnswer!.source.generation) && (binding.identity.generation !== task.inputAnswer.source.generation + 1 || binding.identity.attemptId === task.inputAnswer.source.attemptId)) invalid();
     if (RUN_BOUND_PHASES.has(task.phase) && !bound.has(task.taskId)) invalid();
     if (task.phase === 'awaiting-decision' && run.bindings.find(binding => binding.identity.taskId === task.taskId)?.observedKind !== 'exited') invalid();

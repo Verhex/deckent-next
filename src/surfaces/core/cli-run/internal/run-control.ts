@@ -1,4 +1,4 @@
-import { openTaskQuestion, runControlActions, runNeedsClose } from '#surfaces/core/terminal-ledger/index.js';
+import { holdResultText, openTaskQuestion, runControlActions, runNeedsClose } from '#surfaces/core/terminal-ledger/index.js';
 import { randomUUID } from 'node:crypto';
 import { sameAttemptIdentity, type AttemptIdentity } from '#domain/index.js';
 import { ErrorRegistry, EXIT_CODES, cancellationRecovery, unconfirmedWrite, t, terminalSafeText, type ExitCode, type Locale } from '#platform/index.js';
@@ -126,7 +126,7 @@ export async function runControlFlow(action: RunControl, context: RunCommandCont
         ...(action === 'hold' ? { action, holdReason: reason } : input.quota !== undefined ? { action: 'quota-answer', choice: input.quota } : input.answer !== undefined ? { action: 'answer', answer: input.answer, taskId: input.taskId } : { action }) });
       const after = (await context.applyRunLifecycle!(io.root, command, io.options, ...(bound && controlBinding !== undefined ? [controlBinding] : [])))?.lifecycle.run;
       const params = { run: shownId(runId), command: commandId, revision: after?.revision ?? '—', state: after ? runStateWord(after, locale) : '—' };
-      print(terminalSafeText(action === 'hold' ? t('terminal.runControl.result.hold', params, locale)
+      print(terminalSafeText(action === 'hold' ? holdResultText(after, params, locale)
         : action === 'resume' ? t('terminal.runControl.result.resume', params, locale) : t('terminal.runControl.result.close', params, locale)));
       return after ? EXIT_CODES.success : EXIT_CODES.error;
     } catch (error) {

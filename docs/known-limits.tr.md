@@ -1343,10 +1343,13 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   kez sorar (yayın, sonra dala alma), geri alma bileti bir kez. Önceden yayımlanmış bir etki, yeni yanıt istemeden makbuzunu tamamlar.
   Kuyrukta işareti deckent istemcisi denetler; runtime servisi bağlanan sürecin terminalini, kimliğini ve tek kullanımlık sınamasını
   doğrular ama işaretini göremez; bu yüzden hesabınızdaki, işaretini silen ya da terminal taklit eden bir süreç orada durdurulmaz.
-- **Bekletilen bir çalışma siz sürdürene kadar havuz slotunu tutar.** Başka bir park nedeninin (ilerleme başarısız, ortam hazır değil,
-  kota bitti ve diğerleri) üzerine bekletme konduğunda ilerleme durur ve etkin ya da çözümsüz görev havuz slotunu `deckent run resume`
-  komutuna kadar tutar. Operatör çalışmayı beklettiğinde yalnızca görevlendirmesi deftere yazılmış işçi yerini korur, başlayabilir ve işini bitirebilir.
-  Yer ayrılması tek başına yeterli olmaz. Aynı çalışmadaki başka bir görev çalışmayı farklı bir nedenle duraklatırsa çalışan işçi de durdurulur.
+- **Operatörün beklettiği çalışmada yeni görev başlamaz.** Yalnızca yer ayrılmışsa işçi başlayamaz. Görevlendirmesi
+  deftere yazılmış işçi başlayabilir ve işini bitirebilir. Canlı işçi, belirsiz çıkış veya çözülmemiş etki yeri tutar.
+  Görevlendirme kaydı işçinin çıktığını doğruladığında ve belirsiz etki kalmadığında bekletilen görev havuzdaki ve
+  kaynaktaki yerini boşaltır. Başka bir iş bu yeri hemen kullanabilir. Çalışmayı sürdürdüğünüzde kayıtlı sonuç
+  yeniden yer ayrılmadan değerlendirilir. Böyle bir iş beklerken bu sürümden eski bir sürüm onu okuyamaz (`RUN_STORE_CORRUPT`)
+  ve o havuzda yeni iş başlatamaz. Eski sürüme dönmeden önce bekletilen işleri sürdürüp
+  değerlendirmenin bitmesini bekleyin ya da iptal edin. Başka bir görev aynı çalışmayı farklı bir nedenle duraklatırsa çalışan işçi de durdurulur.
   Deckent sonucu ve varsa yamayı kaydeder. `runRuntime.parking.timeoutMs` işçinin kendi süre sınırından kısa ayarlanır ve
   bekletme önce dolarsa işçi sonraki araç çağrısında durdurulur. Otomatik değerlendirme siz çalışmayı sürdürünce devam eder.
   `/runs`, `/run` seçicisi ve `deckent run list` park nedenini ve başka bir park üzerine konan bekletme için "ayrıca operatör

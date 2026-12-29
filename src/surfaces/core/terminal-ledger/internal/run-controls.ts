@@ -1,6 +1,18 @@
+import { runHoldsSlot } from '#domain/index.js';
 import type { RunView } from '#engine/index.js';
 import { shortId, t, type Locale } from '#platform/index.js';
 import type { RunControlAction, WorklineLedgerPorts } from './workline-ledger.js';
+
+export function runPoolState(run: RunView) {
+  if (runHoldsSlot(run)) return 'occupied';
+  if (!run.cancellationRequested && run.pool?.waiting?.some(row => row.reason.code === 'waiting-pool-slot')) return 'waiting';
+  return 'idle';
+}
+
+export function holdResultText(run: RunView | null | undefined, params: { run: string; command: string; revision: number | string; state: string }, locale: Locale) {
+  return run?.state.kind === 'parked' && !runHoldsSlot(run)
+    ? t('terminal.runControl.result.holdIdle', params, locale) : t('terminal.runControl.result.hold', params, locale);
+}
 
 /** Display only; the service rechecks state and policy at the confirmed revision. */
 export function runControlActions(run: RunView): readonly RunControlAction[] {
@@ -24,7 +36,7 @@ export async function capacityHolderLines(ports: Pick<WorklineLedgerPorts, 'list
   for (const id of await ports.listRunIds?.('unfinished').catch(() => []) ?? []) {
     const run = await ports.inspectRun(id).catch(() => null);
     // Doctor's own rule for a held slot (cli-observe `slotHolders`), task by task.
-    if (run && run.state?.kind !== 'terminal' && (run.tasks ?? []).some(task => (task.phase === 'active' || task.phase === 'reconciling') && task.custodyDisposition !== 'released')) holders.push(run);
+    if (run && run.state?.kind !== 'terminal' && runHoldsSlot(run)) holders.push(run);
   }
   if (!holders.length) return [t('run.capacity.holderUnseen', {}, locale)];
   return [t('run.capacity.holders', { count: holders.length }, locale), ...holders.slice(0, CAPACITY_HOLDERS_SHOWN)

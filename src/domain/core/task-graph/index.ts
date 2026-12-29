@@ -6,7 +6,7 @@ export { measureTaskGraph, summarizeTaskGraph, /** @deprecated No importer in Co
 export type { TaskGraphShape, TaskGraphSummary } from './internal/shape.js';
 export { /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ WORK_INPUT_SCHEMA_VERSION, WORK_INPUT_ASSIGNED_SCHEMA_VERSION, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ WORK_INPUT_TEXT_MAX_BYTES, workInputSchema } from './internal/work-input.js';
 export type { WorkInput } from './internal/work-input.js';
-export { inspectTaskReadiness } from './internal/readiness.js';
+export { inspectTaskReadiness, taskSlot } from './internal/readiness.js';
 export { conflictKeys, resourcePathsIntersect, resourceKeysIntersect, withConflictEdges, hasConflictEdges, excludeConflicting } from './internal/conflict.js';
 export type { /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ ResourceKey } from './internal/conflict.js';
 export type { TaskReadiness } from './internal/readiness.js';

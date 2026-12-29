@@ -1,8 +1,8 @@
 import { decodeLedgerRunSnapshot, quotaHeldTasks } from '#adapters/core/sqlite-ledger/index.js';
 import type { DatabaseSync } from 'node:sqlite';
-import { readRunHold, observeRunAttempt, sameAttemptIdentity, type AttemptIdentity, type AttemptSnapshot, type RunLifecycleTiming } from '#domain/index.js';
-import { DispatchError, RunStoreError, runExecutionPolicySchema } from '#engine/index.js';
-import { SqliteExecutionPools, settleBoundAttempt } from '#adapters/core/run-store/index.js';
+import { readRunHold, observeRunAttempt, sameAttemptIdentity, type RunSnapshot, type AttemptIdentity, type AttemptSnapshot, type RunLifecycleTiming } from '#domain/index.js';
+import { type DispatchRecord, DispatchError, RunStoreError, runExecutionPolicySchema } from '#engine/index.js';
+import { readRunBoundDispatch, releaseHeldExits, SqliteExecutionPools, settleBoundAttempt } from '#adapters/core/run-store/index.js';
 /** All methods run inside the dispatch journal's write transaction. */
 export class SqliteRunDispatch {
   constructor(private readonly db: DatabaseSync) {}
@@ -29,7 +29,12 @@ export class SqliteRunDispatch {
       new SqliteExecutionPools(this.db).assertAvailable(parsed.poolId, 0);
     } catch { throw new DispatchError('DISPATCH_NOT_ADMITTED'); }
   }
-  project(attempt: AttemptSnapshot, timing: RunLifecycleTiming): void {
+  enrichExit(record: DispatchRecord): void {
+    const { run } = readRunBoundDispatch(this.db, record.request.identity);
+    const released = releaseHeldExits(this.db, run, record);
+    if (released !== run) this.write(run, { ...released, revision: run.revision + 1 });
+  }
+  project(attempt: AttemptSnapshot, timing: RunLifecycleTiming, record: DispatchRecord): void {
     const { run, binding } = this.read(attempt.identity);
     if (binding.observedRevision === attempt.revision) {
       if (binding.observedKind !== attempt.lastObservation?.result.kind) throw new DispatchError('DISPATCH_CORRUPT');
@@ -39,6 +44,9 @@ export class SqliteRunDispatch {
     // finishDispatch is the terminal write: a cancel-requested worker that has now exited settles to `cancelled` in the same transaction.
     const snapshot = (run.cancelRequested || attempt.cancelRequested) && attempt.lastObservation?.result.kind === 'exited'
       ? settleBoundAttempt(observed, attempt, 'exited', timing).run : observed;
+    this.write(run, releaseHeldExits(this.db, snapshot, record));
+  }
+  private write(run: RunSnapshot, snapshot: RunSnapshot) {
     const written = this.db.prepare('UPDATE runs SET list_v1=NULL,revision=?,snapshot=? WHERE scope_id=? AND run_id=? AND revision=?')
       .run(snapshot.revision, JSON.stringify(snapshot), run.identity.scopeId, run.identity.runId, run.revision);
     if (written.changes !== 1) throw new DispatchError('DISPATCH_CONFLICT');

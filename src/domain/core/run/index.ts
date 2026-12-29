@@ -3,7 +3,7 @@ export { parkRunQuota, resetRunQuota, releaseRunQuota, askRunQuota, answerRunQuo
 export type { /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ RunQuotaWait, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ RunQuotaChoice, RunQuotaAskPolicy } from './internal/quota.js';
 export { parkWorkerApproval, nextWorkerApproval, updateWorkerApproval } from './internal/restart.js';
 export { type WorkerApprovalWait, runIdentitySchema, runSnapshotSchema, runStateSchema, RunError, STALL_CAUSES, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ RUN_HOLD_SOURCES, safetyHoldSourceSchema, checkedRun, loadedRunSchema, parseRun, safeParseRun,
-  RUN_LIVE_PHASES, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ RUN_BOUND_PHASES, RUN_OPEN_PHASES, RUN_PARKS, hasLiveWork } from './internal/contract.js';
+  RUN_LIVE_PHASES, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ RUN_BOUND_PHASES, RUN_OPEN_PHASES, RUN_PARKS, runHoldsSlot, hasLiveWork } from './internal/contract.js';
 export type { RunHoldSource, SafetyHoldSource } from './internal/contract.js';
 export { isLiveOperatorHold, readRunHold } from './internal/hold.js';
 export type { /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ RunHold } from './internal/hold.js';

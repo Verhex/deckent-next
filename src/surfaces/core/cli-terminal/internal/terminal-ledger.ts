@@ -9,7 +9,7 @@ import { approvalDecisionClass, approvalFacts, approvalRecordSchema, approvalSub
 import type { StandingScope } from '#surfaces/core/terminal/index.js';
 import type { PersonRunLifecycleHandler, RunCancellationDeliveryHandler, RunCancellationRenderer, DeliveryRunsHandler, RunLifecycleHandler, RunQueryHandler } from './context.js';
 import { acceptedLabel, renderWorkerTranscript, type WorkerObservationHandler, type InventoryQueryHandler, type WorkerTranscriptHandler } from '#surfaces/core/monitor/index.js';
-import type { WorklineApproval, WorklineLedgerPorts } from '#surfaces/core/terminal-ledger/index.js';
+import { holdResultText, type WorklineApproval, type WorklineLedgerPorts } from '#surfaces/core/terminal-ledger/index.js';
 
 import { ticketSummaryBlock, queueSummaryRequest, DELIVERY_RENDER_LIMITS, type DeliverySummaryReader } from '#surfaces/core/delivery-summary/index.js';
 import { withSurfaceSnapshot } from '#surfaces/core/terminal-admin/index.js';
@@ -189,7 +189,7 @@ export function createWorklineLedgerPorts(input: {
         const result = await applyRunLifecycle(root, command, options, ...(binding === undefined ? [] : [binding])), run = result?.lifecycle.run;
         const params = { run: shortId(runId), command: commandId, revision: run?.revision ?? '—', state: run ? runStateWord(run.state, locale) : '—' };
         if (action === 'resume' && run?.workerApprovalWaits?.some(w => w.status === 'awaiting-decision' && w.renewalId)) params.state = t('approval.restart.pending', {}, locale);
-        return action === 'hold' ? t('terminal.runControl.result.hold', params, locale)
+        return action === 'hold' ? holdResultText(run, params, locale)
           : action === 'resume' ? t('terminal.runControl.result.resume', params, locale) : t('terminal.runControl.result.close', params, locale);
       },
       // BR2 (K7 port): the same in-process lifecycle command as `deckent run resume --task --answer` (CLI `run-control.ts`); no service protocol change

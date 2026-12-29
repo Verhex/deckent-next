@@ -168,7 +168,9 @@ export class SqliteDispatchJournal {
         this.retainResource(existing, resource, timing.now);
         if (merged === existing.terminal) return existing;
         const { exitEvidenceWait, ...rest } = existing;
-        return this.write(dispatchRecordSchema.parse({ ...rest, terminal: merged, ...(merged.interrupted === null && exitEvidenceWait ? { exitEvidenceWait } : {}) }));
+        const enriched = this.write(dispatchRecordSchema.parse({ ...rest, terminal: merged, ...(merged.interrupted === null && exitEvidenceWait ? { exitEvidenceWait } : {}) }));
+        if (existing.terminal.interrupted === null && merged.interrupted !== null) new SqliteRunDispatch(this.db).enrichExit(enriched);
+        return enriched;
       }
       const identity = claim.request.identity;
       const row = this.db.prepare('SELECT snapshot FROM attempts WHERE scope_id=? AND attempt_id=?').get(identity.scopeId, identity.attemptId);
@@ -179,10 +181,10 @@ export class SqliteDispatchJournal {
       const written = this.db.prepare('UPDATE attempts SET revision=?,snapshot=? WHERE scope_id=? AND attempt_id=? AND revision=?')
         .run(projected.revision, JSON.stringify(projected), identity.scopeId, identity.attemptId, current.revision);
       if (written.changes !== 1) throw new DispatchError('DISPATCH_CONFLICT');
-      new SqliteRunDispatch(this.db).project(projected, timing);
       const record = dispatchRecordSchema.parse({ ...existing, terminal, ...(terminal.interrupted === null && exitEvidenceTimeoutMs !== undefined
         ? { exitEvidenceWait: { since: timing.now, deadline: timing.now + exitEvidenceTimeoutMs } } : {}) });
-      this.db.prepare('UPDATE dispatches SET record=? WHERE scope_id=? AND attempt_id=?').run(JSON.stringify(record), claim.request.identity.scopeId, claim.request.identity.attemptId);
+      new SqliteRunDispatch(this.db).project(projected, timing, record);
+      this.write(record);
       this.retainResource(record, resource, timing.now);
       return record;
     });

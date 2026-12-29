@@ -79,6 +79,8 @@ export const taskProgressSchema = z.strictObject({
   get acceptedCause() { return z.literal('worker-check-unknown').optional(); },
   get inputAnswer() { return z.strictObject({ schemaVersion: z.literal(1), source: attemptIdentitySchema, question: workerNeedsInputSchema.unwrap().shape.question,
     answer: persistedString(z.string().trim().min(1).max(workerReportLimits.handoffSummaryChars)) }).readonly().optional(); },
+  /** This attempt finished under an operator hold. Resuming its evaluation never reserves a worker. */
+  get deferredExit() { return z.strictObject({ schemaVersion: z.literal(1), attemptId: identity }).readonly().optional(); },
   get workerCustody() { return z.strictObject({ schemaVersion: z.literal(1), state: z.enum(['held', 'released']),
     basis: z.enum(['termination-proof', 'manual-decision']), fenceReceiptId: identity,
     proofReceiptId: identity.optional(), decisionReceiptId: identity.optional(),
