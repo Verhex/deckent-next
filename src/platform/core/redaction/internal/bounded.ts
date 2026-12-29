@@ -31,5 +31,5 @@ const DIAGNOSTIC_ROWS = REDACTION_TABLE.diagnosticPatterns.map(diagnosticRow);
  * producer, in table order; a row with `parts` rewrites each match with its parts in order. The S6 gate does not read these rows. */
 export function redactForDiagnostic(text: string, known: KnownSecretSnapshot = EMPTY_KNOWN_SECRETS): string {
   return DIAGNOSTIC_ROWS.reduce((out, row) => row.parts.length ? out.replace(row.pattern, match => row.parts.reduce((value, part) => value.replace(part.pattern, part.replacement), match))
-    : out.replace(row.pattern, row.replacement), redactForRecord(text, known));
+    : out.replace(row.pattern, row.replacement), redactForRecord(text, known, 'diagnostic'));
 }

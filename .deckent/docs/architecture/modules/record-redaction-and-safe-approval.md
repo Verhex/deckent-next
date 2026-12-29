@@ -149,19 +149,27 @@ only through the realm's gateway to the provider's allow-listed hosts, and the g
 ## Unregistered credentials in records (2026-12-29)
 
 The bridge, both native CLI drivers, planning summaries and CLI admission previews project JSON keys and
-string fields before encoding. The bridge also projects the JSON data inside each outgoing event.
+scalar fields before encoding. Array elements inherit their field name. Numbers and booleans keep their type
+unless projection changes their text or a number belongs to a credential field. Token counts such as
+`tokens`, `maxTokens` and `token_count` are ordinary fields. The bridge also projects the JSON data inside each outgoing event.
 A complete JSON document in a text field is checked as JSON. Unchanged scalar spellings and whitespace survive.
 
 Record, stream and distribution share assignment and Basic classification. Authorization and Proxy-Authorization
 headers supply context for Basic. Elsewhere the base64 value must decode to a nonempty user and password
-separated by a colon. A live preview can temporarily cover an unfinished candidate. Private key records follow
-PEM body and header lines through the end marker or the first unrelated line. Distribution retains its separate
+separated by a colon. A live preview can temporarily cover an unfinished candidate. Private key records cover everything
+through the matching END within 4096 UTF-16 units of BEGIN, including arbitrary log and diff markup.
+Without that marker the record follows body and header lines with optional line numbers, diff signs,
+quotes, timestamps or comments, stopping before unrelated prose. Private diagnostics cover the remainder
+when the matching END is missing from the window. Distribution retains its separate
 private-key body check. Worker tree admission, decision counters and standing grants keep their own rules.
 
 Colon assignments cover password, db_password, dbPassword, passwd, token and API key variants, including
 indented YAML literal and folded blocks. Quoted values stop at their closing quote or line end. Contiguous
 punctuation inside a bare password stays covered. Bare code expressions, common types, booleans and null are
-preserved. Shell equals assignments still stop at shell operators. These are heuristics. A member-like bare
+preserved after a colon. A directory segment such as `pkg/token:/ok` does not introduce a field.
+Equals assignments mask the value up to shell operators. Only spaced calls,
+indexing, comparisons and explicit code contexts such as declarations can be exempt. A compact assignment
+such as `token=lexer.next()` can therefore be masked even in source code. These are heuristics. A member-like bare
 password can look like code, and a short standalone word or encoded line can look like a continuation.
 A PEM body and an ordinary base64-only line are also ambiguous. The 4096-unit unresolved field limit above
 still applies. Turkish prose also uses “parola:” and “şifre:” to introduce instructions. Those labels alone

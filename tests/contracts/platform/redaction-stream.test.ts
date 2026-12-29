@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { workerRedactForRecord, workerSnapshotKnownSecrets } from '#adapters/core/native-connection/index.js';
 import { EMPTY_RECORD_STREAM, feedRecordStream, finishRecordStream, openMatch, previewRecordStream, RECORD_STREAM_LOOKBACK,
-  redactForRecord, redactJsonFields, hasDistributionAssignment, redactForDecision, recordTextField, snapshotKnownSecrets, terminalLineEnd, terminalSafeText } from '#platform/index.js';
+  redactForDiagnostic, redactForRecord, redactJsonFields, hasDistributionAssignment, redactForDecision, recordTextField, snapshotKnownSecrets, terminalLineEnd, terminalSafeText } from '#platform/index.js';
 
 const VALUE = 'w12-Fictitious.Q7x8Y9z0', MULTILINE = 'w12-first-line\nsecond-line-012345';
 const known = snapshotKnownSecrets([{ name: 'W12', value: VALUE }, { name: 'MULTILINE', value: MULTILINE }]);
@@ -351,4 +351,54 @@ it('masks aliases, punctuation tails and indented block scalars before preview a
     expect(hasDistributionAssignment(text)).toBe(false);
     expect(redactForRecord(text)).toBe(text);
   }
+});
+
+// Golden coverage from a8c805f41: RECORD for assignments, Bearer and known numbers,
+// DIAGNOSTIC for PEM and Basic. Require exact replacement even for one-character values.
+describe('a8c805f41 coverage across every record split', () => {
+  const mask = '[REDACTED]', pin = snapshotKnownSecrets([{ name: 'PIN', value: '83746291' }]);
+  function check(text: string, expected: string, protectedFrom: number) {
+    expect(redactForRecord(text, pin), text).toBe(expected);
+    expect(workerRedactForRecord(text, pin), text).toBe(expected);
+    for (let i = 0; i <= text.length; i++) {
+      const first = feedRecordStream(EMPTY_RECORD_STREAM, text.slice(0, i), pin);
+      const visible = first.text + previewRecordStream(first.state, pin);
+      if (i > protectedFrom) expect(visible === mask || expected.startsWith(visible), text + ' at ' + i + ': ' + visible).toBe(true);
+      const last = feedRecordStream(first.state, text.slice(i), pin);
+      expect(first.text + last.text + finishRecordStream(last.state, pin), text + ' at ' + i).toBe(expected);
+    }
+  }
+  it('covers prefixed PEM through its matching end and stops before the next record line', () => {
+    const begin = '-----BEGIN RSA PRIVATE KEY-----', end = '-----END RSA PRIVATE KEY-----', after = '\nNext line of output.';
+    for (const prefix of ['12 | ', '12\t', '+', '- ', '> ', '# ', '// ', ' * ', '[12:34:56] ', '2026-12-29T03:10:02Z ', '2026-12-29 12:34:56 INFO ']) {
+      const body = begin + '\r\n' + prefix + 'MIIxyzABC123==';
+      for (const block of [body, body + '\nopaque ! lines\n' + prefix + end]) {
+        expect(redactForDiagnostic(block + after)).toBe(mask + (block === body ? '' : after));
+        check(block + after, mask + after, begin.length);
+      }
+    }
+    check(begin + '\n-----END PRIVATE KEY-----\nopaque ! lines\n' + end + after, mask + after, begin.length);
+  });
+  it('covers env, shell, URL, header and literal-shaped values without the colon exceptions', () => {
+    for (const [left, value, right] of [
+      ['PASSWORD=', 'my.secret.pass', ''], ['tool --token=', 'abc.def', ' --more'], ['?secret=', 'foo', '&ok=1'],
+      ['token=', 'true', ''], ['password=', 'string', ''], ['token=', 'abc[0]', ''], ['secret=', '=xyz', ''],
+      ['token = ', 'abc.def', ''], ['password = ', 'false', ''], ['token=', 'foo', ' next word'],
+      ['Authorization: Bearer ', 'abc.def', ''], ['Authorization: Basic ', 'dXNlcjpwYXNz', ''],
+    ] as const) check(left + value + right, left + mask + right, left.length);
+    expect(redactForRecord('node_modules/pkg/token:/83746291', pin)).toBe('node_modules/pkg/token:/‹secret:PIN›');
+    expect(redactForRecord('token:/abc.def')).toBe('token:[REDACTED]');
+    for (const code of ['token = getToken()', 'const nextToken = lexer.next()', 'token = items[i]', 'const token = config.value',
+      'if (token === other) {}', 'secret = true; capture.block()', 'token = await resolver(key)', 'token = new Foo()', 'type GlobToken = { kind: string }', 'node_modules/pkg/token:/ok']) {
+      expect(redactForRecord(code)).toBe(code);
+      expect(plainField([...code])).toBe(code);
+    }
+  });
+  it('projects numeric secrets and array elements without changing unrelated types or token counts', () => {
+    const data = { id: 83746291, password: ['ax', ['by', 73, 83746291]], token: 95, flag: false, tokens: 321, maxTokens: 456, token_count: 9 };
+    const safe = { ...data, id: '‹secret:PIN›', password: [mask, [mask, mask, '‹secret:PIN›']], token: mask };
+    expect(redactJsonFields(data, part => redactForRecord(part, pin))).toEqual(safe);
+    expect(redactJsonFields([true, false, 42], part => part === 'true' ? mask : part)).toEqual([mask, false, 42]);
+    for (const indent of [0, 2]) check(JSON.stringify(data, null, indent), JSON.stringify(safe, null, indent), 0);
+  });
 });

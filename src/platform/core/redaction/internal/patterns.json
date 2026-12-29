@@ -59,8 +59,8 @@
     "yamlBlock": "^[|>](?:[+-]?[1-9]?|[1-9][+-])$"
   },
   "pem": {
-    "line": "(?:[ \\t]*(?:\\r?\\n|\\\\r\\\\n|\\\\n))[ \\t]*(?:(?:-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----|(?:Proc-Type|DEK-Info|Version|Comment|Hash):[^\\r\\n]*|[A-Za-z0-9+/]+=*|=[A-Za-z0-9+/]{4})(?:[ \\t]*))?(?=\\r?$|\\r?\\n|\\\\[rn])",
-    "end": "(?:[ \\t]*(?:\\r?\\n|\\\\r\\\\n|\\\\n))?[ \\t]*-----END (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----"
+    "line": "(?:[ \\t]*(?:\\r?\\n|\\\\r\\\\n|\\\\n))[ \\t]*(?:(?:(?:\\d{1,10}(?:[ \\t]{0,8}[|:]|\\t)|[+>#*-]|//|/\\*|\\[[^\\]\\r\\n]{1,80}\\]|\\d{4}-\\d\\d-\\d\\d[T ]\\d\\d:\\d\\d:\\d\\d[.0-9Z:+-]{0,16}|\\d\\d:\\d\\d:\\d\\d[.0-9]{0,9}|(?:TRACE|DEBUG|INFO|WARN|ERROR|FATAL)(?=[ \\t]))(?:[ \\t]{0,16})){0,3}(?:-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----|(?:Proc-Type|DEK-Info|Version|Comment|Hash):[^\\r\\n\\\\]*|[A-Za-z0-9+/]+=*|=[A-Za-z0-9+/]{4})(?:[ \\t]*))?(?=\\r?$|\\r?\\n|\\\\[rn])",
+    "lookahead": 4096
   },
   "recordPatterns": [
     {

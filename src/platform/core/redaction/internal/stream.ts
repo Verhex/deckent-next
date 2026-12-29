@@ -9,6 +9,14 @@ export const EMPTY_RECORD_STREAM: RecordStreamState = Object.freeze({ held: '', 
 const MASK = REDACTION_TABLE.knownLabel.anonymous;
 const identity = (text: string) => text;
 const optional = (source: unknown, flags: string) => typeof source === 'string' ? new RegExp(source, flags) : null;
+// Keep a JSON document together so whitespace cannot separate an array from its key.
+function pendingJson(text: string, commit = false) {
+  if (!/^\s*(?:\[\s*)*(?:\{\s*(?:"|$)|\[\s*$)/u.test(text)) return false;
+  if (/[\]}]\s*$/u.test(text)) {
+    try { JSON.parse(text); return commit && !/\s$/u.test(text); } catch { /* A nested value may have closed first. */ }
+  }
+  return true;
+}
 /** The table's stream rows compiled once (KG8 P11); matchAll and a global replace work from lastIndex 0 on their own. */
 const WRAP_PENDING = new RegExp(REDACTION_TABLE.wrappedValue.pending);
 const ROWS = RECORD.map(({ row }) => Object.freeze({ replacement: row.replacement, liveOnly: 'liveOnly' in row && row.liveOnly,
@@ -16,16 +24,18 @@ const ROWS = RECORD.map(({ row }) => Object.freeze({ replacement: row.replacemen
 /** Only a whitespace-terminated atom can be committed: credential patterns may extend a token on the next delta.
  * Bearer and assignment headers may cross whitespace/newlines. These potential starts are part of the canonical table. */
 function pendingStart(text: string, known: KnownSecretSnapshot): number {
+  if (pendingJson(text, true)) return 0;
   let cut = Math.min(known.pendingStart(text), text.search(/\S*$/u));
   for (const { stream } of ROWS) if (stream) for (const match of text.matchAll(stream)) cut = Math.min(cut, match.index);
   // Keep pattern context (e.g. Bearer + whitespace) with a still-open value; detaching it would bypass the next match.
   const spans = [...known.recordSpans(text)];
-  for (const rule of RECORD) for (const { index, end } of recordMatches(text, rule, true)) {
+  for (const rule of RECORD) for (const { index, start, end } of recordMatches(text, rule, true)) {
     const rest = text.slice(end);
-    if (end === text.length || rule.wrapped && WRAP_PENDING.test(rest)
-      || rule.row.id === 'private-key-block' && /^(?:\r|\r?\n[ \t]*(?:[-A-Za-z0-9 +/=]*|(?:Proc-Type|DEK-Info|Version|Comment|Hash):[^\r\n]*)\r?)$/u.test(rest)) cut = Math.min(cut, index);
+    if (rule.row.id === 'key-value' && /^(?:(?:await|new)[ \t]+|(?:true|false);[ \t]*)\S*$/u.test(text.slice(start))) cut = Math.min(cut, index);
+    if (end === text.length || rule.wrapped && WRAP_PENDING.test(rest)) cut = Math.min(cut, index);
     spans.push({ start: index, end, label: '' });
   }
+  cut = /\b(?:const|let|var|type)[ \t]+$/u.exec(text.slice(0, cut))?.index ?? cut;
   for (const span of spans.sort((a, b) => b.start - a.start)) if (span.start < cut && span.end > cut) cut = span.start;
   return cut;
 }
@@ -65,7 +75,10 @@ function projectStream(state: RecordStreamState, known: KnownSecretSnapshot, pre
     for (const span of [...spans].sort((a, b) => b.start - a.start)) if (span.start < cut && span.end > cut) cut = span.start;
     return redactForRecord(text.slice(0, cut), known, live) + (cut < text.length ? MASK : '');
   };
-  let out = protect(prepare(protect(state.held)));
+  if (live && pendingJson(state.held)) return MASK;
+  const safe = protect(state.held), prepared = prepare(safe);
+  // Re-project only changed bytes. A second pass would treat a numeric secret's label as a new string value.
+  let out = prepared === safe ? safe : protect(prepared);
   for (const { preview, replacement, liveOnly } of ROWS) if (preview && (live || !liveOnly)) out = out.replace(preview, replacement);
   return out;
 }

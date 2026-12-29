@@ -14,8 +14,8 @@ import { createHash } from 'node:crypto';
 const eventVersion = (kind: string, body: Record<string, unknown>) => kind === 'tool.result' && body['reason'] !== undefined ? 5 : 1;
 type BridgeEvent = Record<string, unknown> & { kind: string };
 // B7 GENERATED REDACTOR BEGIN
-// Canonical source+table sha256: 8951d983ac21058ec08fd916a3c802dee333a6ca160f9749ca1995ab5ca6b97c; scripts/sync-worker-redactor.mjs --check
-const REDACTION_TABLE = {"knownLabel":{"prefix":"‹secret:","suffix":"›","anonymous":"[REDACTED]"},"patterns":[{"id":"provider-token","gate":true,"source":"\\b(?:sk-(?:ant-)?[\\w-]+|gh[pousr]_[\\w]+|github_pat_[\\w]+|AKIA[A-Z0-9]{16}|xox[abp]-[A-Za-z0-9_-]{8,}|npm_[A-Za-z0-9]+|AIza[A-Za-z0-9_-]+)\\b","flags":"g","replacement":"[REDACTED]","streamPreviewSource":"\\b(?:sk-(?:ant-)?[\\w-]*|gh[pousr]_\\w*|github_pat_\\w*|AKIA[A-Z0-9]*|xox[abp]-[A-Za-z0-9_-]*|npm_[A-Za-z0-9]*|AIza[A-Za-z0-9_-]*)$"},{"id":"bearer-token","gate":true,"source":"(Bearer\\s+)[A-Za-z0-9._~+/=-]{16,}","recordSource":"(Bearer\\s+)\\S+","flags":"gi","replacement":"$1[REDACTED]","streamSource":"\\bBearer\\s*$"},{"id":"url-userinfo","gate":true,"source":"(\\b[a-z][a-z0-9+.-]{0,31}://[^\\s/@:|\\x60\\x22<>?#]+:)[^\\s/@|\\x60\\x22<>?#]+(@)","flags":"gi","replacement":"$1[REDACTED]$2","streamPreviewSource":"(\\b[a-z][a-z0-9+.-]{0,31}://[^\\s/@:|\\x60\\x22<>?#]+:)[^\\s/@|\\x60\\x22<>?#]*(@?)$"},{"id":"key-value","gate":false,"source":"((?<![\\w-])(?:[\\w-]*(?:password|passwd|token|secret|api[_-]?key|private[_-]?key)|authorization|cookie)\\s*=\\s*)[^\\s;|&$()\\x60\\x27\\x22<>]+","flags":"gi","replacement":"$1[REDACTED]","streamSource":"(?<![\\w-])(?:[\\w-]*(?:password|passwd|token|secret|api[_-]?key|private[_-]?key)|authorization|cookie)\\s*(?:=\\s*)?$"},{"id":"jwt","gate":true,"source":"((?<![\\w-])(?:(?!\\beyJ)[\\w-])*)\\beyJ[\\w-]+\\.[\\w-]+\\.[\\w-]+\\b","flags":"g","replacement":"$1[REDACTED]","streamPreviewSource":"((?<![\\w-])(?:(?!\\beyJ)[\\w-])*)\\beyJ[\\w-]*(?:\\.[\\w-]*){0,2}$"}],"wrappedValue":{"source":"\\r?\\n[ \\t]*(?=[^\\s,:;\"'\\x60<>}\\]\\\\]+\\r?(?:\\n|$)|[A-Za-z0-9+/_=-]*[0-9+/=]|[A-Z]?[a-z]+[A-Z]|[A-Z]{2}|[A-Za-z]{1,2}(?=\\s|$))[^\\s,:;\"'\\x60<>}\\]\\\\]+(?=$|[\\s,;])","pending":"^(?:\\r|\\r?\\n[ \\t]*)$","continuation":"^(?:[A-Za-z]{1,3}$|.*[+/=]|\\D*\\d\\D*\\d|.*[a-z][A-Z])"},"assignment":{"key":"(?:db[_-]?password|password|passwd|token|api[_-]?key)","literal":"^(?:readonly|str|string|number|boolean|bool|int|float|void|unknown|any|never|object|symbol|bigint|Buffer|null|undefined|true|false|example|placeholder|changeme|your[-_]password(?:[-_]here)?|\\.\\.\\.|\\$[A-Z_][A-Z_0-9]*|\\$\\{[\\w.-]+(?::?-)?\\}|<[^<>]*>)(?:\\[\\])?[;,:}\\])|]*$","expression":"^(?:[\\[{]|(?:await|new)$|(?!.*\\d{4})[a-z_$][\\w$]*(?:\\??\\.[a-z_$][\\w$]*)*(?:\\??\\.?(?:\\(|\\[))|(?!.*\\d{4})[a-z_$][\\w$]*(?:\\??\\.[a-z_$][\\w$]*)+[,;)}\\]]*$)","yamlBlock":"^[|>](?:[+-]?[1-9]?|[1-9][+-])$"},"pem":{"line":"(?:[ \\t]*(?:\\r?\\n|\\\\r\\\\n|\\\\n))[ \\t]*(?:(?:-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----|(?:Proc-Type|DEK-Info|Version|Comment|Hash):[^\\r\\n]*|[A-Za-z0-9+/]+=*|=[A-Za-z0-9+/]{4})(?:[ \\t]*))?(?=\\r?$|\\r?\\n|\\\\[rn])","end":"(?:[ \\t]*(?:\\r?\\n|\\\\r\\\\n|\\\\n))?[ \\t]*-----END (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----"},"recordPatterns":[{"id":"basic-header","source":"((?<![\\w-])(?:Proxy-)?Authorization[ \\t]*:\\s*Basic\\s+)(?!base64\\b|example\\b)[A-Za-z0-9+/_=-]+","flags":"gi","replacement":"$1[REDACTED]","streamSource":"\\bAuthorization[ \\t]*(?::\\s*(?:B(?:a(?:s(?:ic?)?)?)?\\s*)?)?$","distribution":true,"wrapped":true},{"id":"basic-token","source":"(\\bBasic\\s+)[A-Za-z0-9+/]+={0,2}","flags":"gi","replacement":"$1[REDACTED]","streamSource":"\\b[Bb]asic(?:\\s+[A-Za-z0-9+/=]*)?$","streamPreviewSource":"(\\b[Bb]asic\\s+)[A-Za-z0-9+/]+$","liveOnly":true,"distribution":true},{"id":"private-key-block","source":"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----","flags":"g","replacement":"[REDACTED]","streamSource":"-----BEGIN [A-Z0-9 \\t-]*\\r?$"},{"id":"password","source":"((?<![\\w.-])(?:db[_-]?password|password|passwd|token|api[_-]?key)[\"']?[ \\t]*:[ \\t]*(?:\\r?\\n[ \\t]*(?![a-z]+[ \\t]))?)(?![\\[{\"'\\x60]|[\\w-]+:(?:\\s|$)|#[ \\t]|[&*][\\w-]+(?=\\\\n|\\r?\\n|$)|\\\\[rn])[^\\s\"'\\x60\\\\]+","flags":"gi","replacement":"$1[REDACTED]","streamSource":"(?<![\\w.-])[\"']?(?:db[_-]?password|password|passwd|token|api[_-]?key)[\"']?[ \\t]*(?::[ \\t]*(?:\\r|\\r?\\n[ \\t]*)?(?:[\"']|[^\\s\"']+(?:[ \\t]+\\S*|\\r?\\n[ \\t]*\\*[ \\t]*\\S*)?)?)?$","distribution":true,"wrapped":true},{"id":"password-double-quoted","source":"((?<![\\w.-])(?:db[_-]?password|password|passwd|token|api[_-]?key)[\"']?[ \\t]*:[ \\t]*(?:\\r?\\n[ \\t]*)?\")(?!(?:\\$\\{[\\w.-]+\\}|<[^<>\\r\\n]*>|\\{\\{[ \\t]*[\\w.-]+[ \\t]*\\}\\}|[ \\t]*|example|\\.\\.\\.|placeholder)\")(?:[^\"\\\\\\r\\n]|\\\\(?:[^\\r\\n]|(?=\\r|\\n|$)))+","flags":"gi","replacement":"$1[REDACTED]","distribution":true,"streamSource":"((?<![\\w.-])(?:db[_-]?password|password|passwd|token|api[_-]?key)[\"']?[ \\t]*:[ \\t]*(?:\\r?\\n[ \\t]*)?\")(?:[^\"\\\\\\r\\n]|\\\\[^\\r\\n])*\"\\S*$"},{"id":"password-single-quoted","source":"((?<![\\w.-])(?:db[_-]?password|password|passwd|token|api[_-]?key)[\"']?[ \\t]*:[ \\t]*(?:\\r?\\n[ \\t]*)?')(?!(?:\\$\\{[\\w.-]+\\}|<[^<>\\r\\n]*>|\\{\\{[ \\t]*[\\w.-]+[ \\t]*\\}\\}|[ \\t]*|example|\\.\\.\\.|placeholder)')(?:[^'\\\\\\r\\n]|\\\\(?:[^\\r\\n]|(?=\\r|\\n|$)))+","flags":"gi","replacement":"$1[REDACTED]","distribution":true,"streamSource":"((?<![\\w.-])(?:db[_-]?password|password|passwd|token|api[_-]?key)[\"']?[ \\t]*:[ \\t]*(?:\\r?\\n[ \\t]*)?')(?:[^'\\\\\\r\\n]|\\\\[^\\r\\n])*'\\S*$"}],"gatePatterns":[{"id":"private-key-block","source":"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----","distributionSource":"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----[ \\t\\r\\n]+(?:[A-Za-z0-9-]+:[^\\r\\n]*[\\r\\n]+)*(?:[A-Za-z0-9+/][ \\t\\r\\n]*){32}","flags":""},{"id":"gitlab-token","source":"\\bglpat-[A-Za-z0-9_-]{20,}","flags":""},{"id":"aws-temporary-key","source":"\\bASIA[A-Z0-9]{16}\\b","flags":""},{"id":"aws-secret-key","source":"aws_?secret_?access_?key[\"']?\\s*[:=]\\s*[\"']?[A-Za-z0-9/+=]{40}(?![A-Za-z0-9/+=])","flags":"i"},{"id":"stripe-key","source":"\\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}","flags":""},{"id":"slack-token","source":"\\b(?:xox[a-z]|xapp)-[A-Za-z0-9-]{8,}","flags":""},{"id":"pypi-token","source":"\\bpypi-[A-Za-z0-9_-]{50,}","flags":""},{"id":"azure-account-key","source":"\\b(?:AccountKey|SharedAccessKey)=[A-Za-z0-9+/]{20,}={0,2}","flags":"i"}],"diagnosticPatterns":[{"id":"basic-bearer","source":"\\b(?:Basic\\s+\\[REDACTED\\]|Bearer\\s+\\S+)","flags":"giu","replacement":"[REDACTED]"},{"id":"private-key-block","source":"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[^\\r\\n]*","flags":"gu","replacement":"[REDACTED]"},{"id":"key-value","source":"(?<![\\w-])((?:[\"']?[\\w-]*(?:password|passwd|pwd|token|secret|api[_-]?key|private[_-]?key|credentials?)[\"']?|[\"']?(?:authorization|cookie)[\"']?)\\s*[:=]\\s*)(?:\"(?:[^\"\\\\\\r\\n]|\\\\.?)*(?:\"|$)|'(?:[^'\\\\\\r\\n]|\\\\.?)*(?:'|$)|[^\\s,;}]+)","flags":"gimu","replacement":"$1[REDACTED]"},{"id":"url","source":"\\b[a-z][a-z0-9+.-]*:\\/\\/[^\\s<>\"'`]+","flags":"giu","parts":[{"source":"(\\/\\/)[^/?#]*@","flags":"u","replacement":"$1[REDACTED]@"},{"source":"[?#].*$","flags":"u","replacement":"?[REDACTED]"}]},{"id":"email","source":"(?<![\\p{L}\\p{N}.!#$%&'*+/=?^_`{|}~-])[\\p{L}\\p{N}.!#$%&'*+/=?^_`{|}~-]+@[\\p{L}\\p{N}.-]+","flags":"giu","replacement":"[REDACTED]"},{"id":"long-run","source":"[A-Za-z0-9_+/.=-]{24,}","flags":"gu","replacement":"[REDACTED]"}],"configSecret":{"id":"config-secret","note":"S6 pre-dispatch gate only (redaction ignores it): the key-value vocabulary narrowed to config-like files and non-placeholder literal values. key-value itself stays gate:false (it matches ordinary code).","files":[".env",".env.*","*.json","*.yaml","*.yml","*.toml","*.ini","*.properties","*.conf","*.cfg","*.xml","docker-compose*","*.config"],"keys":["password","passwd","pwd","secret","token","api[_-]?key","private[_-]?key","access[_-]?key","account[_-]?key","shared[_-]?access[_-]?key","credentials?","connection[_-]?string","authorization","cookie"],"assignmentSource":"(?<![\\w.-])[\"']?([\\w.-]*(?:{keys}))[\"']?[ \\t]*[:=](?:[ \\t]*|\\s*(?=[\"']))(?:\"([^\"\\r\\n]*)\"|'([^'\\r\\n]*)'|(\\$\\{\\{[^}\\r\\n]*\\}\\}(?=(?:[ \\t]+#[^\\r\\n]*)?[ \\t]*(?:\\r\\n|\\r|\\n|$))|\\$\\{[^}\\r\\n]*\\}|<[^>\\r\\n]*>|[^\\s\"',;#}\\]<]+))","elementSource":"<(?:[\\w.-]+:)?([\\w.-]*(?:{keys}))(?:\\s[^<>]*)?>([^<\\r\\n]*)</","flags":"gi","placeholders":["^\\$\\{[A-Za-z_][A-Za-z0-9_]*(?::?\\?[^}]*)?\\}$","^\\$\\(?[A-Za-z_][A-Za-z0-9_]*\\)?$","^%[A-Za-z_][A-Za-z0-9_]*%$","^<[^<>]*>$","^\\{\\{[^'\"{}]*\\}\\}$","^\\$\\{\\{[ \\t]*(?:github|secrets|env|vars|inputs|steps|needs|matrix|runner|job|strategy)\\.[A-Za-z0-9_.\\-]+[ \\t]*\\}\\}$","^\\*+$","^[xX]+$","^(?:changeme|change[_-]?me|change[_-]?it|example|dummy|redacted|placeholder|null|none|nil|true|false|todo|tbd|fixme|secret|password|your[_-][\\w-]*|xxx[\\w-]*|\\.\\.\\.)$"],"minValueLength":6,"envDefaultSource":"^\\$\\{[A-Za-z_][A-Za-z0-9_]*:?[-=](.*)\\}$"}};
+// Canonical source+table sha256: d87cac48970885eda9175f06d38798ca8c42554cf6b7cd4af2fb49e011773181; scripts/sync-worker-redactor.mjs --check
+const REDACTION_TABLE = {"knownLabel":{"prefix":"‹secret:","suffix":"›","anonymous":"[REDACTED]"},"patterns":[{"id":"provider-token","gate":true,"source":"\\b(?:sk-(?:ant-)?[\\w-]+|gh[pousr]_[\\w]+|github_pat_[\\w]+|AKIA[A-Z0-9]{16}|xox[abp]-[A-Za-z0-9_-]{8,}|npm_[A-Za-z0-9]+|AIza[A-Za-z0-9_-]+)\\b","flags":"g","replacement":"[REDACTED]","streamPreviewSource":"\\b(?:sk-(?:ant-)?[\\w-]*|gh[pousr]_\\w*|github_pat_\\w*|AKIA[A-Z0-9]*|xox[abp]-[A-Za-z0-9_-]*|npm_[A-Za-z0-9]*|AIza[A-Za-z0-9_-]*)$"},{"id":"bearer-token","gate":true,"source":"(Bearer\\s+)[A-Za-z0-9._~+/=-]{16,}","recordSource":"(Bearer\\s+)\\S+","flags":"gi","replacement":"$1[REDACTED]","streamSource":"\\bBearer\\s*$"},{"id":"url-userinfo","gate":true,"source":"(\\b[a-z][a-z0-9+.-]{0,31}://[^\\s/@:|\\x60\\x22<>?#]+:)[^\\s/@|\\x60\\x22<>?#]+(@)","flags":"gi","replacement":"$1[REDACTED]$2","streamPreviewSource":"(\\b[a-z][a-z0-9+.-]{0,31}://[^\\s/@:|\\x60\\x22<>?#]+:)[^\\s/@|\\x60\\x22<>?#]*(@?)$"},{"id":"key-value","gate":false,"source":"((?<![\\w-])(?:[\\w-]*(?:password|passwd|token|secret|api[_-]?key|private[_-]?key)|authorization|cookie)\\s*=\\s*)[^\\s;|&$()\\x60\\x27\\x22<>]+","flags":"gi","replacement":"$1[REDACTED]","streamSource":"(?<![\\w-])(?:[\\w-]*(?:password|passwd|token|secret|api[_-]?key|private[_-]?key)|authorization|cookie)\\s*(?:=\\s*)?$"},{"id":"jwt","gate":true,"source":"((?<![\\w-])(?:(?!\\beyJ)[\\w-])*)\\beyJ[\\w-]+\\.[\\w-]+\\.[\\w-]+\\b","flags":"g","replacement":"$1[REDACTED]","streamPreviewSource":"((?<![\\w-])(?:(?!\\beyJ)[\\w-])*)\\beyJ[\\w-]*(?:\\.[\\w-]*){0,2}$"}],"wrappedValue":{"source":"\\r?\\n[ \\t]*(?=[^\\s,:;\"'\\x60<>}\\]\\\\]+\\r?(?:\\n|$)|[A-Za-z0-9+/_=-]*[0-9+/=]|[A-Z]?[a-z]+[A-Z]|[A-Z]{2}|[A-Za-z]{1,2}(?=\\s|$))[^\\s,:;\"'\\x60<>}\\]\\\\]+(?=$|[\\s,;])","pending":"^(?:\\r|\\r?\\n[ \\t]*)$","continuation":"^(?:[A-Za-z]{1,3}$|.*[+/=]|\\D*\\d\\D*\\d|.*[a-z][A-Z])"},"assignment":{"key":"(?:db[_-]?password|password|passwd|token|api[_-]?key)","literal":"^(?:readonly|str|string|number|boolean|bool|int|float|void|unknown|any|never|object|symbol|bigint|Buffer|null|undefined|true|false|example|placeholder|changeme|your[-_]password(?:[-_]here)?|\\.\\.\\.|\\$[A-Z_][A-Z_0-9]*|\\$\\{[\\w.-]+(?::?-)?\\}|<[^<>]*>)(?:\\[\\])?[;,:}\\])|]*$","expression":"^(?:[\\[{]|(?:await|new)$|(?!.*\\d{4})[a-z_$][\\w$]*(?:\\??\\.[a-z_$][\\w$]*)*(?:\\??\\.?(?:\\(|\\[))|(?!.*\\d{4})[a-z_$][\\w$]*(?:\\??\\.[a-z_$][\\w$]*)+[,;)}\\]]*$)","yamlBlock":"^[|>](?:[+-]?[1-9]?|[1-9][+-])$"},"pem":{"line":"(?:[ \\t]*(?:\\r?\\n|\\\\r\\\\n|\\\\n))[ \\t]*(?:(?:(?:\\d{1,10}(?:[ \\t]{0,8}[|:]|\\t)|[+>#*-]|//|/\\*|\\[[^\\]\\r\\n]{1,80}\\]|\\d{4}-\\d\\d-\\d\\d[T ]\\d\\d:\\d\\d:\\d\\d[.0-9Z:+-]{0,16}|\\d\\d:\\d\\d:\\d\\d[.0-9]{0,9}|(?:TRACE|DEBUG|INFO|WARN|ERROR|FATAL)(?=[ \\t]))(?:[ \\t]{0,16})){0,3}(?:-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----|(?:Proc-Type|DEK-Info|Version|Comment|Hash):[^\\r\\n\\\\]*|[A-Za-z0-9+/]+=*|=[A-Za-z0-9+/]{4})(?:[ \\t]*))?(?=\\r?$|\\r?\\n|\\\\[rn])","lookahead":4096},"recordPatterns":[{"id":"basic-header","source":"((?<![\\w-])(?:Proxy-)?Authorization[ \\t]*:\\s*Basic\\s+)(?!base64\\b|example\\b)[A-Za-z0-9+/_=-]+","flags":"gi","replacement":"$1[REDACTED]","streamSource":"\\bAuthorization[ \\t]*(?::\\s*(?:B(?:a(?:s(?:ic?)?)?)?\\s*)?)?$","distribution":true,"wrapped":true},{"id":"basic-token","source":"(\\bBasic\\s+)[A-Za-z0-9+/]+={0,2}","flags":"gi","replacement":"$1[REDACTED]","streamSource":"\\b[Bb]asic(?:\\s+[A-Za-z0-9+/=]*)?$","streamPreviewSource":"(\\b[Bb]asic\\s+)[A-Za-z0-9+/]+$","liveOnly":true,"distribution":true},{"id":"private-key-block","source":"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----","flags":"g","replacement":"[REDACTED]","streamSource":"-----BEGIN [A-Z0-9 \\t-]*\\r?$"},{"id":"password","source":"((?<![\\w.-])(?:db[_-]?password|password|passwd|token|api[_-]?key)[\"']?[ \\t]*:[ \\t]*(?:\\r?\\n[ \\t]*(?![a-z]+[ \\t]))?)(?![\\[{\"'\\x60]|[\\w-]+:(?:\\s|$)|#[ \\t]|[&*][\\w-]+(?=\\\\n|\\r?\\n|$)|\\\\[rn])[^\\s\"'\\x60\\\\]+","flags":"gi","replacement":"$1[REDACTED]","streamSource":"(?<![\\w.-])[\"']?(?:db[_-]?password|password|passwd|token|api[_-]?key)[\"']?[ \\t]*(?::[ \\t]*(?:\\r|\\r?\\n[ \\t]*)?(?:[\"']|[^\\s\"']+(?:[ \\t]+\\S*|\\r?\\n[ \\t]*\\*[ \\t]*\\S*)?)?)?$","distribution":true,"wrapped":true},{"id":"password-double-quoted","source":"((?<![\\w.-])(?:db[_-]?password|password|passwd|token|api[_-]?key)[\"']?[ \\t]*:[ \\t]*(?:\\r?\\n[ \\t]*)?\")(?!(?:\\$\\{[\\w.-]+\\}|<[^<>\\r\\n]*>|\\{\\{[ \\t]*[\\w.-]+[ \\t]*\\}\\}|[ \\t]*|example|\\.\\.\\.|placeholder)\")(?:[^\"\\\\\\r\\n]|\\\\(?:[^\\r\\n]|(?=\\r|\\n|$)))+","flags":"gi","replacement":"$1[REDACTED]","distribution":true,"streamSource":"((?<![\\w.-])(?:db[_-]?password|password|passwd|token|api[_-]?key)[\"']?[ \\t]*:[ \\t]*(?:\\r?\\n[ \\t]*)?\")(?:[^\"\\\\\\r\\n]|\\\\[^\\r\\n])*\"\\S*$"},{"id":"password-single-quoted","source":"((?<![\\w.-])(?:db[_-]?password|password|passwd|token|api[_-]?key)[\"']?[ \\t]*:[ \\t]*(?:\\r?\\n[ \\t]*)?')(?!(?:\\$\\{[\\w.-]+\\}|<[^<>\\r\\n]*>|\\{\\{[ \\t]*[\\w.-]+[ \\t]*\\}\\}|[ \\t]*|example|\\.\\.\\.|placeholder)')(?:[^'\\\\\\r\\n]|\\\\(?:[^\\r\\n]|(?=\\r|\\n|$)))+","flags":"gi","replacement":"$1[REDACTED]","distribution":true,"streamSource":"((?<![\\w.-])(?:db[_-]?password|password|passwd|token|api[_-]?key)[\"']?[ \\t]*:[ \\t]*(?:\\r?\\n[ \\t]*)?')(?:[^'\\\\\\r\\n]|\\\\[^\\r\\n])*'\\S*$"}],"gatePatterns":[{"id":"private-key-block","source":"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----","distributionSource":"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----[ \\t\\r\\n]+(?:[A-Za-z0-9-]+:[^\\r\\n]*[\\r\\n]+)*(?:[A-Za-z0-9+/][ \\t\\r\\n]*){32}","flags":""},{"id":"gitlab-token","source":"\\bglpat-[A-Za-z0-9_-]{20,}","flags":""},{"id":"aws-temporary-key","source":"\\bASIA[A-Z0-9]{16}\\b","flags":""},{"id":"aws-secret-key","source":"aws_?secret_?access_?key[\"']?\\s*[:=]\\s*[\"']?[A-Za-z0-9/+=]{40}(?![A-Za-z0-9/+=])","flags":"i"},{"id":"stripe-key","source":"\\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}","flags":""},{"id":"slack-token","source":"\\b(?:xox[a-z]|xapp)-[A-Za-z0-9-]{8,}","flags":""},{"id":"pypi-token","source":"\\bpypi-[A-Za-z0-9_-]{50,}","flags":""},{"id":"azure-account-key","source":"\\b(?:AccountKey|SharedAccessKey)=[A-Za-z0-9+/]{20,}={0,2}","flags":"i"}],"diagnosticPatterns":[{"id":"basic-bearer","source":"\\b(?:Basic\\s+\\[REDACTED\\]|Bearer\\s+\\S+)","flags":"giu","replacement":"[REDACTED]"},{"id":"private-key-block","source":"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[^\\r\\n]*","flags":"gu","replacement":"[REDACTED]"},{"id":"key-value","source":"(?<![\\w-])((?:[\"']?[\\w-]*(?:password|passwd|pwd|token|secret|api[_-]?key|private[_-]?key|credentials?)[\"']?|[\"']?(?:authorization|cookie)[\"']?)\\s*[:=]\\s*)(?:\"(?:[^\"\\\\\\r\\n]|\\\\.?)*(?:\"|$)|'(?:[^'\\\\\\r\\n]|\\\\.?)*(?:'|$)|[^\\s,;}]+)","flags":"gimu","replacement":"$1[REDACTED]"},{"id":"url","source":"\\b[a-z][a-z0-9+.-]*:\\/\\/[^\\s<>\"'`]+","flags":"giu","parts":[{"source":"(\\/\\/)[^/?#]*@","flags":"u","replacement":"$1[REDACTED]@"},{"source":"[?#].*$","flags":"u","replacement":"?[REDACTED]"}]},{"id":"email","source":"(?<![\\p{L}\\p{N}.!#$%&'*+/=?^_`{|}~-])[\\p{L}\\p{N}.!#$%&'*+/=?^_`{|}~-]+@[\\p{L}\\p{N}.-]+","flags":"giu","replacement":"[REDACTED]"},{"id":"long-run","source":"[A-Za-z0-9_+/.=-]{24,}","flags":"gu","replacement":"[REDACTED]"}],"configSecret":{"id":"config-secret","note":"S6 pre-dispatch gate only (redaction ignores it): the key-value vocabulary narrowed to config-like files and non-placeholder literal values. key-value itself stays gate:false (it matches ordinary code).","files":[".env",".env.*","*.json","*.yaml","*.yml","*.toml","*.ini","*.properties","*.conf","*.cfg","*.xml","docker-compose*","*.config"],"keys":["password","passwd","pwd","secret","token","api[_-]?key","private[_-]?key","access[_-]?key","account[_-]?key","shared[_-]?access[_-]?key","credentials?","connection[_-]?string","authorization","cookie"],"assignmentSource":"(?<![\\w.-])[\"']?([\\w.-]*(?:{keys}))[\"']?[ \\t]*[:=](?:[ \\t]*|\\s*(?=[\"']))(?:\"([^\"\\r\\n]*)\"|'([^'\\r\\n]*)'|(\\$\\{\\{[^}\\r\\n]*\\}\\}(?=(?:[ \\t]+#[^\\r\\n]*)?[ \\t]*(?:\\r\\n|\\r|\\n|$))|\\$\\{[^}\\r\\n]*\\}|<[^>\\r\\n]*>|[^\\s\"',;#}\\]<]+))","elementSource":"<(?:[\\w.-]+:)?([\\w.-]*(?:{keys}))(?:\\s[^<>]*)?>([^<\\r\\n]*)</","flags":"gi","placeholders":["^\\$\\{[A-Za-z_][A-Za-z0-9_]*(?::?\\?[^}]*)?\\}$","^\\$\\(?[A-Za-z_][A-Za-z0-9_]*\\)?$","^%[A-Za-z_][A-Za-z0-9_]*%$","^<[^<>]*>$","^\\{\\{[^'\"{}]*\\}\\}$","^\\$\\{\\{[ \\t]*(?:github|secrets|env|vars|inputs|steps|needs|matrix|runner|job|strategy)\\.[A-Za-z0-9_.\\-]+[ \\t]*\\}\\}$","^\\*+$","^[xX]+$","^(?:changeme|change[_-]?me|change[_-]?it|example|dummy|redacted|placeholder|null|none|nil|true|false|todo|tbd|fixme|secret|password|your[_-][\\w-]*|xxx[\\w-]*|\\.\\.\\.)$"],"minValueLength":6,"envDefaultSource":"^\\$\\{[A-Za-z_][A-Za-z0-9_]*:?[-=](.*)\\}$"}};
 
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export interface NamedKnownSecret { readonly name: string | null; readonly value: string }
 export interface RedactionMatch { readonly kind: string; readonly count: number }
@@ -131,20 +131,31 @@ const patterns = (text: string) => Object.freeze(COMPILED.map(row => ({ kind: ro
 const { assignment, pem } = REDACTION_TABLE;
 const fieldKey = new RegExp('^' + assignment.key + '$', 'i'), literal = new RegExp(assignment.literal, 'i');
 const expression = new RegExp(assignment.expression, 'i'), yamlBlock = new RegExp(assignment.yamlBlock);
-const pemLine = new RegExp(pem.line, 'y'), pemEnd = new RegExp(pem.end, 'y');
+const pemLine = new RegExp(pem.line, 'y');
 const at = (pattern: RegExp, text: string, offset: number) => {
   pattern.lastIndex = offset;
   return pattern.exec(text)?.[0].length ?? 0;
 };
 const inlineBody = /[A-Za-z0-9+/]+=*/y;
-function privateKeyEnd(text: string, end: number) {
+type RecordMode = boolean | 'diagnostic';
+function privateKeyEnd(text: string, start: number, marker: string, mode: RecordMode) {
+  let end = start + marker.length;
+  const close = marker.replace('BEGIN', 'END');
+  // A diff or log may decorate every line differently. Never detach an undecided block in a live preview.
+  const limit = start + pem.lookahead;
+  const offset = text.slice(end, limit).indexOf(close);
+  if (offset >= 0) return end + offset + close.length;
+  if (mode === 'diagnostic' || mode && text.length < limit) return text.length;
+  if (!/^(?:[ \t]*(?:\r?\n|\\[rn])|[A-Za-z0-9+/])/u.test(text.slice(end))) return start;
   end += at(inlineBody, text, end);
   for (;;) {
-    const close = at(pemEnd, text, end);
-    if (close) return end + close;
     const line = at(pemLine, text, end);
     if (!line || end + line === text.length && !text.slice(end).trim() && !text.endsWith('-----', end)) return end;
     end += line;
+    if (end >= limit - close.length) {
+      const next = /^(?:\r?\n|\\r\\n|\\n)[ \t]*/u.exec(text.slice(end));
+      if (next && text.startsWith(close, end + next[0].length)) return end + next[0].length + close.length;
+    }
   }
 }
 const blockLine = /\r?\n([ \t]*)([^\r\n]*)/y;
@@ -175,11 +186,21 @@ function ordinaryAssignment(text: string, value: string, end: number, token: boo
     || value === 'async' && /^[ \t]+\(/u.test(text.slice(end))
     || /^\$\{[\w$.]+\([^{}]*\)\}$/u.test(value) || value === '()';
 }
+function codeAssignment(text: string, index: number, prefix: string, value: string, end: number) {
+  if (!/[ \t]=/u.test(prefix)) return false;
+  if (/^={1,2}$/u.test(value) && /\s/u.test(text[end] ?? '')) return true; // Spaced equality comparison.
+  if (!/=[ \t]/u.test(prefix)) return false;
+  if (/^[a-z_$][\w$]*(?:\??\.[a-z_$][\w$]*)*(?:\??\.?[([])/iu.test(value + (text[end] ?? ''))) return true;
+  const before = text.slice(Math.max(0, index - 256), index);
+  return /\b(?:const|let|var|type)[ \t]+(?:[^;\r\n]*,[ \t]*)?$/u.test(before) && (expression.test(value) || literal.test(value))
+    || /^(?:await|new)$/u.test(value) && /^[ \t]+[\w$.]+\(/u.test(text.slice(end))
+    || /^(?:true|false)$/u.test(value) && /^;[ \t]+\w+\.\w+\(/u.test(text.slice(end));
+}
 function basicPair(value: string) {
   try { return /^[^:\r\n]+:[^\r\n]+$/u.test(atob(value)); } catch { return false; }
 }
 /** Keep raw candidates until the stream can decide whether a partial expression is a credential. */
-export function* recordMatches(text: string, rule: typeof RECORD[number], live = false) {
+export function* recordMatches(text: string, rule: typeof RECORD[number], mode: RecordMode = false) {
   const { row, record, wrapped } = rule;
   let through = 0;
   for (const match of text.matchAll(record)) {
@@ -188,17 +209,20 @@ export function* recordMatches(text: string, rule: typeof RECORD[number], live =
     const start = match.index + prefix, value = match[0].slice(prefix);
     let end = match.index + match[0].length, mask = true;
     if (row.id === 'private-key-block') {
-      // A literal marker in documentation has no body.
-      mask = /^(?:[ \t]*(?:\r?\n|\\[rn])|[A-Za-z0-9+/])/u.test(text.slice(end));
-      if (mask) end = through = privateKeyEnd(text, end);
+      const stop = privateKeyEnd(text, start, value, mode);
+      mask = stop > start;
+      if (mask) end = through = stop;
     } else if (row.id === 'basic-token') mask = basicPair(value);
     else if (row.id === 'password' && yamlBlock.test(value)) {
       end = through = blockEnd(text, start, end);
     } else {
-      if (row.id === 'password' || row.id === 'key-value') {
-        mask = /\n\s*\n/u.test(match[1]!) || !ordinaryAssignment(text, value, end, /^token\b/iu.test(match[0]));
+      if (row.id === 'key-value') mask = !codeAssignment(text, match.index, match[1]!, value, end);
+      else if (row.id === 'password') {
+        // A directory named "token:" between slashes is not a field. Known values still cover the entire path.
+        const directory = text[match.index - 1] === '/' && /^token:\//iu.test(match[0]);
+        mask = !directory && (/\n\s*\n/u.test(match[1]!) || !ordinaryAssignment(text, value, end, /^token\b/iu.test(match[0])));
       }
-      end = recordEnd(text, end, wrapped, value, live);
+      end = recordEnd(text, end, wrapped, value, mode === true);
     }
     if (row.id.startsWith('password-') && text[match.index - 1] === match[1]!.at(-1) && !/["']\s*:/u.test(match[1]!)) mask = false;
     // Translation catalogs use dotted paths ending in the field's name.
@@ -216,45 +240,64 @@ export function hasDistributionAssignment(text: string): boolean {
 const placeholder = /^(?:\s*|example|placeholder|\.\.\.|\$\{[\w.-]+\}|<[^<>\r\n]*>|\{\{\s*[\w.-]+\s*\}\})$/iu;
 const maskField = (key: string, value: string, project: (text: string) => string) =>
   fieldKey.test(key) && !placeholder.test(value) ? REDACTION_TABLE.knownLabel.anonymous : project(value);
-/** Project keys and string values before encoding. JSON delimiters never enter a field's match. */
+function maskPrimitive(key: string, input: number | boolean, project: (text: string) => string) {
+  const raw = String(input), safe = project(raw);
+  if (safe === raw) return typeof input === 'number' && fieldKey.test(key) ? REDACTION_TABLE.knownLabel.anonymous : input;
+  // A record projector quotes a masked top-level JSON number. The enclosing serializer adds its own quotes.
+  return safe.startsWith('"') && safe.endsWith('"') ? JSON.parse(safe) as string : safe;
+}
+/** Project keys and scalar values before encoding. JSON delimiters never enter a field's match. */
 export function redactJsonFields(input: unknown, project: (text: string) => string, key = ''): unknown {
   if (typeof input === 'string') return maskField(key, input, project);
-  if (Array.isArray(input)) return input.map(value => redactJsonFields(value, project));
+  if (typeof input === 'number' || typeof input === 'boolean') return maskPrimitive(key, input, project);
+  if (Array.isArray(input)) return input.map(value => redactJsonFields(value, project, key));
   if (input && typeof input === 'object') return Object.fromEntries(Object.entries(input)
     .map(([name, value]) => [project(name), redactJsonFields(value, project, name)]));
   return input;
 }
 /** A file or tool text may itself be JSON. Keep formatting, escapes and duplicate keys outside changed scalars. */
-export function redactForRecord(text: string, known: KnownSecretSnapshot = EMPTY_KNOWN_SECRETS, live = false): string {
+export function redactForRecord(text: string, known: KnownSecretSnapshot = EMPTY_KNOWN_SECRETS, mode: RecordMode = false): string {
   if (/^\s*[[{"]/u.test(text) && /[\]}"]\s*$/u.test(text)) {
-    try { JSON.parse(text); } catch { return redactPlain(text, known, live); }
+    try { JSON.parse(text); } catch { return redactPlain(text, known, mode); }
     const whole = known.spans(text).find(span => span.start === 0 && span.end === text.length);
     if (whole) return JSON.stringify(whole.label);
+    const arrays: string[] = [];
     let field = '';
-    const project = (part: string) => redactForRecord(part, known, live);
+    const project = (part: string) => redactForRecord(part, known, mode);
     return text.replace(/"(?:[^"\\]|\\.)*"|[{}[\]]|[-+.\w]+/gu, (token: string, offset: number) => {
+      if (token === '[' || token === '{') {
+        arrays.push(token === '[' ? field : '');
+        field = arrays.at(-1)!;
+        return token;
+      }
+      if (token === ']' || token === '}') {
+        arrays.pop();
+        field = arrays.at(-1) ?? '';
+        return token;
+      }
       if (!token.startsWith('"')) {
-        const hide = fieldKey.test(field) && /^[-\d]/u.test(token);
-        field = '';
-        if (hide) return JSON.stringify(REDACTION_TABLE.knownLabel.anonymous);
-        return known.spans(token).length ? JSON.stringify(project(token)) : token;
+        const scalar = JSON.parse(token) as number | boolean | null;
+        const safe = scalar === null ? null : maskPrimitive(field, scalar, project);
+        field = arrays.at(-1) ?? '';
+        if (typeof safe === 'string') return JSON.stringify(safe);
+        return known.spans(token).length ? JSON.stringify(redactPlain(token, known, mode)) : token;
       }
       const value = JSON.parse(token) as string;
       const key = /^\s*:/u.test(text.slice(offset + token.length));
       const safe = key ? project(value) : maskField(field, value, project);
-      field = key ? value : '';
+      field = key ? value : arrays.at(-1) ?? '';
       return safe === value ? token : JSON.stringify(safe);
     });
   }
-  const result = redactPlain(text, known, live);
+  const result = redactPlain(text, known, mode);
   return result !== text && /^\s*-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?\s*$/u.test(text) ? JSON.stringify(result) : result;
 }
 /** Derived record text only: recordSource keeps legacy record coverage (Bearer); counters/standing use source (jwt's is linear, SEC-6/6b F39).
  * Merge original-text coverage before replacing. This snapshot's generated labels retain attribution without
  * exempting any pattern coverage or raw known value, including literal marker lookalikes. */
-function redactPlain(text: string, known: KnownSecretSnapshot, live = false): string {
+function redactPlain(text: string, known: KnownSecretSnapshot, mode: RecordMode = false): string {
   const spans: { start: number; end: number; labels: string[] }[] = known.recordSpans(text).map(match => ({ start: match.start, end: match.end, labels: [match.label] }));
-  for (const rule of RECORD) for (const { start, end, mask, suffix } of recordMatches(text, rule, live)) {
+  for (const rule of RECORD) for (const { start, end, mask, suffix } of recordMatches(text, rule, mode)) {
     if (mask) spans.push({ start, end: end - suffix, labels: [] });
   }
   spans.sort((a, b) => a.start - b.start || b.end - a.end);

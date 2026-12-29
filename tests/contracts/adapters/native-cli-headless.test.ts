@@ -436,7 +436,7 @@ describe.skipIf(process.platform !== 'linux' || !sandbox)('Codex headless turn (
       const refused = await call('redaction'), parsed = body(refused);
       expect(refused).toMatchObject({ kind: 'rejected', evidence: { reason: 'invalid-response', body: { complete: true } } });
       expect(parsed).toMatchObject({ schemaVersion: 5, refusal: 'invalid-output', subtype: event.type === 'turn.failed' ? 'turn.failed' : 'error', errorClass: 'network', egress: { connected: 0, refused: 0 } });
-      expect(parsed.errorText).toBe('network failure [REDACTED] [REDACTED] [REDACTED] [REDACTED] {"refresh_token":[REDACTED]} {"password":[REDACTED]} password=[REDACTED] https://[REDACTED]@example.test/path?[REDACTED] [REDACTED] [REDACTED] [REDACTED] {"api_key":[REDACTED]token":[REDACTED] (cut) next line');
+      expect(parsed.errorText).toBe('network failure [REDACTED] [REDACTED] [REDACTED] [REDACTED] {"refresh_token":[REDACTED]} {"password":[REDACTED]} password=[REDACTED] https://[REDACTED]@example.test/path?[REDACTED] [REDACTED] [REDACTED] [REDACTED] {"api_key":[REDACTED]token":[REDACTED]');
       for (const secret of [knownValue, 'fixtureCredential', 'tiny-token', 'dXNlcjpwYXNz', 'kişi@örnek.test', 'short-refresh', 'short-pass', 'tailsecret', 'halfsecret', 'tailtoken', 'Zml4dHVyZS1rZXktYm9keQ', 'user:pass', 'private-query', 'private-fragment', 'person@example.test', 'abcdefghijklmnopqrstuvwxyz']) expect(parsed.errorText).not.toContain(secret);
       expect(readHeadlessRejection((refused as { evidence: Parameters<typeof readHeadlessRejection>[0] }).evidence)).toMatchObject({ schemaVersion: 5, errorClass: 'network', errorText: parsed.errorText });
       expect(Buffer.byteLength(parsed.errorText)).toBeLessThanOrEqual(1024);

@@ -114,20 +114,31 @@ const patterns = (text: string) => Object.freeze(COMPILED.map(row => ({ kind: ro
 const { assignment, pem } = REDACTION_TABLE;
 const fieldKey = new RegExp('^' + assignment.key + '$', 'i'), literal = new RegExp(assignment.literal, 'i');
 const expression = new RegExp(assignment.expression, 'i'), yamlBlock = new RegExp(assignment.yamlBlock);
-const pemLine = new RegExp(pem.line, 'y'), pemEnd = new RegExp(pem.end, 'y');
+const pemLine = new RegExp(pem.line, 'y');
 const at = (pattern: RegExp, text: string, offset: number) => {
   pattern.lastIndex = offset;
   return pattern.exec(text)?.[0].length ?? 0;
 };
 const inlineBody = /[A-Za-z0-9+/]+=*/y;
-function privateKeyEnd(text: string, end: number) {
+type RecordMode = boolean | 'diagnostic';
+function privateKeyEnd(text: string, start: number, marker: string, mode: RecordMode) {
+  let end = start + marker.length;
+  const close = marker.replace('BEGIN', 'END');
+  // A diff or log may decorate every line differently. Never detach an undecided block in a live preview.
+  const limit = start + pem.lookahead;
+  const offset = text.slice(end, limit).indexOf(close);
+  if (offset >= 0) return end + offset + close.length;
+  if (mode === 'diagnostic' || mode && text.length < limit) return text.length;
+  if (!/^(?:[ \t]*(?:\r?\n|\\[rn])|[A-Za-z0-9+/])/u.test(text.slice(end))) return start;
   end += at(inlineBody, text, end);
   for (;;) {
-    const close = at(pemEnd, text, end);
-    if (close) return end + close;
     const line = at(pemLine, text, end);
     if (!line || end + line === text.length && !text.slice(end).trim() && !text.endsWith('-----', end)) return end;
     end += line;
+    if (end >= limit - close.length) {
+      const next = /^(?:\r?\n|\\r\\n|\\n)[ \t]*/u.exec(text.slice(end));
+      if (next && text.startsWith(close, end + next[0].length)) return end + next[0].length + close.length;
+    }
   }
 }
 const blockLine = /\r?\n([ \t]*)([^\r\n]*)/y;
@@ -158,11 +169,21 @@ function ordinaryAssignment(text: string, value: string, end: number, token: boo
     || value === 'async' && /^[ \t]+\(/u.test(text.slice(end))
     || /^\$\{[\w$.]+\([^{}]*\)\}$/u.test(value) || value === '()';
 }
+function codeAssignment(text: string, index: number, prefix: string, value: string, end: number) {
+  if (!/[ \t]=/u.test(prefix)) return false;
+  if (/^={1,2}$/u.test(value) && /\s/u.test(text[end] ?? '')) return true; // Spaced equality comparison.
+  if (!/=[ \t]/u.test(prefix)) return false;
+  if (/^[a-z_$][\w$]*(?:\??\.[a-z_$][\w$]*)*(?:\??\.?[([])/iu.test(value + (text[end] ?? ''))) return true;
+  const before = text.slice(Math.max(0, index - 256), index);
+  return /\b(?:const|let|var|type)[ \t]+(?:[^;\r\n]*,[ \t]*)?$/u.test(before) && (expression.test(value) || literal.test(value))
+    || /^(?:await|new)$/u.test(value) && /^[ \t]+[\w$.]+\(/u.test(text.slice(end))
+    || /^(?:true|false)$/u.test(value) && /^;[ \t]+\w+\.\w+\(/u.test(text.slice(end));
+}
 function basicPair(value: string) {
   try { return /^[^:\r\n]+:[^\r\n]+$/u.test(atob(value)); } catch { return false; }
 }
 /** Keep raw candidates until the stream can decide whether a partial expression is a credential. */
-export function* recordMatches(text: string, rule: typeof RECORD[number], live = false) {
+export function* recordMatches(text: string, rule: typeof RECORD[number], mode: RecordMode = false) {
   const { row, record, wrapped } = rule;
   let through = 0;
   for (const match of text.matchAll(record)) {
@@ -171,17 +192,20 @@ export function* recordMatches(text: string, rule: typeof RECORD[number], live =
     const start = match.index + prefix, value = match[0].slice(prefix);
     let end = match.index + match[0].length, mask = true;
     if (row.id === 'private-key-block') {
-      // A literal marker in documentation has no body.
-      mask = /^(?:[ \t]*(?:\r?\n|\\[rn])|[A-Za-z0-9+/])/u.test(text.slice(end));
-      if (mask) end = through = privateKeyEnd(text, end);
+      const stop = privateKeyEnd(text, start, value, mode);
+      mask = stop > start;
+      if (mask) end = through = stop;
     } else if (row.id === 'basic-token') mask = basicPair(value);
     else if (row.id === 'password' && yamlBlock.test(value)) {
       end = through = blockEnd(text, start, end);
     } else {
-      if (row.id === 'password' || row.id === 'key-value') {
-        mask = /\n\s*\n/u.test(match[1]!) || !ordinaryAssignment(text, value, end, /^token\b/iu.test(match[0]));
+      if (row.id === 'key-value') mask = !codeAssignment(text, match.index, match[1]!, value, end);
+      else if (row.id === 'password') {
+        // A directory named "token:" between slashes is not a field. Known values still cover the entire path.
+        const directory = text[match.index - 1] === '/' && /^token:\//iu.test(match[0]);
+        mask = !directory && (/\n\s*\n/u.test(match[1]!) || !ordinaryAssignment(text, value, end, /^token\b/iu.test(match[0])));
       }
-      end = recordEnd(text, end, wrapped, value, live);
+      end = recordEnd(text, end, wrapped, value, mode === true);
     }
     if (row.id.startsWith('password-') && text[match.index - 1] === match[1]!.at(-1) && !/["']\s*:/u.test(match[1]!)) mask = false;
     // Translation catalogs use dotted paths ending in the field's name.
@@ -199,45 +223,64 @@ export function hasDistributionAssignment(text: string): boolean {
 const placeholder = /^(?:\s*|example|placeholder|\.\.\.|\$\{[\w.-]+\}|<[^<>\r\n]*>|\{\{\s*[\w.-]+\s*\}\})$/iu;
 const maskField = (key: string, value: string, project: (text: string) => string) =>
   fieldKey.test(key) && !placeholder.test(value) ? REDACTION_TABLE.knownLabel.anonymous : project(value);
-/** Project keys and string values before encoding. JSON delimiters never enter a field's match. */
+function maskPrimitive(key: string, input: number | boolean, project: (text: string) => string) {
+  const raw = String(input), safe = project(raw);
+  if (safe === raw) return typeof input === 'number' && fieldKey.test(key) ? REDACTION_TABLE.knownLabel.anonymous : input;
+  // A record projector quotes a masked top-level JSON number. The enclosing serializer adds its own quotes.
+  return safe.startsWith('"') && safe.endsWith('"') ? JSON.parse(safe) as string : safe;
+}
+/** Project keys and scalar values before encoding. JSON delimiters never enter a field's match. */
 export function redactJsonFields(input: unknown, project: (text: string) => string, key = ''): unknown {
   if (typeof input === 'string') return maskField(key, input, project);
-  if (Array.isArray(input)) return input.map(value => redactJsonFields(value, project));
+  if (typeof input === 'number' || typeof input === 'boolean') return maskPrimitive(key, input, project);
+  if (Array.isArray(input)) return input.map(value => redactJsonFields(value, project, key));
   if (input && typeof input === 'object') return Object.fromEntries(Object.entries(input)
     .map(([name, value]) => [project(name), redactJsonFields(value, project, name)]));
   return input;
 }
 /** A file or tool text may itself be JSON. Keep formatting, escapes and duplicate keys outside changed scalars. */
-export function redactForRecord(text: string, known: KnownSecretSnapshot = EMPTY_KNOWN_SECRETS, live = false): string {
+export function redactForRecord(text: string, known: KnownSecretSnapshot = EMPTY_KNOWN_SECRETS, mode: RecordMode = false): string {
   if (/^\s*[[{"]/u.test(text) && /[\]}"]\s*$/u.test(text)) {
-    try { JSON.parse(text); } catch { return redactPlain(text, known, live); }
+    try { JSON.parse(text); } catch { return redactPlain(text, known, mode); }
     const whole = known.spans(text).find(span => span.start === 0 && span.end === text.length);
     if (whole) return JSON.stringify(whole.label);
+    const arrays: string[] = [];
     let field = '';
-    const project = (part: string) => redactForRecord(part, known, live);
+    const project = (part: string) => redactForRecord(part, known, mode);
     return text.replace(/"(?:[^"\\]|\\.)*"|[{}[\]]|[-+.\w]+/gu, (token: string, offset: number) => {
+      if (token === '[' || token === '{') {
+        arrays.push(token === '[' ? field : '');
+        field = arrays.at(-1)!;
+        return token;
+      }
+      if (token === ']' || token === '}') {
+        arrays.pop();
+        field = arrays.at(-1) ?? '';
+        return token;
+      }
       if (!token.startsWith('"')) {
-        const hide = fieldKey.test(field) && /^[-\d]/u.test(token);
-        field = '';
-        if (hide) return JSON.stringify(REDACTION_TABLE.knownLabel.anonymous);
-        return known.spans(token).length ? JSON.stringify(project(token)) : token;
+        const scalar = JSON.parse(token) as number | boolean | null;
+        const safe = scalar === null ? null : maskPrimitive(field, scalar, project);
+        field = arrays.at(-1) ?? '';
+        if (typeof safe === 'string') return JSON.stringify(safe);
+        return known.spans(token).length ? JSON.stringify(redactPlain(token, known, mode)) : token;
       }
       const value = JSON.parse(token) as string;
       const key = /^\s*:/u.test(text.slice(offset + token.length));
       const safe = key ? project(value) : maskField(field, value, project);
-      field = key ? value : '';
+      field = key ? value : arrays.at(-1) ?? '';
       return safe === value ? token : JSON.stringify(safe);
     });
   }
-  const result = redactPlain(text, known, live);
+  const result = redactPlain(text, known, mode);
   return result !== text && /^\s*-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?\s*$/u.test(text) ? JSON.stringify(result) : result;
 }
 /** Derived record text only: recordSource keeps legacy record coverage (Bearer); counters/standing use source (jwt's is linear, SEC-6/6b F39).
  * Merge original-text coverage before replacing. This snapshot's generated labels retain attribution without
  * exempting any pattern coverage or raw known value, including literal marker lookalikes. */
-function redactPlain(text: string, known: KnownSecretSnapshot, live = false): string {
+function redactPlain(text: string, known: KnownSecretSnapshot, mode: RecordMode = false): string {
   const spans: { start: number; end: number; labels: string[] }[] = known.recordSpans(text).map(match => ({ start: match.start, end: match.end, labels: [match.label] }));
-  for (const rule of RECORD) for (const { start, end, mask, suffix } of recordMatches(text, rule, live)) {
+  for (const rule of RECORD) for (const { start, end, mask, suffix } of recordMatches(text, rule, mode)) {
     if (mask) spans.push({ start, end: end - suffix, labels: [] });
   }
   spans.sort((a, b) => a.start - b.start || b.end - a.end);
