@@ -241,7 +241,7 @@ export async function executeConfiguredTask(projectRoot: string, input: AttemptI
                 ...(options.nativeResourceServiceUnit ? { userServiceUnit: options.nativeResourceServiceUnit } : {}) } } : {}),
               ...(dependencyContext ? { dependencyContext } : {}), language, knownSecrets: known,
               toolContext: { ...(readOnlyMounts ? { readOnlyMounts } : {}), ...(sealedNodeModules ? { sealedNodeModules } : {}), ...(start.inputs.length ? { inputs: start.inputs } : {}), ...(start.handoffInputs.length ? { handoffInputs: start.handoffInputs } : {}) },
-              fence: () => nativeCliWorkerFence(store, identity, consumed),
+              fence: started => nativeCliWorkerFence(store, identity, consumed, started),
               cancelRequested: async () => !!(await store.loadBoundDispatch(identity))?.cancellation
             }, signal);
             if (prepared.state !== 'ready') { await release(); return { reason: prepared.reason }; }
@@ -285,7 +285,7 @@ export async function executeConfiguredTask(projectRoot: string, input: AttemptI
               identity, principal, connection: profile.siwcWorker!, model: relayed.model!.modelId, imageId: docker.options.imageId,
               codexVersion: relayed.preflight!.cliVersion, turn: { ...siwcWorkerTurn(profile.argv, relayed.promptDelivery!, start.dependencyContext, relayed.finalReport ? language : undefined), finalReport: !!relayed.finalReport },
               deadlineMs: profile.options.deadlineMs, directory: workspaceRoot, policyRevision: document.revision, audit,
-              fence: async () => { const current = await store.loadRun(identity.scopeId, identity.runId); return current?.state.kind === 'running' && !current.cancelRequested; }
+              fence: () => nativeCliWorkerFence(store, identity, consumed, true)
             }) : undefined;
             const dockerOptions = docker && {
               ...docker.options, executable: executable!, workspaceRoot, uid: os.uid, gid: os.gid,

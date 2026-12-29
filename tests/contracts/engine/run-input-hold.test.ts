@@ -22,7 +22,7 @@ const graph = { schemaVersion: 2, revision: 1, tasks: ['task', 'other'].map(id =
   criterionDefinitions: [{ id: 'ok', version: 1, description: 'ok', evaluator: { id: 'test', version: 1 }, parameters: {} }] };
 const report = { schemaVersion: 1, kind: 'native-worker-report', status: 'reported', report: { schemaVersion: 1, summary: 'Input required', changedFiles: [], checks: [], openIssues: [],
   exit: { schemaVersion: 1, kind: 'needs-input', question: 'Which region should I use?' } } };
-async function fixture(docker = false) {
+async function fixture(docker = false, automatic = false) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'deckent-input-hold-'))); roots.push(root);
   const artifactRoot = join(root, 'artifacts'); await mkdir(artifactRoot);
   const path = join(root, 'ledger.db'); let now = 10, allowed = true, principal = human, nextId = 0;
@@ -56,7 +56,7 @@ async function fixture(docker = false) {
   };
   const evaluator = { evaluate: vi.fn(async () => 'pass' as 'pass' | 'fail' | 'unknown') };
   const evaluation = new TaskEvaluationApplication(store, verifier, authorization, evaluator, artifacts, { maxEvidenceItems: 2, maxTotalBytes: 8192 },
-    { now: () => now, timeoutMs: 1000 }, { async decide() { return 'fail'; } });
+    { now: () => now, timeoutMs: 1000, automatic }, { async decide() { return 'fail'; } });
   const reservation = new RunReservationApplication(store, verifier, runPolicy, { async authorize() {} }, { now: () => now, attemptId: () => `new-${++nextId}` });
   const read = async () => (await store.loadRun('s', 'r'))!;
   const command = async (action: RunLifecycleCommand['action'], extra: object = {}) => ({ schemaVersion: 1, scopeId: 's', runId: 'r', commandId: action,
@@ -66,15 +66,20 @@ async function fixture(docker = false) {
     await store.reserveRunTasks({ scopeId: 's', runId: 'r', commandId: `reserve-${attemptId}`, actor, expectedRevision: run.revision, now, identities: [identity] });
     return identity;
   };
-  const exit = async (identity: AttemptIdentity, stdout = JSON.stringify(report), exitCode = 0, completeness = 'complete') => {
+  const start = async (identity: AttemptIdentity) => {
     const claim = { owner: 'worker', request: { protocolVersion: 1 as const, identity, workspace: '/fixture/workspace', argv: ['fixture-command'] } };
     await store.claimDispatch(docker ? { ...claim, profile: await simulatedDocker(root).supervisor.captureProfile() } : dispatchAdmission(claim)); await grantTestLaunch(store, claim);
+    return claim;
+  };
+  const finish = async (claim: Awaited<ReturnType<typeof start>>, stdout: string, exitCode = 0, completeness = 'complete') => {
+    const { identity } = claim.request;
     const output = await artifacts.put('s', Buffer.from(JSON.stringify({ schemaVersion: 1, identity, completeness, stdout, stderr: '' })));
     await store.retainDispatchOutput(claim, output); await store.finishDispatch(claim, { handle: identity.attemptId, exitCode, interrupted: false });
     return { schemaVersion: 1, commandId: `evaluate-${identity.attemptId}`, identity, expectedRevision: (await read()).revision };
   };
+  const exit = async (identity: AttemptIdentity, stdout = JSON.stringify(report), exitCode = 0, completeness = 'complete') => finish(await start(identity), stdout, exitCode, completeness);
   const auditCount = () => { const db = new DatabaseSync(path, { readOnly: true }); try { return Number(db.prepare('SELECT COUNT(*) AS n FROM audit_events').get()!.n); } finally { db.close(); } };
-  return { root, store, path, read, command, reserve, exit, evaluation, evaluator, lifecycle, reservation, artifacts, verifier, attemptPolicy, auditCount,
+  return { root, store, path, read, command, reserve, start, finish, exit, evaluation, evaluator, lifecycle, reservation, artifacts, verifier, attemptPolicy, auditCount,
     time(value: number) { now = value; }, deny() { allowed = false; }, allow() { allowed = true; }, agent() { principal = { ...human, assurance: 'workload-verified' }; }, person() { principal = human; } };
 }
 
@@ -105,6 +110,7 @@ it('parks a typed input exit, never auto-retries or accepts it, then delivers th
 
 it('holds new attempts with a reason, preserves existing execution/evaluation, and resumes under audited replay', async () => {
   const f = await fixture(), identity = await f.reserve('task');
+  const claim = await f.start(identity);
   const hold = await f.command('hold', { holdReason: 'Wait for the release window' }), held = await f.lifecycle.execute(hold);
   expect(held.snapshot.progress[0]!.phase).toBe('active');
   await expect(f.store.reserveRunTasks({ scopeId: 's', runId: 'r', commandId: 'blocked', expectedRevision: held.snapshot.revision, now: 11, actor,
@@ -112,7 +118,7 @@ it('holds new attempts with a reason, preserves existing execution/evaluation, a
   expect(await f.lifecycle.execute(hold)).toEqual(held); expect(f.auditCount()).toBe(1);
   const lookup = { actor, after: null, limit: 4 };
   expect((await f.store.listRunProgression(lookup)).items).toEqual([{ scopeId: 's', runId: 'r' }]);
-  const evaluated = await f.evaluation.execute(await f.exit(identity, 'ordinary output'));
+  const evaluated = await f.evaluation.execute(await f.finish(claim, 'ordinary output'));
   expect(evaluated.snapshot.progress[0]!.phase).toBe('accepted'); expect(evaluated.snapshot.state).toMatchObject({ reason: 'operator-hold', note: 'Wait for the release window' });
   expect((await f.store.listRunProgression(lookup)).items).toEqual([]);
   const resume = await f.command('resume'), resumed = await f.lifecycle.execute(resume);
@@ -151,13 +157,58 @@ it('policy-authorized workload hold cannot resume without the decision cell, nor
 });
 
 it('the progression turn drains a held task without taking a new reservation', async () => {
-  const f = await fixture(), identity = await f.reserve('task'); await f.lifecycle.execute(await f.command('hold', { holdReason: 'Pause new work' }));
-  const reserve = vi.fn(), execute = vi.fn(async () => { await f.exit(identity, 'ordinary output'); });
+  const f = await fixture(), identity = await f.reserve('task');
+  const reserve = vi.fn(), execute = vi.fn(async () => {
+    const claim = await f.start(identity);
+    await f.lifecycle.execute(await f.command('hold', { holdReason: 'Pause new work' }));
+    await f.finish(claim, 'ordinary output');
+  });
   const turn = new RunProgressionTurn({ read: f.read, reserve, execute, async evaluationRecorded() { return false; },
-    async evaluate(command) { await f.evaluation.execute(command); return 'recorded'; } }, 2, { commandId: () => 'turn-eval' });
+    async evaluate(command) { await f.evaluation.execute(command); return 'recorded'; } }, 1, { commandId: () => 'turn-eval' });
   const result = await turn.advance({ schemaVersion: 1, scopeId: 's', runId: 'r' }, new AbortController().signal);
   expect(result.attempted).toBe(1); expect(execute).toHaveBeenCalledTimes(1); expect(reserve).not.toHaveBeenCalled();
   expect(result.run.tasks[0]!.phase).toBe('accepted'); expect(result.run.state).toMatchObject({ reason: 'operator-hold' });
+});
+
+it('a hold between reservation and dispatch blocks the turn and direct start until resume', async () => {
+  const f = await fixture(), identity = await f.reserve('task');
+  await f.lifecycle.execute(await f.command('hold', { holdReason: 'Not started yet' }));
+  const execute = vi.fn(), reserve = vi.fn();
+  const turn = new RunProgressionTurn({ read: f.read, reserve, execute, evaluate: vi.fn(), evaluationRecorded: vi.fn() }, 2, { commandId: () => 'unused' });
+  await turn.advance({ schemaVersion: 1, scopeId: 's', runId: 'r' }, new AbortController().signal);
+  expect.soft(execute).not.toHaveBeenCalled(); expect(reserve).not.toHaveBeenCalled();
+  await expect(prepareTaskStart(identity, f.store, f.artifacts, f.verifier, f.attemptPolicy, { artifacts: { maxInputs: 4, maxBytes: 8192 } }))
+    .rejects.toMatchObject({ code: 'RUN_STORE_CONFLICT' });
+  await expect(f.start(identity)).rejects.toMatchObject({ code: 'DISPATCH_NOT_ADMITTED' });
+  expect(await f.store.loadBoundDispatch(identity)).toBeNull();
+  await f.lifecycle.execute(await f.command('resume'));
+  expect((await f.evaluation.execute(await f.exit(identity, 'done'))).snapshot.progress[0]!.phase).toBe('accepted');
+});
+
+it('a hold winning the launch race grants nothing, cancellation still settles the pending claim', async () => {
+  const f = await fixture(), identity = await f.reserve('task');
+  const claim = { owner: 'worker', request: { protocolVersion: 1 as const, identity, workspace: '/fixture/workspace', argv: ['fixture-command'] } };
+  await f.store.claimDispatch(dispatchAdmission(claim));
+  await f.lifecycle.execute(await f.command('hold', { holdReason: 'Before grant' }));
+  await expect(grantTestLaunch(f.store, claim)).rejects.toMatchObject({ code: 'DISPATCH_NOT_ADMITTED' });
+  expect((await f.store.loadBoundDispatch(identity))!.launch).toBe('pending');
+  await f.store.requestDispatchCancellation(claim.request, human);
+  expect((await grantTestLaunch(f.store, claim)).kind).toBe('prevented');
+});
+
+it('an expired hold drains an already recorded exit without starting the pending task', async () => {
+  const f = await fixture(false, true), claim = await f.start(await f.reserve('task'));
+  await f.lifecycle.execute(await f.command('hold', { holdReason: 'Wait' }));
+  const command = await f.finish(claim, 'done');
+  await expect(f.evaluation.execute(command)).rejects.toMatchObject({ code: 'RUN_PARKED' });
+  expect(f.evaluator.evaluate).not.toHaveBeenCalled();
+  f.time(1010);
+  const query = { schemaVersion: 1, scopeId: 's', runId: 'r' };
+  await f.lifecycle.advance(query);
+  await f.evaluation.execute({ ...command, expectedRevision: (await f.read()).revision });
+  await f.lifecycle.advance(query);
+  expect((await f.read()).progress.map(task => task.phase)).toEqual(['accepted', 'cancelled']);
+  expect((await f.read()).state).toMatchObject({ kind: 'terminal', outcome: 'incomplete', reason: 'park-timeout' });
 });
 
 it('expiry and operator close preserve live custody, and a needs-input answer cannot reset its deadline', async () => {
@@ -242,6 +293,20 @@ function simulatedDocker(workspaceRoot: string, handoffInputs: readonly { target
     deadlineMs: 10000, controlTimeoutMs: 10000, outputBytes: 65536, handoffInputs }, runner);
   return { supervisor, calls };
 }
+
+it.skipIf(process.platform === 'win32')('a hold after Docker create retains the container identity but prevents start', async () => {
+  const f = await fixture(true), identity = await f.reserve('task'), workspace = join(f.root, 'checkout');
+  await mkdir(workspace);
+  const daemon = simulatedDocker(f.root), retain = f.store.retainDispatchContainer.bind(f.store);
+  vi.spyOn(f.store, 'retainDispatchContainer').mockImplementationOnce(async (...args) => {
+    await f.lifecycle.execute(await f.command('hold', { holdReason: 'Before start' }));
+    return retain(...args);
+  });
+  const app = new DispatchApplication(f.store, daemon.supervisor, f.verifier, f.attemptPolicy, 'worker', f.artifacts);
+  await expect(app.execute({ protocolVersion: 1, identity, workspace, argv: ['fixture-command'] })).rejects.toMatchObject({ code: 'DISPATCH_FENCED' });
+  expect(daemon.calls.some(args => args.includes('start'))).toBe(false);
+  expect((await f.store.loadBoundDispatch(identity))?.containerId).toBe('c'.repeat(64));
+});
 
 // The controlled daemon models a POSIX Docker host (unix socket, POSIX executable and mount paths); native Windows Docker is not exercised.
 it.skipIf(process.platform === 'win32')('[requires POSIX Docker daemon fixture] needs-input → audited answer → generation 2 dispatches with the exact read-only answer mount and reaches acceptance (controlled Docker daemon)', async () => {

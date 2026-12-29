@@ -22,8 +22,8 @@ export interface NativeCliWorkerRuntime {
 }
 export function createConfiguredNativeCliWorkerPorts(root: string, scopeId: string, store: Pick<SqliteAttemptStore, 'loadRun' | 'loadRunResourceCapacity' | 'loadBoundDispatch' | 'load' | 'loadRunReceipt'>,
   options: ConfigLoadOptions, runtime: NativeCliWorkerRuntime): NativeCliWorkerPorts {
-  const recheck: NativeCliWorkerPorts['recheck'] = async (request, binding, signal) => {
-    if (signal.aborted || request.identity.scopeId !== scopeId || !await nativeCliWorkerFence(store, request.identity)) throw ErrorRegistry.createError('DISPATCH_FENCED');
+  const recheck: NativeCliWorkerPorts['recheck'] = async (request, binding, signal, started) => {
+    if (signal.aborted || request.identity.scopeId !== scopeId || !await nativeCliWorkerFence(store, request.identity, undefined, started)) throw ErrorRegistry.createError('DISPATCH_FENCED');
     await recheckNativeWorkerUse(root, scopeId, binding, options);
   };
   const readinessPoint: NonNullable<NativeCliWorkerPorts['readinessPoint']> = async binding => {

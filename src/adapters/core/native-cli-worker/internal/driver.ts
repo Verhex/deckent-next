@@ -126,7 +126,7 @@ export function createNativeCliWorkerDriver(input: Parameters<NativeCliWorkerPor
         if (stop) { lineStopped = true; return 'stop' as const; }
         if (claude?.observedFacts?.().terminal) observe();
         observer.observe(Buffer.from(raw + '\n'));
-      }, input.onSpawn ? { spawned: input.onSpawn } : {})).finally(() => { reads?.close(); observe(); });
+      }, input.onSpawn ? { spawned: input.onSpawn } : {}, input.beforeSpawn ? { beforeSpawn: input.beforeSpawn } : {})).finally(() => { reads?.close(); observe(); });
       ended = true; gate.stop(); observer.flush(); gateway(); input.onEvents?.(flushUnmapped(state).map(event => ({ ...event, sequence: ++sequence })) as import('#domain/index.js').WorkerEvent[]);
       const finished = claude?.finish(evidence), result = turn?.end({ exited: evidence.reason === 'exit', exitCode: evidence.exitCode }, evidence.egress);
       if (unanswered && !gate.refused() && !lineStopped) return { termination: evidence.cleanupError ? 'unverified' : 'confirmed', status: 'cancelled', text: '',

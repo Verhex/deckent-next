@@ -218,6 +218,54 @@ it('K12: a lost fence or revoked lease between preparation and spawn never invok
   expect((await changed.supervisor.execute(request)).result).not.toMatchObject({ reasonCode: 'NATIVE_AGENT_CAPABILITY_UNSEALED' });
   expect(changed.run).toHaveBeenCalled(); await changed.supervisor.close();
 });
+it('a hold during realm preparation refuses the final spawn and gives back unused capacity', async () => {
+  const f = fixture();
+  f.ports.driver = async input => ({ tools: input.tools, close: async () => {}, async run(bridge, signal) {
+    f.fence.mockResolvedValue(false);
+    await input.beforeSpawn!();
+    return f.run(bridge, signal);
+  } });
+  const { supervisor } = await prepared(f);
+  await supervisor.execute(request);
+  await supervisor.close();
+  expect(f.run).not.toHaveBeenCalled();
+  expect(f.release).toHaveBeenCalledOnce();
+});
+it('only the started, still-bound worker survives an operator hold and cancellation stops its next call', async () => {
+  const f = fixture(), { identity } = request, now = Date.now();
+  const held = { kind: 'parked' as const, reason: 'operator-hold' as const, since: now, deadline: now + 60000, note: 'wait' };
+  const bindings = [{ identity, observedRevision: null, observedKind: null }];
+  const dispatch = { launch: 'granted', owner: 'worker', request } as const;
+  const reader: NativeCliWorkerFenceReader = { loadRun: async () => ({ state: { kind: 'running' }, bindings, cancelRequested: false }),
+    load: async () => ({ identity, cancelRequested: false }), loadBoundDispatch: async () => dispatch as never, loadRunReceipt: async () => null };
+  const fence = (started: boolean) => nativeCliWorkerFence(reader, identity, undefined, started);
+  const hold = () => { reader.loadRun = async () => ({ state: held, bindings, cancelRequested: false }); };
+  f.ports.driver = async input => ({ tools: input.tools, close: async () => {}, async run() {
+    hold();
+    const propose = (id: string) => input.tools.propose({ id, name: 'read_file', argumentsJson: '{}' },
+      { kind: 'claude-tool-use', toolUseId: id, deckentCallId: id }, new AbortController().signal);
+    await propose('continued');
+    reader.load = async () => ({ identity, cancelRequested: true });
+    await expect(propose('cancelled')).rejects.toThrow('SUPERVISOR_CANCELLED');
+    return { termination: 'confirmed', status: 'completed', text: 'cancelled' };
+  } });
+  const active = await prepared(f, undefined, { fence });
+  const late = await prepared(fixture(), undefined, { fence });
+  expect(await active.supervisor.execute(request)).toMatchObject({ result: { kind: 'exited', exitCode: 1 }, interrupted: true });
+  expect(f.tools.propose).toHaveBeenCalledOnce(); expect(f.tools.revoke).toHaveBeenCalledOnce();
+  reader.load = async () => ({ identity, cancelRequested: false });
+  await late.supervisor.execute(request); expect(late.run).not.toHaveBeenCalled();
+  await late.supervisor.close(); await active.supervisor.release(request);
+  expect(await fence(true)).toBe(true);
+  reader.loadRunReceipt = async () => ({ fenced: true }); expect(await fence(true)).toBe(false);
+  reader.loadRunReceipt = async () => null;
+  reader.loadRun = async () => ({ state: { ...held, holdSource: 'auditor' }, bindings, cancelRequested: false });
+  expect(await fence(true)).toBe(false);
+  reader.loadRun = async () => ({ state: { ...held, deadline: now }, bindings, cancelRequested: false });
+  expect(await fence(true)).toBe(false);
+  hold(); reader.loadBoundDispatch = async () => null; expect(await fence(true)).toBe(false);
+});
+
 it('K12: each tool admission rechecks the fence and lease; a later denial is never converted to another command', async () => {
   const f = fixture(), call = { id: 'original-call', name: 'read_file', argumentsJson: '{"path":"note.txt"}' };
   f.ports.driver = vi.fn(async input => ({ tools: input.tools, close: async () => {}, async run() {
@@ -243,15 +291,20 @@ it('K12: each tool admission rechecks the fence and lease; a later denial is nev
     load: async () => ({ identity: next.identity, cancelRequested: false }), loadRunReceipt: async () => null,
     loadBoundDispatch: async () => ({ launch: 'granted', owner: 'worker', request: next } as never),
   };
-  restarted.fence.mockImplementation(() => nativeCliWorkerFence(reader, next.identity, receipt));
+  const restartFence = (started: boolean) => nativeCliWorkerFence(reader, next.identity, receipt, started);
   restarted.ports.driver = async input => ({ tools: input.tools, close: async () => {}, async run() {
     const propose = (id: string) => input.tools.propose({ ...call, id }, { kind: 'claude-tool-use', toolUseId: id, deckentCallId: id }, new AbortController().signal);
     await propose('after-expiry');
+    const held = { kind: 'parked' as const, reason: 'operator-hold' as const, note: 'hold', since: 20, deadline: Date.now() + 60000 };
+    reader.loadRun = async () => ({ state: held, bindings, cancelRequested: false });
+    expect(await restartFence(true)).toBe(true);
+    reader.loadRun = async () => ({ state: held, bindings: [{ ...bindings[0]!, restartReceipt: undefined }], cancelRequested: false });
+    expect(await restartFence(true)).toBe(false);
     reader.loadRun = async () => ({ state: { kind: 'parked', reason: 'operator-hold', note: 'hold', since: 20, deadline: 100 }, bindings, cancelRequested: false });
     await expect(propose('after-park')).rejects.toThrow('SUPERVISOR_CANCELLED');
     return { termination: 'confirmed', status: 'completed', text: JSON.stringify(report) };
   } });
-  const live = await prepared(restarted, undefined, { request: next });
+  const live = await prepared(restarted, undefined, { request: next, fence: restartFence });
   expect(await live.supervisor.execute(next)).toMatchObject({ result: { kind: 'exited', exitCode: 1 }, interrupted: true });
   expect(restarted.tools.propose).toHaveBeenCalledOnce();
   expect(restarted.tools.revoke).toHaveBeenCalledOnce();

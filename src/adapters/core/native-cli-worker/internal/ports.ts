@@ -40,7 +40,7 @@ export interface NativeCliWorkerPorts {
     acquire(request: SandboxRequest, binding: NativeCliWorkerBinding, execution: NativeAgentExecution): Promise<null | {
     finish(verdict: import('#capabilities/index.js').NativeWorkerEvidenceVerdict): Promise<void>; abandon(): Promise<void> }> };
   /** K5b: principal, installation/company, delegation, activation, lease, profile revision; on every spawn and tool admission. */
-  recheck(request: SandboxRequest, binding: NativeCliWorkerBinding, signal: AbortSignal): Promise<void>;
+  recheck(request: SandboxRequest, binding: NativeCliWorkerBinding, signal: AbortSignal, started?: boolean): Promise<void>;
   /** K6b owns installation-wide durable custody. A busy login is waiting, never more parallel processes. */
   capacity: { acquire(request: SandboxRequest, binding: NativeCliWorkerBinding, signal: AbortSignal): Promise<
     Readonly<{ state: 'waiting' }> | Readonly<{ state: 'acquired'; releaseLogin?: (() => Promise<void>) & { markTerminationUnconfirmed?(): Promise<void> }; release(): Promise<void> }>> };
@@ -52,7 +52,7 @@ export interface NativeCliWorkerPorts {
   /** Shared K2/K3 transport composition. Deliberately receives no workspace, Docker socket or task argv. */
   driver(input: Readonly<{ binding: NativeCliWorkerBinding; tools: ToolSessionPort; model: string; system: string; user: string;
     deadlineMs: number; outputBytes: number; execution: NativeAgentExecution; effort?: WorkerEffort; maxTurns?: number;
-    onInactivity?: () => void; onEvents?: (events: readonly WorkerEvent[]) => void; /** 246a: the realm launcher's pid right after spawn. */ onSpawn?: (pid: number) => void;
+    onInactivity?: () => void; onEvents?: (events: readonly WorkerEvent[]) => void; /** 246a: the realm launcher's pid right after spawn. */ onSpawn?: (pid: number) => void; beforeSpawn?: () => Promise<void>;
     measurement?: ProcessMeasurement }>, signal: AbortSignal): Promise<NativeCliWorkerDriver>;
   readonly bridgeLimits: NativeToolBridgeLimits;
 }

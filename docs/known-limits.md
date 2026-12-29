@@ -1349,7 +1349,8 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   stopped there.
 - **A held Run keeps its pool slot until you resume.** When a hold is laid over another park (progression failed, environment not
   ready, quota exhausted and the others), progression stops and the active or unresolved task keeps its pool slot until `deckent run
-  resume`; holds that only stop new reservations keep the slots of tasks that are already running, by design. `/runs`, the `/run`
+  resume`. An operator hold blocks new attempts, including reserved attempts that have yet to start. A running worker keeps its slot
+  and can finish. Deckent retains its output and any patch. Automatic evaluation continues when you resume. `/runs`, the `/run`
   picker and `deckent run list` show the park reason and, for a hold laid over another park, "also held by an operator". A probe
   stopped by its own deadline gives no answer: the Run is held with `EXECUTION_ENVIRONMENT_TIMED_OUT` (not parked as an installation
   defect, never retried automatically) and `deckent run resume` probes again; until then its slot stays held, and the lists show this

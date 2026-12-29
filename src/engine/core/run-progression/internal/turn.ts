@@ -1,4 +1,4 @@
-import { persistedInteger, parseRun, RUN_PARKS, type AttemptIdentity, type RunSnapshot } from '#domain/index.js';
+import { readRunHold, persistedInteger, parseRun, RUN_PARKS, type AttemptIdentity, type RunSnapshot } from '#domain/index.js';
 import { runQuerySchema, projectRunView, RunStoreError, type RunQuery, type RunReservationCommand } from '#engine/core/runs/index.js';
 import type { TaskEvaluationCommand } from '#engine/core/task-evaluation/index.js';
 
@@ -80,6 +80,7 @@ export class RunProgressionTurn {
     let failure: { error: unknown } | undefined;
     const throwIfFailed = () => { if (failure) throw failure.error; };
     const startReserved = async (run: RunSnapshot) => {
+      if (readRunHold(run.state)) return;
       for (const binding of run.bindings) {
         if (failure || signal.aborted || running.size >= this.concurrency) break;
         const identity = binding.identity;

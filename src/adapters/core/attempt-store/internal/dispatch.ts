@@ -3,7 +3,7 @@ import { grantDispatchLaunch } from './launch.js';
 import { SqliteRunDispatch } from './run-dispatch.js';
 import { artifactReceiptSchema, type ArtifactReceipt } from '#capabilities/index.js';
 import type { DatabaseSync } from 'node:sqlite';
-import { verifiedPrincipalSchema, type VerifiedPrincipal, attemptSnapshotSchema, sameAttemptIdentity, type LostDispatchAction, attemptResourceReceiptSchema } from '#domain/index.js';
+import { readRunHold, verifiedPrincipalSchema, type VerifiedPrincipal, attemptSnapshotSchema, sameAttemptIdentity, type LostDispatchAction, attemptResourceReceiptSchema } from '#domain/index.js';
 import { dispatchInventoryQuerySchema, type DispatchInventoryQuery, dispatchClaimSchema, dispatchAdmissionSchema, dispatchTerminalSchema, dispatchRecordSchema, DispatchError,
   projectDispatchTerminal, projectDispatchCancellation, mergeDispatchTerminal, sandboxRequestSchema, sameSandboxRequest, type DispatchClaim, type DispatchAdmission, type SupervisorProfileValidator, type LaunchRequest, type DispatchTerminal, type DispatchRecord, type DispatchStore } from '#engine/index.js';
 import { sqliteFailure, ledgerTransaction, writeAttemptResourceReceipt } from '#adapters/core/sqlite-ledger/index.js';
@@ -89,7 +89,12 @@ export class SqliteDispatchJournal {
       return same('containerId') && same('worker') ? existing : this.write(parsed.data);
     });
   }
-  async retainDispatchContainer(claim: DispatchClaim, containerId: string) { return this.retainLaunch(claim, { containerId }); }
+  async retainDispatchContainer(claim: DispatchClaim, containerId: string) {
+    const recorded = this.retainLaunch(claim, { containerId });
+    // Keep the created id for cleanup even if a hold won during Docker create.
+    if (readRunHold(readRunBoundDispatch(this.db, claim.request.identity).run.state)) throw new DispatchError('DISPATCH_FENCED');
+    return recorded;
+  }
   async retainDispatchWorker(claim: DispatchClaim, worker: NonNullable<DispatchRecord['worker']>) { return this.retainLaunch(claim, { worker }); }
   /** Output (any time) and patch (after the terminal) receipts, each retained once for the dispatch's scope; a different receipt conflicts. */
   private retainArtifact(input: DispatchClaim, value: ArtifactReceipt, kind: 'output' | 'patch') {

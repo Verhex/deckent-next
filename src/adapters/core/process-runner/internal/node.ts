@@ -10,7 +10,7 @@ const JOIN_GROUP = 'if printf "%s\\n" "$$" 2>/dev/null >&4; then printf 1 >&5; f
  * `ended` runs once when stdout has ended (in the sandbox: the tree exited) and its last (partial) line was consumed; unsandboxed, that can be while the process itself still runs. */
 export type ProcessLineConsumer = ((line: string, signal?: AbortSignal) => 'stop' | void | Promise<'stop' | void>) & { readonly ended?: () => void;
   /** 246a: the spawned process (the group leader: the realm's launcher) right after spawn; the worker's incarnation is recorded from it. */
-  readonly spawned?: (pid: number) => void };
+  readonly spawned?: (pid: number) => void; readonly beforeSpawn?: () => Promise<void> };
 /** Linux comparison profile: explicit environment, closed (v1) or bounded (v2) stdin, owned process group, raw bounded output.
  * This reports the command process, never the Docker container or a Task's success.
  */
@@ -28,6 +28,10 @@ async function runNodeProcessInner(input: ProcessCommand, signal?: AbortSignal, 
   if (signal?.aborted) return validateProcessEvidence(command, evidence({ reason: 'cancelled' }));
   const realmLaunch = bindFd !== undefined && command.args[0] === '-c' && command.args[1] === REALM_TRAP + REALM_EXEC;
   const groupFd = realmLaunch ? await measurement?.prepare().catch(() => null) ?? null : null;
+  if (!signal?.aborted && onLine?.beforeSpawn) {
+    try { await onLine.beforeSpawn(); }
+    catch (error) { await measurement?.finish(); throw error; }
+  }
   if (signal?.aborted) {
     await measurement?.finish();
     return validateProcessEvidence(command, evidence({ reason: 'cancelled' }));
