@@ -6,7 +6,7 @@ import { Box, render, Text, useInput } from 'ink';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { resolveWorklinePalette, WorklinePaletteProvider } from '#surfaces/core/terminal-kit-ink/index.js';
 import { cells, plainText, resolveRenderGlyphs, span, HumanTextContext, RenderGlyphsContext } from '#surfaces/core/terminal-render-ink/index.js';
-import { createWindowDrawing, DecisionArmContext, WindowDrawingContext, CardCopyContext, DECISION_ARM_DEFAULT, DECISION_REPEAT_MS, DecisionArmLabelsContext, QuestionRows, questionGuard, cardCopyText, Window, WindowStackProvider, WINDOW_PRIORITY, layoutWindowLines, scrollBy, topWindowLayer, useFocusOwner, type WindowLine } from '#surfaces/core/terminal-window/index.js';
+import { createWindowDrawing, DecisionArmContext, WindowDrawingContext, CardCopyContext, DECISION_ARM_DEFAULT, DECISION_CARRIED_MS, DECISION_REPEAT_MS, DecisionArmLabelsContext, QuestionRows, questionGuard, cardCopyText, Window, WindowStackProvider, WINDOW_PRIORITY, layoutWindowLines, scrollBy, topWindowLayer, useFocusOwner, type WindowLine } from '#surfaces/core/terminal-window/index.js';
 
 import { ArrowPicker, ListPicker } from '#surfaces/core/terminal-picker/index.js';
 import { clipboardRequest } from '#surfaces/core/terminal-host/index.js';
@@ -177,7 +177,7 @@ describe('terminal window frame', () => {
       now += 1; await card.press('y'); expect(answers).toEqual([true]);
       Object.assign(card.stdout, { rows: 40 }); card.stdout.emit('resize');
       await settle(); drawing.finish(true);
-      now += DECISION_REPEAT_MS; Object.assign(card.stdout, { rows: 41 }); card.stdout.emit('resize'); await settle(); drawing.finish(true); // past the accepted y
+      now += DECISION_CARRIED_MS; Object.assign(card.stdout, { rows: 41 }); card.stdout.emit('resize'); await settle(); drawing.finish(true); // past the accepted y
       now += 149; await card.press('y'); expect(answers).toEqual([true]);
       now += 1; await card.press('y'); expect(answers).toEqual([true, true]);
     } finally { clock.mockRestore(); }
@@ -230,9 +230,9 @@ describe('terminal window frame', () => {
       else expect(view.frame()).toMatch(/POS \d+\/14 · LOCKED/u);
       await view.press(key);
       expect(answers).toEqual([]); expect(view.frame()).toContain('row 14'); expect(view.frame()).toContain('REST-SHOWN'); expect(view.frame()).not.toContain('LOCKED');
-      await settle(500); await view.press(key); await settle(200); await view.press(key); // a held key keeps repeating
+      await settle(500); await view.press(key); await settle(60); await view.press(key); await settle(200); await view.press(key); // a held key keeps repeating
       expect(answers).toEqual([]); expect(view.frame()).toContain('TOO-QUICK');
-      await settle(DECISION_REPEAT_MS); await view.press(key);
+      await settle(DECISION_REPEAT_MS); await view.press(key); await settle(250);
       expect(answers).toEqual([key === 'y' ? 'y' : 'enter']);
       const long = mount(createElement(DecisionArmLabelsContext.Provider, { value: labels }, createElement(Window, { title: [span('Review')], position: 'POS {to}/{total}', hints: 'HINTS', decision: true, body, onInput: input => { answers.push(input); return true; } })), 80, 24);
       await settle(DECISION_ARM_DEFAULT + 60); await long.press(key); // several pages: a whole page each time, and its first line follows the last one shown (row 11)

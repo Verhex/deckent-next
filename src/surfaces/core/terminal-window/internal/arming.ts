@@ -11,9 +11,9 @@ import { DECISION_TIMING as DECISION } from '#surfaces/core/terminal-kit/index.j
 export const DECISION_ARM_DEFAULT: number = DECISION.armMs;
 /** How long a drawn decision must stay unchanged before an approval counts (registry `decision.json`). */
 export const DECISION_DRAWN_MS: number = DECISION.drawnMs;
-/** The quiet time after a yes key counts, including across cards (registry `decision.json`). */
+/** The quiet time after a confirmed repeat train (registry `decision.json`). */
 export const DECISION_REPEAT_MS: number = DECISION.repeatMs;
-/** How long to watch for a delayed first repeat from before the question opened (registry `decision.json`). */
+/** How long to watch for a delayed first repeat after a key answered, paged or opened a question (registry `decision.json`). */
 export const DECISION_CARRIED_MS: number = DECISION.carriedMs;
 /** The arming delay in force (the test harness may set 0; production keeps the registry value). */
 export const DecisionArmContext = createContext<number>(DECISION_ARM_DEFAULT);
@@ -30,7 +30,7 @@ export const DecisionArmLabelsContext = createContext<DecisionArmLabels>(Object.
 export const AnswerLockContext = createContext<string | null>(null);
 
 type Press = Readonly<{ key: string; at: number; /** When this key was first pressed, its repeats included. */ since: number;
-  /** It answered, showed more or repeated during the wait for a lone press. */ took: boolean }>;
+  /** It answered or showed more. */ took: boolean; repeating: boolean; gap: number }>;
 /** The last key of the process, whichever window, list or input took it. One process has one keyboard, but each card may bring its own renderer
  * and input wrapper, so this belongs to the process: a held key must not start clean on the next card. */
 let last: Press | null = null;
@@ -45,12 +45,15 @@ export function notePress(input: string, key: Key): Press {
   const id = keyIdentity(input, key), at = performance.now();
   if (current?.key === id) return current;
   const gap = last?.key === id ? at - last.at : Infinity;
-  last = current = { key: id, at, since: last && gap < DECISION_CARRIED_MS ? last.since : at, took: last !== null && (last.took || pending === last) && gap < DECISION_REPEAT_MS };
+  const carried = last && gap < DECISION_CARRIED_MS ? last : null;
+  // A delayed first repeat looks like a new press until the next read. Never accept the tail of that train.
+  const repeating = !!carried && (pending === carried || (carried.repeating && gap < DECISION_REPEAT_MS));
+  last = current = { key: id, at, gap, since: carried?.since ?? at, took: carried?.took ?? false, repeating };
   pending = null;
   queueMicrotask(() => { current = null; });
   return last;
 }
-/** A key already used on a card keeps the full repeat guard. For a matching key from before opening, wait for
+/** For a matching key from before opening or already used on this card, wait for
  * the repeat stream to start. Only a lone press may decide, on the very same drawn question. */
 export function useRepeatGuard(opening: unknown, proof: object) {
   const off = useContext(DecisionArmContext) <= 0, opened = useRef<Readonly<{ opening: unknown; at: number }> | null>(null);
@@ -62,11 +65,11 @@ export function useRepeatGuard(opening: unknown, proof: object) {
   const pressed = (input: string, key: Key) => {
     const press = notePress(input, key);
     cancel();
-    return !off && press.took;
+    return !off && (press.repeating || (press.took && press.gap < DECISION.singlePressMs));
   };
   const defer = (accept: () => void) => {
     const press = last;
-    if (off || !press || press.since >= opened.current!.at) return false;
+    if (off || !press || (!press.took && press.since >= opened.current!.at)) return false;
     pending = press;
     const timer = setTimeout(() => {
       const alone = pending === press;
