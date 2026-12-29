@@ -717,6 +717,33 @@ it('a message typed as the opening\'s card opens, or on it, goes whole and once 
     } finally { await host.close(); stdin.destroy(); stdout.destroy(); }
   }
 });
+it('a paste begun before the opening\'s card would open keeps the card closed and reaches the chat as one paste; its own line break never sends', async () => {
+  const { PassThrough, Writable } = await import('node:stream'), { createElement } = await import('react');
+  const { openTerminalHost } = await import('#surfaces/core/terminal-host/index.js'), { WorklineApp, resolveWorklinePalette } = await import('#surfaces/core/terminal/index.js');
+  for (const fullscreen of [false, true]) for (const [before, after] of [['\u001b[200~K16-ONE\n', 'K16-TWO\n\u001b[201~'], ['\u001b[200', '~K16-ONE\nK16-TWO\n\u001b[201~']] as const) {
+    let output = '', prepared!: (value: unknown) => void; const asked: string[] = [], shown: string[] = [], opening = new Promise(resolve => { prepared = resolve; });
+    const stdout = Object.assign(new Writable({ write(chunk, _encoding, next) { output += String(chunk); next(); } }), { isTTY: true, columns: 100, rows: 40 });
+    const stdin = Object.assign(new PassThrough(), { isTTY: true, isRaw: false, setRawMode() { return stdin; }, ref() { return stdin; }, unref() { return stdin; } });
+    const { askOnboardingQuestion } = await import('../../../src/surfaces/core/terminal-onboarding/internal/question.js');
+    const host = await openTerminalHost({ palette: resolveWorklinePalette('none'), stdin: stdin as never, stdout: stdout as never, fullscreen,
+      view: context => createElement(WorklineApp, { context: { installationId: 'i', projectId: 'p', scopeId: 's' }, labels: WORKLINE_TEST_LABELS, target: 'scope', systemPrompt: 'S', historyMessages: 10,
+        completeTurn: async (messages: readonly { content: string }[]) => { asked.push(messages.at(-1)!.content); return 'ANSWERED'; }, errorText: String, ...(context.handover ? { handover: context.handover } : {}),
+        onboarding: { opening, modelDraft: 'D', waiting: (count: number) => `SETUP WAITING ${count}`, pending: () => stdin.readableLength > 0, open: async () => null } } as never) });
+    try {
+      await host.flushed(); await until(() => output.includes('READY'), 'first frame');
+      stdin.write(before); await settle(20);
+      prepared({ total: 1, notice: null, show: async (signal: AbortSignal) => { shown.push('card'); // the real card, so the source before this rule shows its half message
+        await askOnboardingQuestion({ title: 'CARD', body: [], choices: [{ id: 'apply', label: 'Apply' }], step: 1, total: 1 }, { locale: 'en', agentEnvironment: undefined, env: personEnv({ TERM: 'xterm-256color' }),
+          stdin: stdin as never, stdout: stdout as never, signal, typed: () => {} }); return { intent: null, notice: null, waiting: 1 }; } });
+      // The end has not come and may never come: the line is said at once, nothing waits for it and nothing is sent.
+      await until(() => shown.length > 0 || output.includes('SETUP WAITING 1'), 'the opening settles'); await settle(60);
+      for (const part of after.match(/.{1,5}/gsu)!) { stdin.write(part); await settle(5); }
+      await settle(120); expect(asked).toEqual([]); expect(shown).toEqual([]); expect(output).toContain('SETUP WAITING 1');
+      stdin.write('\r'); await until(() => asked.length > 0, 'the person\'s own Enter'); await settle(60);
+      expect(asked.map(text => text.trim())).toEqual(['K16-ONE\nK16-TWO']);
+    } finally { await host.close(); stdin.destroy(); stdout.destroy(); }
+  }
+});
 it('typing never appears on an opening card, and a text field of the opening keeps its own text', async () => {
   const { askOnboardingQuestion } = await import('../../../src/surfaces/core/terminal-onboarding/internal/question.js'), { PassThrough, Writable } = await import('node:stream');
   for (const text of [false, true]) {
@@ -736,7 +763,10 @@ it('keys no reader took before an opening card closed stay for the next owner; t
   const { welcomeInput } = await import('../../../src/surfaces/core/terminal-onboarding/internal/welcome-input.js'), { PassThrough } = await import('node:stream');
   const source = new PassThrough(), input = welcomeInput(source as never);
   source.write('\u001b'); await settle(5); expect(String(input.stdin.read())).toBe('\u001b');
-  source.write('K16'); await settle(5); await input.close(); expect(String(source.read())).toBe('K16'); source.destroy();
+  source.write('K16'); await settle(5); await input.close(); expect(String(source.read())).toBe('K16');
+  // A paste that began in the answering read belongs to the next owner whole, so its rest is never read as keys.
+  const next = welcomeInput(source as never); source.write('\r\u001b[200~K16\n'); await settle(5); expect(String(next.stdin.read())).toContain('K16');
+  await next.close(); expect(String(source.read())).toBe('\u001b[200~K16\n'); source.destroy();
 });
 it('A62: first work is never a setup step; the separate welcome routes describe, scan and typed work to ordinary chat', async () => {
   const done = { ...snapshot, budget: { ...snapshot.budget, needed: false }, deferred: ['onboarding:first-task:done'] };
