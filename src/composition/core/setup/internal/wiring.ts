@@ -16,7 +16,7 @@ import { executionRegistrySchema } from '#domain/index.js';
 import { installExecutionEnvironment } from './install.js';
 import { observeSetupPermissions, applySetupPermissions } from './permissions.js';
 
-type Options = ConfigLoadOptions & Readonly<{ person?: boolean; foreground?: boolean; language?: string; scopeId?: string; answers?: Readonly<Record<string, unknown>>; expectedConfig?: Readonly<{ projectDigest: string | null; globalDigest: string }>; signal?: AbortSignal }>; // signal (alpha.60 B): terminal closed → probes killed, no further step, no write
+type Options = ConfigLoadOptions & Readonly<{ person?: boolean; foreground?: boolean; language?: string; scopeId?: string; answers?: Readonly<Record<string, unknown>>; expectedConfig?: Readonly<{ projectDigest: string | null; globalDigest: string }>; signal?: AbortSignal; phase?: 'onboarding' }>; // phase: the onboarding plan has no install stage, so the two readings only those use (start mode, doctor) are not taken; signal (alpha.60 B): terminal closed → probes killed, no further step, no write
 const reachableDocker = (facts: ExecutionFacts) => facts.runtimes.find(row => row.support === 'supported' && row.daemon === 'reachable')?.path ?? null;
 const toolchainsHome = (config: Awaited<ReturnType<typeof loadConfig>>) => join(productResourcePath(config.productLayout, 'workspaces'), 'toolchains');
 /** Second-provider profile add: the CLI host supplies the registry owner, so setup never reaches the coding template composition itself. */
@@ -45,14 +45,18 @@ export function configuredSetup(host: object, chosenWitness?: AuthorityWitness, 
     const signal = options.signal, [execution, coding] = await Promise.all([detectExecutionFacts({ env, ...(signal ? { signal } : {}) }),
       detectCodingFacts({ root, env, workTargets: config?.execution?.workTargets?.targets.map(target => target.path) ?? [], ports: { credential }, ...(signal ? { signal } : {}) })]); signal?.throwIfAborted();
     // BR1: the worker image (configured, else this installation's newest receipt; a read-only `image inspect`) and the Git the settings would name.
-    const worker = config && await observeWorkerImage({ home: toolchainsHome(config), executable: config.execution?.docker?.executable ?? reachableDocker(execution), configured: config.execution?.docker?.imageId ?? null, git: coding.gitPath });
-    const acquisition = config ? await inspectConfiguredWorkerImage(root, { env }) : null;
+    const [worker, acquisition, connections, recovery, held] = await Promise.all([
+      config && observeWorkerImage({ home: toolchainsHome(config), executable: config.execution?.docker?.executable ?? reachableDocker(execution), configured: config.execution?.docker?.imageId ?? null, git: coding.gitPath }),
+      config ? inspectConfiguredWorkerImage(root, { env }) : null,
+      // R8b/R3a: a usable subscription connection runs the worker without an image or runtime.
+      config ? connectedWorkerClis(config, config.service.identity?.scopeId ?? (config['terminal'] as { scopeId?: string } | undefined)?.scopeId, env) : [],
+      coding.repository === 'present' ? observeFirstCommitRecovery(root, env).catch(() => ({ state: 'unknown' as const })) : null,
+      // Owner 355: reading project instructions seals a trust record in the global folder; an unproven folder gets no write from an observation.
+      inspectSetupGlobalFolder(root, { env, language: resolveLocale(options.language, env) }).then(value => value && (value.command ?? ''), () => '')]); signal?.throwIfAborted();
     const pins = config ? affectedToolchainProfiles(config) : [];
     const pending = config?.toolchains.image.consents.filter(record => record.providers.some(provider =>
       !pins.some(pin => pin.provider === provider && acquisition?.images.some(image => image.provider === provider && image.imageId === pin.imageId)))).at(-1);
     const provider = typeof options.answers?.['work:kind'] === 'string' ? options.answers['work:kind'] : pending?.providers[0];
-    // R8b/R3a: a usable subscription connection runs the worker without an image or runtime.
-    const connections = config ? await connectedWorkerClis(config, config.service.identity?.scopeId ?? (config['terminal'] as { scopeId?: string } | undefined)?.scopeId, env) : [];
     const chosen = connections.find(row => row.id === (options.answers?.['work:kind'] as { connection?: unknown } | undefined)?.connection);
     const onlyOutside = connections.length > 0 && connections.every(row => row.governedUse);
     const registry = executionRegistrySchema.safeParse(config?.admission?.registry);
@@ -65,15 +69,12 @@ export function configuredSetup(host: object, chosenWitness?: AuthorityWitness, 
     const family = { ...executionFamily, stages: executionFamily.stages.map(stage => ({ ...stage, evaluate: (context: Parameters<typeof stage.evaluate>[0]) =>
       connected && stage.id === 'execution:runtime' ? { state: 'skipped' as const, reason: { code: 'setup.execution.workerConnection', params: {} } }
         : hasWorkerKind(context) || connected ? stage.evaluate(context) : { state: 'skipped' as const, reason: { code: 'setup.execution.noWorkKind', params: {} } } })) };
-    const recovery = coding.repository === 'present' ? await observeFirstCommitRecovery(root, env).catch(() => ({ state: 'unknown' as const })) : null; signal?.throwIfAborted();
-    // Owner 355: reading project instructions seals a trust record in the global folder; an unproven folder gets no write from an observation.
-    const held = await inspectSetupGlobalFolder(root, { env, language: resolveLocale(options.language, env) }).then(value => value && (value.command ?? ''), () => '');
     const observed = await (await loadSetupSurface()).observeCoreSetup({ ...host, env, ...(held === undefined ? {} : { projectInstructionsHeld: held }) }, root, options.language, { packages: [family, codingSetupFamily(), SETUP_PERMISSIONS_FAMILY], facts: { permissions: null, execution: { ...execution, ...(worker ? { worker: { ...worker, ...(provider ? { provider, providerPending: !pins.some(pin => pin.provider === provider) } : {}), acquisition, ...(connected ? { connection: connected } : {}) } } : {}) },
       coding: { ...coding, firstCommitRecovery: recovery?.state === 'prepared' ? 'none' : recovery?.state ?? 'none' } } });
     const workerReadiness = observed.observation.folder.configuredScope && config?.admission ? await (host as Pick<KernelCommandContext, 'inspectWorkerReadiness'>).inspectWorkerReadiness?.(root, observed.observation.folder.configuredScope, options, WORK_DEFAULTS.kind)?.catch(() => null) : undefined;
     const installed = ['current', 'upgradable', 'hand-built'].includes(observed.observation.policy.state), firstJob = observed.firstJob && { ...observed.firstJob, ...(workerReadiness !== undefined ? { workerReadiness } : {}), execution: observed.firstJob.execution && worker?.image !== 'missing' };
     const scope = observed.observation.folder.configuredScope;
-    const permission = installed && scope ? await observeSetupPermissions(root, scope, options).catch(() => ({ state: 'blocked' as const, digest: '', profile: '-', mode: 'standart', effectiveMode: 'standart', principal: '-', selectedProfile: null })) : null;
+    const permission = installed && scope && options.phase === undefined ? await observeSetupPermissions(root, scope, options).catch(() => ({ state: 'blocked' as const, digest: '', profile: '-', mode: 'standart', effectiveMode: 'standart', principal: '-', selectedProfile: null })) : null;
     const permissionFacts = permission ? { state: permission.state, digest: permission.digest, profile: permission.profile, mode: permission.mode,
       effectiveMode: permission.effectiveMode, principal: permission.principal, selectedProfile: permission.selectedProfile } : null;
     const families: Readonly<Record<string, unknown>> = { ...observed.observation.families, permissions: permissionFacts, work: { ...firstJob, ...(provider ? { pendingProvider: provider } : {}),
@@ -82,7 +83,7 @@ export function configuredSetup(host: object, chosenWitness?: AuthorityWitness, 
       images: Object.fromEntries((acquisition?.images ?? []).map(image => [image.provider, image.imageId])), connections,
       // NF-2: `execution` (first job) means Docker; a chosen connection's kind needs only its Git settings, planned after the kind stage.
       ...(chosen ? { connection: chosen, execution: connected === 'configured' } : {}) } };
-    const checked = installed ? await verdict(env, root).catch(() => null) : null, check = checked ? { state: checked.state, pending: checked.pending } : { state: 'not-run' as const };
+    const checked = installed && options.phase === undefined ? await verdict(env, root).catch(() => null) : null, check = checked ? { state: checked.state, pending: checked.pending } : { state: 'not-run' as const };
     // Walk B7 F5: the counted check ids ride beside the observation (like firstJob); the plan and its digest stay as they are.
     return { ...observed, ...(firstJob ? { firstJob } : {}), ...(checked ? { checkItems: checked.items } : {}), observation: { ...observed.observation, families, check } };
   };

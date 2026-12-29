@@ -7,7 +7,7 @@ import { type CliCardIo } from '#surfaces/core/cli-human/index.js';
 import { CLEAR_VISIBLE_SCREEN } from '#surfaces/core/terminal-host/index.js';
 import type { FirstTaskIntent, OnboardingFocus, OnboardingPort, OnboardingSnapshot, OnboardingUi } from './contract.js';
 import { createOnboardingSession, firstSignedInHost, FIRST_TASK_DONE, onboardingStepTitle, onboardingSteps, setupFinished, workerReadyStages } from './session.js';
-import { askOnboardingQuestion, type QuestionAnswer } from './question.js';
+import { askOnboardingQuestion, type OnboardingCardIo, type QuestionAnswer } from './question.js';
 import { welcomeScreen } from './first-task.js';
 export { welcomeScreen };
 import { guideScreen } from './guides.js';
@@ -63,10 +63,10 @@ export async function prepareOnboardingSession(port: OnboardingPort, revisit = f
   const observed = await port.observe({}, signal); signal?.throwIfAborted();
   const session = createOnboardingSession(port, observed, revisit, focus, signal), model = await session.settle();
   const welcome = !focus && !model.snapshot.deferred.includes(FIRST_TASK_DONE);
-  return { total: model.steps.length ? model.total : 0, welcome, snapshot: model.snapshot,
-    show: (ui: OnboardingUi, io: CliCardIo, conversationNotice?: string) => showOnboardingSession(session, port, ui, io, conversationNotice, welcome) };
+  return { total: model.steps.length ? model.total : 0, welcome, snapshot: model.snapshot, /** The steps still open now. */ left: () => session.model().steps.length,
+    show: (ui: OnboardingUi, io: OnboardingCardIo, conversationNotice?: string) => showOnboardingSession(session, port, ui, io, conversationNotice, welcome) };
 }
-async function showOnboardingSession(session: ReturnType<typeof createOnboardingSession>, port: OnboardingPort, ui: OnboardingUi, io: CliCardIo, conversationNotice?: string, welcome = false): Promise<FirstTaskIntent | null> {
+async function showOnboardingSession(session: ReturnType<typeof createOnboardingSession>, port: OnboardingPort, ui: OnboardingUi, io: OnboardingCardIo, conversationNotice?: string, welcome = false): Promise<FirstTaskIntent | null> {
   let shown = false;
   // REVISE 4007: a bound kind whose worker activation waits (approval, continuing command) or failed (its code) is told on its own card.
   // Esc (later) and Ctrl+C (exit) on it are the person's answer, as on every other card here (REVISE 4011).
@@ -294,11 +294,13 @@ async function showOnboardingSession(session: ReturnType<typeof createOnboarding
       else if (stage?.id === 'instructions:bridges' && stage.state !== 'done') await ui.instructions(); // walk A4: existing files are kept; no empty preview card
       else if (step.kind === 'ready') {
         ((io.stdout ?? process.stdout) as NodeJS.WriteStream).write(`${t('onboarding.ready.working', { cli: model.snapshot.ready?.provider ?? '-' }, locale)}\n`);
-        const settled = await settleOnboardingReady(readyPort, readyUi, session.refresh, async preview =>
-          (await askOnboardingQuestion({ ...question, title: t('onboarding.profile.title', {}, locale),
-            body: [t('onboarding.profile.body', { profile: preview.profile, image: preview.image, provider: preview.provider, kind: preview.kind }, locale)], choices: [{ id: 'apply', label: t('onboarding.session.continue', {}, locale) }] }, io)).id === 'apply',
+        let exited = false; // Ctrl+C, or typing on a card of the opening: ends the session and defers nothing
+        const settled = await settleOnboardingReady(readyPort, readyUi, session.refresh, async preview => {
+          const { id } = await askOnboardingQuestion({ ...question, title: t('onboarding.profile.title', {}, locale),
+            body: [t('onboarding.profile.body', { profile: preview.profile, image: preview.image, provider: preview.provider, kind: preview.kind }, locale)], choices: [{ id: 'apply', label: t('onboarding.session.continue', {}, locale) }] }, io);
+          exited = id === 'exit'; return id === 'apply'; },
           false, activationNotice(question), partWritten(io));
-        if (settled === 'exit') return null;
+        if (settled === 'exit' || exited) return null;
         if (!settled) { await session.defer(step); continue; }
       } else if (stage?.operation) {
         const result = await ui.foreground(stage);

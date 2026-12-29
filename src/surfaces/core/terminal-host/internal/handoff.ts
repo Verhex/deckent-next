@@ -10,7 +10,7 @@ export type ExternalEditorOutcome =
 /** The person's `$VISUAL`/`$EDITOR` behind an adapter: this surface spawns no process and writes no file. */
 export interface ExternalEditorPort { edit(text: string, signal?: AbortSignal): Promise<ExternalEditorOutcome> }
 /** What the host switches off while a child process owns the terminal: its mouse and focus reports (`terminal-host`). */
-export interface TerminalHandover { release(): void; reclaim(): void }
+export interface TerminalHandover { release(): void; reclaim(): void; /** An unfinished key sequence the host still holds back from the view. */ held?(): string }
 export interface DraftHandoffLabels {
   /** `{text}`: the message taken back out of the queue. */
   readonly withdrawn: string;
