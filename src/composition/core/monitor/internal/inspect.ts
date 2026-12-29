@@ -1,8 +1,8 @@
 import { loadComposedConfig } from '#composition/core/root/index.js';
 import { resolve } from 'node:path';
 import { ErrorRegistry, SystemTrustedClock, inspectProductDirectory, ManagedFileError, isAuthorizationRefusal, PERSON_AUTHORIZATION_REFUSALS, type ConfigLoadOptions } from '#platform/index.js';
-import { FileBrainQuotaWaitStore, indexMonitorInstall, listSurfaceRunIds, prepareMonitorInstall, stampMonitorInstall, followLedgerSurface as readLedgerSurface } from '#adapters/index.js';
-import { MonitorApplication, monitorQuerySchema, authorizeApproval, runtimeConfigFreshness, PoolControlPolicyAuthorization, RunPolicyAuthorization, assertPoolControlAllowed, MonitorSourceMemo, monitorScopeDiagnosticsAllowed, type SurfaceNotInitialized, type MonitorQuery, type MonitorSnapshot, type MonitorRecall } from '#engine/index.js';
+import { FileBrainQuotaWaitStore, readClosedMonitorRuns, indexMonitorInstall, listSurfaceRunIds, prepareMonitorInstall, stampMonitorInstall, followLedgerSurface as readLedgerSurface } from '#adapters/index.js';
+import { MonitorApplication, DispatchInventoryPolicyAuthorization, projectRunWithDismissals, monitorQuerySchema, authorizeApproval, runtimeConfigFreshness, PoolControlPolicyAuthorization, RunPolicyAuthorization, assertPoolControlAllowed, MonitorSourceMemo, monitorScopeDiagnosticsAllowed, type SurfaceNotInitialized, type MonitorQuery, type MonitorSnapshot, type MonitorRecall } from '#engine/index.js';
 import { inspectWorkerLoginWaits, inspectConfiguredWorkers } from '#composition/core/worker-observation/index.js';
 import { createConfiguredRuntimeClient } from '#composition/core/runtime-service/index.js';
 import { queryFailure } from '#composition/core/query-errors/index.js';
@@ -27,6 +27,23 @@ export async function* followLedgerSurface(root: string, scopeId: string, option
   if (!initial) { yield { access: 'denied' as const, scopeId, kinds: ['approval', 'run', 'worker'] as const, stopped: true }; return; } if ('access' in initial) { yield initial; return; }
   yield* readLedgerSurface(initial, async () => { const current = await authorize(); return current && !('access' in current) ? current : null; }, signal, onReady); }
 type ResolvedInstall = { readonly config: Awaited<ReturnType<typeof loadComposedConfig>>; readonly home: readonly string[] };
+/* A closed, single-scope page needs no live blocker evidence. Other pages keep the full monitor's selection and admission. */
+export async function inspectStatusRuns(root: string, scopeId: string, options: ConfigLoadOptions) {
+  const c = await loadConfiguredScopeContext(root, scopeId, options, 'read');
+  const index = await indexMonitorInstall(c.config);
+  if (index.scopeIds.length !== 1 || index.scopeIds[0] !== scopeId) return undefined;
+  await new DispatchInventoryPolicyAuthorization({ async load() { return c.document; } }).authorize(scopeId, c.principal);
+  const auth = contextDispatchAuthorization(c, c.document);
+  const runs = await readClosedMonitorRuns(c.config, scopeId, identity => granted(() => auth.authorizeIdentity('read-output', identity, c.principal)));
+  if (!runs) return undefined;
+  let rows: ReturnType<typeof inspectConfiguredDismissedDeliveries> | undefined;
+  const observedAt = new SystemTrustedClock().sample().wallMs;
+  const projected = [];
+  for (const run of runs) projected.push((await projectRunWithDismissals({ run, workers: new Map(), approvals: [], pool: null, observedAt },
+    async limit => new Set((await (rows ??= inspectConfiguredDismissedDeliveries(root, scopeId, limit, options)))
+      .filter(row => row.runId === run.snapshot.identity.runId).map(row => row.taskId)))).projected);
+  return projected.sort((a, b) => (b.lastActivityMs ?? -1) - (a.lastActivityMs ?? -1));
+}
 /** `memo` (the live view's, MON-CPU-FIX): ledger/policy/config-derived reads are recalled while a target's generation holds; without it every read is fresh. */
 export async function inspectMonitor(root: string, options: ConfigLoadOptions = {}, query: MonitorQuery = { schemaVersion: 1 }, memo?: MonitorSourceMemo): Promise<MonitorSnapshot> {
   const selection = monitorQuerySchema.parse(query);

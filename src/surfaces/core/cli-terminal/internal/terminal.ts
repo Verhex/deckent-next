@@ -10,7 +10,7 @@ import { userInfo } from 'node:os';
 import { createInterface } from 'node:readline';
 import { basename } from 'node:path';
 import { loadMonitorSurface, monitorSlash } from '#surfaces/core/monitor/index.js';
-import { scopeRunSummary } from '#surfaces/core/run-result/index.js';
+import { scopeRunSummary, statusRunSummary } from '#surfaces/core/run-result/index.js';
 import { optionalField, DeckentError, ErrorRegistry, EXIT_CODES, FatalErrorWithDetails, isCodedError, deliveryMode, emit, getConfigMetadata, getConfigKnownSecrets, headlessGovernedUseText, loadConfig, readBuildIdentity, resolveLocale, t, formatValue, colorCapability, clockText, PACKAGE_VERSION, type ConfigLoadOptions, type ResolvedConfig, type ExitCode, type Locale } from '#platform/index.js';
 import { buildInferenceServingPlan, estimateReplicaCapacity, readInferenceServingProfile, runtimeConfigFreshness, inspectedServiceInstance, RUNTIME_SERVICE_HEARTBEAT_MS, type IdentityRead, type InstallationIdentityRead, type ProjectInstructionPort, type SourceRepairKind } from '#engine/index.js';
 import { prefersAsciiGlyphs, runTerminalWorkline, STARTUP_BANNERS, TERMINAL_THEME_SETTINGS, type TerminalThemeSetting, type WorklineStartup, buildWorklineBridgeSnapshot, streamLineTurn, boundAgentHistory, boundChatHistory, bindSessionScope, type AgentChatMessage, type ChatTurnMessage, type TurnDelta } from '#surfaces/core/terminal/index.js';
@@ -416,9 +416,13 @@ export async function terminalCommand(argv: readonly string[], context: Terminal
     const reply = await completeTerminalChat(root, { scopeId, messages: parsed.action === 'session' ? await withInstructions(messages) : messages }, options, signal);
     return typeof reply === 'string' ? { text: reply, truncated: false } : reply;
   };
-  const jobStatus = async () => context.inspectMonitor
-    ? context.inspectMonitor(root, options, { schemaVersion: 1, install: 'current' }).then(snapshot => scopeRunSummary(snapshot, scopeId, locale),
-      () => [t('monitor.result.unavailable', {}, locale)]) : [];
+  const jobStatus = async () => {
+    try {
+      const runs = await context.inspectStatusRuns?.(root, scopeId, options);
+      if (runs) return statusRunSummary(runs, locale);
+      return context.inspectMonitor ? scopeRunSummary(await context.inspectMonitor(root, options, { schemaVersion: 1, install: 'current' }), scopeId, locale) : [];
+    } catch { return [t('monitor.result.unavailable', {}, locale)]; }
+  };
   if (parsed.action === 'session') {
     const serviceLine = service ? (await serviceNotices)[0]?.text ?? null : null;
     for (const notice of accessNotices) emit(notice.text, sinks);
@@ -568,7 +572,10 @@ export async function terminalCommand(argv: readonly string[], context: Terminal
       clear: (sessionId: string) => context.clearScratch!(root, { schemaVersion: 1, scopeId, sessionId }, options) } } : {}),
     // TERMINAL-CLOSE S09: `/status`, `/model`, `/usage`, `/doctor`, `/scope` re-read their typed producers on every call (this surface keeps no copy).
     ...terminalAdminPorts({ root, scopeId, installationId, projectId, options, locale, context, principalName: hostUserName(), columns: Math.max(40, (tty.columns ?? 100) - 4),
-      status: async () => [renderStatus(statusPayload(ttyState(context), await loadConfig(root, options), context.describeTerminalChatPlan ? await context.describeTerminalChatPlan(root, options, scopeId) : null, await readIdentity()), locale), ...await jobStatus()].join('\n'),
+      status: async () => {
+        const [current, plan, identity, jobs] = await Promise.all([loadConfig(root, options), describeChat(), readIdentity(), jobStatus()]);
+        return { body: [renderStatus(statusPayload(ttyState(context), current, plan, identity), locale), ...jobs].join('\n'), plan };
+      },
       doctor: sink => ports.runKernelCommand(['doctor', '--lang', locale], { root, env, stdout: sink, stderr: sink }),
       // SW-1: the `/doctor` window groups the same command's structured report by area.
       doctorReport: sink => ports.runKernelCommand(['doctor', '--json', '--lang', locale], { root, env, stdout: sink, stderr: sink }) }),

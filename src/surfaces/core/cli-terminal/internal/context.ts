@@ -142,6 +142,8 @@ export interface TerminalLaunchContext extends ProviderPanelHost, MonitorCommand
   inspectRequesterExecution?: NonNullable<ApprovedWorkPorts['inspectRequesterExecution']>;
   inspectServiceBuild?: NonNullable<ApprovedWorkPorts['inspectServiceBuild']>;
   clearSessionStanding?: (input: { schemaVersion: 1; scopeId: string; sessionId: string }) => Promise<unknown>;
+  /** Undefined means the page also needs the full monitor's live observations. */
+  inspectStatusRuns?: (root: string, scopeId: string, options: ConfigLoadOptions) => Promise<readonly import('#engine/index.js').MonitorRun[] | undefined>;
   /** Approval, run and worker publications already written by the runtime service. */
   inspectSurfaceAccess?: (root: string, scopeId: string, options: ConfigLoadOptions) => Promise<SurfaceSnapshotAccess | null>;
   /** With `binding` (a CLI entry repair), the ids are read only under that Run-control binding; another refuses RUN_CONTROL_BINDING_CHANGED.

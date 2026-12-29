@@ -1,1 +1,1 @@
-export { inspectMonitor, inspectSurfaceAccess, inspectSurfaceRunIds, followLedgerSurface } from './internal/inspect.js';
+export { inspectMonitor, inspectStatusRuns, inspectSurfaceAccess, inspectSurfaceRunIds, followLedgerSurface } from './internal/inspect.js';

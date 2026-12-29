@@ -9,12 +9,16 @@ const UUID = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/g
 
 type ServiceFacts = Readonly<{ instanceId: string; processId?: number | undefined; build?: Readonly<{ sourceCommit: string | null }> | undefined }>;
 /** What `/status` reads on every call: the host report, the runtime service (or the line that names why it was not read) and the model. */
+// The host and the model row share one fresh plan per request.
+export type StatusReport = () => Promise<string | { body: string; plan: Parameters<typeof readCurrentModel>[1] }>;
 type StatusFacts = Readonly<{ body: string; state: 'open' | 'running' | 'unread'; service: Readonly<{ value: ServiceFacts }> | Readonly<{ note: string }>;
   model: Readonly<{ value: Awaited<ReturnType<typeof readCurrentModel>> }> | null }>;
 
-async function readStatusFacts(call: TerminalAdminCall, report: () => Promise<string>): Promise<StatusFacts> {
+async function readStatusFacts(call: TerminalAdminCall, report: StatusReport): Promise<StatusFacts> {
   const { root, options, locale, context } = call;
-  const body = await report();
+  const result = await report();
+  const { body, plan } = typeof result === 'string' ? { body: result, plan: undefined } : result;
+  const model = readCurrentModel(call, plan).then(value => ({ value }), () => null);
   let state: StatusFacts['state'] = 'open', service: StatusFacts['service'];
   if (!context.describeRuntimeService) service = { note: t('terminal.admin.partUnavailable', { part: t('terminal.admin.status.partService', {}, locale) }, locale) };
   else {
@@ -24,9 +28,7 @@ async function readStatusFacts(call: TerminalAdminCall, report: () => Promise<st
       service = { note: t('terminal.admin.partFailed', { part: t('terminal.admin.status.partService', {}, locale), reason: queryFailureText(error, locale) }, locale) };
     }
   }
-  let model: StatusFacts['model'];
-  try { model = { value: await readCurrentModel(call) }; } catch { model = null; }
-  return { body, state, service, model };
+  return { body, state, service, model: await model };
 }
 
 function stateWords(state: StatusFacts['state'], locale: TerminalAdminCall['locale']): string {
@@ -38,7 +40,7 @@ function stateWords(state: StatusFacts['state'], locale: TerminalAdminCall['loca
  * `/status`: one human sentence (is Deckent running, which version, which model), then the details: the host's status report re-read now (`report`)
  * and the runtime service as it answers now (instance, pid, build). A failed read is named, never replaced by an earlier value or the opening line.
  */
-export async function statusLines(call: TerminalAdminCall, report: () => Promise<string>): Promise<readonly string[]> {
+export async function statusLines(call: TerminalAdminCall, report: StatusReport): Promise<readonly string[]> {
   const { locale } = call, facts = await readStatusFacts(call, report);
   const service = 'note' in facts.service ? facts.service.note : t('terminal.admin.status.service', { instance: facts.service.value.instanceId, pid: facts.service.value.processId ?? '-',
     build: facts.service.value.build?.sourceCommit?.slice(0, 12) ?? t('terminal.value.unknown', {}, locale) }, locale);
@@ -49,7 +51,7 @@ export async function statusLines(call: TerminalAdminCall, report: () => Promise
 }
 
 /** `/status` as a window (SW-1): the same fresh facts as typed rows — human words first, identities muted and shortened by the window. */
-export async function statusView(call: TerminalAdminCall, report: () => Promise<string>, identity: Readonly<{ installationId: string; projectId: string }>): Promise<InfoView> {
+export async function statusView(call: TerminalAdminCall, report: StatusReport, identity: Readonly<{ installationId: string; projectId: string }>): Promise<InfoView> {
   const { locale, root, scopeId } = call, facts = await readStatusFacts(call, report);
   const stateChip: InfoChip = facts.state === 'running' ? { state: 'ok', text: t('terminal.info.status.chip.running', {}, locale) }
     : facts.state === 'open' ? { state: 'neutral', text: t('terminal.info.status.chip.open', {}, locale) } : { state: 'fail', text: t('terminal.info.chip.notRead', {}, locale) };

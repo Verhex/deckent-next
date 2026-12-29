@@ -2,7 +2,7 @@ import { CONFIG_FIELDS, getConfigFieldDefault, persistedInteger } from '#platfor
 import { CANCELLATION_DELIVERY_LEDGER_VERSION, LEDGER_INSPECTION_LIMITS, ledgerTransaction, openLedgerDatabase, readQuotaHolds, readRunAcceptanceMetrics, readRunAcceptanceEvaluations, CURRENT_LEDGER_VERSION, POOL_CAPACITY_LEDGER_VERSION, POOL_HOLD_LEDGER_VERSION, RUN_LEDGER_VERSION, sqliteFailure, WORKER_EVENT_LOG_LEDGER_VERSION } from '#adapters/core/sqlite-ledger/index.js';
 import type { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
-import { approvalRecordSchema, approvalSubject, attemptIdentitySchema, sameAttemptIdentity, parseModelCatalogModelRecord, parseModelCatalogChannelRecord, readWorkerModelPin, RUN_OPEN_PHASES, runSnapshotSchema, taskEvaluationModelSchema, type AttemptIdentity, type WorkerModelView, type RunSnapshot } from '#domain/index.js';
+import { approvalRecordSchema, approvalSubject, attemptIdentitySchema, sameAttemptIdentity, parseModelCatalogModelRecord, parseModelCatalogChannelRecord, readWorkerModelPin, RUN_OPEN_PHASES, loadedRunSchema, taskEvaluationModelSchema, type AttemptIdentity, type WorkerModelView, type RunSnapshot } from '#domain/index.js';
 import type { ArtifactReceipt } from '#capabilities/index.js';
 import { aggregateDelivery, projectRunDelivery, poolCapacityReceiptSchema, runExecutionPolicySchema, AttemptStoreError, handoffEventCommandId, handoffStartRecordSchema, workerTreeExclusionCommandId, workerTreeExclusionRecordSchema, dispatchRecordSchema, executionPoolSchema, measureTaskOccupancy, poolHoldRecordSchema, workerEventLogSchema, sealedWorkerEventLog, MonitorApplication,
   type MonitorLedgerApproval, type MonitorLedgerAttempt, type MonitorLedgerIndex, type MonitorLedgerPool, type MonitorLedgerReading, type MonitorLedgerRun, type MonitorMap } from '#engine/index.js';
@@ -42,10 +42,10 @@ const recordOnly = (error: unknown) => { if (error && typeof error === 'object' 
  */
 export function readMonitorLedger(path: string, input: MonitorLedgerOptions): MonitorLedgerReading { return scanMonitorLedger(path, input).reading; }
 /** The same read plus the recorded-file locations of every bound attempt (for first failure and recent events, read after the transaction). */
-export function scanMonitorLedger(path: string, input: MonitorLedgerOptions, retained?: RunSnapshot): { readonly reading: MonitorLedgerReading; readonly files: readonly MonitorAttemptFiles[] } {
+export function scanMonitorLedger(path: string, input: MonitorLedgerOptions, retained?: RunSnapshot, view: 'monitor' | 'status' = 'monitor'): { readonly reading: MonitorLedgerReading; readonly files: readonly MonitorAttemptFiles[] } {
   const options = optionsSchema.safeParse(input);
   if (typeof path !== 'string' || !path || !options.success) throw new AttemptStoreError('ATTEMPT_STORE_OPTIONS');
-  const pinned = retained ? runSnapshotSchema.parse(retained) : undefined;
+  const pinned = retained ? loadedRunSchema.parse(retained) : undefined;
   if (pinned && (pinned.identity.scopeId !== options.data.run?.scopeId || pinned.identity.runId !== options.data.run.runId)) throw new AttemptStoreError('ATTEMPT_STORE_OPTIONS');
   let db: DatabaseSync;
   try { db = openLedgerDatabase(path, { readOnly: true, timeout: options.data.busyTimeoutMs }); } catch (error) { throw sqliteFailure(error); }
@@ -55,11 +55,11 @@ export function scanMonitorLedger(path: string, input: MonitorLedgerOptions, ret
       return { reading: Object.freeze({ ledgerVersion: version, scopeIds: [], runs: [], approvals: [], pools: [], diagnostics: ['ledger-version-unsupported:' + version] }), files: [] };
     }
     const files: MonitorAttemptFiles[] = [];
-    return { reading: read(db, version, options.data, files, pinned), files };
+    return { reading: read(db, version, options.data, files, pinned, view === 'status'), files };
   }, { mode: 'read' }); } finally { db.close(); }
 }
 
-function read(db: DatabaseSync, version: number, options: z.output<typeof optionsSchema>, files: MonitorAttemptFiles[], pinned?: RunSnapshot): MonitorLedgerReading {
+function read(db: DatabaseSync, version: number, options: z.output<typeof optionsSchema>, files: MonitorAttemptFiles[], pinned?: RunSnapshot, status = false): MonitorLedgerReading {
   const { maxRuns, run: selected, scope, maxObservationAttempts = getConfigFieldDefault('inspection').workers.maxEntries,
     maxDeliveries = CONFIG_FIELDS.cancellation.schema.unwrap().unwrap().shape.maxAttempts.parse(undefined) } = options;
   const inScope = (glue = 'AND') => scopedTo('scope_id', scope?.scopeIds, glue);
@@ -68,7 +68,7 @@ function read(db: DatabaseSync, version: number, options: z.output<typeof option
   // MONITOR v1.1: the evaluation receipt also carries the worker model record (requested → init → usage → verdict) of pinned tasks.
   const created = new Map<string, number>(), reserved = new Map<string, number>(), models = new Map<string, WorkerModelView>();
   const evaluated = selected && runEvaluationReceipts(db, selected);
-  for (const row of evaluated ? [...runAdmissionReceipts(db, selected), ...evaluated] : db.prepare(`SELECT scope_id,command FROM run_receipts WHERE (CASE WHEN json_valid(command) THEN json_extract(command,'$.action') END)
+  for (const row of status ? [] : evaluated ? [...runAdmissionReceipts(db, selected), ...evaluated] : db.prepare(`SELECT scope_id,command FROM run_receipts WHERE (CASE WHEN json_valid(command) THEN json_extract(command,'$.action') END)
     IN ('create-run','reserve-run-tasks','apply-task-evaluation')${inScope().sql}`).all(...inScope().args)) {
     const command = json(row.command) as { action?: string; now?: unknown; identity?: { scopeId?: string; runId?: string }; identities?: unknown[];
       evaluation?: { identity?: unknown; model?: unknown } };
@@ -98,13 +98,14 @@ function read(db: DatabaseSync, version: number, options: z.output<typeof option
   const rows = db.prepare(`SELECT scope_id,run_id,revision,snapshot,policy,CASE WHEN json_valid(policy) THEN json_extract(policy,'$.poolId') END AS pool_id,
     CASE WHEN json_valid(snapshot) THEN EXISTS(SELECT 1 FROM json_each(snapshot,'$.progress') p WHERE json_extract(p.value,'$.phase') IN ${OPEN_PHASES}) ELSE 1 END AS open
     FROM runs ${selected ? 'WHERE scope_id=? AND run_id=?' : ''}${selected ? inScope().sql : inScope('WHERE').sql} ORDER BY open DESC,rowid DESC LIMIT ?`).all(...(selected ? [selected.scopeId, selected.runId] : []), ...inScope().args, maxRuns);
+  if (status && scope && rows.some(row => row.open)) return { ledgerVersion: version, scopeIds: scope.scopeIds, runs: [], approvals: [], pools: [], diagnostics: ['status-requires-monitor'] };
   const runs: MonitorLedgerRun[] = []; const deliveries = readDeliveryReceipts(db, version, scope?.scopeIds, selected),
-    evaluationRows = evaluated ? new Map([[monitorRunKey(selected.scopeId, selected.runId), evaluated.map(row => ({ commandId: String(row.command_id), command: String(row.command) }))]]) : groupEvaluationRows(db, scope?.scopeIds);
+    evaluationRows = status ? undefined : evaluated ? new Map([[monitorRunKey(selected.scopeId, selected.runId), evaluated.map(row => ({ commandId: String(row.command_id), command: String(row.command) }))]]) : groupEvaluationRows(db, scope?.scopeIds);
   for (const row of rows) {
     try {
       const raw = json(row.snapshot) as Record<string, unknown>;
       // Read-only compatibility projection; ledger45 alone owns the durable migration.
-      const current = runSnapshotSchema.parse(version < 45 && raw?.schemaVersion === 3 && !Object.hasOwn(raw, 'state')
+      const current = loadedRunSchema.parse(version < 45 && raw?.schemaVersion === 3 && !Object.hasOwn(raw, 'state')
         ? { ...raw, schemaVersion: 4, state: { kind: 'running' } } : raw);
       if (current.identity.scopeId !== row.scope_id || current.identity.runId !== row.run_id || current.revision !== row.revision) throw new Error();
       // Evaluation replay selects its retained bindings and revision, never the current Run's later Tasks/acceptance.
@@ -112,7 +113,7 @@ function read(db: DatabaseSync, version: number, options: z.output<typeof option
       const snapshot = pinned ?? current;
       const key = monitorRunKey(snapshot.identity.scopeId, snapshot.identity.runId);
       const receipts = snapshot.revision === current.revision ? deliveries.get(key) ?? [] : [];
-      const intent = version >= INTENT_LEDGER_VERSION ? db.prepare('SELECT admitted_at FROM run_execution_intents WHERE scope_id=? AND run_id=?').get(row.scope_id, row.run_id) : undefined;
+      const intent = !status && version >= INTENT_LEDGER_VERSION ? db.prepare('SELECT admitted_at FROM run_execution_intents WHERE scope_id=? AND run_id=?').get(row.scope_id, row.run_id) : undefined;
       const found: MonitorAttemptFiles[] = [];
       const tooMany = snapshot.bindings.length + (selected && !pinned ? snapshot.previousBindings?.length ?? 0 : 0) > maxObservationAttempts;
       const deliveryLimit = tooMany ? 0 : maxDeliveries;
@@ -130,14 +131,15 @@ function read(db: DatabaseSync, version: number, options: z.output<typeof option
       const policy = row.policy ? runExecutionPolicySchema.safeParse(json(row.policy)) : null;
       // Supplemental cost projection cannot invalidate the canonical Run or its producer acceptance receipt.
       let costMetrics: MonitorLedgerRun['costMetrics'];
-      try { costMetrics = readRunAcceptanceMetrics(db, snapshot); }
+      try { if (!status) costMetrics = readRunAcceptanceMetrics(db, snapshot); }
       catch (error) { recordOnly(error); diagnostics.push(`run-cost-unavailable:${row.scope_id}/${row.run_id}`); }
-      runs.push(Object.freeze({ snapshot, quotaHolds: readQuotaHolds(db, snapshot, 0), ...(costMetrics ? { costMetrics } : {}), evaluations: readRunAcceptanceEvaluations(db, snapshot, evaluationRows.get(key) ?? []), ...(policy?.success ? { capacity: policy.data.capacity } : {}), poolId: typeof row.pool_id === 'string' ? row.pool_id : null, admitted: version >= INTENT_LEDGER_VERSION ? !!intent : null,
+      runs.push(Object.freeze({ snapshot, quotaHolds: readQuotaHolds(db, snapshot, 0), ...(costMetrics ? { costMetrics } : {}), evaluations: readRunAcceptanceEvaluations(db, snapshot, evaluationRows ? evaluationRows.get(key) ?? [] : undefined), ...(policy?.success ? { capacity: policy.data.capacity } : {}), poolId: typeof row.pool_id === 'string' ? row.pool_id : null, admitted: version >= INTENT_LEDGER_VERSION ? !!intent : null,
         ...(observationUnavailable ? { observationUnavailable: true as const } : {}), ...(previousAttempts ? { previousAttempts } : {}), createdAtMs: created.get(key) ?? num(intent?.admitted_at), attempts: Object.freeze(attempts),
         deliveryReceipts: Object.freeze(receipts), delivery: aggregateDelivery(receipts) }));
       files.push(...found);
     } catch (error) { recordOnly(error); diagnostics.push(`run-corrupt:${row.scope_id}/${row.run_id}`); }
   }
+  if (status && scope) return { ledgerVersion: version, scopeIds: scope.scopeIds, runs, approvals: [], pools: [], diagnostics };
   const approvals = version >= APPROVAL_LEDGER_VERSION ? currentApprovals(db, maxRuns, diagnostics, version, scope?.scopeIds, selected) : [];
   // One inspected Run is read alone: installation-wide scopes, pools and the catalog belong to the monitor, never to each Run of a list.
   if (selected) return Object.freeze({ ledgerVersion: version, scopeIds: Object.freeze([selected.scopeId]), runs: Object.freeze(runs), approvals: Object.freeze(approvals),

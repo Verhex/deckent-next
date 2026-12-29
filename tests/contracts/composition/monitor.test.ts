@@ -9,7 +9,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { chmod } from 'node:fs/promises';
 import { main } from '../../../src/surfaces/index.js';
 import { type WorkerEvent } from '#domain/index.js';
-import { PassThrough, Writable } from 'node:stream';
+import * as monitor from '#composition/core/monitor/index.js';
+import { PassThrough, Readable, Writable } from 'node:stream';
 import { createElement } from 'react';
 import { render } from 'ink';
 import { resolveWorklinePalette } from '#surfaces/core/terminal-kit/index.js';
@@ -755,6 +756,29 @@ describe('monitor delivery outlook and failed tests (M2/M3)', () => {
     .flatMap(block => block.kind === 'table' ? block.rows : []).flatMap(row => row.detail().map(line => line.map(item => item.text).join(''))).join('\n');
   /** A ledger written before patches were retained at evaluation (the state a legacy accepted Run is in): the dispatch record has no retained patch. */
   const withoutPatchRecord = (ledger: string, runId: string) => { const db = new DatabaseSync(ledger); try { db.prepare("UPDATE dispatches SET record=json_remove(record,'$.patch') WHERE attempt_id=?").run(runId + '-t'); } finally { db.close(); } };
+  it('/status reads delivery afresh without reading the worker inventory or its resource receipts', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'deckent-status-')); roots.push(root);
+    const current = await project(root, 'current', [], ['s'], ['output', 'runs']);
+    await finished(current, 'pending', { exitCode: 0, accept: true, patch: true });
+    const status = async () => {
+      let output = '';
+      const stdout = new Writable({ write(chunk, _encoding, done) { output += chunk.toString(); done(); } });
+      const stdin = Object.assign(Readable.from(['/status\n', '/exit\n']), { isTTY: false });
+      const queries = vi.spyOn(DatabaseSync.prototype, 'prepare');
+      try {
+        expect(await main(['terminal', 'session', '--scope', 's', '--lang', 'en'], { ...monitor, root: current.dir, env: current.options.env,
+          stdin, stdout, async completeTerminalChat() { throw new Error('unexpected turn'); } })).toBe(0);
+        expect.soft(queries.mock.calls.filter(([sql]) => /FROM attempt_resource_receipts/iu.test(sql))).toHaveLength(0);
+      } finally { queries.mockRestore(); }
+      return output;
+    };
+    expect(await status()).toContain('1 on hold · 0 done');
+    withoutPatchRecord(current.ledger, 'pending');
+    expect(await status()).toContain(t('monitor.result.missing', {}, 'en'));
+    const db = new DatabaseSync(current.ledger);
+    try { db.prepare("UPDATE dispatches SET record='{}' WHERE attempt_id='pending-t'").run(); } finally { db.close(); }
+    expect(await status()).toContain(t('monitor.result.unavailable', {}, 'en'));
+  });
   it('DT-1 shape: an accepted Run whose patch was never prepared reads "accepted · patch not prepared" in the monitor and in run inspect; a retained patch reads awaiting delivery', async () => {
     const root = await mkdtemp(join(tmpdir(), 'deckent-monitor-m2-')); roots.push(root);
     const current = await project(root, 'current', ['s'], ['s'], ['output', 'runs']);

@@ -38,10 +38,10 @@ function modelEntryText(channel: CatalogChannel, entry: Readonly<{ modelId: stri
 }
 
 /** The current model in words. The catalog read is best effort here (`/model` names a failing catalog itself): without it the exact reference is the text. */
-export async function readCurrentModel(call: TerminalAdminCall): Promise<CurrentModel> {
+export async function readCurrentModel(call: TerminalAdminCall, described?: Awaited<ReturnType<NonNullable<TerminalAdminCall['context']['describeTerminalChatPlan']>>> | null): Promise<CurrentModel> {
   const { root, scopeId, options, locale, context } = call;
-  if (!context.describeTerminalChatPlan) return null;
-  const plan = await context.describeTerminalChatPlan(root, options, scopeId);
+  const plan = described === undefined ? await context.describeTerminalChatPlan?.(root, options, scopeId) : described;
+  if (!plan) return null;
   const reference = plan.reference as Reference | null;
   if (!reference) return null;
   const name = `${reference.providerId}@${reference.providerVersion}/${reference.modelId}@${reference.modelVersion}`;
