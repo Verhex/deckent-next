@@ -377,7 +377,10 @@ export async function terminalCommand(argv: readonly string[], context: Terminal
       if (mismatch) return { total: 0, notice: null, unavailable: true as const, show: async () => ({ intent: null, notice: null }) };
       closing.signal.throwIfAborted(); const prepared = await (await surface.loadOnboardingScreens()).prepareOnboardingSession(await port(), false, undefined, closing.signal);
       return { total: prepared.total, welcome: prepared.welcome, notice: prepared.total || prepared.welcome ? null : await deferred(prepared.snapshot), show: async (signal: AbortSignal) => {
-        try { const intent = await prepared.show(ui(), { ...io, signal }, await previous()), notice = await deferred(await (await port()).observe({})), results = drained();
+        let typed = false;
+        try { const intent = await prepared.show(ui(), { ...io, signal, typed: () => { typed = true; } }, await previous());
+          if (typed) return { intent: null, notice: drained(), waiting: prepared.left() };
+          const notice = await deferred(await (await port()).observe({})), results = drained();
           return { intent, notice: results && notice ? { level: notice.level, text: `${results.text}\n${notice.text}` } : results ?? notice }; } catch (error) { return { intent: null, notice: drained() ?? unavailable(error) }; }
       } };
     }).catch((error: unknown) => ({ total: 0, notice: unavailable(error), unavailable: true as const, show: async () => ({ intent: null, notice: null }) }));
@@ -481,7 +484,7 @@ export async function terminalCommand(argv: readonly string[], context: Terminal
   const ascii = prefersAsciiGlyphs(env);
   const home = homeOf(env), where = shortenHomePath(root, home);
   const startup: WorklineStartup = { clear: presentation.clearOnStart !== false && env['TERM']?.trim().toLowerCase() !== 'dumb', banner: presentation.banner ?? STARTUP_BANNERS[0],
-    ...terminalStartupLabels(locale, { version: PACKAGE_VERSION, project: basename(root), path: where, model: chat?.reference ? chatName : null }, ascii) };
+    ...terminalStartupLabels(locale, { version: PACKAGE_VERSION, project: basename(root), path: where, model: chat?.reference ? chatName : null }, ascii, getConfigKnownSecrets(config)) };
   // History is a convenience: an unavailable history file never blocks the terminal.
   const history = context.openTerminalHistory ? lazy(() => context.openTerminalHistory!(root, options).catch(() => null)) : null;
   const inputHistory = history ? { load: async () => await (await history())?.load() ?? [], append: async (entry: Parameters<NonNullable<Awaited<ReturnType<typeof history>>>['append']>[0]) => { await (await history())?.append(entry); } } : null;

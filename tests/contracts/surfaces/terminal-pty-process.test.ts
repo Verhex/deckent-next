@@ -402,6 +402,17 @@ describe.skipIf(process.platform === 'win32')('deckent terminal in a real pseudo
     expect(second.timeout, second.output).toBeUndefined();
     expect(second.status, second.output).toBe(0);
     expect(second.output).not.toContain('started in the background');
+    // No drawn row moves or vanishes between the shell's first frame and the last opening line: every frame the terminal received is replayed.
+    const received = ['\u001b[?1000h', '\u001b[?1002h', '\u001b[?1006h', '\u001b[?1006l', '\u001b[?1002l', '\u001b[?1000l'].reduce((rest, mode) => rest.replaceAll(mode, ''), second.output);
+    const frames: number[][] = [], settledAt = received.indexOf('Runtime service connected');
+    for (let end = received.indexOf('\u001b[?2026l'); end >= 0; end = received.indexOf('\u001b[?2026l', end + 1)) {
+      const lines = terminalBuffers(received.slice(0, end + 8), 120, 40).text.split('\n');
+      frames.push(['deckent 1.', 'Project ', 'deckent workline.', '╭', 'Enter send'].map(anchor => lines.findIndex(line => line.includes(anchor))));
+      if (end > settledAt) break;
+    }
+    const drawn = frames.findIndex(places => places.every(place => place >= 0));
+    expect(drawn).toBeGreaterThanOrEqual(0); expect(frames.length - drawn).toBeGreaterThan(2);
+    for (const places of frames.slice(drawn)) expect(places, second.output).toEqual(frames[drawn]);
     // Governed stop without hand-written command fields; the endpoint stops answering and the process exits.
     await execute(process.execPath, [cli, 'runtime', 'shutdown', '--reason', 'test teardown', '--json'], { cwd: f.projectRoot, env: f.env, timeout: 20_000 });
     const deadline = Date.now() + 20_000;

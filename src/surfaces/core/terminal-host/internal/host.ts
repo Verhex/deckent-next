@@ -117,6 +117,7 @@ export async function openTerminalHost(options: TerminalHostOptions): Promise<Te
     // Reporting modes are switched only where the mouse layer switched them on (as before); the resize gate applies to every full window.
     // Holds are counted: a second, refused handover (Ink allows one suspension) must not return input or reporting under the first one.
     release: () => { resizeOwnership.release(); if (holds++ === 0 && mouse) { reportingOff(); mouse.hold(true); } },
+    ...(mouse ? { held: mouse.held } : {}),
     reclaim: () => { if (--holds === 0 && mouse) { mouse.hold(false); reportingOn(); } resizeOwnership.reclaim(); },
   } : undefined;
   let view = options.view;

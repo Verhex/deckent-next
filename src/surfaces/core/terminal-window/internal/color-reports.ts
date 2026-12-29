@@ -41,7 +41,7 @@ export type BackgroundProbe = Readonly<{
  * for its final byte within the size bound. ESC starts a fresh sequence inside a broken string, except for its ST terminator.
  * Enter/Ctrl+C break a malformed frame and still pass. Ordinary keys, mouse/focus reports and keyboard CSI sequences keep their order.
  */
-export function createAnswerFilter(deliver: (text: string) => void, kittyReply: (reply: string) => void = () => {}): Readonly<{ push: (chunk: string) => void; reset: () => void; probe: BackgroundProbe; quickEscape: QuickEscape }> {
+export function createAnswerFilter(deliver: (text: string) => void, kittyReply: (reply: string) => void = () => {}): Readonly<{ push: (chunk: string) => void; reset: () => void; /** A key sequence whose end has not come yet. */ held: () => string; probe: BackgroundProbe; quickEscape: QuickEscape }> {
   const listeners = new Set<() => void>(), quick = new Set<() => boolean>();
   let open: { color: string | null; settle: (color: string | null) => void } | null = null;
   let owed = false; // an asked terminal has not sent its DA1 yet, also after the limit of the probe
@@ -111,7 +111,7 @@ export function createAnswerFilter(deliver: (text: string) => void, kittyReply: 
     flush();
   };
   return {
-    push, reset, quickEscape: allowed => { quick.add(allowed); return () => { quick.delete(allowed); }; },
+    push, reset, held: () => mode === 'csi' && !expired ? held : '', quickEscape: allowed => { quick.add(allowed); return () => { quick.delete(allowed); }; },
     probe: {
       ask: (write, limitMs) => {
         if (open) return Promise.resolve(null);
