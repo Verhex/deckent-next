@@ -37,7 +37,7 @@ import { readConfiguredInferenceMetrics } from '#composition/core/inference-metr
 import { allowConfiguredAdoptionTarget, changeConfiguredDeliveryDismissal, checkConfiguredWorkTarget, interactiveDeliveryHandlers, describeConfiguredDeliverySummaries, inspectConfiguredWorkspaceIntegration, checkConfiguredWorkspaceIntegration, prepareConfiguredWorkspaceIntegration, prepareConfiguredWorkspacePatch, previewConfiguredWorkspacePatch } from '#composition/core/workspace-patch/index.js';
 import { admitConfiguredModelActivation, applyConfiguredModelCatalog, assignConfiguredModelRole, inspectConfiguredModelActivation, inspectConfiguredModelCatalog,
   inspectConfiguredModelRoles } from '#composition/core/model-activation/index.js';
-import { inspectConfiguredSiwcConnections, executeConfiguredSiwc, connectProvider, reviewStore, prepareProviderSecret, connectConfiguredModel, listConfiguredConnectionWorkspaces, loginConfiguredHeadless, headlessIsolationRefusal, headlessLoginDir, readConfiguredHeadlessLogins, listConfiguredConnectionModels, planConfiguredProfileCache, planConfiguredProfileProtocol, inspectConfiguredModelReadiness, prepareConfiguredModelSwitch } from '#composition/core/model-connect/index.js';
+import { inspectConfiguredSiwcConnections, executeConfiguredSiwc, connectProvider, reviewStore, prepareProviderSecret, connectConfiguredModel, listConfiguredConnectionWorkspaces, loginConfiguredHeadless, headlessIsolationRefusal, headlessLoginDir, headlessLoginProgram, readConfiguredHeadlessLogins, listConfiguredConnectionModels, planConfiguredProfileCache, planConfiguredProfileProtocol, inspectConfiguredModelReadiness, prepareConfiguredModelSwitch } from '#composition/core/model-connect/index.js';
 import { startConfiguredCliRuntimeService } from './runtime-host.js';
 import { inspectConfiguredRunAnswer, inspectConfiguredPermitCoverage, inspectConfiguredWorkerReadiness, releaseConfiguredQuota, applyConfiguredPoolCapacity, inspectConfiguredPoolCapacity, applyConfiguredRunLifecycle, applyConfiguredPersonRunLifecycle, applyConfiguredPoolHold, createConfiguredDeliveryRun, inspectConfiguredPoolHold, inspectConfiguredRunControl,
   inspectConfiguredWorkerInstructions, changeConfiguredWorkerInstructionTrust, inspectConfiguredRecoveryMode, inspectConfiguredRecoveryRollout, inspectConfiguredRecoveryPolicy,
@@ -180,7 +180,7 @@ export function createCliHost(base: CliHostBase, serviceEntry?: string): Paramet
       const family = PROVIDER_CONNECT_KINDS.find(kind => kind.id === connection)?.connect?.protocolFamily;
       return family ? nativeCliAgent(family)?.agent.loginMethods.map(row => row.method) ?? [] : [];
     },
-    isolationRefusal: options => headlessIsolationRefusal(options), loginDir: (connection, options) => headlessLoginDir(connection, options, person(options)),
+    isolationRefusal: options => headlessIsolationRefusal(options), loginDir: (connection, options) => headlessLoginDir(connection, options, person(options)), loginProgram: headlessLoginProgram,
     login: (command, options) => loginConfiguredHeadless(command, options, async () => true, person(options)),
     endpoint: providerEndpoint, probe: async (input, signal) => { const result = await probeProviderConnection(input, signal ? { signal } : {});
       if (result.cause) await recordConfiguredProviderFailure(base.root, 'provider-probe', { code: 'PROVIDER_PROBE_REFUSED', cause: result.cause, status: result.httpStatus }); return result; },

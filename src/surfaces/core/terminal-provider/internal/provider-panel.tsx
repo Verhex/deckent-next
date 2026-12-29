@@ -5,10 +5,12 @@ import { loadSiwcWindow } from '#surfaces/core/siwc/index.js';
 const SiwcWindow = lazy(loadSiwcWindow);
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { fillTemplate, span } from '#surfaces/core/terminal-render/index.js';
+import { useHumanTextSecrets } from '#surfaces/core/terminal-render-ink/index.js';
 import { PICKER_INITIAL, pickerView, type PickerNode, type PickerOutcome, type PickerResult, type PickerState, type PickerTree } from '#surfaces/core/terminal-picker/index.js';
-import { EntryWindow, LinesWindow, QuestionWindow, panelWindowLines, PickerWindow, BudgetWindow, budgetEntry, CacheWindow, cacheEntry, type BudgetPanelView, type CachePanelView, type PanelLabels, type PanelNotice, type ProviderConnectOutcome, type ProviderModelOutcome, type ProviderPanelKind, type ProviderPanelLabels, type ProviderPanelView, type ProviderSecretGrantPort } from '#surfaces/core/terminal-panels/index.js';
+import { EntryWindow, LinesWindow, QuestionWindow, panelWindowLines, PickerWindow, BudgetWindow, budgetEntry, CacheWindow, cacheEntry, type BudgetPanelView, type CachePanelView, type PanelLabels, type PanelNotice, type ModelPanelChoice, type ModelPanelPort, type ModelPanelReference, type ProviderConnectOutcome, type ProviderModelOutcome, type ProviderPanelKind, type ProviderPanelLabels, type ProviderPanelView, type ProviderSecretGrantPort } from '#surfaces/core/terminal-panels/index.js';
 import type { ProviderWindowPort } from './context.js';
 import { SubscriptionWindow } from './subscription-window.js';
+import { pinSessionModel, referenceId } from './session-pin.js';
 
 /** `/provider` as a list (T4 PROVIDER-CONNECT): each kind with its state and stored key name; connect (or replace the key) and disconnect. */
 export function providerPanelTree(view: ProviderPanelView, labels: ProviderPanelLabels, models = false, signIn?: string, login?: Readonly<{ kinds: readonly string[]; action: string; existing?: string }>): PickerTree {
@@ -47,7 +49,8 @@ type Step = { kind: 'workspace'; target: ProviderPanelKind; endpoint: string | n
   | { kind: 'preview'; target: ProviderPanelKind; text: string; base: string; check: string; forModel?: true } | { kind: 'key'; target: ProviderPanelKind; endpoint: string | null; grant?: boolean }
   | { kind: 'optional-key'; target: ProviderPanelKind; endpoint: string | null }
   | { kind: 'key-consent'; target: ProviderPanelKind; endpoint: string | null; grant: boolean; lines: readonly import('#surfaces/core/terminal-panels/index.js').PanelLine[] }
-  | { kind: 'api-list' } | { kind: 'siwc' } | { kind: 'busy' } | { kind: 'result'; outcome: ProviderConnectOutcome } | { kind: 'confirm'; target: ProviderPanelKind }
+  | { kind: 'api-list' } | { kind: 'siwc' } | { kind: 'busy'; leave?: () => void } | { kind: 'use'; title: string; lines: readonly import('#surfaces/core/terminal-panels/index.js').PanelLine[]; summary: string | null; settled: boolean; choice: ModelPanelChoice }
+  | { kind: 'result'; outcome: ProviderConnectOutcome } | { kind: 'confirm'; target: ProviderPanelKind }
   | { kind: 'model'; target: ProviderPanelKind; endpoint: string | null } | { kind: 'connected'; outcome: ProviderModelOutcome } | { kind: 'budget' } | { kind: 'cache' }
   | { kind: 'grant'; question: Awaited<ReturnType<ProviderSecretGrantPort['question']>>; answer: (yes: boolean) => void }
   | { kind: 'subscription'; target: ProviderPanelKind; existing?: boolean } | { kind: 'refusal'; title: string; lines: readonly import('#surfaces/core/terminal-panels/index.js').PanelLine[] }>;
@@ -57,7 +60,7 @@ const grantRefusal = (error: unknown): Readonly<{ name: string; project: string 
   return code === 'SECRET_GRANT_REQUIRED' && typeof params?.['name'] === 'string' && typeof params['project'] === 'string' ? { name: params['name'], project: params['project'] } : null;
 };
 const API = ':api-key';
-const BUDGET = ':budget', CACHE = ':cache', LATER = ':later';
+const BUDGET = ':budget', CACHE = ':cache', LATER = ':later', USE = ':use', USE_FRESH = ':use-fresh';
 
 type OperationCustodyRefusal = Readonly<{ id: string; code: 'SIWC_STORE_NOT_PERSONAL' | 'OAUTH_CONNECTION_STORE_REQUIRED';
   reason: PersonalCustodyRefusal | undefined; directory: boolean; message: string }>;
@@ -73,10 +76,12 @@ function preflightCanClear(refusal: OperationCustodyRefusal): boolean {
  * key, through the runtime service), or disconnect it (the stored key is removed). Results stay in the window (owner 2026-10-08: slash output
  * only in a window); the key lives only in the entry and the one connect call: it is never drawn, pushed to scrollback or kept here.
  */
-export function ProviderPanel({ port, labels, push, openApproval, onError, onClose, errorText, laterLabel }: { readonly port: ProviderWindowPort; readonly labels: PanelLabels;
+export function ProviderPanel({ port, labels, push, openApproval, onError, onClose, errorText, laterLabel, model }: { readonly port: ProviderWindowPort; readonly labels: PanelLabels;
+  /** `/model`'s port: after a connection the window offers to use the connected model in this session (absent: only the result is shown). */
+  readonly model?: ModelPanelPort | undefined;
   readonly push: (notices: readonly PanelNotice[]) => void; readonly openApproval?: (approvalId: string) => void; readonly onError: (error: unknown) => void;
   readonly onClose: () => void; readonly errorText?: (error: unknown) => string; readonly laterLabel?: string }) {
-  const words = labels.provider;
+  const words = labels.provider, known = useHumanTextSecrets();
   const [view, setView] = useState<ProviderPanelView | null>(null);
   const [checked, setChecked] = useState(false);
   const timing = useTimingFrame(checked, view !== null);
@@ -87,6 +92,9 @@ export function ProviderPanel({ port, labels, push, openApproval, onError, onClo
   const [preflightCustody, setPreflightCustody] = useState<Readonly<{ id: string; reason: string }> | null>(null);
   const [operationCustody, setOperationCustody] = useState<OperationCustodyRefusal | null>(null);
   const connecting = useRef<string | null>(null);
+  /** The last typed address of each kind: a key that confirms nothing never loses it. */
+  const endpointFilter = useRef('');
+  const typed = useRef(new Map<string, Readonly<{ text: string; base: string | null }>>());
   // Stage 1: the scope budget row (create / change) above the kinds; a budget read failure only hides the row.
   const [budget, setBudget] = useState<BudgetPanelView | null>(null);
   // CACHE-SLICE1: the cache migration row (existing profiles without a cache choice); a read failure only hides the row.
@@ -160,9 +168,30 @@ export function ProviderPanel({ port, labels, push, openApproval, onError, onClo
     setStep({ kind: 'busy' });
     reviewStore(() => { void port.prepareKey!(target.id, endpoint).then(prepared => setStep({ kind: 'key-consent', target, endpoint, ...prepared }), failed); }, 'default');
   };
+  /** One step back from a question about an address: the typed text again, or the address list; a kind with a fixed address returns to the list. */
+  const reopenAddress = (target: ProviderPanelKind, endpoint: string | null) => {
+    const last = typed.current.get(target.id);
+    if (!target.endpointEditable) back();
+    else setStep(last && last.base === endpoint ? { kind: 'address', target, text: last.text, problem: null } : { kind: 'endpoint', target });
+  };
+  /** After a connection: a model of it that can be used now is offered in the same window (the session's own or the project's default first);
+   * otherwise the result stands alone. */
+  const offerUse = (models: readonly ModelPanelReference[] | undefined, title: string, lines: ProviderModelOutcome['lines'], summary: string | null, settled: boolean, otherwise: Step) => {
+    if (!model || !models?.length) { setStep(otherwise); return; }
+    let left = false; // Esc while the model is looked up shows the result alone
+    setStep({ kind: 'busy', leave: () => { left = true; setStep(otherwise); } });
+    const pinned = model.pinned(), current = (row: ModelPanelChoice) => pinned ? referenceId(row.reference) === referenceId(pinned) : row.configured;
+    model.inspect().then(({ choices }) => {
+      const usable = models.flatMap(reference => choices.filter(row => row.blocked === null && referenceId(row.reference) === referenceId(reference)));
+      return usable.find(current) ?? usable[0];
+    }, () => undefined)
+      .then(choice => { if (mounted.current && !left) setStep(choice ? { kind: 'use', title, lines, summary, settled, choice } : otherwise); });
+  };
+  const connected = (outcome: ProviderModelOutcome) => offerUse(outcome.connected ? outcome.models : undefined, outcome.title, outcome.lines, outcome.summary, outcome.settled === true, { kind: 'connected', outcome });
+  const stored = (outcome: ProviderConnectOutcome) => offerUse(outcome.models, outcome.title, outcome.lines, null, true, { kind: 'result', outcome });
   const withoutKey = (target: ProviderPanelKind, endpoint: string | null) => {
     setStep({ kind: 'busy' });
-    port.connect({ kind: target.id, endpoint, key: null }).then(outcome => setStep(outcome.workspaces ? { kind: 'workspace', target, endpoint, workspaces: outcome.workspaces } : { kind: 'result', outcome }), failed);
+    port.connect({ kind: target.id, endpoint, key: null }).then(outcome => !outcome.workspaces ? stored(outcome) : setStep({ kind: 'workspace', target, endpoint, workspaces: outcome.workspaces }), failed);
   };
   const beginConnection = (target: ProviderPanelKind, endpoint: string | null) => {
     if (!port.prepareKey || target.keyRequired) { beginKey(target, endpoint); return; }
@@ -177,14 +206,15 @@ export function ProviderPanel({ port, labels, push, openApproval, onError, onClo
   const title = (text: string) => [span(text, { bold: true })];
   if (step.kind === 'siwc' && port.siwc) return <Suspense fallback={null}><SiwcWindow port={port.siwc} onClose={back} onError={failed} onApi={() => { setState(PICKER_INITIAL); setStep({ kind: 'api-list' }); }} /></Suspense>;
   if (!view || step.kind === 'busy') return <PickerWindow title={title(words.title)} body={[{ spans: [span(view ? words.checking : labels.loading)] }]} bodyRows={BODY_ROWS} tree={null}
-    labels={labels.picker} listHints={words.hints} position={labels.position} onResult={() => undefined} />;
+    labels={labels.picker} listHints={words.hints} position={labels.position} onResult={() => undefined}
+    {...(step.kind === 'busy' && step.leave ? { onClose: step.leave } : {})} />;
   if (step.kind === 'budget' && budget && port.budget) return <BudgetWindow port={port.budget} view={budget} labels={labels} push={push} onDone={back} />;
   if (step.kind === 'cache' && cache && port.cache) return <CacheWindow port={port.cache} view={cache} labels={labels} push={push} onError={onError} onDone={back}
     {...(openApproval ? { openApproval: (approvalId: string) => { openApproval(approvalId); onClose(); } } : {})} />;
   if (step.kind === 'grant') return <QuestionWindow title={step.question.title} lines={step.question.lines} hints={step.question.prompt} position={labels.position}
     onAnswer={value => step.answer(value === true)} />;
   if (step.kind === 'subscription' && port.subscription) return <SubscriptionWindow port={port.subscription} kind={step.target} labels={labels} onBack={back} existing={step.existing === true}
-    onDone={outcome => setStep({ kind: 'connected', outcome })} />;
+    onDone={connected} />;
   if (step.kind === 'refusal') return <LinesWindow title={step.title} lines={step.lines} hints={words.resultHints} position={labels.position} onClose={back} />;
   if (step.kind === 'result') return <LinesWindow title={step.outcome.title} lines={step.outcome.lines} hints={words.resultHints} position={labels.position} onClose={back} />;
   // T4-B: a model connection's result; closing it leaves its one system summary line (and opens the approval card policy asked for).
@@ -195,11 +225,33 @@ export function ProviderPanel({ port, labels, push, openApproval, onError, onClo
     if (step.outcome.connected) { onClose(); return; }
     back();
   }} />;
+  if (step.kind === 'use') {
+    const { title: heading, lines, summary, settled, choice } = step, tokens = model?.largeContext?.() ?? null, locale = port.locale;
+    const use = t('tui.provider.use.now', { model: choice.label }, locale);
+    const next = t('tui.provider.model.next', {}, locale); // the choice below replaces the "choose it with /model" line
+    // The connection is already made: only what using the model costs must be in view for the choice; warnings, then the record of the steps, scroll
+    // below it. A connection that names no spending (a paid API) is read to its end first.
+    const spend = t('tui.provider.model.field.spend', {}, locale), shown = lines.filter(line => line.text !== next);
+    const rank = (line: (typeof shown)[number]) => line.label === spend ? 0 : line.tone === 'warning' ? 1 : 2, free = shown.some(line => line.label === spend);
+    const body = panelWindowLines(free ? [...shown].sort((a, b) => rank(a) - rank(b)) : shown, known).map((line, index) => free && index === 0 ? { ...line, decisionLine: true as const } : line);
+    // A decision: an Enter held since the step before never answers it.
+    return <PickerWindow confirm title={title(heading)} body={body} bodyRows={USE_BODY_ROWS} wholeBody labels={labels.picker} position={labels.position} pickerKey="use"
+      tree={{ title: heading, items: [...(tokens === null ? [{ id: USE, label: use }] : [{ id: USE, label: `${use} · ${labels.model.switch.keep}` }, { id: USE_FRESH, label: `${use} · ${labels.model.switch.fresh}` }]),
+        { id: 'cancel', label: t('tui.provider.use.later', {}, locale) }] }} onResult={result => {
+        const say = () => { if (summary) push([{ level: 'info', text: summary }]); };
+        if (result.kind !== 'selected' || result.id === 'cancel' || !model) { say(); onClose(); return; }
+        if (!settled) say(); // what the connection left to do stays said; "choose it with /model" does not, once it is chosen
+        let left = false; // Esc while the model is prepared leaves it unpinned
+        setStep({ kind: 'busy', leave: () => { left = true; if (settled) say(); onClose(); } });
+        pinSessionModel(model, port, choice, result.id === USE_FRESH, labels.model, () => mounted.current && !left)
+          .then(notices => { if (notices) { push(notices); onClose(); } }, error => { if (!left) { onError(error); onClose(); } });
+      }} />;
+  }
   if (step.kind === 'workspace') return <PickerWindow title={title(step.target.label)} bodyRows={BODY_ROWS} labels={labels.picker} position={labels.position}
     tree={{ title: step.target.label, items: step.workspaces.map(row => ({ id: row.id, label: row.name, detail: row.id, unscoped: true })) }} onResult={result => {
       if (result.kind !== 'selected' || !port.connectModel) { back(); return; }
       const selected = step; setStep({ kind: 'busy' });
-      granting(() => port.connectModel!({ kind: selected.target.id, endpoint: selected.endpoint, model: 'pull:available', workspaceId: result.id }), outcome => setStep({ kind: 'connected', outcome }));
+      granting(() => port.connectModel!({ kind: selected.target.id, endpoint: selected.endpoint, model: 'pull:available', workspaceId: result.id }), connected);
     }} />;
   if (step.kind === 'model') {
     const { target, endpoint } = step, connectModel = port.connectModel;
@@ -208,17 +260,17 @@ export function ProviderPanel({ port, labels, push, openApproval, onError, onClo
       tree={providerModelTree(target, words)} onResult={result => {
         if (result.kind !== 'selected' || !connectModel) { back(); return; }
         setStep({ kind: 'busy' });
-        granting(() => connectModel({ kind: target.id, endpoint, model: result.id }), outcome => setStep({ kind: 'connected', outcome }));
+        granting(() => connectModel({ kind: target.id, endpoint, model: result.id }), connected);
       }} />;
   }
   if (step.kind === 'optional-key') return <QuestionWindow alternative key="optional-key" title={words.optionalKeyQuestion} lines={[]}
     hints={words.optionalKeyKeys} position={labels.position} onAnswer={answer => {
-      if (answer === null) { back(); return; }
+      if (answer === null) { reopenAddress(step.target, step.endpoint); return; }
       if (answer) beginKey(step.target, step.endpoint); else withoutKey(step.target, step.endpoint);
     }} />;
   if (step.kind === 'key-consent') return <QuestionWindow key="key-consent" title={fillTemplate(words.keyTitle, { kind: step.target.label })} lines={step.lines}
     hints={words.previewKeys} position={labels.position} onAnswer={answer => {
-      if (!answer) { back(); return; }
+      if (!answer) { reopenAddress(step.target, step.endpoint); return; }
       setStep({ kind: 'key', target: step.target, endpoint: step.endpoint, grant: step.grant });
     }} />;
   if (step.kind === 'confirm') return <QuestionWindow title={fillTemplate(words.disconnectTitle, { kind: step.target.label })} lines={[]} hints={words.disconnectKeys} position={labels.position}
@@ -230,14 +282,15 @@ export function ProviderPanel({ port, labels, push, openApproval, onError, onClo
         failed);
     }} />;
   if (step.kind === 'endpoint') {
-    const target = step.target;
+    const target = step.target, address = (text: string) => setStep({ kind: 'address', target, text, problem: null, ...(step.forModel ? { forModel: true } : {}) });
     return <PickerWindow title={title(`${target.label} · ${words.endpointTitle}`)} bodyRows={BODY_ROWS} labels={labels.picker} position={labels.position} pickerKey="endpoint"
-      tree={providerEndpointTree(target, words)} onResult={result => {
+      tree={providerEndpointTree(target, words)} onState={next => { endpointFilter.current = next.filter; }}
+      onOutcome={outcome => { if (outcome.kind === 'invalid') address(endpointFilter.current); /* an address typed into the list itself */ }} onResult={result => {
         if (result.kind !== 'selected') { back(); return; }
         const choice = target.endpointChoices.find(item => item.id === result.id);
         if (choice && step.forModel) { chooseModels(target, choice.url); return; }
         if (choice) beginConnection(target, choice.url);
-        else setStep({ kind: 'address', target, text: '', problem: null, ...(step.forModel ? { forModel: true } : {}) });
+        else address(typed.current.get(target.id)?.text ?? '');
       }} />;
   }
   // Each entry step is its own window instance (key): an accepted entry stays deaf, and the key step never inherits the address's text.
@@ -245,6 +298,7 @@ export function ProviderPanel({ port, labels, push, openApproval, onError, onClo
     initial={step.text} problem={step.problem} onCancel={() => setStep({ kind: 'endpoint', target: step.target, ...(step.forModel ? { forModel: true } : {}) })}
     onSubmit={text => {
       const checked = port.endpoint(step.target.id, text);
+      typed.current.set(step.target.id, { text: text.trim(), base: checked.ok ? checked.base : null });
       if (!checked.ok) return checked.reason;
       setStep({ kind: 'preview', target: step.target, text: text.trim(), base: checked.base, check: checked.check, ...(step.forModel ? { forModel: true } : {}) });
       return null;
@@ -263,7 +317,7 @@ export function ProviderPanel({ port, labels, push, openApproval, onError, onClo
     const keyName = port.keyName?.(target.id, endpoint) ?? null;
     return <EntryWindow key="key" title={fillTemplate(words.keyTitle, { kind: target.label })} body={panelWindowLines([...(keyName ? [{ label: words.keyName, text: keyName }] : []),
       ...port.transparency])} masked
-      hints={target.keyRequired ? words.keyHint : words.keyOptionalHint} position={labels.position} onCancel={back}
+      hints={target.keyRequired ? words.keyHint : words.keyOptionalHint} position={labels.position} onCancel={() => reopenAddress(target, endpoint)}
       onSubmit={text => {
         if (target.keyRequired && !text) return words.keyRequired;
         setStep({ kind: 'busy' });
@@ -271,8 +325,8 @@ export function ProviderPanel({ port, labels, push, openApproval, onError, onClo
           if (outcome.workspaces) { setStep({ kind: 'workspace', target, endpoint, workspaces: outcome.workspaces }); return; }
           // PRE-8 v2: a key just stored in the main vault is offered to this project right away (the same card); declining keeps the stored key.
           const name = outcome.stored ? outcome.keyName ?? null : null, check = port.secretGrant?.check;
-          if (port.prepareKey || !name || !check) { setStep({ kind: 'result', outcome }); return; }
-          granting(() => check(name), () => setStep({ kind: 'result', outcome }), error => { onError(error); setStep({ kind: 'result', outcome }); });
+          if (port.prepareKey || !name || !check) { stored(outcome); return; }
+          granting(() => check(name), () => stored(outcome), error => { onError(error); setStep({ kind: 'result', outcome }); });
         }, failed);
         return null;
       }} />;
@@ -302,7 +356,8 @@ export function ProviderPanel({ port, labels, push, openApproval, onError, onClo
     if (target.endpointEditable) setStep({ kind: 'endpoint', target }); else beginConnection(target, null);
   };
   const body = [...(view.kinds.length ? [] : [{ spans: [span(words.empty, { role: 'muted' as const })] }]),
-    ...view.notes.map(note => ({ spans: [span(note, { role: 'warning' as const })] })),
+    // The notes speak of every connection, so they stay with the list: inside one provider they would only hold its actions back.
+    ...(state.trail.length ? [] : view.notes).map(note => ({ spans: [span(note, { role: 'warning' as const })] })),
     // K6: a key-only kind says so in the window body too (a narrow terminal may cut the row's detail).
     ...view.kinds.filter(kind => kind.pendingNote).map(kind => ({ spans: [span(`${kind.label}: `, { bold: true }), span(kind.pendingNote!, { role: 'muted' as const })] }))];
   const apiOnly = step.kind === 'api-list';
@@ -325,7 +380,7 @@ export function ProviderPanel({ port, labels, push, openApproval, onError, onClo
     tree={{ ...tree, items: [...tree.items, ...(laterLabel ? [{ id: LATER, label: laterLabel }] : []), ...(!apiOnly ? [{ id: API, label: apiLabel }] : [])] }} onClose={apiOnly ? back : onClose} onResult={result => chosen(result, state)} onOutcome={refused} />;
 }
 /** The body rows every provider window keeps (an empty list's line, the notes and key-only kinds scroll past it). */
-const BODY_ROWS = 1, REFUSAL_BODY_ROWS = 6;
+const BODY_ROWS = 1, REFUSAL_BODY_ROWS = 6, USE_BODY_ROWS = 4;
 /** The connection rows first (BeUser r-rest 3: a subscription person starts on a connection, not on money); then the budget row when the window
  * offers a budget action, and (CACHE-SLICE1) the cache migration row when one is offered. */
 function withRows(tree: PickerTree, entry: ReturnType<typeof budgetEntry>, cacheRow: ReturnType<typeof cacheEntry>): PickerTree {

@@ -1,5 +1,5 @@
 /** Paste chips, slash completion and `@` mention tokens for the composer. Pure data helpers; no I/O. */
-import { WORKLINE_SLASH_COMMANDS, type SlashCommand } from '#surfaces/core/terminal-kit/index.js';
+import { slashMenuOrder, WORKLINE_SLASH_COMMANDS, type SlashCommand } from '#surfaces/core/terminal-kit/index.js';
 
 /** Collapse thresholds (legacy terminal-workline composer defaults): above either one a paste becomes a chip. */
 export const PASTE_COLLAPSE = Object.freeze({ maxLines: 3, maxChars: 512 });
@@ -53,9 +53,10 @@ function isSubsequence(query: string, text: string): boolean {
   return true;
 }
 
-/** Popup candidates while the draft is a bare `/prefix` (no whitespace yet): prefix matches first, then fuzzy (subsequence) ones. */
+/** Popup candidates while the draft is a bare `/prefix` (no whitespace yet): the menu order for `/` alone, else prefix matches first, then fuzzy (subsequence) ones. */
 export function slashMatches(text: string, commands: readonly SlashCommand[] = WORKLINE_SLASH_COMMANDS): readonly SlashCommand[] {
   if (!/^\/\S*$/u.test(text)) return [];
+  if (text === '/') return slashMenuOrder(commands);
   const query = text.slice(1).toLowerCase();
   const prefix = commands.filter(command => command.name.startsWith(query));
   return [...prefix, ...commands.filter(command => !prefix.includes(command) && isSubsequence(query, command.name))];

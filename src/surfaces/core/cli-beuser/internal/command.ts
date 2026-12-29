@@ -1,4 +1,4 @@
-import { ErrorRegistry, emit, globalConfigOptions, t, loadConfig, terminalSafeText, redactSensitive, isAuthorizationRefusal, type ConfigLoadOptions, type ExitCode } from '#platform/index.js';
+import { ErrorRegistry, emit, globalConfigOptions, t, loadConfig, terminalSafeText, redactJsonFields, redactSensitive, isAuthorizationRefusal, type ConfigLoadOptions, type ExitCode } from '#platform/index.js';
 import { commandLocale, type CliBaseContext } from '#surfaces/core/cli-kit/index.js';
 import { askCliCard, cliMode } from '#surfaces/core/cli-human/index.js';
 import type { BeuserReport } from '#engine/index.js';
@@ -68,7 +68,7 @@ export async function beuserCommand(argv: readonly string[], context: BeuserComm
     let result = preview;
     if (args.apply) {
       const answer = await card({ title: t('beuser.setup.card', {}, locale),
-        body: [t('beuser.setup.change', { scope: terminalSafeText(scopeId), digest: preview.digest ?? '' }, locale), terminalSafeText(redactSensitive(JSON.stringify(preview.admission)))],
+        body: [t('beuser.setup.change', { scope: terminalSafeText(scopeId), digest: preview.digest ?? '' }, locale), terminalSafeText(JSON.stringify(redactJsonFields(preview.admission, redactSensitive)))],
         options: [{ id: 'apply', role: 'yes', label: t('beuser.setup.apply', {}, locale) }, { id: 'cancel', role: 'no', label: t('beuser.setup.cancel', {}, locale) }] });
       if (answer === 'apply') result = await context.setupBeuser(root, { ...input, apply: true, ...(preview.digest ? { expect: preview.digest } : {}) }, selected);
       else result = { ...preview, status: 'cancelled' };

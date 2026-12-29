@@ -1,4 +1,5 @@
 import { filterSearchEntries, foldSearchText } from './search.js';
+import MENU from './slash-menu.json' with { type: 'json' };
 import SUGGEST from './slash-suggest.json' with { type: 'json' };
 
 /** Slash command registry — behavior contract; full catalog ports from legacy repl incrementally. Names are English only (owner S4). */
@@ -141,6 +142,18 @@ export function bindInspectPorts(ports: InspectSlashPorts | undefined, usage: ()
 export function slashCommandRow(command: SlashCommand, labels: Readonly<Record<string, string>>): Readonly<{ name: string; detail: string }> {
   const argument = command.argumentKey ? labels[command.argumentKey] : undefined;
   return { name: `/${command.name}${argument ? ` ${argument}` : ''}`, detail: labels[command.descriptionKey] ?? '' };
+}
+
+/** The `/` menu's short text of a command; `/help` keeps the whole description, which also stands in where no short text exists. */
+export const slashMenuKey = (name: string): string => `terminal.slash.menu.${name}`;
+export function slashMenuRow(command: SlashCommand, labels: Readonly<Record<string, string>>): Readonly<{ name: string; detail: string }> {
+  const row = slashCommandRow(command, labels);
+  return { name: row.name, detail: labels[slashMenuKey(command.name)] ?? row.detail };
+}
+/** The bare `/` menu's order: the everyday commands (registry data `slash-menu.json`), then every other one as registered. */
+export function slashMenuOrder(commands: readonly SlashCommand[] = WORKLINE_SLASH_COMMANDS): readonly SlashCommand[] {
+  const frequent = MENU.frequent.flatMap(name => commands.filter(command => command.name === name));
+  return [...frequent, ...commands.filter(command => !frequent.includes(command))];
 }
 
 /** Localized names/synonyms live in the same catalog for Terminal, CLI help and unknown-command suggestions. */

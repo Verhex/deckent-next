@@ -234,9 +234,13 @@ it('U5-S5: a closed mode needs the host opening card before the existing setter;
       return { ...view, changed: true, previous };
     },
   };
-  expect(permissionModeCycle(view, true)).toEqual(['standart', 'ask-edits', 'full-auto', 'full-access']);
-  expect((await cyclePermissionMode(port, view)).entries).toEqual([]); expect(calls).toEqual([['card', 'full-auto']]);
-  yes = true; await cyclePermissionMode(port, view);
+  // A Shift+Tab step never opens a mode: a closed stop is passed over, so declining its card can never hold the cycle in one place.
+  await cyclePermissionMode(port, view); expect(calls).toEqual([['set', 'standart', 'closed', undefined]]);
+  view = { ...view, askEdits: true, fullAuto: true, mode: 'full-auto' }; calls.length = 0;
+  await cyclePermissionMode(port, view); expect(calls).toEqual([['set', 'standart', 'closed', undefined]]);
+  view = { ...view, fullAuto: false }; calls.length = 0;
+  expect((await runModeCommand('full-auto', port, view)).entries).toEqual([]); expect(calls).toEqual([['card', 'full-auto']]);
+  yes = true; await runModeCommand('full-auto', port, view);
   expect(calls.at(-1)).toEqual(['set', 'full-auto', 'opened-full-auto', undefined]);
   await runModeCommand('full-access', port, view, undefined, false, { sessionId: 'conversation' });
   expect(calls.slice(-2)).toEqual([['card', 'full-access'], ['set', 'full-access', 'opened-full-access', { sessionId: 'conversation' }]]);

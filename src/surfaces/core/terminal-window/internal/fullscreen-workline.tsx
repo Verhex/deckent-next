@@ -13,7 +13,7 @@ import OPENING from './opening-layout.json' with { type: 'json' };
 /**
  * Full-window Workline (TERMINAL-SABIT-DUZEN, owner 2026-10-18; the Claude Code fullscreen renderer's model): the view owns the alternate
  * screen and is exactly one frame tall. Top to bottom: the chat viewport (only the conversation; it takes what is left and keeps its newest
- * line at the bottom), one blank row, windows and cards (capped at half the frame, they shrink the viewport, never move the bar), the input bar, and a
+ * line at the bottom), one blank row, windows and cards (a window is capped at half the frame, they shrink the viewport, never move the bar), the input bar, and a
  * fixed-height information region (state, mode, work, hints). The bar's bottom row therefore depends only on the terminal size and the
  * information height: a growing chat, a streamed answer or a window opening and closing never moves it.
  */
@@ -27,13 +27,16 @@ export function fullscreenInfoRows(rows: number): number {
   return rows >= 12 ? 3 : rows >= 8 ? 2 : 1;
 }
 
-/** The most rows a decision takes where half the frame would leave its text no room (a terminal shorter than 24 rows). */
-const DECISION_ROWS = 12;
-/** A card or window takes at most half the frame (it scrolls inside). A decision that holds the keyboard has the input bar's rows too, so on a
- * short terminal it takes up to `DECISION_ROWS`; the information rows and one conversation row stay. */
+/** A window takes at most half the frame (it scrolls inside). A decision that holds the keyboard has the input bar's rows too and takes what its
+ * text needs, so what is decided is read at once; the information rows, one conversation row and (from 18 rows) the blank row stay. */
 function aboveRows(terminalRows: number, deciding: boolean): number {
-  const rows = fullscreenFrameRows(terminalRows), half = Math.max(3, Math.floor(rows / 2));
-  return deciding ? Math.max(half, Math.min(DECISION_ROWS, rows - fullscreenInfoRows(rows) - 1)) : half;
+  const rows = fullscreenFrameRows(terminalRows), room = rows - fullscreenInfoRows(rows) - 1;
+  return deciding ? Math.max(3, rows < 18 ? room : room - 1) : Math.max(3, Math.floor(rows / 2));
+}
+/** The input bar's rows while its `/`, `@` or `?` list is open: the conversation keeps a few rows, a short terminal gives the list more. */
+export function composerListRows(terminalRows: number): number {
+  const rows = fullscreenFrameRows(terminalRows), room = rows - fullscreenInfoRows(rows) - 1;
+  return Math.max(room - 3, Math.min(room, 6));
 }
 const decisionReserve = (terminalRows: number) => Math.max(0, terminalRows - aboveRows(terminalRows, true));
 

@@ -179,10 +179,14 @@ Market notes live in the private proof record `TERMINAL-UI-LANDSCAPE`.
   `Title › section › key`), one key-hint row (the list's words for its stage — list, filter, scope — or the panel's more exact ones), and one
   height at every level, with a filter, a locked row's reason (it borrows list rows, the rest ends in an ellipsis) and on the Loading/busy
   frame (`pickerWindowGeometry`); the embedded `ListPicker` draws neither title nor hints and pads its page, status row (filter · position)
-  and reason row. A non-embedded `ListPicker` (the workline's own list windows) is unchanged. `/mcp` adds stdio and HTTP servers (URL + masked headers; the registry validates), revokes trust with the grant, shows the
+  and reason row. `wholeBody` marks a body that is one text to read before choosing (the subscription's sign-in and consent steps, the
+  use-now step): the list lends it the rows it does not need, so a text that fits is whole and the first Enter answers; one that does not takes a decision's room (`Window.tall`) while it holds the keyboard. In `/provider` an Enter
+  that confirms nothing returns to the typed address with its text; a missing sign-in program is named before any choice with its next step and
+  `y` looks again (`headlessLoginProgram`, no spawn); a connected model that can be used now is offered in the same window ("use it now" /
+  "later") through `/model`'s own recheck and preparation (`pinSessionModel`). A non-embedded `ListPicker` (the workline's own list windows) is unchanged. `/mcp` adds stdio and HTTP servers (URL + masked headers; the registry validates), revokes trust with the grant, shows the
   person's `mcp-server` grant and offers `sandbox-net` first. `terminal-work/live-windows.tsx` + `terminal/workline-live.tsx` (L5): `/monitor`
   (the monitor's `MonitorBody` through `monitorWindow`, the monitor body stays behind its host port) and `/tasks` as
-  modal live windows updated in place (Esc closes and stops the watch, one summary line stays); a card, picker, `/resume` or settings window
+  modal live windows updated in place (Esc closes and stops the watch); a card, picker, `/resume` or settings window
   takes the screen and the live window returns after it. Config-change approvals speak in setting words in the approval window.
 - **Bounded windows (TUI2 L1, 2026-10-07; `wave/tui-2`; released with alpha.10, PR #37):** unit `terminal-window` (← terminal-kit, terminal-render)
   owns the `Window` frame (title left, status right, body capped to the terminal rows and scrolled by ↑↓/PgUp/PgDn/Home/End, wrapped key
@@ -198,7 +202,12 @@ Market notes live in the private proof record `TERMINAL-UI-LANDSCAPE`.
   are gathered and looked at after the read — one event is a key press; several (escape sequence + letter, "text⌫y") are dropped whole unless
   the owner takes plain text right now (`burstText`: only an open reason field), and then only as text, never a decision — except a read of
   navigation keys only (↑↓, PgUp/PgDn, Home/End without modifiers: a held key or coalesced arrows), delivered as ordinary keys because they
-  only scroll or move the highlight and never decide (armed and focused still required); a paste consumer stays active (paste never decides); Ctrl+O in a read drops it. `DecisionCard` lists its
+  only scroll or move the highlight and never decide (armed and focused still required); a paste consumer stays active (paste never decides); Ctrl+O in a read drops it.
+  A key that answered or paged a decision needs `repeatMs` of quiet before it can answer again, including across cards.
+  For `carriedMs` after a matching key from before opening, a possible approval waits `singlePressMs` for a second event.
+  Repeats discard the press and keep the guard active. A lone press still requires the same drawn choice and input owner.
+  A different key, paste, focus loss, resize, changed content or closing the card cancels the wait. The same rule protects onboarding.
+  `DecisionCard` lists its
   answers through the shared question contract (`question.tsx`: ↑↓, Enter, Esc, option letters; `j` and `k` are ordinary letters since owner decision 111, and 1–9 answering with the shown row (owner
   2026-10-29) only once the card is armed; multi: Space toggles, a number only moves, Enter submits) with the highlight on
   No; session/always only as the service offers (G6). Yes/no letters belong to the contract, not the call site (alpha.58, BeUser walk16): a
@@ -245,7 +254,7 @@ Market notes live in the private proof record `TERMINAL-UI-LANDSCAPE`.
   Standalone windows retain their modal default. TERMINAL-SABIT-DUZEN (owner 2026-10-18; the Claude Code fullscreen renderer's model,
   https://code.claude.com/docs/en/fullscreen): on a TTY `runTerminalWorkline` renders on Ink's alternate screen with incremental line
   updates and `FullscreenWorkline` (terminal-window) is exactly one frame tall (rows − 1 on win32, Ink's Windows-console clear): chat
-  viewport (flex, bottom-anchored), windows/cards (capped at half the frame through `reservedRows`, internal scroll), the composer, and
+  viewport (flex, bottom-anchored), windows (capped at half the frame through `reservedRows`, internal scroll) and decision cards (as tall as their text needs, leaving one conversation row and the blank one), the composer, and
   a fixed-height information region (`fullscreenInfoRows`: state row; Active work summary or the full-access line; focus hint). The
   bar's row therefore depends only on the terminal size and its own draft height. `ChatViewport` draws the bounded `LedgerBuffer.history`
   (`terminal.viewportRows`, default 2000) through a pure anchor model (`viewport.ts`: follow, PgUp/PgDn half view, Ctrl+Home,
@@ -300,7 +309,7 @@ Market notes live in the private proof record `TERMINAL-UI-LANDSCAPE`.
   HOME+ED2+ED3 command is preserved. Pipes and TERM=dumb bypass this adapter and retain the line fallback.
   Ink `useFocus` is deliberately unused (it takes Tab/Shift+Tab/Esc). The stack is a
   view concern; which decision is legal stays with the panel controller. `PanelPresentation` has a generic `{kind:'window'}` (y/N or
-  close); `/service-restart` confirms through it. The approval window (`terminal-work/approval-window.ts`) shows nine labelled
+  close); `/service-restart` confirms through it. The approval window (`terminal-approval/internal/approval-window.ts`) shows what the decision rests on first (what, where, risk, undo, then a change of up to `GLANCE_ROWS`; a longer change follows the request's other facts); it has nine labelled
   fields from what the producer already sends (tool/target from the call's own `tool.started`, client-side; the sealed binding line
   as fallback) and catalog dictionaries keyed by the policy cell; raw ids, digests and cells only in its details; Tab adds a reason
   that reaches the decision command's `reason` with `approverNote: true` (APPROVER-NOTE, owner 2026-10-07, v21): the sealed decision — v3 only
@@ -393,7 +402,7 @@ Market notes live in the private proof record `TERMINAL-UI-LANDSCAPE`.
   default whenever approvals are wired, never more often than every 10 s (lead integration decision; tests may override).
   TTY `/cancel` picks only non-terminal runs without a pending cancellation, refreshes the selected run, then asks through the existing card and calls `run cancel`
   against that refreshed revision. `/run` picks a human-titled run and opens state/tasks/attempts/delivery sections with muted short identities. `/workers` opens the same rows as the watch body, with the complete list scrollable.
-  Every closed job/approval command flow leaves the one system summary line (below); cards, results, watch startup/delivery and background approval notifications no longer append ordinary notices or cards to chat. Watch delivery appears in its status row (none for a refused feed), approval notifications in the status strip; `/monitor` leaves a close summary, `/watch-stop` calls the same close path as Esc (alpha.59 removed `/watch-stop` with `/watch-workers` and `/watch-runs`; Esc on `/tasks` is that close path now).
+  A job, approval or information window that only closed leaves no line in the conversation; a decision, a changed run, an ended run and a delivery each leave one plain system line that names the work (its ids stay in the card details, `/runs`, `/run` and the records); cards, results, watch startup/delivery and background approval notifications no longer append ordinary notices or cards to chat. Watch delivery appears in its status row (none for a refused feed), approval notifications in the status strip; `/watch-stop` calls the same close path as Esc (alpha.59 removed `/watch-stop` with `/watch-workers` and `/watch-runs`; Esc on `/tasks` is that close path now).
   Total runtime is not present in these query DTOs: existing age means last worker event age, never invented elapsed runtime.
 - **Slash windows (SLASH-WINDOWS, owner 2026-10-08; SW-1/SW-2/SW-3 on `wave/slash-windows`; released with alpha.15, PR #46):** `terminal-window` owns
   `InfoWindow` (projects every visible model word through the workline's known-secret / human-text projection before layout, choice ids
@@ -533,7 +542,7 @@ details heading. `/status`: one sentence (running or not read, version, model) t
 full identities in the details. `/model`: catalog display name, channel kind and tool support from the ledger entry (channel evidence,
 not a probe), exact `provider@v/model@v` reference in the details. `/usage`: locale thousands separator and units. `/help`: commands
 under `SLASH_GROUPS` headings (info, jobs, approvals, settings, session; a command without a group falls under "other"), one catalog line
-each; the palette and the help share the row text. `/transcript <n|attemptId> [page]`: page 1 is the newest `TRANSCRIPT_PAGE_LINES` (40)
+each; a bare `/` lists the frequent commands first (registry data `slash-menu.json`), then the rest in registry order, each with a short menu text (`terminal.slash.menu.*`); `/help` keeps the whole description. In the full window the open `/`, `@` or `?` list takes the rows the conversation can spare (`composerListRows`) above the unmoved bar. `/transcript <n|attemptId> [page]`: page 1 is the newest `TRANSCRIPT_PAGE_LINES` (40)
 lines, a footer names the earlier page; the headline carries short identities, a details line the full ones. `/mcp`: one line per server
 (scope, state in words, tool count, command), the six trust statuses and the recorded start failure in catalog words. Run cards print a
 short run id, the revision with a requested cancellation and the task phases as counts in words; worker cards print the worker number,

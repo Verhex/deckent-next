@@ -467,6 +467,14 @@ it('WER-A only the original SSE stream can establish ordinary error delivery', a
   expect(f.submit).toHaveBeenCalledTimes(2);
 });
 
+it('keeps nested JSON and incomplete text usable across both MCP encoding layers', async () => {
+  const f = await fixture({}, async call => ({ schemaVersion: 1, turnId: 'fixture-turn', generation: 1, deckentCallId: call.id,
+    outcome: { status: 'ok', text: JSON.stringify({ password: ['de', 'ger'].join(''), prompt: 'Enter password: ', cut: "password: '" + ['a', 'bc'].join('') }) } }));
+  const headers = await f.initialize(), answer = await f.send(rpc(2), { headers });
+  expect(JSON.parse(resultEnvelope(answer).outcome.text)).toEqual({ password: '[REDACTED]', prompt: 'Enter password: ', cut: "password: '[REDACTED]" });
+  expect(f.submit).toHaveBeenCalledOnce();
+});
+
 it('preserves unknown outcomes, validates result identity, and redacts the Deckent token from tool output', async () => {
   let text = '', kind = 'ok';
   const f = await fixture({}, async call => { if (kind === 'throw') throw new Error('private-canary'); return {

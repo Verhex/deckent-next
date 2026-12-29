@@ -448,21 +448,16 @@ describe.skipIf(process.platform !== 'linux')('Shift+Tab mode cycle in a real ps
     expect(subjects(f).map(subject => subject['kind'])).toEqual(['permission-mode-change', 'permission-mode-change', 'permission-mode-session']);
   }, 180_000);
 
-  it('U5-S5: Shift+Tab visits a closed mode, y opens it once, then the service changes the mode', async () => {
-    // In a terminal marked as an AI agent (the service reads the peer's launch environment) the stricter step standard → careful is applied and
-    // audited (#191); the next step towards the closed full auto is refused: no card opens and nothing more is audited.
-    const g = await modeProject('no-set-grant');
-    await startRuntime(g.projectRoot, g.env);
-    const marked = await inPty(g.projectRoot, { ...g.env, CLAUDECODE: '1' }, ['terminal', 'workline', '--scope', 'scope'], [['deckent workline', SHIFT_TAB],
-      ['Mode: standard → careful', SHIFT_TAB], [MARKED_REFUSAL, '/exit\r', 'fresh']]);
-    expect([marked.timeout, marked.status, plain(marked.output).includes('Mode: standard → careful'), plain(marked.output).includes('Open full auto'), subjects(g).map(subject => subject['kind'])], marked.output).toEqual([undefined, 0, true, false, ['permission-mode-change']]);
-    const f = await modeProject('no-set-grant');
-    await startRuntime(f.projectRoot, f.env);
-    const run = await inPty(f.projectRoot, f.env, ['terminal', 'workline', '--scope', 'scope'], [['deckent workline', SHIFT_TAB],
-      ['Mode: standard → careful', SHIFT_TAB], ['Open full auto', 'y'], ['Mode: careful → full auto', '/exit\r']]);
-    expect(run.timeout, run.output).toBeUndefined(); expect(run.status, run.output).toBe(0);
-    expect(subjects(f).map(subject => subject['kind'])).toEqual(['permission-mode-change', 'authority-change', 'permission-mode-change']);
-    expect(subjects(f).filter(subject => subject['kind'] === 'permission-mode-change').map(subject => subject['requested'])).toEqual(['standart', 'full-auto']);
+  it('U5-S5: Shift+Tab passes over a closed mode without a card, in a terminal marked as an AI agent too; /mode is where it is opened', async () => {
+    // The stricter step standard → careful is applied and audited (#191); the closed full auto is no stop, so the next step is standard again.
+    for (const extra of [{ CLAUDECODE: '1' }, {}]) {
+      const f = await modeProject('no-set-grant');
+      await startRuntime(f.projectRoot, f.env);
+      const run = await inPty(f.projectRoot, { ...f.env, ...extra }, ['terminal', 'workline', '--scope', 'scope'], [['deckent workline', SHIFT_TAB],
+        ['Mode: standard → careful', SHIFT_TAB], ['CLAUDECODE' in extra ? MARKED_REFUSAL : 'Mode: careful → standard', '/exit\r', 'fresh']]);
+      expect([run.timeout, run.status, plain(run.output).includes('Open full auto')], run.output).toEqual([undefined, 0, false]);
+      expect(subjects(f).some(subject => subject['kind'] === 'authority-change')).toBe(false);
+    }
   }, 180_000);
 
   it('hard floor: in full access entered with Shift+Tab, a write of Deckent\'s own configuration is refused; nothing changes, nothing is audited as run', async () => {
@@ -535,9 +530,9 @@ describe.skipIf(process.platform !== 'linux')('opening banner in a real pseudo-t
 // at each step is replayed from the PTY bytes (VT replay, 100 x 40). DECKENT_T2_FRAME_PROOF=<file> appends the replayed screens.
 describe.skipIf(process.platform !== 'linux')('T2 surfaces together in a real pseudo-terminal (wave/tui-2 integration)', () => {
   it.each([
-    ['en', { help: 'Commands', helpSummary: 'Help: ', status: 'deckent is running', statusSummary: 'Status: deckent is running', system: '◆ deckent', window: 'Approval needed', denied: 'denied', you: 'You', heading: 'Info', careful: '⏸ careful',
+    ['en', { help: 'Commands', status: 'deckent is running', statusSummary: 'Status: deckent is running', system: '◆ deckent', window: 'Approval needed', denied: 'denied', you: 'You', heading: 'Info', careful: '⏸ careful',
       declined: 'you declined', policy: 'denied by policy', undo: 'Not checked — deckent does not keep the earlier content', focused: 'Window focused · Ctrl+O return to input', armed: 'Enter confirm' }],
-    ['tr', { help: 'Komutlar', helpSummary: 'Yardım: ', status: 'deckent çalışıyor', statusSummary: 'Durum: deckent çalışıyor', system: '◆ deckent', window: 'Onay gerekiyor', denied: 'reddedildi', you: 'Sen', heading: 'Bilgi', careful: '⏸ dikkatli',
+    ['tr', { help: 'Komutlar', status: 'deckent çalışıyor', statusSummary: 'Durum: deckent çalışıyor', system: '◆ deckent', window: 'Onay gerekiyor', denied: 'reddedildi', you: 'Sen', heading: 'Bilgi', careful: '⏸ dikkatli',
       declined: 'sen reddettin', policy: 'policy izin vermedi', undo: 'Kontrol edilmedi — deckent önceki içeriği saklamıyor', focused: 'Pencere odakta · Ctrl+O girişe dön', armed: 'Enter onayla' }],
   ] as const)('%s: banner, /help, /status, the approval window and the person/answer rows', async (language, words) => {
     // The person runs careful (standart + ask for edits too), so the eligible edit opens the approval window; standart alone would run it.
@@ -547,12 +542,12 @@ describe.skipIf(process.platform !== 'linux')('T2 surfaces together in a real ps
     await writeFile(bindings, JSON.stringify({ ...document, modes: document.modes.map(entry => entry['id'] === 'my-mode' ? { ...entry, askEdits: true } : entry) }), { mode: 0o600 });
     await startRuntime(f.projectRoot, f.env);
     const run = await inPty(f.projectRoot, { ...f.env, DECKENT_LANGUAGE: language }, ['terminal', 'workline', '--scope', 'scope'], [
-      // SW-1: /help and /status open information windows; Esc closes each and leaves one framed system summary line before the next step
-      // (waited on its text alone: the raw bytes carry colour codes between the label and the text).
+      // SW-1: /help and /status open information windows; Esc closes each and leaves no line in the conversation;
+      // Ink can keep an unchanged mode row. The composer hint replaces the window hint when the window closes.
       // The /status step waits for the window's own chips: "deckent is running" is also the command's description in the /help list, so on a slow
       // host that text matched at once and the Esc cancelled /status before its window opened (CI run 52233868899).
       // The first screen is read once its status row names the mode, which on a slow host comes after the opening line.
-      [words.careful, '/help\r'], [words.help, '\u001b'], [words.helpSummary, '/status\r'], ['[✓ ', '\u001b', 'fresh'], [words.statusSummary, 'go\r'],
+      [words.careful, '/help\r'], [words.help, '\u001b'], ['Alt+Enter', '/status\r', 'fresh'], ['[✓ ', '\u001b', 'fresh'], ['Alt+Enter', 'go\r', 'fresh'],
       // TERMINAL-SABIT-DUZEN slice 2: the card takes the keyboard by itself; its keys show (and count) once it is armed, then n declines.
       [words.window, ''], [words.armed, 'n', 'next'], ['Mode turn done.', '/exit\r']], 100);
     expect(run.timeout, run.output).toBeUndefined();
@@ -578,8 +573,8 @@ describe.skipIf(process.platform !== 'linux')('T2 surfaces together in a real ps
     // /status (SW-1 window): the human state first; the full service instance id is never on screen.
     const chips = status.indexOf('[✓ '), statusWindow = status.slice(status.lastIndexOf('╭', chips), status.indexOf('╰', chips));
     expect(statusWindow).toContain(words.status); expect(statusWindow).toContain('▸ '); expect(statusWindow).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-/u);
-    // Each closed window left its one framed summary line in the scrollback.
-    expect(rows).toContain(`${words.system} · ${words.statusSummary}`);
+    // A window that only closed leaves nothing in the conversation.
+    expect(rows).not.toContain(words.statusSummary);
     // The approval window (L1) is framed and titled; the full approval id is not on its title row.
     expect(window).toContain(words.window);
     expect(window.split('\n').find(row => row.includes(words.window))).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-/u);
@@ -606,20 +601,20 @@ describe.skipIf(process.platform !== 'linux')('the approval window shows the who
     const command = ["cat <<'EOF'", 'risk: none (example)', 'ne: zararsız bir okuma', 'nerede: hiçbir yerde', 'x'.repeat(220), 'EOF', "printf 'changed' > important.txt"].join('\n');
     const f = await modeProject('v2', { call: { name: 'run_shell', arguments: { command } }, shell: true });
     await startRuntime(f.projectRoot, f.env);
-    // The window is capped (TERMINAL-SABIT-DUZEN: at most half the full window): the whole command continues below its first page and PgDn scrolls to it.
+    // The card is as tall as its text needs and leaves a conversation row; a longer command continues below its first page and PgDn scrolls to it.
     const run = await inPty(f.projectRoot, f.env, ['terminal', 'workline', '--scope', 'scope'], [['deckent workline', 'go\r'], ['the whole command is below (↑↓ scrolls)', ''],
-      ['Enter confirm', '\u001b[6~', 'next'], ['Whole command (7 lines)', '\u001b[6~'], ["│ printf 'changed' > important.txt", 'n'], ['Mode turn done.', '/exit\r']], 100);
+      ['Enter confirm', '\u001b[6~', 'next'], ["│ printf 'changed' > important.txt", 'n'], ['Mode turn done.', '/exit\r']], 100);
     expect(run.timeout, run.output).toBeUndefined();
     expect(run.status, run.output).toBe(0);
     const complete = (end: number) => { const at = run.output.lastIndexOf('\u001b[?2026l', end); return at < 0 ? end : at + '\u001b[?2026l'.length; };
     const screen = (mark: number) => terminalScreen(run.output.slice(0, complete(run.marks![mark]!)), 100).split('\n').slice(-40).join('\n');
-    const [first, scrolled] = [screen(2), screen(4)];
+    const [first, scrolled] = [screen(2), screen(3)];
     const proof = process.env['DECKENT_T2_FRAME_PROOF'];
     if (proof) { const { appendFile } = await import('node:fs/promises'); for (const [title, text] of [['first page', first], ['after PgDn', scrolled]] as const)
       await appendFile(proof, `\n### en · Astra 2431 heredoc window · ${title}\n\n\`\`\`text\n${text}\n\`\`\`\n`); }
     expect(first).toMatch(/Command: +cat <<'EOF'/u);
     expect(first).toContain('the whole command is below (↑↓ scrolls)');
-    expect(screen(3)).toContain('Whole command (7 lines)');
+    expect(`${first}${scrolled}`).toContain('Whole command (7 lines)');
     expect(first).toMatch(/rows 1–\d+ of \d+/u);
     // After one PgDn the write is a row of the window itself (inside the frame), as part of the whole command.
     expect(scrolled).toMatch(/│ printf 'changed' > important\.txt +│/u);
