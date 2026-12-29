@@ -375,7 +375,8 @@ describe('QuestionWindow keys', () => {
   it('a y pressed as the question appears, or held through its arming, is swallowed; a deliberate y after the quiet period answers', async () => {
     const once: (boolean | null)[] = [], lone = question(once);
     await lone.press('y', 20); expect(once).toEqual([]);
-    await armed(lone.frame, 'press it again'); await lone.press('y', 40); expect(once).toEqual([true]);
+    await armed(lone.frame, 'press it again'); await lone.press('y', 40); expect(once).toEqual([]);
+    await until(() => once.length === 1, 'a separate y'); expect(once).toEqual([true]);
     const answers: (boolean | null)[] = [], view = question(answers);
     await view.press('y', 20); expect(answers).toEqual([]);
     expect(view.frame()).toContain('Trust files and pin these tools?'); expect(view.frame()).not.toContain('y/n'); // its keys are not shown until they count

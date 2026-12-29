@@ -2373,6 +2373,11 @@ fakes (the subscription Brain also with real isolated calls by the lead), not ye
   with 2,000 Runs: about 9–10 % of one core while nothing changes (it was 31–34 %); a live installation was not measured. The
   terminal's `/monitor` window, `--once`, `--json` and MCP read everything on each call. *Workaround:* press `p` to pause it,
   `r` for a full re-read, or use `deckent monitor --once`.
+- **Acceptance and delivery.** A job can finish executing while a change still needs your decision. In the terminal, use
+  `/deliver` to review a pending delivery. “No patch” means the record contains no saved patch and does not say why.
+  Open the job in `/runs` for details. In machine output, `state` describes execution. Check `deliveryStatus` for the result.
+  An absent, hidden or unknown result provides no proof of delivery.
+  When `noChangeAllowed` is true, even a saved empty patch can appear as “Delivery pending”.
 - **`deckent run list`, `report` and the Run pickers show only the Runs the `/runs` query returns** (newest first, at most
   `inspection.workers.maxEntries`) and read each of them once, as `/runs` does; a short id resolves only among those Runs, so an
   older Run needs its full id. Not measured on a large scope. *Workaround:* `deckent run inspect --id <full id>`; `deckent

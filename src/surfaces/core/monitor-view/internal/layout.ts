@@ -93,7 +93,9 @@ export function clipLine(line: MonitorLine, width: number, ellipsis: string): Mo
 function fit(columns: readonly MonitorColumn[], rows: readonly MonitorRow[], width: number): { visible: number[]; widths: number[] } {
   const natural = columns.map((column, index) => Math.min(column.max, Math.max(cells(column.header), ...rows.map(row => cells(row.cells[index]?.text ?? '')))));
   const order = columns.map((_, index) => index).sort((a, b) => columns[a]!.priority - columns[b]!.priority || a - b);
-  const floor = (index: number) => Math.min(columns[index]!.min, natural[index]!);
+  // In a narrow Runs table reserve the status before giving the id its usual minimum.
+  const state = columns[1]?.sortKey === 'state' && columns[0]?.sortKey === 'name' ? Math.min(columns[1].min, natural[1]!) : 0;
+  const floor = (index: number) => Math.min(columns[index]!.min, natural[index]!, index === 0 && state ? Math.max(1, width - GAP - state) : width);
   const layout = (chosen: readonly number[]) => {
     const kept: number[] = [];
     let used = 0;

@@ -1473,6 +1473,7 @@
     },
     "src/surfaces/core/terminal-work": {
       "dependencies": [
+        "src/surfaces/core/run-result",
         "src/domain/core/agent-turn",
         "src/surfaces/core/terminal-ledger",
         "src/surfaces/core/terminal-render",
@@ -1692,6 +1693,7 @@
     },
     "src/surfaces/core/cli-terminal": {
       "dependencies": [
+        "src/surfaces/core/run-result",
         "src/surfaces/core/effect-confirmation",
         "src/engine/core/secret-store",
         "src/domain/core/model-invocation",
@@ -3599,6 +3601,7 @@
     },
     "src/surfaces/core/monitor": {
       "dependencies": [
+        "src/surfaces/core/run-result",
         "src/surfaces/core/cli-human",
         "src/engine/core/monitor",
         "src/surfaces/core/monitor-view",
@@ -4342,6 +4345,7 @@
     },
     "src/surfaces/core/cli-run": {
       "dependencies": [
+        "src/surfaces/core/run-result",
         "src/engine/core/work-permit",
         "src/engine/core/permit-card",
         "src/platform/core/redaction",
@@ -5153,6 +5157,15 @@
         "src/domain/core/run",
         "src/engine/core/runs",
         "src/platform/core/output"
+      ],
+      "plan": "SURFACES",
+      "ink": false
+    },
+    "src/surfaces/core/run-result": {
+      "dependencies": [
+        "src/platform/core/i18n",
+        "src/engine/core/monitor",
+        "src/engine/core/runs"
       ],
       "plan": "SURFACES",
       "ink": false

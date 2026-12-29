@@ -13,7 +13,7 @@ import LIMITS from './limits.json' with { type: 'json' };
 const text = (max: number) => z.string().max(max), count = z.number().int().nonnegative();
 /** A generated id is shown short; any other admitted id (up to 256 characters) stays whole, so it can be asked for again. */
 const jobId = text(256), run = z.strictObject({ run: jobId, title: text(200), state: z.enum(['running', 'parked', 'completed', 'incomplete', 'failed', 'cancelled']),
-  waitsFor: text(80).optional(), problem: text(128).optional(), cancelling: z.literal(true).optional(), delivery: text(40).optional(), tasks: z.strictObject({ total: count, done: count }) });
+  waitsFor: text(80).optional(), problem: text(128).optional(), cancelling: z.literal(true).optional(), delivery: text(40).optional(), deliveryStatus: text(40).optional(), tasks: z.strictObject({ total: count, done: count }) });
 const limit = z.number().int().min(1).max(LIMITS.listMax).default(LIMITS.listDefault);
 export type Need = Readonly<{ kind: 'run' | 'attempt' | 'approval' | 'model-invocation' | 'model-activation' | 'pool' | 'provider-spend-account' | 'scope'; action: 'inspect' | 'read-output'; /** Asked of the person alone: their own read lists the ids, the AI actor sees the jobs its `run/inspect` covers. */ personOnly?: true }>;
 const RUN: Need = { kind: 'run', action: 'inspect' }, OUTPUT: Need = { kind: 'attempt', action: 'read-output' }, LISTED: Need = { ...OUTPUT, personOnly: true };
@@ -35,9 +35,9 @@ const define = <Input extends z.ZodType, Result extends z.ZodType>(entry: { read
 /** The bounds composition reads by; named here, since the published declarations carry no JSON module. */
 export const DECKENT_OPERATION_LIMITS: Readonly<Record<'minRunPrefix' | 'pages' | 'deliveryRuns' | 'installationCheckTimeoutMs', number>> = LIMITS;
 export const DECKENT_OPERATIONS = Object.freeze({
-  'runs.list': define({ version: 1, effect: 'read', requires: [RUN, LISTED], rows: 'runs', summary: 'jobs (Runs) and what each waits for; input {state?: "open" | "all", limit?}; open (default) = unfinished or undelivered; awaitingApproval counts every card waiting for the person (approvals.list); requested work is no job before its yes',
+  'runs.list': define({ version: 1, effect: 'read', requires: [RUN, LISTED], rows: 'runs', summary: 'jobs (Runs) and what each waits for; completed means execution ended, check deliveryStatus before claiming delivery; input {state?: "open" | "all", limit?}; open (default) = unfinished or undelivered; awaitingApproval counts every card waiting for the person (approvals.list); requested work is no job before its yes',
     input: z.strictObject({ state: z.enum(['open', 'all']).default('open'), limit }), result: z.strictObject({ total: count, /** Cards still waiting for the person: requested work is no job before its yes. */ awaitingApproval: z.union([count, text(64)]).optional(), partial: z.literal(true).optional(), runs: z.array(run) }) }),
-  'runs.show': define({ version: 1, effect: 'read', requires: [RUN, LISTED], rows: 'tasks', summary: 'one job, its tasks and delivery; input {run: "<short number from runs.list>"}',
+  'runs.show': define({ version: 1, effect: 'read', requires: [RUN, LISTED], rows: 'tasks', summary: 'one job, its tasks and delivery; completed means execution ended, check deliveryStatus before claiming delivery; input {run: "<short number from runs.list>"}',
     input: z.strictObject({ run: z.string().min(1).max(256) }), result: run.extend({ total: count, tasks: z.array(z.strictObject({ title: text(200), phase: text(40), model: text(128).optional(), skipped: text(128).optional(),
       verdict: text(40).optional(), problem: text(128).optional(), openIssues: z.array(text(300)).max(5).optional() })) }) }),
   'workers.list': define({ version: 1, effect: 'read', requires: [RUN, LISTED, { kind: 'scope', action: 'inspect' }], rows: 'workers', summary: 'workers confirmed running now and their job; unconfirmed counts workers whose process could not be confirmed (never call them running), hidden those this chat may not see; no input',
@@ -69,7 +69,7 @@ type FieldClass = 'job' | 'output' | 'own';
  * An explicit output rule against the AI actor also closes the attempt's `workers.list`, `deliveries.list` and `approvals.list` rows. `runs.show`'s head has the `runs.list` fields.
  */
 export const DECKENT_ROW_FIELDS = Object.freeze({
-  'runs.list': { run: 'job', title: 'job', state: 'job', waitsFor: 'job', problem: 'job', cancelling: 'job', delivery: 'job', tasks: 'job' },
+  'runs.list': { run: 'job', title: 'job', state: 'job', waitsFor: 'job', problem: 'job', cancelling: 'job', delivery: 'job', deliveryStatus: 'job', tasks: 'job' },
   'runs.show': { title: 'job', phase: 'job', model: 'job', skipped: 'job', verdict: 'output', problem: 'output', openIssues: 'output' },
   'workers.list': { run: 'job', task: 'job', process: 'job' },
   'approvals.list': { approval: 'job', about: 'job', run: 'job', minutesLeft: 'job', summary: 'output' },

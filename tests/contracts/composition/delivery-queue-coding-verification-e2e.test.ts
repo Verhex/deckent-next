@@ -80,7 +80,7 @@ describe.skipIf(process.platform !== 'linux' || !process.env['DECKENT_TEST_DOCKE
     const shown = await cliInPty(f.project, f.options.env, ['task', 'integration-queue-inspect', '--scope', SCOPE, '--command-id', 'early', '--lang', 'tr'], []);
     expect(shown.output.replace(/\s+/gu, ' ')).toContain('deckent coding template --approve-verification');
 
-    const card = await cliInPty(f.project, f.options.env, ['coding', 'template', '--approve-verification', '--lang', 'en'], [['y confirm', 'y']]);
+    const card = await cliInPty(f.project, f.options.env, ['coding', 'template', '--approve-verification', '--lang', 'en'], [['y confirm', 'y'], ['press Yes again', 'y', 'fresh']]); // the first y only shows the rest of the card
     expect(card.status, card.output).toBe(0);
     const approved = JSON.parse(await readFile(f.configPath, 'utf8')).admission.registry.kinds.find((row: { kind: string }) => row.kind === 'coding').verificationInput;
     expect(approved).toMatchObject({ schemaVersion: 2, noChangeAllowed: true }); clearConfigCache();

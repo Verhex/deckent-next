@@ -1,6 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { attemptIdentitySchema, type AttemptIdentity } from '#domain/index.js';
-import { runWorkspaceCustodySchema, workingTreeSource, RunWorkspaceCustodyError, deriveRunBlocker, deriveRunState, type MonitorDeliveryState, type MonitorLedgerReading, type MonitorLedgerRun, type ResultBrief } from '#engine/index.js';
+import { runWorkspaceCustodySchema, workingTreeSource, RunWorkspaceCustodyError, deriveRunBlocker, deriveRunState, type MonitorDeliveryState, type MonitorLedgerReading, type MonitorLedgerRun, aggregateDelivery } from '#engine/index.js';
 
 type Receipt = NonNullable<MonitorLedgerRun['deliveryReceipts']>[number];
 // First ledger versions of integration, delivery and adoption evidence (schema.ts history).
@@ -41,13 +41,6 @@ export function readDeliveryReceipts(db: DatabaseSync, version: number, scopeIds
   if (version >= ADOPTION_VERSION) for (const row of db.prepare(`SELECT ${fields},CASE WHEN json_valid(intent) THEN json_extract(intent,'$.targetRef') END AS target_ref,kind,settled,sequence,CASE WHEN json_valid(intent) THEN json_extract(intent,'$.toCommit') END AS commit_id FROM workspace_adoptions WHERE settled<2${within.sql ? ' AND' + within.sql : ''} ORDER BY sequence`).all(...within.args))
     put(row, row.kind === 'rollback' ? (row.settled === 1 ? 'rolled-back' : 'rolling-back') : (row.settled === 1 ? 'adopted' : 'adopting'), row.commit_id, row.target_ref);
   return histories;
-}
-/** Recompute the furthest visible step after authorization; a hidden later receipt never controls the summary. */
-export function aggregateDelivery(receipts: readonly Receipt[]): ResultBrief['runDelivery'] {
-  const rank = (state: MonitorDeliveryState) => ['integrating', 'integrated'].includes(state) ? 1 : ['delivering', 'delivered'].includes(state) ? 2 : 3;
-  let latest: Receipt | undefined;
-  for (const value of receipts) if (!latest || rank(value.receipt.state) >= rank(latest.receipt.state)) latest = value;
-  return latest ? Object.freeze({ ...latest.receipt, receipts: Object.freeze(receipts.map(value => value.receipt)) }) : null;
 }
 /** One output gate for monitor, inspection and evaluation, independent of which task receives a brief. */
 export async function authorizeMonitorDelivery<T extends MonitorLedgerReading>(reading: T, readOutput: (identity: AttemptIdentity) => Promise<boolean>): Promise<T> {

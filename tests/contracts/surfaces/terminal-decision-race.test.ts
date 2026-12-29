@@ -384,8 +384,8 @@ describe('queued decisions (one shown, "n/total"), each armed when it becomes vi
     await settle(460); stdin.write('\r'); await until(() => answers.length === 1, 'a separate press');
   });
 
-  it('a key first pressed on the open card counts again after 750 ms: y shows the rest, the next y answers; 500 ms is too soon', async () => {
-    for (const [gap, expected] of [[500, 0], [750, 1]] as const) {
+  it('after y shows the rest, only a separate y answers, even with a delayed first repeat', async () => {
+    for (const [gap, repeat] of [[250, 0], [500, 90], [750, 0], [750, 33], [1000, 90]] as const) {
       const answers: string[] = [], stdout = new Tty(), stdin = Object.assign(new PassThrough(), { isTTY: true, setRawMode() { return stdin; }, ref() { return stdin; }, unref() { return stdin; } });
       const instance = render(createElement(WindowStackProvider, null, createElement(Window, { title: [{ text: 'LONG' }], hints: 'HINT', position: '{from}-{to}/{total}', priority: WINDOW_PRIORITY.approval, decision: true,
         body: Array.from({ length: 40 }, (_, index) => ({ spans: [{ text: `line ${index}` }] })), onInput: (input: string) => { if (input !== 'y') return false; answers.push(input); return true; } })),
@@ -394,7 +394,9 @@ describe('queued decisions (one shown, "n/total"), each armed when it becomes vi
       await settle(DECISION_REPEAT_MS); stdin.write('\u001b[F'); await settle(100); stdin.write('\u001b[H'); await settle(100);
       for (let page = 0; page < 20 && !stdout.frame.includes('line 39'); page++) { stdin.write('y'); await settle(gap); }
       expect(answers).toEqual([]); expect(stdout.frame).toContain('line 39');
-      stdin.write('y'); await settle(100); expect(answers).toHaveLength(expected); instance.unmount();
+      stdin.write('y'); await settle(repeat || 100); expect(answers).toEqual([]);
+      if (repeat) for (let i = 0; i < 3; i++) { stdin.write('y'); await settle(repeat); }
+      await settle(260); expect(answers, String(gap)).toEqual(repeat ? [] : ['y']); instance.unmount();
     }
   });
 

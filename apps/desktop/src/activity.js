@@ -91,7 +91,7 @@ export function workerCount(count,t,stale=false){
 
 export function change(previous,run) {
   if(!previous) return null;
-  if(phase(previous)!==phase(run)) return phase(run);
+  if(headline(previous)!==headline(run)) return headline(run);
   const before=new Map(previous.tasks?.map(task=>[task.id,task.phase]));
   return run.tasks?.find(task=>before.get(task.id)!==task.phase)?.phase ?? previous.change;
 }
@@ -209,7 +209,7 @@ export function records(state,rows,t=key=>key){
   for(const run of known.values()) if(run.denied) ids.delete(run.id);
   const runs=Array.from(ids,id=>{
     const run=known.get(id);
-    return {id,kind:'run',...runLabel(run??{id},t),status:run?phase(run):null};
+    return {id,kind:'run',...runLabel(run??{id},t),status:run?headline(run):null};
   });
   const cards=[],approved=[];
   for(const card of state.cards??[]){
@@ -245,7 +245,7 @@ export function deliveryApplies(run,row){
 // task's), then the Run's receipt (receipt wording: it does not prove this patch landed), then the other outlooks; "not known yet" only
 // when an accepted task has none. Delivery is decided in the terminal.
 const DELIVERY={none:'none','patch-not-prepared':'patchMissing','awaiting-delivery':'decideInTerminal','set-aside':'setAside'};
-const RECEIPT_DONE=new Set(['integrated','delivered','adopted']);
+const RECEIPT_DONE=new Set(['delivered','adopted']);
 const receiptKey=receipt=>RECEIPT_DONE.has(receipt)?'receiptDone':receipt==='rolled-back'?'receiptRolledBack':'receiptActive';
 const waiting=task=>task.receipt!=='delivering' && (task.delivery==='awaiting-delivery' || task.delivery==='set-aside');
 export const deliveryKey=task=>task.receipt && !waiting(task)?'desktop.delivery.'+receiptKey(task.receipt)
@@ -253,10 +253,16 @@ export const deliveryKey=task=>task.receipt && !waiting(task)?'desktop.delivery.
 export const headline=run=>{const shown=phase(run);return shown==='completed'?finished(run):shown;};
 // REVIEW-11 #2: a completed Run reads "completed" only when every accepted task needs no delivery or has a done receipt; a waiting
 // delivery reads as pending, and missing evidence says only that the execution finished.
+const RESULT={none:'completed','awaiting-delivery':'deliveryPending','patch-not-prepared':'patchMissing',delivered:'delivered',
+  partial:'deliveryPartial',unknown:'deliveryUnknown','set-aside':'setAside','rolled-back':'rolledBack','not-visible':'notVisible','reference-only':'referenceOnly'};
+export const deliveryPending=run=>run.deliveryStatus==='awaiting-delivery' || (run.deliveryStatus!=='not-visible'
+  && (run.tasks??[]).some(task=>task.phase==='accepted' && task.delivery==='awaiting-delivery' && waiting(task)));
 export function finished(run){
+  if(run.deliveryStatus) return Object.hasOwn(RESULT,run.deliveryStatus)?RESULT[run.deliveryStatus]:'executed';
+  // Older services have no summary. Preserve their waiting indication and require evidence before claiming success.
   const accepted=(run.tasks??[]).filter(task=>task.phase==='accepted');
-  if(accepted.some(task=>task.delivery==='awaiting-delivery' && waiting(task))) return 'deliveryPending';
-  return accepted.every(task=>RECEIPT_DONE.has(task.receipt) || (!task.receipt && task.delivery==='none'))?'completed':'executed';
+  if(deliveryPending(run)) return 'deliveryPending';
+  return accepted.length>0 && accepted.every(task=>RECEIPT_DONE.has(task.receipt) || (!task.receipt && task.delivery==='none'))?'completed':'executed';
 }
 
 // D8 F6 (C7): what ran and what did not after a cancel, from the Run's own task phases.

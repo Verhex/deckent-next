@@ -6,6 +6,7 @@ import { t } from '#platform/index.js';
 import { fillTemplate, formatDuration, type WorkerLineLabels } from '#surfaces/core/terminal-ledger/index.js';
 import { cells, projectHumanPickerText, span, truncateEnd, type Span, type SpanRole, SpanText, useHumanTextSecrets, useRenderGlyphs } from '#surfaces/core/terminal-render-ink/index.js';
 import { useFocusOwner } from '#surfaces/core/terminal-window/index.js';
+import { runResult } from '#surfaces/core/run-result/index.js';
 import { runStatusKey } from '#surfaces/core/cli-human/index.js';
 import { displayId, parkReasonText, runStateText, runTitle, type JobWindowLabels } from './job-windows.js';
 import type { TrackedRun } from './run-completion.js';
@@ -53,7 +54,7 @@ function runState(run: ObservedRun, labels: ActiveWorkLabels, jobs: JobWindowLab
   if (rank === 1 && run.tasks.some(task => task.phase === 'evaluating')) return { text: labels.evaluating, role: 'accent' };
   const text = runStateText(run, jobs), reason = parkReasonText(run, jobs);
   if (run.state.kind !== 'terminal') return { text: reason ? `${text} · ${reason}` : text, role: rank === 2 || runStatusKey(run) === 'pool-held' ? 'warning' : 'accent' };
-  return { text, role: run.state.outcome === 'completed' ? 'success' : run.state.outcome === 'cancelled' ? 'muted' : 'error' };
+  return { text, role: run.state.outcome === 'completed' ? runResult(run).complete ? 'success' : 'warning' : run.state.outcome === 'cancelled' ? 'muted' : 'error' };
 }
 
 /** Pure projection: rows in display order. Runs come from local admissions and the authorized opening snapshot. */

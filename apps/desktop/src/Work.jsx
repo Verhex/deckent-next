@@ -1,7 +1,7 @@
 import {useCallback,useEffect,useRef,useState,useSyncExternalStore} from 'react';
 import {Channel,invoke} from '@tauri-apps/api/core';
 import {isRunInspectionRefusal,shellCommand} from '@deckent/desktop';
-import {liveRuns,noWorker,advance,initial,activity,activityBinding,activitySource,workerCount,attemptKey,attemptsFor,queueDetailBeat,finished,cancelCounts,answerSettled,cancelAnswer,cancelOffer,cancellable,cancelRefusal,deliveryKey,phaseLabel,readSettled,readStarted,shownStatus,stepStore,phase,revisionMove,reasonCommand,reasonText,runName,statusKey} from './activity.js';
+import {liveRuns,noWorker,advance,initial,activity,activityBinding,activitySource,workerCount,attemptKey,attemptsFor,queueDetailBeat,finished,deliveryPending,cancelCounts,answerSettled,cancelAnswer,cancelOffer,cancellable,cancelRefusal,deliveryKey,phaseLabel,readSettled,readStarted,shownStatus,stepStore,phase,revisionMove,reasonCommand,reasonText,runName,statusKey} from './activity.js';
 import {Button,Command,Notice,Row} from './components/index.jsx';
 import {readRunDetail,readRuns,takeReads} from './run-reads.js';
 import {Attempt,Worker,Operation,Stop} from './Evidence.jsx';
@@ -387,7 +387,7 @@ export function WorkDetails({kind,id,revision,state,t,locale,rows,observe,reques
     {run.cancelling && <Notice tone="a">{t('desktop.run.cancelling')}</Notice>}
     {run.cancelling && !run.observation && <p>{t('desktop.delivery.unknown')}</p>}
     {run.tasks.some(task=>task.unknown) && <Notice tone="u">{t('desktop.list.effect')}</Notice>}
-    {finished(run)==='deliveryPending' && run.phase==='completed' && <><Notice tone="a">{t('desktop.delivery.decideInTerminal')}</Notice><Command t={t}>/deliver</Command></>}
+    {run.phase==='completed' && deliveryPending(run) && <><Notice tone="a">{t('desktop.delivery.decideInTerminal')}</Notice><Command t={t}>/deliver</Command></>}
     {run.observation?.stopReason && run.observation.stopReason!=='unknown'
       ?<Stop reason={run.observation.stopReason} t={t}/>:<Reason code={run.failureCode??run.reason} t={t} run={run}/>}
     {run.progression && <div className="progression">

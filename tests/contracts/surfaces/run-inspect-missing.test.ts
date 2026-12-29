@@ -193,7 +193,7 @@ it('119-3308: terminal and cancellation-requested CLI inspection keeps state/id 
     expect(await main(['run', 'inspect', '--scope', 's', '--id', 'r', '--lang', locale], h.context)).toBe(0);
     const text = h.out.join('');
     expect(text).toContain(locale === 'en' ? 'Run r' : 'İş r');
-    expect(text).toContain(locale === 'en' ? state.state.kind === 'terminal' ? 'completed' : 'running' : state.state.kind === 'terminal' ? 'tamamlandı' : 'çalışıyor');
+    expect(text).toContain(locale === 'en' ? state.state.kind === 'terminal' ? 'Outcome unknown' : 'running' : state.state.kind === 'terminal' ? 'Sonuç belirsiz' : 'çalışıyor');
     expect(text).not.toContain(locale === 'en' ? 'Current service diagnosis is unavailable' : 'Güncel servis tanısı okunamadı');
     expect(text).not.toContain(locale === 'en' ? 'Inspect again for the current cause and next step:' : 'Güncel neden ve sonraki adım için yeniden inceleyin:');
     if (state.cancellationRequested) expect(text).toContain(locale === 'en' ? 'Cancellation: request recorded; worker termination is not confirmed.' : 'İptal: istek kaydedilmiş; işçi sonlanması doğrulanmadı.');

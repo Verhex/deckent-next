@@ -543,7 +543,7 @@ describe('monitor v1.1: first failure, timeline, map, diagnostics, order', () =>
     expect(runs).toMatch(/run-broken[\s│]+Stopped[\s│]+—[\s│]+—[\s│]+≈ 15 min[\s│]+0\/2 accepted[\s│]+—[\s│]/);
     // No proven end → unknown, never last-activity arithmetic (owner: the "1 s" for 8-minute Runs on N1).
     expect(runs).toMatch(/run-broken-quiet[\s│]+Stopped[\s│]+—[\s│]+—[\s│]+unknown[\s│]/);
-    expect(runs).toMatch(/run-done[\s│]+Done[\s│]+—[\s│]+—[\s│]+1 h 10 min[\s│]+2\/2 accepted[\s│]+adopted[\s│]/);
+    expect(runs).toMatch(/run-done[\s│]+Delivered[\s│]+—[\s│]+—[\s│]+1 h 10 min[\s│]+2\/2 accepted[\s│]+adopted[\s│]/);
     expect(runs).toMatch(/run-stopped[\s│]+Stopped[\s│]+—[\s│]+—[\s│]+unknown[\s│]+0\/2 accepted[\s│]+rolled back[\s│]/);
     expect(runs).toMatch(/run-not-admitted[\s│]+On hold \(system\)[\s│]+not admitted yet[\s│]+1 h 33 min[\s│]+running[\s│]/);
     const workers = text.slice(text.indexOf('── Workers'), text.indexOf('── Approvals'));

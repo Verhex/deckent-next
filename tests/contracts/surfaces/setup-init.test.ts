@@ -662,6 +662,18 @@ it('walk16: every yes/no stage of the guided window shows and takes (y)/(n), "No
   } finally { await view.close(); }
 });
 
+it('holding Enter on the setup profile leaves the permission choice unanswered', async () => {
+  const controller = createSetupController({ context: harness().context, root: '/x', locale: 'en', observed: { observation: base, registry }, flags: { json: false, yes: false } });
+  await controller.step('en'); await controller.step('yes');
+  const view = await setupWindowAt(controller.model(), { step: controller.step });
+  try {
+    await view.press('\r'); await view.armed(); expect(view.text()).toContain('Permissions · needs your answer');
+    for (let i = 0; i < 5; i++) await view.press('\r');
+    await new Promise(resolve => setTimeout(resolve, 300)); expect(view.sent).toEqual(['core:solo']);
+    await view.press('y'); expect(view.sent).toEqual(['core:solo', 'yes']);
+  } finally { await view.close(); }
+});
+
 it('107: individually typed text, a rejected burst or a paste (armed or early) each block one Enter, in EN/TR', async () => {
   for (const locale of ['en', 'tr'] as const) for (const input of ['typed', 'paste', 'burst', 'early-text', 'early-paste', 'early-burst']) {
     const run = harness(), controller = createSetupController({ context: run.context, root: '/x', locale, observed: { observation: base, registry }, flags: { json: false, yes: false } });
@@ -679,7 +691,7 @@ it('107: individually typed text, a rejected burst or a paste (armed or early) e
       expect(view.text()).toContain(model.decisionArm.unchosen); expect(view.text()).toContain(model.hints); expect(view.text()).not.toContain(model.decisionArm.typedText);
       await view.press('\r'); expect(view.sent).toEqual(['yes']);
       // The next step has its own arming period and no inherited text flag.
-      await view.armed(); await view.press('\r'); expect(view.sent).toEqual(['yes', 'core:solo']);
+      await view.armed(); await view.press('\r'); await view.wait(() => view.sent.length === 2); expect(view.sent).toEqual(['yes', 'core:solo']);
     } finally { await view.close(); }
   }
 }, 30_000);
@@ -721,7 +733,7 @@ it('109: slow-apply text follows the next setup question; a lone early y repeats
   try {
     await early.press('y'); expect(early.sent).toEqual([]); expect(early.text()).toContain(model.decisionArm.arming); expect(early.text()).not.toContain(model.decisionArm.typedText);
     await early.wait(() => early.text().includes(model.decisionArm.ignored));
-    await early.press('y'); expect(early.sent).toEqual(['yes']);
+    await early.press('y'); await early.wait(() => early.sent.length === 1); expect(early.sent).toEqual(['yes']);
     await early.wait(() => early.text().includes('Second question') && early.text().includes(model.hints));
     expect(early.text()).not.toContain(model.decisionArm.ignored);
     await early.press('n'); expect(early.sent).toEqual(['yes', 'later']);
@@ -759,7 +771,7 @@ it('108/111: only arrows clear typed text; first-key y, n and digits and early E
   try {
     expect(early.text()).not.toContain(model.hints);
     await early.press('\r'); expect(early.sent).toEqual([]);
-    await early.armed(); await early.press('\r'); expect(early.sent).toEqual(['yes']);
+    await early.armed(); await early.press('\r'); await early.wait(() => early.sent.length === 1); expect(early.sent).toEqual(['yes']);
   } finally { await early.close(); }
 }, 15_000);
 

@@ -88,7 +88,8 @@ it('112: an armed queued catalog still waits anew when it enters a scope decisio
   view.stdin.write(ENTER); await tick(20);
   expect(results).toEqual([]);
   await tick(DECISION_ARM_DEFAULT);
-  view.stdin.write(ENTER); await tick(20);
+  view.stdin.write(ENTER); await tick(20); expect(results).toEqual([]);
+  await tick(220);
   expect(results).toEqual([{ kind: 'selected', path: ['value'], id: 'value', scope: 'project' }]);
 });
 

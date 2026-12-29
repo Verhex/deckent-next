@@ -51,8 +51,8 @@ describe('connecting a provider without dead ends', () => {
     await until(() => view.frame().includes('NOTE 0'), 'the notes of the list');
     await view.press(`${DOWN}${ENTER}`, 80);
     expect(view.frame()).not.toContain('NOTE 0');
-    await view.press(ENTER, 80);
-    await until(() => view.frame().includes('A new address…'), 'one Enter opens the address list');
+    // An Enter on a list that is still being drawn does not choose, so this one waits for the actions to stand still.
+    await enterWhenStill(view, 'Local server', () => view.frame().includes('A new address…'), 'the address list');
   }, 60_000);
 
   const signInPort = (loginProgram?: () => Promise<{ name: string; problem: Error | null }>) => {
