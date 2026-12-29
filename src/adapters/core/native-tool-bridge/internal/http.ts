@@ -1,4 +1,4 @@
-import { CodedError } from '#platform/index.js';
+import { CodedError, redactJsonFields } from '#platform/index.js';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 
 export interface BridgeDelivery {
@@ -47,7 +47,9 @@ export async function bridgeResponse(source: Response, target: ServerResponse, m
   let pending = Buffer.alloc(0);
   const send = async (bytes: Buffer) => {
     if (target.destroyed) return;
-    const frame = bytes.toString('utf8'), projected = Buffer.from(project(frame));
+    const frame = bytes.toString('utf8');
+    const payload = (data: string) => JSON.stringify(redactJsonFields(JSON.parse(data), project));
+    const projected = Buffer.from(sse ? frame.replace(/^data: (.+)$/gm, (_, data: string) => 'data: ' + payload(data)) : payload(frame));
     if (projected.length > maxBytes || !count(projected.length)) throw new Error('NATIVE_BRIDGE_TRAFFIC_LIMIT');
     const release = delivery.beforeWrite?.(frame);
     let closed = () => {};

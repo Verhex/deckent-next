@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { agentToolCallSchema, type AgentToolCall } from '#domain/index.js';
 import { nativeReadTimeoutMs, nativeAgentBridgeSchema, nativeAgentCorrelationMeta, nativeAgentCorrelationSchema, nativeAgentToolResultSchema, toolSessionSchema, withToolErrorClass,
   type NativeAgentBridge, type NativeAgentCorrelation, type ToolErrorClass, type ToolSessionPort } from '#capabilities/index.js';
-import { headlessDiagnostic, isCodedError, PACKAGE_VERSION, DeckentJsonSchemaValidator, combineKnownSecrets, redactForRecord, snapshotKnownSecrets, type KnownSecretSnapshot } from '#platform/index.js';
+import { headlessDiagnostic, isCodedError, PACKAGE_VERSION, DeckentJsonSchemaValidator, combineKnownSecrets, redactJsonFields, redactForRecord, snapshotKnownSecrets, type KnownSecretSnapshot } from '#platform/index.js';
 import { bridgeBody, bridgeResponse, refuseBridge, type BridgeDelivery } from './http.js';
 
 type Trace = (event: { callId: string; name: string; atMs: number; phase: 'received' | 'started' | 'settled';
@@ -119,10 +119,10 @@ export async function createNativeToolBridge(input: NativeToolBridgeOptions) {
   };
   const envelope = (deckentCallId: string, code: string) => ({ schemaVersion: 1 as const, turnId: session.turnId, generation: session.generation,
     deckentCallId, outcome: { status: 'error' as const, text: code } });
-  const result = (value: unknown, isError: boolean): CallToolResult => ({ content: [{ type: 'text', text: safe(JSON.stringify(value)) }], isError });
+  const result = (value: unknown, isError: boolean): CallToolResult => ({ content: [{ type: 'text', text: JSON.stringify(redactJsonFields(value, safe)) }], isError });
   const failure = (id: string, code: string, kind: ToolErrorClass) => withToolErrorClass(result(envelope(id, code), true), kind);
   const tools = session.tools.map(({ name, description, inputSchema }) => ({ name,
-    description: safe(description), inputSchema: JSON.parse(safe(JSON.stringify(inputSchema))) as Tool['inputSchema'] }));
+    description: safe(description), inputSchema: redactJsonFields(inputSchema, safe) as Tool['inputSchema'] }));
   const frameBytes = (id: RequestId, value: unknown) => Buffer.byteLength(`event: message\ndata: ${JSON.stringify({ jsonrpc: '2.0', id, result: value })}\n\n`);
   const fits = (id: RequestId, value: unknown) => frameBytes(id, value) <= bridge.frameMaxBytes;
   if (!fits('', { tools }) || frameBytes('', failure(randomUUID(), 'NATIVE_BRIDGE_CORRELATION_INVALID', 'session')) > bridge.frameMaxBytes / 2) throw new Error('NATIVE_BRIDGE_LIMITS_INVALID');

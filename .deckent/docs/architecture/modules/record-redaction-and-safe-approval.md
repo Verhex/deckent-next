@@ -24,9 +24,9 @@ DECISION retains exact bytes, match counts and approval semantics. The generated
 The opaque snapshot adds `pendingStart`; it exposes only a suffix offset, never known values or a serialized registry.
 
 A pure per-field record stream holds unresolved known prefixes and open credential atoms/headers before irreversible output or display cuts.
-The retained lookback is at most 4096 UTF-16 units. Overflow emits one anonymous mask and withholds the rest of that field through its end;
-this deliberately sacrifices that record's remaining presentation rather than leaking a long unresolved value. It is not a secret-length
-admission limit. Known prefixes may include newlines. Stable terminal-control boundaries allow complete visible lines to commit early;
+An unresolved value has a 4096 UTF-16 unit lookback, with a separate 16384-unit window for private keys.
+Overflow emits one anonymous mask and skips the remaining value up to its delimiter. Subsequent text resumes in the same field.
+The stream carries credential array nesting across elements. Only completed records use document-level JSON parsing. Known prefixes may include newlines. Stable terminal-control boundaries allow complete visible lines to commit early;
 an open escape remains buffered, and projected reconstruction is checked before committing. Live previews mask unresolved known prefixes
 and incomplete credential-shaped atoms. Answer, reasoning and active-tool output use separate state; a new call/turn resets it.
 Only RECORD presentation uses this mechanism; raw agent/history messages retain their existing custody, and approval DECISION stays unchanged.
@@ -145,3 +145,35 @@ in it can reach the model provider through the worker's one egress. The terminal
 Model egress of the alpha.55 core layers is described in [core layers](core-layers.md): the memory evaluator sends candidate text to its
 configured model (also in shadow) and memory purge deletes the evaluator calls' content; the headless subscription Brain's egress leaves
 only through the realm's gateway to the provider's allow-listed hosts, and the gateway's refusals are recorded as counts and host names.
+
+## Unregistered credentials in records (2026-12-29)
+
+The bridge, both native CLI drivers, planning summaries and CLI admission previews project JSON keys and
+scalar fields before encoding. Array elements inherit their field name. Numbers and booleans keep their type
+unless projection changes their text or a number belongs to a credential field. Token counts such as
+`tokens`, `maxTokens` and `token_count` are ordinary fields. The bridge also projects the JSON data inside each outgoing event.
+A complete JSON document in a text field is checked as JSON. Unchanged scalar spellings and whitespace survive.
+
+Record, stream and distribution share assignment and Basic classification. Authorization and Proxy-Authorization
+headers supply context for Basic. Elsewhere the base64 value must decode to a nonempty user and password
+separated by a colon. Private diagnostics also mask Basic values that fail that check. A live preview can temporarily cover an unfinished candidate. Private key records cover everything
+through the matching END within 16384 UTF-16 units of BEGIN, including arbitrary log and diff markup.
+Without that marker the record follows body and header lines with optional line numbers, diff signs,
+quotes, timestamps or comments. Long base64 lines can have arbitrary prefixes. Unrelated prose ends the block. Private diagnostics cover the remainder
+when the matching END is missing from the window. Distribution retains its separate
+private-key body check. Worker tree admission, decision counters and standing grants keep their own rules.
+
+Colon assignments cover password, db_password, dbPassword, passwd, token and API key variants, including
+indented YAML literal and folded blocks. Quoted values stop at their closing quote or line end. Contiguous
+punctuation inside a bare password stays covered. Bare code expressions, common types, booleans and null are
+preserved after a colon. A directory segment such as `pkg/token:/ok` does not introduce a field.
+Equals assignments mask the value up to shell operators. Only spaced calls,
+indexing, comparisons and explicit code contexts such as declarations can be exempt. A compact assignment
+such as `token=lexer.next()` can therefore be masked even in source code. A dotted password assignment stays masked even in a declaration. These are heuristics. A member-like bare
+password can look like code, and a short standalone word or encoded line can look like a continuation.
+A PEM body and an ordinary base64-only line are also ambiguous. The 4096-unit unresolved field limit above
+still applies. Turkish prose also uses “parola:” and “şifre:” to introduce instructions. Those labels alone
+do not trigger masking. Registered values remain covered in every language.
+
+The coding template's displayed kind and config approval value copies use the resolved configuration's known
+secrets before presentation. The write and its digest still use the original value.

@@ -2,7 +2,7 @@ import { constants } from 'node:fs';
 import { lstat, readdir, open } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 import type { PackageMeasurementLimits } from '#adapters/core/installation-artifacts/index.js';
-import { sha256, REDACTION_PATTERNS, REDACTION_GATE_PATTERNS } from '#platform/index.js';
+import { sha256, hasDistributionAssignment, REDACTION_PATTERNS, REDACTION_GATE_PATTERNS } from '#platform/index.js';
 import { canonicalRealmPath } from './realm.js';
 
 // Distribution admission uses credential rules; record redaction keeps its broader assignment classifier.
@@ -10,7 +10,7 @@ const distributionPatterns = [...REDACTION_PATTERNS.filter(row => row.gate), ...
   .map(row => new RegExp('distributionSource' in row ? row.distributionSource : row.source, row.flags.replace('g', '')));
 const hasDistributionCredential = (text: string): boolean => {
   const decoded = text.replace(/\\r\\n|\\[rn]/gu, '\n');
-  return distributionPatterns.some(pattern => pattern.test(decoded));
+  return hasDistributionAssignment(decoded) || distributionPatterns.some(pattern => pattern.test(decoded));
 };
 /** The mounted tree includes dependencies: package.files measurement alone cannot certify those or reject extra host state. */
 export async function verifyBeuserDistribution(root: string, files: readonly { readonly path: string; readonly sha256: string; readonly size: number }[],
