@@ -77,10 +77,10 @@ export function runCompletionText(run: ObservedRun, labels: JobWindowLabels, den
   return rest.length ? [`${head}.`, ...rest].join('\n') : head;
 }
 
-/** A Run this session admitted, as last observed (active work strip); `sinceMs` is when this session registered it. */
-export type TrackedRun = Readonly<{ run: ObservedRun; sinceMs: number }>;
+/** A Run admitted here or restored from the opening snapshot, as last observed (active work strip); `sinceMs` is when this session registered it. */
+export type TrackedRun = Readonly<{ run: ObservedRun; sinceMs: number; restored?: boolean }>;
 
-/** Session-only ownership: admission registers identity/state, snapshots supply authorized result data. */
+/** Tracking a Run from the opening snapshot grants no admission or decision authority. */
 export function useRunCompletion(input: { readonly limit: number | undefined; readonly labels: JobWindowLabels | undefined;
   readonly ledger: WorklineLedgerPorts | undefined; readonly pollMs: number; readonly refused: boolean;
   readonly push: (entries: readonly WorkLedgerEntry[]) => void; readonly errorText: (error: unknown) => string;
@@ -90,15 +90,50 @@ export function useRunCompletion(input: { readonly limit: number | undefined; re
   readonly denied?: (runId: string) => readonly Readonly<{ tool: string; approvalId: string }>[];
   /** F-W3: an awaiting delivery opens its own card in this terminal. */ readonly deliveryCards?: boolean;
   /** Owner 373: the person's yes in this terminal carried a delivery permit for this Run. */ readonly permitGiven?: (runId: string) => boolean }) {
-  const records = useRef(new Map<string, { revision: number; terminal: boolean; notified: boolean; run: ObservedRun; sinceMs: number; parkedSince?: number; stalled?: string }>());
+  const records = useRef(new Map<string, { revision: number; terminal: boolean; notified: boolean; run: ObservedRun; sinceMs: number; restored: boolean; parkedSince?: number; stalled?: string }>());
   // TERMINAL-SABIT slice 2: the strip reads the same records; no second tracker, poll or authority.
   const [tracked, setTracked] = useState<readonly TrackedRun[]>([]);
-  const publish = useCallback(() => setTracked(Object.freeze([...records.current.values()].map(record => Object.freeze({ run: record.run, sinceMs: record.sinceMs })))), []);
+  const publish = useCallback(() => setTracked(Object.freeze([...records.current.values()].map(record => Object.freeze({ run: record.run, sinceMs: record.sinceMs, restored: record.restored })))), []);
   const [generation, advance] = useState(0);
   const [pending, setPending] = useState(false), [denied, setDenied] = useState(false);
-  const observe = useCallback((runs: readonly ObservedRun[]) => {
+  const track = useCallback((run: RunView, restored: boolean) => {
+    if (!input.labels || !input.limit || run.scopeId !== input.ledger?.scopeId) return false;
+    const previous = records.current.get(run.runId);
+    if (previous) {
+      if (restored || !previous.restored) return false;
+      previous.restored = false; // The opening read raced this terminal's admission.
+      return true;
+    }
+    if (records.current.size >= input.limit) {
+      if (restored) return 'full';
+      const finished = [...records.current].find(([, record]) => record.notified);
+      if (finished) records.current.delete(finished[0]);
+      else {
+        input.push([systemSummaryEntry(fillTemplate(input.labels.trackingFull, { run: run.runId, limit: input.limit }), 'warning')]);
+        return false;
+      }
+    }
+    // An admission may race with completion; first authorized inspection still announces it once.
+    records.current.set(run.runId, { revision: run.revision, terminal: false, notified: false, run, sinceMs: Date.now(), restored });
+    return true;
+  }, [input.labels, input.limit, input.ledger?.scopeId, input.push]);
+  const register = useCallback((run: RunView) => {
+    if (!track(run, false)) return;
+    setPending(true); advance(value => value + 1); publish();
+  }, [track, publish]);
+  // A queued refresh may run before React publishes the strip. Include these ids even if they just left the unfinished list.
+  const ids = useCallback(() => [...records.current.keys()], []);
+  const observe = useCallback((runs: readonly ObservedRun[], opening = false) => {
     let changed = false;
     for (const run of runs) {
+      // Already inspected: seed once, publish the batch together and leave the subscription running.
+      if (opening && run.state.kind !== 'terminal') {
+        const added = track(run, true);
+        if (added === 'full') {
+          opening = false; // One limit notice, even when many Runs did not fit.
+          input.push([systemSummaryEntry(t('terminal.jobs.openingLimit', { limit: records.current.size }, input.labels!.locale), 'warning')]);
+        } else if (added) changed = true;
+      }
       const record = records.current.get(run.runId);
       if (!record || run.scopeId !== input.ledger?.scopeId || run.revision < record.revision) continue;
       const terminal = run.state.kind === 'terminal';
@@ -118,21 +153,7 @@ export function useRunCompletion(input: { readonly limit: number | undefined; re
     }
     setPending([...records.current.values()].some(record => !record.notified));
     if (changed) publish();
-  }, [input.labels, input.ledger?.scopeId, input.push, input.onSettled, input.denied, input.permitGiven, publish]);
-  const register = useCallback((run: RunView) => {
-    if (!input.labels || !input.limit || run.scopeId !== input.ledger?.scopeId || records.current.has(run.runId)) return;
-    if (records.current.size >= input.limit) {
-      const finished = [...records.current].find(([, record]) => record.notified);
-      if (finished) records.current.delete(finished[0]);
-      else {
-        input.push([systemSummaryEntry(fillTemplate(input.labels.trackingFull, { run: run.runId, limit: input.limit }), 'warning')]);
-        return;
-      }
-    }
-    // An admission may race with completion; first authorized inspection still announces it once.
-    records.current.set(run.runId, { revision: run.revision, terminal: false, notified: false, run, sinceMs: Date.now() });
-    setPending(true); advance(value => value + 1); publish();
-  }, [input.labels, input.limit, input.ledger?.scopeId, input.push, publish]);
+  }, [input.labels, input.ledger?.scopeId, input.push, input.onSettled, input.denied, input.deliveryCards, input.permitGiven, track, publish]);
   /** The person opened a finished Run (strip or `/run`), or the whole Run list (`/runs`, no id): those finished Runs leave the strip (their
    * completion line was already written once). Unfinished Runs always stay. */
   const dismiss = useCallback((runId?: string) => {
@@ -160,11 +181,13 @@ export function useRunCompletion(input: { readonly limit: number | undefined; re
       for (const [runId, record] of records.current) {
         if (!current()) return;
         if (record.run.state.kind !== 'running') continue;
+        // The poll ticks immediately. The opening snapshot already includes this observation.
+        if (record.restored && Date.now() - record.sinceMs < STALL_RECHECK_MS) continue;
         const run = await recheck!(runId).catch(() => null); // one unreadable Run does not hide the ones after it
         if (current() && run) observe([run]);
       }
     }, () => undefined);
   /** Whether this session already said the Run's completion, failure park or stop (the /do window is then not shown stale). */
   const settled = useCallback((runId: string) => { const record = records.current.get(runId); return !!record && (record.notified || record.parkedSince !== undefined || record.stalled !== undefined && runProgressionStand(record.run) === 'stopped'); }, []);
-  return { register, observe, generation, tracked, dismiss, settled };
+  return { register, observe, ids, generation, tracked, dismiss, settled };
 }

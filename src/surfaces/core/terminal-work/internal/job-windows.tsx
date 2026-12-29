@@ -22,6 +22,7 @@ export interface JobWindowLabels {
   readonly clearSession: string; readonly clearDetail: string; readonly kept: string;
   /** I-5: the opening line when work is running or unverifiable: `{runs}`, `{workers}`, `{unknown}`. */
   readonly opening: string;
+  readonly openingDeliveries: string;
   readonly runStates: Readonly<Record<string, string>>;
   /** Owner 2026-10-17: why a parked Run waits (`parked` state reasons), and the window's `{code}` / `{note}` lines. */
   readonly parkReasons?: Readonly<Record<string, string>>; readonly parkCode?: string; readonly parkNote?: string; readonly releasedUnknown?: string; readonly holdsSlot?: string; readonly cancelHeld?: string; readonly unknownAttempt?: string;

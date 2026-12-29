@@ -764,6 +764,8 @@
   "terminal.jobs.clearDetail": "Bu oturumda hatırlanan onay yanıtlarını unut. Bekleyen istekler ve proje yanıtları korunur.",
   "terminal.jobs.kept": "Oturum yanıtları korundu",
   "terminal.jobs.opening": "İş durumu: {runs} bitmemiş iş, {workers} etkin işçi, {unknown} durumu bilinmeyen işçi · /runs /workers",
+  "terminal.jobs.openingDeliveries": "{count} teslim bekliyor · /deliver",
+  "terminal.jobs.openingLimit": "İlk {limit} iş izleniyor · Tüm işler için /runs",
   "terminal.jobs.state.running": "çalışıyor",
   "terminal.jobs.state.stalled": "durdu",
   "terminal.jobs.state.waiting": "bekliyor",

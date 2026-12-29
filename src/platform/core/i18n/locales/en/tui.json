@@ -764,6 +764,8 @@
   "terminal.jobs.clearDetail": "Forget standing approval answers for this session. Pending requests and project answers remain.",
   "terminal.jobs.kept": "Session answers kept",
   "terminal.jobs.opening": "Work: {runs} unfinished runs, {workers} active workers, {unknown} workers unknown · /runs /workers",
+  "terminal.jobs.openingDeliveries": "{count} awaiting delivery · /deliver",
+  "terminal.jobs.openingLimit": "Tracking the first {limit} jobs · /runs lists all jobs",
   "terminal.jobs.state.running": "running",
   "terminal.jobs.state.stalled": "stopped",
   "terminal.jobs.state.waiting": "waiting",

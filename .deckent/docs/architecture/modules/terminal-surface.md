@@ -572,14 +572,19 @@ family (the merged `cli` family passed the 1500-line gate). Proof: `proof/TUI2-2
 
 ## Session Run completion (DONGU-KAPATMA slice 1)
 
-The interactive Workline tracks only its own `/do` admissions, including a Run
-returned during local cancellation, up to `terminal.maxTrackedRuns` (registry
-default 128). Authorized Run snapshots announce the first terminal transition once,
+The interactive Workline tracks local admissions (including a Run returned during local
+cancellation) and unfinished Runs in the authorized opening snapshot for this project
+and scope, up to `terminal.maxTrackedRuns` (registry default 128). Opening reuses the
+bounded read after the first frame. It reports pending deliveries once as a count
+and `/deliver`, excluding set-aside tasks. A restored Run joins the delivery card path
+when it ends. Only local admissions trigger automatic worker approval cards. The
+automatic `/tasks` window after chat or `/do` leaves focus in the composer until Ctrl+O.
+Authorized Run snapshots announce the first terminal transition once,
 even with `/tasks` closed: Run identity, localized state, acceptance/rejection/failure/
 cancellation counts and known delivery-outlook counts. Missing output evidence
 keeps unknown counts and adds one explicit details-unavailable line. Pending delivery
-points to `/run <id>`; the rich terminal retains its existing picker and no new delivery
-authority. `/run` reuses the monitor's shared `renderBriefLines` for each permitted
+points to the existing card or `/deliver`. Each terminal retains its own display state
+and the same delivery and consent checks. `/run` reuses the monitor's shared `renderBriefLines` for each permitted
 task's CLAIM, open issues, failed checks/tests and delivery outlook; the existing
 per-attempt `read-output` projection remains the content authority.
 

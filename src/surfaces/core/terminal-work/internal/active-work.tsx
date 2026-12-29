@@ -12,7 +12,7 @@ import type { TrackedRun } from './run-completion.js';
 
 /**
  * TERMINAL-SABIT slice 2 (owner 2026-10-14): the active work strip above the composer — this session's running `/do` and the Runs it
- * admitted, each with a human title, elapsed time and state. It is a view over the session's existing records (the `/do` turn and
+ * tracks, each with a human title, elapsed time and state. It is a view over the session's existing records (the `/do` turn and
  * `useRunCompletion`); it owns no execution, poll or authority. It never takes input on its own: Ctrl+T moves the one input owner to it,
  * Enter opens the existing window for the selected row, Esc or Ctrl+T returns to the composer.
  */
@@ -56,7 +56,7 @@ function runState(run: ObservedRun, labels: ActiveWorkLabels, jobs: JobWindowLab
   return { text, role: run.state.outcome === 'completed' ? 'success' : run.state.outcome === 'cancelled' ? 'muted' : 'error' };
 }
 
-/** Pure projection: rows in display order. Runs come from this session's admissions only (never another session's Runs). */
+/** Pure projection: rows in display order. Runs come from local admissions and the authorized opening snapshot. */
 export function activeWorkItems(input: { readonly active: ActiveDo | null; readonly runs: readonly TrackedRun[]; readonly nowMs: number; readonly deliveries?: readonly ActiveDelivery[];
   readonly labels: ActiveWorkLabels; readonly jobs: JobWindowLabels; readonly duration: Pick<WorkerLineLabels, 'durationSeconds' | 'durationMinutes' | 'durationHours'> }): readonly ActiveWorkItem[] {
   const { active, labels, jobs, nowMs } = input, elapsed = (sinceMs: number) => formatDuration(Math.max(0, nowMs - sinceMs), input.duration);
@@ -80,7 +80,7 @@ export function activeWorkItems(input: { readonly active: ActiveDo | null; reado
   for (const { run, sinceMs } of runs) {
     const state = runState(run, labels, jobs), first = run.tasks[0], model = run.tasks.find(task => task.taskBrief?.model)?.taskBrief?.model?.modelId ?? first?.kind;
     const detail = [displayId(run.runId), ...(model ? [`${model}${run.tasks.length > 1 ? ` +${run.tasks.length - 1}` : ''}`] : [])].join(' · ');
-    // Age: this session's registration of the Run (at its admission here). RunView carries no admission time; adding one is an open
+    // Age: this session's registration of the Run (at admission or opening). RunView carries no admission time; adding one is an open
     // contract decision (every RunView producer must agree), so the recorded time is not shown yet.
     items.push({ key: `run:${run.scopeId}:${run.runId}`, title: runTitle(run, jobs), detail, state: state.text, role: state.role, elapsed: elapsed(sinceMs), target: { kind: 'run', run }, selectionGone });
   }

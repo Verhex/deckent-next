@@ -39,7 +39,7 @@ import { BANNER_KEY, splitRendered, useTranscriptBlocks } from './workline-trans
 import { useWorklineSettings, type WorklinePanels } from './workline-settings.js';
 import type { ModelPanelChoice, ModelPanelReference } from '#surfaces/core/terminal-panels/index.js';
 import { openTaskAction, type TaskWindowAction } from '#surfaces/core/terminal-work/index.js';
-import { foldDeliveries, useDeliveryWindows, type DeliveryTarget, type DeliveryWindowLabels, type TerminalDeliveryPort } from '#surfaces/core/terminal-delivery/index.js';
+import { awaitingDeliveryTargets, foldDeliveries, useDeliveryWindows, type DeliveryTarget, type DeliveryWindowLabels, type TerminalDeliveryPort } from '#surfaces/core/terminal-delivery/index.js';
 import { shortId } from '#platform/index.js';
 import { QueuedLines, useTurnSteer, type QueueLabels, type QueueReason } from './workline-queue.js';
 
@@ -313,11 +313,14 @@ export function WorklineApp(props: WorklineProps) {
   const announced = useRef(new Set<string>()), openingTold = useRef(false);
   const [completionRefused, setCompletionRefused] = useState(false);
   const completion = useRunCompletion({ limit: props.maxTrackedRuns, labels: labels.work?.jobs, ledger, pollMs, refused: completionRefused, push, errorText, onSettled: onRunSettled, denied: deniedFor, deliveryCards: Boolean(props.delivery?.port && labels.delivery), ...(ledger?.permitGiven ? { permitGiven: ledger.permitGiven } : {}) });
-  const trackedRuns = useMemo(() => completion.tracked.map(item => item.run), [completion.tracked]);
-  const deliveries = useDeliveryWindows({ port: props.delivery?.port, labels: labels.delivery, runs: trackedRuns, summary: (text, level) => push([systemSummaryEntry(text, level)]),
+  // A permitted part can be ready before its Run ends. On reopen it belongs in the count, without a new offer or preview.
+  const deliveryRuns = useMemo(() => completion.tracked.filter(item => !item.restored || item.run.state.kind === 'terminal').map(item => item.run), [completion.tracked]);
+  const deliveries = useDeliveryWindows({ port: props.delivery?.port, labels: labels.delivery, runs: deliveryRuns, summary: (text, level) => push([systemSummaryEntry(text, level)]),
     errorText, position: labels.work?.window.position ?? '{from}-{to}/{total}', known: props.knownSecrets, confirmTimeoutMs: props.delivery?.confirmTimeoutMs ?? 0, followMs: ledger?.workerHeartbeatMs ?? pollMs, redo: text => setDraft(last => ({ seq: (last?.seq ?? 0) + 1, entry: { text, pastes: [] } })) });
-  const workNote = useRef({ active: activeDo, runs: completion.tracked, deliveries: deliveries.pending });
-  workNote.current = { active: activeDo, runs: completion.tracked, deliveries: deliveries.pending };
+  // Restoring the strip does not add another session's work to a model prompt.
+  const localRuns = useMemo(() => completion.tracked.filter(item => !item.restored), [completion.tracked]);
+  const workNote = useRef({ active: activeDo, runs: localRuns, deliveries: deliveries.pending });
+  workNote.current = { active: activeDo, runs: localRuns, deliveries: deliveries.pending };
   // A changed Run's row says so when its event arrives, not after the snapshot the event asks for.
   const followed = useMemo(() => { const follow = ledger?.followEvents, scopeId = ledger?.scopeId;
     return follow && async function* (signal: AbortSignal) { for await (const event of follow(signal)) { if ('kind' in event && event.kind === 'run' && event.scopeId === scopeId) workRef.current?.observeRuns(event.id); yield event; } };
@@ -345,7 +348,7 @@ export function WorklineApp(props: WorklineProps) {
     if (labels.work?.jobs) setWatchStatus(delivery === 'push' || delivery === 'poll' ? fillTemplate(labels.work.jobs.watchStatus, { mode: delivery === 'poll' ? labels.work.jobs.poll : labels.work.jobs.push }) : '');
   },
   ledger?.readSurfaceSnapshot ? async (kinds, signal) => {
-    const snapshot = await ledger.readSurfaceSnapshot!(kinds, signal, watchRef.current.runs ? undefined : { also: [...completion.tracked.map(item => item.run.runId), ...deliveries.pending.map(item => item.runId)] });
+    const snapshot = await ledger.readSurfaceSnapshot!(kinds, signal, watchRef.current.runs ? undefined : { also: [...completion.ids(), ...deliveries.pending.map(item => item.runId)] });
     if (signal.aborted) return [];
     if (snapshot.scopeId !== ledger.scopeId) return kinds;
     let active = 0, unknown = 0, refresh = false;
@@ -360,17 +363,24 @@ export function WorklineApp(props: WorklineProps) {
       const workers = workerReportToLedgerEntries(snapshot.workers, 'watch').filter(entry => entry.kind === 'worker');
       workRef.current?.observeWorkers(workers);
     }
-    if (snapshot.runs) {
-      workRef.current?.observeRuns(snapshot.runs);
-      completion.observe(snapshot.runs);
-      deliveries.settleElsewhere(snapshot.runs);
-      if (watchRef.current.runs) liveRef.current?.setRuns(snapshot.runs.map((run, index) => liveRunEntry(run, `watch-run-${index}`)));
+    const runs = snapshot.denied.includes('run') ? undefined : snapshot.runs?.filter(run => run.scopeId === ledger.scopeId);
+    if (runs) {
+      workRef.current?.observeRuns(runs);
+      if (!openingTold.current && deliveries.available && labels.delivery && labels.work?.jobs) {
+        const tracked = new Set(completion.ids());
+        const waiting = awaitingDeliveryTargets(runs.filter(run => !tracked.has(run.runId)), labels.delivery.fallbackTitle);
+        const count = waiting.filter(target => target.setAside === undefined).length;
+        if (count) push([systemSummaryEntry(fillTemplate(labels.work.jobs.openingDeliveries, { count }))]);
+      }
+      completion.observe(runs, !openingTold.current);
+      deliveries.settleElsewhere(runs);
+      if (watchRef.current.runs) liveRef.current?.setRuns(runs.map((run, index) => liveRunEntry(run, `watch-run-${index}`)));
     }
     if (snapshot.approvals) workRef.current?.observeApprovals(snapshot.approvals, snapshot.approvalsTruncated !== false);
     // I-5: the opening snapshot says once whether work is running (one system line from what it was allowed to read; nothing when idle).
     if (!openingTold.current) {
       openingTold.current = true;
-      const text = labels.work?.jobs ? openingWorkText(snapshot.runs, active, labels.work.jobs, unknown) : null;
+      const text = labels.work?.jobs ? openingWorkText(runs, active, labels.work.jobs, unknown) : null;
       if (text) push([systemSummaryEntry(text)]);
     }
     return snapshot.denied;
@@ -423,7 +433,7 @@ export function WorklineApp(props: WorklineProps) {
   // SW-1: bare information commands answer in a window; `/help` answers the command picked in it, which then runs here.
   const infoWindow = useInfoWindow({ info: props.info, slot, push, errorText, slash: labels.composer.slash, picker: labels.windows?.picker, ascii: useRenderGlyphs().ascii,
     context: (info, ascii) => session.contextView(history.current, info, ascii, instructions.sourceLines()), input: () => ({ usage: usage(), sessionFullAccess: mode.fullAccess.current }) });
-  const performRef = useRef<(line: string, mentioned: readonly string[], execution: LocalExecution) => Promise<boolean>>(async () => true);
+  const performRef = useRef<(line: string, mentioned: readonly string[], execution: LocalExecution, origin?: 'background') => Promise<boolean>>(async () => true);
   // alpha.64 B (/do parity): /do and a chat turn's `propose_work` share one plan view — the Run card's uncommitted-changes line, the quota wait and
   // the /tasks handoff of an admitted Run (the turn's `work` events, v31, map onto exactly these).
   const doPlan = props.doPlan, doWarningShown = useRef(false);
@@ -436,7 +446,7 @@ export function WorklineApp(props: WorklineProps) {
   const handOff = useCallback(async (runs: readonly AdmittedRun[], execution: LocalExecution) => {
     for (const run of runs) completion.register(run);
     // A5 #15: a Run already settled has nothing live to follow; its line is in the conversation, so no window opens by itself.
-    if (runs.length && !execution.signal.aborted && !runs.every(run => completion.settled(run.runId))) await performRef.current('/tasks', [], execution);
+    if (runs.length && !execution.signal.aborted && !runs.every(run => completion.settled(run.runId))) await performRef.current('/tasks', [], execution, 'background');
   }, [completion.register, completion.settled]);
   /** A refusal for want of a free place also names the Runs that hold one; any other refusal adds nothing. */
   const capacityHolders = useCallback(async (code: string | null, signal: AbortSignal) => code === 'MODEL_INVOCATION_CAPACITY_EXHAUSTED' && ledger && !signal.aborted
@@ -631,7 +641,7 @@ export function WorklineApp(props: WorklineProps) {
     else if (!rich || choice === 'copy') push([systemSummaryEntry(summary)]); // no window, or a copy that did not work: the command itself
   };
   // Runs exactly one line: a chat turn, an immediate slash command or an awaited slash operation. `false` means the view is closing.
-  const performLine = useCallback(async (line: string, mentioned: readonly string[], execution: LocalExecution): Promise<boolean> => {
+  const performLine = useCallback(async (line: string, mentioned: readonly string[], execution: LocalExecution, background = false): Promise<boolean> => {
     // C8 F1: the first task's chat destination is that one line's; it is spent as the turn starts, so the turn's own /tasks hand-off is a command again.
     const chatIntent = onboarding.intent(execution.input.inputId)?.destination === 'chat', slash = chatIntent ? null : parseSlashLine(line);
     if (chatIntent) onboarding.settled(execution.input.inputId);
@@ -794,7 +804,7 @@ export function WorklineApp(props: WorklineProps) {
     // The one dispatcher for what the workline answers itself: a name in LOCAL_SLASH_COMMANDS has exactly one handler.
     if (Object.hasOwn(commands, slash.command)) return commands[slash.command as LocalSlashCommand]();
     const lineCommands: Readonly<Record<string, ((args: string) => Promise<readonly string[]>) | undefined>> = { ...bindInspectPorts(props.inspect, usage, () => mode.fullAccess.current), mcp: props.mcp, monitor: props.monitor, config: props.config };
-    const showLive = (kind: Parameters<typeof liveWin.show>[0]) => liveWin.show(kind, parseSlashLine(execution.input.text)?.command === 'do' ? 'background' : 'foreground');
+    const showLive = (kind: Parameters<typeof liveWin.show>[0]) => liveWin.show(kind, background ? 'background' : 'foreground');
     if (await dispatchWorkCommand(slash, { execution, panel, labels, ledger, push, errorText, pushMode, live: { ...liveWin, show: showLive }, monitor: props.monitor, watchRef, setWatch, setWatchStatus, runDecision: async (...args) => { await work.run(...args); }, commandUnavailable: labels.commandUnavailable, onRunsSeen: completion.dismiss })) return true;
     // T4: `/provider` and `/hub` are windows only; without its port (TERM=dumb, no host) or with arguments it says the part is unavailable here.
     if (LINE_PORT_COMMANDS.has(slash.command) || (isInspectSlashCommand(slash.command) && (slash.command !== 'status' || lineCommands['status']))) {
@@ -869,13 +879,13 @@ export function WorklineApp(props: WorklineProps) {
   // (information/list slot, panel controller) opens its window as usual — and that window says once that the terminal takes no typed
   // argument. The typed text is never shown. Without window words (TERM=dumb) the line goes as typed; line mode and the CLI are elsewhere.
   const [argumentNote, setArgumentNote] = useState<WindowNote | null>(null);
-  const perform = useCallback(async (line: string, mentioned: readonly string[], execution: LocalExecution, typedArgument = false): Promise<boolean> => {
+  const perform = useCallback(async (line: string, mentioned: readonly string[], execution: LocalExecution, origin?: 'typed-argument' | 'background'): Promise<boolean> => {
     // Astra 4023 P2-2: the first task's chat line is chat even when it starts with a path ("/docs …"): it waits and runs as one whole chat turn.
     const chat = onboarding.intent(execution.input.inputId)?.destination === 'chat';
     // A command picked inside a bypassing window meets the gate under its own name too.
     if (!await waitForOpening(line, execution, chat)) return true;
     const slash = parseSlashLine(line), words = labels.windows;
-    if (chat || !slash || keepsTypedArgument(slash.command) || !words || (!slash.args && !typedArgument)) return performLine(line, mentioned, execution);
+    if (chat || !slash || keepsTypedArgument(slash.command) || !words || (!slash.args && origin !== 'typed-argument')) return performLine(line, mentioned, execution, origin === 'background');
     const note: WindowNote = { text: words.typedArgument, consume: () => setArgumentNote(current => current === note ? null : current) };
     setArgumentNote(note);
     try { return await performLine(`/${slash.command}`, mentioned, execution); }
@@ -951,7 +961,7 @@ export function WorklineApp(props: WorklineProps) {
       return;
     }
     // B: a line sent before the opening is ready waits behind one notice (Ctrl+C sends nothing); a failed start says its typed error and gives the line back as the draft.
-    await perform(execution.input.text, execution.input.mentions, execution, typedArgumentInputs.current.delete(execution.input.inputId));
+    await perform(execution.input.text, execution.input.mentions, execution, typedArgumentInputs.current.delete(execution.input.inputId) ? 'typed-argument' : undefined);
   };
   const inputSequence = useRef(0), typedArgumentInputs = useRef(new Set<string>());
   taskActionRef.current = action => {
@@ -960,7 +970,7 @@ export function WorklineApp(props: WorklineProps) {
     if (!panel.controller.send({ kind: 'submit', context: snapshot.context, inputId, text: `/${action.action}`, mentions: [] })) taskActions.current.delete(inputId);
   };
   approvalOfferRef.current = (pending, complete) => {
-    const runs = new Set(completion.tracked.map(item => item.run.runId)), offered = approvalsOffered.current;
+    const runs = new Set(localRuns.map(item => item.run.runId)), offered = approvalsOffered.current;
     // A decided or expired approval never becomes pending again: a complete read forgets it, so the memory stays bounded.
     if (complete) for (const id of offered) if (!pending.some(item => item.approvalId === id)) offered.delete(id);
     for (const item of pending) {

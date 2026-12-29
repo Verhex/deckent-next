@@ -353,7 +353,7 @@ it('BeUser M-32 + alpha.64 B (v31): a chat turn\'s propose_work shows /do\'s quo
       yield { kind: 'tool' as const, phase: 'finished' as const, callId: 'w1', name: 'propose_work', target: null, status: 'ok' as const, ms: 5 };
       yield { kind: 'done' as const, finish: 'stop' as const };
     };
-    const ledger = { scopeId: 's', workerHeartbeatMs: 60_000, listRunIds: async () => ['r'], inspectRun: async () => run, listWorkers: async () => ({ schemaVersion: 1, scopeId: 's', observedAt: Date.now(), sources: [] }),
+    const ledger = { scopeId: 's', workerHeartbeatMs: 60_000, listRunIds: async () => ['r'], inspectRun: async () => run, cancelRun: vi.fn(), listWorkers: async () => ({ schemaVersion: 1, scopeId: 's', observedAt: Date.now(), sources: [] }),
       listApprovalPage: async () => ({ items: [], nextAfter: null }),
       decideApproval: async (target: { approvalId: string }, decision: string) => { decided.push(`${target.approvalId}:${decision}`); answered(); return { ...target, runId: '-', taskId: '-', summary: '', requester: '-', revision: 1, status: 'decided', decision, expiresAt: 0 }; } };
     const view = mountWorkline({ labels: { ...WORKLINE_TEST_LABELS, windows: SLASH_WINDOW_TEST_LABELS, work: workSurfaceLabels('en') }, ledger: ledger as never, pollMs: 60_000, streamTurn: streamTurn as never,
@@ -371,6 +371,10 @@ it('BeUser M-32 + alpha.64 B (v31): a chat turn\'s propose_work shows /do\'s quo
     expect(view.stdout.frame).toContain('Yes, once');
     await settle(40); view.stdin.write('y'); await until(() => decided.length === 1, 'decided'); expect(decided).toEqual(['run-card:allow']);
     await until(() => view.stdout.frame.includes('Watching'), 'the admitted Run handed to /tasks'); expect(plans).toEqual([]); // the chat path never runs /do's own plan
+    for (const key of 'xyz ile devam et') view.stdin.write(key);
+    await until(() => view.stdout.frame.includes('xyz ile devam et') || view.stdout.frame.includes('Cancel run r?'), 'typing after admission');
+    expect(view.stdout.frame).toContain('> xyz ile devam et');
+    expect(view.stdout.text).not.toContain('Cancel run r?');
     // C8 F1: the first task's chat destination covers its own line only; the admitted Run's /tasks hand-off is a command, never a second chat turn.
     expect(turns).toBe(1); expect(asked[0]!.split('\n')[0]).toBe(intent); expect(view.stdout.text).not.toMatch(/You\s*\n[│ ]*\/tasks/u); expect(view.stdout.text).not.toContain('The chat turn failed');
   }

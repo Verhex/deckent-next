@@ -4,7 +4,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { projectResultBrief, type RunProposalResult, type RunView, type SurfaceFollowEvent } from '#engine/index.js';
 import type { WorkLedgerEntry, WorklineLedgerPorts } from '#surfaces/core/terminal-ledger/index.js';
 import { runCompletionText, runDetailLines } from '#surfaces/core/terminal-work/index.js';
-import { workSurfaceLabels } from '#surfaces/core/work-labels/index.js';
+import { withSurfaceSnapshot } from '#surfaces/core/terminal-admin/index.js';
+import { recordingPort } from '../support/recording-delivery-port.js';
+import { awaiting, RUNNING, run as deliveryRun } from '../support/delivery-window-runs.js';
+import { deliveryWindowLabels, workSurfaceLabels } from '#surfaces/core/work-labels/index.js';
 import { terminalConfigSchema } from '#adapters/index.js';
 import { mountWorkline, settle, until, WORKLINE_TEST_LABELS } from '../support/workline-harness.js';
 
@@ -59,6 +62,61 @@ async function admit(h: ReturnType<typeof harness>) {
   h.view.stdin.write('\u000f'); await settle(40); h.view.stdin.write('\u001b'); await settle(); // Automatic /tasks keeps the composer focused.
 }
 
+function reopen(initial: readonly RunView[], locale: 'en' | 'tr' = 'en') {
+  let runs = initial, tick: (() => void) | undefined;
+  const list = vi.fn(async () => runs.filter(item => item.state.kind !== 'terminal' || item.tasks.some(task => task.resultBrief?.deliveryOutlook === 'awaiting-delivery')).map(item => item.runId));
+  const inspect = vi.fn(async (id: string) => runs.find(item => item.runId === id) ?? null);
+  const ledger = withSurfaceSnapshot({ scopeId: 's', listRunIds: list, inspectRun: inspect, inspectRunObservation: inspect,
+    listWorkers: async () => ({ schemaVersion: 1, scopeId: 's', observedAt: Date.now(), sources: [] }),
+    followEvents: async function* (signal) {
+      while (!signal.aborted) {
+        yield { control: 'start', scopeId: 's', cursors: { run: 0, worker: 0, approval: 0 } };
+        await new Promise<void>(resolve => { tick = resolve; signal.addEventListener('abort', resolve, { once: true }); });
+      }
+    } }, async () => ({ binding: 'b', policy: 'p', kinds: ['run', 'worker', 'approval'] }));
+  const { port, calls } = recordingPort();
+  const view = mountWorkline({ labels: { ...WORKLINE_TEST_LABELS, work: workSurfaceLabels(locale), delivery: deliveryWindowLabels(locale) },
+    ledger, maxTrackedRuns: 4, delivery: { port, confirmTimeoutMs: 60_000 }, pollMs: 60_000 });
+  mounted.push(view);
+  return { view, list, inspect, calls, publish(next: readonly RunView[]) { runs = next; tick?.(); } };
+}
+it('resumes unfinished work in one opening read, follows even a job leaving the list, and offers its delivery once', async () => {
+  const h = reopen([deliveryRun(RUNNING, 'active'), deliveryRun(RUNNING, 'active', undefined, 'other', 'SECOND')]);
+  await until(() => h.view.stdout.text.includes('2 unfinished'), 'opening'); await settle();
+  expect(h.list).toHaveBeenCalledExactlyOnceWith('unfinished'); expect(h.inspect).toHaveBeenCalledTimes(2);
+  const ended = [awaiting(), deliveryRun(awaiting().state, 'accepted', 'none', 'other', 'SECOND')];
+  h.publish(ended); await until(() => h.view.stdout.frame.includes('Delivery · ORDER-TASK'), 'delivery window');
+  h.publish(ended); await until(() => h.list.mock.calls.length === 3, 'duplicate snapshot'); await settle();
+  expect(h.calls).toEqual(['preview:r']);
+  for (const title of ['ORDER-TASK', 'SECOND']) expect(captured.entries.filter(row => row.kind === 'notice' && row.text.startsWith(title + ' · '))).toHaveLength(1);
+});
+it('shows only one opening count for pending deliveries without replaying cards or including set-aside or foreign work', async () => {
+  const aside = awaiting('aside'), task = aside.tasks[0]!;
+  const runs = [awaiting(), awaiting('another'), { ...awaiting('foreign'), scopeId: 'elsewhere' },
+    { ...aside, tasks: [{ ...task, resultBrief: { ...task.resultBrief!, setAside: true } }] }];
+  const h = reopen(runs, 'tr');
+  await until(() => h.inspect.mock.calls.length === 4, 'opening'); await settle(); h.publish(runs);
+  await until(() => h.list.mock.calls.length === 2, 'refresh'); await settle();
+  expect(captured.entries).toEqual([expect.objectContaining({ text: '2 teslim bekliyor · /deliver' })]);
+  expect(h.calls).toEqual([]);
+});
+it('bounds restored work, counts pre-end deliveries without asking, and rejects foreign Runs', async () => {
+  const ready = awaiting(), task = ready.tasks[0]!;
+  const early: RunView = { ...ready, state: RUNNING, tasks: [{ ...task, resultBrief: { ...task.resultBrief!, beforeEnd: true } }] };
+  const runs = [early, { ...early, scopeId: 'other', runId: 'foreign' }, ...['2', '3', '4', '5', '6'].map(id => deliveryRun(RUNNING, 'active', undefined, id))];
+  const h = reopen(runs);
+  await until(() => h.view.stdout.text.includes('6 unfinished'), 'opening'); await settle();
+  expect(captured.entries.filter(row => row.kind === 'notice' && row.text.includes('Tracking the first 4'))).toHaveLength(1);
+  expect(h.view.stdout.text).toContain('1 awaiting delivery · /deliver'); expect(h.calls).toEqual([]);
+  h.publish([]); await until(() => h.list.mock.calls.length === 2, 'next read'); await settle();
+  expect(h.inspect.mock.calls.slice(runs.length).flat()).toEqual(['r', '2', '3', '4']);
+});
+it('opens quietly with no extra reads when there is no work', async () => {
+  const h = reopen([]); await until(() => h.list.mock.calls.length > 0, 'opening'); await settle();
+  expect(h.list).toHaveBeenCalledExactlyOnceWith('unfinished'); expect(h.inspect).not.toHaveBeenCalled();
+  expect(captured.entries).toEqual([]); expect(h.calls).toEqual([]);
+});
+
 describe('session /do completion and shared /run briefs', () => {
   it('notifies through the real Workline with /tasks closed, once across duplicate snapshots', async () => {
     const h = harness(); await admit(h);
@@ -72,9 +130,11 @@ describe('session /do completion and shared /run briefs', () => {
     const before = h.reads(); h.pulse(); await until(() => h.reads() > before, 'repeated snapshot'); await settle();
     expect(completions()).toHaveLength(1); expect(captured.entries.some(entry => entry.kind === 'notice' && entry.text.startsWith('Run foreign'))).toBe(false);
   });
-  it('does not notify runs that this session did not admit with /do', async () => {
-    const h = harness(); await until(() => h.reads() > 0, 'opening'); h.finish();
-    await until(() => h.reads() > 1, 'terminal snapshot'); await settle(); expect(completions()).toHaveLength(0);
+  it('does not adopt unrelated Runs first seen after opening', async () => {
+    const h = reopen([]); await until(() => h.list.mock.calls.length === 1, 'opening'); await settle();
+    h.publish([deliveryRun(RUNNING, 'active')]); await until(() => h.inspect.mock.calls.length === 1, 'later running snapshot'); await settle();
+    h.publish([awaiting()]); await until(() => h.inspect.mock.calls.length === 2, 'terminal snapshot'); await settle();
+    expect(captured.entries).toEqual([]); expect(h.calls).toEqual([]);
   });
   it('ignores stale revisions and foreign-scope snapshots without losing the eventual completion', async () => {
     const h = harness(); await admit(h);
