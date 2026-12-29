@@ -10,10 +10,12 @@ import type { WorkLedgerEntry } from '#surfaces/core/terminal-ledger/index.js';
 export type StepRequest = Readonly<{ named: boolean; step: PersonStep }>;
 /**
  * The one turn the terminal starts itself after a message's steps: everything they connected as facts (English, model-facing), the model that turn
- * runs on when a connection changed it (`using`, said to it in `running`) and the one to return to if it does not answer. `pin`: the session's choice
- * when the turn was queued; another one is the person's later choice. `mcp`: the MCP servers that were added.
+ * runs on when a connection changed it (`using`, said to it in `running`) and the one to return to if it does not answer. `pin`: the session's
+ * choice as the connection's yes left it. Every later choice of a model is another object, so `followUpHolds` is the one rule that ends both.
  */
-export type StepFollowUp = Readonly<{ facts: readonly string[]; using?: ModelPanelChoice; running?: string; previous?: ModelPanelChoice; pin?: ModelPanelReference | null; mcp?: readonly string[] }>;
+export type StepFollowUp = Readonly<{ facts: readonly string[]; using?: ModelPanelChoice; running?: string; previous?: ModelPanelChoice; pin?: ModelPanelReference | null }>;
+/** The turn and the way back belong to the connection's own model only: any model the person chose after that yes, by whatever way, ends them. */
+export const followUpHolds = (follow: StepFollowUp, now: ModelPanelReference | null): boolean => !follow.using || now === follow.pin;
 type Ports = Readonly<{
   locale: Locale; hints: string; labels: PanelLabels | undefined; model: ModelPanelPort | undefined; provider: ProviderWindowPort | undefined;
   push(entries: readonly WorkLedgerEntry[]): void;
@@ -43,7 +45,7 @@ export async function runPersonSteps(requests: readonly StepRequest[], execution
 
   // Measured once, before any step pins a model: a pin forgets the measurement, and the question about a large conversation must survive it.
   let large = ports.model?.largeContext?.() ?? null;
-  const connected: string[] = []; let using: ModelPanelChoice | null = null, previous: ModelPanelChoice | undefined, stayed: ModelPanelChoice | undefined;
+  const connected: string[] = []; let using = null as ModelPanelChoice | null, previous: ModelPanelChoice | undefined, pin = null as ModelPanelReference | null, stayed: ModelPanelChoice | undefined;
 
   /** Switches the session, asking when it is not certain, is paid per use, or the conversation is large; `ask`: always, with nothing chosen. */
   async function use(offered: readonly ModelPanelChoice[], all: readonly ModelPanelChoice[], named: boolean, ask = false): Promise<ModelPanelChoice | null> {
@@ -91,8 +93,8 @@ export async function runPersonSteps(requests: readonly StepRequest[], execution
     if (chosen && was && chosen !== was && referenceId(chosen.reference) !== referenceId(was.reference)) tell(t('terminal.step.back', { model: was.label }, locale));
     const next = chosen ?? (answer === null && !moved ? await use(added, after, true, true) : null);
     if (!next) { stayed = was; ports.note(`provider.connect ${step.connection}: connected; the person kept the current model`); return; }
-    if (!using) previous = was;
-    using = next; connected.push(`provider.connect ${step.connection}: connected`);
+    if (!using || pinned !== pin) previous = was; // a model chosen since the last connection is the one to return to
+    using = next; pin = ports.model.pinned(); connected.push(`provider.connect ${step.connection}: connected`);
   }
 
   for (const { named, step } of requests) {
@@ -103,7 +105,7 @@ export async function runPersonSteps(requests: readonly StepRequest[], execution
         if (!ports.model) { tell(t('terminal.step.unavailable', {}, locale), 'warning'); continue; }
         const all = await choices(), wanted = new Set(step.candidates.map(referenceId)), offered = all.filter(choice => usable(choice) && wanted.has(referenceId(choice.reference)));
         if (!offered.length) tell(t('terminal.step.modelGone', {}, locale), 'warning');
-        else { const next = await use(offered, all, named); if (!next) ports.note('model.use: the person kept the current model'); else if (using) using = next; }
+        else { const next = await use(offered, all, named); if (!next) ports.note('model.use: the person kept the current model'); }
       } else if (step.operation === 'mode.change') {
         if (!named && !await suggested(t('terminal.step.modeTitle', {}, locale))) ports.note('mode.change: the person closed it');
         else if (!await ports.openMode(execution)) tell(t('terminal.step.unavailable', {}, locale), 'warning');
@@ -116,7 +118,7 @@ export async function runPersonSteps(requests: readonly StepRequest[], execution
       }
     } catch (error) { tell(t('terminal.step.failed', { reason: (error as { message?: string } | null)?.message ?? String(error) }, locale), 'warning'); ports.note(`${step.operation}: failed, nothing changed`); }
   }
-  if (using && !execution.signal.aborted) return { using, ...(previous ? { previous } : {}),
+  if (using && !execution.signal.aborted) return { using, pin, ...(previous ? { previous } : {}),
     facts: connected, running: `This answer already runs on ${using.label}. Say in one short sentence that it is connected and in use now, then continue what the person wanted, if anything was left` };
   for (const fact of connected) ports.note(fact);
   if (stayed && !execution.signal.aborted) await offerSessionDefault(stayed, execution, ports);

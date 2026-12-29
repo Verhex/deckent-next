@@ -42,7 +42,7 @@ import { openTaskAction, type TaskWindowAction } from '#surfaces/core/terminal-w
 import { foldDeliveries, useDeliveryWindows, type DeliveryTarget, type DeliveryWindowLabels, type TerminalDeliveryPort } from '#surfaces/core/terminal-delivery/index.js';
 import { shortId, t } from '#platform/index.js';
 import { referenceId, type ProviderWindowPort } from '#surfaces/core/terminal-provider/index.js';
-import { offerSessionDefault, runPersonSteps, type StepFollowUp, type StepRequest } from '#surfaces/core/terminal-person-steps/index.js';
+import { followUpHolds, offerSessionDefault, runPersonSteps, type StepFollowUp, type StepRequest } from '#surfaces/core/terminal-person-steps/index.js';
 import { QueuedLines, useTurnSteer, type QueueLabels, type QueueReason } from './workline-queue.js';
 
 export interface WorklineLabels extends WorklineActionLabels {
@@ -474,9 +474,11 @@ export function WorklineApp(props: WorklineProps) {
   // Owner 379: the steps a turn asked for open when it ends; `stepFacts` go with the person's next message, a follow-up turn starts by itself.
   // Both belong to the conversation that asked: a queued `/clear` or `/resume` runs first and gives every later line another session.
   const stepFacts = useRef(new Map<string, string[]>()), followUps = useRef(new Map<string, Readonly<{ session: string; next: StepFollowUp }>>());
+  /** Servers added in a conversation until their trust question opened there, or an answered turn said that it did not. */
+  const untrusted = useRef(new Map<string, readonly string[]>());
   const noteFact = (session: string, ...facts: string[]) => { stepFacts.current.set(session, [...stepFacts.current.get(session) ?? [], ...facts]); };
   const takeFacts = (session: string) => { const facts = stepFacts.current.get(session) ?? []; stepFacts.current.delete(session); return facts; };
-  const followUp = (session: string, next: StepFollowUp, text: string) => { const inputId = `step-${++inputSequence.current}`; followUps.current.set(inputId, { session, next: { ...next, pin: sessionModel.pinned() } });
+  const followUp = (session: string, next: StepFollowUp, text: string) => { const inputId = `step-${++inputSequence.current}`; followUps.current.set(inputId, { session, next });
     panel.controller.send({ kind: 'submit', context: panel.controller.snapshot().context, inputId, text, mentions: [] }); };
   const stepLocale = labels.work?.jobs?.locale ?? 'en', openSteps = useRef<(requests: readonly StepRequest[], execution: LocalExecution, session: string) => Promise<StepFollowUp | null>>(async () => null);
   const offerDefault = useRef<(choice: ModelPanelChoice, execution: LocalExecution, session: string) => Promise<void>>(async () => undefined);
@@ -488,9 +490,9 @@ export function WorklineApp(props: WorklineProps) {
   openSteps.current = (requests, execution, id) => runPersonSteps(requests, execution, stepPorts(id));
   offerDefault.current = (choice, execution, id) => offerSessionDefault(choice, execution, stepPorts(id));
   /** The follow-up turn failed or was stopped: the session returns to the model it had, unless the person chose another one meanwhile. */
-  const restoreModel = ({ previous, using, pin }: StepFollowUp, stopped: boolean) => {
-    const now = sessionModel.pinned();
-    if (!previous || !using || !now || now !== pin) return;
+  const restoreModel = (follow: StepFollowUp, stopped: boolean) => {
+    const { previous } = follow;
+    if (!previous || !followUpHolds(follow, sessionModel.pinned())) return;
     const model = `${previous.label} (${previous.providerLabel ?? previous.group})`;
     sessionModel.pin(previous); push([systemSummaryEntry(stopped ? t('terminal.step.restoredStopped', { model }, stepLocale) : t('terminal.step.restored', { model }, stepLocale), 'warning')]);
   };
@@ -598,7 +600,8 @@ export function WorklineApp(props: WorklineProps) {
         if (admitted.length && ledger) await handOff((await Promise.all(admitted.map(runId => ledger.inspectRun(runId).catch(() => null)))).filter((run): run is AdmittedRun => run !== null), execution);
         answered = finish === 'stop' || finish === 'length';
         // What really happened, not what should have: a server whose trust question this turn never opened is not usable, and both hear it.
-        if (answered) for (const name of follow?.mcp ?? []) if (!trustAsked.has(name)) { push([systemSummaryEntry(t('terminal.step.trustNotAsked', { server: name }, stepLocale), 'warning')]);
+        const unasked = (untrusted.current.get(conversation) ?? []).filter(name => !trustAsked.has(name)); untrusted.current.set(conversation, answered ? [] : unasked);
+        if (answered) for (const name of unasked) { push([systemSummaryEntry(t('terminal.step.trustNotAsked', { server: name }, stepLocale), 'warning')]);
           noteFact(conversation, `The trust question for ${name} did not open in this chat; its tools are not usable until the person trusts it in /mcp`); }
         if (answered && (requested.length || follow?.using)) setTurnRunning(false); // the answer is over: its windows take the keyboard, as a command's do
         if (answered && follow?.using && !requested.length && !signal.aborted) await offerDefault.current(follow.using, execution, conversation);
@@ -606,7 +609,8 @@ export function WorklineApp(props: WorklineProps) {
         // One turn for everything this message connected. A new MCP server's trust question belongs to that turn's own start, so it starts now
         // instead of waiting for a message; its fact claims nothing about the question.
         const servers = answered && !signal.aborted ? mcpAdded : [];
-        if (nextTurn || servers.length) followUp(conversation, { ...nextTurn, ...(servers.length ? { mcp: servers } : {}), facts: [...servers.map(name => `The MCP server ${name} the person approved was added. If none of its tools is offered to you now it is not usable yet: say that in one sentence and do not say the person was asked about it. Otherwise continue what the person wanted with it`),
+        untrusted.current.set(conversation, [...untrusted.current.get(conversation) ?? [], ...servers]);
+        if (nextTurn || servers.length) followUp(conversation, { ...nextTurn, facts: [...servers.map(name => `The MCP server ${name} the person approved was added. If none of its tools is offered to you now it is not usable yet: say that in one sentence and do not say the person was asked about it. Otherwise continue what the person wanted with it`),
           ...(nextTurn?.facts ?? [])] }, nextTurn ? t('terminal.step.followUp', {}, stepLocale) : t('terminal.step.followUpMcp', {}, stepLocale));
         if (props.secretGrant && props.mcpGrants && noted) for (const message of await offerMcpGrants(props.mcpGrants.keys, props.secretGrant, question => askGrantWindow(slot, position, question, signal), offeredGrants.current, props.mcpGrants.given)) push([notice('info', message)]);
       } else {
@@ -683,9 +687,8 @@ export function WorklineApp(props: WorklineProps) {
     if (follow) { followUps.current.delete(execution.input.inputId);
       // The person moved to another conversation first: nothing starts here; the one that asked hears the facts with its next message.
       if (follow.session !== execution.input.context.sessionId) { noteFact(follow.session, ...follow.next.facts); return true; }
-      const { running, ...next } = follow.next, now = sessionModel.pinned();
-      // The turn is about the model that was connected; the person chose another one while it waited, so theirs stays and nothing starts.
-      if (next.using && (!now || referenceId(now) !== referenceId(next.using.reference))) { const model = pinnedLabels.current.get(follow.session)?.model ?? '';
+      const { running, ...next } = follow.next;
+      if (!followUpHolds(next, sessionModel.pinned())) { const model = pinnedLabels.current.get(follow.session)?.model ?? '';
         noteFact(follow.session, ...next.facts, `The person then chose ${model} for this chat; keep it`); push([systemSummaryEntry(t('terminal.step.movedOn', { model }, stepLocale))]); return true; }
       push([systemSummaryEntry(line)]); await runTurn('', [], execution, { follow: { ...next, facts: [...next.facts, ...(running ? [running] : [])] } }); return true; }
     const chatIntent = onboarding.intent(execution.input.inputId)?.destination === 'chat', slash = chatIntent ? null : parseSlashLine(line);

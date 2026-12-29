@@ -52,7 +52,7 @@ it('a turn the terminal started itself never shows in a resumed conversation as 
   expect(rows).toHaveLength(2); expect(JSON.stringify(rows)).not.toContain('session note');
 });
 
-type Played = Readonly<{ steps?: readonly string[]; mcp?: string; tokens?: number; trust?: string; hang?: true; finish?: 'error' }>;
+type Played = Readonly<{ steps?: readonly string[]; mcp?: string; tokens?: number; trust?: string; hang?: true; finish?: 'error'; /** After the connections, the model also asks to use this one. */ use?: ModelPanelChoice }>;
 /** A terminal with one ready model whose provider windows really open; `play` says what the service streams for each turn. */
 function connecting(play: (turn: number) => Played, options: Readonly<{ defaultSet?: true; alsoReady?: ModelPanelChoice; /** The connection names no model, so its window cannot offer one. */ silent?: true; /** Holds every model read after the connection was made. */ lookup?: Promise<void> }> = {}) {
   const sent: string[] = [], references: (ModelPanelReference | undefined)[] = [], ready: ModelPanelChoice[] = [NOW], defaults: string[] = [];
@@ -68,6 +68,7 @@ function connecting(play: (turn: number) => Played, options: Readonly<{ defaultS
       sent.push(String(messages.at(-1)?.content)); references.push(input?.reference); const played = play(sent.length);
       if (played.trust) yield { kind: 'approval', phase: 'requested', callId: `mcp-trust-${played.trust}-launch`, approvalId: 'a', revision: 1, summary: 's', preview: 'p', expiresAt: Date.now() + 60_000 };
       for (const connection of played.steps ?? []) yield { kind: 'person-step', callId: connection, named: true, step: { operation: 'provider.connect', connection } };
+      if (played.use) yield { kind: 'person-step', callId: 'use', named: true, step: { operation: 'model.use', candidates: [played.use.reference] } };
       if (played.mcp) { const card = { kind: 'approval', callId: `propose-mcp-server-${played.mcp}-proposal`, approvalId: 'p' };
         yield { ...card, phase: 'requested', revision: 1, summary: 's', preview: 'p', expiresAt: Date.now() + 60_000 }; yield { ...card, phase: 'settled', outcome: 'allow' };
         yield { kind: 'tool', phase: 'finished', callId: 'm', name: 'propose_mcp_server', target: '.', status: 'ok', ms: 1 }; }
@@ -126,9 +127,26 @@ it('a model the person chose while the follow-up waited stays: no turn on the co
   expect(other.sent[1]).toContain('provider.connect one: connected'); expect(other.sent[1]).not.toContain('already runs on');
 });
 
-it('a failed follow-up turn does not undo a model the person chose again themselves', async () => {
+it('a model chosen in a later step of the same answer ends the turn and the way back that belonged to the connection', async () => {
+  const turn = connecting(at => at === 1 ? { steps: ['one'], use: OTHER } : at === 2 ? { finish: 'error' } : {}, { alsoReady: OTHER });
+  await turn.say('connect one, then use other-plan'); await turn.connect('one'); await until(() => turn.text().includes('This session uses other-plan'), 'the second choice'); await settle(500);
+  expect(turn.sent).toHaveLength(1); expect(turn.text()).toContain('you chose other-plan meanwhile'); expect(turn.text()).not.toContain('for new sessions too?');
+  for (const at of [2, 3]) { await turn.say('next'); await until(() => turn.sent.length === at, 'the next message'); await settle(200); expect(turn.references[at - 1]).toEqual(OTHER.reference); }
+});
+
+it('a server added beside a connection keeps its trust notice when the follow-up turn is cancelled', async () => {
+  for (const asked of [false, true]) {
+    const turn = connecting(at => at === 1 ? { steps: ['one'], mcp: 'fx' } : at === 2 && asked ? { trust: 'fx' } : {}, { alsoReady: OTHER, defaultSet: true });
+    await pick('other-plan', turn); await until(() => turn.text().includes('you chose other-plan meanwhile'), 'the cancelled turn'); expect(turn.sent).toHaveLength(1);
+    await turn.say('next'); await until(() => turn.text().includes('ANSWER-2'), 'the next answer'); await settle(200);
+    expect(turn.text().includes('The trust question for fx did not open')).toBe(!asked);
+  }
+});
+
+it('a model the person chose again themselves is their choice too: no turn starts by itself and nothing returns to the earlier one', async () => {
   const same = connecting(at => at === 1 ? { steps: ['one'] } : at === 2 ? { finish: 'error' } : {}, { alsoReady: OTHER, defaultSet: true }); await pick('one-model', same);
-  await until(() => same.sent.length === 2, 'the follow-up'); await settle(400); await same.say('next'); await until(() => same.sent.length === 3, 'the next message'); expect(same.references[2]).toMatchObject({ modelId: 'one-model' });
+  await until(() => same.text().includes('you chose one-model meanwhile'), 'the line'); await settle(400); expect(same.sent).toHaveLength(1);
+  await same.say('next'); await until(() => same.sent.length === 2, 'the next message'); await settle(200); await same.say('again'); await until(() => same.sent.length === 3, 'the message after a failed turn'); expect(same.references[2]).toMatchObject({ modelId: 'one-model' });
 });
 
 it('a connection result belongs to the conversation that asked: after /clear no turn starts by itself and nothing of it is told there', async () => {
