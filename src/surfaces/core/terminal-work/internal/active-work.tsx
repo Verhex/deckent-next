@@ -73,16 +73,15 @@ export function activeWorkItems(input: { readonly active: ActiveDo | null; reado
   // A waiting delivery needs the person: it is listed right after the running /do, before the Runs.
   for (const delivery of labels.deliveryWaiting ? input.deliveries ?? [] : [])
     items.push({ key: delivery.key, title: delivery.title, state: (delivery.unknown === 'recovery' ? labels.deliveryRecovery : delivery.unknown ? labels.deliveryUnknown : undefined) ?? labels.deliveryWaiting!, role: 'warning', elapsed: elapsed(delivery.sinceMs), target: { kind: 'delivery', key: delivery.key }, selectionGone });
-  const sorted = [...input.runs].sort((a, b) => runRank(a.run) - runRank(b.run) || b.sinceMs - a.sinceMs);
+  const sorted = input.runs.filter(item => !item.openingPause).sort((a, b) => runRank(a.run) - runRank(b.run) || b.sinceMs - a.sinceMs);
   // F-W6: a finished Run whose delivery is listed above is that row already: it is not counted a second time ("+1 more" for one Run).
   const delivering = new Set(labels.deliveryWaiting ? (input.deliveries ?? []).flatMap(delivery => delivery.runId ? [delivery.runId] : []) : []);
   const runs = [...sorted.filter(row => row.run.state.kind !== 'terminal'), ...sorted.filter(row => row.run.state.kind === 'terminal' && !delivering.has(row.run.runId)).slice(0, FINISHED_SHOWN)];
-  for (const { run, sinceMs } of runs) {
+  for (const { run, sinceMs, restored } of runs) {
     const state = runState(run, labels, jobs), first = run.tasks[0], model = run.tasks.find(task => task.taskBrief?.model)?.taskBrief?.model?.modelId ?? first?.kind;
     const detail = [displayId(run.runId), ...(model ? [`${model}${run.tasks.length > 1 ? ` +${run.tasks.length - 1}` : ''}`] : [])].join(' · ');
-    // Age: this session's registration of the Run (at admission or opening). RunView carries no admission time; adding one is an open
-    // contract decision (every RunView producer must agree), so the recorded time is not shown yet.
-    items.push({ key: `run:${run.scopeId}:${run.runId}`, title: runTitle(run, jobs), detail, state: state.text, role: state.role, elapsed: elapsed(sinceMs), target: { kind: 'run', run }, selectionGone });
+    // RunView has no admission timestamp. A restored job's registration time is only the terminal opening.
+    items.push({ key: `run:${run.scopeId}:${run.runId}`, title: runTitle(run, jobs), detail, state: state.text, role: state.role, elapsed: restored ? '' : elapsed(sinceMs), target: { kind: 'run', run }, selectionGone });
   }
   return Object.freeze(items);
 }
@@ -157,11 +156,13 @@ export function ActiveWorkStrip({ items, labels, rows, focused, onFocus, onOpen,
     {items.slice(view.first, view.first + view.shown).map((item, offset) => {
       const mark = focused && view.first + offset === index ? `${arrow} ` : '  ';
       return <Text key={item.key} wrap="truncate-end"><SpanText spans={[span(mark, { role: 'accent' }), ...clipped(human(item.title)).map(part => ({ ...part, bold: true })),
-        ...(item.detail ? [span(` · ${item.detail}`, { role: 'muted' })] : []), span(' · '), span(item.state, { role: item.role }), span(` · ${item.elapsed}`, { role: 'muted' })]} /></Text>;
+        ...(item.detail ? [span(` · ${item.detail}`, { role: 'muted' })] : []), span(' · '), span(item.state, { role: item.role }), ...elapsedSpans(item)]} /></Text>;
     })}
     {view.more > 0 ? <Text wrap="truncate-end"><SpanText spans={[span(fillTemplate(labels.more, { count: view.more }), { role: 'muted' })]} /></Text> : null}
   </Box>;
 }
+
+const elapsedSpans = (item: ActiveWorkItem) => item.elapsed ? [span(` · ${item.elapsed}`, { role: 'muted' })] : [];
 
 /** The strip as one row under the full-window bar: the header (it names Ctrl+T), the first item and how many more; never a decision. */
 export function ActiveWorkSummary({ items, labels }: { readonly items: readonly ActiveWorkItem[]; readonly labels: ActiveWorkLabels }) {
@@ -169,6 +170,6 @@ export function ActiveWorkSummary({ items, labels }: { readonly items: readonly 
   if (!first) return null;
   const title = projectHumanPickerText(first.title, known).spans;
   return <Text wrap="truncate-end"><SpanText spans={[span(labels.title, { role: 'muted' }), span(' · '), ...title.map(part => ({ ...part, bold: true })), span(' · '),
-    span(first.state, { role: first.role }), span(` · ${first.elapsed}`, { role: 'muted' }),
+    span(first.state, { role: first.role }), ...elapsedSpans(first),
     ...(items.length > 1 ? [span(` · ${fillTemplate(labels.more, { count: items.length - 1 })}`, { role: 'muted' })] : [])]} /></Text>;
 }

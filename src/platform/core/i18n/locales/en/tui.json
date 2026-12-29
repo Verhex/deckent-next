@@ -789,6 +789,7 @@
   "terminal.jobs.parkedNotice": "Run {run} · {title} is parked: {reason}.",
   "terminal.jobs.waitingNotice": "Run {run} · {title} is waiting: {reason}.",
   "terminal.jobs.stalledNotice": "Run {run} · {title} has stopped and is not progressing: {reason}.",
+  "terminal.jobs.resumedNotice": "Run {run} · {title} has resumed.",
   "terminal.jobs.parkedDenied": "You denied its {tool} call ({approval}); it did not run, and the worker's claims about it are unverified.",
   "terminal.jobs.parked.dependency-cancelled": "a dependency was cancelled",
   "terminal.jobs.parked.awaiting-decision": "awaiting your decision",
