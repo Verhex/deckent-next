@@ -26,6 +26,7 @@ export async function brainProviderFixture(options: { standing?: boolean; budget
   thinking?: 'supported' | 'unsupported' | 'unknown' | 'wrong-version' | 'wrong-protocol';
   noCharge?: boolean; subscription?: boolean; template?: boolean; contextWindow?: number; tokenCount?: { count: number; max_model_len?: number } | null; rejectStatus?: number;
   /** D1 (owner 245): `false` leaves the worker registry unconfigured (an empty record), so the chat keeps its change tools. */
+  /** Owner 379: `false` closes the chat's direct work (`terminal.directWork`). */ directWork?: false;
   workerRegistry?: false;
   /** S2 tier/role registry overlay for the fixture Brain (installation layer): a frontier Brain row by default; `null` writes none. */
   modelRoles?: unknown;
@@ -95,7 +96,7 @@ export async function brainProviderFixture(options: { standing?: boolean; budget
       invocation: { provider: 'claude', cliVersion: '2.1.285 (Claude Code)', discovery: { schemaVersion: 1, mode: 'repository' }, permissionMode: 'unattended' } } } as unknown as typeof base;
   }
   const config = { layout: { root: data }, provider_catalog: catalog, provider_invocation_profiles: { schemaVersion: 1, profiles: [profile] },
-    terminal: { scopeId: 's', chat: { schemaVersion: 1, ...(options.model === 'missing' ? {} : { reference }), maxCompletionTokens: 8 } },
+    terminal: { scopeId: 's', ...(options.directWork === false ? { directWork: false } : {}), chat: { schemaVersion: 1, ...(options.model === 'missing' ? {} : { reference }), maxCompletionTokens: 8 } },
     ...(options.budget === null ? {} : { provider_spending: { ...fixtureBudget('s'), budgets: [{ ...fixtureBudget('s').budgets[0]!, limitMinorUnits: options.budget ?? 1000 }] } }),
     admission: { poolId: 'p', executionSlots: 1, inFlightSlots: 2, ordering: 'input-order', registry: { ...workerRegistry, workClasses } } };
   const env = { HOME: home, USERPROFILE: home, PATH: process.env.PATH ?? '' }, loadOptions = { env };

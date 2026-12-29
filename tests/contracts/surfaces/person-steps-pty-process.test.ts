@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { afterEach, describe, expect, it } from 'vitest';
-import { clearConfigCache, loadConfig, productResourcePath, resolveProductLayout } from '#platform/index.js';
+import { clearConfigCache, productResourcePath, resolveProductLayout } from '#platform/index.js';
 import { loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
 import { openConfiguredAttemptStore } from '../support/configured-open.js';
 import { recordJob } from '../support/chat-work-records.js';
@@ -87,7 +87,8 @@ describe.skipIf(process.platform !== 'linux')('steps the model asks for, opened 
     await ui.shows('BETA-ANSWERS'); expect(beta.turns.at(-1)).toMatch(/^\s*--- deckent session note[\s\S]*provider\.connect local-openai: connected/u);
     // No default was ever chosen: one question, and the yes is saved as the person's own default.
     await ui.shows('Use beta-coder for new sessions too?'); await wait(1500); await ui.type('y');
-    await until(async () => { clearConfigCache(); return JSON.stringify((await loadConfig(project, { env }) as Record<string, unknown>)['terminal']).includes('beta-coder'); });
+    await ui.shows('terminal.defaultModel');
+    const later = livePty([process.execPath, cli, 'terminal', 'workline', '--scope', 'scope'], project, env); terminals.push(later); await later.shows('Model: beta-coder');
     await wait(1500); await say("alpha-chat'e geç"); await ui.shows('This session uses alpha-chat'); await wait(1500); await say('hello'); await ui.shows('ALPHA-ANSWERS');
     expect(alpha.turns.at(-1)).toBe('hello');
   });

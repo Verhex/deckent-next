@@ -31,7 +31,9 @@ export type ToolUnit = Readonly<{ kind: 'tool'; name: string; target: string | n
   trackedChanges?: ToolTrackedChanges;
   /** DENY-WORDING (T2-FOLLOWUP): a `denied` call whose approval the owner declined on the card (`approval.settled` deny for this call), not a
    * policy rule's refusal. */
-  declined?: true }>;
+  declined?: true;
+  /** Owner 379: the change a finished edit reported on its output stream (unified diff, sanitized and masked as live output is; bounded by its producer). */
+  diff?: string }>;
 /** alpha.59 L6 (owner 2026-10-30, the Claude Code collapsed read group): two or more consecutive finished read-class calls (the tool's declared
  * class `read`, status ok, no approval card, no tracked or cleanup mark) and the thinking between them, settled as ONE row. Presentation only:
  * `steps` keeps every call's own unit, in order, for the expanded view; the history and the audit are untouched. */
@@ -256,10 +258,12 @@ export function renderAssistantStream(state: AssistantStreamState, delta: TurnDe
     }
     // The engine sends every call's result message before `tool.finished`; without one there is nothing to summarize.
     const summary = state.toolLineSummaries.get(delta.callId) ?? null, tracked = state.toolLineTracked.get(delta.callId);
+    const active = state.activeTool, change = delta.toolClass === 'edit' && delta.status === 'ok' && active?.callId === delta.callId
+      ? `${active.output}${finishRecordStream(state.outputRecord.stdout, state.known, terminalSafeText)}`.trimEnd() : '';
     const unit: ToolUnit = Object.freeze({ kind: 'tool', name: delta.name, target, status: delta.status ?? 'error',
       ms: delta.ms ?? Math.max(0, nowMs - (state.activeTool?.startedAtMs ?? nowMs)),
       ...(delta.cleanup !== undefined ? { cleanup: delta.cleanup } : {}), ...(summary !== null ? { summary } : {}),
-      ...(tracked ? { trackedChanges: tracked } : {}), ...(delta.status === 'denied' && state.toolLineDeclined.has(delta.callId) ? { declined: true as const } : {}) });
+      ...(change ? { diff: change } : {}), ...(tracked ? { trackedChanges: tracked } : {}), ...(delta.status === 'denied' && state.toolLineDeclined.has(delta.callId) ? { declined: true as const } : {}) });
     const targets = new Map(state.toolLineTargets), summaries = new Map(state.toolLineSummaries), trackedLines = new Map(state.toolLineTracked), declined = new Set(state.toolLineDeclined);
     const approvals = new Set(state.toolLineApproval);
     targets.delete(delta.callId); summaries.delete(delta.callId); trackedLines.delete(delta.callId); declined.delete(delta.callId); approvals.delete(delta.callId);

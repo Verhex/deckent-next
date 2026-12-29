@@ -74,6 +74,14 @@ describe('the system prompt of a turn with the deckent tool (v16)', () => {
       expect(text).not.toContain('spending.show');
     }
   });
+  it('v17: beside open direct work the same text says to read the state and to make a small change itself, and offers no command for either', async () => {
+    const text = await prompt({ directWork: true, bridgedCli: true, planInTurn: { challengePrefix: 'PLAN:' } }, [...BASE, deckentToolSpec(['runs.list', 'approvals.list'])]);
+    expect(text.startsWith('[Deckent runtime instructions v17]')).toBe(true); expect(text).toContain('Session context v3');
+    expect(text).toContain('Operations offered now: runs.list, approvals.list.'); expect(text).toContain('do it yourself in this turn with the deckent tools offered here: edit_file, run_shell.');
+    expect(text).toContain('Never tell the person to type a command to see'); expect(text).toContain('Never tell the person to type /do or another command to get work done');
+    expect(text).toContain('- Work: the person asks for it in this chat in their own words; the person decides waiting cards in /approvals and deliveries in /deliver.');
+    expect(text).not.toContain('/runs shows'); expect(text).not.toContain('/approvals shows what waits');
+  });
 });
 
 describe('the system prompt of a turn that may ask for steps (v18)', () => {
@@ -85,6 +93,10 @@ describe('the system prompt of a turn that may ask for steps (v18)', () => {
       expect(text).toContain('Operations offered now: runs.list, models.list.'); expect(text).toContain('Steps offered now: model.use, provider.connect.');
       expect(text).toContain('Never ask for a key'); expect(text).toContain('never a reason for a step'); expect(text).not.toContain('/model picks the model');
     }
+    // Beside open direct work (v17) the text holds both: a small change done at once, and the steps.
+    const both = await prompt({ directWork: true }, [...BASE, deckentTurnToolSpec(reads, steps, ['openai-api'])]);
+    expect(both.startsWith('[Deckent runtime instructions v18]')).toBe(true); expect(both).toContain('do it yourself in this turn with the deckent tools offered here'); expect(both).toContain('Steps offered now: model.use, provider.connect.');
+    expect(both).toContain('The tool itself never approves'); expect(both).not.toContain('The tool only reads');
     expect(deckentTurnToolSpec(reads, [], ['openai-api'])).toEqual(deckentToolSpec(reads));
     expect(agentToolSpecSchema.safeParse(deckentTurnToolSpec(ALL, Object.keys(DECKENT_STEPS) as DeckentStepId[], ['openai-api'])).success).toBe(true);
   });

@@ -9,6 +9,7 @@ import { RenderedLines } from './lines-view.js';
 import { renderHumanMarkdown } from '#surfaces/core/terminal-render/index.js';
 import { HiddenTextNotice, useHumanTextSecrets } from './human-text-view.js';
 import type { LiveTail } from '#surfaces/core/terminal-render/index.js';
+import { highlightLine, HIGHLIGHT_START } from '#surfaces/core/terminal-render/index.js';
 import { fillTemplate } from '#surfaces/core/terminal-render/index.js';
 import { cells, truncateEnd } from '#surfaces/core/terminal-render/index.js';
 import { formatContextTokens } from '#surfaces/core/terminal-render/index.js';
@@ -172,6 +173,16 @@ function UnitBody({ unit, labels, groupView, width }: { readonly unit: Assistant
   }
   if (unit.kind === 'compaction') {
     return <Box paddingLeft={INDENT}><Text {...palette.muted} wrap="wrap">{glyphs.separator} {fillTemplate(labels.compacted, { count: unit.replacedMessages })}</Text></Box>;
+  }
+  if (unit.kind === 'tool' && unit.diff) {
+    // Owner 379: the change under the edit's own line, in the diff colours of a code block.
+    const { diff, ...line } = unit;
+    return (
+      <Box flexDirection="column">
+        <UnitBody unit={line} labels={labels} groupView={groupView} width={width} />
+        <Box paddingLeft={INDENT * 2}><RenderedLines lines={diff.split('\n').map(text => ({ prefix: [], body: highlightLine('diff', text.replaceAll('\t', '    '), HIGHLIGHT_START).spans, wrap: false }))} /></Box>
+      </Box>
+    );
   }
   if (unit.kind === 'tool') {
     // The owner's own decline is not a failure: it reads in the muted tone with its own word.

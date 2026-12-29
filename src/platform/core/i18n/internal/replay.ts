@@ -42,7 +42,7 @@ export function workReplayNote(note: string | null, possibleWrite: boolean, lang
       return t('agent.turn.outcome.readRetry', {}, language);
   }
   for (const locale of LOCALES) {
-    for (const key of ['brain.sameTurn.refusedDo', 'brain.sameTurn.declinedDo'] as const) {
+    for (const key of ['brain.sameTurn.refusedDo', 'brain.sameTurn.declinedDo', 'brain.sameTurn.refusedHere', 'brain.sameTurn.declinedHere', 'brain.sameTurn.partlyHere'] as const) {
       const marker = t(key, { request: '' }, locale);
       if (note.startsWith(marker)) return null;
       const at = note.indexOf(`\n${marker}`);

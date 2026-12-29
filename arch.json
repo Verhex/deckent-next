@@ -2841,11 +2841,14 @@
       "dependencies": [
         "src/adapters/core/workspace-read",
         "src/domain/core/agent-tool",
+        "src/domain/core/agent-turn",
         "src/domain/core/effect",
         "src/engine/core/effect",
         "src/platform/core/common",
         "src/platform/core/validate",
         "src/platform/core/errors",
+        "src/platform/core/output",
+        "src/platform/core/redaction",
         "src/platform/core/utils",
         "src/capabilities/core/agent-tool-result"
       ],

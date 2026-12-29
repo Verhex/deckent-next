@@ -198,6 +198,15 @@ describe('terminal agent turn stream', () => {
       { drawn: 'Part\n', line: { finish: 'error', answer: 'Part' } }]);
   });
 
+  it('owner 379: line mode writes a finished edit\'s change under its line on the error stream, projected; a refused edit and a shell write none', async () => {
+    let out = '', err = '';
+    const call = (callId: string, name: string, toolClass: 'edit' | 'shell', status: 'ok' | 'denied'): TurnDelta[] => [{ kind: 'tool', phase: 'started', callId, name, toolClass, target: 'a.md', status: null, ms: null },
+      { kind: 'output', callId, stream: 'stdout', text: `-teh ${callId}\n+  the line-secret-1\n` }, { kind: 'tool', phase: 'finished', callId, name, toolClass, target: 'a.md', status, ms: 1 }];
+    await streamLineTurn((async function* (): AsyncIterable<TurnDelta> { yield* [...call('c1', 'edit_file', 'edit', 'ok'), ...call('c2', 'edit_file', 'edit', 'denied'), ...call('c3', 'run_shell', 'shell', 'ok')]; yield { kind: 'text', text: 'Done.' }; yield { kind: 'done', finish: 'stop', note: null }; })(),
+      { out: { write: text => { out += text; } }, err: { write: text => { err += text; } }, cancel: () => {}, project: text => text.replaceAll('line-secret-1', '[hidden]'), toolLine: tool => `${tool.name} ${tool.status}`, approvalLine: () => '' });
+    expect(out).toBe('Done.\n'); expect(err).toBe('edit_file ok\n-teh c1\n+  the [hidden]\nedit_file denied\nrun_shell ok\n');
+  });
+
   it('N1 2026-12-28: a turn whose whole text came before its last tool is not written again; a lost tail after a tool still is completed', async () => {
     const texts = async (answer: string, ...after: string[]) => (await collect(streamTerminalAgentTurn(input, ports(async (command, onEvent) => {
       onEvent({ kind: 'text', text: 'I will check.' });
