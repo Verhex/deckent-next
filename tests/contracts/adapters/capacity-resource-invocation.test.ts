@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import fs from 'node:fs';
 import { mkdir, rename } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -9,7 +10,7 @@ import { bindCapacityResource, openSqliteLedger } from '#adapters/core/sqlite-le
 import { headlessCapacityBinding, readCapacityResourceOccupancy } from '#adapters/core/sqlite-model-invocation/index.js';
 import { binding as baseDefinition, cleanupConnections, connection } from '../../fixtures/native-headless/connection.js';
 import { nativeCliWorkerProfile, nativeCliHeadlessDefinitionSchema } from '#capabilities/index.js';
-import { workerLogin } from '#adapters/core/native-cli-registry/index.js';
+import { loginGuardPath, nativeWorkerPolicy, registerLoginWait, stopLogin, timedLoginWait, workerLogin } from '#adapters/core/native-cli-registry/index.js';
 import { CODEX_FAMILY } from '../../fixtures/native-headless/codex.js';
 import { fixtureExecution } from '../support/execution-registry.js';
 afterEach(cleanupConnections);
@@ -36,6 +37,83 @@ async function fixture(bound = true, slots = 1) {
   try { if (bound) resourceKey = bindCapacityResource(db, headlessCapacityBinding(c.profile.adapter.definition), { executionSlots: slots, inFlightSlots: slots }).resourceKey; } finally { db.close(); }
   return { c, path, first, second, resourceKey };
 }
+it('queues a serial login across store connections until the first response, ahead of later work', async () => {
+  const f = await fixture(), plan = await openSqliteModelInvocationStore(f.path, sqlite, 'forbid');
+  const chat = await openSqliteModelInvocationStore(f.path, sqlite, 'forbid'), notice = vi.fn();
+  const cancel = new AbortController();
+  try {
+    const first = (await plan.claim(f.first)).record.receipt.claim;
+    await plan.permitSend(first, 'planner', 3);
+    const waiting = chat.waitForCapacity!(f.second.profile, f.second.requestDigest, cancel.signal, notice);
+    expect(notice).toHaveBeenCalledWith({ execution: 1, evaluating: 0, remainingMs: expect.any(Number) });
+    await expect(chat.claim(f.second)).rejects.toMatchObject({ code: 'MODEL_INVOCATION_CAPACITY_EXHAUSTED' });
+    expect(await chat.loadReceipt('two', 'invoke')).toBeNull();
+    await plan.recordResponse(first, { schemaVersion: 1, native: { id: 'plan' }, usage: null }, 4);
+    const release = await waiting;
+    const later = vi.fn(), background = plan.waitForCapacity!(f.first.profile, 'later', cancel.signal, later);
+    expect(later).toHaveBeenCalledOnce();
+    try {
+      const second = (await chat.claim(f.second)).record.receipt.claim;
+      release!();
+      await chat.permitSend(second, 'chat', 5);
+      await chat.recordResponse(second, { schemaVersion: 1, native: { id: 'chat' }, usage: null }, 6);
+      (await background)!();
+    } finally { cancel.abort(); await background.catch(() => undefined); }
+  } finally { cancel.abort(); plan.close(); chat.close(); }
+});
+it('drops cancelled and expired serial waits, recovers a stale record after reopening and refuses stopped logins', async () => {
+  const f = await fixture(), path = loginGuardPath(f.c.configDir, join(f.c.root, 'state'));
+  const open = () => openSqliteModelInvocationStore(f.path, sqlite, 'forbid');
+  const first = await open();
+  await mkdir(join(f.c.root, 'login-locks'), { mode: 0o700 });
+  registerLoginWait(path, f.first.requestDigest, nativeWorkerPolicy.waitMs, Date.now() - nativeWorkerPolicy.waitMs);
+  first.close();
+  const store = await open();
+  try {
+    const release = await store.waitForCapacity!(f.first.profile, f.first.requestDigest);
+    expect(timedLoginWait(path)).toBe(true);
+    release!();
+    await store.claim(f.first);
+    const cancel = new AbortController();
+    const waiting = store.waitForCapacity!(f.second.profile, f.second.requestDigest, cancel.signal);
+    cancel.abort();
+    await expect(waiting).rejects.toMatchObject({ name: 'AbortError' });
+    expect(timedLoginWait(path)).toBe(false);
+    const now = Date.now(), clock = vi.spyOn(Date, 'now').mockReturnValue(now);
+    try {
+      const timeout = store.waitForCapacity!(f.second.profile, f.second.requestDigest, undefined, () => { clock.mockReturnValue(now + nativeWorkerPolicy.waitMs); });
+      await expect(timeout).rejects.toMatchObject({ code: 'HEADLESS_LOGIN_BUSY', params: { holder: 'slots' } });
+    } finally { clock.mockRestore(); }
+    expect(timedLoginWait(path)).toBe(false);
+    const read = fs.readFileSync;
+    const hidden = vi.spyOn(fs, 'readFileSync').mockImplementation(((...args: Parameters<typeof read>) => {
+      if (args[0] === '/proc/locks') throw new Error('hidden');
+      return read(...args);
+    }) as typeof read);
+    try {
+      const stop = new AbortController(), queued = vi.fn(() => { stop.abort(); });
+      await expect(store.waitForCapacity!(f.second.profile, f.second.requestDigest, stop.signal, queued)).rejects.toMatchObject({ name: 'AbortError' });
+      expect(queued).toHaveBeenCalledOnce();
+    } finally { hidden.mockRestore(); }
+    stopLogin(path);
+    await expect(store.waitForCapacity!(f.second.profile, f.second.requestDigest)).rejects.toMatchObject({ code: 'HEADLESS_LOGIN_REQUIRED', params: { reason: 'worker-stopped' } });
+    expect(timedLoginWait(path)).toBe(false);
+    await expect(store.claim(f.second)).rejects.toMatchObject({ code: 'HEADLESS_LOGIN_REQUIRED' });
+    expect(await store.loadReceipt('two', 'invoke')).toBeNull();
+  } finally { store.close(); }
+});
+it('admits a serial login at once on a host without a kernel lock table', async () => {
+  const f = await fixture(), store = await openSqliteModelInvocationStore(f.path, sqlite, 'forbid'), read = fs.readFileSync;
+  const hidden = vi.spyOn(fs, 'readFileSync').mockImplementation(((...args: Parameters<typeof read>) => {
+    if (args[0] === '/proc/locks') throw new Error('hidden');
+    return read(...args);
+  }) as typeof read);
+  try {
+    const release = await store.waitForCapacity!(f.first.profile, f.first.requestDigest);
+    await store.claim(f.first);
+    release!();
+  } finally { hidden.mockRestore(); store.close(); }
+});
 it('shares one login resource between two models/projects; cancellation and proven-ended send custody free it without changing an unknown outcome', async () => {
   const f = await fixture(), store = await openSqliteModelInvocationStore(f.path, sqlite, 'forbid');
   try {
@@ -156,6 +234,13 @@ it('counts a model call against a worker reservation and a worker reservation ag
     const worker = nativeCliWorkerProfile(run.execution.tasks[0]!.profile, { schemaVersion: 1, definition, protocolFamily: CODEX_FAMILY,
       connectionId: '12345678-1234-4234-8234-123456789abc', resourceKey: f.resourceKey!, profileDigest: f.first.profileDigest });
     const view = { ...run, execution: { ...run.execution, tasks: run.execution.tasks.map(task => ({ ...task, profile: worker })) } };
+    const serial = nativeCliWorkerProfile(run.execution.tasks[0]!.profile, { schemaVersion: 1, definition, protocolFamily: f.first.profile.protocol.family,
+      connectionId: '12345678-1234-4234-8234-123456789abc', resourceKey: f.resourceKey!, profileDigest: f.first.profileDigest });
+    const serialView = { ...run, execution: { ...run.execution, tasks: run.execution.tasks.map(task => ({ ...task, profile: serial })) } };
+    const queuedChat = await model.waitForCapacity!(f.first.profile, f.first.requestDigest);
+    try { expect((await runs.loadRunResourceCapacity(serialView)).resources[0]!.capacity).toEqual({ executionSlots: 0, inFlightSlots: 0 }); }
+    finally { queuedChat!(); }
+    expect((await runs.loadRunResourceCapacity(serialView)).resources[0]!.capacity).toEqual({ executionSlots: 1, inFlightSlots: 1 });
     const slots = async () => (await runs.loadRunResourceCapacity(view)).resources[0]!.capacity;
     expect(await slots()).toEqual({ executionSlots: 8, inFlightSlots: 8 });
     const { reserveWorkerLogin, withHeadlessLoginLock, nativeCliHeadless } = await import('#adapters/core/native-cli-headless/index.js');

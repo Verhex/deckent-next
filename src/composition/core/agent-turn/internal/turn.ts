@@ -386,6 +386,7 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
       if (!failure || typeof failure === 'string') return undefined;
       if (failure.code === 'HEADLESS_LOGIN_REQUIRED' || failure.code === 'NATIVE_AGENT_LOGIN_REQUIRED') return 'login-required';
       if (failure.code === 'SIWC_SERVICE_UNAVAILABLE') return 'provider-error';
+      if (failure.code === 'HEADLESS_LOGIN_BUSY' && (failure.params?.['holder'] === 'slots' || failure.params?.['holder'] === 'ledger-conflict')) return 'provider-error';
       if (failure.code !== 'TERMINAL_CHAT_REJECTED') return undefined;
       const refusal = failure.params?.['refusal'];
       if (refusal === 'quota' || refusal === 'siwc-quota') return 'provider-quota';
@@ -424,7 +425,8 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
             sameTurn.claim(invocation, receipt);
             agent.port.claimed?.(receipt);
           } } } : agent;
-          result = boundAgent ? await invokePeerConfiguredAgentModel(projectRoot, invocation, peer, options, host.model, show, roundSignal, boundAgent, text => { pluginNotices.add(text); })
+          result = boundAgent ? await invokePeerConfiguredAgentModel(projectRoot, invocation, peer, options, host.model, show, roundSignal, boundAgent, text => { pluginNotices.add(text); },
+            { language, emit: text => channel.emit({ kind: 'text', text: text + '\n' }) })
             : await invokePeerConfiguredFeatureModel(projectRoot, invocation, peer, options, undefined, host.model, show, roundSignal,
               async text => { channel.emit({ kind: 'text', text }); if (!await channel.drained()) throw new Error('notice-not-delivered'); }); // Host notice bypasses the provider-prefix accumulator and model history.
         } catch (error) {

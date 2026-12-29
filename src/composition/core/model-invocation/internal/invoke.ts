@@ -22,6 +22,7 @@ type ApplicationOptions = {
   observeSpending?: InvocationGuard['spending'] | undefined; agent?: ModelInvocationNativeBinding | undefined;
 };
 type InvokeOptions = {
+  capacity?: { language: ReturnType<typeof resolveLocale>; emit(text: string): void } | undefined;
   input: ModelInvocationCommand; loadContext: (scopeId: string) => ReturnType<typeof loadInvocationContext>; options: ConfigLoadOptions;
   signal?: AbortSignal | undefined; delivery?: ModelInvocationDelivery | undefined; host?: RuntimeModelInvocationHost | undefined;
   onDelta?: ModelInvocationDeltaSink | undefined; entry?: 'raw' | 'feature'; onNotice?: ((text: string) => void | Promise<void>) | undefined;
@@ -52,13 +53,14 @@ export async function prepareConfiguredModelAs(projectRoot: string, input: Model
 export async function previewConfiguredModel(projectRoot: string, input: ModelInvocationCommand, options: ConfigLoadOptions = {}) { try { return await application({ context: await loadInvocationContext(projectRoot, input.scopeId, options, 'read'), options }).preview(input); } catch (error) { throw queryFailure(error); } }
 /** Internal runtime wiring only. A missing/invalid peer never falls back to process identity. */
 export async function invokePeerConfiguredModel(projectRoot: string, input: ModelInvocationCommand, peer: LocalPeerIdentity, options: ConfigLoadOptions = {}, delivery?: ModelInvocationDelivery, host?: RuntimeModelInvocationHost, onDelta?: ModelInvocationDeltaSink, signal?: AbortSignal) { return invoke({ input, loadContext: scopeId => loadPeerInvocationContext(projectRoot, scopeId, options, peer, 'write'), options, signal, delivery, host, onDelta }); }
-export async function invoke({ input, loadContext, options, signal, delivery, host, onDelta, entry = 'raw', onNotice, guard, agent, terminal }: InvokeOptions) {
+export async function invoke({ input, loadContext, options, signal, delivery, host, onDelta, entry = 'raw', onNotice, capacity, guard, agent, terminal }: InvokeOptions) {
   try {
     const command = parsedCommand(input), context = await loadContext(command.scopeId);
     const language = resolveLocale(undefined, options.env ?? process.env, context.config.language);
+    const onCapacity = capacity?.emit ?? onNotice;
     const onPaidUsage = onNotice ? (limit: ClaudeRateLimit, lineSignal?: AbortSignal) => notifyNativePaidUsage(limit, language, host ?? options, terminal ?? '', command.scopeId, onNotice, AbortSignal.any([...(signal ? [signal] : []), ...(lineSignal ? [lineSignal] : [])])) : undefined;
     const forCommand = (value: ModelInvocationCommand) => application({ context, options, host, entry, agent, onPaidUsage, observeSpending: guard?.spending,
-      capacityNotice: onNotice ? counts => onNotice(t('headless.agent.resource.modelWait', { ...counts, remainingSeconds: Math.ceil(counts.remainingMs / MILLISECONDS_PER_SECOND) }, language)) : undefined,
+      capacityNotice: onCapacity ? counts => onCapacity(t('headless.agent.resource.modelWait', { ...counts, remainingSeconds: Math.ceil(counts.remainingMs / MILLISECONDS_PER_SECOND) }, capacity?.language ?? language)) : undefined,
       profileGuard: async profile => { await configuredContinuationPin(value)?.(profile); await guard?.profile(profile); } });
     const app = forCommand(input);
     const result = await app.invoke(command, undefined, signal, delivery, onDelta).catch(error => modelSpendRefusal(context, command.scopeId, error));
@@ -130,6 +132,6 @@ export async function prepareConfiguredFeatureContinuation(root: string, command
 
 /** K11 code-only push invocation: preserves policy, activation, allocation, cancellation and durable model receipts. */
 export async function invokePeerConfiguredAgentModel(projectRoot: string, input: ModelInvocationCommand, peer: LocalPeerIdentity, options: ConfigLoadOptions,
-  host: RuntimeModelInvocationHost, onDelta: ModelInvocationDeltaSink, signal: AbortSignal, agent: ModelInvocationNativeBinding, onNotice?: (text: string) => void | Promise<void>) {
-  return invoke({ input, loadContext: scopeId => loadPeerInvocationContext(projectRoot, scopeId, options, peer, 'write'), options, signal, host, onDelta, entry: 'feature', agent, onNotice, terminal: `${peer.uid}:${peer.pid}` });
+  host: RuntimeModelInvocationHost, onDelta: ModelInvocationDeltaSink, signal: AbortSignal, agent: ModelInvocationNativeBinding, onNotice?: (text: string) => void | Promise<void>, capacity?: InvokeOptions['capacity']) {
+  return invoke({ input, loadContext: scopeId => loadPeerInvocationContext(projectRoot, scopeId, options, peer, 'write'), options, signal, host, onDelta, entry: 'feature', agent, onNotice, capacity, terminal: `${peer.uid}:${peer.pid}` });
 }

@@ -1,3 +1,4 @@
+import { DeckentError } from '#platform/index.js';
 import { waitForResource, assertInvocationResourceCapacity, invocationResourceKey } from './resource-capacity.js';
 import { recordInvocationPlanUsage } from './plan-usage.js';
 import { readModelAllocationCheckpoint, writeModelAllocation } from './allocation.js';
@@ -26,6 +27,7 @@ export class SqliteModelInvocationStore implements ModelInvocationStore, ModelAl
   constructor(private readonly db: DatabaseSync) {}
 
   private fail(error: unknown): never {
+    if (error instanceof DeckentError && (error.code === 'HEADLESS_LOGIN_BUSY' || error.code === 'HEADLESS_LOGIN_REQUIRED')) throw error;
     if (error instanceof ModelInvocationStoreError || error instanceof ProviderSpendError) throw error;
     const mapped = sqliteFailure(error); // owner B1-9: a real ledger busy stays busy, also when an inner transaction already mapped it
     throw mapped && typeof mapped === 'object' && 'code' in mapped && mapped.code === 'ATTEMPT_STORE_BUSY' ? mapped : new ModelInvocationStoreError('MODEL_INVOCATION_UNAVAILABLE');

@@ -28,3 +28,8 @@ export const questionAnswered = (events, expected, answer) => succeededCalls(eve
 
 /** Did the turn hand the person's terminal one of these steps? A call that was refused hands over nothing. */
 export const stepRequested = (events, expected) => events.some(event => event.kind === 'person-step' && expected.includes(event.step.operation));
+
+export function turnFailure({ finish, answer, note }) {
+  if (finish === 'stop' && answer?.trim()) return null;
+  return `finish=${finish}${answer?.trim() ? '' : ' | empty answer'} | note=${note ?? '-'}`;
+}

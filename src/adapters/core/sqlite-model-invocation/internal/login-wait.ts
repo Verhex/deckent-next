@@ -4,6 +4,7 @@ import { basename, dirname, join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { setTimeout as delay } from 'node:timers/promises';
 import { registerLoginWait, nativeWorkerPolicy } from '#adapters/core/native-cli-registry/index.js';
+import { headlessDiagnostic } from '#platform/index.js';
 import { ModelInvocationStoreError } from '#engine/index.js';
 import { ledgerTransaction } from '#adapters/core/sqlite-ledger/index.js';
 
@@ -16,14 +17,19 @@ function queue(path: string, now: number, clean = false) {
     if (!parts) throw new ModelInvocationStoreError('MODEL_INVOCATION_CORRUPT');
     const record = join(dirname(path), name);
     if (Number(parts[2]) > now) rows.push(record);
-    else if (clean) unlinkSync(record);
+    else if (clean) {
+      try { unlinkSync(record); } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+    }
   }
   return rows.sort();
 }
-export const loginWaiting = (path: string) => queue(path, Date.now()).length > 0;
-const full = () => new ModelInvocationStoreError('MODEL_INVOCATION_CAPACITY_EXHAUSTED');
+export function loginWaiting(path: string) {
+  try { return queue(path, Date.now()).length > 0; }
+  catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false; throw error; }
+}
+const full = () => headlessDiagnostic('HEADLESS_LOGIN_BUSY', { holder: 'slots' });
 /** Serialize wait registration with reservations. No SQLite transaction or process guard spans the sleep. */
-export async function waitForLogin(db: DatabaseSync, path: string, request: string, occupancy: () => { execution: number; inFlight: number },
+export async function waitForLogin(db: DatabaseSync, path: string, request: string, occupancy: () => { execution: number; inFlight: number; available: boolean },
   signal?: AbortSignal, notify?: import('#engine/index.js').ModelInvocationRuntime['capacityNotice']) {
   const { pollMs, waitMs, queueLimit } = nativeWorkerPolicy;
   const key = createHash('sha256').update(request).digest('hex');
@@ -39,8 +45,8 @@ export async function waitForLogin(db: DatabaseSync, path: string, request: stri
       signal?.throwIfAborted();
       const now = Date.now();
       if (now >= deadline) throw full();
-      const { execution, inFlight } = occupancy();
-      if (queue(path, now)[0] === record && !execution) return release;
+      const { execution, inFlight, available } = occupancy();
+      if (queue(path, now)[0] === record && available) return release;
       if (!announced && notify) {
         announced = true;
         await notify({ execution, evaluating: Math.max(0, inFlight - execution), remainingMs: deadline - now });
