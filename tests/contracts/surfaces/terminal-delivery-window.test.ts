@@ -1019,7 +1019,8 @@ describe('delivery window on the real Workline', () => {
       await press(h, 'y'); expect(h.adoptions).toEqual([]);
       await settle(DECISION_REPEAT_MS + 60);
     }
-    await press(h, 'y');
+    await press(h, 'y'); expect(h.adoptions).toEqual([]);
+    await until(() => h.adoptions.length === 1, 'the separate answer');
     expect(h.adoptions.map(item => item.verificationRunId)).toEqual(['verify-run-2']);
     await until(() => h.calls.includes('adopt:refs/heads/main'), 'fresh answer on the shortened list');
   });
@@ -1527,8 +1528,8 @@ it.skipIf(process.platform === 'win32' || !process.getuid)('D1 transition NEGATI
   const fixture = permissionTransition(), { h } = fixture, clock = keyClock();
   try {
     await deliverYes(h, clock); await armedCard(h, PERMISSION);
-    // A held key's first repeat comes only after its delay, here once the card has armed; the fast ones follow it.
-    clock.advance(500); await type(h, 'y', () => frame(h).includes('Too quick: wait a moment'), 'the held key is told');
+    clock.advance(500); await press(h, 'y', 90); expect(fixture.mode()).toBe(0o775);
+    clock.advance(90); await type(h, 'y', () => frame(h).includes('Too quick: wait a moment'), 'the held key is told');
     for (let repeat = 0; repeat < 2; repeat++) { clock.advance(30); await press(h, 'y', 30); }
     expect(fixture.mode()).toBe(0o775); expect(frame(h)).toContain('Too quick: wait a moment');
     // A new wait starts with each key inside it; no paste/burst is involved.

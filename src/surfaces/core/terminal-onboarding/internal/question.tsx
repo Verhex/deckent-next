@@ -60,7 +60,7 @@ function OnboardingQuestionView({ question, locale, finish, copy = null, known, 
     setQuick(false);
     if (done.current) { if (busy.current) setRefused(true); return; }
     if (yielding && !key.ctrl && !key.meta && /[^\p{C}]/u.test(input)) { yieldToTyping(); return; }
-    if (guard && (key.upArrow || key.downArrow || key.return) && performance.now() - guard.openedAt() < guard.guardMs) return;
+    if (guard && (key.upArrow || key.downArrow || key.return) && performance.now() - guard.openedAt() < guard.guardMs) { if (key.return) repeats.took(); return; }
     if (!question.text && (input.length > 1 || (!key.ctrl && !key.meta && /[^\p{C}]/u.test(input)))) { if (!yielding) ignoreTyping(); return; }
     if (copy && isCardCopyKey(input, key)) {
       // Astra 2834 R1: file names and error messages reach this body unprojected; the copy redacts like the Window cards' copy (patterns + known values).
@@ -81,16 +81,17 @@ function OnboardingQuestionView({ question, locale, finish, copy = null, known, 
     else if (key.return) {
       const id = question.choices[at]?.id;
       // The window's rule: Enter before the end shows the next page and answers nothing; a later, separate press answers.
+      if (repeated) { setQuick(true); return; }
       if (id !== 'later' && id !== 'exit') {
         if (!atEnd) { repeats.took(); setRevealed(true); scroll(first + bodyHeight); return; }
-        if (repeated || !currentProof()) { setQuick(true); return; }
+        if (!currentProof()) { setQuick(true); return; }
       }
       const confirm = () => {
         if (question.text) { if (text !== liveText.current) return; if (text.trim()) { repeats.took(); send({ id: 'submit', text: text.trim() }); } else setEmpty(true); }
         else if (question.choices[at] && !question.choices[at]!.disabled) { repeats.took(); send({ id: question.choices[at]!.id }); }
         else if (question.choices[at]?.disabled && detail.length) { setUnavailable(true); scroll(0); }
       };
-      if (id !== 'later' && id !== 'exit' && repeats.defer(() => { if (!done.current && currentProof()) confirm(); })) return;
+      if (repeats.defer(() => { if (!done.current && (id === 'later' || id === 'exit' || currentProof())) confirm(); })) return;
       confirm();
     } else if (question.text && (key.backspace || key.delete)) edit(Array.from(liveText.current).slice(0, -1).join(''));
     else if (question.text && !key.ctrl && !key.meta && !input.includes('\u001b')) edit(liveText.current + terminalSafeText(input));

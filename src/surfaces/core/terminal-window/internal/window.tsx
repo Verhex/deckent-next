@@ -358,7 +358,7 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
   const content = protectedInput ? JSON.stringify([plainText(title), notice, copyOptions, rows.map((row, index) => body[rowLines[index]!.line]?.countdownUntil ?? plainText(row))]) : '';
   const { currentProof, report, proof } = useDrawnDecision({ content, selection, subject: consent?.subject, revision: inputRevision,
     size, first, visible, start: decisionStart, end: decisionEnd, hidden: queue.hidden || resize, focused, armed: arming.shown });
-  const repeats = useRepeatGuard(focused && guarded && !queue.hidden ? `question:${inputRevision}` : null, proof);
+  const repeats = useRepeatGuard(arming.shown && guarded ? `question:${inputRevision}` : null, proof);
   const lastRequired = (decisionStart === undefined ? rows.length : decisionEnd) - 1;
   const mark = protectedInput && !resize && (decisionStart === undefined ? atEnd : decisionVisible) ? report : undefined;
   const snapshot = { unread, unreadable: tooShort || resize, answers, decisionStart, total: rows.length, first, visible, atEnd, decisionVisible, currentProof, resize, protectedInput, nonCommit, onInput, onClose, onPaste, inputRevision, burstText, title, body, copy, copyOptions };
@@ -400,7 +400,10 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
     setCopied(result.ok ? fillTemplate(writer.labels.sent, { count: [...text].length })
       : result.reason === 'too-large' ? fillTemplate(writer.labels.tooLarge, { bytes: result.bytes, max: writer.maxBytes }) : writer.labels.unavailable);
   }), [pointer, known]);
-  const approving = (input: string, key: Key) => latest.current.protectedInput && !latest.current.burstText && latest.current.answers?.(input, key) === true;
+  // Guard Enter even on a refusal or a setup choice that only edits a draft.
+  const answerKey = (input: string, key: Key, approvalOnly = false) => !latest.current.burstText && latest.current.answers !== null
+    && ((!approvalOnly && key.return) || latest.current.answers(input, key));
+  const approving = (input: string, key: Key) => latest.current.protectedInput && answerKey(input, key, true);
   const deliver = (input: string, key: Key, readProof: object | null = null, repeated = false) => {
     const current = latest.current;
     setQuick(false);
@@ -420,8 +423,8 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
     if (approving(input, key)) {
       if (current.unreadable) { typing.settle(); return; } // the card already says how tall the window must be; waiting would not help
       if (current.unread) { typing.settle(); repeats.took(); setRevealed(true); setOffset(current.decisionStart ?? clampScroll(current.first + current.visible, current.total, current.visible)); return; }
-      if (repeated && guarded) { typing.settle(); setQuick(true); return; }
     }
+    if (guarded && repeated && answerKey(input, key)) { typing.settle(); setQuick(true); return; }
     const confirmed = readProof !== null && readProof === current.currentProof();
     const cancel = key.escape || key.ctrl && (input === 'c' || input === 'd');
     const navigate = navigationKey(key) || key.leftArrow || key.rightArrow || key.tab;
@@ -431,7 +434,7 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
       if (printable(input, key) && !/^[ynsa1-9]$/iu.test(input)) typing.set(true);
       return;
     }
-    if (guarded && approving(input, key)) repeats.took();
+    if (guarded && answerKey(input, key)) repeats.took();
     if (current.onInput?.(input, key, { burst: false, atEnd: confirmed && current.atEnd, decisionVisible: confirmed && current.decisionVisible, unseen: current.unreadable }) === true) { typing.settle(); return; }
     if (guarded && !current.burstText && printable(input, key)) typing.set(true);
     const scroll = scrollKeyOf(key);
@@ -463,8 +466,8 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
     if (!read.owned || !acceptsInput() || !arming.armed()) { ignoredText(true); arming.touch(); return; }
     if (read.events.length === 1) {
       const [input, key] = read.events[0]!;
-      if (!read.repeated && read.proof && approving(input, key) && repeats.defer(() => {
-        if (acceptsInput() && arming.armed() && read.proof === latest.current.currentProof() && approving(input, key)) deliver(input, key, read.proof);
+      if (!read.repeated && answerKey(input, key) && (read.proof || !approving(input, key)) && repeats.defer(() => {
+        if (acceptsInput() && arming.armed() && read.proof === latest.current.currentProof() && answerKey(input, key)) deliver(input, key, read.proof);
       })) return;
       deliver(input, key, read.proof, read.repeated); return;
     }

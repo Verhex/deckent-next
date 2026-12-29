@@ -203,9 +203,9 @@ Market notes live in the private proof record `TERMINAL-UI-LANDSCAPE`.
   the owner takes plain text right now (`burstText`: only an open reason field), and then only as text, never a decision — except a read of
   navigation keys only (↑↓, PgUp/PgDn, Home/End without modifiers: a held key or coalesced arrows), delivered as ordinary keys because they
   only scroll or move the highlight and never decide (armed and focused still required); a paste consumer stays active (paste never decides); Ctrl+O in a read drops it.
-  A key that answered or paged a decision needs `repeatMs` of quiet before it can answer again, including across cards.
-  For `carriedMs` after a matching key from before opening, a possible approval waits `singlePressMs` for a second event.
-  Repeats discard the press and keep the guard active. A lone press still requires the same drawn choice and input owner.
+  For `carriedMs` after a key opened, answered or paged a question, a matching answer key waits `singlePressMs` for a repeat.
+  This includes setup choices that only change a draft. A repeat cancels the answer and requires `repeatMs` of quiet or a different key.
+  A lone press still requires the same choice and input owner, with the same drawn proof for an approval.
   A different key, paste, focus loss, resize, changed content or closing the card cancels the wait. The same rule protects onboarding.
   `DecisionCard` lists its
   answers through the shared question contract (`question.tsx`: ↑↓, Enter, Esc, option letters; `j` and `k` are ordinary letters since owner decision 111, and 1–9 answering with the shown row (owner
