@@ -7,6 +7,7 @@ export const knownSecretValues = (values: readonly string[]): KnownSecretSnapsho
 export function combineKnownSecrets(...snapshots: readonly KnownSecretSnapshot[]): KnownSecretSnapshot {
   return snapshots.reduce((a, b) => Object.freeze({
     spans: (text: string) => [...a.spans(text), ...b.spans(text)], recordSpans: (text: string) => [...a.recordSpans(text), ...b.recordSpans(text)],
+    remaining: (prefix: string) => Math.max(a.remaining?.(prefix) ?? 0, b.remaining?.(prefix) ?? 0),
     pendingStart: (text: string) => Math.min(a.pendingStart(text), b.pendingStart(text)),
     apply: (text: string, rest: (text: string) => string) => {
       let matches = 0;
@@ -26,10 +27,10 @@ type DiagnosticRow = Readonly<{ pattern: RegExp; replacement: string; parts: rea
 const diagnosticRow = (row: { source: string; flags: string; replacement?: string; parts?: readonly { source: string; flags: string; replacement: string }[] }): DiagnosticRow =>
   Object.freeze({ pattern: new RegExp(row.source, row.flags), replacement: row.replacement ?? '', parts: (row.parts ?? []).map(diagnosticRow) });
 const DIAGNOSTIC_ROWS = REDACTION_TABLE.diagnosticPatterns.map(diagnosticRow);
-/** KG8 P14: the diagnostic profile of the canonical table (private invocation diagnostics only), stricter than the record rows: any Basic/Bearer
+/** KG8 P14: the diagnostic profile of the canonical table (private invocation diagnostics only), stricter than the record rows: Basic credentials, any Bearer
  * value, private key blocks, quoted key-value values, URL userinfo and query, e-mail addresses and 24+ character runs. Applied after the record
  * producer, in table order; a row with `parts` rewrites each match with its parts in order. The S6 gate does not read these rows. */
 export function redactForDiagnostic(text: string, known: KnownSecretSnapshot = EMPTY_KNOWN_SECRETS): string {
   return DIAGNOSTIC_ROWS.reduce((out, row) => row.parts.length ? out.replace(row.pattern, match => row.parts.reduce((value, part) => value.replace(part.pattern, part.replacement), match))
-    : out.replace(row.pattern, row.replacement), redactForRecord(text, known));
+    : out.replace(row.pattern, row.replacement), redactForRecord(text, known, 'diagnostic'));
 }

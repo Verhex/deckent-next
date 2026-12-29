@@ -286,7 +286,7 @@ it('private systemd capability remains unknown on a failed probe; no privilege o
 
 it('accepts ordinary assignments and vendor private-key header constants while record redaction still masks assignments', async () => {
   const { root, target } = await distributionFixture();
-  const source = 'const token=value; const secret=options.secret; const pemHeader="-----BEGIN PRIVATE KEY-----";';
+  const source = 'const token=value; const secret=options.secret; const schema={ password: z.string() }; const flags={ password: true }; const pemHeader="-----BEGIN PRIVATE KEY-----";';
   await writeFile(target, source);
   const { files, digest } = await distribution(root);
   expect(await verifyBeuserDistribution(root, files, packageLimits, digest)).toBe(true);

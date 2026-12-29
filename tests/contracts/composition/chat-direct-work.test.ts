@@ -198,17 +198,19 @@ describe.skipIf(process.platform !== 'linux')('direct chat work beside a worker 
   }, 60_000);
 
   it('REV-376: a saved conversation carries no version: after /resume the masked text replaces nothing until the file is read again', async () => {
-    const text = 'const nextToken = lexer.next();\nconst a = 1;\n', { f, at } = await guide(text), id = '11111111-2222-4333-8444-555555555555';
+    const value = ['abc', 'def'].join('.');
+    const text = 'const nextToken = lexer.next();\n// token=' + value + '\nconst a = 1;\n', { f, at } = await guide(text), id = '11111111-2222-4333-8444-555555555555';
     const directory = join(f.data, 'resume-sessions'), file = join(directory, `${id}.json`), sessions = openTerminalSessionStore(directory); await mkdir(directory, { mode: 0o700 });
     const run = async (history: readonly AgentTurnMessage[], ...rounds: { calls: Calls }[]) => (await f.call('', {}, 'deny', { sessionId: 'one', history, rounds })).events.flatMap(event => event.kind === 'message' ? [event.message] : []);
     const first = await run([], { calls: [read()] }), token = /version=(fv1-[0-9a-f]{16})/u.exec(JSON.stringify(first))![1]!;
     const live: AgentTurnMessage[] = [{ role: 'user', content: 'go' }, ...first, { role: 'assistant', content: `it is ${token}`, toolCalls: [{ id: 'w', name: 'write_file', argumentsJson: JSON.stringify({ path: 'GUIDE.md', version: token }) }] }, { role: 'tool', toolCallId: 'w', name: 'write_file', content: `wrote (version=${token})` }];
     const snapshot = { sessionId: id, scopeId: 'scope', updatedAtMs: 1 }; await sessions.save({ ...snapshot, messages: live });
-    const saved = await readFile(file, 'utf8'); expect(saved).toContain('[REDACTED]'); expect(saved).not.toContain('fv1-');
+    const saved = await readFile(file, 'utf8'); expect(saved).toContain('const nextToken = lexer.next();'); expect(saved).toContain('token=[REDACTED]');
+    expect(saved).not.toContain(value); expect(saved).not.toContain('fv1-');
     // Also a file an earlier build saved with its tokens.
     for (const old of [false, true]) {
       if (old) await writeFile(file, JSON.stringify({ schemaVersion: 2, ...snapshot, messages: live }));
-      const resumed = (await sessions.load('scope', id))!, masked = 'const nextToken = [REDACTED]();\nconst a = 2;\n'; expect(JSON.stringify(resumed)).not.toContain('fv1-');
+      const resumed = (await sessions.load('scope', id))!, masked = text.replace(value, '[REDACTED]').replace('1', '2'); expect(JSON.stringify(resumed)).not.toContain('fv1-');
       expect(JSON.stringify(await run(resumed, { calls: [write(masked)] }))).toContain(UNNAMED); expect(await at()).toBe(text);
     }
     const again = await run((await sessions.load('scope', id))!, { calls: [read()] }, { calls: [write(text.replace('1', '2'))] });

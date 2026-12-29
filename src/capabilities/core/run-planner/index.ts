@@ -1,5 +1,5 @@
 import { persistedString, persistedInteger, exactModelIdSchema, MODEL_ROLE_LIMITS, brainPlanCommandSchema, runProposalSchema, validateTaskGraph, TaskGraphError, TASK_GRAPH_SCHEMA_VERSION, WORK_INPUT_ASSIGNED_SCHEMA_VERSION, identitySchema, encodeCommandProjection, type EvaluatorDefinition, type BrainPlanCommand, type WorkClassPolicy } from '#domain/index.js';
-import { toInputJsonSchema, ErrorRegistry, redactForRecord, sha256, type KnownSecretSnapshot } from '#platform/index.js';
+import { toInputJsonSchema, ErrorRegistry, redactJsonFields, redactForRecord, sha256, type KnownSecretSnapshot } from '#platform/index.js';
 import { z } from 'zod';
 import { installedEvaluatorParameters } from '#capabilities/core/evaluation-evidence/index.js';
 import { brainContextLimitsSchema } from './internal/context.js';
@@ -45,12 +45,7 @@ export { boundBrainContext } from './internal/context.js';
 export type { BrainRegistryContext, BrainMemoryContext, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ BrainMemoryEntry } from './internal/context.js';
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export type BrainDraft = z.infer<typeof brainDraftSchema>;
 export const prepareBrainEvaluatorParameters = (evaluator: EvaluatorDefinition) => toInputJsonSchema(installedEvaluatorParameters(evaluator));
-function redactJson(input: unknown, known?: KnownSecretSnapshot): unknown {
-  if (typeof input === 'string') return redactForRecord(input, known);
-  if (Array.isArray(input)) return input.map(value => redactJson(value, known));
-  if (input && typeof input === 'object') return Object.fromEntries(Object.entries(input).map(([key, value]) => [redactForRecord(key, known), redactJson(value, known)]));
-  return input;
-}
+const redactJson = (input: unknown, known?: KnownSecretSnapshot) => redactJsonFields(input, text => redactForRecord(text, known));
 export function brainInputDigest(command: BrainPlanCommand, known?: KnownSecretSnapshot): string {
   return sha256(encodeCommandProjection('brain-input:1', { ...command, intent: redactForRecord(command.intent, known) }));
 }

@@ -126,13 +126,12 @@ describe('live shell output in the terminal (T-L4 slice 3c-ii)', () => {
     // Ordinary whitespace-separated output (5000 chars): the live tail stays bounded at the last LIVE_OUTPUT_TAIL_CHARS.
     state = renderAssistantStream(state, { kind: 'output', callId: 'c1', stream: 'stderr', text: 'xxxx\n'.repeat(1_000) }, 4).state;
     expect(state.activeTool!.output.length).toBe(LIVE_OUTPUT_TAIL_CHARS);
-    // REDACTOR-REMAINING (batch F): one unbroken atom over the 4096-unit record lookback cannot be proven secret-free, so the rest of the
-    // field is withheld behind one canonical mask and nothing of the atom is shown (security invariant, platform redaction stream).
+    // An oversized atom stays behind one mask. The next word must still reach the live tail.
     let token = renderAssistantStream(startAssistantStream(0), { kind: 'tool', phase: 'started', callId: 't1', name: 'run_shell', target: 'make', status: null, ms: null }, 1).state;
     token = renderAssistantStream(token, { kind: 'output', callId: 't1', stream: 'stderr', text: 'x'.repeat(5_000) }, 2).state;
     expect(token.activeTool!.output).toBe('[REDACTED]');
     token = renderAssistantStream(token, { kind: 'output', callId: 't1', stream: 'stderr', text: ' later ordinary text\n' }, 3).state;
-    expect(token.activeTool!.output).toBe('[REDACTED]');
+    expect(token.activeTool!.output).toBe('[REDACTED] later ordinary text\n');
     const finished = renderAssistantStream(state, { kind: 'tool', phase: 'finished', callId: 'c1', name: 'run_shell', target: 'make', status: 'ok', ms: 5 }, 5);
     expect(finished.state.activeTool).toBeNull();
     expect(finished.staticUnits).toEqual([{ kind: 'tool', name: 'run_shell', target: 'make', status: 'ok', ms: 5 }]);
@@ -192,3 +191,17 @@ describe('live shell output in the terminal (T-L4 slice 3c-ii)', () => {
     expect(after).not.toContain('line-5');
   });
 });
+
+it('keeps the output and reasoning tails after a large structured example', () => {
+  const text = '{\n' + '  "pkg": "example",\n'.repeat(1_050) + '  "ok": true\n}\n' + 'Next line. '.repeat(600) + 'DONE\n';
+  for (const size of [1, 2, 3, 4, 5, 12, 64, 400]) {
+    let state = renderAssistantStream(startAssistantStream(0), { kind: 'tool', phase: 'started', callId: 'a', name: 'run_shell', target: 'make', status: null, ms: null }, 1).state;
+    for (let i = 0; i < text.length; i += size) {
+      const part = text.slice(i, i + size);
+      state = renderAssistantStream(state, { kind: 'output', callId: 'a', stream: 'stdout', text: part }, 2).state;
+      state = renderAssistantStream(state, { kind: 'reasoning', text: part }, 3).state;
+    }
+    expect(state.activeTool?.output === text.slice(-LIVE_OUTPUT_TAIL_CHARS), 'output ' + size).toBe(true);
+    expect(state.reasoningTail === text.slice(-LIVE_OUTPUT_TAIL_CHARS), 'reasoning ' + size).toBe(true);
+  }
+}, 60_000);

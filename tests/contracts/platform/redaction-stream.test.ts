@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { workerRedactForRecord, workerSnapshotKnownSecrets } from '#adapters/core/native-connection/index.js';
 import { EMPTY_RECORD_STREAM, feedRecordStream, finishRecordStream, openMatch, previewRecordStream, RECORD_STREAM_LOOKBACK,
-  redactForRecord, redactForDecision, recordTextField, snapshotKnownSecrets, terminalLineEnd, terminalSafeText } from '#platform/index.js';
+  redactForDiagnostic, redactForRecord, redactJsonFields, hasDistributionAssignment, redactForDecision, recordTextField, snapshotKnownSecrets, terminalLineEnd, terminalSafeText } from '#platform/index.js';
 
 const VALUE = 'w12-Fictitious.Q7x8Y9z0', MULTILINE = 'w12-first-line\nsecond-line-012345';
 const known = snapshotKnownSecrets([{ name: 'W12', value: VALUE }, { name: 'MULTILINE', value: MULTILINE }]);
@@ -38,6 +38,73 @@ describe('bounded record stream boundary', () => {
       expect(committed + finishRecordStream(state, empty)).toBe(redactForRecord(input));
     }
   });
+  it('masks unregistered credentials before every preview, through CRLF, chunk and tool boundaries', () => {
+    const body = btoa(['Fictitious', 'fixture'].join(':')), mask = '[REDACTED]';
+    for (const [input, expected] of [
+      [`Authorization: Basic\r\n${body}`, 'Authorization: Basic\r\n' + mask],
+      [`Basic ${body}`, 'Basic ' + mask],
+      [`password: ${body}`, 'password: ' + mask],
+      [`"password": "${body} with spaces"`, `"password": "${mask}"`],
+      [`${['-----BEGIN', 'RSA PRIVATE KEY-----'].join(' ')}\r\n${body}\n${body}\n-----END RSA PRIVATE KEY-----`, mask],
+    ] as const) {
+      const text = 'before ' + input + ' after\n', safe = 'before ' + expected + ' after\n';
+      expect.soft(redactForRecord(text)).toBe(safe);
+      for (let i = 0; i <= text.length; i++) {
+        const first = feedRecordStream(EMPTY_RECORD_STREAM, text.slice(0, i));
+        const preview = first.text + previewRecordStream(first.state);
+        expect(preview).not.toContain(body.slice(0, 4));
+        const last = feedRecordStream(first.state, text.slice(i));
+        expect(first.text + last.text + finishRecordStream(last.state)).toBe(safe);
+      }
+      expect(toolField([...text], new Set([...text].keys())).shown).toBe(safe);
+      expect(redactForDecision(text).text).toBe(text);
+    }
+  });
+  it('keeps a wrapped value private at each split and stops at a separate field or prose', () => {
+    const body = btoa(['Fictitious', 'fixture'].join(':'));
+    for (const header of ['Authorization: Basic ', 'password: ']) {
+      for (let cut = 1; cut < body.length; cut++) {
+        const input = header + body.slice(0, cut) + '\r\n' + body.slice(cut);
+        let state = EMPTY_RECORD_STREAM, shown = '';
+        for (const part of input) {
+          const step = feedRecordStream(state, part); state = step.state; shown += step.text;
+          const preview = shown + previewRecordStream(state);
+          expect(preview).not.toContain(body.slice(0, 4));
+          if (body.length - cut >= 4) expect(preview).not.toContain(body.slice(cut, cut + 4));
+        }
+        expect(shown + finishRecordStream(state)).toBe(header + '[REDACTED]');
+      }
+      const after = '\nNext line\nStatus: OK';
+      expect(stream([...(header + body + after)])).toBe(header + '[REDACTED]' + after);
+    }
+  });
+  it('protects standalone continuation lines even without a digit or mixed case', () => {
+    for (const [header, value] of [['password: ', ['fic', 'tional'].join('')], ['password: ', ['uydurma', 'Şifre'].join('')], ['password: ', ['first', 'second'].join('\n')], ['Authorization: Basic ', ['T', 'pi'].join('')]] as const) {
+      const text = header + 'Y\r\n' + value + '\r\nStatus: OK', expected = header + '[REDACTED]\r\nStatus: OK';
+      let state = EMPTY_RECORD_STREAM, shown = '';
+      for (const part of text) {
+        const step = feedRecordStream(state, part); state = step.state; shown += step.text;
+        for (const line of value.split('\n')) expect(shown + previewRecordStream(state)).not.toContain(line);
+      }
+      expect(redactForRecord(text)).toBe(expected);
+      expect(shown + finishRecordStream(state)).toBe(expected);
+    }
+  });
+  it('handles repeated unclosed blocks and escaped quoted values within the stream bound', () => {
+    const start = ['-----BEGIN', 'PRIVATE KEY-----'].join(' ') + '\n', many = start.repeat(20_000);
+    expect(redactForRecord(many)).toBe('[REDACTED]');
+    const repeated = feedRecordStream(EMPTY_RECORD_STREAM, many);
+    expect(repeated.state.held.length).toBeLessThanOrEqual(RECORD_STREAM_LOOKBACK);
+    expect(repeated.text + finishRecordStream(repeated.state)).toBe('[REDACTED]');
+    expect(redactForRecord('password: "' + '\\'.repeat(400_000))).toBe('password: "[REDACTED]');
+    expect(redactForRecord('before ' + start + 'abc\n-----END PRIVATE KEY----- after ' + start + 'def')).toBe('before [REDACTED] after [REDACTED]');
+  });
+  it('preserves type annotations, documentation, empty fields and ordinary sentences', () => {
+    for (const text of ['password: string;', 'password: string | null', 'password: ...', 'password: " "', 'password: <your-password>', 'password: ${PASSWORD}', 'password: example',
+      "'password: ', next", 'password: ""', 'password:  \nnext: value', 'password: ', 'Basic authentication', 'Basic example', 'Basic auth', 'Basic base64(user:pass)', ['-----BEGIN', 'PRIVATE KEY-----'].join(' ')]) {
+      expect(redactForRecord(text)).toBe(text); expect(stream([...text])).toBe(text);
+    }
+  });
   it('covers line-wrapped known records while keeping DECISION byte-exact and snapshots opaque', () => {
     const wrapped = VALUE.slice(0, 10)+'\n'+VALUE.slice(10);
     expect(redactForRecord(wrapped, known)).toBe('‹secret:W12›');
@@ -52,7 +119,7 @@ describe('bounded record stream boundary', () => {
     assertNoFragments(partial.text + finishRecordStream(partial.state, known), VALUE);
     expect(stream(['different field\n'])).toBe('different field\n');
   });
-  it('withholds oversized unresolved text and every later chunk through end, retaining bounded state', () => {
+  it('withholds only an oversized value and resumes with bounded state', () => {
     const long = 'W'.repeat(RECORD_STREAM_LOOKBACK * 3), snapshot = snapshotKnownSecrets([{ name: 'LONG', value: long }]);
     let state = EMPTY_RECORD_STREAM, out = '';
     for (const part of [long.slice(0, RECORD_STREAM_LOOKBACK), long.slice(RECORD_STREAM_LOOKBACK), 'suffix ordinary\n']) {
@@ -60,9 +127,9 @@ describe('bounded record stream boundary', () => {
       expect(state.held.length).toBeLessThanOrEqual(RECORD_STREAM_LOOKBACK);
       expect(out + previewRecordStream(state, snapshot)).not.toContain('WWWWW');
     }
-    expect(state).toEqual({ held: '', withheld: true }); expect(out + finishRecordStream(state, snapshot)).toBe('[REDACTED]');
+    expect(state.withheld).toBe(false); expect(out + finishRecordStream(state, snapshot)).toBe('[REDACTED]suffix ordinary\n');
     expect(feedRecordStream(EMPTY_RECORD_STREAM, VALUE.slice(0, 5)+'\r'.repeat(10_000), known).state.withheld).toBe(true);
-    expect(stream(['visible ', 'sk-'+ 'q'.repeat(RECORD_STREAM_LOOKBACK * 3), ' more\n'])).toBe('visible [REDACTED]');
+    expect(stream(['visible ', 'sk-'+ 'q'.repeat(RECORD_STREAM_LOOKBACK * 3), ' more\n'])).toBe('visible [REDACTED] more\n');
   });
   it('handles overlapping/repeating known suffixes and split controls without releasing raw fragments', () => {
     const repeated = snapshotKnownSecrets([{ name: 'REPEAT', value: 'abcabc' }, { name: 'OVERLAP', value: 'bcabc-tail' }]);
@@ -152,7 +219,7 @@ describe('N1 2026-12-28: a tool step between the pieces of one text field', () =
   });
 
   type Row = { id: string; source: string; recordSource?: string; flags: string; replacement?: string };
-  const table = JSON.parse(readFileSync(new URL('../../../src/platform/core/redaction/internal/patterns.json', import.meta.url), 'utf8')) as Record<'patterns' | 'gatePatterns' | 'diagnosticPatterns', Row[]>;
+  const table = JSON.parse(readFileSync(new URL('../../../src/platform/core/redaction/internal/patterns.json', import.meta.url), 'utf8')) as Record<'patterns' | 'recordPatterns' | 'gatePatterns' | 'diagnosticPatterns', Row[]>;
   /** Texts the row's own expression matches, made from that expression: a row added to the table is covered without touching this test. */
   function samples(row: Row, count = 12): string[] {
     const source = row.recordSource ?? row.source, flags = row.flags.replace('g', ''), pool = [...'aB7_-./+=~@:;,!Q z"\n'];
@@ -190,7 +257,7 @@ describe('N1 2026-12-28: a tool step between the pieces of one text field', () =
   const EXTRA: Row[] = [ // Shapes a later row may bring: an address, a random run with punctuation, a password with punctuation.
     { id: 'email', source: '[\\w.!+-]+@[\\w.-]+', flags: 'gi', replacement: '[REDACTED]' }, { id: 'random run', source: '[A-Za-z0-9.,:;!?/+=-]{24,}', flags: 'g', replacement: '[REDACTED]' },
     { id: 'colon password', source: '(\\bpass(?:word)?:)(?!//)\\S{6,}', flags: 'gi', replacement: '$1[REDACTED]' }, { id: 'any url', source: '\\b[a-z]+://\\S+', flags: 'gi', replacement: '[REDACTED]' }];
-  it.each([...table.patterns, ...table.gatePatterns, ...table.diagnosticPatterns, ...EXTRA].map(row => [row.id, row] as const))('table row %s: a tool step at any point shows nothing the filter alone would not', (_id, row) => {
+  it.each([...table.patterns, ...table.recordPatterns, ...table.gatePatterns, ...table.diagnosticPatterns, ...EXTRA].map(row => [row.id, row] as const))('table row %s: a tool step at any point shows nothing the filter alone would not', (_id, row) => {
     const open = openMatch({ ...row, replacement: row.replacement ?? '' }), found = samples(row); expect(found.length).toBeGreaterThan(0);
     for (const text of found) {
       expectSameAsWithoutTools(text);
@@ -208,6 +275,185 @@ describe('N1 2026-12-28: a tool step between the pieces of one text field', () =
   });
   it('an expression the check cannot read never lets a word out', () => {
     for (const source of ['(a)\\1', '(?<name>a)', 'a(', '\\k<x>']) expect(openMatch({ source, flags: '', replacement: '' })('edeceğim.')).toBe(true);
-    for (const row of table.patterns) expect(openMatch({ ...row, replacement: row.replacement! })('edeceğim.'), row.id).toBe(false);
+    for (const row of [...table.patterns, ...table.recordPatterns]) expect(openMatch({ ...row, replacement: row.replacement! })('edeceğim.'), row.id).toBe(false);
   });
+});
+
+it('preserves subsequent lines after unfinished values in records and streams', () => {
+  const rest = '\n(cut)\n' + 'Next line of the answer.\n'.repeat(265);
+  for (const word of ['Done', 'Step1']) {
+    const body = ('\n' + word).repeat(1200), head = ['pass', 'word: '].join('') + ['fake', '123'].join('');
+    expect(plainField([head, body])).toBe('password: [REDACTED]' + body);
+    expect(redactForRecord(head + body)).toBe('password: [REDACTED]' + body);
+  }
+  for (const head of ["password: '" + ['a', 'bc'].join(''), 'password: "' + ['a', 'bc'].join(''), ['-----BEGIN', 'PRIVATE KEY-----'].join(' ') + '\n' + btoa(['ABC', 'DEF'].join(''))]) {
+    expect.soft(redactForRecord(head + rest).endsWith(rest), head).toBe(true);
+    expect.soft(plainField([head, rest]).endsWith(rest), head).toBe(true);
+  }
+});
+it('keeps ordinary code editable in records and streams', () => {
+  const lines = ["keep(token) ? token : 'none'", 'token = getToken()', 'const nextToken = lexer.next()', 'Basic TypeScript', 'Basic HTTP', 'Basic 2026',
+    ' * Documentation for an access token: the\n * encoded value.', 'token: "error.headless.request.token",', 'token: async () => {', 'const x = { ...a, token: t3, waitUntil: f };',
+    'an unknown token: ${JSON.stringify(notification)}'];
+  for (const key of ['password', 'dbPassword', 'token', 'api_key']) {
+    for (const rhs of ['process.env.DB_PASSWORD', 'config.password', 'z.string().min(8)', 'hash(x)', 'true', 'false', 'null',
+      '{ type: String }', '[String]', 'str', 'string', 'number', 'boolean', 'undefined', 'readonly string[]']) lines.push(key + ': ' + rhs);
+  }
+  expect(hasDistributionAssignment("token: '" + ['no', 'ne'].join('') + "'")).toBe(true);
+  expect(lines.length).toBeGreaterThanOrEqual(40);
+  for (const line of lines) {
+    expect.soft(redactForRecord(line)).toBe(line);
+    expect.soft(hasDistributionAssignment(line), line).toBe(false);
+    expect.soft(plainField([...line])).toBe(line);
+  }
+});
+it('preserves valid JSON and siblings for randomized keys, values and nested tool text', () => {
+  const example = ['de', 'ger'].join(''), nested = JSON.stringify({ password: example }).replace(':', ': ');
+  const parts = ['Enter password: ', "password: '" + ['a', 'bc'].join(''), 'password: "' + ['a', 'bc'].join(''), ['-----BEGIN', 'PRIVATE KEY-----'].join(' ') + '\n' + btoa(['ABC', 'DEF'].join('')) + '\n(cut)',
+    'Bearer ' + ['te', 'st'].join(''), nested, 'Basic HTTP', '\r\n', '\t', 'λ🙂', '"', '\\', '\0', '},', '[]', VALUE];
+  let seed = 289;
+  const pick = () => parts[((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) >>> 16) % parts.length]!;
+  for (let i = 0; i < 500; i++) {
+    const text = pick() + pick() + pick() + String.fromCharCode(seed & 65535);
+    const data = { [pick()]: [null, false, i, { text, password: example }], sibling: 'kept' };
+    const encoded = JSON.stringify(data, null, i % 3);
+    for (const result of [redactForRecord(encoded, known), JSON.stringify(redactJsonFields(data, part => redactForRecord(part, known)))]) {
+      expect(JSON.parse(result).sibling).toBe('kept');
+      expect(result).not.toContain(VALUE);
+      expect(result).not.toContain(example);
+    }
+  }
+  for (const raw of [['1234', '5678'].join(''), JSON.stringify({ value: ['secret', 'as', 'json'].join('-') })]) {
+    const registered = snapshotKnownSecrets([{ name: null, value: raw }]);
+    expect(JSON.parse(redactForRecord(raw, registered))).toBe('[REDACTED]');
+  }
+  expect(redactJsonFields({ text: nested }, redactForRecord)).toEqual({ text: '{"password": "[REDACTED]"}' });
+});
+it('leaves representative repository source, catalog, YAML and documentation byte-identical', () => {
+  for (const file of ['src/engine/core/cancellation-delivery/internal/delivery-port.ts', 'src/composition/core/runs/internal/recover-cancellation.ts',
+    'src/platform/core/i18n/locales/tr/monitor.json', '.github/ISSUE_TEMPLATE/config.yml', 'docs/known-limits.md']) {
+    const text = readFileSync(new URL('../../../' + file, import.meta.url), 'utf8');
+    expect(redactForRecord(text) === text, file).toBe(true);
+  }
+});
+it('masks aliases, punctuation tails and indented block scalars before preview and distribution', () => {
+  const fake = ['fa', 'ke'].join('');
+  for (const input of ['db_password: ' + fake + ',TAIL', 'dbPassword: ' + fake + ';TAIL', 'passwd: ' + fake + '|TAIL', 'token: ' + fake + '<TAIL', 'api_key: ' + fake + '}TAIL',
+    'password: |\n  ' + fake + '\n  TAIL', 'password: >-\r\n  ' + fake + ' TAIL', 'Proxy-Authorization: Basic ' + fake + 'TAIL', 'Basic ' + btoa(['user', 'TAIL'].join(':'))]) {
+    const after = '\nNext line\nStatus: OK', text = input + after, safe = redactForRecord(text);
+    expect(hasDistributionAssignment(input), input).toBe(true);
+    expect(safe, input).toContain('[REDACTED]');
+    expect(safe, input).not.toMatch(/fake|TAIL|dXNl/u);
+    expect(safe.endsWith(after)).toBe(true);
+    let state = EMPTY_RECORD_STREAM, shown = '';
+    for (const part of text) {
+      const step = feedRecordStream(state, part); state = step.state; shown += step.text;
+      expect(shown + previewRecordStream(state), input).not.toMatch(/fake|TAIL|dXNl/u);
+    }
+    expect(shown + finishRecordStream(state), input).toBe(safe);
+  }
+  for (const text of ['password: true', 'password: z.string()', 'Basic HTTP', 'Basic ' + btoa('user')]) {
+    expect(hasDistributionAssignment(text)).toBe(false);
+    expect(redactForRecord(text)).toBe(text);
+  }
+});
+
+// Golden coverage from a8c805f41: RECORD for assignments, Bearer and known numbers,
+// DIAGNOSTIC for PEM and Basic. Require exact replacement even for one-character values.
+describe('a8c805f41 coverage across every record split', () => {
+  const mask = '[REDACTED]', pin = snapshotKnownSecrets([{ name: 'PIN', value: ['8374', '6291'].join('') }]);
+  function check(text: string, expected: string, protectedFrom: number) {
+    expect(redactForRecord(text, pin), text).toBe(expected);
+    expect(workerRedactForRecord(text, pin), text).toBe(expected);
+    for (let i = 0; i <= text.length; i++) {
+      const first = feedRecordStream(EMPTY_RECORD_STREAM, text.slice(0, i), pin);
+      const visible = first.text + previewRecordStream(first.state, pin);
+      if (i > protectedFrom) expect(visible === mask || expected.startsWith(visible), text + ' at ' + i + ': ' + visible).toBe(true);
+      const last = feedRecordStream(first.state, text.slice(i), pin);
+      expect(first.text + last.text + finishRecordStream(last.state, pin), text + ' at ' + i).toBe(expected);
+    }
+  }
+  it('covers prefixed PEM through its matching end and stops before the next record line', () => {
+    const begin = ['-----BEGIN', 'RSA PRIVATE KEY-----'].join(' '), end = '-----END RSA PRIVATE KEY-----', after = '\nNext line of output.';
+    for (const prefix of ['12 | ', '12\t', '+', '- ', '> ', '# ', '// ', ' * ', '[12:34:56] ', '2026-12-29T03:10:02Z ', '2026-12-29 12:34:56 INFO ']) {
+      const body = begin + '\r\n' + prefix + ['MIIxyz', 'ABC123=='].join('');
+      for (const block of [body, body + '\nopaque ! lines\n' + prefix + end]) {
+        expect(redactForDiagnostic(block + after)).toBe(mask + (block === body ? '' : after));
+        check(block + after, mask + after, begin.length);
+      }
+    }
+    check(begin + '\n-----END PRIVATE KEY-----\nopaque ! lines\n' + end + after, mask + after, begin.length);
+  });
+  it('covers env, shell, URL, header and literal-shaped values without the colon exceptions', () => {
+    for (const [left, value, right] of [
+      ['PASSWORD=', ['my', 'secret', 'pass'].join('.'), ''], ['tool --token=', ['abc', 'def'].join('.'), ' --more'], ['?secret=', ['fo', 'o'].join(''), '&ok=1'],
+      ['token=', 'true', ''], ['password=', 'string', ''], ['token=', ['ab', 'c[0]'].join(''), ''], ['secret=', ['=x', 'yz'].join(''), ''],
+      ['token = ', ['abc', 'def'].join('.'), ''], ['password = ', 'false', ''], ['token=', ['fo', 'o'].join(''), ' next word'],
+      ['Authorization: Bearer ', ['abc', 'def'].join('.'), ''], ['Authorization: Basic ', btoa(['user', 'pass'].join(':')), ''],
+    ] as const) check(left + value + right, left + mask + right, left.length);
+    expect(redactForRecord('node_modules/pkg/token:/' + ['8374', '6291'].join(''), pin)).toBe('node_modules/pkg/token:/‹secret:PIN›');
+    expect(redactForRecord('token:/' + ['abc', 'def'].join('.'))).toBe('token:[REDACTED]');
+    for (const code of ['token = getToken()', 'const nextToken = lexer.next()', 'token = items[i]', 'const token = config.value',
+      'if (token === other) {}', 'secret = true; capture.block()', 'token = await resolver(key)', 'token = new Foo()', 'type GlobToken = { kind: string }', 'node_modules/pkg/token:/ok']) {
+      expect(redactForRecord(code)).toBe(code);
+      expect(plainField([...code])).toBe(code);
+    }
+  });
+  it('projects numeric secrets and array elements without changing unrelated types or token counts', () => {
+    const data = { id: 83_746_291, password: ['ax', ['by', 73, 83_746_291]], token: 95, flag: false, tokens: 321, maxTokens: 456, token_count: 9 };
+    const safe = { ...data, id: '‹secret:PIN›', password: [mask, [mask, mask, '‹secret:PIN›']], token: mask };
+    expect(redactJsonFields(data, part => redactForRecord(part, pin))).toEqual(safe);
+    expect(redactJsonFields([true, false, 42], part => part === 'true' ? mask : part)).toEqual([mask, false, 42]);
+    for (const indent of [0, 2]) check(JSON.stringify(data, null, indent), JSON.stringify(safe, null, indent), 0);
+  });
+});
+
+it('streams structured examples without losing the explanation or waiting for a document', () => {
+  const pkg = (n: number, indent = 2) => JSON.stringify({ name: 'demo', dependencies: Object.fromEntries(
+    Array.from({ length: n }, (_, i) => ['paket-' + i, '^' + i + '.0.0'])) }, null, indent);
+  const tail = '\nSonraki açıklama burada. '.repeat(250);
+  const examples = [pkg(200), pkg(800), pkg(900, 0), '```json\n' + pkg(200) + '\n```', 'const a = {\n  "a": 1, b: f()\n};',
+    '[\n {"a": None},\n]', 'headers = {\n "Accept": "x", # yorum\n}', '{"i":1,"ad":"satır"}\n'.repeat(300)];
+  for (const size of [1, 2, 3, 4, 5, 12, 64, 400]) {
+    const text = examples.join(tail) + tail;
+    let out = '', lag = 0;
+    const field = recordTextField(snapshotKnownSecrets([]), part => { out += part; });
+    for (let i = 0; i < text.length; i += size) {
+      field.push(text.slice(i, i + size));
+      lag = Math.max(lag, Math.min(text.length, i + size) - out.length);
+    }
+    field.finish();
+    expect(out === text, size + ': ' + out.length + '/' + text.length).toBe(true);
+    expect(lag).toBeLessThan(64);
+  }
+}, 30_000);
+
+it('resumes at the end of an oversized credential and keeps the next field', () => {
+  const value = ['fi', 'xture'].join('').repeat(900), after = '\nNext line of prose. '.repeat(320);
+  const block = 'password: |\n  ' + (value.slice(0, 10) + ' more\n  ').repeat(300);
+  const list = JSON.stringify({ password: [value + ' more', { ok: true }, 'two ' + value], ok: true });
+  for (const text of [block + after, list]) expect(plainField(text.match(/[^]{1,64}/gu)!)).toBe(redactForRecord(text));
+  for (const [left, right] of [['"password": "', '", "ok": true'], ['token=', '; echo done'], ["password: '", "' ok"]] as const) {
+    const text = left + value + right + after;
+    expect(plainField(text.match(/[^]{1,64}/gu)!)).toBe(left + '[REDACTED]' + right + after);
+  }
+});
+it('distinguishes type and prose from assigned credentials and private diagnostics', () => {
+  for (const line of ['token: Token', 'token: next.']) {
+    expect.soft(redactForRecord(line)).toBe(line);
+    expect.soft(plainField([...line])).toBe(line);
+  }
+  const line = 'const password = ' + ['my', 'secret', 'pass'].join('.');
+  expect.soft(redactForRecord(line)).toBe('const password = [REDACTED]');
+  expect.soft(plainField([...line])).toBe('const password = [REDACTED]');
+  expect.soft(redactForDiagnostic('Basic ' + btoa('no-pair'))).toBe('[REDACTED]');
+});
+it('covers decorated PEM inside and beyond the lookahead and resumes at prose', () => {
+  const begin = ['-----BEGIN', 'PRIVATE KEY-----'].join(' '), end = begin.replace('BEGIN', 'END');
+  const body = '\napp[12]: ' + btoa('sample'.repeat(8)), after = '\nNext line of output.';
+  for (const block of ['\nopaque line!' + body.repeat(140) + '\n' + end, body.repeat(260)]) {
+    const input = begin + block + after;
+    expect.soft(redactForRecord(input) === '[REDACTED]' + after).toBe(true);
+    expect.soft(plainField(input.match(/[^]{1,64}/gu)!) === '[REDACTED]' + after).toBe(true);
+  }
 });
