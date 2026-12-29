@@ -262,7 +262,7 @@ describe('active work strip on the real Workline', () => {
     await until(() => frame(h).includes('PLAN-RESULT'), 'result window');
     // A5 #11: the Run settles while its /do window is open: the window closes by itself (no Ctrl+O, Esc) and the completion line shows.
     h.set({ ...run(COMPLETED, { phase: 'accepted' }), revision: 3 });
-    await until(() => !frame(h).includes('PLAN-RESULT') && frame(h).includes(`Run r [${EN.jobs!.runStates['completed']}]`), 'the settled Run closes its /do window');
+    await until(() => !frame(h).includes('PLAN-RESULT') && frame(h).includes(`Run r · ${EN.jobs!.runStates['completed']}`), 'the settled Run closes its /do window');
     expect(frame(h)).toContain('WORK-STARTED'); // F7-2: the admitted line outlives its window
     await settle(200); expect(frame(h)).not.toContain(EN.live!.tasksTitle); // A5 #15: nothing live to follow, so no window opens by itself
     await until(() => frame(h).includes(`ORDER-TASK · r · order · ${EN.jobs!.runStates['completed']}`), 'completed row');

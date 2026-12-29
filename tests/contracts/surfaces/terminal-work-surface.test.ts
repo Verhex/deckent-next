@@ -11,7 +11,7 @@ import { WorklineApp, WorklinePaletteProvider, resolveWorklinePalette, type Work
   type WorkSurfaceLabels } from '#surfaces/core/terminal/index.js';
 import type { RunProposalResult, RunView, WorkerObservationReport } from '#engine/index.js';
 import { mcpPrincipalRef, type ApprovalRecord } from '#domain/index.js';
-import { ErrorRegistry } from '#platform/index.js';
+import { snapshotKnownSecrets, ErrorRegistry } from '#platform/index.js';
 import { startApprovedWork } from '#surfaces/core/run-planning/index.js';
 import { workSurfaceLabels } from '#surfaces/core/work-labels/index.js';
 import { WORKER_LINE_EN as EN } from '../support/worker-line-labels.js';
@@ -110,9 +110,9 @@ describe('work surface: live worker panel', () => {
     // Single-flight polls never run faster than the heartbeat: at most one per interval after the first. Intervals use the
     // monotonic clock: the WSL wall clock steps back by seconds (a -2877 ms interval was observed in a full verify).
     for (let index = 1; index < polls.length; index++) expect(polls[index]! - polls[index - 1]!).toBeGreaterThanOrEqual(55);
-    // Esc closes the window and stops the watch, leaving one summary line in the scrollback.
+    // Esc closes the window and stops the watch; the conversation gets no line about a window.
     view.stdin.write('\u001B');
-    await until(() => view.frame().includes('Background work window closed') && !view.frame().includes('LIVE-PANEL'), 'window closed when the watch stops');
+    await until(() => !view.frame().includes('LIVE-PANEL'), 'window closed when the watch stops'); await settle(40); expect(view.frame()).not.toContain('◆ deckent ·');
   });
 
   it('shows the live line in the /workers list window', async () => {
@@ -131,7 +131,7 @@ describe('work surface: /transcript', () => {
     } } });
     await view.type('/transcript\r'); await view.card('> Task 1', 'worker picker'); await view.type('\r');
     await view.card('RENDERED-TIMELINE', 'transcript window'); expect(view.frame()).toContain('T-HEADER 1 a1');
-    view.stdin.write('\u001B'); await view.card('◆ deckent', 'summary'); await settle(40);
+    view.stdin.write('\u001B'); await until(() => !view.frame().includes('RENDERED-TIMELINE'), 'transcript closed'); await settle(40);
     await view.type('/transcript\r'); await view.card('> Task 1', 'second picker'); view.stdin.write('\u001B[B'); await settle(30); await view.type('\r');
     await view.card('ERR:POLICY_DENIED', 'policy denial window'); view.stdin.write('\u001B');
     expect(asked).toEqual(['a1', 'a2']);
@@ -179,6 +179,23 @@ describe('work surface: approvals', () => {
     expect(view.frame().match(/recorded|kaydedildi/giu), view.frame()).toHaveLength(1);
   });
 
+  it.each([['en', 'Denied and recorded: job plan'], ['tr', 'Reddedildi ve kaydedildi: iş planı']] as const)('the line of a plan decision names the plan, never the first words of its card (%s)', async (locale, line) => {
+    const fake = approvals([{ ...approval('plan-1'), plan: true, summary: 'If you approve, a second job will start.' }]), real = workSurfaceLabels(locale);
+    const view = mount({ labels: { ...labels, work: { ...work, approvalDenied: real.approvalDenied, decidedPlan: real.decidedPlan } }, ledger: fake.ledger, pollMs: 60, approvalPollMs: 10_000, maxTrackedRuns: 4 });
+    await view.type('/approvals\r'); await view.card('> A-ITEM', 'picker'); await view.type('\r'); await until(() => view.frame().includes('second job'), 'card'); await settle(60); await view.type('n');
+    await until(() => fake.decisions.length > 0, 'denied'); await settle(60);
+    expect(view.frame()).toContain(line); expect(view.frame()).not.toContain('If you approve');
+  });
+
+  it('a known secret that crosses the cut of the decision line is hidden whole', async () => {
+    const secret = 'KNOWN-canary-7f3a91c2-long-value', known = snapshotKnownSecrets([{ name: 'DECIDED_TEST', value: secret }]);
+    const fake = approvals([{ ...approval('plan-1'), summary: `${'x'.repeat(60)} ${secret}` }]), real = workSurfaceLabels('en');
+    const view = mount({ labels: { ...labels, work: { ...work, approvalDenied: real.approvalDenied } }, knownSecrets: known, ledger: fake.ledger, pollMs: 60, approvalPollMs: 10_000, maxTrackedRuns: 4 });
+    await view.type('/approvals\r'); await view.card('> A-ITEM', 'picker'); await view.type('\r'); await until(() => view.frame().includes('xxxx'), 'card'); await settle(60); await view.type('n');
+    await until(() => view.frame().includes('Denied and recorded'), 'the line'); await settle(60);
+    expect(view.frame()).not.toContain('KNOWN-');
+  });
+
   // Owner 373: a plan card whose yes also grants a delivery permit offers "start, ask me at each delivery"; the permit is taken out before the yes.
   it.each([['lesser', 1, false], ['limits', 2, false], ['failed withdrawal', 1, true]] as const)('a plan card with a permit has three answers (%s)', async (kind, keys, fails) => {
     const fake = approvals([approval('plan-1')]), order: string[] = [], followed: string[] = [];
@@ -196,11 +213,11 @@ describe('work surface: approvals', () => {
   });
 
   it.each([
-    ['en', 'y', 'Approval 7a48a7f0 approved', 'Approval identity: '],
-    ['tr', 'n', '7a48a7f0 onayı reddedildi', 'Onay kimliği: '],
-  ] as const)('%s: the decision notice names the short approval id; the full id is only on its detail line (T2 integration)', async (locale, key, primary, detail) => {
+    ['en', 'y', 'Approved and recorded: summary 7a48a7f0'],
+    ['tr', 'n', 'Reddedildi ve kaydedildi: summary 7a48a7f0'],
+  ] as const)('%s: the decision notice is one plain line that names the work; the approval id stays in the card details and the record', async (locale, key, primary) => {
     const id = '7a48a7f0-1b2c-4d3e-8f90-a1b2c3d4e5f6';
-    const fake = approvals([approval(id)]);
+    const fake = approvals([approval(id, { summary: 'summary 7a48a7f0' })]);
     const view = mount({ labels: { ...labels, work: workSurfaceLabels(locale) }, ledger: fake.ledger, pollMs: 10_000 });
     await view.type('/approvals\r');
     await until(() => fake.lists() > 0 && view.frame().includes('> 1.'), 'picker');
@@ -213,7 +230,7 @@ describe('work surface: approvals', () => {
     const head = rows.findIndex(row => row.includes(primary));
     expect(rows[head]).not.toContain(id);
     expect(rows[head]).toContain('◆ deckent ·');
-    expect(view.frame()).not.toContain(`${detail}${id}`);
+    expect(view.frame()).not.toContain(id);
   });
 
   it('lists pending approvals and decides one card at a time: y approves, "a" never approves, Enter and Esc deny', async () => {
@@ -557,8 +574,8 @@ describe('work surface: approval card with standing scopes (G6)', () => {
     }) as never, ledger: port([]) as never });
     await settle(20); await view.type('go\r');
     await view.card(W.covers, 'covers line');
-    // Exact rows break at the cell limit and keep every character: the inner rows joined give the pattern back whole.
-    const inner = view.frame().split('\n').filter(row => row.startsWith('│ ')).map(row => row.slice(2, 2 + 220 - 4)).join('');
+    // Exact rows keep every character: a row that ends short stands for one space, so the inner rows joined give the pattern back whole.
+    const inner = view.frame().split('\n').filter(row => row.startsWith('│ ')).map(row => row.slice(2, 2 + 220 - 4)).map(row => row.trimEnd() === row ? row : `${row.trimEnd()} `).join('');
     expect(inner).toContain(`${W.covers} ${pattern} in this session`);
     await view.type('n');
   });

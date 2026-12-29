@@ -160,7 +160,7 @@ it('serializes a Run invalidation behind a live heartbeat snapshot and stops hea
     // Esc closes the tasks window and stops the watch. Closing the watch restarts the push subscription, which reads one full baseline (approvals stay observed); its timing depends on
     // the host. Once it has settled, no read follows for more than three heartbeat intervals: the heartbeat stopped with the watch.
     const atStop = read.mock.calls.length;
-    view.stdin.write(ESC); await until(() => view.stdout.text.includes('Background work window closed'), 'Esc closes the window and stops the watch');
+    view.stdin.write(ESC); await until(() => !view.stdout.frame.includes('Background work'), 'Esc closes the window and stops the watch');
     await until(() => read.mock.calls.slice(atStop).some(call => call[0].length === 3) && inFlight === 0, 'restarted subscription baseline settles');
     const stopped = read.mock.calls.length;
     await settle(350); expect(read).toHaveBeenCalledTimes(stopped);

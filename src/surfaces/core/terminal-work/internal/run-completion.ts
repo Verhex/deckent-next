@@ -59,14 +59,22 @@ export function runCompletionText(run: ObservedRun, labels: JobWindowLabels, den
   // Same words as the CLI/monitor: what an accepted verdict rests on (law 1). Only tasks whose accepted verdict has criteria qualify.
   const evaluators = run.tasks.filter(task => task.resultBrief?.evaluation.verdict === 'accepted').flatMap(task => task.taskBrief?.criteria.map(row => row.evaluator) ?? []);
   const details = run.tasks.some(task => !task.resultBrief);
-  return [fillTemplate(labels.completed, { run: shortId(run.runId), state: runStateText(run, labels), ...counts, rejected: details ? labels.unknown : counts.rejected }),
-    ...runExitLines(run, labels.locale), ...workerEnds(run, labels.locale),
-    ...(evaluators.length ? [fillTemplate(labels.acceptanceEvidence, { evidence: acceptanceEvidenceQualifier(evaluators, labels.locale) })] : []),
+  // One plain line: the work's title, how it ended and what its acceptance rests on. Its id and its other counts are in /runs and /run; the counts
+  // are said here only when they add something: several tasks, a task that was not accepted, or a verdict this person cannot read.
+  const title = details ? labels.runFallback : runTitle(run, labels), name = title === labels.runFallback ? fillTemplate(labels.unnamed, { run: shortId(run.runId) }) : title;
+  const told = details || run.tasks.length > 1 || counts.accepted < run.tasks.length ? (['accepted', 'rejected', 'failed', 'cancelled'] as const)
+    .flatMap(part => part === 'rejected' && details ? [fillTemplate(labels.countParts[part], { count: labels.unknown })] : counts[part] > 0 ? [fillTemplate(labels.countParts[part], { count: counts[part] })] : []) : [];
+  const parts = (['none', 'patch', 'awaiting', 'unknown'] as const).filter(part => counts[part] > 0);
+  const head = [name, runStateText(run, labels), ...(told.length ? [told.join(', ')] : []),
+    ...(evaluators.length ? [fillTemplate(labels.acceptanceEvidence, { evidence: acceptanceEvidenceQualifier(evaluators, labels.locale) })] : [])].join(' · ');
+  const rest = [...runExitLines(run, labels.locale), ...workerEnds(run, labels.locale),
     // A5 #14: a worker call this terminal denied is named on the completed Run too (it never ran; the worker's claims about it are unverified).
     ...denied.map(row => t('terminal.jobs.parkedDenied', { tool: row.tool, approval: shortId(row.approvalId) }, labels.locale)),
-    // F-W6: only the counts that are not zero (a long all-counts line wrapped as "unknown\n 0").
-    ...(counts.patch + counts.awaiting > 0 ? [fillTemplate(labels.deliveryCounts, { parts: (['none', 'patch', 'awaiting', 'unknown'] as const).filter(part => counts[part] > 0).map(part => fillTemplate(labels.deliveryParts[part], { count: counts[part] })).join(', ') })] : counts.unknown > 0 ? [fillTemplate(labels.deliveryUnknown, { unknown: counts.unknown, run: shortId(run.runId) })] : []),
-    ...(counts.patch + counts.awaiting > 0 ? [fillTemplate(permit && counts.patch === 0 && labels.deliveryPermit ? labels.deliveryPermit : cards && counts.patch === 0 ? labels.deliveryCard : labels.deliveryNext, { run: shortId(run.runId) })] : [])].join('\n');
+    // F-W6: only the counts that are not zero; a lone awaiting delivery is said by the next line alone.
+    ...(counts.patch > 0 || counts.awaiting > 0 && parts.length > 1 ? [fillTemplate(labels.deliveryCounts, { parts: parts.map(part => fillTemplate(labels.deliveryParts[part], { count: counts[part] })).join(', ') }).concat('.')] : counts.unknown > 0 ? [fillTemplate(labels.deliveryUnknown, { unknown: counts.unknown, run: shortId(run.runId) })] : []),
+    ...(counts.patch + counts.awaiting > 0 ? [fillTemplate(permit && counts.patch === 0 && labels.deliveryPermit ? labels.deliveryPermit : cards && counts.patch === 0 ? labels.deliveryCard : labels.deliveryNext, { run: shortId(run.runId) })] : [])];
+  // The conversation folds the rows into one paragraph, so the first one ends as a sentence when more follow.
+  return rest.length ? [`${head}.`, ...rest].join('\n') : head;
 }
 
 /** A Run this session admitted, as last observed (active work strip); `sinceMs` is when this session registered it. */

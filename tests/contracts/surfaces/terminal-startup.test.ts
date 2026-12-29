@@ -205,7 +205,7 @@ it('keeps one startup mark and help region through width and height changes on t
       expect((await replay()).split('RESIZE-CARD')).toHaveLength(2);
       stdin.write('n'); await until(() => stdout.text.includes('STREAM-DONE'), 'stream finished'); await settle(80);
       const final = await replay(); expect(final).toContain('BUSY-DRAFT-KEPT|'); expect(final).toContain('STREAM-DONE');
-      expect(final).not.toContain('RESIZE-CARD'); expect(decisions).toEqual(['deny']);
+      expect(final).not.toContain('Approval needed'); expect(decisions).toEqual(['deny']);
       expect(stdout.text.split('\u001b[?1049h')).toHaveLength(2);
       // Real editor and /setup callers must bracket the whole Ink suspension, including its async resume.
       for (const kind of ['editor', 'setup'] as const) {
