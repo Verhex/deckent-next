@@ -1,6 +1,7 @@
 // P5b: all process/public entries belong to ONE split graph, including extensions, so registration and consumption share module state.
 import { readFileSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
+import { publishedEntry } from './build-cli.mjs';
 import { transform } from 'esbuild';
 import { normalizeZodImports } from './dist-zod.mjs';
 
@@ -19,7 +20,7 @@ export function ownModulePlugin(dist) {
   return { name: 'deckent-own-source-urls', setup(builder) {
     builder.onLoad({ filter: /\.js$/ }, async args => {
       if (!args.path.startsWith(dist + sep)) return undefined;
-      const original = readFileSync(args.path, 'utf8'), code = normalizeZodImports(original);
+      const original = readFileSync(args.path, 'utf8'), code = normalizeZodImports(args.path === join(dist, 'composition/core/cli/internal/entry.js') ? publishedEntry(original) : original);
       if (!code.includes('import.meta')) return code === original ? undefined : { contents: code, loader: 'js', resolveDir: dirname(args.path) };
       const source = relative(dist, args.path).replaceAll('\\', '/');
       const url = JSON.stringify(ORIGINAL_URL + source);
