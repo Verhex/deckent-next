@@ -56,7 +56,7 @@ for (const locale of ['en', 'tr'] as const) describe(`global monitor states ${lo
   });
   it('PRE-34: a worker of a replaced attempt is not "checking" once its task accepted the next attempt', () => {
     const seed = fullSnapshot.installs[0]!.runs[0]!, task = seed.tasks[0]!;
-    const run = { ...seed, runId: 'retried', state: 'accepted' as const, blocker: null,
+    const run = { ...seed, deliveryOutlook: 'none' as const, runId: 'retried', state: 'accepted' as const, blocker: null,
       tasks: [{ ...task, phase: 'accepted', evaluation: { verdict: 'accepted' as const, observedAtMs: null }, lastAttempt: { ...task.lastAttempt!, attemptId: 'gen-2', generation: 2 } }] };
     const old: MonitorWorker = { taskId: task.taskId, identity: { scopeId: seed.scopeId, runId: 'retried', taskId: task.taskId, attemptId: 'gen-1', layoutRevision: 'l', generation: 1 },
       authority: 'next-ledger', provider: 'codex', workspace: null, process: 'exited', handle: null, terminal: { handle: 'h', exitCode: 0, interrupted: false },

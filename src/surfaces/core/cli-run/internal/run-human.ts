@@ -1,3 +1,4 @@
+import { runResultText } from '#surfaces/core/run-result/index.js';
 import { isDamagedRun, restartWaitText } from '#surfaces/core/recovery-text/index.js';
 import { ErrorRegistry, HOST_LIMITS_REGISTRY, isCodedError, getConfigKnownSecrets, loadConfig, type KnownSecretSnapshot, mapBounded, shellWord, t, type ConfigLoadOptions, type Locale } from '#platform/index.js';
 import { askCliCard, displayId, listRunIds, matchIdPrefix, orderPendingFirst, requireIdPrefix, resolveCommandScope, scopeLister, scopeNotice, untitledWorkName,
@@ -35,11 +36,13 @@ export function runTitle(run: RunView, locale: Locale): string {
 }
 
 /** The Run state in the `/runs` window's words (one catalog: `terminal.jobs.state.*`), with the park reason when parked. */
-export function runStateWord(run: RunView, locale: Locale): string {
+export function runStateWord(run: RunView, locale: Locale, short = false): string {
   const states: Readonly<Record<'running' | 'parked' | 'completed' | 'incomplete' | 'failed' | 'cancelled', () => string>> = {
     running: () => t('terminal.jobs.state.running', {}, locale), parked: () => t('terminal.jobs.state.parked', {}, locale),
     completed: () => t('terminal.jobs.state.completed', {}, locale), incomplete: () => t('terminal.jobs.state.incomplete', {}, locale),
     failed: () => t('terminal.jobs.state.failed', {}, locale), cancelled: () => t('terminal.jobs.state.cancelled', {}, locale) };
+  const result = runResultText(run, locale, short ? 'short' : true);
+  if (result) return result;
   const key = runStatusKey(run);
   if (key === 'outcome-unknown') return t('terminal.jobs.state.outcome-unknown', {}, locale);
   if (key === 'pool-held') return t('terminal.jobs.state.pool-held', { pool: heldPoolId(run) ?? '' }, locale); // BeUser DR3-02: one status mapping

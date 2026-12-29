@@ -9,12 +9,12 @@ import { workerTreeExclusionSchema, type WorkerTreeExclusionRecord } from '#engi
 const { phase, unreconciledExitDeadline, notAcceptedReason, skippedReason, decision, acceptedEvidence, acceptedCause } = taskProgressSchema.unwrap().shape;
 /** Public query contract. Storage schema changes must be mapped here, never spread into the API. */
 export const runViewSchema = z.strictObject({
+  deliveryStatus: z.enum(['none', 'awaiting-delivery', 'patch-not-prepared', 'delivered', 'partial', 'unknown', 'set-aside', 'rolled-back', 'not-visible', 'reference-only']).optional(),
   targetQueue: z.strictObject({ records: z.array(targetQueueViewSchema), truncated: z.boolean() }).optional(),
   costReport: workCostReportSchema.optional(), authority: authorityAdmissionSchema.optional(), proposal: runProposalBindingSchema.optional(),
   schemaVersion: z.literal(3), runId: identitySchema, scopeId: identitySchema, layoutRevision: identitySchema, registryRevision: identitySchema, pool: runPoolObservationSchema.optional(),
   /** PARALLEL-S3 (additive): DAG summary from the same domain projection the monitor uses; always set by `projectRunView`. */
-  graphSummary: taskGraphSummarySchema.optional(),
-  branch: branchDecisionSchema.unwrap().omit({ sourceGraph: true }).optional(),
+  graphSummary: taskGraphSummarySchema.optional(), branch: branchDecisionSchema.unwrap().omit({ sourceGraph: true }).optional(),
   criteria: z.array(z.strictObject({ id: identitySchema, version: counterSchema.positive(), description: z.string(), evaluator: z.strictObject({ id: identitySchema, version: counterSchema.positive() }).readonly(), fingerprint: z.string().regex(/^[a-f0-9]{64}$/) }).readonly()).readonly(),
   exitEvidenceWaits: z.array(z.strictObject({ taskId: identitySchema, attemptId: identitySchema, since: counterSchema, deadline: counterSchema }).readonly()).readonly().optional(),
   channelWaits: z.array(taskQuotaHoldSchema).readonly().optional(),

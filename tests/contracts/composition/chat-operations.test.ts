@@ -120,13 +120,13 @@ describe.skipIf(process.platform !== 'linux')('the deckent tool over real record
   it('names the job that awaits delivery, the running worker and the spending, and nothing the worker wrote', async () => {
     const f = await dayOne(); await recordJob(f, READY, 'Add the edge tests', 'ready'); await recordJob(f, LIVE, 'Fix the report', 'running'); recordSpending(f);
     expect(await json(f, 'deliveries.list')).toEqual({ operation: 'deliveries.list', total: 1, deliveries: [{ run: '5a5a5a5a', title: expect.stringContaining('Add the edge tests'), state: 'awaiting-delivery', by: 'human' }] });
-    expect(await json(f, 'runs.list')).toMatchObject({ total: 2, runs: expect.arrayContaining([expect.objectContaining({ run: '5a5a5a5a', delivery: 'awaiting-delivery' })]) });
+    expect(await json(f, 'runs.list')).toMatchObject({ total: 2, runs: expect.arrayContaining([expect.objectContaining({ run: '5a5a5a5a', delivery: 'awaiting-delivery', deliveryStatus: 'awaiting-delivery' })]) });
     expect(await json(f, 'workers.list')).toEqual({ operation: 'workers.list', total: 1, workers: [{ run: '6b6b6b6b', task: 't', process: 'running' }] });
     worker.state = 'unknown'; // a worker nobody can confirm is never counted as running
     expect(await json(f, 'workers.list')).toEqual({ operation: 'workers.list', total: 0, workers: [], unconfirmed: 1 });
     expect(await json(f, 'spending.show')).toMatchObject({ budget: 'set', amounts: expect.arrayContaining([{ name: 'limit', amount: expect.stringContaining('10') }, { name: 'settled', amount: expect.stringMatching(/2[.,]50/u) }]) });
     const shown = await ask(f, 'runs.show', { run: '5a5a5a5a' });
-    expect(JSON.parse(shown.text)).toMatchObject({ run: '5a5a5a5a', delivery: 'awaiting-delivery', tasks: [{ phase: 'accepted' }] }); expect(shown.text).not.toContain('WORKER_');
+    expect(JSON.parse(shown.text)).toMatchObject({ run: '5a5a5a5a', delivery: 'awaiting-delivery', deliveryStatus: 'awaiting-delivery', tasks: [{ phase: 'accepted' }] }); expect(shown.text).not.toContain('WORKER_');
   }, 60_000);
 
   it('a job the AI actor may not inspect is in no answer, and an output rule against it is told as "cannot see", never as an empty list', async () => {
@@ -203,7 +203,7 @@ describe.skipIf(process.platform !== 'linux')('the deckent tool over real record
       };
       const jobs = right !== 'no-inspect', rowsOfAttempt = right === 'allowed' || right === 'not-granted';
       const list = await seen('runs.list', { state: 'all' }); expect(list.rows).toHaveLength(jobs ? 3 : 0);
-      if (jobs) { expect(list.job).toEqual(expect.arrayContaining(['run', 'state', 'tasks', 'title'])); expect(list.rows.find(row => row['run'] === shortId(READY))).toMatchObject({ delivery: right === 'closed' ? 'not-visible' : 'awaiting-delivery' }); }
+      if (jobs) { expect(list.job).toEqual(expect.arrayContaining(['run', 'state', 'tasks', 'title'])); expect(list.rows.find(row => row['run'] === shortId(READY))).toMatchObject({ deliveryStatus: right === 'closed' ? 'not-visible' : 'awaiting-delivery', delivery: right === 'closed' ? 'not-visible' : 'awaiting-delivery' }); }
       const shown = await seen('runs.show', { run: READY }, { run: FAILED }); expect(shown.job).toEqual(jobs ? ['model', 'phase', 'title'] : []);
       const workers = await seen('workers.list'); expect(workers.rows).toEqual(rowsOfAttempt ? [{ run: shortId(LIVE), task: 't', process: 'running' }] : []);
       const cards = await seen('approvals.list'); expect(cards.job).toEqual(rowsOfAttempt ? ['about', 'approval', 'minutesLeft', 'run'] : []);

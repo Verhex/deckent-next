@@ -1,6 +1,7 @@
 import { t, type Locale } from '#platform/index.js';
-import { projectHumanState, type HumanState, type HumanStateCode, type HumanNextAction, type MonitorRun, type MonitorSnapshot } from '#engine/index.js';
+import { monitorDeliveryStatus, projectHumanState, type HumanState, type HumanStateCode, type HumanNextAction, type MonitorRun } from '#engine/index.js';
 import { blockerDetailText, blockerLabel, clockText } from './labels.js';
+import { deliveryNext, deliveryWord } from '#surfaces/core/run-result/index.js';
 import { span, type MonitorLine, type MonitorRole, type MonitorSpan } from '#surfaces/core/monitor-view/index.js';
 
 export function globalStateLabel(state: HumanStateCode, locale: Locale): string {
@@ -19,19 +20,17 @@ function actionLabel(action: HumanNextAction, locale: Locale): string {
 }
 /** All five held fields remain visible; absent times say unknown, never "no expiry". */
 export function globalStateLines(value: HumanState, locale: Locale): MonitorLine[] {
-  if (value.state !== 'held') return [];
+  if (value.state !== 'held' || value.deliveryStatus) return [];
   const time = (at: number | null) => at === null ? t('monitor.time.unknown', {}, locale) : clockText(at);
   return [[span(t('monitor.global.hold', { waitingOn: waitLabel(value.waitingOn, locale), reason: `${blockerLabel(value.reason, locale)}${value.detail ? ` (${blockerDetailText(value.detail, locale)})` : ''}`,
     since: time(value.since), deadline: time(value.deadline), nextAction: actionLabel(value.nextAction, locale) }, locale), 'warning')]];
 }
-/** A held row shows who even when its detail drawer is closed. */
-export const globalRunCell = (run: MonitorRun, locale: Locale): MonitorSpan => {
-  const value = projectHumanState({ kind: 'run', value: run });
-  return span(value.state === 'held' ? t('monitor.global.heldBy', { state: globalStateLabel(value.state, locale), waitingOn: waitLabel(value.waitingOn, locale) }, locale)
-    : globalStateLabel(value.state, locale), ROLES[value.state]);
-};
-export function globalSummary(snapshot: Pick<MonitorSnapshot, 'installs'>, locale: Locale): string {
-  const counts: Record<HumanStateCode, number> = { queued: 0, running: 0, checking: 0, held: 0, done: 0, stopped: 0 };
-  for (const install of snapshot.installs) for (const run of install.runs) counts[projectHumanState({ kind: 'run', value: run }).state]++;
-  return t('monitor.global.counts', counts, locale);
+export function deliveryContext(run: MonitorRun, locale: Locale): MonitorLine[] {
+  const status = monitorDeliveryStatus(run);
+  const hint = status && deliveryNext(status, locale, run);
+  return hint ? [[span(hint, 'warning')]] : [];
+}
+export function globalRunCell(run: MonitorRun, locale: Locale): MonitorSpan {
+  const value = projectHumanState({ kind: 'run', value: run }), status = monitorDeliveryStatus(run);
+  return status ? span(deliveryWord(status, locale), ROLES[value.state]) : globalStateCell(value, locale);
 }

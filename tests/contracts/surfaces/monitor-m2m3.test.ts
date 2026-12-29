@@ -36,6 +36,7 @@ describe('M2 delivery outlook of an accepted Run', () => {
       expect(text).toContain(waiting);
       expect(text).toContain(delivered);
       expect(text).toContain('123abcd');
+      expect(text).toContain('/deliver');
       expect(detail(snapshotWith({ ...run, deliverySetAside: true }), locale)).not.toContain(waiting);
     }
   });

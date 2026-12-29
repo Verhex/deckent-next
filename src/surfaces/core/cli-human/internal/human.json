@@ -2,6 +2,9 @@
   "table": {
     "cellMax": 256
   },
+  "verificationSummary": {
+    "textMax": 240
+  },
   "shortId": {
     "minPrefix": 4,
     "display": 8,

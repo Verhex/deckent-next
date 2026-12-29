@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { createRun, type RunSnapshot } from '#domain/index.js';
+import { type RunSnapshot } from '#domain/index.js';
 import { dispatchTerminalSchema, extractFailedTests, projectMonitorRun, projectRunWithDismissals, resultBriefSchema, projectResultBrief, type MonitorLedgerAttempt, type MonitorRunEvidence } from '#engine/index.js';
-import { fixtureExecution } from '../support/execution-registry.js';
+import { accepted, done, evidence, identity } from '../support/accepted-run.js';
 
 /** M2/M3 producer side: the pure failed-test extractor, the close reason / turns / delivery outlook derivation. */
 const line = (value: unknown) => `verify-failed-test: ${JSON.stringify(value)}`;
@@ -27,22 +27,6 @@ describe('extractFailedTests (M3)', () => {
   });
 });
 
-const identity = (taskId: string) => ({ runId: 'r', taskId, attemptId: 'a-' + taskId, scopeId: 's', layoutRevision: 'l', generation: 1 });
-const input = { schemaVersion: 1 as const, task: 'work', acceptance: 'ok', scope: { paths: ['a.txt'] }, model: { channelId: 'c', modelId: 'm', auxiliaryModelIds: [] } };
-function accepted(tasks: readonly { id: string; work: boolean }[]): RunSnapshot {
-  const plain = { schemaVersion: 2 as const, revision: 1, tasks: tasks.map(task => ({ id: task.id, kind: 'coding', dependencies: [], acceptanceCriteria: ['ok'] })),
-    criterionDefinitions: [{ id: 'ok', version: 1, description: 'ok', evaluator: { id: 'process-exit', version: 1 }, parameters: {} }] };
-  const created = createRun({ runId: 'r', scopeId: 's', layoutRevision: 'l' }, plain, 0, fixtureExecution(plain));
-  // Work input is attached after admission, like the existing H1 fixture (the registry would demand a work-input template at creation).
-  const base = { ...created, graph: { ...created.graph, schemaVersion: 3 as const, tasks: created.graph.tasks.map(task => tasks.find(value => value.id === task.id)!.work ? { ...task, workInput: input } : task) } };
-  return { ...base, state: { kind: 'terminal', outcome: 'completed', reason: 'completed' }, bindings: tasks.map(task => ({ identity: identity(task.id), observedRevision: 3, observedKind: 'exited' as const })),
-    progress: tasks.map(task => ({ taskId: task.id, phase: 'accepted' as const, unresolvedEffects: false, eligibility: { kind: 'immediate' as const } })) } as unknown as RunSnapshot;
-}
-const done = (taskId: string, over: Partial<MonitorLedgerAttempt> = {}, dispatch: Partial<NonNullable<MonitorLedgerAttempt['dispatch']>> = {}): MonitorLedgerAttempt => ({ attemptId: 'a-' + taskId, generation: 1, observedKind: 'exited',
-  observedRevision: 3, evaluationObserved: true, reservedAtMs: 100, sealedAtMs: 900, dispatch: { launch: 'granted', grantedAtMs: 200, outputRecorded: true,
-    terminal: { exitCode: 0, signal: null, interrupted: false }, ...dispatch }, ...over });
-const evidence = (run: RunSnapshot, attempts: MonitorLedgerAttempt[], delivery?: MonitorRunEvidence['run']['delivery']): MonitorRunEvidence => ({
-  run: { snapshot: run, poolId: 'p', admitted: true, createdAtMs: 50, attempts, ...(delivery !== undefined ? { delivery } : {}) }, approvals: [], pool: null, workers: new Map(), observedAt: 1_000_000 });
 const project = (value: MonitorRunEvidence) => projectMonitorRun(value);
 
 describe('delivery outlook of an accepted Run (M2)', () => {
@@ -65,8 +49,9 @@ describe('delivery outlook of an accepted Run (M2)', () => {
     expect([one.setAside('w'), one.setAside('x'), one.unread, one.projected.deliveryOutlook]).toEqual([true, false, undefined, 'awaiting-delivery']);
     const failed = await projectRunWithDismissals(e, async () => { throw Object.assign(new Error('x'), { code: 'INTEGRITY_KEY_UNSAFE' }); });
     expect([failed.setAside('w'), failed.unread]).toEqual([false, 'INTEGRITY_KEY_UNSAFE']);
-    const none = await projectRunWithDismissals(evidence(run, [done('w', {}, { patchRecorded: false }), done('x', {}, { patchRecorded: true })]), async () => new Set(['x']));
-    expect(none.setAside('x')).toBe(false); // only an awaiting Run's task is set aside
+    const mixed = await projectRunWithDismissals(evidence(run, [done('w', {}, { patchRecorded: false }), done('x', {}, { patchRecorded: true })]), async () => new Set(['x']));
+    expect(mixed.setAside('x')).toBe(true);
+    expect(mixed.projected).toMatchObject({ deliveryStatus: 'patch-not-prepared', deliveryPending: false });
   });
   it('BeUser M-33 wire compatibility: a set-aside brief keeps a deliveryOutlook value an older reader knows, and an older brief still parses', () => {
     const OLDER_OUTLOOKS = ['none', 'patch-not-prepared', 'awaiting-delivery']; // the v1 values before M-33
@@ -83,6 +68,19 @@ describe('delivery outlook of an accepted Run (M2)', () => {
     expect(project(evidence(accepted([{ id: 'w', work: true }]), [done('w')])).deliveryOutlook).toBeUndefined();
     const failed = { ...accepted([{ id: 'w', work: true }]), state: { kind: 'terminal', outcome: 'failed', reason: 'completed' }, progress: [{ taskId: 'w', phase: 'failed', unresolvedEffects: false, eligibility: { kind: 'immediate' } }] } as unknown as RunSnapshot;
     expect(project(evidence(failed, [done('w', {}, { patchRecorded: false })])).deliveryOutlook).toBeUndefined();
+  });
+  it('counts only the current attempt and distinguishes integration, adoption and hidden evidence', () => {
+    const run = accepted([{ id: 'w', work: true }]), source = evidence(run, [done('w', {}, { patchRecorded: true })]);
+    const read = (state: 'integrated' | 'adopted', generation = 1, deliveryOutputPermitted = true) => {
+      const receipt = { state, commit: null };
+      return project({ ...source, run: { ...source.run, deliveryOutputPermitted, delivery: receipt,
+        deliveryReceipts: [{ identity: { ...identity('w'), generation }, receipt }] } });
+    };
+    expect(read('adopted', 2)).toMatchObject({ deliveryStatus: 'awaiting-delivery', delivery: { state: 'adopted' } });
+    expect(read('integrated').deliveryStatus).toBe('awaiting-delivery');
+    expect(read('adopted').deliveryStatus).toBe('delivered');
+    expect(read('adopted', 1, false).deliveryStatus).toBe('not-visible');
+    expect(project(evidence(run, [done('w')])).deliveryStatus).toBe('unknown');
   });
   it('the shared result brief carries the outlook and failed tests and stays strict', () => {
     const brief = projectResultBrief('a', { verdict: 'accepted' }, null, null, { deliveryOutlook: 'patch-not-prepared', failedTests: { count: 2, names: ['t\u001b[31m > x'], truncated: false } });

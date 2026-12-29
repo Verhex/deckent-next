@@ -76,7 +76,7 @@ Expired approvals: 1 (history; no decision available).
   │ run-broken-quiet             │ Stopped            │ —                      │
   │ run-dog-1                    │ Running            │ worker running         │
   │ run-not-admitted             │ On hold (system)   │ not admitted yet       │
-  │ run-done                     │ Done               │ —                      │
+  │ run-done                     │ Delivered          │ —                      │
   │ run-cancellation-pending     │ On hold (system)   │ cancellation pending   │
   │ run-unresolved-effect        │ On hold (system)   │ effect outcome uncert… │
   │ run-evaluation-unknown       │ On hold (system)   │ evaluation result unk… │

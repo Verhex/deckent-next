@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path';
 import { PassThrough, Readable, Writable } from 'node:stream';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AttemptStoreError, RUNTIME_SERVICE_HEARTBEAT_MS } from '#engine/index.js';
+import { emptySnapshot, fullSnapshot } from '../../fixtures/monitor/snapshots.js';
 import { main } from '../../../src/surfaces/index.js';
 import { runtimeBuildSkew } from '#surfaces/core/cli/index.js';
 import { clearConfigCache, resolveGlobalConfigPaths, t } from '#platform/index.js';
@@ -83,12 +84,19 @@ describe('deckent terminal CLI', () => {
   it('keeps slash input local in line mode: /status answers locally, unknown commands never reach the model, piped mode starts no service', async () => {
     const f = await fixture(); const out = sink(); const sent: string[] = []; let ensured = 0;
     const code = await main(['terminal', 'session', '--scope', 's', '--lang', 'en'], { root: f.project, env: f.env, stdout: out.output, stderr: out.output,
+      async inspectMonitor(_root, _options, query) {
+        expect(query).toEqual({ schemaVersion: 1, install: 'current' });
+        const run = { ...fullSnapshot.installs[0]!.runs[0]!, scopeId: 's', state: 'accepted' as const, deliveryStatus: 'awaiting-delivery' as const };
+        return { ...emptySnapshot, installs: [{ ...emptySnapshot.installs[0]!, scopeIds: ['s', 'other'], runs: [run, { ...run, scopeId: 'other' }] }] };
+      },
       stdin: Object.assign(Readable.from(['/status\n', '/help\n', '/nope\n', 'hi\n', '/exit\n']), { isTTY: false }), initialize() {},
       async describeTerminalChatPlan() { return plan; }, async ensureRuntimeService() { ensured++; throw new Error('unreachable'); },
       async completeTerminalChat(_root: string, input: { messages: ReadonlyArray<{ content: string }> }) { sent.push(input.messages.at(-1)!.content); return 'ok'; } });
     expect(code).toBe(2);
     expect(sent).toEqual(['hi']);
     expect(out.text()).toContain('Chat model:');
+    expect(out.text()).toContain('1 on hold · 0 done');
+    expect(out.text()).toContain('1 Delivery pending · Your decision · /deliver');
     // BeUser KER-09: /help answers the line-mode commands; an unknown one points to it.
     expect(out.text()).toContain('Line mode commands: /status'); expect(out.text()).toContain('Unknown command in line mode: /nope. /help lists');
     expect(out.text()).toContain('Exit status: 0 completed, 1 refused, cancelled or unfinished turn, 2 unsupported command. The highest status applies to the session.');

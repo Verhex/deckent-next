@@ -32,6 +32,21 @@ fn project(run: &Value, scope: &str, id: &str) -> Option<Value> {
     } else {
         None
     };
+    let delivery_status = run["deliveryStatus"].as_str().filter(|s| {
+        matches!(
+            *s,
+            "none"
+                | "awaiting-delivery"
+                | "patch-not-prepared"
+                | "delivered"
+                | "partial"
+                | "unknown"
+                | "set-aside"
+                | "rolled-back"
+                | "not-visible"
+                | "reference-only"
+        )
+    });
     let tasks=run["tasks"].as_array()?.iter().map(|task|{
         let phase=match task["phase"].as_str()? {
             v @ ("pending"|"active"|"evaluating"|"accepted"|"failed"|"cancelled"|"reconciling"|"skipped"|"awaiting-decision")=>v,
@@ -56,7 +71,7 @@ fn project(run: &Value, scope: &str, id: &str) -> Option<Value> {
             "delivery":delivery,"receipt":receipt,"claimedFiles":claimed}))
     }).collect::<Option<Vec<_>>>()?;
     Some(
-        json!({"id":id,"phase":phase,"revision":count(&run["revision"])?,"tasks":tasks,
+        json!({"id":id,"phase":phase,"revision":count(&run["revision"])?,"tasks":tasks,"deliveryStatus":delivery_status,
         "commands":operation::commands(run)?,"cancelling":run["cancellationRequested"].as_bool()?,"reason":state["reason"].as_str(),"failureCode":failure}),
     )
 }
@@ -387,6 +402,13 @@ fn check_run_projection() {
     assert!(ServiceError::Transport.uncertain() && ServiceError::InvalidAnswer.uncertain() && ServiceError::ResponseLimit.uncertain());
     assert!(!ServiceError::Absent.uncertain() && !ServiceError::ProjectChanged.uncertain() && !ServiceError::VersionMismatch.uncertain());
     // D8 F7: the delivery outlook is a closed set; a set-aside wait reads as set aside; only a reported claim lists files.
+    done["deliveryStatus"] = json!("partial");
+    assert_eq!(
+        project(&done, "s", "r").unwrap()["deliveryStatus"],
+        "partial"
+    );
+    done["deliveryStatus"] = json!("private");
+    assert!(project(&done, "s", "r").unwrap()["deliveryStatus"].is_null());
     done["tasks"][0]["resultBrief"] = json!({"deliveryOutlook":"awaiting-delivery","report":{"status":"reported","report":{"changedFiles":["notes.txt",7]}}});
     done["tasks"][1]["resultBrief"] = json!({"deliveryOutlook":"awaiting-delivery","setAside":true,"report":{"status":"unavailable","reason":"missing"}});
     let view = project(&done, "s", "r").unwrap();

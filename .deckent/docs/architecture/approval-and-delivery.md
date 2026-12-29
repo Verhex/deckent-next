@@ -502,7 +502,10 @@ canonical profile encoding v1. For a native coding template the installation mus
 without a model for policy assignment, or specify the exact channel, model and auxiliary models.
 
 On a person's terminal, `deckent coding template --approve-verification` shows the scope, registered profile reference,
-verification requirement and complete proposed input. The administrator can decline at any time. Approval takes
+verification requirement and complete proposed input. Five plain rows come first, read from that exact text by
+`verificationSummary`: where it is saved, the task, the acceptance, the files the worker may change and when it passes.
+Any field these rows do not use is named with its value, and the whole text follows under Details; the answer binds that
+text alone. The administrator can decline at any time. Approval takes
 an explicit **y** with the last row in view. PageUp/PageDown scroll an overflowing proposal. The command accepts no
 task text, model or overrides. The default check asks for evidence without file changes and uses the registered work
 class. With one native template and no verification requirement, the card also proposes optional verification with

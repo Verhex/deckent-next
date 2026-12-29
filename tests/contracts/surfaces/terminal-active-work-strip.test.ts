@@ -36,7 +36,7 @@ describe('active work items (pure projection)', () => {
         runs: [{ run: run(COMPLETED, { phase: 'accepted', title: 'DONE' }, 'a'), sinceMs: 1 }, { run: run(RUNNING, { phase: 'evaluating', title: 'EVAL' }, 'b'), sinceMs: 2 },
           { run: run(NEEDS, { phase: 'pending', title: 'ASK' }, 'c'), sinceMs: 3 }] });
       expect(items.map(item => item.title)).toEqual([`/do process order`, 'ASK', 'EVAL', 'DONE']);
-      expect(items.map(item => item.state)).toEqual([labels.activeWork!.waiting.replace('{remaining}', labels.workerLine.durationMinutes.replace('{n}', '1')), labels.activeWork!.needsYou, labels.activeWork!.evaluating, labels.jobs!.runStates['completed']]);
+      expect(items.map(item => item.state)).toEqual([labels.activeWork!.waiting.replace('{remaining}', labels.workerLine.durationMinutes.replace('{n}', '1')), labels.activeWork!.needsYou, labels.activeWork!.evaluating, labels === EN ? 'Outcome unknown · Details · /runs' : 'Sonuç belirsiz · Ayrıntı · /runs']);
       const interrupted = activeWorkItems({ labels: labels.activeWork!, jobs: labels.jobs!, duration: labels.workerLine, nowMs: 100_000,
         active: null, runs: [], deliveries: [{ key: 'local', title: 'here', sinceMs: 1, unknown: 'held' }, { key: 'other', title: 'restart', sinceMs: 2, unknown: 'recovery' }] });
       expect(interrupted.map(item => item.state)).toEqual(labels === EN ? ['command held', 'delivery outcome unknown'] : ['komut tutuluyor', 'teslim sonucu belirsiz']);
@@ -244,10 +244,10 @@ describe('active work strip on the real Workline', () => {
     h.set({ ...run(NEEDS, { phase: 'pending' }), revision: 2 });
     await until(() => frame(h).includes(`ORDER-TASK · r · order · ${EN.activeWork!.needsYou}`), 'needs-you row');
     h.set({ ...run(COMPLETED, { phase: 'accepted' }), revision: 3 });
-    await until(() => frame(h).includes(`ORDER-TASK · r · order · ${EN.jobs!.runStates['completed']}`), 'completed row');
+    await until(() => frame(h).includes(`ORDER-TASK · r · order · Outcome unknown · Details · /runs`), 'completed row');
     await press(h, 'draft stays');
     await press(h, CTRL_T); await press(h, '\r');
-    await until(() => frame(h).includes(`[${EN.jobs!.runStates['completed']}] · r`), 'run detail window (the /run read model)');
+    await until(() => frame(h).includes(`[Outcome unknown · Details · /runs] · r`), 'run detail window (the /run read model)');
     expect(frame(h)).toContain('WINDOW-FOCUS');
     await press(h, ESC, 100);
     expect(frame(h)).not.toContain('Active work'); // the finished Run left the strip once the person opened it
@@ -262,13 +262,13 @@ describe('active work strip on the real Workline', () => {
     await until(() => frame(h).includes('PLAN-RESULT'), 'result window');
     // A5 #11: the Run settles while its /do window is open: the window closes by itself (no Ctrl+O, Esc) and the completion line shows.
     h.set({ ...run(COMPLETED, { phase: 'accepted' }), revision: 3 });
-    await until(() => !frame(h).includes('PLAN-RESULT') && frame(h).includes(`Run r · ${EN.jobs!.runStates['completed']}`), 'the settled Run closes its /do window');
+    await until(() => !frame(h).includes('PLAN-RESULT') && frame(h).includes(`Run r · Outcome unknown`), 'the settled Run closes its /do window');
     expect(frame(h)).toContain('WORK-STARTED'); // F7-2: the admitted line outlives its window
     await settle(200); expect(frame(h)).not.toContain(EN.live!.tasksTitle); // A5 #15: nothing live to follow, so no window opens by itself
-    await until(() => frame(h).includes(`ORDER-TASK · r · order · ${EN.jobs!.runStates['completed']}`), 'completed row');
+    await until(() => frame(h).includes(`ORDER-TASK · r · order · Outcome unknown · Details · /runs`), 'completed row');
     await press(h, `${command}\r`, 120);
     if (command === '/run') { await until(() => frame(h).includes(EN.live!.runsTitle), 'run picker'); await press(h, '\r', 120); }
-    await until(() => frame(h).includes(command === '/run' ? `[${EN.jobs!.runStates['completed']}] · r` : EN.live!.runsTitle), 'run window');
+    await until(() => frame(h).includes(command === '/run' ? `[Outcome unknown · Details · /runs] · r` : EN.live!.runsTitle), 'run window');
     if (!frame(h).includes('WINDOW-FOCUS')) await press(h, CTRL_O);
     await press(h, ESC, 120);
     await until(() => !frame(h).includes('Active work'), 'finished Run left the strip');

@@ -3,6 +3,7 @@ import { renderQueueStatus } from '#surfaces/core/effect-confirmation/index.js';
 import type { RunView } from '#engine/index.js';
 import { readWorkerToolCard } from '#capabilities/index.js';
 import { renderRunObservation, renderBriefLines, runHoldReasonText } from '#surfaces/core/monitor/index.js';
+import { runResultText } from '#surfaces/core/run-result/index.js';
 import { readFailureReasonText, shortId, t, type Locale } from '#platform/index.js';
 import { heldPoolId, runStatusKey } from '#surfaces/core/cli-human/index.js';
 import { APPROVAL_SCAN_MAX_PAGES, scanPendingApprovals, loadUnfinishedRunViews, ledgerEntriesForWorkers, fillTemplate, runHoldsUnknownAttempt, runReleasedUnknownAttempt, type WorklineLedgerPorts, type WorkLedgerWorkerEntry } from '#surfaces/core/terminal-ledger/index.js';
@@ -50,7 +51,9 @@ export const parkReasonText = (run: RunView, labels: JobWindowLabels): string | 
     + (run.tasks && runHoldsUnknownAttempt(run) && labels.unknownAttempt ? ` · ${labels.unknownAttempt}` : '') : null;
 /** S6R-6: a held Run's hold in words (the shared renderer: a system hold's catalog text and case reference, never its raw code). */
 export const runHoldText = (run: RunView, labels: JobWindowLabels) => runHoldReasonText(run.state, labels.locale);
-export function runStateText(run: ObservedRun, labels: JobWindowLabels): string {
+export function runStateText(run: ObservedRun, labels: JobWindowLabels, hint: boolean | 'short' = 'short'): string {
+  const result = runResultText(run, labels.locale, hint);
+  if (result) return result;
   const key = runStatusKey(run);
   if (key === 'outcome-unknown') return labels.runStates[key] ?? labels.unknown;
   // 246a: a slot the person's cancel freed on a machine proof: the outcome stays unknown, said next to the state.
@@ -94,7 +97,7 @@ export function runDetailLines(run: ObservedRun, work: WorkSurfaceLabels, summar
   const taskLabel = (index: number) => t('terminal.jobs.taskOrdinal', { n: index + 1 }, labels.locale);
   const guidance = workerCheckGuidance(run, displayId(run.runId), labels.locale);
   const parked = run.state?.kind === 'parked' ? run.state : null, reason = parkReasonText(run, labels), note = runHoldText(run, labels); // S6R-6: words, never a raw code
-  return [section(labels.state), { spans: [span(`[${runStateText(run, labels)}]`, { role: run.cancellationRequested ? 'warning' : 'accent' }), span(` · ${displayId(run.runId)}`, { role: 'muted' })] },
+  return [section(labels.state), { spans: [span(`[${runStateText(run, labels, true)}]`, { role: run.cancellationRequested ? 'warning' : 'accent' }), span(` · ${displayId(run.runId)}`, { role: 'muted' })] },
     ...(parked ? [{ spans: [span(reason ?? parked.reason, { role: 'warning' }), ...(parked.failureCode && labels.parkCode ? [span(` · ${fillTemplate(labels.parkCode, { code: parked.failureCode })}`, { role: 'muted' })] : []),
       ...(note && labels.parkNote ? [span(` · ${fillTemplate(labels.parkNote, { note })}`)] : [])] }] : []),
     ...[guidance && readFailureReasonText(guidance.code, labels.locale), guidance?.resume].flatMap(text => text ? [{ spans: [span(text)] }] : []),

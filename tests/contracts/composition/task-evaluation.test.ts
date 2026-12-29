@@ -685,7 +685,9 @@ describe.skipIf(process.platform === 'win32')('configured task evaluation', () =
     const second = await evaluateConfiguredTask(f.project, secondCommand, f.options);
     const inspected = await inspectRun(f.project, { schemaVersion: 1, scopeId: 's', runId: 'r' }, f.options);
     expect(second.evaluation.run.tasks).toEqual(inspected.run!.tasks);
-    const { pool, costReport, ...inspectedRun } = inspected.run!; void pool;
+    const { pool, costReport, deliveryStatus, ...inspectedRun } = inspected.run!; void pool;
+    expect(deliveryStatus).toBe('none');
+    expect(second.evaluation.run).not.toHaveProperty('deliveryStatus');
     expect(expectRecordedEvaluation(second).evaluation.run).toEqual(inspectedRun);
     expect(second.evaluation.run.tasks.map(task => task.resultBrief)).toEqual(['a', 'a2'].map((attemptId, index) => ({
       schemaVersion: 1, attemptId, claimLabel: 'CLAIM', report: report(index ? 'private second task claim' : 'private first task claim'),
@@ -703,6 +705,7 @@ describe.skipIf(process.platform === 'win32')('configured task evaluation', () =
     const restricted = await evaluateConfiguredTask(f.project, secondCommand, f.options);
     const restrictedInspect = (await inspectRun(f.project, { schemaVersion: 1, scopeId: 's', runId: 'r' }, f.options)).run!;
     expect(restricted.evaluation.run.tasks).toEqual(restrictedInspect.tasks);
+    expect(restrictedInspect.deliveryStatus).toBe('not-visible');
     expectRecordedEvaluation(restricted);
     expect(restricted.evaluation.run.tasks[0]).not.toHaveProperty('resultBrief');
     expect(restrictedInspect.costReport).toMatchObject({ withheld: 1, attempts: [{ identity }],

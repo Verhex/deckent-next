@@ -171,9 +171,9 @@ export class MonitorApplication {
    * shown or named: `info:brain-waits-hidden:<n>` counts them. A failed read is the problem code `brain-waits-unavailable:<CODE>`.
    */
   /** BeUser M-33: the set-aside `scope\0run\0task` keys of the scopes whose accepted, undelivered Runs are shown; a failed read keeps them shown and says so. */
-  private async dismissed(target: MonitorTarget, runs: readonly { snapshot: { identity: { scopeId: string } }; delivery?: unknown }[], notes: string[]) {
+  private async dismissed(target: MonitorTarget, runs: readonly MonitorLedgerRun[], notes: string[]) {
     const keys = new Set<string>(), read = this.ports.readDismissed; if (!read) return keys;
-    for (const scopeId of new Set(runs.filter(run => !run.delivery).map(run => run.snapshot.identity.scopeId))) {
+    for (const scopeId of new Set(runs.filter(run => run.deliveryOutputPermitted !== false).map(run => run.snapshot.identity.scopeId))) {
       try { for (const row of await read(target, scopeId, MONITOR_DISMISSED_READ)) keys.add(`${scopeId}\0${row.runId}\0${row.taskId}`); } catch (error) { notes.push('dismissed-unavailable:' + code(error)); } }
     return keys;
   }

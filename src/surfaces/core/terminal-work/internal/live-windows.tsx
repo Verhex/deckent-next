@@ -1,4 +1,5 @@
 import { runProgressionStand, type ObservedRun } from '#surfaces/core/recovery-text/index.js';
+import { runResult, runResultText } from '#surfaces/core/run-result/index.js';
 import { runStatusKey } from '#surfaces/core/cli-human/index.js';
 import type { JobWindowLabels } from './job-windows.js';
 import { runViewToLedgerEntry, LEDGER_TAIL_LIMIT, fillTemplate, formatRunCardLines, formatWorkerLine, type WorkerLineLabels, type WorkLedgerRunEntry, type WorkLedgerWorkerEntry } from '#surfaces/core/terminal-ledger/index.js';
@@ -52,12 +53,13 @@ export interface LiveWindowRenderLabels {
   readonly live: LiveWindowLabels; readonly panel: WorkerPanelLabels; readonly workerLine: WorkerLineLabels; readonly jobs?: JobWindowLabels | undefined;
 }
 
-type LiveRunEntry = WorkLedgerRunEntry & Readonly<{ title?: string; state?: string }>;
+type LiveRunEntry = WorkLedgerRunEntry & Readonly<{ title?: string; state?: string; result?: ReturnType<typeof runResult> }>;
 /** Display facts stay private to this unit; canonical ledger DTOs and bridge contracts are unchanged. */
 export function liveRunEntry(run: ObservedRun, id: string): LiveRunEntry {
   const title = run.tasks.find(task => task.taskBrief?.task)?.taskBrief?.task;
   const state = run.state?.kind === 'terminal' ? run.state.outcome : runStatusKey(run) === 'outcome-unknown' ? 'outcome-unknown' : runProgressionStand(run) ?? run.state?.kind;
-  return { ...runViewToLedgerEntry(run, id), ...(title ? { title } : {}), ...(state ? { state } : {}) };
+  const result = runResult(run);
+  return { ...runViewToLedgerEntry(run, id), ...(result.status ? { result } : {}), ...(title ? { title } : {}), ...(state ? { state } : {}) };
 }
 
 function workerLines(workers: readonly WorkLedgerWorkerEntry[], labels: LiveWindowRenderLabels, limit: number): WindowLine[] {
@@ -76,9 +78,10 @@ function runLines(runs: readonly WorkLedgerRunEntry[], labels: LiveWindowRenderL
   const rows: WindowLine[] = runs.slice(0, limit).map((entry, index) => {
     const run = entry as LiveRunEntry;
     const [revision, phases] = recordedCard ? formatRunCardLines(run, recordedCard).slice(1) : [run.revision, run.taskPhases];
+    const result = run.result && runResultText(run.result, resolveLocale(labels.jobs?.locale ?? labels.workerLine.numberLocale), 'short');
     const text = `${revision} · ${fillTemplate(labels.live.recordedTaskPhases, { phases })}`;
     return { spans: [span(run.title ?? `${labels.live.runsTitle} ${index + 1}`, { bold: true }),
-      ...(run.state ? [span(` [${run.state === 'stopped' && labels.jobs ? t('terminal.jobs.state.stalled', {}, labels.jobs.locale) : run.state === 'waiting' && labels.jobs ? t('terminal.jobs.state.waiting', {}, labels.jobs.locale) : labels.jobs?.runStates[run.state] ?? run.state}]`, { role: run.cancellationRequested ? 'warning' : 'accent' })] : []),
+      ...(run.state ? [span(` [${result ?? (run.state === 'stopped' && labels.jobs ? t('terminal.jobs.state.stalled', {}, labels.jobs.locale) : run.state === 'waiting' && labels.jobs ? t('terminal.jobs.state.waiting', {}, labels.jobs.locale) : labels.jobs?.runStates[run.state] ?? run.state)}]`, { role: run.cancellationRequested ? 'warning' : 'accent' })] : []),
       span(` · ${text}`), span(` · ${shortId(run.runId)}`, { role: 'muted' })] };
   });
   if (runs.length > limit) rows.push({ spans: [span(fillTemplate(labels.live.runsMore, { count: runs.length - limit }), { role: 'muted' })] });
