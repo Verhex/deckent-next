@@ -145,7 +145,8 @@ export async function buildDist({ root = ROOT, out = join(ROOT, '.pack'), timest
   if (existsSync(join(out, 'bwrap'))) throw new Error(`refusing to replace ${out}: it holds bubblewrap builds (bwrap/); pass another --out`);
   rmSync(out, { recursive: true, force: true }); mkdirSync(stage, { recursive: true });
 
-  const files = walk(dist), stubHits = new Map();
+  const local = join(dist, 'composition/core/cli/internal/local');
+  const files = walk(dist).filter(file => dirname(file) !== local), stubHits = new Map();
   const standalone = STANDALONE_ENTRIES.map(entry => join(dist, entry));
   for (const entry of standalone) if (!files.includes(entry)) throw new Error(`standalone entry ${relative(dist, entry)} missing from dist`);
   // FIX8a R27: the package is a production build; React/scheduler/reconciler pick their builds by NODE_ENV, which a customer's shell rarely sets.
