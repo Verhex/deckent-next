@@ -844,7 +844,7 @@
   "mcp.proposal.hostWarning": "Uyarı: model bunu yalıtım alanı dışında, host üzerinde çalıştırmak istiyor: dosyalar, süreçler ve ağ sizin kullanıcınızla erişilebilir.",
   "mcp.proposal.settings": "Gereken ayarlar (yalnız adlar; eklendikten sonra /mcp'de siz bağlarsınız): {names}",
   "mcp.proposal.reason": "Gerekçe: {reason}",
-  "mcp.proposal.next": "Onaylarsanız bu projenin yerel siciline güvenilmeden eklenir; başlatılması ve araçları bir sonraki mesajınızda ayrıca sorulur.",
+  "mcp.proposal.next": "Onaylarsanız bu projenin yerel siciline güvenilmeden eklenir; başlatılması ve araçları ayrıca sorulur. Terminalde siz onayladıktan sonra sohbet kendiliğinden sürer.",
   "mcp.proposal.none": "yok",
   "error.MCP_TOOL_UNKNOWN": "Sunucuda {name} adlı araç yok.",
   "error.MCP_BUSY": "deckent MCP sunucusu izin verdiği kadar araç çağrısını zaten yürütüyor (mcp.maxConcurrentCalls). Hiçbir şey yapılmadı; biri bitince yeniden çağırın.",

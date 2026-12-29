@@ -1,8 +1,8 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import * as files from 'node:fs/promises';
 import { PassThrough, Readable } from 'node:stream';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { clearConfigCache, DeckentError, ErrorRegistry, productResourcePath, reportFatal, resolveProductPaths } from '#platform/index.js';
 import * as processRunner from '#adapters/core/process-runner/index.js';
@@ -653,4 +653,10 @@ it('the command a stopped worker prints (`--connection codex`) names the same si
   const f = await project(), named = (connection: string) => headlessLoginDir(connection, { env: f.env }, { attest: async () => true });
   const { canonical, ...printed } = await named('codex');
   expect(canonical).toBe('codex-cli-subscription'); expect(await named('codex-cli-subscription')).toEqual(printed);
+});
+
+it('the window names the sign-in folder without creating it; the sign-in itself creates that same folder', async () => {
+  const f = await project(), dir = (use?: 'show') => headlessLoginDir('claude-cli-subscription', { env: f.env }, { attest: async () => true }, use);
+  const shown = await dir('show'); await expect(lstat(shown.owned)).rejects.toMatchObject({ code: 'ENOENT' }); await expect(lstat(dirname(shown.owned))).rejects.toMatchObject({ code: 'ENOENT' });
+  expect(await dir()).toEqual(shown); expect((await lstat(shown.owned)).mode & 0o777).toBe(0o700); expect(await dir('show')).toEqual(shown);
 });

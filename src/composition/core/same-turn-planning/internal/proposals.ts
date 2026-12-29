@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import type { ToolErrorClass } from '#capabilities/index.js';
 import { AI_PROPOSAL_REGISTRY, agentTurnStreamEventSchema, type AgentToolOutcome, type AgentToolSpec, type AgentTurnStreamEvent, type BrainPlanCommand, type BrainPlanObserver, type BrainPlanProgress } from '#domain/index.js';
-import { agentTurnWorkCommand, AI_PROPOSAL_TOOL_SPECS, aiProposalToolSpecs, agentToolResult, aiProposalToolDecision, AuditApplication, awaitAgentToolApproval, isRunIntentResult, planAiProposal, verifyApproval, type AgentTurnStore, type RunPackageCardCheck, type RunPlanningResult } from '#engine/index.js';
+import { agentTurnWorkCommand, AI_PROPOSAL_TOOL_SPECS, aiProposalToolSpecs, agentToolResult, aiProposalToolDecision, AuditApplication, awaitAgentToolApproval, isDefiniteRefusal, isRunIntentResult, planAiProposal, verifyApproval, type AgentTurnStore, type RunPackageCardCheck, type RunPlanningResult } from '#engine/index.js';
 import { openLocalIntegrityAuthority, openReadOnlyAuditStore, openSqliteApprovalStore, withMcpPrincipal, type LocalPeerIdentity } from '#adapters/index.js';
 import { globalConfigOptions, CodedError, ErrorRegistry, workTurnNote, sha256, SystemTrustedClock, t, type ConfigLoadOptions, type Locale } from '#platform/index.js';
 import { createConfiguredConfigApplication, resolveConfiguredConfigPrincipal } from '#composition/core/config/index.js';
@@ -43,7 +43,7 @@ const AI_CORRECTABLE: ReadonlySet<string> = new Set(['RUN_PROPOSAL_SOURCE_INVALI
  * submitted again after the person's yes has an effect. A no, an expired card or an ended turn changes nothing; the model reads which.
  */
 export function createAgentProposals(input: { readonly projectRoot: string; readonly options: ConfigLoadOptions; readonly peer: LocalPeerIdentity; readonly scopeId: string;
-  readonly recordWorkIntent: (commandId: string, disposition?: 'refused') => ReturnType<AgentTurnStore['recordWorkIntent']>;
+  readonly recordWorkIntent: (commandId: string, disposition?: 'refused', reason?: string) => ReturnType<AgentTurnStore['recordWorkIntent']>;
   readonly turnId: string; readonly signal: AbortSignal; readonly emit: Emit; readonly locale: Locale; /** Absent (no service plan port): `propose_work` is not offered. */ readonly plan?: Plan;
   /** Owner 379: a worker registry with direct work open: `propose_work` is described for large work only, and no answer sends the person to /do. */ readonly directWork?: boolean;
   readonly sameTurn?: SameTurnProposal | null; /** Absent: the proposal tools answer unavailable. */ readonly views?: () => Promise<AgentProposalViews> }) {
@@ -60,18 +60,21 @@ export function createAgentProposals(input: { readonly projectRoot: string; read
     workCommand = { commandId: [...commands].join(', '), uncertain: uncertain || !!workCommand?.uncertain, ...(recovered && { recovered: true }) };
     return workCommand;
   };
-  // Only the ledger can retire a dispatched command. A failed read or commit keeps its reference.
-  const refused = async (id: string, setup?: { reason: string; params?: Params }) => {
-    const outcome = await input.recordWorkIntent(id, 'refused').catch(() => 'unknown');
+  // Only the ledger can retire a dispatched command. A failed read or commit keeps its reference. `failure`: how the finished planning call ended.
+  const refused = async (id: string, failure?: { reason: string; params?: Params }) => {
+    const outcome = await input.recordWorkIntent(id, 'refused', failure?.reason).catch(() => 'unknown');
     if (outcome === 'refused') return null;
     const work = remember(id, outcome !== 'accepted', outcome === 'accepted');
     const note = workTurnNote(outcome === 'accepted' ? 'accepted' : 'admission', work.commandId, input.locale);
-    const message = setup && work.uncertain ? note + ' ' + refusal(setup.reason, setup.params).message : note;
+    const message = failure && setupRefusal(failure.reason) && work.uncertain ? note + ' ' + refusal(failure.reason, failure.params).message : note;
     input.emit({ kind: 'text', text: message });
     return message;
   };
   const showWorkFailure = (text: string, cause: 'notice' | 'notStarted' = 'notice') => {
-    const message = workCommand ? workTurnNote(cause, workCommand.commandId, input.locale, workCommand.uncertain) : text;
+    // This proposal is already proven refused: its reason stays, and an earlier job of the turn is named apart from it.
+    const message = !workCommand ? text : cause === 'notice' && !workCommand.uncertain
+      ? `${text}\n${t('agent.work.earlier', { command: workCommand.commandId }, input.locale)}`
+      : workTurnNote(cause, workCommand.commandId, input.locale, workCommand.uncertain);
     input.emit({ kind: 'text', text: message });
     return message;
   };
@@ -229,8 +232,9 @@ export function createAgentProposals(input: { readonly projectRoot: string; read
   async function finishSameTurn(parentSignal: AbortSignal) {
     try { const said = await completeSameTurn(parentSignal); sameTurnIntent = null; return said; }
     catch (error) {
-      const callId = input.sameTurn?.callId;
-      if (callId && await refused(workCommandId(callId))) throw error;
+      const callId = input.sameTurn?.callId, reason = codeOf(error);
+      // The generic same-turn refusal does not say whether the proposal was sent.
+      if (callId && await refused(workCommandId(callId), reason === 'BRAIN_SAME_TURN_REFUSED' ? undefined : { reason })) throw error;
       if (declinedIntent) { sameTurnIntent = null; return t('brain.sameTurn.declined', {}, input.locale); }
       throw error;
     }
@@ -280,9 +284,10 @@ export function createAgentProposals(input: { readonly projectRoot: string; read
         if (planned.tool === 'work') {
           const command = workCommandId(callId);
           const params = (error as { params?: Params } | null)?.params;
-          const recovery = await refused(command, setupRefusal(code) ? { reason: code, params } : undefined);
+          const recovery = await refused(command, { reason: code, params });
           if (recovery) return tag(name, `error=${code} ${recovery}`, 'uncertain');
           if (packageChatRefusal(code) || setupRefusal(code)) return showRefusal(name, code, params);
+          if (isDefiniteRefusal(code)) return refusedWork(name, code, KNOWN_WORK_REFUSALS[code] ?? 'ordinary', params);
           return tag(name, `error=${code} ${t('cli.do.command', { command }, input.locale)}`, 'uncertain');
         }
         return tag(name, `error=${code}; check the setting before retrying`, 'uncertain');

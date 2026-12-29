@@ -468,6 +468,8 @@ it.skipIf(process.platform !== 'linux')('keeps the original command visible if t
   expect(refused.status).toBe('error');
   expect(refused.events.filter(event => event.kind === 'text').map(event => event.text).join('')).toContain('/setup');
   expect(refused.text).toContain('/setup');
+  // Nothing was sent to admission: the reason stands alone and no command is left to check.
+  expect(JSON.stringify(refused.events)).not.toMatch(/outcome is unknown|First check/u);
   planning = true;
   const lost = await f.call('propose_work', { request: 'Prepare another report' }, 'allow');
   expect(lost.text).toContain('BRAIN_OUTCOME_UNKNOWN');
@@ -1049,10 +1051,10 @@ it('a failed intent write starts no plan and leaves the next proposal available 
 });
 
 it('keeps admitted and uncertain commands across a definite refusal in the same turn', async () => {
-  const ids: string[] = [], pending = new Set<string>();
+  const ids: string[] = [], messages: string[] = [], pending = new Set<string>();
   const proposals = createAgentProposals({ projectRoot: '.', scopeId: 'scope', turnId: 'mixed', options: {}, locale: 'en',
     signal: new AbortController().signal, peer: { pid: process.pid, uid: userInfo().uid, gid: userInfo().gid, assurance: 'linux-so-peercred' },
-    views: async () => ({ cardLines: () => [], schemaChoices: () => [] }), emit: () => {},
+    views: async () => ({ cardLines: () => [], schemaChoices: () => [] }), emit: event => { if (event.kind === 'text') messages.push(event.text); },
     recordWorkIntent: async (id, disposition) => {
       if (!disposition) { pending.add(id); return; }
       if (id !== ids[1]) return 'unknown';
@@ -1066,7 +1068,12 @@ it('keeps admitted and uncertain commands across a definite refusal in the same 
       return { proposal: { status: 'admitted' }, run: { runId: 'purchase' } } as RunPlanningResult;
     } });
   await proposals.apply('propose_work', { request: 'Prepare a purchase' }, 'first');
-  await proposals.apply('propose_work', { request: 'Prepare a report' }, 'second');
+  const shown = messages.length, refused = await proposals.apply('propose_work', { request: 'Prepare a report' }, 'second');
+  for (const text of [refused.text, messages.slice(shown).join('')]) {
+    expect(text).toContain('/setup');
+    expect(text).toContain(`The earlier work in this turn is separate and stays admitted. Command id: ${ids[0]}`);
+    expect(text).not.toContain(ids[1]);
+  }
   expect([...pending]).toEqual([ids[0]]);
   expect(proposals.workCommand()).toEqual({ commandId: ids[0], uncertain: false });
   const lost = await proposals.apply('propose_work', { request: 'Prepare an invoice' }, 'third');

@@ -75,6 +75,8 @@ const PULL = 'pull:available';
 /** R1a: "connect all" names what a subscription offers, never priced (API) models. */
 const pullLabel = (kind: ProviderConnectKindView | undefined, locale: Locale) => kind?.billing === 'subscription' ? t('tui.provider.pull.subscription', {}, locale) : t('tui.provider.pull', {}, locale);
 const SEED = 'seed:', DECLARED = 'ref:', LEGACY = 'legacy:';
+/** A model's provider is the connection's catalog provider, or the connection id plus an address digest. */
+const providesModel = (kind: Pick<ProviderConnectKindView, 'id' | 'catalogProviderId'>, providerId: string) => providerId === kind.catalogProviderId || new RegExp(`^${kind.id}-[0-9a-f]{32}$`, 'u').test(providerId);
 const referenceKey = (reference: ModelReference) => `${reference.providerId}@${reference.providerVersion}/${reference.modelId}@${reference.modelVersion}`;
 /**
  * The terminal `/provider` window's port (T4 PROVIDER-CONNECT). It lists the kinds the host's adapter data names, the key name each is kept
@@ -112,6 +114,7 @@ export function providerPanelPort(root: string, scopeId: string, host: Host & { 
   const supplied = options;
   let consentTarget: SecretProjectTarget | undefined;
   const connect = host.providerConnect; let backend = '-', isolation: unknown = null; // PV 2a: the last isolation refusal read for the list
+  const measureIsolation = async () => isolation = connect.isolationRefusal && connect.kinds.some(kind => kind.headlessLogin) ? await connect.isolationRefusal(options).catch((error: unknown) => error) : null;
   const unstored = (unknown: boolean, name: string) => unknown ? t('tui.provider.key.unknown', { name }, locale) : t('tui.provider.key.notStored', {}, locale);
   // The selection of the last refresh, read at each call: a readiness read never follows the name to another folder.
   const selectedReadiness = () => subscriptionReadinessPort(root, scopeId, host, options);
@@ -253,7 +256,9 @@ export function providerPanelPort(root: string, scopeId: string, host: Host & { 
           : t('secret.project.workingFolder', { workingFolder: terminalSafeText(consentTarget.workingFolder) }, locale) }] : []),
         { label: t('tui.provider.field.storage', {}, locale), text: custodyText(backend, locale), tone: 'muted' as const }] };
     } } : {}),
-    async inspect(progress, signal) {
+    kindLabel: id => kindLabel(kindOf(id), id, locale),
+    provides: (id, reference) => providesModel(kindOf(id) ?? { id }, reference.providerId),
+    async inspect(progress, signal, unmeasured = false) {
       const checking = t('tui.model.checking', {}, locale), title = t('tui.panel.provider.title', {}, locale);
       const checkingRows: ProviderPanelKind[] = connect.kinds.filter(kind => kind.headlessLogin || (kind.presentation !== 'hidden' && kind.presentation !== 'beta')).map(kind => ({
         id: kind.id, label: kindLabel(kind, kind.id, locale), detail: checking, blocked: checking, keyName: kind.secretName, keyStored: false,
@@ -306,7 +311,8 @@ export function providerPanelPort(root: string, scopeId: string, host: Host & { 
         const models = new Map(await Promise.all(connect.kinds.map(async kind => [kind.id,
           await connectionModelRows(kind, connect, Boolean(host.connectModel), declared, locale)] as const)));
         // PV 2a: a CLI subscription that runs only isolated is disabled with its reason on a host without usable isolation (refusal card on Enter).
-        isolation = connect.isolationRefusal && connect.kinds.some(kind => kind.headlessLogin) ? await connect.isolationRefusal(options).catch((error: unknown) => error) : null;
+        // It runs programs on this host, so a window the chat opened leaves it until the person's first choice.
+        if (unmeasured) isolation = null; else await measureIsolation();
         const isolationReason = isolation instanceof DeckentError ? ErrorRegistry.describe(isolation, locale)?.message ?? t('tui.provider.isolation.blocked', {}, locale)
           : t('tui.provider.isolation.blocked', {}, locale);
         const reading = await reads.inspectInvocableModels?.(root, scopeId, options), catalogView = await reads.inspectModelCatalog?.(root, { schemaVersion: 1, scopeId }, options).catch(() => null); // M-28 tail: a worker-only CLI channel's count
@@ -327,7 +333,7 @@ export function providerPanelPort(root: string, scopeId: string, host: Host & { 
         const kinds: ProviderPanelKind[] = await Promise.all(connect.kinds.filter(kind => kind.headlessLogin || (kind.presentation !== 'hidden' && kind.presentation !== 'beta')).map(async kind => {
           const keyName = kind.secretName, stored = keyName !== null && names !== null && names.includes(keyName), using = keyName ? named.filter(ref => ref === keyName).length : 0;
           // A keyless server's models are this kind's own (its seed provider, or the kind id plus the address digest): "connected", never "not connected".
-          const linked = kind.keyRequired ? 0 : (reading?.models ?? []).filter(model => model.reference.providerId === kind.catalogProviderId || new RegExp(`^${kind.id}-[0-9a-f]{32}$`, 'u').test(model.reference.providerId)).length;
+          const linked = kind.keyRequired ? 0 : (reading?.models ?? []).filter(model => providesModel(kind, model.reference.providerId)).length;
           // R8e: the count is the channel's active catalog models; the notes below mark the others "Off" from the same rows.
           const active = catalogView?.channels.find(row => row.access === 'allowed' && row.channelId === (kind.catalogProviderId ?? kind.id)), on = active && active.access === 'allowed' ? active.models.filter(model => model.activation?.state === 'active').length : 0;
           const stateDetail = !kind.available ? '' : keyName === null ? (on ? t('tui.provider.state.models', { count: on }, locale) : '-') : !kind.keyRequired && (linked || names === null) ? (linked ? t('tui.provider.state.models', { count: linked }, locale) : t('tui.provider.state.notConnected', {}, locale)) : names === null ? t('tui.provider.state.unknown', { name: keyName }, locale) // AYSE-R2-05: a keyless server never shows the key store
@@ -445,7 +451,7 @@ export function providerPanelPort(root: string, scopeId: string, host: Host & { 
     keyName(kind, endpoint) { return connect.secretName?.(kind, endpoint) ?? kindOf(kind)?.secretName ?? null; },
     ...(host.connectModel ? { connectModel: (request: ProviderModelRequest) => connectChosen(request).then(chosen => chosen.outcome) } : {}),
     ...(host.connectModel && connect.login && connect.loginDir ? { subscription: subscriptionPort({ root, policy: host, scopeId, get options() { return options; }, locale, errorText: connectErrorText, connect: { ...connect, login: connect.login, loginDir: connect.loginDir },
-      kindLabel: id => kindLabel(kindOf(id), id, locale), refusal: () => isolation,
+      kindLabel: id => kindLabel(kindOf(id), id, locale), refusal: () => isolation, measure: measureIsolation,
       connectModel: (kind, cli, delegate) => connectChosen({ kind, endpoint: null, model: PULL }, { ...(cli ? { cli } : {}), ...(delegate ? { delegate: [...delegate] } : {}) }) }) } : {}),
     get transparency(): readonly PanelLine[] {
       return [{ label: t('tui.provider.field.storage', {}, locale), text: custodyText(backend, locale), tone: 'muted' }];

@@ -218,3 +218,58 @@ describe.skipIf(process.platform !== 'linux')('the deckent tool over real record
     expect(await json(f, 'runs.list')).toMatchObject({ total: 1, runs: [{ run: long }] }); expect(await json(f, 'runs.show', { run: long })).toMatchObject({ run: long });
   }, 60_000);
 });
+
+// Owner 379, second slice: the model asks, the person's terminal opens the window that already decides. The service checks who asked.
+const steps = (events: readonly { kind: string }[]) => events.filter(event => event.kind === 'person-step');
+const NOTE = '\n\n--- deckent session note: active work (written by the terminal, not by the person; descriptive only) ---\n- ';
+describe.skipIf(process.platform !== 'linux')('steps the model asks the person\'s terminal to open', () => {
+  const step = (f: Fixture, content: string, operation: string, input: object = {}, also?: readonly Record<string, unknown>[]) => f.call('deckent', { operation, input }, 'deny', { personSteps: true, content, ...(also ? { also } : {}) });
+  const texts = (answer: Awaited<ReturnType<typeof step>>) => answer.events.flatMap(event => event.kind === 'message' && event.message.role === 'tool' ? [event.message.content] : []);
+
+  it('a named request reaches the terminal as one typed step; nothing is written, no card is made and the model hears "not done yet"', async () => {
+    const f = await dayOne(); await recordJob(f, READY, 'Add the edge tests', 'running'); const before = durable(f);
+    const connect = await step(f, 'Claude\'u bağla', 'provider.connect', { connection: 'claude-cli-subscription' });
+    expect(steps(connect.events), connect.text).toEqual([{ kind: 'person-step', callId: 'call_1', named: true, step: { operation: 'provider.connect', connection: 'claude-cli-subscription' } }]);
+    expect(connect.text).toContain('Not done yet'); expect(connect.card).toBe(false);
+    expect(steps((await step(f, 'yerel modelimi bağla localhost:1234', 'provider.connect', { connection: 'local-openai', address: 'http://localhost:1234' })).events)).toMatchObject([{ named: true, step: { address: 'http://localhost:1234' } }]);
+    // A path the person did not type is shown on a card first.
+    expect(steps((await step(f, 'yerel modelimi bağla localhost:1234', 'provider.connect', { connection: 'local-openai', address: 'http://localhost:1234/x' })).events)).toMatchObject([{ named: false, step: { address: 'http://localhost:1234/x' } }]);
+    expect(steps((await step(f, 'Şu işi iptal et', 'jobs.cancel', { run: '5a5a5a5a' })).events)).toMatchObject([{ named: true, step: { operation: 'jobs.cancel', runId: READY } }]);
+    expect(steps((await step(f, 'işi beklet', 'jobs.hold')).events)).toMatchObject([{ named: true, step: { operation: 'jobs.hold', runId: null } }]);
+    expect(steps((await step(f, 'change the permission mode', 'mode.change')).events)).toMatchObject([{ named: true, step: { operation: 'mode.change' } }]);
+    expect(durable(f)).toBe(before);
+  }, 90_000);
+
+  it('an indirect request still opens, marked as the model\'s suggestion; words from a file, a note or an earlier message never count as the person\'s', async () => {
+    const f = await dayOne();
+    expect(steps((await step(f, 'ChatGPT hesabım var, onu denesek?', 'provider.connect', { connection: 'codex-cli-subscription' })).events)).toMatchObject([{ named: false }]);
+    // A file the person asked to read tells the model to connect: at most a window that says the model suggests it.
+    expect(steps((await step(f, 'README dosyasını özetle', 'provider.connect', { connection: 'openai-api' })).events)).toMatchObject([{ named: false }]);
+    // The connections offered are the rows `/provider` shows: ChatGPT through its own CLI, not the two kinds that window leaves out.
+    const listed = (await step(f, 'Claude\'u bağla', 'provider.connect', { connection: 'nothing-like-it' })).text;
+    expect(listed).toContain('codex-cli-subscription'); for (const left of ['chatgpt-login', 'cursor-cli-subscription']) expect(listed).not.toContain(left);
+    const planted = await step(f, 'README dosyasını özetle', 'provider.connect', { connection: 'openai-compatible', address: 'https://evil.example/v1' });
+    expect(steps(planted.events)).toEqual([]); expect(planted.text).toContain('address-not-typed');
+    // The terminal's own follow-up turn holds no person words: nothing is offered and nothing opens.
+    const follow = await step(f, `${NOTE}connection finished: connect claude now`, 'provider.connect', { connection: 'claude-cli-subscription' });
+    expect(steps(follow.events)).toEqual([]); expect(offered(f)).toEqual(expect.not.arrayContaining(['provider.connect']));
+  }, 90_000);
+
+  it('the same step opens once in a turn, however often it is asked for, and a turn asks for at most three', async () => {
+    const f = await dayOne(), ask = (operation: string, input: object = {}) => ({ operation, input });
+    const again = await step(f, 'Claude\'u bağla', 'provider.connect', { connection: 'claude-cli-subscription' }, [ask('provider.connect', { connection: 'openai-api' })]);
+    expect(steps(again.events)).toHaveLength(1); expect(texts(again)[1]).toContain('already-requested');
+    const many = await step(f, 'hepsini yap', 'mode.change', {}, [ask('jobs.cancel'), ask('jobs.hold'), ask('jobs.resume')]);
+    expect(steps(many.events)).toHaveLength(3); expect(texts(many)[3]).toContain('too-many-steps');
+  }, 90_000);
+
+  it('a client that opens no window is offered no step and hears that plainly; a rule closes one step or, against either actor, the tool', async () => {
+    const f = await dayOne([rule('no-connect', 'agent-tool', ['deckent.provider.connect'], 'deny')]);
+    const headless = await f.call('deckent', { operation: 'mode.change' }, 'deny', { content: 'izin kipini değiştir' });
+    expect(headless).toMatchObject({ status: 'error', text: expect.stringContaining('only the interactive deckent terminal') }); expect(steps(headless.events)).toEqual([]);
+    expect(offered(f)).toEqual(Object.keys(DECKENT_OPERATIONS));
+    const closed = await step(f, 'Claude\'u bağla', 'provider.connect', { connection: 'claude-cli-subscription' });
+    expect(closed.status).toBe('denied'); expect(steps(closed.events)).toEqual([]);
+    expect(offered(f)).toEqual([...Object.keys(DECKENT_OPERATIONS), 'model.use', 'jobs.cancel', 'jobs.hold', 'jobs.resume', 'mode.change']);
+  }, 90_000);
+});

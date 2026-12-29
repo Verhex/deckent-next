@@ -86,7 +86,7 @@ export interface ProviderPanelHost extends Pick<ModelCommandContext, 'inspectMod
 export type ModelInspectionReads = Pick<ModelCommandContext, 'inspectDeclaredModels' | 'inspectModelBinding' | 'inspectModelActivation' | 'inspectModelCatalog'>
   & Pick<ProviderPanelHost, 'inspectInvocableModels' | 'inspectSubscriptionReadiness'> & {
     inspectBrainModels?: (root: string, scopeId: string, options: ConfigLoadOptions) => Promise<Readonly<{ models: readonly import('#domain/index.js').RoleModelRow[] }>>;
-    describeTerminalChatPlan?: (root: string, options: ConfigLoadOptions, scopeId?: string) => Promise<{ reference: ModelReference | null; source: string | null }>;
+    describeTerminalChatPlan?: (root: string, options: ConfigLoadOptions, scopeId?: string) => Promise<{ reference: ModelReference | null; source: string | null; skippedDefault?: ModelReference }>;
   };
 /** PV: who besides the person may use a CLI subscription login (S10: never MCP). */
 export type ProviderDelegateClass = 'ai' | 'system';
@@ -104,6 +104,8 @@ export interface ProviderSubscriptionPort {
   readonly words: Readonly<Record<'action' | 'existingAction' | 'existingQuestion' | 'existingKeys' | 'dirTitle' | 'dirOwned' | 'dirOther' | 'otherTitle' | 'otherHint' | 'otherAbsolute' | 'banner' | 'retryKeys' | 'consentTitle'
     | 'consentNow' | 'consentConfirm' | 'configPolicy' | 'onlyYou' | 'youAnd' | 'system' | 'ai' | 'aiShared' | 'mcp' | 'mcpBlocked' | 'question' | 'questionKeys', string>> & Readonly<{ revokeCompatible: string; aiSharedPartial: string; methodTitle?: string; methodHint?: string }>;
   refusal(kind: string, usable: readonly string[]): Readonly<{ title: string; lines: readonly PanelLine[] }>;
+  /** Tries out now whether this host can run the sign-in isolated; false: `refusal` says why. For a list read without that measurement. */
+  isolated?(): Promise<boolean>;
   /** The person check, then what the sign-in will do and its shell twin; the Brain's own dir (null: refused, with its typed reason). */
   prepare(kind: string, existing?: boolean): Promise<Readonly<{ owned: string; lines: readonly PanelLine[] }> | Readonly<{ owned: null; title: string; lines: readonly PanelLine[]; retry?: true }>>;
   /** The CLI's own sign-in (null dir: the Brain's own); `refused`: nothing started (person check, isolation, a missing CLI). */
@@ -114,6 +116,10 @@ export interface ProviderSubscriptionPort {
 export type ProviderWindowPort = ProviderPanelPort & { readonly subscription?: ProviderSubscriptionPort;
   readonly subscriptionReadiness?: SubscriptionReadinessPort;
   readonly locale?: Locale;
+  /** A connection id in the person's words. */
+  kindLabel?(id: string): string;
+  /** Whether this connection is the one that provides the model. */
+  provides?(kind: string, reference: ModelReference): boolean;
   reviewStore?(ask: (question: { title: string; lines: readonly PanelLine[]; prompt: string }) => Promise<boolean>, intent?: 'selected' | 'default'): Promise<boolean>;
   /** Optional read-only preflight. A null reason confirms ready custody; a null result leaves custody unknown. */
   inspectCustody?(): Promise<Readonly<{ id: string; reason: string | null }> | null>;

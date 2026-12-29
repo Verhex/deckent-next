@@ -6,10 +6,10 @@ import { randomUUID } from 'node:crypto';
 import { CHAT_LOCAL_OPERATIONS, executionRegistrySchema, NATIVE_CLI_HEADLESS_ADAPTER_ID, chatTurnCancellationSchema, chatTurnCommandSchema, chatTurnSteerSchema, mcpStartNoticeSchema, CHAT_TURN_RESULT_NOTICES, CHAT_TURN_STEER_LINES,
   type ChatTurnCommand, type ModelInvocationProfile,
   type ModelInvocationContentDescriptor, type ChatTurnNotice, type ChatTurnSteerResult, type AgentToolApprovalSettlement, type BrainPlanCommand, type BrainPlanObserver, type AgentToolClass, type AgentToolOutcome, type AgentToolSpec, type AgentTurnMessage,
-  agentToolCardCallSchema, AI_PROPOSAL_REGISTRY, type AgentToolCardCall, type AgentTurnStreamEvent, type ChatTurnCancellationResult, type ChatTurnResult, type JsonObject, type ModelInvocationCommand } from '#domain/index.js';
+  agentToolCardCallSchema, AI_PROPOSAL_REGISTRY, type AgentToolCardCall, type AgentTurnStreamEvent, type ChatTurnCancellationResult, type ChatTurnResult, type JsonObject, type ModelInvocationCommand, type PersonStep } from '#domain/index.js';
 import { SessionStanding, SessionApprovalAnswers, agentCallPermissionMode, agentToolApprovalSummary, agentCompactionInstruction, AGENT_TURN_ANSWER_MAX_BYTES, AgentToolPolicyAuthorization, AgentTurnStoreError, admitFullAccessTurn,
   agentCompactionTranscript, agentToolApprovalFacts, agentToolUndo, agentTurnAdmission, settleAgentToolApproval, configuredInvocationProfiles, boundApprovalPreview, prepareApprovalPreview, createTurnDecisionCapabilities, parseAgentCompactionSummary,
-  renderAgentTurnSystemPrompt, directWorkToolSpecs, SESSION_STATE_TOOL_SPEC, DECKENT_TOOL_NAME, deckentToolSpec, AI_PROPOSAL_TOOL_SPECS, agentSessionSnapshot, agentSessionStateText, requestAgentToolApproval, replayMayHaveEffects, runDurableAgentTurn, withAgentTurnSystemPrompt, projectModelIngressField, type AgentRoundOutcome, type AgentTurnPorts, type TurnDecisionCapabilities,
+  renderAgentTurnSystemPrompt, directWorkToolSpecs, SESSION_STATE_TOOL_SPEC, DECKENT_TOOL_NAME, deckentToolSpec, typedWords, AI_PROPOSAL_TOOL_SPECS, agentSessionSnapshot, agentSessionStateText, requestAgentToolApproval, replayMayHaveEffects, runDurableAgentTurn, withAgentTurnSystemPrompt, projectModelIngressField, type AgentRoundOutcome, type AgentTurnPorts, type TurnDecisionCapabilities,
   ModelInvocationPolicyAuthorization, type ModelInvocationDelivery, type RunPlanningResult } from '#engine/index.js';
 import { liveEnvironment, DeckentError, isHeadlessDiagnosticCode, t, messageText, workTurnNote, turnCauseText, getConfigKnownSecrets, ErrorRegistry, LOCALES, prepareProductDirectory, resolveLocale, sha256, SystemTrustedClock, type ConfigLoadOptions, type Locale, type ResolvedConfig } from '#platform/index.js';
 import { agentMcpToolScope, agentGlobalStateRoots, terminalTextChatFamilies, agentTurnWriteFloor, isSelfSourceProject, agentAuthorityPaths, agentProductStateDeny, agentShellSandboxLayout, sealedRootEntryRefused, agentWorkspaceDeny, createWorkspaceReadTools, WORKSPACE_READ_TOOL_SPECS, CHAT_EDIT_TOOL_SPECS, withWorkspaceFileToken, openLocalIntegrityAuthority, openSqliteApprovalStore, openSqliteAgentTurnStore, OPENAI_CHAT_COMPLETIONS_FAMILY, ANTHROPIC_MESSAGES_FAMILY,
@@ -65,9 +65,11 @@ export type PlanServiceRun = (root: string, input: BrainPlanCommand, options: Co
   checkPackageCard?: import('#engine/index.js').RunPackageCardCheck) => Promise<RunPlanningResult>;
 /** The `deckent` tool of one turn: which operations both the AI actor and `person` may use now, the decision of a call and its answer. */
 export type CreateChatOperations = (input: { readonly projectRoot: string; readonly options: ConfigLoadOptions; readonly peer: LocalPeerIdentity; readonly scopeId: string;
-  readonly person: Awaited<ReturnType<typeof loadPeerInvocationContext>>['principal']; readonly reference: NonNullable<ChatTurnCommand['reference']>; readonly language: Locale }) => Readonly<{
+  readonly person: Awaited<ReturnType<typeof loadPeerInvocationContext>>['principal']; readonly reference: NonNullable<ChatTurnCommand['reference']>; readonly language: Locale;
+  /** v36: only for a client whose terminal opens windows for the person: what the person typed for this turn, and the way a checked step reaches that terminal. */
+  readonly steps?: { readonly words: string; request(callId: string, named: boolean, step: PersonStep): void } }) => Readonly<{
   offered(): Promise<readonly AgentToolSpec[]>; authorize(args: Record<string, unknown> | undefined): Promise<{ readonly decision: 'allow' | 'deny'; readonly revision: string }>;
-  execute(args: Record<string, unknown>, signal: AbortSignal): Promise<AgentToolOutcome> }>;
+  execute(args: Record<string, unknown>, signal: AbortSignal, callId: string): Promise<AgentToolOutcome> }>;
 export function createRuntimeChatTurnHost(model: RuntimeModelInvocationHost, signal: AbortSignal, scratch = createScratchActivity(),
   fetchTransport: HttpFetchTransport = SYSTEM_FETCH_TRANSPORT, shellSandboxes: ShellSandboxFactory = shippedShellSandboxes, mcpMaxServers?: number, nativeAgent?: NativeChatRuntime, planWork?: PlanServiceRun, proposalViews?: () => Promise<AgentProposalViews>, planSameTurn?: CreateServiceSameTurnPlanning,
   signRefusalTarget?: RuntimeChatTurnHost['signRefusalTarget'], onPlanningRefused?: RuntimeChatTurnHost['onPlanningRefused'], chatOperations?: CreateChatOperations): RuntimeChatTurnHost {
@@ -251,13 +253,14 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
       proposer: `model ${reference.modelId}`, locale: language }) : null;
     // alpha.64 B + C (owner S4/S5): work and setting proposals, decided and applied as the AI actor in both loops; the person's card decides.
     const agentProposals = workspace ? createAgentProposals({ projectRoot, options, peer, scopeId: command.scopeId, turnId: command.turnId, signal, locale: language, sameTurn, directWork: workers && !routed, ...(host.proposalViews ? { views: host.proposalViews } : {}),
-      recordWorkIntent: async (id, disposition) => store!.recordWorkIntent(command.scopeId, command.turnId, id, language, disposition,
-        disposition && await openLocalIntegrityAuthority(context.layout, context.config.approvals.keyFile).catch(() => undefined)),
+      recordWorkIntent: async (id, disposition, reason) => store!.recordWorkIntent(command.scopeId, command.turnId, id, language, disposition,
+        disposition && await openLocalIntegrityAuthority(context.layout, context.config.approvals.keyFile).catch(() => undefined), reason),
       emit: event => event.kind === 'work' || event.kind === 'text' ? channel.emit(event) : emitApproval(event),
       ...(host.planWork ? { plan: (plan, planSignal, observe, checkPackageCard) => host.planWork!(projectRoot, plan, planOptions, (invocation, invokeSignal) => invokePeerConfiguredFeatureModel(projectRoot, invocation, peer, options, undefined, host.model,
         undefined, invokeSignal ?? planSignal), planSignal, observe, checkPackageCard) } : {}) }) : null;
     // Owner 379: deckent's own state, read by the model itself; decided per operation for the AI actor and the person, in both loops.
-    const operations = workspace && host.chatOperations ? host.chatOperations({ projectRoot, options, peer, scopeId: command.scopeId, person: native?.witness ?? context.principal, reference, language }) : null;
+    const operations = workspace && host.chatOperations ? host.chatOperations({ projectRoot, options, peer, scopeId: command.scopeId, person: native?.witness ?? context.principal, reference, language,
+      ...(command.personSteps ? { steps: { words: typedWords(command.messages, SESSION_NOTE_MARK), request: (callId: string, named: boolean, step: PersonStep) => channel.emit({ kind: 'person-step', callId, named, step }) } } : {}) }) : null;
     // NATIVE-BAGLAM: `session_state` is offered only where policy allows it now (decided like every call; never a default grant).
     const toolAuthority = new AgentToolPolicyAuthorization(context.policy), candidates: readonly AgentToolSpec[] = workspace ? [...workspace.specs, ...CHAT_EDIT_TOOL_SPECS, RUN_SHELL_TOOL_SPEC, ...SCRATCH_TOOL_SPECS,
       ...(fetcher ? [FETCH_URL_TOOL_SPEC] : []), ...mcpTools.specs, PROPOSE_MCP_SERVER_TOOL_SPEC, ...(await agentProposals?.offered() ?? []), ...(await operations?.offered() ?? []), ...(await toolAuthority.decide(SESSION_STATE_TOOL_SPEC, command.scopeId, context.principal) === 'allow' ? [SESSION_STATE_TOOL_SPEC] : [])] : [];
@@ -654,7 +657,7 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
         const observe = (observation: LocalRefusal) => decisions.observeCall(tool, args, { ...execution, callId }, observation);
         if (fetches(tool)) return decisions.execute(tool, args, execution, callId, (gate, _authority, _writes, _track, report) => fetcher!.apply(args, toolSignal, execution, gate, report));
         if (mcps(tool)) return decisions.execute(tool, args, execution, callId, (gate, _authority, _writes, _track, report) => (acted = true, mcp!).apply(tool.name, args, toolSignal, execution, gate, report));
-        if (operations && tool.name === DECKENT_TOOL_NAME) { decisions.ranAllowed(tool, args, execution, callId); return operations.execute(args, toolSignal); }
+        if (operations && tool.name === DECKENT_TOOL_NAME) { decisions.ranAllowed(tool, args, execution, callId); return operations.execute(args, toolSignal, callId); }
         if (proposals?.owns(tool.name)) return proposals.apply(args);
         if (agentProposals?.owns(tool.name)) { decisions.ranAllowed(tool, args, execution, callId); return agentProposals.apply(tool.name, args, callId); }
         let read: WorkspaceReadView | null = null;

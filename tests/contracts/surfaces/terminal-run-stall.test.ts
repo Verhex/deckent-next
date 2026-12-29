@@ -63,6 +63,24 @@ function harness(start: { run: RunView; progression?: RunProgressionDiagnostic; 
   return { view, inspect, flat, publish: (next: typeof current) => { current = next; tick?.(); }, quiet: (next: typeof current) => { current = next; } };
 }
 
+it('keeps an opening stop quiet through an unread diagnosis, then shows a changed cause and a confirmed resumption without an age', async () => {
+  const h = harness({ run: run(), progression: stopped() });
+  await until(() => h.flat().includes('1 unfinished'), 'opening'); await settle();
+  h.publish({ run: run() }); await settle();
+  h.publish({ run: run(), progression: stopped() }); await settle();
+  expect(h.flat()).not.toContain('has stopped');
+  expect(h.flat()).not.toContain(EN.activeWork!.title);
+  h.publish({ run: run(), progression: stopped({ missing: [{ ...denied().missing[0]!, reason: 'DENIED' }] }) });
+  await until(() => h.flat().includes('has stopped'), 'changed reason');
+  const resumed = { run: run(), progression: denied({ state: 'eligible', reason: 'RUN_PROGRESSION_ELIGIBLE', missing: [] }) };
+  const row = 'ORDER-TASK · r · order · running';
+  h.publish(resumed); await until(() => h.view.stdout.frame.includes(row), 'resumed row');
+  h.publish(resumed); await settle();
+  expect(h.view.stdout.frame).toContain('Run r · ORDER-TASK has resumed.');
+  expect(h.view.stdout.frame.split('has resumed.')).toHaveLength(2);
+  expect(h.view.stdout.frame).not.toContain(row + ' ·');
+});
+
 it('a job the service cannot run is said to have stopped, with the cause and the next step, and never stands as running', async () => {
   const h = harness({ run: run(), progression: stopped() }); await settle();
   h.view.stdin.write('/do process order\r');

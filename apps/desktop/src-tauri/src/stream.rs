@@ -653,8 +653,8 @@ mod tests {
 
     #[test]
     fn correlation_bounds_and_single_final_answer() {
-        let event = json!({"schemaVersion":35,"requestId":"r","kind":"event","sequence":0,"events":[{"kind":"text","text":"test"}]});
-        let end = json!({"schemaVersion":35,"requestId":"r","ok":false,"error":{"code":"TEST","category":"error","params":{}}});
+        let event = json!({"schemaVersion":36,"requestId":"r","kind":"event","sequence":0,"events":[{"kind":"text","text":"test"}]});
+        let end = json!({"schemaVersion":36,"requestId":"r","ok":false,"error":{"code":"TEST","category":"error","params":{}}});
         assert_eq!(
             receive(vec![event.clone(), end.clone()], true),
             Ok(Answer::Refused("TEST".into()))

@@ -52,9 +52,9 @@ export interface AgentTurnToolCallRecord {
 /** A scope/turn claim binds one principal and request. Startup interrupts abandoned turns without resuming. */
 export interface AgentTurnStore {
   claim(claim: AgentTurnClaim, reads?: readonly AgentToolSpec[]): Promise<{ readonly status: 'new' } | { readonly status: 'finished'; readonly outcome: AgentTurnOutcome; readonly readOnly?: boolean }>;
-  /** Persist before dispatch. A reported refusal asks the store to reconcile and remove only a proven refusal in one transaction. */
+  /** Persist before dispatch. A reported refusal asks the store to reconcile and remove only a proven refusal in one transaction. `reason`: the code that ended the caller's own planning call. */
   recordWorkIntent(scopeId: string, turnId: string, commandId: string, language: Locale, disposition?: 'refused',
-    integrity?: IntegrityAuthority): Promise<void | 'accepted' | 'unknown' | 'refused'>;
+    integrity?: IntegrityAuthority, reason?: string): Promise<void | 'accepted' | 'unknown' | 'refused'>;
   recordToolCall(record: AgentTurnToolCallRecord): Promise<void>;
   finish(scopeId: string, turnId: string, outcome: AgentTurnOutcome, atMs: number): Promise<void>;
   /** Closes every intact running turn; a damaged row is reported and left as it is, never blocking the others. */

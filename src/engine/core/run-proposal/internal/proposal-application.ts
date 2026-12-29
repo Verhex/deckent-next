@@ -66,6 +66,9 @@ export const proposalRunGraph = (graph: RunProposal['graph']) => {
   try { return systemOrderedGraph(graph); }
   catch { throw ErrorRegistry.createError('RUN_PROPOSAL_GRAPH_INVALID', { params: { reason: 'TASK_GRAPH_INVALID' } }); }
 };
+/** A registered refusal. Unknown I/O, store and commit outcomes cannot be laundered into a rejection or a safe retry claim. */
+export const isDefiniteRefusal = (code: string): boolean => ErrorRegistry.has(code) && !isUnconfirmedAdmission(code)
+  && !isUnconfirmedOutcome(code) && !code.startsWith('ATTEMPT_STORE_') && !code.startsWith('AUDIT_');
 const codeOf = (error: unknown) => error && typeof error === 'object' && 'code' in error && typeof error.code === 'string' ? error.code : null;
 export class RunProposalApplication {
   constructor(private readonly store: RunProposalStore, private readonly verifier: PrincipalVerifier, private readonly authority: RunCreationAuthority,
@@ -167,10 +170,8 @@ export class RunProposalApplication {
     } catch (error) {
       const code = codeOf(error);
       const pending = error instanceof DeckentError && code === 'RUN_APPROVAL_REQUIRED' ? error.params : undefined;
-      // Unknown I/O/commit outcomes cannot be laundered into a rejection or a safe retry claim.
-      if (!code || !ErrorRegistry.has(code) || isUnconfirmedAdmission(code) || ['AI_RUN_SESSION_CAPACITY', 'RUN_COMMAND_CONFLICT', 'RUN_PROPOSAL_COMMAND_CONFLICT',
-        'CHAT_PACKAGE_APPROVAL_CARD_TOO_LARGE'].includes(code)
-        || code.startsWith('ATTEMPT_STORE_') || code.startsWith('AUDIT_')) throw error;
+      if (!code || !isDefiniteRefusal(code) || ['AI_RUN_SESSION_CAPACITY', 'RUN_COMMAND_CONFLICT', 'RUN_PROPOSAL_COMMAND_CONFLICT',
+        'CHAT_PACKAGE_APPROVAL_CARD_TOO_LARGE'].includes(code)) throw error;
       await saveInitial();
       const status = pending ? 'pending' : ['APPROVAL_EXPIRED', 'APPROVAL_STALE', 'APPROVAL_CONFLICT', 'RUN_PROPOSAL_BASIS_STALE'].includes(code) ? 'parked' : 'rejected';
       const reason = code === 'NATIVE_WORKER_DEPENDENCIES_REFUSED' && error instanceof DeckentError && error.params?.preview === 'over-limit'

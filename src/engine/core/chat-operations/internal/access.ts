@@ -3,6 +3,7 @@ import { authorizeApproval } from '#engine/core/approval/index.js';
 import { modelInvocationTargetId } from '#engine/core/model-invocation/index.js';
 import { DispatchPolicyAuthorization, RunPolicyAuthorization } from '#engine/core/policy/index.js';
 import { shortId } from '#platform/index.js';
+import { DECKENT_STEPS, type DeckentStepId } from './steps.js';
 import { DECKENT_OPERATIONS, DECKENT_TOOL_NAME, DOCTOR_ROW_NEEDS, type DeckentOperationId, type DeckentOutputRight, type Need } from './registry.js';
 
 type Actors = { readonly policy: Policy; readonly scopeId: string; readonly ai: VerifiedPrincipal; readonly person: VerifiedPrincipal };
@@ -25,13 +26,21 @@ export class DeckentOperationAccess {
       return this.allows(who, need.kind, need.action, need.kind === 'model-invocation' ? modelInvocationTargetId(reference) : need.kind === 'scope' ? scopeId : PROVIDER_SPEND_SCOPE_BUDGET_ID);
     } catch { return false; }
   }
+  /** An explicit `agent-tool` deny or `require-approval` against either actor closes the tool, or one step of it (`deckent.<step>`). */
+  private closed(id: string) {
+    const { policy, scopeId, ai, person } = this.actors;
+    return [ai, person].some(who => { const rule = evaluatePolicy(policy, { principal: who, scopeId, action: 'invoke', resource: { kind: policyResources.agentTool.kind, id } });
+      return rule.reason === 'DENIED' || rule.decision === 'require-approval'; });
+  }
   /** The operations both may use now; `reference` is the chat's own model. */
-  async offered(reference: unknown): Promise<readonly DeckentOperationId[]> {
-    const { policy, scopeId, ai, person } = this.actors, both = [ai, person], offered: DeckentOperationId[] = [];
-    if (both.some(who => { const rule = evaluatePolicy(policy, { principal: who, scopeId, action: 'invoke', resource: { kind: policyResources.agentTool.kind, id: DECKENT_TOOL_NAME } });
-      return rule.reason === 'DENIED' || rule.decision === 'require-approval'; })) return offered;
-    for (const id of Object.keys(DECKENT_OPERATIONS) as DeckentOperationId[]) {
-      const checks = await Promise.all(DECKENT_OPERATIONS[id].requires.flatMap(need => (need.personOnly ? [person] : both).map(who => this.holds(who, need, reference))));
+  offered(reference: unknown): Promise<readonly DeckentOperationId[]> { return this.held(DECKENT_OPERATIONS, reference); }
+  /** The steps both may ask for now. Each opens a window or card with its own checks; these grants only decide whether the model may ask. */
+  async offeredSteps(reference: unknown): Promise<readonly DeckentStepId[]> { return (await this.held(DECKENT_STEPS, reference)).filter(id => !this.closed(`${DECKENT_TOOL_NAME}.${id}`)); }
+  private async held<Id extends string>(registry: Readonly<Record<Id, { readonly requires: readonly Need[] }>>, reference: unknown): Promise<readonly Id[]> {
+    const { ai, person } = this.actors, both = [ai, person], offered: Id[] = [];
+    if (this.closed(DECKENT_TOOL_NAME)) return offered;
+    for (const id of Object.keys(registry) as Id[]) {
+      const checks = await Promise.all(registry[id].requires.flatMap(need => (need.personOnly ? [person] : both).map(who => this.holds(who, need, reference))));
       if (checks.every(Boolean)) offered.push(id);
     }
     return offered;

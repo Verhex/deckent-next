@@ -8,7 +8,7 @@ import { secretDeleteCommandSchema, secretSetCommandSchema, secretStoreSwitchCom
 import { isRuntimeServiceGlobalFolderOperation, splitRuntimeGlobalFolder } from './global-folder.js';
 import { followSurfaceEventsInputSchema, surfaceSubscriptionEventSchema } from './surface-subscription.js';
 
-export const RUNTIME_SERVICE_SCHEMA_VERSION = 35 as const;
+export const RUNTIME_SERVICE_SCHEMA_VERSION = 36 as const;
 const RUNTIME_SERVICE_ERROR_PARAMS = 8;
 const RUNTIME_SERVICE_ERROR_PARAM_CHARS = 512;
 /** Bounded, serializable message parameters for a typed error response (strings redacted, then truncated; other values dropped). */
@@ -206,8 +206,8 @@ export const runtimeServiceSurfaceFrameSchema = z.strictObject({ get schemaVersi
   get kind() { return z.literal('surface'); }, get sequence() { return persistedInteger().nonnegative().min(Number.MIN_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER); },
   get events() { return z.array(surfaceSubscriptionEventSchema).min(1).max(RUNTIME_SERVICE_EVENT_FRAME_EVENTS); } }).readonly();
 export type RuntimeServiceSurfaceFrame = z.infer<typeof runtimeServiceSurfaceFrameSchema>;
-/** v34 marks the same operations as bounded, so its envelope is judged by today's delivery rule before it is answered; v33 and older differ. */
-const SAME_DELIVERY_RULES_VERSION = 34;
+/** Since v34 the same operations are bounded, so an envelope from there to today is judged by today's delivery rule before it is answered; v33 and older differ. */
+const SAME_DELIVERY_RULES_SINCE = 34;
 /** v33: a well-formed envelope of another protocol version is answered, never closed: the typed refusal in the request's own envelope version
  * (the failure shape is the same in every version), so an older or newer client reads it. Anything else stays closed unanswered. */
 export function runtimeServiceVersionRefusal(raw: unknown): Record<string, unknown> | null {
@@ -215,7 +215,7 @@ export function runtimeServiceVersionRefusal(raw: unknown): Record<string, unkno
     channel: runtimeServiceChannelSchema.optional(), operation: identitySchema, input: z.unknown(), delivery: runtimeServiceDeliverySchema.optional() })
     .refine(value => Object.hasOwn(value, 'input')).safeParse(raw);
   if (!envelope.success || envelope.data.schemaVersion === RUNTIME_SERVICE_SCHEMA_VERSION) return null;
-  if (envelope.data.schemaVersion === SAME_DELIVERY_RULES_VERSION) {
+  if (envelope.data.schemaVersion >= SAME_DELIVERY_RULES_SINCE && envelope.data.schemaVersion < RUNTIME_SERVICE_SCHEMA_VERSION) {
     const operation = runtimeServiceOperationSchema.safeParse(envelope.data.operation);
     if (!operation.success || isRuntimeServiceBoundedResultOperation(operation.data) !== !!envelope.data.delivery) return null;
   }
@@ -232,15 +232,15 @@ export class RuntimeServiceProtocolError extends CodedError {
  * Lifecycle compatibility window (Jev 898c8af3): `describeService` and `shutdownService` stay reachable across protocol
  * bumps so an upgraded terminal can see (build skew) and stop (governed shutdown) a service started from an older build.
  * The server accepts them in these versions and answers in the request's version; every other operation is current-only.
- * v35 (the caller's global folder inside the input of the operations `global-folder.ts` names; `checkGlobalFolder`) keeps [35, 34, 33, 32]: earlier versions kept only
+ * v36 (`chatTurn.personSteps`, `person-step`) keeps [36, 35]: v35 is published (beta.2.3). v35 (the caller's global folder inside the input of the operations `global-folder.ts` names; `checkGlobalFolder`) keeps [35, 34, 33, 32]: earlier versions kept only
  * their predecessor (v34 [34, 33], v32 [32, 31]); the window now reaches back to the last PUBLISHED release, whose service is the one a person upgrades from, and every protocol between. Since v33 any other
  * well-formed version gets the typed RUNTIME_SERVICE_VERSION_UNSUPPORTED in its own envelope instead of a closed connection
  * (`runtimeServiceVersionRefusal`); a v32 service closes a newer envelope unanswered.
  */
 /** The newest published release that speaks another protocol than this source: the service a person upgrades from, and the one constant the window below and
  * Desktop follow. A contract test derives the same pair from CHANGELOG.md, so raising the protocol after a release fails until that release is named here. */
-export const RUNTIME_SERVICE_LAST_PUBLISHED = Object.freeze({ release: '1.0.0-beta.2.2', protocol: 32 } as const);
-export const RUNTIME_SERVICE_LIFECYCLE_VERSIONS = Object.freeze([RUNTIME_SERVICE_SCHEMA_VERSION, 34, 33, RUNTIME_SERVICE_LAST_PUBLISHED.protocol] as const);
+export const RUNTIME_SERVICE_LAST_PUBLISHED = Object.freeze({ release: '1.0.0-beta.2.3', protocol: 35 } as const);
+export const RUNTIME_SERVICE_LIFECYCLE_VERSIONS = Object.freeze([RUNTIME_SERVICE_SCHEMA_VERSION, RUNTIME_SERVICE_LAST_PUBLISHED.protocol] as const);
 export type RuntimeServiceLifecycleVersion = typeof RUNTIME_SERVICE_LIFECYCLE_VERSIONS[number];
 const lifecycleVersionSchema = z.literal(RUNTIME_SERVICE_LIFECYCLE_VERSIONS);
 /** First protocol whose service answers a foreign envelope with the typed refusal (an older one closes it) and describes `startedAt` and `limits`. */

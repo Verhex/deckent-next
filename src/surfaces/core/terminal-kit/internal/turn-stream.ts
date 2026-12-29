@@ -1,6 +1,6 @@
 import type { PanelTurnBinding } from './panel-contract.js';
 import { CHAT_TURN_STEER_LINES } from '#domain/index.js';
-import type { AgentContextQuality, AgentShellPosture, AgentToolApprovalSettlement, AgentToolCardCall, AgentToolClass, AgentToolUndo, ApprovalPreviewCutFacts, AgentToolCallStatus, AgentTurnMessage, AgentTurnStreamEvent } from '#domain/index.js';
+import type { AgentContextQuality, AgentShellPosture, AgentToolApprovalSettlement, AgentToolCardCall, AgentToolClass, AgentToolUndo, ApprovalPreviewCutFacts, AgentToolCallStatus, AgentTurnMessage, AgentTurnStreamEvent, PersonStep } from '#domain/index.js';
 
 /** `tool.finished`'s optional `cleanup` (Astra 2124), derived from the agent-turn event rather than importing the agent-tool
  * module directly (`AgentToolCleanup` itself is declared in `agent-tool`; this unit takes only the `AgentToolClass` type from there). */
@@ -85,6 +85,8 @@ export type TurnDelta =
   /** v31 (/do parity): a `propose_work` call's plan progress, shown as `/do` shows it (the quota wait, then /tasks for the admitted Run). */
   | { readonly kind: 'work'; readonly callId: string; readonly phase: 'planning' | 'quota-wait' | 'admitted'; readonly runId?: string; readonly untilMs?: number;
     readonly attempt?: number; readonly maxAttempts?: number }
+  /** v36 (owner 379): a step the model asked for, which the interactive terminal opens when the turn ends. */
+  | { readonly kind: 'person-step'; readonly callId: string; readonly named: boolean; readonly step: PersonStep }
   /** `note` is the engine's deterministic closure text when the turn ended without a model answer. v30: `notices` — the turn's MCP start
    * notices, each with its text in the person's language and a `key` (kind, server, code) the surface shows once per key; `steer` — the
    * added lines that joined and those the turn returned unsent (the person's to send again). */
@@ -105,6 +107,7 @@ export const TURN_STEER_LINES = CHAT_TURN_STEER_LINES;
 /** `turn.reference` (v23, T4 MODEL-SWITCH): the model this session pinned with `/model`; the service uses exactly it or refuses. */
 type WorklineModelReference = Readonly<{ providerId: string; providerVersion: number; modelId: string; modelVersion: number }>;
 export type WorklineStreamTurn = (messages: readonly AgentChatMessage[], signal: AbortSignal, turn?: Readonly<{ reasoning?: 'off'; sessionId?: string; fullAccess?: true;
+  /** v36: the interactive terminal opens the steps the model asks for. */ personSteps?: true;
   reference?: WorklineModelReference; onTurnBound?: (binding: PanelTurnBinding, steer?: TurnSteer) => void }>) => AsyncIterable<TurnDelta>;
 
 /** Collects a stream into the final answer text (for line mode and tests); reasoning is excluded. */

@@ -27,7 +27,7 @@ async function delegationBlocked(root: string, scopeId: string, host: ProviderPa
  * typed `delegate` field the CLI twin's `--delegate` sends.
  */
 export function subscriptionPort(input: Readonly<{ root: string; policy: ProviderPanelHost; scopeId: string; options: ConfigLoadOptions; locale: Locale; errorText: (error: unknown) => string;
-  connect: ProviderConnectHost & Required<Pick<ProviderConnectHost, 'login' | 'loginDir'>>; kindLabel: (id: string) => string; refusal: () => unknown; connectModel: Connect }>): ProviderSubscriptionPort {
+  connect: ProviderConnectHost & Required<Pick<ProviderConnectHost, 'login' | 'loginDir'>>; kindLabel: (id: string) => string; refusal: () => unknown; measure: () => Promise<unknown>; connectModel: Connect }>): ProviderSubscriptionPort {
   const { scopeId, locale, errorText, connect } = input, owned = new Map<string, string>();
   const words: ProviderSubscriptionPort['words'] = { action: t('tui.provider.login.action', {}, locale), existingAction: t('tui.provider.login.existingAction', {}, locale),
     existingQuestion: t('tui.provider.login.existingQuestion', {}, locale), existingKeys: t('tui.provider.login.existingKeys', {}, locale), dirTitle: t('tui.provider.login.dirTitle', {}, locale),
@@ -56,6 +56,7 @@ export function subscriptionPort(input: Readonly<{ root: string; policy: Provide
         { label: t('tui.provider.isolation.usableLabel', {}, locale), text: usable.length ? usable.join(', ') : t('tui.provider.isolation.noneUsable', {}, locale) },
         { label: t('tui.provider.field.next', {}, locale), text: t('tui.provider.isolation.next', {}, locale), tone: 'muted' }] };
     },
+    isolated: async () => !await input.measure(),
     async prepare(kind, existing = false) {
       const dir = await connect.loginDir(kind, input.options).catch((error: unknown) => error as Error);
       if (dir instanceof Error) return { owned: null, title: t('tui.provider.login.refusedTitle', { kind: input.kindLabel(kind) }, locale), lines: [{ label: '', text: errorText(dir), tone: 'warning' }] };

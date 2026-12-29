@@ -194,6 +194,17 @@ it.each([['runs.list', 'Hangi işlerim bekliyor?', 'runs', 0], ['installation.ch
   expect(h.events.some(event => event.kind === 'approval.requested')).toBe(false);
 });
 
+it('a subscription model asks for the same steps under the same checks as an API model: offered only to a window client, and only as a suggestion the message did not name (owner 379)', async () => {
+  if (await unsupportedPeer()) return;
+  const person = vi.fn(async () => ({ state: 'ok' as const, rows: [] })), call = { name: 'deckent', args: { operation: 'mode.change' }, operations: bindChatOperations(person) };
+  const asked = async (question: string, extra: { personSteps?: true }) => { const h = await fixture(false, undefined, false, call); await h.run('step-turn', [{ role: 'user', content: question }], extra);
+    return { steps: h.events.filter(event => event.kind === 'person-step'), result: String(h.state.result), prompt: String(h.state.prompt) }; };
+  const named = await asked('İzin kipini değiştir', { personSteps: true }), indirect = await asked('README dosyasını özetle', { personSteps: true }), line = await asked('İzin kipini değiştir', {});
+  expect(named.steps).toMatchObject([{ named: true, step: { operation: 'mode.change' } }]); expect(named.result).toContain('Not done yet'); expect(named.prompt).toContain('Steps offered now: model.use');
+  expect(indirect.steps).toMatchObject([{ named: false }]);
+  expect(line.steps).toEqual([]); expect(line.result).toContain('no-window-here'); expect(line.prompt).toContain('[Deckent runtime instructions v16]');
+});
+
 it('keeps an AI requester, witnessed person decider, real write, durable replay and token redaction', async () => {
   if (await unsupportedPeer()) return;
   const h = await fixture(), running = h.run(), event = await Promise.race([h.offered, running.then(result => { throw new Error(JSON.stringify({ result, events: h.events, calls: h.state.calls })); })]);
