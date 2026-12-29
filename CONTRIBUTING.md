@@ -77,6 +77,7 @@ npm ci
 # Use a fresh output directory; build-bwrap refuses a non-empty destination.
 node scripts/build-bwrap.mjs --arch all --out .pack/bwrap/contributor
 node scripts/build-bwrap.mjs --stage-dev .pack/bwrap/contributor
+# After a rebuild, restart any terminal or service that still runs from this checkout.
 npm run build
 
 # A policy contract test: no Docker fixture or provider key is needed.
