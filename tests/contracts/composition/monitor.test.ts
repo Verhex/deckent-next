@@ -181,7 +181,8 @@ describe('inspectMonitor composition', () => {
     await new Promise<void>(done => peer.listen(endpoint, () => done())); await chmod(endpoint, 0o600);
     try {
       await expect(createConfiguredRuntimeClient(current.dir, current.options).describeService()).rejects.toMatchObject({ code: 'LOCAL_RUNTIME_TRANSPORT' });
-      const windowed = connections; expect(windowed).toBeGreaterThan(1); connections = 0;
+      // Every version in the window refuses by name, so a closed connection is not asked again in an older one.
+      expect(connections).toBe(1); connections = 0;
       await expect(createConfiguredRuntimeClient(current.dir, current.options).describeService(undefined, 'current')).rejects.toMatchObject({ code: 'LOCAL_RUNTIME_TRANSPORT' });
       expect(connections).toBe(1); connections = 0;
       const install = (await inspectMonitor(current.dir, current.options)).installs[0]!;
