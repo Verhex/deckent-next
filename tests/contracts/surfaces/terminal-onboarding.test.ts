@@ -720,7 +720,8 @@ it('a message typed as the opening\'s card opens, or on it, goes whole and once 
 it('a paste begun before the opening\'s card would open keeps the card closed and reaches the chat as one paste; its own line break never sends', async () => {
   const { PassThrough, Writable } = await import('node:stream'), { createElement } = await import('react');
   const { openTerminalHost } = await import('#surfaces/core/terminal-host/index.js'), { WorklineApp, resolveWorklinePalette } = await import('#surfaces/core/terminal/index.js');
-  for (const fullscreen of [false, true]) for (const [before, after] of [['\u001b[200~K16-ONE\n', 'K16-TWO\n\u001b[201~'], ['\u001b[200', '~K16-ONE\nK16-TWO\n\u001b[201~']] as const) {
+  for (const fullscreen of [false, true]) for (const [before, after] of [['\u001b[200~K16-ONE\n', 'K16-TWO\n\u001b[201~'], ['\u001b[200', '~K16-ONE\nK16-TWO\n\u001b[201~'],
+    ['\u001b[', '200~K16-ONE\nK16-TWO\n\u001b[201~']] as const) {
     let output = '', prepared!: (value: unknown) => void; const asked: string[] = [], shown: string[] = [], opening = new Promise(resolve => { prepared = resolve; });
     const stdout = Object.assign(new Writable({ write(chunk, _encoding, next) { output += String(chunk); next(); } }), { isTTY: true, columns: 100, rows: 40 });
     const stdin = Object.assign(new PassThrough(), { isTTY: true, isRaw: false, setRawMode() { return stdin; }, ref() { return stdin; }, unref() { return stdin; } });

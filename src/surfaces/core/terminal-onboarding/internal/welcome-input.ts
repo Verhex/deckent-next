@@ -9,8 +9,9 @@ function pendingInput(text: string): string {
   // eslint-disable-next-line no-control-regex -- incomplete CSI/SS3 prefix, not a printable key.
   return escape >= 0 && /^\u001b(?:\[[0-?]*[ -/]*|O?)?$/u.test(tail) ? tail : '';
 }
-/** The start of a paste, whole or cut inside its marker, whose end has not come: Ink keeps it silently and drops it when another reader takes over. */
-export const pasteBegun = (pending: string) => pending.startsWith(PASTE) || pending.length > 2 && PASTE.startsWith(pending);
+/** The start of a paste, whole or cut inside its marker, whose end has not come: Ink keeps it silently and drops it when another reader takes over.
+ * A lone Esc is the Esc key. */
+export const pasteBegun = (pending: string) => pending.startsWith(PASTE) || pending.length > 1 && PASTE.startsWith(pending);
 /** Notes what the view's own reader takes from `source`, so a paste it has only begun is known before anything takes the input from it. */
 export function watchPaste(source: NodeJS.ReadStream): Readonly<{ begun(): boolean; stop(): void }> {
   const read = source.read; let pending = '';
