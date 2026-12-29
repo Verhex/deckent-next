@@ -70,6 +70,10 @@ it('keeps dependent work closed until acceptance and retains uncertain execution
   expect(plan().selectedTaskIds).toEqual(['2']);
   otherProject.progress[0] = { ...otherProject.progress[0]!, phase: 'evaluating', unresolvedEffects: false };
   expect(plan().selectedTaskIds).toEqual(['2']); // evaluation still holds in-flight capacity
+  otherProject.progress[0] = { ...otherProject.progress[0]!, deferredExit: { schemaVersion: 1, attemptId: 'done' } };
+  expect(plan().selectedTaskIds).toEqual(['0', '2']);
+  otherProject.progress[0] = { ...otherProject.progress[0]!, unresolvedEffects: true };
+  expect(plan().selectedTaskIds).toEqual(['2']);
   const blocked = planSchedulingWave(current.graph, { ...current.input, resourceCapacity: {
     bindings: current.graph.tasks.map(task => ({ taskId: task.id, resourceKey: subscription })),
     resources: [{ resourceKey: subscription, capacity, occupancy: { execution: 1, inFlight: 1 } }],

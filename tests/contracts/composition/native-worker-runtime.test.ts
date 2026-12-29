@@ -238,12 +238,18 @@ async function exerciseWorker(holdPoint?: typeof holdPoints[number]) {
         const exit = { id: 'process-exit', version: 1 }, codingGraph = { ...graph, schemaVersion: 3, tasks: [{ ...graph.tasks[0]!, workInput }],
           criterionDefinitions: [{ ...graph.criterionDefinitions[0]!, evaluator: exit, parameters: { acceptedExitCodes: [0] } }] };
         const profile = point === 'docker' ? { id: 'fixture-docker', version: 1, adapter: { id: 'docker', version: 2 }, parameters: { ...limits, argv: ['node', 'task.js'] } } : compiled;
-        await store.createRun({ commandId: 'create-' + runId, actor, identity: { scopeId: 's', runId: coding.runId, layoutRevision: identity.layoutRevision }, graph: codingGraph,
+        const create = (id: string) => store.createRun({ commandId: 'create-' + id, actor, identity: { scopeId: 's', runId: id, layoutRevision: identity.layoutRevision }, graph: codingGraph,
           execution: { ...fixtureExecution(graph), tasks: [{ taskId: 't', profile }], criteria: [{ ...fixtureExecution({ ...codingGraph, tasks: graph.tasks }).criteria[0]!, evaluator: { ...exit, implementation: exit } }] },
           now: Date.now(), policy: { schemaVersion: 2, poolId: 'pool', capacity: { executionSlots: 1, inFlightSlots: 1 }, ordering: ['t'] } });
-        await store.reserveRunTasks({ commandId: 'reserve-' + runId, actor, scopeId: 's', runId: coding.runId, expectedRevision: 0, now: Date.now(), identities: [coding] });
+        const reserve = (job: typeof coding) => store.reserveRunTasks({ commandId: 'reserve-' + job.runId, actor, scopeId: 's', runId: job.runId, expectedRevision: 0, now: Date.now(), identities: [job] });
+        await create(runId);
+        await reserve(coding);
+        const other = { ...coding, runId: 'second', attemptId: 'second' };
+        const compete = !cancel && (point === 'running' || point === 'spawn');
+        if (compete) await create(other.runId);
         const pause = vi.fn(async () => {
           await applyConfiguredRunLifecycle(project, { ...query, commandId: 'pause-' + runId, action: 'hold', expectedRevision: 1, holdReason: 'Pause new tasks' }, options);
+          if (compete) await expect(reserve(other)).rejects.toMatchObject({ code: 'RUN_POOL_FULL' });
           if (cancel) await store.cancelRun({ commandId: 'cancel-' + runId, actor, scopeId: 's', runId, expectedRevision: 2 });
         });
         const journal = Object.getPrototypeOf(store) as typeof store;
@@ -255,21 +261,26 @@ async function exerciseWorker(holdPoint?: typeof holdPoints[number]) {
         }) : point === 'docker' ? vi.spyOn(journal, 'retainDispatchContainer').mockImplementationOnce(async function (this: typeof store, claim, id) {
           await pause(); return retainDispatchContainer.call(this, claim, id);
         }) : undefined;
-        let starts = 0;
-        const worker: NativeCliWorkerPorts = { ...ports, capacity: { acquire: async () => ({ state: 'acquired', release: async () => {} }) }, driver: async input => ({ tools: input.tools, close: async () => {}, async run(_bridge, signal) {
-          if (point === 'spawn') await pause();
+        let starts = 0, secondStarts = 0;
+        const worker = (second: boolean): NativeCliWorkerPorts => ({ ...ports, capacity: { acquire: async () => ({ state: 'acquired', release: async () => {} }) }, driver: async input => ({ tools: input.tools, close: async () => {}, async run(_bridge, signal) {
+          if (!second && point === 'spawn') await pause();
           await input.beforeSpawn!();
-          starts++;
+          if (second) secondStarts++; else starts++;
           input.onEvents?.([reported[0]]);
-          if (point === 'running') await pause();
+          if (!second && point === 'running') await pause();
           await input.tools.propose({ id: 'edit', name: 'edit_file', argumentsJson: '{}' }, { kind: 'claude-tool-use', toolUseId: 'edit', deckentCallId: 'edit' }, signal).catch(error => { if (!signal.aborted) throw error; });
           input.onEvents?.([{ schemaVersion: 1, sequence: 2, atMs: 2, kind: 'session.ended', outcome: 'success', turns: 1, durationMs: 1, apiDurationMs: null,
             costUsd: null, costBasis: null, tokens: null, permissionDenials: 0, models: ['exact-model'] }]);
           return { termination: 'confirmed', status: 'completed', text: JSON.stringify({ schemaVersion: 1, summary: 'updated', changedFiles: ['note.txt'], checks: [], openIssues: [] }) };
         } }), openTools: async request => ({ session, revoke: vi.fn(), cancel: async () => ({ kind: 'cancelled', turnId: session.turnId, generation: 1,
           termination: 'confirmed', effects: 'settled', pendingCallIds: [] }), propose: async () => { await writeFile(join(request.workspace, 'note.txt'), 'updated\n');
-            return { schemaVersion: 1, turnId: session.turnId, generation: 1, deckentCallId: 'edit', outcome: { status: 'ok', text: 'updated' } }; } }) };
-        const execute = () => executeConfiguredTask(project, coding, { ...options, nativeCliWorker: { ports: worker, projectionRetired: true } });
+            return { schemaVersion: 1, turnId: session.turnId, generation: 1, deckentCallId: 'edit', outcome: { status: 'ok', text: 'updated' } }; } }) });
+        const execute = () => executeConfiguredTask(project, coding, { ...options, nativeCliWorker: { ports: worker(false), projectionRetired: true } });
+        const evaluations = () => {
+          const db = new DatabaseSync(opened.path, { readOnly: true });
+          try { return db.prepare("SELECT count(*) AS n FROM run_receipts WHERE json_extract(command,'$.action')='apply-task-evaluation' AND json_extract(command,'$.evaluation.identity.attemptId')=?").get(runId)!.n; }
+          finally { db.close(); }
+        };
         const deliveries = async () => awaitingDeliveryTargets([(await inspectConfiguredRun(project, query, options)).run!], '');
         const resume = async (expectedRevision: number) => applyConfiguredRunLifecycle(project, { ...query, commandId: 'resume-' + runId, action: 'resume', expectedRevision }, options);
         const free = async () => expect((await store.readPoolCapacity('pool')).occupancy).toEqual({ execution: 0, inFlight: 0 });
@@ -303,11 +314,29 @@ async function exerciseWorker(holdPoint?: typeof holdPoints[number]) {
             expect(await deliveries()).toEqual([]);
             heldPatch = (await store.loadBoundDispatch(coding))?.patch;
             expect(heldPatch?.byteLength).toBeGreaterThan(0);
-            await resume(heldTurn.run.revision);
+            expect(evaluations()).toBe(0);
+            expect(heldTurn.run.tasks[0]!.deferredExit).toBe(true);
+            await free();
+            if (compete) {
+              await reserve(other);
+              if (point === 'spawn') await resume(heldTurn.run.revision);
+              expect((await store.readPoolCapacity('pool')).occupancy).toEqual({ execution: 1, inFlight: 1 });
+              await executeConfiguredTask(project, other, { ...options, nativeCliWorker: { ports: worker(true), projectionRetired: true } });
+              const done = await advanceConfiguredRun(project, { ...query, runId: other.runId }, new AbortController().signal, options);
+              expect(done.run.state).toMatchObject({ kind: 'terminal', outcome: 'completed' });
+              expect(secondStarts).toBe(1);
+              await free();
+              expect(await deliveries()).toEqual([]);
+            }
+            if (point !== 'spawn') await resume(heldTurn.run.revision);
           }
           const continued = await advanceConfiguredRun(project, query, new AbortController().signal, options);
           expect(continued.run.state).toMatchObject({ kind: 'terminal', outcome: 'completed' }); expect(continued.attempted).toBe(0);
           expect(await deliveries()).toMatchObject([{ runId: coding.runId, taskId: coding.taskId, attemptId: coding.attemptId }]);
+          const repeated = await advanceConfiguredRun(project, query, new AbortController().signal, options);
+          expect(repeated.run.revision).toBe(continued.run.revision);
+          expect(evaluations()).toBe(1);
+          expect(await deliveries()).toHaveLength(1);
           const { patch, output: retained } = (await store.loadBoundDispatch(coding))!;
           if (point !== 'reserved') expect(patch).toEqual(heldPatch);
           expect(retained).toEqual(output);

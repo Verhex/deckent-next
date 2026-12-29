@@ -35,7 +35,7 @@ export function reserveRunTasks(input: unknown, expectedRevision: number, identi
   }
   const remaining = run.workerApprovalWaits?.filter(w => !selected.has(w.source.taskId));
   return runSnapshotSchema.parse({ ...run, revision: run.revision + 1, ...(run.workerApprovalWaits ? { workerApprovalWaits: remaining?.length ? remaining : undefined } : {}),
-    progress: run.progress.map(task => selected.has(task.taskId) ? { ...task, phase: 'active' } : task),
+    progress: run.progress.map(task => selected.has(task.taskId) ? { ...task, deferredExit: undefined, phase: 'active' } : task),
     bindings: [...run.bindings, ...identities.map(identity => {
       const wait = run.workerApprovalWaits?.find(w => w.source.taskId === identity.taskId);
       return { identity, observedRevision: null, observedKind: null, ...(wait ? { restartReceipt: wait } : {}) };

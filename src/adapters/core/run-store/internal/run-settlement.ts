@@ -1,5 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
-import { attemptSnapshotSchema, classifyCancelledAttempt, preventRunAttempt, sameAttemptIdentity, settleCancelledRunAttempt, type CancelledAttemptDispatch, type RunLifecycleTiming, type AttemptIdentity,
+import { readRunHold, runSnapshotSchema, attemptSnapshotSchema, classifyCancelledAttempt, preventRunAttempt, sameAttemptIdentity, settleCancelledRunAttempt, type CancelledAttemptDispatch, type RunLifecycleTiming, type AttemptIdentity,
   type AttemptSnapshot, type RunSnapshot } from '#domain/index.js';
 import { dispatchRecordSchema, RunStoreError, type DispatchRecord, type RunCancellationSettlement } from '#engine/index.js';
 import { readRunBoundDispatch } from './run-dispatch-lookup.js';
@@ -14,6 +14,21 @@ export function readAttempt(db: DatabaseSync, identity: AttemptIdentity): Attemp
 export function readDispatch(db: DatabaseSync, identity: AttemptIdentity): DispatchRecord | null {
   const row = db.prepare('SELECT record FROM dispatches WHERE scope_id=? AND attempt_id=?').get(identity.scopeId, identity.attemptId);
   return row ? decodeStored(dispatchRecordSchema, row.record, corrupt, record => sameAttemptIdentity(record.request.identity, identity)) : null;
+}
+// The hold and terminal can arrive in either order. Record the release in the transaction that sees both.
+export function releaseHeldExits(db: DatabaseSync, run: RunSnapshot, finished?: DispatchRecord): RunSnapshot {
+  if (readRunHold(run.state)?.source !== 'operator' || run.cancelRequested) return run;
+  let changed = false;
+  const progress = run.progress.map(task => {
+    if (task.phase !== 'evaluating' || task.unresolvedEffects || task.deferredExit) return task;
+    const binding = run.bindings.find(row => row.identity.taskId === task.taskId);
+    if (binding?.observedKind !== 'exited' || (finished && !sameAttemptIdentity(binding.identity, finished.request.identity))) return task;
+    const dispatch = finished ?? readDispatch(db, binding.identity);
+    if (dispatch?.launch !== 'granted' || !dispatch.terminal || dispatch.terminal.interrupted === null) return task;
+    changed = true;
+    return { ...task, deferredExit: { schemaVersion: 1, attemptId: binding.identity.attemptId } };
+  });
+  return changed ? runSnapshotSchema.parse({ ...run, progress }) : run;
 }
 /** The dispatch evidence the domain classifier reads: the record's launch decision, or `none` without a claim. */
 const dispatchOf = (dispatch: DispatchRecord | null): CancelledAttemptDispatch => !dispatch ? 'none' : dispatch.terminal ? 'exited'

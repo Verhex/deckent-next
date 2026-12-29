@@ -32,7 +32,7 @@ export const runViewSchema = z.strictObject({
     profile: z.strictObject({ id: identitySchema, version: counterSchema.positive() }).readonly(),
     phase, unreconciledExitDeadline, notAcceptedReason, skippedReason, decision, acceptedEvidence, acceptedCause,
     reasoningEffort: workerEffortSchema.optional(), agent: taskAgentSealSchema.unwrap().pick({ agentId: true, revision: true, workClass: true, standing: true, skills: true }).strict().readonly().optional(), // F2-11: the S8-1b seal's agent and pinned skills
-    unresolvedEffects: z.boolean(),
+    unresolvedEffects: z.boolean(), deferredExit: z.literal(true).optional(),
     cancellation: z.strictObject({ reason: z.enum(['prevented-before-launch', 'exited-under-cancellation']) }).readonly().optional(),
   }).readonly()).readonly(),
 }).readonly();
@@ -84,7 +84,7 @@ function snapshotView(input: unknown, receipts: readonly HandoffStartRecord[], e
       ...(() => { const agent = run.execution.tasks.find(entry => entry.taskId === task.id)!.agent; return agent ? { agent: { agentId: agent.agentId, revision: agent.revision, workClass: agent.workClass, standing: agent.standing, skills: agent.skills } } : {}; })(),
       ...(progress.get(task.id)!.workerCustody ? { workerCustody: progress.get(task.id)!.workerCustody } : {}),
       ...(progress.get(task.id)!.phase === 'reconciling' ? { custodyDisposition: progress.get(task.id)!.workerCustody?.state === 'released' ? 'released' as const : 'hold-manual' as const } : {}),
-      phase: progress.get(task.id)!.phase,
+      phase: progress.get(task.id)!.phase, ...(progress.get(task.id)!.phase === 'evaluating' && progress.get(task.id)!.deferredExit ? { deferredExit: true } : {}),
       ...(projectTaskHandoffs(run, task.id, receipts).length ? { handoffs: projectTaskHandoffs(run, task.id, receipts) } : {}),
       ...(() => { const record = exclusions.find(row => run.bindings.some(binding => binding.identity.taskId === task.id && binding.identity.attemptId === row.identity.attemptId));
         return record ? { configExclusions: { count: record.count, entries: record.entries } } : {}; })(),

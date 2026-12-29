@@ -1,5 +1,5 @@
 import { CodedError } from '#platform/index.js';
-import { persistedInteger, identitySchema, taskProgressSchema, readinessInputSchema, validateTaskGraph, inspectTaskReadiness, excludeConflicting } from '#domain/index.js';
+import { persistedInteger, identitySchema, taskSlot, taskProgressSchema, readinessInputSchema, validateTaskGraph, inspectTaskReadiness, excludeConflicting } from '#domain/index.js';
 import { z } from 'zod';
 import { resourceCapacityInputSchema, selectResourceCapacity, capacityResourceKeySchema, remainingCapacity } from './resource-capacity.js';
 
@@ -56,10 +56,9 @@ export function measureTaskOccupancy(input: unknown) {
   const progress = z.array(taskProgressSchema).parse(input);
   let execution = 0; let inFlight = 0;
   for (const task of progress) {
-    if (task.workerCustody?.state === 'released') continue;
-    const uncertain = task.unresolvedEffects || task.phase === 'reconciling';
-    if (task.phase === 'active' || uncertain) execution++;
-    if (task.phase === 'active' || task.phase === 'evaluating' || uncertain) inFlight++;
+    const slot = taskSlot(task);
+    if (slot === 'execution') execution++;
+    if (slot) inFlight++;
   }
   return Object.freeze({ execution, inFlight });
 }

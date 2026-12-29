@@ -4,7 +4,7 @@ import { isCodedError,
   detectHostMemory, detectEnvironment, resolveLocalOsPrincipal, assertActorAssurance, principalToActor, resolveLocale, assessNodeSupport, NODE_ENGINE_RANGE, t, terminalSafeText,
   type ConfigLoadOptions,
 } from '#platform/index.js';
-import { executionRegistrySchema, NATIVE_CODING_TEMPLATE_ADAPTER_ID } from '#domain/index.js';
+import { runHoldsSlot, executionRegistrySchema, NATIVE_CODING_TEMPLATE_ADAPTER_ID } from '#domain/index.js';
 import { activeWorkerModels, configuredInvocationProfiles, configServiceState, hasCapacityRoom } from '#engine/index.js';
 import { firstJobKind, DOCTOR_NATIVE_PLUGIN_SCAN, DOCTOR_BACKUP_PASSPHRASE_SECRET, DOCTOR_RETIREMENT_STATES, doctorChecks, doctorReadinessChecks, doctorCounts, doctorNeedsAttention, renderDoctorChecks, renderDoctorReport, type DoctorCheck, type DoctorCheckFacts } from '#surfaces/core/doctor/index.js';
 import { assessPoolReadiness, poolReadinessLines } from '#surfaces/core/cli-admin/index.js';
@@ -118,9 +118,9 @@ async function checkFacts(root: string, config: DoctorConfig, context: KernelCom
         if ((run.tasks ?? []).some(task => task.custodyDisposition === 'released')) return [];
         return code && (/^[A-Z][A-Z0-9_]+$/u.test(code) || isHeadlessDiagnosticIdentifier(code)) ? [{ runId: run.runId, scopeId: run.scopeId, code, ...(unknownAttempt ? { unknownAttempt } : {}) }] : [];
       }) ?? null,
-    // Law 5: the Runs whose tasks hold a pool slot (active or reconciling, not released), named when the first worker waits for a slot.
+    // Law 5: the Runs whose tasks hold a pool slot, named when the first worker waits for a slot.
     slotHolders: monitor?.installs.flatMap(install => install.runs).filter(run => !['accepted', 'failed', 'cancelled'].includes(run.state)
-      && (run.tasks ?? []).some(task => (task.phase === 'active' || task.phase === 'reconciling') && task.custodyDisposition !== 'released')).map(run => run.runId) ?? null,
+      && runHoldsSlot(run)).map(run => run.runId) ?? null,
     releasedRuns: monitor?.installs.flatMap(install => install.runs).filter(run => !['accepted', 'failed', 'cancelled'].includes(run.state) && (run.tasks ?? []).some(task => task.custodyDisposition === 'released'))
       .map(run => ({ runId: run.runId, scopeId: run.scopeId })) ?? null,
     // F-R1: the chat's tool surface as `deckent terminal status` reads it (null: no chat model configured or unreadable); F7-5: with the time of a

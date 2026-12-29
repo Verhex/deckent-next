@@ -65,6 +65,7 @@ export interface MonitorTask {
   readonly acceptance?: AcceptanceView;
   readonly waiting?: import('#engine/core/runs/index.js').PoolWait;
   readonly decision?: { readonly reason: 'evaluation-unknown' | 'evaluation-not-ready' | 'needs-input' | 'worker-check-unknown'; readonly question?: string; readonly sinceMs: number; readonly deadlineMs: number };
+  readonly deferredExit?: true; readonly unresolvedEffects?: true;
   readonly custodyDisposition?: 'hold-manual' | 'released';
   readonly taskId: string; readonly kind: string; readonly phase: string;
   readonly profile: { readonly id: string; readonly version: number } | null;
@@ -110,7 +111,7 @@ export interface MonitorApproval {
 }
 export interface MonitorPool {
   readonly poolId: string; readonly capacity: number | null; readonly inFlight: number; readonly held: boolean; readonly heldBy: string | null;
-  /** MONITOR-DATA (optional, additive): the pool's second limit. `capacity`/`inFlight` are in-flight slots/occupancy (active, evaluating,
+  /** MONITOR-DATA (optional, additive): the pool's second limit. `capacity`/`inFlight` are in-flight slots/occupancy (active, evaluating unless released on hold,
    * uncertain); these are execution slots/occupancy (active, uncertain). A reservation needs both, so either can cause `waiting-pool-slot`. */
   readonly executionCapacity?: number | null; readonly executing?: number;
 }

@@ -6,7 +6,7 @@ import { PassThrough, Writable } from 'node:stream';
 import type { RunView } from '#engine/index.js';
 import { activeWorkModelNote } from '#surfaces/core/terminal-work/index.js';
 import type { WorklineApproval, WorklineLedgerPorts } from '#surfaces/core/terminal-ledger/index.js';
-import { ActiveWorkStrip, activeWorkItems, activeWorkRows, activeWorkWindow, runDetailLines, runParkText } from '#surfaces/core/terminal-work/index.js';
+import { ActiveWorkStrip, activeWorkItems, activeWorkRows, activeWorkWindow, runListStateText, runDetailLines, runParkText } from '#surfaces/core/terminal-work/index.js';
 import { formatDuration } from '#surfaces/core/terminal-ledger/index.js';
 import { workSurfaceLabels } from '#surfaces/core/work-labels/index.js';
 import { cells } from '#surfaces/core/terminal-render/index.js';
@@ -133,6 +133,14 @@ describe('active work rows: one line per Run (owner 2026-10-17)', () => {
       expect(items(labels, [{ run: holdingRun, sinceMs: 0 }])[0]!.state).toBe(`${labels.jobs!.runStates['running']} · ${labels.jobs!.holdsSlot}`);
       expect(items(labels, [{ run: { ...holdingRun, cancellationRequested: true }, sinceMs: 0 }])[0]!.state).toContain(labels.jobs!.cancelHeld!);
       // F-3: the conversation says the park once, with its cause and, for a held unknown attempt, how the person's cancel frees the slot (246a).
+      const queued = { ...held, state: RUNNING, pool: { ...holding.pool!, waiting: [{ taskId: 't', reason: { code: 'waiting-pool-slot', poolId: 'w' } }] } } as RunView;
+      const finished = { ...held, tasks: [{ ...held.tasks[0]!, phase: 'evaluating', deferredExit: true }] } as RunView;
+      const waiting = labels === TR ? 'havuzda yer bekliyor' : 'waiting for a pool slot';
+      const resume = labels === TR ? 'işçi bitti, sürdürün' : 'worker finished, resume to continue';
+      expect(runListStateText(queued, labels.jobs!)).toBe(waiting);
+      expect(items(labels, [{ run: queued, sinceMs: 0 }])[0]!.state).toBe(waiting);
+      expect(runListStateText(finished, labels.jobs!)).toContain(resume);
+      expect(items(labels, [{ run: finished, sinceMs: 0 }])[0]!.state).toContain(resume);
       const reserved = { ...holding, state: { kind: 'parked', reason: 'progression-failed', since: 0, deadline: 1, failureCode: 'NATIVE_WORKER_PREPARATION_BUSY' } as const, pool: { ...holding.pool!, activeDispatch: false } };
       expect(items(labels, [{ run: reserved, sinceMs: 0 }])[0]!.state).not.toContain(labels.jobs!.unknownAttempt);
       expect(runParkText(reserved, labels.jobs!)).toContain(labels === EN ? 'Another worker held the preparation lock' : 'hazırlık kilidi başka bir işçideydi');

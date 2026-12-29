@@ -272,7 +272,9 @@ export function projectMonitorRun(e: MonitorRunEvidence): MonitorRun {
     const wait = progress.phase === 'pending' ? pendingBlocker(ready.get(definition.id)!, e).pool : undefined;
     const reconciliation = progress.decision?.exitEvidenceDeadline ?? progress.unreconciledExitDeadline;
     const provider = worker && worker.provider !== 'unknown' ? worker.provider : attempt?.provider ?? null;
-    return Object.freeze({ billingAxis: profile ? workerBillingAxis(profile) : null, ...(progress.phase === 'reconciling' ? { custodyDisposition: progress.workerCustody?.state === 'released' ? 'released' as const : 'hold-manual' as const } : {}), acceptance: deriveAcceptanceView(snapshot, definition.id, e.run.evaluations?.find(row => row.identity.taskId === definition.id)), taskId: definition.id, kind: definition.kind, phase: progress.phase, ...(wait ? { waiting: wait } : {}), profile: profile ? { id: profile.id, version: profile.version } : null,
+    return Object.freeze({ ...(progress.unresolvedEffects ? { unresolvedEffects: true as const } : {}),
+      ...(progress.phase === 'evaluating' && progress.deferredExit ? { deferredExit: true as const } : {}),
+      billingAxis: profile ? workerBillingAxis(profile) : null, ...(progress.phase === 'reconciling' ? { custodyDisposition: progress.workerCustody?.state === 'released' ? 'released' as const : 'hold-manual' as const } : {}), acceptance: deriveAcceptanceView(snapshot, definition.id, e.run.evaluations?.find(row => row.identity.taskId === definition.id)), taskId: definition.id, kind: definition.kind, phase: progress.phase, ...(wait ? { waiting: wait } : {}), profile: profile ? { id: profile.id, version: profile.version } : null,
       ...(reconciliation !== undefined ? { exitEvidence: { state: 'reconciliation-required' as const, deadline: reconciliation } }
         : progress.phase === 'evaluating' && !snapshot.cancelRequested && attempt?.dispatch?.exitEvidenceWait
           ? { exitEvidence: { state: 'waiting' as const, deadline: attempt.dispatch.exitEvidenceWait.deadline } } : {}),

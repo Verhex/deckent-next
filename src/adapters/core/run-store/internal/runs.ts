@@ -3,7 +3,7 @@ import { readRunResourceCapacity } from '#adapters/core/sqlite-model-invocation/
 import { SqliteRunProposals } from '#adapters/core/run-proposal-store/index.js';
 import { readDispatchFence } from './dispatch-fence.js';
 import { propagateRunCancellation } from './run-cancellation.js';
-import { settleRunCancellation } from './run-settlement.js';
+import { releaseHeldExits, settleRunCancellation } from './run-settlement.js';
 import { SqliteExecutionPools } from './pools.js';
 import { type RunAdmissionFilter, assertLostDispatchReleaseReplay, assertLostDispatchReleaseAudit, dispatchReleaseReceiptId, encodeLostDispatchWrite, proposeLostDispatchFence, assertLostDispatchAudit, assertLostDispatchReplay, DispatchError, type LostDispatchWrite, type LostDispatchAudit, runCancellationSchema, type RunCancellation, runCreateSchema, runReservationSchema, runProjectionSchema, RunStoreError, planSchedulingWave, assertRunExecution, assertTaskEvaluationCustody, diagnoseReservationWave, proposeTaskEvaluationCommit, taskEvaluationCommitSchema, type TaskEvaluationCommit, type ExecutionPool, runExecutionPolicySchema, type RunCapacityBinding, type RunCreate, type RunReservation, type RunProjection, type RunReceipt, type RunWorkspaceCustody, matchRunLifecycleCommand, proposeRunLifecycleWrite, runLifecycleWriteSchema, RunLifecycleError, type RunLifecycleWrite, type AuditStore } from '#engine/index.js';
 import type { DatabaseSync } from 'node:sqlite';
@@ -280,6 +280,7 @@ export class SqliteRunJournal {
       const evidence = parsed.action === 'park-task' && binding ? Object.values(readEvaluationDigests(this.db, binding.identity)).filter((value): value is string => value !== undefined) : undefined;
       const write = clock ? runLifecycleWriteSchema.parse({ ...parsed, now: clock() }) : parsed;
       let snapshot = proposeRunLifecycleWrite(restoreQuotaBounds(this.db, current), write, !!audit, evidence, host);
+      if (write.action === 'hold') snapshot = releaseHeldExits(this.db, snapshot);
       if (write.action === 'resume' && current.state.kind === 'parked' && current.state.reason === 'worker-approval-expired' && !current.state.operatorHold) {
         const wait = nextWorkerApproval(current);
         if (!wait || !this.restart || !write.decision || write.decision.step !== 'human-step' || !(write.decision.deciderClass === 'human-tty'

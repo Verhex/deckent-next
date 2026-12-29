@@ -6,7 +6,7 @@ import { renderRunObservation, renderBriefLines, runHoldReasonText } from '#surf
 import { runResultText } from '#surfaces/core/run-result/index.js';
 import { readFailureReasonText, shortId, t, type Locale } from '#platform/index.js';
 import { heldPoolId, runStatusKey } from '#surfaces/core/cli-human/index.js';
-import { APPROVAL_SCAN_MAX_PAGES, scanPendingApprovals, loadUnfinishedRunViews, ledgerEntriesForWorkers, fillTemplate, runHoldsUnknownAttempt, runReleasedUnknownAttempt, type WorklineLedgerPorts, type WorkLedgerWorkerEntry } from '#surfaces/core/terminal-ledger/index.js';
+import { APPROVAL_SCAN_MAX_PAGES, scanPendingApprovals, loadUnfinishedRunViews, ledgerEntriesForWorkers, fillTemplate, runPoolState, runHoldsUnknownAttempt, runReleasedUnknownAttempt, type WorklineLedgerPorts, type WorkLedgerWorkerEntry } from '#surfaces/core/terminal-ledger/index.js';
 import { ArrowPicker, ARROW_PICKER_ROWS } from '#surfaces/core/terminal-picker/index.js';
 import { projectHumanPickerText, span, type Span, useHumanTextSecrets } from '#surfaces/core/terminal-render-ink/index.js';
 import { Window, type WindowLine } from '#surfaces/core/terminal-window/index.js';
@@ -45,11 +45,15 @@ export function runTitle(run: RunView, labels: JobWindowLabels): string {
   const task = run.tasks.find(task => task.taskBrief?.task?.trim())?.taskBrief?.task;
   return task ? task.trim().split(/\r?\n/u)[0]!.replace(/\s+/gu, ' ').trim() : labels.runFallback;
 }
-/** A parked Run's reason in the catalog's words, or null when the Run is not parked or the words are absent. */
-/** A dependency-failed park names the failed task (`{tasks}` in its words). */
-export const parkReasonText = (run: RunView, labels: JobWindowLabels): string | null => run.state?.kind === 'parked' && labels.parkReasons?.[run.state.reason]
-  ? fillTemplate(labels.parkReasons[run.state.reason]!, { tasks: (run.tasks ?? []).filter(task => task.phase === 'failed').map(task => task.id).join(', ') || '-' })
-    + (run.tasks && runHoldsUnknownAttempt(run) && labels.unknownAttempt ? ` · ${labels.unknownAttempt}` : '') : null;
+export function parkReasonText(run: RunView, labels: JobWindowLabels): string | null {
+  if (run.state?.kind !== 'parked') return null;
+  if (run.state.reason === 'operator-hold' && !run.state.holdSource && !run.cancellationRequested
+    && run.tasks?.some(task => task.deferredExit) && runPoolState(run) === 'idle') return t('terminal.jobs.heldFinished', {}, labels.locale);
+  const reason = labels.parkReasons?.[run.state.reason];
+  if (!reason) return null;
+  const tasks = (run.tasks ?? []).filter(task => task.phase === 'failed').map(task => task.id).join(', ') || '-';
+  return fillTemplate(reason, { tasks }) + (run.tasks && runHoldsUnknownAttempt(run) && labels.unknownAttempt ? ` · ${labels.unknownAttempt}` : '');
+}
 /** S6R-6: a held Run's hold in words (the shared renderer: a system hold's catalog text and case reference, never its raw code). */
 export const runHoldText = (run: RunView, labels: JobWindowLabels) => runHoldReasonText(run.state, labels.locale);
 export function runStateText(run: ObservedRun, labels: JobWindowLabels, hint: boolean | 'short' = 'short'): string {
@@ -62,7 +66,10 @@ export function runStateText(run: ObservedRun, labels: JobWindowLabels, hint: bo
   // Law 5: a Run that is not parked but holds a pool slot says so; after a cancel that freed nothing, that its worker is not proven gone.
   const stand = runProgressionStand(run);
   if (stand) return stand === 'stopped' ? t('terminal.jobs.state.stalled', {}, labels.locale) : t('terminal.jobs.state.waiting', {}, labels.locale);
-  const holding = run.state?.kind !== 'parked' && run.state?.kind !== 'terminal' && (run.pool?.occupancy?.execution ?? 0) > 0
+  const pool = runPoolState(run);
+  if (key === 'running' && pool === 'waiting')
+    return t('monitor.blocker.waitingPoolSlot', {}, labels.locale);
+  const holding = run.state?.kind === 'running' && pool === 'occupied' && (run.pool?.occupancy?.inFlight ?? 0) > 0
     ? run.cancellationRequested ? labels.cancelHeld : labels.holdsSlot : undefined;
   return [fillTemplate(labels.runStates[key] ?? labels.unknown, { pool: heldPoolId(run) ?? '' }), released, holding] // BeUser DR3-02: one status mapping
     .filter((part): part is string => Boolean(part)).join(' · ');

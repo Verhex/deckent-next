@@ -197,6 +197,14 @@ describe('terminal lifecycle port over the CLI handler', () => {
   const make = (apply: ReturnType<typeof vi.fn>, locale: 'en' | 'tr' = 'en') => createWorklineLedgerPorts({ root: '/project', scopeId: 'scope-a', options: { env: {} }, locale, renderRunCancellation: () => '',
     inspectWorkers: async () => ({}) as never, inspectRun: async () => ({}) as never, applyRunLifecycle: apply as never })!;
 
+  it('does not claim a worker continues when the held job has only pending tasks', async () => {
+    const result = lifecycle();
+    const port = make(vi.fn(async () => ({ ...result, lifecycle: { ...result.lifecycle, run: runs[HELD] } })), 'tr');
+    const text = await port.controlRun!(HELD, 'hold', 3);
+    expect(text).toContain('Yeni görev başlamaz');
+    expect(text).not.toContain('çalışan iş sürer');
+  });
+
   it('builds exactly the CLI lifecycle command (one schema), with the default or the person\'s hold note, and names the command id', async () => {
     const apply = vi.fn<(root: string, command: unknown) => Promise<ReturnType<typeof lifecycle>>>(async () => lifecycle()), port = make(apply);
     const held = await port.controlRun!(RUNNING, 'hold', 7);

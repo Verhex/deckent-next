@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, expect, it, vi } from 'vitest';
-import { DockerSupervisor, validateDockerTaskProfile, openSqliteApprovalStore, openSqliteAttemptStore, type SqliteAttemptStore } from '#adapters/index.js';
+import { bindCapacityResource, openSqliteLedger } from '#adapters/core/sqlite-ledger/index.js';
+import { readMonitorLedger, DockerSupervisor, validateDockerTaskProfile, openSqliteApprovalStore, openSqliteAttemptStore, type SqliteAttemptStore } from '#adapters/index.js';
 import { DispatchApplication, resolveExecutionRegistry, AuditApplication, RunLifecycleApplication, RunReservationApplication, TaskEvaluationApplication, RunProgressionTurn,
   RunDecisionApprovalBroker, RunPolicyAuthorization, DispatchPolicyAuthorization, prepareTaskStart, projectRunView, type RunLifecycleCommand } from '#engine/index.js';
 import { createHmacIntegrity } from '#platform/index.js';
@@ -22,15 +23,23 @@ const graph = { schemaVersion: 2, revision: 1, tasks: ['task', 'other'].map(id =
   criterionDefinitions: [{ id: 'ok', version: 1, description: 'ok', evaluator: { id: 'test', version: 1 }, parameters: {} }] };
 const report = { schemaVersion: 1, kind: 'native-worker-report', status: 'reported', report: { schemaVersion: 1, summary: 'Input required', changedFiles: [], checks: [], openIssues: [],
   exit: { schemaVersion: 1, kind: 'needs-input', question: 'Which region should I use?' } } };
-async function fixture(docker = false, automatic = false) {
+async function fixture(docker = false, automatic = false, sharedResource = false) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'deckent-input-hold-'))); roots.push(root);
   const artifactRoot = join(root, 'artifacts'); await mkdir(artifactRoot);
   const path = join(root, 'ledger.db'); let now = 10, allowed = true, principal = human, nextId = 0;
   const capacity = { executionSlots: 2, inFlightSlots: 2 };
   const store = await openSqliteAttemptStore(path, { busyTimeoutMs: 1000, journalMode: 'wal', durability: 'full' }, { now: () => now, timeoutMs: 1000 }, 'allow', custodyOrDockerProfiles); stores.push(store);
   await store.createExecutionPool({ schemaVersion: 1, poolId: 'pool', capacity });
+  const bindings = [];
+  if (sharedResource) {
+    const db = openSqliteLedger(path, { busyTimeoutMs: 1000, journalMode: 'wal', durability: 'full' }, 'forbid');
+    try {
+      const { resourceKey } = bindCapacityResource(db, { kind: 'fixture-login', id: 'one' }, capacity);
+      for (const task of graph.tasks) bindings.push({ taskId: task.id, resourceKey });
+    } finally { db.close(); }
+  }
   await store.createRun({ commandId: 'create', actor, identity: { runId: 'r', scopeId: 's', layoutRevision: 'l' }, graph, execution: docker ? resolveExecutionRegistry(graph, { ...fixtureDockerRegistry(['fixture']), evaluators: [{ id: 'test', version: 1, implementation: { id: 'test-evaluator', version: 1 } }] }, { profile: validateDockerTaskProfile, criterion() {} }) : fixtureExecution(graph), now,
-    policy: { schemaVersion: 2, poolId: 'pool', capacity, ordering: ['task', 'other'] } });
+    policy: { schemaVersion: 2, poolId: 'pool', capacity, ordering: ['task', 'other'] } }, undefined, undefined, bindings);
   const policy = { async load() { return policySchema.parse({ schemaVersion: 1, revision: 'policy', restrictions: [], grants: allowed ? [
     { id: 'run', effect: 'allow', actions: ['inspect', 'cancel', 'reserve'], scopes: ['s'], principals: [{ issuer: principal.issuer, subject: principal.subject }], resource: { kind: 'run', ids: ['r'] } },
     { id: 'attempt', effect: 'allow', actions: ['execute', 'evaluate', 'read-output'], scopes: ['s'], principals: [{ issuer: principal.issuer, subject: principal.subject }], resource: { kind: 'attempt', ids: 'all' } },
@@ -210,6 +219,31 @@ it('an auditor hold still blocks both grant and Docker start, retaining the crea
   await expect(grantTestLaunch(f.store, pending)).rejects.toMatchObject({ code: 'DISPATCH_NOT_ADMITTED' });
   await expect(f.store.retainDispatchContainer(granted, 'c'.repeat(64))).rejects.toMatchObject({ code: 'DISPATCH_FENCED' });
   expect((await f.store.readDispatch(granted.request))?.containerId).toBe('c'.repeat(64));
+});
+
+it('releases only confirmed exits across a hold racing two dispatches, then cancels without evaluation', async () => {
+  const f = await fixture(false, true, true), first = await f.start(await f.reserve('task')), other = await f.start(await f.reserve('other'));
+  const occupancy = async () => {
+    const pool = (await f.store.readPoolCapacity('pool')).occupancy;
+    const resource = (await f.store.loadRunResourceCapacity(await f.read())).resources[0]!;
+    expect(resource.occupancy).toEqual(pool);
+    const reading = await readMonitorLedger(f.path, { busyTimeoutMs: 1000, maxRuns: 10 });
+    expect(reading.pools[0]).toMatchObject(pool);
+    return pool;
+  };
+  await f.finish(first, 'done');
+  expect(await occupancy()).toEqual({ execution: 1, inFlight: 2 });
+  await f.lifecycle.execute(await f.command('hold', { holdReason: 'Wait' }));
+  expect(await occupancy()).toEqual({ execution: 1, inFlight: 1 });
+  const exit = { handle: 'other', exitCode: 0, interrupted: null };
+  await f.store.finishDispatch(other, exit);
+  expect(await occupancy()).toEqual({ execution: 0, inFlight: 1 });
+  await f.store.finishDispatch(other, { ...exit, interrupted: false });
+  expect(await occupancy()).toEqual({ execution: 0, inFlight: 0 });
+  const cancelled = await f.store.cancelRun({ commandId: 'cancel', actor, scopeId: 's', runId: 'r', expectedRevision: (await f.read()).revision });
+  expect(cancelled.snapshot.progress.map(task => task.phase)).toEqual(['cancelled', 'cancelled']);
+  expect(await occupancy()).toEqual({ execution: 0, inFlight: 0 });
+  expect(f.evaluator.evaluate).not.toHaveBeenCalled();
 });
 
 it('an expired hold drains an already recorded exit without starting the pending task', async () => {

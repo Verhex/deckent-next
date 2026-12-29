@@ -2,6 +2,14 @@ import { sanitizeIssues } from '#domain/core/primitives/index.js';
 import { readinessInputSchema, blockingDependencyIds, dependencyTaskId, isConflictEdge, TaskGraphError, type TaskProgress } from './contract.js';
 import { validateTaskGraph } from './graph.js';
 
+// Views carry the release fact, never the dispatch receipt. Missing exit evidence keeps the evaluation counted.
+export function taskSlot(task: Readonly<{ phase: string; unresolvedEffects?: boolean; deferredExit?: TaskProgress['deferredExit'] | true;
+  workerCustody?: TaskProgress['workerCustody']; custodyDisposition?: string | undefined }>) {
+  if (task.workerCustody?.state === 'released' || task.custodyDisposition === 'released') return null;
+  if (task.phase === 'active' || task.unresolvedEffects || task.phase === 'reconciling') return 'execution';
+  return task.phase === 'evaluating' && !task.deferredExit ? 'evaluation' : null;
+}
+
 export type TaskReadiness = Readonly<{
   taskId: string;
   disposition: 'ready' | 'waiting' | 'blocked' | 'delayed' | 'occupied' | 'terminal' | 'reconciliation' | 'awaiting-decision';
