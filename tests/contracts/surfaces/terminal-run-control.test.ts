@@ -203,6 +203,9 @@ describe('terminal lifecycle port over the CLI handler', () => {
     const text = await port.controlRun!(HELD, 'hold', 3);
     expect(text).toContain('Yeni görev başlamaz');
     expect(text).not.toContain('çalışan iş sürer');
+    const working = { ...runs[HELD]!, tasks: [{ ...runs[HELD]!.tasks[0]!, phase: 'active' as const }] };
+    const live = make(vi.fn(async () => ({ ...result, lifecycle: { ...result.lifecycle, run: working } })), 'tr');
+    expect(await live.controlRun!(HELD, 'hold', 3)).toContain('çalışan iş sürer');
   });
 
   it('builds exactly the CLI lifecycle command (one schema), with the default or the person\'s hold note, and names the command id', async () => {

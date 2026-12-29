@@ -10,7 +10,7 @@ export function runPoolState(run: RunView) {
 }
 
 export function holdResultText(run: RunView | null | undefined, params: { run: string; command: string; revision: number | string; state: string }, locale: Locale) {
-  return run?.state.kind === 'parked' && run.pool?.activeDispatch !== true
+  return run?.state.kind === 'parked' && !runHoldsSlot(run)
     ? t('terminal.runControl.result.holdIdle', params, locale) : t('terminal.runControl.result.hold', params, locale);
 }
 

@@ -43,7 +43,8 @@ export function reconcileRunLifecycle(input: unknown, now: number, timeoutMs: nu
       progress.set(task.id, { ...state, phase: 'skipped', skippedReason }); changed = true;
     }
   } while (changed);
-  const tasks = run.progress.map(task => progress.get(task.taskId)!);
+  // The release mark belongs to a waiting evaluation. Dropping it after that keeps finished Runs readable by the previous version.
+  const tasks = run.progress.map(({ taskId }) => { const task = progress.get(taskId)!; return task.deferredExit && task.phase !== 'evaluating' ? { ...task, deferredExit: undefined } : task; });
   const readiness = inspectTaskReadiness(run.graph, { graphRevision: run.graph.revision, now, progress: tasks });
   const worker = nextWorkerApproval(run);
   let state: RunSnapshot['state'];

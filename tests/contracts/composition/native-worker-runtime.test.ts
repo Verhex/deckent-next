@@ -336,6 +336,7 @@ async function exerciseWorker(holdPoint?: typeof holdPoints[number]) {
           const repeated = await advanceConfiguredRun(project, query, new AbortController().signal, options);
           expect(repeated.run.revision).toBe(continued.run.revision);
           expect(evaluations()).toBe(1);
+          expect((await store.loadRun('s', runId))!.progress[0]).not.toHaveProperty('deferredExit');
           expect(await deliveries()).toHaveLength(1);
           const { patch, output: retained } = (await store.loadBoundDispatch(coding))!;
           if (point !== 'reserved') expect(patch).toEqual(heldPatch);

@@ -1350,7 +1350,8 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
 - **An operator hold stops new starts.** A reservation alone cannot start a worker while the job is held. A worker whose
   dispatch claim is already recorded can start and finish. A live worker, an uncertain exit or unresolved effects keep the slot.
   Once the dispatch record confirms the exit with no unresolved effects, the held task frees its pool and resource slots.
-  Another job can use them immediately. Resuming evaluates the retained result without reserving a second slot.
+  Another job can use them immediately. Resuming evaluates the retained result without reserving a second slot. While such a job waits, a version before
+  this one cannot read it (`RUN_STORE_CORRUPT`) and cannot start new work in that pool. Resume or cancel held jobs before going back.
   If a sibling task parks the Run for another reason, the running worker still stops.
   Deckent retains the worker’s output and any patch. If `runRuntime.parking.timeoutMs` is set below the worker’s own time limit
   and the hold expires first, the worker stops at its next tool call. Automatic evaluation continues when you resume. `/runs`, the `/run`
