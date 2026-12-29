@@ -379,7 +379,7 @@ describe('queued decisions (one shown, "n/total"), each armed when it becomes vi
     const instance = render(createElement(App), { stdout: stdout as unknown as NodeJS.WriteStream, stdin: stdin as unknown as NodeJS.ReadStream, debug: true, patchConsole: false, interactive: true, exitOnCtrlC: false });
     mounted.push(instance);
     await settle(DECISION_REPEAT_MS + 100); stdin.write('\r'); await until(() => stdout.frame.includes('DECISION'), 'the decision'); await settle(delay);
-    for (let held = 0; held < 20; held++) { stdin.write('\r'); await settle(30); }
+    for (let held = 0; held < 20; held++) { stdin.write(held === 5 ? '\r\r' : '\r'); await settle(30); }
     await settle(300); expect(answers).toEqual([]);
     await settle(460); stdin.write('\r'); await until(() => answers.length === 1, 'a separate press');
   });

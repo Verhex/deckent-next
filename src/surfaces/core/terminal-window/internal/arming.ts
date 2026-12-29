@@ -38,8 +38,8 @@ let last: Press | null = null;
 let current: Press | null = null;
 /** A second read while a carried press is pending identifies a repeat train. Its tail must not look like a single press. */
 let pending: Press | null = null;
-/** A key's own identity; a held key whose repeats arrived in one read ("yy") is still that key. */
-const keyIdentity = (input: string, key: Key) => `${key.ctrl ? 'ctrl+' : ''}${key.meta ? 'meta+' : ''}${key.return ? key.shift ? 'shift+enter' : 'enter' : /^(.)\1*$/su.test(input) ? input[0]!.toLowerCase() : input || JSON.stringify(key)}`;
+/** A key's own identity; a held key whose repeats arrived in one read ("yy", or Enters that Ink hands over as text) is still that key. */
+const keyIdentity = (input: string, key: Key) => `${key.ctrl ? 'ctrl+' : ''}${key.meta ? 'meta+' : ''}${key.return || /^\r+$/u.test(input) ? key.shift ? 'shift+enter' : 'enter' : /^(.)\1*$/su.test(input) ? input[0]!.toLowerCase() : input || JSON.stringify(key)}`;
 /** Records one key press; every input owner reports its keys here. */
 export function notePress(input: string, key: Key): Press {
   const id = keyIdentity(input, key), at = performance.now();
