@@ -1,3 +1,4 @@
+import { ACTIVE_WORK_NOTE_MARK } from '#domain/index.js';
 import { runStatusKey } from '#surfaces/core/cli-human/index.js';
 import type { RunView } from '#engine/index.js';
 import type { ActiveDelivery, ActiveDo } from './active-work.js';
@@ -9,7 +10,7 @@ import type { TrackedRun } from './run-completion.js';
  * messages keep theirs unchanged, so the prompt prefix stays cacheable (the service prompt never carries volatile run state). The note is
  * descriptive model-facing protocol (English, like the service prompt); its marker lets every display strip it as it strips attachments.
  */
-export const ACTIVE_WORK_NOTE_MARK = '\n\n--- deckent session note: active work ';
+export { ACTIVE_WORK_NOTE_MARK };
 const MAX_ROWS = 8, MAX_TITLE = 80;
 const title = (text: string) => JSON.stringify(text.length > MAX_TITLE ? `${text.slice(0, MAX_TITLE)}…` : text);
 const elapsed = (ms: number) => { const seconds = Math.max(0, Math.floor(ms / 1000)); return seconds < 120 ? `${seconds}s` : seconds < 7200 ? `${Math.floor(seconds / 60)}m` : `${Math.floor(seconds / 3600)}h`; };

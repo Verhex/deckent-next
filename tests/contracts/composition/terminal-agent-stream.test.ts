@@ -1,3 +1,6 @@
+import { interruptedCalls, interruptedReply } from '#domain/index.js';
+import { agentToolArgumentsDigest, uncertainToolRepeat } from '#engine/index.js';
+import { ErrorRegistry } from '#platform/index.js';
 import { describe, expect, it } from 'vitest';
 import type { AgentTurnStreamEvent, ChatTurnCancellation, ChatTurnCommand, ChatTurnResult } from '#domain/index.js';
 import { streamTerminalAgentTurn, type TerminalAgentTurnPorts } from '#surfaces/core/terminal-turn/index.js';
@@ -308,4 +311,53 @@ it.each(['settled', 'missing', 'mismatch'] as const)('projects cache usage only 
   const usage = deltas.find(delta => delta.kind === 'usage');
   expect(usage).toEqual({ kind: 'usage', promptTokens: 100, completionTokens: 5, reasoningTokens: null,
     ...(scenario === 'settled' ? { cache: { readTokens: 60, writeTokens: 10, promptTokens: 100 } } : {}) });
+});
+
+it.each([false, true])('keeps a missing result scoped to its arguments (finish event received: %s)', async finished => {
+  const p = ports(async (_, emit) => {
+    emit({ kind: 'message', message: { role: 'assistant', content: '', toolCalls: [{ id: 'edit', name: 'write_file', argumentsJson: '{}' }] } });
+    emit({ kind: 'tool.started', name: 'write_file', callId: 'edit', target: 'file' });
+    if (finished) emit({ kind: 'tool.finished', name: 'write_file', callId: 'edit', status: 'cancelled', ms: 2, bytes: 0 });
+    throw ErrorRegistry.createError('LOCAL_RUNTIME_TRANSPORT');
+  });
+  const deltas = await collect(streamTerminalAgentTurn(input, p.value));
+  expect(deltas.at(-2)).toMatchObject({ kind: 'message', message: { role: 'user', content: expect.stringMatching(/Outcome unknown: write_file#[a-f0-9]{64}$/u) } });
+  expect(deltas.at(-3)).toMatchObject({ kind: 'message', message: { role: 'tool', toolCallId: 'edit', content: expect.stringContaining('unknown') } });
+  expect(deltas.at(-1)).toMatchObject({ kind: 'done', interruption: { cause: 'disconnected', uncertain: true } });
+  expect(p.commands).toHaveLength(1);
+});
+
+it('distinguishes unfinished effects from calls left in the queue, unanswered cards and failed commands', async () => {
+  const p = ports(async (_, emit) => {
+    const name = 'run_shell';
+    const calls = ['failed', 'unused', 'live', 'cleanup', 'card', 'queued'].map(id => ({ id, name, argumentsJson: JSON.stringify({ command: id }) }));
+    emit({ kind: 'message', message: { role: 'assistant', content: '', toolCalls: calls } });
+    for (const callId of ['failed', 'unused', 'live', 'cleanup', 'card']) {
+      emit({ kind: 'tool.started', name, callId, target: callId === 'unused' ? null : callId });
+      if (callId === 'card') {
+        emit({ kind: 'approval.requested', callId, approvalId: 'open', revision: 0, expiresAt: 99, preview: '', summary: 'Allow?' });
+        continue;
+      }
+      emit({ kind: 'message', message: { role: 'tool', name, toolCallId: callId, content: callId === 'unused' ? '[deckent] run_shell: error=cancelled' : 'exit 1' } });
+      emit({ kind: 'tool.finished', name, callId, ms: 2, bytes: 6, status: callId === 'failed' || callId === 'cleanup' ? 'error' : 'cancelled',
+        ...(callId === 'cleanup' ? { cleanup: 'unverified' as const } : {}) });
+    }
+    throw ErrorRegistry.createError('LOCAL_RUNTIME_TRANSPORT');
+  });
+  const deltas = await collect(streamTerminalAgentTurn(input, p.value)), note = deltas.at(-2);
+  for (const id of ['card', 'queued']) expect(deltas).toContainEqual({ kind: 'message', message: { role: 'tool', toolCallId: id, name: 'run_shell',
+    content: 'The call did not start before the interruption.' } });
+  expect(note?.kind === 'message' && interruptedCalls(note.message)).toEqual(['live', 'cleanup'].map(command => 'run_shell#' + agentToolArgumentsDigest('run_shell', { command })));
+});
+
+it('retires only a matching call after the interruption, and a later interruption raises the floor again', () => {
+  const name = 'write_file', digest = agentToolArgumentsDigest(name, { content: 'a', path: 'x' });
+  const note = interruptedReply('stopped', new Set([name + '#' + digest]));
+  const call = { role: 'assistant' as const, content: '', toolCalls: [{ id: 'again', name, argumentsJson: '{"path":"x","content":"a"}' }] };
+  const result = { role: 'tool' as const, name, toolCallId: 'again', content: 'wrote x' };
+  expect(uncertainToolRepeat([call, result, note, call, { ...result, toolCallId: 'other' }], agentToolArgumentsDigest)(name, digest)).toBe(true);
+  expect(uncertainToolRepeat([note, call, { ...result, content: '[deckent] write_file: error=denied-by-owner' }], agentToolArgumentsDigest)(name, digest)).toBe(true);
+  expect(uncertainToolRepeat([note, call, { ...result, content: 'The call did not start before the interruption.' }], agentToolArgumentsDigest)(name, digest)).toBe(true);
+  expect(uncertainToolRepeat([note, call, result], agentToolArgumentsDigest)(name, digest)).toBe(false);
+  expect(uncertainToolRepeat([note, call, result, note], agentToolArgumentsDigest)(name, digest)).toBe(true);
 });

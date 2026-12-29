@@ -1,6 +1,6 @@
 export { PACKAGE_NAME, PACKAGE_VERSION, displayAddress } from '#platform/core/common/index.js';
 export { enableDeckentCompileCache, resolveGlobalStateRoot, probeProcessExistence } from '#platform/core/state-root/index.js';
-export { resolveLocale, fillTemplate, t, currencyAmountText, clockText } from '#platform/core/i18n/index.js';
+export { resolveLocale, fillTemplate, t, currencyAmountText, turnWaitText, clockText } from '#platform/core/i18n/index.js';
 export type { Locale, MessageKey } from '#platform/core/i18n/index.js';
 export { PRODUCT_LAYOUT_REGISTRY, DECKENT_DIR, DOCS_DIR, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ CONFIG_FILE, PROJECT_CONFIG_PATH, CONFIG_SCHEMA_VERSION, CONFIG_CONTRACT_SINCE, OUTPUT_MODES } from '#platform/core/common/index.js';
 export type { OutputMode } from '#platform/core/common/index.js';
