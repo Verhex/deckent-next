@@ -1345,7 +1345,8 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   doğrular ama işaretini göremez; bu yüzden hesabınızdaki, işaretini silen ya da terminal taklit eden bir süreç orada durdurulmaz.
 - **Bekletilen bir çalışma siz sürdürene kadar havuz slotunu tutar.** Başka bir park nedeninin (ilerleme başarısız, ortam hazır değil,
   kota bitti ve diğerleri) üzerine bekletme konduğunda ilerleme durur ve etkin ya da çözümsüz görev havuz slotunu `deckent run resume`
-  komutuna kadar tutar. Bekletme sırasında yer ayrılmış olsa bile yeni deneme başlamaz. Çalışan işçi yerini korur ve işini bitirebilir.
+  komutuna kadar tutar. Operatör çalışmayı beklettiğinde yalnızca görevlendirmesi deftere yazılmış işçi yerini korur, başlayabilir ve işini bitirebilir.
+  Yer ayrılması tek başına yeterli olmaz. Aynı çalışmadaki başka bir görev çalışmayı farklı bir nedenle duraklatırsa çalışan işçi de durdurulur.
   Deckent sonucu ve varsa yamayı kaydeder. Otomatik değerlendirme siz çalışmayı sürdürünce devam eder.
   `/runs`, `/run` seçicisi ve `deckent run list` park nedenini ve başka bir park üzerine konan bekletme için "ayrıca operatör
   tarafından bekletiliyor" ifadesini gösterir. Kendi süre sınırında durdurulan yoklama cevap vermez: Çalışma `EXECUTION_ENVIRONMENT_TIMED_OUT` ile

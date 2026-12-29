@@ -183,6 +183,7 @@ export async function executeConfiguredTask(projectRoot: string, input: AttemptI
       let relay: Awaited<ReturnType<typeof openConfiguredSiwcWorker>> | undefined;
       let worker: Extract<Awaited<ReturnType<typeof prepareNativeCliWorker>>, { state: 'ready' }> | undefined;
       let nativeEvents: ReturnType<typeof createNativeWorkerEvents> | undefined, app: DispatchApplication | undefined;
+      const cancelRequested = async () => !!(await store.loadBoundDispatch(identity))?.cancellation;
       function prepareNativeWorkerBackend() {
         function watchFence() {
           const stop = new AbortController(), probeSignal = AbortSignal.any([signal, stop.signal]);
@@ -241,8 +242,8 @@ export async function executeConfiguredTask(projectRoot: string, input: AttemptI
                 ...(options.nativeResourceServiceUnit ? { userServiceUnit: options.nativeResourceServiceUnit } : {}) } } : {}),
               ...(dependencyContext ? { dependencyContext } : {}), language, knownSecrets: known,
               toolContext: { ...(readOnlyMounts ? { readOnlyMounts } : {}), ...(sealedNodeModules ? { sealedNodeModules } : {}), ...(start.inputs.length ? { inputs: start.inputs } : {}), ...(start.handoffInputs.length ? { handoffInputs: start.handoffInputs } : {}) },
-              fence: started => nativeCliWorkerFence(store, identity, consumed, started),
-              cancelRequested: async () => !!(await store.loadBoundDispatch(identity))?.cancellation
+              fence: () => nativeCliWorkerFence(store, identity, consumed),
+              cancelRequested
             }, signal);
             if (prepared.state !== 'ready') { await release(); return { reason: prepared.reason }; }
             worker = prepared;
@@ -285,13 +286,13 @@ export async function executeConfiguredTask(projectRoot: string, input: AttemptI
               identity, principal, connection: profile.siwcWorker!, model: relayed.model!.modelId, imageId: docker.options.imageId,
               codexVersion: relayed.preflight!.cliVersion, turn: { ...siwcWorkerTurn(profile.argv, relayed.promptDelivery!, start.dependencyContext, relayed.finalReport ? language : undefined), finalReport: !!relayed.finalReport },
               deadlineMs: profile.options.deadlineMs, directory: workspaceRoot, policyRevision: document.revision, audit,
-              fence: () => nativeCliWorkerFence(store, identity, consumed, true)
+              fence: () => nativeCliWorkerFence(store, identity, consumed)
             }) : undefined;
             const dockerOptions = docker && {
               ...docker.options, executable: executable!, workspaceRoot, uid: os.uid, gid: os.gid,
               ...(start.inputs.length ? { inputs: start.inputs } : {}), ...(start.handoffInputs.length ? { handoffInputs: start.handoffInputs } : {}), ...(readOnlyMounts ? { readOnlyMounts } : {}), ...(connection ? { connection: connection.descriptor } : {})
             };
-            return { supervisor: relay ? new SiwcWorkerSupervisor(dockerOptions!, relay) : new DockerSupervisor(dockerOptions!) };
+            return { supervisor: relay ? new SiwcWorkerSupervisor(dockerOptions!, relay, cancelRequested) : new DockerSupervisor(dockerOptions!, undefined, { cancelRequested }) };
           },
         };
       }

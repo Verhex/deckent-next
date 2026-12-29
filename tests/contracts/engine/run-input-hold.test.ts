@@ -185,15 +185,31 @@ it('a hold between reservation and dispatch blocks the turn and direct start unt
   expect((await f.evaluation.execute(await f.exit(identity, 'done'))).snapshot.progress[0]!.phase).toBe('accepted');
 });
 
-it('a hold winning the launch race grants nothing, cancellation still settles the pending claim', async () => {
+it('a live operator hold allows the pending claim to launch, expiry still refuses and cancellation settles', async () => {
   const f = await fixture(), identity = await f.reserve('task');
   const claim = { owner: 'worker', request: { protocolVersion: 1 as const, identity, workspace: '/fixture/workspace', argv: ['fixture-command'] } };
   await f.store.claimDispatch(dispatchAdmission(claim));
   await f.lifecycle.execute(await f.command('hold', { holdReason: 'Before grant' }));
+  f.time(1010);
   await expect(grantTestLaunch(f.store, claim)).rejects.toMatchObject({ code: 'DISPATCH_NOT_ADMITTED' });
   expect((await f.store.loadBoundDispatch(identity))!.launch).toBe('pending');
   await f.store.requestDispatchCancellation(claim.request, human);
   expect((await grantTestLaunch(f.store, claim)).kind).toBe('prevented');
+  const live = await fixture();
+  await live.reserve('task');
+  await live.store.claimDispatch(dispatchAdmission(claim));
+  await live.lifecycle.execute(await live.command('hold', { holdReason: 'Before grant' }));
+  expect((await grantTestLaunch(live.store, claim)).kind).toBe('granted');
+});
+
+it('an auditor hold still blocks both grant and Docker start, retaining the created id', async () => {
+  const f = await fixture(true), granted = await f.start(await f.reserve('task'));
+  const pending = { ...granted, request: { ...granted.request, identity: await f.reserve('other') } };
+  await f.store.claimDispatch({ ...pending, profile: await simulatedDocker(f.root).supervisor.captureProfile() });
+  await f.lifecycle.holdFrom('auditor', { schemaVersion: 1, scopeId: 's', runId: 'r', commandId: 'safety', expectedRevision: (await f.read()).revision, holdReason: 'Safety check' });
+  await expect(grantTestLaunch(f.store, pending)).rejects.toMatchObject({ code: 'DISPATCH_NOT_ADMITTED' });
+  await expect(f.store.retainDispatchContainer(granted, 'c'.repeat(64))).rejects.toMatchObject({ code: 'DISPATCH_FENCED' });
+  expect((await f.store.readDispatch(granted.request))?.containerId).toBe('c'.repeat(64));
 });
 
 it('an expired hold drains an already recorded exit without starting the pending task', async () => {
@@ -294,7 +310,7 @@ function simulatedDocker(workspaceRoot: string, handoffInputs: readonly { target
   return { supervisor, calls };
 }
 
-it.skipIf(process.platform === 'win32')('a hold after Docker create retains the container identity but prevents start', async () => {
+it.skipIf(process.platform === 'win32')('a hold after Docker create retains the container identity and starts once', async () => {
   const f = await fixture(true), identity = await f.reserve('task'), workspace = join(f.root, 'checkout');
   await mkdir(workspace);
   const daemon = simulatedDocker(f.root), retain = f.store.retainDispatchContainer.bind(f.store);
@@ -303,8 +319,11 @@ it.skipIf(process.platform === 'win32')('a hold after Docker create retains the 
     return retain(...args);
   });
   const app = new DispatchApplication(f.store, daemon.supervisor, f.verifier, f.attemptPolicy, 'worker', f.artifacts);
-  await expect(app.execute({ protocolVersion: 1, identity, workspace, argv: ['fixture-command'] })).rejects.toMatchObject({ code: 'DISPATCH_FENCED' });
-  expect(daemon.calls.some(args => args.includes('start'))).toBe(false);
+  const request = { protocolVersion: 1, identity, workspace, argv: ['fixture-command'] };
+  const outcome = await app.execute(request);
+  expect(outcome.kind).toBe('terminal');
+  expect(await app.execute(request)).toEqual(outcome);
+  expect(daemon.calls.filter(args => args.includes('start'))).toHaveLength(1);
   expect((await f.store.loadBoundDispatch(identity))?.containerId).toBe('c'.repeat(64));
 });
 

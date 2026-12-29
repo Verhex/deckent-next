@@ -40,7 +40,7 @@ export interface NativeCliWorkerPorts {
     acquire(request: SandboxRequest, binding: NativeCliWorkerBinding, execution: NativeAgentExecution): Promise<null | {
     finish(verdict: import('#capabilities/index.js').NativeWorkerEvidenceVerdict): Promise<void>; abandon(): Promise<void> }> };
   /** K5b: principal, installation/company, delegation, activation, lease, profile revision; on every spawn and tool admission. */
-  recheck(request: SandboxRequest, binding: NativeCliWorkerBinding, signal: AbortSignal, started?: boolean): Promise<void>;
+  recheck(request: SandboxRequest, binding: NativeCliWorkerBinding, signal: AbortSignal): Promise<void>;
   /** K6b owns installation-wide durable custody. A busy login is waiting, never more parallel processes. */
   capacity: { acquire(request: SandboxRequest, binding: NativeCliWorkerBinding, signal: AbortSignal): Promise<
     Readonly<{ state: 'waiting' }> | Readonly<{ state: 'acquired'; releaseLogin?: (() => Promise<void>) & { markTerminationUnconfirmed?(): Promise<void> }; release(): Promise<void> }>> };

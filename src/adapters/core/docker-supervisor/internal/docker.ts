@@ -21,10 +21,11 @@ type Inspection = { Id: string; Image: string; Config: { Labels: Record<string, 
  */
 export class DockerSupervisor implements ExecutionSupervisor {
   private readonly options: DockerSupervisorOptions;
+  protected cancelledBeforeStart?: string;
   private endpoint?: Promise<string>;
   /** `observer.created` (U9-7a): the SIWC relay learns the immutable container id before start, so it serves no other container. */
   constructor(input: DockerSupervisorOptions, private readonly runner: DockerCommandRunner = runNodeDockerCommand,
-    private readonly observer: Readonly<{ created?: (containerId: string) => void }> = {}) {
+    private readonly observer: Readonly<{ created?: (containerId: string) => void; cancelRequested?: () => Promise<boolean> }> = {}) {
     const parsed = dockerSupervisorOptionsSchema.safeParse(input);
     if (!parsed.success || !isAbsolute(parsed.data.workspaceRoot) || !isAbsolute(parsed.data.executable)) throw new SupervisorError('SUPERVISOR_OPTIONS_INVALID');
     this.options = parsed.data;
@@ -107,6 +108,7 @@ export class DockerSupervisor implements ExecutionSupervisor {
   async collectOutputFiles(input: SandboxRequest) {
     if (!this.options.outputFiles) return [];
     const { request, digest, handle } = this.identity(input);
+    if (this.cancelledBeforeStart === handle) return [];
     const existing = await this.inspect(handle, digest);
     if (!existing || existing.State.Status !== 'exited') throw new SupervisorError('SUPERVISOR_NOT_TERMINAL');
     const root = resolve(this.options.workspaceRoot); const workspace = resolve(request.workspace); const path = relative(root, workspace);
@@ -234,7 +236,14 @@ export class DockerSupervisor implements ExecutionSupervisor {
     // S6R-1: the immutable id is durable before start, so a launcher that dies during `start --attach` still leaves the container named.
     if (hooks || o.relay) {
       if (!/^[a-f0-9]{64}$/.test(created.Id)) throw new SupervisorError('SUPERVISOR_IDENTITY_CONFLICT');
-      await hooks?.created?.(created.Id); this.observer.created?.(created.Id);
+      await hooks?.created?.(created.Id);
+      if (await this.observer.cancelRequested?.()) {
+        // Only the live launcher knows it never issued start. Require removal of this exact created container.
+        if (await this.removeCreatedContainer(request, created.Id) !== 'removed') throw new SupervisorError('SUPERVISOR_RELEASE_UNCONFIRMED');
+        this.cancelledBeforeStart = handle;
+        return { handle, result: { kind: 'exited', exitCode: 1 }, stdout: '', stderr: '', outputCompleteness: 'complete', interrupted: true, interruptCause: 'cancel' };
+      }
+      this.observer.created?.(created.Id);
     }
     let stdout: string; let stderr: string; let interrupted = false, cause: SandboxResult['interruptCause'];
     try {

@@ -69,12 +69,15 @@ type Relay = Awaited<ReturnType<typeof openSiwcWorkerRelay>>;
  * which also gets the native `native-worker-report` line delivery reads; any other settled turn exits 1 without one.
  */
 export class SiwcWorkerSupervisor extends DockerSupervisor {
-  constructor(options: DockerSupervisorOptions, private readonly relay: Relay) { super({ ...options, relay: relay.descriptor }, undefined, { created: id => relay.bindContainer(id) }); }
+  constructor(options: DockerSupervisorOptions, private readonly relay: Relay, cancelRequested?: () => Promise<boolean>) {
+    super({ ...options, relay: relay.descriptor }, undefined, { created: id => relay.bindContainer(id), ...(cancelRequested ? { cancelRequested } : {}) });
+  }
   override async execute(request: SandboxRequest, signal?: AbortSignal, hooks?: SupervisorLaunchHooks): Promise<SandboxResult> {
     const stopFirst = () => this.relay.revoke(typeof signal?.reason === 'string' ? signal.reason : 'cancel');
     signal?.addEventListener('abort', stopFirst, { once: true });
     let result: SandboxResult;
     try { result = await super.execute(request, signal, hooks); } finally { signal?.removeEventListener('abort', stopFirst); }
+    if (this.cancelledBeforeStart === result.handle) { this.relay.revoke('cancel'); await this.relay.close(); return result; }
     const stop = await stopSiwcWorker({ reason: result.interruptCause ?? 'settled', relay: this.relay, cancel: () => super.cancel(request) });
     const error = siwcWorkerResultError(stop.outcome, stop);
     if (error) return Object.freeze({ ...result, result: { kind: 'unknown' as const, reasonCode: error.code } });

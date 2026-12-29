@@ -32,7 +32,7 @@ export function validateNativeCliWorkerSupervisorProfile(input: unknown): undefi
   return undefined;
 }
 export async function prepareNativeCliWorker(input: Readonly<{ profile: ExecutionProfileDefinition; request: SandboxRequest; ports: NativeCliWorkerPorts;
-  fence(started: boolean): Promise<boolean>; cancelRequested?(): Promise<boolean>; dependencyContext?: string; /** D4: the person's report language (ISO 639-1). */ language?: string; knownSecrets?: KnownSecretSnapshot; toolContext?: NativeCliWorkerToolContext;
+  fence(): Promise<boolean>; cancelRequested?(): Promise<boolean>; dependencyContext?: string; /** D4: the person's report language (ISO 639-1). */ language?: string; knownSecrets?: KnownSecretSnapshot; toolContext?: NativeCliWorkerToolContext;
   stallRecovery?: boolean; custody?: JsonRecordFile; onEvents?: (events: readonly WorkerEvent[]) => void; resourceObservation?: ProcessMeasurementOptions }>, signal: AbortSignal = new AbortController().signal) {
   const frozen = Object.freeze({ ...input, request: sandboxRequestSchema.parse(input.request), profile: executionProfileDefinitionSchema.parse(input.profile) });
   const resolved = resolveNativeCliWorkerProfile(frozen.profile), ready = await inspectNativeCliWorker(resolved.binding, frozen.ports);
@@ -43,7 +43,7 @@ export async function prepareNativeCliWorker(input: Readonly<{ profile: Executio
   if (resolved.dependencies?.state === 'declared' || resolved.dependencies?.listDigest !== input.toolContext?.sealedNodeModules?.digest) throw new SupervisorError('SUPERVISOR_IDENTITY_CONFLICT');
   if (signal.aborted) throw new SupervisorError('SUPERVISOR_CANCELLED');
   await frozen.ports.recheck(frozen.request, resolved.binding, signal);
-  if (!await frozen.fence(false)) return { state: 'waiting' as const, reason: 'NATIVE_AGENT_ENVIRONMENT_REFUSED' as const };
+  if (!await frozen.fence()) return { state: 'waiting' as const, reason: 'NATIVE_AGENT_ENVIRONMENT_REFUSED' as const };
   const { definition, protocolFamily, resourceKey } = resolved.binding;
   const login = () => workerLogin({ ...definition, family: protocolFamily, resourceKey, ledger: '' });
   const slot = await frozen.ports.capacity.acquire(frozen.request, resolved.binding, signal);
@@ -156,7 +156,7 @@ class NativeCliWorkerSupervisor implements ExecutionSupervisor, SupervisorProfil
   private async setup(combined: AbortSignal, execution: Parameters<NativeCliWorkerPorts['driver']>[0]['execution']) {
     const { request, ports, toolContext } = this.input, { binding: worker } = this.resolved;
     const { tools, guarded, guard, session } = await prepareWorkerTools(combined, {
-      fence: () => this.input.fence(this.started), recheck: () => ports.recheck(request, worker, combined, this.started),
+      fence: () => this.input.fence(), recheck: () => ports.recheck(request, worker, combined),
       started: () => this.started, stopped: () => this.login()?.state === 'stopped',
       abort: () => this.lifetime.abort(), cancelled: () => new SupervisorError('SUPERVISOR_CANCELLED'),
       open: () => ports.openTools(request, worker, combined, { ...toolContext,
@@ -186,7 +186,7 @@ class NativeCliWorkerSupervisor implements ExecutionSupervisor, SupervisorProfil
         // At this barrier the driver proves no child exists. A refusal must release the unused login.
         this.started = false;
         await guard();
-        if (!await this.input.fence(false)) throw new SupervisorError('SUPERVISOR_CANCELLED');
+        if (!await this.input.fence()) throw new SupervisorError('SUPERVISOR_CANCELLED');
         this.started = true;
       }, onSpawn: pid => this.spawned(pid) }, combined);
     if (!isDeepStrictEqual(this.driver.tools.session, session)) throw new SupervisorError('SUPERVISOR_IDENTITY_CONFLICT');

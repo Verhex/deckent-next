@@ -3,7 +3,7 @@ import { grantDispatchLaunch } from './launch.js';
 import { SqliteRunDispatch } from './run-dispatch.js';
 import { artifactReceiptSchema, type ArtifactReceipt } from '#capabilities/index.js';
 import type { DatabaseSync } from 'node:sqlite';
-import { readRunHold, verifiedPrincipalSchema, type VerifiedPrincipal, attemptSnapshotSchema, sameAttemptIdentity, type LostDispatchAction, attemptResourceReceiptSchema } from '#domain/index.js';
+import { isLiveOperatorHold, readRunHold, verifiedPrincipalSchema, type VerifiedPrincipal, attemptSnapshotSchema, sameAttemptIdentity, type LostDispatchAction, attemptResourceReceiptSchema } from '#domain/index.js';
 import { dispatchInventoryQuerySchema, type DispatchInventoryQuery, dispatchClaimSchema, dispatchAdmissionSchema, dispatchTerminalSchema, dispatchRecordSchema, DispatchError,
   projectDispatchTerminal, projectDispatchCancellation, mergeDispatchTerminal, sandboxRequestSchema, sameSandboxRequest, type DispatchClaim, type DispatchAdmission, type SupervisorProfileValidator, type LaunchRequest, type DispatchTerminal, type DispatchRecord, type DispatchStore } from '#engine/index.js';
 import { sqliteFailure, ledgerTransaction, writeAttemptResourceReceipt } from '#adapters/core/sqlite-ledger/index.js';
@@ -89,10 +89,10 @@ export class SqliteDispatchJournal {
       return same('containerId') && same('worker') ? existing : this.write(parsed.data);
     });
   }
-  async retainDispatchContainer(claim: DispatchClaim, containerId: string) {
+  async retainDispatchContainer(claim: DispatchClaim, containerId: string, now: number) {
     const recorded = this.retainLaunch(claim, { containerId });
-    // Keep the created id for cleanup even if a hold won during Docker create.
-    if (readRunHold(readRunBoundDispatch(this.db, claim.request.identity).run.state)) throw new DispatchError('DISPATCH_FENCED');
+    const { state } = readRunBoundDispatch(this.db, claim.request.identity).run;
+    if (recorded.terminal || (readRunHold(state) && !isLiveOperatorHold(state, now))) throw new DispatchError('DISPATCH_FENCED');
     return recorded;
   }
   async retainDispatchWorker(claim: DispatchClaim, worker: NonNullable<DispatchRecord['worker']>) { return this.retainLaunch(claim, { worker }); }
