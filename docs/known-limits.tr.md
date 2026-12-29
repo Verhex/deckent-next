@@ -2036,13 +2036,17 @@ denetim kayıtlarında olduğu gibi politika dosyasında yazıldığı biçimde 
   devam etmez:** yeniden gönderilince park edilir (`APPROVAL_CONFLICT`). *Yol:* yeni bir /do başlatın; görev onayı bu kez görev
   çalışmadan hemen önce bir kez sorulur. Politikasında `task` kuralı olmayan kurulumlar etkilenmez.
 - **Sohbet sırasında servis kapanırsa.** Planlı kapanışta ve SIGTERM alındığında servis yeni tur almaz. Açık tur ve araçlar için
-  `service.shutdownGraceMs` kadar bekler. Süre dolduğunda turu keser. Temizlik için aynı süre sınırı ayrıca uygulanır.
+  `service.shutdownGraceMs` kadar bekler. Servis, sohbet ve durdurma ya da yeniden başlatma komutu beklenen yanıt sayısını
+  ve süre sınırını gösterir. Bu sırada süren turun açık kartını olağan denetimlerle okuyup yanıtlayabilirsiniz. Diğer
+  kartlar ve yeni istekler kapalı kalır. Süre dolduğunda servis kalan turları keser. Temizlik için aynı süre ayrıca uygulanır.
   Çöküşte terminal yalnızca bağlantının kesildiğini biliyor olabilir. Açık terminal, kendisine ulaşmış metni ve araç sonuçlarını
   konuşmada tutar. Disk kaydı `terminal.persistHistory` ayarına ve mevcut kayıt sınırlarına bağlıdır. Ulaşmayan yanıt kurtarılamaz.
   Terminal geri dönen servise bağlanır. **y** aynı konuşmadan yeni bir tur başlatır. Protokoller uyumluysa derleme değişebilir.
   Araçlar, izin kipi, politika ve onay kartları geçerlidir. Model biten araç sonuçlarını görür, yine de bir işlemi tekrarlayabilir.
-  Sonucu bilinmeyen işlem için önce hedef sistemi kontrol edin. Kesinti notu konuşmada durduğu sürece aynı aracın aynı
-  argümanlarla tekrarı her kipte yeniden onay gerektirir. Enter, n veya Esc ile burada durabilirsiniz.
+  Araç başladıktan sonra sonucu ulaşmazsa, çalışırken iptal edilirse veya temizlik doğrulanamazsa etki belirsiz kalabilir.
+  Yanıtsız kart, hiç çalışmamış çağrı veya komutun sıfırdan farklı çıkış kodu tek başına belirsizlik sayılmaz.
+  Tekrara onay vermeden önce hedefi kontrol edin. Kesinti notu konuşmadaysa ve sonrasında aynı araç ve argümanların
+  kesin sonucu yoksa tekrar her kipte onay gerektirir. Enter, n veya Esc ile burada durabilirsiniz.
   Protokoller uyuşmuyorsa kurulu sürümün terminalini yeniden açın. Son kayıtlı konuşma kesilmişse sürdürme teklifi gelir.
   Önceki konuşmalar için `/resume` kullanın. Otomatik başlatma kapalıysa servisi kendiniz başlatın.
 - **`runtime restart` süren işi bekler, ama sınırsız değil.** Yeni servisi yalnız eskisi bittikten sonra başlatır; en çok

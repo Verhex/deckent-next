@@ -8,7 +8,7 @@ import { randomUUID } from 'node:crypto';
 import { createConfiguredRuntimeClient } from '#composition/core/runtime-service/index.js';
 import { grantedMainSecretNames } from '#composition/core/secrets/index.js';
 import { RUNTIME_SERVICE_AUTOSTART_ENV, awaitRuntimeServiceStart, awaitRuntimeServiceRestart, describeRuntimeServiceWithin, runtimeServiceReadiness as readiness, runtimeMonotonicDeadline as monotonicDeadline, runtimeDeadlineSignal as within,
-  type RuntimeServiceReadiness, type LifecycleDeadline, type RuntimeStartable } from '#engine/index.js';
+  type RuntimeTurnWait, type RuntimeServiceReadiness, type LifecycleDeadline, type RuntimeStartable } from '#engine/index.js';
 export type { RuntimeServiceReadiness } from '#engine/index.js';
 const POLL_MS = 150;
 const ENTRY = fileURLToPath(new URL('./entry.js', import.meta.url));
@@ -117,7 +117,7 @@ export async function reconnectConfiguredChat(projectRoot: string, options: Conf
  * killed). A new service is launched only once the old one's ledger custody is free: it is tried and let go, never taken from a holder. A service of an older protocol that another terminal
  * started meanwhile is refused by its version (`named`), never reported as this restart. */
 export async function restartConfiguredRuntimeService(projectRoot: string, options: ConfigLoadOptions = {},
-  launch = launchDetachedRuntimeService, entry = ENTRY, managerOf: (pid: number | undefined) => Promise<ServiceManagerUnit | null> = managerRunning, inspected?: string | null): Promise<RuntimeServiceReadiness> {
+  launch = launchDetachedRuntimeService, entry = ENTRY, managerOf: (pid: number | undefined) => Promise<ServiceManagerUnit | null> = managerRunning, inspected?: string | null, onTurnWait?: (event: RuntimeTurnWait) => void): Promise<RuntimeServiceReadiness> {
   const deadline = await lifecycleDeadline(projectRoot, options), client = createConfiguredRuntimeClient(projectRoot, options), startable = startableFor(projectRoot, options), first = await describeWithin(client, deadline, startable);
   const config = await loadComposedConfig(projectRoot, { ...options, heal: false }), startMs = readTerminalConfig(config as Record<string, unknown>).serviceStartTimeoutMs, waitMs = 2 * config.service.shutdownGraceMs + startMs;
   const start = (autoStarted: boolean) => ensureConfiguredRuntimeService(projectRoot, options, launch, entry, undefined, autoStarted, 'named');
@@ -131,6 +131,7 @@ export async function restartConfiguredRuntimeService(projectRoot: string, optio
   const managed = await managerOf(first.descriptor.processId); // a service its manager runs is restarted by that manager (stopping it here would race a second launch)
   if (managed) throw ErrorRegistry.createError('RUNTIME_SERVICE_EXTERNALLY_MANAGED', { params: { command: serviceManagerRestartCommand(managed) } });
   const stopped = await stopConfiguredRuntimeService(projectRoot, options, 'managed restart onto the current build and configuration', deadline, first.descriptor.instanceId);
+  if (stopped.result.waiting) onTurnWait?.(stopped.result.waiting);
   return startOnceEnded(first.descriptor.instanceId, stopped.autoStarted);
 }
 /** The interactive terminal's composer history for this project, or null when disabled in `terminal.persistHistory`.

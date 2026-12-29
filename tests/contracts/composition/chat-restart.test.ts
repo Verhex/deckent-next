@@ -1,5 +1,7 @@
 import { openTerminalSessionStore } from '#adapters/index.js';
-import type { AgentTurnMessage } from '#domain/index.js';
+import { interruptedReply } from '#domain/index.js';
+import { agentToolArgumentsDigest } from '#engine/index.js';
+import type { AgentTurnMessage, AgentTurnStreamEvent } from '#domain/index.js';
 import { ErrorRegistry } from '#platform/index.js';
 import { spawn } from 'node:child_process';
 import { readFile, writeFile } from 'node:fs/promises';
@@ -39,11 +41,11 @@ async function serve(f: Awaited<ReturnType<typeof fixture>>) {
     child.stderr.on('data', part => { out += part; });
     void closed.then(() => reject(new Error(out)));
   });
-  return { child, closed };
+  return { child, closed, output: () => out };
 }
 const messages = [{ role: 'user' as const, content: 'write once' }];
 const ask = (turnId: string) => ({ schemaVersion: 1 as const, scopeId: 'scope', turnId, messages });
-const write = { toolCall: { name: 'write_file', arguments: JSON.stringify({ path: 'src/a.ts', content: 'once' }) } };
+const write = { toolCall: { name: 'write_file', arguments: JSON.stringify({ path: 'src/new.ts', content: 'once' }) } };
 describe.skipIf(process.platform !== 'linux')('chat during service replacement', () => {
   it('SIGTERM drains a turn through an edit and its answer', async () => {
     const f = await fixture(2000), s = await serve(f);
@@ -54,8 +56,37 @@ describe.skipIf(process.platform !== 'linux')('chat during service replacement',
     });
     expect(stopped).toBe(true);
     expect(result).toMatchObject({ finish: 'stop', answer: 'complete' });
-    expect(await readFile(join(f.project, 'src/a.ts'), 'utf8')).toBe('once');
+    expect(await readFile(join(f.project, 'src/new.ts'), 'utf8')).toBe('once');
     expect(await s.closed).toBe(0);
+  }, 30000);
+
+  it.each(['allow', 'deny'] as const)('SIGTERM keeps only the open turn card available for %s', async decision => {
+    const f = await fixture(5000), s = await serve(f), client = f.client();
+    f.state.script = [{ toolCall: { name: 'run_shell', arguments: JSON.stringify({ command: 'touch approved.txt' }) } }, { content: 'finished' }];
+    const events: AgentTurnStreamEvent[] = [];
+    const running = client.chatTurn({ ...ask('card'), language: 'tr' }, event => events.push(event));
+    void running.catch(() => undefined);
+    await vi.waitFor(() => expect(events.some(event => event.kind === 'approval.requested')).toBe(true), { timeout: 10000 });
+    const card = events.find(event => event.kind === 'approval.requested')!;
+    const query = { schemaVersion: 1 as const, scopeId: 'scope', approvalId: card.approvalId };
+    const answer = { ...query, decisionCapability: card.decisionCapability!, commandId: 'answer', expectedRevision: card.revision, decision, reason: 'Synthetic fixture' };
+    expect(s.child.kill('SIGTERM')).toBe(true);
+    await vi.waitFor(async () => expect(client.describeService()).rejects.toMatchObject({ code: 'RUNTIME_SERVICE_STOPPING' }));
+    const stopped = { code: 'RUNTIME_SERVICE_STOPPING' };
+    await expect(client.inspectApproval({ ...query, scopeId: 'foreign' })).rejects.toMatchObject(stopped);
+    await expect(client.inspectApproval({ ...query, approvalId: 'another-card' })).rejects.toMatchObject(stopped);
+    await expect(client.decideApproval({ ...answer, approvalId: 'another-card' })).rejects.toMatchObject(stopped);
+    await expect(client.listApprovals({ schemaVersion: 1, scopeId: 'scope', afterId: null, limit: 10 })).rejects.toMatchObject(stopped);
+    await expect(f.client(true).decideApproval({ ...answer, commandId: 'headless' })).rejects.toMatchObject({ code: 'APPROVAL_INTERACTIVE_REQUIRED' });
+    await expect(client.inspectApproval(query)).resolves.toMatchObject({ status: 'pending' });
+    await expect(client.decideApproval(answer)).resolves.toMatchObject({ decision: { decision } });
+    expect(await running).toMatchObject({ finish: 'stop', answer: 'finished' });
+    expect(await s.closed).toBe(0);
+    expect(s.output()).toContain('"event":"waiting-replies","count":1,"graceMs":5000');
+    expect(events.some(event => event.kind === 'text' && event.text.includes('1 yanıt bekleniyor, en çok 5 sn.'))).toBe(true);
+    const file = readFile(join(f.project, 'approved.txt'), 'utf8');
+    if (decision === 'allow') await expect(file).resolves.toBe('');
+    else await expect(file).rejects.toMatchObject({ code: 'ENOENT' });
   }, 30000);
 
   it('refuses a new turn while draining and names the expired grace', async () => {
@@ -90,7 +121,8 @@ describe.skipIf(process.platform !== 'linux')('chat during service replacement',
       if (!stopping && delta.kind === 'output' && delta.text.includes('running')) {
         stopping = true;
         if (expires) s.child.kill('SIGTERM');
-        else await control.shutdownService({ schemaVersion: 1, commandId: 'shutdown', serviceId: 'runtime', instanceId, reason: 'Planned stop' });
+        else expect(await control.shutdownService({ schemaVersion: 1, commandId: 'shutdown', serviceId: 'runtime', instanceId, reason: 'Planned stop' }))
+          .toMatchObject({ waiting: { count: 1, graceMs: 4000 } });
       }
       deltas.push(delta);
     }
@@ -98,8 +130,8 @@ describe.skipIf(process.platform !== 'linux')('chat during service replacement',
     expect(stopping).toBe(true);
     expect(deltas.at(-1)).toMatchObject(expires ? { interruption: { cause: 'stopped', uncertain: true } } : { finish: 'stop' });
     if (!expires) expect(await readFile(join(f.project, 'done.txt'), 'utf8')).toBe('');
-    expect(f.rows('SELECT state FROM effect_intents')).toEqual([{ state: expires ? 'unknown' : 'settled' }]);
     expect(await s.closed).toBe(0);
+    expect(f.rows('SELECT state FROM effect_intents')).toEqual([{ state: expires ? 'unknown' : 'settled' }]);
   }, 30000);
 
   it('SIGKILL preserves a finished edit and a different build completes the remaining edit', async () => {
@@ -118,24 +150,46 @@ describe.skipIf(process.platform !== 'linux')('chat during service replacement',
     expect(history.some(message => message.role === 'tool')).toBe(true);
     expect(history.at(-2)).toMatchObject({ role: 'assistant', content: expect.stringContaining('.') });
     await s.closed;
-    expect(await readFile(join(f.project, 'src/a.ts'), 'utf8')).toBe('once');
+    expect(await readFile(join(f.project, 'src/new.ts'), 'utf8')).toBe('once');
     service.build = OTHER_BUILD;
     await f.start();
     service.build = undefined;
     expect(original?.sourceTreeSha256).toBeDefined();
     expect(original?.sourceTreeSha256).not.toBe(OTHER_BUILD);
     expect((await f.client().describeService()).build?.sourceTreeSha256).toBe(OTHER_BUILD);
-    await writeFile(join(f.project, 'src/a.ts'), 'later');
+    await writeFile(join(f.project, 'src/new.ts'), 'later');
     expect(history.at(-1)).toMatchObject({ role: 'user', content: expect.stringMatching(/^\n\n--- deckent session note: active work /u) });
     const resumed = { ...input, messages: [...messages, ...history] };
     for await (const delta of streamTerminalAgentTurn(resumed, ports)) deltas.push(delta);
     expect(f.state.requests[2]).toBeDefined();
-    expect(JSON.stringify(f.state.requests[2]?.['messages'])).toContain('wrote src/a.ts');
+    expect(JSON.stringify(f.state.requests[2]?.['messages'])).toContain('wrote src/new.ts');
     expect(deltas.at(-1)).toMatchObject({ kind: 'done', finish: 'stop' });
     expect(f.state.requests[2]?.['tools']).toBeDefined();
     expect(await readFile(join(f.project, 'src/b.ts'), 'utf8')).toBe('next');
     expect(f.rows('SELECT state FROM effect_intents')).toEqual([{ state: 'settled' }, { state: 'settled' }]);
-    expect(await readFile(join(f.project, 'src/a.ts'), 'utf8')).toBe('later');
+    expect(await readFile(join(f.project, 'src/new.ts'), 'utf8')).toBe('later');
+  }, 30000);
+
+  it('asks once for an uncertain shell call when the approved repeat exits nonzero', async () => {
+    const f = await fixture(2000);
+    await f.start();
+    const client = f.client(), args = { command: 'grep absent src/a.ts' }, name = 'run_shell';
+    const command = { toolCall: { name, arguments: JSON.stringify(args) } };
+    f.state.script = [command, command, { content: 'finished' }];
+    const note = interruptedReply('stopped', new Set([name + '#' + agentToolArgumentsDigest(name, args)]));
+    const cards: string[] = [], results: string[] = [];
+    const result = await client.chatTurn({ ...ask('repeat'), messages: [...messages, note] }, event => {
+      if (event.kind === 'message' && event.message.role === 'tool') results.push(event.message.content);
+      if (event.kind === 'approval.requested') {
+        cards.push(event.summary);
+        void client.decideApproval({ schemaVersion: 1, scopeId: 'scope', approvalId: event.approvalId, decisionCapability: event.decisionCapability!,
+          commandId: 'allow-' + cards.length, expectedRevision: event.revision, decision: 'allow', reason: 'Synthetic fixture' });
+      }
+    });
+    expect(result.finish).toBe('stop');
+    expect(results).toHaveLength(2);
+    for (const text of results) expect(text).toContain('exit 1');
+    expect(cards).toEqual([expect.stringContaining('An earlier call may already have taken effect.')]);
   }, 30000);
 
   it('asks even in full access for a missing edit with reordered arguments, but not for another edit', async () => {
@@ -146,12 +200,12 @@ describe.skipIf(process.platform !== 'linux')('chat during service replacement',
     for await (const delta of streamTerminalAgentTurn(input, {
       chatTurn: async (_, _command, emit) => {
         emit({ kind: 'message', message: { role: 'assistant', content: '', toolCalls: [{ id: 'old', name: 'write_file', argumentsJson: write.toolCall.arguments }] } });
-        emit({ kind: 'tool.started', name: 'write_file', callId: 'old', target: 'src/a.ts' });
+        emit({ kind: 'tool.started', name: 'write_file', callId: 'old', target: 'src/new.ts' });
         throw ErrorRegistry.createError('LOCAL_RUNTIME_TRANSPORT');
       }, cancelChatTurn: cancelRuntimeChatTurn,
     })) if (delta.kind === 'message') history.push(delta.message);
     expect(history.at(-1)?.content).toContain('Outcome unknown: write_file');
-    f.state.script = [{ toolCall: { name: 'write_file', arguments: JSON.stringify({ content: 'once', path: 'src/a.ts' }) } },
+    f.state.script = [{ toolCall: { name: 'write_file', arguments: JSON.stringify({ content: 'once', path: 'src/new.ts' }) } },
       { toolCall: { name: 'write_file', arguments: JSON.stringify({ path: 'src/b.ts', content: 'other' }) } }, { content: 'finished' }];
     const saved = openTerminalSessionStore(f.env.HOME), sessionId = '11111111-2222-4333-8444-555555555555';
     await saved.save({ scopeId: 'scope', sessionId, messages: history, updatedAtMs: 1 });
@@ -165,9 +219,9 @@ describe.skipIf(process.platform !== 'linux')('chat during service replacement',
           commandId: 'deny-test', expectedRevision: event.revision, decision: 'deny', reason: 'Synthetic fixture' });
       }
     });
-    expect(cards).toEqual([expect.stringContaining('src/a.ts')]);
+    expect(cards).toEqual([expect.stringContaining('src/new.ts')]);
     expect(result.finish).toBe('stop');
-    expect(await readFile(join(f.project, 'src/a.ts'), 'utf8')).not.toBe('once');
+    await expect(readFile(join(f.project, 'src/new.ts'), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
     expect(await readFile(join(f.project, 'src/b.ts'), 'utf8')).toBe('other');
   }, 30000);
 });

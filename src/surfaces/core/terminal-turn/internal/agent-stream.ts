@@ -71,7 +71,7 @@ export async function* streamTerminalAgentTurn(input: TerminalAgentTurnInput, po
   // A native round can interleave text and tools. Keep text until its own assistant message confirms it.
   let pendingText = '';
   const calls = new Map<string, string>(), unknown = new Set<string>();
-  const missing = new Map<string, string>(), running = new Set<string>();
+  const missing = new Map<string, string>(), running = new Set<string>(), blocked = new Set<string>();
   const markUnknown = (id: string, name: string) => {
     if (ports.toolClass?.(name) === 'read') return;
     const raw = calls.get(id);
@@ -86,21 +86,25 @@ export async function* streamTerminalAgentTurn(input: TerminalAgentTurnInput, po
       if (message.role === 'assistant') {
         if (message.content) pendingText = '';
         for (const call of message.toolCalls) {
+          blocked.add(call.id); // A model can announce a batch whose later calls never start.
           missing.set(call.id, call.name);
           calls.set(call.id, call.argumentsJson);
         }
       } else if (message.role === 'tool') {
         missing.delete(message.toolCallId);
+        if (message.content === `[deckent] ${message.name}: error=cancelled`) blocked.add(message.toolCallId);
         if (!running.has(message.toolCallId)) calls.delete(message.toolCallId);
       }
     }
+    if (event.kind === 'approval.requested') blocked.add(event.callId);
+    if (event.kind === 'approval.settled' && event.outcome === 'allow') blocked.delete(event.callId);
     if (event.kind === 'tool.finished') {
-      running.delete(event.callId);
-      if (event.status === 'cancelled' || event.status === 'error' || event.cleanup === 'unverified') markUnknown(event.callId, event.name);
+      const started = running.delete(event.callId);
+      if (event.cleanup === 'unverified' || (started && event.status === 'cancelled' && !blocked.has(event.callId))) markUnknown(event.callId, event.name);
       // A disconnect can fall between the finish event and the result message. Keep the arguments until both arrive.
       if (!missing.has(event.callId)) calls.delete(event.callId);
     }
-    if (event.kind === 'tool.started') { running.add(event.callId); roundText = ''; targets.set(event.callId, event.target); names.set(event.callId, event.name); }
+    if (event.kind === 'tool.started') { blocked.delete(event.callId); running.add(event.callId); roundText = ''; targets.set(event.callId, event.target); names.set(event.callId, event.name); }
     if (event.kind === 'message') { history.push(event.message); if (event.steerId) compactionGuard.steered(event.message); }
     if (event.kind === 'compacted') {
       const next = [...(history[0]?.role === 'system' ? [history[0]] : []), ...event.messages];
@@ -138,12 +142,13 @@ export async function* streamTerminalAgentTurn(input: TerminalAgentTurnInput, po
     const lost = 'error' in settled && (isCodedError(settled.error, 'LOCAL_RUNTIME_TRANSPORT') || isCodedError(settled.error, 'RUNTIME_SERVICE_TRANSPORT'));
     const stopped = 'result' in settled && settled.result.finish === 'error' && settled.result.note?.startsWith(CHAT_STOP_NOTE);
     if (!signal.aborted && (lost || stopped)) {
-      // Complete the provider's call/result pairs with explicit uncertainty, never with fabricated success.
+      // Keep call/result pairs without turning an unstarted call into an uncertain effect.
+      const locale = resolveLocale(input.language);
       for (const [toolCallId, name] of missing) yield { kind: 'message', message: { role: 'tool', name, toolCallId,
-        content: t('terminal.turn.missingResult', {}, resolveLocale(input.language)) } };
+        content: blocked.has(toolCallId) ? t('terminal.turn.notStarted', {}, locale) : t('terminal.turn.missingResult', {}, locale) } };
       if (pendingText.trim()) yield { kind: 'message', message: { role: 'assistant', content: pendingText, toolCalls: [] } };
-      for (const [id, name] of missing) markUnknown(id, name);
-      for (const id of running) markUnknown(id, names.get(id)!);
+      for (const [id, name] of missing) if (!blocked.has(id)) markUnknown(id, name);
+      for (const id of running) if (!blocked.has(id) && !calls.has(id)) markUnknown(id, names.get(id)!);
       yield { kind: 'message', message: interruptedReply(stopped ? 'stopped' : 'disconnected', unknown) };
       if ('error' in settled) {
         const note = settled.error instanceof DeckentError && settled.error.params?.['workCommand']

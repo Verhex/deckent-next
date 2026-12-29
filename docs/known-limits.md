@@ -2051,14 +2051,18 @@ in the policy file, as in every other audit record; do not put private text in r
   /do; the task approval is then asked once, just before the task runs. Installations without a `task` rule in their policy are not
   affected.
 - **Service shutdown during chat.** On planned shutdown or SIGTERM, the service refuses new turns and waits up to
-  `service.shutdownGraceMs` for active turns and tools. It interrupts remaining turns at that deadline. Cleanup has its own
-  wait of the same length. After a crash the terminal may only know that the connection was lost. The open terminal keeps
+  `service.shutdownGraceMs` for active turns and tools. The service, chat and stop or restart command show the number of
+  replies pending and the wait limit. During this wait you can still inspect and answer an active turn's open card under
+  the usual checks. Other cards and new requests stay closed. At the deadline the service interrupts the remaining turns.
+  Cleanup has a separate wait of the same length. After a crash the terminal may only know that the connection was lost. The open terminal keeps
   received text and tool results in the conversation. Disk persistence depends on `terminal.persistHistory` and the usual
   session limits. Undelivered output cannot be recovered. The terminal reconnects when the service returns.
   Press **y** to start a new turn from that conversation, even on a different build with a compatible protocol. The usual
   tools, permissions, policy and approval cards apply. The model sees completed results and may still repeat an action.
-  If the outcome is unknown, check the target first. Repeating the same tool with the same arguments requires a new
-  decision in any mode while the interruption note is in the conversation. Enter, n or Esc stops here.
+  A missing result after a tool starts, cancellation during execution or unverified cleanup can leave an effect unknown.
+  An unanswered card, a call that never ran or a command that exited with a nonzero status alone does not. Check the
+  target before approving a repeat. In any mode, the same tool and arguments require a decision while the interruption
+  note remains in history without a later definite result for that call. Enter, n or Esc stops here.
   If the protocols differ, reopen the terminal with the installed version. The latest saved interrupted conversation
   offers continuation on opening. Use `/resume` to select an earlier one. Start the service yourself if autostart is off.
 - **`runtime restart` waits for running work, but not without limit.** It starts the new service only after the old one has ended, for at most
