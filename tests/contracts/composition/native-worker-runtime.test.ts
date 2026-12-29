@@ -18,7 +18,7 @@ import { advanceConfiguredRun } from '#composition/core/run-progression/index.js
 import { awaitingDeliveryTargets } from '#surfaces/core/delivery-port/index.js';
 import { RunProgressionTurn, FIRST_RUN_TOOL_NAMES, modelInvocationProfileDigest, connectedModelProfile } from '#engine/index.js';
 import { FIRST_RUN_UPGRADE_RULE_IDS, firstRunPolicyTemplate, modelInvocationProfileSchema } from '#domain/index.js';
-import { clearConfigCache, ErrorRegistry, productResourcePath } from '#platform/index.js';
+import { clearConfigCache, ErrorRegistry, headlessDiagnostic, productResourcePath } from '#platform/index.js';
 
 it('K17: worker ports use fresh K5 workload authority and the existing K6 reservation without an invocation claim', async () => {
   const owner = readLocalOsIdentity(), f = await brainProviderFixture({ headless: { executable: process.execPath,
@@ -492,6 +492,18 @@ async function exerciseWorker(holdPoint?: typeof holdPoints[number]) {
       } finally { read.mockRestore(); preflight.mockRestore(); await fixture.close(); }
       await store.cancelRun({ commandId: 'cancel-cold', actor, scopeId: 's', runId: 'cold', expectedRevision: (await store.loadRun('s', 'cold'))!.revision });
       for (const id of ids) await store.settleCancelledAttempt(id);
+      await store.createExecutionPool({ schemaVersion: 1, poolId: 'stale-observation', capacity: { executionSlots: 1, inFlightSlots: 1 } });
+      const stale = await reserveRun('stale-observation', 'stale-observation');
+      const diagnostic = headlessDiagnostic('HEADLESS_PREFLIGHT_FAILED', { check: 'agent-observation-identity-unverified' });
+      const reprepare = vi.fn(async () => null);
+      const stalePorts = { ...own(start), prepare: reprepare, readiness: async () => ({ state: 'unknown' as const, reason: 'NATIVE_AGENT_CLI_UNAVAILABLE' as const, diagnostic }) };
+      await execute(stale, stalePorts);
+      expect(reprepare).toHaveBeenCalledTimes(2);
+      expect(stalePorts.driver).not.toHaveBeenCalled();
+      expect((await store.loadRun('s', stale.runId))!.state).toMatchObject({ kind: 'parked', reason: 'progression-failed',
+        failureCode: 'HEADLESS_PREFLIGHT_FAILED__CHECK_AGENT_OBSERVATION_IDENTITY_UNVERIFIED' });
+      expect(await store.loadBoundDispatch(stale)).toBeNull();
+      await finish(stale);
       const probe = vi.fn(async () => true), acquire = vi.fn(async () => null);
       const verify = { ...own(start), f08: async () => null, verification: { busy: probe, acquire } };
       const ledger = new DatabaseSync(opened.path);

@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as wait } from 'node:timers/promises';
 import { userInfo } from 'node:os';
 import { dirname, join, resolve } from 'node:path'; import { constants } from 'node:fs'; import { open } from 'node:fs/promises';
-import { prepareProductDirectory, productResourcePath, ErrorRegistry, getConfigKnownSecrets, jsonRecordDirectory, pathsShareTree, relativeInside, resolveLocale, t, type ConfigLoadOptions, type ProductLayout, type ProductResource } from '#platform/index.js';
+import { prepareProductDirectory, productResourcePath, ErrorRegistry, headlessDiagnosticIdentifier, getConfigKnownSecrets, jsonRecordDirectory, pathsShareTree, relativeInside, resolveLocale, t, type ConfigLoadOptions, type ProductLayout, type ProductResource } from '#platform/index.js';
 import { RunError, attemptIdentitySchema, environmentRequirementsSchema, type AttemptIdentity, type RunSnapshot } from '#domain/index.js';
 import { DockerSupervisor, GitWorkspaceBroker, GitRunWorkspaceProvider, FileArtifactStore, HubArtifactCache, openSqliteHubClientStore, openSqliteAttemptStore, resolveGitWorkTarget,
   resolveDockerTaskProfile, resolveDockerReadOnlyMounts, readLocalNativeCredential, openNativeConnection, openSealedNativeInput, scanWorkerTree, workerTreeViews, openSqliteAuditStore, openLocalIntegrityAuthority,
@@ -119,7 +119,13 @@ export async function executeConfiguredTask(projectRoot: string, input: AttemptI
       if (dockerRefusal) return await waiting(dockerRefusal);
       const backend = native ? prepareNativeWorkerBackend() : prepareDockerWorkerBackend();
       // Configured preparation waits in the claim itself. A port returning busy earlier still has a bounded deferral.
-      const backendRefusal = await backend.prepare(); if (backendRefusal) return await waiting(backendRefusal,
+      let backendRefusal = await backend.prepare();
+      // A login refresh can race publication or the first worker read. Repeat only the fenced preparation, before dispatch.
+      if (native && nativePorts?.prepare && !signal.aborted && backendRefusal &&
+        backendRefusal === headlessDiagnosticIdentifier('HEADLESS_PREFLIGHT_FAILED', { check: 'agent-observation-identity-unverified' })) {
+        backendRefusal = await backend.prepare();
+      }
+      if (backendRefusal) return await waiting(backendRefusal,
         backendRefusal === 'NATIVE_WORKER_PREPARATION_BUSY' ? native?.entry.headless.limits.preflightTimeoutMs
           : backendRefusal === 'NATIVE_WORKER_VERIFICATION_WAIT' ? native?.options.deadlineMs : undefined);
       // U9-7: a relay worker passes the launch gate before any workspace, probe, connection or container; held/unprovable is a typed refusal, never another route.

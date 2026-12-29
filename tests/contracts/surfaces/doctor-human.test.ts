@@ -76,6 +76,7 @@ describe('doctor rows (pure)', () => {
     // C3: a registered short code outside the reason allowlist is named as the recorded code, its cause not determined; the stored credits code
     // shows its own sentence in both languages.
     const parked = (code: string, locale: 'en' | 'tr') => doctorChecks(report, facts({ stuckRuns: [{ runId: 'run-fixture', code }] }), locale).find(row => row.id === 'work.stuckRun')?.text;
+    expect(parked('HEADLESS_PREFLIGHT_FAILED__CHECK_AGENT_OBSERVATION_IDENTITY_UNVERIFIED', 'tr')).toContain('Kayıtlı ajan gözlemi mevcut oturum üstverisiyle doğrulanamadı.');
     expect.soft(parked('SIWC_USAGE_UNAVAILABLE', 'en'))
       .toBe('Run run-fixture is parked (SIWC_USAGE_UNAVAILABLE). The record contains the error code SIWC_USAGE_UNAVAILABLE. The specific cause could not be determined.');
     expect.soft([parked('HEADLESS_CREDITS_REQUIRED', 'en'), parked('HEADLESS_CREDITS_REQUIRED', 'tr')]).toEqual([

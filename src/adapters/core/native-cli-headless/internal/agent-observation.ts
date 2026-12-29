@@ -1,6 +1,6 @@
 import { DeckentError as ProviderDiagnostic, headlessDiagnostic, isRecord, isSandboxViewDiagnostic } from '#platform/index.js';
 import { constants } from 'node:fs';
-import { open, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { open, rename, rm, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
@@ -8,7 +8,7 @@ import { z } from 'zod';
 import { modelInvocationProfileSchema, type ModelInvocationProfile } from '#domain/index.js';
 import { modelInvocationProfileDigest } from '#engine/index.js';
 import { nativeAgentExecutionSchema, type NativeAgentReadinessReason } from '#capabilities/index.js';
-import { nativeCliAgent } from '#adapters/core/native-cli-registry/index.js';
+import { nativeCliAgent, nativeLoginIdentity } from '#adapters/core/native-cli-registry/index.js';
 import { isNativeCliHeadlessAdapter, nativeCliHeadlessDefinitionSchema, refuse } from './contract.js';
 import { nativeAgentFlagSetDigest, headlessRequiredFlags } from './env.js';
 import { closedPreflightRefusal, headlessPreflight, type HeadlessPreflight } from './preflight.js';
@@ -27,10 +27,14 @@ export async function preflightNativeAgent(profile: ModelInvocationProfile, now:
   worker?: import('#adapters/core/native-cli-registry/index.js').LoginUse) {
   const { entry, definition } = agentTarget(profile), flagSetDigest = nativeAgentFlagSetDigest(entry);
   const requiredFlags = headlessRequiredFlags({ ...entry, headless: { ...entry.headless, args: entry.agent.args } });
-  const preflight = await headlessPreflight(entry, definition, now, isolation, signal, { flagSetDigest, requiredFlags, worker });
+  const observed = await readNativeAgentObservation(profile, now); // A stale login needs a real status probe before a new observation.
+  const preflight = await headlessPreflight(entry, definition, now, isolation, signal, { flagSetDigest, requiredFlags, worker, refresh: !observed });
   const execution = nativeAgentExecutionSchema.parse({ schemaVersion: 1, capability: 'NativeAgentExecution', executable: preflight.executable,
     cliVersion: preflight.version, flagSetDigest, profileDigest: modelInvocationProfileDigest(profile), ownerUid: definition.ownerUid });
-  if (!await readNativeAgentObservation(profile, now)) await recordNativeAgentObservation(profile, preflight, execution, now);
+  if (!observed && !await readNativeAgentObservation(profile, now)) {
+    const publish = await prepareNativeAgentObservation(profile, preflight, execution, now);
+    await publish();
+  }
   return Object.freeze({ execution, preflight });
 }
 const observedSchema = z.strictObject({ cli: z.boolean(), login: z.boolean(), environment: z.boolean(),
@@ -66,14 +70,10 @@ async function readOwnedRecord(path: string, ownerUid: number, bound: number) {
     return read.bytesRead > bound ? null : bytes.subarray(0, read.bytesRead).toString('utf8');
   } finally { await file.close(); }
 }
-
-/** Metadata only: no login-file contents. An executable/config/login-marker replacement makes the retained observation stale. */
 async function identity(profile: ModelInvocationProfile, program: HeadlessExecutable) {
-  const { definition, entry } = agentTarget(profile);
-  const stamp = async (path: string) => stat(path).then(s => [s.dev, s.ino, s.size, s.mtimeMs, s.ctimeMs, s.uid, s.mode], () => null);
-  return JSON.stringify([program.identity, await stamp(definition.configDir),
-    await Promise.all(entry.headless.isolation.configVisible.map(name => stamp(join(definition.configDir, name)))),
-    await stamp(loginRecordPath(definition.configDir, definition.stateDir))]);
+  const { definition: { configDir, stateDir, ownerUid }, entry } = agentTarget(profile);
+  return nativeLoginIdentity(configDir, ownerUid, entry.headless.isolation.configVisible, loginRecordPath(configDir, stateDir))
+    .then(login => JSON.stringify([program.identity, ...login]), () => refuse('HEADLESS_PREFLIGHT_FAILED', { check: 'agent-observation-identity-unverified' }));
 }
 export async function prepareNativeAgentObservation(profile: ModelInvocationProfile, preflight: HeadlessPreflight,
   execution: z.infer<typeof nativeAgentExecutionSchema>, now: () => number, surface?: true | NativeAgentReadinessReason) {
@@ -90,8 +90,12 @@ export async function prepareNativeAgentObservation(profile: ModelInvocationProf
   const publish = async () => {
     try {
       await writeFile(temporary, JSON.stringify(record), { mode: 0o600, flag: 'wx' });
-      const current = await resolveHeadlessExecutable(entry, definition.executable, definition.ownerUid, 'recheck').catch(() => null);
-      if (!current || record.identity !== await identity(profile, current)) return;
+      const recheck = resolveHeadlessExecutable(entry, definition.executable, definition.ownerUid, 'recheck');
+      const current = surface ? await recheck.catch(() => null) : await recheck;
+      if (!current || record.identity !== await identity(profile, current)) {
+        if (!surface) refuse('HEADLESS_PREFLIGHT_FAILED', { check: current?.identity === program.identity ? 'agent-observation-identity-unverified' : 'agent-program-changed' });
+        return;
+      }
       const stored = await readObservationRecord(path, definition.ownerUid, entry.headless.limits.preflightOutputBytes).catch(() => undefined);
       if (stored === undefined || stored && stored.checkedAtMs > record.checkedAtMs && stored.scopeId === profile.scopeId
         && isDeepStrictEqual(stored.reference, profile.reference) && stored.observed.execution.profileDigest === execution.profileDigest) return;
@@ -107,10 +111,6 @@ export async function prepareNativeAgentObservation(profile: ModelInvocationProf
   };
 }
 
-async function recordNativeAgentObservation(...args: Parameters<typeof prepareNativeAgentObservation>): Promise<void> {
-  const save = await prepareNativeAgentObservation(...args);
-  await save();
-}
 /** Bounded read-only K7 input: missing/malformed/foreign/stale records are unknown. Never spawn, refresh, sign in or read credentials.
  * `display` (R8e, /provider and /model only, never a gate): the last verification counts past its age and the CLI's own login-file writes, and
  * carries `checkedAtMs` (when that verification was recorded) so a person is told its time; the K16 age still gates every turn. */
