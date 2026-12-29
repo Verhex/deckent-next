@@ -1352,7 +1352,8 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   resume`. An operator hold blocks attempts until you resume unless Deckent has already recorded their dispatch claim.
   A reservation alone does not count. A claimed worker keeps its slot and can start and finish under an operator hold.
   If a sibling task parks the Run for another reason, the running worker still stops.
-  Deckent retains the worker’s output and any patch. Automatic evaluation continues when you resume. `/runs`, the `/run`
+  Deckent retains the worker’s output and any patch. If `runRuntime.parking.timeoutMs` is set below the worker’s own time limit
+  and the hold expires first, the worker stops at its next tool call. Automatic evaluation continues when you resume. `/runs`, the `/run`
   picker and `deckent run list` show the park reason and, for a hold laid over another park, "also held by an operator". A probe
   stopped by its own deadline gives no answer: the Run is held with `EXECUTION_ENVIRONMENT_TIMED_OUT` (not parked as an installation
   defect, never retried automatically) and `deckent run resume` probes again; until then its slot stays held, and the lists show this

@@ -1347,7 +1347,8 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   kota bitti ve diğerleri) üzerine bekletme konduğunda ilerleme durur ve etkin ya da çözümsüz görev havuz slotunu `deckent run resume`
   komutuna kadar tutar. Operatör çalışmayı beklettiğinde yalnızca görevlendirmesi deftere yazılmış işçi yerini korur, başlayabilir ve işini bitirebilir.
   Yer ayrılması tek başına yeterli olmaz. Aynı çalışmadaki başka bir görev çalışmayı farklı bir nedenle duraklatırsa çalışan işçi de durdurulur.
-  Deckent sonucu ve varsa yamayı kaydeder. Otomatik değerlendirme siz çalışmayı sürdürünce devam eder.
+  Deckent sonucu ve varsa yamayı kaydeder. `runRuntime.parking.timeoutMs` işçinin kendi süre sınırından kısa ayarlanır ve
+  bekletme önce dolarsa işçi sonraki araç çağrısında durdurulur. Otomatik değerlendirme siz çalışmayı sürdürünce devam eder.
   `/runs`, `/run` seçicisi ve `deckent run list` park nedenini ve başka bir park üzerine konan bekletme için "ayrıca operatör
   tarafından bekletiliyor" ifadesini gösterir. Kendi süre sınırında durdurulan yoklama cevap vermez: Çalışma `EXECUTION_ENVIRONMENT_TIMED_OUT` ile
   bekletilir (kurulum kusuru olarak park edilmez, kendiliğinden yeniden denenmez) ve `deckent run resume` yeniden yoklar; o zamana
