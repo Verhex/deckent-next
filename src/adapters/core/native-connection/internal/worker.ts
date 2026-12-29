@@ -743,9 +743,19 @@ export function parseCodexExecLine(line: string): CodexExecLine {
 }
 /** B5 item 2: deckent's own bridged refusal line (`[deckent] <tool>: error=…`) from a failed call's text (a string, or MCP `content` text
  * parts), redacted and bounded; null otherwise. Raw tool output never leaves the container, so any other text keeps no reason. */
-function failureReason(value: unknown, red: (value: unknown, max: number) => string): string | null {
+function failureReason(value: unknown, red: (value: unknown, max: number) => string, bridgeTool?: string): string | null {
   const parts = typeof value === 'string' ? [value] : Array.isArray(value) ? value : Array.isArray(record(value)?.content) ? record(value)!.content as unknown[] : [];
-  const text = parts.map(part => typeof part === 'string' ? part : record(part)?.type === 'text' && typeof record(part)?.text === 'string' ? String(record(part)!.text) : '').find(Boolean);
+  let text = parts.map(part => typeof part === 'string' ? part : record(part)?.type === 'text' && typeof record(part)?.text === 'string' ? String(record(part)!.text) : '').find(Boolean);
+  // Codex returns the bridge's serialized NativeAgentToolResult as MCP text. Never retain the envelope or arbitrary output.
+  if (bridgeTool && text?.trimStart().startsWith('{')) {
+    let envelope;
+    try { envelope = record(JSON.parse(text)); } catch { return null; }
+    const outcome = record(envelope?.outcome);
+    if (envelope?.schemaVersion !== 1 || typeof envelope.deckentCallId !== 'string' || typeof envelope.turnId !== 'string'
+      || !Number.isSafeInteger(envelope.generation) || outcome?.status !== 'error' || typeof outcome.text !== 'string'
+      || !outcome.text.startsWith(`[deckent] ${bridgeTool}: error=`)) return null;
+    text = outcome.text;
+  }
   const line = text?.split('\n').map(row => row.trim()).find(Boolean);
   return line && /^\[deckent\] [a-z][a-z0-9_]{0,63}: error=/u.test(line) ? red(line.replace(/[\p{Cc}]+/gu, ' '), 200) || null : null;
 }
@@ -810,7 +820,8 @@ function mapCodexLine(line: string, state: NormalizerState, codex: CodexNormaliz
       call(rawId, id, red(`mcp:${String(item.server ?? '')}/${String(item.tool ?? '')}`, 64) || 'mcp', bridged ?? 'network', path === null ? null : red(path, 256) || null, bridged === 'shell' ? red(input.command, 240) : null);
       if (!done) return;
       // An unknown or missing status never becomes success. B5 item 2: a failed call keeps the CLI's own reason (redacted, bounded).
-      if (status === 'completed' || status === 'failed') { const reason = status === 'failed' ? failureReason(record(item.error)?.message ?? item.result, red) : null;
+      if (status === 'completed' || status === 'failed') { const reason = status === 'failed' ? failureReason(record(item.error)?.message ?? item.result, red,
+        bridged && item.error == null && typeof item.tool === 'string' ? item.tool : undefined) : null;
         emit('tool.result', { toolId: id, status: status === 'completed' ? 'ok' : 'error', bytes: 0, ...(reason ? { reason } : {}) }); }
       else miss('mcp_tool_call.status');
     } else if (item.type === 'web_search') {

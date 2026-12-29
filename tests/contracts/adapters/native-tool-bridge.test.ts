@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createNativeToolBridge } from '#adapters/core/native-tool-bridge/index.js';
 import { nativeCliAgent } from '#adapters/core/native-cli-registry/index.js';
-import { nativeEgressLimits, openNativeEgressGateway } from '#adapters/core/native-connection/index.js';
+import { createCodexState, createNormalizerState, normalizeCodexLine, nativeEgressLimits, openNativeEgressGateway } from '#adapters/core/native-connection/index.js';
 import { EMPTY_RECORD_STREAM, feedRecordStream, finishRecordStream, snapshotKnownSecrets } from '#platform/index.js';
 import { agentToolArgumentsDigest, runAgentTurn } from '#engine/core/agent-turn/index.js';
 import type { NativeAgentToolResult, SameTurnPlanningPort, ToolSessionPort } from '#capabilities/index.js';
@@ -43,6 +43,22 @@ async function fixture(over: Partial<Parameters<typeof createNativeToolBridge>[0
   const initialize = async () => { const answer = await send(init); expect(answer.status).toBe(200); return { 'mcp-session-id': String(answer.headers['mcp-session-id']) }; };
   return { bridge, gateway, submit, port, send, initialize };
 }
+
+it('keeps only the redacted Deckent error line from the bridge JSON in a failed Codex item', async () => {
+  const f = await fixture({ correlationKind: 'codex-mcp' }, async call => ({ schemaVersion: 1, turnId: 'fixture-turn', generation: 1,
+    deckentCallId: call.id, outcome: { status: 'error', text: '[deckent] read_file: error=denied private-value\nraw output' } }));
+  const answer = await f.send(rpc(2, tool.name, {}, { callId: 'call', itemId: 'item' }), { headers: await f.initialize() });
+  const result = jsonMessages(answer)[0].result;
+  expect(result.isError).toBe(true);
+  // Recorded codex-revoke/stdout.jsonl: failed MCP result with text content and null error.
+  const state = createNormalizerState(['private-value'], 0, undefined, new Map([['mcp__deckent__read_file', 'read']]));
+  const failed = (content: unknown, server = 'deckent') => normalizeCodexLine(JSON.stringify({ type: 'item.completed', item: {
+    id: 'item_6', type: 'mcp_tool_call', server, tool: tool.name, arguments: {}, result: { content, structured_content: null }, error: null, status: 'failed' },
+  }), state, createCodexState(), 1).at(-1);
+  expect(failed(result.content)).toMatchObject({ kind: 'tool.result', schemaVersion: 5, status: 'error', reason: '[deckent] read_file: error=denied [REDACTED]' });
+  expect(failed(result.content, 'other')).not.toHaveProperty('reason');
+  expect(failed([{ type: 'text', text: '{broken' }])).toMatchObject({ kind: 'tool.result', schemaVersion: 1, status: 'error' });
+});
 
 it('routes only the exact sentinel; exposes only session tools and sends correlated proposals through K1', async () => {
   const trace = vi.fn(), f = await fixture({ trace }), headers = await f.initialize();

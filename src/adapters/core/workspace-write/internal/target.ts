@@ -271,7 +271,9 @@ export async function planWorkspaceEdit(scope: WriteScope, tool: string, args: R
     if (parts.length > 2 && args['replace_all'] !== true) return withToolErrorClass({ ok: false as const, error: `old_string matches ${parts.length - 1} places; add surrounding lines or set replace_all` }, 'ordinary');
     after = args['replace_all'] === true ? parts.join(replacement) : before.slice(0, before.indexOf(old)) + replacement + before.slice(before.indexOf(old) + old.length);
   } else return withToolErrorClass({ ok: false as const, error: 'unknown-tool' }, 'session');
-  if (after === before) return withToolErrorClass({ ok: false as const, error: 'no change' }, 'ordinary');
+  if (after === before) return withToolErrorClass({ ok: false as const, error: tool === 'edit_file'
+    ? 'no change: old_string and new_string are identical. Nothing was written. Retry with the edited text in new_string.'
+    : 'no change: the file already has this content. Nothing was written.' }, 'ordinary');
   if (Buffer.byteLength(after, 'utf8') > maxFileBytes) return withToolErrorClass({ ok: false as const, error: 'too-large' }, 'limit');
   // NF-8: a trailing newline is not a phantom line (the delivery stat's reading), unless it is the only difference; the two header lines are not counted.
   const trim = (before === null || before.endsWith('\n')) && after.endsWith('\n');

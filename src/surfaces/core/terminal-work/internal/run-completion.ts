@@ -4,7 +4,7 @@ import { shellWord, readFailureReasonText, isCodedError, isAuthorizationRefusal,
 import type { RunView } from '#engine/index.js';
 import { fillTemplate, runHoldsUnknownAttempt, runNeedsClose, type WorkLedgerEntry, type WorklineLedgerPorts } from '#surfaces/core/terminal-ledger/index.js';
 import { acceptanceEvidenceQualifier, runStatusKey } from '#surfaces/core/cli-human/index.js';
-import { notAcceptedLabel, workerEndLines } from '#surfaces/core/monitor/index.js';
+import { notAcceptedLabel, notAcceptedNextStep, workerEndLines } from '#surfaces/core/monitor/index.js';
 import { runResult } from '#surfaces/core/run-result/index.js';
 import { useSingleFlightPoll } from '#surfaces/core/terminal-kit-ink/index.js';
 import { parkReasonText, runListStateText, runStateText, runTitle, type JobWindowLabels } from './job-windows.js';
@@ -34,7 +34,9 @@ export function runParkText(run: ObservedRun, labels: JobWindowLabels, denied: r
   const next = runHoldsUnknownAttempt(run) ? t('run.control.heldUnknown', params, locale) : runNeedsClose(run) ? runExitLines(run, locale, 'chat').join('\n')
     : guidance?.resume ?? t('run.progression.inspectNext', { command: `deckent run inspect --scope ${shellWord(run.scopeId)} --id ${shellWord(run.runId)}` }, locale);
   // A4: a failed task's typed cause ("Not accepted: no change produced.") is said with the park, as run inspect says it.
-  const causes = new Set(run.tasks.flatMap(task => task.phase === 'failed' && task.resultBrief?.evaluation.reason ? [notAcceptedLabel(task.resultBrief.evaluation.reason, locale, task.resultBrief.report)] : []));
+  const causes = new Set(run.tasks.flatMap(task => task.phase === 'failed' && task.resultBrief?.evaluation.reason
+    ? [notAcceptedLabel(task.resultBrief.evaluation.reason, locale, task.resultBrief.report),
+      ...notAcceptedNextStep(task.resultBrief.evaluation.reason, undefined, locale, task.resultBrief.report)] : []));
   // A5 #14: a worker call this terminal denied is named with the park; it never ran.
   const refusals = denied.map(row => t('terminal.jobs.parkedDenied', { tool: row.tool, approval: shortId(row.approvalId) }, locale));
   return [t('terminal.jobs.parkedNotice', { run: shortId(run.runId), title: runTitle(run, labels), reason: `${parkReasonText(run, labels) ?? run.state.reason}${code ? ` (${code})` : ''}` }, locale), ...(diagnosis ? [diagnosis] : []), ...refusals, ...ends, ...causes, ...runPermissionSteps(run, locale), next].join('\n');

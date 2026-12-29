@@ -73,7 +73,7 @@ function taskLines(run: RunView, task: TaskView, models: InspectData['models'], 
       { tool: row.tool ?? '-', approval: verbose ? row.approvalId : shownId(row.approvalId) }, locale)) : []),
     // Why the worker itself ended (sign-in, time or output limit) is the cause; it stands before the missing result it led to.
     ...(models ?? []).filter(model => model.taskId === task.id).flatMap(model => workerEndLines(model, locale)),
-    ...(task.notAcceptedReason ? [notAcceptedLabel(task.notAcceptedReason, locale, task.resultBrief?.report), ...notAcceptedNextStep(task.notAcceptedReason, task.profile, locale)] : []),
+    ...(task.notAcceptedReason ? [notAcceptedLabel(task.notAcceptedReason, locale, task.resultBrief?.report), ...notAcceptedNextStep(task.notAcceptedReason, task.profile, locale, task.resultBrief?.report)] : []),
     ...(task.skippedReason ? [t('cli.run.lifecycle.reason', { reason: task.skippedReason }, locale)] : []),
     ...(task.decision ? [t('cli.run.lifecycle.deadline', { since: localTime(task.decision.since, locale), deadline: localTime(task.decision.deadline, locale) }, locale), t('cli.run.lifecycle.reason', { reason: task.decision.reason }, locale), ...(task.decision.reason === 'worker-check-unknown' ? [t('task.acceptance.workerCheckUnknownNext', {}, locale)] : [])] : []),
     ...(task.decision?.question ? [t('cli.run.lifecycle.question', { question: task.decision.question }, locale)] : []),
