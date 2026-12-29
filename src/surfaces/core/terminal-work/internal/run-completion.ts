@@ -4,7 +4,8 @@ import { shellWord, readFailureReasonText, isCodedError, isAuthorizationRefusal,
 import type { RunView } from '#engine/index.js';
 import { fillTemplate, runHoldsUnknownAttempt, runNeedsClose, type WorkLedgerEntry, type WorklineLedgerPorts } from '#surfaces/core/terminal-ledger/index.js';
 import { acceptanceEvidenceQualifier } from '#surfaces/core/cli-human/index.js';
-import { notAcceptedLabel, runResult, workerEndLines } from '#surfaces/core/monitor/index.js';
+import { notAcceptedLabel, workerEndLines } from '#surfaces/core/monitor/index.js';
+import { runResult } from '#surfaces/core/run-result/index.js';
 import { useSingleFlightPoll } from '#surfaces/core/terminal-kit-ink/index.js';
 import { parkReasonText, runStateText, runTitle, type JobWindowLabels } from './job-windows.js';
 import { systemSummaryEntry } from './system-summary.js';

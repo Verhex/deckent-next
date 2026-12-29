@@ -2,7 +2,8 @@ import { runExitLines, runReadError, workerCheckGuidance, runProgressionLines, r
 import { renderQueueStatus } from '#surfaces/core/effect-confirmation/index.js';
 import type { RunView } from '#engine/index.js';
 import { readWorkerToolCard } from '#capabilities/index.js';
-import { runResultText, renderRunObservation, renderBriefLines, runHoldReasonText } from '#surfaces/core/monitor/index.js';
+import { renderRunObservation, renderBriefLines, runHoldReasonText } from '#surfaces/core/monitor/index.js';
+import { runResultText } from '#surfaces/core/run-result/index.js';
 import { readFailureReasonText, shortId, t, type Locale } from '#platform/index.js';
 import { heldPoolId, runStatusKey } from '#surfaces/core/cli-human/index.js';
 import { APPROVAL_SCAN_MAX_PAGES, scanPendingApprovals, loadUnfinishedRunViews, ledgerEntriesForWorkers, fillTemplate, runHoldsUnknownAttempt, runReleasedUnknownAttempt, type WorklineLedgerPorts, type WorkLedgerWorkerEntry } from '#surfaces/core/terminal-ledger/index.js';

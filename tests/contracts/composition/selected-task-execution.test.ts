@@ -238,9 +238,10 @@ describe.skipIf(!dockerEnabled)('selected task cross-surface and custody', () =>
 
       const inspected = await cliCall<Awaited<ReturnType<typeof inspectRun>>>(f,
         ['run', 'inspect', '--scope', 's', '--id', 'r', '--json']);
-      // Evaluation and inspection share output-authorized result/delivery observations; inspection also adds pool and costReport.
+      // Evaluation and inspection share output-authorized result/delivery observations; inspection also adds pool, costReport and deliveryStatus.
       expect(atSameRunObservation((await client.callTool({ name: 'inspect_run', arguments: { schemaVersion: 1, scopeId: 's', runId: 'r' } })).structuredContent as typeof inspected)).toEqual(atSameRunObservation(inspected));
-      const { pool, costReport, ...recordedRun } = inspected.run;
+      const { pool, costReport, deliveryStatus, ...recordedRun } = inspected.run;
+      expect(deliveryStatus).toBe(readOutput ? 'none' : 'not-visible');
       expect(pool).toEqual({ poolId: 'p', capacity: { executionSlots: 1, inFlightSlots: 1 },
         effectiveCapacity: { executionSlots: 1, inFlightSlots: 1 }, occupancy: { execution: 0, inFlight: 0 }, drift: [], waiting: [] });
       // The only task carries no work input, so nothing is owed to delivery.

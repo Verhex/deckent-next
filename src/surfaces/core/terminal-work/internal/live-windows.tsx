@@ -1,5 +1,5 @@
 import { runProgressionStand, type ObservedRun } from '#surfaces/core/recovery-text/index.js';
-import { runResult, runResultText } from '#surfaces/core/monitor/index.js';
+import { runResult, runResultText } from '#surfaces/core/run-result/index.js';
 import { runStatusKey } from '#surfaces/core/cli-human/index.js';
 import type { JobWindowLabels } from './job-windows.js';
 import { runViewToLedgerEntry, LEDGER_TAIL_LIMIT, fillTemplate, formatRunCardLines, formatWorkerLine, type WorkerLineLabels, type WorkLedgerRunEntry, type WorkLedgerWorkerEntry } from '#surfaces/core/terminal-ledger/index.js';

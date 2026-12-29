@@ -13,7 +13,8 @@ import { formatBytes, formatKnown, formatUsd, untitledWorkName } from '#surfaces
 import { humanWorkerLines, usageText } from './human-worker.js';
 import { renderResourceLine, renderResourceDetail } from './resources.js';
 import { renderCostSummary, renderRecommendationLines } from './costs.js';
-import { deliveryContext, globalRunCell, globalStateCell, globalStateLabel, globalStateLines, globalSummary } from './global-state.js';
+import { deliveryContext, globalRunCell, globalStateCell, globalStateLabel, globalStateLines } from './global-state.js';
+import { globalSummary } from '#surfaces/core/run-result/index.js';
 import { renderGraphSummaryLines } from './graph-summary.js';
 import { installName, installsBlocks, installState, problemsSpan } from './installs.js';
 

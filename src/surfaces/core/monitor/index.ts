@@ -6,7 +6,6 @@ export { renderTaskAgentLines, renderWorkerModelLine, workerEndLines } from './i
 export { phaseLabel, renderWorkerTranscript, seconds, type WorkerTranscriptHandler } from './internal/transcript.js';
 export { renderResourceDetail } from './internal/resources.js';
 
-export { runResultText, runResult, scopeRunSummary } from './internal/global-state.js';
 export { renderRunObservation } from './internal/observation.js';
 export { briefQualifiesAcceptance, renderBriefLines } from './internal/brief.js';
 export { renderGraphSummaryLines } from './internal/graph-summary.js';

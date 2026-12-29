@@ -1,4 +1,4 @@
-import { runResultText } from '#surfaces/core/monitor/index.js';
+import { runResultText } from '#surfaces/core/run-result/index.js';
 import { isDamagedRun, restartWaitText } from '#surfaces/core/recovery-text/index.js';
 import { ErrorRegistry, HOST_LIMITS_REGISTRY, isCodedError, getConfigKnownSecrets, loadConfig, type KnownSecretSnapshot, mapBounded, shellWord, t, type ConfigLoadOptions, type Locale } from '#platform/index.js';
 import { askCliCard, displayId, listRunIds, matchIdPrefix, orderPendingFirst, requireIdPrefix, resolveCommandScope, scopeLister, scopeNotice, untitledWorkName,

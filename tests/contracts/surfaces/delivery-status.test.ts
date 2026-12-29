@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
 import { projectHumanState, projectMonitorRun, type RunView } from '#engine/index.js';
-import { loadMonitorSurface, scopeRunSummary } from '#surfaces/core/monitor/index.js';
+import { loadMonitorSurface } from '#surfaces/core/monitor/index.js';
+import { scopeRunSummary } from '#surfaces/core/run-result/index.js';
 import { runListStateText } from '#surfaces/core/terminal-work/index.js';
 import { runStateWord } from '#surfaces/core/cli-run/index.js';
 import { workSurfaceLabels } from '#surfaces/core/work-labels/index.js';

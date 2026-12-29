@@ -1,6 +1,7 @@
 import { t, type Locale } from '#platform/index.js';
-import { monitorDeliveryStatus, runDeliveryStatus, taskDeliveryStatus, type DeliveryStatus, type RunView, projectHumanState, type HumanState, type HumanStateCode, type HumanNextAction, type MonitorRun, type MonitorSnapshot } from '#engine/index.js';
+import { monitorDeliveryStatus, projectHumanState, type HumanState, type HumanStateCode, type HumanNextAction, type MonitorRun } from '#engine/index.js';
 import { blockerDetailText, blockerLabel, clockText } from './labels.js';
+import { deliveryNext, deliveryWord } from '#surfaces/core/run-result/index.js';
 import { span, type MonitorLine, type MonitorRole, type MonitorSpan } from '#surfaces/core/monitor-view/index.js';
 
 export function globalStateLabel(state: HumanStateCode, locale: Locale): string {
@@ -24,68 +25,12 @@ export function globalStateLines(value: HumanState, locale: Locale): MonitorLine
   return [[span(t('monitor.global.hold', { waitingOn: waitLabel(value.waitingOn, locale), reason: `${blockerLabel(value.reason, locale)}${value.detail ? ` (${blockerDetailText(value.detail, locale)})` : ''}`,
     since: time(value.since), deadline: time(value.deadline), nextAction: actionLabel(value.nextAction, locale) }, locale), 'warning')]];
 }
-function deliveryWord(status: DeliveryStatus, locale: Locale): string {
-  switch (status) {
-    case 'none': return t('monitor.global.done', {}, locale);
-    case 'delivered': return t('monitor.result.delivered', {}, locale);
-    case 'reference-only': return t('monitor.result.reference', {}, locale);
-    case 'awaiting-delivery': return t('monitor.result.pending', {}, locale);
-    case 'patch-not-prepared': return t('monitor.result.missing', {}, locale);
-    case 'partial': return t('monitor.result.partial', {}, locale);
-    case 'unknown': return t('monitor.result.unknown', {}, locale);
-    case 'set-aside': return t('monitor.result.aside', {}, locale);
-    case 'rolled-back': return t('monitor.result.rollback', {}, locale);
-    case 'not-visible': return t('monitor.result.hidden', {}, locale);
-  }
-}
-function next(status: DeliveryStatus, locale: Locale, context?: MonitorRun | 'short'): string {
-  const state = context && context !== 'short' ? projectHumanState({ kind: 'run', value: context }) : undefined;
-  if (status === 'awaiting-delivery' || (status !== 'reference-only' && state?.state === 'held' && state.waitingOn === 'you'))
-    return t('monitor.result.decide', {}, locale);
-  switch (status) {
-    case 'reference-only': return t('monitor.result.adopt', {}, locale);
-    case 'patch-not-prepared': return context === 'short' ? t('monitor.result.details', {}, locale) : t('monitor.result.noPatch', {}, locale);
-    case 'partial': case 'unknown': return t('monitor.result.details', {}, locale);
-    default: return '';
-  }
-}
-export function runResultText(run: RunView | ReturnType<typeof runResult> | DeliveryStatus, locale: Locale, hint: boolean | 'short' = true): string | undefined {
-  const { status, pending } = typeof run === 'string' ? { status: run, pending: false } : 'status' in run ? run : runResult(run);
-  return status && [deliveryWord(status, locale), hint && next(pending ? 'awaiting-delivery' : status, locale, hint === 'short' ? hint : undefined)].filter(Boolean).join(' · ');
-}
-export function runResult(run: RunView) {
-  const status = runDeliveryStatus(run);
-  const pending = !!status && status !== 'not-visible' && run.tasks?.some(task => task.phase === 'accepted' && task.resultBrief && taskDeliveryStatus(task.resultBrief) === 'awaiting-delivery');
-  return { status, pending, complete: status === 'none' || status === 'delivered' };
-}
 export function deliveryContext(run: MonitorRun, locale: Locale): MonitorLine[] {
   const status = monitorDeliveryStatus(run);
-  const hint = status && next(status, locale, run);
+  const hint = status && deliveryNext(status, locale, run);
   return hint ? [[span(hint, 'warning')]] : [];
 }
 export function globalRunCell(run: MonitorRun, locale: Locale): MonitorSpan {
   const value = projectHumanState({ kind: 'run', value: run }), status = monitorDeliveryStatus(run);
   return status ? span(deliveryWord(status, locale), ROLES[value.state]) : globalStateCell(value, locale);
-}
-export function scopeRunSummary(snapshot: MonitorSnapshot, scopeId: string, locale: Locale): string[] {
-  const install = snapshot.installs.find(row => row.id === 'current');
-  if (install?.status !== 'available' || (!install.scopeIds.includes(scopeId) && install.diagnostics.some(note =>
-    /^(scopes-denied|scopes-unavailable|ledger-version-unsupported):/u.test(note) || /^scope-(refused|failed):/u.test(note) && note.split(':').slice(2).join(':') === scopeId)))
-    return [t('monitor.result.unavailable', {}, locale)];
-  const runs = install.runs.filter(run => run.scopeId === scopeId);
-  if (!runs.length && install.diagnostics.some(note => note.startsWith(`run-corrupt:${scopeId}/`))) return [t('monitor.result.unavailable', {}, locale)];
-  const counts = new Map<string, number>();
-  for (const run of runs) {
-    const status = monitorDeliveryStatus(run);
-    if (!status) continue;
-    const line = [deliveryWord(status, locale), next(status, locale, run)].filter(Boolean).join(' · ');
-    counts.set(line, (counts.get(line) ?? 0) + 1);
-  }
-  return [globalSummary({ installs: [{ ...install, runs }] }, locale),
-    ...Array.from(counts, ([line, count]) => count + ' ' + line)];
-}
-export function globalSummary(snapshot: Pick<MonitorSnapshot, 'installs'>, locale: Locale): string {
-  const counts: Record<HumanStateCode, number> = { queued: 0, running: 0, checking: 0, held: 0, done: 0, stopped: 0 };
-  for (const install of snapshot.installs) for (const run of install.runs) counts[projectHumanState({ kind: 'run', value: run }).state]++;
-  return t('monitor.global.counts', counts, locale);
 }

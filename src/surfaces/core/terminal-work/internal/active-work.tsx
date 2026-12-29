@@ -6,7 +6,7 @@ import { t } from '#platform/index.js';
 import { fillTemplate, formatDuration, type WorkerLineLabels } from '#surfaces/core/terminal-ledger/index.js';
 import { cells, projectHumanPickerText, span, truncateEnd, type Span, type SpanRole, SpanText, useHumanTextSecrets, useRenderGlyphs } from '#surfaces/core/terminal-render-ink/index.js';
 import { useFocusOwner } from '#surfaces/core/terminal-window/index.js';
-import { runResult } from '#surfaces/core/monitor/index.js';
+import { runResult } from '#surfaces/core/run-result/index.js';
 import { runStatusKey } from '#surfaces/core/cli-human/index.js';
 import { displayId, parkReasonText, runStateText, runTitle, type JobWindowLabels } from './job-windows.js';
 import type { TrackedRun } from './run-completion.js';
