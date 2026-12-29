@@ -1,6 +1,7 @@
 import { DeckentError, ErrorRegistry, emit, getConfigKnownSecrets, loadConfig, t, type ConfigLoadOptions, type Locale, type OutputSink } from '#platform/index.js';
 import { askCliCard, type CliCardIo } from './card.js';
 import { cliRecordText } from './table.js';
+import { verificationSummary } from './verification-summary.js';
 
 type InitialVerification = Readonly<{ scopeId: string; digest: string; explicitFlag: boolean }>;
 export type VerificationInputHandler = (root: string, options: ConfigLoadOptions, locale: Locale,
@@ -17,7 +18,7 @@ export async function reviewVerificationInput(approve: VerificationInputHandler 
     }
     const timeout = AbortSignal.timeout(config.approvals.sessionTtlMs);
     const signal = AbortSignal.any([timeout, ...(io.signal ? [io.signal] : [])]);
-    const body = [t('coding.verification.body', {}, locale), ...proposal.split('\n')];
+    const body = [t('coding.verification.body', {}, locale), ...verificationSummary(proposal, locale), t('coding.verification.details', {}, locale), ...proposal.split('\n')];
     if (initial?.explicitFlag) {
       return emit(body.join('\n'), { stdout }) && !signal.aborted;
     }
