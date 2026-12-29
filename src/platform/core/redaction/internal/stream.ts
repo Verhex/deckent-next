@@ -1,6 +1,6 @@
 import REDACTION_TABLE from './patterns.json' with { type: 'json' };
 import { openMatch } from './open-match.js';
-import { EMPTY_KNOWN_SECRETS, RECORD, recordEnd, redactForRecord, type KnownSecretSnapshot } from './redact.js';
+import { EMPTY_KNOWN_SECRETS, RECORD, recordMatches, redactForRecord, type KnownSecretSnapshot } from './redact.js';
 
 /** Security invariant, UTF-16 units: unresolved text cannot grow without bound. Overflow withholds the rest of this field. */
 export const RECORD_STREAM_LOOKBACK = 4_096;
@@ -11,7 +11,7 @@ const identity = (text: string) => text;
 const optional = (source: unknown, flags: string) => typeof source === 'string' ? new RegExp(source, flags) : null;
 /** The table's stream rows compiled once (KG8 P11); matchAll and a global replace work from lastIndex 0 on their own. */
 const WRAP_PENDING = new RegExp(REDACTION_TABLE.wrappedValue.pending);
-const ROWS = RECORD.map(({ row, record, wrapped }) => Object.freeze({ record, wrapped, replacement: row.replacement, liveOnly: 'liveOnly' in row && row.liveOnly,
+const ROWS = RECORD.map(({ row }) => Object.freeze({ replacement: row.replacement, liveOnly: 'liveOnly' in row && row.liveOnly,
   stream: optional('streamSource' in row ? row.streamSource : null, row.flags), preview: optional('streamPreviewSource' in row ? row.streamPreviewSource : null, row.flags) }));
 /** Only a whitespace-terminated atom can be committed: credential patterns may extend a token on the next delta.
  * Bearer and assignment headers may cross whitespace/newlines. These potential starts are part of the canonical table. */
@@ -20,11 +20,11 @@ function pendingStart(text: string, known: KnownSecretSnapshot): number {
   for (const { stream } of ROWS) if (stream) for (const match of text.matchAll(stream)) cut = Math.min(cut, match.index);
   // Keep pattern context (e.g. Bearer + whitespace) with a still-open value; detaching it would bypass the next match.
   const spans = [...known.recordSpans(text)];
-  for (const { record, wrapped } of ROWS) for (const match of text.matchAll(record)) {
-    // A quoted value or a PEM block can still be open after a space or newline.
-    const end = recordEnd(text, match.index + match[0].length, wrapped);
-    if (end === text.length || wrapped && WRAP_PENDING.test(text.slice(end))) cut = Math.min(cut, match.index);
-    spans.push({ start: match.index, end, label: '' });
+  for (const rule of RECORD) for (const { index, end } of recordMatches(text, rule, true)) {
+    const rest = text.slice(end);
+    if (end === text.length || rule.wrapped && WRAP_PENDING.test(rest)
+      || rule.row.id === 'private-key-block' && /^(?:\r|\r?\n[ \t]*(?:[-A-Za-z0-9 +/=]*|(?:Proc-Type|DEK-Info|Version|Comment|Hash):[^\r\n]*)\r?)$/u.test(rest)) cut = Math.min(cut, index);
+    spans.push({ start: index, end, label: '' });
   }
   for (const span of spans.sort((a, b) => b.start - a.start)) if (span.start < cut && span.end > cut) cut = span.start;
   return cut;
@@ -63,7 +63,7 @@ function projectStream(state: RecordStreamState, known: KnownSecretSnapshot, pre
     const spans = known.recordSpans(text);
     if (spans.some(span => span.start <= cut && span.end >= text.replace(/(?:\r?\n)+$/g, '').length)) cut = text.length;
     for (const span of [...spans].sort((a, b) => b.start - a.start)) if (span.start < cut && span.end > cut) cut = span.start;
-    return redactForRecord(text.slice(0, cut), known) + (cut < text.length ? MASK : '');
+    return redactForRecord(text.slice(0, cut), known, live) + (cut < text.length ? MASK : '');
   };
   let out = protect(prepare(protect(state.held)));
   for (const { preview, replacement, liveOnly } of ROWS) if (preview && (live || !liveOnly)) out = out.replace(preview, replacement);

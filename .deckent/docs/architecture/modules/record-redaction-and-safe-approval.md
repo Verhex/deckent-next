@@ -148,14 +148,24 @@ only through the realm's gateway to the provider's allow-listed hosts, and the g
 
 ## Unregistered credentials in records (2026-12-29)
 
-The record and stream producers share the extra `recordPatterns` rows for Basic authorization, private-key blocks
-and colon-delimited passwords. The distribution check uses the rows marked `distribution` alongside its existing
-credential rules. It retains its separate private-key body check. The worker tree gate, decision counters and
-standing grants still use their own rules. The 4096-unit stream bound and field overflow rule above still apply.
+The bridge, both native CLI drivers, planning summaries and CLI admission previews project JSON keys and
+string fields before encoding. The bridge also projects the JSON data inside each outgoing event.
+A complete JSON document in a text field is checked as JSON. Unchanged scalar spellings and whitespace survive.
 
-A line break inside an unquoted value is ambiguous. The filter treats a standalone token on the following line
-as a continuation, so a separate one-word line can also be hidden. With more words on that line, `wrappedValue`
-checks the first token for credential characteristics. Quoted passwords and PEM blocks have explicit delimiters.
-Empty fields, common type declarations and documentation placeholders stay visible.
+Record, stream and distribution share assignment and Basic classification. Authorization and Proxy-Authorization
+headers supply context for Basic. Elsewhere the base64 value must decode to a nonempty user and password
+separated by a colon. A live preview can temporarily cover an unfinished candidate. Private key records follow
+PEM body and header lines through the end marker or the first unrelated line. Distribution retains its separate
+private-key body check. Worker tree admission, decision counters and standing grants keep their own rules.
+
+Colon assignments cover password, db_password, dbPassword, passwd, token and API key variants, including
+indented YAML literal and folded blocks. Quoted values stop at their closing quote or line end. Contiguous
+punctuation inside a bare password stays covered. Bare code expressions, common types, booleans and null are
+preserved. Shell equals assignments still stop at shell operators. These are heuristics. A member-like bare
+password can look like code, and a short standalone word or encoded line can look like a continuation.
+A PEM body and an ordinary base64-only line are also ambiguous. The 4096-unit unresolved field limit above
+still applies. Turkish prose also uses “parola:” and “şifre:” to introduce instructions. Those labels alone
+do not trigger masking. Registered values remain covered in every language.
+
 The coding template's displayed kind and config approval value copies use the resolved configuration's known
 secrets before presentation. The write and its digest still use the original value.

@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { workerRedactForRecord, workerSnapshotKnownSecrets } from '#adapters/core/native-connection/index.js';
 import { EMPTY_RECORD_STREAM, feedRecordStream, finishRecordStream, openMatch, previewRecordStream, RECORD_STREAM_LOOKBACK,
-  redactForRecord, redactForDecision, recordTextField, snapshotKnownSecrets, terminalLineEnd, terminalSafeText } from '#platform/index.js';
+  redactForRecord, redactJsonFields, hasDistributionAssignment, redactForDecision, recordTextField, snapshotKnownSecrets, terminalLineEnd, terminalSafeText } from '#platform/index.js';
 
 const VALUE = 'w12-Fictitious.Q7x8Y9z0', MULTILINE = 'w12-first-line\nsecond-line-012345';
 const known = snapshotKnownSecrets([{ name: 'W12', value: VALUE }, { name: 'MULTILINE', value: MULTILINE }]);
@@ -275,4 +275,80 @@ describe('N1 2026-12-28: a tool step between the pieces of one text field', () =
     for (const source of ['(a)\\1', '(?<name>a)', 'a(', '\\k<x>']) expect(openMatch({ source, flags: '', replacement: '' })('edeceğim.')).toBe(true);
     for (const row of [...table.patterns, ...table.recordPatterns]) expect(openMatch({ ...row, replacement: row.replacement! })('edeceğim.'), row.id).toBe(false);
   });
+});
+
+it('preserves subsequent lines after unfinished values in records and streams', () => {
+  const rest = '\n(cut)\n' + 'Next line of the answer.\n'.repeat(265);
+  for (const word of ['Done', 'Step1']) {
+    const body = ('\n' + word).repeat(1200), head = 'password: fake123';
+    expect(plainField([head, body])).toBe('password: [REDACTED]' + body);
+    expect(redactForRecord(head + body)).toBe('password: [REDACTED]' + body);
+  }
+  for (const head of ["password: 'abc", 'password: "abc', '-----BEGIN PRIVATE KEY-----\nQUJDREVG']) {
+    expect.soft(redactForRecord(head + rest).endsWith(rest), head).toBe(true);
+    expect.soft(plainField([head, rest]).endsWith(rest), head).toBe(true);
+  }
+});
+it('keeps ordinary code editable in records and streams', () => {
+  const lines = ['token = getToken()', 'const nextToken = lexer.next()', 'Basic TypeScript', 'Basic HTTP', 'Basic 2026',
+    ' * Documentation for an access token: the\n * encoded value.', 'token: "error.headless.request.token",', 'token: async () => {', 'const x = { ...a, token: t3, waitUntil: f };',
+    'an unknown token: ${JSON.stringify(notification)}'];
+  for (const key of ['password', 'dbPassword', 'token', 'api_key']) {
+    for (const rhs of ['process.env.DB_PASSWORD', 'config.password', 'z.string().min(8)', 'hash(x)', 'true', 'false', 'null',
+      '{ type: String }', '[String]', 'str', 'string', 'number', 'boolean', 'undefined', 'readonly string[]']) lines.push(key + ': ' + rhs);
+  }
+  expect(lines.length).toBeGreaterThanOrEqual(40);
+  for (const line of lines) {
+    expect.soft(redactForRecord(line)).toBe(line);
+    expect.soft(hasDistributionAssignment(line), line).toBe(false);
+    expect.soft(plainField([...line])).toBe(line);
+  }
+});
+it('preserves valid JSON and siblings for randomized keys, values and nested tool text', () => {
+  const parts = ['Enter password: ', "password: 'abc", 'password: "abc', '-----BEGIN PRIVATE KEY-----\nQUJDREVG\n(cut)',
+    'Bearer test', '{"password": "deger"}', 'Basic HTTP', '\r\n', '\t', 'λ🙂', '"', '\\', '\0', '},', '[]', VALUE];
+  let seed = 289;
+  const pick = () => parts[((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) >>> 16) % parts.length]!;
+  for (let i = 0; i < 500; i++) {
+    const text = pick() + pick() + pick() + String.fromCharCode(seed & 65535);
+    const data = { [pick()]: [null, false, i, { text, password: 'deger' }], sibling: 'kept' };
+    const encoded = JSON.stringify(data, null, i % 3);
+    for (const result of [redactForRecord(encoded, known), JSON.stringify(redactJsonFields(data, part => redactForRecord(part, known)))]) {
+      expect(JSON.parse(result).sibling).toBe('kept');
+      expect(result).not.toContain(VALUE);
+      expect(result).not.toContain('deger');
+    }
+  }
+  for (const raw of ['12345678', '{"value":"secret-as-json"}']) {
+    const registered = snapshotKnownSecrets([{ name: null, value: raw }]);
+    expect(JSON.parse(redactForRecord(raw, registered))).toBe('[REDACTED]');
+  }
+  expect(redactJsonFields({ text: '{"password": "deger"}' }, redactForRecord)).toEqual({ text: '{"password": "[REDACTED]"}' });
+});
+it('leaves representative repository source, catalog, YAML and documentation byte-identical', () => {
+  for (const file of ['src/engine/core/cancellation-delivery/internal/delivery-port.ts', 'src/composition/core/runs/internal/recover-cancellation.ts',
+    'src/platform/core/i18n/locales/tr/monitor.json', '.github/ISSUE_TEMPLATE/config.yml', 'docs/known-limits.md']) {
+    const text = readFileSync(new URL('../../../' + file, import.meta.url), 'utf8');
+    expect(redactForRecord(text) === text, file).toBe(true);
+  }
+});
+it('masks aliases, punctuation tails and indented block scalars before preview and distribution', () => {
+  for (const input of ['db_password: fake,TAIL', 'dbPassword: fake;TAIL', 'passwd: fake|TAIL', 'token: fake<TAIL', 'api_key: fake}TAIL',
+    'password: |\n  fake\n  TAIL', 'password: >-\r\n  fake TAIL', 'Proxy-Authorization: Basic fakeTAIL', 'Basic dXNlcjpUQUlM']) {
+    const after = '\nNext line\nStatus: OK', text = input + after, safe = redactForRecord(text);
+    expect(hasDistributionAssignment(input), input).toBe(true);
+    expect(safe, input).toContain('[REDACTED]');
+    expect(safe, input).not.toMatch(/fake|TAIL|dXNl/u);
+    expect(safe.endsWith(after)).toBe(true);
+    let state = EMPTY_RECORD_STREAM, shown = '';
+    for (const part of text) {
+      const step = feedRecordStream(state, part); state = step.state; shown += step.text;
+      expect(shown + previewRecordStream(state), input).not.toMatch(/fake|TAIL|dXNl/u);
+    }
+    expect(shown + finishRecordStream(state), input).toBe(safe);
+  }
+  for (const text of ['password: true', 'password: z.string()', 'Basic HTTP', 'Basic dXNlcg==']) {
+    expect(hasDistributionAssignment(text)).toBe(false);
+    expect(redactForRecord(text)).toBe(text);
+  }
 });

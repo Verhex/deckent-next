@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { WORKER_END_SCHEMA_VERSION, nativeCallObservationSchema, type HeadlessEgress, type RateLimitFact } from '#domain/index.js';
 import { modelInvocationProfileDigest } from '#engine/index.js';
-import { workerEndCode, type DeckentError } from '#platform/index.js';
+import { redactJsonFields, workerEndCode, type DeckentError } from '#platform/index.js';
 import { loginGuardPath, stopLogin, nativeCliAgent, nativeEffortArgs } from '#adapters/core/native-cli-registry/index.js';
 import { codexAgentTurn, nativeAgentLaunch } from '#adapters/core/native-cli-headless/index.js';
 import { createNativeLineObserver, createNormalizerState, createCodexState, flushUnmapped, nativeQuotaPolicy } from '#adapters/core/native-connection/index.js';
@@ -77,7 +77,7 @@ export function createNativeCliWorkerDriver(input: Parameters<NativeCliWorkerPor
       const turn = claude ? undefined : codexAgentTurn(prepared, checked.preflight, tools.session, id => {
         const host = gate.lookup(id);
         if (!host || host.result.outcome.status === 'ok') return host;
-        return { ...host, result: JSON.parse(bridge.project(JSON.stringify(host.result))) as typeof host.result };
+        return { ...host, result: redactJsonFields(host.result, bridge.project) as typeof host.result };
       }, undefined, undefined, AbortSignal.any([combined, gate.signal]), undefined, 'worker', reads);
       gate.bind(claude ?? { async propose(call, correlation, callSignal) {
         if (!turn?.accepts(call)) throw new NativeCliWorkerError('NATIVE_CLI_WORKER_UNAVAILABLE');

@@ -165,6 +165,18 @@ it('runs both real isolated CLI drivers through R with exact correlation, readon
   }
 });
 
+it.each(families.flatMap(family => ['Enter password: ', '-----BEGIN PRIVATE KEY-----\nQUJDREVG\n(cut)', "password: 'abc"]
+  .map(text => [family!, text] as const)))('correlates exactly one tool result with incomplete text in %s %j', async (family, text) => {
+  if (!await nativeAgentRealmAvailable(expect.getState().testPath ?? 'unknown', expect.getState().currentTestName ?? 'unknown')) return;
+  const f = await fixture(family, { calls: [{ name: 'read_file', arguments: { path: 'a' } }] });
+  f.propose.mockImplementation(async call => ({ schemaVersion: 1, turnId: f.port.session.turnId, generation: 1,
+    deckentCallId: call.id, outcome: { status: 'ok', text } }));
+  const turn = await f.start(), result = await turn.run();
+  expect(f.propose).toHaveBeenCalledOnce();
+  expect(turn.driver.refusalCheck()).toBeNull();
+  expect(result).toMatchObject({ native: { choices: [{ message: { content: 'agent completed' } }] } });
+});
+
 const claudeProse = (id: string, ...chunks: string[]) => ({
   ...assistantLine(''), message: { id, type: 'message', role: 'assistant', model: PINNED, content: chunks.map(text => ({ type: 'text', text })) },
 });
