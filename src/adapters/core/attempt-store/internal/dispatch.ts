@@ -24,11 +24,15 @@ export class SqliteDispatchJournal {
   private assertNotFenced(record: DispatchRecord, action: Exclude<LostDispatchAction, 'release-slot'>): void {
     void action; if (readDispatchFence(this.db, record)) throw new DispatchError('DISPATCH_FENCED');
   }
-  async listDispatches(input: DispatchInventoryQuery) {
+  async listDispatches(input: DispatchInventoryQuery, selection?: { attemptIds: readonly string[]; window: number }) {
     const query = dispatchInventoryQuerySchema.parse(input);
     try {
-      const rows = this.db.prepare('SELECT d.attempt_id,d.record,a.snapshot FROM dispatches d LEFT JOIN attempts a ON a.scope_id=d.scope_id AND a.attempt_id=d.attempt_id WHERE d.scope_id=? AND (? IS NULL OR d.attempt_id>?) ORDER BY d.attempt_id LIMIT ?')
-        .all(query.scopeId, query.after, query.after, query.limit + 1);
+      // Keep the monitor's original inventory window even when only a few live attempts need observation.
+      const within = selection ? `AND d.attempt_id IN (SELECT value FROM json_each(?))
+        AND d.attempt_id IN (SELECT attempt_id FROM dispatches WHERE scope_id=? ORDER BY attempt_id LIMIT ?)` : '';
+      const rows = this.db.prepare(`SELECT d.attempt_id,d.record,a.snapshot FROM dispatches d LEFT JOIN attempts a ON a.scope_id=d.scope_id AND a.attempt_id=d.attempt_id
+        WHERE d.scope_id=? AND (? IS NULL OR d.attempt_id>?) ${within} ORDER BY d.attempt_id LIMIT ?`)
+        .all(query.scopeId, query.after, query.after, ...(selection ? [JSON.stringify(selection.attemptIds), query.scopeId, selection.window] : []), query.limit + 1);
       const entries = rows.slice(0, query.limit).map(row => {
         let record; let attempt;
         try { record = dispatchRecordSchema.parse(JSON.parse(String(row.record))); attempt = attemptSnapshotSchema.parse(JSON.parse(String(row.snapshot))); } catch { throw new DispatchError('DISPATCH_CORRUPT'); }

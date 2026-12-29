@@ -1,7 +1,7 @@
 import { persistedString, persistedInteger, identitySchema } from '#domain/core/primitives/index.js';
 import { z } from 'zod';
 import { attemptIdentitySchema, sameAttemptIdentity } from '#domain/core/attempt/index.js';
-import { runSnapshotSchema } from './contract.js';
+import { parseRun } from './contract.js';
 import { taskAcceptanceReferenceSchema, acceptanceCriterionSchema, AcceptanceProfileError } from './acceptance.js';
 
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
@@ -40,7 +40,7 @@ const canonicalMetadataSchema = z.looseObject({ identity: attemptIdentitySchema,
   criteria: z.array(evaluationCriterionSchema).readonly().optional(),
 });
 export function deriveAcceptanceView(input: unknown, taskId: string, evaluationInput?: unknown): AcceptanceView {
-  const run = runSnapshotSchema.parse(input), progress = run.progress.find(row => row.taskId === taskId);
+  const run = parseRun(input), progress = run.progress.find(row => row.taskId === taskId);
   if (!progress) throw new AcceptanceProfileError();
   const reference = run.execution.tasks.find(row => row.taskId === taskId)?.acceptance;
   const evaluation = evaluationInput === undefined ? undefined : canonicalMetadataSchema.parse(evaluationInput);

@@ -2,7 +2,7 @@ import { CONFIG_FIELDS, getConfigFieldDefault, persistedInteger } from '#platfor
 import { CANCELLATION_DELIVERY_LEDGER_VERSION, LEDGER_INSPECTION_LIMITS, ledgerTransaction, openLedgerDatabase, readQuotaHolds, readRunAcceptanceMetrics, readRunAcceptanceEvaluations, CURRENT_LEDGER_VERSION, POOL_CAPACITY_LEDGER_VERSION, POOL_HOLD_LEDGER_VERSION, RUN_LEDGER_VERSION, sqliteFailure, WORKER_EVENT_LOG_LEDGER_VERSION } from '#adapters/core/sqlite-ledger/index.js';
 import type { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
-import { approvalRecordSchema, approvalSubject, attemptIdentitySchema, sameAttemptIdentity, parseModelCatalogModelRecord, parseModelCatalogChannelRecord, readWorkerModelPin, RUN_OPEN_PHASES, runSnapshotSchema, taskEvaluationModelSchema, type AttemptIdentity, type WorkerModelView, type RunSnapshot } from '#domain/index.js';
+import { approvalRecordSchema, approvalSubject, attemptIdentitySchema, sameAttemptIdentity, parseModelCatalogModelRecord, parseModelCatalogChannelRecord, readWorkerModelPin, RUN_OPEN_PHASES, loadedRunSchema, taskEvaluationModelSchema, type AttemptIdentity, type WorkerModelView, type RunSnapshot } from '#domain/index.js';
 import type { ArtifactReceipt } from '#capabilities/index.js';
 import { aggregateDelivery, projectRunDelivery, poolCapacityReceiptSchema, runExecutionPolicySchema, AttemptStoreError, handoffEventCommandId, handoffStartRecordSchema, workerTreeExclusionCommandId, workerTreeExclusionRecordSchema, dispatchRecordSchema, executionPoolSchema, measureTaskOccupancy, poolHoldRecordSchema, workerEventLogSchema, sealedWorkerEventLog, MonitorApplication,
   type MonitorLedgerApproval, type MonitorLedgerAttempt, type MonitorLedgerIndex, type MonitorLedgerPool, type MonitorLedgerReading, type MonitorLedgerRun, type MonitorMap } from '#engine/index.js';
@@ -42,10 +42,10 @@ const recordOnly = (error: unknown) => { if (error && typeof error === 'object' 
  */
 export function readMonitorLedger(path: string, input: MonitorLedgerOptions): MonitorLedgerReading { return scanMonitorLedger(path, input).reading; }
 /** The same read plus the recorded-file locations of every bound attempt (for first failure and recent events, read after the transaction). */
-export function scanMonitorLedger(path: string, input: MonitorLedgerOptions, retained?: RunSnapshot): { readonly reading: MonitorLedgerReading; readonly files: readonly MonitorAttemptFiles[] } {
+export function scanMonitorLedger(path: string, input: MonitorLedgerOptions, retained?: RunSnapshot, statusScope?: string): { readonly reading: MonitorLedgerReading; readonly files: readonly MonitorAttemptFiles[] } {
   const options = optionsSchema.safeParse(input);
   if (typeof path !== 'string' || !path || !options.success) throw new AttemptStoreError('ATTEMPT_STORE_OPTIONS');
-  const pinned = retained ? runSnapshotSchema.parse(retained) : undefined;
+  const pinned = retained ? loadedRunSchema.parse(retained) : undefined;
   if (pinned && (pinned.identity.scopeId !== options.data.run?.scopeId || pinned.identity.runId !== options.data.run.runId)) throw new AttemptStoreError('ATTEMPT_STORE_OPTIONS');
   let db: DatabaseSync;
   try { db = openLedgerDatabase(path, { readOnly: true, timeout: options.data.busyTimeoutMs }); } catch (error) { throw sqliteFailure(error); }
@@ -55,20 +55,42 @@ export function scanMonitorLedger(path: string, input: MonitorLedgerOptions, ret
       return { reading: Object.freeze({ ledgerVersion: version, scopeIds: [], runs: [], approvals: [], pools: [], diagnostics: ['ledger-version-unsupported:' + version] }), files: [] };
     }
     const files: MonitorAttemptFiles[] = [];
-    return { reading: read(db, version, options.data, files, pinned), files };
+    return { reading: read(db, version, options.data, files, pinned, statusScope), files };
   }, { mode: 'read' }); } finally { db.close(); }
 }
 
-function read(db: DatabaseSync, version: number, options: z.output<typeof optionsSchema>, files: MonitorAttemptFiles[], pinned?: RunSnapshot): MonitorLedgerReading {
+function read(db: DatabaseSync, version: number, options: z.output<typeof optionsSchema>, files: MonitorAttemptFiles[], pinned?: RunSnapshot, statusScope?: string): MonitorLedgerReading {
   const { maxRuns, run: selected, scope, maxObservationAttempts = getConfigFieldDefault('inspection').workers.maxEntries,
     maxDeliveries = CONFIG_FIELDS.cancellation.schema.unwrap().unwrap().shape.maxAttempts.parse(undefined) } = options;
   const inScope = (glue = 'AND') => scopedTo('scope_id', scope?.scopeIds, glue);
   const diagnostics: string[] = version < CURRENT_LEDGER_VERSION ? ['info:ledger-version-older:' + version] : [];
+  const total = selected ? 1 : Number(db.prepare(`SELECT count(*) AS n FROM runs${inScope('WHERE').sql}`).get(...inScope().args)?.n);
+  if (total > maxRuns) diagnostics.push('info:runs-truncated:' + total);
+  const rows = db.prepare(`SELECT scope_id,run_id,revision,snapshot,policy,CASE WHEN json_valid(policy) THEN json_extract(policy,'$.poolId') END AS pool_id,
+    CASE WHEN json_valid(snapshot) THEN EXISTS(SELECT 1 FROM json_each(snapshot,'$.progress') p WHERE CASE WHEN p.type='object' THEN json_extract(p.value,'$.phase') IN ${OPEN_PHASES} ELSE 1 END) ELSE 1 END AS open
+    FROM runs ${selected ? 'WHERE scope_id=? AND run_id=?' : ''}${selected ? inScope().sql : inScope('WHERE').sql} ORDER BY open DESC,rowid DESC LIMIT ?`).all(...(selected ? [selected.scopeId, selected.runId] : []), ...inScope().args, maxRuns);
+  // Keep the monitor's installation-wide limit and ordering, then hydrate only the requested scope.
+  const status = statusScope !== undefined;
+  const page = [];
+  for (const row of rows) {
+    if (status && row.scope_id !== statusScope) continue;
+    try {
+      const raw = json(row.snapshot) as Record<string, unknown>;
+      // Read-only compatibility projection; ledger45 alone owns the durable migration.
+      const current = loadedRunSchema.parse(version < 45 && raw?.schemaVersion === 3 && !Object.hasOwn(raw, 'state')
+        ? { ...raw, schemaVersion: 4, state: { kind: 'running' } } : raw);
+      if (current.identity.scopeId !== row.scope_id || current.identity.runId !== row.run_id || current.revision !== row.revision) throw new Error();
+      // Evaluation replay selects its retained bindings and revision, never the current Run's later Tasks/acceptance.
+      if (pinned && (pinned.identity.layoutRevision !== current.identity.layoutRevision || pinned.revision > current.revision)) throw new Error();
+      page.push({ row, current, snapshot: pinned ?? current });
+    } catch (error) { recordOnly(error); diagnostics.push(`run-corrupt:${row.scope_id}/${row.run_id}`); }
+  }
+  const batch = status ? statusEvidence(db, version, page.map(item => item.snapshot)) : undefined;
   // One pass over run receipts (command text only; snapshots are not loaded): creation time per Run and reservation time per attempt.
   // MONITOR v1.1: the evaluation receipt also carries the worker model record (requested → init → usage → verdict) of pinned tasks.
   const created = new Map<string, number>(), reserved = new Map<string, number>(), models = new Map<string, WorkerModelView>();
   const evaluated = selected && runEvaluationReceipts(db, selected);
-  for (const row of evaluated ? [...runAdmissionReceipts(db, selected), ...evaluated] : db.prepare(`SELECT scope_id,command FROM run_receipts WHERE (CASE WHEN json_valid(command) THEN json_extract(command,'$.action') END)
+  for (const row of batch ? batch.commands : evaluated ? [...runAdmissionReceipts(db, selected), ...evaluated] : db.prepare(`SELECT scope_id,command FROM run_receipts WHERE (CASE WHEN json_valid(command) THEN json_extract(command,'$.action') END)
     IN ('create-run','reserve-run-tasks','apply-task-evaluation')${inScope().sql}`).all(...inScope().args)) {
     const command = json(row.command) as { action?: string; now?: unknown; identity?: { scopeId?: string; runId?: string }; identities?: unknown[];
       evaluation?: { identity?: unknown; model?: unknown } };
@@ -93,33 +115,22 @@ function read(db: DatabaseSync, version: number, options: z.output<typeof option
         && 'runId' in command && command.runId === identity.data.runId) reserved.set(MonitorApplication.attemptKey(identity.data), now);
     }
   }
-  const total = selected ? 1 : Number(db.prepare(`SELECT count(*) AS n FROM runs${inScope('WHERE').sql}`).get(...inScope().args)?.n);
-  if (total > maxRuns) diagnostics.push('info:runs-truncated:' + total);
-  const rows = db.prepare(`SELECT scope_id,run_id,revision,snapshot,policy,CASE WHEN json_valid(policy) THEN json_extract(policy,'$.poolId') END AS pool_id,
-    CASE WHEN json_valid(snapshot) THEN EXISTS(SELECT 1 FROM json_each(snapshot,'$.progress') p WHERE json_extract(p.value,'$.phase') IN ${OPEN_PHASES}) ELSE 1 END AS open
-    FROM runs ${selected ? 'WHERE scope_id=? AND run_id=?' : ''}${selected ? inScope().sql : inScope('WHERE').sql} ORDER BY open DESC,rowid DESC LIMIT ?`).all(...(selected ? [selected.scopeId, selected.runId] : []), ...inScope().args, maxRuns);
-  const runs: MonitorLedgerRun[] = []; const deliveries = readDeliveryReceipts(db, version, scope?.scopeIds, selected),
-    evaluationRows = evaluated ? new Map([[monitorRunKey(selected.scopeId, selected.runId), evaluated.map(row => ({ commandId: String(row.command_id), command: String(row.command) }))]]) : groupEvaluationRows(db, scope?.scopeIds);
-  for (const row of rows) {
+  const receiptScopes = status ? scope?.scopeIds.filter(id => id === statusScope) ?? [] : scope?.scopeIds;
+  const runs: MonitorLedgerRun[] = []; const deliveries = readDeliveryReceipts(db, version, receiptScopes, selected),
+    evaluationRows = batch ? batch.evaluations : evaluated ? new Map([[monitorRunKey(selected.scopeId, selected.runId), evaluated.map(row => ({ commandId: String(row.command_id), command: String(row.command) }))]]) : groupEvaluationRows(db, scope?.scopeIds);
+  for (const { row, current, snapshot } of page) {
     try {
-      const raw = json(row.snapshot) as Record<string, unknown>;
-      // Read-only compatibility projection; ledger45 alone owns the durable migration.
-      const current = runSnapshotSchema.parse(version < 45 && raw?.schemaVersion === 3 && !Object.hasOwn(raw, 'state')
-        ? { ...raw, schemaVersion: 4, state: { kind: 'running' } } : raw);
-      if (current.identity.scopeId !== row.scope_id || current.identity.runId !== row.run_id || current.revision !== row.revision) throw new Error();
-      // Evaluation replay selects its retained bindings and revision, never the current Run's later Tasks/acceptance.
-      if (pinned && (pinned.identity.layoutRevision !== current.identity.layoutRevision || pinned.revision > current.revision)) throw new Error();
-      const snapshot = pinned ?? current;
+      const short = status && !row.open && snapshot.state.kind === 'terminal';
       const key = monitorRunKey(snapshot.identity.scopeId, snapshot.identity.runId);
       const receipts = snapshot.revision === current.revision ? deliveries.get(key) ?? [] : [];
-      const intent = version >= INTENT_LEDGER_VERSION ? db.prepare('SELECT admitted_at FROM run_execution_intents WHERE scope_id=? AND run_id=?').get(row.scope_id, row.run_id) : undefined;
+      const intent = !short && version >= INTENT_LEDGER_VERSION ? db.prepare('SELECT admitted_at FROM run_execution_intents WHERE scope_id=? AND run_id=?').get(snapshot.identity.scopeId, snapshot.identity.runId) : undefined;
       const found: MonitorAttemptFiles[] = [];
       const tooMany = snapshot.bindings.length + (selected && !pinned ? snapshot.previousBindings?.length ?? 0 : 0) > maxObservationAttempts;
       const deliveryLimit = tooMany ? 0 : maxDeliveries;
       const attempts = snapshot.bindings.map(binding => {
         const attemptKey = MonitorApplication.attemptKey(binding.identity);
         return attempt(db, version, binding, reserved.get(attemptKey) ?? null, models.get(attemptKey) ?? null,
-          snapshot.execution.tasks.find(task => task.taskId === binding.identity.taskId)?.profile.parameters, found, deliveryLimit);
+          snapshot.execution.tasks.find(task => task.taskId === binding.identity.taskId)?.profile.parameters, found, deliveryLimit, batch?.attempts.get(attemptKey));
       });
       let previousAttempts: MonitorLedgerRun['previousAttempts'];
       let observationUnavailable = tooMany;
@@ -130,13 +141,19 @@ function read(db: DatabaseSync, version: number, options: z.output<typeof option
       const policy = row.policy ? runExecutionPolicySchema.safeParse(json(row.policy)) : null;
       // Supplemental cost projection cannot invalidate the canonical Run or its producer acceptance receipt.
       let costMetrics: MonitorLedgerRun['costMetrics'];
-      try { costMetrics = readRunAcceptanceMetrics(db, snapshot); }
+      try { if (!short) costMetrics = readRunAcceptanceMetrics(db, snapshot); }
       catch (error) { recordOnly(error); diagnostics.push(`run-cost-unavailable:${row.scope_id}/${row.run_id}`); }
-      runs.push(Object.freeze({ snapshot, quotaHolds: readQuotaHolds(db, snapshot, 0), ...(costMetrics ? { costMetrics } : {}), evaluations: readRunAcceptanceEvaluations(db, snapshot, evaluationRows.get(key) ?? []), ...(policy?.success ? { capacity: policy.data.capacity } : {}), poolId: typeof row.pool_id === 'string' ? row.pool_id : null, admitted: version >= INTENT_LEDGER_VERSION ? !!intent : null,
+      runs.push(Object.freeze({ snapshot, quotaHolds: short ? [] : readQuotaHolds(db, snapshot, 0), ...(costMetrics ? { costMetrics } : {}), evaluations: readRunAcceptanceEvaluations(db, snapshot, evaluationRows.get(key) ?? []), ...(policy?.success ? { capacity: policy.data.capacity } : {}), poolId: typeof row.pool_id === 'string' ? row.pool_id : null, admitted: version >= INTENT_LEDGER_VERSION ? !!intent : null,
         ...(observationUnavailable ? { observationUnavailable: true as const } : {}), ...(previousAttempts ? { previousAttempts } : {}), createdAtMs: created.get(key) ?? num(intent?.admitted_at), attempts: Object.freeze(attempts),
         deliveryReceipts: Object.freeze(receipts), delivery: aggregateDelivery(receipts) }));
       files.push(...found);
     } catch (error) { recordOnly(error); diagnostics.push(`run-corrupt:${row.scope_id}/${row.run_id}`); }
+  }
+  if (status && scope) {
+    const needsBlockers = runs.some(run => run.snapshot.state.kind !== 'terminal');
+    return { ledgerVersion: version, scopeIds: scope.scopeIds, runs, diagnostics,
+      approvals: needsBlockers && version >= APPROVAL_LEDGER_VERSION ? currentApprovals(db, maxRuns, diagnostics, version, scope.scopeIds) : [],
+      pools: needsBlockers ? pools(db, version, diagnostics, scope.poolIds) : [] };
   }
   const approvals = version >= APPROVAL_LEDGER_VERSION ? currentApprovals(db, maxRuns, diagnostics, version, scope?.scopeIds, selected) : [];
   // One inspected Run is read alone: installation-wide scopes, pools and the catalog belong to the monitor, never to each Run of a list.
@@ -198,9 +215,9 @@ export function readPastFailureLogs(path: string, busyTimeoutMs: number, identit
 
 export class CorruptDispatch extends Error {}
 // Past bindings need only their own dispatch and delivery. Never load worker content or evaluation records for this summary.
-function dispatchEvidence(db: DatabaseSync, version: number, identity: AttemptIdentity, deliveryLimit: number) {
+function dispatchEvidence(db: DatabaseSync, version: number, identity: AttemptIdentity, deliveryLimit: number, batch?: StatusAttempt) {
   const { scopeId, attemptId } = identity;
-  const row = db.prepare('SELECT record FROM dispatches WHERE scope_id=? AND attempt_id=?').get(scopeId, attemptId);
+  const row = batch ? batch.dispatch : db.prepare('SELECT record FROM dispatches WHERE scope_id=? AND attempt_id=?').get(scopeId, attemptId);
   const parsed = row ? dispatchRecordSchema.safeParse(json(row.record)) : null;
   if (parsed && (!parsed.success || !sameAttemptIdentity(parsed.data.request.identity, identity))) throw new CorruptDispatch();
   const record = parsed?.data ?? null;
@@ -227,17 +244,17 @@ export function blockerAttempt(db: DatabaseSync, version: number, binding: RunSn
   return { ...pastAttempt(db, version, binding, null, 0), evaluationObserved: hasEvaluation(db, version, binding) };
 }
 function attempt(db: DatabaseSync, version: number, binding: MonitorLedgerRun['snapshot']['bindings'][number], reservedAtMs: number | null,
-  evaluated: WorkerModelView | null, parameters: unknown, files: MonitorAttemptFiles[], deliveryLimit: number): MonitorLedgerAttempt {
+  evaluated: WorkerModelView | null, parameters: unknown, files: MonitorAttemptFiles[], deliveryLimit: number, batch?: StatusAttempt): MonitorLedgerAttempt {
   const { scopeId, attemptId, generation } = binding.identity;
-  const { record, terminal, dispatch, delivery } = dispatchEvidence(db, version, binding.identity, deliveryLimit);
-  const evaluationObserved = hasEvaluation(db, version, binding);
-  const log = version >= WORKER_EVENT_LOG_LEDGER_VERSION ? db.prepare('SELECT record FROM worker_event_logs WHERE scope_id=? AND attempt_id=?').get(scopeId, attemptId) : undefined;
+  const { record, terminal, dispatch, delivery } = dispatchEvidence(db, version, binding.identity, deliveryLimit, batch);
+  const evaluationObserved = batch ? batch.evaluated : hasEvaluation(db, version, binding);
+  const log = batch ? batch.log : version >= WORKER_EVENT_LOG_LEDGER_VERSION ? db.prepare('SELECT record FROM worker_event_logs WHERE scope_id=? AND attempt_id=?').get(scopeId, attemptId) : undefined;
   const stored = log ? workerEventLogSchema.parse(json(log.record)) : null, sealed = sealedWorkerEventLog(stored);
-  const receipt = db.prepare('SELECT command,snapshot FROM attempt_receipts WHERE scope_id=? AND command_id=?').get(scopeId, handoffEventCommandId(binding.identity));
+  const receipt = batch ? batch.handoff : db.prepare('SELECT command,snapshot FROM attempt_receipts WHERE scope_id=? AND command_id=?').get(scopeId, handoffEventCommandId(binding.identity));
   const handoffStart = receipt ? handoffStartRecordSchema.parse(json(receipt.command)) : null;
   if (handoffStart && (!sameAttemptIdentity(handoffStart.identity, binding.identity) || !sameAttemptIdentity((json(receipt!.snapshot) as { identity: AttemptIdentity }).identity, binding.identity))) throw new Error();
   if (stored && !sameAttemptIdentity(stored.identity, binding.identity)) throw new Error();
-  const excludedRow = db.prepare('SELECT command FROM attempt_receipts WHERE scope_id=? AND command_id=?').get(scopeId, workerTreeExclusionCommandId(binding.identity));
+  const excludedRow = batch ? batch.exclusion : db.prepare('SELECT command FROM attempt_receipts WHERE scope_id=? AND command_id=?').get(scopeId, workerTreeExclusionCommandId(binding.identity));
   const treeExclusions = excludedRow ? workerTreeExclusionRecordSchema.parse(json(excludedRow.command)) : null;
   if (treeExclusions && !sameAttemptIdentity(treeExclusions.identity, binding.identity)) throw new Error();
   const pin = readWorkerModelPin(parameters);
@@ -338,4 +355,50 @@ export function indexMonitorLedger(path: string, input: { busyTimeoutMs: number 
     if (version >= APPROVAL_LEDGER_VERSION) for (const id of ids('SELECT DISTINCT scope_id FROM approvals WHERE current=1', 'scope_id')) scopes.add(id);
     return Object.freeze({ ledgerVersion: version, scopeIds: Object.freeze([...scopes].sort()), poolIds: Object.freeze(ids('SELECT pool_id FROM execution_pools ORDER BY pool_id', 'pool_id')) });
   }, { mode: 'read' }); } finally { db.close(); }
+}
+
+// Page keys come from validated snapshots. Batch the point reads, then use the same identity and schema checks as a single Run.
+type StatusAttempt = {
+  dispatch: { record: unknown } | null; evaluated: boolean; log: { record: unknown } | null;
+  handoff: { command: unknown; snapshot: unknown } | null; exclusion: { command: unknown } | null;
+};
+function statusEvidence(db: DatabaseSync, version: number, page: readonly RunSnapshot[]) {
+  const ids = JSON.stringify(page.map(({ identity }) => [identity.scopeId, identity.runId]));
+  const commands = db.prepare(`SELECT scope_id,command FROM json_each(?) k CROSS JOIN run_receipts
+    WHERE scope_id=k.value->>0 AND json_valid(command) AND CASE WHEN json_valid(command) THEN json_extract(command,'$.action') END='create-run'
+    AND json_extract(command,'$.identity.runId')=k.value->>1 ORDER BY run_receipts.rowid`).all(ids);
+  const evaluations = new Map<string, { commandId: string; command: string }[]>();
+  const evaluated = db.prepare(`SELECT scope_id,command_id,command,k.value->>1 AS run_id FROM json_each(?) k CROSS JOIN run_receipts
+    WHERE scope_id=k.value->>0 AND (CASE WHEN json_valid(command) THEN json_extract(command,'$.evaluation.identity.runId') END)=k.value->>1
+    AND (CASE WHEN json_valid(command) THEN json_extract(command,'$.action') END)='apply-task-evaluation' ORDER BY run_receipts.rowid`).all(ids);
+  for (const row of evaluated) {
+    const key = monitorRunKey(String(row.scope_id), String(row.run_id)), list = evaluations.get(key) ?? [];
+    list.push({ commandId: String(row.command_id), command: String(row.command) }); evaluations.set(key, list);
+    commands.push(row);
+  }
+  const open = page.filter(run => run.state.kind !== 'terminal');
+  if (open.length) {
+    const within = scopedTo('scope_id', [...new Set(open.map(run => run.identity.scopeId))], 'WHERE');
+    for (const row of db.prepare(`SELECT scope_id,command FROM run_receipts${within.sql} AND CASE WHEN json_valid(command) THEN
+      json_extract(command,'$.action')='reserve-run-tasks' AND (scope_id,json_extract(command,'$.runId')) IN
+      (SELECT value->>0,value->>1 FROM json_each(?)) END`).all(...within.args, JSON.stringify(open.map(({ identity }) => [identity.scopeId, identity.runId])))) commands.push(row);
+  }
+  const bindings = page.flatMap(run => run.bindings);
+  const keys = bindings.map(({ identity: id, observedRevision }) => [id.scopeId, id.attemptId, handoffEventCommandId(id), workerTreeExclusionCommandId(id), id.runId, observedRevision]);
+  const attempts = new Map<string, StatusAttempt>();
+  for (const row of db.prepare(`SELECT k.key,d.record,h.command,h.snapshot,x.command AS excluded,
+    ${version >= WORKER_EVENT_LOG_LEDGER_VERSION ? 'l.record' : 'NULL'} AS log,
+    ${version >= INTENT_LEDGER_VERSION ? 'e.attempt_revision' : 'NULL'} AS evaluated
+    FROM json_each(?) k LEFT JOIN dispatches d ON d.scope_id=k.value->>0 AND d.attempt_id=k.value->>1
+    LEFT JOIN attempt_receipts h ON h.scope_id=k.value->>0 AND h.command_id=k.value->>2
+    LEFT JOIN attempt_receipts x ON x.scope_id=k.value->>0 AND x.command_id=k.value->>3
+    ${version >= WORKER_EVENT_LOG_LEDGER_VERSION ? 'LEFT JOIN worker_event_logs l ON l.scope_id=k.value->>0 AND l.attempt_id=k.value->>1' : ''}
+    ${version >= INTENT_LEDGER_VERSION ? 'LEFT JOIN task_evaluation_observations e ON e.scope_id=k.value->>0 AND e.attempt_id=k.value->>1 AND e.run_id=k.value->>4 AND e.attempt_revision=k.value->>5' : ''}`).all(JSON.stringify(keys))) {
+    attempts.set(MonitorApplication.attemptKey(bindings[Number(row.key)]!.identity), {
+      dispatch: row.record === null ? null : { record: row.record }, evaluated: row.evaluated !== null,
+      log: row.log === null ? null : { record: row.log }, handoff: row.command === null ? null : { command: row.command, snapshot: row.snapshot },
+      exclusion: row.excluded === null ? null : { command: row.excluded },
+    });
+  }
+  return { attempts, commands, evaluations };
 }

@@ -113,6 +113,8 @@ export interface MonitorPorts {
   readLedger(target: MonitorTarget, scope: MonitorReadScope): Promise<MonitorLedgerReading>;
   /** M-VIS: the viewer's `pool inspect` decision for one pool over `scopeIds` (admitted scopes); true only on an allow. A rejection hides the pool. */
   observePool(target: MonitorTarget, poolId: string, scopeIds: readonly string[]): Promise<boolean>;
+  /** For /status, defer live observations until the admitted page identifies the attempts. Skip service, map and worker content. */
+  readStatusWorkers?(target: MonitorTarget, runs: readonly MonitorLedgerRun[]): Promise<readonly WorkerObservation[]>;
   /** Hydrate only shown workers, after admitted scopes and the finished-worker limit. Must use the captured ledger snapshot and read-output gate.
    * `failures` (PRE-34): failed tasks' attempts whose first failing line is read even beyond the shown workers (no other content). */
   readShown?(target: MonitorTarget, identities: readonly AttemptIdentity[], failures?: readonly AttemptIdentity[]): Promise<MonitorLedgerReading>;

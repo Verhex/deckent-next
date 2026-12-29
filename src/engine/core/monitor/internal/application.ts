@@ -58,8 +58,9 @@ export class MonitorApplication {
     } catch (error) { diagnostics.push('image-refresh-unreadable:' + code(error)); }
   }
   private async install(target: MonitorTarget, observedAt: number): Promise<MonitorInstall> {
-    const diagnostics: string[] = []; const serviceState = await service(this.ports, target, diagnostics);
-    await this.imageRefresh(target, diagnostics);
+    const { readStatusWorkers: statusWorkers } = this.ports;
+    const diagnostics: string[] = []; const serviceState = statusWorkers ? null : await service(this.ports, target, diagnostics);
+    if (!statusWorkers) await this.imageRefresh(target, diagnostics);
     const unavailable = (error: unknown) => { diagnostics.push('ledger-unavailable:' + code(error));
       return Object.freeze({ id: target.id, path: target.path, status: 'unavailable' as const, scopeIds: [], service: serviceState, ledgerVersion: null, runs: [], workers: [],
         approvals: [], pools: [], diagnostics: Object.freeze(diagnostics) }); };
@@ -90,11 +91,12 @@ export class MonitorApplication {
     for (const poolId of index.poolIds) if (await this.ports.observePool(target, poolId, [...admitted]).catch(error => { undecided.add(code(error)); return false; }) === true) visible.add(poolId);
     for (const failure of undecided) scopeNotes.push('pool-decisions-unavailable:' + failure);
     if (refused.length) scopeNotes.unshift(...named ? refused.map(([id, reason]) => `scope-refused:${reason}:${id}`) : [`scopes-denied:${refused.length}`]);
-    const brainWaits = await this.brainWaits(target, index.scopeIds, admitted, scopeNotes);
+    const brainWaits = statusWorkers ? [] : await this.brainWaits(target, index.scopeIds, admitted, scopeNotes);
     try { reading = await this.ports.readLedger(target, Object.freeze({ scopeIds: Object.freeze([...admitted]), poolIds: Object.freeze([...visible]) })); }
     catch (error) { diagnostics.push(...scopeNotes); return unavailable(error); }
     diagnostics.push(...reading.diagnostics, ...scopeNotes);
     for (const scopeId of admitted) if (!summaries.has(scopeId) && reading.approvals.some(value => value.scopeId === scopeId)) diagnostics.push('approvals-denied:' + scopeId);
+    if (statusWorkers) workers.push(...await statusWorkers(target, reading.runs.filter(run => admitted.has(run.snapshot.identity.scopeId))));
     let ledger = indexBoundAttempts(reading.runs);
     const initial = ledger;
     const rank = (value: WorkerObservation) => {
@@ -104,7 +106,7 @@ export class MonitorApplication {
     const finished = workers.filter(value => value.terminal).sort((a, b) => rank(b) - rank(a)); const kept = new Set(finished.slice(0, MONITOR_FINISHED_WORKERS));
     if (finished.length > MONITOR_FINISHED_WORKERS) diagnostics.push('info:workers-finished-capped:' + (finished.length - MONITOR_FINISHED_WORKERS));
     const shown = workers.filter(value => !value.terminal || kept.has(value)).sort((a, b) => rank(b) - rank(a));
-    if (this.ports.readShown) {
+    if (!statusWorkers && this.ports.readShown) {
       // PRE-34: every failed task's attempt states why it stopped, even when its worker is beyond the finished-worker limit (bounded by the Run page).
       const failures = reading.runs.filter(run => admitted.has(run.snapshot.identity.scopeId)).flatMap(run => run.snapshot.bindings
         .filter(binding => run.snapshot.progress.some(task => task.taskId === binding.identity.taskId && task.phase === 'failed')).map(binding => binding.identity));

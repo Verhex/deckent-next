@@ -11,9 +11,12 @@ import { configuredWorkCostEvidence } from '#composition/core/resource-observati
 import { inspectConfiguredRunProgression } from './progression.js';
 type ScopeContext = Awaited<ReturnType<typeof loadConfiguredScopeContext>>;
 async function observeConfiguredQueueRun(query: RunQuery, config: ScopeContext['config'], path: ScopeContext['path'], principal: ScopeContext['principal'], authorization: DispatchIdentityAuthorization,
-  exitReconciliation?: 'pending') {
-  const db = openSqliteLedgerReadOnly(await path(), config.storage.sqlite), queue = new SqliteTargetQueue(db), limit = config.targetQueue.perTarget;
-  try { return await observeRunQueue(queue.forRun(query.scopeId, query.runId, queueObservationReadLimit(limit)), queue, limit, principal, authorization, GIT_QUEUE_DISPLAY, exitReconciliation); } finally { db.close(); }
+  exitReconciliation?: 'pending', shared?: SqliteTargetQueue) {
+  const limit = config.targetQueue.perTarget;
+  const read = (queue: SqliteTargetQueue) => observeRunQueue(queue.forRun(query.scopeId, query.runId, queueObservationReadLimit(limit)), queue, limit, principal, authorization, GIT_QUEUE_DISPLAY, exitReconciliation);
+  if (shared) return read(shared);
+  const db = openSqliteLedgerReadOnly(await path(), config.storage.sqlite);
+  try { return await read(new SqliteTargetQueue(db)); } finally { db.close(); }
 }
 /** Service journal only. Authorize the current scope and Run, without reading outputs, costs or other diagnostics. */
 export async function inspectConfiguredExitReconciliation(root: string, query: RunQuery, options: ConfigLoadOptions) {
@@ -33,12 +36,12 @@ function runInspection({ context: { config, layout, document, principal }, store
     { readDispatch: store.loadBoundDispatch, readMetrics: store.loadRunMetrics, loadWorkerEventLog: store.loadWorkerEventLog }));
 }
 /** The parts of a Run's view that are read after its own inspect decision: results and queue tickets. */
-async function observeRun(query: RunQuery, inspected: RunView, reads: RunReads, options: ConfigLoadOptions) {
+async function observeRun(query: RunQuery, inspected: RunView, reads: RunReads, options: ConfigLoadOptions, queue?: SqliteTargetQueue) {
   const { config, principal, path } = reads.context, { authorization } = reads;
   let observation: RunObservation | undefined;
   let run = await observeConfiguredRunResults(config, options.env, inspected, principal, authorization, undefined, reads.dismissed(query.runId), value => { observation = value; });
   // K09 R9: this read already holds the Run, so a ticket's repeat-work reason takes its exit-evidence state from it.
-  const targetQueue = await observeConfiguredQueueRun(query, config, path, principal, authorization, needsExitReconciliation(inspected) ? 'pending' : undefined).catch((error: unknown) => {
+  const targetQueue = await observeConfiguredQueueRun(query, config, path, principal, authorization, needsExitReconciliation(inspected) ? 'pending' : undefined, queue).catch((error: unknown) => {
     if (reads.closedQueue === 'omit' && isAuthorizationRefusal(queryFailure(error).code, { include: PERSON_AUTHORIZATION_REFUSALS })) return { records: [], truncated: false };
     throw error;
   });
@@ -51,15 +54,17 @@ async function observeRun(query: RunQuery, inspected: RunView, reads: RunReads, 
 export async function readConfiguredDeliveryRuns(projectRoot: string, scopeId: string, runIds: readonly string[], options: ConfigLoadOptions = {}, closedQueue?: 'omit') {
   try {
     const context = await loadConfiguredScopeContext(projectRoot, scopeId, options, 'read');
-    return await withInventoryReads(await context.path(), { busyTimeoutMs: context.config.storage.sqlite.busyTimeoutMs }, async store => {
+    const path = await context.path(), db = openSqliteLedgerReadOnly(path, context.config.storage.sqlite);
+    try { return await withInventoryReads(path, { busyTimeoutMs: context.config.storage.sqlite.busyTimeoutMs }, async store => {
+      const queue = new SqliteTargetQueue(db); // Share the connection, never a transaction or a ticket, across this list.
       const reads = { ...runReads(projectRoot, scopeId, options, context, store, { async load() { return context.document; } }), ...(closedQueue ? { closedQueue } : {}) }, app = runInspection(reads), found: RunView[] = [];
       for (const runId of runIds) {
         const query = runQuerySchema.parse({ schemaVersion: 1, scopeId, runId }), inspected = await app.inspect(query);
-        if (inspected) found.push((await observeRun(query, inspected, reads, options)).run);
+        if (inspected) found.push((await observeRun(query, inspected, reads, options, queue)).run);
         await yieldRead(); // the ledger reads are synchronous; the terminal that asked still answers its keys between Runs
       }
       return Object.freeze(found);
-    });
+    }); } finally { db.close(); }
   } catch (error) { throw queryFailure(error); }
 }
 type Page = Parameters<typeof readMonitorRunPage>[2];

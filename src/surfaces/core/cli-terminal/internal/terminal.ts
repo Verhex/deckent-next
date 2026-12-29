@@ -416,9 +416,13 @@ export async function terminalCommand(argv: readonly string[], context: Terminal
     const reply = await completeTerminalChat(root, { scopeId, messages: parsed.action === 'session' ? await withInstructions(messages) : messages }, options, signal);
     return typeof reply === 'string' ? { text: reply, truncated: false } : reply;
   };
-  const jobStatus = async () => context.inspectMonitor
-    ? context.inspectMonitor(root, options, { schemaVersion: 1, install: 'current' }).then(snapshot => scopeRunSummary(snapshot, scopeId, locale),
-      () => [t('monitor.result.unavailable', {}, locale)]) : [];
+  const jobStatus = async () => {
+    try {
+      const snapshot = await (context.inspectStatusRuns?.(root, scopeId, options)
+        ?? context.inspectMonitor?.(root, options, { schemaVersion: 1, install: 'current' }));
+      return snapshot ? scopeRunSummary(snapshot, scopeId, locale) : [];
+    } catch { return [t('monitor.result.unavailable', {}, locale)]; }
+  };
   if (parsed.action === 'session') {
     const serviceLine = service ? (await serviceNotices)[0]?.text ?? null : null;
     for (const notice of accessNotices) emit(notice.text, sinks);
@@ -568,7 +572,10 @@ export async function terminalCommand(argv: readonly string[], context: Terminal
       clear: (sessionId: string) => context.clearScratch!(root, { schemaVersion: 1, scopeId, sessionId }, options) } } : {}),
     // TERMINAL-CLOSE S09: `/status`, `/model`, `/usage`, `/doctor`, `/scope` re-read their typed producers on every call (this surface keeps no copy).
     ...terminalAdminPorts({ root, scopeId, installationId, projectId, options, locale, context, principalName: hostUserName(), columns: Math.max(40, (tty.columns ?? 100) - 4),
-      status: async () => [renderStatus(statusPayload(ttyState(context), await loadConfig(root, options), context.describeTerminalChatPlan ? await context.describeTerminalChatPlan(root, options, scopeId) : null, await readIdentity()), locale), ...await jobStatus()].join('\n'),
+      status: async () => {
+        const [current, plan, identity, jobs] = await Promise.all([loadConfig(root, options), describeChat(), readIdentity(), jobStatus()]);
+        return { body: [renderStatus(statusPayload(ttyState(context), current, plan, identity), locale), ...jobs].join('\n'), plan };
+      },
       doctor: sink => ports.runKernelCommand(['doctor', '--lang', locale], { root, env, stdout: sink, stderr: sink }),
       // SW-1: the `/doctor` window groups the same command's structured report by area.
       doctorReport: sink => ports.runKernelCommand(['doctor', '--json', '--lang', locale], { root, env, stdout: sink, stderr: sink }) }),
