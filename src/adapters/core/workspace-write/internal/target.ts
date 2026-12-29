@@ -273,7 +273,7 @@ export async function planWorkspaceEdit(scope: WriteScope, tool: string, args: R
   } else return withToolErrorClass({ ok: false as const, error: 'unknown-tool' }, 'session');
   if (after === before) return withToolErrorClass({ ok: false as const, error: tool === 'edit_file'
     ? 'no change: old_string and new_string are identical. Nothing was written. Retry with the edited text in new_string.'
-    : 'no change: the file already has this content. Nothing was written.' }, 'ordinary');
+    : 'no change: the file already has this content. Nothing was written. Send different content, or continue if this is what you want.' }, 'ordinary');
   if (Buffer.byteLength(after, 'utf8') > maxFileBytes) return withToolErrorClass({ ok: false as const, error: 'too-large' }, 'limit');
   // NF-8: a trailing newline is not a phantom line (the delivery stat's reading), unless it is the only difference; the two header lines are not counted.
   const trim = (before === null || before.endsWith('\n')) && after.endsWith('\n');

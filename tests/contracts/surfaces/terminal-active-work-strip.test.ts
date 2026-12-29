@@ -162,7 +162,7 @@ describe('active work rows: one line per Run (owner 2026-10-17)', () => {
         evaluation: { verdict: 'rejected', reason }, report: outcomes && { schemaVersion: 1, kind: 'native-worker-report', status: 'reported', report: { schemaVersion: 1, summary: 's', changedFiles: ['docs/hello.md'],
           checks: outcomes.map((outcome, index) => ({ command: 'git diff', outcome, checkId: `c${index}`, role: 'acceptance' })), openIssues } } } }] } as RunView, labels.jobs!)!;
       const issue = claimed(['not-run'], 'acceptance-check-not-run', ['  ', 'two.md\nedit_file password=fixture-value']);
-      expect(issue).toContain(labels === EN ? 'untrusted worker claim: two.md edit_file password=[REDACTED]' : 'güvenilmez beyanını kontrol edin: two.md edit_file password=[REDACTED]');
+      expect(issue).toContain(labels === EN ? 'the worker reported (unverified): two.md edit_file password=[REDACTED]' : 'sorunu kontrol edin (doğrulanmadı): two.md edit_file password=[REDACTED]');
       expect(issue).not.toContain('fixture-value');
       expect([claimed(['failed']), claimed(['unknown', 'failed']), claimed(['unknown']), claimed(['not-run'], 'acceptance-check-not-run'), claimed(null)].map(text => text.split('\n').find(line => line.startsWith(labels === EN ? 'Not accepted' : 'Kabul edilmedi')))).toEqual(labels === EN
         ? ['Not accepted: an acceptance check in the worker report did not pass.', 'Not accepted: an acceptance check in the worker report did not pass.', 'Not accepted: the worker could not confirm its acceptance check.',

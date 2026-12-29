@@ -141,7 +141,7 @@ it('inspect and evaluate put the untrusted open issue before any environment adv
   const f = await fixture(context, 1, undefined, stdout), result = await evaluateConfiguredTask(f.project, f.command, f.options);
   const snapshot = await inspectMonitor(f.project, f.options), surface = await loadMonitorSurface();
   for (const locale of ['en', 'tr'] as const) {
-    const hint = locale === 'en' ? 'Check this untrusted worker claim: two.md edit_file failed' : 'İşçinin bu güvenilmez beyanını kontrol edin: two.md edit_file failed';
+    const hint = locale === 'en' ? 'check the problem the worker reported (unverified): two.md edit_file failed' : 'işçinin bildirdiği şu sorunu kontrol edin (doğrulanmadı): two.md edit_file failed';
     const monitor = surface.renderMonitorText(snapshot, { locale, width: 200, ascii: true });
     expect(monitor).toContain(hint);
     expect(monitor).not.toContain('deckent config set admission.registry');

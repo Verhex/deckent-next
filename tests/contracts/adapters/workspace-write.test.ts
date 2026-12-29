@@ -29,7 +29,7 @@ describe.skipIf(process.platform !== 'linux')('workspace write (T-L4 slice 2)', 
     const edit = await planWorkspaceEdit(scope, 'edit_file', { path, old_string: 'const b = 2', new_string: 'const b = 2' });
     const write = await planWorkspaceEdit(scope, 'write_file', { path, content: 'export const a = 1;\nexport const b = 2;\n' });
     expect.soft(edit).toMatchObject({ ok: false, error: 'no change: old_string and new_string are identical. Nothing was written. Retry with the edited text in new_string.' });
-    expect.soft(write).toMatchObject({ ok: false, error: 'no change: the file already has this content. Nothing was written.' });
+    expect.soft(write).toMatchObject({ ok: false, error: 'no change: the file already has this content. Nothing was written. Send different content, or continue if this is what you want.' });
     expect([toolErrorClass(edit), toolErrorClass(write)]).toEqual(['ordinary', 'ordinary']);
   });
 
