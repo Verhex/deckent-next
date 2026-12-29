@@ -1,10 +1,10 @@
 import { currentTiming, type TimingTrace } from '#platform/index.js';
 import { createElement, useState } from 'react';
-import { Box, Text } from 'ink';
+import { Text } from 'ink';
 import { useTerminalSize } from '#surfaces/core/terminal-render-ink/index.js';
 import { useWorklinePalette } from '#surfaces/core/terminal-kit-ink/index.js';
 import { Composer, type ComposerHistoryEntry, type ComposerLabels } from '#surfaces/core/terminal-composer/index.js';
-import { FullscreenWorkline, fullscreenFrameRows, fullscreenInfoRows } from '#surfaces/core/terminal-window/index.js';
+import { FullscreenWorkline, OpeningViewport, fullscreenFrameRows, fullscreenInfoRows } from '#surfaces/core/terminal-window/index.js';
 import { openTerminalHost, type TerminalHostHandle, type TerminalHostOptions } from './host.js';
 import { StartupBanner, type WorklineStartup } from './startup-banner.js';
 import SHELL_LIMITS from './shell-limits.json' with { type: 'json' };
@@ -20,7 +20,7 @@ export interface TerminalShell { readonly host: TerminalHostHandle; take(): Read
 
 /**
  * alpha.60 C (P4, owner 2026-10-31): the full window drawn before the host graph loads — the banner (the model is a placeholder until the chat
- * plan is read), the real composer and a "preparing" status row in the Workline's own frame, so the bar row does not move when the Workline
+ * plan is read), the real composer and a "preparing" status row in the Workline's own frame, so no drawn row moves when the Workline
  * takes the same host. Typed keys stay the draft; a sent line waits (at most `queuedLines`, later ones dropped with one note) and is handed over
  * with the draft. Nothing here sends, reads a policy or starts a service. Ctrl+D / Ctrl+C twice closes it, and the launch then opens nothing.
  */
@@ -43,8 +43,8 @@ function ShellView({ options, kept, exit }: { readonly options: TerminalShellOpt
   };
   const status = [labels.status, ...(queued ? [labels.queued.replace('{count}', String(queued))] : [])].join(' · ');
   return <FullscreenWorkline
-    viewport={<Box flexDirection="column" flexGrow={1} flexShrink={1} minHeight={1} overflow="hidden" justifyContent="flex-end">
-      {options.startup.banner === 'off' ? null : <StartupBanner startup={options.startup} columns={size.columns || 80} rows={size.rows || 24} />}<Text {...palette.accent}>{labels.banner}</Text><Text> </Text></Box>}
+    viewport={<OpeningViewport>
+      {options.startup.banner === 'off' ? null : <StartupBanner startup={options.startup} columns={size.columns || 80} rows={size.rows || 24} />}<Text {...palette.accent}>{labels.banner}</Text></OpeningViewport>}
     above={null}
     bar={<Composer prompt={labels.prompt} labels={labels.composer} busy={false} maxRows={Math.max(1, Math.floor((size.rows || 24) / 3))}
       onSubmit={submit} onCancel={() => undefined} onExit={exit} onDraft={entry => { kept.draft = entry.text || entry.pastes.length ? entry : null; }} onArm={armedAt => { kept.armedAt = armedAt; }} />}
