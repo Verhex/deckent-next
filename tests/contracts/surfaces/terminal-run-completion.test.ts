@@ -50,7 +50,7 @@ function harness(output = true, limit = 2, withPush = true) {
   return { view, plan, ledger, reads: () => reads, publish: (next: RunView) => { current = next; tick?.(); },
     finish: () => { current = run(runId, true, output); tick?.(); }, pulse: () => tick?.() };
 }
-const completions = () => captured.entries.filter(entry => entry.kind === 'notice' && entry.text.startsWith(`Run ${runId} [`));
+const completions = () => captured.entries.filter(entry => entry.kind === 'notice' && /^(?:TASK-SENTINEL|Run do-run) · /u.test(entry.text));
 async function admit(h: ReturnType<typeof harness>) {
   await settle(); h.view.stdin.write('/do process order\r');
   await until(() => h.view.stdout.frame.includes('ADMITTED-PREVIEW'), 'admission preview');
@@ -66,11 +66,11 @@ describe('session /do completion and shared /run briefs', () => {
     await until(() => completions().length === 1, 'completion');
     expect(completions()[0]).toMatchObject({ kind: 'notice', id: 'system-summary', level: 'info' });
     const text = (completions()[0] as Extract<WorkLedgerEntry, { kind: 'notice' }>).text;
-    expect(text).toContain(`[${EN.jobs!.runStates['completed']}]`); expect(text).toContain('accepted 1'); expect(text).toContain('awaiting delivery 1'); expect(text).toContain(`/run, then choose Run ${runId}`); // A5 #16: /run takes no id in the rich terminal
+    expect(text).toBe(`TASK-SENTINEL · ${EN.jobs!.runStates['completed']}. Delivery is pending: open it with /deliver.`); // the counts and the id stay in /runs and /run
     await until(() => h.view.stdout.text.includes(text.split('\n')[0]!.slice(0, 60)), 'completion scrollback'); // the longer line wraps in the frame
     if (process.env['DONGU_FRAME_PROOF']) appendFileSync(process.env['DONGU_FRAME_PROOF'], `\n## Completion, tasks closed\n${h.view.stdout.frame}\n`);
     const before = h.reads(); h.pulse(); await until(() => h.reads() > before, 'repeated snapshot'); await settle();
-    expect(completions()).toHaveLength(1); expect(captured.entries.some(entry => entry.kind === 'notice' && entry.text.startsWith('Run foreign ['))).toBe(false);
+    expect(completions()).toHaveLength(1); expect(captured.entries.some(entry => entry.kind === 'notice' && entry.text.startsWith('Run foreign'))).toBe(false);
   });
   it('does not notify runs that this session did not admit with /do', async () => {
     const h = harness(); await until(() => h.reads() > 0, 'opening'); h.finish();
@@ -136,7 +136,7 @@ describe('session /do completion and shared /run briefs', () => {
   it('uses config defaults and validates bounds instead of a surface fallback literal', () => {
     expect(terminalConfigSchema.parse({ maxTrackedRuns: 1 }).maxTrackedRuns).toBe(1);
     for (const maxTrackedRuns of [0, -1, 1.5, 10_001]) expect(terminalConfigSchema.safeParse({ maxTrackedRuns }).success).toBe(false);
-    expect(runCompletionText(run(runId, true), TR.jobs!)).toContain('kabul 1');
+    expect(runCompletionText(run(runId, true, false), TR.jobs!)).toContain('kabul 1');
   });
 });
 
@@ -144,9 +144,9 @@ it.each(['en', 'tr'] as const)('%s generic business completions omit code delive
   const current = run(runId, true), jobs = workSurfaceLabels(locale).jobs!;
   const generic = { ...current, tasks: current.tasks.map(task => ({ ...task, resultBrief: { ...task.resultBrief!, deliveryOutlook: 'none' as const } })) };
   const text = runCompletionText(generic, jobs); expect(text).not.toMatch(/patch|yama/); expect(text).not.toMatch(/Delivery:|Teslim:/);
-  // A5 #12: a generated 64-hex Run id shows its 8-character head in the conversation line.
+  // A5 #12: the line names the work by its title; only a Run whose task cannot be read is named by the 8-character head of its id.
   const hex = 'ab12'.repeat(16); expect(runCompletionText({ ...current, runId: hex }, jobs)).not.toContain(hex);
-  expect(runCompletionText({ ...current, runId: hex }, jobs)).toContain(hex.slice(0, 8));
+  expect(runCompletionText({ ...current, runId: hex }, jobs)).not.toContain(hex.slice(0, 8)); expect(runCompletionText({ ...run(hex, true, false) }, jobs)).toContain(hex.slice(0, 8));
   // A5 #14: a worker call this terminal denied is named on a completed Run as well.
   expect(runCompletionText(current, jobs, [{ tool: 'run_shell', approvalId: '3779df00-0000-4000-8000-000000000004' }])).toContain(locale === 'en' ? 'You denied its run_shell call (3779df00)' : 'run_shell çağrısını (3779df00) reddettiniz');
   expect(runCompletionText(current, jobs)).not.toMatch(/patch not prepared 0|yama hazır değil 0/);
@@ -154,8 +154,8 @@ it.each(['en', 'tr'] as const)('%s generic business completions omit code delive
   expect(runCompletionText(patch, jobs)).toContain(locale === 'en' ? 'patch not prepared 1' : 'yama hazır değil 1');
   // F-W3: where this terminal opens the awaiting delivery's card by itself, the line points at that card, not at /deliver (a patch not prepared keeps /deliver).
   const awaiting = { ...current, tasks: current.tasks.map(task => ({ ...task, resultBrief: { ...task.resultBrief!, deliveryOutlook: 'awaiting-delivery' as const } })) };
-  expect(runCompletionText(awaiting, jobs, [], true)).toContain(locale === 'en' ? 'answer its delivery card in this terminal' : 'bu terminaldeki teslim kartını yanıtlayın');
-  expect(runCompletionText(awaiting, jobs, [], true)).toMatch(locale === 'en' ? /^Delivery: awaiting delivery 1$/mu : /^Teslim: bekliyor 1$/mu); expect(runCompletionText(awaiting, jobs)).not.toMatch(/unknown 0|bilinmiyor 0|none 0|gerekmiyor 0/u); // F-W6: only counts that are not zero
+  expect(runCompletionText(awaiting, jobs, [], true)).toContain(locale === 'en' ? 'Delivery is pending: answer its card (Ctrl+O).' : 'Teslim bekliyor: kartını yanıtlayın (Ctrl+O).');
+  expect(runCompletionText(awaiting, jobs, [], true)).not.toMatch(/Delivery: |Teslim: /u); expect(runCompletionText(awaiting, jobs)).not.toMatch(/unknown 0|bilinmiyor 0|none 0|gerekmiyor 0/u); // F-W6: only counts that are not zero
   expect(runCompletionText(awaiting, jobs, [], true)).not.toContain('/deliver'); expect(runCompletionText(awaiting, jobs)).toContain('/deliver'); expect(runCompletionText(patch, jobs, [], true)).toContain('/deliver');
   // A4: a failed Run's rejected task owes no delivery: no garbled "none Not observed, awaiting delivery Not observed, unknown 1" line.
   const failed = { ...current, state: { kind: 'terminal', outcome: 'failed', reason: 'failed' }, tasks: current.tasks.map(task => ({ ...task, phase: 'failed', resultBrief: { ...task.resultBrief!, deliveryOutlook: undefined, evaluation: { verdict: 'rejected' as const } } })) } as unknown as RunView;
@@ -169,9 +169,7 @@ it.each(['en', 'tr'] as const)('%s completion line names what an accepted verdic
   const current = run(runId, true), jobs = workSurfaceLabels(locale).jobs!;
   expect(runCompletionText(current, jobs)).not.toContain(locale === 'en' ? 'Accepted on' : 'Kabul dayanağı');
   const withCriteria = { ...current, tasks: current.tasks.map(task => ({ ...task, taskBrief: { ...task.taskBrief!, criteria: [{ id: 'c1', description: 'exit', evaluator: { id: 'process-exit', version: 1 } }] } })) } as unknown as RunView;
-  const lines = runCompletionText(withCriteria, jobs).split('\n');
-  expect(lines[1]).toBe(locale === 'en' ? 'Accepted on: exit code · content not independently verified' : lines[1]);
-  expect(lines[1]).toMatch(locale === 'en' ? /^Accepted on: / : /^Kabul dayanağı: /);
+  expect(runCompletionText(withCriteria, jobs).split('\n')[0]).toContain(locale === 'en' ? 'Accepted on: exit code · content not independently verified' : 'Kabul dayanağı: çıkış kodu · içerik bağımsız doğrulanmadı');
   const rejected = { ...withCriteria, tasks: withCriteria.tasks.map(task => ({ ...task, resultBrief: { ...task.resultBrief!, evaluation: { verdict: 'rejected' as const } } })) } as unknown as RunView;
   expect(runCompletionText(rejected, jobs)).not.toMatch(/Accepted on|Kabul dayanağı/);
 });

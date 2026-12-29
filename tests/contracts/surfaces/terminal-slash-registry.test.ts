@@ -1,9 +1,10 @@
 import { pendingBrainFixture } from '../support/brain-proposal.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { parseSlashLine, WORKLINE_SLASH_COMMANDS, type WorklineProps } from '#surfaces/core/terminal/index.js';
-import { nearestSlashCommand, RESERVED_SLASH_COMMAND_NAMES, slashCommandRow, slashHelpText, SLASH_GROUPS, SLASH_HELP_TITLE_KEY, slashSearchKey, searchSlashCommands } from '#surfaces/core/terminal-kit/index.js';
-import { paletteCommand } from '#surfaces/core/terminal-composer/index.js';
+import { nearestSlashCommand, RESERVED_SLASH_COMMAND_NAMES, slashCommandRow, slashMenuKey, slashMenuRow, slashHelpText, SLASH_GROUPS, SLASH_HELP_TITLE_KEY, slashSearchKey, searchSlashCommands } from '#surfaces/core/terminal-kit/index.js';
+import { paletteCommand, slashMatches } from '#surfaces/core/terminal-composer/index.js';
 import { terminalComposerLabels } from '#surfaces/core/terminal-labels/index.js';
+import { cells } from '#surfaces/core/terminal-render/index.js';
 import { snapshotKnownSecrets, t } from '#platform/index.js';
 import { mountWorkline, settle, until as harnessUntil, WORKLINE_TEST_LABELS } from '../support/workline-harness.js';
 
@@ -65,9 +66,10 @@ describe('terminal slash registry', () => {
     for (const name of RESERVED_SLASH_COMMAND_NAMES) expect(WORKLINE_SLASH_COMMANDS.some(cmd => cmd.name === name)).toBe(false);
   });
 
-  it.each(['en', 'tr'] as const)('%s labels cover exactly the registry description and argument keys, including mcp/config', locale => {
+  it.each(['en', 'tr'] as const)('%s labels cover exactly the registry description, menu and argument keys, including mcp/config', locale => {
     const labels = terminalComposerLabels(locale).slash;
     const keys = [...new Set([...WORKLINE_SLASH_COMMANDS.flatMap(command => [command.descriptionKey, ...(command.argumentKey ? [command.argumentKey] : []), ...(command.name === 'uninstall' ? [slashSearchKey(command.name)] : [])]), ...SLASH_GROUPS.map(group => group.labelKey), SLASH_HELP_TITLE_KEY])];
+    keys.push(...WORKLINE_SLASH_COMMANDS.filter(command => command.name !== 'registered-unhandled').map(command => slashMenuKey(command.name)));
     expect(Object.keys(labels).sort()).toEqual(keys.sort());
     for (const key of keys) {
       expect(labels[key]).toBe(t(key, {}, locale));
@@ -97,14 +99,29 @@ describe('terminal slash registry', () => {
     expect(run).toEqual({ name: 'run', group: 'work', descriptionKey: 'terminal.slash.run', argumentKey: 'terminal.slash.runArgument' });
   });
 
-  it.each(['en', 'tr'] as const)('%s actual palette and /help show the same registry rows', async locale => {
+  it.each(['en', 'tr'] as const)('%s: every command has a menu line of at most 40 cells', locale => {
+    const labels = terminalComposerLabels(locale).slash;
+    for (const command of WORKLINE_SLASH_COMMANDS.filter(item => item.name !== 'registered-unhandled')) {
+      const { detail } = slashMenuRow(command, labels);
+      expect(detail, command.name).not.toBe(''); expect(cells(detail), command.name).toBeLessThanOrEqual(40);
+    }
+  });
+
+  it('a bare / lists the frequent commands first (registry data) and keeps every other one; a typed name still finds its command first', () => {
+    const names = slashMatches('/').map(command => command.name);
+    expect(names.slice(0, 11)).toEqual(['model', 'provider', 'runs', 'mode', 'mcp', 'resume', 'clear', 'config', 'status', 'help', 'exit']);
+    expect([...names].sort()).toEqual(WORKLINE_SLASH_COMMANDS.map(command => command.name).sort());
+    for (const command of WORKLINE_SLASH_COMMANDS) expect(slashMatches(`/${command.name}`)[0]?.name).toBe(command.name);
+  });
+
+  it.each(['en', 'tr'] as const)('%s actual palette and /help show the same registry commands', async locale => {
     const composer = terminalComposerLabels(locale);
     const view = await open({ labels: { ...WORKLINE_TEST_LABELS, composer } });
     // Every row is selected by its exact prefix through the real composer, including the injected unhandled row.
     for (const command of WORKLINE_SLASH_COMMANDS) {
       await type(view, `/${command.name}`);
       // The palette row carries no argument hint (SLASH-WINDOWS); /help keeps the registry's full row below.
-      const row = slashCommandRow(paletteCommand(command), composer.slash);
+      const row = slashMenuRow(paletteCommand(command), composer.slash);
       await until(() => view.stdout.frame.includes(`> ${row.name}`) && view.stdout.frame.includes(row.detail), `palette ${locale}/${command.name}`);
       await type(view, '\u0015');
       await until(() => !view.stdout.frame.includes(`> ${row.name}`), 'clear draft');
@@ -178,7 +195,7 @@ describe('terminal slash registry', () => {
     const split = `${canary.slice(0, 12)}\u001b[31m${canary.slice(12)}`;
     const raw = `LABEL ${split} \u202e \u2066`;
     const composer = { ...terminalComposerLabels('tr'), slash: { ...terminalComposerLabels('tr').slash,
-      'terminal.slash.help': raw, 'terminal.slash.runArgument': raw } };
+      'terminal.slash.help': raw, [slashMenuKey('help')]: raw, 'terminal.slash.runArgument': raw } };
     const props = { labels: { ...WORKLINE_TEST_LABELS, composer }, knownSecrets: snapshotKnownSecrets([{ name: 'S08_TEST', value: canary }]) };
     const view = mountWorkline(props, columns); views.push(view);
     await until(() => view.stdout.frame.includes('READY'), 'ready');

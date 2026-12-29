@@ -530,7 +530,7 @@
   "tui.provider.key.projectUse": "This key will be used in project {project}. Confirm before entering the key.",
   "tui.provider.key.adminGrant": "The key is kept in the main vault; project {project} needs an administrator grant: deckent secret grant {sh_name} --scope {sh_scope}.",
   "tui.provider.key.optionalQuestion": "Use an API key? Yes: enter and store a key; No: connect without a key.",
-  "tui.provider.key.optionalKeys": "y key · n without key · Esc cancel",
+  "tui.provider.key.optionalKeys": "y key · n without key · Enter or Esc: back, address kept",
   "doctor.secretStore.globalRootUnsafe": "SECRET_STORE_UNSAFE: installation secret directory {path} has mode {mode}. Make this directory private (chmod 700); deckent did not change its permissions.",
   "doctor.secretStore.leftoverCode": "Secret-store inspection refused: {backend} ({code}).",
   "tui.provider.result.grantMissing": "Key stored; project access unavailable: {kind}",

@@ -9,7 +9,7 @@ import { projectHumanPickerText, span, fillTemplate, useHumanTextSecrets } from 
 import { InfoWindow, type ContextInfoLabels, type InfoSurfaceLabels, type InfoView, type InfoViewCommand, type InfoViewInput, type InfoViewPorts,
   type InfoWindowModel } from '#surfaces/core/terminal-window/index.js';
 import { notice, type WorkLedgerEntry } from '#surfaces/core/terminal-ledger/index.js';
-import { systemSummaryEntry, type LocalExecution } from '#surfaces/core/terminal-work/index.js';
+import { type LocalExecution } from '#surfaces/core/terminal-work/index.js';
 import type { WindowSlot } from '#surfaces/core/terminal-session/index.js';
 
 /** SW-1: the typed information-window ports and their words (`terminalAdminPorts(...).info`). */
@@ -64,12 +64,11 @@ export function useInfoWindow(host: Readonly<{ info: WorklineInfo | undefined; s
         const choice = await slot.ask(answer => <TimingFrameContext.Provider value={timing}><TimingPopulatedFrame><InfoWindow model={shown.model} labels={labels} onClose={answer} /></TimingPopulatedFrame></TimingFrameContext.Provider>);
         if (signal.aborted) return null;
         if (choice === null || !view.pick) {
-          if (choice === null && view.model.summary) push([systemSummaryEntry(view.model.summary)]);
           return choice;
         }
         const next = await view.pick(choice).catch(() => null);
         if (signal.aborted) return null;
-        if (!next) { if (view.model.summary) push([systemSummaryEntry(view.model.summary)]); return null; }
+        if (!next) return null;
         view = next;
       }
     } finally { signal.removeEventListener('abort', aborted); }
@@ -99,7 +98,6 @@ export function useInfoWindow(host: Readonly<{ info: WorklineInfo | undefined; s
         try {
           const timing = currentTiming();
           const picked = await slot.ask(answer => <TimingFrameContext.Provider value={timing}><TimingPopulatedFrame><HelpWindow slash={current.slash} labels={labels} picker={current.picker ?? NEUTRAL_PICKER_LABELS} query={query} onClose={answer} /></TimingPopulatedFrame></TimingFrameContext.Provider>);
-          if (picked === null && !execution.signal.aborted) push([systemSummaryEntry(fillTemplate(labels.help.summary, { count: WORKLINE_SLASH_COMMANDS.length }))]);
           return { handled: true, picked: execution.signal.aborted ? null : picked };
         } finally { execution.signal.removeEventListener('abort', abort); }
       } else if (name === 'context') view = { model: current.context(labels.context, current.ascii) };

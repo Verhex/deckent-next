@@ -530,7 +530,7 @@
   "tui.provider.key.projectUse": "Bu anahtar {project} projesinde kullanılacak. Anahtarı girmeden önce onaylayın.",
   "tui.provider.key.adminGrant": "Anahtar ana kasada saklanır; {project} projesi için yönetici izni gerekir: deckent secret grant {sh_name} --scope {sh_scope}.",
   "tui.provider.key.optionalQuestion": "API anahtarı kullanılsın mı? Evet: anahtarı girip saklayın; Hayır: anahtarsız bağlanın.",
-  "tui.provider.key.optionalKeys": "y anahtar · n anahtarsız · Esc iptal",
+  "tui.provider.key.optionalKeys": "y anahtar · n anahtarsız · Enter ya da Esc: geri, adres kalır",
   "doctor.secretStore.globalRootUnsafe": "SECRET_STORE_UNSAFE: kurulumun sır dizini {path}, izinleri {mode}. Dizini özel yapın (chmod 700); deckent izinleri değiştirmedi.",
   "doctor.secretStore.leftoverCode": "Sır deposu denetimi reddedildi: {backend} ({code}).",
   "tui.provider.result.grantMissing": "Anahtar saklandı; proje izni yok: {kind}",

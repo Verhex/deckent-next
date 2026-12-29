@@ -80,17 +80,24 @@ export function useDrawnDecision({ content, selection, subject, revision, size, 
   const currentProof = () => drawn.current?.proof === proof && drawn.current.frame === drawing?.frame() && performance.now() - drawn.current.since >= drawnMs
     && stdout.columns === size.columns && stdout.rows === size.rows ? proof : null;
   const report = () => { drawn.current = { proof, shown, frame: drawing?.frame(), since: drawn.current?.shown === shown ? drawn.current.since : performance.now() }; };
-  return { currentProof, report };
+  return { currentProof, report, proof };
 }
 
-/** Breaks spans at exactly `width` cells, keeping every character (whitespace included) in order. */
+/** Breaks spans at `width` cells, keeping every character (whitespace included) in order. A row ends after a word where it can, and only
+ * after a single space: a short row stands for exactly one space, a longer run of spaces is never hidden at its end. */
 function hardWrapSpans(spans: readonly Span[], width: number): Span[][] {
   const limit = Math.max(1, width), rows: Span[][] = [];
-  let start = 0, offset = 0, used = 0;
-  for (const cluster of graphemes(plainText(spans))) {
+  let start = 0, offset = 0, used = 0, breakAt = 0, afterBreak = 0;
+  const text = plainText(spans);
+  for (const cluster of graphemes(text)) {
     const size = cells(cluster);
-    if (used + size > limit && offset > start) { rows.push(sliceSpans(spans, start, offset)); start = offset; used = 0; }
-    offset += cluster.length; used += size;
+    // What is left after a break at a word may still be too wide for a wide character: it is broken again, before that character.
+    while (used + size > limit && offset > start) {
+      const end = breakAt > start ? breakAt : offset;
+      rows.push(sliceSpans(spans, start, end)); used = end === breakAt ? afterBreak : 0; start = end;
+    }
+    offset += cluster.length; used += size; afterBreak += size;
+    if (cluster === ' ' && text[offset] !== ' ' && text[offset - 2] !== ' ') { breakAt = offset; afterBreak = 0; }
   }
   rows.push(sliceSpans(spans, start, offset));
   return rows;
@@ -229,6 +236,8 @@ interface WindowProps {
   readonly decision?: boolean;
   /** B5 F10: a window that only shows a result (its keys just close it); default: no choices, no decision, no keys of its own. */
   readonly readOnly?: boolean;
+  /** A text to read whole before a choice does not fit the usual half of the screen: the window takes a decision's room while it holds the keyboard. */
+  readonly tall?: boolean;
   /** Told when this window starts or stops owning the keyboard (a question arms from that moment). */
   readonly onFocusChange?: (focused: boolean) => void;
 }
@@ -238,7 +247,7 @@ interface WindowProps {
  * that scrolls by keyboard, a key-hint row, widths measured in display cells. It owns input only while it is the top layer.
  */
 export function Window({ title, status = [], body = [], footer, footerRows = 0, hints, notice, consent, selection, navigationOnly, nonCommit, answers = (input, key) => !nonCommit?.(input, key) && (key.return || decisionKey(input, key) === 'yes'), scrollHint: suppliedHint, position, priority = WINDOW_PRIORITY.window, onInput, onClose, reveal, interactive: listens = true, loading = false, maxColumns, readOnly: readOnlyGiven, decision = !!onInput && !readOnlyGiven, cramped, briefHints,
-  onFocusChange, onPaste, inputRevision, burstText = false, copyOptions = [], resizeText }: WindowProps) {
+  onFocusChange, onPaste, inputRevision, burstText = false, copyOptions = [], resizeText, tall = false }: WindowProps) {
   const interactive = listens && !loading;
   personAsked(); // every terminal card and list is this Window: whatever was selected for it is closed before these rows are visible
   const palette = useWorklinePalette(), glyphs = useRenderGlyphs(), size = useTerminalSize();
@@ -247,7 +256,7 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
   // B5 F10: no choices, no decision, no keys of its own: a read-only window waits behind the composer until Ctrl+O.
   const readOnly = readOnlyGiven ?? (!footer && !decision && priority < WINDOW_PRIORITY.approval && !onInput);
   // A window that says how tall the terminal must be is a card: it takes a decision's room, whatever its priority.
-  const card = cramped !== undefined && decision && !readOnly;
+  const card = tall || cramped !== undefined && decision && !readOnly;
   const focused = useWindowLayer(id, interactive, priority, readOnly, decision && !readOnly, card), reserve = useWindowReserve(), decisionReserve = useDecisionReserve(), answering = useAnsweringWindow();
   /** Rows left free around this window on a terminal `at` rows tall, while it holds the keyboard (a decision may take more) or not. */
   const reservedAt = (at: number, held: boolean) => held && (card || priority >= WINDOW_PRIORITY.approval) && decisionReserve ? decisionReserve(at) : reserve ?? WINDOW_RESERVED_ROWS;
@@ -310,7 +319,10 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
   // A short terminal: the hint line gives its rows to the card's text first, and never takes as many rows as the text. The notice (why Yes is off) always stays whole.
   const keysShown = hintText === keyHints, textRows = bodyRoom - wholeHints.length + 1;
   const hintRows = cramped !== undefined && rows.length > textRows && textRows - counter < Math.max(decisionEnd - (decisionStart ?? 0), keysShown ? Math.max(MIN_BODY_ROWS, wholeHints.length + 1) : 2)
-    ? [...noticeRows, truncateEnd(keysShown ? briefHints ?? hints : hintText, width, glyphs.ellipsis)] : wholeHints;
+    ? [...noticeRows, truncateEnd(keysShown ? briefHints ?? hints : hintText, width, glyphs.ellipsis)]
+    // Any other window whose text a choice depends on: wrapped key hints never take the rows that text needs.
+    : cramped === undefined && protectedInput && wholeHints.length > noticeRows.length + 1 && textRows < Math.min(rows.length, MIN_BODY_ROWS)
+      ? [...noticeRows, truncateEnd(scrollHint && keysShown ? `${scrollHint} · ${hints}` : hintText, width, glyphs.ellipsis)] : wholeHints;
   const available = bodyRoom - hintRows.length + 1;
   const room = Math.max(protectedInput ? 1 : minimum, available);
   // A window with no counter words (a picker body no key pages) gives the counter's row to the body.
@@ -324,7 +336,7 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
   const crampedText = typeof cramped !== 'string' || enoughRows === terminalRows ? null : fillTemplate(cramped, { total: rows.length, rows: enoughRows });
   const [offset, setOffset] = useState(0);
   // An approving key pressed before the end was shown: it brought the next page into view and answered nothing.
-  const [revealed, setRevealed] = useState(false), [quick, setQuick] = useState(false), repeats = useRepeatGuard();
+  const [revealed, setRevealed] = useState(false), [quick, setQuick] = useState(false);
   useEffect(() => { setOffset(0); setRevealed(false); setQuick(false); }, [inputRevision]);
   // Follow the choice and its refusal on change. Manual paging can still move away and disables consent.
   useEffect(() => {
@@ -344,8 +356,9 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
   const asked = revealed && !unread && protectedInput && answers !== null;
   const lock = unread || tooShort ? armLabels.locked ?? '' : null, shownWords = decisionStart === undefined ? armLabels.revealed : armLabels.choice;
   const content = protectedInput ? JSON.stringify([plainText(title), notice, copyOptions, rows.map((row, index) => body[rowLines[index]!.line]?.countdownUntil ?? plainText(row))]) : '';
-  const { currentProof, report } = useDrawnDecision({ content, selection, subject: consent?.subject, revision: inputRevision,
+  const { currentProof, report, proof } = useDrawnDecision({ content, selection, subject: consent?.subject, revision: inputRevision,
     size, first, visible, start: decisionStart, end: decisionEnd, hidden: queue.hidden || resize, focused, armed: arming.shown });
+  const repeats = useRepeatGuard(focused && guarded && !queue.hidden ? `question:${inputRevision}` : null, proof);
   const lastRequired = (decisionStart === undefined ? rows.length : decisionEnd) - 1;
   const mark = protectedInput && !resize && (decisionStart === undefined ? atEnd : decisionVisible) ? report : undefined;
   const snapshot = { unread, unreadable: tooShort || resize, answers, decisionStart, total: rows.length, first, visible, atEnd, decisionVisible, currentProof, resize, protectedInput, nonCommit, onInput, onClose, onPaste, inputRevision, burstText, title, body, copy, copyOptions };
@@ -406,7 +419,7 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
     // The same key again too soon (held, or a second press at once) decides nothing on any card, and says so; a plain list may take it.
     if (approving(input, key)) {
       if (current.unreadable) { typing.settle(); return; } // the card already says how tall the window must be; waiting would not help
-      if (current.unread) { typing.settle(); repeats.took(input, key); setRevealed(true); setOffset(current.decisionStart ?? clampScroll(current.first + current.visible, current.total, current.visible)); return; }
+      if (current.unread) { typing.settle(); repeats.took(); setRevealed(true); setOffset(current.decisionStart ?? clampScroll(current.first + current.visible, current.total, current.visible)); return; }
       if (repeated && guarded) { typing.settle(); setQuick(true); return; }
     }
     const confirmed = readProof !== null && readProof === current.currentProof();
@@ -418,7 +431,7 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
       if (printable(input, key) && !/^[ynsa1-9]$/iu.test(input)) typing.set(true);
       return;
     }
-    if (guarded && approving(input, key)) repeats.took(input, key);
+    if (guarded && approving(input, key)) repeats.took();
     if (current.onInput?.(input, key, { burst: false, atEnd: confirmed && current.atEnd, decisionVisible: confirmed && current.decisionVisible, unseen: current.unreadable }) === true) { typing.settle(); return; }
     if (guarded && !current.burstText && printable(input, key)) typing.set(true);
     const scroll = scrollKeyOf(key);
@@ -448,7 +461,13 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
       }
     }
     if (!read.owned || !acceptsInput() || !arming.armed()) { ignoredText(true); arming.touch(); return; }
-    if (read.events.length === 1) { const [input, key] = read.events[0]!; deliver(input, key, read.proof, read.repeated); return; }
+    if (read.events.length === 1) {
+      const [input, key] = read.events[0]!;
+      if (!read.repeated && read.proof && approving(input, key) && repeats.defer(() => {
+        if (acceptsInput() && arming.armed() && read.proof === latest.current.currentProof() && approving(input, key)) deliver(input, key, read.proof);
+      })) return;
+      deliver(input, key, read.proof, read.repeated); return;
+    }
     // A read of navigation keys only (held PgDn, a coalesced run of arrows) moves the view or the highlight and never decides: delivered.
     if (read.events.every(([, key]) => navigationKey(key))) { for (const [input, key] of read.events) deliver(input, key); return; }
     // Several events in one read: only an owner taking plain text right now gets them (as text), and the first one it does not take ends
@@ -481,6 +500,7 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
   // A paste consumer stays active while a decision holds the keyboard, so a paste begun in the input and finished here is still a paste
   // (Ink would otherwise deliver it as ordinary keys); pasted text never decides and restarts the arming wait.
   usePaste(text => {
+    repeats.cancel();
     if (queuedList && !acceptsListInput()) return;
     if (!acceptsInput()) return;
     // An entry window takes a paste only while it holds the keyboard (owner F2-18, Astra 3052 R1); a decision card never decides on one.

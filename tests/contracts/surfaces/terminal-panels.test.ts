@@ -201,7 +201,8 @@ describe('/config window', () => {
     expect(view.frame()).toContain('Adjust with arrows');
     if (process.env['CS1_RENDER_DIR']) await writeFile(`${process.env['CS1_RENDER_DIR']}/config-values.txt`, view.frame());
     expect(view.frame()).not.toContain('New value');
-    await view.press(ENTER); await armed(view.frame, 'choose scope'); await view.press(ENTER, 80);
+    await view.press(ENTER); await armed(view.frame, 'choose scope'); await view.press(ENTER);
+    await vi.waitFor(() => expect(calls.closed).toBe(1));
     expect(writes).toEqual([{ action: 'set', keyPath: 'max_workers', value: 2, layer: 'project' }]);
     expect(calls.notices).toEqual([{ level: 'warning', text: 'Config: Nothing was written; appr-1 waits' }]);
     expect(calls.approvals).toEqual(['appr-1']); expect(calls.closed).toBe(1);
@@ -354,14 +355,14 @@ describe('CS-1 allowed new value preview', () => {
     const { element, calls } = panel('config', { config: port }), view = mount(element, 80, 24, true);
     await settle(80);
     await view.press(`${ENTER}${ENTER}${ENTER}`); await armed(view.frame, 'choose scope'); await view.press(ENTER); // section → key → new value → layer
-    expect(view.frame()).toContain('New value');
+    await drawn(view.frame, 'New value');
     await view.press(`bad${ENTER}`); expect(view.frame()).toContain('INVALID-URL'); expect(writes).toEqual([]);
     await view.press(`\u007f\u007f\u007fhttps://registry.example.com${ENTER}`);
     expect(view.frame()).toContain('Preview change'); expect(view.frame()).toContain('https://registry.example.com'); expect(writes).toEqual([]);
     if (process.env['CS1_RENDER_DIR']) await writeFile(`${process.env['CS1_RENDER_DIR']}/config-preview.txt`, view.frame());
     // The preview is a decision window (owner 108): it arms first, and text typed on it and its Enter write nothing.
     await armed(view.frame, 'Enter confirms'); await view.press(ESC); expect(writes).toEqual([]);
-    await view.press(`${ENTER}${ENTER}`); await armed(view.frame, 'choose scope'); await view.press(ENTER); expect(view.frame()).toContain('New value'); // key → new value → layer
+    await view.press(`${ENTER}${ENTER}`); await armed(view.frame, 'choose scope'); await view.press(ENTER); await drawn(view.frame, 'New value'); // key → new value → layer
     await view.press(`https://registry.example.com${ENTER}`); await armed(view.frame, 'Enter confirms');
     await view.press(`ok${ENTER}`); expect(writes).toEqual([]); expect(view.frame()).toContain('Preview change');
     await view.press(ENTER);
@@ -397,8 +398,8 @@ describe('owner 108: the confirmation steps of the settings panels are decision 
       operationsBaseline: { offer: async () => ({ scopeId: 'scope', digest: 'digest', title: 'BASELINE-OFFER', lines: ['what it grants'], later: 'LATER' }), apply: async () => { baseline.push('applied'); return ['BASELINE-APPLIED']; } } };
     const { element, calls } = panel('config', { config: port }), view = mount(element, 100, 30, true);
     await settle(80);
-    await view.press(`${ENTER}${ENTER}${ENTER}`); await armed(view.frame, 'choose scope'); await view.press(ENTER, 120); // section → key → value → layer: written, then the offer
-    expect(writes).toHaveLength(1); expect(view.frame()).toContain('BASELINE-OFFER'); await armed(view.frame, 'y apply');
+    await view.press(`${ENTER}${ENTER}${ENTER}`); await armed(view.frame, 'choose scope'); await view.press(ENTER); // section → key → value → layer: written, then the offer
+    await drawn(view.frame, 'BASELINE-OFFER'); expect(writes).toHaveLength(1); await armed(view.frame, 'y apply');
     await view.press('/policy'); await view.press(ENTER); expect(baseline).toEqual([]); expect(view.frame()).toContain('BASELINE-OFFER');
     await view.press('y', 80); expect(baseline).toEqual(['applied']); expect(calls.errors).toEqual([]);
   });

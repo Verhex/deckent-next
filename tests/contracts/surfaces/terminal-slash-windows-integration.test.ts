@@ -12,8 +12,8 @@ import { pickerLabels, workSurfaceLabels } from '#surfaces/core/work-labels/inde
 import { helpInfoModel, type SlashWindowLabels, type WorklineProps } from '#surfaces/core/terminal/index.js';
 import { mountWorkline, settle, until, WORKLINE_TEST_LABELS } from '../support/workline-harness.js';
 
-// SLASH-WINDOWS integration (owner 2026-10-08): the three lanes' windows on ONE real workline. Every closed window leaves exactly one framed
-// system line (the one `LedgerEntryRow` render point, captured below), no `Info:` notice, and slash text never becomes a chat row.
+// SLASH-WINDOWS integration (owner 2026-10-08): the three lanes' windows on ONE real workline. A closed window leaves no line; a change
+// leaves one framed system line (the one `LedgerEntryRow` render point, captured below), no `Info:` notice, and slash text never becomes a chat row.
 const captured = vi.hoisted(() => ({ entries: [] as WorkLedgerEntry[], seen: new WeakSet<object>() }));
 vi.mock('#surfaces/core/terminal-work/index.js', async importOriginal => {
   const original = await importOriginal<typeof import('#surfaces/core/terminal-work/index.js')>();
@@ -60,22 +60,21 @@ async function open(extra: Partial<WorklineProps> = {}) {
 const summaries = () => captured.entries.filter(entry => entry.kind === 'notice' && entry.id === 'system-summary');
 
 describe('slash windows integrated on one workline', () => {
-  it('/status → close → /workers → close → /clear leaves exactly three framed system lines and nothing in the chat stream', async () => {
+  it('/status → close → /workers → close → /clear leaves one framed system line (the change) and nothing in the chat stream', async () => {
     const { view, completeTurn } = await open();
     await type(view, '/status\r');
     await until(() => view.stdout.frame.includes('▸ Runtime service'), 'status window');
     expect(captured.entries).toEqual([]);
-    view.stdin.write(ESC); await until(() => summaries().length === 1, 'status summary');
+    view.stdin.write(ESC); await until(() => !view.stdout.frame.includes('▸ Runtime service'), 'status closed');
     await settle(40); await type(view, '/workers\r');
     await until(() => view.stdout.frame.includes('Task 1'), 'workers window');
-    expect(summaries()).toHaveLength(1);
-    view.stdin.write(ESC); await until(() => summaries().length === 2, 'workers summary');
+    view.stdin.write(ESC); await until(() => !view.stdout.frame.includes('Task 1'), 'workers closed');
     await settle(40); await type(view, '/clear\r');
-    await until(() => summaries().length === 3, 'clear summary');
+    await until(() => summaries().length === 1, 'clear summary');
     await settle(60);
-    // Exactly the three closed-window lines, in order, and no other scrollback row at all: no `Info:` notice, no chat row, no card.
+    // Exactly the new conversation's line and no other scrollback row at all: no `Info:` notice, no chat row, no card.
     expect(captured.entries.map(entry => entry.kind === 'notice' ? `${entry.id}:${entry.level}:${entry.text}` : entry.kind)).toEqual([
-      expect.stringMatching(/^system-summary:info:Status: /u), 'system-summary:info:Workers (live, worker-reported activity): 1', 'system-summary:info:New conversation started.']);
+      'system-summary:info:New conversation started.']);
     expect(view.stdout.text).not.toContain('Info:');
     expect(view.stdout.frame).toContain(`${MARK} · New conversation started.`);
     expect(completeTurn).not.toHaveBeenCalled();
@@ -86,7 +85,7 @@ describe('slash windows integrated on one workline', () => {
     await type(view, '/status extra words\r');
     await until(() => view.stdout.frame.includes('▸ Runtime service') && view.stdout.frame.includes(WINDOWS.typedArgument), 'status window with the one-time note');
     expect(view.stdout.frame).not.toContain('extra words'); expect(view.stdout.text).not.toContain('Info:');
-    view.stdin.write(ESC); await until(() => summaries().length === 1, 'one summary');
+    view.stdin.write(ESC); await until(() => !view.stdout.frame.includes('▸ Runtime service'), 'closed');
     // The note is the typed command's only: the next bare window does not repeat it.
     await settle(40); await type(view, '/status\r'); await until(() => view.stdout.frame.includes('▸ Runtime service'), 'bare status window');
     expect(view.stdout.frame).not.toContain(WINDOWS.typedArgument);
@@ -111,8 +110,7 @@ describe('slash windows integrated on one workline', () => {
     await until(() => view.stdout.frame.includes(WINDOWS.unknown.all), 'all-commands row');
     view.stdin.write('\r');
     await until(() => view.stdout.frame.includes(terminalComposerLabels('en').slash['terminal.slash.helpTitle']!) && !view.stdout.frame.includes(WINDOWS.unknown.title), '/help window');
-    view.stdin.write(ESC); await until(() => summaries().length === 1, 'help summary');
-    expect(summaries()[0]).toMatchObject({ text: `Help: ${WORKLINE_SLASH_COMMANDS.length} commands` });
+    view.stdin.write(ESC); await until(() => !view.stdout.frame.includes('>   /status'), 'help closed'); await settle(40); expect(summaries()).toEqual([]);
     // The window's model lists every registry command once, the commands SW-3 turned into windows included.
     const model = helpInfoModel(terminalComposerLabels('en').slash, info.labels);
     const listed = model.sections.flatMap(section => section.choices?.map(choice => choice.id) ?? []);
@@ -133,7 +131,7 @@ describe('slash windows integrated on one workline', () => {
     expect(appended).toEqual(['first', '/status']);
     release();
     await until(() => view.stdout.frame.includes('▸ Runtime service') && view.stdout.frame.includes(WINDOWS.typedArgument), 'queued command opens its window with the note');
-    view.stdin.write(ESC); await until(() => summaries().length === 1, 'summary');
+    view.stdin.write(ESC); await settle(80); expect(summaries()).toEqual([]);
     await settle(40); view.stdin.write('\u001B[A'); await settle(60);
     expect(view.stdout.frame).toContain('/status');
     expect(JSON.stringify(captured.entries)).not.toContain('SECRET-ARG-77'); expect(view.stdout.frame).not.toContain('SECRET-ARG-77');

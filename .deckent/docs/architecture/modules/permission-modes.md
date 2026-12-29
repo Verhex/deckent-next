@@ -333,8 +333,8 @@ semantic policy/approval for the principal plus enforced sandbox/socket custody 
 
 ## U5A own-mode opening (alpha.56)
 
-The CLI host offers the attested authority-file owner one y/N question when `--full-access`, `/mode full-auto|full-access`, or Shift+Tab
-reaches a closed mode. The mode picker can select a closed mode only when the CLI host binds this opening port; SDK/MCP have no new operation.
+The CLI host offers the attested authority-file owner one y/N question when `--full-access` or `/mode` (its window or `/mode full-auto|full-access`)
+asks for a closed mode. Shift+Tab/Alt+M walk open modes only: a closed stop is passed over, so a declined card never holds the cycle. The mode picker can select a closed mode only when the CLI host binds this opening port; SDK/MCP have no new operation.
 The existing PRE-9 writer previews and applies exactly that revision after confirmation, preserving other managed mode grants. Denial,
 cancellation and revision conflict write nothing. Full access then belongs to this session; full-auto uses the existing stored-mode setter.
 The question states W3-SANDBOX: without a sandbox full-access shell calls are refused. Opening a mode does not create a sandbox or relax a hard floor.

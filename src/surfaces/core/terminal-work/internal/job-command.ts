@@ -30,7 +30,7 @@ export async function dispatchWorkCommand(slash: { readonly command: string; rea
   const entry = Object.hasOwn(WORK_WINDOWS, slash.command) ? WORK_WINDOWS[slash.command] : undefined;
   return entry ? workWindow(slash.command, entry, context) : false;
 }
-async function monitorCommand(args: string, { execution, panel, labels, push, errorText, monitor, live, commandUnavailable }: WorkCommandContext): Promise<boolean> {
+async function monitorCommand(args: string, { execution, panel, labels, errorText, monitor, live, commandUnavailable }: WorkCommandContext): Promise<boolean> {
   if (args) return false;
   if (live.canOpenMonitor) await live.openMonitor();
   else {
@@ -40,7 +40,6 @@ async function monitorCommand(args: string, { execution, panel, labels, push, er
     try { lines = monitor ? await monitor('') : [unwired]; }
     catch (error) { lines = [errorText(error)]; }
     await panel.pick(execution, { kind: 'window', title, body: lines, hints: labels.work?.jobs?.hints ?? '', confirm: false }, ['close']);
-    push([systemSummaryEntry(labels.work?.live?.closedMonitor ?? title)]);
   }
   return true;
 }
@@ -72,8 +71,7 @@ async function workWindow(command: string, entry: NonNullable<typeof WORK_WINDOW
       setWatchStatus(refused ? '' : fillTemplate(workLabels.jobs.watchStatus, { mode: feed && pushMode !== 'poll' ? workLabels.jobs.push : workLabels.jobs.poll }));
       if (action.window) live.show(action.window);
     } else {
-      const summary = await runJobWindow(command as 'workers' | 'runs' | 'run' | 'transcript', panel, execution, ledger, workLabels, context.onRunsSeen);
-      if (!execution.signal.aborted) push([systemSummaryEntry(summary)]);
+      await runJobWindow(command as 'workers' | 'runs' | 'run' | 'transcript', panel, execution, ledger, workLabels, context.onRunsSeen);
     }
   } catch (error) {
     await panel.pick(execution, { kind: 'window', title: `/${command}`, body: [errorText(error)], hints: workLabels?.jobs?.hints ?? '', confirm: false }, ['close']);

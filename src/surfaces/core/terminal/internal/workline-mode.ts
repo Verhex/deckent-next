@@ -54,11 +54,11 @@ const SWITCHABLE: readonly PermissionMode[] = PERMISSION_MODES;
 /**
  * T2 T-MODE-CYCLE (owner 2026-10-07, corrected): the stops Shift+Tab walks — every mode the person may take here. `ask-edits` is `standart` with
  * the person's "ask for edits too" preference (not a policy mode). Full-auto is in the cycle unless the company's set grant leaves it out (an
- * older service that does not say keeps it in and answers the set itself). A CLI host opening port also visits closed modes through a card. A v1 policy has no cycle.
+ * older service that does not say keeps it in and answers the set itself). A closed mode is no stop: only `/mode` offers to open one, so a declined card never holds the cycle in place. A v1 policy has no cycle.
  */
-export function permissionModeCycle(view: PermissionModeView, canOpen = false): readonly PermissionModeStop[] {
+export function permissionModeCycle(view: PermissionModeView): readonly PermissionModeStop[] {
   if (!view.supported) return [];
-  return ['standart', 'ask-edits', ...(view.fullAuto === false && !canOpen ? [] : ['full-auto' as const]), ...(view.fullAccess || canOpen ? ['full-access' as const] : [])];
+  return ['standart', 'ask-edits', ...(view.fullAuto === false ? [] : ['full-auto' as const]), ...(view.fullAccess ? ['full-access' as const] : [])];
 }
 export function permissionModeStop(view: PermissionModeView, fullAccess: boolean): PermissionModeStop {
   const mode = sessionMode(view, fullAccess);
@@ -137,7 +137,7 @@ export async function cyclePermissionMode(port: WorklinePermissionModePort, know
   const base = known ?? await port.inspect();
   if (!base.supported) return { entries: [notice('error', line(base, labels, fullAccess))], view: base, fullAccess };
   const current = permissionModeStop(base, fullAccess);
-  return stepPermissionMode(port, base, labels, current, nextPermissionModeStop(permissionModeCycle(base, Boolean(port.open)), current) ?? 'standart', session);
+  return stepPermissionMode(port, base, labels, current, nextPermissionModeStop(permissionModeCycle(base), current) ?? 'standart', session);
 }
 /**
  * T3 L4 `/mode` panel: the chosen stop, set exactly as a Shift+Tab step to it would be (same service set, grant check and audit); the

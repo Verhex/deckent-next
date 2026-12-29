@@ -914,5 +914,5 @@ it('Enter on a choice before the end of a long card shows the rest and answers n
   // The same held Enter reaches the next card: its delayed first repeat and the fast ones after it answer nothing there.
   const following = askOnboardingQuestion({ title: 'Next', body: ['short.'], choices: [{ id: 'go', label: 'Go' }], step: 1, total: 1 }, { locale: 'en', stdin, stdout, env: { TERM: 'xterm' }, agentEnvironment: [] }).then(value => { answers.push(value.id); });
   await settle(560); for (let i = 0; i < 20; i++) { stdin.write('\r'); await settle(30); }
-  expect(answers).toEqual(['apply']); await settle(760); stdin.write('\r'); await following; expect(answers).toEqual(['apply', 'go']);
+  expect(answers).toEqual(['apply']); await settle(DECISION_REPEAT_MS + 60); stdin.write('\r'); await following; expect(answers).toEqual(['apply', 'go']);
 });
