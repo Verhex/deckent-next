@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { hostname, tmpdir, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { measureInstalledPackage } from '#adapters/core/installation-artifacts/index.js';
 import { BEUSER_REALM_RECIPE, createBeuserArrange, verifyBeuserDistribution } from '#adapters/core/beuser-realm/index.js';
 import { isSourceCheckout, packageRemovalCommand, sha256 } from '#platform/index.js';
@@ -29,6 +29,13 @@ const outs: string[] = [];
 afterAll(async () => { await Promise.all(outs.map(out => rm(out, { recursive: true, force: true }))); });
 
 describe.skipIf(process.platform !== 'linux' || !existsSync('/usr/bin/script'))('published package gate (build-dist + pack-smoke fast checks)', () => {
+  let out: string, summary: { stage: string; publishable: { blockers: string[] }; licenseTexts: { unused: string[] } };
+  beforeAll(async () => {
+    expect(existsSync(join(ROOT, 'dist/build-identity.json')), 'dist missing: run `npm run build` first').toBe(true);
+    out = await mkdtemp(join(tmpdir(), 'deckent-pack-gate-')); outs.push(out);
+    summary = await buildDist({ root: ROOT, out });
+  }, 200_000);
+
   it('has no publish blocker beyond host bubblewrap staging, no stale locked license text, and passes the fast surface checks', async () => {
     const imports = [
       ["import { z } from 'zod'; export const s = z.string();", "import * as z from 'zod'; export const s = z.string();"],
@@ -46,12 +53,13 @@ describe.skipIf(process.platform !== 'linux' || !existsSync('/usr/bin/script'))(
       expect(normalizeZodImports(input)).toBe(output);
       expect(normalizeZodImports(output)).toBe(output);
     }
-    expect(existsSync(join(ROOT, 'dist/build-identity.json')), 'dist missing: run `npm run build` first').toBe(true);
-    const out = await mkdtemp(join(tmpdir(), 'deckent-pack-gate-')); outs.push(out);
-    const summary = await buildDist({ root: ROOT, out }) as { stage: string; publishable: { blockers: string[] }; licenseTexts: { unused: string[] } };
     expect(summary.publishable.blockers.filter(blocker => !blocker.startsWith('bubblewrap: '))).toEqual([]);
     expect(summary.licenseTexts.unused).toEqual([]);
     const meta = JSON.parse(readFileSync(join(out, 'meta.json'), 'utf8')) as { outputs: Record<string, { inputs: Record<string, { bytesInOutput: number }> }> };
+    // The release must share the CLI graph with extensions and the SDK, without the checkout-only chunks or maps.
+    expect(existsSync(join(summary.stage, 'dist/composition/core/cli/internal/local'))).toBe(false);
+    expect(Object.values(meta.outputs).flatMap(output => Object.keys(output.inputs))
+      .filter(path => path.includes('composition/core/cli/internal/local/'))).toEqual([]);
     const unusedLocales = Object.values(meta.outputs).flatMap(output => Object.entries(output.inputs))
       .filter(([path, input]) => /node_modules\/zod\/v4\/locales\/(?!en\.js$)/u.test(path) && input.bytesInOutput > 0);
     expect(unusedLocales, 'unused Zod locales must be removed from the actual bundle').toEqual([]);
@@ -64,6 +72,17 @@ describe.skipIf(process.platform !== 'linux' || !existsSync('/usr/bin/script'))(
     expect(specifiers.length).toBeGreaterThan(0);
     expect(specifiers.filter(spec => !spec.startsWith('node:')), 'the mounted bootstrap must stay standalone').toEqual([]);
 
+    const smoke = spawnSync(process.execPath, [join(ROOT, 'scripts/pack-smoke.mjs'), '--root', summary.stage, '--only', FAST_CHECKS.join(',')],
+      { cwd: ROOT, encoding: 'utf8', timeout: 150_000 });
+    expect(smoke.stdout.trim().startsWith('{'), `pack-smoke printed no report (status ${smoke.status}): ${smoke.stderr.slice(-1500)}`).toBe(true);
+    const report = JSON.parse(smoke.stdout) as { ok: boolean; checks: Record<string, { ok: boolean }> };
+    // The whole report on failure: which terminal case, which words were missing or unexpected.
+    expect(Object.fromEntries(Object.entries(report.checks).map(([name, check]) => [name, check.ok ? true : check])))
+      .toEqual(Object.fromEntries(FAST_CHECKS.map(name => [name, true])));
+    expect(smoke.status).toBe(0);
+  }, 200_000);
+
+  it('locates the offline global tarball installation and previews its removal', async () => {
     // R1: the real global tarball install must locate itself without the bundled-away source module existing.
     const { tarball, sha256: tarballSha256 } = packDist(summary, out) as { tarball: string; sha256: string }, prefix = join(out, 'global prefix');
     const env = { PATH: process.env['PATH'], HOME: join(out, 'home'), DECKENT_GLOBAL_HOME: join(out, 'global-home'), LANG: 'C.UTF-8' };
@@ -108,14 +127,5 @@ await new FileInstallationIdentityStore(resolveProductLayout({ projectRoot: ${JS
       } });
     expect(await arrange.observe({} as Parameters<typeof arrange.observe>[0], { kind: 'install-method', expected: 'unproven' })).toBe('package-manager');
     console.info(JSON.stringify({ provenance: 'npm-global', command, source: 'source', staged: 'unknown', beuser: 'package-manager', tarballSha256, uninstallPreview: preview.stdout }));
-
-    const smoke = spawnSync(process.execPath, [join(ROOT, 'scripts/pack-smoke.mjs'), '--root', summary.stage, '--only', FAST_CHECKS.join(',')],
-      { cwd: ROOT, encoding: 'utf8', timeout: 150_000 });
-    expect(smoke.stdout.trim().startsWith('{'), `pack-smoke printed no report (status ${smoke.status}): ${smoke.stderr.slice(-1500)}`).toBe(true);
-    const report = JSON.parse(smoke.stdout) as { ok: boolean; checks: Record<string, { ok: boolean }> };
-    // The whole report on failure: which terminal case, which words were missing or unexpected.
-    expect(Object.fromEntries(Object.entries(report.checks).map(([name, check]) => [name, check.ok ? true : check])))
-      .toEqual(Object.fromEntries(FAST_CHECKS.map(name => [name, true])));
-    expect(smoke.status).toBe(0);
   }, 200_000);
 });
