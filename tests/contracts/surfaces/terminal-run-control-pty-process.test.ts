@@ -37,7 +37,7 @@ describe.skipIf(process.platform !== 'linux' || !process.env['DECKENT_TEST_DOCKE
     const before = (await f.runtime.store.loadRun('s', 'r'))!;
     expect(before.state.kind).toBe('running');
     // TERMINAL-SABIT-DUZEN slice 2: each confirmation card shows its keys only once they count (armed); y waits for them ('next').
-    const steps: Step[] = [['READY', '/runs\r'], ['h hold', 'h'], ['Hold run', ''], ['Enter/Esc keep (default)', 'y', 'next'], ['hold recorded, now parked (revision', 'c'],
+    const steps: Step[] = [['READY', '/runs\r'], ['h hold', 'h'], ['Hold run', ''], ['Enter/Esc keep (default)', 'y', 'next'], ['Hold recorded for run r, now parked (revision', 'c'],
       ['Close parked run', ''], ['Enter/Esc keep (default)', 'y', 'next'], ['(code: RUN_DECISION_NOT_READY)', 'r'],
       ['Resume run', ''], ['Enter/Esc keep (default)', 'y', 'next'], ['resume recorded, now running (revision', '']];
     const result = await inPty(program, f.project, f.options.env, 'en', steps); await capture('runs-hold-close-resume-en.txt', result.output);
@@ -46,7 +46,8 @@ describe.skipIf(process.platform !== 'linux' || !process.env['DECKENT_TEST_DOCKE
     const output = plain(result.output), ids = [...output.matchAll(/Command (terminal-run-(?:hold|resume)-[0-9a-f-]{36})/gu)].map(match => match[1]!);
     expect(new Set(ids).size).toBe(2);
     for (const commandId of ids) expect(await f.runtime.store.loadRunReceipt!('s', commandId)).not.toBeNull();
-    expect(squeeze(result.output)).toContain(squeeze('Run r hold recorded, now parked (revision'));
+    // The worker has finished, so the answer does not claim that running work continues.
+    expect(squeeze(result.output)).not.toContain(squeeze('running work continues'));
   });
 
   it('without the run cancel grant the hold is refused by policy, in Turkish in a TR session; nothing changes', async () => {

@@ -1348,7 +1348,8 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   Görevlendirme kaydı işçinin çıktığını doğruladığında ve belirsiz etki kalmadığında bekletilen görev havuzdaki ve
   kaynaktaki yerini boşaltır. Başka bir iş bu yeri hemen kullanabilir. Çalışmayı sürdürdüğünüzde kayıtlı sonuç
   yeniden yer ayrılmadan değerlendirilir. Böyle bir iş beklerken bu sürümden eski bir sürüm onu okuyamaz (`RUN_STORE_CORRUPT`)
-  ve o havuzda yeni iş başlatamaz. Eski sürüme dönmeden önce bekletilen işleri sürdürün veya iptal edin. Başka bir görev aynı çalışmayı farklı bir nedenle duraklatırsa çalışan işçi de durdurulur.
+  ve o havuzda yeni iş başlatamaz. Eski sürüme dönmeden önce bekletilen işleri sürdürüp
+  değerlendirmenin bitmesini bekleyin ya da iptal edin. Başka bir görev aynı çalışmayı farklı bir nedenle duraklatırsa çalışan işçi de durdurulur.
   Deckent sonucu ve varsa yamayı kaydeder. `runRuntime.parking.timeoutMs` işçinin kendi süre sınırından kısa ayarlanır ve
   bekletme önce dolarsa işçi sonraki araç çağrısında durdurulur. Otomatik değerlendirme siz çalışmayı sürdürünce devam eder.
   `/runs`, `/run` seçicisi ve `deckent run list` park nedenini ve başka bir park üzerine konan bekletme için "ayrıca operatör
