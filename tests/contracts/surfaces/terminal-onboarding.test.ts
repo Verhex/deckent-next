@@ -3,7 +3,7 @@ import { stripVTControlCharacters } from 'node:util';
 import { onboardingSteps, settleOnboardingReady, loadOnboardingScreens, deferredOnboardingNotice, guideQuestion, FirstTaskRegistry, firstTaskIntent, firstSignedInHost, createOnboardingSession, type OnboardingPort, type OnboardingSnapshot } from '#surfaces/core/terminal-onboarding/index.js';
 import { planSetup, SetupStageRegistry, WORK_SETUP_FAMILY, type SetupStage } from '#engine/index.js';
 import { t } from '#platform/index.js';
-import { DECISION_CARRIED_MS } from '#surfaces/core/terminal-window/index.js';
+import { DECISION_REPEAT_MS } from '#surfaces/core/terminal-window/index.js';
 import { personEnv, unsetRunnerMarkers } from '../support/person-env.js';
 import { until, settle } from '../support/workline-harness.js';
 // M1: in-process person journeys: the runner's own markers are not this person's.
@@ -12,7 +12,7 @@ beforeEach(unsetRunnerMarkers); afterEach(() => { vi.unstubAllEnvs(); });
 async function waitForCard(frame: () => string, text: string) {
   const { default: presentation } = await import('../../../src/surfaces/core/terminal-onboarding/internal/presentation.json', { with: { type: 'json' } });
   await until(() => frame().includes(text), text);
-  await settle(Math.max(presentation.cardInputGuardMs, DECISION_CARRIED_MS) + 30); // also a separate press after the previous card's Enter
+  await settle(Math.max(presentation.cardInputGuardMs, DECISION_REPEAT_MS) + 30); // also a separate press after the previous card's Enter
 }
 it('requires the edited onboarding text to earn its own drawn frame before submission', async () => {
   const { askOnboardingQuestion } = await import('../../../src/surfaces/core/terminal-onboarding/internal/question.js');
@@ -814,5 +814,5 @@ it('Enter on a choice before the end of a long card shows the rest and answers n
   // The same held Enter reaches the next card: its delayed first repeat and the fast ones after it answer nothing there.
   const following = askOnboardingQuestion({ title: 'Next', body: ['short.'], choices: [{ id: 'go', label: 'Go' }], step: 1, total: 1 }, { locale: 'en', stdin, stdout, env: { TERM: 'xterm' }, agentEnvironment: [] }).then(value => { answers.push(value.id); });
   await settle(560); for (let i = 0; i < 20; i++) { stdin.write('\r'); await settle(30); }
-  expect(answers).toEqual(['apply']); await settle(DECISION_CARRIED_MS + 60); stdin.write('\r'); await following; expect(answers).toEqual(['apply', 'go']);
+  expect(answers).toEqual(['apply']); await settle(DECISION_REPEAT_MS + 60); stdin.write('\r'); await following; expect(answers).toEqual(['apply', 'go']);
 });

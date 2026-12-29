@@ -3,9 +3,10 @@
   "armMs": 300,
   "drawnNote": "How long the line that enables Yes must have stayed on screen, unchanged, before an approval counts. A key sent sooner was pressed before the person could see that line.",
   "drawnMs": 150,
-  "repeatNote": "A held (auto-repeating) key never answers a card: the same key answers only after quiet, or after any other key. repeatMs: a yes key that counted on the open question. carriedMs: a key pressed before the question opened (in a list, the input or another card); it stays carried while it repeats. Longer than the longest usual delay before a held key repeats (1 s).",
+  "repeatNote": "A held (auto-repeating) key never answers a card: the same key answers only after quiet, or after any other key. repeatMs: a yes key that counted on the open question. carriedMs: a key pressed before the question opened (in a list, the input or another card); watch through the first repeat delay (up to 1 s). Settle a matching key only after singlePressMs without a following repeat.",
   "repeatMs": 700,
   "carriedMs": 1200,
+  "singlePressMs": 220,
   "escapeNote": "How long a plain question waits for the rest of an escape sequence begun before it; after this quiet time an Esc was pressed alone. The same as the default of Node readline (escapeCodeTimeout).",
   "escapeMs": 500
 }

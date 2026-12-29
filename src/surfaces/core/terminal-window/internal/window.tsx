@@ -80,7 +80,7 @@ export function useDrawnDecision({ content, selection, subject, revision, size, 
   const currentProof = () => drawn.current?.proof === proof && drawn.current.frame === drawing?.frame() && performance.now() - drawn.current.since >= drawnMs
     && stdout.columns === size.columns && stdout.rows === size.rows ? proof : null;
   const report = () => { drawn.current = { proof, shown, frame: drawing?.frame(), since: drawn.current?.shown === shown ? drawn.current.since : performance.now() }; };
-  return { currentProof, report };
+  return { currentProof, report, proof };
 }
 
 /** Breaks spans at `width` cells, keeping every character (whitespace included) in order. A row ends after a word where it can, and only
@@ -336,7 +336,7 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
   const crampedText = typeof cramped !== 'string' || enoughRows === terminalRows ? null : fillTemplate(cramped, { total: rows.length, rows: enoughRows });
   const [offset, setOffset] = useState(0);
   // An approving key pressed before the end was shown: it brought the next page into view and answered nothing.
-  const [revealed, setRevealed] = useState(false), [quick, setQuick] = useState(false), repeats = useRepeatGuard(focused && guarded && !queue.hidden ? `question:${inputRevision}` : null);
+  const [revealed, setRevealed] = useState(false), [quick, setQuick] = useState(false);
   useEffect(() => { setOffset(0); setRevealed(false); setQuick(false); }, [inputRevision]);
   // Follow the choice and its refusal on change. Manual paging can still move away and disables consent.
   useEffect(() => {
@@ -356,8 +356,9 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
   const asked = revealed && !unread && protectedInput && answers !== null;
   const lock = unread || tooShort ? armLabels.locked ?? '' : null, shownWords = decisionStart === undefined ? armLabels.revealed : armLabels.choice;
   const content = protectedInput ? JSON.stringify([plainText(title), notice, copyOptions, rows.map((row, index) => body[rowLines[index]!.line]?.countdownUntil ?? plainText(row))]) : '';
-  const { currentProof, report } = useDrawnDecision({ content, selection, subject: consent?.subject, revision: inputRevision,
+  const { currentProof, report, proof } = useDrawnDecision({ content, selection, subject: consent?.subject, revision: inputRevision,
     size, first, visible, start: decisionStart, end: decisionEnd, hidden: queue.hidden || resize, focused, armed: arming.shown });
+  const repeats = useRepeatGuard(focused && guarded && !queue.hidden ? `question:${inputRevision}` : null, proof);
   const lastRequired = (decisionStart === undefined ? rows.length : decisionEnd) - 1;
   const mark = protectedInput && !resize && (decisionStart === undefined ? atEnd : decisionVisible) ? report : undefined;
   const snapshot = { unread, unreadable: tooShort || resize, answers, decisionStart, total: rows.length, first, visible, atEnd, decisionVisible, currentProof, resize, protectedInput, nonCommit, onInput, onClose, onPaste, inputRevision, burstText, title, body, copy, copyOptions };
@@ -460,7 +461,13 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
       }
     }
     if (!read.owned || !acceptsInput() || !arming.armed()) { ignoredText(true); arming.touch(); return; }
-    if (read.events.length === 1) { const [input, key] = read.events[0]!; deliver(input, key, read.proof, read.repeated); return; }
+    if (read.events.length === 1) {
+      const [input, key] = read.events[0]!;
+      if (!read.repeated && read.proof && approving(input, key) && repeats.defer(() => {
+        if (acceptsInput() && arming.armed() && read.proof === latest.current.currentProof() && approving(input, key)) deliver(input, key, read.proof);
+      })) return;
+      deliver(input, key, read.proof, read.repeated); return;
+    }
     // A read of navigation keys only (held PgDn, a coalesced run of arrows) moves the view or the highlight and never decides: delivered.
     if (read.events.every(([, key]) => navigationKey(key))) { for (const [input, key] of read.events) deliver(input, key); return; }
     // Several events in one read: only an owner taking plain text right now gets them (as text), and the first one it does not take ends
@@ -493,6 +500,7 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
   // A paste consumer stays active while a decision holds the keyboard, so a paste begun in the input and finished here is still a paste
   // (Ink would otherwise deliver it as ordinary keys); pasted text never decides and restarts the arming wait.
   usePaste(text => {
+    repeats.cancel();
     if (queuedList && !acceptsListInput()) return;
     if (!acceptsInput()) return;
     // An entry window takes a paste only while it holds the keyboard (owner F2-18, Astra 3052 R1); a decision card never decides on one.

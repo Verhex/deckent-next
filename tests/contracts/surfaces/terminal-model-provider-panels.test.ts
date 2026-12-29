@@ -135,7 +135,7 @@ describe('/model window', () => {
       expect(view.frame()).toContain('This project names its own model (team-model); it wins over your default here.');
       expect(view.frame()).toContain("Remove the project's model (your default applies)"); expect(view.frame()).toContain("Make the project's model this one too");
       expect(asked).toEqual([]); await armed(view.frame, CONFIRM_KEYS);
-      await view.press(keys, 80);
+      await view.press(keys); await until(() => calls.closed === 1, 'project model answer');
       expect(asked).toEqual(expected ? [expected] : []);
       expect(calls.closed).toBe(1);
       // One summary line for the answer (after the pin's own), and the approval card when the write is held.
@@ -594,7 +594,8 @@ describe('stage 1 budget window (/model and /provider)', () => {
     await screen.press(`${DOWN}${ENTER}`);
     expect(screen.frame()).toContain("Set this scope's shared budget to 25 USD?");
     expect(budget.applied).toEqual([]);
-    await armed(screen.frame, CONFIRM_KEYS); await screen.press(ENTER, 80);
+    await armed(screen.frame, CONFIRM_KEYS); await screen.press(ENTER);
+    await until(() => calls.closed === 1, 'budget confirmed');
     expect(budget.applied).toEqual([{ action: 'create', usd: 25, unfreeze: false }]);
     expect(calls.notices).toEqual([{ level: 'info', text: 'Budget set: 25 USD' }]); expect(calls.closed).toBe(1); expect(pins).toEqual([]);
   });
@@ -621,7 +622,8 @@ describe('stage 1 budget window (/model and /provider)', () => {
     expect(screen.frame()).toContain('7'); expect(screen.frame()).not.toContain('99');
     await screen.press(ENTER);
     expect(screen.frame()).toContain("Set this scope's shared budget to 7 USD?");
-    expect(budget.applied).toEqual([]); await armed(screen.frame, CONFIRM_KEYS); await screen.press(ENTER, 80);
+    expect(budget.applied).toEqual([]); await armed(screen.frame, CONFIRM_KEYS); await screen.press(ENTER);
+    await until(() => calls.closed === 1, 'budget confirmed');
     expect(budget.applied).toEqual([{ action: 'create', usd: 7, unfreeze: false }]); expect(calls.closed).toBe(1);
   });
 
@@ -657,7 +659,8 @@ describe('CACHE-SLICE1: the governed cache migration row and the model-switch qu
       const screen = mount(element, 140, 40); await settle(80);
       expect(screen.frame()).toContain('Güncel protokole geç');
       await screen.press(ENTER); expect(screen.frame()).toContain('API anahtarı korunur'); expect(applied).toEqual([]);
-      await armed(screen.frame, CONFIRM_KEYS_TR); await screen.press(confirm ? ENTER : ESC, 80);
+      await armed(screen.frame, CONFIRM_KEYS_TR); await screen.press(confirm ? ENTER : ESC);
+      if (confirm) await until(() => calls.approvals.length > 0, 'protocol approval');
       expect(applied).toEqual(confirm ? [1] : []); expect(calls.approvals).toEqual(confirm ? ['protocol-approval'] : []); expect(pins).toEqual([]);
     }
   });
@@ -699,7 +702,8 @@ describe('CACHE-SLICE1: the governed cache migration row and the model-switch qu
     const tr = mount(second.element, 140, 40); await settle(80);
     expect(tr.frame()).toContain('Önbelleği aç (5 dk)');
     await tr.press(ENTER); expect(tr.frame()).toContain('Evet, aç (5 dk)');
-    expect(held.applied).toEqual([]); await armed(tr.frame, CONFIRM_KEYS_TR); await tr.press(ENTER, 80);
+    expect(held.applied).toEqual([]); await armed(tr.frame, CONFIRM_KEYS_TR); await tr.press(ENTER);
+    await until(() => second.calls.approvals.length > 0, 'cache approval');
     expect(held.applied).toEqual([1]); expect(second.calls.approvals).toEqual(['approval-cache']);
   });
 
@@ -717,7 +721,7 @@ describe('CACHE-SLICE1: the governed cache migration row and the model-switch qu
       expect(pins).toEqual([]);
       expect(screen.frame()).toContain('New context');
       expect(screen.frame()).toContain('Continue (the whole history');
-      await armed(screen.frame, SCOPE_KEYS); await screen.press(answer, 60);
+      await armed(screen.frame, SCOPE_KEYS); await screen.press(answer); await until(() => pins.length > 0, 'large context pin');
       expect(pins).toEqual([{ model: 'fast', fresh }]);
       expect(calls.notices.map(item => item.text).join('\n')).toContain(fresh ? 'New context for fast' : 'fast continues with the whole history');
     }
@@ -727,7 +731,7 @@ describe('CACHE-SLICE1: the governed cache migration row and the model-switch qu
     expect(esc.pins).toEqual([]);
     const small = switchPort(null), quiet = panel('model', { model: small.port });
     const other = mount(quiet.element, 140, 40); await settle(80);
-    await other.press(`${DOWN}${DOWN}${ENTER}`); await armed(other.frame, SCOPE_KEYS); await other.press(ENTER, 60);
+    await other.press(`${DOWN}${DOWN}${ENTER}`); await armed(other.frame, SCOPE_KEYS); await other.press(ENTER); await until(() => small.pins.length > 0, 'small context pin');
     expect(small.pins).toEqual([{ model: 'fast', fresh: false }]);
   });
 
@@ -840,8 +844,8 @@ it('U1 confirms the named project before masked key entry and carries that conse
   expect(prepared).toBe(1); expect(requests).toEqual([]);
   expect(view.frame()).toContain('This key will be used in project ERP-DEMO.');
   expect(view.frame()).not.toContain('TRANSPARENCY-NOTE');
-  await armed(view.frame, 'y use it'); await view.press('y', 80);
-  expect(view.frame()).toContain('TRANSPARENCY-NOTE');
+  await armed(view.frame, 'y use it'); await view.press('y');
+  await until(() => view.frame().includes('TRANSPARENCY-NOTE'), 'masked key entry');
   await view.press(CANARY, 40); await view.press(ENTER, 120);
   expect(requests).toEqual([{ kind: 'anthropic-api', endpoint: null, key: CANARY, grant: true }]);
   expect(view.all()).not.toContain(CANARY); expect(calls.errors).toEqual([]);

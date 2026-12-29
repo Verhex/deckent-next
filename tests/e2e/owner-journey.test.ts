@@ -114,7 +114,7 @@ if (process.env['JOURNEY_HOSTED'] === '1' && !realm) throw new Error(`OWNER_JOUR
 
 describe.skipIf(!realm)('owner journey FINAL-CHECK-2 (synthetic-person in a disposable install)', { timeout: 300_000 }, () => {
   let root = '', project = '', global = '', bin = '', env: NodeJS.ProcessEnv = {}; const folders: string[] = []; // every project folder, stopped at the end
-  const open = (args: string[] = [], cwd = project) => { const s = openPtySession([process.execPath, cli, ...args], cwd, env); sessions.push(s); return s; };
+  const open = (args: string[] = [], cwd = project, rows = 50) => { const s = openPtySession([process.execPath, cli, ...args], cwd, { ...env, PTY_ROWS: String(rows) }); sessions.push(s); return s; };
 
   beforeAll(async () => {
     // A private parent: the product refuses a personal sign-in store under a world-writable /tmp. This checkout's ignored .pack folder.
@@ -195,9 +195,9 @@ describe.skipIf(!realm)('owner journey FINAL-CHECK-2 (synthetic-person in a disp
     // Owner step 4: the person adds a line by hand before /do (working-tree delivery starts from it).
     await writeFile(join(project, 'notes.txt'), 'first line\nperson line\n');
     const t = open(), from = t.mark();
-    // alpha.64 NF-4 (99b30f439): read the Run card's preview below the first page before answering its one approval.
+    // At 50 rows the plan fits. Wait for its warning and armed keys together, since PageDown has nothing to redraw.
     await walk('j2', t, [[/Ready/, '/do JOURNEY-A append the line "second line" to notes.txt'], [800, '\r'],
-      ['Approval needed', ''], [2500, '\u001b[6~'], ['This folder has uncommitted changes', ''], [800, 'y'], ['Work started (Run', ''], [1500, CTRL_O], [800, ESC], ['awaiting delivery', ''], [2000, '/deliver'], [1500, '\r'],
+      [/Approval needed.*This folder has uncommitted changes.*Enter confirm/u, ''], [800, 'y'], ['Work started (Run', ''], [1500, CTRL_O], [800, ESC], ['awaiting delivery', ''], [2000, '/deliver'], [1500, '\r'],
       ['y check, prepare and deliver', ''], [2500, 'y'], ['Written into your files (no commit)', ''], [1500, '\r'], [1500, '/tasks'], [1500, '\r'], ['Background work', ''],
       // The delivery result pane is read-only behind the composer and steps aside for a typed /tasks, so the /tasks window has the keys; no Ctrl+O first.
       [2500, DOWN], [800, 'x'], [/already finished|nothing to cancel/u, ''], [1500, ESC], [1500, '/exit\r']]);
@@ -223,7 +223,8 @@ describe.skipIf(!realm)('owner journey FINAL-CHECK-2 (synthetic-person in a disp
     expect(await readFile(join(project, 'notes.txt'), 'utf8')).toBe('first line\nperson line\n');
     // Conflict while the worker RUNS (it holds 10 s before writing): the person edits the file then. The delivery writes nothing and r prepares
     // the same /do again.
-    const c = open(), cFrom = c.mark();
+    // Keep the unread-preview check on a short terminal where the decision takes two pages.
+    const c = open([], project, 28), cFrom = c.mark();
     await walk('j2-conflict', c, [[/Ready/, '/do JOURNEY-C append the line "third line" to notes.txt'], [800, '\r'],
       ['Approval needed', ''], [2500, 'y'], [/This folder has uncommitted changes.*Nothing was approved: press Yes again/su, '']]); // the first y only shows the rest
     expect(c.flat(cFrom)).not.toContain('Work started (Run');
@@ -267,9 +268,9 @@ describe.skipIf(!realm)('owner journey FINAL-CHECK-2 (synthetic-person in a disp
     // chats with a Codex model and with a Claude model; both answer without a reconcile or a refusal (F2-15, F2-17). Rows are chosen by filter
     // (/provider starts on the connected provider, here Codex, so Claude is not the row the cursor starts on).
     const gChat = await walk('j5-chat', t, [[1500, '/provider'], [1500, '\r'], ['Sign in with Claude ›', ''], [1000, 'claude'], [1000, '\r'], ['Connect (no key', ''], [1500, DOWN], [800, '\r'],
-      ['Connected: Sign in with Claude', ''], [1500, '\r'], [1500, ESC], [2000, '/model'], [1500, '\r'], ['codex-cli-subscription ›', ''], [1000, 'codex'], [1000, '\r'],
+      ['Connected: Sign in with Claude', ''], [1500, '\r'], [1500, ESC], [2000, '/model'], [1500, '\r'], ['Sign in with ChatGPT (Codex CLI) ›', ''], [1000, 'codex'], [1000, '\r'],
       ['GPT-6-Sol', ''], [1000, '6-sol'], [1500, '\r'], ['Use as Brain model (this project)', ''], [800, '\r'], ['make it my default', ''], [800, '\r'], [2500, 'JOURNEY-G-CODEX hello'], [600, '\r'],
-      ['answered g-codex.', ''], [2000, '/model'], [1500, '\r'], ['codex-cli-subscription ›', ''], [1000, 'claude'], [1000, '\r'], ['Claude Sonnet 5.5', ''], [1000, 'sonnet'], [1500, '\r'],
+      ['answered g-codex.', ''], [2000, '/model'], [1500, '\r'], ['Sign in with ChatGPT (Codex CLI) ›', ''], [1000, 'claude'], [1000, '\r'], ['Claude Sonnet 5.5', ''], [1000, 'sonnet'], [1500, '\r'],
       ['Use as Brain model (this project)', ''], [800, '\r'], ['make it my default', ''], [800, '\r'], [2500, 'JOURNEY-G-CLAUDE hello'], [600, '\r'], ['answered g-claude.', ''],
       [1500, '/exit\r']]).then(() => null, (error: Error) => error.message.slice(0, 2000));
     await t.close();
@@ -292,7 +293,7 @@ describe.skipIf(!realm)('owner journey FINAL-CHECK-2 (synthetic-person in a disp
     for (const profile of leased) expect(profile).toMatchObject({ schemaVersion: 3, scopeId: attachment.scopeId, useLeaseId: expect.any(String) });
     await walk('j5-attach-chat', a, [[1500, 'JOURNEY-H-CLAUDE hello'], [600, '\r'], ['answered h-claude.', ''], [2000, '/provider'], [1500, '\r'], ['Sign in with ChatGPT', ''], [1000, 'chatgpt'],
       [1000, '\r'], ['Connect (no key', ''], [1500, DOWN], [800, '\r'], [/Connected: Sign in with ChatGPT/u, ''], [1500, '\r'], [1500, ESC], [2000, '/model'], [1500, '\r'],
-      ['codex-cli-subscription ›', ''], [1000, 'codex'], [1000, '\r'], ['GPT-6-Sol', ''], [1000, '6-sol'], [1500, '\r'], ['Use as Brain model (this project)', ''], [800, '\r'],
+      ['Sign in with ChatGPT (Codex CLI) ›', ''], [1000, 'codex'], [1000, '\r'], ['GPT-6-Sol', ''], [1000, '6-sol'], [1500, '\r'], ['Use as Brain model (this project)', ''], [800, '\r'],
       ['make it my default', ''], [800, '\r'], [2500, 'JOURNEY-H-CODEX hello'], [600, '\r'], ['answered h-codex.', ''], [1500, '/exit\r']]);
     await a.closed;
     expect(a.flat(aFrom)).not.toMatch(denied);

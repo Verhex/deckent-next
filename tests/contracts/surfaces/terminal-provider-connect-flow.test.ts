@@ -6,7 +6,7 @@ import { ErrorRegistry, snapshotKnownSecrets, t } from '#platform/index.js';
 import { type ModelPanelPort } from '#surfaces/core/terminal-panels/index.js';
 import { providerPanelPort, type ProviderWindowPort } from '#surfaces/core/terminal-provider/index.js';
 import { HumanTextContext } from '#surfaces/core/terminal-render-ink/index.js';
-import { DECISION_ARM_DEFAULT, DECISION_CARRIED_MS, FullscreenWorkline, QuickEscapeContext, WindowStackProvider } from '#surfaces/core/terminal-window/index.js';
+import { DECISION_ARM_DEFAULT, DECISION_REPEAT_MS, FullscreenWorkline, QuickEscapeContext, WindowStackProvider } from '#surfaces/core/terminal-window/index.js';
 import { terminalPanelLabels } from '#surfaces/core/work-labels/index.js';
 import { until } from '../support/workline-harness.js';
 import { settle, ESC, enterWhenStill, armed, mount, panel, ref, MODELS, modelPort, KINDS, providerPort, inspectDelegationPermission, DOWN, ENTER } from '../support/provider-panel-harness.js';
@@ -29,7 +29,7 @@ describe('connecting a provider without dead ends', () => {
     // The key's own consent goes back the same way.
     await view.press(ENTER, 60); await armed(view.frame, 'y use it'); await view.press('y', 80);
     await armed(view.frame, 'n without key'); await view.press('y', 80);
-    expect(view.frame()).toContain('CONSENT');
+    await until(() => view.frame().includes('CONSENT'), 'key consent');
     await armed(view.frame, 'y use it'); await view.press(ENTER, 80);
     expect(view.frame()).toContain(typed); expect(requests).toEqual([]);
   }, 90_000);
@@ -123,7 +123,7 @@ describe('connecting a provider without dead ends', () => {
     await until(() => view.frame().includes(use), 'the use-now choice'); // the inactive model is never the one offered
     // What using it costs is in view at once; the record of what was written stays below it and holds nothing back.
     expect(view.frame()).toContain('CONNECTED'); expect(view.frame()).toContain('SPENDING-RULE'); expect(models.pins).toEqual([]);
-    await settle(DECISION_CARRIED_MS + 60); // a person's own press, after the one that connected
+    await settle(DECISION_REPEAT_MS + 60); // a person's own press, after the one that connected
     await view.press(ENTER, 80);
     await until(() => calls.closed === 1, 'the window closes');
     expect(prepared).toEqual(['fast']); expect(models.pins).toEqual(['fast']);
@@ -139,7 +139,7 @@ describe('connecting a provider without dead ends', () => {
     await view.press(`${DOWN}${DOWN}${DOWN}${ENTER}`, 60); await view.press(`${DOWN}${ENTER}`, 60); await view.press(ENTER, 60);
     await until(() => view.frame().includes(use), 'the use-now choice instead of a request for a taller window');
     await view.press(ENTER, 80); expect(models.pins).toEqual([]);
-    for (let page = 0; page < 20 && calls.closed === 0; page++) await view.press(ENTER, DECISION_CARRIED_MS + 60); // separate presses, not a held key
+    for (let page = 0; page < 20 && calls.closed === 0; page++) await view.press(ENTER, DECISION_REPEAT_MS + 60); // separate presses, not a held key
     expect(view.all()).toContain('LAST-WARNING'); expect(models.pins).toEqual(['fast']);
   }, 60_000);
 
@@ -167,7 +167,7 @@ describe('connecting a provider without dead ends', () => {
     await settle(delay);
     for (let held = 0; held < 30; held++) await view.raw(ENTER, 30);
     expect(view.frame()).toContain(use); expect(models.pins).toEqual([]); expect(calls.closed).toBe(0);
-    await settle(DECISION_CARRIED_MS + 100); await view.press(ENTER, 80);
+    await settle(DECISION_REPEAT_MS + 100); await view.press(ENTER, 80);
     await until(() => calls.closed === 1, 'one press uses the model'); expect(models.pins).toEqual(['fast']);
   }, 60_000);
 
@@ -188,7 +188,7 @@ describe('connecting a provider without dead ends', () => {
     await settle(60); await first.view.press(ESC, 80); expect(first.view.frame()).toContain('CONNECTED');
     looking.resolve(MODELS); await settle(80); expect(first.view.frame()).not.toContain(first.use);
     const preparing = Promise.withResolvers<void>(), second = await offered({ model: { prepare: () => preparing.promise } });
-    await until(() => second.view.frame().includes(second.use), 'the choice'); await settle(DECISION_CARRIED_MS + 100); await second.view.press(ENTER, 80); await second.view.press(ESC, 80);
+    await until(() => second.view.frame().includes(second.use), 'the choice'); await settle(DECISION_REPEAT_MS + 100); await second.view.press(ENTER, 80); await second.view.press(ESC, 80);
     expect(second.calls.closed).toBe(1); preparing.resolve(); await settle(80);
     expect(second.models.pins).toEqual([]); expect(second.calls.notices.map(row => row.text)).toEqual(['PARTLY-CONNECTED']);
   }, 60_000);

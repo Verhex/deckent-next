@@ -63,7 +63,7 @@ export function mouseFilteredInput(real: NodeJS.ReadStream): Readonly<{ input: N
     carry = read.carry;
     const focused = takeFocusReports(read.text);
     if (focused.text) out.write(focused.text);
-    for (const event of focused.events) tracker.report(event);
+    for (const event of focused.events) { tracker.report(event); if (event === 'out') out.emit('blur'); }
     for (const step of read.wheel) for (const listener of listeners) listener(step);
     for (const event of read.pointer) for (const listener of pointers) listener(event);
   };
