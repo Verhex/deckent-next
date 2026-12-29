@@ -1129,10 +1129,11 @@ async function chatCut(sameTurn: boolean, cut: Cut, fault: string) {
   const success = cut === 'normal' || cut === 'undelivered' || cut === 'unverified' || interrupted;
   const interrupt = () => controller.abort(fault);
   const verify = f.authority.verifyReplay, custody = f.store.loadRunWorkspaceCustody;
+  const params = cut === 'parked' ? { phase: 'waiting-docker' } : { rule: 'TASK_KIND_NOT_REGISTERED', kinds: 'order', registered: 'purchase' };
   let committed = false, injected = false;
   function fail(): never {
     injected = true;
-    throw fault === 'Error' ? new Error('lost response') : ErrorRegistry.createError(fault);
+    throw fault === 'Error' ? new Error('lost response') : ErrorRegistry.createError(fault, { params });
   }
   async function plan() {
     if (cut === 'missing' || cut === 'unplanned') fail();
@@ -1175,7 +1176,7 @@ async function chatCut(sameTurn: boolean, cut: Cut, fault: string) {
     const claim = { scopeId: 's', turnId: 'a', principalKey: 'owner', requestDigest: 'a'.repeat(64), claimedAtMs: 1 };
     let closing = false;
     const done: string[] = [];
-    const input = { claim, messages: [{ role: 'user' as const, content: 'Order' }], tools, signal,
+    const input = { claim, messages: [{ role: 'user' as const, content: 'Order' }], tools, signal, ...(before && { language: 'tr' as const }),
       nativeSession: { schemaVersion: 1 as const, turnId: 'a', generation: 1, tools, approvalTtlMs: 1000 },
       ...(cut !== 'unverified' && { drained: async () => cut !== 'undelivered' }),
       emit(event: AgentTurnEvent) {
@@ -1230,8 +1231,8 @@ async function chatCut(sameTurn: boolean, cut: Cut, fault: string) {
     }
     expect(chat.workCommand(), label).toEqual(refused ? null : { commandId: job.commandId, uncertain: unknown, ...(!unknown && { recovered: true }) });
     if (before) {
-      const reason = ErrorRegistry.createError(cut === 'parked' ? 'WORKER_SETUP_PENDING' : fault, { locale: 'tr', ...(cut === 'parked' && { params: { phase: 'waiting-docker' } }) }).message;
-      expect(messages.join(' '), label).toContain(reason);
+      const reason = ErrorRegistry.createError(cut === 'parked' ? 'WORKER_SETUP_PENDING' : fault, { locale: 'tr', params }).message;
+      expect(sameTurn ? result.note : messages.join(' '), label).toContain(reason);
       expect(messages.join(' ') + result.note, label).not.toMatch(/bilinmiyor|kontrol edin\. Komut/u);
     }
     if (!refused) {
@@ -1257,6 +1258,7 @@ it('generated chat cuts clear only proven refusals, including a denial before pr
 it('a refusal before admission gives its reason and leaves no previous job; a lost admission reply still warns', async () => {
   await chatCut(false, 'unplanned', 'RUN_ADMISSION_NOT_CONFIGURED');
   await chatCut(false, 'unplanned', 'RUN_PROPOSAL_BUDGET_MISSING');
+  await chatCut(true, 'unplanned', 'BRAIN_GRAPH_INVALID');
   await chatCut(false, 'parked', 'none');
   await chatCut(false, 'missing', 'RUN_PROPOSAL_OUTCOME_UNKNOWN');
 });

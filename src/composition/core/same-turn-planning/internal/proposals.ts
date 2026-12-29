@@ -71,7 +71,10 @@ export function createAgentProposals(input: { readonly projectRoot: string; read
     return message;
   };
   const showWorkFailure = (text: string, cause: 'notice' | 'notStarted' = 'notice') => {
-    const message = workCommand ? workTurnNote(cause, workCommand.commandId, input.locale, workCommand.uncertain) : text;
+    // This proposal is already proven refused: its reason stays, and an earlier job of the turn is named apart from it.
+    const message = !workCommand ? text : cause === 'notice' && !workCommand.uncertain
+      ? `${text}\n${t('agent.work.earlier', { command: workCommand.commandId }, input.locale)}`
+      : workTurnNote(cause, workCommand.commandId, input.locale, workCommand.uncertain);
     input.emit({ kind: 'text', text: message });
     return message;
   };
@@ -229,8 +232,9 @@ export function createAgentProposals(input: { readonly projectRoot: string; read
   async function finishSameTurn(parentSignal: AbortSignal) {
     try { const said = await completeSameTurn(parentSignal); sameTurnIntent = null; return said; }
     catch (error) {
-      const callId = input.sameTurn?.callId;
-      if (callId && await refused(workCommandId(callId))) throw error;
+      const callId = input.sameTurn?.callId, reason = codeOf(error);
+      // The generic same-turn refusal does not say whether the proposal was sent.
+      if (callId && await refused(workCommandId(callId), reason === 'BRAIN_SAME_TURN_REFUSED' ? undefined : { reason })) throw error;
       if (declinedIntent) { sameTurnIntent = null; return t('brain.sameTurn.declined', {}, input.locale); }
       throw error;
     }
