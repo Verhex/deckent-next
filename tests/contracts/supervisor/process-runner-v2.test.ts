@@ -86,6 +86,11 @@ describe.skipIf(process.platform !== 'linux')('process runner v2 (S3-2): stdin, 
     expect(processCommandSchema.safeParse({ ...base, schemaVersion: 2, stdinBase64: 'not base64!' }).success).toBe(false);
     expect(processCommandSchema.safeParse({ ...base, schemaVersion: 2, stdinBase64: '', interruptGraceMs: 1, maxLineBytes: 1, stderrBytes: 1 }).success).toBe(true);
   });
+  it('a late launch refusal after preparation never spawns a process', async () => {
+    const spawned = vi.fn(), beforeSpawn = async () => { throw new Error('held'); };
+    await expect(runNodeProcess(await v2('process.exit(0)'), undefined, Object.assign(() => undefined, { beforeSpawn, spawned }))).rejects.toThrow('held');
+    expect(spawned).not.toHaveBeenCalled();
+  });
   it('delivers bounded stdin bytes and complete lines in order, the last unterminated line at close', async () => {
     const lines: string[] = [];
     const input = await v2('let s="";process.stdin.on("data",c=>s+=c);process.stdin.on("end",()=>process.stdout.write("a\\n"+s.toUpperCase()+"\\nlast"))',

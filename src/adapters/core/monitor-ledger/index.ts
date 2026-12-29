@@ -33,6 +33,7 @@ export async function stampMonitorInstall(config: import('#platform/index.js').R
   return stamp(config, options);
 }
 
+export { readMonitorStatus } from './internal/install.js';
 export { readMonitorRunResults } from './internal/run-brief.js';
 export { listSurfaceRunIds, followLedgerSurface } from './internal/surface-follow.js';
 export { readMonitorWorkerContent } from './internal/worker-content.js';

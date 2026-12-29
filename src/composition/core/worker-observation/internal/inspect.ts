@@ -11,7 +11,7 @@ import { inspectConfiguredResources } from '#composition/core/resource-observati
 export const inspectWorkerLoginWaits = workerLoginWaits;
 const denied = (error: unknown) => isAuthorizationRefusal(queryFailure(error).code, { include: PERSON_AUTHORIZATION_REFUSALS });
 /** MON-CPU-FIX `walk` (the live monitor): `recall` keeps ledger/policy-derived reads of an unchanged source generation; one context and reader page a source up to `entries`. */
-export async function inspectConfiguredWorkers(root: string, input: WorkerObservationQuery, options: ConfigLoadOptions = {}, walk?: { readonly recall: MonitorRecall; readonly entries: number; readonly activeOnly?: boolean; readonly connected?: () => boolean; readonly current?: Awaited<ReturnType<typeof loadConfiguredScopeContext>> }): Promise<WorkerObservationReport> {
+export async function inspectConfiguredWorkers(root: string, input: WorkerObservationQuery, options: ConfigLoadOptions = {}, walk?: { readonly recall: MonitorRecall; readonly entries: number; readonly activeOnly?: boolean; readonly attemptIds?: readonly string[]; readonly connected?: () => boolean; readonly current?: Awaited<ReturnType<typeof loadConfiguredScopeContext>> }): Promise<WorkerObservationReport> {
   try {
     const query = workerObservationQuerySchema.parse(input), recall = walk?.recall ?? readThrough, clock = new SystemTrustedClock();
     const context = (path: string) => walk?.current && resolve(path) === resolve(root) ? walk.current : recall(`context\0${query.scopeId}\0${resolve(path)}`, () => loadConfiguredScopeContext(path, query.scopeId, options, 'read')), c = await context(root);
@@ -30,12 +30,13 @@ export async function inspectConfiguredWorkers(root: string, input: WorkerObserv
           sources.push({ ...source, status: 'available', ...page }); remaining -= page.workers.length; continue;
         }
         // Ledger part (recalled while the generation holds): inventory pages, read-output decisions and dispatch records. A failed record read is not kept.
-        const ledger = await recall(JSON.stringify(['workers', source.id, query, remaining, walk?.activeOnly ?? false]), async () => {
+        const ledger = await recall(JSON.stringify(['workers', source.id, query, remaining, walk?.activeOnly ?? false, walk?.attemptIds]), async () => {
           // H34 S3: the target resolved the scope for its own company; this request's company must be that company.
           const target = await context(source.path); assertRequestCompany(target.config.company.id, c.config.company.id);
           const reader = await openSqliteInventoryReader(await inspectProductFile(target.layout, 'ledger', ['-wal', '-shm', '-journal']), { busyTimeoutMs: target.config.storage.sqlite.busyTimeoutMs });
           try {
-            const inventory = new DispatchInventoryApplication(reader, verifiedPrincipal(target.principal), new DispatchInventoryPolicyAuthorization({ async load() { return target.document; } }), target.config.inspection.maxPageSize);
+            const selection = walk?.attemptIds && { attemptIds: walk.attemptIds, window: walk.entries };
+            const inventory = new DispatchInventoryApplication({ listDispatches: query => reader.listDispatches(query, selection) }, verifiedPrincipal(target.principal), new DispatchInventoryPolicyAuthorization({ async load() { return target.document; } }), target.config.inspection.maxPageSize);
             const entries: DispatchInventoryEntry[] = [], authorization = contextDispatchAuthorization(target, target.document); let after = query.after, failed = false;
             do {
               if (walk?.connected && after) await yieldRead();

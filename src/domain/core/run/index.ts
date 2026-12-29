@@ -5,7 +5,7 @@ export { parkWorkerApproval, nextWorkerApproval, updateWorkerApproval } from './
 export { type WorkerApprovalWait, runIdentitySchema, runSnapshotSchema, runStateSchema, RunError, STALL_CAUSES, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ RUN_HOLD_SOURCES, safetyHoldSourceSchema, checkedRun, loadedRunSchema, parseRun, safeParseRun,
   RUN_LIVE_PHASES, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ RUN_BOUND_PHASES, RUN_OPEN_PHASES, RUN_PARKS, hasLiveWork } from './internal/contract.js';
 export type { RunHoldSource, SafetyHoldSource } from './internal/contract.js';
-export { readRunHold } from './internal/hold.js';
+export { isLiveOperatorHold, readRunHold } from './internal/hold.js';
 export type { /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ RunHold } from './internal/hold.js';
 export { recoverStalledTask } from './internal/stall.js';
 export { continueLostTask, lostContinuationRefusal, taskAttemptCeilingReached } from './internal/lost.js';

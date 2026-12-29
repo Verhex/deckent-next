@@ -239,6 +239,7 @@ async function runLocked(entry: HeadlessEntry, isolation: HeadlessIsolation, spa
     if (!command) refuse('HEADLESS_PREFLIGHT_FAILED', { check: 'realm-command-unverified' });
     const evidence = await runNodeProcess({ schemaVersion: 2, requestId: randomUUID(), executable: command.executable, args: [...command.args], cwd: spawn.runDir, env: spawn.env,
       ...bounds }, signal, onLine, file.fd, ...(spawn.measurement ? [spawn.measurement] as const : [])).catch((error: unknown) => {
+      if (isCodedError(error, 'SUPERVISOR_CANCELLED') || isCodedError(error, 'DISPATCH_FENCED')) throw error;
       if (isCodedError(error, 'PROCESS_RUNNER_INVALID'))
         refuse('HEADLESS_PREFLIGHT_FAILED', { check: 'realm-process-request' });
       if (isCodedError(error, 'PROCESS_RUNNER_RESPONSE_INVALID'))

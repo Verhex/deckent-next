@@ -1,3 +1,4 @@
+import { RunError } from '#domain/index.js';
 import { bindWorkerRestart } from './restart.js';
 import { prepareConfiguredEvaluationPatch } from '#composition/core/workspace-patch/index.js';
 import { inspectProductDirectory, type ConfigLoadOptions, type ProductLayout } from '#platform/index.js';
@@ -41,7 +42,7 @@ export async function evaluateConfiguredTask(projectRoot: string, input: TaskEva
       if (terminal?.workerApprovalExpiry)
         bindWorkerRestart(store, context, await openLocalIntegrityAuthority(layout, config.approvals.keyFile));
       // One retained dispatch-output receipt is the supported producer contract, not a configurable task limit.
-      const application = new TaskEvaluationApplication(store, verifier, authorization, createInstalledTerminalEvaluator(store), artifacts, { maxEvidenceItems: 1, maxTotalBytes: config.artifacts.maxBytes }, { now: Date.now, timeoutMs: config.runRuntime.parking.timeoutMs, exitEvidenceDeadline }, undefined, async identity => { await prepareConfiguredEvaluationPatch(projectRoot, identity, options, firstUse); }, config.runRuntime.quotaRecovery,
+      const application = new TaskEvaluationApplication(store, verifier, authorization, createInstalledTerminalEvaluator(store), artifacts, { maxEvidenceItems: 1, maxTotalBytes: config.artifacts.maxBytes }, { now: Date.now, timeoutMs: config.runRuntime.parking.timeoutMs, automatic: mode === 'progression', exitEvidenceDeadline }, undefined, async identity => { await prepareConfiguredEvaluationPatch(projectRoot, identity, options, firstUse); }, config.runRuntime.quotaRecovery,
         { backoffMs: config.runRuntime.stallRecovery.backoffMs, effects: classifyDockerTaskEffects });
       const receipt = await application.execute(command);
       if (exitEvidenceDeadline !== undefined) return 'recorded';
@@ -58,5 +59,8 @@ export async function evaluateConfiguredTask(projectRoot: string, input: TaskEva
       const run = await observeConfiguredRunResults(config, options.env, evaluation.run, principal, policy, receipt.snapshot);
       return Object.freeze({ schemaVersion: 1 as const, layout, evaluation: Object.freeze({ ...evaluation, run }) });
     } finally { store.close(); }
-  } catch (error) { throw queryFailure(error); }
+  } catch (error) {
+    if (mode === 'progression' && error instanceof RunError && error.code === 'RUN_PARKED') return 'waiting';
+    throw queryFailure(error);
+  }
 }

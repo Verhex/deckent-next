@@ -1,6 +1,6 @@
 import { decodeLedgerRunSnapshot, quotaHeldTasks } from '#adapters/core/sqlite-ledger/index.js';
 import type { DatabaseSync } from 'node:sqlite';
-import { observeRunAttempt, sameAttemptIdentity, type AttemptIdentity, type AttemptSnapshot, type RunLifecycleTiming } from '#domain/index.js';
+import { readRunHold, observeRunAttempt, sameAttemptIdentity, type AttemptIdentity, type AttemptSnapshot, type RunLifecycleTiming } from '#domain/index.js';
 import { DispatchError, RunStoreError, runExecutionPolicySchema } from '#engine/index.js';
 import { SqliteExecutionPools, settleBoundAttempt } from '#adapters/core/run-store/index.js';
 /** All methods run inside the dispatch journal's write transaction. */
@@ -18,7 +18,7 @@ export class SqliteRunDispatch {
   admit(identity: AttemptIdentity, now: number, restart?: () => void): void {
     const { run, binding, policy } = this.read(identity);
     if (run.state.kind === 'parked' && run.state.reason === 'progression-failed' && run.state.failureCode === 'NATIVE_WORKER_RESERVATION_EXPIRED') throw new DispatchError('DISPATCH_NOT_ADMITTED');
-    if (run.cancelRequested || run.progress.find(task => task.taskId === identity.taskId)?.phase !== 'active') throw new DispatchError('DISPATCH_NOT_ADMITTED');
+    if (readRunHold(run.state) || run.cancelRequested || run.progress.find(task => task.taskId === identity.taskId)?.phase !== 'active') throw new DispatchError('DISPATCH_NOT_ADMITTED');
     if (binding.restartReceipt) {
       if (!restart) throw new DispatchError('DISPATCH_NOT_ADMITTED');
       restart();

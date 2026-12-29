@@ -23,6 +23,16 @@ const code = (error: unknown) => error && typeof error === 'object' && 'code' in
 const recent = (events: readonly { readonly atMs: number | null; readonly event: WorkerEvent }[], locale: Locale): readonly MonitorEvent[] =>
   Object.freeze(events.slice(-MONITOR_RECENT_EVENTS).map(({ atMs, event }) => Object.freeze({ atMs, ...summarizeMonitorWorkerEvent(event, locale) })));
 
+const scanLimits = (config: ResolvedConfig) => ({ busyTimeoutMs: config.storage.sqlite.busyTimeoutMs, maxRuns: config.inspection.maxPageSize,
+  maxObservationAttempts: config.inspection.workers.maxEntries, maxDeliveries: config.cancellation?.maxAttempts });
+
+/* The same admitted page and output decisions as the monitor, without its installation map and worker content. */
+export async function readMonitorStatus(config: ResolvedConfig, scope: MonitorReadScope, scopeId: string, readOutput: (identity: AttemptIdentity) => Promise<boolean>) {
+  const path = await inspectProductFile(config.productLayout, 'ledger', ['-wal', '-shm', '-journal']);
+  const { reading } = scanMonitorLedger(path, { ...scanLimits(config), scope }, undefined, scopeId);
+  return authorizeMonitorDelivery(reading, readOutput);
+}
+
 /** Capture one read-only ledger transaction and its file identities. Content is deferred until readShown:
  * only exact selected identities pass through read-output, then artifact/sidecar reads outside the transaction.
  * No product files, state or policy are created or healed. */
@@ -31,7 +41,7 @@ export async function prepareMonitorInstall(config: ResolvedConfig, env: Environ
   const layout = config.productLayout, locale = resolveLocale(undefined, env, config.language);
   const ledger = await inspectProductFile(layout, 'ledger', ['-wal', '-shm', '-journal']);
   const scan = scanMonitorLedger(ledger,
-    { busyTimeoutMs: config.storage.sqlite.busyTimeoutMs, maxRuns: config.inspection.maxPageSize, maxObservationAttempts: config.inspection.workers.maxEntries, maxDeliveries: config.cancellation?.maxAttempts, ...(run ? { run } : {}), ...(scope ? { scope } : {}) }, retained);
+    { ...scanLimits(config), ...(run ? { run } : {}), ...(scope ? { scope } : {}) }, retained);
   // Reject stale/future result views before any output decision or read, including receipt observations.
   const scoped = expected ? { ...scan.reading, runs: scan.reading.runs.filter(value => value.snapshot.revision === expected.revision
     && value.snapshot.identity.layoutRevision === expected.layoutRevision) } : scan.reading;

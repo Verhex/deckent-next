@@ -42,7 +42,8 @@ export function scopeRunSummary(snapshot: MonitorSnapshot, scopeId: string, loca
     /^(scopes-denied|scopes-unavailable|ledger-version-unsupported):/u.test(note) || /^scope-(refused|failed):/u.test(note) && note.split(':').slice(2).join(':') === scopeId)))
     return [t('monitor.result.unavailable', {}, locale)];
   const runs = install.runs.filter(run => run.scopeId === scopeId);
-  if (!runs.length && install.diagnostics.some(note => note.startsWith(`run-corrupt:${scopeId}/`))) return [t('monitor.result.unavailable', {}, locale)];
+  const unreadable = install.diagnostics.filter(note => note.startsWith(`run-corrupt:${scopeId}/`)).length;
+  if (!runs.length && unreadable) return [t('monitor.result.unavailable', {}, locale)];
   const counts = new Map<string, number>();
   for (const run of runs) {
     const status = monitorDeliveryStatus(run);
@@ -50,10 +51,14 @@ export function scopeRunSummary(snapshot: MonitorSnapshot, scopeId: string, loca
     const line = [deliveryWord(status, locale), deliveryNext(status, locale, run)].filter(Boolean).join(' · ');
     counts.set(line, (counts.get(line) ?? 0) + 1);
   }
-  return [globalSummary({ installs: [{ ...install, runs }] }, locale),
-    ...Array.from(counts, ([line, count]) => count + ' ' + line)];
+  const lines = [globalSummary({ installs: [{ runs }] }, locale), ...Array.from(counts, ([line, count]) => count + ' ' + line)];
+  if (unreadable) {
+    const jobs = unreadable === 1 ? '1 ' + t('terminal.ledger.runCard', {}, locale).toLocaleLowerCase(locale) : t('cli.pool.slots', { n: unreadable }, locale);
+    lines.push(jobs + ' ' + t('terminal.info.chip.notRead', {}, locale));
+  }
+  return lines;
 }
-export function globalSummary(snapshot: Pick<MonitorSnapshot, 'installs'>, locale: Locale): string {
+export function globalSummary(snapshot: { readonly installs: readonly { readonly runs: readonly MonitorRun[] }[] }, locale: Locale): string {
   const counts: Record<HumanStateCode, number> = { queued: 0, running: 0, checking: 0, held: 0, done: 0, stopped: 0 };
   for (const install of snapshot.installs) for (const run of install.runs) counts[projectHumanState({ kind: 'run', value: run }).state]++;
   return t('monitor.global.counts', counts, locale);

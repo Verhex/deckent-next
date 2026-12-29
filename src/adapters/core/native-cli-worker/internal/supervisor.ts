@@ -182,7 +182,13 @@ class NativeCliWorkerSupervisor implements ExecutionSupervisor, SupervisorProfil
         try { if (row) this.input.onEvents!([row]); } catch { /* unconfirmed handover: WORKER_EVENTS_SEAL_FAILED at close */ }
       } } : {}),
       ...(this.resolved.maxTurns === undefined ? {} : { maxTurns: this.resolved.maxTurns }),
-      ...(this.measurement ? { measurement: this.measurement.model } : {}), onSpawn: pid => this.spawned(pid) }, combined);
+      ...(this.measurement ? { measurement: this.measurement.model } : {}), beforeSpawn: async () => {
+        // At this barrier the driver proves no child exists. A refusal must release the unused login.
+        this.started = false;
+        await guard();
+        if (!await this.input.fence()) throw new SupervisorError('SUPERVISOR_CANCELLED');
+        this.started = true;
+      }, onSpawn: pid => this.spawned(pid) }, combined);
     if (!isDeepStrictEqual(this.driver.tools.session, session)) throw new SupervisorError('SUPERVISOR_IDENTITY_CONFLICT');
     this.bridge = await createNativeToolBridge({ port: this.driver.tools, bridge: this.resolved.entry.bridge, limits: this.input.ports.bridgeLimits,
       correlationKind: nativeAgentCorrelationKind(this.resolved.entry), signal: combined,
@@ -201,7 +207,7 @@ class NativeCliWorkerSupervisor implements ExecutionSupervisor, SupervisorProfil
       if (this.seal && !isDeepStrictEqual(this.seal, ready.execution)) throw new SupervisorError('SUPERVISOR_IDENTITY_CONFLICT');
       const guard = this.guard ?? await this.setup(combined, ready.execution);
       const binding = this.resolved.nativeSubscription!;
-      // The last fence and lease check is immediately before the sole CLI spawn; the runtime receives no workspace path.
+      // The driver checks again after asynchronous realm setup, immediately before spawn.
       await guard();
       if (combined.aborted) throw new SupervisorError('SUPERVISOR_CANCELLED');
       this.started = true; this.acceptingEvents = true;

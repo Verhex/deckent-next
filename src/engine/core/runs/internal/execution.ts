@@ -1,4 +1,4 @@
-import { readWorkerModelPin, attemptIdentitySchema, attemptSnapshotSchema, parseRun, sameAttemptIdentity } from '#domain/index.js';
+import { readRunHold, readWorkerModelPin, attemptIdentitySchema, attemptSnapshotSchema, parseRun, sameAttemptIdentity } from '#domain/index.js';
 import { RunStoreError } from './store.js';
 import { assertRunExecution } from './registry.js';
 
@@ -8,7 +8,7 @@ export function selectReservedTaskProfile(runInput: unknown, attemptInput: unkno
   const run = parseRun(runInput); const attempt = attemptSnapshotSchema.parse(attemptInput);
   assertRunExecution(run.graph, run.execution);
   if (!sameAttemptIdentity(attempt.identity, identity) || !run.bindings.some(binding => sameAttemptIdentity(binding.identity, identity))
-    || run.cancelRequested || attempt.cancelRequested || attempt.lastObservation !== null
+    || readRunHold(run.state) || run.cancelRequested || attempt.cancelRequested || attempt.lastObservation !== null
     || run.progress.find(task => task.taskId === identity.taskId)?.phase !== 'active') {
     throw new RunStoreError('RUN_STORE_CONFLICT');
   }

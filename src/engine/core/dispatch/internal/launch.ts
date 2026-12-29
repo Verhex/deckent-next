@@ -1,4 +1,4 @@
-import { counterSchema, preventRunAttempt, sameAttemptIdentity, verifiedPrincipalSchema,
+import { isLiveOperatorHold, readRunHold, counterSchema, preventRunAttempt, sameAttemptIdentity, verifiedPrincipalSchema,
   type AttemptSnapshot, type RunSnapshot, type RunLifecycleTiming } from '#domain/index.js';
 import { sameSandboxRequest } from '#engine/core/supervisor/index.js';
 import { dispatchClaimSchema, dispatchRecordSchema, DispatchError,
@@ -34,6 +34,7 @@ export function decideDispatchLaunch(input: LaunchRequest, state: DispatchLaunch
   const cancelled = run.cancelRequested || attempt.cancelRequested || !!dispatch.cancellation;
   if (cancelled && !dispatch.cancellation) throw new DispatchError('DISPATCH_CORRUPT');
   if (cancelled && !attempt.cancelRequested) throw new DispatchError('DISPATCH_CORRUPT');
+  if (!cancelled && readRunHold(run.state) && !isLiveOperatorHold(run.state, timing.now)) throw new DispatchError('DISPATCH_NOT_ADMITTED');
   const record = dispatchRecordSchema.parse(cancelled
     ? { ...dispatch, launch: 'prevented-before-launch', prevention: { reason: 'cancel-requested' } }
     : { ...dispatch, launch: 'granted', grant: { generation: identity.generation, grantedAt: now,

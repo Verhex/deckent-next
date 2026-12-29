@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { expect, it, vi } from 'vitest';
 import { brainProviderFixture } from '../support/brain-provider.js';
 import { seedCatalog } from '../support/model-catalog.js';
-import { applyModelCatalog } from '../../../src/index.js';
+import { applyModelCatalog, previewConfiguredWorkspacePatch } from '../../../src/index.js';
 import { fixtureExecution } from '../support/execution-registry.js';
 import { createConfiguredNativeCliWorkerRuntime, nativeWorkerAdmission, createConfiguredNativeCliWorkerPorts, type NativeCliWorkerRuntime } from '#composition/core/execution/index.js';
 import { loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
@@ -15,6 +15,7 @@ import { createNativeCodingTemplate, compileNativeCodingWorkInput, nativeCliAgen
 import { openSqliteLedgerReadOnly, findCapacityResource } from '#adapters/core/sqlite-ledger/index.js';
 import { headlessCapacityBinding } from '#adapters/core/sqlite-model-invocation/index.js';
 import { advanceConfiguredRun } from '#composition/core/run-progression/index.js';
+import { awaitingDeliveryTargets } from '#surfaces/core/delivery-port/index.js';
 import { RunProgressionTurn, FIRST_RUN_TOOL_NAMES, modelInvocationProfileDigest, connectedModelProfile } from '#engine/index.js';
 import { FIRST_RUN_UPGRADE_RULE_IDS, firstRunPolicyTemplate, modelInvocationProfileSchema } from '#domain/index.js';
 import { clearConfigCache, ErrorRegistry, productResourcePath } from '#platform/index.js';
@@ -94,10 +95,16 @@ it('K17: worker ports use fresh K5 workload authority and the existing K6 reserv
     await ports.openTools(request, frozen, signal, { inputs: [] });
     expect(runtime.openTools).toHaveBeenLastCalledWith(request, frozen, signal, { inputs: [] }, ceiling, true, null);
     const restarted = { ...run, bindings: [{ identity, restartReceipt: { renewal: { expiresAt: 1 } } }] };
-    const granted = { launch: 'granted', owner: 'owner', request } as never;
+    const granted = { launch: 'granted', grant: { generation: identity.generation }, owner: 'owner', request } as never;
     store.loadRun.mockResolvedValueOnce(restarted);
     store.loadBoundDispatch.mockResolvedValueOnce(granted);
     await ports.recheck(request, frozen, signal);
+    const heldCall = () => {
+      store.loadRun.mockResolvedValueOnce({ ...run, state: { kind: 'parked', reason: 'operator-hold', note: 'later', since: 1, deadline: Date.now() + 60000 } } as typeof run);
+      store.loadBoundDispatch.mockResolvedValueOnce(granted);
+      return ports.recheck(request, frozen, signal);
+    };
+    await heldCall();
     for (const worker of [run, restarted]) {
       store.loadRun.mockResolvedValueOnce({ ...worker, state: { kind: 'parked' } });
       store.loadBoundDispatch.mockResolvedValueOnce(granted);
@@ -114,6 +121,7 @@ it('K17: worker ports use fresh K5 workload authority and the existing K6 reserv
     // Withdrawing the MCP actor's v19 model rule (what `policy upgrade --rollback` removes) stops every later spawn and tool session.
     policy.grants = policy.grants.filter(row => row.id !== FIRST_RUN_UPGRADE_RULE_IDS.mcpModelInvocation);
     await writeFile(policyPath, JSON.stringify(policy), { mode: 0o600 }); clearConfigCache();
+    await expect(heldCall()).rejects.toMatchObject({ code: 'POLICY_DENIED' });
     await expect(ports.openTools(request, frozen, signal, {})).rejects.toBeTruthy(); expect(runtime.openTools).toHaveBeenCalledTimes(2); expect(runtime.driver).not.toHaveBeenCalled();
     await expect(ports.prepare!(frozen)).rejects.toBeTruthy(); expect(runtime.prepare).toHaveBeenCalledOnce();
     // KG6 OQ1: the guard that passed before the change and the execute recheck after it each read a fresh snapshot, as does every readiness point.
@@ -125,7 +133,42 @@ it('K17: worker ports use fresh K5 workload authority and the existing K6 reserv
   } finally { await f.close(); }
 });
 
-it('K17: reserved native task reaches retained dispatch output without Docker probes or host credential projection', async () => {
+it('K17: reserved native task reaches retained dispatch output without Docker probes or host credential projection', () => exerciseWorker());
+
+async function writeControlledDocker(root: string) {
+  // A controlled Docker executable records actual start invocations and edits only the mounted checkout.
+  await writeFile(join(root, 'starts'), '');
+  await writeFile(join(root, 'docker'), `#!${process.execPath}
+const fs = require('node:fs'), args = process.argv.slice(2), path = __dirname + '/container';
+const [verb, ref] = args[0] === '--host' ? args.slice(2) : args;
+const id = 'c'.repeat(64);
+if (verb === 'context') console.log(JSON.stringify({ Host: 'unix:///fixture/docker.sock' }));
+else if (verb === 'info') console.log('fixture-daemon');
+else if (verb === 'create') {
+  const Source = args[args.indexOf('--mount') + 1].split(',')[1].slice(4);
+  fs.writeFileSync(path, JSON.stringify({ Id: id, Image: 'sha256:' + 'a'.repeat(64),
+    Config: { Labels: { 'deckent.request': args[args.indexOf('--label') + 1].split('=')[1] } },
+    Mounts: [{ Type: 'bind', Source, Destination: '/workspace', RW: true }], HostConfig: { NetworkMode: 'none' }, State: { Status: 'created', ExitCode: 0 } }));
+  console.log(id);
+} else if (verb === 'inspect' && !fs.existsSync(path)) { console.error('No such object: ' + ref); process.exit(1); }
+else {
+  const row = JSON.parse(fs.readFileSync(path));
+  if (verb === 'inspect') console.log(JSON.stringify([row]));
+  else if (verb === 'rm' && ref === id && row.State.Status === 'created') fs.unlinkSync(path);
+  else if (verb === 'start') {
+    fs.appendFileSync(__dirname + '/starts', '1');
+    fs.writeFileSync(row.Mounts[0].Source + '/note.txt', 'updated\\n');
+    console.log(JSON.stringify({ schemaVersion: 1, kind: 'native-worker-report', status: 'reported',
+      report: { schemaVersion: 1, summary: 'updated', changedFiles: ['note.txt'], checks: [], openIssues: [] } }));
+    row.State.Status = 'exited'; fs.writeFileSync(path, JSON.stringify(row));
+  } else process.exit(1);
+}`, { mode: 0o700 });
+}
+
+const holdPoints = ['reserved', 'claimed', 'spawn', 'docker', 'running'] as const;
+it.each(holdPoints)('operator hold at %s keeps one result and one delivery without leaking capacity', point => exerciseWorker(point));
+
+async function exerciseWorker(holdPoint?: typeof holdPoints[number]) {
   const { mkdtemp, mkdir, rm } = await import('node:fs/promises');
   const { tmpdir, hostname, userInfo } = await import('node:os');
   const { execFileSync } = await import('node:child_process');
@@ -145,13 +188,13 @@ it('K17: reserved native task reaches retained dispatch output without Docker pr
     const limits = { imageId: 'sha256:' + 'a'.repeat(64), memoryBytes: 268435456, pids: 64, cpus: 1, logMaxSizeKiB: 64, logMaxFiles: 2,
       tmpBytes: 16777216, deadlineMs: 20000, controlTimeoutMs: 10000, outputBytes: 65536 };
     await writeFile(join(project, '.deckent/config.json'), JSON.stringify({ layout: { root: data }, execution: {
-      docker: { ...limits, executable: '/unavailable/docker' }, git: { gitExecutable: '/usr/bin/git', timeoutMs: 10000, outputBytes: 65536 } } }));
+      docker: { ...limits, executable: join(root, 'docker') }, git: { gitExecutable: '/usr/bin/git', timeoutMs: 10000, outputBytes: 65536 } } }));
     const options = { env: { HOME: join(root, 'home'), DECKENT_GLOBAL_HOME: join(root, 'global') } };
     const opened = await openConfiguredAttemptStore(project, options), store = opened.store;
     try {
       const principals = [{ issuer: hostname(), subject: String(userInfo().uid) }];
       await writeFile(join(data, 'policy.json'), JSON.stringify({ schemaVersion: 1, revision: 'native-fixture', restrictions: [], grants: [
-        { id: 'attempt', effect: 'allow', principals, scopes: ['s'], actions: ['execute', 'read-output', 'reconcile'], resource: { kind: 'attempt', ids: 'all' } },
+        { id: 'attempt', effect: 'allow', principals, scopes: ['s'], actions: ['execute', 'read-output', 'reconcile', 'evaluate', 'recover-output'], resource: { kind: 'attempt', ids: 'all' } },
         { id: 'run', effect: 'allow', principals, scopes: ['s'], actions: ['inspect', 'cancel', 'reserve'], resource: { kind: 'run', ids: 'all' } },
         { id: 'resume', effect: 'allow', principals, scopes: ['s'], actions: ['resume'], resource: { kind: 'run-decision', ids: 'all' } },
       ] }), { mode: 0o600 }); clearConfigCache();
@@ -167,10 +210,6 @@ it('K17: reserved native task reaches retained dispatch output without Docker pr
         criterionDefinitions: [{ id: 'criterion', version: 1, description: 'Evidence', evaluator: { id: 'test-evaluator', version: 1 }, parameters: {} }] };
       const actor = { id: 'fixture', issuer: hostname(), subject: String(userInfo().uid) };
       await store.createExecutionPool({ schemaVersion: 1, poolId: 'pool', capacity: { executionSlots: 1, inFlightSlots: 1 } });
-      await store.createRun({ commandId: 'create', actor, identity: { scopeId: 's', runId: 'run', layoutRevision: identity.layoutRevision }, graph,
-        execution: { ...fixtureExecution(graph), tasks: [{ taskId: 't', profile: compiled }] }, now: 0,
-        policy: { schemaVersion: 2, poolId: 'pool', capacity: { executionSlots: 1, inFlightSlots: 1 }, ordering: ['t'] } });
-      await store.reserveRunTasks({ commandId: 'reserve', actor, scopeId: 's', runId: 'run', expectedRevision: 0, now: 0, identities: [identity] });
       const seal = { schemaVersion: 1 as const, capability: 'NativeAgentExecution' as const, executable: bound.definition.executable, cliVersion: '9.0.0', ownerUid: userInfo().uid,
         profileDigest: bound.profileDigest, flagSetDigest: nativeAgentFlagSetDigest(entry) };
       const run = vi.fn(async () => ({ termination: 'confirmed' as const, status: 'completed' as const, text: JSON.stringify({ schemaVersion: 1, summary: 'fixed note read', changedFiles: [], checks: [], openIssues: [] }) }));
@@ -190,6 +229,106 @@ it('K17: reserved native task reaches retained dispatch output without Docker pr
             termination: 'unverified' as const, effects: 'settled' as const, pendingCallIds: [] }) };
         }), driver: vi.fn(async input => { expect(input).not.toHaveProperty('workspace'); return { tools: input.tools, run: (...args: Parameters<typeof run>) => { if (report) input.onEvents?.(reported); return run(...args); }, close: async () => undefined }; }),
         bridgeLimits: { idleMs: 1000, maxConnections: 2, replayMaxEntries: 2, replayMaxBytes: entry.bridge.frameMaxBytes * 2 } };
+      // One real pool slot, ledger and checkout. Stop at the exact call boundary, without timers.
+      async function race(point: typeof holdPoints[number], cancel: boolean) {
+        const runId = 'hold-' + point + (cancel ? '-cancel' : '');
+        const coding = { ...identity, runId, attemptId: runId }, query = { schemaVersion: 1 as const, scopeId: 's', runId: coding.runId };
+        const workInput = { schemaVersion: 1, task: 'Update note.txt', scope: { paths: ['note.txt'] }, acceptance: 'The note changed.',
+          model: { channelId: 'fixture', modelId: 'exact-model', auxiliaryModelIds: [] } };
+        const exit = { id: 'process-exit', version: 1 }, codingGraph = { ...graph, schemaVersion: 3, tasks: [{ ...graph.tasks[0]!, workInput }],
+          criterionDefinitions: [{ ...graph.criterionDefinitions[0]!, evaluator: exit, parameters: { acceptedExitCodes: [0] } }] };
+        const profile = point === 'docker' ? { id: 'fixture-docker', version: 1, adapter: { id: 'docker', version: 2 }, parameters: { ...limits, argv: ['node', 'task.js'] } } : compiled;
+        await store.createRun({ commandId: 'create-' + runId, actor, identity: { scopeId: 's', runId: coding.runId, layoutRevision: identity.layoutRevision }, graph: codingGraph,
+          execution: { ...fixtureExecution(graph), tasks: [{ taskId: 't', profile }], criteria: [{ ...fixtureExecution({ ...codingGraph, tasks: graph.tasks }).criteria[0]!, evaluator: { ...exit, implementation: exit } }] },
+          now: Date.now(), policy: { schemaVersion: 2, poolId: 'pool', capacity: { executionSlots: 1, inFlightSlots: 1 }, ordering: ['t'] } });
+        await store.reserveRunTasks({ commandId: 'reserve-' + runId, actor, scopeId: 's', runId: coding.runId, expectedRevision: 0, now: Date.now(), identities: [coding] });
+        const pause = vi.fn(async () => {
+          await applyConfiguredRunLifecycle(project, { ...query, commandId: 'pause-' + runId, action: 'hold', expectedRevision: 1, holdReason: 'Pause new tasks' }, options);
+          if (cancel) await store.cancelRun({ commandId: 'cancel-' + runId, actor, scopeId: 's', runId, expectedRevision: 2 });
+        });
+        const journal = Object.getPrototypeOf(store) as typeof store;
+        const { claimDispatch, grantLaunch, retainDispatchContainer } = journal;
+        const hook = point === 'reserved' ? vi.spyOn(journal, 'claimDispatch').mockImplementationOnce(async function (this: typeof store, claim) {
+          await pause(); return claimDispatch.call(this, claim);
+        }) : point === 'claimed' ? vi.spyOn(journal, 'grantLaunch').mockImplementationOnce(async function (this: typeof store, input) {
+          await pause(); return grantLaunch.call(this, input);
+        }) : point === 'docker' ? vi.spyOn(journal, 'retainDispatchContainer').mockImplementationOnce(async function (this: typeof store, claim, id) {
+          await pause(); return retainDispatchContainer.call(this, claim, id);
+        }) : undefined;
+        let starts = 0;
+        const worker: NativeCliWorkerPorts = { ...ports, capacity: { acquire: async () => ({ state: 'acquired', release: async () => {} }) }, driver: async input => ({ tools: input.tools, close: async () => {}, async run(_bridge, signal) {
+          if (point === 'spawn') await pause();
+          await input.beforeSpawn!();
+          starts++;
+          input.onEvents?.([reported[0]]);
+          if (point === 'running') await pause();
+          await input.tools.propose({ id: 'edit', name: 'edit_file', argumentsJson: '{}' }, { kind: 'claude-tool-use', toolUseId: 'edit', deckentCallId: 'edit' }, signal).catch(error => { if (!signal.aborted) throw error; });
+          input.onEvents?.([{ schemaVersion: 1, sequence: 2, atMs: 2, kind: 'session.ended', outcome: 'success', turns: 1, durationMs: 1, apiDurationMs: null,
+            costUsd: null, costBasis: null, tokens: null, permissionDenials: 0, models: ['exact-model'] }]);
+          return { termination: 'confirmed', status: 'completed', text: JSON.stringify({ schemaVersion: 1, summary: 'updated', changedFiles: ['note.txt'], checks: [], openIssues: [] }) };
+        } }), openTools: async request => ({ session, revoke: vi.fn(), cancel: async () => ({ kind: 'cancelled', turnId: session.turnId, generation: 1,
+          termination: 'confirmed', effects: 'settled', pendingCallIds: [] }), propose: async () => { await writeFile(join(request.workspace, 'note.txt'), 'updated\n');
+            return { schemaVersion: 1, turnId: session.turnId, generation: 1, deckentCallId: 'edit', outcome: { status: 'ok', text: 'updated' } }; } }) };
+        const execute = () => executeConfiguredTask(project, coding, { ...options, nativeCliWorker: { ports: worker, projectionRetired: true } });
+        const deliveries = async () => awaitingDeliveryTargets([(await inspectConfiguredRun(project, query, options)).run!], '');
+        const resume = async (expectedRevision: number) => applyConfiguredRunLifecycle(project, { ...query, commandId: 'resume-' + runId, action: 'resume', expectedRevision }, options);
+        const free = async () => expect((await store.readPoolCapacity('pool')).occupancy).toEqual({ execution: 0, inFlight: 0 });
+        const count = async () => point === 'docker' ? (await readFile(join(root, 'starts'), 'utf8')).length : starts;
+        try {
+          if (point === 'reserved') {
+            await expect(execute()).rejects.toMatchObject({ code: 'DISPATCH_NOT_ADMITTED' });
+            expect(await store.loadBoundDispatch(coding)).toBeNull();
+            expect(starts).toBe(0);
+            if (!cancel) await resume(2);
+          }
+          if (cancel) {
+            if (point !== 'reserved') expect((await execute()).execution).toMatchObject(point === 'claimed'
+              ? { status: 'prevented' } : { status: 'terminal', terminal: { interrupted: true, interruptCause: 'cancel' } });
+            expect(await count()).toBe(0);
+            if (point === 'docker') await expect(readFile(join(root, 'container'))).rejects.toMatchObject({ code: 'ENOENT' });
+            expect((await store.loadRun('s', runId))!.progress[0]!.phase).toBe('cancelled');
+            expect(await deliveries()).toEqual([]);
+            await free();
+            return;
+          }
+          const stopped = await execute();
+          expect(stopped.execution).toMatchObject({ status: 'terminal', outputRecorded: true, terminal: { exitCode: 0, interrupted: false } });
+          expect((await execute()).execution).toEqual(stopped.execution);
+          const output = (await store.loadBoundDispatch(coding))!.output;
+          expect(output).toBeDefined();
+          let heldPatch;
+          if (point !== 'reserved') {
+            const heldTurn = await advanceConfiguredRun(project, query, new AbortController().signal, options);
+            expect(heldTurn.run.state).toMatchObject({ kind: 'parked', reason: 'operator-hold' });
+            expect(await deliveries()).toEqual([]);
+            heldPatch = (await store.loadBoundDispatch(coding))?.patch;
+            expect(heldPatch?.byteLength).toBeGreaterThan(0);
+            await resume(heldTurn.run.revision);
+          }
+          const continued = await advanceConfiguredRun(project, query, new AbortController().signal, options);
+          expect(continued.run.state).toMatchObject({ kind: 'terminal', outcome: 'completed' }); expect(continued.attempted).toBe(0);
+          expect(await deliveries()).toMatchObject([{ runId: coding.runId, taskId: coding.taskId, attemptId: coding.attemptId }]);
+          const { patch, output: retained } = (await store.loadBoundDispatch(coding))!;
+          if (point !== 'reserved') expect(patch).toEqual(heldPatch);
+          expect(retained).toEqual(output);
+          expect(await count()).toBe(1);
+          await free();
+          const preview = await previewConfiguredWorkspacePatch(project, coding, options);
+          expect(preview.receipt).toEqual(patch);
+          expect(preview.patch.changes).toMatchObject([{ path: 'note.txt', after: { text: 'updated\n' } }]);
+        } finally { hook?.mockRestore(); expect(pause).toHaveBeenCalledOnce(); }
+      }
+      if (holdPoint) {
+        if (holdPoint === 'docker') await writeControlledDocker(root);
+        if (holdPoint !== 'running') await race(holdPoint, true);
+        await race(holdPoint, false);
+        expect(credential).not.toHaveBeenCalled();
+        return;
+      }
+      await store.createRun({ commandId: 'create', actor, identity: { scopeId: 's', runId: 'run', layoutRevision: identity.layoutRevision }, graph,
+        execution: { ...fixtureExecution(graph), tasks: [{ taskId: 't', profile: compiled }] }, now: 0,
+        policy: { schemaVersion: 2, poolId: 'pool', capacity: { executionSlots: 1, inFlightSlots: 1 }, ordering: ['t'] } });
+      await store.reserveRunTasks({ commandId: 'reserve', actor, scopeId: 's', runId: 'run', expectedRevision: 0, now: 0, identities: [identity] });
       const result = await executeConfiguredTask(project, identity, { ...options, nativeCliWorker: { ports, projectionRetired: false } });
       expect(result.execution).toMatchObject({ status: 'terminal', outputRecorded: true, terminal: { exitCode: 0 } });
       const dispatch = await store.loadBoundDispatch(identity); expect(dispatch?.profile.adapterId).toBe('native-cli-worker'); expect(dispatch?.containerId).toBeUndefined();
@@ -575,4 +714,4 @@ it('K17: reserved native task reaches retained dispatch output without Docker pr
       expect(release).toHaveBeenCalledOnce(); expect(credential).not.toHaveBeenCalled();
     } finally { store.close(); }
   } finally { credential.mockRestore(); await rm(root, { recursive: true, force: true }); clearConfigCache(); }
-});
+}

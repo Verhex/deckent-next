@@ -7,7 +7,7 @@ import { terminalInfoLabels } from './info-labels.js';
 import { modelLines } from './model.js';
 import { rolesLines } from './roles.js';
 import { scopeLines, scopeView } from './scope.js';
-import { statusLines, statusView } from './status.js';
+import { statusLines, statusView, type StatusReport } from './status.js';
 import { usageLines, usageView } from './usage.js';
 
 interface TerminalAdminInput {
@@ -19,7 +19,7 @@ interface TerminalAdminInput {
   readonly locale: Locale;
   readonly context: TerminalAdminContext;
   /** The host's own status report, produced fresh on every call (the same renderer `deckent terminal status` uses). */
-  readonly status: () => Promise<string>;
+  readonly status: StatusReport;
   /** The host's own `doctor` command, writing to the given sink. */
   readonly doctor: (sink: OutputSink) => Promise<void>;
   /** The same doctor command with its structured report (`deckent doctor --json`): the `/doctor` window groups it by area (SW-1). Absent: the text. */

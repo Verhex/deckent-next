@@ -1,4 +1,4 @@
-import { clientCommandIdSchema, coreEvidenceTypeSchema } from '#domain/index.js';
+import { readRunHold, RunError, clientCommandIdSchema, coreEvidenceTypeSchema } from '#domain/index.js';
 import { z } from 'zod';
 import { detectWorkerQuota } from './quota.js';
 import { readWorkspaceChange } from './workspace-change.js';
@@ -55,7 +55,7 @@ export class TaskEvaluationApplication {
   constructor(private readonly store: Store, private readonly verifier: PrincipalVerifier,
     private readonly authorization: TaskEvaluationAuthorization, private readonly evaluator: TaskTerminalEvaluator,
     private readonly artifacts: Pick<ArtifactStore, 'read'>, private readonly limits: EvaluationEvidenceLimits,
-    private readonly lifecycle: { now: () => number; timeoutMs: number; exitEvidenceDeadline?: number | undefined }, private readonly unknownPolicy?: UnknownEvaluationPolicy,
+    private readonly lifecycle: { now: () => number; timeoutMs: number; automatic?: boolean; exitEvidenceDeadline?: number | undefined }, private readonly unknownPolicy?: UnknownEvaluationPolicy,
     private readonly preparePatch?: (identity: AttemptIdentity) => Promise<void>, private readonly quotaRecovery?: { maxResumes: number; maxWaitMs: number },
     private readonly stallRecovery?: StallRecovery) {}
   async execute(input: unknown, credential?: unknown) {
@@ -144,6 +144,10 @@ export class TaskEvaluationApplication {
     assertTaskEvaluationReady(run, attempt, dispatch, command.expectedRevision, identity, this.lifecycle.now(), !!this.stallRecovery);
     const task = run.graph.tasks.find(value => value.id === identity.taskId);
     if (!task) throw new TaskEvaluationError('TASK_EVALUATION_STALE');
+    // A live operator hold defers automatic acceptance. Expired holds still drain their bound exits.
+    const held = this.lifecycle.automatic && run.state.kind === 'parked' && run.state.reason === 'operator-hold'
+      && readRunHold(run.state)?.source === 'operator' && run.state.deadline > this.lifecycle.now();
+    if (held && dispatch.patch) throw new RunError('RUN_PARKED');
     // A typed input request is consumed only from complete, exact-attempt retained output after a clean host exit.
     const manifestEvaluation = { schemaVersion: 1 as const, evaluationId: command.commandId, identity, graphRevision: run.graph.revision,
       attemptRevision: attempt.revision, criteria: task.acceptanceCriteria.map(criterionId => ({ criterionId, verdict: 'unknown' as const, evidenceIds: ['dispatch-output'] })) };
@@ -195,6 +199,8 @@ export class TaskEvaluationApplication {
       dispatch = await this.store.loadBoundDispatch(identity);
       if (!dispatch?.terminal || !dispatch.output) throw new TaskEvaluationError('TASK_EVALUATION_NOT_READY');
     }
+    // Retain the finished worker's patch now. Automatic acceptance could otherwise complete the Run and lift its hold.
+    if (held) throw new RunError('RUN_PARKED');
     const evidenceId = 'dispatch-output';
     const proposed = taskEvaluationSchema.parse(bindTaskAcceptance(run, { schemaVersion: 1, evaluationId: command.commandId, identity,
       graphRevision: run.graph.revision, attemptRevision: attempt.revision,
