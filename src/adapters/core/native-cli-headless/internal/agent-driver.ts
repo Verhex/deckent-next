@@ -5,7 +5,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { headlessEgressReasons, nativeCallObservation, type ModelInvocationDeltaSink, type ModelInvocationNativeResult, type NativeCallObservation } from '#domain/index.js';
 import { modelInvocationProfileDigest, createModelInvocationResponseEvidence, type ModelInvocationNativePort } from '#engine/index.js';
 import { CODEX_TOOL_ITEM_RESERVATION, proposalHolds, type SameTurnPlanningCall, type SameTurnPlanningPort, type SameTurnPlanningPin, type SameTurnToolSessionPort, type NativeAgentToolResult, nativeQuotaRejection, nativeAgentExecutionSchema, toolSessionSchema, type ClaudeRateLimit, type NativeAgentExecution, type NativeAgentReadinessReason, type ToolSessionPort } from '#capabilities/index.js';
-import { ErrorRegistry, headlessDiagnostic, finishRecordStream, recordTextField, redactForRecord, combineKnownSecrets, type KnownSecretSnapshot } from '#platform/index.js';
+import { ErrorRegistry, headlessDiagnostic, finishRecordStream, recordTextField, redactJsonFields, redactForRecord, combineKnownSecrets, type KnownSecretSnapshot } from '#platform/index.js';
 import { createClaudeAgentDriver } from '#adapters/core/native-cli-claude-agent/index.js';
 import { codexAgentTurn, type CodexAgentResultLookup } from './codex-agent.js';
 import { nativeAgentLaunch } from './launch.js';
@@ -95,15 +95,14 @@ export function createNativeAgentDriver(input: Readonly<{ profile: Prepared['pro
     async close() { lifetime.abort(); calls.clear(); },
     native(bridge: Bridge, secrets: { configured: KnownSecretSnapshot; turn: KnownSecretSnapshot }): ModelInvocationNativePort {
       const known = combineKnownSecrets(secrets.configured, secrets.turn), textPort = createNativeCliHeadlessPort({ now: input.now, isolation: input.isolation, ...(input.paidExtraUsage ? { paidExtraUsage: input.paidExtraUsage } : {}) });
-      // K4 projects the serialized envelope before sending it. Correlate that same representation, without re-executing the call.
+      // Correlate exactly the fields the bridge sends, without re-executing the call.
       const safe = bridge.project ?? ((text: string) => redactForRecord(text, known));
-      const project = (value: NativeAgentToolResult) => JSON.parse(redactForRecord(JSON.stringify(value), known)) as NativeAgentToolResult;
+      const project = (value: NativeAgentToolResult) => redactJsonFields(value, safe) as NativeAgentToolResult;
       const projectDelivery = (value: NativeAgentToolResult) => {
-        const text = safe(JSON.stringify(value));
-        // The bridge also projects the SSE frame, where the embedded result has another JSON escape layer.
-        const payload = JSON.stringify({ content: [{ type: 'text', text }], isError: value.outcome.status === 'error' });
-        if (safe(payload) !== payload) throw ErrorRegistry.createError('BRAIN_SAME_TURN_REFUSED', { params: { reason: 'preparation-unsettled' } });
-        return JSON.parse(text) as NativeAgentToolResult;
+        const projected = project(value), text = JSON.stringify(projected);
+        // The result is also a string field in the outgoing SSE message.
+        if (safe(text) !== text) throw ErrorRegistry.createError('BRAIN_SAME_TURN_REFUSED', { params: { reason: 'preparation-unsettled' } });
+        return projected;
       };
       const tokens = new WeakSet<object>();
       let pin: SameTurnPlanningPin | null = null;
