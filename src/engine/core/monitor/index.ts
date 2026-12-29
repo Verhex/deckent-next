@@ -10,6 +10,7 @@ export { MonitorSourceMemo, readThrough, type MonitorRecall } from './internal/m
 export { monitorScopeDiagnosticsAllowed } from './internal/scope-names.js';
 export { extractFirstFailure, extractFailedTests, summarizeMonitorEvent, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ MONITOR_FAILURE_MAX_CHARS } from './internal/failure.js';
 export type { MonitorFailedTests } from './internal/failure.js';
+export { aggregateDelivery, taskDeliveryOutlook, monitorDeliveryStatus, runDeliveryStatus, type DeliveryStatus } from './internal/result.js';
 export { projectHumanState, projectStopCause, projectRunStop } from './internal/human-state.js';
 export type { HumanState, HumanStateCode, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ HumanStateSubject, HumanNextAction, StopCause } from './internal/human-state.js';
 export type { SurfacePublicationKind, SurfacePublicationEvent, SurfaceAccessDenied, SurfaceNotInitialized, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ SurfaceStreamStart, SurfaceSnapshotAccess, SurfaceFollowEvent } from './internal/surface-follow.js';

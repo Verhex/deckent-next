@@ -10,7 +10,7 @@ import REGISTRY from './run.json' with { type: 'json' };
 /** A table of Runs as a person reads it: short id (git-like), state in the `/runs` words, accepted tasks, title. Cells are made safe by the table. */
 function renderRunTable(runs: readonly RunView[], context: RunCommandContext, locale: Locale, observations: ReadonlyMap<string, RunProgressionDiagnostic>): string {
   const ids = runs.map(run => run.runId);
-  return renderCliTable([{ header: t('cli.run.list.col.id', {}, locale), shrink: false }, { header: t('cli.run.list.col.state', {}, locale) },
+  return renderCliTable([{ header: t('cli.run.list.col.id', {}, locale), shrink: false }, { header: t('cli.run.list.col.state', {}, locale), shrink: false },
     { header: t('cli.run.list.col.tasks', {}, locale), align: 'right', shrink: false }, { header: t('cli.run.list.col.title', {}, locale) }],
   runs.map(run => [shownId(run.runId, ids), [runStateWord(run, locale), ...runProgressionLines(run, observations.get(run.runId), locale).slice(0, 1)].join(' · '), `${run.tasks.filter(task => task.phase === 'accepted').length}/${run.tasks.length}`, runTitle(run, locale)]),
   cliTableStyle(context));

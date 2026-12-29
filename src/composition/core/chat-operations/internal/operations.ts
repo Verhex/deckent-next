@@ -50,8 +50,9 @@ export const bindChatOperations = (checkInstallation?: InstallationCheck): Creat
       const { state } = run, waitsFor = needsOutcomeDecision(run) ? 'person-outcome-unknown' : state.kind === 'parked' ? state.reason : run.workerApprovalWaits?.some(wait => wait.status === 'awaiting-decision') ? 'worker-approval'
         : run.quotaWaits?.length || run.channelWaits?.length ? 'quota' : run.exitEvidenceWaits?.length ? 'exit-evidence' : null;
       const delivery = known ? known.open[0]?.state ?? known.delivered : 'not-visible';
+      const deliveryStatus = known ? known.status : 'not-visible';
       return { run: shortId(run.runId), title: say(jobTitle(run), 200), state: state.kind === 'terminal' ? state.outcome : state.kind, ...maybe('waitsFor', waitsFor, 80),
-        ...maybe('problem', state.kind === 'parked' ? state.failureCode : null, 128), ...(run.cancellationRequested && state.kind !== 'terminal' ? { cancelling: true as const } : {}), ...maybe('delivery', delivery, 40),
+        ...maybe('problem', state.kind === 'parked' ? state.failureCode : null, 128), ...(run.cancellationRequested && state.kind !== 'terminal' ? { cancelling: true as const } : {}), ...maybe('delivery', delivery, 40), ...maybe('deliveryStatus', deliveryStatus, 40),
         tasks: { total: run.tasks.length, done: run.tasks.filter(task => task.phase === 'accepted').length } };
     }
     const answers: Handlers = {

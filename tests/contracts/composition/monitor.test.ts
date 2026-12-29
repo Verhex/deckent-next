@@ -763,6 +763,11 @@ describe('monitor delivery outlook and failed tests (M2/M3)', () => {
     expect(outlook('dt-like')).toMatchObject({ state: 'accepted', deliveryOutlook: 'patch-not-prepared' });
     expect(outlook('with-patch')).toMatchObject({ state: 'accepted', deliveryOutlook: 'awaiting-delivery' });
     expect(outlook('no-work')).toMatchObject({ state: 'accepted', deliveryOutlook: 'none' });
+    for (const id of ['dt-like', 'with-patch', 'no-work']) {
+      const inspected = await inspectConfiguredRun(current.dir, { schemaVersion: 1, scopeId: 's', runId: id }, current.options);
+      expect(inspected.run!.deliveryStatus).toBe(outlook(id).deliveryOutlook);
+      expect(outlook(id).deliveryStatus).toBe(inspected.run!.deliveryStatus);
+    }
     expect(outlook('dt-like').tasks[0]!.lastAttempt).toMatchObject({ closeReason: 'exit-ok', turns: 8, sessionOutcome: 'success' });
     expect(await text(current, 'en')).toContain('! dt-like · accepted · patch not prepared'); expect(await text(current, 'tr')).toContain('dt-like · kabul edildi · yama hazırlanamadı');
     expect(await details(current, 'en')).toContain('Accepted · patch not prepared: no retained patch exists'); expect(await details(current, 'tr')).toContain('Kabul edildi · yama hazırlanamadı');

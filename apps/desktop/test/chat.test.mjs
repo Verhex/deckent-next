@@ -184,6 +184,9 @@ test('planning replaces quota waits by call and preserves the approval and the a
     ['desktop.delivery.receiptDone','desktop.delivery.receiptRolledBack','desktop.delivery.receiptActive','desktop.delivery.decideInTerminal']);
   assert.deepEqual([[{delivery:'awaiting-delivery'}],[{delivery:'none'},{receipt:'adopted'}],[{delivery:null}],[{receipt:'delivered',delivery:'awaiting-delivery'}],[{receipt:'rolled-back'}]]
     .map(tasks=>finished({tasks:tasks.map(task=>({phase:'accepted',...task}))})),['deliveryPending','completed','executed','deliveryPending','executed']);
+  const legacy={tasks:[{phase:'accepted',receipt:'delivered'}]};
+  assert.deepEqual(['not-visible','partial','patch-not-prepared','unknown'].map(deliveryStatus=>finished({...legacy,deliveryStatus})),
+    ['notVisible','deliveryPartial','patchMissing','deliveryUnknown']);
   assert.deepEqual(['deliveryPending','executed'].map(statusKey),['desktop.run.deliveryPending','desktop.run.executed']);
   assert.deepEqual(['running','parked','completed','cancelled'].map(phase=>cancellable({phase})),[true,true,false,false]);
   // D8 F10: a detail opened at a row's revision shows a newer read with one note and waits out an older one.
@@ -279,7 +282,7 @@ test('activity ties run guidance, announcements and counts to current, authorize
   for(const locale of ['en','tr']){
     const catalog=JSON.parse(readFileSync(new URL('../../../src/platform/core/i18n/locales/'+locale+'/desktop.json',import.meta.url)));
     for(const [family,values] of Object.entries({
-      turn:'offline provider-error provider-quota login-required unknown',model:'notConnected',cancel:'open title scope consequence view already keep confirm pending recorded result delivery conflict unknown again step.policy step.terminal busy moved reading readFailed',observed:'worker-unobserved',run:'deliveryPending executed',
+      turn:'offline provider-error provider-quota login-required unknown',model:'notConnected',cancel:'open title scope consequence view already keep confirm pending recorded result delivery conflict unknown again step.policy step.terminal busy moved reading readFailed',observed:'worker-unobserved',run:'deliveryPending executed patchMissing delivered deliveryPartial deliveryUnknown setAside rolledBack notVisible referenceOnly',
       stop:'read-call-unanswered item-error inactivity deadline cancelled seal-refused unknown',
       delivery:'claimed queued terminal prevented exhausted unknown count last until next none patchMissing decideInTerminal setAside patchUnknown claim preview receiptActive receiptDone receiptRolledBack',
       outcome:'terminal prevented unresolved unavailable denied',
@@ -315,7 +318,7 @@ test('activity ties run guidance, announcements and counts to current, authorize
   assert.equal(runAnnouncement([],[parked],new Set(),t),null);
   assert.match(runAnnouncement([],[parked],new Set(['p']),t).alert,/desktop.run.parked/u);
   assert.equal(runAnnouncement(urgent,urgent,new Set([run.id]),t),null); assert.equal(runAnnouncement([],[{id:'c',phase:'running'}],new Set(['c']),t),null);
-  assert.match(runAnnouncement([run],[{...run,phase:'completed'}],new Set([run.id]),t).status,/desktop.run.completed/u);
+  assert.match(runAnnouncement([run],[{...run,phase:'completed'}],new Set([run.id]),t).status,/desktop.run.executed/u);
   const waiting={id:'d',phase:'completed',tasks:[{phase:'accepted',delivery:'awaiting-delivery'}]},landed={...waiting,tasks:[{phase:'accepted',delivery:'none',receipt:'delivered'}]}; assert.match(runAnnouncement([{...waiting,phase:'running'}],[waiting],new Set(['d']),t).status,/desktop\.run\.deliveryPending$/u); assert.match(runAnnouncement([waiting],[landed],new Set(['d']),t).status,/desktop\.run\.completed$/u); // REVIEW-12 #2
   assert.deepEqual(listCount(0,0,280,show),['desktop.list.uncheckedRuns',{count:280}]);
   assert.deepEqual(listCount(0,0,0,show),['desktop.list.loaded',{matches:0,count:0}]);

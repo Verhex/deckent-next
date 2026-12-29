@@ -118,7 +118,7 @@ describe('global human status preserves evidence and authority', () => {
     expect(projectRunStop(run('worker-running'))).toBeNull();
   });
   it.each([['integrating', 'checking'], ['delivering', 'checking'], ['adopting', 'checking'], ['rolling-back', 'checking'],
-    ['integrated', 'done'], ['delivered', 'done'], ['adopted', 'done'], ['rolled-back', 'stopped']] as const)('delivery %s is %s', (value, state) => {
+    ['integrated', 'checking'], ['delivered', 'done'], ['adopted', 'done'], ['rolled-back', 'stopped']] as const)('delivery %s is %s', (value, state) => {
     expect(projectHumanState({ kind: 'delivery', value })).toEqual({ state });
   });
 });

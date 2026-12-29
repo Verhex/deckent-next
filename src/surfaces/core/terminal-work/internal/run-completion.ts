@@ -59,14 +59,14 @@ export function runCompletionText(run: ObservedRun, labels: JobWindowLabels, den
   // Same words as the CLI/monitor: what an accepted verdict rests on (law 1). Only tasks whose accepted verdict has criteria qualify.
   const evaluators = run.tasks.filter(task => task.resultBrief?.evaluation.verdict === 'accepted').flatMap(task => task.taskBrief?.criteria.map(row => row.evaluator) ?? []);
   const details = run.tasks.some(task => !task.resultBrief);
-  return [fillTemplate(labels.completed, { run: shortId(run.runId), state: runStateText(run, labels), ...counts, rejected: details ? labels.unknown : counts.rejected }),
+  return [fillTemplate(labels.completed, { run: shortId(run.runId), state: runStateText(run, labels, false), ...counts, rejected: details ? labels.unknown : counts.rejected }),
     ...runExitLines(run, labels.locale), ...workerEnds(run, labels.locale),
     ...(evaluators.length ? [fillTemplate(labels.acceptanceEvidence, { evidence: acceptanceEvidenceQualifier(evaluators, labels.locale) })] : []),
     // A5 #14: a worker call this terminal denied is named on the completed Run too (it never ran; the worker's claims about it are unverified).
     ...denied.map(row => t('terminal.jobs.parkedDenied', { tool: row.tool, approval: shortId(row.approvalId) }, labels.locale)),
     // F-W6: only the counts that are not zero (a long all-counts line wrapped as "unknown\n 0").
     ...(counts.patch + counts.awaiting > 0 ? [fillTemplate(labels.deliveryCounts, { parts: (['none', 'patch', 'awaiting', 'unknown'] as const).filter(part => counts[part] > 0).map(part => fillTemplate(labels.deliveryParts[part], { count: counts[part] })).join(', ') })] : counts.unknown > 0 ? [fillTemplate(labels.deliveryUnknown, { unknown: counts.unknown, run: shortId(run.runId) })] : []),
-    ...(counts.patch + counts.awaiting > 0 ? [fillTemplate(permit && counts.patch === 0 && labels.deliveryPermit ? labels.deliveryPermit : cards && counts.patch === 0 ? labels.deliveryCard : labels.deliveryNext, { run: shortId(run.runId) })] : [])].join('\n');
+    ...(counts.patch > 0 && !counts.awaiting ? [t('monitor.result.noPatch', {}, labels.locale)] : counts.awaiting > 0 ? [fillTemplate(permit && counts.patch === 0 && labels.deliveryPermit ? labels.deliveryPermit : cards && counts.patch === 0 ? labels.deliveryCard : labels.deliveryNext, { run: shortId(run.runId) })] : [])].join('\n');
 }
 
 /** A Run this session admitted, as last observed (active work strip); `sinceMs` is when this session registered it. */

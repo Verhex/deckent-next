@@ -66,7 +66,7 @@ describe('session /do completion and shared /run briefs', () => {
     await until(() => completions().length === 1, 'completion');
     expect(completions()[0]).toMatchObject({ kind: 'notice', id: 'system-summary', level: 'info' });
     const text = (completions()[0] as Extract<WorkLedgerEntry, { kind: 'notice' }>).text;
-    expect(text).toContain(`[${EN.jobs!.runStates['completed']}]`); expect(text).toContain('accepted 1'); expect(text).toContain('awaiting delivery 1'); expect(text).toContain(`/run, then choose Run ${runId}`); // A5 #16: /run takes no id in the rich terminal
+    expect(text).toContain('[Delivery pending]'); expect(text).toContain('accepted 1'); expect(text).toContain('awaiting delivery 1'); expect(text).toContain(`/run, then choose Run ${runId}`); // A5 #16: /run takes no id in the rich terminal
     await until(() => h.view.stdout.text.includes(text.split('\n')[0]!.slice(0, 60)), 'completion scrollback'); // the longer line wraps in the frame
     if (process.env['DONGU_FRAME_PROOF']) appendFileSync(process.env['DONGU_FRAME_PROOF'], `\n## Completion, tasks closed\n${h.view.stdout.frame}\n`);
     const before = h.reads(); h.pulse(); await until(() => h.reads() > before, 'repeated snapshot'); await settle();
@@ -152,11 +152,13 @@ it.each(['en', 'tr'] as const)('%s generic business completions omit code delive
   expect(runCompletionText(current, jobs)).not.toMatch(/patch not prepared 0|yama hazır değil 0/);
   const patch = { ...current, tasks: current.tasks.map(task => ({ ...task, resultBrief: { ...task.resultBrief!, deliveryOutlook: 'patch-not-prepared' as const } })) };
   expect(runCompletionText(patch, jobs)).toContain(locale === 'en' ? 'patch not prepared 1' : 'yama hazır değil 1');
-  // F-W3: where this terminal opens the awaiting delivery's card by itself, the line points at that card, not at /deliver (a patch not prepared keeps /deliver).
+  // F-W3: where this terminal opens the awaiting delivery's card by itself, the line points at that card, not at /deliver.
   const awaiting = { ...current, tasks: current.tasks.map(task => ({ ...task, resultBrief: { ...task.resultBrief!, deliveryOutlook: 'awaiting-delivery' as const } })) };
   expect(runCompletionText(awaiting, jobs, [], true)).toContain(locale === 'en' ? 'answer its delivery card in this terminal' : 'bu terminaldeki teslim kartını yanıtlayın');
   expect(runCompletionText(awaiting, jobs, [], true)).toMatch(locale === 'en' ? /^Delivery: awaiting delivery 1$/mu : /^Teslim: bekliyor 1$/mu); expect(runCompletionText(awaiting, jobs)).not.toMatch(/unknown 0|bilinmiyor 0|none 0|gerekmiyor 0/u); // F-W6: only counts that are not zero
-  expect(runCompletionText(awaiting, jobs, [], true)).not.toContain('/deliver'); expect(runCompletionText(awaiting, jobs)).toContain('/deliver'); expect(runCompletionText(patch, jobs, [], true)).toContain('/deliver');
+  expect(runCompletionText(awaiting, jobs, [], true)).not.toContain('/deliver'); expect(runCompletionText(awaiting, jobs)).toContain('/deliver');
+  expect(runCompletionText(patch, jobs, [], true)).not.toContain('/deliver');
+  expect(runCompletionText(patch, jobs, [], true)).toContain('/runs');
   // A4: a failed Run's rejected task owes no delivery: no garbled "none Not observed, awaiting delivery Not observed, unknown 1" line.
   const failed = { ...current, state: { kind: 'terminal', outcome: 'failed', reason: 'failed' }, tasks: current.tasks.map(task => ({ ...task, phase: 'failed', resultBrief: { ...task.resultBrief!, deliveryOutlook: undefined, evaluation: { verdict: 'rejected' as const } } })) } as unknown as RunView;
   expect(runCompletionText(failed, jobs)).not.toMatch(/Delivery:|Teslim:/);
@@ -188,10 +190,10 @@ it('D2 refreshes an open Runs window on push and removes hold on completion', as
   h.view.stdin.write('\u001b[B'); await settle();
   const before = h.reads(); h.pulse();
   await until(() => h.reads() > before, 'push refresh with second row selected'); await settle();
-  expect(h.view.stdout.frame).toContain(`› TASK-SENTINEL [completed] · foreign`);
+  expect(h.view.stdout.frame).toContain(`› TASK-SENTINEL [Delivery pending · Your decision · /deliver] · foreign`);
   h.view.stdin.write('\u001b[A'); await until(() => h.view.stdout.frame.includes(EN.runControl!.keyHold), 'first row selected');
   h.finish();
-  await until(() => h.view.stdout.frame.includes(`[completed] · do-run`), 'completed open window');
+  await until(() => h.view.stdout.frame.includes(`[Delivery pending · Your decision · /deliver] · do-run`), 'completed open window');
   expect(h.view.stdout.frame).not.toContain(EN.runControl!.keyHold);
   expect(h.view.stdout.frame).not.toContain(unknownProgression);
   expect(h.view.stdout.frame).not.toContain(inspectProgression);
@@ -208,12 +210,12 @@ it('D2 F2 keeps the selected identity across insertion/reorder and resets a vani
   Object.assign(h.ledger, { controlRun: vi.fn(), listRunIds: async () => ids, inspectRun: async id => run(id, id !== runId) });
   await until(() => h.reads() > 0, 'opening'); h.view.stdin.write('/runs\r');
   await until(() => h.view.stdout.frame.includes(EN.runControl!.keyHold), 'window');
-  h.view.stdin.write('\u001b[B'); await until(() => h.view.stdout.frame.includes(`› TASK-SENTINEL [completed] · foreign`), 'selected B');
+  h.view.stdin.write('\u001b[B'); await until(() => h.view.stdout.frame.includes(`› TASK-SENTINEL [Delivery pending · Your decision · /deliver] · foreign`), 'selected B');
   ids = ['new', runId, 'foreign']; h.pulse();
-  await until(() => h.view.stdout.frame.includes(`[completed] · new`), 'inserted C');
-  expect(h.view.stdout.frame).toContain(`› TASK-SENTINEL [completed] · foreign`);
+  await until(() => h.view.stdout.frame.includes(`[Delivery pending · Your decision · /deliver] · new`), 'inserted C');
+  expect(h.view.stdout.frame).toContain(`› TASK-SENTINEL [Delivery pending · Your decision · /deliver] · foreign`);
   ids = ['foreign', 'new', runId]; h.pulse(); await settle(80);
-  expect(h.view.stdout.frame).toContain(`› TASK-SENTINEL [completed] · foreign`);
+  expect(h.view.stdout.frame).toContain(`› TASK-SENTINEL [Delivery pending · Your decision · /deliver] · foreign`);
   ids = [runId, 'new']; h.pulse(); await until(() => h.view.stdout.frame.includes(`› TASK-SENTINEL [running] · do-run`), 'vanished reset');
   h.view.stdin.write('\u001b[B'); await settle(); h.view.stdin.write('\u001b'); await settle();
   h.view.stdin.write('/runs\r'); await until(() => h.view.stdout.frame.includes(`› TASK-SENTINEL [running] · do-run`), 'new window reset');

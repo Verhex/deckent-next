@@ -1,3 +1,4 @@
+import { aggregateDelivery, deliverySummary, hasDeliveryReceipt, taskDeliveryOutlook } from './result.js';
 import { sameAttemptIdentity } from '#domain/index.js';
 import { workerBillingAxis } from '#engine/core/provider-spend/index.js';
 import { runObservationSchema, runExecutionSlot, derivePoolWait, hasRunReservationRoom } from '#engine/core/runs/index.js';
@@ -6,7 +7,7 @@ import { projectAttemptWorkCost, recommendRunWorkCosts } from '#engine/core/reso
 import { projectTaskHandoffs } from '#engine/core/handoff-observation/index.js';
 import { deriveAcceptanceView, inspectTaskReadiness, summarizeTaskGraph, taskDependencyIds, dependencyTaskId, excludeConflicting, isConflictEdge, type TaskReadiness, type WorkerModelView } from '#domain/index.js';
 import { deriveWorkerStopReason, resolveWorkerUsage, type WorkerObservation } from '#engine/core/worker-observation/index.js';
-import type { MonitorBlocker, MonitorBlockerCode, MonitorCloseReason, MonitorDeliveryOutlook, MonitorRun, MonitorRunState, MonitorTask } from './contract.js';
+import type { MonitorBlocker, MonitorBlockerCode, MonitorCloseReason, MonitorRun, MonitorRunState, MonitorTask } from './contract.js';
 import type { MonitorLedgerApproval, MonitorLedgerAttempt, MonitorLedgerPool, MonitorLedgerRun } from './evidence.js';
 /** BeUser M-33: how many dismissal records one scope's read looks at (newest first). */
 export const MONITOR_DISMISSED_READ = 200;
@@ -225,28 +226,27 @@ function closeReasonOf(attempt: MonitorLedgerAttempt): MonitorCloseReason | null
  * one whose dispatch recorded no retained patch is `patch-not-prepared` (the preparation failure itself is not recorded in the ledger, so no cause is claimed),
  * else a retained patch awaits delivery; no such task means nothing to deliver. Unknown evidence (an older reader without the patch record) yields no outlook.
  */
-const settledDelivery = new Set(['delivered', 'adopting', 'adopted', 'rolling-back', 'rolled-back']);
-const taskDelivered = (e: MonitorRunEvidence, taskId: string) => {
-  const identity = e.run.snapshot.bindings.find(binding => binding.identity.taskId === taskId)?.identity;
-  return identity && e.run.deliveryReceipts?.some(value => value.identity && sameAttemptIdentity(value.identity, identity) && settledDelivery.has(value.receipt.state));
-};
-/** BeUser M-33: an awaiting Run whose every retained patch a person set aside (`e.dismissed`). */
-const allSetAside = (e: MonitorRunEvidence) => { const { scopeId, runId } = e.run.snapshot.identity; const ready = e.run.snapshot.graph.tasks.filter(task => task.workInput
-  && e.run.snapshot.progress.find(value => value.taskId === task.id)?.phase === 'accepted' && attemptOf(e.run, task.id)?.dispatch?.patchRecorded === true && !taskDelivered(e, task.id));
-  return ready.length > 0 && ready.every(task => e.dismissed?.has(`${scopeId}\0${runId}\0${task.id}`)); };
-function deliveryOutlookOf(e: MonitorRunEvidence, state: MonitorRunState): MonitorDeliveryOutlook | undefined {
-  if (state !== 'accepted' || e.run.deliveryOutputPermitted === false || e.run.snapshot.execution.verificationFor) return undefined;
-  if (!e.run.deliveryReceipts && e.run.delivery && settledDelivery.has(e.run.delivery.state)) return undefined;
-  const snapshot = e.run.snapshot; let ready = false, unknown = false;
-  for (const task of snapshot.graph.tasks) {
-    const progress = snapshot.progress.find(value => value.taskId === task.id);
-    if (!task.workInput || progress?.phase !== 'accepted') continue;
-    if (taskDelivered(e, task.id)) continue;
+function deliveryOf(e: MonitorRunEvidence, state: MonitorRunState): Pick<MonitorRun, 'deliveryOutlook' | 'deliverySetAside' | 'deliveryStatus'> {
+  if (state !== 'accepted') return {};
+  const { snapshot, deliveryReceipts, delivery } = e.run;
+  if (e.run.deliveryOutputPermitted === false) return { deliveryStatus: 'not-visible' };
+  if (snapshot.execution.verificationFor) return { deliveryStatus: 'none' };
+  if (!deliveryReceipts && delivery && hasDeliveryReceipt(delivery)) return { deliveryStatus: deliverySummary([{ runDelivery: delivery }]) };
+  const { scopeId, runId } = snapshot.identity;
+  const parts = snapshot.graph.tasks.flatMap(task => {
+    if (snapshot.progress.find(value => value.taskId === task.id)?.phase !== 'accepted') return [];
+    const identity = snapshot.bindings.find(binding => binding.identity.taskId === task.id)?.identity;
+    const receipt = deliveryReceipts ? aggregateDelivery(deliveryReceipts.filter(value => identity && value.identity && sameAttemptIdentity(value.identity, identity))) : delivery ?? null;
     const recorded = attemptOf(e.run, task.id)?.dispatch?.patchRecorded;
-    if (recorded === false) return 'patch-not-prepared';
-    if (recorded === true) ready = true; else unknown = true;
-  }
-  return ready ? 'awaiting-delivery' : unknown ? undefined : 'none';
+    const deliveryOutlook = taskDeliveryOutlook(!!task.workInput, receipt, recorded);
+    const aside = deliveryOutlook === 'awaiting-delivery' && e.dismissed?.has(`${scopeId}\0${runId}\0${task.id}`);
+    return [{ runDelivery: receipt, deliveryOutlook, ...(aside ? { setAside: true as const } : {}) }];
+  });
+  const ready = parts.filter(part => part.deliveryOutlook === 'awaiting-delivery');
+  const outlook = parts.some(part => part.deliveryOutlook === 'patch-not-prepared') ? 'patch-not-prepared'
+    : ready.length ? 'awaiting-delivery' : parts.some(part => !part.deliveryOutlook && !hasDeliveryReceipt(part.runDelivery)) ? undefined : 'none';
+  return { deliveryStatus: deliverySummary(parts), ...(outlook ? { deliveryOutlook: outlook } : {}),
+    ...(outlook === 'awaiting-delivery' && ready.every(part => part.setAside) ? { deliverySetAside: true } : {}) };
 }
 /** The model a worker ran: the sealed usage, else its init, else the requested pin (named honestly: a pin is what was asked for). */
 const modelName = (view: WorkerModelView | null | undefined) => view ? view.usage?.[0] ?? view.init ?? view.requested.modelId : null;
@@ -294,7 +294,7 @@ export function projectMonitorRun(e: MonitorRunEvidence): MonitorRun {
   // Proven finish of a terminal Run: every bound attempt has a proven end (sealed or host-observed); the latest of them.
   const ends = snapshot.bindings.map(binding => endOf(e.run.attempts.find(value => value.attemptId === binding.identity.attemptId)));
   const finishedAtMs = !current && ends.length && ends.every(value => value !== null) ? Math.max(...ends as number[]) : null;
-  const state = deriveRunState(e, current), outlook = deliveryOutlookOf(e, state);
+  const state = deriveRunState(e, current);
   const costAttempts = snapshot.bindings.flatMap(binding => {
     const worker = e.workers.get(binding.identity.attemptId), dispatch = attemptOf(e.run, binding.identity.taskId)?.dispatch;
     if (!worker?.resources) return [];
@@ -311,8 +311,7 @@ export function projectMonitorRun(e: MonitorRunEvidence): MonitorRun {
     ...(costReport ? { costReport: e.run.costComparison ? recommendRunWorkCosts(costReport, e.run.costComparison.registry, e.run.costComparison.policy) : costReport } : {}),
     ...(snapshot.authority ? { authority: snapshot.authority } : {}),
     phaseCounts: Object.freeze(phaseCounts), graphSummary: summarizeTaskGraph(snapshot.graph, snapshot.progress), tasks: Object.freeze(tasks), blocker: current, cancellationRequested: snapshot.cancelRequested,
-    lastActivityMs: times.length ? Math.max(...times) : null, createdAtMs: e.run.createdAtMs, finishedAtMs, delivery: e.run.delivery ?? null, ...(outlook ? { deliveryOutlook: outlook } : {}),
-    ...(outlook === 'awaiting-delivery' && allSetAside(e) ? { deliverySetAside: true as const } : {}) });
+    lastActivityMs: times.length ? Math.max(...times) : null, createdAtMs: e.run.createdAtMs, finishedAtMs, delivery: e.run.delivery ?? null, ...deliveryOf(e, state) });
 }
 /**
  * BeUser M-33: one inspected Run's projection and which of its tasks a person set aside (task ids from `dismissed`, the latest-record rule): only a task of an
@@ -322,7 +321,9 @@ export async function projectRunWithDismissals(e: MonitorRunEvidence, dismissed?
   const projected = projectMonitorRun(e), awaiting = projected.deliveryOutlook === 'awaiting-delivery' || !!e.run.snapshot.proposal?.permit; // a permit's part is delivered before its Run ends
   let aside: ReadonlySet<string> = new Set(), unread: string | undefined;
   if (dismissed && awaiting) try { aside = await dismissed(MONITOR_DISMISSED_READ); } catch (error) { const code = (error as { code?: unknown } | null)?.code; unread = typeof code === 'string' ? code : 'AUDIT_UNAVAILABLE'; }
-  return { projected, setAside: (taskId: string) => awaiting && aside.has(taskId), ...(unread && awaiting ? { unread } : {}) };
+  const { scopeId, runId } = e.run.snapshot.identity;
+  const keys = new Set([...aside].map(id => `${scopeId}\0${runId}\0${id}`));
+  return { projected: aside.size ? { ...projected, ...deliveryOf({ ...e, dismissed: keys }, projected.state) } : projected, setAside: (taskId: string) => awaiting && aside.has(taskId), ...(unread && awaiting ? { unread } : {}) };
 }
 /** BeUser DR2-05: the current project's newest Runs that still owe delivery or adoption (awaiting and not set aside, or delivered and not adopted), at most the dismissal read bound. */
 export const openDeliveryRuns = (snapshot: Readonly<{ installs: readonly Readonly<{ id: string; runs: readonly MonitorRun[] }>[] }>) => (snapshot.installs.find(install => install.id === 'current')?.runs ?? [])

@@ -1,3 +1,4 @@
+import { monitorDeliveryStatus, type DeliveryStatus } from './result.js';
 import type { TaskNotAcceptedReason } from '#domain/index.js';
 import type { MonitorAttempt, MonitorBlocker, MonitorBlockerCode, MonitorDeliveryState, MonitorRun, MonitorTask, MonitorWorker } from './contract.js';
 
@@ -5,7 +6,7 @@ import type { MonitorAttempt, MonitorBlocker, MonitorBlockerCode, MonitorDeliver
 export type HumanStateCode = 'queued' | 'running' | 'checking' | 'held' | 'done' | 'stopped';
 export type HumanNextAction = 'inspect-run' | 'inspect-worker' | 'inspect-approvals' | 'inspect-pool' | 'inspect-task';
 export type HumanState = { readonly state: Exclude<HumanStateCode, 'held'> } | {
-  readonly state: 'held'; readonly waitingOn: 'you' | 'operator' | 'system'; readonly reason: MonitorBlockerCode;
+  readonly state: 'held'; readonly waitingOn: 'you' | 'operator' | 'system'; readonly reason: MonitorBlockerCode; readonly deliveryStatus?: DeliveryStatus;
   readonly detail: string | null; readonly since: number | null; readonly deadline: number | null; readonly nextAction: HumanNextAction;
 };
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export type HumanStateSubject = { readonly kind: 'run'; readonly value: MonitorRun }
@@ -69,7 +70,15 @@ export function projectHumanState(subject: HumanStateSubject): HumanState {
         const decision = run.tasks.find(task => task.phase === 'awaiting-decision' && task.decision);
         return decision ? taskState(decision) : held('parked', run.blocker);
       }
-      if (run.state === 'accepted') return run.delivery ? projectHumanState({ kind: 'delivery', value: run.delivery.state }) : plain('done');
+      const status = monitorDeliveryStatus(run);
+      if (status) {
+        if (status === 'none' || status === 'delivered') return plain('done');
+        if (status === 'rolled-back' || status === 'set-aside') return plain('stopped');
+        const decision = status === 'awaiting-delivery' || status === 'reference-only'
+          || (status === 'partial' && run.deliveryOutlook === 'awaiting-delivery' && !run.deliverySetAside);
+        return Object.freeze({ state: 'held', waitingOn: decision ? 'you' : 'system', reason: decision ? 'awaiting-decision' : 'unknown',
+          deliveryStatus: status, detail: status, since: null, deadline: null, nextAction: 'inspect-run' });
+      }
       return run.blocker ? blockerState(run.blocker) : held('unknown');
     }
     case 'task': return taskState(subject.value, subject.blocker, subject.worker);
@@ -79,13 +88,13 @@ export function projectHumanState(subject: HumanStateSubject): HumanState {
       if (task && superseded(worker, task)) return workerState(worker).state === 'running' ? plain('running') : plain('stopped');
       return task ? taskState(task, subject.blocker, worker) : workerState(worker);
     }
-    case 'delivery': return plain(subject.value === 'rolled-back' ? 'stopped' : ['integrated', 'delivered', 'adopted'].includes(subject.value) ? 'done' : 'checking');
+    case 'delivery': return plain(subject.value === 'rolled-back' ? 'stopped' : ['delivered', 'adopted'].includes(subject.value) ? 'done' : 'checking');
   }
 }
 
 /** PRE-34: why a task stopped, from evidence the snapshot already carries, most specific first; `unrecorded` only when none of it exists. */
 export type StopCause = Readonly<{ kind: 'line'; line: string } | { kind: 'tests'; count: number; name: string | null } | { kind: 'not-accepted'; reason: TaskNotAcceptedReason }
-  | { kind: 'exit'; code: number } | { kind: 'signal' | 'interrupted' | 'cancelled' | 'skipped' | 'not-launched' | 'no-attempt' | 'output-denied' | 'rejected' | 'rolled-back' | 'unrecorded' }>;
+  | { kind: 'exit'; code: number } | { kind: 'signal' | 'interrupted' | 'cancelled' | 'skipped' | 'not-launched' | 'no-attempt' | 'output-denied' | 'rejected' | 'set-aside' | 'rolled-back' | 'unrecorded' }>;
 export function projectStopCause(task: MonitorTask): StopCause {
   const attempt = task.lastAttempt, close = attempt?.closeReason;
   if (attempt?.failedTests) return { kind: 'tests', count: attempt.failedTests.count, name: attempt.failedTests.names[0] ?? null };
@@ -103,7 +112,7 @@ export function projectStopCause(task: MonitorTask): StopCause {
 /** The stopped Run's first stopped task and its cause (failed before cancelled/skipped); null unless the Run's human state is `stopped`. */
 export function projectRunStop(run: MonitorRun): Readonly<{ taskId: string | null; cause: StopCause }> | null {
   if (projectHumanState({ kind: 'run', value: run }).state !== 'stopped') return null;
-  if (run.state === 'accepted') return { taskId: null, cause: { kind: 'rolled-back' } };
+  if (run.state === 'accepted') return { taskId: null, cause: { kind: monitorDeliveryStatus(run) === 'set-aside' ? 'set-aside' : 'rolled-back' } };
   const task = run.tasks.find(value => value.phase === 'failed' || value.evaluation.verdict === 'rejected')
     ?? run.tasks.find(value => value.phase === 'cancelled' || value.phase === 'skipped');
   return task ? { taskId: task.taskId, cause: projectStopCause(task) } : { taskId: null, cause: { kind: run.state === 'cancelled' ? 'cancelled' : 'unrecorded' } };

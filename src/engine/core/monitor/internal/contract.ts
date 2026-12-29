@@ -90,6 +90,8 @@ export interface MonitorRun {
    * from the ledger's integration → delivery → adoption records (the furthest proven step; `commit` is the delivered/adopted commit). */
   readonly finishedAtMs?: number | null;
   readonly delivery?: ResultBrief['runDelivery'];
+  /** Accepted work only, after output authorization and current-attempt matching. */
+  readonly deliveryStatus?: import('#engine/core/runs/index.js').RunView['deliveryStatus'];
   /** M2 (optional): the typed delivery outlook of an accepted Run, derived from the task's work input and the dispatch's retained-patch record. */
   readonly deliveryOutlook?: MonitorDeliveryOutlook;
   /** BeUser M-33 (optional, additive; the outlook keeps its value): every retained patch of this awaiting Run was set aside by a person. */

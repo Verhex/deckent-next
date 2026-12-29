@@ -2,7 +2,7 @@ import { runExitLines, runReadError, workerCheckGuidance, runProgressionLines, r
 import { renderQueueStatus } from '#surfaces/core/effect-confirmation/index.js';
 import type { RunView } from '#engine/index.js';
 import { readWorkerToolCard } from '#capabilities/index.js';
-import { renderRunObservation, renderBriefLines, runHoldReasonText } from '#surfaces/core/monitor/index.js';
+import { runResultText, renderRunObservation, renderBriefLines, runHoldReasonText } from '#surfaces/core/monitor/index.js';
 import { readFailureReasonText, shortId, t, type Locale } from '#platform/index.js';
 import { heldPoolId, runStatusKey } from '#surfaces/core/cli-human/index.js';
 import { APPROVAL_SCAN_MAX_PAGES, scanPendingApprovals, loadUnfinishedRunViews, ledgerEntriesForWorkers, fillTemplate, runHoldsUnknownAttempt, runReleasedUnknownAttempt, type WorklineLedgerPorts, type WorkLedgerWorkerEntry } from '#surfaces/core/terminal-ledger/index.js';
@@ -50,7 +50,9 @@ export const parkReasonText = (run: RunView, labels: JobWindowLabels): string | 
     + (run.tasks && runHoldsUnknownAttempt(run) && labels.unknownAttempt ? ` · ${labels.unknownAttempt}` : '') : null;
 /** S6R-6: a held Run's hold in words (the shared renderer: a system hold's catalog text and case reference, never its raw code). */
 export const runHoldText = (run: RunView, labels: JobWindowLabels) => runHoldReasonText(run.state, labels.locale);
-export function runStateText(run: ObservedRun, labels: JobWindowLabels): string {
+export function runStateText(run: ObservedRun, labels: JobWindowLabels, hint = true): string {
+  const result = runResultText(run, labels.locale, hint);
+  if (result) return result;
   const key = runStatusKey(run);
   if (key === 'outcome-unknown') return labels.runStates[key] ?? labels.unknown;
   // 246a: a slot the person's cancel freed on a machine proof: the outcome stays unknown, said next to the state.

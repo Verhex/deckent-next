@@ -74,7 +74,7 @@ Süresi dolmuş onaylar: 1 (geçmiş; karar verilemez).
   │ run-broken-quiet             │ Durdu              │ —                      │
   │ run-dog-1                    │ Çalışıyor          │ işçi çalışıyor         │
   │ run-not-admitted             │ Beklemede (sistem… │ henüz kabul edilmedi   │
-  │ run-done                     │ Tamam              │ —                      │
+  │ run-done                     │ Hedefe yazıldı     │ —                      │
   │ run-cancellation-pending     │ Beklemede (sistem… │ iptal bekleniyor       │
   │ run-unresolved-effect        │ Beklemede (sistem… │ etki sonucu belirsiz   │
   │ run-evaluation-unknown       │ Beklemede (sistem… │ değerlendirme sonucu … │

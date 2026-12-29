@@ -671,3 +671,24 @@ it('masks the scope and Run in the cancellation card and lost-reply advice witho
     }
   }
 });
+
+it('run list and inspect keep execution and delivery separate in human and machine output', async () => {
+  const root = await project();
+  const state = { kind: 'terminal', outcome: 'completed', reason: 'completed' };
+  for (const [deliveryStatus, tr, en, next] of [['awaiting-delivery', 'Teslim bekliyor', 'Delivery pending', '/deliver'],
+    ['patch-not-prepared', 'Yama yok', 'No patch', '/runs']] as const) {
+    const { context } = store([view([{ phase: 'accepted', taskBrief: brief('Update the document') }], { state, deliveryStatus })]);
+    for (const command of ['list', 'inspect']) {
+      const argv = ['run', command, '--scope', 's', ...(command === 'inspect' ? ['--id', LONG] : [])];
+      for (const [locale, label] of [['tr', tr], ['en', en]] as const) {
+        const output = await run([...argv, '--lang', locale], context, root);
+        expect(output.code).toBe(0);
+        expect(output.text).toContain(label);
+        expect(output.text).toContain(next);
+      }
+      const json = await run([...argv, '--json'], context, root);
+      const data = JSON.parse(json.text);
+      expect(command === 'inspect' ? data.run : data.runs[0]).toMatchObject({ state, deliveryStatus });
+    }
+  }
+});

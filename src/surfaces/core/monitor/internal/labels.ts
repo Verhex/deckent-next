@@ -155,6 +155,7 @@ export function stopCauseText(cause: StopCause, locale: Locale): string {
     case 'no-attempt': return t('monitor.cause.noAttempt', {}, locale);
     case 'output-denied': return t('monitor.cause.outputDenied', {}, locale);
     case 'rejected': return t('monitor.cause.rejected', {}, locale);
+    case 'set-aside': return t('monitor.delivery.setAside', {}, locale);
     case 'rolled-back': return t('monitor.cause.rolledBack', {}, locale);
     case 'unrecorded': return t('monitor.detail.firstFailureMissingShort', {}, locale);
   }

@@ -13,7 +13,7 @@ import { formatBytes, formatKnown, formatUsd, untitledWorkName } from '#surfaces
 import { humanWorkerLines, usageText } from './human-worker.js';
 import { renderResourceLine, renderResourceDetail } from './resources.js';
 import { renderCostSummary, renderRecommendationLines } from './costs.js';
-import { globalRunCell, globalStateCell, globalStateLabel, globalStateLines, globalSummary } from './global-state.js';
+import { deliveryContext, globalRunCell, globalStateCell, globalStateLabel, globalStateLines, globalSummary } from './global-state.js';
 import { renderGraphSummaryLines } from './graph-summary.js';
 import { installName, installsBlocks, installState, problemsSpan } from './installs.js';
 
@@ -124,6 +124,7 @@ function wordsFor(snapshot: MonitorSnapshot, locale: Locale, ascii: boolean, ver
       return `${observedEnd(run) ? `${marks.approx} ` : ''}${durationText(end - start, locale)}`;
     },
     deliveryCell(run: MonitorRun) {
+      if (run.deliveryStatus === 'not-visible' || run.deliveryStatus === 'reference-only') return globalRunCell(run, locale);
       // A receipt can belong to another task. Keep the remaining patch visible.
       const outlook = shownOutlook(run.deliveryOutlook, run.deliverySetAside);
       if (run.delivery && !showWait(run)) return span(deliveryLabel(run.delivery.state, locale), DELIVERY_ROLE[run.delivery.state]);
@@ -242,7 +243,7 @@ function runDetail(w: Words, install: MonitorInstall, run: MonitorRun) {
     [w.stateCell(run), span(sep), span(w.progress(run)), span(sep), span(t('monitor.detail.span', { created: timeText(run.createdAtMs ?? null), duration: w.runDuration(run) }, locale)),
       span(sep), span(t('monitor.detail.activity', { when: agoText(now, run.lastActivityMs, locale) }, locale), 'muted')],
     ...(run.graphSummary ? renderGraphSummaryLines(run.graphSummary, locale, w.ascii).map(text => [span(text, 'muted')]) : []),
-    ...globalStateLines(projectHumanState({ kind: 'run', value: run }), locale),
+    ...deliveryContext(run, locale), ...globalStateLines(projectHumanState({ kind: 'run', value: run }), locale),
     ...(run.blocker ? [[span(t('monitor.detail.blocker', { reason: w.blockerText(run.blocker), task: run.blocker.taskId ?? '—', since: forText(now, run.blocker.sinceMs, locale) }, locale),
       blockerRole(run.blocker))]] : []),
     ...(run.blocker?.deadlineMs !== undefined ? [[span(expiryText(now, run.blocker.deadlineMs, locale), 'warning')]] : []),
@@ -272,20 +273,21 @@ function runDetail(w: Words, install: MonitorInstall, run: MonitorRun) {
         ...notAcceptedNextStep(task.evaluation.reason, task.profile, locale).map(line => [span(`    ${line}`, 'muted')])] : []),
       ...(task.dependencies.length ? [[span(`    ${t('monitor.detail.dependencies', { list: task.dependencies.join(', ') }, locale)}`, 'muted')]] : []),
     ]; }),
-    run.delivery === undefined ? [span(t('monitor.detail.deliveryUnknown', {}, locale), 'muted')]
+    run.deliveryStatus === 'not-visible' || run.deliveryStatus === 'unknown' && !run.delivery ? [w.stateCell(run)]
+      : run.delivery === undefined ? [span(t('monitor.detail.deliveryUnknown', {}, locale), 'muted')]
       : run.delivery === null ? [span(run.deliveryOutlook ? deliveryOutlookDetail(shownOutlook(run.deliveryOutlook, run.deliverySetAside)!, locale) : t('monitor.detail.deliveryNone', {}, locale), run.deliveryOutlook ? OUTLOOK_ROLE[shownOutlook(run.deliveryOutlook, run.deliverySetAside)!] : 'muted')]
       : [span(t('monitor.detail.delivery', { state: deliveryLabel(run.delivery.state, locale), commit: run.delivery.commit ?? '—' }, locale), DELIVERY_ROLE[run.delivery.state]),
-        ...(showWait(run) ? [span(sep), w.deliveryCell(run)] : [])],
+        ...(showWait(run) ? [span(sep), w.deliveryCell(run)] : run.deliveryOutlook === 'patch-not-prepared' ? [span(sep), span(deliveryOutlookLabel(run.deliveryOutlook, locale), 'warning')] : [])],
   ];
 }
 
 function runRow(w: Words, install: MonitorInstall, run: MonitorRun, cells: readonly MonitorSpan[], section = 'run'): MonitorRow {
-  const state = [projectHumanState({ kind: 'run', value: run }).state, globalStateLabel(projectHumanState({ kind: 'run', value: run }).state, w.locale), run.state, runStateLabel(run.state, w.locale), run.blocker?.code ?? '', run.blocker ? blockerLabel(run.blocker.code, w.locale) : ''].join(' ').toLowerCase();
-  return { key: rowKey(section, install.id, run.scopeId, run.runId), detail: runDetail(w, install, run), cells,
+  const state = [globalRunCell(run, w.locale).text, projectHumanState({ kind: 'run', value: run }).state, globalStateLabel(projectHumanState({ kind: 'run', value: run }).state, w.locale), run.state, runStateLabel(run.state, w.locale), run.blocker?.code ?? '', run.blocker ? blockerLabel(run.blocker.code, w.locale) : ''].join(' ').toLowerCase();
+  return { key: rowKey(section, install.id, run.scopeId, run.runId), detail: runDetail(w, install, run), cells, context: deliveryContext(run, w.locale),
     facets: { state, install: install.id.toLowerCase(), kind: run.tasks.map(task => task.kind).join(' ').toLowerCase(), run: run.runId.toLowerCase(),
       stateLabel: globalRunCell(run, w.locale).text },
     sort: { age: run.createdAtMs ?? run.lastActivityMs, state: STATE_RANK[run.state], name: run.runId },
-    signature: `${run.state}|${run.blocker?.code ?? ''}|${run.delivery?.state ?? ''}|${shownOutlook(run.deliveryOutlook, run.deliverySetAside) ?? ''}|${run.tasks.map(task => `${task.phase}/${task.lastAttempt?.workerPhase ?? ''}`).join(',')}` };
+    signature: `${run.state}|${run.deliveryStatus ?? ''}|${run.blocker?.code ?? ''}|${run.delivery?.state ?? ''}|${shownOutlook(run.deliveryOutlook, run.deliverySetAside) ?? ''}|${run.tasks.map(task => `${task.phase}/${task.lastAttempt?.workerPhase ?? ''}`).join(',')}` };
 }
 
 function runsBlock(w: Words, runs: readonly Entry<MonitorRun>[]): MonitorBlock {
@@ -426,7 +428,7 @@ function summaryBlocks(w: Words, installs: readonly MonitorInstall[], runs: read
   // PRE-34: the same projection as the counter line, so "N durdu" and this section always agree (failed, cancelled, incomplete, rolled back).
   const failed = runs.flatMap(entry => { const stop = projectRunStop(entry.value); return stop ? [{ ...entry, stop }] : []; });
   const running = workers.filter(entry => entry.value.process === 'running');
-  const deliveries = runs.filter(({ value }) => value.delivery || value.deliveryOutlook === 'awaiting-delivery');
+  const deliveries = runs.filter(({ value }) => value.delivery || value.deliveryOutlook === 'awaiting-delivery' || value.deliveryStatus === 'not-visible');
   // "Why did it stop": the first stopped task's cause from the shared projection (recorded first failing line first), or an honest "not recorded".
   const firstFailure = (run: MonitorRun, { taskId, cause }: NonNullable<ReturnType<typeof projectRunStop>>) => `${run.state === 'accepted' ? marks.warn : marks.states[run.state]} ${cause.kind === 'tests' && taskId
     ? t('monitor.summary.failedTests', { task: taskId, count: cause.count, name: cause.name ?? '—' }, locale) : `${taskId ? `${taskId}: ` : ''}${stopCauseText(cause, locale)}`}`;
@@ -445,7 +447,7 @@ function summaryBlocks(w: Words, installs: readonly MonitorInstall[], runs: read
     ...(deliveries.length ? [blank, { kind: 'table' as const, empty: '',
       columns: [w.col(t('monitor.col.run', {}, locale), 0, 20, 44), w.col(t('monitor.col.delivery', {}, locale), 1, 18, 32), ...w.installColumn(2)],
       rows: deliveries.map(({ install, value: run }) => runRow(w, install, run, [
-        span(run.runId), w.deliveryCell(run), ...w.installCell(install)], 'delivery')) }] : []),
+        span(run.runId), run.deliveryStatus ? w.stateCell(run) : w.deliveryCell(run), ...w.installCell(install)], 'delivery')) }] : []),
     blank, heading(t('monitor.summary.stuck', { count: stuck.length }, locale)),
     { kind: 'table', empty: runs.some(entry => OPEN.includes(entry.value.state)) ? t('monitor.summary.noStuck', {}, locale) : t('monitor.summary.noOpenRuns', {}, locale),
       columns: [w.col(t('monitor.col.run', {}, locale), 0, 18, 44), w.col(t('monitor.col.blockedTask', {}, locale), 3, 10, 24),
