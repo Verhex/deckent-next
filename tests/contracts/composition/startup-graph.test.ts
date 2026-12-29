@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from 'node:child_process';
-import { access, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { access, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -18,7 +18,7 @@ const HEAVY = [...INK, ...SERVER, '@modelcontextprotocol/client', ...XTERM];
 // The offender column is a ratchet (KG9 F1); BARREL removed the text families' Ink edges.
 const LOAD_BUDGET: Readonly<Record<string, readonly [byDesign: readonly string[], today: readonly string[]]>> = {
   'index.js': [[], []], 'extensions.js': [[], []], 'composition/core/mcp/internal/entry.js': [SERVER, []], 'adapters/core/beuser-surface/internal/pty.js': [XTERM, []],
-  ...Object.fromEntries(['entry', 'cli-main', 'host', 'git-tracked', 'model-help'].map(name => [`composition/core/cli/internal/${name}.js`, [[], []]])),
+  ...Object.fromEntries(['entry', 'cli-main', 'local/cli-main', 'host', 'git-tracked', 'model-help'].map(name => [`composition/core/cli/internal/${name}.js`, [[], []]])),
   ...Object.fromEntries(['query-errors', 'scoped-request', 'model-connect'].map(unit => [`composition/core/${unit}/index.js`, [[], []]])),
   'surfaces/core/mcp/index.js': [SERVER, []], 'surfaces/core/hub-mcp/index.js': [SERVER, []],
   ...Object.fromEntries(['terminal', 'terminal-work', 'setup'].map(unit => [`surfaces/core/${unit}/index.js`, [INK, []]])),
@@ -59,6 +59,24 @@ it.each([['--version'], ['--help'], ['operation', '--help'], ['--help', '--all',
     const loaded = new Set((await readFile(out, 'utf8')).split('\n'));
     expect(HOST_GRAPH.filter(path => loaded.has(pathToFileURL(resolve(dist, path)).href))).toEqual([]);
     expect(loaded.has(pathToFileURL(entry).href)).toBe(true);
+    expect(loaded.has(pathToFileURL(resolve(dirname(entry), 'cli-main.js')).href)).toBe(true);
+    // A preload keeps the original module URLs. Observe the ordinary bin separately, without a loader.
+    const coverage = join(root, 'coverage');
+    const direct = spawnSync(process.execPath, [entry, ...argv], { cwd: root, encoding: 'utf8',
+      env: { PATH: process.env['PATH'] ?? '', HOME: root, NODE_V8_COVERAGE: coverage } });
+    expect([direct.status, direct.stdout, direct.stderr]).toEqual([run.status, run.stdout, run.stderr]);
+    const local = pathToFileURL(resolve(dirname(entry), 'local')).href + '/';
+    const chunks: string[] = [];
+    for (const name of await readdir(coverage)) {
+      const { result } = JSON.parse(await readFile(join(coverage, name), 'utf8')) as { result: { url: string }[] };
+      chunks.push(...result.map(row => row.url).filter(url => url.startsWith(local)));
+    }
+    expect(chunks).toContain(local + 'cli-main.js');
+    for (const chunk of chunks) {
+      const map = JSON.parse(await readFile(new URL(chunk + '.map'), 'utf8')) as { sources: string[] };
+      const files = map.sources.map(source => new URL(source, chunk).href);
+      expect(HOST_GRAPH.filter(path => files.includes(pathToFileURL(resolve(dist, path)).href))).toEqual([]);
+    }
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 

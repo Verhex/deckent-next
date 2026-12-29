@@ -75,6 +75,9 @@ const started = performance.now();
 rmSync(DIST, { recursive: true, force: true });
 buildTypeScript(ROOT);
 const assets = copyAssets();
+// Keep compiler and bundler dependencies behind the native sandbox preflight.
+const { bundleCli } = await import('./build-cli.mjs');
+await bundleCli(DIST);
 for (const bin of BINS) {
   const path = join(ROOT, bin);
   if (existsSync(path) && statSync(path).isFile()) chmodSync(path, 0o755);
