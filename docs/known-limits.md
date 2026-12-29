@@ -2050,8 +2050,23 @@ in the policy file, as in every other audit record; do not put private text in r
   approval rule, does not continue after the upgrade:** resubmitting it parks it (`APPROVAL_CONFLICT`). *Workaround:* start a new
   /do; the task approval is then asked once, just before the task runs. Installations without a `task` rule in their policy are not
   affected.
+- **Service shutdown during chat.** On planned shutdown or SIGTERM, the service refuses new turns and waits up to
+  `service.shutdownGraceMs` for active turns and tools. The service, chat and stop or restart command show the number of
+  replies pending and the wait limit. During this wait you can still inspect and answer an active turn's open card under
+  the usual checks. Other cards and new requests stay closed. At the deadline the service interrupts the remaining turns.
+  Cleanup has a separate wait of the same length. After a crash the terminal may only know that the connection was lost. The open terminal keeps
+  received text and tool results in the conversation. Disk persistence depends on `terminal.persistHistory` and the usual
+  session limits. Undelivered output cannot be recovered. The terminal reconnects when the service returns.
+  Press **y** to start a new turn from that conversation, even on a different build with a compatible protocol. The usual
+  tools, permissions, policy and approval cards apply. The model sees completed results and may still repeat an action.
+  A missing result after a tool starts, cancellation during execution or unverified cleanup can leave an effect unknown.
+  An unanswered card, a call that never ran or a command that exited with a nonzero status alone does not. Check the
+  target before approving a repeat. In any mode, the same tool and arguments require a decision while the interruption
+  note remains in history without a later definite result for that call. Enter, n or Esc stops here.
+  If the protocols differ, reopen the terminal with the installed version. The latest saved interrupted conversation
+  offers continuation on opening. Use `/resume` to select an earlier one. Start the service yourself if autostart is off.
 - **`runtime restart` waits for running work, but not without limit.** It starts the new service only after the old one has ended, for at most
-  `service.shutdownGraceMs` plus `terminal.serviceStartTimeoutMs` (30 + 20 s by default; read from the current settings, while the old service
+  `2 × service.shutdownGraceMs + terminal.serviceStartTimeoutMs` (60 + 20 s by default, read from the current settings, while the old service
   keeps the grace it started with). When that runs out no service is started and the message says so. While the old service is still
   stopping, a new terminal or `run create` does not wait this way and can report that the service could not be started. In the terminal,
   Ctrl+C after confirming `/service-restart` does not end the wait: the restart goes on in the background. *Workaround:* run

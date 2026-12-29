@@ -266,3 +266,17 @@ it('a control request that fits is not held behind a waiting execution request',
   await expect(lifecycle.admitBounded(() => 'control', 'control')).resolves.toBe('control');
   exec.resolve(); await expect(waitingExecution).resolves.toBe('exec');
 });
+
+it('freezes queued and fresh turns before closing the tools of the admitted turn', async () => {
+  const gate = deferred<void>(), closeTools = vi.fn();
+  const lifecycle = new RuntimeServiceLifecycle({ maxConcurrentRequests: 2, maxConcurrentExecutions: 1, admissionWaitMs: 50 }, closeTools, deadline().value);
+  const active = lifecycle.admitBounded(() => gate.promise, 'execution');
+  const waiting = lifecycle.admitBounded(() => 'late', 'execution');
+  lifecycle.stopAdmission();
+  await expect(waiting).rejects.toMatchObject({ code: 'RUNTIME_SERVICE_STOPPING' });
+  await expect(lifecycle.admitBounded(() => 'new')).rejects.toMatchObject({ code: 'RUNTIME_SERVICE_STOPPING' });
+  expect(closeTools).not.toHaveBeenCalled();
+  gate.resolve(); await active;
+  expect(await lifecycle.stop(50)).toMatchObject({ state: 'clean' });
+  expect(closeTools).toHaveBeenCalledOnce();
+});

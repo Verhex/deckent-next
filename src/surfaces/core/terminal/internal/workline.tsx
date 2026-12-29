@@ -16,7 +16,7 @@ import { openAssistantStream, renderAssistantStream, renderCompleteReply, type A
 import { humanRecordText, projectHumanPickerText, HumanTextContext, RenderGlyphsContext, useRenderGlyphs } from '#surfaces/core/terminal-render-ink/index.js';
 import { optionalField, ErrorRegistry, isUnconfirmedAdmission, admissionRecovery, redactForRecord, type KnownSecretSnapshot } from '#platform/index.js';
 import { isRunIntentResult, workerKind, type RunPlanningResult } from '#engine/index.js';
-import type { BrainPlanProgress } from '#domain/index.js';
+import { interruptedCalls, type BrainPlanProgress } from '#domain/index.js';
 import { assistantLedgerEntries, streamStepEntries, workerReportToLedgerEntries, WORK_LEDGER_SCHEMA_VERSION, type WorkLedgerEntry, type WorklineApproval, ledgerEntriesForWorkers, capacityHolderLines, loadRunViewsForWatch, loadDeliveryRunViews, type WorklineLedgerPorts, fillTemplate, agentHistory, appendLedger, boundAgentHistory, compactLedger, EMPTY_LEDGER, LEDGER_TAIL_LIMIT, plainChatHistory, remarkAttachments, type AgentChatMessage, type ChatTurnMessage, type LedgerBuffer, type LedgerRow, notice } from '#surfaces/core/terminal-ledger/index.js';
 import { useConversationSession, type ConversationSessionLabels, type ConversationSessionPort } from '#surfaces/core/terminal-session/index.js';
 import { freshContextHistory } from '#surfaces/core/terminal-conversation/index.js';
@@ -44,6 +44,7 @@ import { shortId } from '#platform/index.js';
 import { QueuedLines, useTurnSteer, type QueueLabels, type QueueReason } from './workline-queue.js';
 
 export interface WorklineLabels extends WorklineActionLabels {
+  readonly continuation?: Readonly<{ title: string; detail: string; unknown: string; prompt: string; waiting: string }>;
   readonly banner: string;
   readonly prompt: string;
   readonly statusReady: string;
@@ -131,6 +132,8 @@ export interface WorklineProps {
   readonly ledger?: WorklineLedgerPorts;
   readonly pollMs?: number;
   /** Streamed form of the governed turn (S-STREAM); when present it replaces `completeTurn` for chat. */
+  readonly latestConversation?: () => Promise<string | undefined>;
+  readonly reconnectChat?: (signal: AbortSignal, requested: () => boolean) => Promise<string>;
   readonly streamTurn?: WorklineStreamTurn;
   /** PRE-8: the first-use card of a main-vault key without a grant in this project (streamed turns; absent: the typed refusal only). */
   readonly secretGrant?: SecretGrantCardPort;
@@ -464,8 +467,30 @@ export function WorklineApp(props: WorklineProps) {
   const submitRef = useRef<(text: string, mentions: readonly string[], entry: ComposerHistoryEntry) => void>(() => undefined);
   const turnSteer = useTurnSteer({ labels: labels.queue, push, errorText, submit: (text, mentions, entry) => submitRef.current(text, mentions, entry),
     restore: text => setDraft(last => ({ seq: (last?.seq ?? 0) + 1, entry: { text, pastes: [] } })), joined: text => push([chat('user', text)]) });
-  const runTurn = useCallback(async (text: string, mentioned: readonly string[], execution: LocalExecution) => {
-    push([chat('user', text)]); setChatting(true);
+  const interrupted = useRef<{ id: string; history: readonly AgentChatMessage[]; note: string; calls: string[]; savedId?: string } | null>(null);
+  // A fresh panel input retires the old turn binding and any orphaned approval before the question opens.
+  const offerContinuation = useCallback((messages: readonly AgentChatMessage[], savedId?: string) => {
+    const last = messages.at(-1), calls = interruptedCalls(last);
+    if (!last || !calls || !labels.continuation || !props.streamTurn) return;
+    const id = `continue-${++inputSequence.current}`;
+    interrupted.current = { id, history: history.current, note: last.content, calls, ...(savedId ? { savedId } : {}) };
+    panel.controller.send({ kind: 'submit', context: panel.controller.snapshot().context, inputId: id, text: labels.continuation.title });
+  }, [labels.continuation, panel, props.streamTurn]);
+  useEffect(() => {
+    let live = true;
+    if (props.sessions && props.latestConversation && labels.continuation && !props.initialDraft) {
+      void opened.then(async () => {
+        const id = await props.latestConversation!();
+        if (!live || !id || inputSequence.current) return;
+        const messages = await props.sessions!.load(id);
+        if (live && messages && !inputSequence.current) offerContinuation(messages, id);
+      }).catch(() => undefined); // opening and /resume report their own failures
+    }
+    return () => { live = false; };
+  }, [opened, props.sessions, props.latestConversation, labels.continuation, props.initialDraft, offerContinuation]);
+  const runTurn = useCallback(async (text: string, mentioned: readonly string[], execution: LocalExecution, continuation = false) => {
+    if (!continuation) push([chat('user', text)]);
+    setChatting(true);
     const startedAtMs = Date.now();
     const signal = execution.signal;
     const stream = panel.stream(execution);
@@ -474,7 +499,7 @@ export function WorklineApp(props: WorklineProps) {
     const attachments = await mentionAttachments(text, mentioned, props.attachMentions, signal, push, errorText, labels.mentions);
     // Agent history stays whole for runtime compaction (Astra 2091 R1; the registry token threshold bounds growth); only plain turns use the window.
     const system: AgentChatMessage = { role: 'system', content: systemPrompt + await instructions.prepare(signal) },
-      asked = [...history.current, ...(attachments ? [{ role: 'user' as const, content: attachments, attachment: true as const }] : []),
+      asked = [...(continuation ? history.current.slice(0, -1) : history.current), ...(attachments ? [{ role: 'user' as const, content: attachments, attachment: true as const }] : []),
         { role: 'user' as const, content: text + activeWorkModelNote({ ...workNote.current, nowMs: Date.now() }) }];
     const messages = props.streamTurn ? agentHistory(system, asked) : boundAgentHistory(system, asked, historyMessages);
     try {
@@ -486,13 +511,13 @@ export function WorklineApp(props: WorklineProps) {
         let state = opened.state, answer = '';
         setLive({ step: opened, lead: true }); setTurnRunning(true);
         let base: readonly AgentChatMessage[] = messages, appended: AgentChatMessage[] = [], noted = false;
-        const turnIdentity = pinnedLabels.current.get(execution.input.context.sessionId)
+        const turnIdentity = pinnedLabels.current.get(session.id())
           ?? (props.model && props.provider ? { model: props.model, provider: props.provider } : undefined);
         // Forward the session and reasoning choices with the composition's generated binding callback.
         // PRE-8: a turn refused by its local preflight (never bound to the service) may start once more after the first-use grant card.
-        let bound = false;
-        const start = () => props.streamTurn!(wireAgentHistory(messages), signal, { ...(reasoning.current.current ? {} : { reasoning: 'off' as const }), sessionId: execution.input.context.sessionId,
-          onTurnBound: (binding, steer) => { bound = true; stream.onTurnBound(binding); turnSteer.bind(steer ?? null); }, ...(mode.fullAccess.current ? { fullAccess: true as const } : {}), ...pinnedFor(execution.input.context.sessionId) });
+        let bound = false, resume = false;
+        const start = () => props.streamTurn!(wireAgentHistory(messages), signal, { ...(reasoning.current.current ? {} : { reasoning: 'off' as const }), sessionId: session.id(),
+          onTurnBound: (binding, steer) => { bound = true; stream.onTurnBound(binding); turnSteer.bind(steer ?? null); }, ...(mode.fullAccess.current ? { fullAccess: true as const } : {}), ...pinnedFor(session.id()) });
         // While the card waits the turn waits for the person, not the model: the open tail is hidden and comes back for the restarted turn.
         const position = labels.work?.window.position ?? '{from}-{to}/{total}', ask = (question: SecretGrantQuestion, cancel: AbortSignal) => {
           setLive(null); return askGrantWindow(slot, position, question, cancel).finally(() => setLive({ step: opened, lead: true })); };
@@ -515,8 +540,9 @@ export function WorklineApp(props: WorklineProps) {
             delta = { ...plan, plan: true, preview: line ? `${delta.preview}\n${line}` : delta.preview };
           }
           if (delta.kind === 'text') answer += delta.text; if (delta.kind === 'done' && delta.note) noted = true;
+          if (delta.kind === 'done') resume = Boolean(delta.interruption);
           if (delta.kind === 'message') appended.push(delta.message);
-          session.noteContext(delta); if (delta.kind === 'usage') { const id = execution.input.context.sessionId;
+          session.noteContext(delta); if (delta.kind === 'usage') { const id = session.id();
             usages.current.set(id, addSessionUsage(usages.current.get(id) ?? EMPTY_SESSION_USAGE, { ...delta, identity: turnIdentity })); }
           if (delta.kind === 'approval') {
             stream.approval(delta);
@@ -535,6 +561,7 @@ export function WorklineApp(props: WorklineProps) {
         const next = appended.length ? appended : answer ? [{ role: 'assistant' as const, content: answer, toolCalls: [] }] : [];
         history.current = next.length || base !== messages ? agentHistory(base[0]!, [...base, ...next]) : messages;
         push(await session.save(history.current));
+        if (resume && !signal.aborted) offerContinuation(history.current);
         if (admitted.length && ledger) await handOff((await Promise.all(admitted.map(runId => ledger.inspectRun(runId).catch(() => null)))).filter((run): run is AdmittedRun => run !== null), execution);
         if (props.secretGrant && props.mcpGrants && noted) for (const message of await offerMcpGrants(props.mcpGrants.keys, props.secretGrant, question => askGrantWindow(slot, position, question, signal), offeredGrants.current, props.mcpGrants.given)) push([notice('info', message)]);
       } else {
@@ -546,11 +573,11 @@ export function WorklineApp(props: WorklineProps) {
       } serviceStarted.current = false;
     } catch (error) {
       const { code: refused, next } = turnRefusal(error);
-      const waitsForModel = next === 'draft' && !signal.aborted && await onboarding.usable();
-      history.current = (next === 'start-service' && props.startService) || waitsForModel ? messages.slice(0, attachments ? -2 : -1) : messages; // D11-M2: the resent line (and its attachment) is added once, by its own turn
+      const waitsForModel = !continuation && next === 'draft' && !signal.aborted && await onboarding.usable();
+      if (!continuation) history.current = (next === 'start-service' && props.startService) || waitsForModel ? messages.slice(0, attachments ? -2 : -1) : messages; // D11-M2: the resent line (and its attachment) is added once, by its own turn
       // Owner 2026-11-02: keep the unsent draft and name /provider without opening a card.
       if (waitsForModel) { push([notice('info', props.onboarding!.modelDraft)]); setDraft(last => ({ seq: (last?.seq ?? 0) + 1, entry: { text, pastes: [] } })); return; }
-      if (next === 'start-service' && props.startService && !signal.aborted && !serviceStarted.current) { serviceStarted.current = true; // BeUser M-09: absent (nothing reached it) → start it as at open, send the line again as a new turn
+      if (!continuation && next === 'start-service' && props.startService && !signal.aborted && !serviceStarted.current) { serviceStarted.current = true; // BeUser M-09: absent (nothing reached it) → start it as at open, send the line again as a new turn
         const line = await props.startService().catch((failure: unknown) => { push([notice('error', errorText(error)), notice('error', errorText(failure))]); return null; });
         if (line) { push([notice('info', line)]); panel.controller.send({ kind: 'submit', context: panel.controller.snapshot().context, inputId: `input-${++inputSequence.current}`, text, mentions: mentioned }); return; } throw error; }
       push([notice('error', errorText(error)), ...await capacityHolders(refused, signal)]);
@@ -564,7 +591,7 @@ export function WorklineApp(props: WorklineProps) {
       // The mode may have been changed elsewhere meanwhile; the status row follows the service.
       void refreshMode();
     }
-  }, [completeTurn, errorText, historyMessages, labels.mentions, mode.fullAccess, props.attachMentions, props.streamTurn, props.startService, props.onboarding, props.spending, props.info, infoWindow.show, push, refreshMode, session, systemPrompt, work, panel, dirtyLine, planProgress, handOff, ledger, capacityHolders]);
+  }, [offerContinuation, completeTurn, errorText, historyMessages, labels.mentions, mode.fullAccess, props.attachMentions, props.streamTurn, props.startService, props.onboarding, props.spending, props.info, infoWindow.show, push, refreshMode, session, systemPrompt, work, panel, dirtyLine, planProgress, handOff, ledger, capacityHolders]);
 
   const [remember, setRemember] = useState<Readonly<{ seq: number; entry: ComposerHistoryEntry }> | null>(null); // AYSE-R3-02: the first job is recalled with Up
   const [draft, setDraft] = useState<Readonly<{ seq: number; entry: ComposerHistoryEntry }> | null>(() => props.initialDraft ? { seq: 1, entry: props.initialDraft } : null);
@@ -778,6 +805,7 @@ export function WorklineApp(props: WorklineProps) {
     }
     if (isSessionCommand(slash.command)) {
       try {
+        const before = history.current;
         const sessionResult = await session.run(slash.command, rich && slash.command === 'resume' ? '' : slash.args, history, execution);
         const result = slash.command === 'context' ? { ...sessionResult, entries: [...sessionResult.entries, ...instructions.sourceLines().map(line => notice('info', line))] } : sessionResult;
         // `/clear` really clears: the visible screen is wiped and Ink forgets the earlier conversation; only the summary line follows.
@@ -804,6 +832,7 @@ export function WorklineApp(props: WorklineProps) {
             if (!resumed.resumePicker) break; else picker = resumed.resumePicker;
           }
         } else push(result.entries);
+        if (slash.command === 'resume' && before !== history.current && !execution.signal.aborted) offerContinuation(history.current);
       }
       catch (error) { push([notice('error', errorText(error))]); }
       return true;
@@ -858,6 +887,45 @@ export function WorklineApp(props: WorklineProps) {
   execute.current = async execution => {
     queuedListOpening.current = execution.openedByQueue === true;
     executionTiming.current = currentTiming();
+    if (execution.input.inputId.startsWith('continue-')) {
+      const saved = interrupted.current, words = labels.continuation;
+      if (!saved || saved.id !== execution.input.inputId || !words) return;
+      interrupted.current = null;
+      if (history.current !== saved.history) return;
+      const close = new AbortController(), signal = AbortSignal.any([execution.signal, close.signal]);
+      let requested = false;
+      const connect = () => props.reconnectChat?.(signal, () => requested).then(line => {
+        if (!signal.aborted) push([notice('info', line)]);
+        return true;
+      });
+      const watching = connect()?.catch((error: unknown) => {
+        if (!ErrorRegistry.namesServiceVersion(error)) return false;
+        if (!signal.aborted) push([notice('error', errorText(error))]);
+        return null;
+      });
+      try {
+        const choice = await panel.pick(execution, { kind: 'window', title: words.title, confirm: true, hints: words.prompt,
+          body: [...(saved.savedId ? [saved.savedId.slice(0, 8)] : []),
+            ...(saved.calls.length ? [words.unknown, ...new Set(saved.calls.map(call => call.split('#')[0]!))] : []), words.detail] }, ['allow', 'deny']);
+        if (choice !== 'allow' || signal.aborted) return;
+        requested = true;
+        if (watching) {
+          push([notice('info', words.waiting)]);
+          const ready = await watching;
+          if (ready === null) return;
+          if (!ready && !signal.aborted) await connect();
+        }
+      } catch (error) { if (!signal.aborted) push([notice('error', errorText(error))]); return; }
+      finally { close.abort(); }
+      if (saved.savedId && !execution.signal.aborted) {
+        const resumed = await session.run('resume', saved.savedId, history, execution);
+        push(resumed.entries);
+        if (session.id() !== saved.savedId || history.current.at(-1)?.content !== saved.note) return;
+      }
+      // A declined or unopened note describes the interruption only. Never put a request in history before consent.
+      if (!execution.signal.aborted) await runTurn(saved.note + '\nContinue the unfinished work without repeating completed actions.', [], execution, true);
+      return;
+    }
     const action = taskActions.current.get(execution.input.inputId), approvalId = approvalOpens.current.get(execution.input.inputId);
     taskActions.current.delete(execution.input.inputId); approvalOpens.current.delete(execution.input.inputId);
     const reopened = resultReopens.current.get(execution.input.inputId); resultReopens.current.delete(execution.input.inputId);
