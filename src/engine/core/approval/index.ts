@@ -6,7 +6,7 @@ export type { ApprovalStore, ApprovalReceipt, ApprovalSubjectKind, ApprovalSettl
 export { matchesApprovalDecision, ApprovalApplication, authorizeApproval, assertApprovalLocation, locatedPolicySource, authorizeOwnApproval, requestTaskApproval, approvalQuerySchema, approvalListSchema, approvalCommandSchema, approvalRenewalSchema } from './internal/application.js';
 export type { ApprovalCommand, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ ApprovalDecisionRestriction } from './internal/application.js';
 export { TaskApprovalAdmission, assertApprovalPolicyCurrent } from './internal/admission.js';
-export { agentToolApprovalNote, agentToolCallActionDigest, agentToolCallApprovalGate, awaitAgentToolApproval, expireOrphanedToolCallApprovals, requestAgentToolApproval, settleAgentToolApproval, type AgentToolApprovalOutcome,
+export { uncertainToolRepeat, agentToolApprovalNote, agentToolCallActionDigest, agentToolCallApprovalGate, awaitAgentToolApproval, expireOrphanedToolCallApprovals, requestAgentToolApproval, settleAgentToolApproval, type AgentToolApprovalOutcome,
   type AgentToolCallAdmission } from './internal/tool-call.js';
 export { OperationApprovalBroker, OPERATION_SUBJECT_PROTOCOL_VERSION, approvalResultForProtocol, approvalSubjectsHiddenFromProtocol, awaitOperationApproval, operationApprovalActionDigest,
   /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ type OperationApprovalBrokerOptions, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ type OperationApprovalWait } from './internal/operation.js';

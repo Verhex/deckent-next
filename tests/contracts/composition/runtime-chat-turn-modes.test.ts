@@ -84,9 +84,9 @@ describe.skipIf(process.platform !== 'linux')('permission modes through the runt
     expect(events[0]!.event.subject.call).toMatchObject({ round: 1, index: 0, callId: 'call_1' });
     // The audit event precedes the effect it admits: one event per settled write, none for the carded call.
     expect(f.rows("SELECT state FROM effect_intents WHERE target_kind='workspace-file'")).toEqual([{ state: 'settled' }, { state: 'settled' }]);
-    // D1 (owner 245, 245a): the same grants in full auto, but with the worker registry configured (a plan port): the chat offers no change tool, so a
+    // D1 (owner 245, 245a): the same grants in full auto, but with the worker registry configured (a plan port) and direct work closed (owner 379, `terminal.directWork: false`): the chat offers no change tool, so a
     // write_file call runs nothing and writes nothing (no card, no effect intent).
-    const routed = await modeRuntime({ ...HOST, grants: edit('require-approval', 'allow', { tool: true }), mode: 'full-auto', planWork: (async () => { throw new Error('unused'); }) as never });
+    const routed = await modeRuntime({ ...HOST, grants: edit('require-approval', 'allow', { tool: true }), mode: 'full-auto', directWork: false, planWork: (async () => { throw new Error('unused'); }) as never });
     // A7 walk: the terminal's session note at the end of the person's message is model-facing; the /do next step names only what the person typed.
     const refused = await routed.call('write_file', { path: 'src/routed.ts', content: 'export const routed = 1;\n' }, 'deny',
       { content: `go${ACTIVE_WORK_NOTE_MARK}(written by the terminal, not by the person; descriptive only) ---\n- Run r "old": running, 5s` });

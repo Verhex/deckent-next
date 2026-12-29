@@ -288,17 +288,42 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   bind-worker-…`) opens a new approval and again reports that it waits for approval. If the layer changes while that run is writing, it
   stops with `CONFIG_APPROVAL_STALE`. The work kind stays bound and nothing else is written. *Workaround:* have the new approval allowed,
   then run the same continuation command again; it previews against the current configuration.
-- **A plain chat request that changes something goes to the worker plan card (beta.2.2, owner 245 and 245a).** Precondition: the worker
-  registry is configured (`deckent setup` finished the coding work). *Impact:* the chat no longer edits project files, runs shell commands
-  or calls MCP tools itself, in every permission mode and in every surface that uses the chat turn (every client that runs a chat turn
-  through the service, the terminal and line mode included). It keeps reading and searching the project, its scratch area and `fetch_url`; a
-  change request becomes a `propose_work` plan card (the same card, approval and delivery as `/do`), and the change reaches your files only
-  after you deliver it. Two proposals stay (owner 245b): adding an MCP server (`propose_mcp_server`) and changing a setting
-  (`propose_setting`); each has its own card and audit and applies nothing until you approve it. A routed turn starts no MCP server. In
-  line mode there is no plan card, so the chat asks you to use `/do` in the interactive terminal. A routed turn that ends in an error or
-  with no answer names `/do` with your request as its next step, except when the model provider could not be reached and nothing was
-  sent: that turn names only its own step (check the provider, send again), since `/do` plans with the same model (owner 2026-12-19).
-  A sandboxed read-only shell for the chat is a candidate for beta.2.3. Without a worker registry the chat keeps its tools as before.
+- **The chat changes your files itself, and there is no undo yet (beta.2.3, owner 379; amends 245 and 245a).** With a worker registry
+  configured the chat still edits project files, runs shell commands and calls connected MCP tools, inside your permission mode and the
+  policy; large or parallel work goes to a `propose_work` plan card. *Impact:* in standart, ordinary file edits are written at once and the
+  change is shown under the edit's line, up to 40 lines (a resumed conversation shows only the line). There is no command that takes an edit
+  back: use your version control. Replacing a whole existing file (`write_file`)
+  needs the version of its current content. The model gets that version only from a read that showed the whole file in one result, or from its
+  own last whole write; after a delivery, a command or your own edit in between, the write is refused and the model reads the file again.
+  A partial read, an outline, a search, and a file with shortened very long lines, hidden characters or (through a subscription CLI) a masked
+  secret give no version: such a file, and one too large for one read, can only be changed with `edit_file`. Through a Codex subscription this
+  already applies from about 8 KB, because Codex cuts the middle out of longer results. Codex can also read and write in one script of its own; the version then passes from the
+  read to the write without the model having looked at the text, which Deckent cannot see. A resumed conversation reads the file again too. After older messages are compacted the file is read again. `edit_file` needs its exact old text to be in the current
+  file once and keeps everything else, so it also works on a file that changed elsewhere. A worker delivery is written only while the files
+  still have the content its plan started from. Two limits remain: the last check and the write are not one step, so a write by another program in that
+  very short moment can be lost; and nothing reserves a file, so a chat edit can make a running worker's delivery conflict. This applies to
+  the edit tools; a shell command (for example `cat > file`) writes as any program does and is not checked against what the chat read. *To keep the earlier behaviour:* set `terminal.directWork` to `false`
+  (`/config`; only a person can change it). The chat then offers no edit, shell or MCP tool and starts no MCP server, a change request
+  becomes the plan card, and a turn that ends in an error or without an answer names `/do` with your request. Line mode has no plan card.
+  There, a plan that failed or that you declined also ends with a `/do` line; with direct work open the turn asks you to send the request
+  here again, or only what is left of it when part of it may already be done.
+  A project's setting overrides the installation's, so a company closes direct work for good with policy: deny these tools, or deny writing
+  the setting. Without a worker registry the setting changes nothing.
+- **Commands in a chat on a Claude or Codex subscription (beta.2.3, owner 379).** Commands run only in a sandbox on this computer: bubblewrap
+  or Landlock. Docker isolates workers, not chat commands. *Impact:* without a usable sandbox, or with `terminal.shell.realm` set to `host`,
+  every command is refused and the refusal names what is missing. In standart each command asks; in full-auto, commands such as `git status`
+  or `touch` run at once, while interpreters and package managers (`node script.mjs`, `npm test`) still ask. Full access is not available in
+  a subscription chat: the turn is refused before it starts. *Workaround:* install bubblewrap (`deckent doctor` shows the state) and use
+  full-auto.
+- **Files the chat asks about before changing them (beta.2.3, owner 379).** Files that run without you noticing or steer another tool ask in standart
+  and full-auto: package manifests and lock files, CI definitions, Git and editor hooks, `.vscode`, `.idea`, `.zed`, `.mcp.json`, agent instruction files in any
+  folder, and a file that a trusted MCP server's command or arguments name. A subscription chat cannot change them itself and offers a plan
+  card. *Impact:* `scripts/`, `tests/` and tool configuration (`*.config.*`, `tsconfig*.json`, `.eslintrc*`, `*.sh`) are everyday code and do
+  not ask, although they can run later through your own command. Files that such a script or an MCP server loads in turn are not followed.
+  In a subscription chat, your yes to an interpreter or package manager (`npm install`) covers the protected files it writes; a shell line that
+  hides such a file's name in a variable leaves that file out and says so.
+  The chat does not create a protected folder that is missing (for example `.vscode/`). *Workaround:* review the change shown under the edit
+  or your version control's diff before you run such a file; create the missing folder yourself or let the chat run `mkdir`.
 - **Codex worker execution errors (beta.2.3).** During a turn, Codex may report a nonfatal error and continue within the notice limit.
   A failed tool call with matching identity and no result, an early execution error or too many notices fails the attempt
   without changing the shared worker seal. CLI error text is redacted and limited to 200 characters.
@@ -2025,8 +2050,23 @@ in the policy file, as in every other audit record; do not put private text in r
   approval rule, does not continue after the upgrade:** resubmitting it parks it (`APPROVAL_CONFLICT`). *Workaround:* start a new
   /do; the task approval is then asked once, just before the task runs. Installations without a `task` rule in their policy are not
   affected.
+- **Service shutdown during chat.** On planned shutdown or SIGTERM, the service refuses new turns and waits up to
+  `service.shutdownGraceMs` for active turns and tools. The service, chat and stop or restart command show the number of
+  replies pending and the wait limit. During this wait you can still inspect and answer an active turn's open card under
+  the usual checks. Other cards and new requests stay closed. At the deadline the service interrupts the remaining turns.
+  Cleanup has a separate wait of the same length. After a crash the terminal may only know that the connection was lost. The open terminal keeps
+  received text and tool results in the conversation. Disk persistence depends on `terminal.persistHistory` and the usual
+  session limits. Undelivered output cannot be recovered. The terminal reconnects when the service returns.
+  Press **y** to start a new turn from that conversation, even on a different build with a compatible protocol. The usual
+  tools, permissions, policy and approval cards apply. The model sees completed results and may still repeat an action.
+  A missing result after a tool starts, cancellation during execution or unverified cleanup can leave an effect unknown.
+  An unanswered card, a call that never ran or a command that exited with a nonzero status alone does not. Check the
+  target before approving a repeat. In any mode, the same tool and arguments require a decision while the interruption
+  note remains in history without a later definite result for that call. Enter, n or Esc stops here.
+  If the protocols differ, reopen the terminal with the installed version. The latest saved interrupted conversation
+  offers continuation on opening. Use `/resume` to select an earlier one. Start the service yourself if autostart is off.
 - **`runtime restart` waits for running work, but not without limit.** It starts the new service only after the old one has ended, for at most
-  `service.shutdownGraceMs` plus `terminal.serviceStartTimeoutMs` (30 + 20 s by default; read from the current settings, while the old service
+  `2 × service.shutdownGraceMs + terminal.serviceStartTimeoutMs` (60 + 20 s by default, read from the current settings, while the old service
   keeps the grace it started with). When that runs out no service is started and the message says so. While the old service is still
   stopping, a new terminal or `run create` does not wait this way and can report that the service could not be started. In the terminal,
   Ctrl+C after confirming `/service-restart` does not end the wait: the restart goes on in the background. *Workaround:* run

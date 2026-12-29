@@ -1,7 +1,7 @@
 import { renderAuditReason } from '#surfaces/core/doctor/index.js';
-import { isCodedError, assertRuntimeServiceStoppable, ErrorRegistry, EXIT_CODES, emit, formatDuration, loadConfig, matchRuntimeBuild, readBuildIdentity, t, terminalSafeText, type DeckentError, type ConfigLoadOptions, type ExitCode, type Locale, type ProductLayout } from '#platform/index.js';
+import { turnWaitText, isCodedError, assertRuntimeServiceStoppable, ErrorRegistry, EXIT_CODES, emit, formatDuration, loadConfig, matchRuntimeBuild, readBuildIdentity, t, terminalSafeText, type DeckentError, type ConfigLoadOptions, type ExitCode, type Locale, type ProductLayout } from '#platform/index.js';
 import { configServiceState, shutdownCommandSchema, type CancellationRecoveryCommand, type CancellationRecoveryPageResult, type RuntimeServiceDescriptor,
-  type RuntimeServiceDrainResult, type RunView, type ProgressionCursor, type ReconciliationRecoveryCommand, type ReconciliationRecoveryPage,
+  type RuntimeTurnWait, type RuntimeServiceDrainResult, type RunView, type ProgressionCursor, type ReconciliationRecoveryCommand, type ReconciliationRecoveryPage,
   inspectedServiceInstance, type ServiceShutdownAdmissionResult, type ShutdownCommand, type BackupScheduleObserver } from '#engine/index.js';
 import { commandLocale } from '#surfaces/core/cli-kit/index.js';
 import { formatDuration as humanDuration } from '#surfaces/core/cli-human/index.js';
@@ -58,6 +58,7 @@ export interface RuntimeServiceObserver extends BackupScheduleObserver {
   onError(command: CancellationRecoveryCommand, error: { readonly code: string }): void | Promise<void>;
   onLedgerUpgraded?(upgrade: Readonly<{ from: number; to: number; backupPath: string }>): void | Promise<void>;
   onToolCallApprovalsExpired?(result: Readonly<{ expired: number; failed: number; keyUnavailable: boolean }>): void | Promise<void>;
+  onTurnWait?(event: RuntimeTurnWait): void | Promise<void>;
   onIdleShutdown?(event: Readonly<{ afterMs: number }>): void | Promise<void>;
   onRuntimeSocketHealed?(event: Readonly<{ reason: 'parent-mode' }>): void | Promise<void>;
   onToolchainRefresh?(event: Readonly<{ phase: 'started' | 'current' | 'failed' | 'unverified'; imageVersion: string | null; imageId: string | null; appliedProfiles: number; code: string | null }>): void | Promise<void>;
@@ -130,7 +131,7 @@ function waitForStop(signal: AbortSignal): Promise<void> {
 /** Foreground local host. Normal CLI/MCP calls never start it; only the interactive terminal starts `runtime serve` in the
  * background when no service answers (owner 2026-09-23). */
 export async function runtimeCommand(argv: readonly string[], context: AdminCommandContext): Promise<void | ExitCode> {
-  const action = argv[1];
+  const action = argv[1] === 'stop' ? 'shutdown' : argv[1];
   if (!['serve', 'describe', 'shutdown', 'restart', '--help', '-h'].includes(action ?? '')) throw ErrorRegistry.createError('CLI_USAGE');
   let json = false, force = false; let language: string | undefined; const shutdown: Record<string, string> = {};
   for (let i = 2; i < argv.length; i++) {
@@ -155,6 +156,8 @@ export async function runtimeCommand(argv: readonly string[], context: AdminComm
   }
   const root = context.root ?? process.cwd(), options = { env: context.env ?? process.env };
   const output = (value: unknown, render: () => string, level: 'info' | 'error' = 'info') => emit(value, { json, level, ...adminSinks(context), render });
+  const waitText = (waiting: RuntimeTurnWait) => turnWaitText(waiting, locale);
+  const onTurnWait = (waiting?: RuntimeTurnWait) => { if (!json && waiting) emit(waitText(waiting), adminSinks(context)); };
   const interactive = adminInteractive(context, json), cancelled = () => { reportCancelled(context, locale); return EXIT_CODES.error; };
   if (action === 'describe') {
     if (!context.describeRuntimeService || Object.keys(shutdown).length) throw ErrorRegistry.createError('RUNTIME_SERVICE_TRANSPORT');
@@ -180,7 +183,7 @@ export async function runtimeCommand(argv: readonly string[], context: AdminComm
     const building = !absent && await context.runningImageBuild?.(root, options).catch(() => false) === true; // BeUser D-01: never stop a background image build silently
     if (!absent && interactive && !await confirmStop(context, root, options, locale, true, building)) return cancelled();
     if (!json) emit(t('cli.runtime.restartWaiting', {}, locale), adminSinks(context));
-    const restarted = await context.restartRuntimeService(root, options, inspected), started = { pid: restarted.pid ?? '-', instanceId: restarted.instanceId.slice(0, 8) };
+    const restarted = await context.restartRuntimeService(root, options, inspected, onTurnWait), started = { pid: restarted.pid ?? '-', instanceId: restarted.instanceId.slice(0, 8) };
     output(restarted, () => [(params => absent ? t('cli.runtime.startedAbsent', params, locale) : t('cli.runtime.restarted', params, locale))(started), ...(building ? [t('cli.runtime.imageBuildStopped', {}, locale)] : [])].join('\n'));
     return;
   }
@@ -197,6 +200,7 @@ export async function runtimeCommand(argv: readonly string[], context: AdminComm
     if (unread) throw unread.error;
     if (interactive && !await confirmStop(context, root, options, locale, false, await context.runningImageBuild?.(root, options).catch(() => false) === true)) return cancelled();
     const stopped = await context.stopRuntimeService(root, options, reason?.trim() || t('cli.runtime.reason.terminal', {}, locale), inspected);
+    onTurnWait(stopped.result.waiting);
     output(stopped.result, () => t('cli.runtime.shutdownAdmitted', { serviceId: terminalSafeText(stopped.command.serviceId), instanceId: stopped.command.instanceId.slice(0, 8) }, locale));
     return;
   }
@@ -206,6 +210,7 @@ export async function runtimeCommand(argv: readonly string[], context: AdminComm
     if (!command.success) throw ErrorRegistry.createError('CLI_USAGE');
     if (unread && !force) throw unread.error; // no manager check was possible
     const result = await context.shutdownRuntimeService(root, command.data, options);
+    onTurnWait(result.waiting);
     output(result, () => t('cli.runtime.shutdownAdmitted', { serviceId: terminalSafeText(command.data.serviceId), instanceId: command.data.instanceId.slice(0, 8) }, locale));
     return;
   }
@@ -249,6 +254,7 @@ export async function runtimeCommand(argv: readonly string[], context: AdminComm
           : t('cli.backup.scheduleFailed', { trigger, code: event.code === 'SECRET_STORE_TRUST_REQUIRED'
             ? ErrorRegistry.createError(event.code, { locale, params: { reason: event.reason ?? '', scope: event.scope ?? '', path: '-' } }).message : event.code ?? '-' }, locale), event.status === 'created' ? 'info' : 'error'); },
     onRuntimeSocketHealed: async event => { output({ schemaVersion: 1, event: 'runtime-socket-healed', ...event }, () => t('cli.runtime.socketHealed', {}, locale)); },
+    onTurnWait: event => { output({ schemaVersion: 1, event: 'waiting-replies', ...event }, () => waitText(event)); },
     onIdleShutdown: async event => { output({ schemaVersion: 1, event: 'idle-shutdown', ...event },
       () => t('cli.runtime.idleShutdown', { duration: formatDuration(event.afterMs) }, locale)); },
     onAuditIntegrity: async status => { output({ schemaVersion: 1, event: 'audit-integrity', ...status },

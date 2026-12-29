@@ -1,6 +1,8 @@
 import { afterEach, expect, it } from 'vitest';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { createHash } from 'node:crypto';
+import { workspaceFileToken } from '#adapters/index.js';
 import { registerApprovalAssuranceProducer } from '../../../src/extensions.js';
 import { CORE_TURN_ASSURANCE_REFERENCE } from '#platform/core/config-fields/index.js';
 import { clearConfigCache } from '#platform/index.js';
@@ -23,9 +25,11 @@ it.skipIf(process.platform !== 'linux')('[requires host real PTY, socket and pro
   for (const enabled of [true, false]) {
     config.approvals = { assuranceProducers: enabled ? [CORE_TURN_ASSURANCE_REFERENCE, { id: manifest.id, version: manifest.version }] : [] };
     await writeFile(configPath, JSON.stringify(config), { mode: 0o600 }); clearConfigCache();
-    f.script('write_file', { path: 'package.json', content: enabled ? '{"approved":true}\n' : '{"forbidden":true}\n' });
+    // The second write replaces the file the first turn wrote, by its version.
+    f.script('write_file', { path: 'package.json', content: enabled ? '{"approved":true}\n' : '{"forbidden":true}\n',
+      ...(enabled ? {} : { version: workspaceFileToken('package.json', createHash('sha256').update('{"approved":true}\n').digest('hex')) }) });
     const pending: Promise<void>[] = [];
-    await f.client.chatTurn({ schemaVersion: 1, scopeId: 'scope', turnId: enabled ? 'enabled' : 'disabled', messages: [{ role: 'user', content: 'go' }] }, (event: AgentTurnStreamEvent) => {
+    await f.client.chatTurn({ schemaVersion: 1, scopeId: 'scope', turnId: enabled ? 'enabled' : 'disabled', sessionId: 'one', messages: [{ role: 'user', content: 'go' }] }, (event: AgentTurnStreamEvent) => {
       if (event.kind !== 'approval.requested') return;
       pending.push((async () => {
         const command = { schemaVersion: 1, scopeId: 'scope', approvalId: event.approvalId, expectedRevision: event.revision,

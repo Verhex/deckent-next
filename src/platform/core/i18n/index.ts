@@ -10,4 +10,4 @@ export type { MessageKey } from './internal/families.js';
 export { MESSAGE_KEYS, MESSAGE_REGISTRY, createMessageRegistry } from './internal/registry.js';
 export { messageText } from './internal/registry.js';
 export { currencyAmountText } from './internal/currency.js';
-export { clockText } from './internal/clock.js';
+export { turnWaitText, clockText } from './internal/clock.js';

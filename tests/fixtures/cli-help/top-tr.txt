@@ -123,7 +123,7 @@ Geliştirici:
   paths       Kurulum yollarını incele
       [--global]
   runtime     Yerel deckent servisini yönet (eylemsiz: describe)
-      serve | describe | shutdown | restart
+      serve | describe | shutdown | stop | restart
   coding      Yerel kodlama profillerini hazırla
       prepare | template | instructions status|trust|revoke
       --input <dosya|-> | --provider <id> --kind <id>

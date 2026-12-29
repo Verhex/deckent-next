@@ -1,4 +1,4 @@
-import { diffRows as splitDiffRows } from '#surfaces/core/terminal-approval/index.js';
+import { approvalWindowLines, approvalWindowTitle, diffRows as splitDiffRows } from '#surfaces/core/terminal-approval/index.js';
 import { appendFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { WorklineApproval, TurnDelta } from '#surfaces/core/terminal/index.js';
@@ -479,5 +479,17 @@ it('K23 worker card shows exact Run/Task/Attempt and argsDigest with witnessed-t
     expect(waits.map(line => plainText(line.spans)).join(' ')).toContain(locale === 'tr' ? 'Onayınız bekleniyor' : 'Waiting for your approval');
     expect(waits.map(line => plainText(line.spans)).join(' ')).toContain('worker-attempt');
     expect(await workerApprovalWaitLines(ledger as never, 'another-run', workSurfaceLabels(locale))).toEqual([]);
+  }
+});
+
+it('shows the repeat warning above the action and keeps the same title with or without live tool fields', () => {
+  const labels = workSurfaceLabels('en').approvalWindow, warning = 'An earlier call may already have taken effect. Check the result before approving a repeat.';
+  const binding = 'write_file · src/new.ts · 0123456789ab';
+  for (const fields of [{ tool: 'write_file', target: 'src/new.ts' }, {}]) {
+    const original = base({ ...fields, summary: binding }), card = { ...original, summary: warning + '\n' + binding };
+    expect(approvalWindowTitle(card, labels)).toEqual(approvalWindowTitle(original, labels));
+    const lines = approvalWindowLines(card, labels, NOW);
+    expect(plainText(lines[0]!.spans)).toBe(warning);
+    expect(plainText(lines[1]!.spans)).toContain('src/new.ts');
   }
 });

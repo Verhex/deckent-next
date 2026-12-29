@@ -234,7 +234,7 @@ export const WORKSPACE_EDIT_TOOL_SPECS: readonly AgentToolSpec[] = Object.freeze
     content: { type: 'string', description: 'The complete new file content' } } } },
 ]);
 
-export type WorkspaceEditPlan = { readonly ok: true; readonly rel: string; readonly beforeVersion: string; readonly after: string; readonly preview: string;
+export type WorkspaceEditPlan = { readonly ok: true; readonly rel: string; readonly beforeVersion: string; readonly before: string | null; readonly after: string; readonly preview: string;
   readonly added: number; readonly removed: number;
   /** F1 (B5): folders a write_file creates above the file (outermost first); absent when the parent exists. */ readonly folders?: readonly string[] }
   | { readonly ok: false; readonly error: string };
@@ -276,6 +276,6 @@ export async function planWorkspaceEdit(scope: WriteScope, tool: string, args: R
   // NF-8: a trailing newline is not a phantom line (the delivery stat's reading), unless it is the only difference; the two header lines are not counted.
   const trim = (before === null || before.endsWith('\n')) && after.endsWith('\n');
   const preview = unifiedDiff(target.rel, trim ? before?.slice(0, -1) ?? null : before, trim ? after.slice(0, -1) : after), lines = preview.split('\n').slice(2);
-  return { ok: true, rel: target.rel, beforeVersion: current.version === ABSENT_FILE_VERSION ? ABSENT_FILE_VERSION : current.version, after, preview,
+  return { ok: true, rel: target.rel, beforeVersion: current.version === ABSENT_FILE_VERSION ? ABSENT_FILE_VERSION : current.version, before, after, preview,
     added: lines.filter(line => line.startsWith('+')).length, removed: lines.filter(line => line.startsWith('-')).length, ...(folders.length ? { folders } : {}) };
 }

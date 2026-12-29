@@ -185,7 +185,7 @@ custodyIt('K15: registry login files and every in-project global-root name stay 
   }
   expect(await tools.execute('read_file', { path: 'src/auth.json' })).toMatchObject({ status: 'ok' });
   for (const role of ['installation', 'bootstrap'] as const) {
-    const f = await modeRuntime({ mode: 'ask', grants: [rule('write', 'agent-tool', ['write_file'], 'require-approval'),
+    const f = await modeRuntime({ mode: 'ask', grants: [rule('read', 'agent-tool', ['read_file'], 'allow'), rule('write', 'agent-tool', ['write_file'], 'require-approval'),
       rule('operation', 'operation', ['workspace.file.write'], 'allow')] });
     const name = role === 'bootstrap' ? join(f.project, '.deckent') : join(f.env.HOME!, '.deckent');
     const real = join(f.project, 'selected'), path = 'selected/config.json';
@@ -232,7 +232,7 @@ custodyIt('K15: registry login files and every in-project global-root name stay 
         }
       });
       try {
-        const result = await f.call('write_file', { path: file, content: original + ' ' }, 'allow');
+        const result = await f.call('write_file', { path: file, content: original + ' ' }, 'allow', { seen: true });
         console.info('210_RECHECK', { role, file, card: result.card, status: result.status });
         expect(spy).toHaveBeenCalledOnce();
         expect.soft({ card: result.card, status: result.status }).toEqual({ card: true, status: 'error' });

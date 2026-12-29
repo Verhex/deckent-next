@@ -1,4 +1,5 @@
-export { AGENT_CONTEXT_HEADERS, isAgentContextSummary, agentTurnMessageSchema, agentTurnStreamEventSchema, chatTurnCommandSchema, chatTurnResultSchema, parseChatTurnCommand,
+export { ACTIVE_WORK_NOTE_MARK, interruptedReply, interruptedCalls } from './internal/session-note.js';
+export { CHAT_STOP_NOTE, AGENT_CONTEXT_HEADERS, isAgentContextSummary, agentTurnMessageSchema, agentTurnStreamEventSchema, chatTurnCommandSchema, chatTurnResultSchema, parseChatTurnCommand,
   chatTurnCancellationSchema, chatTurnCancellationResultSchema, parseChatTurnCancellation, CHAT_TURN_RESULT_NOTICES, CHAT_TURN_STEER_LINES, mcpStartNoticeSchema,
   chatTurnSteerSchema, chatTurnSteerResultSchema, parseChatTurnSteer, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ chatTurnSteerIdSchema, chatTurnSteerOutcomeSchema } from './internal/contract.js';
 export type { AgentContextQuality, AgentToolApprovalSettlement, AgentTurnMessage, AgentTurnEvent, AgentTurnStreamEvent, AgentToolCallStatus, AgentTurnFinish, ChatTurnCommand, ChatTurnResult,
@@ -14,3 +15,4 @@ export type { ScratchClearance, ScratchQuery, ScratchView } from './internal/scr
 export { agentMessageContinuationSchema } from './internal/continuation.js';
 export type { AgentMessageContinuation, AgentProviderStop } from './internal/continuation.js';
 export { proposalCommandSeed, proposalCommandId, turnWorkEvidence } from './internal/work.js';
+export { agentCompactionTail, FILE_TOKEN_PREFIX, messageWithoutFileTokens, withoutFileTokens } from './internal/file-token.js';
