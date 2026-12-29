@@ -5,7 +5,7 @@ import { isUnconfirmedAdmission, type IntegrityAuthority, persistedString, persi
 import type { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
 import { type AgentToolSpec, counterSchema, agentToolDiagnosticSchema } from '#domain/index.js';
-import { personDeniedWork, isRunIntent, AttemptStoreError, AgentTurnStoreError, AGENT_TURN_ANSWER_MAX_BYTES, agentTurnInterruptedNote, agentTurnSteerRecordSchema, agentTurnWorkIntentSchema, type AgentTurnClaim, type AgentTurnOutcome, type AgentTurnStore,
+import { personDeniedWork, isRunIntent, isDefiniteRefusal, brainRunId, AttemptStoreError, AgentTurnStoreError, AGENT_TURN_ANSWER_MAX_BYTES, agentTurnInterruptedNote, agentTurnSteerRecordSchema, agentTurnWorkIntentSchema, type AgentTurnClaim, type AgentTurnOutcome, type AgentTurnStore,
   type AgentTurnToolCallRecord } from '#engine/index.js';
 
 const id = persistedString(z.string().min(1).max(256)), count = counterSchema, digest = z.string().regex(/^[a-f0-9]{64}$/);
@@ -85,23 +85,25 @@ export class SqliteAgentTurnStore implements AgentTurnStore {
       return { status: 'new' as const };
     }));
   }
-  // Read and remove under one writer lock. An exception or missing record never proves refusal.
-  private workOutcome(scope: string, command: string, integrity?: IntegrityAuthority) {
+  // Read and remove under one writer lock. An exception or missing record alone never proves refusal: the planning call must also have
+  // ended with a definite code. A setup intent that a person has not started has no admission in progress.
+  private workOutcome(scope: string, command: string, integrity?: IntegrityAuthority, reason?: string) {
     const record = readRunProposal(this.db, scope, command);
-    if (!record || isRunIntent(record)) return 'unknown';
+    if (!record || isRunIntent(record)) return (record ? record.status !== 'starting' : !!reason && isDefiniteRefusal(reason))
+      && !hasRunEvidence(this.db, scope, command, brainRunId({ scopeId: scope, commandId: command })) ? 'refused' : 'unknown';
     // readRunProposal validates the accepted receipt, proposal binding and authority together.
     if (record.status === 'accepted') return 'accepted';
     if (hasRunEvidence(this.db, scope, command, record.proposal.runId)) return 'unknown';
     if (record.status === 'rejected' && !isUnconfirmedAdmission(record.reason ?? '')) return 'refused';
     return integrity && personDeniedWork(new SqliteApprovalStore(this.db), integrity, scope, command, record.proposal.runId) ? 'refused' : 'unknown';
   }
-  async recordWorkIntent(scopeId: string, turnId: string, commandId: string, language: string, disposition?: 'refused', integrity?: IntegrityAuthority) {
+  async recordWorkIntent(scopeId: string, turnId: string, commandId: string, language: string, disposition?: 'refused', integrity?: IntegrityAuthority, reason?: string) {
     return this.guard(() => this.transaction(() => {
       const turn = this.load(scopeId, turnId);
       if (!turn || turn.outcome) throw new AgentTurnStoreError('AGENT_TURN_CONFLICT');
       const commands = new Set(workCommands(turn.workIntent));
       if (disposition === 'refused') {
-        const outcome = this.workOutcome(scopeId, commandId, integrity);
+        const outcome = this.workOutcome(scopeId, commandId, integrity, reason);
         if (outcome !== 'refused') return outcome;
         commands.delete(commandId);
       } else commands.add(commandId);
@@ -112,6 +114,8 @@ export class SqliteAgentTurnStore implements AgentTurnStore {
       const updated = this.db.prepare("UPDATE agent_turns SET record=? WHERE scope_id=? AND turn_id=? AND state='running'")
         .run(JSON.stringify(running), scopeId, turnId);
       if (updated.changes !== 1) throw new AgentTurnStoreError('AGENT_TURN_CONFLICT');
+      // The index trigger keeps a command without a proposal record; the refusal proven above is what retires it.
+      if (disposition === 'refused') this.db.prepare('DELETE FROM work_turns WHERE scope_id=? AND turn_id=? AND command_id=?').run(scopeId, turnId, commandId);
       return disposition;
     }));
   }

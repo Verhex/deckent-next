@@ -7,7 +7,7 @@ import { openSqliteAgentTurnStore, openSqliteRunProposalStore, openSqliteAttempt
 import legacyRows from '../../fixtures/work-v80.json' with { type: 'json' };
 import { DOWNGRADE_TO_V75_LEDGER_SQL, DOWNGRADE_TO_V80_LEDGER_SQL } from '../../fixtures/ledger-previous.js';
 import { migrateLedger } from '#adapters/core/sqlite-ledger/index.js';
-import { AI_PROPOSAL_TOOL_SPECS, type AgentTurnPorts, agentTurnWorkCommand, brainRunId, runDurableAgentTurn, ApprovalApplication, RunAdmissionApplication, RunProposalApplication, RunProposalInspectionApplication,
+import { AI_PROPOSAL_TOOL_SPECS, type AgentTurnPorts, agentTurnWorkCommand, brainRunId, runDurableAgentTurn, ApprovalApplication, RunAdmissionApplication, RunIntentApplication, RunProposalApplication, RunProposalInspectionApplication,
   createProviderSpendAccount, createProviderSpendCheckpoint, validateRunProposal, type RunProposalStore } from '#engine/index.js';
 import { type AgentTurnEvent, mcpPrincipalRef, workClassRegistrySchema, type RunProposal, type VerifiedPrincipal, type WorkClassRegistry } from '#domain/index.js';
 import { ErrorRegistry, sha256, type DeckentError } from '#platform/index.js';
@@ -1118,11 +1118,11 @@ it('rebuilds the missing-receipt warning from the approval on upgrade and clears
 
 const afterCommit = ['custody', 'receipt', 'audit', 'approval', 'proposal', 'finish'] as const;
 const interruptions = ['committed', 'returned', 'writing'] as const;
-type Cut = typeof interruptions[number] | 'undelivered' | 'unverified' | 'normal' | typeof afterCommit[number] | 'rejected' | 'denied' | 'unlinked' | 'unreadable' | 'missing';
+type Cut = typeof interruptions[number] | 'undelivered' | 'unverified' | 'normal' | typeof afterCommit[number] | 'rejected' | 'denied' | 'unlinked' | 'unreadable' | 'missing' | 'unplanned' | 'parked';
 async function chatCut(sameTurn: boolean, cut: Cut, fault: string) {
   const f = await fixture(false, 'allow', true), turns = await openSqliteAgentTurnStore(f.path, turnOptions);
   const job = purchase('a'), label = [sameTurn ? 'same' : 'separate', cut, fault].join('/');
-  const denied = cut === 'denied' || cut === 'unlinked', refused = denied || cut === 'rejected';
+  const denied = cut === 'denied' || cut === 'unlinked', before = cut === 'unplanned' || cut === 'parked', refused = denied || before || cut === 'rejected';
   const unknown = cut === 'missing' || cut === 'unreadable';
   const controller = new AbortController(), { signal } = controller, messages: string[] = [];
   const interrupted = interruptions.some(point => point === cut);
@@ -1135,7 +1135,10 @@ async function chatCut(sameTurn: boolean, cut: Cut, fault: string) {
     throw fault === 'Error' ? new Error('lost response') : ErrorRegistry.createError(fault);
   }
   async function plan() {
-    if (cut === 'missing') fail();
+    if (cut === 'missing' || cut === 'unplanned') fail();
+    if (cut === 'parked') return (await new RunIntentApplication(f.proposals, { verify: async () => principal }, { authorize: async () => {} }, { sample: () => ({ wallMs: 100, monotonicMs: 1 }) },
+      async () => ({ id: 'setup', revision: 0, basis: 'a'.repeat(64), ready: false, reason: 'WORKER_SETUP_PENDING', params: { phase: 'waiting-docker' } }), async () => {})
+      .preflight({ schemaVersion: 1, commandId: job.commandId, scopeId: 's', intent: 'Order' }))!;
     if (cut === 'rejected') return f.app().propose(job);
     if (cut === 'unlinked') await cutProposal(f, job, 'open');
     else await admit(f, job, false, 'pending', label);
@@ -1161,11 +1164,11 @@ async function chatCut(sameTurn: boolean, cut: Cut, fault: string) {
   }
   try {
     f.state.modelSource = cut !== 'rejected';
-    const chat = createAgentProposals({ projectRoot: f.root, options: {}, scopeId: 's', turnId: 'a', signal, locale: 'en',
+    const chat = createAgentProposals({ projectRoot: f.root, options: {}, scopeId: 's', turnId: 'a', signal, locale: before ? 'tr' : 'en',
       peer: { pid: process.pid, uid: 1000, gid: 1000, assurance: 'linux-so-peercred' },
       views: async () => ({ cardLines: () => [], schemaChoices: () => [] }),
       emit(event) { if (event.kind === 'text') messages.push(event.text); },
-      recordWorkIntent: (id, disposition) => turns.recordWorkIntent('s', 'a', id, 'en', disposition, f.integrity),
+      recordWorkIntent: (id, disposition, reason) => turns.recordWorkIntent('s', 'a', id, 'en', disposition, f.integrity, reason),
       sameTurn: sameTurn ? { callId: 'purchase', invocationId: 'invocation', chosenBrain: null,
         prepare: async () => ({ status: 'ok', text: 'prepared' }), finalize: plan, admit: plan } : null, plan });
     const tools = AI_PROPOSAL_TOOL_SPECS.filter(tool => tool.name === 'propose_work');
@@ -1200,7 +1203,7 @@ async function chatCut(sameTurn: boolean, cut: Cut, fault: string) {
     };
     const result = await runDurableAgentTurn(input, turns, ports);
     if (cut === 'unreadable') f.db.exec('ALTER TABLE offline_receipts RENAME TO run_receipts');
-    expect(injected, label).toBe(!success && cut !== 'rejected');
+    expect(injected, label).toBe(!success && cut !== 'rejected' && cut !== 'parked');
     expect(committed, label).toBe(!refused && cut !== 'missing');
     if (success) {
       const finish = cut === 'normal' ? 'stop' : !interrupted || fault === 'shutdown' ? 'error' : 'cancelled';
@@ -1209,6 +1212,7 @@ async function chatCut(sameTurn: boolean, cut: Cut, fault: string) {
       expect(result.recorded, label).toBe(true);
       expect(result.answer, label).toBeTruthy();
       expect(result.note, label).toContain(job.commandId);
+      if (cut === 'normal') expect(result.note, label).toBe(`The work was admitted. Follow it in /tasks. Command id: ${job.commandId}`);
       expect(await f.store.loadRunReceipt('s', job.commandId), label).toBeTruthy();
       expect.soft(await runDurableAgentTurn(input, turns, ports), label).toMatchObject({ replayed: true, finish, answer: result.answer });
     }
@@ -1225,6 +1229,11 @@ async function chatCut(sameTurn: boolean, cut: Cut, fault: string) {
       return;
     }
     expect(chat.workCommand(), label).toEqual(refused ? null : { commandId: job.commandId, uncertain: unknown, ...(!unknown && { recovered: true }) });
+    if (before) {
+      const reason = ErrorRegistry.createError(cut === 'parked' ? 'WORKER_SETUP_PENDING' : fault, { locale: 'tr', ...(cut === 'parked' && { params: { phase: 'waiting-docker' } }) }).message;
+      expect(messages.join(' '), label).toContain(reason);
+      expect(messages.join(' ') + result.note, label).not.toMatch(/bilinmiyor|kontrol edin\. Komut/u);
+    }
     if (!refused) {
       expect(messages.join(' '), label).toContain(unknown ? 'outcome is unknown' : '/tasks');
       expect(messages.join(' '), label).not.toContain('/do');
@@ -1244,6 +1253,12 @@ it('generated chat cuts after commit preserve the purchase at every read, verifi
 it('generated chat cuts clear only proven refusals, including a denial before proposal linking', async () => {
   for (const same of [true, false]) for (const cut of ['rejected', 'denied', 'unlinked', 'missing', 'unreadable'] as const)
     await chatCut(same, cut, 'ATTEMPT_STORE_BUSY');
+});
+it('a refusal before admission gives its reason and leaves no previous job; a lost admission reply still warns', async () => {
+  await chatCut(false, 'unplanned', 'RUN_ADMISSION_NOT_CONFIGURED');
+  await chatCut(false, 'unplanned', 'RUN_PROPOSAL_BUDGET_MISSING');
+  await chatCut(false, 'parked', 'none');
+  await chatCut(false, 'missing', 'RUN_PROPOSAL_OUTCOME_UNKNOWN');
 });
 it('keeps the command when a denied card has a bad seal or conflicts with execution evidence', async () => {
   const f = await fixture(false), job = purchase('a'), turns = await openSqliteAgentTurnStore(f.path, turnOptions);

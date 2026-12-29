@@ -2008,6 +2008,7 @@
         "src/adapters/core/run-proposal-store",
         "src/adapters/core/approval-store",
         "src/engine/core/previous-work",
+        "src/engine/core/run-planner",
         "src/engine/core/run-proposal",
         "src/platform/core/errors",
         "src/platform/core/integrity",

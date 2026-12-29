@@ -468,6 +468,8 @@ it.skipIf(process.platform !== 'linux')('keeps the original command visible if t
   expect(refused.status).toBe('error');
   expect(refused.events.filter(event => event.kind === 'text').map(event => event.text).join('')).toContain('/setup');
   expect(refused.text).toContain('/setup');
+  // Nothing was sent to admission: the reason stands alone and no command is left to check.
+  expect(JSON.stringify(refused.events)).not.toMatch(/outcome is unknown|First check/u);
   planning = true;
   const lost = await f.call('propose_work', { request: 'Prepare another report' }, 'allow');
   expect(lost.text).toContain('BRAIN_OUTCOME_UNKNOWN');

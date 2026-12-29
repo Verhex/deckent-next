@@ -480,7 +480,7 @@ export async function prepareAgentTurn(input: AgentTurnInput, ports: AgentTurnPo
     const fallback = value === 'cancelled' ? 'cancelled' : value === 'length' || coordinator.cut ? 'output'
       : mechanical ? 'excerpt' : value === 'error' ? 'interrupted' : 'notice';
     const joined = work && !work.uncertain && !work.recovered && !closure && !extra.length
-      ? t('agent.work.check', { command: work.commandId }, input.language)
+      ? value === 'stop' ? `${turnCauseText('accepted', input.language)} ${t('cli.do.command', { command: work.commandId }, input.language)}` : t('agent.work.check', { command: work.commandId }, input.language)
       : work
       ? workTurnNote(cause ?? (native?.failedSettlement ? 'settlement' : reason) ?? ((work.uncertain || work.recovered) && !closure ? 'admission' : fallback),
         work.commandId, input.language, work.uncertain, work.recovered)
