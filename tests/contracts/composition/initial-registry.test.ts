@@ -398,12 +398,12 @@ it.runIf(process.platform === 'linux')('the verification card saves only what a 
   const marked = await cliInPty(fresh.root, { ...env, AI_AGENT: '1' }, approve, []);
   expect(marked.status).not.toBe(0); expect(marked.output).toContain('AUTHORITY_WITNESS_REQUIRED');
   const no = await cliInPty(fresh.root, env, [...approve, '--lang', 'tr'], [
-    ['y onayla', 'y'], ['PageUp/PageDown', '\u001b[6~'], ['PageUp/PageDown', '\u001b[6~'], ['verificationInput', 'n'],
+    ['y onayla', 'y'], ['PageUp/PageDown', '\u001b[6~'], ['PageUp/PageDown', '\u001b[6~'], ['PageUp/PageDown', '\u001b[6~', 'fresh'], ['verificationInput', 'n'],
   ], [24, 80]);
   expect(no.output).toContain('PageUp/PageDown');
   expect(no.output).toContain('verificationInput'); expect(no.status).toBe(1);
   expect(await readFile(fresh.path, 'utf8')).toBe(before);
-  const yes = await cliInPty(fresh.root, env, [...approve, '--lang', 'en'], [['y confirm', 'y']]);
+  const yes = await cliInPty(fresh.root, env, [...approve, '--lang', 'en'], [['y confirm', 'y'], ['press Yes again', 'y', 'fresh']]);
   expect(yes.status, yes.output).toBe(0); expect(yes.output).toContain('Verify the delivered commit');
   expect(fresh.auditCount()).toBe(audits + 3);
 });
