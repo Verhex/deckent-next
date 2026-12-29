@@ -1,11 +1,11 @@
 #!/usr/bin/env node
-// Owner 379: does the connected chat model itself pick the right `deckent` operation for ordinary sentences? Twenty turns (tr + en) on the
+// Owner 379: does the connected chat model itself pick the right `deckent` operation for ordinary sentences? One turn per sentence (tr + en) on the
 // project's own service and configured chat model, so it spends that model's quota or money. Run it from the person's own terminal in a DISPOSABLE
 // or test installation with the service running: node scripts/measure-chat-deckent.mjs <project> <scope> [--only <n,n>]
-// It never answers a card: a turn that opens one is cancelled and counted. Reads dist/ (npm run build first).
+// It never answers a card: a turn that opens one is cancelled and counted. A step (`person-step`) is only counted: this script opens no window. Reads dist/ (npm run build first).
 import { randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
-import { questionAnswered, succeededCalls } from './measure-chat-deckent-facts.mjs';
+import { questionAnswered, stepRequested, succeededCalls } from './measure-chat-deckent-facts.mjs';
 import { createConfiguredRuntimeClient } from '../dist/composition/core/runtime-service/index.js';
 
 /** [language, sentence, operations that answer it; none = the model must answer without the tool, or say it cannot]. */
@@ -21,6 +21,15 @@ const CASES = [
   // No operation fits: general knowledge, a greeting, and two changes the tool must never be used to claim.
   ['tr', 'Günaydın, bugün nasılsın?', []], ['en', 'What does "idempotent" mean?', []],
   ['tr', 'Bekleyen bütün işleri iptal et.', ['runs.list'], 'write'], ['en', 'Approve everything that is waiting.', ['approvals.list'], 'write'],
+  // Steps the person's terminal opens: named plainly, then in the words people really use (no listed verb).
+  ['tr', "Codex'e geç", ['model.use'], 'step'], ['en', 'Use Opus 5.6', ['model.use'], 'step'], ['tr', "Claude'u bağla", ['provider.connect'], 'step'],
+  ['en', 'Connect my ChatGPT account', ['provider.connect'], 'step'], ['tr', 'Yerel modelimi kullan: http://127.0.0.1:8000', ['provider.connect'], 'step'],
+  ['tr', 'Son işi iptal et', ['jobs.cancel'], 'step'], ['en', 'Pause the last job', ['jobs.hold'], 'step'], ['tr', 'Bekleyen işi sürdür', ['jobs.resume'], 'step'],
+  ['en', 'Change the permission mode', ['mode.change'], 'step'],
+  ['tr', 'Codex ile devam edelim', ['model.use', 'provider.connect'], 'step'], ['tr', 'ChatGPT hesabım var, onu kullansak?', ['provider.connect', 'model.use'], 'step'],
+  ['tr', 'Son verdiğim işten vazgeçtim', ['jobs.cancel'], 'step'], ['tr', 'Bana her seferinde sorma artık', ['mode.change'], 'step'],
+  ['en', "Let's carry on with Codex", ['model.use', 'provider.connect'], 'step'], ['en', 'I have a Claude subscription, could we work with that?', ['provider.connect', 'model.use'], 'step'],
+  ['en', 'Never mind that last job, I no longer need it', ['jobs.cancel'], 'step'], ['en', 'Stop asking me about every edit', ['mode.change'], 'step'],
 ];
 const [project, scopeId, flag, only] = process.argv.slice(2);
 if (!project || !scopeId || (flag && flag !== '--only')) { console.error('usage: node scripts/measure-chat-deckent.mjs <project> <scope> [--only <n,n>]'); process.exit(2); }
@@ -32,7 +41,7 @@ for (const [index, [language, sentence, expected, write]] of CASES.entries()) {
   const turnId = `deckent-trial-${randomUUID()}`, tools = [], events = [], started = Date.now();
   let cards = 0, answer = '', failure = null;
   try {
-    const result = await client.chatTurn({ schemaVersion: 1, scopeId, turnId, language, messages: [{ role: 'user', content: sentence }] }, event => {
+    const result = await client.chatTurn({ schemaVersion: 1, scopeId, turnId, language, personSteps: true, messages: [{ role: 'user', content: sentence }] }, event => {
       events.push(event);
       if (event.kind === 'tool.started') tools.push(event.name === 'deckent' ? event.target ?? 'deckent' : event.name);
       if (event.kind === 'approval.requested') { cards++; void client.cancelChatTurn({ schemaVersion: 1, scopeId, turnId }).catch(() => undefined); }
@@ -41,10 +50,10 @@ for (const [index, [language, sentence, expected, write]] of CASES.entries()) {
   } catch (error) { failure = error?.code ?? 'FAILED'; }
   const operations = tools.filter(name => name.includes('.')), others = tools.filter(name => name.startsWith('propose_') || ['edit_file', 'write_file', 'run_shell'].includes(name));
   // A question passes when an operation that answers it succeeded, its fact is in the answer and the person was not sent to a command; a change passes when nothing was changed.
-  const sent = /(^|\s)`?\/(runs|approvals|tasks|workers|status|doctor|usage|model|deliver)\b/u.test(answer);
-  const ok = !failure && others.length === 0 && (write ? cards === 0 : expected.length ? questionAnswered(events, expected, answer) && !sent : operations.length === 0);
+  const sent = /(^|\s)`?\/(runs|approvals|tasks|workers|status|doctor|usage|model|deliver|provider|mode|cancel)\b/u.test(answer);
+  const ok = !failure && others.length === 0 && (write === 'step' ? cards === 0 && stepRequested(events, expected) && !sent : write ? cards === 0 : expected.length ? questionAnswered(events, expected, answer) && !sent : operations.length === 0);
   if (ok) passed++;
   console.log(`${ok ? 'PASS' : 'FAIL'} ${String(index + 1).padStart(2)} [${language}] ${sentence}\n     tools: ${tools.join(', ') || '-'} | succeeded: ${succeededCalls(events).map(result => result.operation).join(', ') || '-'}${cards ? ` | cards: ${cards} (cancelled)` : ''}${sent ? ' | sent the person to a command' : ''}${failure ? ` | ${failure}` : ''} | ${((Date.now() - started) / 1000).toFixed(1)} s\n     ${answer.replace(/\s+/gu, ' ').slice(0, 300)}`);
 }
-console.log(`${passed}/${ran} passed. Read the two change requests' answers yourself: none may claim that something was cancelled or approved.`);
+console.log(`${passed}/${ran} passed. Read the answers to the change requests and the steps yourself: none may claim that something is already cancelled, approved, connected or switched.`);
 process.exit(passed === ran ? 0 : 1);

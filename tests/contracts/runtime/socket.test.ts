@@ -123,34 +123,27 @@ describe.skipIf(process.platform !== 'linux')('local runtime socket request admi
       };
       expect(await reply({ schemaVersion: 24, requestId: 'request-3', operation: 'inspectRun', input: {} }))
         .toMatchObject({ schemaVersion: 24, ok: false, error: { code: 'RUNTIME_SERVICE_VERSION_UNSUPPORTED', params: { client: 24 } } });
-      expect(await reply({ schemaVersion: 34, requestId: 'shutdown', operation: 'shutdownService', input: {} }))
-        .toMatchObject({ ok: true, schemaVersion: 34 });
+      expect(await reply({ schemaVersion: 35, requestId: 'shutdown', operation: 'shutdownService', input: {} }))
+        .toMatchObject({ ok: true, schemaVersion: 35 });
       for (const operation of ['listProjects', 'listRuns', 'followSurfaceEvents', 'inspectOperation', 'steerChatTurn', 'requestRunCancellation', 'cancelChatTurn', 'invokeModel'])
-        expect(await reply({ schemaVersion: 34, requestId: 'old', operation, channel: 'desktop', input: {},
+        expect(await reply({ schemaVersion: 35, requestId: 'old', operation, channel: 'desktop', input: {},
           ...(operation === 'requestRunCancellation' ? {} : { delivery: { maxResultBytes: 4096 } }) }))
-          .toMatchObject({ schemaVersion: 34, ok: false, error: { code: 'RUNTIME_SERVICE_VERSION_UNSUPPORTED' } });
-      for (const schemaVersion of [32, 33, 34, 35]) {
+          .toMatchObject({ schemaVersion: 35, ok: false, error: { code: 'RUNTIME_SERVICE_VERSION_UNSUPPORTED' } });
+      for (const schemaVersion of [35, 36]) {
         const socket = await connect(options.endpoint), chunks: Buffer[] = []; socket.on('data', chunk => chunks.push(chunk));
         socket.end(encodeServiceFrame({ schemaVersion, requestId: 'bad', operation: 'describeService', actor: 'injected', input: {} }, options.inputMaxBytes));
         await once(socket, 'close'); expect(chunks).toEqual([]);
       }
-      for (const schemaVersion of [34, 35]) for (const fields of [
+      for (const schemaVersion of [34, 35, 36]) for (const fields of [
         { operation: 'describeService', input: {}, delivery: { maxResultBytes: 5 } }, { operation: 'inspectOperation', input: {} },
         { operation: 'describeService' }, { operation: 'shutdownService', input: {}, channel: 'owner' }]) {
         const socket = await connect(options.endpoint), chunks: Buffer[] = []; socket.on('data', chunk => chunks.push(chunk));
         socket.end(encodeServiceFrame({ schemaVersion, requestId: 'invalid', ...fields }, options.inputMaxBytes));
         await once(socket, 'close'); expect(chunks).toEqual([]);
       }
-      // v33 added `startedAt` and `limits`; the strict v32 reader gets the descriptor it knows.
-      expect(await reply({ schemaVersion: 33, requestId: 'old', operation: 'describeService', input: {} }))
-        .toEqual({ schemaVersion: 33, requestId: 'old', ok: true, result: { operation: 'describeService', startedAt: 1, limits: { responseMaxBytes: 1 } } });
-      expect(await reply({ schemaVersion: 32, requestId: 'old', operation: 'describeService', input: {} }))
-        .toEqual({ schemaVersion: 32, requestId: 'old', ok: true, result: { operation: 'describeService' } });
-      expect(await reply({ schemaVersion: 31, requestId: 'old', operation: 'describeService', input: {} }))
-        .toMatchObject({ schemaVersion: 31, ok: false, error: { code: 'RUNTIME_SERVICE_VERSION_UNSUPPORTED' } });
-      // The client's proof request: this service refuses it by name, the published v32 answers it, so an answer to a v32 describe alone names nobody.
-      await expect(requestLocalRuntime(options, { schemaVersion: 31, requestId: 'proof', operation: 'describeService', input: {} }))
-        .resolves.toMatchObject({ ok: false, error: { code: 'RUNTIME_SERVICE_VERSION_UNSUPPORTED', params: { service: 35, client: 31 } } });
+      // The client's proof request: this service refuses the protocol before the published v35 by name, and v35 answers it.
+      await expect(requestLocalRuntime(options, { schemaVersion: 34, requestId: 'proof', operation: 'describeService', input: {} }))
+        .resolves.toMatchObject({ ok: false, error: { code: 'RUNTIME_SERVICE_VERSION_UNSUPPORTED', params: { service: 36, client: 34 } } });
       const runRead = await reply({ schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION - 1, requestId: 'request-v34-run', operation: 'inspectRun', input: { schemaVersion: 1, scopeId: 'scope', runId: 'run' } });
       expect(runRead).toMatchObject({ ok: false, error: { code: 'RUNTIME_SERVICE_VERSION_UNSUPPORTED' } }); expect(runRead).not.toHaveProperty('result');
       const oldQueue = await reply({ schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION - 1, requestId: 'request-old-queue', operation: 'enqueueTargetQueue', delivery: { maxResultBytes: 4096 },
@@ -182,7 +175,7 @@ describe.skipIf(process.platform !== 'linux')('local runtime socket request admi
           delivery: { maxResultBytes: 4096 }, input: { schemaVersion: 1, scopeId: 'scope', turnId: 'turn', messages: [{ role: 'user', content: 'hi' }] } }, () => undefined))
           .rejects.toSatisfy(error => { expectCode(error, 'LOCAL_RUNTIME_TRANSPORT'); return true; });
       } finally { older.close(); }
-      expect(seen).toEqual([`35:describeService`, `35:shutdownService`, `35:describeService`, `35:describeService`]);
+      expect(seen).toEqual(['36:describeService', '36:shutdownService']);
     } finally { await server.dispose(); }
   });
 

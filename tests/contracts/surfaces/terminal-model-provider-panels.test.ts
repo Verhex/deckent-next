@@ -852,6 +852,50 @@ it('U1 confirms the named project before masked key entry and carries that conse
   expect(view.all()).not.toContain(CANARY); expect(calls.errors).toEqual([]);
 });
 
+it('a window the chat opened for one connection shows why it could not go on before it closes', async () => {
+  const { port } = providerPort(); let closed = 0;
+  const provider = { ...port, prepareKey: async () => { throw new Error('THE-KEY-STORE-IS-CLOSED'); } };
+  const view = mount(createElement(ProviderPanel, { port: provider, labels: terminalPanelLabels('en'), push: () => undefined, onError: () => undefined, onClose: () => { closed++; }, focus: { kind: 'anthropic-api', largeContext: null, answered: () => undefined } }), 100, 40);
+  await settle(200); await armed(view.frame, 'y yes'); await view.press('y', 150);
+  expect(closed).toBe(0); expect(view.frame()).toContain('THE-KEY-STORE-IS-CLOSED'); expect(view.frame()).toContain('Anthropic API');
+  await view.press(ENTER, 80); expect(closed).toBe(1);
+  const ready = mount(createElement(ProviderPanel, { port, labels: terminalPanelLabels('en'), push: () => undefined, onError: () => undefined, onClose: () => undefined, focus: { kind: 'anthropic-api', largeContext: null, answered: () => undefined } }), 100, 40);
+  await settle(200); await armed(ready.frame, 'y yes'); await ready.press('y', 150); expect(ready.frame()).toContain('Anthropic API · API key');
+});
+
+it('a window the chat opened starts nothing before the person chooses in it: no key, and a held Enter, reach no network, program or store', async () => {
+  const { port, requests } = providerPort(); let prepared = 0, signIns = 0;
+  const keyless = { ...KINDS, kinds: KINDS.kinds.map(kind => kind.id === 'local-openai' ? { ...kind, id: 'keyless', endpointEditable: false, keyName: null, keyRequired: false } : kind) };
+  const provider = { ...port, inspect: async () => keyless, prepareKey: async () => { prepared++; return { grant: true, lines: [] }; } }, local = { ...port, prepareKey: provider.prepareKey };
+  const open = (port: ProviderWindowPort, focus: { kind: string; address?: string }) => mount(createElement(ProviderPanel, { port, labels: terminalPanelLabels('en'), push: () => undefined, onError: () => undefined, onClose: () => undefined, focus: { largeContext: null, answered: () => undefined, ...focus } }), 100, 40);
+  const held = async (view: ReturnType<typeof mount>) => { for (let i = 0; i < 6; i++) await view.raw('\r', 20); await settle(150); };
+  const bare = open(provider, { kind: 'keyless' }); await held(bare); expect(requests).toEqual([]);
+  await until(() => bare.frame().includes('Nothing has been started or sent yet'), 'the first choice'); await armed(bare.frame, 'y yes'); await bare.press('y', 150); expect(requests).toHaveLength(1);
+  const key = open(provider, { kind: 'anthropic-api' }); await held(key); expect(prepared).toBe(0);
+  const typed = open(local, { kind: 'local-openai', address: 'http://127.0.0.1:9000' }); await held(typed); const list = open(local, { kind: 'local-openai' }); await held(list);
+  expect(requests).toHaveLength(1); expect(prepared).toBe(0); expect(typed.frame()).toContain('http://127.0.0.1:9000'); expect(list.frame()).not.toContain('Use an API key?');
+  const subscription = { kinds: ['keyless'], words: { ...terminalPanelLabels('en').provider, dirTitle: 'Sign-in folder', dirOwned: 'own folder', dirOther: 'other', banner: '' }, prepare: async () => ({ owned: '/own', lines: [] }), login: async () => { signIns++; return { signedIn: false, title: '', lines: [] }; } };
+  const signIn = open({ ...provider, subscription } as unknown as ProviderWindowPort, { kind: 'keyless' }); await held(signIn); expect(signIn.frame()).toContain('own folder'); expect(signIns).toBe(0);
+  await armed(signIn.frame, 'own folder'); await signIn.press(ENTER, 150); await until(() => signIns === 1, 'the lone Enter after the held ones');
+});
+
+it('a sign-in window the chat opened tries out isolation only after the first choice, and still shows why this host cannot run it', async () => {
+  for (const refused of [true, false]) {
+    let measured = 0, signIns = 0; const id = 'fixture-subscription';
+    const port = providerPanelPort('fixture-project', 'scope', { connectModel: async () => { throw new Error('NOT_REACHED'); }, providerConnect: {
+      kinds: [{ id, labelKey: 'Fixture subscription', available: true, endpointDefault: null, endpointEditable: false, keyRequired: false, secretName: null, probePath: null, endpointChoices: [], headlessLogin: true, billing: 'subscription' }],
+      endpoint: () => ({ ok: false, reason: 'not-a-url' }), probe: async () => { throw new Error('NOT_REACHED'); }, loginDir: async () => ({ owned: '/own-folder' }), login: async () => { signIns++; return null; },
+      isolationRefusal: async () => { measured++; return refused ? ErrorRegistry.createError('HEADLESS_ISOLATION_UNAVAILABLE', { params: { check: 'launcher', reason: 'platform' } }) : null; } } } as never, {}, 'en', error => `ERR:${String((error as { code?: unknown }).code)}`);
+    const open = (focus?: { kind: string }) => mount(createElement(ProviderPanel, { port, labels: terminalPanelLabels('en'), push: () => undefined, onError: () => undefined, onClose: () => undefined, ...(focus ? { focus: { largeContext: null, answered: () => undefined, ...focus } } : {}) }), 100, 40);
+    const chat = open({ kind: id }); await until(() => chat.frame().includes('/own-folder'), 'the first choice'); await settle(150); expect(measured).toBe(0);
+    await stillFrame(chat.frame); await settle(400); await chat.press(ENTER, 150); await until(() => measured === 1, 'the measurement');
+    if (refused) { await until(() => chat.frame().includes('ERR:HEADLESS_ISOLATION_UNAVAILABLE'), 'the refusal'); expect(chat.frame()).toContain('cannot run on this computer'); expect(signIns).toBe(0); }
+    else await until(() => signIns === 1, 'the sign-in');
+    // The person's own /provider still says it in the list, before anything is chosen.
+    if (refused) { const typed = open(); await until(() => measured === 2, 'the list'); await until(() => typed.frame().includes('[blocked]') || typed.frame().includes('cannot'), 'the blocked row'); }
+  }
+});
+
 it('U1 optional-key local connections can skip custody and key entry explicitly', async () => {
   const { port, requests } = providerPort();
   let prepared = 0;

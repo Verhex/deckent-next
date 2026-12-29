@@ -13,7 +13,7 @@ it('covers the catalog guard that a dogfood delivery broke, and names no exclude
   const all = globSync('tests/contracts/**/*.test.ts'), taken = new Set(deliveryTests(all, {}));
   expect(taken).toContain('tests/contracts/engine/agent-turn-outcome-i18n.test.ts');
   const left = all.map(name => name.replaceAll('\\', '/')).filter(name => /^tests\/contracts\/(engine|platform|surfaces)\//u.test(name) && !taken.has(name));
-  expect(left).toHaveLength(17); expect(left.every(name => existsSync(name))).toBe(true);
+  expect(left).toHaveLength(18); expect(left.every(name => existsSync(name))).toBe(true);
 });
 
 /** Flagged below, yet they pass in the delivery container (measured there): what needs the build is not reached. */

@@ -10,7 +10,7 @@ import type { ApprovalDecisionLabels } from '#surfaces/core/approval-presentatio
 import { approvalCallOf, ApprovalDecisionCard, ApprovalDecisionPicker, approvalRowPresentation, approvalCardPresentation, approvalDecisionCardLines, CancellationDecisionCard, cancellationCardPresentation, PanelWindow,
   type ApprovalWindowContext } from '#surfaces/core/terminal-approval/index.js';
 import { JobWindow, pickRun, runTitle } from './job-windows.js';
-import { RunAcceptDecisionCard, RunAnswerDecisionCard, RunControlDecisionCard, RunsControlWindow, runRunsControl } from './run-control.js';
+import { RunAcceptDecisionCard, RunAnswerDecisionCard, RunControlDecisionCard, RunsControlWindow, runControlCard, runRunsControl } from './run-control.js';
 import { systemSummaryEntry } from './system-summary.js';
 import { humanRecordText, plainText } from '#surfaces/core/terminal-render/index.js';
 import { useSingleFlightPoll } from '#surfaces/core/terminal-kit-ink/index.js';
@@ -87,12 +87,15 @@ export function useWorkSurface({ panel, state, ledger, known, labels, push, erro
     const pending = page.items.filter(item => isPendingApproval(item, Date.now()));
     setApprovalStatus(approvalNotice(work!, pending.length, after !== null || page.nextAfter !== null)); onPending?.(pending, after === null && page.nextAfter === null);
   }, error => setApprovalStatus(`${work!.approvalPollFailed}: ${errorText(error)}`));
-  const run = async (command: 'approvals' | 'cancel' | 'runs', _args: string, execution: LocalExecution, selectedApprovalId?: string, selectedRunId?: string, preview?: string, auto = false): Promise<void | 'unconfirmed'> => {
+  const run = async (command: 'approvals' | 'cancel' | 'runs', args: string, execution: LocalExecution, selectedApprovalId?: string, selectedRunId?: string, preview?: string, auto = false): Promise<void | 'unconfirmed'> => {
     if (!work || !ledger) return; let quiet = false;
     const title = command === 'approvals' ? work.window.approvalsTitle : command === 'runs' ? work.live!.runsTitle : work.jobs!.runTitle;
     slashSummary.current = [];
     try {
       // Y1: the Runs window with its hold/resume/close keys (only when the port and its words are both there); each key has its own y/N card.
+      if (command === 'runs' && selectedRunId && (args === 'hold' || args === 'resume')) { // owner 379: the card of the job the chat named
+        const line = await runControlCard(panel, execution, ledger, work, errorText, () => pickedReason.current, selectedRunId, args); if (line) output(line); return;
+      }
       if (command === 'runs') { output(await runRunsControl(panel, execution, ledger, work, errorText, () => pickedReason.current, runSelection)); return; }
       if (command === 'cancel') {
         const selected = selectedRunId ? await ledger.inspectRun(selectedRunId) : await pickRun(panel, execution, ledger, work, true);

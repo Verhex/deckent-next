@@ -50,7 +50,7 @@ export function createMcpProposals(input: { readonly projectRoot: string; readon
         await runConfiguredMcpCommand(input.projectRoot, { verb: 'add', scope: 'local', name: plan.proposal.name, entry: plan.entry, approve: false }, input.options, async () => null, input.locale);
       } catch (error) { return tag(`error=${String((error as { code?: unknown })?.code ?? 'failed')}; the person approved; check the local MCP registry before retrying`, 'uncertain'); }
       return { status: 'ok', text: `[deckent] ${PROPOSE_MCP_SERVER_TOOL}: the person approved; ${plan.proposal.name} was added to this project's local MCP registry, untrusted. `
-        + 'Its trust is asked separately on the next message; its tools are offered only after that.' };
+        + 'Its trust is asked separately when the chat continues; its tools are offered only after that.' };
     },
   };
 }

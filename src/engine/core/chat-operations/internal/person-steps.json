@@ -1,0 +1,19 @@
+{
+  "maxPerTurn": 3,
+  "directMaxChars": 200,
+  "negations": ["not", "never", "don", "dont", "değil", "sakın", "asla", "gerek"],
+  "order": {
+    "verbs": ["geç", "geçelim", "geçin", "kullan", "kullanalım", "kullanın", "use", "switch", "change", "move"],
+    "fillers": ["lütfen", "şimdi", "hadi", "artık", "bu", "sohbette", "sohbeti", "oturumda", "model", "modeli", "modele", "modelini", "modeline", "please", "now", "to", "the", "this", "chat", "session", "for", "in", "let", "us", "s"],
+    "suffixes": ["a", "e", "ı", "i", "u", "ü", "ya", "ye", "yı", "yi", "yu", "yü", "na", "ne", "nı", "ni"],
+    "marks": "[?\"“”„«»`>;]|(?:^|[\\s(])['‘’]"
+  },
+  "verbs": {
+    "model.use": ["geç", "geçelim", "geçer", "geçin", "geçebilir", "kullan", "kullanalım", "kullanır", "kullanın", "use", "switch", "change", "move"],
+    "provider.connect": ["bağla", "bağlayalım", "bağlar", "bağlayın", "bağlayabilir", "bağlasana", "bağlamak", "bağlan", "bağlanalım", "bağlanmak", "ekle", "ekleyelim", "ekler", "ekleyin", "eklemek", "giriş", "tanıt", "tanıtalım", "kullan", "kullanalım", "kullanayım", "kullanır", "kullanmak", "connect", "add", "sign", "log", "login", "link", "use", "set"],
+    "jobs.cancel": ["iptal*", "vazgeç*", "durdur*", "bırak*", "cancel*", "stop", "abort", "drop", "kill"],
+    "jobs.hold": ["beklet*", "duraklat*", "ertele*", "hold", "pause", "wait"],
+    "jobs.resume": ["sürdür*", "devam", "resume", "continue", "unpause"],
+    "mode.change": ["kip", "kipi", "kipini", "kipine", "mod", "modu", "modunu", "moduna", "izin*", "yetki*", "mode", "permission", "permissions"]
+  }
+}

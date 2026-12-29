@@ -1498,9 +1498,27 @@
       "plan": "SURFACES",
       "ink": true
     },
-    "src/surfaces/core/terminal": {
+    "src/surfaces/core/terminal-person-steps": {
       "dependencies": [
         "src/domain/core/agent-turn",
+        "src/platform/core/i18n",
+        "src/platform/core/common",
+        "src/surfaces/core/terminal-ledger",
+        "src/surfaces/core/terminal-panels",
+        "src/surfaces/core/terminal-provider",
+        "src/surfaces/core/terminal-render",
+        "src/surfaces/core/terminal-session",
+        "src/surfaces/core/terminal-work"
+      ],
+      "plan": "SURFACES",
+      "ink": true
+    },
+    "src/surfaces/core/terminal": {
+      "dependencies": [
+        "src/surfaces/core/terminal-person-steps",
+        "src/domain/core/agent-turn",
+        "src/platform/core/i18n",
+        "src/engine/core/installation",
         "src/engine/core/worker-observation",
         "src/platform/core/errors",
         "src/surfaces/core/terminal-kit",
@@ -2263,11 +2281,14 @@
     },
     "src/composition/core/chat-operations": {
       "dependencies": [
+        "src/adapters/core/provider-connect",
+        "src/domain/core/agent-turn",
         "src/adapters/core/approval-store",
         "src/adapters/core/local-keyring",
         "src/adapters/core/local-principal",
         "src/composition/core/agent-turn",
         "src/composition/core/approvals",
+        "src/composition/core/config",
         "src/composition/core/model-invocation",
         "src/composition/core/monitor",
         "src/composition/core/provider-spend",
@@ -3197,6 +3218,7 @@
     },
     "src/engine/core/chat-operations": {
       "dependencies": [
+        "src/domain/core/provider-catalog",
         "src/capabilities/core/agent-tool-result",
         "src/domain/core/agent-tool",
         "src/domain/core/approval",

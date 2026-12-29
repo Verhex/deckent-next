@@ -4,7 +4,7 @@ import { AI_PROPOSAL_REGISTRY, type AgentToolSpec, type AgentTurnMessage, type S
 import { PACKAGE_VERSION, type ProductLayout } from '#platform/index.js';
 import { AGENT_CONTEXT_CARRY_VERSION, AGENT_CONTEXT_RENDER_VERSION } from './carry.js';
 import { renderAgentSessionContext, SCRATCH_EDIT_TOOLS, type AgentSessionSnapshot } from './session-context.js';
-import { offeredDeckentOperations } from '#engine/core/chat-operations/index.js';
+import { deckentStepsPrompt, offeredDeckentOperations, offeredDeckentSteps } from '#engine/core/chat-operations/index.js';
 import ROUTE from './worker-route.json' with { type: 'json' };
 
 /**
@@ -18,7 +18,7 @@ import ROUTE from './worker-route.json' with { type: 'json' };
  * rendered text.
  */
 export const AGENT_TURN_SYSTEM_PROMPT_VERSION = 12;
-const CHANGE_ROUTE_PROMPT_VERSION = 13, /* v13: only a text with the change-route section (a native agent CLI turn); every other stays v12, byte for byte */ /** v16 (owner 379): only a text whose turn offers the `deckent` tool; every other text keeps its version, byte for byte. */ DECKENT_TOOL_PROMPT_VERSION = 16, route = (text: string) => text.replaceAll('{tool}', AI_PROPOSAL_REGISTRY.tools.work); // v14 D1: worker-route.json
+const CHANGE_ROUTE_PROMPT_VERSION = 13, /* v13: only a text with the change-route section (a native agent CLI turn); every other stays v12, byte for byte */ /** v16 (owner 379): only a text whose turn offers the `deckent` tool; every other text keeps its version, byte for byte. */ DECKENT_TOOL_PROMPT_VERSION = 16, /** v18: the turn may also ask the person's terminal for steps (with or without v17's direct work). */ DECKENT_STEPS_PROMPT_VERSION = 18, route = (text: string) => text.replaceAll('{tool}', AI_PROPOSAL_REGISTRY.tools.work); // v14 D1: worker-route.json
 /**
  * v6 PROMPT-POSTURE (live 2026-09-30: a full-access model refused `curl` "by policy" because v5 said "Network access: none" whenever fetch_url
  * was absent): where this turn's shell commands run, as composition resolved it from the realm the turn's shell calls take (the same
@@ -128,14 +128,14 @@ export function renderAgentTurnSystemPrompt(input: { readonly projectRoot: strin
   readonly bridgedCli?: boolean | null; /** v14 D1 (owner 245): the registry is configured and no change tool is offered; absent keeps v12/v13 byte for byte. */ readonly routeToWorker?: boolean | null; /** v17 (owner 379): the registry is configured and direct work is open; absent keeps v12-v16 byte for byte. */ readonly directWork?: boolean | null; /** v15 B7: same-turn planning (challenge prefix): a routed or bridged section offering the work tool ends with the plan-in-turn line; absent keeps v12-v14 byte for byte. */ readonly planInTurn?: { readonly challengePrefix: string } | null }): string {
   const { projectRoot, layout, tools, scratch, network, model, mcp, language, shell, outputLimitTokens, session, responseStyle, bridgedCli, routeToWorker, directWork, planInTurn } = input, offers = (name: string) => tools.some(tool => tool.name === name);
   const planned = !!planInTurn && (!!routeToWorker || !!directWork || !!bridgedCli) && offers(AI_PROPOSAL_REGISTRY.tools.work), inTurn = planned ? [route(directWork ? ROUTE.directPlanInTurn : ROUTE.planInTurn).replaceAll('{prefix}', planInTurn!.challengePrefix)] : [], hosts = network ? (network.allowedHosts.length > NAMED_HOSTS_MAX ? `${network.allowedHosts.length} hosts` : network.allowedHosts.join(', ')) : '';
-  const data = shown(projectRoot, layout.root), operations = offeredDeckentOperations(tools);
+  const data = shown(projectRoot, layout.root), steps = offeredDeckentSteps(tools), operations = offeredDeckentOperations(tools).filter(id => !steps.some(step => step === id));
   // v16: looking is the model's own work; the person's commands stay named only for what the person decides.
   const lookup = (line: string) => operations.length ? line.replace(/; \/runs shows jobs; .*$/u, '; the person decides waiting cards in /approvals and deliveries in /deliver.') : line;
   const named = (toolClass: AgentToolSpec['toolClass']) => tools.filter(tool => tool.toolClass === toolClass).map(tool => tool.name).join(', ');
   const classes = [['Read tools', named('read'), ' They change nothing.'], ['Edit tools', named('edit'), ''],
     ['Shell tool', named('shell'), shellNote(shell)]] as const;
   const lines = [
-    `[Deckent runtime instructions v${directWork ? ROUTE.directVersion : operations.length ? DECKENT_TOOL_PROMPT_VERSION : planned ? ROUTE.planInTurnVersion : routeToWorker ? ROUTE.version : bridgedCli ? CHANGE_ROUTE_PROMPT_VERSION : AGENT_TURN_SYSTEM_PROMPT_VERSION}]`,
+    `[Deckent runtime instructions v${steps.length ? DECKENT_STEPS_PROMPT_VERSION : directWork ? ROUTE.directVersion : operations.length ? DECKENT_TOOL_PROMPT_VERSION : planned ? ROUTE.planInTurnVersion : routeToWorker ? ROUTE.version : bridgedCli ? CHANGE_ROUTE_PROMPT_VERSION : AGENT_TURN_SYSTEM_PROMPT_VERSION}]`,
     `Running deckent: ${PACKAGE_VERSION}; channel: ${PACKAGE_VERSION.includes('-') ? PACKAGE_VERSION.split('-')[1]!.split('.')[0] : 'stable'}.`
       + ' This identifies the running service. A project checkout may be a different revision; verify its version before drawing conclusions about live behavior.',
     'These instructions come from the deckent runtime service, not from the user. You are the coding assistant of the deckent operator'
@@ -152,7 +152,7 @@ export function renderAgentTurnSystemPrompt(input: { readonly projectRoot: strin
       + ' intermediate data and diagrams (Mermaid .mmd or SVG source as text) there with scratch_write, and read them with scratch_read and'
       + ` scratch_list (paths relative to it)${routeToWorker && !offers('run_shell') ? '' : '; run_shell gets it as TMPDIR, and shell commands may address it by this absolute path'}. It never`
       + ` changes the project; an area unused for ${scratch.retentionDays} days is removed.`] : []),
-    ...(operations.length ? ['', 'deckent\'s live state:', ROUTE.live.replace('{operations}', operations.join(', ')), ROUTE.liveReads, ROUTE.liveTitles] : []),
+    ...(operations.length ? ['', 'deckent\'s live state:', ROUTE.live.replace('{operations}', operations.join(', ')), ...deckentStepsPrompt(steps), steps.length ? ROUTE.liveReads.replace('The tool only reads: it', 'The tool itself') : ROUTE.liveReads, ROUTE.liveTitles] : []),
     '', 'deckent features you may point the user to (commands for the user; they are not among your tools):',
     // v13: line mode runs only /status, /context, /help and /exit (or /quit) locally and cancels a turn at its first approval (cli-terminal runSession, line-stream).
     ...(bridgedCli ? ['- These slash commands, and those in the session context below, work only in the interactive deckent terminal; line mode supports only'
@@ -160,7 +160,7 @@ export function renderAgentTurnSystemPrompt(input: { readonly projectRoot: strin
     '- Approvals depend on that terminal too: the interactive terminal shows the person an approval card to decide; line mode cancels the turn when a call needs'
       + ' approval. Every wait, ask or approval below (policy, tools, session context) means this: never promise that the person can approve it here.'] : []),
     lookup(directWork ? ROUTE.directWork : routeToWorker ? route(ROUTE.work) : `- Work: /do <request> ${bridgedCli ? 'asks for a plan; the person decides on any card it opens' : 'plans and runs a job'}; /runs shows jobs; /approvals shows what waits for the user's decision.`),
-    '- Setup: /setup reopens the first-open steps; /model picks the model; /config changes settings; deckent doctor checks the installation.',
+    `- Setup: /setup reopens the first-open steps; ${steps.length ? '' : '/model picks the model; '}/config changes settings; deckent doctor checks the installation.`,
     '- Agents and skills: deckent agents (define, define-skill; --example prints a filled file).',
     '- Memory: deckent memory (propose, verify, search). Verified entries reach workers only when a job starts and the person turned'
       + ' memoryAutomation.context.mode on; this chat does not read memory, so do not claim to remember earlier conversations.',

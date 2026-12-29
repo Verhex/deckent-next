@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 // @ts-expect-error a plain script module without types
-import { questionAnswered } from '../../../scripts/measure-chat-deckent-facts.mjs';
+import { questionAnswered, stepRequested } from '../../../scripts/measure-chat-deckent-facts.mjs';
 
 const turn = (status: string, result: object) => [{ kind: 'tool.started', callId: 'c', name: 'deckent', target: 'runs.list' }, { kind: 'tool.finished', callId: 'c', name: 'deckent', status },
   { kind: 'message', message: { role: 'tool', toolCallId: 'c', name: 'deckent', content: status === 'ok' ? JSON.stringify(result) : '[deckent] deckent: error=read-failed' } }];
@@ -16,4 +16,8 @@ it.each([
   ['an amount', 'ok', { operation: 'spending.show', total: 1, budget: 'set', amounts: [{ name: 'settled', amount: 'US$2.50' }] }, '2,50 dolar harcadınız.', true],
 ] as const)('the chat measurement judges the answer, not the call: %s', (_name, status, result, answer, passes) => {
   expect(questionAnswered(turn(status, result), [result.operation], answer)).toBe(passes);
+});
+it('the chat measurement counts a step only when the service handed it to the terminal', () => {
+  const asked = turn('error', { operation: 'jobs.cancel' }), handed = [...asked, { kind: 'person-step', callId: 'c', named: false, step: { operation: 'jobs.cancel', runId: null } }];
+  expect([stepRequested(asked, ['jobs.cancel']), stepRequested(handed, ['jobs.cancel']), stepRequested(handed, ['model.use'])]).toEqual([false, true, false]);
 });

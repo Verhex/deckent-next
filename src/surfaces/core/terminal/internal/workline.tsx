@@ -15,7 +15,7 @@ import { useLiveWindows } from './workline-live.js';
 import { openAssistantStream, renderAssistantStream, renderCompleteReply, type AssistantStreamStep, AssistantLive, type AssistantRenderLabels, type ToolGroupView, useTerminalSize } from '#surfaces/core/terminal-render-ink/index.js';
 import { humanRecordText, projectHumanPickerText, HumanTextContext, RenderGlyphsContext, useRenderGlyphs } from '#surfaces/core/terminal-render-ink/index.js';
 import { optionalField, ErrorRegistry, isUnconfirmedAdmission, admissionRecovery, redactForRecord, type KnownSecretSnapshot } from '#platform/index.js';
-import { isRunIntentResult, workerKind, type RunPlanningResult } from '#engine/index.js';
+import { FIRST_RUN_TOOL_NAMES, isRunIntentResult, workerKind, type RunPlanningResult } from '#engine/index.js';
 import { interruptedCalls, type BrainPlanProgress } from '#domain/index.js';
 import { assistantLedgerEntries, streamStepEntries, workerReportToLedgerEntries, WORK_LEDGER_SCHEMA_VERSION, type WorkLedgerEntry, type WorklineApproval, ledgerEntriesForWorkers, capacityHolderLines, loadRunViewsForWatch, loadDeliveryRunViews, type WorklineLedgerPorts, fillTemplate, agentHistory, appendLedger, boundAgentHistory, compactLedger, EMPTY_LEDGER, LEDGER_TAIL_LIMIT, plainChatHistory, remarkAttachments, type AgentChatMessage, type ChatTurnMessage, type LedgerBuffer, type LedgerRow, notice } from '#surfaces/core/terminal-ledger/index.js';
 import { useConversationSession, type ConversationSessionLabels, type ConversationSessionPort } from '#surfaces/core/terminal-session/index.js';
@@ -40,7 +40,9 @@ import { useWorklineSettings, type WorklinePanels } from './workline-settings.js
 import type { ModelPanelChoice, ModelPanelReference } from '#surfaces/core/terminal-panels/index.js';
 import { openTaskAction, type TaskWindowAction } from '#surfaces/core/terminal-work/index.js';
 import { awaitingDeliveryTargets, foldDeliveries, useDeliveryWindows, type DeliveryTarget, type DeliveryWindowLabels, type TerminalDeliveryPort } from '#surfaces/core/terminal-delivery/index.js';
-import { shortId } from '#platform/index.js';
+import { shortId, t } from '#platform/index.js';
+import { referenceId, type ProviderWindowPort } from '#surfaces/core/terminal-provider/index.js';
+import { followUpHolds, offerSessionDefault, runPersonSteps, type StepFollowUp, type StepRequest } from '#surfaces/core/terminal-person-steps/index.js';
 import { QueuedLines, useTurnSteer, type QueueLabels, type QueueReason } from './workline-queue.js';
 
 export interface WorklineLabels extends WorklineActionLabels {
@@ -420,8 +422,10 @@ export function WorklineApp(props: WorklineProps) {
     largeContext: () => { const tokens = sessionNow.current.measuredPrompt(); return tokens !== null && tokens >= MODEL_SWITCH.askFreshContextAtTokens ? tokens : null; },
     pin: (choice: ModelPanelChoice, fresh?: boolean) => {
       if (fresh) history.current = freshContextHistory(history.current);
-      sessionNow.current.forgetContext();
-      pinnedModels.current.set(sessionId(), choice.reference);
+      // Naming the model already in use changes nothing about the conversation: its measured size stays known.
+      const now = pinnedModels.current.get(sessionId());
+      if (fresh || !(now ? referenceId(now) === referenceId(choice.reference) : choice.configured)) sessionNow.current.forgetContext();
+      pinnedModels.current.set(sessionId(), { ...choice.reference }); // its own object: naming the same model again is a new choice
       pinnedLabels.current.set(sessionId(), { model: choice.label, provider: choice.providerLabel ?? choice.group }); setModelGeneration(value => value + 1);
     } }), [sessionId]);
   const scratch = useWorklineScratch(props.scratch, session.id, push, errorText, labels.work?.unavailable ?? labels.ledgerUnavailable, labels.scratch);
@@ -477,6 +481,31 @@ export function WorklineApp(props: WorklineProps) {
   const submitRef = useRef<(text: string, mentions: readonly string[], entry: ComposerHistoryEntry) => void>(() => undefined);
   const turnSteer = useTurnSteer({ labels: labels.queue, push, errorText, submit: (text, mentions, entry) => submitRef.current(text, mentions, entry),
     restore: text => setDraft(last => ({ seq: (last?.seq ?? 0) + 1, entry: { text, pastes: [] } })), joined: text => push([chat('user', text)]) });
+  // Owner 379: the steps a turn asked for open when it ends; `stepFacts` go with the person's next message, a follow-up turn starts by itself.
+  // Both belong to the conversation that asked: a queued `/clear` or `/resume` runs first and gives every later line another session.
+  const stepFacts = useRef(new Map<string, string[]>()), followUps = useRef(new Map<string, Readonly<{ session: string; next: StepFollowUp }>>());
+  /** Servers added in a conversation until their trust question opened there, or an answered turn said that it did not. */
+  const untrusted = useRef(new Map<string, readonly string[]>());
+  const noteFact = (session: string, ...facts: string[]) => { stepFacts.current.set(session, [...stepFacts.current.get(session) ?? [], ...facts]); };
+  const takeFacts = (session: string) => { const facts = stepFacts.current.get(session) ?? []; stepFacts.current.delete(session); return facts; };
+  const followUp = (session: string, next: StepFollowUp, text: string) => { const inputId = `step-${++inputSequence.current}`; followUps.current.set(inputId, { session, next });
+    panel.controller.send({ kind: 'submit', context: panel.controller.snapshot().context, inputId, text, mentions: [] }); };
+  const stepLocale = labels.work?.jobs?.locale ?? 'en', openSteps = useRef<(requests: readonly StepRequest[], execution: LocalExecution, session: string) => Promise<StepFollowUp | null>>(async () => null);
+  const offerDefault = useRef<(choice: ModelPanelChoice, execution: LocalExecution, session: string) => Promise<void>>(async () => undefined);
+  const stepPorts = (session: string): Parameters<typeof runPersonSteps>[2] => ({ locale: stepLocale, hints: labels.windows?.hints ?? '', labels: props.panels?.labels, model: settings.model, provider: settings.provider as ProviderWindowPort | undefined, push,
+    ask: windows.ask, confirm: (question, signal) => askGrantWindow(slot, labels.work?.window.position ?? '{from}-{to}/{total}', question, signal),
+    openProvider: (focus, at) => settings.open('provider', '', at, focus), openMode: at => settings.open('mode', '', at),
+    job: async (action, runId, at) => { if (action === 'cancel') await work.run('cancel', '', at, undefined, runId ?? undefined); else await work.run('runs', action, at, undefined, runId ?? undefined); },
+    openApproval: async (approvalId, at) => { await work.openApproval(approvalId, at); }, note: fact => { noteFact(session, fact); } });
+  openSteps.current = (requests, execution, id) => runPersonSteps(requests, execution, stepPorts(id));
+  offerDefault.current = (choice, execution, id) => offerSessionDefault(choice, execution, stepPorts(id));
+  /** The follow-up turn failed or was stopped: the session returns to the model it had, unless the person chose another one meanwhile. */
+  const restoreModel = (follow: StepFollowUp, stopped: boolean) => {
+    const { previous } = follow;
+    if (!previous || !followUpHolds(follow, sessionModel.pinned())) return;
+    const model = `${previous.label} (${previous.providerLabel ?? previous.group})`;
+    sessionModel.pin(previous); push([systemSummaryEntry(stopped ? t('terminal.step.restoredStopped', { model }, stepLocale) : t('terminal.step.restored', { model }, stepLocale), 'warning')]);
+  };
   const interrupted = useRef<{ id: string; history: readonly AgentChatMessage[]; note: string; calls: string[]; savedId?: string } | null>(null);
   // A fresh panel input retires the old turn binding and any orphaned approval before the question opens.
   const offerContinuation = useCallback((messages: readonly AgentChatMessage[], savedId?: string) => {
@@ -498,11 +527,11 @@ export function WorklineApp(props: WorklineProps) {
     }
     return () => { live = false; };
   }, [opened, props.sessions, props.latestConversation, labels.continuation, props.initialDraft, offerContinuation]);
-  const runTurn = useCallback(async (text: string, mentioned: readonly string[], execution: LocalExecution, continuation = false) => {
-    if (!continuation) push([chat('user', text)]);
+  const runTurn = useCallback(async (text: string, mentioned: readonly string[], execution: LocalExecution, { continuation = false, follow }: Readonly<{ continuation?: boolean; follow?: StepFollowUp }> = {}) => {
+    if (!continuation && !follow) push([chat('user', text)]);
     setChatting(true);
     const startedAtMs = Date.now();
-    const signal = execution.signal;
+    const signal = execution.signal, conversation = session.id(); let answered = false;
     const stream = panel.stream(execution);
     // T-L5 `@file`: the service attaches the mentioned files (bounded, labelled); a failure sends the line alone. 267: the files are their own user
     // message, marked as the attachment, just before the person's line, which stays what they typed (plus the session note): a /do step names only it.
@@ -510,7 +539,7 @@ export function WorklineApp(props: WorklineProps) {
     // Agent history stays whole for runtime compaction (Astra 2091 R1; the registry token threshold bounds growth); only plain turns use the window.
     const system: AgentChatMessage = { role: 'system', content: systemPrompt + await instructions.prepare(signal) },
       asked = [...(continuation ? history.current.slice(0, -1) : history.current), ...(attachments ? [{ role: 'user' as const, content: attachments, attachment: true as const }] : []),
-        { role: 'user' as const, content: text + activeWorkModelNote({ ...workNote.current, nowMs: Date.now() }) }];
+        { role: 'user' as const, content: text + activeWorkModelNote({ ...workNote.current, nowMs: Date.now(), facts: [...takeFacts(conversation), ...(follow?.facts ?? [])] }) }];
     const messages = props.streamTurn ? agentHistory(system, asked) : boundAgentHistory(system, asked, historyMessages);
     try {
       // Cancelled while the files were being attached: nothing is sent.
@@ -526,7 +555,7 @@ export function WorklineApp(props: WorklineProps) {
         // Forward the session and reasoning choices with the composition's generated binding callback.
         // PRE-8: a turn refused by its local preflight (never bound to the service) may start once more after the first-use grant card.
         let bound = false, resume = false;
-        const start = () => props.streamTurn!(wireAgentHistory(messages), signal, { ...(reasoning.current.current ? {} : { reasoning: 'off' as const }), sessionId: session.id(),
+        const start = () => props.streamTurn!(wireAgentHistory(messages), signal, { ...(reasoning.current.current ? {} : { reasoning: 'off' as const }), sessionId: session.id(), ...(labels.windows ? { personSteps: true as const } : {}),
           onTurnBound: (binding, steer) => { bound = true; stream.onTurnBound(binding); turnSteer.bind(steer ?? null); }, ...(mode.fullAccess.current ? { fullAccess: true as const } : {}), ...pinnedFor(session.id()) });
         // While the card waits the turn waits for the person, not the model: the open tail is hidden and comes back for the restarted turn.
         const position = labels.work?.window.position ?? '{from}-{to}/{total}', ask = (question: SecretGrantQuestion, cancel: AbortSignal) => {
@@ -534,6 +563,7 @@ export function WorklineApp(props: WorklineProps) {
         // v31 (/do parity): a `propose_work` call's plan shows /do's quota wait, its Run card carries /do's uncommitted-changes line, and its admitted
         // Run is handed to /tasks once the turn ends (the same three steps /do takes).
         const proposed = new Map<string, Promise<string | null>>(), admitted: string[] = [];
+        const requested: StepRequest[] = []; let finish: string | null = null; const mcpAllowed: string[] = [], mcpAdded: string[] = [], trustAsked = new Set<string>();
         for await (const streamed of props.secretGrant ? secretGrantTurn(start, props.secretGrant, ask, signal, () => bound) : start()) {
           let delta = streamed;
           if (delta.kind === 'work') {
@@ -549,6 +579,11 @@ export function WorklineApp(props: WorklineProps) {
             const line = await proposed.get(delta.callId), { tool, target, ...plan } = delta; void tool; void target;
             delta = { ...plan, plan: true, preview: line ? `${delta.preview}\n${line}` : delta.preview };
           }
+          if (delta.kind === 'person-step') requested.push(delta); if (delta.kind === 'done') finish = delta.finish;
+          if (delta.kind === 'tool' && delta.phase === 'finished' && delta.name === FIRST_RUN_TOOL_NAMES.proposeMcpToolName) { const name = mcpAllowed.shift(); if (name && delta.status === 'ok') mcpAdded.push(name); }
+          // The cards name their server: the proposal the person said yes to, and the trust question of a server that was just added.
+          if (delta.kind === 'approval') { const card = /^(propose-mcp-server|mcp-trust)-(.+)-(?:proposal|launch|tools)$/u.exec(delta.callId);
+            if (card?.[1] === 'mcp-trust' && delta.phase === 'requested') trustAsked.add(card[2]!); else if (card?.[1] === 'propose-mcp-server' && delta.phase === 'settled' && delta.outcome === 'allow') mcpAllowed.push(card[2]!); }
           if (delta.kind === 'text') answer += delta.text; if (delta.kind === 'done' && delta.note) noted = true;
           if (delta.kind === 'done') resume = Boolean(delta.interruption);
           if (delta.kind === 'message') appended.push(delta.message);
@@ -573,6 +608,20 @@ export function WorklineApp(props: WorklineProps) {
         push(await session.save(history.current));
         if (resume && !signal.aborted) offerContinuation(history.current);
         if (admitted.length && ledger) await handOff((await Promise.all(admitted.map(runId => ledger.inspectRun(runId).catch(() => null)))).filter((run): run is AdmittedRun => run !== null), execution);
+        answered = finish === 'stop' || finish === 'length';
+        // What really happened, not what should have: a server whose trust question this turn never opened is not usable, and both hear it.
+        const unasked = (untrusted.current.get(conversation) ?? []).filter(name => !trustAsked.has(name)); untrusted.current.set(conversation, answered ? [] : unasked);
+        if (answered) for (const name of unasked) { push([systemSummaryEntry(t('terminal.step.trustNotAsked', { server: name }, stepLocale), 'warning')]);
+          noteFact(conversation, `The trust question for ${name} did not open in this chat; its tools are not usable until the person trusts it in /mcp`); }
+        if (answered && (requested.length || follow?.using)) setTurnRunning(false); // the answer is over: its windows take the keyboard, as a command's do
+        if (answered && follow?.using && !requested.length && !signal.aborted) await offerDefault.current(follow.using, execution, conversation);
+        const nextTurn = answered && requested.length ? await openSteps.current(requested, execution, conversation) : null;
+        // One turn for everything this message connected. A new MCP server's trust question belongs to that turn's own start, so it starts now
+        // instead of waiting for a message; its fact claims nothing about the question.
+        const servers = answered && !signal.aborted ? mcpAdded : [];
+        untrusted.current.set(conversation, [...untrusted.current.get(conversation) ?? [], ...servers]);
+        if (nextTurn || servers.length) followUp(conversation, { ...nextTurn, facts: [...servers.map(name => `The MCP server ${name} the person approved was added. If none of its tools is offered to you now it is not usable yet: say that in one sentence and do not say the person was asked about it. Otherwise continue what the person wanted with it`),
+          ...(nextTurn?.facts ?? [])] }, nextTurn ? t('terminal.step.followUp', {}, stepLocale) : t('terminal.step.followUpMcp', {}, stepLocale));
         if (props.secretGrant && props.mcpGrants && noted) for (const message of await offerMcpGrants(props.mcpGrants.keys, props.secretGrant, question => askGrantWindow(slot, position, question, signal), offeredGrants.current, props.mcpGrants.given)) push([notice('info', message)]);
       } else {
         const reply = await completeTurn(plainChatHistory(messages), signal);
@@ -597,6 +646,7 @@ export function WorklineApp(props: WorklineProps) {
       }
       throw error;
     } finally {
+      if (follow && !answered) restoreModel(follow, signal.aborted);
       setLive(null); setTurnRunning(false); setChatting(false); setPlanning(false); setPlanWait(null); turnSteer.bind(null, true); // a line no result settled goes back into the input
       // The mode may have been changed elsewhere meanwhile; the status row follows the service.
       void refreshMode();
@@ -643,6 +693,14 @@ export function WorklineApp(props: WorklineProps) {
   // Runs exactly one line: a chat turn, an immediate slash command or an awaited slash operation. `false` means the view is closing.
   const performLine = useCallback(async (line: string, mentioned: readonly string[], execution: LocalExecution, background = false): Promise<boolean> => {
     // C8 F1: the first task's chat destination is that one line's; it is spent as the turn starts, so the turn's own /tasks hand-off is a command again.
+    const follow = followUps.current.get(execution.input.inputId);
+    if (follow) { followUps.current.delete(execution.input.inputId);
+      // The person moved to another conversation first: nothing starts here; the one that asked hears the facts with its next message.
+      if (follow.session !== execution.input.context.sessionId) { noteFact(follow.session, ...follow.next.facts); return true; }
+      const { running, ...next } = follow.next;
+      if (!followUpHolds(next, sessionModel.pinned())) { const model = pinnedLabels.current.get(follow.session)?.model ?? '';
+        noteFact(follow.session, ...next.facts, `The person then chose ${model} for this chat; keep it`); push([systemSummaryEntry(t('terminal.step.movedOn', { model }, stepLocale))]); return true; }
+      push([systemSummaryEntry(line)]); await runTurn('', [], execution, { follow: { ...next, facts: [...next.facts, ...(running ? [running] : [])] } }); return true; }
     const chatIntent = onboarding.intent(execution.input.inputId)?.destination === 'chat', slash = chatIntent ? null : parseSlashLine(line);
     if (chatIntent) onboarding.settled(execution.input.inputId);
     if (!slash) { await runTurn(line, mentioned, execution); return true; }
@@ -934,7 +992,7 @@ export function WorklineApp(props: WorklineProps) {
         if (session.id() !== saved.savedId || history.current.at(-1)?.content !== saved.note) return;
       }
       // A declined or unopened note describes the interruption only. Never put a request in history before consent.
-      if (!execution.signal.aborted) await runTurn(saved.note + '\nContinue the unfinished work without repeating completed actions.', [], execution, true);
+      if (!execution.signal.aborted) await runTurn(saved.note + '\nContinue the unfinished work without repeating completed actions.', [], execution, { continuation: true });
       return;
     }
     const action = taskActions.current.get(execution.input.inputId), approvalId = approvalOpens.current.get(execution.input.inputId);

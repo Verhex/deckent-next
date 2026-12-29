@@ -28,6 +28,17 @@ export const agentTurnMessageSchema = z.discriminatedUnion('role', [
 ]);
 export type AgentTurnMessage = z.infer<typeof agentTurnMessageSchema>;
 
+/** v36: what a `person-step` event asks for. `model.use` names the ready models that match (one, or a choice); a job step without `runId` lets the
+ * person pick the job. No field holds a secret or an answer. */
+export const PERSON_STEP_MODELS = 20;
+const personStepSchema = z.discriminatedUnion('operation', [
+  z.strictObject({ get operation() { return z.literal('model.use'); }, get candidates() { return z.array(modelReferenceSchema).min(1).max(PERSON_STEP_MODELS).readonly(); } }),
+  z.strictObject({ get operation() { return z.literal('provider.connect'); }, get connection() { return persistedString(z.string().min(1).max(64)); }, get address() { return persistedString(z.string().min(1).max(512)).optional(); } }),
+  z.strictObject({ get operation() { return z.enum(['jobs.cancel', 'jobs.hold', 'jobs.resume']); }, get runId() { return persistedString(z.string().min(1).max(256)).nullable(); } }),
+  z.strictObject({ get operation() { return z.literal('mode.change'); } }),
+]);
+export type PersonStep = z.infer<typeof personStepSchema>;
+
 /**
  * What a surface shows while a turn runs. Tool rounds are never silent: every call has a started and a finished event with its
  * target and duration, and the turn always ends with exactly one `done`. A closure note is engine-written, deterministic text
@@ -66,6 +77,9 @@ export type AgentTurnEvent =
    * next `attempt` of `maxAttempts`) and the admitted Run (`runId`, which /tasks follows). Progress only: no authority; the card is `approval.requested`. */
   | { readonly kind: 'work'; readonly callId: string; readonly phase: 'planning' | 'quota-wait' | 'admitted'; readonly runId?: string; readonly untilMs?: number;
     readonly attempt?: number; readonly maxAttempts?: number }
+  /** v36 (owner 379): a step the model asked the person's terminal to open once the turn ends. `named`: the person's own message named it; false: the
+   * terminal says that the model suggests it and asks first. A request only: the window or card it opens keeps its own checks and answers. */
+  | { readonly kind: 'person-step'; readonly callId: string; readonly named: boolean; readonly step: PersonStep }
   | { readonly kind: 'done'; readonly finish: AgentTurnFinish; readonly note: string | null };
 
 /**
@@ -110,6 +124,7 @@ export const agentTurnStreamEventSchema = z.discriminatedUnion('kind', [
     get attempt() { return persistedInteger().positive().min(Number.MIN_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER).optional(); }, get maxAttempts() { return persistedInteger().positive().min(Number.MIN_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER).optional(); } })
     .refine(event => event.phase === 'admitted' ? event.runId !== undefined && event.untilMs === undefined && event.attempt === undefined && event.maxAttempts === undefined
       : event.runId === undefined && event.attempt !== undefined && (event.phase === 'quota-wait') === (event.untilMs !== undefined) && (event.untilMs !== undefined) === (event.maxAttempts !== undefined)),
+  z.strictObject({ get kind() { return z.literal('person-step'); }, get callId() { return persistedString(z.string().min(1).max(256)); }, named: z.boolean(), step: personStepSchema }),
 ]);
 export type AgentTurnStreamEvent = z.infer<typeof agentTurnStreamEventSchema>;
 
@@ -131,7 +146,9 @@ export const chatTurnCommandSchema = z.strictObject({ get schemaVersion() { retu
   get reference() { return modelReferenceSchema.optional(); },
   /** v32: the language the person's terminal session runs in (its `--lang` choice included); the service states the reply language, its notices and
    * the proposal cards in it. The shape is checked here; the service accepts only a supported locale of the catalog. Absent: the service's own locale. */
-  get language() { return z.string().regex(/^[a-z]{2}$/).optional(); } }).refine(command => command.messages.at(-1)?.role === 'user',
+  get language() { return z.string().regex(/^[a-z]{2}$/).optional(); },
+  /** v36: this client opens windows and cards for the person after the turn; absent, no step is offered to the model. */
+  get personSteps() { return z.literal(true).optional(); } }).refine(command => command.messages.at(-1)?.role === 'user',
   { path: ['messages'], message: 'CHAT_TURN_LAST_MESSAGE_NOT_USER' }).readonly();
 export type ChatTurnCommand = z.infer<typeof chatTurnCommandSchema>;
 export const parseChatTurnCommand = (value: unknown): ChatTurnCommand => chatTurnCommandSchema.parse(value);

@@ -25,3 +25,6 @@ export function succeededCalls(events) {
 }
 /** A question passes when an operation that answers it ended `ok`, its fact is in the answer, and the person was not sent to a command. */
 export const questionAnswered = (events, expected, answer) => succeededCalls(events).some(result => expected.includes(result.operation) && answerCarries(result, answer));
+
+/** Did the turn hand the person's terminal one of these steps? A call that was refused hands over nothing. */
+export const stepRequested = (events, expected) => events.some(event => event.kind === 'person-step' && expected.includes(event.step.operation));
