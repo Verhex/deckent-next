@@ -30,6 +30,8 @@ export interface IntegrationStore {
 }
 export interface IntegrationTarget {
   observe(patch: WorkspacePatch): Promise<IntegrationObservation>;
+  /** Resolve deferred overlaps on the observed base before claiming a durable candidate. */
+  preflight?(patch: WorkspacePatch, head: string): Promise<EffectivePatch | null>;
   prepare(intent: IntegrationIntent, patch: WorkspacePatch): Promise<IntegrationManifest>;
   verify(manifest: IntegrationManifest, patch: WorkspacePatch): Promise<void>;
   /** The patch as it applies on this candidate's own base (without one: on the target as it is now), read within a card's time bound counted from `since` (absent: the ordinary Git bound); null = it has no starts and applies as it is. */

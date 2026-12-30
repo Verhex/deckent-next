@@ -42,7 +42,7 @@ export async function describeConfiguredDeliverySummaries(root: string, input: r
           const target = new GitIntegrationTarget({ ...execution.git, ...resolved.git, workspaceRoot: await inspectProductDirectory(c.layout, 'workspaces') },
             { ...c.config.artifacts.patchPreview, maxBytes: c.config.artifacts.maxBytes }, undefined, async () => starts, ticket ? 'queue' : undefined);
           const effective = ticket ? await readQueueCandidateEffect(ticket.basis, reader, artifacts, c.config.artifacts.maxBytes, (manifest, stored) => target.effective(manifest, stored, began)) : await target.effective(null, patch, began);
-          return effective ? workspacePatchChangeFacts(effective.patch, await patches.scope(identity, effective.patch), ticket?.direction) : 'unread' as const;
+          return effective ? workspacePatchChangeFacts(effective.patch, await patches.scope(identity, effective.patch), ticket?.direction, effective.merged) : 'unread' as const;
         };
         // REVISE 2734 R3: the same scope config snapshot's known secrets mask every card string (the shadow path already carries them).
         const app = (ticket: Ticket) => new DeliverySummaryApplication({ store: reader, artifacts, runs: new RunPolicyAuthorization({ async load() { return c.document; } }), attempts, known: getConfigKnownSecrets(c.config),

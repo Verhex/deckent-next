@@ -1183,7 +1183,10 @@ in the patch still stops preparation. Accepted starts retain their exact ordered
 retain their existing rules.
 
 The Git adapter checks the original and effective trees and intervening attribute changes, then runs Git's built-in `merge-file --object-id` on
-current, original and accepted blobs inside the candidate repository. Only a clean result qualifies. The ordered signed lines of
+current, original and accepted blobs. Before claiming the integration it tests the merge in a temporary private object directory
+and checks the effective scope. A conflict, unsupported attributes (including `text=auto` and `diff`), unavailable merge tools
+or an exceeded merge budget return `PATCH_BASE_ADVANCED` without allocating a candidate. Unsafe or corrupt input keeps its own
+refusal. The winner repeats the check in the private candidate. Only a clean result qualifies. The ordered signed lines of
 the two zero-context blob diffs must match, including duplicates, whitespace and missing final newlines. The adapter disables
 external diff and text conversion. Only preparation writes merge inputs and results. Reads recompute the merge from private objects.
 The v2 manifest still binds the original patch receipt, both bases and the resulting snapshot. The candidate commit records the

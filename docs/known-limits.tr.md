@@ -2441,12 +2441,17 @@ bileşenlerle denendi (abonelik Brain'i ayrıca lead'in gerçek yalıtılmış �
   `resources` alanı işi sıralar ama işçide henüz zorlanmaz.
 - **Aynı metin dosyasındaki ayrı değişiklikler birlikte teslim edilebilir.** Örneğin iki iş farklı bölümlere madde eklerse
   teslim kuyruğu bunları özel bir Git adayında birleştirir. İkinci işin eklediği ve sildiği satırların kabul edilen yamayla
-  aynı kaldığını kontrol eder ve birleşmiş adayı denetler. Denetim başarısız olursa teslim durur.
+  aynı kaldığını kontrol eder ve birleşmiş adayı denetler. Ayrı satırlardaki iki değişiklik birlikte hataya yol açabilir.
+  Örneğin aynı madde iki kez eklenebilir. Denetim yalnızca kapsadığı hataları yakalar. Denetim başarısız olursa teslim durur.
   `execution.adoption.verification` ayarlanmamışsa izniniz olsa bile birleşmiş aday için size sorulur. Boyut, kapsam ve
   her zaman sorulan yolların kuralları geçerlidir. Çalışma ağacınız değişmez.
   Git bitişik satırları çakışma sayabilir. Çakışmalar, ikili dosyalar, silme, yeniden adlandırma, kip veya tür değişiklikleri,
-  filtreler ve özel birleştirme sürücüleri bu yolun dışında kalır. Git sürümünüz `check-attr --source` ve
-  `merge-file --object-id` seçeneklerini desteklemelidir. Eski sürüme dönmeden önce birleşmiş adayları teslim edin veya
+  filtreler ve özel birleştirme sürücüleri bu yolun dışında kalır. Dosyada `text=auto` veya `diff` özniteliği varsa ya da
+  yama dosyayı etkileyen bir `.gitattributes` dosyasını değiştiriyorsa birleştirme yapılmaz. Git sürümünüz
+  `check-attr --source` ve `merge-file --object-id` seçeneklerini desteklemelidir. Her Git komutunun çıktısı
+  `execution.git.outputBytes` sınırına, birleştirme sırasında okunan sürümler ve birleşmiş sonuçların toplamı
+  `artifacts.maxBytes` sınırına sığmalıdır. Büyük bir dosyada tek satırlık değişiklik bile bu sınırları aşabilir.
+  Birleştirme yapılamazsa kuyruk bunu çakışma sayar. Eski sürüme dönmeden önce birleşmiş adayları teslim edin veya
   biletlerini iptal edin. Eski sürüm bu adayları yeniden hazırlayamaz.
 - **Çakışma sürerse yalnız teslim niyetinizle bir kez yeniden denenebilir.** `deliveryIntent: "service-reattempt"` ile
   kuyruğa alırsanız servis o görevi güncel tabanda yeni bir çalışma olarak bir kez yeniden çalıştırır. Zincirli görev, öncülü

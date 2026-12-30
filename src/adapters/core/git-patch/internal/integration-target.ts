@@ -56,7 +56,13 @@ export class GitIntegrationTarget implements IntegrationTarget {
     const { lease, git } = await this.candidate(manifest.command, patch, timeoutMs); if (lease.workspace !== manifest.workspace) throw new WorkspacePatchError('PATCH_CORRUPT');
     return this.onBase(git, patch, manifest.schemaVersion === 2 ? manifest.effectiveBaseCommit : patch.baseCommit, budget, starts);
   }
-  private onBase(git: GitCommand, patch: WorkspacePatch, base: string, budget: SnapshotBudget, starts?: PatchStarts | null, prepare = false) {
+  async preflight(patch: WorkspacePatch, head: string) {
+    if (!this.queue || !this.options.baseRef) return null;
+    const git = new GitCommand({ ...this.options, sourceRoot: this.prospective?.repository ?? this.options.sourceRoot });
+    await git.custody();
+    return this.onBase(git, patch, head, this.budget(), await this.starts?.(patch), 'probe');
+  }
+  private onBase(git: GitCommand, patch: WorkspacePatch, base: string, budget: SnapshotBudget, starts?: PatchStarts | null, prepare: boolean | 'probe' = false) {
     return assertIntegrationBase(args => git.raw(args, budget.deadline), patch, base, budget, starts,
       this.queue && this.options.baseRef ? privateTextMerge(git, budget, prepare) : undefined);
   }

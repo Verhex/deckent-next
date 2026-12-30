@@ -48,7 +48,7 @@ it('a held ticket is named from the beat after the first refusal, and only when 
   const f = watch(Object.keys(reasons).map(id => row(id)), async id => { const reason = reasons[id]; throw ErrorRegistry.createError('WORK_PERMIT_HOLD', reason === undefined ? {} : { params: { reason } }); });
   await f.tick(); expect(f.waits).toEqual([]); await f.tick(); expect(f.waits).toEqual([['waits mine', { runId: 'r', taskId: 'mine' }, 'mine']]);
   // Every reason the service knows is decided here, so a new one is named only on purpose.
-  const all = watch(WORK_PERMIT_HOLD_REASONS.map(id => row(id)), async reason => { throw ErrorRegistry.createError('WORK_PERMIT_HOLD', { params: { reason } }); }), silent = ['no-permit', 'limit', 'grant-invalid', 'off', 'target', 'policy', 'job-stopped', 'ended', 'rule-changed', 'rule', 'unreadable'];
+  const all = watch(WORK_PERMIT_HOLD_REASONS.map(id => row(id)), async reason => { throw ErrorRegistry.createError('WORK_PERMIT_HOLD', { params: { reason } }); }), silent = ['no-permit', 'limit', 'grant-invalid', 'off', 'target', 'policy', 'job-stopped', 'ended', 'rule-changed', 'rule', 'merge-verification', 'unreadable'];
   await all.tick(); await all.tick(); expect(all.waits.map(said => (said as string[])[2])).toEqual(WORK_PERMIT_HOLD_REASONS.filter(reason => !silent.includes(reason)));
 });
 it('what waits for the person is said once per state, several new ones as one line, and a service that is away or a job without a queue says nothing', async () => {
@@ -107,7 +107,7 @@ it.each([['en', ['at most 4 files', 'only while your terminal is open', 'Re-atte
     startPermit.status.mockResolvedValueOnce({ enabled: true, status: null }); await expect(run('withdraw')).rejects.toMatchObject({ code: 'START_PERMIT_REFUSED' }); expect(cards).toHaveLength(3);
   } finally { io.mockRestore(); scope.mockRestore(); }
 });
-it.each([['size', /over the size limit/u], ['scope', /outside/u], ['ask-each', /asked at each delivery/u], ['limit', /start limit, and that limit does not include this delivery/u], ['restored', /restored from a backup, moved or copied, or by an older version/u]])('F2/F4: a card names why the permit did not deliver the part (%s)', (reason, text) => {
+it.each([['merge-verification', /no check is configured/u], ['size', /over the size limit/u], ['scope', /outside/u], ['ask-each', /asked at each delivery/u], ['limit', /start limit, and that limit does not include this delivery/u], ['restored', /restored from a backup, moved or copied, or by an older version/u]])('F2/F4: a card names why the permit did not deliver the part (%s)', (reason, text) => {
   expect(permitHeldText(reason, 'en')).toMatch(text); expect(permitHeldText(reason, 'tr')).not.toBe(permitHeldText('unreadable', 'tr')); expect(permitHeldText(reason, 'en')).not.toContain('took the permit back');
 });
 

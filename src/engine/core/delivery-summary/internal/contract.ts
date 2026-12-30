@@ -42,7 +42,7 @@ export const DELIVERY_RISK_FLAGS = ['acceptance-unverified', 'evidence-not-indep
 export type DeliveryRiskFlag = z.infer<typeof deliveryRiskFlagSchema>;
 
 /** Adapter-filled change facts, bounded by the projector. `adapter` names the filler (e.g. `workspace-patch`), never a vendor. */
-export const deliveryChangeFactsSchema = z.strictObject({ adapter: identitySchema, paths: z.array(z.string()).readonly(), added: count, removed: count,
+export const deliveryChangeFactsSchema = z.strictObject({ adapter: identitySchema, paths: z.array(z.string()).readonly(), added: count, removed: count, merged: z.literal(true).optional(),
   scope: z.enum(['in-scope', 'out-of-scope', 'unscoped']), outOfScope: z.array(z.string()).readonly(),
   /** G1: changed paths inside the target's agent instruction surface that the task scope does not name (delivery refuses them). */
   instructionSurface: z.array(z.string()).readonly().optional() }).readonly();
@@ -70,7 +70,7 @@ export const deliverySummarySchema = z.strictObject({ schemaVersion: z.literal(1
   risk: z.strictObject({ class: z.enum(['small', 'other']), workClass: identitySchema.nullable(), protectedTarget: z.boolean().nullable(),
     sizeBucket: identitySchema.nullable(), flags: z.array(deliveryRiskFlagSchema).max(DELIVERY_RISK_FLAGS.length) }),
   actions: z.strictObject({ yes: actionKeySchema, no: actionKeySchema }),
-  change: z.discriminatedUnion('state', [z.strictObject({ state: z.literal('available'), adapter: identitySchema, files: count, added: count, removed: count,
+  change: z.discriminatedUnion('state', [z.strictObject({ state: z.literal('available'), adapter: identitySchema, files: count, added: count, removed: count, merged: z.literal(true).optional(),
     topPaths: z.array(text(limits.pathChars)).max(limits.maxTopPaths), topPathsOmitted: count, scope: z.enum(['in-scope', 'out-of-scope', 'unscoped']),
     outOfScope: z.array(text(limits.pathChars)).max(limits.maxOutOfScopePaths), outOfScopeCount: count }),
     /** `unread`: the change exists but could not be read, or not with this person's rights (`withheld`), so no yes may be asked for it. */ z.strictObject({ state: z.literal('withheld'), unread: z.literal(true).optional() }),

@@ -18,7 +18,7 @@ export async function workspaceQueueChange(record: TargetQueueRecord, store: Int
   const { patch, startsProven, merged } = await readQueueCandidateEffect(record, store, ports.artifacts, ports.maxBytes, ports.effective);
   const declared = run?.graph.tasks.find(task => task.id === identity.taskId)?.workInput?.scope.paths ?? null;
   const surface = instructionSurfacePaths(run?.execution.tasks.find(task => task.taskId === identity.taskId)?.profile.parameters);
-  return { startsProven, merged, changedBytes: patchChangedBytes(patch), verificationRunId: queueCommandIds(record).verificationRun, change: workspacePatchChangeFacts(patch, classifyPatchScope(patch, declared, ports.scopeMode, surface)) };
+  return { startsProven, merged, changedBytes: patchChangedBytes(patch), verificationRunId: queueCommandIds(record).verificationRun, change: workspacePatchChangeFacts(patch, classifyPatchScope(patch, declared, ports.scopeMode, surface), 'forward', merged) };
 }
 /**
  * The workspace target's fill of the OTONOM-TESLIM shadow (alpha.53 B1): actor `system`, reads only the service's own stores (the ticket's

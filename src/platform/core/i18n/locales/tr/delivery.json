@@ -9,6 +9,7 @@
   "delivery.outcome.withheld": "İşçinin kendi raporu: gösterilemez (okuma yetkiniz yok)",
   "delivery.outcome.unavailable": "İşçinin kendi raporu: kayıtlı değil",
   "delivery.change": "Değişen: {files} dosya, +{added} −{removed}",
+  "delivery.change.merged": "Onayınıza sunulan değişiklik aynı dosyadaki başka bir teslimle birleştirildi.",
   "delivery.changeOne": "Değişen: 1 dosya, +{added} −{removed}",
   "delivery.change.paths": "Başlıca yollar: {paths}",
   "delivery.change.pathsMore": "{paths} (+{more} daha)",
