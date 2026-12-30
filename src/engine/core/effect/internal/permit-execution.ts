@@ -36,13 +36,14 @@ export async function askForPart(permit: QueuePermit | undefined, command: Deliv
   queue: Pick<PartQueue, 'reattempt' | 'preparing' | 'drop'> & Readonly<{ pending(): Promise<readonly TargetQueueRecord[]>; peer: BatchPeer; confirmation: TargetBatchConfirmation; lock: ReturnType<typeof targetKeyLock>['lock'] }>): Promise<DeliveryAskAnswer> {
   if (!permit) throw new TargetQueueError('QUEUE_AUTHORITY_REQUIRED');
   const { shown } = command, target = await c.target.current?.().catch(() => undefined), key = target && targetQueueKey(target);
-  const seal = async (identity: AttemptIdentity, open?: TargetQueueRecord) => {
+  const seal = async (identity: AttemptIdentity, own: readonly TargetQueueRecord[]) => {
     if (!shown || !target || !key) throw new TargetQueueError('QUEUE_CONFLICT');
     await queue.lock(key, async () => {
       const { outputDigest } = await c.accepted(identity);
-      if ('commandId' in shown ? !open || shown.commandId !== open.request.commandId || open.request.outputDigest !== outputDigest
-        : !sameAttemptIdentity(identity, shown.identity) || shown.outputDigest !== outputDigest || shown.targetKey !== key || shown.target !== target.target.id)
-        throw new TargetQueueError('QUEUE_CONFLICT');
+      const matches = 'commandId' in shown
+        ? own.some(({ request }) => request.commandId === shown.commandId && request.outputDigest === outputDigest)
+        : sameAttemptIdentity(identity, shown.identity) && shown.outputDigest === outputDigest && shown.targetKey === key && shown.target === target.target.id;
+      if (!matches || own.some(row => !queueTerminal(row.state) && row.request.outputDigest !== outputDigest)) throw new TargetQueueError('QUEUE_CONFLICT');
       await queue.confirmation.declinePart(queue.peer, target, identity, outputDigest);
     }, 'drop');
   };

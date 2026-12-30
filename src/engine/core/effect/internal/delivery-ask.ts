@@ -88,7 +88,8 @@ export function deliveryAskClient(ports: Readonly<{ carriesPermit(part: Part): P
 
 /** What the permit's owner needs from the queue to answer for one part. */
 export interface PartQueue {
-  seal?(identity: TargetQueueRecord['request']['identity'], open?: TargetQueueRecord): Promise<void>;
+  // Keep the shown ticket among this person's deliveries of the accepted attempt on this target, even after it leaves the queue.
+  seal?(identity: TargetQueueRecord['request']['identity'], own: readonly TargetQueueRecord[]): Promise<void>;
   /** The queue key of the target a delivery goes to now; null = not known. */
   target(): Promise<string | null>;
   /** The ticket whose turn it is on this one's target. */

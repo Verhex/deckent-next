@@ -1379,6 +1379,26 @@ describe('one delivery sentence at the witnessed queue', () => {
       expect(f.moves).toEqual([]);
     }
   });
+  it('keeps a no on the shown ticket after the preceding no parks it, only for the same patch and target', async () => {
+    const f = await delivery({ tasks: [task('a'), task('b')], requeueMax: 3 }), [first, second] = f.queue.pending(16);
+    const { identity, commandId, outputDigest } = second!.request;
+    const ask = (taskId: string, how: 'person' | 'no', ticket?: string) => f.call('challengeTargetQueue',
+      { schemaVersion: 1, scopeId: 's', runId: 'r', taskId, ask: how, ...(ticket ? { shown: { commandId: ticket } } : {}) });
+    recordDeliveryCard(f);
+    expect(await ask(identity.taskId, 'person')).toMatchObject({ commandId });
+    expect(await ask(first!.request.identity.taskId, 'no', first!.request.commandId)).toEqual({ state: 'declined', dropped: true });
+    expect(f.ticket(identity.taskId)).toMatchObject({ state: 'parked', reason: 'QUEUE_AHEAD_REMOVED' });
+    const refuse = () => ask(identity.taskId, 'no', commandId), binding = f.state.binding;
+    f.state.binding = { ...binding, resourceBinding: '1'.repeat(64) };
+    await expect(refuse()).rejects.toMatchObject({ code: 'QUEUE_CONFLICT' }); f.state.binding = binding;
+    f.state.output = '0'.repeat(64);
+    await expect(refuse()).rejects.toMatchObject({ code: 'QUEUE_CONFLICT' }); f.state.output = outputDigest;
+    expect(f.answered).toHaveBeenCalledOnce();
+    expect(await refuse()).toEqual({ state: 'declined', dropped: false });
+    await f.restart(); await f.wait();
+    expect(f.permit.declinedDelivery(identity, second!.key, outputDigest)).toBe(true);
+    expect(f.queue.pending(16)).toEqual([]);
+  });
   it('only the person may decline the preview they saw, never a replacement patch or target', async () => {
     const f = await delivery({ on: false, tasks: [task('a')] }), identity = f.runs.get('r')!.bindings[0]!.identity;
     const shown = { identity, target: ref, targetKey: targetQueueKey(f.state.binding), outputDigest: f.state.output };
