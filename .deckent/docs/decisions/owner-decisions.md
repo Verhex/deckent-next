@@ -2272,3 +2272,8 @@ Source: the K05 review rounds (Astra 4202–4204, 4213), the Desktop S1a BeUser 
   An explicit no covers every patch on that card for its target across ticket expiry, restart and further orders.
   Only a separate yes for that job in `/deliver` can deliver it. Esc and card expiry are unanswered.
   The order lasts at most 24 hours. Queue waiting consumes that window. Each ticket gets its own time from the start of its verification.
+- **381: one question for sensitive deliveries (2026-12-30, “hassas işler de tek soruyla geçsin, istenirse detaylandır komutu da olsun”)**
+  After an order under 380, the terminal groups sensitive patches in one question. A fresh y covers publication and adoption
+  of the exact changes shown for that target. A change of patch, target or reason needs a new question.
+  A typed n declines them all under 380. Esc leaves them unanswered. The d key and “detaylandır” show the files, line counts,
+  worker report and verification status without deciding. Use `/deliver` to choose jobs individually.

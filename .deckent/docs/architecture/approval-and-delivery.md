@@ -1629,3 +1629,21 @@ call.
 identity and guard with the target's retained project and guard (same root and confirmed targets too): another project, a
 quarantined target or a positive archived guard without its project refuse; a set without the project stages a null guard (data
 recovery only), an unflagged complete legacy set stages its project's guard.
+
+## Sensitive deliveries after a terminal order (owner 381, 2026-12-30)
+
+The order under 380 still covers ordinary changes directly. Its captured attempts that require a sensitive-path or instruction
+decision form one `deliver` manifest in `TargetBatchConfirmation`. It includes the person’s order, policy revision, target binding,
+attempt identities, retained output digests, reasons and the exact displayed list. The service reads the paths from the retained
+patch and the reasons from the permit registry and installation rules. It records the question for parts with a permit.
+Only the originating witnessed terminal can take the question once through `challengeTargetQueue`. The capability stays outside
+the chat. The ordinary decision window guards focus, quiet input, paste, repeats and display through the last page.
+The details key and a local request for details in the same conversation display the same snapshot and never send an answer.
+
+`answerTargetQueue` consumes the challenge once and seals a v6 `target-batch-decision`. A no uses the same declined parts
+with an attempt-derived identifier for jobs that may have no ticket yet. A yes re-reads the captured jobs and compares each
+patch, risk and target. A changed item needs a fresh card. Later jobs cannot join. The existing per-ticket order references the
+sealed yes and binds the reason and paths. The normal queue verifies each candidate and checks that order again immediately
+before publication and adoption. No additional human answer is needed. A failed check still stops delivery.
+Unanswered cards disappear on service restart. Sealed orders follow the same recovery rules as 380.
+The terminal distinguishes queued work from completed work and groups the observed outcomes of the sensitive batch.

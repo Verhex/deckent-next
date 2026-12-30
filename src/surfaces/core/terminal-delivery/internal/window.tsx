@@ -1,7 +1,7 @@
 import { displayId, requestTargetPermission, type CliCardRequest } from '#surfaces/core/cli-human/index.js';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { randomUUID } from 'node:crypto';
-import type { AskedDelivery, CarriedRefusals, EffectAnswer, PartAhead, DeliverySummary, EffectConfirmationView, RunView, TargetBatchExecution, TargetQueueView, QueueConsent } from '#engine/index.js';
+import type { SensitiveCard, AskedDelivery, CarriedRefusals, EffectAnswer, PartAhead, DeliverySummary, EffectConfirmationView, RunView, TargetBatchExecution, TargetQueueView, QueueConsent } from '#engine/index.js';
 import { shortId, t, type KnownSecretSnapshot } from '#platform/index.js';
 import { fillTemplate, humanRecordText, span, type SpanStyle } from '#surfaces/core/terminal-render/index.js';
 import { decisionKey } from '#surfaces/core/terminal-kit/index.js';
@@ -1033,9 +1033,22 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
     && runs === verification?.runs && selection === verification?.selected && refusal === verification?.status && kind === verification?.kind
     && preview === visible?.preview && delivered === visible?.delivered && sent === visible?.sent && heldRead === visible?.heldRead && file === visible?.fileSel,
   [visible, question, branch, verification, runs, selection, refusal, kind, preview, delivered, sent, heldRead, file]);
+  const focused = useRef(false);
+  // A typed order takes the place of passive previews only. Never displace a focused window or a command in flight.
+  const orderReady = (view: SensitiveCard) => {
+    if (!input.ledger || visible && (focused.current || visible.opening !== 'background')) return false;
+    for (const { runId, taskId } of view.items) {
+      const key = deliveryTargetKey({ scopeId: input.ledger.scopeId, runId, taskId }), entry = entries.current.get(key);
+      if (entry?.opening !== 'background' || entry.uncertain || entry.settingAside || openCommands.current.has(key)
+        || !['ready', 'loading', 'queue', 'expired'].includes(entry.stage.kind)) continue;
+      entries.current.delete(key); order.current = order.current.filter(id => id !== key);
+      changed();
+    }
+    return !visible || !entries.current.has(visible.target.key) || visible.stage.kind === 'ready';
+  };
   const element = visible && labels ? <WindowOpeningContext.Provider value={visible.opening === 'deferred' ? 'background' : visible.opening}>
     {/* DW round 6: a held result's title says what its hold proves (its outcome is not known yet), with the task's own title. */}
-    <Window key={`${visible.target.key}:${visible.mounts}`} title={[span(fillTemplate(labels.title, { title: humanRecordText(visible.uncertain && !visible.heldRead?.known
+    <Window onFocusChange={value => { focused.current = value; }} key={`${visible.target.key}:${visible.mounts}`} title={[span(fillTemplate(labels.title, { title: humanRecordText(visible.uncertain && !visible.heldRead?.known
       ? fillTemplate(labels.heldTitle, { title: visible.target.title }) : visible.target.title, input.known) }))]}
       body={deliveryLines(visible, labels, input.known, Boolean(port?.queue)).map((row, index) => index === 0 && ticking ? { ...row, onDrawn: ticking.start } : row)} hints={withDismiss(visible, labels, hintsOf(visible, labels, Boolean(port?.queue)), Boolean(port?.dismiss))} position={input.position}
       // B5 F10: once the card's own pane is the delivery result (stage `done`), it is read-only: input stays in the composer, Ctrl+O reads it.
@@ -1159,7 +1172,7 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
   const pending = [...entries.current.values()].filter(entry => !entry.settled && !sending(entry)
     && (!entry.following || entry.retryDepth && entry.queue?.state === 'awaiting-confirmation')).map(entry => Object.freeze({ key: entry.target.key, title: entry.target.title, sinceMs: entry.sinceMs, runId: entry.target.runId, ...(entry.uncertain || (entry.stage.kind === 'recovery' && entry.stage.drop) ? { unknown: 'held' as const } : entry.stage.kind === 'recovery' ? { unknown: 'recovery' as const } : {}) }));
   const progress = labels && [...entries.current.values()].some(sending) ? t('queue.window.sending', {}, labels.locale) : null;
-  return { available: Boolean(port && labels), progress, open, element, visible: visible !== null, deferred: visible?.opening === 'deferred', pending, permitBeat, permitDelivered, permitWaits,
+  return { available: Boolean(port && labels), orderReady, progress, open, element, visible: visible !== null, deferred: visible?.opening === 'deferred', pending, permitBeat, permitDelivered, permitWaits,
     /** F-W4: a slash command the person types steps the shown read-only result pane (stage `done`; its line is in the transcript) aside, so the command's window shows. */
     closeResult: () => { if (visible?.stage.kind === 'done') close(visible); }, settleElsewhere, candidates: (runs: readonly RunView[]) => {
     settleElsewhere(runs);

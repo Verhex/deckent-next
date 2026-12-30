@@ -26,6 +26,7 @@ export interface DeliveryPortHost extends TargetPermissionHost, Pick<CliBaseCont
     adopt(root: string, command: IntegrationAdoptionCommand, options: ConfigLoadOptions, binding?: string): ReturnType<WorkspaceAdoptionApplication['adopt']> }>;
   /** The service's record before a delivery question (owner 373); without it there is no delivery surface. */
   askDelivery?: DeliveryAskPort;
+  sensitiveDelivery?: import('#engine/index.js').SensitiveDelivery;
   deliveryQueue?: QueueSubmitClient;
   confirmDeliveryQueue?: (query: QueueQuery, ask: (view: Omit<QueueConsent, 'capability'>) => Promise<EffectAnswer>) => Promise<TargetBatchExecution>;
   /** TESLIM-KARTI-OZET: each delivery card's summary, read under the person's grants; absent = cards show no summary. */
@@ -201,7 +202,7 @@ export function terminalDeliveryPort(root: string, context: DeliveryPortHost, op
     if (base ? execution.adoption.targets.includes(base) : execution.adoption.targets.length) return {};
     return { permissionTarget: base ?? PORT.suggestedBranch };
   }
-  return { ask: ({ scopeId, runId, taskId }, how) => askDelivery({ scopeId, runId, taskId }, how), decline: ({ scopeId, runId, taskId }) => askDelivery.decline({ scopeId, runId, taskId }), ...(allow ? { allowTarget: (ref, scope, ask) => allow(root, options, ref, scope, ask) } : {}), checkFresh, ...(inspectRun ? { reselect: target => currentSelection(target, target) } : {}), ...(queue ? { queue } : {}), ...(dismiss ? { dismiss } : {}), ...(record ? { record } : {}),
+  return { ...(context.sensitiveDelivery ? { sensitiveDelivery: context.sensitiveDelivery } : {}), ask: ({ scopeId, runId, taskId }, how) => askDelivery({ scopeId, runId, taskId }, how), decline: ({ scopeId, runId, taskId }) => askDelivery.decline({ scopeId, runId, taskId }), ...(allow ? { allowTarget: (ref, scope, ask) => allow(root, options, ref, scope, ask) } : {}), checkFresh, ...(inspectRun ? { reselect: target => currentSelection(target, target) } : {}), ...(queue ? { queue } : {}), ...(dismiss ? { dismiss } : {}), ...(record ? { record } : {}),
     ...(reconcileDelivery ? { reconcile: request => reconcileDelivery(root, request, options) } : {}),
     ...(read ? { async status({ identity, binding }, command) {
       const source = command.schemaVersion === 1 ? command.integrationCommandId : command.deliveryCommandId;

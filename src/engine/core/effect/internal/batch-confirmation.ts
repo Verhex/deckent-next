@@ -3,7 +3,7 @@ import { targetQueueKey, type targetKeyLock } from './queue-key.js';
 import type { TargetQueueStore } from './target-queue.js';
 import { encodeCommandProjection, TargetQueueError } from '#domain/index.js';
 import { DecisionCapabilityRing } from '#engine/core/authentication/index.js';
-import { targetBatchDigest, type TargetBatch } from './target-batch.js';
+import { targetBatchDigest, type TargetBatch, type DecisionBatch, type SensitiveBatch } from './target-batch.js';
 export interface BatchPeer {
   readonly scopeId: string; readonly sessionId: string; readonly principal: { readonly issuer: string; readonly subject: string };
   readonly peerPid: number; readonly channel: 'terminal' | 'mcp' | 'sdk' | 'ai';
@@ -14,9 +14,9 @@ export interface BatchWitnessAuthority {
   capture(peer: BatchPeer): Promise<BatchTerminalWitness | null>;
   sessionActive(peer: BatchPeer): Promise<boolean>;
   /** Sealed decision and capability consumption must commit before any existing effect owner is called. */
-  record(peer: BatchPeer, batchDigest: string, operation: TargetBatch['operation'], answer: 'allow' | 'decline', batch: TargetBatch): Promise<void>;
+  record(peer: BatchPeer, batchDigest: string, operation: DecisionBatch['operation'], answer: 'allow' | 'decline', batch: DecisionBatch): Promise<void>;
 }
-interface Challenge { readonly peer: string; readonly witness: string; readonly digest: string; readonly batch: TargetBatch; readonly issuedAt: number; readonly monotonicExpiresAt: number }
+interface Challenge { readonly peer: string; readonly witness: string; readonly digest: string; readonly batch: DecisionBatch; capability?: string; readonly issuedAt: number; readonly monotonicExpiresAt: number }
 /** Exact-batch, operation-separated one-use capabilities. Service restart loses them; neither TTL nor a client boolean grants consent. */
 export class TargetBatchConfirmation {
   private readonly ring: DecisionCapabilityRing;
@@ -42,12 +42,34 @@ export class TargetBatchConfirmation {
     if (!witness) throw new TargetQueueError('QUEUE_AUTHORITY_REQUIRED');
     return encodeCommandProjection('batch-terminal-witness:1', witness);
   }
-  async challenge(peer: BatchPeer, batch: TargetBatch): Promise<string> {
+  private owned(peer: BatchPeer, entry: Challenge) {
+    return entry.peer === encodeCommandProjection('batch-peer:1', peer) && entry.batch.expiresAt > this.now();
+  }
+  async offer(peer: BatchPeer, batch: SensitiveBatch) {
+    for (const [key, entry] of this.challenges) if (entry.batch.operation === 'deliver' && this.owned(peer, entry)) {
+      this.ring.revoke(peer.scopeId, key); this.challenges.delete(key);
+    }
+    const capability = await this.challenge(peer, batch);
+    this.challenges.get(targetBatchDigest(batch))!.capability = capability;
+  }
+  take(peer: BatchPeer) {
+    for (const entry of this.challenges.values()) if (entry.batch.operation === 'deliver' && entry.capability && this.owned(peer, entry)) {
+      const { digest, capability, batch } = entry;
+      delete entry.capability;
+      return { digest, capability, expiresAt: batch.expiresAt, target: batch.target.target.id, items: batch.items.map(item => item.view) };
+    }
+    return null;
+  }
+  shown(peer: BatchPeer, digest: string) {
+    const entry = this.challenges.get(digest);
+    return entry && !entry.capability && this.owned(peer, entry) && entry.batch.operation === 'deliver' ? entry.batch : null;
+  }
+  async challenge(peer: BatchPeer, batch: DecisionBatch): Promise<string> {
     const witness = await this.witness(peer), now = this.now(), digest = targetBatchDigest(batch);
     if (batch.expiresAt <= now || batch.items.some(item => item.scopeId !== peer.scopeId)) throw new TargetQueueError('QUEUE_EXPIRED');
     for (const [key, entry] of this.challenges) if (entry.batch.expiresAt <= now) { this.challenges.delete(key); this.ring.revoke(entry.batch.items[0]!.scopeId, key); }
     if (this.challenges.size >= this.capacity) throw new TargetQueueError('QUEUE_CAPACITY');
-    const frozen = JSON.parse(JSON.stringify(batch)) as TargetBatch;
+    const frozen = JSON.parse(JSON.stringify(batch)) as DecisionBatch;
     this.challenges.set(digest, { peer: encodeCommandProjection('batch-peer:1', peer), witness, digest, batch: frozen, issuedAt: now, monotonicExpiresAt: this.monotonic() + batch.expiresAt - now });
     return this.ring.mint({ scopeId: peer.scopeId, approvalId: digest, principal: peer.principal, peerPid: peer.peerPid, expiresAt: batch.expiresAt }, now);
   }
@@ -69,7 +91,7 @@ export class TargetBatchConfirmation {
     }
   }
   /** Only the trusted terminal producer supplies the answer after showing the manifest. Public SDK/MCP have no decision producer. */
-  async answer(peer: BatchPeer, batch: TargetBatch, capability: string, answer: 'allow' | 'decline', onDecline?: (sealed: boolean) => Promise<void>): Promise<() => Promise<void>> {
+  async answer(peer: BatchPeer, batch: DecisionBatch, capability: string, answer: 'allow' | 'decline', onDecline?: (sealed: boolean) => Promise<void>): Promise<() => Promise<void>> {
     const digest = targetBatchDigest(batch), challenge = this.challenges.get(digest);
     const witness = await this.witness(peer);
     if (challenge && (this.now() < challenge.issuedAt || this.monotonic() >= challenge.monotonicExpiresAt)) throw new TargetQueueError('QUEUE_EXPIRED');

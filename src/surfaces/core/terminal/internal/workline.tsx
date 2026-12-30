@@ -39,7 +39,7 @@ import { BANNER_KEY, splitRendered, useTranscriptBlocks } from './workline-trans
 import { useWorklineSettings, type WorklinePanels } from './workline-settings.js';
 import type { ModelPanelChoice, ModelPanelReference } from '#surfaces/core/terminal-panels/index.js';
 import { openTaskAction, type TaskWindowAction } from '#surfaces/core/terminal-work/index.js';
-import { awaitingDeliveryTargets, foldDeliveries, useDeliveryWindows, type DeliveryTarget, type DeliveryWindowLabels, type TerminalDeliveryPort } from '#surfaces/core/terminal-delivery/index.js';
+import { useOrderCard, type OrderCardReady, pickWaiting, awaitingDeliveryTargets, foldDeliveries, useDeliveryWindows, type DeliveryTarget, type DeliveryWindowLabels, type TerminalDeliveryPort } from '#surfaces/core/terminal-delivery/index.js';
 import { shortId, t } from '#platform/index.js';
 import { referenceId, showNewer, type ProviderWindowPort } from '#surfaces/core/terminal-provider/index.js';
 import { followUpHolds, offerSessionDefault, runPersonSteps, type StepFollowUp, type StepRequest } from '#surfaces/core/terminal-person-steps/index.js';
@@ -317,7 +317,7 @@ export function WorklineApp(props: WorklineProps) {
   const completion = useRunCompletion({ limit: props.maxTrackedRuns, labels: labels.work?.jobs, ledger, pollMs, refused: completionRefused, push, errorText, onSettled: onRunSettled, denied: deniedFor, deliveryCards: Boolean(props.delivery?.port && labels.delivery), ...(ledger?.permitGiven ? { permitGiven: ledger.permitGiven } : {}) });
   // A permitted part can be ready before its Run ends. On reopen it belongs in the count, without a new offer or preview.
   const deliveryRuns = useMemo(() => completion.tracked.filter(item => !item.restored || item.run.state.kind === 'terminal').map(item => item.run), [completion.tracked]);
-  const drafting = useRef(Boolean(props.initialDraft?.text)), freeForCard = useRef<() => boolean>(() => false);
+  const drafting = useRef(Boolean(props.initialDraft?.text)), freeForCard = useRef<OrderCardReady>(() => false);
   const deliveries = useDeliveryWindows({ port: props.delivery?.port, labels: labels.delivery, runs: deliveryRuns, ledger, freeForCard: () => freeForCard.current(), summary: (text, level) => push([systemSummaryEntry(text, level)]),
     errorText, position: labels.work?.window.position ?? '{from}-{to}/{total}', known: props.knownSecrets, confirmTimeoutMs: props.delivery?.confirmTimeoutMs ?? 0, followMs: ledger?.workerHeartbeatMs ?? pollMs, redo: text => setDraft(last => ({ seq: (last?.seq ?? 0) + 1, entry: { text, pastes: [] } })) });
   // Restoring the strip does not add another session's work to a model prompt.
@@ -496,19 +496,15 @@ export function WorklineApp(props: WorklineProps) {
   const cardWindows = labels.windows && ledger ? { version: 1 as const,
     ...(labels.work && ledger.listApprovalPage && ledger.decideApproval ? { approvals: true as const } : {}),
     ...(deliveries.available && ledger.listRunIds ? { deliveries: true as const } : {}) } : undefined;
+  const orderCard = useOrderCard({ read: props.delivery?.port.sensitiveDelivery, scopeId: ledger?.scopeId, locale: labels.delivery?.locale, slot,
+    session: sessionId, ready: view => freeForCard.current(view), say: text => push([systemSummaryEntry(text)]), known: props.knownSecrets,
+    timeoutMs: props.delivery?.confirmTimeoutMs ?? 0, position: labels.work?.window.position ?? '{from}-{to}/{total}' });
   const pickDelivery = async (execution: LocalExecution, shown: readonly DeliveryTarget[], older: readonly DeliveryTarget[]) => {
     const words = labels.delivery!;
     const pick = async (targets: readonly DeliveryTarget[], more: number) => panel.pick(execution, { kind: 'job-picker', title: words.pickerTitle, rows: [...targets.map(target =>
       [span(projectHumanPickerText(target.title, props.knownSecrets).label, { bold: target.setAside === undefined }), span(` · ${shortId(target.runId)} · ${target.taskId}`, { role: 'muted' })]),
     ...(more ? [[span(fillTemplate(words.older, { count: more }), { role: 'muted' })]] : [])] }, Array.from({ length: targets.length + (more ? 1 : 0) }, (_, index) => String(index)));
-    let picked: DeliveryTarget | undefined = shown.length === 1 && !older.length ? shown[0] : undefined;
-    while (!picked && !execution.signal.aborted) {
-      const choice = await pick(shown, older.length);
-      if (choice === null) return undefined;
-      picked = shown[Number(choice)];
-      if (!picked) { const from = await pick(older, 0); if (from !== null) picked = older[Number(from)]; } // Esc there goes back to the first list
-    }
-    return picked;
+    return pickWaiting(shown, older, execution.signal, pick);
   };
   const stepPorts = (session: string): Parameters<typeof runPersonSteps>[2] => ({ locale: stepLocale, hints: labels.windows?.hints ?? '', labels: props.panels?.labels, model: settings.model, provider: settings.provider as ProviderWindowPort | undefined, push,
     ask: windows.ask, confirm: (question, signal) => askGrantWindow(slot, labels.work?.window.position ?? '{from}-{to}/{total}', question, signal),
@@ -670,8 +666,10 @@ export function WorklineApp(props: WorklineProps) {
         const unasked = (untrusted.current.get(conversation) ?? []).filter(name => !trustAsked.has(name)); untrusted.current.set(conversation, answered ? [] : unasked);
         if (answered) for (const name of unasked) { push([systemSummaryEntry(t('terminal.step.trustNotAsked', { server: name }, stepLocale), 'warning')]);
           noteFact(conversation, `The trust question for ${name} did not open in this chat; its tools are not usable until the person trusts it in /mcp`); }
-        if (answered && (requested.length || follow?.using)) setTurnRunning(false); // the answer is over: its windows take the keyboard, as a command's do
+        const readOrder = execution.input.inputId.startsWith('delivery-order-') && cardWindows?.deliveries && finish === 'stop' && !signal.aborted && !requested.length;
+        if (answered && (requested.length || follow?.using || readOrder)) setTurnRunning(false); // the answer is over: its windows take the keyboard, as a command's do
         if (answered && follow?.using && !requested.length && !signal.aborted) await offerDefault.current(follow.using, execution, conversation);
+        if (readOrder) await orderCard.open(signal);
         const withCard = requested.some(item => 'targets' in item.step);
         const mayOpen = withCard ? finish === 'stop' && !!answer.trim() && !resume && !signal.aborted && requested.length === 1 : answered;
         if (withCard && !mayOpen && !signal.aborted) push([systemSummaryEntry(requested.length > 1 ? t('terminal.step.cardMultiple', {}, stepLocale) : t('terminal.step.cardIncomplete', {}, stepLocale))]);
@@ -763,6 +761,7 @@ export function WorklineApp(props: WorklineProps) {
       push([systemSummaryEntry(line)]); await runTurn('', [], execution, { follow: { ...next, facts: [...next.facts, ...(running ? [running] : [])] } }); return true; }
     const chatIntent = onboarding.intent(execution.input.inputId)?.destination === 'chat', slash = chatIntent ? null : parseSlashLine(line);
     if (chatIntent) onboarding.settled(execution.input.inputId);
+    if (!slash && orderCard.details(line)) { push([chat('user', line)]); await orderCard.open(execution.signal, true); return true; }
     if (!slash) { await runTurn(line, mentioned, execution); return true; }
     deliveries.closeResult(); // F-W4: a typed slash command is never hidden behind a delivery's read-only result pane
     // SLASH-WINDOWS (owner 2026-10-08): with window words the rich terminal takes no typed arguments; a bare command opens its window or picker.
@@ -1125,10 +1124,10 @@ export function WorklineApp(props: WorklineProps) {
 
   // A5 #15: the project-instruction card holds the keys, so it covers the live window too (no window drawn over the card that Esc would close).
   const othersOpen = planning || work.modalOpen || work.pickerOpen || resumePicker !== null || settings.openKind !== null || slot.open || instructions.open;
-  freeForCard.current = () => {
+  freeForCard.current = order => {
     const now = panel.controller.snapshot();
     return !drafting.current && !stripFocus.current && !searchFocus.current && !now.approval && !now.picker && !now.queued.length
-      && !planning && !resumePicker && !settings.openKind && !slot.open && !instructions.open && !deliveries.visible && !liveWin.isOpen();
+      && !planning && !resumePicker && !settings.openKind && !slot.open && !instructions.open && !liveWin.isOpen() && (order ? deliveries.orderReady(order) : !deliveries.visible);
   };
   const deliveryShown = !othersOpen && deliveries.visible && !(deliveries.deferred && liveWin.isOpen());
   // TERMINAL-SABIT slice 2: the strip is a view over this session's /do and completion records; its clock ticks at the inspection cadence.

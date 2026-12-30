@@ -848,6 +848,7 @@
         "src/adapters/core/file-artifacts",
         "src/adapters/core/git-patch",
         "src/adapters/core/target-queue-store",
+        "src/engine/core/workspace-patch-contract",
         "src/engine/core/workspace-patch",
         "src/adapters/core/autonomy-shadow",
         "src/capabilities/core/native-agent-execution",

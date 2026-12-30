@@ -1,4 +1,5 @@
-import { awaiting } from '../support/delivery-window-runs.js';
+import { pendingBrainFixture } from '../support/brain-proposal.js';
+import { awaiting, run, RUNNING } from '../support/delivery-window-runs.js';
 import { recordingPort } from '../support/recording-delivery-port.js';
 import type { WorklineLedgerPorts } from '#surfaces/core/terminal-ledger/index.js';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -256,4 +257,77 @@ it('sends a direct delivery order only for the freshly typed turn', async () => 
   view.stdin.write(words); await settle(60); view.stdin.write('\r');
   await until(() => observed.length === 2, 'pasted order');
   expect(observed).toEqual([true, false]);
+});
+
+it('shows one guarded delivery card, reads the same details by key and chat, and only answers a fresh yes', async () => {
+  const answer = vi.fn(async () => ({ delivered: ['job'], stopped: ['other'], queued: [], unknown: [], changed: false }));
+  const port = recordingPort().port;
+  port.sensitiveDelivery = vi.fn(async () => ({ answer, view: { digest: 'a'.repeat(64), expiresAt: Date.now() + 60_000, target: 'refs/heads/test',
+    items: [{ runId: 'job', taskId: 'one', title: 'Release', reasons: ['packages'], paths: ['package.json'], added: 3, removed: 2, report: 'Version updated', verification: 'pending' as const }] } }));
+  let turns = 0;
+  const view = mountWorkline({ labels: { ...WORKLINE_TEST_LABELS, windows: SLASH_WINDOW_TEST_LABELS, work: workSurfaceLabels('en'), delivery: deliveryWindowLabels('en') },
+    decisionArmMs: 300, delivery: { port, confirmTimeoutMs: 60_000 },
+    ledger: { scopeId: 's', listRunIds: async () => [], listWorkers: async () => ({ schemaVersion: 1, scopeId: 's', sources: [] }) } as unknown as WorklineLedgerPorts,
+    async *streamTurn() { turns++; yield { kind: 'text', text: 'ANSWER' }; yield { kind: 'done', finish: 'stop' }; } }, 145, { rows: 42 });
+  open.push(view);
+  const type = async (text: string) => { await settle(80); for (const key of text) { view.stdin.write(key); await settle(12); } view.stdin.write('\r'); };
+  const see = async (text: string) => { await until(() => view.stdout.frame.includes(text), text); await settle(560); };
+  await type('işleri teslim al');
+  await until(() => view.stdout.frame.includes('Sensitive changes'), 'one automatic card');
+  for (let repeat = 0; repeat < 12; repeat++) { view.stdin.write('y'); await settle(35); }
+  await settle(800); expect(answer).not.toHaveBeenCalled();
+  view.stdin.write('\x1b[B'); await settle(400);
+  expect(view.stdout.frame).toContain('Release');
+  view.stdin.write('d'); await see('package.json');
+  expect(view.stdout.frame).toContain('+3'); expect(view.stdout.frame).toContain('Version updated');
+  view.stdin.write('y'); await settle(80); expect(answer).not.toHaveBeenCalled();
+  view.stdin.write('\x1b'); await see('Sensitive changes');
+  view.stdin.write('\x1b'); await settle(130);
+  await type('detaylandır'); await see('package.json');
+  expect(turns).toBe(1);
+  view.stdin.write('d'); await see('Sensitive changes');
+  view.stdin.write('\x1b[200~y\x1b[201~'); await settle(120);
+  view.stdin.write('yy'); await settle(700); expect(answer).not.toHaveBeenCalled();
+  view.stdin.write('\x1b[B'); await settle(560); view.stdin.write('y');
+  await until(() => answer.mock.calls.length === 1, 'single fresh answer');
+  expect(answer).toHaveBeenCalledWith('yes');
+  expect(port.sensitiveDelivery).toHaveBeenCalledOnce();
+  await until(() => view.stdout.text.includes('Delivered job.') && view.stdout.text.includes('other'), 'mixed result');
+});
+
+it('replaces the passive preview with one order card and requires the last page before a fresh yes', async () => {
+  const { port } = recordingPort(), pending = pendingBrainFixture(), answer = vi.fn(async () => ({ delivered: ['r'], stopped: [], queued: [], unknown: [], changed: false }));
+  port.sensitiveDelivery = async () => ({ answer, view: { expiresAt: Date.now() + 60_000, digest: 'b'.repeat(64), target: 'test',
+    items: Array.from({ length: 36 }, (_, i) => ({ runId: i ? 'job-' + i : 'r', taskId: 'task', title: 'Patch-' + i, paths: ['package.json'],
+      reasons: ['packages'], added: 1, removed: 0, report: null, verification: 'pending' as const })) } });
+  let current = run(RUNNING, 'active');
+  const work = workSurfaceLabels('en'), windowTitle = 'Delivery · ORDER-TASK';
+  const view = mountWorkline({ labels: { ...WORKLINE_TEST_LABELS, windows: SLASH_WINDOW_TEST_LABELS, work, delivery: deliveryWindowLabels('en'),
+    focus: { composer: 'INPUT-FOCUS', window: 'WINDOW-FOCUS', decide: 'DECIDE-HINT' } },
+    ledger: { scopeId: 's', workerHeartbeatMs: 60_000, listRunIds: async () => ['r'], inspectRun: async () => current,
+      listWorkers: async () => ({ schemaVersion: 1, scopeId: 's', sources: [] }), listApprovalPage: async () => ({ items: [], nextAfter: null }) } as unknown as WorklineLedgerPorts,
+    pollMs: 25, maxTrackedRuns: 4, delivery: { port, confirmTimeoutMs: 60_000 },
+    async *streamTurn() { yield { kind: 'text', text: 'ANSWER' }; yield { kind: 'done', finish: 'stop' }; },
+    doPlan: { planning: 'PLANNING', cancelHint: 'CANCEL', requestHint: 'REQUEST', lines: () => ['WORK-STARTED', 'PLAN-RESULT'],
+      plan: async () => ({ ...pending, run: current, proposal: { ...pending.proposal, status: 'accepted', approval: null } }) },
+  }, 160, { rows: 36 });
+  open.push(view);
+  const press = async (keys: string, ms = 70) => { view.stdin.write(keys); await settle(ms); };
+  await settle(80); await press('/do process order\r');
+  for (const label of ['PLAN-RESULT', work.live!.tasksTitle]) {
+    await until(() => view.stdout.frame.includes(label), label); await press('\u000f'); await press('\x1b');
+  }
+  await until(() => view.stdout.frame.includes(work.jobs!.runStates['running']), 'running');
+  current = awaiting();
+  await until(() => view.stdout.frame.includes(windowTitle) && view.stdout.frame.includes('DECIDE-HINT'), 'passive preview');
+  for (const letter of 'işleri teslim al') await press(letter, 12);
+  await press('\r'); await until(() => view.stdout.frame.includes('Sensitive changes'), 'one order card');
+  expect(view.stdout.frame).not.toContain('Patch-35');
+  await settle(100); await press('y', 200);
+  for (let page = 0; page < 10 && !view.stdout.frame.includes('Patch-35'); page++) await press('y', 200);
+  expect(view.stdout.frame).toContain('Patch-35');
+  expect(answer).not.toHaveBeenCalled();
+  await press('y', 200);
+  expect(answer).toHaveBeenCalledOnce();
+  expect(view.stdout.frame).not.toContain(windowTitle);
 });

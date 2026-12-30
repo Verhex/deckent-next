@@ -9,7 +9,7 @@ import limits from './delivery-ask-limits.json' with { type: 'json' };
 export const deliveryAskSchema = z.strictObject({ schemaVersion: z.literal(1), scopeId: identitySchema, runId: identitySchema, taskId: identitySchema, ask: z.enum(['person', 'offer', 'no']) }).readonly();
 /** What stands still until the asking person answers; a read, on the same witnessed terminal operation. An older service refuses the shape: then nothing is said. */
 export const deliveryWaitingSchema = z.strictObject({ schemaVersion: z.literal(1), scopeId: identitySchema, ask: z.literal('waiting') }).readonly();
-const waitingPartSchema = z.strictObject({ scopeId: identitySchema, runId: identitySchema, taskId: identitySchema, commandId: identitySchema.nullable(), reason: z.string().regex(/^[a-z-]{1,40}$/u).nullable() }).readonly();
+const waitingPartSchema = z.strictObject({ batch: z.string().regex(/^[a-f0-9]{64}$/).optional(), scopeId: identitySchema, runId: identitySchema, taskId: identitySchema, commandId: identitySchema.nullable(), reason: z.string().regex(/^[a-z-]{1,40}$/u).nullable() }).readonly();
 const waitingAnswerSchema = z.strictObject({ schemaVersion: z.literal(1), waiting: z.array(waitingPartSchema).readonly() });
 /** `commandId`: the part's ticket is first on its target and others stand behind it; null: the part is ready, no ticket comes for it, and `reason` says why. */
 export type WaitingDelivery = z.infer<typeof waitingPartSchema>;

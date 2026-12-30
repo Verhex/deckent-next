@@ -61,9 +61,13 @@ export function waitingDeliveriesNotice(ports: Readonly<{ /** This installation 
       const keys = fresh.filter(part => part.reason?.startsWith('order-')).map(key);
       const unseen = keys.length && ports.unseen ? await ports.unseen(keys).catch(() => keys) : keys;
       const orders = fresh.filter(part => unseen.includes(key(part)));
-      const done = orders.filter(part => part.reason === 'order-done'), rest = fresh.filter(part => !part.reason?.startsWith('order-'));
+      for (const batch of new Set(orders.map(part => part.batch).filter(Boolean))) {
+        const members = orders.filter(part => part.batch === batch);
+        say(members.map(part => ports.text(part)).join(' '));
+      }
+      const done = orders.filter(part => !part.batch && part.reason === 'order-done'), rest = fresh.filter(part => !part.reason?.startsWith('order-'));
       if (initial && done.length && ports.summary) say(ports.summary(done.length));
-      for (const part of orders) if (!(initial && ports.summary && part.reason === 'order-done')) say(ports.text(part));
+      for (const part of orders) if (!part.batch && !(initial && ports.summary && part.reason === 'order-done')) say(ports.text(part));
       initial = false;
       if (rest.length > WATCH.waitingLinesMax) say(ports.many(rest.length)); else for (const part of rest) say(ports.text(part), part, part.commandId);
     } catch { return; } finally { busy = false; }
