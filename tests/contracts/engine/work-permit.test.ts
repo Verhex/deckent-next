@@ -906,7 +906,7 @@ describe('owner 373: one yes covers the delivery of a job\'s small parts', () =>
   it('ready parts of a job whose start limit covers no delivery have no ticket: the drawer, and nobody else, hears why until they answer', async () => {
     const f = await behind(false, true), ready = (taskId: string) => ({ scopeId: 's', runId: 'r2', taskId, commandId: null, reason: 'limit' }), before = counts(f); expect(f.queue.pending(16)).toEqual([]);
     expect((await still(f)).waiting).toEqual(['a', 'b', 'c'].map(ready)); f.state.principal = other; expect((await still(f)).waiting).toEqual([]); expect(await f.permit.active(f.runs.get('r2')!, other)).toBe('grant-invalid'); f.state.principal = person; expect(counts(f)).toEqual(before);
-    expect(await f.call('challengeTargetQueue', { schemaVersion: 1, scopeId: 's', runId: 'r2', taskId: 'a', ask: 'person' })).toEqual({ state: 'asked', reason: 'limit', commandId: null }); // the card the person opens says it too
+    expect(await f.call('challengeTargetQueue', { schemaVersion: 1, scopeId: 's', runId: 'r2', taskId: 'a', ask: 'person' })).toEqual({ state: 'asked', reason: 'limit', commandId: null, targetKey: targetQueueKey(f.state.binding) }); // the card the person opens says it too
     expect((await still(f)).waiting).toHaveLength(3); await f.call('challengeTargetQueue', { schemaVersion: 1, scopeId: 's', runId: 'r2', taskId: 'a', ask: 'no' }); expect((await still(f)).waiting).toEqual(['b', 'c'].map(ready)); // an opened card is no answer, a no is
   });
   it('ready parts of a job permitted before a restore have no ticket: the person who gave the permit, and nobody else, hears why', async () => {
@@ -1313,6 +1313,11 @@ describe('one delivery sentence at the witnessed queue', () => {
     expect(f.ticket('a').state).toBe('cancelled');
     expect(f.moves).toEqual([]);
   });
+  const recordDeliveryCard = (f: Delivery) => f.answered.mockImplementation(async (who, digest, operation, value, batch) => {
+      if (batch.operation !== 'deliver') throw new Error('unexpected second card');
+      recordTargetBatchDecision(who, digest, operation, value, { processStart: 'start', terminal: 'tty' },
+        new SqliteAuditStore(f.db), f.integrity, 'p1', f.state.now, [], batch);
+    });
   it('keeps a changed patch out of a witnessed yes, asks again and rechecks sensitivity between publication and adoption', async () => {
     const f = await delivery({ on: false, tasks: [task('a')], ask: ['src/a/**'] }), run = f.runs.get('r')!;
     const part = { identity: run.bindings[0]!.identity, outputDigest: 'c'.repeat(64), paths: ['src/a/x.ts'], revision: run.revision, unknown: false };
@@ -1326,11 +1331,7 @@ describe('one delivery sentence at the witnessed queue', () => {
     f.state.principal = { ...person, ...mcpPrincipalRef(person) }; await expect(yes(shown)).rejects.toThrow(); f.state.principal = person;
     await expect(yes({ ...shown, capability: 'model' })).rejects.toThrow();
     expect(f.answered).not.toHaveBeenCalled();
-    f.answered.mockImplementation(async (who, digest, operation, value, batch) => {
-      if (batch.operation !== 'deliver') throw new Error('unexpected second card');
-      recordTargetBatchDecision(who, digest, operation, value, { processStart: 'start', terminal: 'tty' },
-        new SqliteAuditStore(f.db), f.integrity, 'p1', f.state.now, [], batch);
-    });
+    recordDeliveryCard(f);
     f.state.output = 'b'.repeat(64);
     f.ready.set('r', { ...part, outputDigest: f.state.output });
     expect(await yes(shown)).toMatchObject({ stopped: ['r'], changed: true });
@@ -1370,6 +1371,23 @@ describe('one delivery sentence at the witnessed queue', () => {
       expect(f.ticket('a')).toMatchObject({ state: 'parked', reason: 'WORK_PERMIT_HOLD' });
       expect(f.moves).toEqual([]);
     }
+  });
+  it('only the person may decline the preview they saw, never a replacement patch or target', async () => {
+    const f = await delivery({ on: false, tasks: [task('a')] }), identity = f.runs.get('r')!.bindings[0]!.identity;
+    const shown = { identity, target: ref, targetKey: targetQueueKey(f.state.binding), outputDigest: f.state.output };
+    const no = () => f.call('challengeTargetQueue', { schemaVersion: 1, scopeId: 's', runId: 'r', taskId: 'a', ask: 'no', shown });
+    f.state.mcp = true; await expect(no()).rejects.toMatchObject({ code: 'QUEUE_AUTHORITY_REQUIRED' }); f.state.mcp = false;
+    f.state.principal = { ...person, assurance: 'workload-verified' }; await expect(no()).rejects.toMatchObject({ code: 'POLICY_DENIED' }); f.state.principal = person;
+    f.state.output = '0'.repeat(64); await expect(no()).rejects.toMatchObject({ code: 'QUEUE_CONFLICT' }); f.state.output = shown.outputDigest;
+    const first = f.state.binding; f.state.binding = { ...first, resourceBinding: '1'.repeat(64) };
+    await expect(no()).rejects.toMatchObject({ code: 'QUEUE_CONFLICT' }); expect(f.answered).not.toHaveBeenCalled();
+    f.state.binding = first; recordDeliveryCard(f);
+    expect(await no()).toEqual({ state: 'declined', dropped: false }); expect(f.answered).toHaveBeenCalledOnce();
+    expect(f.permit.declinedDelivery(identity, shown.targetKey, shown.outputDigest)).toBe(true);
+    f.state.output = '0'.repeat(64); f.state.ask = ['src/a/**'];
+    f.ready.set('r', { identity, outputDigest: f.state.output, paths: ['src/a/x.ts'], revision: f.runs.get('r')!.revision, unknown: false });
+    const order = await f.service.deliverySentence('s', peer, person, 'deliver all', 'changed');
+    expect(await order!(['r'], new AbortController().signal)).toEqual([['sensitive']]);
   });
   it('honours a legacy batch decline on an expired ticket before granting a new order', async () => {
     const f = await delivery({ on: false, tasks: [task('a')] }), identity = f.runs.get('r')!.bindings[0]!.identity;

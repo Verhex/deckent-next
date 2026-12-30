@@ -14,7 +14,10 @@ export interface SensitiveBatch {
   readonly items: readonly { scopeId: string; commandId: string; ticket?: string; outputDigest: string; reason: string; unknown: boolean;
     view: import('./queue-protocol.js').SensitiveCard['items'][number] }[];
 }
-export type DecisionBatch = TargetBatch | SensitiveBatch;
+export type ChallengeBatch = TargetBatch | SensitiveBatch;
+/** A single preview can only decline. It never grants a batch capability. */
+export type DecisionBatch = ChallengeBatch | Readonly<{ operation: 'deliver'; target: TargetBinding; nonce: string;
+  items: readonly Pick<SensitiveBatch['items'][number], 'scopeId' | 'commandId' | 'outputDigest'>[] }>;
 export function targetBatchDigest(batch: DecisionBatch): string { return createHash('sha256').update(encodeCommandProjection('target-batch:1', batch)).digest('hex'); }
 /** Select only the already verified FIFO prefix of one target; failures and pending verification cut the chain. No new arrival enters consent. */
 export function prepareTargetBatch(input: readonly TargetQueueRecord[], operation: TargetBatch['operation'], bounds: TargetQueueBounds,

@@ -213,7 +213,7 @@
   "terminal.permit.waitsNow": "Bu parça şimdi yanıtınızı bekliyor: güncel kartı açmak için r tuşuna basın.",
   "terminal.permit.keys": "r: kuyruğu yenile · y: tam partiyi incele ve onayla · n: hayır, kuyruktan çıkar · Esc: yanıt vermeden kapat",
   "terminal.permit.directKeys": "y kontrol et, hazırla ve teslim et · n hayır · Esc yanıt vermeden kapat",
-  "terminal.permit.readyKeys": "y kuyruk bileti hazırla · n hayır, kuyruğa girmesin · Esc yanıt vermeden kapat",
+  "terminal.permit.readyKeys": "y kuyruk bileti hazırla · n reddet (kalıcı) · Esc beklet",
   "terminal.permit.no": "Hayır (yalnız n) bu parçayı kuyruktan çıkarır, arkasındaki parçalar ilerler; /deliver size yeniden sorar. Esc ya da süresinde yanıt vermemek Hayır değildir: parça beklemeye devam eder.",
   "terminal.permit.declined": "Teslim edilmedi: {title}. Teslim kuyruğundan çıktı, arkasındaki parçalar ilerliyor. /deliver size yeniden sorar.",
   "terminal.permit.unqueued": "Teslim edilmedi: {title}. Teslim kuyruğunda bekleyen bir bileti yoktu; Hayır yanıtınız kaydedildi. /deliver size yeniden sorar.",

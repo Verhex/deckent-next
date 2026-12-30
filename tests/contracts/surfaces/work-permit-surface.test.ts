@@ -322,7 +322,7 @@ it.each(['unknown', 'offline', 'disconnected', 'reason', 'partial', 'error'])('t
   });
   try {
     for (const next of [CARDS.publish, CARDS.adopt]) { await settle(50); shown.stdin.write('y'); await until(() => shown.stdout.frame.includes(next), next); }
-    await settle(50); shown.stdin.write('y'); await until(() => sent.includes('execute'), 'execution');
+    await settle(50); shown.stdin.write('y'); await until(() => sent.includes('execute') && !shown.stdout.frame.includes(CARDS.adopt), 'the answered card to leave the screen');
     shown.stdin.write('draft '); await settle(60); release(); await settle(150);
     for (const key of 'nyr') { shown.stdin.write(key); await settle(45); }
     expect(shown.stdout.frame).toContain('> draft nyr');

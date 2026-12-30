@@ -1,9 +1,10 @@
-import { QUEUE_AHEAD_REMOVED, queueApprover, queueTerminal, sameQueueDelivery, TargetQueueError, type TargetQueueRecord, type VerifiedPrincipal } from '#domain/index.js';
+import { sameAttemptIdentity, type AttemptIdentity, type TargetBinding, QUEUE_AHEAD_REMOVED, queueApprover, queueTerminal, sameQueueDelivery, TargetQueueError, type TargetQueueRecord, type VerifiedPrincipal } from '#domain/index.js';
 import { ErrorRegistry, isCodedError } from '#platform/index.js';
 import { prepareTargetBatch, type TargetBatch } from './target-batch.js';
 import { queueExecuteSchema, queueExecutionSchema, queueQuerySchema, type QueueQuery } from './queue-protocol.js';
 import { TargetBatchExecutor, type TargetBatchEffects, type TargetBatchExecution } from './batch-execution.js';
-import type { BatchTerminalWitness } from './batch-confirmation.js';
+import { targetQueueKey, type targetKeyLock } from './queue-key.js';
+import type { BatchPeer, TargetBatchConfirmation, BatchTerminalWitness } from './batch-confirmation.js';
 import type { AskPart, CarriedRefusals, DeliveryAskAnswer, DeliveryAskCommand, DeliveryDecline, PartQueue, WaitingDelivery } from './delivery-ask.js';
 import type { TargetQueueDriver } from './queue-driver.js';
 import type { OrderWindow, TargetQueueApplication, TargetQueueBounds, TargetQueueStore } from './target-queue.js';
@@ -30,11 +31,24 @@ export async function recordAsked(permit: QueuePermit | undefined, batch: Target
   catch (cause) { throw ErrorRegistry.createError('QUEUE_ASK_NOT_RECORDED', { cause }); }
 }
 /** The question about one part, before any card of it: the permit's owner answers from the queue as it is now. */
-export async function askForPart(permit: QueuePermit | undefined, command: DeliveryAskCommand, c: Readonly<{ principal: VerifiedPrincipal; document: Readonly<{ revision: string }> }>,
-  queue: Pick<PartQueue, 'target' | 'reattempt' | 'preparing' | 'drop'> & Readonly<{ pending(): Promise<readonly TargetQueueRecord[]> }>): Promise<DeliveryAskAnswer> {
+export async function askForPart(permit: QueuePermit | undefined, command: DeliveryAskCommand,
+  c: Readonly<{ principal: VerifiedPrincipal; document: Readonly<{ revision: string }>; target: { current?(): Promise<TargetBinding> }; accepted(identity: AttemptIdentity): Promise<{ outputDigest: string }> }>,
+  queue: Pick<PartQueue, 'reattempt' | 'preparing' | 'drop'> & Readonly<{ pending(): Promise<readonly TargetQueueRecord[]>; peer: BatchPeer; confirmation: TargetBatchConfirmation; lock: ReturnType<typeof targetKeyLock>['lock'] }>): Promise<DeliveryAskAnswer> {
   if (!permit) throw new TargetQueueError('QUEUE_AUTHORITY_REQUIRED');
-  return permit.ask(command, c.principal, c.document.revision, { ...queue,
+  const { shown } = command, target = await c.target.current?.().catch(() => undefined), key = target && targetQueueKey(target);
+  const seal = async (identity: AttemptIdentity, open?: TargetQueueRecord) => {
+    if (!shown || !target || !key) throw new TargetQueueError('QUEUE_CONFLICT');
+    await queue.lock(key, async () => {
+      const { outputDigest } = await c.accepted(identity);
+      if ('commandId' in shown ? !open || shown.commandId !== open.request.commandId || open.request.outputDigest !== outputDigest
+        : !sameAttemptIdentity(identity, shown.identity) || shown.outputDigest !== outputDigest || shown.targetKey !== key || shown.target !== target.target.id)
+        throw new TargetQueueError('QUEUE_CONFLICT');
+      await queue.confirmation.declinePart(queue.peer, target, identity, outputDigest);
+    }, 'drop');
+  };
+  const answer = await permit.ask(command, c.principal, c.document.revision, { ...queue, target: async () => key ?? null, ...(shown ? { seal } : {}),
     front: async record => (await queue.pending()).find(row => row.key === record.key) });
+  return answer.state === 'asked' && !answer.commandId && key ? { ...answer, targetKey: key } : answer;
 }
 type DropContext = Readonly<{ app: TargetQueueApplication; queue: Pick<TargetQueueStore, 'load'>; principal: VerifiedPrincipal }>;
 const RESERVED = ['revalidating', 'verifying', 'awaiting-confirmation'], BEFORE_EFFECT = ['queued', ...RESERVED];

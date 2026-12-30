@@ -9,6 +9,8 @@ import { readLocalOsIdentity, FileArtifactStore, openSqliteAttemptStore } from '
 import { evaluateConfiguredTask, inspectConfiguredRun } from '#composition/core/runs/index.js';
 import { configuredTargetQueueTerminal } from '#composition/core/runtime-service/index.js';
 import { deliveryWindowLabels } from '#surfaces/core/work-labels/index.js';
+import { terminalDeliveryPort } from '#surfaces/core/delivery-port/index.js';
+import { previewConfiguredWorkspacePatch } from '#composition/core/workspace-patch/index.js';
 import { recordingPort } from '../support/recording-delivery-port.js';
 import { mountWorkline, settle, until, WORKLINE_TEST_LABELS } from '../support/workline-harness.js';
 import { SLASH_WINDOW_TEST_LABELS } from '../support/slash-window-labels.js';
@@ -28,9 +30,9 @@ vi.mock('#adapters/core/local-principal/internal/interactive.js', async original
 const roots: string[] = [];
 afterEach(async () => { vi.restoreAllMocks(); vi.unstubAllEnvs(); clearConfigCache(); await Promise.all(roots.map(root => rm(root, { recursive: true, force: true }))); });
 
-it.skipIf(process.platform !== 'linux').each(['sensitive yes', 'sensitive partial', 'sensitive no', 'decline', 'decline and restart', 'batch decline', 'three behind a card', 'three orders', 'unanswered', 'write failure', 'defaults', 'long checks', 'no system check', 'restart and failure'] as const)('checks delivery orders through the queue host and real Git with %s', async scenario => {
+it.skipIf(process.platform !== 'linux').each(['sensitive yes', 'sensitive partial', 'sensitive no', 'preview', 'decline', 'decline and restart', 'batch decline', 'three behind a card', 'three orders', 'unanswered', 'write failure', 'defaults', 'long checks', 'no system check', 'restart and failure'] as const)('checks delivery orders through the queue host and real Git with %s', async scenario => {
   tty.open = true;
-  const card = ['decline', 'decline and restart', 'batch decline', 'three behind a card', 'three orders', 'unanswered', 'write failure'].includes(scenario);
+  const card = ['preview', 'decline', 'decline and restart', 'batch decline', 'three behind a card', 'three orders', 'unanswered', 'write failure'].includes(scenario);
   const defaults = scenario === 'defaults' || card, absent = scenario === 'no system check', failure = scenario === 'restart and failure';
   for (const [name, value] of Object.entries(process.env)) if (automationMarker({ [name]: value }, getConfigFieldDefault('cli').agentEnvironment)) vi.stubEnv(name, '');
   vi.stubEnv('DECKENT_TEST_DOCKER_IMAGE', 'sha256:' + 'a'.repeat(64));
@@ -201,6 +203,54 @@ it.skipIf(process.platform !== 'linux').each(['sensitive yes', 'sensitive partia
         elapsed += 1000; await host.tick();
         await execute(queueTicketCommandIds(scopeId, commandId).verificationRun); await host.tick();
       };
+      if (scenario === 'preview') {
+        const askDelivery = deliveryAskClient({ queued: async () => true, carriesPermit: async () => false, direct: async () => null, interactive: async () => {}, call });
+        const port = terminalDeliveryPort(project, { askDelivery, previewWorkspacePatch: previewConfiguredWorkspacePatch,
+          inspectInventory: async () => ({ page: { entries: ids.map(runId => ({ identity: { scopeId, runId, taskId: 't', attemptId: 'worker-' + runId, generation: 1, layoutRevision: layout.revision } })), nextAfter: null } }),
+          checkWorkspaceIntegration: async () => ({ observation: { source: 'src', head: base }, proposal: 'p', scope: { status: 'in-scope' } }),
+          prepareWorkspaceIntegration: vi.fn(), renderUnifiedDiff: () => '@@ -0,0 +1 @@\n+test\n', interactiveDelivery: () => ({ assertAvailable: async () => {} }),
+          deliveryQueue: { enqueueTargetQueue: (input: unknown) => call('enqueueTargetQueue', input), inspectTargetQueue: (input: unknown) => call('inspectTargetQueue', input) },
+          confirmDeliveryQueue: confirm } as never, options)!;
+        const press = async (id: string, key: string, step = 'y prepare a queue ticket') => {
+          const terminal = mountWorkline({ labels: { ...WORKLINE_TEST_LABELS, windows: SLASH_WINDOW_TEST_LABELS, delivery: deliveryWindowLabels('en') },
+            delivery: { port, confirmTimeoutMs: 60_000 }, ledger: { scopeId, workerHeartbeatMs: 100, listRunIds: async () => [id],
+              inspectRun: async runId => (await inspectConfiguredRun(project, { schemaVersion: 1, scopeId, runId }, options)).run!,
+              listWorkers: async () => ({ schemaVersion: 1, scopeId, sources: [] }) } }, 160, { rows: 48 });
+          try {
+            terminal.stdin.write('/deliver\r');
+            await until(() => terminal.stdout.frame.includes(step), step).catch(error => { throw new Error(String(error) + terminal.stdout.frame); });
+            await settle(80); terminal.stdin.write(key);
+            await until(() => key === 'y' ? !!ticket(id) : key === 'n' ? /Could not confirm your No|Your No was recorded/u.test(terminal.stdout.text)
+              : terminal.stdout.text.includes('Delivery left waiting'), 'the answer on the preview');
+            return terminal.stdout.text;
+          } finally { terminal.instance.unmount(); }
+        };
+        const ledger = new DatabaseSync(path);
+        try {
+          ledger.exec("CREATE TRIGGER no_decision BEFORE INSERT ON audit_events WHEN NEW.kind='target-batch-decision' BEGIN SELECT RAISE(ABORT,'full'); END");
+          const failed = await press('a', 'n');
+          expect.soft(failed).toContain('Could not confirm your No'); expect(failed).not.toContain('Your No was recorded');
+          ledger.exec('DROP TRIGGER no_decision');
+        } finally { ledger.close(); }
+        expect.soft(await press('a', 'n')).toContain('Your No was recorded');
+        expect(await press('b', '\u001b')).not.toContain('Your No was recorded');
+        expect.soft(await say('after-preview')).toMatch(/hayır dediğiniz.*a\./iu);
+        expect(ticket('a')).toBeUndefined();
+        await prepare(ticket('b').request.commandId);
+        expect(await git(target, 'ls-tree', '--name-only', TARGET)).toBe('b.txt\nnote.txt');
+        host = await start('two'); await host.recover();
+        expect(await say('after-restart')).toMatch(/hayır dediğiniz.*a\./iu);
+        expect(ticket('a')).toBeUndefined();
+        await press('a', 'y');
+        const commandId = ticket('a').request.commandId;
+        await prepare(commandId);
+        expect(await press('a', 'n', 'Awaiting human confirmation')).toContain('Your No was recorded');
+        expect(ticket('a').state).toBe('awaiting-confirmation');
+        expect(db.prepare("SELECT 1 FROM audit_events WHERE kind='target-batch-decision'").all()).toHaveLength(2);
+        await confirm({ schemaVersion: 1, scopeId, commandId }, async () => 'yes');
+        expect(await git(target, 'ls-tree', '--name-only', TARGET)).toBe('a.txt\nb.txt\nnote.txt');
+        return;
+      }
       await enqueue('a', 'mine');
       if (scenario === 'decline and restart' || scenario === 'batch decline') await enqueue('b', 'unanswered');
       await prepare('mine');

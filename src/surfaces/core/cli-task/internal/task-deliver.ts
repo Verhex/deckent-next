@@ -56,6 +56,7 @@ function previewCard(preview: DeliveryCard, locale: Locale): CliCardRequest {
       : file.lines.length ? file.lines : [t('terminal.delivery.diffEmpty', {}, locale)]),
     ...(file.hidden ? [t('terminal.delivery.diffHidden', { count: file.hidden }, locale)] : [])]);
   return { title: t('cli.task.menu.deliver.title', { task: preview.target.taskId, title: preview.target.title }, locale), explicitDecision: true,
+    ...(preview.queueTarget ? { recordNo: true as const, hints: t('terminal.delivery.queueHints', {}, locale) + (diffBody?.length ? ' · ' + t('cli.task.deliver.showDiff', {}, locale) : '') } : {}),
     ...(diffBody?.length ? { diffBody } : {}), body: [
     ...permitCarriesText(preview.asked.carries, locale),
     t('cli.task.deliver.identity', { scope: identity.scopeId, run: identity.runId, task: identity.taskId, attempt: identity.attemptId, generation: identity.generation }, locale),
@@ -66,7 +67,7 @@ function previewCard(preview: DeliveryCard, locale: Locale): CliCardRequest {
     t('cli.task.menu.deliver.base', { base: preview.base, source: preview.source }, locale),
     ...(preview.outOfScope.length ? [t('cli.task.menu.deliver.outOfScope', { count: preview.outOfScope.length, paths: preview.outOfScope.join(', ') }, locale)] : []),
     // TESLIM-KARTI-OZET: what the worker claims, what acceptance rests on, model and risk (the card above already names the files).
-    ...(preview.summary ? renderDeliverySummary(preview.summary, locale, { omit: ['title', 'operation', 'change', ...preview.workingTree ? ['actions' as const] : []] }) : ticketSummaryBlock(null, undefined, locale)),
+    ...(preview.summary ? renderDeliverySummary(preview.summary, locale, { omit: ['title', 'operation', 'change', ...preview.workingTree || preview.queueTarget ? ['actions' as const] : []] }) : ticketSummaryBlock(null, undefined, locale)),
     preview.queueTarget ? t('cli.task.menu.deliver.queue', { target: preview.queueTarget }, locale)
       : preview.workingTree ? t('terminal.delivery.whereFiles', {}, locale) : t('terminal.delivery.where', {}, locale),
     ...(preview.reattempt ? [t('terminal.delivery.reattempt', {}, locale)] : []),
@@ -147,10 +148,20 @@ export async function deliverTask(port: TerminalDeliveryPort, target: DeliveryTa
   if (answered.state !== 'asked') { print(answered.state === 'delivered' ? t('terminal.permit.partDelivered', { title: target.title }, locale) : answered.after ? permitBehindText(answered.after, false, locale) : t('terminal.permit.delivering', { title: target.title }, locale)); return answered.state === 'delivered' ? undefined : 1; }
   const { asked } = answered; permitted = asked.permit === true;
   /** The person's no to a part of a job with a permit: its waiting ticket leaves the queue, so the parts behind it go on (after a no on its card the service already took it out). */
-  const declined = async (card = false) => {
-    const result = asked.permit && port.decline ? await port.decline(target) : 'none';
-    if (card || result !== 'none') print(result === 'started' ? t('terminal.permit.started', { title: target.title }, locale) : result === 'dropped' ? t('terminal.permit.declined', { title: target.title }, locale) : t('terminal.permit.unqueued', { title: target.title }, locale));
+  const declined = async (card = false, preview?: DeliveryCard) => {
+    const result = preview ? await port.decline?.(target, preview).catch(() => undefined) : asked.permit && port.decline ? await port.decline(target) : 'none';
+    if (!result) print(t('terminal.delivery.noFailed', { title: target.title }, locale));
+    else if (preview && result === 'none') print(t('terminal.delivery.noSaved', { title: target.title }, locale));
+    else if (card || result !== 'none') print(result === 'started' ? t('terminal.permit.started', { title: target.title }, locale) : result === 'dropped' ? t('terminal.permit.declined', { title: target.title }, locale) : t('terminal.permit.unqueued', { title: target.title }, locale));
     return result !== 'none';
+  };
+  const prepare = async (card: DeliveryCard, question: CliCardRequest) => {
+    const since = performance.now(), choice = await ask(question);
+    if (io.decisionTtlMs === undefined || !answerRanOut(since, io.decisionTtlMs)) {
+      if (choice === 'yes') return deliverByQueue(port.queue!, card, { ...io, ask }, asked.permit ? declined : undefined);
+      if (choice === 'no') { await declined(false, card); return 1 as const; }
+    }
+    print(t('cli.task.menu.deliver.left', {}, locale)); return 1 as const;
   };
   let delivered = target.delivered, preview: DeliveryCard;
   if (delivered) {
@@ -176,14 +187,14 @@ export async function deliverTask(port: TerminalDeliveryPort, target: DeliveryTa
           const request = await queue.currentRequest(target).catch(() => undefined);
           if (request && await queue.runsAgain?.(target).catch(() => undefined) === false) print(t('terminal.delivery.nextNoRerun', {}, locale)); // a new ticket would end the same way
           else if (request) {
-            const patch = previewCard(stored, locale);
-            const question: CliCardRequest = { title: t('cli.task.deliver.reprepare', { target: request.target }, locale),
+            const card = { ...stored, queueTarget: request.target, ...(request.reattempt ? { reattempt: true as const } : {}) };
+            const patch = previewCard(card, locale);
+            const question: CliCardRequest = { ...patch, title: t('cli.task.deliver.reprepare', { target: request.target }, locale),
               body: [...permitCarriesText(asked.carries, locale), t('cli.task.deliver.identity', { scope: stored.identity.scopeId, run: stored.identity.runId, task: stored.identity.taskId,
                 attempt: stored.identity.attemptId, generation: stored.identity.generation }, locale), ErrorRegistry.createError('PATCH_BASE_ADVANCED', { locale }).message,
                 ...(request.reattempt ? [t('terminal.delivery.reattempt', {}, locale)] : [])],
-              ...(patch.diffBody ? { diffBody: patch.diffBody } : {}), explicitDecision: true, options: yesNo(locale) };
-            if (await ask(question) !== 'yes') return 1;
-            return deliverByQueue(queue, { ...stored, queueTarget: request.target, ...(request.reattempt ? { reattempt: true as const } : {}) }, { ...io, ask }, asked.permit ? declined : undefined);
+            };
+            return prepare(card, question);
           }
         }
         // Showing the retained patch is optional. A missing terminal witness must not hide the preview refusal.
@@ -196,11 +207,11 @@ export async function deliverTask(port: TerminalDeliveryPort, target: DeliveryTa
       if (preview.queueTarget) return 1;
     }
     if (preview.queueTarget && !port.queue) throw ErrorRegistry.createError('INVENTORY_UNAVAILABLE');
+    if (preview.queueTarget) return prepare(preview, previewCard(preview, locale));
     const expires = io.decisionTtlMs === undefined ? Infinity : performance.now() + io.decisionTtlMs;
     const fresh = () => performance.now() < expires;
     const choice = await ask(previewCard(preview, locale));
     if (choice !== 'yes' || !fresh()) { if (choice !== 'no' || !await declined()) print(t('cli.task.menu.deliver.left', {}, locale)); return 1; }
-    if (preview.queueTarget && port.queue) return deliverByQueue(port.queue, preview, { ...io, ask }, asked.permit ? declined : undefined);
     await port.checkFresh?.(preview);
     if (!active() || !fresh()) return 1;
     const ids = { candidate: preview.target.candidateCommandId ?? `cli-candidate-${randomUUID()}`, delivery: `cli-delivery-${randomUUID()}` };

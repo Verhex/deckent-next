@@ -375,13 +375,13 @@ it('deliver: a no to a part of a job with a permit takes its ticket out and says
   const target = { key: 'k', scopeId: 's', runId: LONG, taskId: 't', title: 'Add the file' }, after = { scopeId: 's', runId: LONG, taskId: 'first' };
   const run = async (answers: (string | null)[], reply: (ask: string) => object, options: Parameters<typeof fakePort>[1] = { queue: {} }) => {
     const printed: string[] = [], asked: string[] = [], ask = deliveryAskClient({ carriesPermit: async () => true, interactive: async () => {}, direct: async () => null, call: async (_operation, input) => { const how = (input as { ask: string }).ask; asked.push(how); return reply(how); } });
-    const status = await deliverTask({ ...fakePort([], options), ask, decline: ask.decline } as never, target as never, { locale: 'en', ask: scripted(answers).ask, print: text => { printed.push(text); } });
+    const status = await deliverTask({ ...fakePort([], options), ask, decline: () => ask.decline(target) } as never, target as never, { locale: 'en', ask: scripted(answers).ask, print: text => { printed.push(text); } });
     return { status, asked, text: printed.join('\n') };
   };
   const question = { state: 'asked', reason: 'sensitive', commandId: null, after }, no = (state: object) => (how: string) => how === 'no' ? state : question;
   for (const [dropped, said] of [[true, 'It left the delivery queue'], [false, 'No ticket of it was waiting']] as const) expect(await run(['yes', 'no'], no({ state: 'declined', dropped }))).toMatchObject({ status: 1, asked: ['person', 'no'], text: expect.stringContaining(`Not delivered: Add the file. ${said}`) });
   expect((await run(['yes', 'no'], no({ state: 'delivering' }))).text).toContain('had already started, so it was not stopped');
-  expect((await run(['no'], no({ state: 'declined', dropped: false }))).text).toContain('Delivery left waiting.');
+  expect((await run(['no'], no({ state: 'declined', dropped: false }))).text).toContain('Your No was recorded.');
   // Owner decision 12: what the part carries stands on every card of it, first in the body.
   const carries = [{ taskId: 'first', how: 'declined' }], cards = scripted(['yes', 'no']), note = 'This part also contains the change of first, which you said No to';
   await deliverTask({ ...fakePort([], { queue: {} }), ask: async () => ({ state: 'asked', asked: { scopeId: 's', runId: LONG, taskId: 't', reason: null, commandId: null, permit: true, carries } }), decline: async () => 'none' } as never, target as never, { locale: 'en', ask: cards.ask, print: () => {} });
@@ -430,6 +430,22 @@ it('deliver: a no to a part of a job with a permit takes its ticket out and says
   for (const permit of [true, false]) { const said: string[] = [];
     await deliverTask({ ...fakePort([], { queue: {} }), ask: async () => ({ state: 'asked', asked: { scopeId: 's', runId: LONG, taskId: 't', reason: null, commandId: null, permit } }), decline: async () => 'none' } as never, target as never,
       { locale: 'en', decisionTtlMs: 20, ask: () => new Promise(resolve => { setTimeout(resolve, 25, null); }), print: text => { said.push(text); } }); expect(said.join('\n').includes('No answer in')).toBe(permit); }
+});
+
+it('task deliver without a permit records a fresh preview No only, and never claims a failed write', async () => {
+  const target = { key: 'k', scopeId: 's', runId: LONG, taskId: 't', title: 'Add the file' };
+  const decline = vi.fn(async () => 'none'), port = { ...fakePort([], { queue: {} }), decline,
+    ask: async () => ({ state: 'asked', asked: { ...target, reason: null, commandId: null, permit: false } }) };
+  const reply = async (choice: string | null, decisionTtlMs = 60_000) => {
+    const said: string[] = [], cards = scripted([choice]);
+    expect(await deliverTask(port as never, target as never, { locale: 'tr', decisionTtlMs, ask: cards.ask, print: line => { said.push(line); } })).toBe(1);
+    return said.join(' ');
+  };
+  await reply(null); await reply('no', 0); expect(decline).not.toHaveBeenCalled();
+  expect(await reply('no')).toContain('Hayır kaydedildi');
+  expect(decline).toHaveBeenCalledWith(target, expect.objectContaining({ queueTarget: 'refs/heads/main' }));
+  decline.mockRejectedValueOnce(new Error('disk full'));
+  const failure = await reply('no'); expect(failure).toContain('Hayır kaydı doğrulanamadı'); expect(failure).not.toContain('Hayır kaydedildi');
 });
 
 it('deliver: the same /deliver port; every write waits for its own exact card; a declined delivery or adoption writes nothing', async () => {

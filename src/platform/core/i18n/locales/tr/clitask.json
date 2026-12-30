@@ -199,6 +199,7 @@
   "cli.task.restored": "Geri getirildi: {run} işinin {task} görevi yeniden /deliver içinde.",
   "cli.task.integration.written": "Dosyalarınıza yazıldı. Commit atılmadı; index ve dallar değişmedi.",
   "cli.task.deliver.keys": "y onayla · n reddet · Esc yanıt vermeden kapat",
+  "cli.task.deliver.showDiff": "d fark",
   "cli.task.deliver.keysDiff": "y onayla · n reddet · d fark · Esc yanıt vermeden kapat",
   "cli.task.deliver.diffBack": "↑↓ kaydır · Esc teslim kartına dön",
   "cli.task.deliver.binary": "İkili içerik gösterilmiyor.",
