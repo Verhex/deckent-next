@@ -234,7 +234,7 @@ export function createTargetQueueService<C extends QueueServiceContext, Peer ext
             });
             return { schemaVersion: 1, digest: answer.digest, allowed: true };
           }
-          if ('ask' in input) return parts.ask(input, async preparing => askForPart(await ports.permit?.(c), input, c, { preparing, peer: batchPeer, confirmation, lock, reattempt: record => reattempts.view(c, record), pending: ports.snapshot, drop: record => lock(record.key, async () => dropTicket(c, record, await ports.snapshot()), 'drop') }));
+          if ('ask' in input) return parts.ask(input, async preparing => askForPart(await ports.permit?.(c), input, c, { preparing, peer: batchPeer, confirmation, lock, reattempt: record => reattempts.view(c, record), pending: ports.snapshot, drop: async record => dropTicket(c, record, await ports.snapshot()) }));
           const query = queueQuerySchema.parse({ schemaVersion: 1, scopeId, commandId: 'commandId' in input ? input.commandId : '' }), first = await c.app.inspect(scopeId, query.commandId, c.principal); if (!first) throw new TargetQueueError('QUEUE_CONFLICT');
           return lock(first.key, async () => {
             if (request.operation === 'challengeTargetQueue') {

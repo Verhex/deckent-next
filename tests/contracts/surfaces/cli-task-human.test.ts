@@ -373,15 +373,24 @@ function fakePort(log: string[], options: { queue?: { state?: string; outcome?: 
 
 it('deliver: a no to a part of a job with a permit takes its ticket out and says so; behind an unanswered part it names that part', async () => {
   const target = { key: 'k', scopeId: 's', runId: LONG, taskId: 't', title: 'Add the file' }, after = { scopeId: 's', runId: LONG, taskId: 'first' };
-  const run = async (answers: (string | null)[], reply: (ask: string) => object, options: Parameters<typeof fakePort>[1] = { queue: {} }) => {
-    const printed: string[] = [], asked: string[] = [], ask = deliveryAskClient({ carriesPermit: async () => true, interactive: async () => {}, direct: async () => null, call: async (_operation, input) => { const how = (input as { ask: string }).ask; asked.push(how); return reply(how); } });
-    const status = await deliverTask({ ...fakePort([], options), ask, decline: () => ask.decline(target) } as never, target as never, { locale: 'en', ask: scripted(answers).ask, print: text => { printed.push(text); } });
+  const run = async (answers: (string | null)[], reply: (ask: string) => object, options: Parameters<typeof fakePort>[1] = { queue: {} }, locale: 'en' | 'tr' = 'en') => {
+    const printed: string[] = [], asked: string[] = [], ask = deliveryAskClient({ carriesPermit: async () => true, queued: async () => true, interactive: async () => {}, direct: async () => null, call: async (_operation, input) => { const how = (input as { ask: string }).ask; asked.push(how); return reply(how); } });
+    const decline = (_part: unknown, card: Awaited<ReturnType<ReturnType<typeof fakePort>['preview']>> | { commandId: string }) =>
+      ask.decline(target, 'commandId' in card ? { commandId: card.commandId } : { identity: card.identity, target: card.queueTarget!, targetKey: 'a'.repeat(64), outputDigest: 'b'.repeat(64) });
+    const status = await deliverTask({ ...fakePort([], options), ask, decline } as never, target as never, { locale, ask: scripted(answers).ask, print: text => { printed.push(text); } });
     return { status, asked, text: printed.join('\n') };
   };
   const question = { state: 'asked', reason: 'sensitive', commandId: null, after }, no = (state: object) => (how: string) => how === 'no' ? state : question;
   for (const [dropped, said] of [[true, 'It left the delivery queue'], [false, 'No ticket of it was waiting']] as const) expect(await run(['yes', 'no'], no({ state: 'declined', dropped }))).toMatchObject({ status: 1, asked: ['person', 'no'], text: expect.stringContaining(`Not delivered: Add the file. ${said}`) });
   expect((await run(['yes', 'no'], no({ state: 'delivering' }))).text).toContain('had already started, so it was not stopped');
   expect((await run(['no'], no({ state: 'declined', dropped: false }))).text).toContain('Your No was recorded.');
+  for (const locale of ['tr', 'en'] as const) {
+    const { text } = await run(['no'], no({ state: 'delivered' }), undefined, locale);
+    expect(text).toContain(locale === 'en' ? 'Delivered: Add the file' : 'Teslim edildi: Add the file');
+    const published = await run(['no'], no({ state: 'published' }), undefined, locale);
+    expect(published.text).toContain(locale === 'en' ? 'Add the file was published' : 'Add the file yayımlandı');
+    expect(text).not.toMatch(/No was recorded|Hayır kaydedildi|Nothing was delivered|Hiçbir şey teslim edilmedi/iu);
+  }
   // Owner decision 12: what the part carries stands on every card of it, first in the body.
   const carries = [{ taskId: 'first', how: 'declined' }], cards = scripted(['yes', 'no']), note = 'This part also contains the change of first, which you said No to';
   await deliverTask({ ...fakePort([], { queue: {} }), ask: async () => ({ state: 'asked', asked: { scopeId: 's', runId: LONG, taskId: 't', reason: null, commandId: null, permit: true, carries } }), decline: async () => 'none' } as never, target as never, { locale: 'en', ask: cards.ask, print: () => {} });

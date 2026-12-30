@@ -148,10 +148,12 @@ export async function deliverTask(port: TerminalDeliveryPort, target: DeliveryTa
   if (answered.state !== 'asked') { print(answered.state === 'delivered' ? t('terminal.permit.partDelivered', { title: target.title }, locale) : answered.after ? permitBehindText(answered.after, false, locale) : t('terminal.permit.delivering', { title: target.title }, locale)); return answered.state === 'delivered' ? undefined : 1; }
   const { asked } = answered; permitted = asked.permit === true;
   /** The person's no to a part of a job with a permit: its waiting ticket leaves the queue, so the parts behind it go on (after a no on its card the service already took it out). */
-  const declined = async (card = false, preview?: DeliveryCard) => {
-    const result = preview ? await port.decline?.(target, preview).catch(() => undefined) : asked.permit && port.decline ? await port.decline(target) : 'none';
+  const declined = async (card?: TargetQueueView | DeliveryCard) => {
+    const result = card ? await port.decline?.(target, card).catch(() => undefined) : asked.permit && port.decline ? await port.decline(target) : 'none';
     if (!result) print(t('terminal.delivery.noFailed', { title: target.title }, locale));
-    else if (preview && result === 'none') print(t('terminal.delivery.noSaved', { title: target.title }, locale));
+    else if (result === 'delivered') print(t('terminal.permit.partDelivered', { title: target.title }, locale));
+    else if (result === 'published') print(t('terminal.permit.published', { title: target.title }, locale));
+    else if (card && !('commandId' in card) && result === 'none') print(t('terminal.delivery.noSaved', { title: target.title }, locale));
     else if (card || result !== 'none') print(result === 'started' ? t('terminal.permit.started', { title: target.title }, locale) : result === 'dropped' ? t('terminal.permit.declined', { title: target.title }, locale) : t('terminal.permit.unqueued', { title: target.title }, locale));
     return result !== 'none';
   };
@@ -159,7 +161,7 @@ export async function deliverTask(port: TerminalDeliveryPort, target: DeliveryTa
     const since = performance.now(), choice = await ask(question);
     if (io.decisionTtlMs === undefined || !answerRanOut(since, io.decisionTtlMs)) {
       if (choice === 'yes') return deliverByQueue(port.queue!, card, { ...io, ask }, asked.permit ? declined : undefined);
-      if (choice === 'no') { await declined(false, card); return 1 as const; }
+      if (choice === 'no') { await declined(card); return 1 as const; }
     }
     print(t('cli.task.menu.deliver.left', {}, locale)); return 1 as const;
   };
@@ -290,7 +292,7 @@ function storedPatchCard(preview: DeliveryCard, locale: Locale): CliCardRequest 
     body: [...preview.files.map(file => file.path), ...(card.diffBody ?? [])], options: [{ id: 'close', label: t('cli.task.menu.action.exit', {}, locale) }] };
 }
 
-async function deliverByQueue(queue: NonNullable<TerminalDeliveryPort['queue']>, preview: DeliveryCard, io: TaskDeliveryIo, declined?: (card: boolean) => Promise<boolean>) {
+async function deliverByQueue(queue: NonNullable<TerminalDeliveryPort['queue']>, preview: DeliveryCard, io: TaskDeliveryIo, declined?: (card: TargetQueueView) => Promise<boolean>) {
   const { locale, print, active } = io, { scopeId } = preview.target, commandId = `cli-queue-${randomUUID()}`;
   print(t('cli.task.deliver.queueCommand', { scope: scopeId, command: commandId }, locale));
   const expected = { identity: preview.identity, target: preview.queueTarget!, reattempt: Boolean(preview.reattempt) };
@@ -299,7 +301,7 @@ async function deliverByQueue(queue: NonNullable<TerminalDeliveryPort['queue']>,
   return confirmTicket(queue, scopeId, ticket, io, declined, expected);
 }
 /** One ticket's status and its exact batch cards; the service already prepared it (a job with a permit) or this person just did. */
-async function confirmTicket(queue: NonNullable<TerminalDeliveryPort['queue']>, scopeId: string, view: TargetQueueView, { locale, ask, print }: TaskDeliveryIo, declined?: (card: boolean) => Promise<boolean>, expected?: Parameters<typeof ticketOf>[2]) {
+async function confirmTicket(queue: NonNullable<TerminalDeliveryPort['queue']>, scopeId: string, view: TargetQueueView, { locale, ask, print }: TaskDeliveryIo, declined?: (card: TargetQueueView) => Promise<boolean>, expected?: Parameters<typeof ticketOf>[2]) {
   const { commandId } = view, status = async (view: TargetQueueView) => print([...ticketSummaryBlock(queue.summary ? await queue.summary(view) : undefined, undefined, locale),
     renderQueueStatus(view, locale)].join('\n'));
   const delivered = (view: TargetQueueView) => view.state === 'settled' && (view.outcome === 'adopted' || view.outcome === 're-prepared+adopted');
@@ -308,7 +310,7 @@ async function confirmTicket(queue: NonNullable<TerminalDeliveryPort['queue']>, 
   let answer: EffectAnswer | undefined, execution;
   try { execution = await queue.confirm(scopeId, view.commandId, async (consent, summaries) => answer = answerOf(await ask(queueConsentCard(consent, locale, summaries)))); }
   catch (error) {
-    if (answer === 'no' && declined) { await declined(true); return 1 as const; }
+    if (answer === 'no' && declined) { await declined(view); return 1 as const; }
     if (isCodedError(error, 'DELIVERY_CONFIRMATION_DECLINED')) { // no permit: the no leaves the ticket as it is, but it may have stopped while the card was open
       const left = await leftTicket({ inspect: (...of) => queue.inspect(...of) }, scopeId, commandId), params = { scope: scopeId, run: view.identity.runId, task: view.identity.taskId };
       if (typeof left === 'object') { print(t('terminal.permit.noEnded', {}, locale)); await status(left); } else print(left === 'unread' ? t('cli.permit.noUnread', params, locale) : t('cli.permit.noRecorded', params, locale));

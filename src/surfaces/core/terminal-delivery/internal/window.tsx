@@ -620,7 +620,12 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
   /** The person's no to a part of a job with a permit: its ticket leaves the queue, so the window is over and /deliver asks afresh. False: nothing was taken out. */
   const declineTicket = useCallback(async (entry: Entry): Promise<boolean> => {
     const current = latest.current.port, words = latest.current.labels?.permit; if (!entry.asked?.permit || !current?.decline) return false;
-    const answer = await current.decline(entry.target);
+    const answer = await current.decline(entry.target, entry.queue);
+    if (answer === 'delivered' || answer === 'published') {
+      const title = humanRecordText(entry.target.title, latest.current.known), locale = latest.current.labels!.locale;
+      latest.current.summary(answer === 'delivered' ? t('terminal.permit.partDelivered', { title }, locale) : t('terminal.permit.published', { title }, locale));
+      endDeclined(entry); return true;
+    }
     if (answer === 'none' && !entry.queue) return false;
     const text = answer === 'started' ? words?.started : answer === 'dropped' ? words?.declined : words?.unqueued; if (text) latest.current.summary(fillTemplate(text, { title: humanRecordText(entry.target.title, latest.current.known) }));
     if (answer === 'started') return false;
@@ -908,7 +913,9 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
       void Promise.resolve(reply).catch(() => undefined).then(result => {
         endDeclined(entry);
         if (!result) latest.current.summary(t('terminal.delivery.noFailed', { title }, words.locale), 'error');
-        else latest.current.summary(result === 'started' ? t('terminal.permit.started', { title }, words.locale)
+        else latest.current.summary(result === 'delivered' ? t('terminal.permit.partDelivered', { title }, words.locale)
+          : result === 'published' ? t('terminal.permit.published', { title }, words.locale)
+          : result === 'started' ? t('terminal.permit.started', { title }, words.locale)
           : result === 'dropped' ? t('terminal.permit.declined', { title }, words.locale)
           : entry.queue && entry.asked?.permit ? t('terminal.permit.unqueued', { title }, words.locale) : t('terminal.delivery.noSaved', { title }, words.locale));
       });

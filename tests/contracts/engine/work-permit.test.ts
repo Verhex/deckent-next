@@ -10,10 +10,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SqliteAuditStore, fingerprintGitSource, GitIntegrationAdoption, GitIntegrationDelivery, GitIntegrationTarget, GitQueueTarget, WORKSPACE_WRITE_APPROVAL_FLOOR, openSqliteAttemptStore, openSqliteRunProposalStore } from '#adapters/index.js';
 import { SqliteTargetQueue } from '#adapters/core/target-queue-store/index.js';
 import { drawStartPermit, workClassRegistryDigest } from '#engine/core/work-permit/index.js';
-import { recordTargetBatchDecision, type BatchWitnessAuthority, bindIntegrationCandidate, patchDigest, patchExclusions, patchFile, queueCommandIds, workspacePatchSchema, type TargetQueuePreparation, ApprovalApplication, RunAdmissionApplication, RunProposalApplication, RUNTIME_SERVICE_SCHEMA_VERSION, TargetQueueApplication, WorkPermitApplication, WORK_PERMIT_HOLD_REASONS,
+import { deliveryAskClient, recordTargetBatchDecision, type BatchWitnessAuthority, bindIntegrationCandidate, patchDigest, patchExclusions, patchFile, queueCommandIds, workspacePatchSchema, type TargetQueuePreparation, ApprovalApplication, RunAdmissionApplication, RunProposalApplication, RUNTIME_SERVICE_SCHEMA_VERSION, TargetQueueApplication, WorkPermitApplication, WORK_PERMIT_HOLD_REASONS,
   assertRunDeliveryIntent, autonomyRuleDigest, composeRunWorkPermit, permitGaps, permitGapLines, permitKinds, createTargetQueueService, deliveredUnderPermit, deliverUnderPermit, permitLines, permitOmittedLine, projectDeliverySummary, approvalRequestDigest, sealApproval, sensitivePaths, stepRunDelivery, targetQueueKey, workspacePatchChangeFacts, verifyWorkPermitGrant, patchStartsOf, permitPatchStarts, withdrawWorkPermit, refuseWorkPermitPart, declineWorkPermitPart, deliveryDismissalEvent, runtimeTargetQueueTerminal, createWorkspaceQueueEffects, queueTicketCommandIds, WorkspaceAdoptionApplication, type EffectConfirmation,
   type QueueServiceContext, type TargetBatchEffects, type TargetQueueView, type WorkPermitConditions } from '#engine/index.js';
-import { deliveryOrder, CORE_WORK_CLASSES, mcpPrincipalRef, queueRequeueBound, type ApprovalRecord, type RunProposal, type RunSnapshot, type TargetQueueRecord, type VerifiedPrincipal } from '#domain/index.js';
+import { queueServiceActor, deliveryOrder, CORE_WORK_CLASSES, mcpPrincipalRef, queueRequeueBound, type ApprovalRecord, type RunProposal, type RunSnapshot, type TargetQueueRecord, type VerifiedPrincipal } from '#domain/index.js';
 import { renderQueueStatus } from '#surfaces/core/effect-confirmation/index.js';
 import { fixtureExecution } from '../support/execution-registry.js';
 import { fixtureRunAuthority } from '../support/run-authority.js';
@@ -114,7 +114,7 @@ async function job(options: { on?: boolean; feature?: boolean; ask?: readonly st
 }
 
 /** The job's accepted parts, a real queue on the same ledger, the real permit decision and a service whose adapter effects are counted. */
-async function delivery(options: Parameters<typeof job>[0] & { later?: string; summary?: 'large' | 'null' | 'throws'; git?: ReturnType<typeof repository>; requeueMax?: number } = {}) {
+async function delivery(options: Parameters<typeof job>[0] & { manual?: boolean; later?: string; summary?: 'large' | 'null' | 'throws'; git?: ReturnType<typeof repository>; requeueMax?: number } = {}) {
   const binding = options.git ? await options.git.queueTarget.resolveTarget(target) : { schemaVersion: 1 as const, installationId: 'i', adapter: { id: 'git', version: 1 }, resourceBinding: 'a'.repeat(64), target };
   const j = await job(options), queue = new SqliteTargetQueue(j.db), bounds = { capacity: 16, perTarget: 8, activeTargets: 2, batchSize: 4, batchWindowMs: 1, leaseMs: 1000, verificationTimeoutMs: 60_000, revalidations: 2, reattempts: 1, requeueMax: options.requeueMax ?? 0 };
   const done = (run: RunSnapshot) => ({ ...run, progress: run.graph.tasks.map(row => ({ taskId: row.id, phase: 'accepted', unresolvedEffects: false, eligibility: { kind: 'immediate' } })),
@@ -139,7 +139,7 @@ async function delivery(options: Parameters<typeof job>[0] & { later?: string; s
   const context: QueueServiceContext = { get principal() { return state.principal; }, document: { revision: 'p1' }, config: { targetQueue: { capacity: 16, ttlMs: 600_000 } }, queue, bounds, app,
     target: { async binding() { return binding; }, async describe() { return display; }, async current() { return state.binding; } }, accepted: async identity => ({ acceptedRevision: 3, outputDigest: options.git?.output(identity) ?? state.output }), async describeCandidate() { return { changes: ['x'] }; } };
   let head = 0; const id = (taskId: string) => Buffer.from(taskId.padEnd(32, 'x')).toString('hex');
-  const candidate = (record: TargetQueueRecord, previous: TargetQueueRecord | null) => ({ schemaVersion: 1, target: binding, identity: record.request.identity, sourceBinding: 'd'.repeat(64), outputDigest: 'c'.repeat(64), observedVersion: `V${head}`, effectiveVersion: previous?.candidate?.candidateVersion ?? `V${head}`,
+  const candidate = (record: TargetQueueRecord, previous: TargetQueueRecord | null) => ({ schemaVersion: 1, target: binding, identity: record.request.identity, sourceBinding: 'd'.repeat(64), outputDigest: record.request.outputDigest, observedVersion: `V${head}`, effectiveVersion: previous?.candidate?.candidateVersion ?? `V${head}`,
     candidateVersion: `V${Number(previous?.candidate?.candidateVersion.slice(1) ?? head) + 1}`, candidateDigest: id(record.request.identity.taskId), custodyReceipt: 'f'.repeat(64), criteria: ['1'.repeat(64)], profileFingerprint: '2'.repeat(64), replacesCommandId: null }) as const;
   const pending = new Set<string>(), failed = new Set<string>();
   const preparation: TargetQueuePreparation = { async prepare(record, previous) { return options.git ? options.git.prepare(record, previous) : candidate(record, previous); },
@@ -165,7 +165,13 @@ async function delivery(options: Parameters<typeof job>[0] & { later?: string; s
     sentenceParts: async () => [...ready.values()], acceptSentence: async (_c: unknown, part: Parameters<typeof accept>[0]) => accept(part),
     sentenceEffects: async (_c: unknown, consent: never) => checked(consent), config: { targetQueue: { capacity: 16, candidateSlots: 2, batchWindowMs: 1 } }, withScope: async (_scope, _peer, _read, work) => work(context), snapshot: async () => queue.pending(16),
     withActor: (async (_subject: unknown, work: () => Promise<unknown>) => work()) as never, effects: async (_c: unknown, _peer: unknown, consent: never) => checked(consent), permit: async () => { const { turn } = during; during.turn = undefined; await turn?.(); return permit; }, permitted: async (_c, record) => deliveredUnderPermit(j.audit, record), permitEnded: (_c, record) => permit.ended(record, state.principal), preparation: async () => preparation, isMcp: () => state.mcp, record: answered,
-    captureProcess: async () => state.terminal ? { processStart: 'start', terminal: state.terminal } : null, reattempts: async () => [], waiting: async (scopeId: string) => permit.waiting(scopeId, state.principal, { pending: queue.pending(16), runs: queue.intentRuns(8) }),
+    captureProcess: async () => state.terminal ? { processStart: 'start', terminal: state.terminal } : null, reattempts: async () => [],
+    reattempt: async (_c: unknown, record: TargetQueueRecord) => {
+      const retry = queue.load('s', 'retry');
+      return retry?.request.reattempt?.sourceCommandId === record.request.commandId
+        ? { state: 'enqueued', runId: retry.request.identity.runId, commandId: retry.request.commandId, count: 1, cause: 'PATCH_BASE_ADVANCED' } : null;
+    },
+    waiting: async (scopeId: string) => permit.waiting(scopeId, state.principal, { pending: queue.pending(16), runs: queue.intentRuns(8) }),
     intents: async () => queue.intentRuns(8), deliver: async (_c, item) => { const run = runs.get(item.runId)!, grant = await permit.active(run, person);
       return stepRunDelivery({ requeueMax: bounds.requeueMax, policyRevision: 'p1', ttlMs: 600_000, now: Date.now, forRun: (scopeId, runId) => queue.forRun(scopeId, runId, 16), binding: async () => binding, accepted: context.accepted,
         submit: request => app.submitDelegated(request, person) }, run, typeof grant === 'string' ? null : { target: grant.permit.target, grantedBy: grant.grantedBy, except: (taskId: string) => permit.partRefused({ scopeId: 's', runId: item.runId, taskId }) !== null }); } } as never);
@@ -182,7 +188,7 @@ async function delivery(options: Parameters<typeof job>[0] & { later?: string; s
     runs.set('r', { ...full, progress: full.progress.filter(row => row.taskId !== options.later) });
     await wait(); runs.set('r', full);
   }
-  await wait();
+  if (!options.manual) await wait();
   const front = () => queue.pending(16)[0]!.request.identity.taskId;
   return { ...j, ready, accept, preparation, pending, failed, get service() { return service; }, queue, runs, state, permit, moves, during, decisions, answered, call, ticket, move, wait, front, restart, refusals, app, done, bounds };
 }
@@ -1378,6 +1384,83 @@ describe('one delivery sentence at the witnessed queue', () => {
       expect(f.ticket('a')).toMatchObject({ state: 'parked', reason: 'WORK_PERMIT_HOLD' });
       expect(f.moves).toEqual([]);
     }
+  });
+  describe.each([true, false])('shown No, permit %s', on => {
+    it.each([
+      ['preview', 'none', 1, false], ['queued', on ? 'dropped' : 'none', 1, false], ['waiting', on ? 'dropped' : 'none', 1, false],
+      ['parked behind', 'none', 1, false], ['expired', 'none', 1, false],
+      ['retry', on ? 'dropped' : 'none', 1, false], ['publishing', 'started', 0, false],
+      ['published', 'published', 0, false], ['parked after publication', 'published', 0, false], ['adopted', 'delivered', 0, false],
+      ['patch', 'QUEUE_CONFLICT', 0, true], ['target', 'QUEUE_CONFLICT', 0, true],
+      ['attempt', 'QUEUE_CONFLICT', 0, true], ['person', 'QUEUE_CONFLICT', 0, true],
+    ] as const)('%s → %s, %i refusals, next delivery %s', async (scenario, result, refusals, delivered) => {
+      const f = await delivery({ on, tasks: [task('a')], manual: true }), binding = f.state.binding;
+      recordDeliveryCard(f);
+      const client = deliveryAskClient({ carriesPermit: async () => on, queued: async () => true, interactive: async () => {},
+        direct: async () => null, call: (op, input) => f.call(op, input) });
+      const part = { scopeId: 's', runId: 'r', taskId: 'a' }, run = f.runs.get('r')!, actor = { id: person.id, issuer: person.issuer, subject: person.subject };
+      const request = { schemaVersion: 1, commandId: 'original', identity: run.bindings[0]!.identity, target: binding, actor, policyRevision: 'p1',
+        outputDigest: f.state.output, acceptedRevision: 3, submittedAt: Date.now(), deadline: Date.now() + 60000, payloadDigest: 'a'.repeat(64), deliveryIntent: 'service-reattempt' };
+      const retry = scenario === 'retry', runId = retry ? 'r2' : 'r';
+      if (scenario !== 'preview') {
+        const original = await f.app.submit(request, person);
+        if (retry) {
+          f.app.transition(f.app.reserve(original, 'service', Date.now())[0]!, { state: 'settled', outcome: 'conflict-needs-reattempt', reason: 'PATCH_BASE_ADVANCED' });
+          const second = f.done((await f.start([task('a')], runId)).run); f.runs.set(runId, second);
+          f.state.output = 'b'.repeat(64);
+          await f.app.submitReattempt({ ...request, identity: second.bindings[0]!.identity, outputDigest: f.state.output, commandId: 'retry', actor: queueServiceActor(actor),
+            reattempt: { sourceCommandId: 'original', intentCommandId: 'original', cause: 'PATCH_BASE_ADVANCED', approvedBy: actor, count: 1 } }, person);
+        }
+        if (scenario !== 'queued') await f.wait();
+      }
+      // Without a permit the retry's card is opened on r2 itself. Answer through r to exercise the same chain lookup.
+      const card = await client(on ? part : { ...part, runId }, 'person'), ticket = f.ticket('a', runId), identity = f.runs.get(runId)!.bindings[0]!.identity;
+      if (card.state !== 'asked') throw new Error('No delivery card');
+      expect(card.asked.commandId).toBe(ticket?.request.commandId ?? null);
+      const shown = card.asked.commandId ? { commandId: card.asked.commandId } : { identity, target: ref, targetKey: card.asked.targetKey!, outputDigest: f.state.output };
+      if (scenario === 'parked behind') f.app.transition(ticket, { state: 'parked', reason: 'QUEUE_AHEAD_REMOVED' });
+      if (scenario === 'expired') f.app.transition(ticket, { state: 'expired' });
+      const begun = ['publishing', 'published', 'parked after publication', 'adopted'].includes(scenario);
+      if (begun) {
+        const publishing = f.app.transition(ticket, { state: 'publishing', batchDigest: 'd'.repeat(64) });
+        if (scenario !== 'publishing') {
+          const published = f.app.transition(publishing, { state: 'adopting', evidenceRefs: [ticket.candidate!.custodyReceipt] });
+          if (scenario === 'parked after publication') f.app.transition(f.app.transition(published, { state: 'reconciling' }),
+            { state: 'parked', reason: 'ADOPTION_NOT_APPLIED', evidenceRefs: [...published.evidenceRefs, '6'.repeat(64)] });
+          if (scenario === 'adopted') f.app.transition(published, { state: 'settled', outcome: 'adopted' });
+        }
+      }
+      if (scenario === 'patch') f.state.output = '0'.repeat(64);
+      if (scenario === 'target') f.state.binding = { ...binding, resourceBinding: '1'.repeat(64) };
+      if (scenario === 'attempt') f.runs.set('r', { ...run, bindings: run.bindings.map(row => ({ ...row, identity: { ...row.identity, attemptId: 'new' } })) });
+      if (scenario === 'person') f.state.principal = { ...person, subject: 'other' };
+      const answer = await client.decline(part, shown).catch((error: { code: string }) => error.code);
+      const count = f.audit.listKind('s', 'target-batch-decision', 0, 100).length;
+      // With the original person, patch, attempt and target restored, only a real No blocks the next order.
+      f.runs.set('r', run); f.state.principal = person; f.state.binding = binding; f.state.output = ticket?.request.outputDigest ?? request.outputDigest;
+      if (!begun) f.ready.set(runId, { identity, outputDigest: f.state.output, paths: ['src/a/x.ts'], revision: run.revision, unknown: false });
+      const send = await f.service.deliverySentence('s', peer, person, 'deliver all', 'next');
+      const order = await send!([runId], new AbortController().signal);
+      expect({ answer, count, delivered: f.moves.includes('adopt:a') }).toEqual({ answer: result, count: refusals, delivered });
+      expect(f.permit.partRefused(identity) !== null).toBe(on && refusals === 1);
+      if (ticket && refusals) expect(f.ticket('a', runId).state).toBe(result === 'dropped' ? 'cancelled' : scenario === 'parked behind' ? 'parked' : scenario === 'expired' ? 'expired' : ticket.state);
+      if (refusals) expect(order).toEqual([['declined']]);
+    });
+  });
+  it('reads the ticket again when another delivery holds the target until adoption', async () => {
+    const f = await delivery({ tasks: [task('a')] }), ticket = f.ticket('a');
+    const client = deliveryAskClient({ carriesPermit: async () => true, queued: async () => true, interactive: async () => {},
+      direct: async () => null, call: (op, input) => f.call(op, input) });
+    let answer: Promise<string> | undefined;
+    f.during.turn = async () => {
+      answer = client.decline(ticket.request.identity, { commandId: ticket.request.commandId });
+      await new Promise(resolve => setImmediate(resolve));
+      const publishing = f.app.transition(ticket, { state: 'publishing', batchDigest: 'd'.repeat(64) });
+      const published = f.app.transition(publishing, { state: 'adopting', evidenceRefs: [ticket.candidate!.custodyReceipt] });
+      f.app.transition(published, { state: 'settled', outcome: 'adopted' });
+    };
+    await f.wait(1);
+    expect(await answer).toBe('delivered'); expect(f.answered).not.toHaveBeenCalled();
   });
   it('keeps a no on the shown ticket after the preceding no parks it, only for the same patch and target', async () => {
     const f = await delivery({ tasks: [task('a'), task('b')], requeueMax: 3 }), [first, second] = f.queue.pending(16);
