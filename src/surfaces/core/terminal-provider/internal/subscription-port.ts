@@ -1,10 +1,10 @@
 import { shellCommand, shellWord, DeckentError, didHeadlessLoginReturn, ErrorRegistry, t, type ConfigLoadOptions, type Locale } from '#platform/index.js';
 import { blockingLoginCleanup, renderHeadlessLogin } from '#surfaces/core/cli-models/index.js';
 import type { ModelConnectCommand, ModelConnectResult } from '#domain/index.js';
-import type { PanelLine, ProviderModelOutcome } from '#surfaces/core/terminal-panels/index.js';
+import type { ModelOffer, PanelLine, ProviderModelOutcome } from '#surfaces/core/terminal-panels/index.js';
 import { type ProviderConnectHost, type ProviderDelegateClass, type ProviderPanelHost, type ProviderSubscriptionPort } from './context.js';
 
-type Connect = (kind: string, cli: ModelConnectCommand['cli'] | null, delegate: readonly ProviderDelegateClass[] | undefined) =>
+type Connect = (kind: string, cli: ModelConnectCommand['cli'] | null, delegate: readonly ProviderDelegateClass[] | undefined, offer?: ModelOffer) =>
   Promise<Readonly<{ outcome: ProviderModelOutcome; result: ModelConnectResult | null; observationFailed?: true; failureState?: 'not-applied' | 'applied-unverified' | 'unknown' }>>;
 
 /** Display only: the same authored profile layers as ModelConnectApplication; submit still decides every write. */
@@ -98,9 +98,9 @@ export function subscriptionPort(input: Readonly<{ root: string; policy: Provide
         return { signedIn: false, refused: true, title, lines: [{ label: '', text, tone: 'warning' }] };
       }
     },
-    async connect(kind, configDir, delegate) {
+    async connect(kind, configDir, delegate, offer) {
       const cli = configDir && configDir !== owned.get(kind) ? { configDir } : null;
-      const { outcome, result, observationFailed, failureState } = await input.connectModel(kind, cli, delegate).catch((error: unknown) => ({ result: null, observationFailed: false, failureState: 'unknown' as const,
+      const { outcome, result, observationFailed, failureState } = await input.connectModel(kind, cli, delegate, offer).catch((error: unknown) => ({ result: null, observationFailed: false, failureState: 'unknown' as const,
         outcome: { connected: false, title: input.kindLabel(kind), summary: '', approvalId: null,
           lines: [{ label: t('tui.provider.field.check', {}, locale), text: errorText(error), tone: 'warning' as const }] } }));
       const blocked = await delegationBlocked(input.root, scopeId, input.policy, input.options, locale);

@@ -7,7 +7,7 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { fillTemplate, span } from '#surfaces/core/terminal-render/index.js';
 import { useHumanTextSecrets } from '#surfaces/core/terminal-render-ink/index.js';
 import { PICKER_INITIAL, pickerView, type PickerNode, type PickerOutcome, type PickerResult, type PickerState, type PickerTree } from '#surfaces/core/terminal-picker/index.js';
-import { EntryWindow, LinesWindow, QuestionWindow, panelWindowLines, PickerWindow, BudgetWindow, budgetEntry, CacheWindow, cacheEntry, type BudgetPanelView, type CachePanelView, type PanelLabels, type PanelNotice, type ModelPanelChoice, type ModelPanelPort, type ModelPanelReference, type ProviderConnectOutcome, type ProviderModelOutcome, type ProviderPanelKind, type ProviderPanelLabels, type ProviderPanelView, type ProviderSecretGrantPort } from '#surfaces/core/terminal-panels/index.js';
+import { EntryWindow, LinesWindow, QuestionWindow, panelWindowLines, PickerWindow, BudgetWindow, budgetEntry, CacheWindow, cacheEntry, type BudgetPanelView, type CachePanelView, type PanelLabels, type PanelNotice, type ModelOffer, type ModelPanelChoice, type ModelPanelPort, type ModelPanelReference, type ProviderConnectOutcome, type ProviderModelOutcome, type ProviderPanelKind, type ProviderPanelLabels, type ProviderPanelView, type ProviderSecretGrantPort } from '#surfaces/core/terminal-panels/index.js';
 import type { ProviderWindowPort } from './context.js';
 import { SubscriptionWindow } from './subscription-window.js';
 import { pinSessionModel, referenceId } from './session-pin.js';
@@ -48,7 +48,7 @@ function providerEndpointTree(kind: ProviderPanelKind, labels: ProviderPanelLabe
  * `/provider` opened by the chat for one connection. `largeContext`: the conversation's size measured before the message's steps (a pin forgets it).
  * `answered`: what the person said to the window's own "use it now", so nobody asks it again.
  */
-export type ProviderPanelFocus = Readonly<{ kind: string; address?: string; largeContext: number | null; answered(use: 'used' | 'fresh' | 'kept'): void }>;
+export type ProviderPanelFocus = Readonly<{ kind: string; offer?: ModelOffer; address?: string; largeContext: number | null; answered(use: 'used' | 'fresh' | 'kept'): void }>;
 /** `forModel` (T4-B): the address is chosen for a model connection, not for storing a key. */
 type Step = { kind: 'workspace'; target: ProviderPanelKind; endpoint: string | null; workspaces: readonly Readonly<{ id: string; name: string }>[] } | Readonly<{ kind: 'list' } | { kind: 'endpoint'; target: ProviderPanelKind; forModel?: true } | { kind: 'address'; target: ProviderPanelKind; text: string; problem: string | null; forModel?: true }
   | { kind: 'preview'; target: ProviderPanelKind; text: string; base: string; check: string; forModel?: true } | { kind: 'key'; target: ProviderPanelKind; endpoint: string | null; grant?: boolean }
@@ -224,7 +224,7 @@ export function ProviderPanel({ port, labels, push, openApproval, onError, onClo
     {...(openApproval ? { openApproval: (approvalId: string) => { openApproval(approvalId); onClose(); } } : {})} />;
   if (step.kind === 'grant') return <QuestionWindow title={step.question.title} lines={step.question.lines} hints={step.question.prompt} position={labels.position}
     onAnswer={value => step.answer(value === true)} />;
-  if (step.kind === 'subscription' && port.subscription) return <SubscriptionWindow port={port.subscription} kind={step.target} labels={labels} onBack={back} existing={step.existing === true} guarded={focus !== undefined}
+  if (step.kind === 'subscription' && port.subscription) return <SubscriptionWindow port={port.subscription} offer={focus?.offer} kind={step.target} labels={labels} onBack={back} existing={step.existing === true} guarded={focus !== undefined}
     {...(focus && port.subscription.isolated ? { unsupported: async () => await port.subscription!.isolated!() ? null
       : port.subscription!.refusal(step.target.id, view.kinds.filter(kind => !kind.blocked && !kind.legacy && !port.subscription!.kinds.includes(kind.id)).map(kind => kind.label)) } : {})}
     onDone={connected} />;
@@ -360,10 +360,15 @@ export function ProviderPanel({ port, labels, push, openApproval, onError, onClo
       position={labels.position} onAnswer={answer => { if (answer === true) begin(step.target, 'connect'); else back(); }} />; }
   const wanted = checked && step.kind === 'list' ? focused.current : undefined;
   if (wanted) {
-    focused.current = undefined;
     const target = view.kinds.find(kind => kind.id === wanted.kind && !kind.blocked), typed = target?.endpointEditable && wanted.address ? port.endpoint(target.id, wanted.address) : null;
+    if (wanted.offer && (!target || target.modelBlocked || !port.subscription?.kinds.includes(target.id))) {
+      const reason = target?.modelBlocked ?? view.kinds.find(kind => kind.id === wanted.kind)?.blocked ?? t('tui.provider.unavailable', {}, port.locale);
+      return <LinesWindow title={wanted.offer.label} lines={[{ label: '', text: reason }]} hints={words.resultHints} position={labels.position} onClose={back} />;
+    }
+    focused.current = undefined;
     if (target) { connecting.current = target.id; queueMicrotask(() => { if (!mounted.current) return;
-      if (typed?.ok) setStep({ kind: 'preview', target, text: wanted.address!, base: typed.base, check: typed.check });
+      if (wanted.offer) begin(target, 'existing');
+      else if (typed?.ok) setStep({ kind: 'preview', target, text: wanted.address!, base: typed.base, check: typed.check });
       else if (port.subscription?.kinds.includes(target.id)) begin(target, 'login');
       // The sign-in window and the address list start with the person's own choice; every other connection gets one here.
       else if (target.endpointEditable) begin(target, 'connect'); else setStep({ kind: 'start', target }); }); }

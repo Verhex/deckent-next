@@ -32,6 +32,12 @@ function familyOf({ channelId, model }: Member): Family {
   return packaged.get(roleModelKey({ channelId, modelId: model.nativeId })) ?? model;
 }
 
+let subscriptions: readonly ReturnType<typeof parseProviderCatalogDocument>['providers'][number][] | undefined;
+/** Offers must never inherit a family or generation from a registered row. */
+export function packagedSubscriptions() {
+  return subscriptions ??= [codexCliSubscription, claudeCliSubscription].flatMap(seed => parseProviderCatalogDocument(seed).providers);
+}
+
 /** Explicit families compete across the selected channels. A general role list keeps each channel and family's slots. */
 export function orderCatalogFamilies<T extends Member>(rows: readonly T[], familyId?: string): T[] {
   const latest = (left: T, right: T) => {

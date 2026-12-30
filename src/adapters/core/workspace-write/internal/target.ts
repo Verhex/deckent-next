@@ -239,6 +239,84 @@ export type WorkspaceEditPlan = { readonly ok: true; readonly rel: string; reado
   /** F1 (B5): folders a write_file creates above the file (outermost first); absent when the parent exists. */ readonly folders?: readonly string[] }
   | { readonly ok: false; readonly error: string };
 
+// Keep the original terminators for comparison, counting CRLF, CR and LF as read_file does.
+function lineOffsets(text: string) {
+  const offsets = new Uint32Array(text.length + 1);
+  let count = 0;
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] !== '\n' && text[i] !== '\r') continue;
+    if (text[i] === '\r' && text[i + 1] === '\n') i++;
+    offsets[++count] = i + 1;
+  }
+  if (offsets[count] !== text.length) offsets[++count] = text.length;
+  return offsets.subarray(0, count + 1);
+}
+
+// read_file shows LF for all three endings. Only suggest a separator when it is unambiguous.
+function lineEndingHint(text: string, old: string): string {
+  if (!/[\r\n]/u.test(old)) return '';
+  const crlf = text.includes('\r\n'), cr = /\r(?!\n)/u.test(text), lf = /(?<!\r)\n/u.test(text);
+  if (Number(crlf) + Number(cr) + Number(lf) > 1) return 'Mixed line endings. Edit one line at a time.';
+  if (!crlf && !cr && !lf) return 'No line break here. Edit one line at a time.';
+  if (lf && !old.includes('\r')) return '';
+  const name = crlf ? 'CRLF' : cr ? 'CR' : 'LF', separator = crlf ? '\\r\\n' : cr ? '\\r' : '\\n';
+  return `The file uses ${name} line endings; send ${separator} between lines, or edit one line at a time.`;
+}
+
+// Model-facing protocol only. Never quote the candidate or use it to plan a write.
+function missingEditHint(before: string, old: string): string {
+  const search = () => {
+    const ending = lineEndingHint(before, old);
+    return 'old_string not found; search with read_file pattern' + (ending ? `. ${ending}` : ', copy the exact lines and try again.');
+  };
+  const wanted = lineOffsets(old), line = (i: number) => old.slice(wanted[i], wanted[i + 1]);
+  let first = 0;
+  while (first < wanted.length - 1 && !line(first).trim()) first++;
+  if (first === wanted.length - 1) return search();
+  const anchor = line(first).trim(), offsets = lineOffsets(before), count = offsets.length - 1;
+  const actual = (i: number) => before.slice(offsets[i], offsets[i + 1]);
+  let best = 0, winner = -1;
+  for (let i = 0; i < count; i++) {
+    const candidate = actual(i).trim();
+    let prefix = 0;
+    while (prefix < anchor.length && anchor[prefix] === candidate[prefix]) prefix++;
+    if (prefix > best) { best = prefix; winner = i; }
+    else if (prefix === best) winner = -1;
+  }
+  const compact = (text: string) => text.replace(/\s+/gu, '');
+  const weak = best < 8 || best * 2 < anchor.length;
+  // Early spacing changes can break even a long anchor. Require a unique whitespace-only match then.
+  if (weak) {
+    const key = compact(anchor);
+    if (key.length < 8) return search();
+    winner = -1;
+    for (let i = 0; i < count; i++) {
+      if (actual(i).length < key.length || compact(actual(i)) !== key) continue;
+      if (winner >= 0) return search();
+      winner = i;
+    }
+  }
+  if (winner < 0) return search();
+
+  const start = winner - first, end = Math.min(count, start + wanted.length - 1);
+  const block = before.slice(offsets[Math.max(0, start)], offsets[end]);
+  const whitespace = compact(block) === compact(old);
+  if (weak && !whitespace) return search();
+  let diff = start;
+  while (diff >= 0 && diff < end && actual(diff) === line(diff - start)) diff++;
+  // Prefer a later content difference over incidental indentation or line endings.
+  if (!whitespace) {
+    while (diff >= 0 && diff < end && compact(actual(diff)) === compact(line(diff - start))) diff++;
+  }
+  const mismatch = Math.max(1, Math.min(diff + 1, count));
+  const from = Math.max(1, Math.min(winner, mismatch), mismatch - 8), to = Math.min(count, end + 1, mismatch + 8);
+  const ending = lineEndingHint(block, old);
+  if (ending) return `old_string not found; near ${winner + 1}, differs at ${mismatch}. read_file lines ${from}-${to}. ${ending}`;
+  const hint = `old_string not found; the closest text starts at line ${winner + 1} and differs at line ${mismatch}`;
+  return whitespace ? `${hint} (whitespace only). Read lines ${from}-${to} with read_file and retry verbatim.`
+    : `${hint}. Read lines ${from}-${to} with read_file, copy them exactly and try again.`;
+}
+
 /**
  * The file change an edit call proposes, computed from the file as it is now: its version (the write's precondition), the new
  * content and a bounded diff for the approval card. Nothing is written here. `replace` never interprets `$` patterns.
@@ -267,7 +345,7 @@ export async function planWorkspaceEdit(scope: WriteScope, tool: string, args: R
     if (before === null) return withToolErrorClass({ ok: false as const, error: 'not-found (use write_file to create a file)' }, 'ordinary');
     if (typeof old !== 'string' || typeof replacement !== 'string' || old === '') return withToolErrorClass({ ok: false as const, error: 'invalid-arguments' }, 'ordinary');
     const parts = before.split(old);
-    if (parts.length === 1) return withToolErrorClass({ ok: false as const, error: 'old_string not found' }, 'ordinary');
+    if (parts.length === 1) return withToolErrorClass({ ok: false as const, error: missingEditHint(before, old) }, 'ordinary');
     if (parts.length > 2 && args['replace_all'] !== true) return withToolErrorClass({ ok: false as const, error: `old_string matches ${parts.length - 1} places; add surrounding lines or set replace_all` }, 'ordinary');
     after = args['replace_all'] === true ? parts.join(replacement) : before.slice(0, before.indexOf(old)) + replacement + before.slice(before.indexOf(old) + old.length);
   } else return withToolErrorClass({ ok: false as const, error: 'unknown-tool' }, 'session');

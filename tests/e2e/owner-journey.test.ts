@@ -63,6 +63,8 @@ const workerRunning = (root: string) => readdirSync('/proc').some(pid => {
 });
 /** A card answered after it is drawn: its keys count only once it listens (decision arming). */
 const card = (title: string | RegExp, keys = '\r'): Step[] => [[title, ''], [1200, keys]];
+/** The scope card once it takes keys: while it is arming its hint row reads "Just opened", and an Enter pressed then is ignored. */
+const SCOPE_READY = /make it my default.*?choose scope/su;
 
 async function fakeCli(bin: string, family: string, name: string, scenario: FakeAgentScenario) {
   const dir = await mkdtemp(join(dirname(bin), `${name}-`));
@@ -160,7 +162,7 @@ describe.skipIf(!realm)('owner journey FINAL-CHECK-2 (synthetic-person in a disp
     const t = open();
     // Rows are chosen by typing to filter: /model orders by tier (F2-14), so a row's position is not the journey's to know.
     await walk('j1-set', t, [[/Ready/, '/model'], [1500, '\r'], ['Claude Sonnet 5.5 (Claude subscription', ''], [800, 'sonnet'], [1000, '\r'], ['Use as Brain model (this project)', ''],
-      [800, '\r'], ['make it my default', ''], [800, '\r'], [3000, '/model'], [1500, '\r'], ['Claude Opus 5.5 (Claude subscription', ''], [800, 'opus'], [1000, '\r'],
+      [800, '\r'], [SCOPE_READY, ''], [800, '\r'], [3000, '/model'], [1500, '\r'], ['Claude Opus 5.5 (Claude subscription', ''], [800, 'opus'], [1000, '\r'],
       ['Use as Brain model (this project)', ''], [800, DOWN.repeat(2)], [600, '\r'], ['Planning choice saved:', ''], [1500, '/exit\r']]);
     await t.closed;
     // "This session, and make it my default" is offered first; "Use as Brain model (your default)" reaches the host port and closes (F2-1).
@@ -269,9 +271,9 @@ describe.skipIf(!realm)('owner journey FINAL-CHECK-2 (synthetic-person in a disp
     // (/provider starts on the connected provider, here Codex, so Claude is not the row the cursor starts on).
     const gChat = await walk('j5-chat', t, [[1500, '/provider'], [1500, '\r'], ['Sign in with Claude ›', ''], [1000, 'claude'], [1000, '\r'], ['Connect (no key', ''], [1500, DOWN], [800, '\r'],
       ['Connected: Sign in with Claude', ''], [1500, '\r'], [1500, ESC], [2000, '/model'], [1500, '\r'], ['Sign in with ChatGPT (Codex CLI) ›', ''], [1000, 'codex'], [1000, '\r'],
-      ['GPT-6-Sol', ''], [1000, '6-sol'], [1500, '\r'], ['Use as Brain model (this project)', ''], [800, '\r'], ['make it my default', ''], [800, '\r'], [2500, 'JOURNEY-G-CODEX hello'], [600, '\r'],
+      ['GPT-6-Sol', ''], [1000, '6-sol'], [1500, '\r'], ['Use as Brain model (this project)', ''], [800, '\r'], [SCOPE_READY, ''], [800, '\r'], [2500, 'JOURNEY-G-CODEX hello'], [600, '\r'],
       ['answered g-codex.', ''], [2000, '/model'], [1500, '\r'], ['Sign in with ChatGPT (Codex CLI) ›', ''], [1000, 'claude'], [1000, '\r'], ['Claude Sonnet 5.5', ''], [1000, 'sonnet'], [1500, '\r'],
-      ['Use as Brain model (this project)', ''], [800, '\r'], ['make it my default', ''], [800, '\r'], [2500, 'JOURNEY-G-CLAUDE hello'], [600, '\r'], ['answered g-claude.', ''],
+      ['Use as Brain model (this project)', ''], [800, '\r'], [SCOPE_READY, ''], [800, '\r'], [2500, 'JOURNEY-G-CLAUDE hello'], [600, '\r'], ['answered g-claude.', ''],
       [1500, '/exit\r']]).then(() => null, (error: Error) => error.message.slice(0, 2000));
     await t.close();
     // Soft, so the attached project H below is still walked when G is red.
@@ -294,7 +296,7 @@ describe.skipIf(!realm)('owner journey FINAL-CHECK-2 (synthetic-person in a disp
     await walk('j5-attach-chat', a, [[1500, 'JOURNEY-H-CLAUDE hello'], [600, '\r'], ['answered h-claude.', ''], [2000, '/provider'], [1500, '\r'], ['Sign in with ChatGPT', ''], [1000, 'chatgpt'],
       [1000, '\r'], ['Connect (no key', ''], [1500, DOWN], [800, '\r'], [/Connected: Sign in with ChatGPT/u, ''], [1500, '\r'], [1500, ESC], [2000, '/model'], [1500, '\r'],
       ['Sign in with ChatGPT (Codex CLI) ›', ''], [1000, 'codex'], [1000, '\r'], ['GPT-6-Sol', ''], [1000, '6-sol'], [1500, '\r'], ['Use as Brain model (this project)', ''], [800, '\r'],
-      ['make it my default', ''], [800, '\r'], [2500, 'JOURNEY-H-CODEX hello'], [600, '\r'], ['answered h-codex.', ''], [1500, '/exit\r']]);
+      [SCOPE_READY, ''], [800, '\r'], [2500, 'JOURNEY-H-CODEX hello'], [600, '\r'], ['answered h-codex.', ''], [1500, '/exit\r']]);
     await a.closed;
     expect(a.flat(aFrom)).not.toMatch(denied);
   }, 480_000);
