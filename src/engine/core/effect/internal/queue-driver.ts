@@ -1,5 +1,5 @@
 import { QUEUE_AHEAD_REMOVED, QUEUE_BASE_MOVED, TargetQueueError, queueTerminal, type TargetQueueRecord, type CandidateBinding, type CandidateEvidence } from '#domain/index.js';
-import type { TargetQueueApplication, TargetQueueBounds } from './target-queue.js';
+import { queueDeadline, type OrderWindow, type TargetQueueApplication, type TargetQueueBounds } from './target-queue.js';
 import { reasonOf } from './batch-execution.js';
 export interface TargetQueuePreparation {
   /** Trusted producer checks source, accepted Task and live target, then prepares on the preceding verified candidate. */
@@ -19,15 +19,16 @@ export class TargetQueueDriver {
     /** Reads the target once more, only after a preparation met a conflict. */ private readonly moved: () => Promise<boolean> = async () => false) {}
   /** The first shadow failure of this turn (diagnosis only; the queue already moved on). */
   shadowFailure: unknown = null;
-  async advance(input: readonly TargetQueueRecord[], single = false): Promise<void> {
+  async advance(input: readonly TargetQueueRecord[], order?: OrderWindow): Promise<void> {
+    const single = !!order;
     const first = input[0]; if (!first) return;
     let records = single ? [first] : input;
     if (first.state === 'queued' && first.request.operation === 'rollback') return;
     if (first.state === 'queued') {
-      if (this.now() >= first.request.deadline) { this.app.transition(first, { state: 'expired' }); return; }
+      if (this.now() >= queueDeadline(first, order)) { this.app.transition(first, { state: 'expired' }); return; }
       if (this.now() < first.request.submittedAt + this.bounds.batchWindowMs) return;
       // A check that fails must not remove unrelated orders behind this one.
-      records = single ? [this.app.claim(first, this.owner, this.now())] : this.app.reserve(first, this.owner, this.now());
+      records = single ? [this.app.claim(first, this.owner, this.now(), order)] : this.app.reserve(first, this.owner, this.now());
     }
     if (records[0]?.ownerInstance !== this.owner) throw new TargetQueueError('QUEUE_RECOVERY_REQUIRED');
     let previous: TargetQueueRecord | null = null, standing = this.version;
@@ -36,7 +37,8 @@ export class TargetQueueDriver {
       if (waited) record = this.app.current(record); // a yes may have ended it since the turn read the queue
       if (record.epoch !== records[0]!.epoch || record.ownerInstance !== this.owner || queueTerminal(record.state)) break;
       if (record.state === 'reconciling' || record.state === 'publishing' || record.state === 'adopting') return;
-      if (this.now() >= record.request.deadline) {
+      // The seal bounds the entire wait. The ticket's own clock starts with its durable verification, also after restart.
+      if (this.now() >= queueDeadline(record, order)) {
         this.parkSuffix(records, record.ordinal, 'QUEUE_DEADLINE_PASSED'); return;
       }
       // The same comparison a yes is checked with: a ticket prepared on another version can only be refused, and until it leaves nothing behind it moves.

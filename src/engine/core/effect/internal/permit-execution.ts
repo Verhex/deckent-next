@@ -5,15 +5,15 @@ import { queueExecuteSchema, queueExecutionSchema, queueQuerySchema, type QueueQ
 import { TargetBatchExecutor, type TargetBatchEffects, type TargetBatchExecution } from './batch-execution.js';
 import type { BatchTerminalWitness } from './batch-confirmation.js';
 import type { AskPart, CarriedRefusals, DeliveryAskAnswer, DeliveryAskCommand, DeliveryDecline, PartQueue, WaitingDelivery } from './delivery-ask.js';
-import type { TargetQueueApplication, TargetQueueBounds, TargetQueueStore } from './target-queue.js';
+import type { OrderWindow, TargetQueueApplication, TargetQueueBounds, TargetQueueStore } from './target-queue.js';
 /** The answer of a job permit for one ticket (owner 373): `decide` seals it before any effect, `assert` checks every condition again. Both refuse by throwing.
  * `asked` records, for good, that the person was asked about the ticket's part (nothing for a job without a permit); `ask` does it for a part before its card.
  * `declined` records the person's no on a ticket's card; `carried` names the refused parts whose change the ticket's part carries.
  * `carries`: the ticket's job has a permit. `setAside`: its person set this part aside or said no to it after the ticket was made. `cardRows`: the tickets one card may name. */
 export interface QueuePermit {
-  ordered?(record: TargetQueueRecord, principal: VerifiedPrincipal): { orderDigest: string } | null;
+  ordered?(record: TargetQueueRecord, principal: VerifiedPrincipal): Pick<OrderWindow, 'commandId' | 'expiresAt'> | null;
   checkOrder?(identity: TargetQueueRecord['request']['identity'], principal: VerifiedPrincipal, target: string, revision: string, paths: readonly string[]): Promise<unknown>;
-  sentence?(record: TargetQueueRecord, principal: VerifiedPrincipal, action: 'assert' | 'consume' | { orderDigest: string; wordsDigest: string; ttlMs: number }): Promise<void>;
+  sentence?(record: TargetQueueRecord, principal: VerifiedPrincipal, action: 'assert' | 'consume' | { orderDigest: string; wordsDigest: string; expiresAt: number }): Promise<void>;
   carries(record: TargetQueueRecord): Promise<boolean>; setAside(record: TargetQueueRecord): boolean; cardRows(rows: readonly TargetQueueRecord[]): Promise<readonly TargetQueueRecord[]>; readonly ask: AskPart; /** The deliveries that stand still until this person answers; it writes nothing. */ waiting(scopeId: string, principal: VerifiedPrincipal, from: Readonly<{ pending: readonly TargetQueueRecord[]; runs: readonly Readonly<{ scopeId: string; runId: string; grantedBy: Readonly<{ id: string; issuer: string; subject: string }> }>[] }>): Promise<readonly WaitingDelivery[]>; asked(record: TargetQueueRecord, principal: VerifiedPrincipal, policyRevision: string): Promise<void>;
   declined(record: TargetQueueRecord, principal: VerifiedPrincipal, policyRevision: string): Promise<void>; carried(record: TargetQueueRecord): Promise<CarriedRefusals | null>;
   assert(record: TargetQueueRecord, principal: VerifiedPrincipal): Promise<unknown>; decide(record: TargetQueueRecord, principal: VerifiedPrincipal, policyRevision: string): Promise<void> }
@@ -108,10 +108,11 @@ export async function dropRepeated(c: DropContext, records: readonly TargetQueue
 export async function deliverUnderPermit(permit: Pick<QueuePermit, 'assert' | 'decide' | 'sentence'> | undefined, input: Readonly<{ scopeId: string; commandId: string; pending: readonly TargetQueueRecord[];
   context: Readonly<{ app: TargetQueueApplication; queue: TargetQueueStore; bounds: TargetQueueBounds; principal: VerifiedPrincipal; document: Readonly<{ revision: string }>;
     config: Readonly<{ targetQueue: Readonly<{ ttlMs: number }> }> }>;
-  effects(consent: () => Promise<void>): Promise<TargetBatchEffects>; /** The decision is sealed and the delivery starts. */ begin?(): void } & ({ witness: BatchTerminalWitness; live(): Promise<BatchTerminalWitness | null> } | { readonly sealedOrder: true })>): Promise<TargetBatchExecution> {
+  effects(consent: () => Promise<void>): Promise<TargetBatchEffects>; /** The decision is sealed and the delivery starts. */ begin?(): void } & ({ witness: BatchTerminalWitness; live(): Promise<BatchTerminalWitness | null> } | { readonly sealedOrder: Pick<OrderWindow, 'commandId' | 'expiresAt'> })>): Promise<TargetBatchExecution> {
   if (!permit) throw ErrorRegistry.createError('WORK_PERMIT_HOLD', { params: { reason: 'off' } });
   const { context: c, scopeId, commandId } = input, now = Date.now();
-  const batch = prepareTargetBatch(input.pending, 'publish', { ...c.bounds, batchSize: 1 }, now, now + c.config.targetQueue.ttlMs), item = batch.items[0]!, record = c.queue.load(scopeId, commandId);
+  const order = 'sealedOrder' in input ? { ...input.sealedOrder, ttlMs: c.config.targetQueue.ttlMs } : undefined;
+  const batch = prepareTargetBatch(input.pending, 'publish', { ...c.bounds, batchSize: 1 }, now, now + c.config.targetQueue.ttlMs, order), item = batch.items[0]!, record = c.queue.load(scopeId, commandId);
   if (item.commandId !== commandId || item.scopeId !== scopeId || record?.revision !== item.revision) throw new TargetQueueError('QUEUE_CONFLICT');
   const sentence = (action: 'assert' | 'consume') => {
     if (!permit.sentence) throw new TargetQueueError('QUEUE_AUTHORITY_REQUIRED');
@@ -126,7 +127,7 @@ export async function deliverUnderPermit(permit: Pick<QueuePermit, 'assert' | 'd
   const effects = await input.effects(consent);
   if ('sealedOrder' in input) await sentence('consume'); else await permit.decide(record, c.principal, c.document.revision);
   input.begin?.();
-  return new TargetBatchExecutor(c.app, c.queue, effects, { assert: consent }, Date.now).execute(batch, { ...batch, operation: 'adopt' });
+  return new TargetBatchExecutor(c.app, c.queue, effects, { assert: consent, ...(order ? { order } : {}) }, Date.now).execute(batch, { ...batch, operation: 'adopt' });
 }
 /** The terminal's request for one waiting ticket. It carries no consent; the service decides or refuses. */
 export function permitDeliveryClient(call: (operation: 'executeTargetQueue', input: unknown) => Promise<unknown>, interactive: () => Promise<void>) {

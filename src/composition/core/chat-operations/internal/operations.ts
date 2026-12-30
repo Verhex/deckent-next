@@ -1,4 +1,4 @@
-import { terminalDeliveryOrder, addressRefusal, addressTyped, agentToolResult, atLeast, DECKENT_OPERATION_LIMITS as BOUNDS, DECKENT_STEP_LIMIT, DECKENT_TOOL_NAME, DeckentOperationAccess, deckentResultText, deckentRow, deckentTurnToolSpec, isDeckentOperation, isDeckentStep, namesStep, needsOutcomeDecision, planDeckentStep, resolveModelStep, type DeckentStepId, planDeckentCall, waitingApproval,
+import { deliveryOrderHint, terminalDeliveryOrder, addressRefusal, addressTyped, agentToolResult, atLeast, DECKENT_OPERATION_LIMITS as BOUNDS, DECKENT_STEP_LIMIT, DECKENT_TOOL_NAME, DeckentOperationAccess, deckentResultText, deckentRow, deckentTurnToolSpec, isDeckentOperation, isDeckentStep, namesStep, needsOutcomeDecision, planDeckentStep, resolveModelStep, type DeckentStepId, planDeckentCall, waitingApproval,
   type DeckentOperationId, type DeckentOperationInput, type DeckentOperationResult, type DeckentJobRow, type RunView } from '#engine/index.js';
 import { localIntegrityKeyAbsent, openReadOnlyApprovalStore, PROVIDER_CONNECT_LISTED, withMcpPrincipal } from '#adapters/index.js';
 import { PERSON_STEP_MODELS, type PersonStep } from '#domain/index.js';
@@ -78,7 +78,11 @@ export const bindChatOperations = (checkInstallation?: InstallationCheck): Creat
       switch (result) {
         case 'unreadable': return t('terminal.deliveryOrder.unreadable', { jobs }, language);
         case 'unconfigured': return t('terminal.deliveryOrder.unconfigured', { jobs }, language);
-        case 'queued': return null;
+        case 'queued': return t('terminal.deliveryOrder.summary', { count: outcomes.filter(row => row.includes('queued')).length }, language);
+        case 'checking': return t('terminal.deliveryOrder.checking', { jobs }, language);
+        case 'pending': return t('terminal.deliveryOrder.pending', { jobs }, language);
+        case 'ready': return t('terminal.deliveryOrder.ready', { jobs }, language);
+        case 'work-class': return t('terminal.deliveryOrder.workClass', { jobs }, language);
         case 'parts': return t('terminal.deliveryOrder.parts', { jobs }, language);
         case 'delivered': return t('terminal.deliveryOrder.delivered', { jobs }, language);
         case 'waiting': return t('terminal.deliveryOrder.waiting', { jobs }, language);
@@ -88,9 +92,9 @@ export const bindChatOperations = (checkInstallation?: InstallationCheck): Creat
         case 'unknown': return t('terminal.deliveryOrder.unknown', { jobs }, language);
       }
     });
-    const count = outcomes.filter(row => row.includes('queued')).length;
-    const waitingCount = outcomes.filter(row => row.some(state => state && !['delivered', 'parts', 'queued'].includes(state))).length;
-    return [t('terminal.deliveryOrder.summary', { count, waiting: waitingCount }, language), ...lines].filter(Boolean).join(' ');
+    const count = outcomes.filter(row => row.some(state => state === 'checking' || state === 'pending' || state === 'ready')).length;
+    if (count) lines.unshift(t('terminal.deliveryOrder.active', { count }, language));
+    return lines.filter(Boolean).join(' ') || t('terminal.deliveryOrder.none', {}, language);
   }
   let pending: { callId: string; operation: Card['operation']; ref: string | undefined; targets: readonly Target[] } | undefined;
 
@@ -301,7 +305,16 @@ export const bindChatOperations = (checkInstallation?: InstallationCheck): Creat
         if (!complete || cardFailure || signal.aborted) return t('terminal.deliveryOrder.stopped', {}, language);
         return finishDelivery(signal).catch(() => t('terminal.deliveryOrder.unknown', { jobs: t('terminal.deliveryOrder.group', {}, language) }, language));
       }
-      if (cardFailure || !pending || !steps) return cardFailure;
+      let hint: string | undefined;
+      if (steps?.cardWindows?.deliveries) {
+        if (order) hint = !steps.deliver ? t('terminal.deliveryOrder.witness', {}, language)
+          : !complete ? t('terminal.deliveryOrder.stopped', {}, language) : t('terminal.deliveryOrder.notRequested', {}, language);
+        else {
+          const reason = deliveryOrderHint(steps.words);
+          if (reason) hint = reason === 'keyboard' ? t('terminal.deliveryOrder.keyboard', {}, language) : t('terminal.deliveryOrder.phrase', {}, language);
+        }
+      }
+      if (cardFailure || !pending || !steps) return hint ?? cardFailure;
       if (!complete) return t('terminal.step.cardIncomplete', {}, language);
       const { operation, callId, ref, targets } = pending; pending = undefined;
       try {
@@ -313,7 +326,7 @@ export const bindChatOperations = (checkInstallation?: InstallationCheck): Creat
         const missing = new Set(current.unavailable);
         for (const old of targets) if (!current.targets.some(row => row.id === old.id)) missing.add(old.id);
         if (!signal.aborted) steps.request(callId, true, { operation, scopeId, targets: current.targets, ...(missing.size ? { unavailable: missing.size } : {}) });
-        return added ? t('terminal.step.cardChanged', {}, language) : undefined;
+        return added ? t('terminal.step.cardChanged', {}, language) : hint;
       } catch { return t('terminal.step.cardUnverified', {}, language); }
     },
     async offered() {

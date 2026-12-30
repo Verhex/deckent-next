@@ -16,7 +16,7 @@ type Withdrawal = Extract<AuditEvent['subject'], { kind: 'work-permit-withdrawn'
 type Refusal = Extract<AuditEvent['subject'], { kind: 'work-permit-refused' }>;
 type Decision = Extract<AuditEvent['subject'], { kind: 'work-permit-decision' }>;
 /** Read again at every check, never cached: the classes the setting covers (none = off), the target's registration and protection, and the policy as they are now. */
-export type WorkPermitConditions = Readonly<{ verificationConfigured?: boolean; validityMs?: number; workClasses: readonly string[]; /** Places this installation added to the shipped always-ask list. */ alwaysAskPaths: readonly string[];
+export type WorkPermitConditions = Readonly<{ verificationConfigured?: boolean; validityMs?: number | undefined; workClasses: readonly string[]; /** Places this installation added to the shipped always-ask list. */ alwaysAskPaths: readonly string[];
   registry?: WorkClassRegistry | undefined; /** Null = no part may be delivered. */ limits: WorkPermitLimits | null; targetAllowed(ref: string): boolean; policy: Policy; /** The installation's permit epoch; null = none can be read, so no permit works. */ permitEpoch: string | null }>;
 export interface WorkPermitPorts {
   readonly noticeLimit?: number;
@@ -39,10 +39,10 @@ type PartAnswer = Readonly<{ state: 'asked'; reason: WorkPermitHoldReason | null
 /** The same shape the delivery protocol carries (`carriedRefusalsSchema`). */
 type CarriedRefusals = 'unknown' | readonly Readonly<{ taskId: string; how: 'declined' | 'set-aside' }>[];
 /** One delivery that stands still until its person answers. `commandId` null: the part is ready and the service makes no ticket for it, and `reason` says why. */
-type WaitingPart = Ahead & Readonly<{ commandId: string | null; reason: WorkPermitHoldReason | 'order-done' | 'order-failed' | 'order-held' | null }>;
+type WaitingPart = Ahead & Readonly<{ commandId: string | null; reason: WorkPermitHoldReason | 'order-done' | 'order-failed' | 'order-timeout' | 'order-expired' | 'order-held' | null }>;
 type Person = Readonly<{ id: string; issuer: string; subject: string }>;
 const sentenceKey = (id: string, used = false) => sha256(encodeCommandProjection('delivery-sentence:1', { id, used }));
-const holdSentence = (reason: WorkPermitHoldReason): never => { throw ErrorRegistry.createError('WORK_PERMIT_HOLD', { params: { reason } }); };
+const holdSentence = (reason: WorkPermitHoldReason | 'work-class'): never => { throw ErrorRegistry.createError('WORK_PERMIT_HOLD', { params: { reason } }); };
 const samePerson = (a: Person, b: Person) => a.id === b.id && a.issuer === b.issuer && a.subject === b.subject;
 /** With these the service makes no ticket for the job, and nothing but its person's answer changes that. */
 const NO_TICKET: readonly WorkPermitHoldReason[] = ['limit', 'withdrawn', 'ask-each', 'expired', 'restored'], /** These pass by themselves, or nothing is known. */ PASSING: readonly WorkPermitHoldReason[] = ['job-stopped', 'unreadable'];
@@ -260,9 +260,13 @@ export class WorkPermitApplication {
       const s = event.subject;
       if (s.kind !== 'delivery-sentence' || s.personId !== principal.id || event.principal.subject !== principal.subject || event.principal.issuer !== principal.issuer
         || !await this.ports.visible({ scopeId, runId: s.runId }, principal)) continue;
-      const ticket = this.ports.tickets(scopeId, s.runId).find(row => row.request.commandId === s.commandId);
-      if (ticket && queueTerminal(ticket.state)) found.push({ scopeId, runId: s.runId, taskId: s.taskId, commandId: s.commandId,
-        reason: adopted(ticket) ? 'order-done' : ticket.outcome === 'verification-failed' ? 'order-failed' : 'order-held' });
+      const rows = this.ports.tickets(scopeId, s.runId), ticket = rows.find(row => row.request.commandId === s.commandId);
+      if (!ticket || !queueTerminal(ticket.state) || rows.some(row => row.request.identity.taskId === s.taskId
+        && row.key === ticket.key && row.ordinal > ticket.ordinal)) continue;
+      found.push({ scopeId, runId: s.runId, taskId: s.taskId, commandId: s.commandId,
+        reason: adopted(ticket) ? 'order-done' : ticket.outcome === 'verification-failed' ? 'order-failed'
+          : ticket.reason === 'QUEUE_VERIFICATION_TIMED_OUT' ? 'order-timeout'
+          : ticket.state === 'expired' || ticket.reason === 'QUEUE_DEADLINE_PASSED' ? 'order-expired' : 'order-held' });
     } catch { continue; }
     return found;
   }
@@ -306,7 +310,8 @@ export class WorkPermitApplication {
     if (run.execution.verificationFor || !attempt || !sameAttemptIdentity(identity, attempt) || !part || part.phase !== 'accepted' && part.decision?.reason !== 'worker-check-unknown') return holdSentence('task');
     if (!now.targetAllowed(target) || now.policy.revision !== policyRevision) return holdSentence('policy');
     if (this.partRefused(identity) !== null || partDismissal(audit, identity) !== null) return holdSentence('refused');
-    if (sensitivePaths(paths, now.alwaysAskPaths).length || !neededClasses(task, now.registry)?.every(id => DELIVERY_RISK_DATA.smallWorkClasses.includes(id) || id === 'feature')) return holdSentence('sensitive');
+    if (sensitivePaths(paths, now.alwaysAskPaths).length) return holdSentence('sensitive');
+    if (!neededClasses(task, now.registry)?.every(id => DELIVERY_RISK_DATA.smallWorkClasses.includes(id) || id === 'feature')) return holdSentence('work-class');
     if ((part.acceptedCause || part.decision) && !now.verificationConfigured) throw ErrorRegistry.createError('ADOPTION_VERIFICATION_NOT_CONFIGURED');
     return { run, part, now };
   }
@@ -323,7 +328,7 @@ export class WorkPermitApplication {
         || used.candidateDigest !== record.candidate?.candidateDigest || used.evidenceReceipt !== record.verification?.evidenceReceipt)) return null;
     return seal;
   }
-  async sentence(record: TargetQueueRecord, principal: VerifiedPrincipal, action: 'consume' | 'assert' | { orderDigest: string; wordsDigest: string; ttlMs: number }) {
+  async sentence(record: TargetQueueRecord, principal: VerifiedPrincipal, action: 'consume' | 'assert' | { orderDigest: string; wordsDigest: string; expiresAt: number }) {
     const { identity, commandId, outputDigest, target, operation, policyRevision } = record.request, { scopeId, runId, taskId, attemptId } = identity;
     const { audit } = this.ports, granting = typeof action === 'object';
     if (operation === 'rollback' || target.target.kind !== 'git-ref' || !samePerson(queueApprover(record.request), principal)) return holdSentence('target');
@@ -352,7 +357,7 @@ export class WorkPermitApplication {
     if (action === 'assert') return;
     const subject = granting ? { kind: 'delivery-sentence', orderDigest: action.orderDigest, wordsDigest: action.wordsDigest, runId, taskId, attemptId,
       commandId, outputDigest, personId: principal.id, requestDigest: sha256(encodeCommandProjection('queue-request:1', record.request)), targetKey: record.key,
-      expiresAt: Math.min(record.request.deadline, atMs + Math.min(now.validityMs ?? action.ttlMs, action.ttlMs)) } as const
+      expiresAt: Math.min(action.expiresAt, record.state === 'queued' ? Infinity : record.request.deadline, atMs + (now.validityMs ?? Infinity)) } as const
       : { kind: 'delivery-sentence-used', commandId, orderDigest: prior!.orderDigest, revision: record.revision, candidateDigest: record.candidate!.candidateDigest, evidenceReceipt: record.verification!.evidenceReceipt } as const;
     audit.record({ schemaVersion: auditEventVersion(subject), eventId: sentenceKey(commandId, !granting), scopeId,
       principal: { issuer: principal.issuer, subject: principal.subject }, policyRevision, atMs, subject });

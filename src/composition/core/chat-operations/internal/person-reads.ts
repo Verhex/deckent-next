@@ -55,7 +55,12 @@ export function personJobReads(input: Readonly<{ projectRoot: string; scopeId: s
     async deliveries(ids: readonly string[]): Promise<ReadonlyMap<string, { readonly title: string; readonly revision: number; readonly delivery: JobDelivery | null }>> {
       const jobs = ids.filter(visible), runs = jobs.length ? await asPerson(() => readConfiguredDeliveryRuns(projectRoot, scopeId, jobs, options)).catch(() => []) : [];
       return new Map(runs.map(run => {
-        const briefs = run.tasks.flatMap(task => task.resultBrief ?? []), queue = run.targetQueue?.records ?? [], tickets = queue.filter(ticket => ticket.state !== 'settled' && ticket.state !== 'cancelled');
+        const briefs = run.tasks.flatMap(task => task.resultBrief ?? []), queue = run.targetQueue?.records ?? [];
+        // The view is chronological. A retry replaces the stopped ticket for this attempt on this target.
+        const tickets = queue.filter((ticket, index) => ticket.state !== 'settled' && ticket.state !== 'cancelled'
+          && !((ticket.state === 'expired' || ticket.state === 'parked') && queue.some((later, i) => i > index
+            && later.identity.attemptId === ticket.identity.attemptId && later.operation === ticket.operation
+            && later.target.kind === ticket.target.kind && later.target.id === ticket.target.id)));
         const told = (attemptId: string) => access.output(attemptId) !== 'closed' && access.personSeesOutput(attemptId);
         // Every task of one read has a brief: none = refused to the person, or the job moved on before its results were read. The queue is a read of its own, so each ticket is judged by its own attempt.
         const checked = run.tasks.every(({ phase, resultBrief: brief }) => brief && (brief.attemptId ? told(brief.attemptId) : phase !== 'accepted' && !brief.deliveryOutlook && !brief.runDelivery))

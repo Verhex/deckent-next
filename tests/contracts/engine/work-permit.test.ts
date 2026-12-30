@@ -80,8 +80,8 @@ async function delivery(options: Parameters<typeof job>[0] & { summary?: 'large'
   const done = (run: RunSnapshot) => ({ ...run, progress: run.graph.tasks.map(row => ({ taskId: row.id, phase: 'accepted', unresolvedEffects: false, eligibility: { kind: 'immediate' } })),
     bindings: run.graph.tasks.map(row => ({ identity: { scopeId: 's', runId: run.identity.runId, taskId: row.id, attemptId: `${run.identity.runId}-${row.id}`, generation: 1, layoutRevision: 'l' }, observedKind: 'exited' })) }) as unknown as RunSnapshot;
   const runs = new Map([['r', done(j.started.run)]]);
-  const state = { now: 100, configured: true, principal: person as VerifiedPrincipal, terminal: 'tty', mcp: false, size: options.summary, proven: true, failAudit: false, on: true, epoch: EPOCH as string | null, feature: options.feature === true, allowed: true, rules: [] as unknown[], bytes: 40, ask: options.ask ?? [] as readonly string[], paths: null as readonly string[] | null, outOfScope: [] as readonly string[], unverified: false, tickets: (rows: readonly TargetQueueRecord[]) => rows, restrictions: [] as unknown[], registry: undefined as WorkPermitConditions['registry'], limits: { maxFiles: 10, maxLines: 300, maxBytes: 65_536 }, loaded: null as ApprovalRecord | null };
-  const conditions = async (): Promise<WorkPermitConditions> => ({ verificationConfigured: state.configured, workClasses: !state.on ? [] : state.feature ? ['small', 'feature'] : ['small'], alwaysAskPaths: state.ask, registry: state.registry, limits: state.limits, permitEpoch: state.epoch, targetAllowed: value => state.allowed && value === ref, policy: { schemaVersion: 1, revision: 'p1', grants: state.rules, restrictions: state.restrictions } as never });
+  const state = { now: 100, worker: null as 'failed' | 'not-run' | null, policy: 'p1', configured: true, principal: person as VerifiedPrincipal, terminal: 'tty', mcp: false, size: options.summary, proven: true, failAudit: false, on: true, epoch: EPOCH as string | null, feature: options.feature === true, allowed: true, rules: [] as unknown[], bytes: 40, ask: options.ask ?? [] as readonly string[], paths: null as readonly string[] | null, outOfScope: [] as readonly string[], unverified: false, tickets: (rows: readonly TargetQueueRecord[]) => rows, restrictions: [] as unknown[], registry: undefined as WorkPermitConditions['registry'], limits: { maxFiles: 10, maxLines: 300, maxBytes: 65_536 }, loaded: null as ApprovalRecord | null };
+  const conditions = async (): Promise<WorkPermitConditions> => ({ verificationConfigured: state.configured, workClasses: !state.on ? [] : state.feature ? ['small', 'feature'] : ['small'], alwaysAskPaths: state.ask, registry: state.registry, limits: state.limits, permitEpoch: state.epoch, targetAllowed: value => state.allowed && value === ref, policy: { schemaVersion: 1, revision: state.policy, grants: state.rules, restrictions: state.restrictions } as never });
   const audit = { load: (scope: string, id: string) => j.audit.load(scope, id), listKind: j.audit.listKind.bind(j.audit), listRecentKind: j.audit.listRecentKind.bind(j.audit), record: (event: Parameters<typeof j.audit.record>[0]) => { if (state.failAudit) throw new Error('disk full'); return j.audit.record(event); } } as typeof j.audit;
   const permit = new WorkPermitApplication({ visible: async () => true, requeueMax: options.requeueMax ?? 0, integrity: j.integrity, audit, now: () => state.now, conditions, loadRun: async (_scope, runId) => runs.get(runId) ?? null,
     tickets: (scopeId: string, runId: string) => state.tickets(queue.forRun(scopeId, runId, 16)),
@@ -89,7 +89,7 @@ async function delivery(options: Parameters<typeof job>[0] & { summary?: 'large'
     async summarize(record) {
       if (state.size === 'throws') throw new Error('unreadable'); if (state.size === 'null') return null;
       const run = runs.get(record.request.identity.runId)!, taskId = record.request.identity.taskId, accepted = { ...run, graph: { ...run.graph, tasks: run.graph.tasks.map(row => ({ ...row, acceptanceCriteria: ['exit'] })) } } as RunSnapshot;
-      return { startsProven: state.proven, changedPaths: state.paths ?? [`src/${taskId}/x.ts`], changedBytes: state.bytes, summary: projectDeliverySummary({ operation: 'deliver', identity: record.request.identity, run: accepted, target: { id: ref, protected: false }, report: null,
+      return { startsProven: state.proven, changedPaths: state.paths ?? [`src/${taskId}/x.ts`], changedBytes: state.bytes, summary: projectDeliverySummary({ operation: 'deliver', identity: record.request.identity, run: accepted, target: { id: ref, protected: false }, report: state.worker ? { status: 'reported', report: { checks: [{ outcome: state.worker }] } } as never : null,
         model: { provider: 'native-a', evidenceCapability: 'session-events', requested: { channelId: 'c', modelId: 'm', auxiliaryModelIds: [] }, init: 'm', usage: ['m'], verdict: 'start-name-matched', unexpected: [], evidence: 'sealed' } as never,
         verification: state.unverified ? null : { runId: 'verify', run: { ...accepted, identity: { ...accepted.identity, runId: 'verify' } } as RunSnapshot },
         change: { adapter: 'workspace-patch', paths: [`src/${taskId}/x.ts`], added: state.size === 'large' ? 5000 : 3, removed: 1, scope: state.outOfScope.length ? 'out-of-scope' : 'in-scope', outOfScope: state.outOfScope } }) };
@@ -791,11 +791,11 @@ describe('owner 373: one yes covers the delivery of a job\'s small parts', () =>
 describe('one delivery sentence at the witnessed queue', () => {
   const peer = { pid: 42, uid: 1000 };
   it('accepts only the entire direct order, with any identifier supplied by the person', () => {
-    for (const words of ['işleri teslim al', 'hepsini teslim et', 'hazır işleri teslim al', 'deliver the finished jobs', 'biten işleri teslim al',
+    for (const words of ['işleri teslim al', 'tüm işleri teslim al', 'bitenleri teslim al', 'lütfen işleri teslim al', 'isleri teslim al lütfen.  ', 'Lütfen, tüm işleri teslim al.', 'hepsini teslim et', 'hazır işleri teslim al', 'deliver the finished jobs', 'biten işleri teslim al',
       'hepsini teslim al', 'teslimleri yap', 'teslimi sen yap', 'teslim et hepsini', 'deliver them all', 'handle the delivery', 'deliver all the jobs', 'make the deliveries', 'deliver all of them', 'you handle the delivery', 'take delivery of the finished jobs']) expect(deliveryOrder(words)).toEqual({ run: null });
     expect(deliveryOrder("aabdd22a'yı teslim et")).toEqual({ run: 'aabdd22a' });
     for (const words of ['aabdd22a işini teslim al', 'deliver job aabdd22a']) expect(deliveryOrder(words)).toEqual({ run: 'aabdd22a' });
-    for (const words of ['işleri teslim al?', 'işleri teslim alma', '“işleri teslim al”', 'işleri teslim al\nno', 'evet', 'deliver it', 'do not deliver the finished jobs']) expect(deliveryOrder(words)).toBeNull();
+    for (const words of ['işleri teslim al ama c hariç', 'lütfen işleri teslim alma', 'işleri teslim al?', 'işleri teslim alma', '“işleri teslim al”', 'işleri teslim al\nno', 'evet', 'deliver it', 'do not deliver the finished jobs']) expect(deliveryOrder(words)).toBeNull();
   });
   it('queues accepted attempts, resumes verification after restart and moves only passed patches on Git', async () => {
     const repo = repository(), before = repo.checkout(), f = await delivery({ git: repo, on: false, ask: ['src/e/**'] });
@@ -814,6 +814,10 @@ describe('one delivery sentence at the witnessed queue', () => {
     expect(f.ticket('d', 'd').outcome).toBe('verification-failed');
     const results = await f.permit.waiting('s', person, { pending: [], runs: [] });
     expect(results.map(row => row.reason)).toEqual(['order-failed', 'order-done', 'order-done', 'order-done']);
+    const failed = f.ticket('d', 'd');
+    f.state.tickets = rows => rows[0]?.request.identity.runId === 'd'
+      ? [...rows, { ...failed, ordinal: failed.ordinal + 1, request: { ...failed.request, commandId: 'manual' }, outcome: 'adopted' }] : rows;
+    expect((await f.permit.waiting('s', person, { pending: [], runs: [] })).some(row => row.reason === 'order-failed')).toBe(false);
     const last = f.ticket('a', 'a');
     expect(f.permit.ordered(last, person)).toBeNull();
     await expect(f.permit.sentence(last, person, 'consume')).rejects.toBeDefined();
@@ -844,7 +848,10 @@ describe('one delivery sentence at the witnessed queue', () => {
     expect(f.ticket('c', 'c')).toMatchObject({ state: 'parked', reason: 'WORK_PERMIT_HOLD' });
     expect(f.ticket('d', 'd').state).toBe('verifying'); f.pending.clear();
     expect(f.permit.ordered(f.ticket('d', 'd'), person)).toBeTruthy();
-    f.state.now += 600_001;
+    const expires = f.permit.ordered(f.ticket('d', 'd'), person)!.expiresAt;
+    expect(expires - f.ticket('d', 'd').request.submittedAt).toBeGreaterThan(86_300_000);
+    f.state.now = expires - 1; expect(f.permit.ordered(f.ticket('d', 'd'), person)).toBeTruthy();
+    f.state.now++;
     expect(f.permit.ordered(f.ticket('d', 'd'), person)).toBeNull();
     await f.restart(); await f.wait();
     expect(f.moves).toEqual([]);
@@ -859,6 +866,13 @@ describe('one delivery sentence at the witnessed queue', () => {
     await f.call('enqueueTargetQueue', { schemaVersion: 1, commandId: 'mine', identity: f.runs.get('r')!.bindings[0]!.identity, target }); await f.wait();
     expect(await early!(['r'], signal)).toEqual([['waiting']]);
     const send = async () => (await capture())!(['r'], signal);
+    const original = await capture(); f.state.terminal = 'another';
+    expect(await original!(['r'], signal)).toEqual([['blocked']]); f.state.terminal = 'tty';
+    for (const outcome of ['failed', 'not-run'] as const) {
+      f.state.worker = outcome; expect(await send()).toEqual([['blocked']]);
+    }
+    f.state.worker = null;
+    f.state.policy = 'p2'; expect(await send()).toEqual([['blocked']]); f.state.policy = 'p1';
     f.state.unverified = true; expect(await send()).toEqual([['blocked']]); f.state.unverified = false;
     f.state.allowed = false; expect(await send()).toEqual([['blocked']]); f.state.allowed = true;
     f.state.failAudit = true; expect(await send()).toEqual([['blocked']]); f.state.failAudit = false;
@@ -874,6 +888,43 @@ describe('one delivery sentence at the witnessed queue', () => {
     declineWorkPermitPart(f.audit, { scopeId: 's', runId: 'r', taskId: 'a', principal: person, atMs: 100, policyRevision: 'p1' });
     expect(await send()).toEqual([['refused']]);
     nothingMoved(f);
+  });
+  it('starts the ticket clock at verification even for an existing queued ticket and keeps the original request intact', async () => {
+    const f = await delivery({ on: false, tasks: [task('a'), task('b')] });
+    for (const { identity } of f.runs.get('r')!.bindings)
+      await f.call('enqueueTargetQueue', { schemaVersion: 1, commandId: identity.taskId, identity, target });
+    const request = f.ticket('b').request;
+    const send = await f.service.deliverySentence('s', peer, person, 'deliver all', 'existing');
+    expect(await send!(['r'], new AbortController().signal)).toEqual([['queued', 'queued']]);
+    f.pending.add('a'); await f.wait();
+    const now = vi.spyOn(Date, 'now').mockReturnValue(request.deadline + 1);
+    try {
+      f.state.now = Date.now(); await f.wait();
+      expect(f.ticket('a')).toMatchObject({ state: 'parked' });
+      expect(f.ticket('b').request).toEqual(request);
+      expect(f.moves).toEqual(['publish:b', 'adopt:b']);
+    } finally { now.mockRestore(); }
+  });
+  it('separates a work class outside the order from sensitive paths', async () => {
+    const f = await delivery({ on: false, tasks: [task('a', 'test'), task('b', 'design'), task('c', 'architecture')] });
+    for (const { identity } of f.runs.get('r')!.bindings)
+      await expect(f.permit.checkOrder(identity, person, ref, 'p1', ['src/a.ts'])).rejects.toMatchObject({ params: { reason: 'work-class' } });
+  });
+  it('keeps a hold, close or batch refusal effective even after the job looks ready again', async () => {
+    for (const action of ['hold', 'close', 'decline'] as const) {
+      const f = await delivery({ on: false, tasks: [task('a')] }), run = f.runs.get('r')!;
+      f.state.now = Date.now();
+      f.ready.set('r', { identity: run.bindings[0]!.identity, outputDigest: 'c'.repeat(64), paths: ['src/a/x.ts'], revision: run.revision, unknown: false });
+      const send = await f.service.deliverySentence('s', peer, person, 'deliver all', action);
+      expect(await send!(['r'], new AbortController().signal)).toEqual([['queued']]);
+      f.audit.record({ schemaVersion: 1, eventId: action, scopeId: 's', principal: { issuer: person.issuer, subject: person.subject }, policyRevision: 'p1',
+        atMs: Date.now(), subject: action === 'decline'
+          ? { kind: 'target-batch-decision', operation: 'publish', batchDigest: 'a'.repeat(64), answer: action, peerPid: 42, witnessDigest: 'b'.repeat(64) }
+          : { kind: 'run-lifecycle', runId: 'r', commandId: action, action, taskId: null, revision: 4, evidence: null } });
+      await f.wait();
+      expect(f.ticket('a')).toMatchObject({ state: 'parked', reason: 'WORK_PERMIT_HOLD' });
+      expect(f.moves).toEqual([]);
+    }
   });
   it('reports each part of a named job and leaves a later job outside the order', async () => {
     const f = await delivery({ on: false, ask: ['src/b/**'] }), runId = 'aabdd22a-0000-4000-8000-000000000000';
@@ -914,7 +965,7 @@ describe('one delivery sentence at the witnessed queue', () => {
       expect(await tool.authorize(args)).toMatchObject({ decision: 'allow' });
       expect(await tool.execute(args, signal, 'one')).toMatchObject({ status: 'ok' });
       expect(f.moves).toEqual([]);
-      expect(await tool.openCard!(signal, true)).toBe('0 iş teslim ediliyor, 1 bekliyor. Teslim edildi: aabdd22a, aa000002, aa000003. Hassas değişiklikler /deliver içinde kararınızı bekliyor: aa000004.');
+      expect(await tool.openCard!(signal, true)).toBe('Teslim edildi: aabdd22a, aa000002, aa000003. Hassas değişiklikler /deliver içinde kararınızı bekliyor: aa000004.');
       expect(request).not.toHaveBeenCalled();
     } finally { load.mockRestore(); access.mockRestore(); listed.mockRestore(); views.mockRestore(); }
     expect(f.moves).toEqual(['publish:a', 'adopt:a', 'publish:b', 'adopt:b', 'publish:c', 'adopt:c']);

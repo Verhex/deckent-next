@@ -2266,5 +2266,7 @@ Source: the K05 review rounds (Astra 4202–4204, 4213), the Desktop S1a BeUser 
   Undo and file reservation between the chat and workers are separate work.
 - **380: one delivery order (2026-12-30, “10 kere y yapmak zorunda olmamalıyım, bu işi ai yapabilmeli benim yerime”)**
   A person's typed terminal order covers the named or currently ready patches once, through restart until expiry or withdrawal.
-  It amends 266 only for worker-check-unknown. The person's acceptance records that the patch was not shown. Delivery requires
-  Deckent's configured check to pass. Failed and unrun checks, AI/MCP decisions, sensitive changes and prior refusals stay out.
+  Already accepted work has the same verification requirements as delivery by card, including when no extra system check is configured.
+  The sole amendment to 266 covers `worker-check-unknown`. Only a configured system check permits this acceptance without showing the patch.
+  The record says so, and the check must pass before delivery. Failed and unrun checks, AI/MCP decisions, sensitive changes and prior refusals stay out.
+  The order lasts at most 24 hours. Queue waiting consumes that window. Each ticket gets its own time from the start of its verification.

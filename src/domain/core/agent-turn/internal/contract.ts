@@ -141,8 +141,10 @@ export type AgentTurnStreamEvent = z.infer<typeof agentTurnStreamEventSchema>;
 const CHAT_TURN_REASONING = Object.freeze(['on', 'off'] as const);
 /** A complete imperative only. No free text, inferred reference, previous turn or quoted command. */
 export function deliveryOrder(words: string): { run: string | null } | null {
-  const line = words.replaceAll('İ', 'i').toLowerCase().replace(/[.!]$/u, '');
-  if (/^(?:(?:(?:(?:hazır|biten) )?işleri|hepsini) teslim (?:al|et)|teslim (?:al|et) hepsini|teslimleri yap|teslimi sen yap)$/u.test(line)
+  if (/[\r\n]/u.test(words)) return null;
+  const line = words.trim().replaceAll('İ', 'i').toLowerCase().replace(/[.!]$/u, '').trimEnd()
+    .replace(/^(?:lütfen|lutfen|please),? +/u, '').replace(/,? +(?:lütfen|lutfen|please)$/u, '');
+  if (/^(?:(?:(?:(?:tüm|bütün|hazır|biten) )?i[şs]leri|bitenleri|hepsini) teslim (?:al|et)|teslim (?:al|et) hepsini|teslimleri yap|teslimi sen yap)$/u.test(line)
     || /^(?:(?:deliver|take delivery of) (?:them all|everything|all of them|all|(?:all )?(?:the )?(?:(?:finished|ready|completed) )?(?:jobs|tasks|work))|(?:you )?(?:make|handle|do) the deliver(?:y|ies)(?: yourself)?)$/u.test(line)) return { run: null };
   const named = /^(.+?)(?: işini|['’]y?[ıiuü])? teslim (?:al|et)$/u.exec(line) ?? /^(?:deliver|take delivery of) (?:the )?(?:job |task )?(.+)$/u.exec(line);
   const match = /^([a-f0-9]{8}(?:-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})?)$/u.exec(named?.[1] ?? '');

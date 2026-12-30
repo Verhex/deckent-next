@@ -4,11 +4,11 @@ import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { main } from '#surfaces/core/cli/index.js';
 import { permitHeldText } from '#surfaces/core/effect-confirmation/index.js';
-import { permitDeliveryWatch, waitingDeliveriesNotice } from '#surfaces/core/cli-terminal/index.js';
+import { permitTerminal, permitDeliveryWatch, waitingDeliveriesNotice } from '#surfaces/core/cli-terminal/index.js';
 import { workPermitTargetRef } from '#composition/core/runs/index.js';
 import { deliveryAskClient, queueExecuteSchema, runtimeTargetQueueTerminal, targetQueueViewSchema, WORK_PERMIT_HOLD_REASONS } from '#engine/index.js';
 import { DECISION_ARM_DEFAULT } from '#surfaces/core/terminal-window/index.js';
-import { awaitingDeliveryTargets, consentMatches, type DeliveryAnswer, type DeliveryConsent } from '#surfaces/core/delivery-port/index.js';
+import { changeDismissal, awaitingDeliveryTargets, consentMatches, type DeliveryAnswer, type DeliveryConsent } from '#surfaces/core/delivery-port/index.js';
 import { deliveryWindowLabels, workSurfaceLabels } from '#surfaces/core/work-labels/index.js';
 import { clearConfigCache, CORE_SCHEMA, ErrorRegistry } from '#platform/index.js';
 import { homeEnv } from '../support/host-platform.js';
@@ -60,6 +60,18 @@ it('summarizes completed orders on open and announces each later result once', a
   rows.splice(2, 1, item('c', 'order-done'), item('d', 'order-failed'));
   await tick(); await tick(); expect(said.slice(2)).toEqual(['order-done', 'order-failed']);
 });
+it('names the elapsed check setting and distinguishes acceptance from delivery', async () => {
+  const terminal = permitTerminal({ deliveryQueue: { listTargetQueue: vi.fn() }, permitDeliveryQueue: vi.fn(),
+    waitingDeliveries: async () => ['order-timeout', 'order-expired'].map(reason => ({ scopeId: 's', taskId: 't', runId: 'r', commandId: reason, reason })) },
+  undefined, { scopeId: 's', pageSize: 4, armed: false, enabled: async () => false, queued: async () => true, locale: 'tr', errorText: String, beatMs: 10 });
+  const lines: string[] = [];
+  terminal.subscribe!(line => { if (line) lines.push(line); });
+  try {
+    await until(() => lines.length >= 2, 'timeout and expiry');
+    expect(lines[0]).toContain('targetQueue.verificationTimeoutMs');
+    for (const line of lines) expect(line).toContain('kabul edildi, teslim edilmedi');
+  } finally { terminal.stop(); }
+});
 it('what waits for the person is said once per state, several new ones as one line, and a service that is away or a job without a queue says nothing', async () => {
   const said: unknown[] = [], part = (taskId: string, commandId: string | null) => ({ scopeId: 's', runId: 'r', taskId, commandId, reason: commandId ? null : 'limit' }); let rows = [part('a', null), part('b', 'ticket')], queued = true, away = false;
   const read = vi.fn(async () => { if (away) throw ErrorRegistry.createError('LOCAL_RUNTIME_UNAVAILABLE'); return rows; }), tick = waitingDeliveriesNotice({ queued: async () => queued, read, text: item => `line ${item.taskId}`, many: count => `${count} wait` }, (text, about, ticket) => { said.push([text, about?.taskId, ticket]); });
@@ -70,6 +82,9 @@ it('what waits for the person is said once per state, several new ones as one li
 });
 it('a job without a permit asks the service only for its open ticket and only where a queue is used; without an answer the card opens as before', async () => {
   const part = { scopeId: 's', runId: 'r', taskId: 't' }, never = async () => { throw new Error('must not run'); }, client = (queued: boolean, call: () => Promise<unknown>) => deliveryAskClient({ carriesPermit: async () => false, queued: async () => queued, interactive: async () => {}, direct: never, call });
+  const askDelivery = client(true, async () => ({ state: 'asked', reason: null, commandId: null }));
+  expect(await changeDismissal({ askDelivery, changeDeliveryDismissal: async () => {} }, '.', { ...part, attemptId: 'a' }, 'dismiss', {})).toBe('none');
+  expect(await client(true, async () => ({ state: 'delivering' })).decline(part)).toBe('started');
   const plain = { state: 'asked', asked: { ...part, reason: null, commandId: null, permit: false } };
   expect(await client(true, async () => ({ state: 'asked', reason: null, commandId: 'open-ticket' }))(part, 'person')).toMatchObject({ asked: { commandId: 'open-ticket', permit: false } });
   expect(await client(true, async () => { throw ErrorRegistry.createError('LOCAL_RUNTIME_UNAVAILABLE'); })(part, 'offer')).toMatchObject(plain); expect(await client(false, never)(part, 'person')).toMatchObject(plain);

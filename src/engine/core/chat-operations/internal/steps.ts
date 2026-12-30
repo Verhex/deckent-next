@@ -50,6 +50,11 @@ export function typedWords(messages: readonly { readonly role: string; readonly 
   const note = last.indexOf(noteMark);
   return (note >= 0 ? last.slice(0, note) : last).trim();
 }
+// A hint carries no authority, including when the model never asks to open the delivery view.
+export function deliveryOrderHint(words: string) {
+  if (deliveryOrder(words)) return 'keyboard';
+  return /(?:^| )tesl[iİ]m +(?:al|et)(?:[ .!?]|$)|^(?:please +)?deliver +/iu.test(words) ? 'phrase' : null;
+}
 export function terminalDeliveryOrder(words: string, typed?: boolean) {
   return typed ? deliveryOrder(words) : null;
 }

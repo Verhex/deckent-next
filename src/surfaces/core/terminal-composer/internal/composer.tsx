@@ -157,8 +157,12 @@ export function Composer(props: ComposerProps): ReactNode {
     const before = current.current;
     const typed = key.type === 'submit' && before.text === keyed.current && !before.pastes.length;
     if (!next.text) keyed.current = '';
-    else if (next.text !== before.text) keyed.current = key.type === 'text' && [...key.text].length === 1
-      && before.text === keyed.current && next.text === before.text + key.text ? next.text : '';
+    else if (next.text !== before.text) {
+      const inserted = key.type === 'text' && [...key.text].length === 1
+        && next.text === before.text.slice(0, before.cursor) + key.text + before.text.slice(before.cursor);
+      const erased = key.type === 'delete' && (key.span === 'back' || key.span === 'forward') && next.text.length < before.text.length;
+      keyed.current = before.text === keyed.current && !before.search && (inserted || erased) ? next.text : '';
+    }
     current.current = next;
     setState(next);
     if (next.text !== before.text || next.pastes !== before.pastes) latest.current.onDraft?.({ text: next.text, pastes: next.pastes });

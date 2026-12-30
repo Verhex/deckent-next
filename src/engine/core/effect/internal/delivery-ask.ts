@@ -66,7 +66,7 @@ export function deliveryAskClient(ports: Readonly<{ carriesPermit(part: Part): P
   return Object.assign(question, { async decline({ scopeId, runId, taskId }: Part): Promise<DeliveryDecline> {
     if (!await ports.carriesPermit({ scopeId, runId, taskId }) && !await ports.queued()) return 'none';
     await ports.interactive();
-    try { const answer = await send({ scopeId, runId, taskId }, 'no', declineBound()); return answer.state !== 'declined' ? 'started' : answer.dropped ? 'dropped' : 'none'; }
+    try { const answer = await send({ scopeId, runId, taskId }, 'no', declineBound()); return answer.state === 'asked' ? 'none' : answer.state !== 'declined' ? 'started' : answer.dropped ? 'dropped' : 'none'; }
     catch (cause) { if (!isCodedError(cause, 'QUEUE_WORK_TARGET_REQUIRED')) throw cause; await ports.direct({ scopeId, runId, taskId }, 'no'); return 'none'; }
   } });
 }

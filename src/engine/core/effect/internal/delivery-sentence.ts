@@ -1,12 +1,13 @@
 import { createHash } from 'node:crypto';
 import { isAiPrincipal, sameAttemptIdentity, TargetQueueError, type AttemptIdentity, type TargetBinding, type TargetQueueRecord, type VerifiedPrincipal } from '#domain/index.js';
 import { isCodedError } from '#platform/index.js';
+import limits from './delivery-ask-limits.json' with { type: 'json' };
 import type { deliveryParts } from './delivery-ask.js';
 import { deliverUnderPermit, type QueuePermit } from './permit-execution.js';
 import { targetQueueKey } from './queue-key.js';
 
 const sha256 = (text: string) => createHash('sha256').update(text).digest('hex');
-type SentenceResult = 'delivered' | 'queued' | 'waiting' | 'sensitive' | 'refused' | 'blocked' | 'unknown' | 'unconfigured';
+type SentenceResult = 'delivered' | 'queued' | 'checking' | 'pending' | 'ready' | 'work-class' | 'waiting' | 'sensitive' | 'refused' | 'blocked' | 'unknown' | 'unconfigured';
 export type DeliverySentence = (ids: readonly string[], signal: AbortSignal) => Promise<readonly (readonly SentenceResult[])[]>;
 export type SentencePart = Readonly<{ identity: AttemptIdentity; unknown: boolean; revision: number; outputDigest: string; sensitive?: boolean; paths: readonly string[] }>;
 type Ticket = Parameters<typeof deliverUnderPermit>[1];
@@ -26,9 +27,10 @@ export function bindDeliverySentence<C extends Context, Peer extends { pid: numb
 }, lock: <T>(key: string, work: () => Promise<T>, by: 'request') => Promise<T>, parts: ReturnType<typeof deliveryParts>, deliveryOrder: (words: string) => { run: string | null } | null) {
   const resume = async (c: C, record: TargetQueueRecord, permit: QueuePermit | undefined, begin?: () => void) => {
     const { identity, commandId } = record.request;
-    if (!permit?.sentence || !ports.sentenceEffects || !permit?.ordered?.(record, c.principal)) return null;
+    const sealedOrder = permit?.ordered?.(record, c.principal);
+    if (!permit?.sentence || !ports.sentenceEffects || !sealedOrder) return null;
     try {
-      return await parts.deliver(identity, start => deliverUnderPermit(permit, { sealedOrder: true, begin: () => { begin?.(); start(); },
+      return await parts.deliver(identity, start => deliverUnderPermit(permit, { sealedOrder, begin: () => { begin?.(); start(); },
         context: c, scopeId: identity.scopeId, commandId, pending: [record], effects: consent => ports.sentenceEffects!(c, consent) }));
     } catch (error) {
       if (!isCodedError(error, 'WORK_PERMIT_HOLD') || c.app.current(record).state !== 'awaiting-confirmation') throw error;
@@ -42,6 +44,7 @@ export function bindDeliverySentence<C extends Context, Peer extends { pid: numb
     if (!order || ports.isMcp(peer) || isAiPrincipal(person) || person.assurance !== 'os-user' || !person.scopeIds.includes(scopeId)) return null;
     const live = () => ports.captureProcess(peer.pid, peer.uid), witness = await live();
     if (!witness) return null;
+    const expiresAt = Date.now() + limits.orderMaxMs;
     const wordsDigest = sha256(words), orderDigest = sha256(JSON.stringify([scopeId, person.id, turnId, wordsDigest]));
     const rows = (await ports.snapshot()).filter(row => row.request.identity.scopeId === scopeId && row.request.operation !== 'rollback');
     const { target, fresh, revision } = await ports.withScope(scopeId, peer, false, async c => ({
@@ -58,8 +61,8 @@ export function bindDeliverySentence<C extends Context, Peer extends { pid: numb
         let status: SentenceResult, begun = false;
         try {
           status = await lock(targetQueueKey(target), () => ports.withScope(scopeId, peer, false, async (c): Promise<SentenceResult> => {
-            const permit = await ports.permit?.(c), current = await live(), { principal, config: { targetQueue: { ttlMs } } } = c;
-            if (!permit?.sentence || !current || current.processStart !== witness.processStart || current.terminal !== witness.terminal
+            const permit = await ports.permit?.(c), current = await live(), { principal } = c;
+            if (Date.now() >= expiresAt || !permit?.sentence || !current || current.processStart !== witness.processStart || current.terminal !== witness.terminal
               || isAiPrincipal(principal) || principal.id !== person.id || principal.subject !== person.subject || principal.issuer !== person.issuer
               || revision !== c.document.revision || JSON.stringify(target) !== JSON.stringify(await c.target.current?.())) throw new TargetQueueError('QUEUE_AUTHORITY_REQUIRED');
             signal.throwIfAborted();
@@ -69,6 +72,11 @@ export function bindDeliverySentence<C extends Context, Peer extends { pid: numb
               if (!row || row.key !== targetQueueKey(target) || JSON.stringify(row.request) !== JSON.stringify(item.request)
                 || item.candidate && row.candidate?.candidateDigest !== item.candidate.candidateDigest
                 || item.verification && row.verification?.evidenceReceipt !== item.verification.evidenceReceipt) return 'blocked';
+              if (permit.ordered?.(row, principal)) {
+                if (row.state === 'verifying') return 'checking';
+                if (row.state === 'awaiting-confirmation') return 'ready';
+                if (row.state === 'queued' || row.state === 'revalidating') return 'pending';
+              }
               record = row;
             } else {
               if (item.sensitive) return 'sensitive';
@@ -82,20 +90,21 @@ export function bindDeliverySentence<C extends Context, Peer extends { pid: numb
               }
               const accepted = await c.accepted(identity);
               if (accepted.outputDigest !== item.outputDigest) return 'blocked';
-              record = await c.app.submit({ schemaVersion: 1, commandId, identity, target, ...accepted, submittedAt, deadline: submittedAt + ttlMs,
+              record = await c.app.submit({ schemaVersion: 1, commandId, identity, target, ...accepted, submittedAt, deadline: submittedAt + c.config.targetQueue.ttlMs,
                 actor: { id: person.id, issuer: person.issuer, subject: person.subject }, payloadDigest: orderDigest, policyRevision: revision }, principal);
               if (record.request.commandId !== commandId) return 'blocked';
             }
             if (!['queued', 'revalidating', 'verifying', 'awaiting-confirmation'].includes(record.state)) return 'blocked';
             signal.throwIfAborted();
-            await permit.sentence(record, principal, { wordsDigest, orderDigest, ttlMs });
+            if (Date.now() >= Math.min(expiresAt, record.request.deadline)) return 'blocked';
+            await permit.sentence(record, principal, { wordsDigest, orderDigest, expiresAt });
             if (record.state !== 'awaiting-confirmation' || c.queue.head(record.key)?.ordinal !== record.ordinal) return 'queued';
             const execution = await resume(c, record, permit, () => { begun = true; });
             return execution?.settledPrefix === 1 ? 'delivered' : execution?.items[0]?.state === 'unknown' ? 'unknown' : 'blocked';
           }), 'request');
         } catch (error) {
           const reason = isCodedError(error, 'WORK_PERMIT_HOLD') && error.params?.['reason'];
-          status = begun ? 'unknown' : reason === 'sensitive' || reason === 'refused' ? reason : isCodedError(error, 'ADOPTION_VERIFICATION_NOT_CONFIGURED') ? 'unconfigured' : 'blocked';
+          status = begun ? 'unknown' : reason === 'sensitive' || reason === 'work-class' || reason === 'refused' ? reason : isCodedError(error, 'ADOPTION_VERIFICATION_NOT_CONFIGURED') ? 'unconfigured' : 'blocked';
         }
         const done = results.get(runId) ?? [];
         done.push(status); results.set(runId, done);

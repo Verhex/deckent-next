@@ -4,9 +4,11 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { mcpPrincipalRef } from '#domain/index.js';
 import { productResourcePath, clearConfigCache, prepareProductDirectory, getConfigFieldDefault, automationMarker } from '#platform/index.js';
 import { ensureConfiguredTerminalIdentity } from '#composition/core/scoped-request/index.js';
-import { RUNTIME_SERVICE_SCHEMA_VERSION, fingerprintGitSource, patchDigest, patchExclusions, queueTicketCommandIds } from '#engine/index.js';
+import { RUNTIME_SERVICE_SCHEMA_VERSION, fingerprintGitSource, patchDigest, patchExclusions, queueTicketCommandIds, type WaitingDelivery } from '#engine/index.js';
 import { readLocalOsIdentity, FileArtifactStore, openSqliteAttemptStore } from '#adapters/index.js';
 import { evaluateConfiguredTask } from '#composition/core/runs/index.js';
+import { configuredTargetQueueTerminal } from '#composition/core/runtime-service/index.js';
+import { waitingDeliveriesNotice } from '#surfaces/core/cli-terminal/index.js';
 import { bindChatOperations, deliveryRunIds } from '#composition/core/chat-operations/index.js';
 // Same queue host without a listening service.
 // eslint-disable-next-line no-restricted-imports
@@ -22,11 +24,13 @@ vi.mock('#adapters/index.js', async original => ({ ...await original<object>(), 
 const roots: string[] = [];
 afterEach(async () => { vi.restoreAllMocks(); vi.unstubAllEnvs(); clearConfigCache(); await Promise.all(roots.map(root => rm(root, { recursive: true, force: true }))); });
 
-it.skipIf(process.platform !== 'linux')('runs a personal order through the queue host and real Git after losing the terminal and restarting the service', async () => {
+it.skipIf(process.platform !== 'linux').each(['defaults', 'long checks', 'no system check', 'restart and failure'] as const)('orders four deliveries through the queue host and real Git with %s', async scenario => {
+  tty.open = true;
+  const defaults = scenario === 'defaults', absent = scenario === 'no system check', failure = scenario === 'restart and failure';
   for (const [name, value] of Object.entries(process.env)) if (automationMarker({ [name]: value }, getConfigFieldDefault('cli').agentEnvironment)) vi.stubEnv(name, '');
   vi.stubEnv('DECKENT_TEST_DOCKER_IMAGE', 'sha256:' + 'a'.repeat(64));
   const { project, target, options, layout, base } = await queueProject({ roots, prefix: 'dn-order-', workers: { verify: '0', small: '0' }, revision: 'test',
-    targetQueue: { batchWindowMs: 1, ttlMs: 3_600_000, verificationTimeoutMs: 1_800_000 } });
+    withoutVerification: absent, targetQueue: defaults ? {} : { batchWindowMs: 1, ttlMs: 900_000, verificationTimeoutMs: 900_000 } });
   const { path, store: opened } = await openConfiguredAttemptStore(project, options); opened.close();
   const { id, issuer, subject, assurance } = readLocalOsIdentity(), actor = { id, issuer, subject }, scopeId = 's', person = { ...actor, assurance, scopeIds: [scopeId] };
   const policy = productResourcePath(layout, 'policy'), document = JSON.parse(await readFile(policy, 'utf8'));
@@ -68,40 +72,105 @@ it.skipIf(process.platform !== 'linux')('runs a personal order through the queue
     expect(result.evaluation.run.tasks[0]!.phase).toBe(exitCode ? 'failed' : runId === 'c' ? 'awaiting-decision' : 'accepted');
   };
   const db = new DatabaseSync(path, { readOnly: true });
-  const ticket = (id: string) => db.prepare('SELECT record FROM target_queue').all().map(row => JSON.parse(String(row.record))).find(r => r.request.identity.runId === id);
+  const ticket = (id: string) => db.prepare('SELECT record FROM target_queue').all().map(row => JSON.parse(String(row.record))).filter(r => r.request.identity.runId === id).sort((a, b) => b.ordinal - a.ordinal)[0];
   try {
     for (const id of ids) await execute(id, id === 'e' ? '.github/workflows/check.yml' : id + '.txt');
     const start = (id: string) => createTargetQueueHost(project, id, options, (scope, prefix) => deliveryRunIds(project, options, scope, prefix));
     let host = await start('one');
     const peer = { pid: process.pid, uid: process.getuid!(), gid: process.getgid!(), assurance: 'linux-so-peercred' as const };
     const words = 'işleri teslim al', signal = new AbortController().signal, request = vi.fn();
-    const order = await host.deliverySentence(scopeId, peer, person, words, 'turn');
-    const tool = bindChatOperations()({ projectRoot: project, options, scopeId, person, peer, reference: {} as never, language: 'tr',
-      steps: { words, request, deliver: order!, cardWindows: { version: 1, deliveries: true, typedDelivery: true } } });
-    expect(await tool.execute({ operation: 'deliveries.open' }, signal, 'one')).toMatchObject({ status: 'ok' });
-    expect(await tool.openCard!(signal, true)).toBe('4 iş teslim ediliyor, 1 bekliyor. Hassas değişiklikler /deliver içinde kararınızı bekliyor: e.');
-    await expect(order!(ids, signal)).rejects.toThrow();
+    const say = async (turn: string) => {
+      const order = await host.deliverySentence(scopeId, peer, person, words, turn);
+      const tool = bindChatOperations()({ projectRoot: project, options, scopeId, person, peer, reference: {} as never, language: 'tr',
+        steps: { words, request, deliver: order!, cardWindows: { version: 1, deliveries: true, typedDelivery: true } } });
+      expect(await tool.execute({ operation: 'deliveries.open' }, signal, turn)).toMatchObject({ status: 'ok' });
+      const line = await tool.openCard!(signal, true);
+      await expect(order!(ids, signal)).rejects.toThrow();
+      return line;
+    };
+    if (failure) {
+      const note = (words: string, typedDelivery?: true) => bindChatOperations()({ projectRoot: project, options, scopeId, person, peer, reference: {} as never, language: 'tr',
+        steps: { words, request, deliver: vi.fn(), cardWindows: { version: 1, deliveries: true, ...(typedDelivery ? { typedDelivery } : {}) } } }).openCard!(signal, true);
+      expect.soft(await note(words, true)).toContain('Yardımcı');
+      expect.soft(await note(words)).toContain('klavyeden');
+      expect.soft(await note('işleri teslim al artık')).toContain('işleri teslim al');
+      expect(await note('son durumu göster')).toBeUndefined();
+    }
+    const initial = await say('turn');
+    expect(initial).toContain('Hassas değişiklikler /deliver içinde kararınızı bekliyor: e.');
     expect(request).not.toHaveBeenCalled();
+    if (absent) {
+      expect(initial).toContain('c için sistem denetimi ayarlanmamış');
+      expect(ticket('c')).toBeUndefined();
+      await host.tick();
+      await execute(queueTicketCommandIds(scopeId, ticket('d').request.commandId).verificationRun);
+      await host.tick();
+      expect(ticket('d')).toMatchObject({ state: 'settled', outcome: 'adopted' });
+      return;
+    }
+    expect(initial).toContain('4 iş teslim ediliyor');
     const accepted = db.prepare("SELECT record FROM audit_events WHERE kind='run-lifecycle'").all().map(r => JSON.parse(String(r.record)).event);
     expect(accepted).toContainEqual(expect.objectContaining({ schemaVersion: 6, principal: { issuer, subject }, subject: expect.objectContaining({
       action: 'accept', runId: 'c', patchShown: false, sentencePatch: ticket('c').request.outputDigest, evidence: 'worker-check-unknown' }) }));
-    tty.open = false;
+    const clock = Date.now;
+    let elapsed = 1000;
+    vi.spyOn(Date, 'now').mockImplementation(() => clock() + elapsed);
     for (const id of ['d', 'c', 'b', 'a']) {
       await host.tick();
       const row = ticket(id);
-      expect(row, JSON.stringify([row?.reason, row?.outcome])).toMatchObject({ state: 'verifying' });
-      if (id === 'c') { const clock = Date.now; vi.spyOn(Date, 'now').mockImplementation(() => clock() + 13 * 60_000); host = await start('two'); expect(await host.recover()).toEqual([]); }
-      await execute(queueTicketCommandIds(scopeId, row.request.commandId).verificationRun, undefined, id === 'd' ? 1 : 0);
+      expect(row, id).toMatchObject({ state: 'verifying' });
+      if (id === 'd' && failure) {
+        const repeated = await say('again');
+        expect(repeated).toContain('4 iş zaten teslim ediliyor');
+        expect(repeated).toContain('Denetleniyor: d.');
+        expect(repeated).toContain('Sırada: c, b, a.');
+        expect(ticket(id).request.commandId).toBe(row.request.commandId);
+      }
+      tty.open = false;
+      elapsed += 5 * 60_000;
+      if (id === 'c') { host = await start('two'); expect(await host.recover()).toEqual([]); }
       await host.tick();
-      expect(ticket(id)).toMatchObject({ state: 'settled', outcome: id === 'd' ? 'verification-failed' : id === 'c' ? 'adopted' : 're-prepared+adopted' });
+      if (defaults) expect(ticket(id)).toMatchObject({ state: 'parked', reason: 'QUEUE_VERIFICATION_TIMED_OUT' });
+      else expect(ticket(id).state).toBe('verifying');
+      elapsed += 8 * 60_000;
+      await execute(queueTicketCommandIds(scopeId, row.request.commandId).verificationRun, undefined, failure && id === 'd' ? 1 : 0);
+      if (defaults) continue;
+      await host.tick();
+      expect(ticket(id)).toMatchObject({ state: 'settled', outcome: failure && id === 'd' ? 'verification-failed' : id === 'd' || failure && id === 'c' ? 'adopted' : 're-prepared+adopted' });
     }
     tty.open = true;
     const reopened = await start('three');
     const summary = await reopened.execute({ schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION, requestId: 'ask', operation: 'challengeTargetQueue',
       input: { schemaVersion: 1, scopeId, ask: 'waiting' }, delivery: { maxResultBytes: 1 << 16 } } as never, peer, 1 << 17);
     expect(summary).toMatchObject({ waiting: expect.arrayContaining(ids.slice(0, 4).map(runId => expect.objectContaining({
-      runId, reason: runId === 'd' ? 'order-failed' : 'order-done' }))) });
-    expect(await git(target, 'ls-tree', '--name-only', TARGET)).toBe('a.txt\nb.txt\nc.txt\nnote.txt');
-    expect(await git(target, 'rev-list', '--count', base + '..' + TARGET)).toBe('3');
+      runId, reason: defaults ? 'order-timeout' : failure && runId === 'd' ? 'order-failed' : 'order-done' }))) });
+    if (defaults) {
+      const old = ticket('c').request.commandId;
+      expect(await git(target, 'rev-parse', TARGET)).toBe(base);
+      expect(await say('retry')).toContain('4 iş teslim ediliyor');
+      expect(ticket('c').request.commandId).not.toBe(old);
+      expect(ticket('c').state).toBe('queued');
+      elapsed += 1000;
+      await host.tick(); expect(ticket('d').state).toBe('verifying');
+      elapsed += 86_400_000;
+      host = await start('after-expiry'); expect(await host.recover()).toEqual([]);
+      for (const id of ['c', 'b', 'a']) { await host.tick(); expect(ticket(id).state).toBe('expired'); }
+      const retry = await say('after-expiry');
+      expect(retry).toContain('4 iş teslim ediliyor');
+      expect(retry).not.toContain('Kabul veya kuyruk denetimi bekliyor');
+      return;
+    }
+    if (!failure) {
+      const said: (string | null)[] = [];
+      const open = () => {
+        const terminal = configuredTargetQueueTerminal(project, options);
+        return waitingDeliveriesNotice({ queued: async () => true, read: async () => (summary as { waiting: readonly WaitingDelivery[] }).waiting,
+          unseen: keys => terminal.unseenOrders(scopeId, keys), text: String, many: String, summary: n => 'completed ' + n }, text => said.push(text));
+      };
+      await open()(); await open()();
+      expect(said).toEqual(['completed 4']);
+    }
+    expect(await git(target, 'ls-tree', '--name-only', TARGET)).toBe(failure ? 'a.txt\nb.txt\nc.txt\nnote.txt' : 'a.txt\nb.txt\nc.txt\nd.txt\nnote.txt');
+    expect(await git(target, 'rev-list', '--count', base + '..' + TARGET)).toBe(failure ? '3' : '4');
   } finally { db.close(); store.close(); }
 }, 60000);

@@ -164,7 +164,7 @@ export function createTargetQueueService<C extends QueueServiceContext, Peer ext
           if (await dropSetAside(permit, c, records).catch((error: unknown) => { failure ??= error; return false; }) || await dropRepeated(c, records).catch((error: unknown) => { failure ??= error; return false; })) return;
           const first = records[0]!, ordered = permit?.ordered?.(first, c.principal);
           const driver = new TargetQueueDriver(c.app, c.bounds, await ports.preparation(c), instanceId, Date.now, c.target.version?.(records[0]!.request.target.target) ?? null, c.target.moved?.bind(c.target)); try {
-            await driver.advance(records, !!ordered);
+            await driver.advance(records, ordered ? { ...ordered, ttlMs: c.config.targetQueue.ttlMs } : undefined);
             const current = c.app.current(first);
             if (ordered && current.state === 'awaiting-confirmation') await orders.resume(c, current, permit);
           } finally { shadowFailure ??= driver.shadowFailure; }

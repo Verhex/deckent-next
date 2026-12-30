@@ -39,7 +39,8 @@ export async function createTargetQueueHost(root: string, instanceId: string, op
         for (const task of view.tasks) {
           const unknown = task.decision?.reason === 'worker-check-unknown', brief = task.resultBrief;
           if (!brief?.attemptId || brief.setAside || brief.dismissalUnread || brief.verificationFor || !unknown && !awaitingDeliveryTask(view, task)
-            || view.targetQueue?.records.some(row => row.identity.attemptId === brief.attemptId)) continue;
+            || view.targetQueue?.records.some(row => row.identity.attemptId === brief.attemptId && !(row.operation === 'delivery'
+              && (row.state === 'expired' || row.state === 'parked' && (row.reason === 'QUEUE_VERIFICATION_TIMED_OUT' || row.reason === 'QUEUE_DEADLINE_PASSED'))))) continue;
           const identity = run.bindings.find(row => row.identity.taskId === task.id && row.identity.attemptId === brief.attemptId)?.identity;
           if (!identity || parts.length >= c.bounds.capacity) continue;
           const patch = await previewConfiguredWorkspacePatch(root, identity, options, c.runControlBinding()).catch(() => null);

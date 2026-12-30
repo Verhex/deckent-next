@@ -4,6 +4,12 @@ import { assertCandidateEvidence, targetQueueRequestSchema, targetQueueRecordSch
   encodeCommandProjection, isMcpPrincipal, queueApprover, queueRequeueBound, queueRequeueCause, sameAttemptIdentity, type TargetQueueRequest, type TargetQueueRecord, type TargetBinding, type VerifiedPrincipal } from '#domain/index.js';
 import type { AuditStore } from '#engine/core/audit/index.js';
 
+// Only the witnessed single-ticket path supplies a verified seal. Every ordinary request keeps its original deadline.
+export interface OrderWindow { readonly commandId: string; readonly expiresAt: number; readonly ttlMs: number }
+export function queueDeadline(record: TargetQueueRecord, order?: OrderWindow) {
+  if (!order || order.commandId !== record.request.commandId || record.request.operation === 'rollback') return record.request.deadline;
+  return record.verifyingSince === undefined ? order.expiresAt : Math.min(order.expiresAt, record.verifyingSince + order.ttlMs);
+}
 export interface TargetQueueBounds { readonly capacity: number; readonly perTarget: number; readonly activeTargets: number;
   readonly batchSize: number; readonly batchWindowMs: number; readonly leaseMs: number; readonly verificationTimeoutMs: number; readonly revalidations: number;
   /** D1a: automatic re-attempts per intent lineage after the target base advanced (config `targetQueue.reattempts`; absent = 0). */
@@ -83,8 +89,8 @@ export class TargetQueueApplication {
     return record;
   }
   /** Ownership is a CAS of the eligible head. TTL never transfers ownership; recovery must fence physical effects first. */
-  claim(record: TargetQueueRecord, ownerInstance: string, now: number): TargetQueueRecord {
-    if (record.state !== 'queued' || record.ownerInstance !== null || record.request.deadline <= now) throw new TargetQueueError('QUEUE_CONFLICT');
+  claim(record: TargetQueueRecord, ownerInstance: string, now: number, order?: OrderWindow): TargetQueueRecord {
+    if (record.state !== 'queued' || record.ownerInstance !== null || queueDeadline(record, order) <= now) throw new TargetQueueError('QUEUE_CONFLICT');
     const head = this.store.head(record.key);
     if (!head || head.request.commandId !== record.request.commandId || head.request.identity.scopeId !== record.request.identity.scopeId)
       throw new TargetQueueError('QUEUE_TARGET_BUSY');
@@ -113,7 +119,7 @@ export class TargetQueueApplication {
     const owned = { ownerInstance, epoch: this.store.epoch(record.key) + 1, leaseDeadline: now + this.bounds.leaseMs };
     if (record.batchDigest !== null) return this.transition(record, { state: 'reconciling', ...owned });
     const evidence = createHash('sha256').update(JSON.stringify({ preEffect: record.state, revision: record.revision, ...owned })).digest('hex');
-    return this.transition(record, { state: 'parked', ...owned, evidenceRefs: [...record.evidenceRefs, evidence] });
+    return this.transition(record, { state: 'parked', ...owned, ...(now >= record.request.deadline ? { reason: 'QUEUE_DEADLINE_PASSED' } : {}), evidenceRefs: [...record.evidenceRefs, evidence] });
   }
   async list(scopeId: string, after: string | null, limit: number, principal: VerifiedPrincipal): Promise<readonly TargetQueueRecord[]> {
     if (!principal.scopeIds.includes(scopeId) || limit > this.bounds.capacity) throw new TargetQueueError('QUEUE_AUTHORITY_REQUIRED');
