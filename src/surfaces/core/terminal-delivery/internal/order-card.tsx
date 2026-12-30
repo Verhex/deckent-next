@@ -3,33 +3,30 @@ import { shortId, t, type KnownSecretSnapshot, type Locale } from '#platform/ind
 import type { SensitiveCard, SensitiveDelivery, SensitiveResult } from '#engine/index.js';
 import { DECISION_TIMING, decisionKey } from '#surfaces/core/terminal-kit/index.js';
 import { span, humanRecordText } from '#surfaces/core/terminal-render/index.js';
-import { useFocusOwner, useQuietArming, Window } from '#surfaces/core/terminal-window/index.js';
+import { useFocusOwner, Window } from '#surfaces/core/terminal-window/index.js';
 
 type WindowSlot = { ask(render: (resolve: (answer: string | null) => void) => ReactNode): Promise<string | null>; close(): void };
-export type OrderCardReady = (order?: SensitiveCard, replacing?: boolean) => boolean;
+export type OrderCardReady = (order?: SensitiveCard) => boolean;
 
 type HeldDelivery = NonNullable<Awaited<ReturnType<SensitiveDelivery>>> & { session: string; until: number; showDetails?: () => boolean };
+type Repeat = { at: number; phase: 'start' | 'single' | 'held'; clearSingle?: () => void };
 type Input = Readonly<{ session: string; scopeId: string; read: SensitiveDelivery; held: { current: HeldDelivery | null };
-  signal: AbortSignal; slot: WindowSlot; ready(view: SensitiveCard, replacing: boolean): boolean; say(text: string): void; timeoutMs: number;
+  signal: AbortSignal; slot: WindowSlot; ready(view: SensitiveCard): boolean; say(text: string): void; timeoutMs: number;
+  current(): boolean; checking(value: boolean): void; repeat: { current: Repeat | null };
   details: boolean; known: KnownSecretSnapshot | undefined; locale: Locale; position: string }>;
 
-function Card({ card, input, replacing, close }: { card: HeldDelivery; replacing: boolean; input: Input; close(value: string | null): void }) {
+function Card({ card, input, close }: { card: HeldDelivery; input: Input; close(value: string | null): void }) {
   const { view } = card, focus = useFocusOwner();
-  const [sending, setSending] = useState(false);
-  // Repeats from the last answer must end before the new question starts tracking typed text.
-  const quiet = useQuietArming(replacing, DECISION_TIMING.singlePressMs);
-  const waiting = sending || replacing && !quiet.shown;
   const { locale, position, known } = input;
   const [details, show] = useState(input.details);
   useLayoutEffect(() => {
     card.showDetails = () => {
-      if (waiting || !focus.composing || !focus.focusTop()) return false;
+      if (!focus.composing || !focus.focusTop()) return false;
       show(true);
       return true;
     };
     return () => { delete card.showDetails; };
-  }, [card, focus, waiting]);
-  if (waiting) return <Window title={[span(t('terminal.batch.checking', {}, locale))]} hints="" position={position} decision={false} answers={null} onInput={() => { quiet.touch(); return true; }} />;
+  }, [card, focus]);
   const clean = (text: string) => humanRecordText(text, known).replaceAll(/\s+/gu, ' ');
   const reasons: Record<string, string> = {
     packages: t('terminal.batch.packages', {}, locale), build: t('terminal.batch.build', {}, locale),
@@ -62,7 +59,6 @@ function Card({ card, input, replacing, close }: { card: HeldDelivery; replacing
       if (details) { if (key.escape || key.return) show(false); return true; }
       if (decision === 'yes' && !meta?.atEnd) return true;
       const answer = decision === 'yes' || !meta?.unseen && text.toLowerCase() === 'n' ? decision : null;
-      if (answer) setSending(true);
       close(answer);
       return true;
     }} />;
@@ -82,84 +78,153 @@ function report(result: SensitiveResult, next: SensitiveCard | undefined, locale
     result.unknown.length && t('terminal.deliveryOrder.unknown', { jobs: jobs(result.unknown) }, locale)].filter(Boolean).join(' ');
 }
 
+// Leaving a wait releases the turn. Only the service can say what happened to a sent answer.
+const stopped = Symbol('stopped');
+async function wait<T>(promise: Promise<T>, signal: AbortSignal, until: number): Promise<T | typeof stopped> {
+  let leave!: () => void;
+  const stop = new Promise<typeof stopped>(resolve => { leave = () => resolve(stopped); });
+  const timer = setTimeout(leave, Math.max(0, until - Date.now()));
+  signal.addEventListener('abort', leave, { once: true });
+  try {
+    const result = await Promise.race([promise, stop]);
+    return signal.aborted || Date.now() >= until ? stopped : result;
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener('abort', leave);
+  }
+}
+
 /** Details stay with the question in this conversation. No turn, message or model can submit an answer. */
 async function askSensitiveDelivery(input: Input) {
-  const { session, held, slot, locale, signal, say } = input;
-  let details = input.details, replacing = false, previous: SensitiveResult | undefined;
-  let owner: HeldDelivery | undefined;
-  const close = () => { if (owner) slot.close(); };
-  signal.addEventListener('abort', close, { once: true });
-  try {
-    while (!signal.aborted) {
-      if (!details) {
-        held.current = null;
-        const next = await input.read(input.scopeId).catch(() => undefined);
-        if (signal.aborted || replacing && !owner) return;
-        if (previous) {
-          const summary = report(previous, next?.view, locale);
-          if (summary) say(summary);
-        }
-        if (!next) {
-          if (replacing) say(t('terminal.batch.missing', {}, locale));
-          else if (next === undefined) say(t('terminal.batch.unsent', {}, locale));
-          return;
-        }
-        held.current = { ...next, session, until: Math.min(next.view.expiresAt, Date.now() + input.timeoutMs) };
-      }
-      const card = held.current;
-      if (!card || session !== card.session) return;
-      if (Date.now() >= card.until) { held.current = null; return say(t('terminal.batch.expired', {}, locale)); }
-      if (!input.ready(card.view, replacing)) return say(t('terminal.batch.deferred', {}, locale));
-      // Keep the window in charge of input through the answer and the next read.
-      const timer = setTimeout(close, Math.max(0, card.until - Date.now()));
-      owner = card;
-      const answer = await new Promise<string | null>(resolve => {
-        const props = { input: { ...input, details }, card, replacing };
-        void slot.ask(() => <Card {...props} close={resolve} />).then(() => {
-          if (owner === card) owner = undefined;
-          resolve(null);
-        });
-      });
-      clearTimeout(timer);
-      replacing = true;
-      if (signal.aborted) return;
-      if (Date.now() >= card.until) { held.current = null; return say(t('terminal.batch.expired', {}, locale)); }
-      if (answer !== 'yes' && answer !== 'no') return say(t('terminal.batch.closed', {}, locale));
+  const { session, held, slot, locale, signal, say, current, checking, repeat } = input;
+  const uncertain = () => say(t('terminal.batch.uncertain', {}, locale));
+  let details = input.details, sent: 'yes' | 'no' | undefined, previous: SensitiveResult | undefined;
+  let until = Date.now() + input.timeoutMs;
+  while (current() && !signal.aborted) {
+    if (!details) {
       held.current = null;
-      details = false;
-      previous = undefined;
-      try {
-        previous = await card.answer(answer);
-      } catch (error) {
-        const code = (error as { code?: string } | null)?.code;
-        if (code === 'DELIVERY_CONFIRMATION_DECLINED') return say(t('terminal.batch.no', {}, locale));
-        if (code === 'LOCAL_RUNTIME_UNAVAILABLE' || code === 'DELIVERY_INTERACTIVE_REQUIRED') return say(t('terminal.batch.unsent', {}, locale));
-        if (answer === 'yes' && code === 'QUEUE_CONFIRMATION_REQUIRED') { say(t('terminal.batch.rejected', {}, locale)); continue; }
-        if (answer === 'no' || code && !['LOCAL_RUNTIME_TRANSPORT', 'RUNTIME_SERVICE_TRANSPORT', 'RUNTIME_SERVICE_RESPONSE_LIMIT',
-          'RUNTIME_SERVICE_CORRELATION', 'EFFECT_OUTCOME_UNKNOWN', 'QUERY_UNEXPECTED_FAILURE'].includes(code)) return say(t('terminal.batch.unconfirmed', {}, locale));
-        return say(t('terminal.deliveryOrder.unknown', { jobs: t('terminal.deliveryOrder.group', {}, locale) }, locale));
+      const next = await wait(input.read(input.scopeId).catch(() => undefined), signal, until);
+      if (!current()) return;
+      if (next === stopped) {
+        if (sent === 'yes') return uncertain();
+        if (!signal.aborted) say(t('terminal.batch.unsent', {}, locale));
+        return;
       }
-      if (!previous.changed) return say(report(previous, undefined, locale));
-      say(t('terminal.batch.changedCard', {}, locale));
+      if (previous) {
+        const summary = report(previous, next?.view, locale);
+        if (summary) say(summary);
+      }
+      if (!next) {
+        if (sent) say(t('terminal.batch.missing', {}, locale));
+        else if (next === undefined) say(t('terminal.batch.unsent', {}, locale));
+        return;
+      }
+      held.current = { ...next, session, until: Math.min(next.view.expiresAt, Date.now() + input.timeoutMs) };
     }
-  } finally {
-    signal.removeEventListener('abort', close);
-    close();
+    const card = held.current;
+    if (!card || session !== card.session) return;
+    // Wait for the held key to stop before exposing another decision. The composer stays live.
+    while (repeat.current) {
+      const remaining = repeat.current.at + DECISION_TIMING.singlePressMs - performance.now();
+      if (remaining <= 0) break;
+      const quiet = new Promise<void>(resolve => setTimeout(resolve, remaining));
+      if (await wait(quiet, signal, until) === stopped) {
+        if (current()) { held.current = null; uncertain(); }
+        return;
+      }
+    }
+    if (!current() || signal.aborted) return;
+    checking(false);
+    if (Date.now() >= card.until) { held.current = null; return say(t('terminal.batch.expired', {}, locale)); }
+    if (!input.ready(card.view)) return say(t('terminal.batch.deferred', {}, locale));
+    if (sent) say(previous ? t('terminal.batch.changedCard', {}, locale) : t('terminal.batch.rejected', {}, locale));
+    const answer = await wait(slot.ask(close => <Card input={{ ...input, details }} card={card} close={close} />), signal, card.until);
+    if (answer === stopped) slot.close();
+    if (!current() || signal.aborted) return;
+    if (answer === stopped) { held.current = null; return say(t('terminal.batch.expired', {}, locale)); }
+    if (answer !== 'yes' && answer !== 'no') return say(t('terminal.batch.closed', {}, locale));
+    held.current = null;
+    details = false;
+    previous = undefined;
+    sent = answer;
+    until = card.until;
+    checking(true);
+    repeat.current = answer === 'yes' ? { at: performance.now(), phase: 'start' } : null;
+    try {
+      const result = await wait(card.answer(answer), signal, until);
+      if (!current()) return;
+      if (result === stopped) return answer === 'yes' ? uncertain() : say(t('terminal.batch.unconfirmed', {}, locale));
+      previous = result;
+    } catch (error) {
+      if (!current()) return;
+      const code = (error as { code?: string } | null)?.code;
+      if (code === 'DELIVERY_CONFIRMATION_DECLINED') return say(t('terminal.batch.no', {}, locale));
+      if (code === 'LOCAL_RUNTIME_UNAVAILABLE' || code === 'DELIVERY_INTERACTIVE_REQUIRED') return say(t('terminal.batch.unsent', {}, locale));
+      if (answer === 'yes' && code === 'QUEUE_CONFIRMATION_REQUIRED') continue;
+      if (answer === 'no' || code && !['LOCAL_RUNTIME_TRANSPORT', 'RUNTIME_SERVICE_TRANSPORT', 'RUNTIME_SERVICE_RESPONSE_LIMIT',
+        'RUNTIME_SERVICE_CORRELATION', 'EFFECT_OUTCOME_UNKNOWN', 'QUERY_UNEXPECTED_FAILURE'].includes(code)) return say(t('terminal.batch.unconfirmed', {}, locale));
+      return uncertain();
+    }
+    if (!previous.changed) return say(report(previous, undefined, locale));
   }
 }
 
 export function useOrderCard(input: { read: SensitiveDelivery | undefined; scopeId: string | undefined; locale: Locale | undefined;
-  slot: WindowSlot; session(): string; ready(view: SensitiveCard, replacing: boolean): boolean; say(text: string): void; timeoutMs: number; known: KnownSecretSnapshot | undefined; position: string }) {
+  slot: WindowSlot; session(): string; ready(view: SensitiveCard): boolean; say(text: string): void; timeoutMs: number; known: KnownSecretSnapshot | undefined; position: string }) {
   const held = useRef<HeldDelivery | null>(null);
   const { read, scopeId, locale } = input;
+  const repeat = useRef<Repeat | null>(null), ignore = useRef(false), active = useRef<AbortController | null>(null);
+  const [checking, setChecking] = useState<string | null>(null);
+  const conversation = input.session();
+  useLayoutEffect(() => () => {
+    active.current?.abort();
+    active.current = null;
+    repeat.current = null;
+    held.current = null;
+  }, [conversation]);
   const details = (line: string) => held.current?.session === input.session() && Date.now() < held.current.until && /^(?:detaylandır|detaylandir|show details|details)[.!?]?$/iu.test(line.trim());
   return {
     details,
+    progress: checking === conversation && locale ? t('terminal.batch.checking', {}, locale) : null,
+    observe(text: string, key: { ctrl: boolean; meta: boolean; eventType?: string }) {
+      const last = repeat.current;
+      if (!last) return;
+      const at = performance.now();
+      const gap = last.phase === 'start' ? DECISION_TIMING.carriedMs : DECISION_TIMING.singlePressMs;
+      if (key.ctrl || key.meta || !/^y+$/iu.test(text) || key.eventType === 'press' || key.eventType !== 'repeat' && at - last.at >= gap) {
+        repeat.current = null;
+        return;
+      }
+      // A legacy TTY marks no repeats. A lone y may start a word, so only a second pulse proves a hold.
+      if (last.phase === 'start' && text.length === 1 && key.eventType === undefined) {
+        repeat.current = { at, phase: 'single' };
+        return;
+      }
+      last.clearSingle?.();
+      repeat.current = { at, phase: 'held' };
+      ignore.current = true;
+      queueMicrotask(() => { ignore.current = false; });
+    },
+    draft(text: string, clear: () => void) {
+      const last = repeat.current;
+      if (last?.phase !== 'single') return;
+      if (/^y$/iu.test(text)) last.clearSingle = clear;
+      else repeat.current = null;
+    },
+    repeating: () => ignore.current,
     showDetails: (line: string) => details(line) && held.current?.showDetails?.(),
     async open(signal: AbortSignal, details = false) {
       const session = input.session();
-      if (scopeId && read && locale) await askSensitiveDelivery({ ...input, session, scopeId, read, locale, signal, details, held,
-        ready: (view, replacing) => session === input.session() && input.ready(view, replacing) });
+      if (!scopeId || !read || !locale) return;
+      const controller = new AbortController();
+      active.current = controller;
+      const current = () => active.current === controller && input.session() === session;
+      try {
+        await askSensitiveDelivery({ ...input, session, scopeId, read, locale, signal: AbortSignal.any([signal, controller.signal]),
+          details, held, current, repeat, checking: value => setChecking(value ? session : null) });
+      } finally {
+        if (active.current === controller) { active.current = null; setChecking(null); }
+      }
     },
   };
 }
