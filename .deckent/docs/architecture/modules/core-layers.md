@@ -370,6 +370,9 @@ The terminal checks the same scope, task and target, rejects cycles and stops at
 exhausted retry ends polling. After a lost execution response the terminal reads the ticket without resending.
 Reconciliation continues in the background.
 A human decision appears once and returns the part to the strip even when the permit watch is off.
+Preparing a ticket with `y` in this terminal also opens its question once when ready, including on a verified retry in a new job.
+Service work releases the window. A draft or another window keeps focus until the person switches to the card with Ctrl+O.
+Closing the card with Esc leaves it available through `/deliver`.
 Returned batch outcomes precede the current part status. Only a confirmed delivery gets a success line.
 Job numbers expand on collisions among observed jobs. Reads and decisions still use the full scoped identity.
 

@@ -80,12 +80,22 @@ it('the current selection is read with the same bounds as the check: nothing to 
     for (const over of [{ deliveryOutlook: 'none' }, { setAside: true }, { runDelivery: { state: 'integrated', commandId: 'open-\u0085c', commit: null } }]) { brief(over); await expect(shown.port.reselect!(old)).rejects.toMatchObject({ code: 'RUN_STORE_CONFLICT' }); }
   } finally { shown.instance.unmount(); }
 });
-it('a background ticket announces when it needs a new answer; a y pressed before that, or at that moment, opens nothing', async () => {
+it('the ticket opens behind the draft, which keeps both y keys until Ctrl+O', async () => {
   const shown = await terminal({ armMs: DECISION_ARM_DEFAULT }); try {
     await shown.open(); await shown.sees(PREPARE); await shown.press('y'); await shown.sees('Verifying candidate'); await shown.press('y'); await settle(80); expect(shown.confirmed).toEqual([]);
     shown.state.ticket = { state: 'awaiting-confirmation', nextAction: 'confirm-batch' }; await shown.sees('Awaiting your approval'); shown.stdin.write('y'); await settle(80); expect(shown.confirmed).toEqual([]);
-    await shown.press('\u0015'); await shown.open(); await shown.sees('r: refresh queue');
+    await shown.sees('> yy'); await shown.sees('Awaiting human confirmation'); await shown.press('\u000f'); await shown.sees('r: refresh queue');
     await settle(DECISION_REPEAT_MS); await shown.press('y'); await until(() => shown.confirmed.length === 1, 'the exact card of a new yes');
+  } finally { shown.instance.unmount(); }
+});
+it.each([['/qqqqzzzz ', SLASH_WINDOW_TEST_LABELS.unknown.all], ['/tasks', workSurfaceLabels('en').live!.tasksTitle]])('a ticket ready behind %s leaves that window in place and opens without taking input', async (command, title) => {
+  const shown = await terminal(); try {
+    await shown.open(); await shown.sees(PREPARE); await shown.press('y'); await shown.sees('Verifying candidate');
+    await shown.press(command + '\r'); await shown.sees(title);
+    shown.state.ticket = { state: 'awaiting-confirmation', nextAction: 'confirm-batch' }; await shown.sees('Awaiting your approval');
+    expect(shown.has(title)).toBe(true);
+    await shown.press('\u001b'); await shown.sees('Awaiting human confirmation');
+    await shown.press('y'); await shown.sees('> y'); expect(shown.confirmed).toEqual([]);
   } finally { shown.instance.unmount(); }
 });
 it.each(['requeue', 'retry'])('follows the part to its new ticket without a permit watch or a second answer (%s)', async how => {
@@ -106,16 +116,20 @@ it.each(['requeue', 'retry'])('follows the part to its new ticket without a perm
         : delivered ? { ...next, state: 'settled', outcome: 'adopted', nextAction: 'inspect-receipt' } : next });
     } else shown.state.run = { ...shown.state.run, targetQueue: { truncated: false, records: [old, next, { ...next, commandId: 'other', identity: { ...next.identity, taskId: 'other' } }] } };
     await shown.sees('Awaiting your approval'); await settle(100);
-    expect(shown.stdout.frame).not.toMatch(/new attempt|new candidate|Confirm exact batch/u);
+    expect(shown.stdout.frame).not.toMatch(/new attempt|new candidate/u);
+    expect(shown.has('Confirm exact batch')).toBe(how === 'retry');
     expect(shown.stdout.frame.split('Awaiting your approval')).toHaveLength(2);
     expect(shown.has('ORDER-TASK · awaiting delivery')).toBe(true);
     expect(shown.has('> draft')).toBe(true);
     if (how === 'requeue') Object.assign(shown.port.queue!, { inspect: async (_scope: string, id: string) => id === 'successor' ? next : old });
     else expect(shown.has('retry-job')).toBe(true);
-    await shown.press('\u0015'); await shown.open(); await shown.sees('successor');
+    if (how === 'retry') {
+      await shown.sees('successor'); await shown.press('y'); await shown.sees('> drafty'); await shown.press('\u000f');
+    } else { await shown.press('\u0015'); await shown.open(); await shown.sees('successor'); }
     if (how === 'retry') {
       expect(shown.has('Run retry-job · Task task')).toBe(true);
       await shown.press('\u001b'); await shown.sees('waits for your answer');
+      await settle(150); expect(shown.has('Awaiting human confirmation')).toBe(false);
       await shown.press('\u0014'); await shown.press('\r'); await shown.sees('successor');
       expect(shown.has('Run retry-job · Task task')).toBe(true);
       await shown.press('\u001b'); await until(() => !shown.has('refresh queue'), 'ticket closed');
