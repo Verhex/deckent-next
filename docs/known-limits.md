@@ -2450,11 +2450,15 @@ fakes (the subscription Brain also with real isolated calls by the lead), not ye
   `resources` order work but are not enforced on the worker yet.
 - **Separate edits in one text file can travel together.** For example, if two jobs add items in different sections, the
   delivery queue combines them in a private Git candidate. It checks that the second job still adds and removes exactly the
-  accepted lines and runs verification on the combined result. A failed check blocks delivery. Without a configured
-  `execution.adoption.verification`, a merged candidate needs your answer even with a permit. The usual size, scope and
-  always-ask rules still apply. Your checkout stays untouched.
+  accepted lines and runs verification on the combined result. Two edits on different lines can still break each other.
+  For example, they can add the same item twice. Only a check that covers that case can catch it. A failed check blocks delivery.
+  If `execution.adoption.verification` is unset, a merged candidate needs your approval even with a permit.
+  The usual size, scope and always-ask rules still apply. Your checkout stays untouched.
   Git may reject adjacent edits. Conflicts, binary files, deletions, renames, mode or type changes, filters and custom merge
-  drivers cannot use this path. It requires Git support for `check-attr --source` and `merge-file --object-id`.
+  drivers cannot use this path. Neither can files with `text=auto` or a `diff` attribute, or patches that change an applicable
+  `.gitattributes` file. Git must support `check-attr --source` and `merge-file --object-id`. Each Git command's output must fit
+  `execution.git.outputBytes`. The versions read during the merge and the merged results together must fit `artifacts.maxBytes`.
+  Even a one-line edit can exceed these limits in a large file. If the merge cannot run, the queue treats it as a conflict.
   Finish or cancel pending merged tickets before downgrading. An older version cannot rebuild them.
 - **A remaining conflict can trigger one re-attempt under your delivery intent.** Enqueue with
   `deliveryIntent: "service-reattempt"` and the service re-runs that task once as a new Run on the current base. A chained task

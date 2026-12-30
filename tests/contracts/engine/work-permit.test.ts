@@ -314,7 +314,7 @@ describe('owner 373: one yes covers the delivery of a job\'s small parts', () =>
   it('asks before a merged delivery without a configured check and applies the permit to its effective change', async () => {
     const f = await delivery({ tasks: [task('a')], ask: ['pricing/**'] });
     f.state.merged = true;
-    await expect(f.move('a')).rejects.toMatchObject(held('rule'));
+    await expect(f.move('a')).rejects.toMatchObject(held('merge-verification'));
     f.state.configured = true; f.state.paths = ['pricing/offer'];
     await expect(f.move('a')).rejects.toMatchObject(held('sensitive'));
     f.state.paths = ['src/a/x.ts']; f.state.bytes = 65537;

@@ -5,15 +5,20 @@ type Change = WorkspacePatch['changes'][number];
 type Merge = (change: Change, current: string, versions: ReadonlySet<string>) => Promise<Change>;
 type Git = (args: string[]) => Promise<string>;
 const advanced = () => new WorkspacePatchError('PATCH_BASE_ADVANCED');
+// Once an exact overlap is known, an unavailable merge leaves the original conflict in force.
+function mergeFailure(error: unknown): never {
+  if (error instanceof WorkspacePatchError && !['PATCH_UNAVAILABLE', 'PATCH_LIMIT', 'PATCH_UNSUPPORTED'].includes(error.code)) throw error;
+  throw advanced();
+}
 async function assertPlainAttributes(git: Git, commit: string, path: string) {
   const fields = (await git(['check-attr', '--source=' + commit, '-z', '--all', '--', path])).split('\0');
   if (fields.pop() !== '' || fields.length % 3) throw advanced();
   for (let i = 0; i < fields.length; i += 3) {
     if (fields[i] !== path || ['binary', 'merge', 'filter', 'diff', 'working-tree-encoding', 'ident', 'eol', 'crlf'].includes(fields[i + 1]!)
-      || fields[i + 1] === 'text' && fields[i + 2] === 'unset') throw advanced();
+      || fields[i + 1] === 'text' && fields[i + 2] !== 'set') throw advanced();
   }
 }
-/** Only queue observations may defer an exact overlap until the private candidate exists. No such exception for an accepted start.
+/** Only queue observations may defer an exact overlap until authorized preparation. No such exception for an accepted start.
  * With `starts` a commit on the way may also write a path of this patch, but only with exactly the content one of them left there and never back to an
  * earlier one's: anything else, a rollback or a foreign change, is still an advanced base. Returns the patch as it applies on `head`: what the branch
  * already has of its starts is its `before`, and a change that is there already is dropped. The one answer for the delivery, the cards and the permit. */
@@ -40,7 +45,7 @@ export async function assertIntegrationBase(git: Git, patch: WorkspacePatch, hea
       const written = own.has(path) ? starts?.written.get(path) : undefined;
       if (merge && !written && own.has(path)) {
         const change = patch.changes.find(row => row.path === path)!;
-        const now = await entry(commit, path), versions = overlaps.get(path) ?? new Set<string>();
+        const now = await entry(commit, path).catch(mergeFailure), versions = overlaps.get(path) ?? new Set<string>();
         if (!change.before || change.before.mode !== change.after?.mode || !now?.startsWith(change.before.mode + ' blob ')
           || now === identify(change.before)) throw advanced();
         versions.add(now.split(' ')[2]!);
@@ -69,11 +74,11 @@ export async function assertIntegrationBase(git: Git, patch: WorkspacePatch, hea
     const versions = overlaps.get(change.path);
     if (merge && versions) {
       if (!current?.startsWith(change.before!.mode + ' blob ') || current === identify(change.before)
-        || await entry(patch.baseCommit, change.path) !== identify(change.before)) throw advanced();
+        || await entry(patch.baseCommit, change.path).catch(mergeFailure) !== identify(change.before)) throw advanced();
       const attributes = paths.map(path => path.slice(0, path.lastIndexOf('/') + 1) + '.gitattributes');
       if (attributes.some(path => own.has(path))) throw advanced();
-      for (const commit of new Set([patch.baseCommit, ...attributeChanges, head])) await assertPlainAttributes(git, commit, change.path);
-      if (merge !== 'preflight') changes[index] = await merge(change, current.split(' ')[2]!, versions);
+      for (const commit of new Set([patch.baseCommit, ...attributeChanges, head])) await assertPlainAttributes(git, commit, change.path).catch(mergeFailure);
+      if (merge !== 'preflight') changes[index] = await merge(change, current.split(' ')[2]!, versions).catch(mergeFailure);
     } else if (current !== identify(change.before)) throw advanced();
   }
 

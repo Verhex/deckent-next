@@ -4,7 +4,7 @@ import { EMPTY_KNOWN_SECRETS } from '#platform/index.js';
 import { createWorkspaceQueueEffects, WorkspaceIntegrationInspection, prepareTargetBatch, TargetBatchExecutor, createWorkspaceQueuePreparation, resolveExecutionRegistry, TargetQueueApplication, TargetQueueDriver, WorkspacePatchApplication, workspaceQueueChange,
   type IntegrationRecord, type RunAdmission, type RunWorkspaceCustody } from '#engine/index.js';
 import { SqliteTargetQueue } from '#adapters/core/target-queue-store/index.js';
-import { migrateLedger } from '#adapters/core/sqlite-ledger/index.js';
+import { openServiceLedgerAnchor, openSqliteLedger } from '#adapters/index.js';
 import { unpermittedAsk } from '../support/delivery-ask.js';
 import { createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
@@ -158,16 +158,32 @@ describe.skipIf(process.platform !== 'linux')('same-file queue delivery', () => 
     await f.git('config', 'diff.external', 'touch "' + marker + '"');
     const before = await f.state(), objects = await f.git('count-objects', '-v');
     const second = f.patch('second', 'a.txt', lines, lines.replace('seven\n', 'last'));
+    const previousObjects = async () => (await exec('/usr/bin/git', ['-C', manifest.workspace, 'count-objects', '-v'])).stdout;
+    const originalObjects = await previousObjects();
+    expect(await target.preflight(second, plan.commit)).toMatchObject({ merged: true, patch: { changes: [{ after: { text: 'first\ntwo\nthree\nfour\nfive\nsix\nlast' } }] } });
+    expect(await previousObjects()).toEqual(originalObjects);
     const candidate = await f.prepare(second, target);
     expect(await readFile(join(candidate.manifest.workspace, 'a.txt'), 'utf8')).toBe('first\ntwo\nthree\nfour\nfive\nsix\nlast');
     expect(await f.state()).toMatchObject({ head: before.head, refs: before.refs, index: before.index });
     expect(await f.git('count-objects', '-v')).toBe(objects);
     await expect(lstat(marker)).rejects.toMatchObject({ code: 'ENOENT' });
   });
-  it.each(['same', 'adjacent', 'binary', 'intermediate binary', 'merge', 'filter', 'partial duplicate', 'mode', 'symlink', 'submodule', 'rename', 'directory', 'delete'])('refuses %s without publication', async kind => {
+  it('keeps corruption and safety refusals distinct from an unavailable merge', async () => {
     const f = await fixture(true, 'sha1', false, lines);
-    if (kind === 'merge' || kind === 'filter') {
-      await writeFile(join(f.sourceRoot, '.gitattributes'), 'a.txt ' + kind + '=custom\n');
+    await writeFile(join(f.sourceRoot, 'a.txt'), lines.replace('one', 'first'));
+    await f.git('commit', '-qam', 'other work');
+    const head = await f.git('rev-parse', 'HEAD'), patch = f.patch('second', 'a.txt', lines, lines.replace('seven', 'ours'));
+    const git = async (args: string[]) => (await exec('/usr/bin/git', ['-C', f.sourceRoot, ...args])).stdout;
+    for (const code of ['PATCH_UNSAFE', 'PATCH_CORRUPT', 'PATCH_LIMIT', 'PATCH_UNAVAILABLE'] as const) {
+      const failure = async () => { throw new WorkspacePatchError(code); };
+      const expected = code === 'PATCH_UNSAFE' || code === 'PATCH_CORRUPT' ? code : 'PATCH_BASE_ADVANCED';
+      await expect(assertIntegrationBase(git, patch, head, new SnapshotBudget(limits, Date.now() + 10000), null, failure)).rejects.toMatchObject({ code: expected });
+    }
+  });
+  it.each(['same', 'adjacent', 'binary', 'intermediate binary', 'restored', 'patch attributes', 'merge', 'filter', 'diff', 'text=auto', 'partial duplicate', 'mode', 'symlink', 'submodule', 'rename', 'directory', 'delete'])('refuses %s without publication', async kind => {
+    const f = await fixture(true, 'sha1', false, lines);
+    if (['merge', 'filter', 'diff', 'text=auto'].includes(kind)) {
+      await writeFile(join(f.sourceRoot, '.gitattributes'), 'a.txt ' + (kind === 'text=auto' ? kind : kind + '=custom') + '\n');
       await f.git('add', '.gitattributes');
     }
     const path = join(f.sourceRoot, 'a.txt');
@@ -181,13 +197,17 @@ describe.skipIf(process.platform !== 'linux')('same-file queue delivery', () => 
       else { await writeFile(path, kind === 'binary' ? lines + '\0' : lines.replace('one', 'first')); if (kind === 'mode') await chmod(path, 0o755); }
       await f.git('add', 'a.txt');
     }
-    await f.git('commit', '-qm', 'other work'); await f.advance(await f.git('rev-parse', 'HEAD'));
-    const after = kind === 'same' ? lines.replace('one', 'ours') : kind === 'adjacent' ? lines.replace('two', 'ours') :
+    await f.git('commit', '-qm', 'other work');
+    if (kind === 'restored') { await writeFile(path, lines); await f.git('commit', '-qam', 'restore'); }
+    await f.advance(await f.git('rev-parse', 'HEAD'));
+    const after = kind === 'same' || kind === 'restored' ? lines.replace('one', 'ours') : kind === 'adjacent' ? lines.replace('two', 'ours') :
       (kind === 'partial duplicate' ? lines.replace('one', 'first') : lines).replace('seven', 'ours');
     const marker = join(f.workspaceRoot, 'driver-ran'), refs = await f.git('show-ref');
     if (kind === 'merge' || kind === 'filter')
       for (const key of ['merge.custom.driver', 'filter.custom.clean', 'filter.custom.smudge']) await f.git('config', key, 'touch "' + marker + '"');
-    await expect(f.prepare(f.patch('second', 'a.txt', lines, after))).rejects.toMatchObject({ code: 'PATCH_BASE_ADVANCED' });
+    const patch = f.patch('second', 'a.txt', lines, after);
+    if (kind === 'patch attributes') patch.changes.unshift(f.patch('second', '.gitattributes', null, 'a.txt diff=custom\n').changes[0]!);
+    await expect(f.prepare(patch)).rejects.toMatchObject({ code: 'PATCH_BASE_ADVANCED' });
     expect(await f.git('show-ref')).toBe(refs);
     await expect(lstat(marker)).rejects.toMatchObject({ code: 'ENOENT' });
   });
@@ -195,11 +215,21 @@ describe.skipIf(process.platform !== 'linux')('same-file queue delivery', () => 
 
 describe.skipIf(process.platform !== 'linux')('verification on a same-file queue candidate', () => {
   // The admission fixture runs a real Git uniqueness check at the pinned revision. No worker or service is started.
-  it.each(['second', 'unique'])('checks for duplicates on the private merged commit before publishing item %s', async item => {
+  it.each(['second', 'unique', 'conflict', 'output', 'bytes', 'check-attr', 'merge-file', 'scope'])('checks the private merge before publication (%s)', async item => {
     const base = Array.from({ length: 1500 }, (_, i) => 'item ' + (i + 1) + '\n').join('');
     const f = await fixture(true, 'sha1', false, base);
     await f.advance((await f.deliver(f.patch('first', 'a.txt', base, base.replace('item 860\n', 'item 860\nunique\n')))).plan.commit);
-    const before = await f.state(), patch = f.patch('second', 'a.txt', base, base.replace('item 1440\n', 'item 1440\n' + item + '\n'));
+    const before = await f.state(), objects = await f.git('count-objects', '-v');
+    const patch = f.patch('second', 'a.txt', base, item === 'conflict' ? base.replace('item 860\n', 'ours\n') : base.replace('item 1440\n', 'item 1440\n' + item + '\n'));
+    const gitExecutable = join(f.sourceRoot, '..', 'limited-git');
+    if (item === 'check-attr' || item === 'merge-file') await writeFile(gitExecutable, `#!/bin/sh
+for arg do if [ "$arg" = "${item}" ]; then exit 129; fi; done
+exec /usr/bin/git "$@"
+`, { mode: 0o700 });
+    const candidate = new GitIntegrationTarget({ ...f.options, ...(item === 'output' ? { outputBytes: 4096 } : {}),
+      ...(item === 'check-attr' || item === 'merge-file' ? { gitExecutable } : {}) },
+      item === 'bytes' ? { ...limits, maxBytes: 20000 } : limits, undefined, undefined, 'queue');
+    const directory = join(f.workspaceRoot, 'integrations'), folders = await readdir(directory);
     const { identity } = patch, principal = { ...actor, assurance: 'os-user' as const, scopeIds: ['s'] };
     const registry = fixtureDockerRegistry(['author', 'verify']), evaluator = { id: 'process-exit', version: 1 }, parameters = { acceptedExitCodes: [0] };
     const graph = taskGraphSchema.parse({ schemaVersion: 4, revision: 1, tasks: [{ id: 't', kind: 'author', dependencies: [], acceptanceCriteria: ['exit'] }],
@@ -211,12 +241,19 @@ describe.skipIf(process.platform !== 'linux')('verification on a same-file queue
       async read(_scope: string, receipt: { digest: string }) { return bytes.get(receipt.digest)!; } };
     const receipt = await artifacts.put('s', Buffer.from(JSON.stringify(patch))), authorization = { async authorizeIdentity() {} };
     let stored: IntegrationRecord | null = null, checked: RunSnapshot | null = null, custody: RunWorkspaceCustody | null = null;
-    const store = { async loadBoundDispatch() { return { request: { identity }, terminal: {}, patch: receipt }; }, async loadBoundTask() { return graph.tasks[0]; },
+    const store = { async loadBoundDispatch() { return { request: { identity }, terminal: {}, patch: receipt }; }, async loadBoundTask() { return item === 'scope' ? { ...graph.tasks[0], workInput: { scope: { paths: ['b.txt'] } } } : graph.tasks[0]; },
       async loadRun(_scope: string, id: string) { return id === identity.runId ? original : checked; }, async loadRunWorkspaceCustody() { return custody; },
-      async loadIntegration() { return stored; }, async claimIntegration(intent: IntegrationRecord['intent']) { return { acquired: true, record: { intent, manifest: null } }; },
-      async finishIntegration(intent: IntegrationRecord['intent'], manifest: typeof receipt) { stored = { intent, manifest }; } };
-    const patches = new WorkspacePatchApplication(store as never, artifacts, { async verify() { return principal; } }, authorization, limits.maxBytes, 'warn');
-    const db = new DatabaseSync(':memory:'); migrateLedger(db, 'allow');
+      async loadIntegration() { return stored; }, async claimIntegration(intent: IntegrationRecord['intent']) {
+        db.prepare('INSERT INTO workspace_integrations VALUES(?,?,?,NULL)').run('s', intent.command.commandId, JSON.stringify(intent));
+        return { acquired: true, record: { intent, manifest: null } }; },
+      async finishIntegration(intent: IntegrationRecord['intent'], manifest: typeof receipt) { db.prepare('UPDATE workspace_integrations SET manifest=? WHERE command_id=?').run(JSON.stringify(manifest), intent.command.commandId);
+        stored = { intent, manifest }; } };
+    const patches = new WorkspacePatchApplication(store as never, artifacts, { async verify() { return principal; } }, authorization, limits.maxBytes, item === 'scope' ? 'enforce' : 'warn');
+    const path = join(f.workspaceRoot, '..', 'ledger.db'), options = { busyTimeoutMs: 1000, journalMode: 'wal', durability: 'full' } as const;
+    await writeFile(path, '', { mode: 0o600 });
+    const db = openSqliteLedger(path, options, 'allow');
+    const anchor = openServiceLedgerAnchor(path, options);
+    const classified = vi.spyOn(patches, 'scope'), claim = vi.spyOn(store, 'claimIntegration');
     try {
       const queue = new SqliteTargetQueue(db), bounds = { capacity: 4, perTarget: 4, activeTargets: 1, batchSize: 1, batchWindowMs: 1, leaseMs: 10000, verificationTimeoutMs: 10000, revalidations: 2 };
       const app = new TargetQueueApplication(queue, { async authorize() {}, async validate() {} }, bounds, () => {});
@@ -227,7 +264,7 @@ describe.skipIf(process.platform !== 'linux')('verification on a same-file queue
       const context = { bounds, registry, bar: { required: true, kind: 'verify', criteria: [{ evaluator, parameters }] },
         maxBytes: limits.maxBytes, principal, artifacts, authorization, queue, async validate() {} };
       const preparation = createWorkspaceQueuePreparation(context, store, patches, {
-        async target() { return f.target; }, delivery: f.delivery,
+        async target() { return candidate; }, delivery: f.delivery,
         async provider(record) {
           const source = await gitQueueCandidateSource(record, store as never, artifacts, f.options, limits);
           const provider = new GitRunWorkspaceProvider(new GitWorkspaceBroker(f.options, source));
@@ -244,9 +281,22 @@ describe.skipIf(process.platform !== 'linux')('verification on a same-file queue
       });
       await new TargetQueueDriver(app, bounds, preparation, 'test', () => 5).advance([ticket]);
       const result = queue.load('s', 'q')!;
+      expect(await f.git('count-objects', '-v')).toEqual(objects);
+      if (!['second', 'unique'].includes(item)) {
+        expect.soft(result).toMatchObject(item === 'scope' ? { outcome: 'stale-refused', reason: 'PATCH_SCOPE_VIOLATION' }
+          : { outcome: 'conflict-needs-reattempt', reason: 'PATCH_BASE_ADVANCED' });
+        expect.soft(claim).not.toHaveBeenCalled();
+        expect.soft(db.prepare('SELECT count(*) AS n FROM workspace_integrations WHERE manifest IS NULL').get()?.n).toBe(0);
+        expect.soft(anchor.activity()?.open(5)).toBe(false);
+        expect.soft(await readdir(directory)).toEqual(folders);
+        expect(await f.state()).toEqual(before);
+        return;
+      }
+      const merged = classified.mock.calls.findIndex(([, value]) => value.changes[0]?.before?.text.includes('unique\n') && value.changes[0]?.after?.text.includes(item + '\n'));
+      expect(classified.mock.invocationCallOrder[merged]).toBeLessThan(claim.mock.invocationCallOrder[0]!);
       expect(result).toMatchObject({ verification: { candidateVersion: result.candidate?.candidateVersion } });
-      expect(await workspaceQueueChange(result, store as never, { artifacts, maxBytes: limits.maxBytes, scopeMode: 'warn', effective: f.target.effective.bind(f.target) }))
-        .toMatchObject({ merged: true, changedBytes: 7, change: { paths: ['a.txt'], added: 1, removed: 0 } });
+      const facts = await workspaceQueueChange(result, store as never, { artifacts, maxBytes: limits.maxBytes, scopeMode: 'warn', effective: f.target.effective.bind(f.target) });
+      expect(facts).toMatchObject({ merged: true, changedBytes: 7, change: { merged: true, paths: ['a.txt'], added: 1, removed: 0 } });
       expect(await f.state()).toMatchObject({ head: before.head, refs: before.refs, index: before.index });
       if (item === 'unique') {
         expect(result).toMatchObject({ state: 'settled', outcome: 'verification-failed', verification: { phase: 'failed' } });
@@ -277,7 +327,7 @@ describe.skipIf(process.platform !== 'linux')('verification on a same-file queue
       expect(await f.git('rev-parse', f.targetRef)).toBe(result.verification!.candidateVersion);
       expect(await f.git('show', f.targetRef + ':a.txt')).toContain('item 860\nunique\nitem 861');
       expect(await f.git('show', f.targetRef + ':a.txt')).toContain('item 1440\nsecond\nitem 1441');
-    } finally { db.close(); }
+    } finally { anchor.close(); db.close(); }
   });
 });
 

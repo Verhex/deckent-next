@@ -14,7 +14,9 @@ export class WorkspaceIntegrationApplication {
     private readonly verifier: PrincipalVerifier, private readonly authorization: DispatchIdentityAuthorization,
     private readonly artifacts: ArtifactStore, private readonly maxBytes: number) {}
   async check(input: unknown, credential?: unknown, reuse = false) {
-    const preview = await this.patches.preview(input, credential, reuse);
+    return this.observe(await this.patches.preview(input, credential, reuse));
+  }
+  private async observe(preview: Awaited<ReturnType<WorkspacePatchApplication['preview']>>) {
     const { effective, ...observed } = await this.target.observe(preview.patch), observation = Object.freeze(observed);
     // The scope classification is reported, not hashed into the proposal: the mode is configuration and may change between check and prepare.
     return Object.freeze({ schemaVersion: 1 as const, identity: preview.patch.identity, patch: preview.receipt, observation,
@@ -25,11 +27,15 @@ export class WorkspaceIntegrationApplication {
     const command = integrationCommandSchema.parse(input), principal = await authenticate(this.verifier, credential, command.identity.scopeId);
     const authorize = () => this.authorization.authorizeIdentity('prepare-integration', command.identity, principal);
     await authorize();
-    const checked = await this.check(command.identity, credential, true);
+    const retained = await this.patches.preview(command.identity, credential, true), checked = await this.observe(retained);
     if (checked.proposal !== command.proposal) throw new WorkspacePatchError('PATCH_CONFLICT');
     this.patches.assertScope(checked.scope); // K6 enforce: refused before the integration intent or any candidate file is written
     const intent = integrationIntentSchema.parse({ schemaVersion: 1, command, patch: checked.patch, observation: checked.observation.digest,
       actor: { id: principal.id, issuer: principal.issuer, subject: principal.subject } });
+    if (checked.observation.head !== retained.patch.baseCommit) {
+      const effective = await this.target.preflight?.(retained.patch, checked.observation.head);
+      if (effective?.merged) this.patches.assertScope(await this.patches.scope(command.identity, effective.patch));
+    }
     const claim = await store.claimIntegration(intent), preview = await this.patches.preview(command.identity, credential, true);
     let manifest: IntegrationManifest;
     if (!claim.acquired) {
