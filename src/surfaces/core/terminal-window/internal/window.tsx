@@ -431,7 +431,8 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
     if (current.protectedInput && !confirmed && !current.burstText && !cancel && !navigate
       && !(current.nonCommit?.(input, key) ?? (!key.ctrl && !key.meta && input.toLowerCase() === 'n'))) {
       if (approving(input, key)) setQuick(guarded); // pressed before its line had been on screen long enough
-      if (printable(input, key) && !/^[ynsa1-9]$/iu.test(input)) typing.set(true);
+      // Only a card's own text counts: a letter for a list's filter is not carried onto the card that list opens.
+      if (guarded && printable(input, key) && !/^[ynsa1-9]$/iu.test(input)) typing.set(true);
       return;
     }
     if (guarded && answerKey(input, key)) repeats.took();
