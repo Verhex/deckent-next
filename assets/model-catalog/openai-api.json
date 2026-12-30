@@ -1,6 +1,6 @@
 {
   "schemaVersion": 3,
-  "revision": "openai-api-2026-12-12",
+  "revision": "openai-api-2026-12-30",
   "providers": [
     {
       "id": "openai-api",
@@ -23,6 +23,8 @@
           "id": "gpt-6-astra",
           "version": 1,
           "nativeId": "gpt-6-astra",
+          "familyId": "openai.astra",
+          "generation": [6, 0],
           "protocols": [
             {
               "family": "openai-chat-completions",
@@ -96,6 +98,8 @@
           "id": "gpt-6.1-sol",
           "version": 1,
           "nativeId": "gpt-6.1-sol",
+          "familyId": "openai.sol",
+          "generation": [6, 1],
           "protocols": [
             {
               "family": "openai-chat-completions",
@@ -169,6 +173,8 @@
           "id": "gpt-6-luna",
           "version": 1,
           "nativeId": "gpt-6-luna",
+          "familyId": "openai.luna",
+          "generation": [6, 0],
           "protocols": [
             {
               "family": "openai-chat-completions",
@@ -242,6 +248,8 @@
           "id": "gpt-6.3-astra",
           "version": 1,
           "nativeId": "gpt-6.3-astra",
+          "familyId": "openai.astra",
+          "generation": [6, 3],
           "protocols": [
             {
               "family": "openai-chat-completions",

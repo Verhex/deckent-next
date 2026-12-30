@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { expect, it } from 'vitest';
 import { catalogModelSchema, parseProviderCatalogDocument, readWorkerModelPin, WORK_CLASS_LIMITS, WORK_CLASS_WORKER_ROLE, workerAssignmentSchema, type CatalogModel, type ExecutionProfileDefinition,
   type ModelCatalogActivationRecord, type ModelCatalogChannelRecord, type ModelCatalogModelRecord } from '#domain/index.js';
-import { assertRunExecution, composeModelRolePolicy, inspectAdmissibleWorkerModels, renderRunCreateApprovalSummary, resolveWorkerEffortExecution, type ModelCatalogReader } from '#engine/index.js';
+import { assertRunExecution, workerCandidatePool, composeModelRolePolicy, inspectAdmissibleWorkerModels, renderRunCreateApprovalSummary, resolveWorkerEffortExecution, type ModelCatalogReader } from '#engine/index.js';
 import { bindNativeWorkerEffort, compileNativeCodingWorkInput, isNativeCodingTemplate, nativeWorkerEffortCapability } from '#adapters/index.js';
 
 // M3 (MODEL-INDEPENDENCE-AUDIT, owner 2026-10-23: a new model works through data only): WorkClass v5 candidate selectors expand through the
@@ -30,7 +30,7 @@ const packaged = parseProviderCatalogDocument(JSON.parse(await readFile(new URL(
 const provider = packaged.providers[0]!;
 /** A model that exists only as data: a catalog row cloned from a packaged one under a new, neutral exact id. */
 const newModel = (id: string, extra: object = {}): CatalogModel => catalogModelSchema.parse({ ...provider.models.find(row => row.nativeId === 'claude-opus-5-5')!,
-  id, nativeId: id, channelModelId: id, canonicalModelId: id, displayName: id, ...extra });
+  familyId: undefined, generation: undefined, id, nativeId: id, channelModelId: id, canonicalModelId: id, displayName: id, ...extra });
 /** A catalog row without maker metadata (catalog v2 shape): its maker is unknown. */
 const makerless = (id: string): CatalogModel => catalogModelSchema.parse({ id, version: 1, nativeId: id, protocols: [{ family: 'claude-code-stream-json', version: 'v1', capabilities: [] }],
   lifecycle: { state: 'active', deprecatedOn: null, retireNotBefore: null, retiredOn: null, source: null }, minCliVersion: null, aliases: [], efforts: ['low', 'medium', 'high'] });
@@ -60,21 +60,41 @@ const v5 = (candidates: readonly object[]) => ({ schemaVersion: 5, revision: 'ac
 const assign = (reader: ModelCatalogReader, policy = roles(), workClass?: string, workClasses?: object) =>
   resolveWorkerEffortExecution(graph(workClass), registry(workClasses), reader, validation, compiler, context(policy));
 
+it('tries only declared family members by numeric generation and seals each refusal before falling back', async () => {
+  const familyId = 'example.luna', old = 'luna-6', next = 'luna-6.1', other = 'luna-99';
+  const member = (id: string, minor: number, extra: object = {}) => newModel(id, { familyId, generation: [6, minor], ...extra });
+  const policy = roles([other, old, next, 'nine', 'ten'].map(id => roleRow(id, 'worker')));
+  const selector = { role: 'worker', familyId, channelIn: [CHANNEL] }, list = v5([selector]);
+  const choose = (active: string[], models: CatalogModel[]) => assign(catalog([other, ...active], [newModel(other), member(old, 0), ...models]), policy, 'acme', list);
+  const first = await choose([old, next], [member(next, 1)]);
+  expect(first.tasks[0]!.assignment).toMatchObject({ modelId: next, skipped: [], selector: { expanded: 2, position: 0 } });
+  expect((await choose([old], [member(next, 1)])).tasks[0]!.assignment).toMatchObject({ modelId: old, skipped: [{ modelId: next, reason: 'WORKER_MODEL_NOT_ACTIVE' }] });
+  expect((await choose([old, next], [member(next, 1, { minCliVersion: '9.0.0', minClientVersion: '9.0.0' })])).tasks[0]!.assignment)
+    .toMatchObject({ modelId: old, skipped: [{ modelId: next, reason: 'WORKER_MODEL_CLI_TOO_OLD' }] });
+  expect((await choose(['nine', 'ten'], [member('nine', 9), member('ten', 10)])).tasks[0]!.assignment?.modelId).toBe('ten');
+  expect(assertRunExecution(graph('acme'), first).tasks[0]!.assignment).toEqual(first.tasks[0]!.assignment);
+  await expect(choose([], [])).rejects.toMatchObject({ code: 'WORKER_ASSIGNMENT_NONE' });
+  // Same-login consent is checked only for usable family members.
+  const retired = member('ten', 10, { lifecycle: { ...makerless(old).lifecycle, state: 'retired', retiredOn: '2026-01-01' } });
+  const pool = workerCandidatePool(catalog([old, 'ten', 'no-role'], [member(old, 0), member(next, 1), retired, member('no-role', 11)]), context(policy));
+  expect(await pool.admissible(selector, claude)).toEqual([old]);
+  for (const extra of [{ familyId }, { generation: [6, 1] }, { familyId, generation: [6, -1] }, { familyId, generation: [6.1] }])
+    expect(catalogModelSchema.safeParse({ ...makerless(old), ...extra }).success).toBe(false);
+});
+
 it('PROOF: a new model added only as data (catalog row + role row + activation) joins the Core candidate list, with zero source edits', async () => {
   const id = 'acme-frontier-next', reader = catalog([id], [newModel(id)]), policy = roles([roleRow(id, 'frontier')]);
   // Core seed: kind `coding` → class `feature` → list `standard`, whose tail selector takes frontier-tier worker models in registry order.
   const execution = await assign(reader, policy), task = execution.tasks[0]!;
   expect(readWorkerModelPin(task.profile.parameters)!.pin).toEqual({ channelId: CHANNEL, modelId: id, auxiliaryModelIds: [] });
   const expansionDigest = createHash('sha256').update(JSON.stringify([{ role: 'worker', minTier: 'frontier' }, policy.revision, [[CHANNEL, id]]]), 'utf8').digest('hex');
-  expect(task.assignment).toEqual({ schemaVersion: 2, workClass: 'feature', workClassRevision: 'work-classes-2026-12-22', candidatePolicy: { id: 'standard', version: 4 },
-    candidateIndex: 5, channelId: CHANNEL, modelId: id, catalogRevision: packaged.revision, modelRevision: 7, activationRevision: 5,
+  expect(task.assignment).toEqual({ schemaVersion: 2, workClass: 'feature', workClassRevision: 'work-classes-2026-12-30', candidatePolicy: { id: 'standard', version: 5 },
+    candidateIndex: 3, channelId: CHANNEL, modelId: id, catalogRevision: packaged.revision, modelRevision: 7, activationRevision: 5,
     effort: { level: null, source: 'cli-default' },
     selector: { roleRevision: JSON.stringify(['model-roles-2026-12-22', 'acme-roles-1']), expanded: 1, position: 0, expansionDigest },
     skipped: [{ index: 0, channelId: CHANNEL, modelId: 'claude-opus-5-6', reason: 'WORKER_MODEL_NOT_ACTIVE' },
-      { index: 1, channelId: CHANNEL, modelId: 'claude-opus-5-5', reason: 'WORKER_MODEL_NOT_ACTIVE' },
-      { index: 2, channelId: 'codex-cli-subscription', modelId: 'gpt-6.2-sol', reason: 'WORKER_CHANNEL_NOT_ACTIVE' },
-      { index: 3, channelId: 'codex-cli-subscription', modelId: 'gpt-6.1-sol', reason: 'WORKER_CHANNEL_NOT_ACTIVE' },
-      { index: 4, channelId: 'cursor-cli-subscription', modelId: 'claude-opus-5-thinking-high', reason: 'WORKER_CHANNEL_NOT_ACTIVE' }] });
+      { index: 0, channelId: CHANNEL, modelId: 'claude-opus-5-5', reason: 'WORKER_MODEL_NOT_ACTIVE' },
+      { index: 2, channelId: 'cursor-cli-subscription', modelId: 'claude-opus-5-thinking-high', reason: 'WORKER_CHANNEL_NOT_ACTIVE' }] });
   expect(assertRunExecution(graph(), execution).tasks[0]!.assignment).toEqual(task.assignment);
   // Replay of the same admission inputs seals byte-identical execution.
   expect(JSON.stringify(await assign(reader, policy))).toBe(JSON.stringify(execution));
@@ -83,26 +103,26 @@ it('PROOF: a new model added only as data (catalog row + role row + activation) 
   // A worker-tier role row joins the light list's tail instead, never a frontier list.
   const light = roles([roleRow(id, 'worker')]);
   await expect(assign(reader, light)).rejects.toMatchObject({ code: 'WORKER_ASSIGNMENT_NONE' });
-  expect((await assign(reader, light, 'small')).tasks[0]!.assignment).toMatchObject({ schemaVersion: 2, candidatePolicy: { id: 'light', version: 3 }, candidateIndex: 4, modelId: id });
+  expect((await assign(reader, light, 'small')).tasks[0]!.assignment).toMatchObject({ schemaVersion: 2, candidatePolicy: { id: 'light', version: 4 }, candidateIndex: 3, modelId: id });
 });
 
-it('an exact candidate without the worker role is skipped typed (the bypass is closed); a choice that met no selector keeps the v1 seal', async () => {
+it('a family member without the worker role is skipped with a typed reason', async () => {
   // An installation overlay withdraws the worker role from one Core row by compare-and-set.
   const policy = roles([roleRow('claude-opus-5-5', 'frontier', ['brain'], { version: 2, override: { previousVersion: 1 } })]);
   const reader = catalog(['claude-opus-5-5', 'claude-fable-5-2']);
   const execution = await assign(reader, policy), seal = execution.tasks[0]!.assignment!;
-  expect(seal).toMatchObject({ schemaVersion: 2, candidateIndex: 5, modelId: 'claude-fable-5-2', selector: { expanded: 1, position: 0 } });
-  expect(seal.skipped[1]).toEqual({ index: 1, channelId: CHANNEL, modelId: 'claude-opus-5-5', reason: 'WORKER_MODEL_ROLE_REFUSED' });
-  // The design list names Fable third: no selector reached, so the seal is the alpha.54 v1 shape (rollback-readable).
+  expect(seal).toMatchObject({ schemaVersion: 2, candidateIndex: 3, modelId: 'claude-fable-5-2', selector: { expanded: 1, position: 0 } });
+  expect(seal.skipped[1]).toEqual({ index: 0, channelId: CHANNEL, modelId: 'claude-opus-5-5', reason: 'WORKER_MODEL_ROLE_REFUSED' });
+  // The design list tries the Fable family next.
   const deep = (await assign(reader, policy, 'design')).tasks[0]!.assignment!;
-  expect(deep).toMatchObject({ schemaVersion: 1, candidatePolicy: { id: 'deep', version: 5 }, candidateIndex: 2, modelId: 'claude-fable-5-2', effort: { source: 'candidate' } });
-  expect('selector' in deep).toBe(false);
+  expect(deep).toMatchObject({ schemaVersion: 2, candidatePolicy: { id: 'deep', version: 6 }, candidateIndex: 1, modelId: 'claude-fable-5-2', effort: { source: 'candidate' } });
+  expect(deep).toMatchObject({ selector: { expanded: 2, position: 0 } });
 });
 
 it('selector filters: maxTier keeps frontier models out of the light tail; tiers, makers and channels narrow; an unknown maker never matches', async () => {
   // light: Sonnet (head) is inactive; Opus (frontier) and Haiku (worker) are active → the tail takes Haiku, never Opus.
   expect((await assign(catalog(['claude-opus-5-5', 'claude-haiku-5-5']), roles(), 'small')).tasks[0]!.assignment)
-    .toMatchObject({ schemaVersion: 2, candidateIndex: 4, modelId: 'claude-haiku-5-5', selector: { expanded: 1, position: 0 } });
+    .toMatchObject({ schemaVersion: 2, candidateIndex: 3, modelId: 'claude-haiku-5-5', selector: { expanded: 1, position: 0 } });
   const odd = 'acme-unknown-maker', reader = catalog([odd, 'claude-sonnet-5-5'], [makerless(odd)]), policy = roles([roleRow(odd, 'worker')]);
   const pick = async (selector: object) => (await assign(reader, policy, 'acme', v5([selector]))).tasks[0]!.assignment!.modelId;
   expect(await pick({ role: 'worker', makerIn: ['anthropic'] })).toBe('claude-sonnet-5-5');
@@ -183,8 +203,9 @@ it('the v2 seal is exact: skips stay in order up to the chosen entry, and the co
 
 it('the approval card says when the worker was chosen through a selector (seal v2) and says nothing for a v1 seal', async () => {
   const id = 'acme-frontier-next', policy = roles([roleRow(id, 'frontier')]);
-  const card = async (reader: ModelCatalogReader, locale: 'en' | 'tr') => {
-    const planned = graph(), execution = await assign(reader, policy);
+  const card = async (reader: ModelCatalogReader, locale: 'en' | 'tr', exact = false) => {
+    const workClass = exact ? 'acme' : undefined;
+    const planned = graph(workClass), execution = await assign(reader, policy, workClass, exact ? v5([{ channelId: CHANNEL, modelId: 'claude-opus-5-5' }]) : undefined);
     return renderRunCreateApprovalSummary({ schemaVersion: 1 as const, commandId: 'create', scopeId: 's', runId: 'run-a', graph: planned as never },
       { commandId: 'create', actor: { id: 'o', issuer: 'test', subject: 'o' }, graph: planned as never, identity: { scopeId: 's', runId: 'run-a', layoutRevision: 'l' }, now: 1,
         execution, policy: { schemaVersion: 2 as const, poolId: 'p', capacity: { executionSlots: 1, inFlightSlots: 1 }, ordering: ['t'] } },
@@ -193,8 +214,10 @@ it('the approval card says when the worker was chosen through a selector (seal v
   const viaSelector = await card(catalog([id], [newModel(id)]), 'en');
   expect(viaSelector).toContain('chosen through a selector: model 1 of 1 it matched');
   expect(await card(catalog([id], [newModel(id)]), 'tr')).toContain('seçiciyle seçildi: eşleşen 1 modelin 1. sırası');
+  expect(await card(catalog(['claude-opus-5-5']), 'en')).toContain('Skipped claude-opus-5-6 because it is not active');
+  expect(await card(catalog(['claude-opus-5-6', 'claude-opus-5-5']), 'tr')).toContain('claude-opus-5-6 için CLI sürümü en az 2.1.354');
   // v1 seal (an exact candidate taken before any selector): no selector line.
-  expect(await card(catalog(['claude-opus-5-5'], [newModel(id)]), 'en')).not.toContain('chosen through a selector');
+  expect(await card(catalog(['claude-opus-5-5'], [newModel(id)]), 'en', true)).not.toContain('chosen through a selector');
 });
 
 it('the Brain worker-model list applies the same worker role gate as assignment: no role row, no listing (fail closed)', async () => {

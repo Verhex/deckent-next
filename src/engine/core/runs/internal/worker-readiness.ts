@@ -17,8 +17,6 @@ export async function inspectWorkerReadiness(registry: ExecutionRegistry, templa
   const { profile: template, provider } = selected;
   const matching = channels.filter(row => row.channel.kind === 'native-cli' && row.channel.cli === provider);
   const matches = (row: { channelId: string }) => matching.some(channel => channel.channelId === row.channelId);
-  const candidate = candidates?.candidates.find(row => !isCandidateSelector(row) && matches(row));
-  const next = candidate && !isCandidateSelector(candidate) ? ['deckent', 'models', 'connect', '--scope', scopeId, '--connection', candidate.channelId, '--model', candidate.modelId] : ['deckent', 'models', 'roles', '--scope', scopeId];
   const skipped: WorkerAssignmentSkip[] = [], update = selected.update ?? ['deckent', 'toolchains', 'update', '--apply'];
   const gap = () => skipped.find(row => matches(row) && 'source' in row);
   const diagnosis = (ready: boolean, row: WorkerAssignmentSkip): WorkerReadiness => ({ ready, code: row.reason, cli: update,
@@ -46,7 +44,10 @@ export async function inspectWorkerReadiness(registry: ExecutionRegistry, templa
     if (!cause && error.code === 'WORKER_ASSIGNMENT_NONE' && (skipped.some(row => row.reason === 'WORKER_CHANNEL_MISMATCH') || (!matching.length && channels.length))) {
       return missing('WORKER_CHANNEL_MISMATCH', ['deckent', 'models', 'connect', '--scope', scopeId, ...(selected.connectionId ? ['--connection', selected.connectionId] : [])]);
     }
-    const code = cause?.reason ?? error.code, channel = cause?.channelId ?? (candidate && !isCandidateSelector(candidate) ? candidate.channelId : undefined); // owner 139: no model picked for the person
+    const candidate = candidates?.candidates.find(row => !isCandidateSelector(row) && matches(row));
+    const target = cause ?? (candidate && !isCandidateSelector(candidate) ? candidate : undefined);
+    const next = target ? ['deckent', 'models', 'connect', '--scope', scopeId, '--connection', target.channelId, '--model', target.modelId] : ['deckent', 'models', 'roles', '--scope', scopeId];
+    const code = cause?.reason ?? error.code, channel = target?.channelId; // owner 139: no model picked for the person
     const cli = template.parameters['worker'] && channel && isWorkerActivationGap(code) ? ['deckent', 'models', 'connect', '--scope', scopeId, '--connection', channel]
       : cause?.reason === 'WORKER_MODEL_ROLE_REFUSED' ? ['deckent', 'models', 'roles', 'set', '--scope', scopeId, '--channel', cause.channelId, '--model', cause.modelId, '--tier', '<tier>', '--roles', '<roles>']
       : cause && ['WORKER_MODEL_UNKNOWN', 'WORKER_MODEL_RETIRED', 'WORKER_MODEL_NOT_CURRENT', 'WORKER_MODEL_ALIAS_REFUSED'].includes(cause.reason) ? ['deckent', 'models', '--scope', scopeId] : next;

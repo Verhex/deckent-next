@@ -20,5 +20,5 @@ export { decideRoleModelInScope, inspectRoleModelsInScope, composeModelRolePolic
 export { ModelRoleAdmissionApplication, isOwnedRoleOverlay, catalogRoleFacts, modelRoleCoverage, planModelRoleAssignment, modelRoleQuerySchema, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ modelRoleAssignCommandSchema } from './internal/model-role-admission.js';
 export type { ModelRoleAdmissionPorts, ModelRoleAssignCommand, ModelRoleAssignResult, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ ModelRoleCatalogFacts, ModelRoleEntry, ModelRoleInspection, ModelRoleQuery,
   /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ ModelRoleRow } from './internal/model-role-admission.js';
-export { assignTaskWorker, type WorkerAssignmentContext, type PendingWorkerAssignment } from './internal/worker-assignment.js';
+export { assignTaskWorker, workerCandidatePool, type WorkerAssignmentContext, type PendingWorkerAssignment } from './internal/worker-assignment.js';
 export { observeWorkerVersions, workerLaunchDiagnostic } from './internal/worker-versions.js';

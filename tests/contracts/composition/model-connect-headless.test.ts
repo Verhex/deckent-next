@@ -501,7 +501,7 @@ describe.skipIf(process.platform !== 'linux' || !sandbox)('S3-3 models connect c
     expect(stage.state).toBe('blocked');
     expect(stage.reason.code).toBe('setup.work.workerMissing');
     // Owner 139: the repair is connecting the existing sign-in again, never a model the person did not choose.
-    const smallModel = workClasses.candidatePolicies.find(row => row.id === workClasses.classes.find(row => row.id === 'small')!.candidatePolicyId)!.candidates.find(row => 'channelId' in row && row.channelId === codexSeed.providers[0]!.id)!.modelId!;
+    const smallModel = 'gpt-6-luna';
     expect(stage.cli).toEqual(['deckent', 'models', 'connect', '--scope', 'scope', '--connection', codexSeed.providers[0]!.id]);
     expect(setupMessage(stage.reason.code, stage.reason.params, 'en')).toContain('/provider → your subscription → Connect the existing sign-in');
     const beforeRead = await readFile(path, 'utf8');
