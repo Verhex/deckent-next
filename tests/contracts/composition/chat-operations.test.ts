@@ -5,10 +5,10 @@ import { bindChatOperations } from '#composition/core/chat-operations/index.js';
 import type { PlanServiceRun } from '#composition/core/agent-turn/index.js';
 import { proposeConfiguredRun } from '#composition/core/runs/index.js';
 import { loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
-import { DECKENT_OPERATIONS, DECKENT_ROW_FIELDS, FIRST_RUN_TOOL_NAMES, type DeckentOperationId } from '#engine/index.js';
+import { DECKENT_OPERATION_LIMITS, DECKENT_OPERATIONS, DECKENT_ROW_FIELDS, FIRST_RUN_TOOL_NAMES, type DeckentOperationId } from '#engine/index.js';
 import { firstRunPolicyTemplate, firstRunProposalRules, mcpPrincipalRef } from '#domain/index.js';
 import { withMcpPrincipal } from '#adapters/index.js';
-import { shortId } from '#platform/index.js';
+import { clockText, shortId } from '#platform/index.js';
 import { closeModeRuntimes, me, modeRuntime, rule } from '../support/agent-turn-modes.js';
 import { proposalFixture } from '../support/run-proposal.js';
 import { advanceJob, recordJob, recordSpending, recordTicket, recordWorkerCard } from '../support/chat-work-records.js';
@@ -24,7 +24,7 @@ vi.mock('#adapters/index.js', async original => {
 });
 
 // Owner 379: the model answers "which jobs wait?" from deckent's real state through one read tool, inside BOTH the AI actor's and the person's authority.
-afterEach(async () => { worker.state = 'running'; worker.between = null; await closeModeRuntimes(); vi.restoreAllMocks(); });
+afterEach(async () => { vi.unstubAllEnvs(); worker.state = 'running'; worker.between = null; await closeModeRuntimes(); vi.restoreAllMocks(); });
 const AI = mcpPrincipalRef(me[0]!), SECRET = 'ghp_0123456789abcdefghijklmnopqrstuvwxyzAB';
 const grant = (id: string, kind: string, actions: string[], principals: readonly object[], effect = 'allow') => ({ id, effect, actions, scopes: ['scope'], principals, resource: { kind, ids: 'all' } });
 const OBSERVE = [['run', 'inspect'], ['attempt', 'read-output'], ['approval', 'inspect'], ['provider-spend-account', 'inspect'], ['model-invocation', 'inspect'], ['scope', 'inspect']] as const;
@@ -117,6 +117,27 @@ const aiRule = (id: string, kind: string, action: string, ids: string[]) => ({ .
 const dayOne = (extra: Record<string, unknown>[] = [], check: Parameters<typeof bindChatOperations>[0] = doctor) => modeRuntime({ grants: [...DAY_ONE, ...extra], mode: null, planWork: plan, chatOperations: bindChatOperations(check) });
 const json = async (f: Fixture, id: DeckentOperationId, input?: object) => { const answer = await ask(f, id, input); expect(answer, `${id}: ${answer.text}`).toMatchObject({ status: 'ok' }); return JSON.parse(answer.text) as Record<string, unknown>; };
 describe.skipIf(process.platform !== 'linux')('the deckent tool over real records on the first-run policy', () => {
+  it('filters failures by the local day of closure before the page, including jobs started yesterday', async () => {
+    vi.stubEnv('TZ', 'Europe/Istanbul');
+    const f = await dayOne([aiRule('hide-run', 'run', 'inspect', [RUN])]), midnight = new Date().setHours(0, 0, 0, 0);
+    expect(clockText(midnight)).toMatch(/ 00:00:00\+03$/u);
+    await recordJob(f, READY, 'Old job', 'failed', midnight);
+    await advanceJob(f, READY); // A late cancellation request adds a receipt without changing the failed outcome.
+    await recordJob(f, LIVE, 'Yesterday', 'failed', midnight - 1);
+    await recordJob(f, RUN, 'Hidden', 'failed', midnight);
+    await recordJob(f, 'stopped', 'Cancelled job', 'cancelled');
+    const today = { state: 'failed-today', limit: 1 };
+    expect(await json(f, 'runs.list', today)).toMatchObject({ total: 1, runs: [{ run: shortId(READY), state: 'failed', changedAt: clockText(midnight) }] });
+    expect(await json(f, 'runs.list', { state: 'all' })).toMatchObject({ runs: [
+      { state: 'cancelled', changedAt: null }, { state: 'failed', changedAt: clockText(midnight - 1) }, { state: 'failed', changedAt: clockText(midnight) }] });
+    f.exec(`UPDATE run_receipts SET command=json_remove(command,'$.now') WHERE command_id='close-${READY}'`);
+    expect(await json(f, 'runs.list', today)).toMatchObject({ total: 'at least 0 (incomplete)', partial: true, runs: [] });
+    f.exec(`UPDATE run_receipts SET command=json_set(command,'$.now',${midnight}) WHERE command_id='close-${READY}';
+      WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<${DECKENT_OPERATION_LIMITS.runReceipts})
+      INSERT INTO run_receipts(scope_id,command_id,command,snapshot) SELECT 'scope','padding-'||i,'{}','{}' FROM n`);
+    expect(await json(f, 'runs.list', today)).toMatchObject({ total: 'at least 0 (incomplete)', partial: true, runs: [] });
+  }, 60_000);
+
   it('names the job that awaits delivery, the running worker and the spending, and nothing the worker wrote', async () => {
     const f = await dayOne(); await recordJob(f, READY, 'Add the edge tests', 'ready'); await recordJob(f, LIVE, 'Fix the report', 'running'); recordSpending(f);
     expect(await json(f, 'deliveries.list')).toEqual({ operation: 'deliveries.list', total: 1, deliveries: [{ run: '5a5a5a5a', title: expect.stringContaining('Add the edge tests'), state: 'awaiting-delivery', by: 'human' }] });

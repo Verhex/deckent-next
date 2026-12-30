@@ -1,7 +1,7 @@
-import { workerKind, type DeckentJobRow, type DeckentOperationAccess, type RunView } from '#engine/index.js';
+import { DECKENT_OPERATION_LIMITS, workerKind, type DeckentJobRow, type DeckentOperationInput, type DeckentOperationAccess, type RunView } from '#engine/index.js';
 import { localPrincipalPeer, withLocalPrincipalChannel } from '#adapters/index.js';
 import { ErrorRegistry, shortId, type ConfigLoadOptions } from '#platform/index.js';
-import { inspectSurfaceAccess, inspectSurfaceRunIds } from '#composition/core/monitor/index.js';
+import { inspectSurfaceAccess, inspectSurfaceRunChanges, inspectSurfaceRunIds } from '#composition/core/monitor/index.js';
 import { readConfiguredDeliveryRuns } from '#composition/core/runs/index.js';
 import { inspectConfiguredWorkers } from '#composition/core/worker-observation/index.js';
 
@@ -26,6 +26,14 @@ export function personJobReads(input: Readonly<{ projectRoot: string; scopeId: s
       const list = (kind: typeof select) => asPerson(() => inspectSurfaceRunIds(projectRoot, scopeId, options, undefined, kind)), listed = await list(select);
       // The list looks at the newest `maxEntries` jobs; at that many, older ones may exist.
       return { ids: listed.filter(visible), partial: (select === 'all' ? listed : await list('all')).length >= input.maxEntries };
+    },
+    async list({ state, limit }: DeckentOperationInput<'runs.list'>) {
+      const listed = state === 'failed-today' ? null : await this.runIds(state === 'open' ? 'unfinished' : 'all');
+      const { changes, partial } = await asPerson(() => inspectSurfaceRunChanges(projectRoot, scopeId, options, visible,
+        listed?.ids.slice(0, limit), DECKENT_OPERATION_LIMITS.runReceipts, input.signal));
+      if (listed) return { ids: listed.ids, changes, partial: listed.partial || partial };
+      const local = new Date(), start = local.setHours(0, 0, 0, 0), end = local.setHours(24, 0, 0, 0);
+      return { ids: [...changes].filter(([, { at }]) => at !== null && at >= start && at < end).map(([id]) => id), changes, partial };
     },
     /** Where each job's delivery stands. Null where that cannot be told: an output rule closes one of its attempts to the AI actor, the person cannot see
      * one, or an attempt could not be checked. Missing data never reads as "no rule". A job that could not be read is absent. */
