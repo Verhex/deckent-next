@@ -1389,7 +1389,7 @@
   "terminal.step.deliveryContinue": "Continue to the delivery controls? This may record a question, pause an existing permit or ticket, or restore a set-aside result.",
   "terminal.step.cardCount": "Unavailable items: {count}. They may have changed or may not be ready.",
   "terminal.step.cardUnavailable": "The requested item is unavailable. It may have changed or may not be ready.",
-  "terminal.step.cardUnverified": "The card could not be verified. Refresh the list and try again.",
+  "terminal.step.cardUnverified": "The card did not open because it could not be verified.",
   "terminal.step.cardIncomplete": "The card did not open because the answer was incomplete.",
   "terminal.step.cardMultiple": "The card did not open because there were multiple requests.",
   "terminal.step.cardChanged": "The list changed. Choose from the current items.",

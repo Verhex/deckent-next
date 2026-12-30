@@ -1389,7 +1389,7 @@
   "terminal.step.deliveryContinue": "Teslim işlemlerine geçilsin mi? Bu adım soru kaydedebilir, mevcut izni veya bileti durdurabilir ya da kenara ayrılan sonucu geri alabilir.",
   "terminal.step.cardCount": "Açılamayan iş sayısı: {count}. Kayıtlar değişmiş veya sonuçlar henüz hazır olmayabilir.",
   "terminal.step.cardUnavailable": "İstenen kayıt açılamıyor. Değişmiş veya henüz hazır olmayabilir.",
-  "terminal.step.cardUnverified": "Kart doğrulanamadı. Listeyi yenileyip tekrar deneyin.",
+  "terminal.step.cardUnverified": "Kart doğrulanamadığı için açılmadı.",
   "terminal.step.cardIncomplete": "Yanıt tamamlanmadığı için kart açılmadı.",
   "terminal.step.cardMultiple": "Birden fazla istek geldiği için kart açılmadı.",
   "terminal.step.cardChanged": "Liste değişti. Güncel kayıtlardan seçim yapın.",
