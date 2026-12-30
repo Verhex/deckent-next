@@ -120,8 +120,8 @@ const VERIFY_RETRY = new Set(['ADOPTION_NOT_VERIFIED', 'ADOPTION_VERIFICATION_MI
 interface Entry {
   target: DeliveryTarget; readonly sinceMs: number;
   retryDepth?: number;
-  /** A preparation requested here may bring back its question once, also on a verified retry. */
-  openWhenReady?: string;
+  /** An interrupted offer stays in the background. A preparation requested here may take focus if free. */
+  openWhenReady?: { commandId: string; source: 'deferred' | 'prepared' };
   recoveryReported?: true;
   opening: DeliveryOpening; generation: number; inputRevision: number; stage: Stage; /** The record that the person is asked about this part; every question below is drawn from it. One read uses it (its ticket can be replaced), the next asks again. */ asked?: AskedDelivery; askedUsed?: boolean; /** The next preview first reads what the Run offers for this part now: a ticket's preparation leaves its candidate there, so the target read before it is no longer the current one. */ reselect?: true; /** Why the job's permit did not deliver the part. */ held?: string; /** The part that stands before this one and waits for its own answer. */ after?: PartAhead | undefined; preview: DeliveryCard | null; consent: DeliveryConsent | null;
   delivered: DeliveryOutcome | null; adopted: AdoptionOutcome | null;
@@ -353,16 +353,14 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
         if (!live()) return;
         const words = latest.current.labels;
         let refreshed: string | undefined;
-        if (refused && view && words) {
-          if (view.nextAction === 'wait-service') {
-            if (retry()) return;
-            entry.openWhenReady = view.commandId;
-          }
-          if (view.state === 'awaiting-confirmation') {
-            const before = refused.previous;
-            refreshed = before.commandId === view.commandId && before.basis && view.basis && before.basis.effective !== view.basis.effective
-              ? t('queue.window.refreshed', {}, words.locale) : refused.yes ? words.permit?.yesLost : undefined;
-          }
+        if (view?.nextAction === 'wait-service' && (how === 'offer' || refused)) {
+          if (retry()) return;
+          entry.openWhenReady = { commandId: view.commandId, source: refused || entry.opening === 'foreground' ? 'prepared' : 'deferred' };
+        }
+        if (refused && view?.state === 'awaiting-confirmation' && words) {
+          const before = refused.previous;
+          refreshed = before.commandId === view.commandId && before.basis && view.basis && before.basis.effective !== view.basis.effective
+            ? t('queue.window.refreshed', {}, words.locale) : refused.yes ? words.permit?.yesLost : undefined;
         }
         if (showTicket(entry, view, words?.queue?.missing ?? '', refreshed)) summarize(entry);
         changed();
@@ -421,7 +419,7 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
     if (reopen) { entry.generation++; entry.target = entry.delivered && !target.delivered ? Object.freeze({ ...target, delivered: entry.delivered }) : target; }
     delete entry.following; entry.closed = false; entry.opening = opening; entry.mounts++;
     // A failed open window reads again on /deliver too (same opening: its load token drops older reads; the worker's changes stay bound to the opening).
-    if (reopen || entry.stage.kind === 'failed' && !entry.delivered) { if (!reopen) entry.target = target; load(entry, source === 'prepared' ? 'offer' : 'person'); }
+    if (reopen || entry.stage.kind === 'failed' && !entry.delivered) { if (!reopen) entry.target = target; load(entry, asked || source === 'prepared' || source === 'deferred' ? 'offer' : 'person'); }
     order.current = opening === 'foreground' ? [target.key, ...order.current.filter(key => key !== target.key)]
       : [...order.current.filter(key => key !== target.key), target.key];
     changed();
@@ -609,7 +607,7 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
       : { active: isOpen, ...(evidence.preview?.queueTarget ? { expected: { identity: evidence.preview.identity, target: evidence.preview.queueTarget,
         reattempt: Boolean(evidence.preview.reattempt) } } : {}), sent: request => track(key, 'queue', { ...request, commandId: id, ...evidence }), unaccepted: () => track(key, 'queue', undefined) })
       .then(view => { track(key, 'queue', undefined); holdState(entry); if (!isOpen()) { entry.queue = view; reconcile(entry); return; }
-        if (inService(view)) entry.openWhenReady = view.commandId;
+        if (inService(view)) entry.openWhenReady = { commandId: view.commandId, source: 'prepared' };
         if (showTicket(entry, view, latest.current.labels?.queue?.missing ?? '')) summarize(entry); changed(); }, refused);
   }, [changed, fail, lateError, reconcile, summarize]);
   /** A no was kept: its window is over; /deliver opens the part again. */
@@ -992,7 +990,7 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
           if (entries.current.has(nextKey) || deliveredKeys.current.has(nextKey) || openCommands.current.has(nextKey)) { changed(); return; }
           part = newEntry({ key: nextKey, scopeId, runId, taskId, attemptId, title: entry.target.title }, 'background');
           part.retryDepth = (entry.retryDepth ?? 0) + 1; part.closed = true; part.following = true;
-          if (entry.openWhenReady === before.commandId) part.openWhenReady = view.commandId;
+          if (entry.openWhenReady?.commandId === before.commandId) part.openWhenReady = { ...entry.openWhenReady, commandId: view.commandId };
           part.stage = { kind: 'queue' }; entries.current.set(nextKey, part);
         }
         part.queue = view;
@@ -1005,7 +1003,7 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
           return;
         }
         const approval = view.state === 'awaiting-confirmation';
-        const resume = approval && part.openWhenReady === view.commandId;
+        const resume = approval && part.openWhenReady?.commandId === view.commandId && part.openWhenReady.source;
         delete part.openWhenReady;
         if (part.retryDepth && approval && !resume) {
           if (before.commandId === view.commandId && before.state === view.state && waitsSaid.current.get(key) === view.commandId) return;
@@ -1014,7 +1012,7 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
         if (words.delivered(view)) { finished(part, words.notice(view, title)); return; }
         if (!approval || permitWaits(part.target, view.commandId)) latest.current.summary(approval && part.retryDepth
           ? t('queue.window.retryApproval', { title, run: jobNumber(part.target.runId) }, labels.locale) : words.notice(view, title));
-        if (resume) openRef.current(part.target, 'prepared');
+        if (resume) openRef.current(part.target, resume);
         changed();
       }, () => undefined).finally(() => { busy = false; });
     }, followMs);

@@ -218,13 +218,44 @@ it('the window\'s own yes answers the port\'s card only while both say the same 
 });
 
 const title = 'Delivery · ORDER-TASK';
+const waitingTicket = () => targetQueueViewSchema.parse({ schemaVersion: 1, commandId: 'ticket', identity: { scopeId: 's', runId: 'r', taskId: 'task', attemptId: 'a', generation: 1, layoutRevision: 'l' }, operation: 'delivery', target: { kind: 'git-ref', id: 'refs/heads/x' }, display: { schemaVersion: 1, labelKey: 'queue.git.target', basisKey: 'queue.git.basis', versionKey: 'queue.git.version', prepareActionKey: 'queue.git.prepare' },
+    state: 'awaiting-confirmation', outcome: null, revision: 0, observedAt: 0, freshness: 'last-known', position: 1, nextAction: 'confirm-batch', responsibility: 'service', basis: null, verification: null, evidenceRefs: [] });
+
+it('the automatic /do card opens once when u passes during the first read of t', async () => {
+  const { port } = recordingPort({ targets: [] }), labels = { ...WORKLINE_TEST_LABELS, work: workSurfaceLabels('en'), delivery: deliveryWindowLabels('en') };
+  const job = awaiting(), tasks = ['t', 'u'].map(id => ({ ...awaiting('r', 'Part ' + id).tasks[0]!, id })), current = { ...job, tasks };
+  const waiting = waitingTicket(), t = { ...waiting, identity: { ...waiting.identity, taskId: 't' } };
+  const pass = Promise.withResolvers<void>(), confirm = vi.fn(async () => { throw new Error('unexpected confirmation'); });
+  let delivered = false;
+  port.ask = deliveryAskClient({ carriesPermit: async () => true, queued: async () => true, interactive: async () => {}, direct: async () => null,
+    call: async (_, input) => {
+      if ((input as { taskId: string }).taskId === 'u') { await pass.promise; return { state: 'delivering' }; }
+      return { state: 'asked', commandId: t.commandId, reason: 'rule' };
+    } });
+  port.queue = { reattempt: async () => false, prepareCurrent: async () => { throw new Error('unexpected enqueue'); }, confirm,
+    inspect: async () => { await pass.promise; return delivered ? t : { ...t, state: 'queued', nextAction: 'wait-service' }; } };
+  const ledger = { scopeId: 's', workerHeartbeatMs: 25, listRunIds: async () => ['r'], inspectRun: async () => current,
+    listWorkers: async () => ({ schemaVersion: 1, scopeId: 's', sources: [] }), listApprovalPage: async () => ({ items: [], nextAfter: null }) };
+  const shown = mountWorkline({ labels, ledger, pollMs: 25, maxTrackedRuns: 4, delivery: { port, confirmTimeoutMs: 60_000 }, decisionArmMs: DECISION_ARM_DEFAULT,
+    doPlan: { planning: 'PLANNING', cancelHint: 'CANCEL', requestHint: 'REQUEST', lines: () => ['PLAN-RESULT'],
+      plan: async () => ({ schemaVersion: 1, run: current, proposal: { status: 'accepted', approval: null } }) } } as never, 160, { rows: 48 });
+  const sees = (text: string) => until(() => shown.stdout.frame.includes(text), text);
+  try {
+    shown.stdin.write('/do ship it\r'); await sees(labels.delivery.loading);
+    pass.resolve(); await sees('under your permit: Part u'); await sees('Part t · Queued'); expect(shown.stdout.frame).not.toContain('Delivery · Part t');
+    shown.stdin.write('y'); await sees('> y'); delivered = true;
+    await sees('Awaiting human confirmation'); expect(shown.stdout.frame).toContain('Delivery · Part t');
+    shown.stdin.write('y'); await sees('> yy'); expect(confirm).not.toHaveBeenCalled();
+    shown.stdin.write('\u000f'); await settle(DECISION_ARM_DEFAULT + 60); shown.stdin.write('\u001b');
+    await sees('waits for your answer'); await settle(120); expect(shown.stdout.frame).not.toContain('Delivery · Part t');
+  } finally { pass.resolve(); shown.instance.unmount(); }
+});
 /** The real terminal with one finished part of a job with a permit; its card opens with /deliver, on the part's ticket when it has one. */
 async function openCard(ticket: boolean, decline: () => Promise<'dropped' | 'none' | 'started'>, change: (recorded: ReturnType<typeof recordingPort>) => void = () => {}, asked: object = {}, step = ticket ? 'Awaiting human confirmation' : 'note.txt', decisionArmMs = 0, confirmTimeoutMs = 60_000) {
   const recorded = recordingPort({ targets: ['refs/heads/x'] }), { port } = recorded, labels = { ...WORKLINE_TEST_LABELS, windows: SLASH_WINDOW_TEST_LABELS, work: workSurfaceLabels('en'), delivery: deliveryWindowLabels('en') };
   port.ask = async ({ scopeId, runId, taskId }) => ({ state: 'asked', asked: { scopeId, runId, taskId, reason: null, commandId: ticket ? 'ticket' : null, permit: true, ...asked } }) as never;
   port.decline = decline;
-  const view = targetQueueViewSchema.parse({ schemaVersion: 1, commandId: 'ticket', identity: { scopeId: 's', runId: 'r', taskId: 'task', attemptId: 'a', generation: 1, layoutRevision: 'l' }, operation: 'delivery', target: { kind: 'git-ref', id: 'refs/heads/x' }, display: { schemaVersion: 1, labelKey: 'queue.git.target', basisKey: 'queue.git.basis', versionKey: 'queue.git.version', prepareActionKey: 'queue.git.prepare' },
-    state: 'awaiting-confirmation', outcome: null, revision: 0, observedAt: 0, freshness: 'last-known', position: 1, nextAction: 'confirm-batch', responsibility: 'service', basis: null, verification: null, evidenceRefs: [] });
+  const view = waitingTicket();
   port.queue = { reattempt: async () => false, prepareCurrent: async () => view, inspect: async () => view, confirm: async () => { throw new Error('unused'); } } as never; if (!ticket) delete port.queue; change(recorded);
   const ledger = { scopeId: 's', workerHeartbeatMs: 25, listRunIds: async () => ['r'], inspectRun: async () => awaiting(), listWorkers: async () => ({ schemaVersion: 1, scopeId: 's', sources: [] }), listApprovalPage: async () => ({ items: [], nextAfter: null }) };
   let beat: (text: string, part: object, ticket: string | null) => void = () => {};
