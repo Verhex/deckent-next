@@ -66,14 +66,18 @@ export const bindChatOperations = (checkInstallation?: InstallationCheck): Creat
     }
     const answers: Handlers = {
       async 'runs.list'(query) {
-        const { ids, changes, partial } = await jobs.list(query);
+        const { ids, changes, partial, ...dates } = await jobs.list(query);
         const page = ids.slice(0, query.limit), states = await jobs.deliveries(page), waiting = offered.includes('approvals.list') ? await answers['approvals.list']({}) : null;
-        const runs = (await views(page)).map(run => {
-          const change = changes.get(run.runId), at = change?.revision === run.revision ? change.at : null;
-          return { ...summary(run, states.get(run.runId)?.delivery), changedAt: at === null ? null : clockText(at) };
+        const runs = (await views(page)).flatMap(run => {
+          const change = changes.get(run.runId), current = change?.revision === run.revision;
+          const summaryRow = summary(run, states.get(run.runId)?.delivery);
+          const row = { ...summaryRow, changedAt: current && change.at !== null ? clockText(change.at) : null };
+          if (query.state !== 'failed-today') return [row];
+          if (!current || change.failedAt === null || !change.failure) return [];
+          return [{ ...row, failure: change.failure, failedAt: clockText(change.failedAt) }];
         });
-        const incomplete = partial || runs.length !== page.length || runs.some(run => run.changedAt === null);
-        return { total: ids.length, ...(waiting ? { awaitingApproval: waiting.partial ? atLeast(waiting.total) : waiting.total } : {}), ...(incomplete ? { partial: true as const } : {}), runs };
+        const incomplete = partial || runs.length !== page.length;
+        return { total: ids.length - (page.length - runs.length), ...dates, ...(waiting ? { awaitingApproval: waiting.partial ? atLeast(waiting.total) : waiting.total } : {}), ...(incomplete ? { partial: true as const } : {}), runs };
       },
       async 'runs.show'({ run: asked }) {
         const { ids, partial, matches } = await jobsNamed(jobs, asked);

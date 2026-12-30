@@ -7,7 +7,7 @@ import { proposeConfiguredRun } from '#composition/core/runs/index.js';
 import { loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
 import { DECKENT_OPERATION_LIMITS, DECKENT_OPERATIONS, DECKENT_ROW_FIELDS, FIRST_RUN_TOOL_NAMES, type DeckentOperationId } from '#engine/index.js';
 import { firstRunPolicyTemplate, firstRunProposalRules, mcpPrincipalRef } from '#domain/index.js';
-import { withMcpPrincipal } from '#adapters/index.js';
+import { readRunChanges, withMcpPrincipal } from '#adapters/index.js';
 import { clockText, shortId } from '#platform/index.js';
 import { closeModeRuntimes, me, modeRuntime, rule } from '../support/agent-turn-modes.js';
 import { proposalFixture } from '../support/run-proposal.js';
@@ -116,8 +116,44 @@ const READY = '5a5a5a5a-1111-4222-8333-444455556666', LIVE = '6b6b6b6b-1111-4222
 const aiRule = (id: string, kind: string, action: string, ids: string[]) => ({ ...grant(id, kind, [action], [AI], 'deny'), resource: { kind, ids } });
 const dayOne = (extra: Record<string, unknown>[] = [], check: Parameters<typeof bindChatOperations>[0] = doctor) => modeRuntime({ grants: [...DAY_ONE, ...extra], mode: null, planWork: plan, chatOperations: bindChatOperations(check) });
 const json = async (f: Fixture, id: DeckentOperationId, input?: object) => { const answer = await ask(f, id, input); expect(answer, `${id}: ${answer.text}`).toMatchObject({ status: 'ok' }); return JSON.parse(answer.text) as Record<string, unknown>; };
-describe.skipIf(process.platform !== 'linux')('the deckent tool over real records on the first-run policy', () => {
-  it('filters failures by the local day of closure before the page, including jobs started yesterday', async () => {
+describe.skipIf(process.platform !== 'linux')('daily failures on the first-run policy', () => {
+  const today = { state: 'failed-today' };
+  it('includes a failed evaluation immediately while the job waits, without counting a later success or cancellation', async () => {
+    const f = await dayOne(), now = Date.now();
+    await recordJob(f, READY, 'Waiting', 'failed', undefined, now);
+    await recordJob(f, RUN, 'Accepted later', 'accepted');
+    await recordJob(f, 'stopped', 'Cancelled', 'cancelled');
+    expect(await json(f, 'runs.list', today)).toMatchObject({ total: 1, deliveryFailures: 'not-checked',
+      runs: [{ run: shortId(READY), state: 'parked', failure: 'dependency-failed', failedAt: clockText(now) }] });
+    f.exec(`UPDATE run_receipts SET command=json_remove(command,'$.now') WHERE command_id='evaluate-${READY}-t'`);
+    expect(await json(f, 'runs.list')).toMatchObject({ total: 2, runs: expect.arrayContaining([expect.objectContaining({ run: shortId(READY), changedAt: null })]) });
+  }, 60_000);
+
+  it('includes an incomplete job with a failed part at the time of evaluation', async () => {
+    const f = await dayOne(), now = new Date().setHours(12, 0, 0, 0);
+    await recordJob(f, READY, 'Part failed', 'incomplete', now + 60_000, now);
+    expect(await json(f, 'runs.list', today)).toMatchObject({ total: 1,
+      runs: [{ state: 'incomplete', failedAt: clockText(now), changedAt: clockText(now + 60_000), tasks: { total: 2, done: 1 } }] });
+  }, 60_000);
+
+  it('excludes a failure yesterday closed today and reports the local day even for zero', async () => {
+    vi.stubEnv('TZ', 'Europe/Istanbul');
+    const f = await dayOne(), midnight = new Date().setHours(0, 0, 0, 0);
+    await recordJob(f, LIVE, 'Yesterday', 'failed', midnight, midnight - 1);
+    expect(await json(f, 'runs.list', today)).toMatchObject({ total: 0, today: clockText(midnight), deliveryFailures: 'not-checked', runs: [] });
+  }, 60_000);
+
+  it('distinguishes a rejection, an unknown evaluation and a lost worker with an audited unknown outcome', async () => {
+    const f = await dayOne(), now = Date.now();
+    await recordJob(f, READY, 'Rejected', 'rejected');
+    await recordJob(f, LIVE, 'Undecided', 'unknown');
+    await recordJob(f, RUN, 'Lost', 'lost', undefined, now);
+    expect(await json(f, 'runs.list', today)).toMatchObject({ total: 3, runs: [
+      { run: shortId(RUN), failure: 'outcome-unknown', failedAt: clockText(now) },
+      { run: shortId(LIVE), failure: 'outcome-unknown' }, { run: shortId(READY), failure: 'rejected' }] });
+  }, 60_000);
+
+  it('filters by local failure day before paging and separates missing times from a real scan limit', async () => {
     vi.stubEnv('TZ', 'Europe/Istanbul');
     const f = await dayOne([aiRule('hide-run', 'run', 'inspect', [RUN])]), midnight = new Date().setHours(0, 0, 0, 0);
     expect(clockText(midnight)).toMatch(/ 00:00:00\+03$/u);
@@ -126,18 +162,29 @@ describe.skipIf(process.platform !== 'linux')('the deckent tool over real record
     await recordJob(f, LIVE, 'Yesterday', 'failed', midnight - 1);
     await recordJob(f, RUN, 'Hidden', 'failed', midnight);
     await recordJob(f, 'stopped', 'Cancelled job', 'cancelled');
-    const today = { state: 'failed-today', limit: 1 };
-    expect(await json(f, 'runs.list', today)).toMatchObject({ total: 1, runs: [{ run: shortId(READY), state: 'failed', changedAt: clockText(midnight) }] });
-    expect(await json(f, 'runs.list', { state: 'all' })).toMatchObject({ runs: [
+    const scan = (visible: (id: string) => boolean) => readRunChanges(f.ledger, { busyTimeoutMs: 1000, journalMode: 'delete', durability: 'full' },
+      'scope', { failures: true, maxEntries: 1 }, visible, 5, new AbortController().signal);
+    const only = scan(id => id === READY);
+    expect(only.partial).toBe(false);
+    expect(only.changes.get(READY)?.failedAt).toBe(midnight);
+    expect(scan(() => true).partial).toBe(true);
+    const one = { ...today, limit: 1 };
+    expect(await json(f, 'runs.list', one)).toMatchObject({ total: 1, runs: [{ run: shortId(READY), state: 'failed', changedAt: clockText(midnight) }] });
+    expect(await json(f, 'runs.list', { state: 'all' })).toMatchObject({ total: 3, runs: [
       { state: 'cancelled', changedAt: null }, { state: 'failed', changedAt: clockText(midnight - 1) }, { state: 'failed', changedAt: clockText(midnight) }] });
-    f.exec(`UPDATE run_receipts SET command=json_remove(command,'$.now') WHERE command_id='close-${READY}'`);
-    expect(await json(f, 'runs.list', today)).toMatchObject({ total: 'at least 0 (incomplete)', partial: true, runs: [] });
-    f.exec(`UPDATE run_receipts SET command=json_set(command,'$.now',${midnight}) WHERE command_id='close-${READY}';
-      WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<${DECKENT_OPERATION_LIMITS.runReceipts})
-      INSERT INTO run_receipts(scope_id,command_id,command,snapshot) SELECT 'scope','padding-'||i,'{}','{}' FROM n`);
-    expect(await json(f, 'runs.list', today)).toMatchObject({ total: 'at least 0 (incomplete)', partial: true, runs: [] });
+    f.exec(`UPDATE run_receipts SET command=json_remove(command,'$.now') WHERE command_id='evaluate-${READY}-t'`);
+    expect(await json(f, 'runs.list', one)).toMatchObject({ total: 'at least 0 (incomplete)', unknownFailureTime: 1, partial: true, runs: [] });
+    f.exec(`UPDATE run_receipts SET command=json_set(command,'$.now',${midnight}) WHERE command_id='evaluate-${READY}-t';
+      WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<=${DECKENT_OPERATION_LIMITS.runReceipts})
+      INSERT INTO run_receipts(scope_id,command_id,command,snapshot) SELECT CASE WHEN i%2=0 THEN 'scope' ELSE 'other' END,'padding-'||i,'{}',
+        json_object('identity',json_object('scopeId','scope','runId','${RUN}')) FROM n`);
+    expect(await json(f, 'runs.list', one)).toMatchObject({ total: 1 });
+    f.exec(`UPDATE run_receipts SET scope_id='scope',snapshot=json_set(snapshot,'$.identity.runId','${LIVE}') WHERE command_id LIKE 'padding-%'`);
+    expect(await json(f, 'runs.list', one)).toMatchObject({ total: 'at least 0 (incomplete)', partial: true, runs: [] });
   }, 60_000);
+});
 
+describe.skipIf(process.platform !== 'linux')('the deckent tool over real records on the first-run policy', () => {
   it('names the job that awaits delivery, the running worker and the spending, and nothing the worker wrote', async () => {
     const f = await dayOne(); await recordJob(f, READY, 'Add the edge tests', 'ready'); await recordJob(f, LIVE, 'Fix the report', 'running'); recordSpending(f);
     expect(await json(f, 'deliveries.list')).toEqual({ operation: 'deliveries.list', total: 1, deliveries: [{ run: '5a5a5a5a', title: expect.stringContaining('Add the edge tests'), state: 'awaiting-delivery', by: 'human' }] });
