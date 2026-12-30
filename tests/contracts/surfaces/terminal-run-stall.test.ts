@@ -3,7 +3,8 @@ import { render } from 'ink';
 import { createElement, useEffect } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { RunProgressionDiagnostic, RunProposalResult, RunView, SurfaceFollowEvent, TaskWorkerModel } from '#engine/index.js';
-import { ErrorRegistry, t } from '#platform/index.js';
+import { ErrorRegistry, headlessDiagnostic, t } from '#platform/index.js';
+import { streamTerminalAgentTurn } from '#surfaces/core/terminal-turn/index.js';
 import { createWorklineLedgerPorts } from '#surfaces/core/cli-terminal/index.js';
 import { runCompletionText, runListStateText, runParkText, runStallLines, useRunCompletion } from '#surfaces/core/terminal-work/index.js';
 import { capacityHolderLines } from '#surfaces/core/terminal-ledger/index.js';
@@ -31,7 +32,8 @@ const held = (runId: string): RunView => { const task = run().tasks[0]!, tasks =
   : runId === 'freed' ? [{ ...task, phase: 'active', custodyDisposition: 'released' }] : [{ ...task, phase: 'accepted' }]; return run({ runId, tasks } as never); };
 const endCause = (code: string, limitMs?: number): readonly TaskWorkerModel[] => [{ taskId: 'task', attemptId: 'att', reported: null, endCause: { code, ...(limitMs ? { limitMs } : {}), termination: 'confirmed' } } as TaskWorkerModel];
 /** The production ledger ports over a changing service answer. `rows`: every Run of the scope; `hidden`: one this person may not inspect. */
-function harness(start: { run: RunView; progression?: RunProgressionDiagnostic; models?: readonly TaskWorkerModel[] }, input: { plan?: () => Promise<RunProposalResult>; ids?: string[] } = {}) {
+function harness(start: { run: RunView; progression?: RunProgressionDiagnostic; models?: readonly TaskWorkerModel[] }, input: { plan?: () => Promise<RunProposalResult>; ids?: string[] } = {},
+  chat: Pick<Parameters<typeof mountWorkline>[0], 'streamTurn' | 'sessions'> = {}) {
   let current = start, tick: (() => void) | undefined;
   const actor = { id: 'owner', issuer: 'test', subject: 'owner' }, hex = 'a'.repeat(64);
   const record = { request: { schemaVersion: 3, approvalId: 'ap', scopeId: 's', subject: { kind: 'run-create', runId: 'r', commandId: 'c', inputDigest: hex, admissionDigest: hex, decisionRecordId: 'd' },
@@ -56,7 +58,7 @@ function harness(start: { run: RunView; progression?: RunProgressionDiagnostic; 
       }
     } } as never)!;
   const plan = input.plan ?? (async () => ({ schemaVersion: 1, proposal: { status: 'accepted' }, run: current.run } as unknown as RunProposalResult));
-  const view = mountWorkline({ labels: { ...WORKLINE_TEST_LABELS, work: EN }, ledger, maxTrackedRuns: 4, pollMs: 60_000, errorText: error => error instanceof Error ? error.message : 'failed',
+  const view = mountWorkline({ ...chat, labels: { ...WORKLINE_TEST_LABELS, work: EN }, ledger, maxTrackedRuns: 4, pollMs: 60_000, errorText: error => error instanceof Error ? error.message : 'failed',
     doPlan: { planning: 'PLANNING', cancelHint: 'ESC', requestHint: 'REQUEST', plan, lines: () => ['WORK-STARTED', 'ADMITTED'] } }, 260, { rows: 60 });
   mounted.push(view);
   const flat = () => view.stdout.text.replace(/\s+/gu, ' ');
@@ -195,9 +197,34 @@ it('a worker its time limit ended says so in the terminal once its Run waits for
   await until(() => h.flat().includes('total time limit'), 'time limit cause');
 });
 
+it('shows a chat wait and the visible holder on expiry, keeping the wait out of the session and next request', async () => {
+  const saved: unknown[] = [], requests: unknown[] = [];
+  const { view } = harness({ run: run() }, { ids: ['stuck', 'hidden'] }, {
+    sessions: { async save(input) { saved.push(input.messages); }, async list() { return []; }, async load() { return null; } },
+    streamTurn: (messages, signal) => streamTerminalAgentTurn({ projectRoot: '/unused', scopeId: 's', messages, options: {}, signal }, {
+      async chatTurn(_root, command, emit) {
+        requests.push(command.messages);
+        emit({ kind: 'tool.output', callId: command.turnId, stream: 'stderr', text: 'Waiting for a slot' });
+        emit({ kind: 'tool.output', callId: command.turnId, stream: 'stderr', text: 'HEADLESS_LOGIN_BUSY__HOLDER_SLOTS' });
+        return { schemaVersion: 1, turnId: command.turnId, finish: 'error', reason: 'provider-error', note: 'Try again', answer: null, answerBytes: 0,
+          rounds: 1, toolCalls: 0, replayed: false, recorded: true, notices: [], steer: { joined: [], returned: [] } };
+      }, async cancelChatTurn() {},
+    }),
+  });
+  await settle();
+  view.stdin.write('first\r'); await until(() => saved.length === 1, 'saved');
+  await until(() => view.stdout.text.includes('Waiting for a slot'), 'wait shown');
+  expect(view.stdout.text).not.toContain('HEADLESS_LOGIN_BUSY__HOLDER_SLOTS');
+  expect(view.stdout.text).toContain('deckent run cancel --scope s --id stuck');
+  expect(view.stdout.text).not.toContain('hidden');
+  expect(saved[0]).toEqual([{ role: 'user', content: 'first' }]);
+  view.stdin.write('next\r'); await until(() => requests.length === 2, 'second request');
+  expect(JSON.stringify(requests[1])).not.toContain('Waiting for a slot');
+});
+
 it('no free place: the refusal names the visible job that holds one with its cancel command, and never a job the person may not see', async () => {
   const refuse = async () => { throw ErrorRegistry.createError('MODEL_INVOCATION_CAPACITY_EXHAUSTED'); };
-  const seen = harness({ run: run() }, { plan: refuse, ids: ['stuck', 'done', 'freed', 'hidden'] }); await settle();
+  const seen = harness({ run: run() }, { plan: async () => { throw headlessDiagnostic('HEADLESS_LOGIN_BUSY', { holder: 'slots' }); }, ids: ['stuck', 'done', 'freed', 'hidden'] }); await settle();
   seen.view.stdin.write('/do process order\r');
   await until(() => seen.flat().includes('deckent run cancel --scope s --id stuck'), 'holder named');
   expect(seen.flat()).toContain('These jobs may hold a place (1)'); expect(seen.flat()).not.toMatch(/--id (?:done|freed)/u); expect(seen.flat()).not.toContain('hidden');

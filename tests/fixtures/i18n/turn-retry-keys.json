@@ -238,6 +238,7 @@
   "error.WORKER_TREE_SCAN_DEFERRED",
   "error.WORKER_VERSION_INVALID",
   "error.WORKSPACE_RUN_BASE_REMOVED.repeat",
+  "error.headless.loginBusy.slots",
   "headless.agent.resource.legacy",
   "headless.agent.toolItemStopped",
   "headless.agent.worker.CHAT_PACKAGE_APPROVAL_CARD_TOO_LARGE",

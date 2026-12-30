@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 // @ts-expect-error a plain script module without types
-import { questionAnswered, stepRequested } from '../../../scripts/measure-chat-deckent-facts.mjs';
+import { questionAnswered, stepRequested, turnFailure } from '../../../scripts/measure-chat-deckent-facts.mjs';
 
 const turn = (status: string, result: object) => [{ kind: 'tool.started', callId: 'c', name: 'deckent', target: 'runs.list' }, { kind: 'tool.finished', callId: 'c', name: 'deckent', status },
   { kind: 'message', message: { role: 'tool', toolCallId: 'c', name: 'deckent', content: status === 'ok' ? JSON.stringify(result) : '[deckent] deckent: error=read-failed' } }];
@@ -20,4 +20,10 @@ it.each([
 it('the chat measurement counts a step only when the service handed it to the terminal', () => {
   const asked = turn('error', { operation: 'jobs.cancel' }), handed = [...asked, { kind: 'person-step', callId: 'c', named: false, step: { operation: 'jobs.cancel', runId: null } }];
   expect([stepRequested(asked, ['jobs.cancel']), stepRequested(handed, ['jobs.cancel']), stepRequested(handed, ['model.use'])]).toEqual([false, true, false]);
+});
+
+it('requires a completed, nonempty answer even without a tool and reports the turn note', () => {
+  expect(turnFailure({ finish: 'error', answer: 'partial', note: 'busy' })).toBe('finish=error | note=busy');
+  expect(turnFailure({ finish: 'stop', answer: '  ', note: 'empty' })).toBe('finish=stop | empty answer | note=empty');
+  expect(turnFailure({ finish: 'stop', answer: 'Hello' })).toBeNull();
 });

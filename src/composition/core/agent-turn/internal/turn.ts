@@ -11,7 +11,7 @@ import { SessionStanding, SessionApprovalAnswers, agentCallPermissionMode, agent
   agentCompactionTranscript, agentToolApprovalFacts, agentToolUndo, agentTurnAdmission, settleAgentToolApproval, configuredInvocationProfiles, boundApprovalPreview, prepareApprovalPreview, createTurnDecisionCapabilities, parseAgentCompactionSummary,
   renderAgentTurnSystemPrompt, directWorkToolSpecs, SESSION_STATE_TOOL_SPEC, DECKENT_TOOL_NAME, deckentToolSpec, typedWords, AI_PROPOSAL_TOOL_SPECS, agentSessionSnapshot, agentSessionStateText, requestAgentToolApproval, replayMayHaveEffects, runDurableAgentTurn, withAgentTurnSystemPrompt, projectModelIngressField, type AgentRoundOutcome, type AgentTurnPorts, type TurnDecisionCapabilities,
   ModelInvocationPolicyAuthorization, type ModelInvocationDelivery, type RunPlanningResult } from '#engine/index.js';
-import { liveEnvironment, DeckentError, isHeadlessDiagnosticCode, t, messageText, workTurnNote, turnCauseText, getConfigKnownSecrets, ErrorRegistry, LOCALES, prepareProductDirectory, resolveLocale, sha256, SystemTrustedClock, type ConfigLoadOptions, type Locale, type ResolvedConfig } from '#platform/index.js';
+import { liveEnvironment, DeckentError, headlessDiagnosticIdentifier, isHeadlessDiagnosticCode, t, messageText, workTurnNote, turnCauseText, getConfigKnownSecrets, ErrorRegistry, LOCALES, prepareProductDirectory, resolveLocale, sha256, SystemTrustedClock, type ConfigLoadOptions, type Locale, type ResolvedConfig } from '#platform/index.js';
 import { agentMcpToolScope, agentGlobalStateRoots, terminalTextChatFamilies, agentTurnWriteFloor, isSelfSourceProject, agentAuthorityPaths, agentProductStateDeny, agentShellSandboxLayout, sealedRootEntryRefused, agentWorkspaceDeny, createWorkspaceReadTools, WORKSPACE_READ_TOOL_SPECS, CHAT_EDIT_TOOL_SPECS, withWorkspaceFileToken, openLocalIntegrityAuthority, openSqliteApprovalStore, openSqliteAgentTurnStore, OPENAI_CHAT_COMPLETIONS_FAMILY, ANTHROPIC_MESSAGES_FAMILY,
   OPENAI_CHAT_ENABLE_THINKING_CAPABILITY, OPENAI_CHAT_TOOL_CALLS_CAPABILITY, openScratchSession, projectEditArea, readTerminalChatConfig, readTerminalDirectWork, readTerminalResponseStyle, effectiveTerminalOutputCap, readTerminalScratchConfig,
   readTerminalFetchConfig, FETCH_URL_TOOL_SPEC, HOST_SHELL_RUN_OPERATION, NETWORK_FETCH_OPERATION, PROPOSE_MCP_SERVER_TOOL_SPEC, SYSTEM_FETCH_TRANSPORT, readTerminalShellConfig, installationShellCapabilities, RUN_SHELL_TOOL_SPEC, SCRATCH_TOOL_SPECS, scratchSessionKey, createScratchActivity,
@@ -386,6 +386,7 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
       if (!failure || typeof failure === 'string') return undefined;
       if (failure.code === 'HEADLESS_LOGIN_REQUIRED' || failure.code === 'NATIVE_AGENT_LOGIN_REQUIRED') return 'login-required';
       if (failure.code === 'SIWC_SERVICE_UNAVAILABLE') return 'provider-error';
+      if (failure.code === 'HEADLESS_LOGIN_BUSY' && (failure.params?.['holder'] === 'slots' || failure.params?.['holder'] === 'ledger-conflict')) return 'provider-error';
       if (failure.code !== 'TERMINAL_CHAT_REJECTED') return undefined;
       const refusal = failure.params?.['refusal'];
       if (refusal === 'quota' || refusal === 'siwc-quota') return 'provider-quota';
@@ -412,6 +413,8 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
             ? subscriptionRejectionError(returned.body, true)
             : reasonText(returned.reason, returned.check);
         };
+        // Turn-scoped stderr keeps model admission separate from the answer on the existing v36 stream.
+        const capacity = { language, emit: (text: string) => channel.emit({ kind: 'tool.output', callId: command.turnId, stream: 'stderr', text }) };
         let result: Awaited<ReturnType<typeof invokePeerConfiguredFeatureModel>>;
         try {
           // The round's result stays inside the service (bounded by the profile's response limit); no transport delivery applies.
@@ -424,11 +427,13 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
             sameTurn.claim(invocation, receipt);
             agent.port.claimed?.(receipt);
           } } } : agent;
-          result = boundAgent ? await invokePeerConfiguredAgentModel(projectRoot, invocation, peer, options, host.model, show, roundSignal, boundAgent, text => { pluginNotices.add(text); })
+          result = boundAgent ? await invokePeerConfiguredAgentModel(projectRoot, invocation, peer, options, host.model, show, roundSignal, boundAgent, text => { pluginNotices.add(text); }, capacity)
             : await invokePeerConfiguredFeatureModel(projectRoot, invocation, peer, options, undefined, host.model, show, roundSignal,
-              async text => { channel.emit({ kind: 'text', text }); if (!await channel.drained()) throw new Error('notice-not-delivered'); }); // Host notice bypasses the provider-prefix accumulator and model history.
+              async text => { channel.emit({ kind: 'text', text }); if (!await channel.drained()) throw new Error('notice-not-delivered'); }, capacity); // Host notice bypasses the provider-prefix accumulator and model history.
         } catch (error) {
           const failure = queryFailure(error), returned = returnedDiagnosis();
+          const full = failure.code === 'HEADLESS_LOGIN_BUSY' && failure.params?.['holder'] === 'slots' && headlessDiagnosticIdentifier(failure.code, failure.params);
+          if (full && !roundSignal.aborted) capacity.emit(full);
           const nativeCode = agent?.refusal();
           const refusal = reasonText(nativeCode, agent?.refusalCheck()) ?? (returned && await mayReadReturnedRefusal(invocation) ? returned : null);
           const diagnosis = refusal ?? (isHeadlessDiagnosticCode(failure.code)

@@ -72,7 +72,7 @@ async function run(cli: 'codex' | 'claude', decision: Outcome, variant?: 'lost-a
   const owner = readLocalOsIdentity(), emptyRealm = await mkdtemp(join(tmpdir(), 'deckent-same-turn-realm-'));
   const stateDir = join(emptyRealm, 'scratch');
   await mkdir(stateDir);
-  cleanups.push(async () => { await rmdir(stateDir); await rmdir(emptyRealm); });
+  cleanups.push(async () => { await rmdir(stateDir); await rmdir(join(emptyRealm, 'login-locks')); await rmdir(emptyRealm); });
   // B9's /do ending belongs to closed direct work (owner 379); every other outcome runs with it open, the default.
   const closed = decision === 'question' || decision === 'raw-masking-changed'; // the /do endings belong to closed direct work (owner 379); every other outcome runs with it open
   const f = await brainProviderFixture({ maxInFlight: 1, ...(closed ? { directWork: false as const } : {}), headless: {

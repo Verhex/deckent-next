@@ -1,3 +1,4 @@
+import { isModelCapacityRefusal } from '#surfaces/core/recovery-text/index.js';
 import { runHoldsSlot } from '#domain/index.js';
 import type { RunView } from '#engine/index.js';
 import { shortId, t, type Locale } from '#platform/index.js';
@@ -31,7 +32,8 @@ export const runHoldsUnknownAttempt = (run: RunView): boolean => run.state.kind 
 /** What may keep a new model call or worker from a free place, as far as this person may see (the refusal does not say which limit was met): the Runs whose
  * tasks still hold one, each with doctor's own step.
  * Every Run is read through the person's own authorized inspection, so one they may not see is never named; none visible: only that, without an id. */
-export async function capacityHolderLines(ports: Pick<WorklineLedgerPorts, 'listRunIds' | 'inspectRun'>, locale: Locale): Promise<string[]> {
+export async function capacityHolderLines(ports: Pick<WorklineLedgerPorts, 'listRunIds' | 'inspectRun'>, locale: Locale, refusal?: { error: unknown }): Promise<string[]> {
+  if (refusal && !isModelCapacityRefusal(refusal.error)) return [];
   const holders: RunView[] = [];
   for (const id of await ports.listRunIds?.('unfinished').catch(() => []) ?? []) {
     const run = await ports.inspectRun(id).catch(() => null);

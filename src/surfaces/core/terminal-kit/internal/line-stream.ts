@@ -63,6 +63,7 @@ export async function streamLineTurn(stream: AsyncIterable<TurnDelta>, io: LineT
     if (delta.kind === 'text') {
       answer += delta.text; field.push(delta.text);
     }
+    else if (delta.kind === 'capacity' && delta.wait) note(delta.wait);
     else if (delta.kind === 'message') appended.push(delta.message);
     else if (delta.kind === 'compacted') { compacted = delta.messages; appended.length = 0; }
     else if (delta.kind === 'tool' && delta.phase === 'started') change = delta.toolClass === 'edit' ? { callId: delta.callId, text: '' } : null;

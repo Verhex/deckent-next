@@ -2259,7 +2259,8 @@
         "src/domain/core/provider-spend",
         "src/domain/core/provider-catalog",
         "src/domain/core/run",
-        "src/engine/core/scheduling"
+        "src/engine/core/scheduling",
+        "src/platform/core/errors"
       ],
       "plan": "PROVIDERS"
     },

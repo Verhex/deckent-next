@@ -42,6 +42,8 @@ export type ToolTrackedChanges = { readonly deleted: number; readonly overwritte
  */
 export type TurnDelta =
   | { readonly kind: 'text'; readonly text: string }
+  /** Turn-level admission progress. Null means the sign-in slots stayed occupied. */
+  | { readonly kind: 'capacity'; readonly wait: string | null }
   | { readonly kind: 'reasoning'; readonly text: string }
   | { readonly kind: 'usage'; readonly promptTokens: number; readonly completionTokens: number; readonly reasoningTokens: number | null; readonly cache?: { readonly readTokens: number; readonly writeTokens: number; readonly promptTokens: number;
     /** CACHE-SLICE1: the TTL split of the writes and the same-request net cache benefit (USD x 1e10, an estimate; null: unknown). */

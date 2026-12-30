@@ -1,7 +1,7 @@
 {
   "headless.agent.resource.modelWait": "Waiting for the sign-in to be free. Active or reserved: {execution}. Awaiting evaluation: {evaluating}. Up to {remainingSeconds} seconds left. Wait for release or cancel this request.",
   "error.headless.loginBusy.ledgerConflict": "The private sign-in coordination directory or its records could not be verified. Check ownership and permissions under the installation state root.",
-  "error.headless.loginBusy.slots": "Shared sign-in slots are busy. Check active work across projects with deckent workers and wait for a slot.",
+  "error.headless.loginBusy.slots": "Shared sign-in slots are full. Another deckent job is using this sign-in. Try again shortly.",
   "error.headless.loginBusy.metadata": "The sign-in record could not be released in time. The next lock acquisition checks abandoned records automatically.",
   "error.headless.loginRequired.workerStopped": "Codex sign-in needs renewal. New workers are stopped. Sign in again with deckent models login --connection codex",
   "error.headless.lockLegacyUnverified": "The previous check could not acquire the sign-in lock. The specific cause could not be verified.",
