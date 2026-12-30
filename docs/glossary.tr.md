@@ -101,6 +101,11 @@ Kişinin tek bir işin plan kartında verebildiği izindir (varsayılan olarak k
 kayıtlı ve korumasız teslim dalına başka bir kart olmadan, sınırlı bir süre için ve yalnız kişinin deckent terminali açıkken
 teslim edilebilir. Hassas yerler ve boyut sınırlarını aşan parçalar yine sorulur.
 
+## Bekletme (hold)
+
+Bir kişi ya da izin verilen bir yapay zekâ aracı bir işi bekletebilir; böylece o işin yeni görevi başlamaz. Çalışmakta olan
+işçi işini bitirir. Ardından iş, havuzdaki yerini diğer işlere bırakır; işi sürdürmek saklanan sonucu değerlendirir.
+
 ## Değişmez koruma sınırı (hard floor)
 
 İzin modunun gevşetemeyeceği korumalardır. deckent ayarları, yetki politikası, onaylar,

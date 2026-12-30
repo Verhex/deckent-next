@@ -135,6 +135,8 @@ on the actual machine before relying on a sandbox.
 
 Provider API keys are resolved through the configured secret-store port and are masked from
 agent-facing content. Connected Claude/Codex CLI workers keep sign-in in their own CLI realm; deckent does not read their tokens.
+Unrelated file activity in a sign-in folder does not stop a worker; when the sign-in itself is refreshed, deckent checks
+it again before the next worker starts.
 Claude Docker subscriptions are refused. Codex Docker tokens stay on the host relay; Cursor has its own bounded
 credential projection. These routes are distinct from provider API keys. File and encrypted-file stores do not protect
 against every program running as the same OS user; the encrypted store's unlock key is local.

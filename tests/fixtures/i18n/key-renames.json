@@ -421,6 +421,8 @@
   },
   "changed": {
     "en": {
+      "tui.slash.desc.context": {"before": "Show context usage (window, tokens in use, epoch, checkpoint)", "after": "Show how full the conversation context is"},
+      "tui.slash.desc.renew": {"before": "Renew an exhausted working-budget epoch (billing counters keep running)", "after": "Refill the chat's spent working budget (cost counters keep running)"},
       "error.ATTEMPT_STORE_VERSION": {"before": "The ledger schema is unsupported. Inspection does not migrate databases.", "after": "The ledger (this project's records) is from another deckent version, so it cannot be read here. Restarting the service (`deckent runtime restart`, `/service-restart` in the terminal) backs it up and upgrades it. If this program is the older one, update it."},
       "terminal.service.buildSkew": {"before": "The runtime service runs a different build ({service}) than this terminal ({terminal}); answers come from that build. Use /service-restart to restart it onto this build.", "after": "The runtime service runs a different build ({service}) than this terminal ({terminal}); answers come from that build, and a service from an older version refuses most requests. Use /service-restart to restart it onto this build."},
       "cli.init.policyUpgrade.notOwner": {"before": "Only the installation's owner (the user who owns its policy files) may upgrade it here; nothing was written. Use the governed path: deckent policy upgrade --template current --scope {scope} --preview", "after": "Only the installation's owner (the user who owns its policy files) may upgrade it here; nothing was written. Use the governed path: deckent policy upgrade --template current --scope {sh_scope} --preview"},
@@ -1348,7 +1350,8 @@
       "tui.slash.desc.checkpoint": {"before": "Checkpoint onayla/reddet (örn: /checkpoint approve <run> <faz>)", "after": "Kontrol noktası onayla/reddet (örn: /checkpoint approve <run> <faz>)"},
       "tui.slash.desc.cleanup": {"before": "Görev dosyalarını arşivle, run temizle (her seferinde onay)", "after": "Görev dosyalarını arşivle, çalışma temizle (her seferinde onay)"},
       "tui.slash.desc.compact": {"before": "Bağlamı şimdi sıkıştır (sınırlı checkpoint, tek sağlayıcı çağrısı)", "after": "Bağlamı şimdi sıkıştır (sınırlı kontrol noktası, tek sağlayıcı çağrısı)"},
-      "tui.slash.desc.context": {"before": "Bağlam kullanımını göster (pencere, kullanılan token, epoch, checkpoint)", "after": "Bağlam kullanımını göster (pencere, kullanılan token, epoch, kontrol noktası)"},
+      "tui.slash.desc.context": {"before": "Bağlam kullanımını göster (pencere, kullanılan token, epoch, checkpoint)", "after": "Konuşma bağlamının ne kadar dolu olduğunu göster"},
+      "tui.slash.desc.renew": {"before": "Tükenen working-budget epoch'unu yenile (billing sayaçları sürer)", "after": "Sohbetin biten çalışma bütçesini yenile (maliyet sayaçları sürer)"},
       "tui.slash.desc.recover": {"before": "Çökmüş run kurtar (örn: /recover run-224, her seferinde onay)", "after": "Çökmüş çalışma kurtar (örn: /recover run-224, her seferinde onay)"},
       "tui.slash.desc.retro": {"before": "Son run retrospektifini göster", "after": "Son çalışma retrospektifini göster"},
       "tui.slash.desc.review": {"before": "Son run sonucunu değerlendir (GO/NO_GO)", "after": "Son çalışma sonucunu değerlendir (GO/NO_GO)"},
