@@ -7,7 +7,10 @@ export function queueWindowLabels(locale: Locale): NonNullable<DeliveryWindowLab
     waiting: t('queue.window.waiting', {}, locale), running: t('queue.window.running', {}, locale), missing: t('queue.window.missing', {}, locale),
     card: view => renderQueueConsent(view, locale),
     notice: (view, title) => {
-      if (queueTicketDelivered(view)) return t('terminal.permit.partDelivered', { title }, locale);
+      if (queueTicketDelivered(view)) return t('queue.window.deliveredPart', { title }, locale);
+      if (view.state === 'awaiting-confirmation') return t('queue.window.approval', { title }, locale);
+      if (view.nextAction === 'wait-service' && (view.reattempt || view.outcome || view.reason)) return t('queue.window.retrying', { title }, locale);
+      if (view.nextAction === 'watch-reconciliation') return t('queue.window.reconciling', { title }, locale);
       const state = queueOutcomeWord(view, locale) || messageText(`queue.state.${view.state}`, locale);
       return [title, state, queueReasonText(view, locale), view.nextAction === 'wait-service' ? '' : queueNextWord(view, locale)].filter(Boolean).join(' · ');
     },

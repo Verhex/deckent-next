@@ -463,7 +463,7 @@ export function WorklineApp(props: WorklineProps) {
     if (tools.current === 'none' && labels.toolsNone) push([systemSummaryEntry(labels.toolsNone, 'warning')]);
     else if (tools.current === 'unverified' && labels.toolsUnverified) push([systemSummaryEntry(labels.toolsUnverified)]);
   }, [push]); useEffect(() => props.serviceLost?.(text => push([notice('error', text)])), [props.serviceLost, push]); const { permitBeat, permitDelivered, permitWaits } = deliveries;
-  useEffect(() => props.permitDelivered?.((text, part, waits) => { if (text === null) permitBeat(); else if (!part || (waits !== undefined ? permitWaits(part, waits, text) : permitDelivered(part))) push([notice('info', text)]); }), [props.permitDelivered, push, permitBeat, permitDelivered, permitWaits]);
+  useEffect(() => props.permitDelivered?.((text, part, waits) => { if (text === null) permitBeat(); else if (!part || (waits !== undefined ? permitWaits(part, waits, text) : permitDelivered(part, text))) push([notice('info', text)]); }), [props.permitDelivered, push, permitBeat, permitDelivered, permitWaits]);
   useWorklineWatch(watch.workers && Boolean(ledger) && !pushLive && !ledger?.readSurfaceSnapshot, followWorkers, pollMs, () => ledgerEntriesForWorkers(ledger!, 'watch'), batch => {
     const workers = batch.filter(entry => entry.kind === 'worker').map(entry => ({ ...entry, observedAtMs: Date.now() }));
     work.observeWorkers(workers);
@@ -1123,13 +1123,12 @@ export function WorklineApp(props: WorklineProps) {
       : { kind: 'cancel-input', context: current.context, inputId: active.inputId });
   };
 
-  const localWindowOpen = slot.open;
   // A5 #15: the project-instruction card holds the keys, so it covers the live window too (no window drawn over the card that Esc would close).
-  const othersOpen = planning || work.modalOpen || work.pickerOpen || resumePicker !== null || settings.openKind !== null || localWindowOpen || instructions.open;
+  const othersOpen = planning || work.modalOpen || work.pickerOpen || resumePicker !== null || settings.openKind !== null || slot.open || instructions.open;
   freeForCard.current = () => {
     const now = panel.controller.snapshot();
     return !drafting.current && !stripFocus.current && !searchFocus.current && !now.approval && !now.picker && !now.queued.length
-      && !planning && !resumePicker && !settings.openKind && !localWindowOpen && !instructions.open && !deliveries.visible && !liveWin.isOpen();
+      && !planning && !resumePicker && !settings.openKind && !slot.open && !instructions.open && !deliveries.visible && !liveWin.isOpen();
   };
   const deliveryShown = !othersOpen && deliveries.visible;
   // TERMINAL-SABIT slice 2: the strip is a view over this session's /do and completion records; its clock ticks at the inspection cadence.
@@ -1151,7 +1150,7 @@ export function WorklineApp(props: WorklineProps) {
     render: labels.render, ...(labels.work ? { workerLine: labels.work.workerLine } : {}) };
   // A window a slash command opened waits for the person, so the status row says Ready, not Working (an approval card during a turn keeps Working).
   useAttentionNotice(props.notify, { working: turnRunning || doRunning, awaitingAnswer: Boolean(state.approval) || work.modalOpen });
-  const choosing = resumePicker !== null || work.pickerOpen || (work.modalOpen && !turnRunning) || settings.openKind !== null || localWindowOpen || instructions.open;
+  const choosing = resumePicker !== null || work.pickerOpen || (work.modalOpen && !turnRunning) || settings.openKind !== null || slot.open || instructions.open;
   const fullAccessLine = mode.mode === 'full-access' ? labels.mode?.fullAccessLine : undefined, glyphs = useRenderGlyphs();
   // T2 T-MODE-CYCLE: Shift+Tab (Alt+M where the console cannot report Shift+Tab, e.g. Windows without VT input) steps the permission mode
   // while the composer owns the keyboard; an open card, picker or any window (stack not idle, `PermissionModeKeys`) owns Shift+Tab then. A running turn owns its
@@ -1219,6 +1218,7 @@ export function WorklineApp(props: WorklineProps) {
     {/* A covering window takes the screen and keyboard without discarding the live window's selection. */}
     {liveWin.renderWindow(othersOpen || deliveryShown)}
     {/* TESLIM-PENCERESI: the delivery window gives way to every card, picker and slash window and returns after it; it takes the live window's place. */}
+    {deliveries.progress ? <Text wrap="truncate-end">{deliveries.progress}</Text> : null}
     {deliveryShown ? deliveries.element : null}
     <QueuedListOpeningContext.Provider key={state.picker?.pickerHandle} value={queuedListOpening.current}>
     {resumePicker && !work.modalOpen && !work.pickerOpen

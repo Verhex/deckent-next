@@ -19,7 +19,7 @@ describe.skipIf(process.platform !== 'linux' || !process.env['DECKENT_TEST_DOCKE
     await open.shows(WAITS); const fresh = await f.terminal(BEAT); await fresh.shows(WAITS); await sleep(BEAT * 6); expect(fresh.output().split(WAITS)).toHaveLength(2);
     await fresh.type('/deliver\r'); await fresh.shows(LIST); await fresh.type('\r'); await fresh.shows('Awaiting human confirmation'); await fresh.type('n'); await fresh.shows('It left the delivery queue');
     const after = await f.terminal(BEAT); await f.arrive('later.txt'); await sleep(BEAT * 5); expect(after.output()).not.toContain('waits for your answer'); expect(await f.files()).not.toContain('package.json');
-    expect([open, fresh, after].map(tty => tty.output()).join('').replace(/[│┃\s]+/gu, '')).toContain('permitwithdraw--scopes--runr1');
+    expect([open, fresh, after].map(tty => tty.output()).join('').replace(/[│┃\s]+/gu, '')).not.toContain('permitwithdraw--scopes--runr1');
   });
   it('a yes that came too late moves nothing and says how to go on; closing it is no answer, and the current card delivers', async () => {
     const f = await job(['package.json']); await f.start(); await f.ready('t'); const tty = await f.terminal(BEAT); await tty.type('/do ship it\r'); await tty.shows('it touches a place that always asks', 90_000); await tty.shows('Awaiting human confirmation');

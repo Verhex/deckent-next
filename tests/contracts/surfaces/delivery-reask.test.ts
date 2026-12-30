@@ -41,7 +41,7 @@ async function terminal(change: Change = {}) {
   const ledger = { scopeId: 's', workerHeartbeatMs: change.heartbeatMs ?? 25, listRunIds: async () => ['r'], inspectRun: async () => state.run, listWorkers: async () => ({ schemaVersion: 1, scopeId: 's', sources: [] }), listApprovalPage: async () => ({ items: [], nextAfter: null }) };
   const shown = mountWorkline({ labels, ledger, pollMs: 25, maxTrackedRuns: 4, delivery: { port, confirmTimeoutMs: 60_000 }, decisionArmMs: change.armMs ?? 0 } as never, 160, { rows: 48 });
   const has = (text: string) => bare(shown.stdout.frame).includes(bare(text)), sees = (text: string) => until(() => has(text), text), press = async (key: string) => { await settle(40 + (change.armMs ?? 0)); shown.stdin.write(key); };
-  return { ...shown, port, state, made, confirmed, candidate, has, sees, press, open: () => press('/deliver\r') };
+  return { ...shown, port, state, made, confirmed, candidate, view, has, sees, press, open: () => press('/deliver\r') };
 }
 const PREPARE = 'y prepare a queue ticket', ASK = 'Prepare a new queue ticket on the current base?', CONFLICT = ErrorRegistry.get('RUN_STORE_CONFLICT', 'en')!.message.slice(0, 30);
 const stopped = (reason: string) => ({ state: 'parked', nextAction: 'prepare-current', responsibility: 'human', reason, position: null });
@@ -83,9 +83,29 @@ it('the current selection is read with the same bounds as the check: nothing to 
 it('a background ticket announces when it needs a new answer; a y pressed before that, or at that moment, opens nothing', async () => {
   const shown = await terminal({ armMs: DECISION_ARM_DEFAULT }); try {
     await shown.open(); await shown.sees(PREPARE); await shown.press('y'); await shown.sees('Verifying candidate'); await shown.press('y'); await settle(80); expect(shown.confirmed).toEqual([]);
-    shown.state.ticket = { state: 'awaiting-confirmation', nextAction: 'confirm-batch' }; await shown.sees('Awaiting human confirmation'); shown.stdin.write('y'); await settle(80); expect(shown.confirmed).toEqual([]);
+    shown.state.ticket = { state: 'awaiting-confirmation', nextAction: 'confirm-batch' }; await shown.sees('Awaiting your approval'); shown.stdin.write('y'); await settle(80); expect(shown.confirmed).toEqual([]);
     await shown.press('\u0015'); await shown.open(); await shown.sees('r: refresh queue');
     await settle(DECISION_REPEAT_MS); await shown.press('y'); await until(() => shown.confirmed.length === 1, 'the exact card of a new yes');
+  } finally { shown.instance.unmount(); }
+});
+it.each(['requeue', 'retry'])('follows the part to its new ticket without a permit watch or a second answer (%s)', async how => {
+  const shown = await terminal(); try {
+    shown.state.ticket = how === 'requeue' ? { state: 'parked', nextAction: 'wait-service', reason: 'QUEUE_BASE_MOVED', position: null,
+      delegation: { grantedBy: { id: 'h', issuer: 'os', subject: '1' }, runId: 'r', requeues: 0 } }
+      : { state: 'settled', outcome: 'conflict-needs-reattempt', nextAction: 'wait-service', reason: 'PATCH_BASE_ADVANCED',
+      reattempt: { state: 'running', count: 1, bound: 1, cause: 'PATCH_BASE_ADVANCED' } };
+    await shown.open(); await shown.sees(PREPARE); await shown.press('y'); await shown.sees('The service is retrying');
+    const old = shown.view(shown.made[0]!), next = { ...old, commandId: 'successor', state: 'awaiting-confirmation', outcome: null, nextAction: 'confirm-batch', responsibility: 'human', reason: null } as const;
+    await shown.press('draft');
+    shown.state.run = { ...shown.state.run, targetQueue: { truncated: false, records: [old, next, { ...next, commandId: 'other', identity: { ...next.identity, taskId: 'other' } }] } };
+    await shown.sees('Awaiting your approval'); await settle(100);
+    expect(shown.stdout.frame).not.toMatch(/new attempt|new candidate|Confirm exact batch/u);
+    expect(shown.stdout.frame.split('Awaiting your approval')).toHaveLength(2);
+    expect(shown.has('ORDER-TASK · awaiting delivery')).toBe(true);
+    expect(shown.has('> draft')).toBe(true);
+    Object.assign(shown.port.queue!, { inspect: async (_scope: string, id: string) => id === 'successor' ? next : old });
+    await shown.press('\u0015'); await shown.open(); await shown.sees('successor');
+    expect(shown.made).toHaveLength(1); expect(shown.confirmed).toEqual([]);
   } finally { shown.instance.unmount(); }
 });
 // Review REV-362, P2: the two readers of one ticket.

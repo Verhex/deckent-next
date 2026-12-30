@@ -1,4 +1,4 @@
-import { requestTargetPermission, type CliCardRequest } from '#surfaces/core/cli-human/index.js';
+import { displayId, requestTargetPermission, type CliCardRequest } from '#surfaces/core/cli-human/index.js';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { randomUUID } from 'node:crypto';
 import type { AskedDelivery, CarriedRefusals, EffectAnswer, PartAhead, DeliverySummary, EffectConfirmationView, RunView, TargetBatchExecution, TargetQueueView, QueueConsent } from '#engine/index.js';
@@ -7,7 +7,7 @@ import { fillTemplate, humanRecordText, span, type SpanStyle } from '#surfaces/c
 import { decisionKey } from '#surfaces/core/terminal-kit/index.js';
 import { countdownClock } from '#surfaces/core/terminal-approval/index.js';
 import { Window, WindowOpeningContext, type WindowLine } from '#surfaces/core/terminal-window/index.js';
-import { adoptedTargetKeys, askedCard, deliveryTargetKey, type DeliveryCard, recordedDelivery, recoveryTargets, awaitingDeliveryTargets, consumeDeliveryConsent, submitDelivery, leftTicket, deliveredTargets, ticketOf, type AdoptionOutcome, type DeliveryAnswer, type DeliveryConsent, type DeliveryOutcome, type DeliveryPreview,
+import { taskTitle, adoptedTargetKeys, askedCard, deliveryTargetKey, type DeliveryCard, recordedDelivery, recoveryTargets, awaitingDeliveryTargets, consumeDeliveryConsent, submitDelivery, leftTicket, deliveredTargets, ticketOf, type AdoptionOutcome, type DeliveryAnswer, type DeliveryConsent, type DeliveryOutcome, type DeliveryPreview,
   type DeliveryTarget, type QueueRequest, type TerminalDeliveryPort, type VerificationCandidate } from '#surfaces/core/delivery-port/index.js';
 import WINDOW from './window.json' with { type: 'json' };
 
@@ -101,6 +101,7 @@ const verifyOptions = (preview: DeliveryPreview, verify: Verify): readonly (stri
 /** The queue refused the answer to this card: it moved on, another ticket's turn came, or the ticket no longer asks. */
 const QUEUE_CARD_OLD: ReadonlySet<string> = new Set(['QUEUE_CONFLICT', 'QUEUE_TARGET_BUSY', 'QUEUE_CONFIRMATION_REQUIRED', 'DELIVERY_CONFIRMATION_DECLINED']);
 const QUEUE_REPREPARE = new Set(['PATCH_BASE_ADVANCED', 'ADOPTION_BASE_CHANGED', 'PATCH_CONFLICT']);
+const inService = (view: TargetQueueView) => view.nextAction === 'wait-service' || view.nextAction === 'watch-reconciliation';
 const sending = (entry: Entry) => entry.stage.kind === 'queue-working' && entry.stage.sending;
 /** DW round 8: typed next steps that say nothing was written (or no branch moved): never drawn once a ticket exists, which may have published. */
 /** The question about a part of a job with a permit stands open, on its waiting ticket or before one: an explicit no here is a no to that part. */
@@ -200,29 +201,51 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
   const loadRef = useRef<(entry: Entry) => void>(() => {});
   const waitsSaid = useRef(new Map<string, string | null>());
   const carried = useRef(new Map<string, Readonly<{ target: DeliveryTarget; said: string }>>()), offering = useRef(new Set<string>()), unrecorded = useRef(false);
-  /** A delivery was confirmed by a receipt or execution through this terminal; false when that was already said here. */
-  const permitDelivered = useCallback((part: Pick<DeliveryTarget, 'scopeId' | 'runId' | 'taskId'>): boolean => {
+  // Only the number on the screen is shortened. Include other notices from the same beat.
+  const jobs = useRef(new Set<string>());
+  const jobNumber = useCallback((id: string) => displayId(id, [...jobs.current]), []);
+  const partLabel = useCallback(async (part: PartAhead) => {
+    const { ledger, known } = latest.current;
+    jobs.current.add(part.runId);
+    const run = ledger?.scopeId === part.scopeId ? await ledger.inspectRun(part.runId).catch(() => null) : null;
+    const task = run?.scopeId === part.scopeId && run.runId === part.runId ? run.tasks.find(item => item.id === part.taskId) : undefined;
+    return task ? { title: humanRecordText(taskTitle(task, shortId(part.taskId)), known), run: jobNumber(part.runId) } : null;
+  }, [jobNumber]);
+  /** True when the caller still needs to announce this receipt. The permit watch supplies its own fallback. */
+  const permitDelivered = useCallback((part: PartAhead, fallback?: string): boolean => {
     const key = deliveryTargetKey(part), told = deliveredKeys.current.has(key); deliveredKeys.current.add(key); carried.current.delete(key);
     if (!openCommands.current.has(key) && entries.current.delete(key)) { order.current = order.current.filter(row => row !== key); changed(); }
+    const words = latest.current.labels;
+    if (!told && fallback && words) {
+      void partLabel(part).then(params => latest.current.summary(params ? t('terminal.permit.delivered', params, words.locale) : fallback));
+      return false;
+    }
     return !told;
-  }, [changed]);
+  }, [changed, partLabel]);
   const finished = useCallback((entry: Entry, line: string) => {
     if (permitDelivered(entry.target)) latest.current.summary(line);
   }, [permitDelivered]);
-  // TESLIM-KARTI-OZET: the ticket's summary follows its last view (read-only; a failed read leaves the status card alone).
-  const summarize = useCallback((entry: Entry) => {
+  // Keep the batch evidence in the transcript before the current ticket takes over. Never replay it on Esc.
+  const reportBatch = useCallback((entry: Entry) => {
+    if (!entry.queueResult) return;
+    latest.current.summary(entry.queueResult, 'warning'); delete entry.queueResult;
+  }, []);
+  // A returned batch describes the earlier send. Only the current ticket decides whether to wait, ask or finish.
+  const summarize = useCallback((entry: Entry, sent = false) => {
     const view = entry.queue, read = latest.current.port?.queue?.summary, request = entry.ticketRead, isOpen = openedNow(entry, entries.current);
     const words = latest.current.labels?.queue;
-    if (view && words && !entry.queueResult && !entry.uncertain) {
+    if (view && words && !entry.uncertain && (sent || words.delivered(view) || inService(view))) {
+      reportBatch(entry);
       const title = humanRecordText(entry.target.title, latest.current.known);
       if (words.delivered(view)) { finished(entry, words.notice(view, title)); return; }
-      if (view.nextAction === 'wait-service' || view.nextAction === 'watch-reconciliation') {
-        entry.closed = true; entry.following = true; latest.current.summary(words.notice(view, title)); return;
-      }
+      entry.closed = true; entry.settled = false;
+      if (inService(view)) { entry.following = true; waitsSaid.current.delete(entry.target.key); }
+      else if (view.state === 'awaiting-confirmation') waitsSaid.current.set(entry.target.key, view.commandId);
+      latest.current.summary(words.notice(view, title)); return;
     }
     // M1: only for the same ticket view of the same opening and ticket read.
     if (view && read) read(view).then(summary => { if (entry.queue === view && entry.ticketRead === request && isOpen()) { entry.queueSummary = summary; changed(); } }, () => undefined);
-  }, [changed, finished]);
+  }, [changed, finished, reportBatch]);
   /** Leaves a ticket only a new yes replaces and asks about the part again: the service names its current ticket, or a fresh preview opens. Nothing is prepared here, and a send
    * whose outcome is not known keeps its id. False: the ticket stays. */
   const askInstead = useCallback((entry: Entry, view: TargetQueueView | null): boolean => {
@@ -237,7 +260,7 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
     entry.loads++;
     // DW round 8: a reopened ticket also leaves a diff that was open on its refused confirmation.
     // Owner 373: a ticket the service named with its answer may have been replaced since: the service names the current one.
-    if (entry.queue && entry.queue.commandId === entry.asked?.commandId && !openCommands.current.has(entry.target.key)) delete entry.queue;
+    if (entry.queue && entry.asked?.commandId && !openCommands.current.has(entry.target.key)) delete entry.queue;
     if (entry.queue && current.queue) { entry.stage = { kind: 'loading' }; entry.diffScroll = null; delete entry.queueSummary; const mine = ticketRead(entry, entries.current, ['loading']);
       current.queue.inspect(entry.target.scopeId, entry.queue.commandId).then(view => { if (!mine()) return; if (!askInstead(entry, view) && showTicket(entry, view, latest.current.labels?.queue?.missing ?? '')) summarize(entry); changed(); },
         error => { if (mine()) { entry.stage = { kind: 'failed', error: latest.current.errorText(error), code: codeOf(error), read: true }; changed(); } }); return; }
@@ -325,6 +348,7 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
         error => { restoring.current.delete(back.key); latest.current.summary(latest.current.errorText(error), 'error'); }); return; }
     seen.current.add(target.key);
     let entry = entries.current.get(target.key);
+    if (entry && sending(entry)) return;
     // M1: a local set-aside view gives way to a newer durable read that is no longer set aside (brought back elsewhere).
     if (entry?.aside !== undefined) { entries.current.delete(target.key); entry = undefined; }
     const fresh = !entry;
@@ -362,10 +386,17 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
     if (state === 'delivered') { carried.current.delete(target.key); if (!deliveredKeys.current.has(target.key)) say(words?.delivered); deliveredKeys.current.add(target.key); }
     else { // said again only when the part it stands behind changes
       const said = after ? deliveryTargetKey(after) : ''; if (carried.current.get(target.key)?.said === said) return;
-      carried.current.set(target.key, { target, said }); if (after && words?.behind) latest.current.summary(`${humanRecordText(target.title, latest.current.known)}: ${words.behind(after, false)}`); else say(words?.delivering);
+      carried.current.set(target.key, { target, said });
+      if (after && words?.behind) {
+        void partLabel(after).then(params => {
+          if (carried.current.get(target.key)?.said !== said || !latest.current.labels) return;
+          const ahead = params ?? { title: humanRecordText(shortId(after.taskId), latest.current.known), run: jobNumber(after.runId) };
+          latest.current.summary(t('terminal.permit.behind', { ...ahead, waiting: humanRecordText(target.title, latest.current.known) }, latest.current.labels.locale));
+        });
+      } else say(words?.delivering);
     }
     changed();
-  }, [changed]);
+  }, [changed, jobNumber, partLabel]);
   const carryRef = useRef(carry); carryRef.current = carry;
   /** A finished part nobody chose: the service answers first. Its card opens only when the permit will not deliver it, and only after that question is recorded. */
   const offer = useCallback((target: DeliveryTarget) => {
@@ -386,7 +417,7 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
   /** The permit's beat (terminal host): parts without a card are looked at again. */
   const permitBeat = useCallback(() => { for (const { target } of [...carried.current.values()]) offer(target); }, [offer]);
   /** This ticket of a part waits for the person's answer. A window open on an earlier state stays as it is and says so (only the person's `r` opens the current card); true when no card here does and that was not said yet. */
-  const permitWaits = useCallback((part: Pick<DeliveryTarget, 'scopeId' | 'runId' | 'taskId'>, commandId: string | null, fallback?: string): boolean => {
+  const permitWaits = useCallback((part: PartAhead, commandId: string | null, fallback?: string): boolean => {
     const key = deliveryTargetKey(part), entry = entries.current.get(key);
     if (openCommands.current.has(key) || carried.current.has(key) || offering.current.has(key)) return false; // the beat's own offer opens it
     if (deliveredKeys.current.has(key) || entry?.settingAside || waitsSaid.current.get(key) === commandId) return false;
@@ -396,16 +427,16 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
       waitsSaid.current.set(key, commandId); entry.waits = stage; changed(); return false;
     }
     waitsSaid.current.set(key, commandId);
-    const { ledger, labels, known } = latest.current;
-    if (!fallback || !commandId || !labels || ledger?.scopeId !== part.scopeId) return true;
-    // Resolve a title once per notice through the same authorized read as /deliver.
-    void ledger.inspectRun(part.runId).catch(() => null).then(run => {
+    const words = latest.current.labels;
+    if (!fallback || !words) return true;
+    void partLabel(part).then(params => {
       if (deliveredKeys.current.has(key) || waitsSaid.current.get(key) !== commandId) return;
-      const target = run && awaitingDeliveryTargets([run], labels.fallbackTitle).find(row => row.key === key);
-      latest.current.summary(target ? t('terminal.permit.notice', { title: humanRecordText(target.title, known), run: shortId(part.runId) }, labels.locale) : fallback);
+      latest.current.summary(!params ? fallback : commandId === null
+        ? t('terminal.permit.ready', params, words.locale)
+        : t('terminal.permit.notice', params, words.locale));
     });
     return false;
-  }, [changed]);
+  }, [changed, partLabel]);
   // A Run this session admitted reaching "awaiting delivery" opens its window once, in the background; a refreshed snapshot never reopens it.
   const targets = useMemo(() => labels ? awaitingDeliveryTargets(input.runs, labels.fallbackTitle) : [], [input.runs, labels]);
   useEffect(() => { for (const target of targets) if (!seen.current.has(target.key)) { if (target.setAside !== undefined || target.unavailableId) open(target, 'background'); else { seen.current.add(target.key); offer(target); } } }, [targets, open, offer]);
@@ -415,6 +446,7 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
   const settleElsewhere = useCallback((runs: readonly RunView[]) => {
     const words = latest.current.labels; if (!words) return;
     const shown = order.current.map(key => entries.current.get(key)).find(entry => entry && !entry.closed);
+    for (const run of runs) if (run.scopeId === latest.current.ledger?.scopeId) jobs.current.add(run.runId);
     for (const target of deliveredTargets(runs, words.fallbackTitle)) {
       const entry = entries.current.get(target.key);
       if (!entry || target.unavailableId || entry.delivered || entry.target.delivered || entry.settled || openCommands.current.has(target.key)
@@ -476,6 +508,14 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
   const ranOut = useCallback((entry: Entry) => { if (entry.stage.kind !== 'expired') return false; entry.stage = { ...entry.stage, over: true }; changed(); return true; }, [changed]);
   /** M1: an effect error whose screen is gone goes to the transcript (the entry reconciles). */
   const lateError = useCallback((entry: Entry, error: unknown) => { if (codeOf(error) !== 'DELIVERY_CONFIRMATION_UNANSWERED') latest.current.summary(latest.current.errorText(error), 'error'); reconcile(entry); }, [reconcile]);
+  // Once the last card gives the composer back, even a refusal must not take the next keystroke.
+  const sendFailed = useCallback((entry: Entry, error: string) => {
+    entry.closed = true; entry.settled = false; entry.stage = { kind: 'failed', error, code: null, read: true };
+    // A read failure after execution still leaves a ticket to follow. Never resubmit it.
+    if (entry.queueResult) { entry.following = true; waitsSaid.current.delete(entry.target.key); }
+    reportBatch(entry);
+    latest.current.summary(`${humanRecordText(entry.target.title, latest.current.known)}: ${error}`, 'warning'); changed();
+  }, [changed, reportBatch]);
   /** `again`: the person's own r, which may leave a stopped ticket for a new question; any other read only shows it. */
   const refreshQueue = useCallback((entry: Entry, again = false) => {
     const queue = latest.current.port?.queue;
@@ -483,9 +523,17 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
     const mine = ticketRead(entry, entries.current, [entry.stage.kind]); // M1: a later read, another opening, a confirmation card or another stage drops this result
     const request = entry.reading = entry.ticketRead;
     queue.inspect(entry.target.scopeId, entry.queue.commandId).then(view => {
-      if (!mine()) return; if (!(again && askInstead(entry, view)) && showTicket(entry, view, latest.current.labels?.queue?.missing ?? '')) summarize(entry); changed();
-    }, error => { if (mine()) fail(entry, error, true); }).finally(() => { if (entry.reading === request) delete entry.reading; });
-  }, [changed, fail, summarize, askInstead]);
+      if (!mine()) return;
+      const sent = sending(entry);
+      if (again && askInstead(entry, view)) { changed(); return; }
+      if (showTicket(entry, view, latest.current.labels?.queue?.missing ?? '')) summarize(entry, sent);
+      else if (sent && entry.stage.kind === 'failed') { sendFailed(entry, entry.stage.error); return; }
+      changed();
+    }, error => {
+      if (!mine()) return;
+      if (sending(entry)) sendFailed(entry, latest.current.errorText(error)); else fail(entry, error, true);
+    }).finally(() => { if (entry.reading === request) delete entry.reading; });
+  }, [changed, fail, summarize, askInstead, sendFailed]);
   const prepareCurrent = useCallback((entry: Entry) => {
     const queue = latest.current.port?.queue, key = entry.target.key, held = openCommands.current.get(key);
     if (!queue || held?.delivery || held?.adopt) return; // DW rule 2: no ticket while a delivery or adoption of this result is held
@@ -524,7 +572,7 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
     let answer: EffectAnswer | undefined;
     const ask = async (view: Omit<QueueConsent, 'capability'>, summaries: readonly (DeliverySummary | null)[]) => {
       answer = await card(entry, isOpen, (finish, clock) => ({ kind: 'queue-confirm', view, summaries, resolve: finish, clock }), { kind: 'queue-working' }, view.expiresAt);
-      if (answer === 'yes' && view.operation !== 'publish' && isOpen()) { entry.stage = { kind: 'queue-working', sending: true }; changed(); }
+      if (answer === 'yes' && view.operation !== 'publish' && isOpen()) { entry.opening = 'background'; entry.stage = { kind: 'queue-working', sending: true }; changed(); }
       return answer; };
     const { commandId, target } = entry.queue, words = latest.current.labels?.queue;
     queue.confirm(entry.target.scopeId, commandId, ask).then(result => {
@@ -545,8 +593,12 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
       if (answer === 'expired' || answer === 'closed') { if (!isOpen()) reconcile(entry); else if (!ranOut(entry)) refreshQueue(entry); return; }
       // The refusal does not say why (the branch, the ticket, the queue's order or the policy), so the text does not either.
       const said = latest.current.labels?.permit, stale = QUEUE_CARD_OLD.has(codeOf(error) ?? '') && said?.stale ? [...answer === 'yes' && said.yesLost ? [said.yesLost] : [], said.stale].join(' ') : undefined;
+      if (isOpen() && sending(entry)) {
+        const labels = latest.current.labels!;
+        sendFailed(entry, stale ? t('queue.window.changed', {}, labels.locale) : latest.current.errorText(error)); return;
+      }
       if (isOpen() && stale) { entry.stage = { kind: 'failed', error: stale, code: codeOf(error), stale: true }; changed(); } else if (isOpen()) fail(entry, error); else lateError(entry, error); });
-  }, [card, changed, declineTicket, endDeclined, fail, finished, lateError, ranOut, reconcile, refreshQueue]);
+  }, [card, changed, declineTicket, endDeclined, fail, finished, lateError, ranOut, reconcile, refreshQueue, sendFailed]);
   /** A delivery's definite outcome (its own result, a receipt read meanwhile or its durable record): recorded and its durable line written whatever the
    * window shows. The adoption question checks the person again (the adoption port keeps its own effect-time check); a refusal keeps the delivery shown. */
   const settleDelivery = useCallback((entry: Entry, preview: Pick<DeliveryPreview, 'workingTree' | 'adoptionTargets' | 'permissionTarget'>, outcome: DeliveryOutcome, isOpen: () => boolean) => {
@@ -763,11 +815,11 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
     void leftTicket(queue, target.scopeId, view.commandId).then(state => {
       if (typeof state === 'object') { latest.current.summary(`${fillTemplate(words.summaryTicket, { title: humanRecordText(target.title, latest.current.known) })}\n${words.queue?.status(state) ?? ''}`); return; }
       if (state !== 'unread' && entry.closed) waitsSaid.current.set(target.key, view.commandId);
-      const params = { title: humanRecordText(target.title, latest.current.known), run: shortId(target.runId) };
+      const params = { title: humanRecordText(target.title, latest.current.known), run: jobNumber(target.runId) };
       latest.current.summary(state === 'unread' ? words.permit!.left!(target, state) : state === 'holds'
         ? t('terminal.permit.noticeHolds', params, words.locale) : t('terminal.permit.notice', params, words.locale));
     });
-  }, []);
+  }, [jobNumber]);
   /** `no`: the person's explicit n. Every other way to leave a card is no answer. */
   const close = useCallback((entry: Entry, no = false) => {
     const words = latest.current.labels!;
@@ -817,7 +869,7 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
 
   const visible = order.current.map(key => entries.current.get(key)).find((entry): entry is Entry => Boolean(entry && !entry.closed && !sending(entry))) ?? null;
   const ticking = visible ? clockOf(visible.stage) : undefined; useEffect(() => { if (!ticking) return; const beat = setInterval(changed, WINDOW.countdownMs); return () => clearInterval(beat); }, [ticking, changed]);
-  // One read at a time, rotating across closed tickets. A reopen or a newer read invalidates the answer.
+  // One part at a time. Reopening its card or starting another read invalidates the response.
   const { followMs } = input, following = [...entries.current.values()].some(entry => entry.following);
   useEffect(() => {
     if (!following || !followMs) return;
@@ -829,11 +881,29 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
       const entry = waiting[cursor++ % waiting.length], queue = latest.current.port?.queue, words = latest.current.labels?.queue;
       if (!entry?.queue || !queue || !words) return;
       const before = entry.queue, key = entry.target.key, request = ++entry.ticketRead;
+      const active = () => !stopped && entry.following && entries.current.get(key) === entry && request === entry.ticketRead;
       busy = true;
-      queue.inspect(entry.target.scopeId, before.commandId).then(view => {
-        if (stopped || !entry.following || entries.current.get(key) !== entry || request !== entry.ticketRead || !view || view.commandId !== before.commandId) return;
-        if (view.nextAction === 'wait-service' || view.nextAction === 'watch-reconciliation') return;
-        delete entry.following; entry.queue = view;
+      const current = async () => {
+        // Run records are in submission order. A stopped ticket may have a successor for the same part.
+        const { ledger } = latest.current, { scopeId, runId } = entry.target;
+        const run = ledger?.scopeId === scopeId ? await ledger.inspectRun(runId).catch(() => null) : null;
+        if (!active()) return null;
+        const records = run?.scopeId === scopeId && run.runId === runId && !run.targetQueue?.truncated ? run.targetQueue?.records : undefined;
+        let next: TargetQueueView | undefined;
+        for (const row of records ?? []) if (row.operation === 'delivery' && deliveryTargetKey(row.identity) === key) next = row;
+        if (next && next.commandId !== before.commandId && (next.responsibility === 'human' || words.delivered(next))) return next;
+        // Only the service knows the live retry and requeue bounds.
+        const id = next?.commandId ?? before.commandId, view = await queue.inspect(scopeId, id);
+        return view && view.commandId === id && view.operation === 'delivery' && deliveryTargetKey(view.identity) === key ? view : null;
+      };
+      current().then(view => {
+        if (!active() || !view) return;
+        entry.queue = view;
+        if (inService(view)) {
+          if (view.reattempt?.state === 'running' && !before.reattempt) latest.current.summary(words.notice(view, humanRecordText(entry.target.title, latest.current.known)));
+          return;
+        }
+        delete entry.following; entry.settled = false;
         const line = words.notice(view, humanRecordText(entry.target.title, latest.current.known));
         if (words.delivered(view)) { finished(entry, line); return; }
         if (view.state !== 'awaiting-confirmation' || permitWaits(entry.target, view.commandId)) latest.current.summary(line);
@@ -979,7 +1049,8 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
   </WindowOpeningContext.Provider> : null;
   // DW: a result whose command is held says so in the strip (its outcome is not known), not "awaiting delivery".
   const pending = [...entries.current.values()].filter(entry => !entry.settled && !entry.following && !sending(entry)).map(entry => Object.freeze({ key: entry.target.key, title: entry.target.title, sinceMs: entry.sinceMs, runId: entry.target.runId, ...(entry.uncertain || (entry.stage.kind === 'recovery' && entry.stage.drop) ? { unknown: 'held' as const } : entry.stage.kind === 'recovery' ? { unknown: 'recovery' as const } : {}) }));
-  return { available: Boolean(port && labels), open, element, visible: visible !== null, pending, permitBeat, permitDelivered, permitWaits,
+  const progress = labels && [...entries.current.values()].some(sending) ? t('queue.window.sending', {}, labels.locale) : null;
+  return { available: Boolean(port && labels), progress, open, element, visible: visible !== null, pending, permitBeat, permitDelivered, permitWaits,
     /** F-W4: a slash command the person types steps the shown read-only result pane (stage `done`; its line is in the transcript) aside, so the command's window shows. */
     closeResult: () => { if (visible?.stage.kind === 'done') close(visible); }, settleElsewhere, candidates: (runs: readonly RunView[]) => {
     settleElsewhere(runs);

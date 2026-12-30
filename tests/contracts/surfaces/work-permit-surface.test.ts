@@ -54,13 +54,33 @@ it('a held ticket is named from the beat after the first refusal, and only when 
 it.each(['en', 'tr'] as const)('%s a waiting notice shows a short job number and the part title without a command', async locale => {
   const runId = '0123456789abcdef'.repeat(4), part = { scopeId: 's', runId, taskId: 'task', commandId: 'ticket', reason: null };
   const watch = permitTerminal({ permitDeliveryQueue: async () => { throw new Error('unused'); }, deliveryQueue: { listTargetQueue: async () => ({ schemaVersion: 1, records: [] }) },
-    waitingDeliveries: async () => [part] }, undefined, { scopeId: 's', pageSize: 8, armed: true, enabled: async () => true, queued: async () => true, locale, errorText: String, beatMs: 25 });
+    waitingDeliveries: async () => [part, { ...part, runId: '01234567' + 'f'.repeat(56), commandId: null, reason: 'limit' }] }, undefined, { scopeId: 's', pageSize: 8, armed: true, enabled: async () => true, queued: async () => true, locale, errorText: String, beatMs: 25 });
   const shown = mountWorkline({ labels: { ...WORKLINE_TEST_LABELS, work: workSurfaceLabels(locale), delivery: deliveryWindowLabels(locale) },
-    ledger: { scopeId: 's', inspectRun: async () => awaiting(runId, 'Invoice report') }, permitDelivered: watch.subscribe } as never, 160, { rows: 48 });
+    ledger: { scopeId: 's', inspectRun: async (id: string) => awaiting(id, id === runId ? 'Invoice report' : 'Another invoice') }, permitDelivered: watch.subscribe } as never, 160, { rows: 48 });
   try {
     await until(() => shown.stdout.frame.includes(locale === 'en' ? 'waits for your answer' : 'yanıtınızı bekliyor'), 'notice');
     expect(shown.stdout.frame).not.toMatch(/0123456789abcdef|deckent task|\/deliver/u);
-    expect(shown.stdout.frame).toContain('01234567'); expect(shown.stdout.frame).toContain('Invoice report');
+    expect(shown.stdout.frame).toContain('012345678'); expect(shown.stdout.frame).toContain('01234567f');
+    expect(shown.stdout.frame).toContain('Another invoice'); expect(shown.stdout.frame).toContain('Invoice report');
+  } finally { watch.stop(); shown.instance.unmount(); }
+});
+it('names the part ahead and the delivered part by title even after delivery', async () => {
+  const runId = 'abcdef0123456789'.repeat(4), part = { scopeId: 's', runId, taskId: 'task' };
+  const { port } = recordingPort({ targets: [] });
+  port.ask = async () => ({ state: 'delivering', after: part });
+  let ready = false;
+  const watch = permitTerminal({ permitDeliveryQueue: async () => ({ settledPrefix: 1, items: [{ commandId: 'done', state: 'settled', published: true }] }),
+    deliveryQueue: { listTargetQueue: async () => ({ schemaVersion: 1, records: ready ? [row('done', { identity: part })] : [] }) as never } }, port,
+  { scopeId: 's', pageSize: 8, armed: true, enabled: async () => true, queued: async () => true, locale: 'en', errorText: String, beatMs: 25 });
+  const labels = { ...WORKLINE_TEST_LABELS, windows: SLASH_WINDOW_TEST_LABELS, work: workSurfaceLabels('en'), delivery: deliveryWindowLabels('en') };
+  const ledger = { scopeId: 's', listRunIds: async () => ['r'], inspectRun: async (id: string) => id === 'r' ? awaiting() : run({ kind: 'terminal', outcome: 'completed', reason: 'completed' }, 'accepted', 'none', id, 'First part') };
+  const shown = mountWorkline({ labels, ledger, permitDelivered: watch.subscribe, delivery: { port: watch.port, confirmTimeoutMs: 60_000 } } as never, 160, { rows: 48 });
+  try {
+    shown.stdin.write('/deliver\r'); await settle(220);
+    expect(shown.stdout.frame).toContain('First part (job abcdef01)');
+    ready = true; await settle(150);
+    expect(shown.stdout.frame).toContain('Delivered under your permit: First part (job abcdef01)');
+    expect(shown.stdout.frame).not.toMatch(/deckent task|\/deliver|abcdef0123456789/u);
   } finally { watch.stop(); shown.instance.unmount(); }
 });
 it('what waits for the person is said once per state, several new ones as one line, and a service that is away or a job without a queue says nothing', async () => {
@@ -194,14 +214,14 @@ it.each([['dropped', 'It left the delivery queue'], ['none', 'No ticket of it wa
     await until(() => shown.stdout.text.replace(/[│┃\s]+/gu, '').includes(text.replace(/\s+/gu, '')), 'what the no did'); } finally { shown.instance.unmount(); }
 });
 /** The part's exact cards over the real queue client and a service that records what reaches it. */
-function serviceCards(f: ReturnType<typeof recordingPort>, expiresIn = 60_000, changes = ['note.txt'], refusal = 'DELIVERY_CONFIRMATION_DECLINED', executing?: Promise<void>) {
+function serviceCards(f: ReturnType<typeof recordingPort>, expiresIn = 60_000, changes = ['note.txt'], refusal = 'DELIVERY_CONFIRMATION_DECLINED', executing?: Promise<void>, outcome?: object) {
   const sent: string[] = [], queue = f.port.queue as unknown as { inspect(): Promise<object>; confirm: unknown }; let step = 'publish';
   const confirm = runtimeTargetQueueTerminal((async (operation: string, input: { answer?: string; operation?: string }) => {
     if (operation === 'inspectTargetQueue') return { schemaVersion: 1, record: await queue.inspect() };
     if (operation === 'challengeTargetQueue') return { ...consentOf(undefined, changes), digest: (step = input.operation!) === 'publish' ? 'd'.repeat(64) : 'e'.repeat(64), operation: step, expiresAt: Date.now() + expiresIn, capability: 'C'.repeat(43) };
     sent.push(input.answer ? `${input.answer}:${step}` : 'execute'); if (input.answer === 'decline') throw ErrorRegistry.createError(refusal);
     if (!input.answer) await executing;
-    return input.answer ? { schemaVersion: 1, digest: (input as { digest?: string }).digest, allowed: true } : { settledPrefix: 1, items: [{ commandId: 'ticket', published: true, state: 'settled' }] };
+    return input.answer ? { schemaVersion: 1, digest: (input as { digest?: string }).digest, allowed: true } : outcome ?? { settledPrefix: 1, items: [{ commandId: 'ticket', published: true, state: 'settled' }] };
   }) as never, async () => {});
   queue.confirm = (scopeId: string, commandId: string, ask: (view: unknown, summaries: unknown[]) => Promise<never>) => confirm({ schemaVersion: 1, scopeId, commandId }, view => ask(view, []));
   return sent;
@@ -215,11 +235,52 @@ it('a successful queue answer releases the input and leaves one delivery line ev
     }
     await settle(50); shown.stdin.write('y'); await until(() => sent.includes('execute'), 'execution');
     shown.stdin.write('draft'); await until(() => shown.stdout.frame.includes('> draft'), 'input while executing');
+    expect(shown.stdout.frame).toContain('Delivering…');
     release(); await until(() => shown.stdout.frame.includes('Delivered: ORDER-TASK'), 'receipt');
     expect(shown.stdout.frame).not.toMatch(/refresh queue|Delivery · ORDER-TASK/u);
+    expect(shown.stdout.frame).not.toContain('Delivering…');
     expect(shown.stdout.frame).toContain('Delivered: ORDER-TASK');
     expect(shown.stdout.frame).toContain('> draft');
     expect(shown.stdout.frame.split('Delivered: ORDER-TASK')).toHaveLength(2);
+  } finally { release(); shown.instance.unmount(); }
+});
+it.each(['unknown', 'offline', 'reason', 'partial', 'error'])('the last yes never takes the draft back when execution returns %s', async how => {
+  const settled = { commandId: 'ticket', state: 'settled', published: true };
+  const uncertain = how === 'unknown' || how === 'offline';
+  const outcome = uncertain ? { settledPrefix: 0, items: [{ ...settled, state: 'unknown' }] }
+    : { settledPrefix: 1, items: how === 'partial' ? [settled, { commandId: 'other', state: 'refused', published: false, reason: 'QUEUE_CONFLICT' }] : [{ ...settled, reason: 'QUEUE_RECOVERY_REQUIRED' }] };
+  let release!: () => void, sent: string[] = [], done = false, delivered = !uncertain, offline = how === 'offline';
+  const gate = new Promise<void>(resolve => { release = resolve; }).then(() => { done = true; if (how === 'error') throw ErrorRegistry.createError('QUEUE_CONFLICT'); });
+  const shown = await openCard(true, async () => 'none', f => {
+    sent = serviceCards(f, undefined, undefined, undefined, gate, outcome);
+    const queue = f.port.queue as unknown as { inspect(): Promise<object> }, { inspect } = queue;
+    queue.inspect = async () => {
+      if (done && offline) throw ErrorRegistry.createError('LOCAL_RUNTIME_UNAVAILABLE');
+      const before = await inspect();
+      if (!done) return before;
+      return delivered ? { ...before, state: 'settled', outcome: 'adopted', nextAction: 'inspect-receipt' }
+        : { ...before, state: 'reconciling', responsibility: 'reconciler', nextAction: 'watch-reconciliation' };
+    };
+  });
+  try {
+    for (const next of [CARDS.publish, CARDS.adopt]) { await settle(50); shown.stdin.write('y'); await until(() => shown.stdout.frame.includes(next), next); }
+    await settle(50); shown.stdin.write('y'); await until(() => sent.includes('execute'), 'execution');
+    shown.stdin.write('draft '); await settle(60); release(); await settle(150);
+    for (const key of 'nyr') { shown.stdin.write(key); await settle(45); }
+    expect(shown.stdout.frame).toContain('> draft nyr');
+    expect(shown.stdout.frame).not.toMatch(/refresh queue|Delivery · ORDER-TASK|Delivering…/u);
+    if (how === 'error') { expect(shown.stdout.frame).toContain('This yes does not count'); return; }
+    if (how === 'unknown') {
+      expect(shown.stdout.frame).toContain('Reconciling');
+      expect(shown.stdout.frame).not.toContain('Watch reconciliation');
+    }
+    if (offline) expect(shown.stdout.frame).not.toContain('Delivered: ORDER-TASK');
+    offline = false; delivered = true;
+    await until(() => shown.stdout.frame.includes('Delivered: ORDER-TASK'), 'settlement');
+    if (how === 'partial') expect(shown.stdout.frame).toContain('other: refused');
+    shown.stdin.write('\u001b'); await settle(100);
+    expect(shown.stdout.frame.split('Delivered: ORDER-TASK')).toHaveLength(2);
+    expect(shown.stdout.frame.split('Delivered: ORDER-TASK').at(-1)).not.toMatch(/outcome not known|refresh queue/u);
   } finally { release(); shown.instance.unmount(); }
 });
 const TIME_UP = 'Time is up', LEFT = 'ORDER-TASK (job r) waits for your answer', CARDS = { publish: 'Publish delivery references', adopt: 'Adopt the verified prefix' } as const;

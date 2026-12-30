@@ -15,7 +15,7 @@ beforeAll(stateModelEvidence); afterEach(closeJobs, 60_000);
 describe.skipIf(process.platform !== 'linux' || !process.env['DECKENT_TEST_DOCKER_IMAGE'])('a job permit at the open terminal', { timeout: 240_000 }, () => {
   it('a part inside the permit arrives without a card and is no longer listed as waiting', async () => {
     const f = await job(['note.txt']); await f.start(); const tty = await f.terminal(BEAT);
-    await tty.type('/do ship it\r'); await until(f.head, head => head !== f.base, 'the permit delivers', f.notes); await tty.shows('Delivered: Ship the part', 10_000).catch(() => tty.shows('Delivered under your permit: part t'));
+    await tty.type('/do ship it\r'); await until(f.head, head => head !== f.base, 'the permit delivers', f.notes); await tty.shows('Delivered: Ship the part', 10_000).catch(() => tty.shows('Delivered under your permit: Ship the part (job r1)'));
     await tty.type('/deliver\r'); await tty.shows('No task awaits delivery');
     expect(tty.output()).not.toContain(CARD); expect(await f.audit('work-permit-refused')).toEqual([]); expect(await f.audit('work-permit-decision')).toHaveLength(1);
   });

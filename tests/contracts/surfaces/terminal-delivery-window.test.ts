@@ -1163,12 +1163,12 @@ it('routes a registered target into the queue and asks each exact batch card wit
   expect(phase).toBe(2); expect(reads).toBe(0); expect(h.calls).toContain('queue-settled');
   expect(frame(h)).not.toContain(windowTitle); expect(frame(h)).not.toContain('refresh queue');
   expect(transcript(h)).not.toContain('Delivery not done');
-  // DW: the confirmation's own returned outcome is kept on the window: a good status read after it never erases it, and when a later read fails Esc names it, never "not done". DW round 6: one combination per execution (a refusal stops the batch): published then refused; settled, the next one "publication not confirmed" (`published: false` proves no absence); not known. Three tickets confirmed: the count is of returned outcomes. DW round 7: "press r" follows the last read ticket (`state`), never the returned outcome.
+  // Keep each outcome when the ticket moves into the background or a later read fails. DW round 6: one combination per execution (a refusal stops the batch): published then refused; settled, the next one "publication not confirmed" (`published: false` proves no absence); not known. Three tickets confirmed: the count is of returned outcomes. DW round 7: "press r" follows the last read ticket (`state`), never the returned outcome.
   const combos: readonly { result: (id: string) => TargetBatchExecution; lines: (id: string) => readonly string[]; waiting: boolean; state: string }[] = [{ result: id => ({ settledPrefix: 0, items: [{ commandId: id, published: true, state: 'refused', reason: 'QUEUE_CONFLICT' }] }), lines: id => ['Returned ticket outcomes: 0 of 1 settled', `${id}: refused (published).`], waiting: true, state: 'queued' },
     { result: id => ({ settledPrefix: 1, items: [{ commandId: id, published: true, state: 'settled' }, { commandId: 'terminal-queue-second', published: false, state: 'refused', reason: 'QUEUE_CONFLICT' }] }),
       lines: id => ['Returned ticket outcomes: 1 of 2 settled', `${id}: settled (published)`, 'second: refused (publication not confirmed).'], waiting: false, state: 'awaiting-confirmation' },
     { result: id => ({ settledPrefix: 0, items: [{ commandId: id, published: false, state: 'unknown', reason: 'QUEUE_CONFLICT' }] }), lines: id => ['Returned ticket outcomes: 0 of 1 settled', `${id}: outcome not known (publication not confirmed)`], waiting: false, state: 'settled' }];
-  for (const combo of combos) {
+  for (const combo of [...combos, { ...combos[1]!, closeAfterRead: true }]) {
     const lost = harness({ scopeRuns: [awaiting()] }), previewOf = lost.port.preview; state = 'awaiting-confirmation'; phase = 0; let statusReads = 0;
     lost.port.preview = async target => ({ ...await previewOf(target), queueTarget: 'refs/heads/integration' });
     lost.port.queue = { async reattempt() { return false; }, async prepareCurrent(_target, id) { commandId = id; return view(); }, async inspect() { return view(); }, async confirm(_scope, _command, ask) {
@@ -1177,26 +1177,31 @@ it('routes a registered target into the queue and asks each exact batch card wit
         lost.port.queue!.inspect = async () => { if (++statusReads === 1) return view(); throw Object.assign(new Error('STATUS-READ-LOST'), { code: 'QUEUE_UNAVAILABLE' }); };
         state = combo.state; return combo.result(commandId); } };
     await until(() => frame(lost).includes('READY'), 'workline ready'); await type(lost, '/deliver\r', () => frame(lost).includes(WORDS.queueHints), 'delivery ready');
-    await type(lost, 'y', () => frame(lost).includes(WORDS.queue!.hints), 'ticket shown'); await type(lost, 'y', () => frame(lost).includes('Publish delivery references'), 'publication card'); await type(lost, 'y', () => statusReads === 1 && frame(lost).includes(combo.state === 'awaiting-confirmation' ? WORDS.queue!.hints : WORDS.queue!.refreshOnly), 'a good status read');
-    await type(lost, 'r', () => frame(lost).includes('STATUS-READ-LOST'), 'a later status read failed');
-    const outcomes = combo.lines(commandId.replace('terminal-queue-', '').slice(0, 8)).map(squeeze); for (const line of outcomes) expect(squeeze(frame(lost))).toContain(line); expect(squeeze(frame(lost))).not.toContain(squeeze(WORDS.where)); // DW round 7: no earlier preview's "where"
+    await type(lost, 'y', () => frame(lost).includes(WORDS.queue!.hints), 'ticket shown'); await type(lost, 'y', () => frame(lost).includes('Publish delivery references'), 'publication card');
+    const outcomes = combo.lines(commandId.replace('terminal-queue-', '').slice(0, 8)).map(squeeze);
+    if (combo.state !== 'awaiting-confirmation') {
+      const final = combo.waiting ? 'Queued' : 'Delivered: ORDER-TASK';
+      await type(lost, 'y', () => statusReads === 1 && frame(lost).includes(final), 'the current state after the batch');
+      expect(frame(lost)).not.toContain(windowTitle); expect(frame(lost)).not.toContain('refresh queue');
+      for (const line of outcomes) expect(squeeze(frame(lost))).toContain(line);
+      expect(squeeze(frame(lost)).lastIndexOf(squeeze(final))).toBeGreaterThan(squeeze(frame(lost)).lastIndexOf(outcomes.at(-1)!));
+      if (!combo.waiting) continue;
+      await type(lost, '/deliver\r', () => frame(lost).includes('STATUS-READ-LOST'), 'reopen after the service stops responding');
+    } else {
+      await type(lost, 'y', () => statusReads === 1 && frame(lost).includes(WORDS.queue!.hints), 'a good status read');
+      if ('closeAfterRead' in combo) {
+        const before = transcript(lost).length;
+        await type(lost, ESC, () => !frame(lost).includes(windowTitle), 'closed from the status step');
+        expect(squeeze(transcript(lost).slice(before))).toContain(squeeze('Returned ticket outcomes: 1 of 2 settled'));
+        continue;
+      }
+      await type(lost, 'r', () => frame(lost).includes('STATUS-READ-LOST'), 'a later status read failed');
+    }
+    for (const line of outcomes) expect(squeeze(frame(lost))).toContain(line); expect(squeeze(frame(lost))).not.toContain(squeeze(WORDS.where)); // DW round 7: no earlier preview's "where"
     expect(squeeze(frame(lost)).includes(squeeze(WORDS.queue!.waiting))).toBe(combo.waiting); expect(squeeze(frame(lost))).not.toContain('notpublished'); expect(frame(lost)).not.toContain('Confirmed batch');
     await type(lost, ESC, () => !frame(lost).includes(windowTitle) && outcomes.every(line => squeeze(frame(lost)).includes(line)), 'closed: the summary names each returned outcome');
     expect(squeeze(frame(lost))).not.toContain(squeeze(WORDS.queue!.waiting)); expect(squeeze(transcript(lost))).not.toContain('notpublished'); expect(transcript(lost)).not.toContain('Delivery not done');
   }
-  // B22-8 (d): a window closed from its ticket's status step writes the ticket as last read and the outcomes the confirmation returned.
-  const shut = harness({ scopeRuns: [awaiting()] }), shutPreview = shut.port.preview; state = 'awaiting-confirmation'; phase = 0;
-  shut.port.preview = async target => ({ ...await shutPreview(target), queueTarget: 'refs/heads/integration' });
-  shut.port.queue = { async reattempt() { return false; }, async prepareCurrent(_target, id) { commandId = id; return view(); }, async inspect() { return view(); }, async confirm(_scope, _command, ask) {
-    if (await ask({ schemaVersion: 1, digest: 'd'.repeat(64), operation: 'publish', expiresAt: Date.now() + 60000, target: { kind: 'git-ref', id: 'refs/heads/integration' }, display,
-      items: [{ commandId, from: BASE, to: COMMIT, candidateDigest: 'c'.repeat(64), verificationReceipt: 'e'.repeat(64), changes: ['note.txt'] }] }) !== 'yes') throw new Error('declined');
-    return combos[1]!.result(commandId); } };
-  await until(() => frame(shut).includes('READY'), 'workline ready'); await type(shut, '/deliver\r', () => frame(shut).includes(WORDS.queueHints), 'delivery ready');
-  await type(shut, 'y', () => frame(shut).includes(WORDS.queue!.hints), 'ticket shown'); await type(shut, 'y', () => frame(shut).includes('Publish delivery references'), 'publication card');
-  await type(shut, 'y', () => !frame(shut).includes('Publish delivery references') && frame(shut).includes(WORDS.queue!.hints), 'status step after the confirmation');
-  const beforeShut = transcript(shut).length;
-  await type(shut, ESC, () => !frame(shut).includes(windowTitle), 'closed from the status step');
-  expect(squeeze(transcript(shut).slice(beforeShut))).toContain(squeeze('Returned ticket outcomes: 1 of 2 settled'));
 });
 
 /** A queued ticket of Attempt b#1 (DW round 8: newer than the previewed Attempt a#1). */

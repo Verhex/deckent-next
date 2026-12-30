@@ -1195,8 +1195,8 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   yayın/benimseme parti kartları ve ayrı onaylı geri alma bağlandı. Servis protocol v31 ve güncel defter (v75; kuyruk
   defter v57–v59 ve protocol v29 ile geldi) yeniden build edilmiş binary ve switch öncesi doğrulanmış defter yedeği gerektirir. Gerçek
   terminal/socket/crash ve N1 yük kabulü ayrı kapılardır; ölçülmüş kapasite iddiası yoktur. Konum yalnız yetkili kapsamı sayar;
-  görünüm son bilinen durumdur. Bilet servisi beklerken teslim penceresi kapanır ve yeniden yazabilirsiniz. Terminal açık kaldığı sürece bileti arka planda izler.
-  Yanıtınız gerektiğinde bir kez haber verir. Güncel kartı `/deliver` ile açabilirsiniz. Kişinin yanıtını bekleyen bir bilet, arkasındaki izin kapsamına giren bileti hâlâ bekletebilir.
+  görünüm son bilinen durumdur. Terminal açık kaldığı sürece servis çalışırken veya sonucu doğrularken parçayı arka planda izler.
+  İş kaydında aynı parçaya yeni bir bilet geldiğini gördüğünde o bileti izler. Yanıtınız gerektiğinde iş izni kapalı olsa bile konuşmada bir kez haber verir ve parçayı iş şeridinde gösterir. Güncel kartı `/deliver` ile açabilirsiniz. Kişinin yanıtını bekleyen bir bilet, arkasındaki izin kapsamına giren bileti hâlâ bekletebilir.
   Kuyruk görünümü tam olduğunda ve bekleyen her parçanın güncel bileti servisi beklediğinde iş listesinde “Sırada” yazar.
   Başka bir parçanın üzerine hazırlanan bilet, o parça kuyruktan çıkınca durur (`QUEUE_AHEAD_REMOVED`). Servis kendi biletlerini `targetQueue.requeueMax` sınırı içinde yeniden hazırlar; sizin
   hazırladığınız bilet sizindir: üzerinde `r` ya da yeniden `/deliver`, parçanın güncel biletini veya yeni bir önizleme açar ve yeni Evet yanıtınızdan önce hiçbir şey hazırlanmaz; hedef ilerlediği için bu önizleme reddedilse de: orada `y` yeni bilet hazırlar, `r` yalnız yeniden okur.
@@ -1288,11 +1288,13 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   için sunulabilir. Süren bir dala alma yeniden sunulmaz.
 - **Teslim penceresi ve kuyruk onayı: kalan sınırlar.** Bir kuyruk hazırlığının ilk gönderimi, görevin en son denemesini,
   çalışma hedefi dalını ve yeniden deneme ayarını adımı çizildiğinde değil başladığında (yukarıdaki `y`) çözer; hazır
-  adım üçünün de yeniden okunduğunu söyler, okuduğu dalı adlandırır ve yeniden deneme ayarını önizlemenin okuduğu hâliyle gösterir, sonraki yayın ve dala alma kartları da kesin hedeflerini gösterir. Kuyruktan teslim başarıyla tamamlanınca pencere kapanır ve konuşmada tek satır sonuç kalır.
-  Kısmi veya belirsiz sonuçlarda pencere, onayın döndürdüğü sonuçları (ulaştığı her bilet için birer tane; erken bir durma ardındaki biletler
-  için sonuç döndürmez) saklar ve onları tuttuğu ve o sonucun hiçbir komutu tutulmadığı sürece, hangi çağrı başarısız olmuş
-  olursa olsun, o pencerenin her başarısız adımında gösterir. Başarısız bir adım `r`'ye basmayı yalnız biletin son okunan hâli
-  hizmeti ya da bir uzlaştırmayı beklerken ya da bilet artık hiç okunamadığında söyler. Doğrulama adımının iş araması kapsamda
+  adım üçünün de yeniden okunduğunu söyler, okuduğu dalı adlandırır ve yeniden deneme ayarını önizlemenin okuduğu hâliyle gösterir, sonraki yayın ve dala alma kartları da kesin hedeflerini gösterir.
+  Son Evet yanıtınızla kart kapanır. Siz yazmaya devam ederken tek satırda “Teslim ediliyor…” görünür.
+  Kısmi veya belirsiz bir partide konuşma, geri dönen her biletin sonucunu saklar. Sırası gelmeyen biletlerin sonucu yoktur.
+  Ardından seçtiğiniz parçanın son durumu görünür. Okuma başarısız olursa teslim doğrulanamaz. Parçayı `/deliver` ile yeniden açabilirsiniz.
+  Hazır, bekleyen ve teslim edilen parçaların bildirimlerinde iş numarası ve parça başlığı yer alır. Başlık okunamazsa parça numarası görünür.
+  Terminal, gördüğü işler arasında kısa numaraları çakışanları ayırt edene kadar numaraları uzatır.
+  Doğrulama adımının iş araması kapsamda
   200 işlik bir sınırda durur (işler yaşa göre seçilmez) ve bu sınıra ulaştığını söyler; kapsamda başka kabul edilmiş işler olabilir ve
   orada listelenmez (`deckent task integration-adopt --verification-run` birini doğrudan adlandırır).
 - **Çalışma ağacına teslimin (tek kişilik proje) açık sınırları var.** Çalışma hedefi ve dala alma hedefi yoksa teslimde "evet"

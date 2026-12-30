@@ -1198,8 +1198,8 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   v31 and the current ledger (v75; the queue arrived with ledger v57–v59 and protocol v29) need a rebuilt binary and a verified pre-switch ledger
   backup. Native terminal/socket/crash and N1 load
   acceptance are still separate gates; there is no measured capacity claim. Queue inspection reports last-known state, and
-  position counts this authorized scope only. While the terminal stays open, the delivery window gives you the input back and follows a ticket waiting on the service in the background.
-  A change that needs your answer is announced once. Use `/deliver` to open the current card. A ticket waiting for a person can still block a later ticket covered by a permit.
+  position counts this authorized scope only. While the terminal stays open, it follows the part in the background during service work and reconciliation.
+  When the job view shows a replacement ticket for that part, the terminal follows it too. A change that needs your answer appears once in the conversation and in the work strip, even with work permits off. Use `/deliver` to open the current card. A ticket waiting for a person can still block a later ticket covered by a permit.
   The job list says “Queued” when every pending part has a current ticket waiting for the service and the queue view is complete.
   A ticket prepared on top of another part stops when that part leaves the queue (`QUEUE_AHEAD_REMOVED`). The service prepares its own tickets again, within `targetQueue.requeueMax`; one you made
   yourself is yours: `r` on it, or `/deliver` again, opens the part's current ticket or a new preview, and nothing is prepared before your new yes, also when that preview is refused because the target moved: `y` there prepares a new ticket, `r` only reads again.
@@ -1290,11 +1290,13 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   with its own branch and verification choice. An adoption in progress is withheld.
 - **Delivery window and queue confirmation: remaining limits.** A queue preparation's first send resolves the task's latest
   Attempt, the work target branch and the re-attempt setting when it starts (`y` above), not when its step was drawn; the
-  ready step says that all three are read again, names the branch it read and shows the re-attempt setting as the preview read it, and the later publication and adoption cards show their exact target. After a successful queue delivery the window closes and the conversation keeps one result line.
-  For partial or uncertain results the window keeps the returned outcomes (one per ticket it reached; an early stop returns
-  none for the tickets after it) and shows them in every failed step of that window while it keeps them and no command of that
-  result is held, whichever call failed. A failed step says to press `r` only while the ticket as last read waits on the service
-  or a reconciliation, or when the ticket can no longer be read at all. The verification step's Run search stops at a limit of 200 Runs
+  ready step says that all three are read again, names the branch it read and shows the re-attempt setting as the preview read it, and the later publication and adoption cards show their exact target.
+  After the last yes the card closes. A single line shows “Delivering…” while you can type. For a partial or uncertain batch,
+  the conversation keeps each returned outcome. There is no result for tickets the batch never reached. The latest status of
+  the selected part follows those outcomes. A failed read cannot confirm delivery. You can reopen the part with `/deliver`.
+  Notices for ready, waiting and delivered parts show the job number and part title, or the part ID if the title is unavailable.
+  The terminal extends matching short job numbers to distinguish jobs it has seen.
+  The verification step's Run search stops at a limit of 200 Runs
   of the scope (not chosen by age) and says when it reached that limit; more accepted Runs may exist in the scope and are not listed
   there (`deckent task integration-adopt --verification-run` names one directly).
 - **Working-tree delivery (solo projects) has open limits.** With no work target and no adoption targets, a delivery yes writes
