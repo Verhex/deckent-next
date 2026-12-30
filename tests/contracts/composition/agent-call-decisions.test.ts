@@ -5,12 +5,13 @@ import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it, type TestContext } from 'vitest';
 import { NATIVE_CLI_HEADLESS_ADAPTER_ID, EffectError, resolvePolicyBindings, type AgentToolSpec } from '#domain/index.js';
+import { toolErrorClass } from '#capabilities/index.js';
 import { runAgentTurn, SessionStanding, type EffectApprovalGate } from '#engine/index.js';
 import { loadConfig, configDisplayView, getConfigKnownSecrets, registerConfigSection, redactForDecision, resolveGlobalConfigPaths, resolveProductLayout, SystemTrustedClock } from '#platform/index.js';
 import { z } from 'zod';
 import { openSqliteLedger } from '#adapters/core/sqlite-ledger/index.js';
 import { createAgentCallDecisions, createAgentFileEdits, createAgentShell } from '#composition/core/agent-turn/index.js';
-import { agentTurnWriteFloor, applySandboxWriteSet, fileContentVersion, classifySandboxWritePath, createWorkspaceScope, isSelfSourceWriteFloored, projectEditArea, shellWritePosture, type ShellCallAuthority } from '#adapters/index.js';
+import { agentTurnWriteFloor, applySandboxWriteSet, fileContentVersion, classifySandboxWritePath, createWorkspaceReadTools, createWorkspaceScope, isSelfSourceWriteFloored, projectEditArea, shellWritePosture, type ShellCallAuthority } from '#adapters/index.js';
 import { agentMcpToolScope, mcpTurnTools, type McpOfferedTool } from '#adapters/index.js';
 
 
@@ -39,7 +40,7 @@ const snapshot = (tool: Effect, mode: string | null, revision = `p-${tool}-${mod
 mode === null ? { schemaVersion: 1, revision: 'b', bindings: [] } : { schemaVersion: 2, revision: 'b', bindings: [], modes: [{ id: modeEntry, principal: me, scopes: ['scope'], mode }] });
 
 /** `loads[i]` is what the i-th policy load returns (the last one repeats): authorize loads once, execute once, each admission once. */
-async function fixture(loads: unknown[], options: { standing?: { memory: SessionStanding; session: string }; floored?: boolean; selfSource?: boolean; fullAccess?: boolean; shell?: boolean; realAreas?: boolean; clockMs?: number; knownSecret?: string; secondaryKnownSecret?: string; shellTier?: 'read-low';
+async function fixture(loads: unknown[], options: { standing?: { memory: SessionStanding; session: string }; floored?: boolean; selfSource?: boolean; fullAccess?: boolean; shell?: boolean; realAreas?: boolean; worker?: boolean; clockMs?: number; knownSecret?: string; secondaryKnownSecret?: string; shellTier?: 'read-low';
   onPolicy?: (read: number) => void | Promise<void>; auditWait?: Promise<void>; auditStarted?: () => void } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'dn-call-decisions-')); roots.push(root);
   const data = join(root, 'data'); await mkdir(data, { mode: 0o700 });
@@ -77,6 +78,7 @@ async function fixture(loads: unknown[], options: { standing?: { memory: Session
   const inner: EffectApprovalGate = { async admit(_descriptor, decision) { if (decision !== 'allow') throw new EffectError('EFFECT_APPROVAL_REQUIRED'); } };
   const approvals = { gate: () => ({ gate: inner, async close() {} }) };
   const decisions = createAgentCallDecisions({ context: context as never, clock: options.clockMs === undefined ? new SystemTrustedClock() : { sample: () => ({ wallMs: options.clockMs!, monotonicMs: 1 }) }, scopeId: 'scope', turnId: 'turn', edits: (() => realEdits ?? edits) as never,
+    ...(options.worker ? { origin: { kind: 'run' as const, ceiling: null } } : {}),
     shell: realShell ?? (options.shell ? { async plan() { return { ok: true }; }, tier: () => options.shellTier ?? 'other-modify', containment: () => ({ realm: 'sandbox', contained: true }) } as never : null), approvals: approvals as never, fetch: null, ...(options.standing ? { standing: options.standing } : {}), ...(options.fullAccess ? { fullAccess: true } : {}) });
   const events = () => { const db = new DatabaseSync(ledger, { readOnly: true }); try { return db.prepare('SELECT event_id FROM audit_events').all().length; } finally { db.close(); } };
   const auditRecords = () => { const db = new DatabaseSync(ledger, { readOnly: true }); try {
@@ -99,6 +101,26 @@ async function fixture(loads: unknown[], options: { standing?: { memory: Session
   };
   return { decisions, root, scope, realShell, realEdits, execute, events, auditRecords, knownSecrets: getConfigKnownSecrets(config), plans: () => plans, authority: () => lastAuthority, failAudit: () => { context.config.approvals.keyFile = '/'; } };
 }
+
+it.skipIf(process.platform !== 'linux')('returns the same ordinary edit miss to chat and Run workers without exposing or changing the file', async () => {
+  const original = ('x'.repeat(99) + '\n').repeat(3500) + 'Customer account total\n\nCustomer account balance\nprivate value\nend\n';
+  for (const worker of [false, true]) {
+    const { decisions, root } = await fixture([snapshot('allow', null)], { realAreas: true, worker });
+    const file = join(root, args.path), given = { ...args, old_string: '\nCustomer account balance\nguessed value' };
+    await writeFile(file, original);
+    await decisions.authorize(edit, given);
+    const result = decisions.prepare(edit, given);
+    expect.soft(result).toEqual({ ok: false, text: '[deckent] edit_file: error=old_string not found; the closest text starts at line 3503 and differs at line 3504. Read lines 3502-3505 with read_file, copy them exactly and try again.' });
+    expect(toolErrorClass(result)).toBe('ordinary');
+    const read = await (await createWorkspaceReadTools(root)).execute('read_file', { path: args.path, startLine: 3502, endLine: 3505 });
+    const copied = read.text.split('\n').slice(1, 4).map(row => row.slice(row.indexOf('\t') + 1)).join('\n');
+    expect(copied).toBe('\nCustomer account balance\nprivate value');
+    const retry = { ...given, old_string: copied };
+    await decisions.authorize(edit, retry);
+    expect(decisions.prepare(edit, retry)).toMatchObject({ ok: true });
+    expect(await readFile(file, 'utf8')).toBe(original);
+  }
+});
 
 /** MODES-3: a policy snapshot with the company grant `permission-mode`/`set` `full-access` (null: none) and a v3 mode entry. */
 const withAccess = (tool: Effect, grant: Effect | null, revision = `p-fa-${tool}-${grant}`, mode = 'full-auto') => {

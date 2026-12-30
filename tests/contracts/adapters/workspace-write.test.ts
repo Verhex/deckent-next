@@ -33,6 +33,21 @@ describe.skipIf(process.platform !== 'linux')('workspace write (T-L4 slice 2)', 
     expect([toolErrorClass(edit), toolErrorClass(write)]).toEqual(['ordinary', 'ordinary']);
   });
 
+  it('suggests only a clear prefix winner and checks whitespace across the entire edit', async () => {
+    const { root, scope } = await workspace(), path = 'src/a.ts';
+    const miss = (old_string: string) => planWorkspaceEdit(scope, 'edit_file', { path, old_string, new_string: 'x', replace_all: true });
+    const search = 'old_string not found; search with read_file pattern, copy the exact lines and try again.';
+    for (const old of ['export const c', 'export const b followed by a completely unrelated paragraph', '   ']) expect(await miss(old)).toEqual({ ok: false, error: search });
+    await writeFile(join(root, path), 'heading\r  Customer balance\r\n  amount = 23\r\nnext\n');
+    expect(await miss('Customs')).toEqual({ ok: false, error: search });
+    const hint = 'old_string not found; the closest text starts at line 2 and differs at line 2';
+    const whitespace = hint + ' (whitespace/CRLF only). Read lines 1-4 with read_file and retry verbatim.';
+    expect(await miss('  Customer balance\n  amount = 23\n')).toEqual({ ok: false, error: whitespace });
+    expect(await miss('Customer balance\r\namount=23')).toEqual({ ok: false, error: whitespace });
+    expect(await miss('Cust omer balance\namount = 23')).toEqual({ ok: false, error: whitespace });
+    expect(await miss('Customer balance\namount = 24')).toEqual({ ok: false, error: hint + '. Read lines 1-4 with read_file, copy them exactly and try again.' });
+  });
+
   it('plans an exact edit as a diff against the current version, and refuses ambiguous, missing and pattern-bearing surprises', async () => {
     const { scope } = await workspace();
     const plan = await planWorkspaceEdit(scope, 'edit_file', { path: 'src/a.ts', old_string: 'const b = 2', new_string: 'const b = 3' });
@@ -43,7 +58,7 @@ describe.skipIf(process.platform !== 'linux')('workspace write (T-L4 slice 2)', 
     expect(await planWorkspaceEdit(scope, 'edit_file', { path: 'src/a.ts', old_string: '1', new_string: '$&$&' })).toMatchObject({ ok: true, after: 'export const a = $&$&;\nexport const b = 2;\n' });
     expect(await planWorkspaceEdit(scope, 'edit_file', { path: 'src/a.ts', old_string: 'export', new_string: 'x' })).toMatchObject({ ok: false, error: expect.stringMatching(/matches 2 places/) });
     expect(await planWorkspaceEdit(scope, 'edit_file', { path: 'src/a.ts', old_string: 'export', new_string: 'x', replace_all: true })).toMatchObject({ ok: true, after: 'x const a = 1;\nx const b = 2;\n' });
-    expect(await planWorkspaceEdit(scope, 'edit_file', { path: 'src/a.ts', old_string: 'nope', new_string: 'x' })).toMatchObject({ ok: false, error: 'old_string not found' });
+    expect(await planWorkspaceEdit(scope, 'edit_file', { path: 'src/a.ts', old_string: 'nope', new_string: 'x' })).toMatchObject({ ok: false, error: 'old_string not found; search with read_file pattern, copy the exact lines and try again.' });
     expect(await planWorkspaceEdit(scope, 'edit_file', { path: 'src/new.ts', old_string: 'a', new_string: 'b' })).toMatchObject({ ok: false, error: expect.stringMatching(/^not-found/) });
     // NF-8: a one-line file is one added line (its final newline is no phantom second line).
     expect(await planWorkspaceEdit(scope, 'write_file', { path: 'src/new.ts', content: 'hello\n' })).toMatchObject({ ok: true, beforeVersion: ABSENT_FILE_VERSION,
