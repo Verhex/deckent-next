@@ -1,4 +1,13 @@
 {
+  "config.field.models.headless.autoActivateFamilyUpdates": "Enable newer connected models in an active subscription family for workers when policy permits.",
+  "models.family.notice": "{scope} · {model} enabled for workers. {previous} remains available as a backup. Pinned models are unchanged.",
+  "models.family.opened": "{model} was enabled automatically for workers.",
+  "models.family.scheduled": "{model} is waiting for a worker check.",
+  "models.family.credits": "{model} is waiting because credit status could not be verified.",
+  "models.family.connection": "{model} is waiting for the same sign-in within this installation and permission for AI use.",
+  "models.family.version": "{model} is waiting for a compatible, verified CLI version.",
+  "models.family.role": "{model} is waiting for the worker role.",
+  "models.family.policy": "{model} is waiting for policy permission to follow this family.",
   "cli.mcp.grant.granted": "Policy grant written: this server is yours to call; standard asks every call, and tools marked \"always ask\" ask in every mode; every call is audited.",
   "cli.mcp.grant.revoked": "Policy grant removed: calls to this server follow your company policy again.",
   "cli.mcp.grant.refused": "Trusted, but no policy grant was written: {reason}.",

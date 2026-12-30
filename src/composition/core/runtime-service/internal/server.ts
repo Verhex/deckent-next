@@ -20,6 +20,7 @@ import { releaseSettledModelSlots } from '#composition/core/model-invocation/ind
 import { loadConfiguredInstallationIdentity, loadConfiguredProjectIdentity, personWitness, registerConfiguredScopesAtStart, withScopeAudit } from '#composition/core/scoped-request/index.js';
 import { startApprovedRunProposal, sweepConfiguredAttemptCustody, sweepConfiguredRunBases } from '#composition/core/runs/index.js';
 import { releaseConfiguredPreflightProbes } from '#composition/core/execution/index.js';
+import { startFamilyFollow } from '#composition/core/model-activation/index.js';
 import { startToolchainRefresh, type ToolchainRefreshDependencies, type ToolchainRefreshObserver } from '#composition/core/toolchains/index.js';
 import { executeConfiguredRuntimeOperation } from './operations.js';
 import { executeConfiguredRuntimeModelOperation } from './model-invocation.js';
@@ -34,6 +35,8 @@ import { admitGlobalFolder } from './global-folder.js';
 import { upgradeProposalPolicyAtStart } from './proposal-policy.js';
 import { createSurfaceSubscriptions, inspectConfiguredPeerWorkers, listPeerRuns, listConfiguredProjects } from './desktop.js';
 export interface ConfiguredRuntimeServiceObserver extends ConfiguredCancellationRuntimeObserver, ToolchainRefreshObserver, BackupScheduleObserver {
+  onFamilyFollow?(event: { scopeId: string; channelId: string; modelId: string; previous: string }): void | Promise<void>;
+
   onAuditIntegrity?(status: AuditServiceStatus): void | Promise<void>;
   onQueryFailure?(event: { readonly code: string; readonly diagnosticId: string; readonly detail: string }): void | Promise<void>;
   onRunProgression?: RunProgressionObserver['onRun'];
@@ -246,7 +249,11 @@ async function startUnderCustody(projectRoot: string, observer: ConfiguredRuntim
     async (ms, signal) => { try { await wait(ms, undefined, { signal }); } catch (error) { if (!signal.aborted) throw error; } });
   queueSchedule = targetQueue.run(controller.signal, paced(), async error => { await reportFailure(queryFailure(error)); });
   backupSchedule = startBackupSchedule(projectRoot, options, controller.signal, observer);
-  toolchainRefresh = startToolchainRefresh(projectRoot, options, observer, controller.signal, ports.toolchainRefresh).done;
+  toolchainRefresh = Promise.allSettled([
+    startToolchainRefresh(projectRoot, options, observer, controller.signal, ports.toolchainRefresh).done,
+    startFamilyFollow(projectRoot, [...scopes?.pins.keys() ?? []], options, config.toolchains.update.intervalMs, controller.signal,
+      event => observer.onFamilyFollow?.(event)),
+  ]).then(() => undefined);
   let resolveDone!: () => void; let rejectDone!: (error: unknown) => void; let resolveSettled!: () => void; const settled = new Promise<void>(resolve => { resolveSettled = resolve; });
   const done = new Promise<void>((resolve, reject) => { resolveDone = resolve; rejectDone = reject; });
   void done.catch(() => undefined);

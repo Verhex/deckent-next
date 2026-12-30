@@ -131,6 +131,18 @@ export function modelPanelSource(root: string, scopeId: string, host: Host, opti
             for (const channel of (await reads.inspectModelCatalog(root, { schemaVersion: 1, scopeId }, options)).channels) {
               if (channel.access === 'denied') continue;
               for (const entry of channel.models) {
+                if (entry.familyFollow) {
+                  const params = { model: terminalSafeText(entry.modelId) };
+                  switch (entry.familyFollow) {
+                    case 'opened': notes.push(t('models.family.opened', params, locale)); break;
+                    case 'scheduled': notes.push(t('models.family.scheduled', params, locale)); break;
+                    case 'credits': notes.push(t('models.family.credits', params, locale)); break;
+                    case 'connection': notes.push(t('models.family.connection', params, locale)); break;
+                    case 'version': notes.push(t('models.family.version', params, locale)); break;
+                    case 'role': notes.push(t('models.family.role', params, locale)); break;
+                    case 'policy': notes.push(t('models.family.policy', params, locale)); break;
+                  }
+                }
                 workerTokens.set(`${channel.channelId}@${channel.providerVersion}/${entry.model.id}@${entry.model.version}`, [channel.activation, entry.activation]);
                 workers.set(`${channel.channelId}@${channel.providerVersion}/${entry.model.id}@${entry.model.version}`, channel.activation?.state === 'active' && entry.activation?.state === 'active');
                 const name = (entry.model as { displayName?: string }).displayName;

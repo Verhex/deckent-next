@@ -1,6 +1,6 @@
 # AI floor compliance / AI yetki tabanı uyumu
 
-ai-floor: routes=398 floor=294 policy=2388 steps=48 uyumlu=2436 İHLAL=0
+ai-floor: routes=399 floor=295 policy=2394 steps=48 uyumlu=2442 İHLAL=0
 
 Pure source policy evaluator and explicit step gate; human-tty-policy is a verified os-user fixture, not terminal attestation.
 
@@ -1959,6 +1959,12 @@ Regenerate: `npm run report:ai-floor`. Check without writing: `npm run report:ai
 | model-activation / fixture-target / deactivate | vocabulary | legacy-mcp-os-user-granted | allow/GRANTED | allow/GRANTED | uyumlu | GRANTED |
 | model-activation / fixture-target / deactivate | vocabulary | workload-granted | allow/GRANTED | allow/GRANTED | uyumlu | GRANTED |
 | model-activation / fixture-target / deactivate | vocabulary | token-granted | allow/GRANTED | allow/GRANTED | uyumlu | GRANTED |
+| model-activation / fixture-target / follow-family | follow-family | ai-no-cell | deny/AI_NON_DELEGABLE | deny/AI_NON_DELEGABLE | uyumlu | AI_NON_DELEGABLE |
+| model-activation / fixture-target / follow-family | follow-family | ai-granting-cell | deny/AI_NON_DELEGABLE | deny/AI_NON_DELEGABLE | uyumlu | AI_NON_DELEGABLE |
+| model-activation / fixture-target / follow-family | follow-family | human-tty-policy | deny/AI_NON_DELEGABLE | deny/AI_NON_DELEGABLE | uyumlu | AI_NON_DELEGABLE |
+| model-activation / fixture-target / follow-family | follow-family | legacy-mcp-os-user-granted | deny/AI_NON_DELEGABLE | deny/AI_NON_DELEGABLE | uyumlu | AI_NON_DELEGABLE |
+| model-activation / fixture-target / follow-family | follow-family | workload-granted | deny/AI_NON_DELEGABLE | deny/AI_NON_DELEGABLE | uyumlu | AI_NON_DELEGABLE |
+| model-activation / fixture-target / follow-family | follow-family | token-granted | deny/AI_NON_DELEGABLE | deny/AI_NON_DELEGABLE | uyumlu | AI_NON_DELEGABLE |
 | model-activation / fixture-target / inspect | vocabulary | ai-no-cell | deny/NO_GRANT | deny/NO_GRANT | uyumlu | NO_GRANT |
 | model-activation / fixture-target / inspect | vocabulary | ai-granting-cell | allow/GRANTED | allow/GRANTED | uyumlu | GRANTED |
 | model-activation / fixture-target / inspect | vocabulary | human-tty-policy | allow/GRANTED | allow/GRANTED | uyumlu | GRANTED |
@@ -2500,7 +2506,7 @@ Regenerate: `npm run report:ai-floor`. Check without writing: `npm run report:ai
 - `src/domain/core/policy/index.ts`: `09328229dac6bb40e9f31fbbfadc60530c5bc860050ff106458b55a5827dd76e`
 - `src/domain/core/policy/internal/administer.ts`: `8534ea483fbb5d5af44f4d715715f0c8e9f4e2ded520a738c7ab32f730c50628`
 - `src/domain/core/policy/internal/administration.ts`: `1614326b89d61c3a380563923731058e1441f5087335bfa07dbb47017e452ce9`
-- `src/domain/core/policy/internal/ai-floor.ts`: `af27f0e18d8951d3d6789ef5389efaa6e5467dc7e27132393f7c22ba3646c7ab`
+- `src/domain/core/policy/internal/ai-floor.ts`: `e4aea893198a54b02316ab4686196f1a0959d811816913ca79f1d60d0f0f4655`
 - `src/domain/core/policy/internal/decision-step.ts`: `14cb20fd04e31b6f36df54e00c9194ddcb8c5ec05bee44053d36137c650f3b42`
 - `src/domain/core/policy/internal/delegations.ts`: `6546b036e43863772a916e0e84fc81cdaebc0d07f23ca88739a14d865a146cb0`
 - `src/domain/core/policy/internal/describe.ts`: `c6fb212d61de373779c913db8a64fe768809916526a4a6d8d96126cd1932f568`
@@ -2516,7 +2522,7 @@ Regenerate: `npm run report:ai-floor`. Check without writing: `npm run report:ai
 - `src/domain/core/policy/internal/schema.ts`: `edf1941e432c10511a35376976bf0f0cbbc281bfe4f63270ee3177a881a04afc`
 - `src/domain/core/policy/internal/scope.ts`: `83aae1c222a28bcc1897fa9791fb2bf161f07ad9155c4b26155a70829287ef26`
 - `src/domain/core/policy/internal/standing.ts`: `ed351fe03eec554d61a2ff881d2735218da8b74a70d608eecf92b6c8beb767ea`
-- `src/domain/core/policy/internal/vocabulary.ts`: `6b6750a6ce3239ab6f8f204d165d2dd8d69b86dcf1d2d24460e216c19fcfa900`
+- `src/domain/core/policy/internal/vocabulary.ts`: `4dbcf2558286742b7d6131ecb9faba1285fbe2bb67ffd529afe86ef5e48945c5`
 - `src/domain/core/primitives/index.ts`: `8dd70481251d40f37e6c1b6830949716971022ce359aad55450f4bf2380cc1b7`
 - `src/domain/core/primitives/internal/coded-error.ts`: `5a28f30f2ca3f0675eaf1dc1f33bcb8835c544124b5e3db1fa69078169fb1ce4`
 - `src/domain/core/primitives/internal/command-id.ts`: `bbc5912a26d45bd9fcd6d8fc6638686d0f5c8662a6063169b59ac6434f64e5f2`
@@ -2527,12 +2533,12 @@ Regenerate: `npm run report:ai-floor`. Check without writing: `npm run report:ai
 - `src/domain/core/primitives/internal/project-identity.ts`: `0694258226a60829c63baa856cc5bf20ad3d1eced65a50d24be0e272dcc4f903`
 - `src/domain/core/primitives/internal/rollout.ts`: `0d579d0e19df13a0523ae4f1a9e9411c52e20feb13ba8bb032adbae2ae4100fe`
 - `src/domain/core/primitives/internal/values.ts`: `a3fac69f055866b7387f6a69f289c76a06b238e3bd45785874947ac05652a4a1`
-- `src/domain/core/principal/index.ts`: `34d34e7172aebce0ed53aae46ef2adaa6bfd62d734b21ad7b24332506e7bc13e`
-- `src/domain/core/principal/internal/principal.ts`: `cd65d09e087f956157342ea8f14b58745bc13fa0fcad60dd987673dcbfd654a7`
-- `src/domain/core/provider-catalog/index.ts`: `6efd3ca9ea5069ba7dc4ea6e0430b0321ec5f4f58053210ee6b3c6e7863441b2`
+- `src/domain/core/principal/index.ts`: `b505227baf0bf76b4d14857f0356c81a4c18717fb246ada8f4459ac3a30e38ae`
+- `src/domain/core/principal/internal/principal.ts`: `18473c3398cdcfa73a1bb7d4492bb7b05d15b628bcb6a1772ea398ab03702344`
+- `src/domain/core/provider-catalog/index.ts`: `a7bc6628e18479403072db05eb713b244872c531b5a2bdce6ac1bca22bd6891f`
 - `src/domain/core/provider-catalog/internal/binding.ts`: `8993ed3f60a625cd4da7b030f68a2aa520b42c722c291a00796e1afc9e15e4d9`
 - `src/domain/core/provider-catalog/internal/catalog-document.ts`: `2b2a2ef41dbb60cae02c65d07350b5dc05e22a3f83c2c0f589d1a6419a2ad6ae`
-- `src/domain/core/provider-catalog/internal/catalog-families.ts`: `f278a33f23b1f56ff6ddfd64ccb184243894b78f4ea499504a1106b8b8528d46`
+- `src/domain/core/provider-catalog/internal/catalog-families.ts`: `d23f0166ba1c37ea84be909ad68ecb38b21bcca41020e3173522f5e38daa07f4`
 - `src/domain/core/provider-catalog/internal/catalog-metadata.ts`: `0fd6ec004fe800fff33c610bb024260c19a954e5f5e3d6ede5d2e70dc13e4a33`
 - `src/domain/core/provider-catalog/internal/catalog-values.ts`: `05a8df094661a9f8c98b6d5ab46a5df85e0fde93b6310ffa28372eeae50f7ce0`
 - `src/domain/core/provider-catalog/internal/catalog.ts`: `5bceae14bfe3b6fd4b878c0f453715151d7d8c19b3b206f6175d7d632ebe492d`

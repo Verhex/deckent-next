@@ -1,6 +1,10 @@
 // Independent expected outcomes, transcribed from the owner-accepted floor, never from aiAuthorityFloor's answer.
 // Security/protocol fixtures only; this inventory grants no runtime authority.
 export const floorFamilies = [
+  { id: 'follow-family', en: 'Enabling a newer worker model automatically', tr: 'Yeni işçi modelini kendiliğinden açma',
+    whyEn: 'Only the dedicated service identity can follow a family within a scope granted by policy.',
+    whyTr: 'Yalnız bu işle görevlendirilen servis kimliği, politikanın izin verdiği kapsamda aileyi izleyebilir.',
+    routes: [['model-activation', 'fixture-target', 'follow-family']] },
   { id: 'spend-reconcile', en: 'Provider spend reconciliation (settle, release, write-off)', tr: 'Sağlayıcı harcama uzlaştırması (settle, release, write-off)',
     whyEn: 'Owner Q-SPEND (b), 2026-10-26: no AI may reconcile held spend, even with an earlier grant. Normal call settlement remains available.',
     whyTr: 'Owner Q-SPEND (b), 2026-10-26: eski izin olsa da hiçbir AI bekleyen harcamayı uzlaştıramaz. Olağan çağrı hesaplaşması devam eder.',

@@ -70,6 +70,27 @@ A native template supplies the login. For an open request, the assigned model us
 login. Explicit request pins, prepared profiles and replayed Runs retain their exact models. Registering new family data
 updates changed catalog rows without changing the channel or model activation rows or the v1 binding definition.
 
+**Worker family follow.** The protected `models.headless.autoActivateFamilyUpdates` switch defaults off. The runtime
+service checks its registered scopes serially after listening and on the toolchain interval independently of image builds.
+It joins the cancelled loop before releasing custody. The local scope owner must be able to inspect the channel.
+Only the composition-issued workload (owner issuer plus `/family-follow`, same subject) may use the scoped
+`model-activation / follow-family` grant on the catalog target digest. Its floor refuses every other operation.
+No client action, witness exemption on manual commands or implicit policy grant is added.
+
+The application compares registered generations against the highest active sibling in that scope and subscription channel.
+Both rows need a current lifecycle, worker role, matching source-bound profiles with AI consent and the same login
+capacity key and executable. Both login and run state must be inside the installation.
+A sealed CLI measurement must meet the new minimum. The credit port requires verified
+absence of credits and unlimited use. The local Codex reader is unconnected, so its candidates wait.
+The sealed audit decision precedes the v43 command. Under the writer lock, the catalog store rechecks the channel,
+source and target revisions, retirement and any explicit chat shutdown. Only an absent worker row can advance.
+The v43 receipt records the activation, workload and policy grant. Only a new write emits the service notice.
+The panel identifies the current first revision by its receipt. No profile, consent, chat or payment record changes.
+
+Class and folder limits and delivery permits remain sealed. Open assignments inside a valid start limit can select a
+new worker. The spending digest covers the selected profiles, so a changed assignment invalidates a pending proposal's
+old admission basis. Already admitted work and explicit pins retain their models.
+
 Tier and role live in one versioned registry, `assets/model-roles/model-roles.json` (roles `brain`, `worker`, `recovery-decision`,
 `memory-evaluator`; tiers `worker` and `frontier`; the BeUser walker and evaluator roles declare `admits: "connected"` instead of a
 tier, so every catalog model the scope has active serves them, see [BeUser](beuser.md)). Activation is permission. For the Brain,

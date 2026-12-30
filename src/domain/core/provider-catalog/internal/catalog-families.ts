@@ -26,7 +26,7 @@ function packagedFamilies() {
   return families;
 }
 let packaged: ReadonlyMap<string, Family> | undefined;
-function familyOf({ channelId, model }: Member): Family {
+export function familyOf({ channelId, model }: Member): Family {
   if (model.familyId !== undefined) return model;
   packaged ??= packagedFamilies();
   return packaged.get(roleModelKey({ channelId, modelId: model.nativeId })) ?? model;

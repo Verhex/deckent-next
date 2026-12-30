@@ -61,6 +61,7 @@ export interface RuntimeServiceObserver extends BackupScheduleObserver {
   onTurnWait?(event: RuntimeTurnWait): void | Promise<void>;
   onIdleShutdown?(event: Readonly<{ afterMs: number }>): void | Promise<void>;
   onRuntimeSocketHealed?(event: Readonly<{ reason: 'parent-mode' }>): void | Promise<void>;
+  onFamilyFollow?(event: { scopeId: string; channelId: string; modelId: string; previous: string }): void | Promise<void>;
   onToolchainRefresh?(event: Readonly<{ phase: 'started' | 'current' | 'failed' | 'unverified'; imageVersion: string | null; imageId: string | null; appliedProfiles: number; code: string | null }>): void | Promise<void>;
 }
 export type RuntimeServiceStartHandler = (root: string, observer: RuntimeServiceObserver, options: ConfigLoadOptions) => Promise<RuntimeServiceHost>;
@@ -264,6 +265,8 @@ export async function runtimeCommand(argv: readonly string[], context: AdminComm
     onLedgerUpgraded: async upgrade => { output({ schemaVersion: 1, event: 'ledger-upgraded', ...upgrade },
       () => t('cli.runtime.ledgerUpgraded', { from: upgrade.from, to: upgrade.to, backup: upgrade.backupPath }, locale)); },
     // WORKER-AUTO-REFRESH: the background refresh reports its typed events here; none of them delays or fails readiness.
+    onFamilyFollow: event => { output({ schemaVersion: 1, event: 'worker-family-followed', ...event },
+      () => t('models.family.notice', { model: terminalSafeText(event.modelId), previous: terminalSafeText(event.previous), scope: terminalSafeText(event.scopeId) }, locale)); },
     onToolchainRefresh: async event => { output({ ...event },
       () => event.phase === 'started' ? t('cli.runtime.toolchainRefreshStarted', {}, locale)
         : event.phase === 'failed' ? t('cli.runtime.toolchainRefreshFailed', { code: event.code ?? 'UNKNOWN' }, locale)

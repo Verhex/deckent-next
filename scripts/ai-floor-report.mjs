@@ -26,7 +26,7 @@ export function generateReport(api, sources = {}) {
     { id: 'token-granted', principal: { ...ai, issuer: 'fixture-token', assurance: 'token-verified' }, granted: true },
   ];
   const rows = routes.flatMap(route => contexts.map(context => {
-    const aiFloor = route.floor && context.principal !== human;
+    const aiFloor = route.floor && (context.principal !== human || route.family === 'follow-family');
     const expected = aiFloor ? { decision: 'deny', reason: 'AI_NON_DELEGABLE' }
       : context.granted ? { decision: 'allow', reason: 'GRANTED' } : { decision: 'deny', reason: 'NO_GRANT' };
     const actual = api.evaluatePolicy(policyFor(context.granted ? [grant(context.principal, route)] : []), requestFor(context.principal, route));
