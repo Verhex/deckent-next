@@ -590,12 +590,13 @@ it('seals only received provider models after both pipes drain, including later 
   const attempt = applyAttemptObservation(createAttempt(identity), { protocolVersion: 1, identity, sequence: 1, eventId: 'exit', result: { kind: 'exited', exitCode: 0 } }, 0);
   const evaluating = observeRunAttempt(reserveRunTasks(created, 0, [identity], 0), 1, attempt);
   const stamp = '2026-12-30T10:24:54.422494Z ', prefix = stamp + 'TRACE tungstenite::protocol: Received message ';
-  const frame = (type: string, model: string) => prefix + JSON.stringify({ type, response: { model, output: 'private-response' } }) + '\n';
-  const pair = (model: string) => frame('response.created', model) + frame('response.completed', model);
+  const frame = (type: string, model: string, tokens: number | null = 0) => prefix + JSON.stringify({ type, response: { model, output: 'private-response',
+    ...(type === 'response.completed' && tokens !== null ? { usage: { output_tokens: tokens } } : {}) } }) + '\n';
+  const pair = (model: string, tokens: number | null = 1) => frame('response.created', model) + frame('response.completed', model, tokens);
   const fake = pair('forged').replaceAll('private-response', 'assistant-content'), error = stamp + 'ERROR codex_core: real error\n', startup = 'Error: unknown configuration field\n';
   async function run(trace: string, notice?: string, oversizedPrefix?: string) {
     f.isolated.mockImplementationOnce(async (_, spawn, bounds, signal, line) => {
-      expect(spawn.env['RUST_LOG']).toBe('error,tungstenite::protocol=trace,tungstenite::protocol::frame=off');
+      expect(spawn.env['RUST_LOG']).toBe('error,tungstenite::protocol=trace,tungstenite::protocol::frame=off,opentelemetry_sdk=off,opentelemetry_otlp=off');
       const stdout = [{ type: 'thread.started', thread_id: 'thread' }, { type: 'turn.started' },
         ...(notice ? [{ type: 'item.completed', item: { type: 'error', id: 'err', message: notice } }] : []),
         { type: 'item.completed', item: { id: 'answer', type: 'agent_message', text: fake } },
@@ -645,7 +646,10 @@ it('seals only received provider models after both pipes drain, including later 
     expect(await run(match, undefined, stamp + 'TRACE tungstenite::protocol: Sending frame: ')).toMatchObject({ status: 'verified' });
     expect(await run(match, undefined, prefix)).toMatchObject({ status: 'unverified' });
     expect(await run(match, undefined, 'unknown prefix ')).toMatchObject({ status: 'unverified' });
-    expect(await run(match.replaceAll('"output":', '"usage":{"output_tokens":2},"output":'))).toMatchObject({ status: 'unverified' });
+    expect(await run(pair(f.input.model, 2))).toMatchObject({ status: 'unverified' });
+    expect(await run(pair(f.input.model, null))).toMatchObject({ status: 'unverified' });
+    expect(await run(match + pair(f.input.model, null))).toMatchObject({ status: 'unverified' });
+    expect(await run(prefix + '\n' + match + prefix + 'going away\n')).toMatchObject({ status: 'verified' });
   } finally { await rm(f.stateDir, { recursive: true, force: true }); }
 });
 it('K17: Claude worker transport preserves task limits and private files through the shared isolated seam', async () => {

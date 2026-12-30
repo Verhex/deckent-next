@@ -17,7 +17,8 @@ export function codexModelReader(pin: string, maxLine: number, budget: number, t
   const add = (model: string) => { if (used.size < 16) used.add(model); };
   function read(line: string) {
     const prefix = received.exec(line);
-    if (!prefix) return;
+    // A ping or close is logged with the same words; every server event is a JSON object.
+    if (!prefix || !line.startsWith('{', prefix[0].length)) return;
     let event: { type?: unknown; response?: { model?: unknown; usage?: { output_tokens?: unknown } | null } } | null;
     try { event = JSON.parse(line.slice(prefix[0].length)); } catch { incomplete = true; return; }
     if (event?.type !== 'response.created' && event?.type !== 'response.completed') return;
@@ -34,7 +35,7 @@ export function codexModelReader(pin: string, maxLine: number, budget: number, t
       if (model) add(model);
       const tokens = event.response?.usage?.output_tokens;
       if (typeof tokens === 'number' && Number.isSafeInteger(tokens) && tokens >= 0) { measured = true; output += tokens; }
-      else if (event.response?.usage === null) measured = true;
+      else if (event.response?.usage !== null) incomplete = true; // null: a warmup that generated nothing
     }
   }
   // A split or oversized frame must never donate a suffix to the next line or to retained stderr.
@@ -81,7 +82,8 @@ export function codexModelReader(pin: string, maxLine: number, budget: number, t
     finish(end: End) {
       // A websocket warmup or an early tool round cannot vouch for a later HTTPS generation.
       if (pending.length) checkTruncated();
-      if (open || measured && output !== end.tokens?.output) incomplete = true;
+      // Equal totals with the CLI's own count are what ties these lines to its turn: without a count nothing is proven.
+      if (open || !measured || output !== end.tokens?.output) incomplete = true;
       return { startedModel: start, usedModels: [...used].filter(model => !incomplete || model !== pin) };
     },
   };

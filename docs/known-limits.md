@@ -934,7 +934,8 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   and does not prove the provider's internal routing. A format change, HTTPS streaming (SSE), a diagnostic limit or a token
   count mismatch can leave the evidence incomplete. Without a different name or reroute notice, the model stays `unverified`.
   The task can pass its criteria, but delivery requires confirmation. The reader discards the trace, including prompts and response bodies.
-  Older profiles retain their evidence capability. Claude Code reports per-model usage.
+  Older profiles retain their evidence capability.
+  An older deckent cannot read the records of jobs that started with the new capability. Claude Code reports per-model usage.
   **In Docker**, Codex writes the model it resolved into its own session log inside the container. deckent reads the
   first turn's model from that log (bounded, no links followed; only the model and the Codex version leave the container) and records
   `client-reported` (Turkish: "istemci beyanı"). The admitted model, by its exact id or a catalog name of it, is accepted by its criteria

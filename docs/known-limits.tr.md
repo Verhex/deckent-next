@@ -930,7 +930,8 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   tanılamasına dayanır ve sağlayıcının iç yönlendirmesini kanıtlamaz. Biçim değişirse, akış HTTPS'e (SSE) geçerse, tanılama
   sınırı aşılırsa ya da token toplamı tutmazsa kanıt eksik kalabilir. Farklı ad veya model değişikliği bildirimi yoksa model
   `unverified` görünür. İş ölçütlerini karşılıyorsa kabul edilir, ancak sormadan teslim edilmez. Okuyucu, istem ve yanıt içerikleri dahil
-  tanılama satırlarını atar. Eski profiller kayıtlı kanıt türünü korur. Claude Code model başına kullanım bildirir.
+  tanılama satırlarını atar. Eski profiller kayıtlı kanıt türünü korur.
+  Eski bir deckent sürümü, yeni kanıt türüyle başlamış işlerin kaydını okuyamaz. Claude Code model başına kullanım bildirir.
   **Docker'da** Codex çözdüğü modeli konteyner içindeki kendi oturum günlüğüne yazar. deckent ilk turun modelini o
   günlükten okur (sınırlı, bağlantı izlenmez; konteynerden yalnız model ve Codex sürümü çıkar) ve `client-reported` ("istemci beyanı")
   kaydeder. İstenen model, tam kimliğiyle ya da katalogdaki bir adıyla, bu etiketle ölçütlerine göre kabul edilir; başka bir ad

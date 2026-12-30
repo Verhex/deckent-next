@@ -135,7 +135,10 @@ export function createNativeCliWorkerDriver(input: Parameters<NativeCliWorkerPor
         if (stop) { lineStopped = true; return 'stop' as const; }
         if (claude?.observedFacts?.().terminal) observe();
         observer.observe(Buffer.from(raw + '\n'));
-      }, reader ? { filterStderr: reader.filterStderr } : {}, input.onSpawn ? { spawned: input.onSpawn } : {}, input.beforeSpawn ? { beforeSpawn: input.beforeSpawn } : {})).finally(() => { reads?.close(); observe(); });
+      }, reader ? { filterStderr: reader.filterStderr } : {}, input.onSpawn ? { spawned: input.onSpawn } : {}, input.beforeSpawn ? { beforeSpawn: input.beforeSpawn } : {})).catch((error: unknown) => {
+        if (end) input.onEvents?.([{ ...end, sequence: ++sequence }]);
+        throw error;
+      }).finally(() => { reads?.close(); observe(); });
       ended = true; gate.stop(); observer.flush(); gateway(); input.onEvents?.(flushUnmapped(state).map(event => ({ ...event, sequence: ++sequence })) as WorkerEvent[]);
       // stdout may close before the last model report on stderr. Seal the pair only after both pipes drain.
       if (end && reader) {

@@ -536,7 +536,7 @@
           "kind": "codex-mcp",
           "workerModel": {
             "reader": "responses-websocket-v1",
-            "filter": "error,tungstenite::protocol=trace,tungstenite::protocol::frame=off",
+            "filter": "error,tungstenite::protocol=trace,tungstenite::protocol::frame=off,opentelemetry_sdk=off,opentelemetry_otlp=off",
             "maxBytes": 134217728,
             "modelUsageEvidence": "optional-session-events"
           },
