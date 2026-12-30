@@ -220,11 +220,17 @@ describe('the terminal host', () => {
 async function kittyOpening() {
   const reply = '\u001b[?0u';
   for (const fullscreen of [false, true]) for (const variant of ['whole', 'split', 'typed'] as const) {
-    const stdout = Object.assign(new Writable({ write(chunk, _encoding, done) { output += String(chunk); done(); } }), { isTTY: true, columns: 80, rows: 24 });
-    let output = '', prepared!: (value: unknown) => void;
+    // Ink waits 200 ms for the answer and a slow machine draws the first frame later than that, so the answer follows the question at once, as a terminal's does.
+    const stdout = Object.assign(new Writable({ write(chunk, _encoding, done) { output += String(chunk); if (String(chunk).includes('\u001b[?u')) asked(); done(); } }), { isTTY: true, columns: 80, rows: 24 });
+    let output = '', prepared!: (value: unknown) => void, asked!: () => void;
+    const question = new Promise<void>(resolve => { asked = resolve; });
     const opening = new Promise(resolve => { prepared = resolve; }), typed: string[] = [], shown: string[] = [];
     const stdin = Object.assign(new PassThrough(), { isTTY: true, isRaw: false, setRawMode() { return stdin; }, ref() { return stdin; }, unref() { return stdin; } });
     function Observer() { useInput(input => { typed.push(input); }); return null; }
+    const answered = question.then(async () => {
+      if (variant === 'typed') stdin.write('a');
+      for (const part of variant === 'whole' ? [reply] : ['\u001b', '[?', '0', 'u']) { stdin.write(part); await new Promise<void>(resolve => { process.nextTick(resolve); }); }
+    });
     const host = await openTerminalHost({ palette: resolveWorklinePalette('none'), stdin: stdin as never, stdout: stdout as never, fullscreen,
       view: context => createElement(Fragment, null, createElement(Observer), createElement(WorklineApp, {
         context: { installationId: 'i', projectId: 'p', scopeId: 's' }, labels: WORKLINE_TEST_LABELS, target: 'scope', systemPrompt: 'S', historyMessages: 10, completeTurn: async () => 'x', errorText: String,
@@ -232,11 +238,8 @@ async function kittyOpening() {
         onboarding: { opening, modelDraft: 'D', waiting: () => 'WAITING', open: async () => null } as never,
       })) });
     try {
-      await host.flushed(); await until(() => output.includes('READY') && output.includes('\u001b[?u'), 'first frame and negotiation');
-      if (variant === 'typed') { stdin.write('a'); await settle(30); expect(typed.join('')).toBe('a'); }
-      if (variant === 'whole') stdin.write(reply);
-      else for (const part of ['\u001b', '[?', '0', 'u']) { stdin.write(part); await settle(2); }
-      await until(() => output.includes('\u001b[>1u'), 'Ink enabled kitty');
+      await answered; await host.flushed(); await until(() => output.includes('READY') && output.includes('\u001b[>1u'), 'first frame and Ink enabled kitty');
+      if (variant === 'typed') await until(() => typed.join('') === 'a', 'the letter typed before the answer');
       // Every split, including a repeated late report after negotiation, stays out of every useInput subscriber.
       for (let at = 1; at < reply.length; at++) { stdin.write(reply.slice(0, at)); stdin.write(reply.slice(at)); }
       if (variant === 'typed') stdin.write(`x${reply}y`);
