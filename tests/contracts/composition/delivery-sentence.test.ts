@@ -1,3 +1,11 @@
+import { openLedgerDatabase } from '#adapters/core/sqlite-ledger/index.js';
+import { awaitingDeliveryTargets } from '#surfaces/core/delivery-port/index.js';
+import { join } from 'node:path';
+import { applyModelCatalog } from '../../../src/index.js';
+import { nativeClaudeWorkers } from '../support/native-claude-worker.js';
+import { seedCatalog, SEED_CHANNEL } from '../support/model-catalog.js';
+import { witnessedModelActivation } from '../support/witnessed-model-activation.js';
+import { retainScriptedReport } from '../support/scripted-native-report.js';
 import { DatabaseSync } from 'node:sqlite';
 import { rm, readFile, writeFile } from 'node:fs/promises';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -6,13 +14,14 @@ import { productResourcePath, clearConfigCache, prepareProductDirectory, getConf
 import { ensureConfiguredTerminalIdentity } from '#composition/core/scoped-request/index.js';
 import { RUNTIME_SERVICE_SCHEMA_VERSION, sensitiveDeliveryClient, deliveryAskClient, runtimeTargetQueueTerminal, queueCommandIds, type TargetQueueView, fingerprintGitSource, patchDigest, patchExclusions, queueTicketCommandIds, type WaitingDelivery } from '#engine/index.js';
 import { readLocalOsIdentity, FileArtifactStore, openSqliteAttemptStore } from '#adapters/index.js';
-import { evaluateConfiguredTask, inspectConfiguredRun } from '#composition/core/runs/index.js';
+import { readConfiguredDeliveryRuns, reserveConfiguredRunTasks, evaluateConfiguredTask, inspectConfiguredRun } from '#composition/core/runs/index.js';
 import { configuredTargetQueueTerminal } from '#composition/core/runtime-service/index.js';
 import { deliveryWindowLabels } from '#surfaces/core/work-labels/index.js';
 import { recordingPort } from '../support/recording-delivery-port.js';
 import { mountWorkline, settle, until, WORKLINE_TEST_LABELS } from '../support/workline-harness.js';
 import { SLASH_WINDOW_TEST_LABELS } from '../support/slash-window-labels.js';
 import { waitingDeliveriesNotice } from '#surfaces/core/cli-terminal/index.js';
+import { inspectStatusRuns, inspectSurfaceRunIds } from '#composition/core/monitor/index.js';
 import { bindChatOperations, deliveryRunIds } from '#composition/core/chat-operations/index.js';
 // Same queue host without a listening service.
 // eslint-disable-next-line no-restricted-imports
@@ -28,9 +37,10 @@ vi.mock('#adapters/core/local-principal/internal/interactive.js', async original
 const roots: string[] = [];
 afterEach(async () => { vi.restoreAllMocks(); vi.unstubAllEnvs(); clearConfigCache(); await Promise.all(roots.map(root => rm(root, { recursive: true, force: true }))); });
 
-it.skipIf(process.platform !== 'linux').each(['sensitive yes', 'sensitive partial', 'sensitive no', 'decline', 'decline and restart', 'batch decline', 'three behind a card', 'three orders', 'unanswered', 'write failure', 'defaults', 'long checks', 'no system check', 'restart and failure'] as const)('checks delivery orders through the queue host and real Git with %s', async scenario => {
+it.skipIf(process.platform !== 'linux').each(['two rounds', 'legacy checks', 'sensitive yes', 'sensitive partial', 'sensitive no', 'decline', 'decline and restart', 'batch decline', 'manual after no', 'manual behind a card', 'three behind a card', 'three orders', 'unanswered', 'write failure', 'defaults', 'long checks', 'no system check', 'restart and failure'] as const)('checks delivery orders through the queue host and real Git with %s', async scenario => {
   tty.open = true;
-  const card = ['decline', 'decline and restart', 'batch decline', 'three behind a card', 'three orders', 'unanswered', 'write failure'].includes(scenario);
+  const card = ['decline', 'decline and restart', 'batch decline', 'manual after no', 'manual behind a card', 'three behind a card', 'three orders', 'unanswered', 'write failure'].includes(scenario);
+  const rounds = scenario === 'two rounds' || scenario === 'legacy checks', manual = scenario.startsWith('manual');
   const defaults = scenario === 'defaults' || card, absent = scenario === 'no system check', failure = scenario === 'restart and failure';
   for (const [name, value] of Object.entries(process.env)) if (automationMarker({ [name]: value }, getConfigFieldDefault('cli').agentEnvironment)) vi.stubEnv(name, '');
   vi.stubEnv('DECKENT_TEST_DOCKER_IMAGE', 'sha256:' + 'a'.repeat(64));
@@ -41,8 +51,23 @@ it.skipIf(process.platform !== 'linux').each(['sensitive yes', 'sensitive partia
   const policy = productResourcePath(layout, 'policy'), document = JSON.parse(await readFile(policy, 'utf8'));
   for (const kind of ['run', 'scope', 'attempt']) document.grants.push({ id: 'chat-' + kind, principals: [mcpPrincipalRef(person)], scopes: [scopeId],
     resource: { kind, ids: 'all' }, actions: [kind === 'attempt' ? 'read-output' : 'inspect'], effect: 'allow' });
+  if (rounds) document.grants.push({ id: 'catalog', effect: 'allow', actions: ['activate', 'deactivate'], scopes: 'all',
+    principals: [{ issuer, subject }], resource: { kind: 'model-activation', ids: 'all' } });
   await writeFile(policy, JSON.stringify(document)); clearConfigCache();
   await ensureConfiguredTerminalIdentity(project, scopeId, options);
+  if (rounds) {
+    const workers = await nativeClaudeWorkers(project, scopeId, options, '2.1.321'), configPath = join(project, '.deckent/config.json');
+    const config = JSON.parse(await readFile(configPath, 'utf8')), { executable: _executable, ...bounds } = config.execution.docker; void _executable;
+    const template = workers.template('coding-worker', bounds), model = { channelId: SEED_CHANNEL, modelId: 'claude-sonnet-5-5', auxiliaryModelIds: [] };
+    config.admission.registry.profiles.push(template);
+    config.admission.registry.kinds.push({ kind: 'coding', profile: { id: template.id, version: template.version },
+      verificationInput: { schemaVersion: 1, task: 'Verify', scope: { paths: ['**'] }, acceptance: 'Checked', noChangeAllowed: true, model } });
+    config.execution.adoption.verification.kind = 'coding';
+    await writeFile(configPath, JSON.stringify(config)); clearConfigCache();
+    await applyModelCatalog(project, { schemaVersion: 1, commandId: 'catalog', scopeId, action: 'register', catalog: await seedCatalog() }, options);
+    await witnessedModelActivation('applyModelCatalog', project, options, [null, model.modelId].map(modelId => ({
+      schemaVersion: 1, commandId: 'enable-' + modelId, scopeId, action: 'activate', channelId: SEED_CHANNEL, modelId, expectedRevision: 0 })));
+  }
   const registry = new DatabaseSync(path);
   try {
     const company = String(registry.prepare('SELECT company_id FROM companies').get()?.company_id ?? 'default');
@@ -53,14 +78,14 @@ it.skipIf(process.platform !== 'linux').each(['sensitive yes', 'sensitive partia
   const store = await openSqliteAttemptStore(path, { busyTimeoutMs: 1000, journalMode: 'wal', durability: 'full' }, { now: Date.now, timeoutMs: 86400000 }, 'forbid', custodyProfiles);
   const separate = scenario === 'three orders', behind = scenario === 'three behind a card' || separate;
   const mixed = scenario.startsWith('sensitive');
-  const ids = mixed ? ['a', 'b', 'd', 'e', 'f'] : behind ? ['a', 'b', 'd', 'f'] : card ? ['a', 'b'] : ['a', 'b', 'c', 'd', 'e'];
+  const ids = rounds ? ['queue-verify-person', 'b', 'd', 'f', 'g'] : mixed ? ['a', 'b', 'd', 'e', 'f'] : behind ? ['a', 'b', 'd', 'f'] : card ? ['a', 'b'] : ['a', 'b', 'c', 'd', 'e'];
   // Replace only the worker process with its retained output. Use real evaluation, acceptance, preparation and Git effects.
   const execute = async (runId: string, file?: string, exitCode = 0) => {
     const identity = { scopeId, runId, taskId: 't', attemptId: 'worker-' + runId, generation: 1, layoutRevision: layout.revision };
     if (file) {
       const simple = graph('small'), execution = structuredClone(fixtureExecution(simple));
       execution.criteria[0]!.evaluator.implementation = { id: 'process-exit', version: 1 };
-      const tasks = simple.tasks.map(task => ({ ...task, workInput: { schemaVersion: 1, task: 'Add file', scope: { paths: [file] }, acceptance: 'Added',
+      const tasks = simple.tasks.map(task => ({ ...task, workInput: { schemaVersion: 1, task: 'Add file', ...(runId === 'empty' ? { noChangeAllowed: true } : {}), scope: { paths: [file] }, acceptance: 'Added',
         model: { channelId: 'test-channel', modelId: 'test-model', auxiliaryModelIds: [] } } }));
       await store.createRun({ commandId: 'create-' + runId, actor, identity: { runId, scopeId, layoutRevision: layout.revision },
         graph: { ...simple, schemaVersion: 3, tasks }, execution, now: Date.now(), policy: { schemaVersion: 2, poolId: 'p', capacity: { executionSlots: 1, inFlightSlots: 1 }, ordering: ['t'] } });
@@ -74,14 +99,19 @@ it.skipIf(process.platform !== 'linux').each(['sensitive yes', 'sensitive partia
     await store.finishDispatch(claim, { handle: 'h', exitCode, interrupted: false });
     if (file) await store.retainDispatchPatch(claim, await artifacts.put(scopeId, Buffer.from(JSON.stringify({ schemaVersion: 1, kind: 'workspace-patch', identity,
       source: { schemaVersion: 1, adapter: { id: 'git', version: 1 }, sourceFingerprint: fingerprintGitSource({ schemaVersion: 1, sourceRoot: target, repositoryRoot: target }) },
-      baseCommit: base, snapshotDigest: 'b'.repeat(64), exclusions: patchExclusions, changes: [{ path: file, before: null, after: { mode: '100644', text: 'test\n', digest: patchDigest('test\n') } }] }))));
+      baseCommit: base, snapshotDigest: 'b'.repeat(64), exclusions: patchExclusions, changes: runId === 'empty' ? [] : [{ path: file, before: null, after: { mode: '100644', text: 'test\n', digest: patchDigest('test\n') } }] }))));
     const result = await evaluateConfiguredTask(project, { schemaVersion: 1, commandId: 'evaluate-' + runId, identity, expectedRevision: 2 }, options);
     expect(result.evaluation.run.tasks[0]!.phase).toBe(exitCode ? 'failed' : runId === 'c' ? 'awaiting-decision' : 'accepted');
   };
   const db = new DatabaseSync(path, { readOnly: true });
   const ticket = (id: string) => db.prepare('SELECT record FROM target_queue').all().map(row => JSON.parse(String(row.record))).filter(r => r.request.identity.runId === id).sort((a, b) => b.ordinal - a.ordinal)[0];
+  const unmark = (runId: string) => {
+    const ledger = openLedgerDatabase(path);
+    try { ledger.prepare("UPDATE runs SET list_v1=NULL,snapshot=json_remove(snapshot,'$.execution.verificationFor') WHERE scope_id=? AND run_id=?").run(scopeId, runId); }
+    finally { ledger.close(); }
+  };
   try {
-    for (const id of separate ? ['a', 'f'] : ids) await execute(id, mixed && id === 'd' ? 'package.json' : mixed && id === 'f' ? 'scripts/check.sh' : behind && id === 'a' ? 'package.json' : id === 'e' ? '.github/workflows/check.yml' : id + '.txt');
+    for (const id of rounds ? [] : separate ? ['a', 'f'] : ids) await execute(id, mixed && id === 'd' ? 'package.json' : mixed && id === 'f' ? 'scripts/check.sh' : (behind || manual) && id === 'a' ? 'package.json' : id === 'e' ? '.github/workflows/check.yml' : id + '.txt');
     const start = (id: string) => createTargetQueueHost(project, id, options, (scope, prefix) => deliveryRunIds(project, options, scope, prefix));
     let host = await start('one');
     const peer = { pid: process.pid, uid: process.getuid!(), gid: process.getgid!(), assurance: 'linux-so-peercred' as const };
@@ -95,6 +125,54 @@ it.skipIf(process.platform !== 'linux').each(['sensitive yes', 'sensitive partia
       await expect(order!(ids, signal)).rejects.toThrow();
       return line;
     };
+    if (rounds) {
+      const checks: string[] = [];
+      await execute('empty', 'nothing.txt');
+      for (const group of [ids.slice(0, 3), ids.slice(3)]) {
+        for (const id of group) await execute(id, id + '.txt');
+        const line = await say('round-' + group.length);
+        expect.soft(line).toContain(group.length + ' iş teslim ediliyor');
+        expect.soft(ticket('empty')).toBeUndefined();
+        for (const id of group.reverse()) {
+          await host.tick();
+          const row = ticket(id);
+          expect(row, id).toMatchObject({ state: 'verifying' });
+          const { verificationRun: runId, delivery } = queueCommandIds(row);
+          checks.push(runId);
+          expect.soft((await store.loadRun(scopeId, runId))?.execution.verificationFor).toBe(delivery);
+          const identity = (await reserveConfiguredRunTasks(project, { schemaVersion: 1, scopeId, runId, commandId: 'reserve-' + runId, expectedRevision: 0 }, options)).reservation.identities[0]!;
+          await retainScriptedReport(project, options, identity);
+          await evaluateConfiguredTask(project, { schemaVersion: 1, commandId: 'evaluate-' + runId, identity, expectedRevision: 2 }, options);
+          await host.tick();
+          expect(ticket(id)).toMatchObject({ state: 'settled' });
+          if (scenario === 'legacy checks') unmark(runId);
+          if (checks.length === 1) await expect(host.execute({ schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION, requestId: 'manual', operation: 'enqueueTargetQueue',
+            input: { schemaVersion: 1, commandId: 'manual-check', identity, target: { kind: 'git-ref', id: TARGET } },
+            delivery: { maxResultBytes: 1 << 16 } } as never, peer, 1 << 17)).rejects.toMatchObject({ code: 'QUEUE_AUTHORITY_REQUIRED' });
+        }
+        expect.soft(await deliveryRunIds(project, options, scopeId, null)).toEqual([]);
+        const runs = await readConfiguredDeliveryRuns(project, scopeId, [...checks, 'empty'], options);
+        expect(runs).toHaveLength(checks.length + 1);
+        expect.soft(awaitingDeliveryTargets(runs, 'fallback')).toEqual([]);
+        for (const run of runs) {
+          expect.soft(run.deliveryStatus).toBe('none');
+          expect.soft(run.tasks[0]!.resultBrief?.deliveryOutlook).not.toBe('awaiting-delivery');
+          if (run.runId !== 'empty') expect.soft(run.tasks[0]!.resultBrief?.verificationFor).toBeTruthy();
+        }
+      }
+      const jobs = [...ids, 'empty'].sort();
+      expect([...(await inspectSurfaceRunIds(project, scopeId, options))].sort()).toEqual(jobs);
+      const status = await inspectStatusRuns(project, scopeId, options);
+      expect(status.installs[0]!.runs.map(run => run.runId).sort()).toEqual(jobs);
+      expect(status.installs[0]!.runs.some(run => run.deliveryPending)).toBe(false);
+      const commits = (await git(target, 'rev-list', base + '..' + TARGET)).split('\n');
+      expect(commits).toHaveLength(5);
+      for (const commit of commits) expect(await git(target, 'diff-tree', '--no-commit-id', '--name-only', '-r', commit)).not.toBe('');
+      const notices = await host.execute({ schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION, requestId: 'ask', operation: 'challengeTargetQueue',
+        input: { schemaVersion: 1, scopeId, ask: 'waiting' }, delivery: { maxResultBytes: 1 << 16 } } as never, peer, 1 << 17) as { waiting: WaitingDelivery[] };
+      expect(notices.waiting.map(item => item.runId).sort()).toEqual([...ids].sort());
+      return;
+    }
     if (failure) {
       const note = (words: string, typedDelivery?: true) => bindChatOperations()({ projectRoot: project, options, scopeId, person, peer, reference: {} as never, language: 'tr',
         steps: { words, request, deliver: vi.fn(), cardWindows: { version: 1, deliveries: true, ...(typedDelivery ? { typedDelivery } : {}) } } }).openCard!(signal, true);
@@ -205,6 +283,30 @@ it.skipIf(process.platform !== 'linux').each(['sensitive yes', 'sensitive partia
       if (scenario === 'decline and restart' || scenario === 'batch decline') await enqueue('b', 'unanswered');
       await prepare('mine');
       const query = { schemaVersion: 1 as const, scopeId, commandId: 'mine' };
+      if (manual) {
+        const original = queueCommandIds(ticket('a'));
+        unmark(original.verificationRun);
+        if (scenario === 'manual after no') await expect(confirm(query, async () => 'no')).rejects.toMatchObject({ code: 'DELIVERY_CONFIRMATION_DECLINED' });
+        expect(ticket('a').state).toBe('awaiting-confirmation');
+        await enqueue('b', 'manual');
+        expect(ticket('b').state).toBe('queued');
+        const line = await say('move-manual');
+        expect(line).toContain(scenario === 'manual after no' ? 'Hayır dediğiniz işler' : 'Hassas değişiklikler kararınızı bekliyor: a.');
+        expect(line).toContain('1 iş teslim ediliyor');
+        elapsed += 1000;
+        await host.tick(); await host.tick();
+        expect(ticket('b')).toMatchObject({ state: 'verifying', schedule: { role: 'probe' } });
+        await execute(queueCommandIds(ticket('b')).verificationRun);
+        await host.tick(); await host.tick();
+        expect(ticket('b').state).toBe('settled');
+        expect(await git(target, 'ls-tree', '--name-only', TARGET)).toBe('b.txt\nnote.txt');
+        expect(Date.now()).toBeLessThan(ticket('a').request.deadline);
+        expect(ticket('a').state).toBe('queued');
+        const check = await inspectConfiguredRun(project, { schemaVersion: 1, scopeId, runId: original.verificationRun }, options);
+        expect(check.run?.tasks[0]?.resultBrief?.verificationFor).toBe(original.delivery);
+        expect(db.prepare("SELECT 1 FROM audit_events WHERE kind='target-batch-decision'").all()).toHaveLength(scenario === 'manual after no' ? 1 : 0);
+        return;
+      }
       if (behind) {
         const { port } = recordingPort();
         port.ask = deliveryAskClient({ queued: async () => true, carriesPermit: async () => false, direct: async () => null, interactive: async () => {}, call });

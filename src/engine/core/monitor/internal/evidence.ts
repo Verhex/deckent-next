@@ -47,6 +47,8 @@ export interface MonitorLedgerAttempt {
 }
 export interface MonitorEvent { readonly atMs: number | null; readonly kind: string; readonly summary: string }
 export interface MonitorLedgerRun {
+  /** A queue-owned check, including a ticket generation predating the Run marker. */
+  readonly queueVerificationFor?: string;
   /** Omit the entire optional observation if the bound set cannot be inspected in full. */
   readonly observationUnavailable?: true;
   readonly previousAttempts?: readonly MonitorLedgerAttempt[];
@@ -55,7 +57,7 @@ export interface MonitorLedgerRun {
   readonly costComparison?: { readonly registry: unknown; readonly policy: import('#domain/index.js').CostRecommendationPolicy };
   readonly costMetrics?: readonly import('#domain/index.js').DeckentMetrics[];
   readonly capacity?: { readonly executionSlots: number; readonly inFlightSlots: number };
-  readonly evaluations?: readonly Readonly<{ identity: { taskId: string } }>[];
+  readonly evaluations?: readonly Readonly<{ identity: { taskId: string }; workspaceChange?: { changedFiles: number } | undefined }>[];
   readonly snapshot: RunSnapshot; readonly poolId: string | null;
   /** Automatic progression intent (`run_execution_intents`, v25+); null when the ledger predates the table. */
   readonly admitted: boolean | null;

@@ -3,7 +3,7 @@ import { encodeCommandProjection, targetQueueRequestSchema, targetQueueRecordSch
   type TargetQueueRequest, type TargetQueueRecord } from '#domain/index.js';
 import { targetQueueKey, decodeTargetQueueRow, assertTargetQueueBounds, newQueueRecord, assertQueueChange, type TargetQueueStore, type TargetQueueBounds, type TargetQueueAudit } from '#engine/index.js';
 import { SqliteAuditStore } from '#adapters/core/audit-store/index.js';
-import { ledgerTransaction, EFFECT_OPEN_STATE_SQL } from '#adapters/core/sqlite-ledger/index.js';
+import { queueVerificationRow, readVerificationDelivery, ledgerTransaction, EFFECT_OPEN_STATE_SQL } from '#adapters/core/sqlite-ledger/index.js';
 const open = "state NOT IN('settled','cancelled','expired','parked')";
 const priority = "CASE WHEN json_valid(record) AND json_extract(record,'$.schedule.role')='first' THEN 0 ELSE 1 END";
 /** Short ledger transactions only; audit and queue CAS commit together. The service owns this writer, never the public client. */
@@ -17,10 +17,10 @@ export class SqliteTargetQueue implements TargetQueueStore {
     return row ? decodeTargetQueueRow(row) : null;
   }
   forVerification(scopeId: string, runId: string): TargetQueueRecord | null {
-    const rows = this.db.prepare("SELECT * FROM target_queue WHERE scope_id=? AND (CASE WHEN json_valid(record) THEN json_extract(record,'$.effectCommandIds[3]') END)=? LIMIT 2").all(scopeId, runId);
-    if (rows.length > 1) throw new TargetQueueError('QUEUE_CORRUPT');
-    return rows[0] ? decodeTargetQueueRow(rows[0]) : null;
+    const row = queueVerificationRow(this.db, scopeId, runId);
+    return row ? decodeTargetQueueRow(row) : null;
   }
+  verificationFor(scopeId: string, runId: string) { return readVerificationDelivery(this.db, scopeId, runId); }
   pending(limit: number, after: Readonly<{ key: string; ordinal: number }> | null = null): readonly TargetQueueRecord[] {
     return this.db.prepare(`SELECT * FROM target_queue WHERE ${open} AND (target_key,${priority},ordinal) > (?,coalesce(
       (SELECT ${priority} FROM target_queue WHERE target_key=? AND ordinal=?),1),?) ORDER BY target_key,${priority},ordinal LIMIT ?`)

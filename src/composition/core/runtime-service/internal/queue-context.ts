@@ -47,7 +47,11 @@ async function openQueueContext(root: string, scopeId: string, options: ConfigLo
   const { app, validate, accepted } = createWorkspaceQueueAdmission(queue, authorization, principal, document.revision, bounds, integrity, { binding: ref => target.binding(ref), now: Date.now,
     permit: run => { const reference = run.authority?.approval, grant = integrity && reference && verifyWorkPermitGrant(run, new SqliteApprovalStore(db).load(run.identity.scopeId, reference.approvalId), integrity, (scopeId, permitId) => loadStartPermit(new AuditApplication(new SqliteAuditStore(db), integrity), scopeId, permitId));
       return grant ? { target: grant.permit.target, grantedBy: grant.grantedBy } : null; },
-    async read(identity) { const store = await openAttempts(); return { run: await store.loadRun(identity.scopeId, identity.runId), outputDigest: (await store.loadBoundDispatch(identity))?.patch?.digest ?? null }; } });
+    async read(identity) {
+      const store = await openAttempts(), run = await store.loadRun(identity.scopeId, identity.runId);
+      return { run, verification: !!(run?.execution.verificationFor || queue.verificationFor(identity.scopeId, identity.runId)),
+        outputDigest: (await store.loadBoundDispatch(identity))?.patch?.digest ?? null };
+    } });
   return { ...context, firstUse, scopeMode: selected.scope?.mode ?? 'warn', git, limits, readStart, target: { binding: target.resolveTarget.bind(target), describe: target.describe.bind(target), current: () => target.resolveTarget({ kind: 'git-ref', id: selected.baseRef }), fence: target.fence.bind(target),
     /** The branch tip `resolveGitWorkTarget` read for this context; another branch was not read. */ version: (ref: { readonly kind: string; readonly id: string }) => ref.kind === 'git-ref' && ref.id === selected.baseRef ? resolved.baseCommit : null,
     moved: async () => (await resolveGitWorkTarget(resolve(root), config.execution, layout)).baseCommit !== resolved.baseCommit }, artifacts, authorization, queue, bounds, app, validate, accepted, openAttempts, db, integrity, describeCandidate: async (record: Parameters<typeof describeWorkspaceQueueCandidate>[0]) => { const store = await openAttempts(), candidates = queueCandidateTarget({ git, limits, artifacts, readStart }, store); return describeWorkspaceQueueCandidate(record, queue, store, artifacts, config.artifacts.maxBytes, (manifest, patch) => candidates.effective(manifest, patch, Date.now())); },

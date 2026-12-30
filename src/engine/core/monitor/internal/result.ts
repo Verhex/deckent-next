@@ -14,8 +14,8 @@ export function aggregateDelivery(receipts: readonly Receipt[]): ResultBrief['ru
 
 const settled = new Set(['delivered', 'adopting', 'adopted', 'rolling-back', 'rolled-back']);
 export const hasDeliveryReceipt = (receipt: ResultBrief['runDelivery']) => !!receipt && settled.has(receipt.state);
-export function taskDeliveryOutlook(work: boolean, receipt: ResultBrief['runDelivery'], recorded: boolean | undefined): ResultBrief['deliveryOutlook'] {
-  if (!work) return 'none';
+export function taskDeliveryOutlook(work: boolean, receipt: ResultBrief['runDelivery'], recorded: boolean | undefined, changedFiles?: number): ResultBrief['deliveryOutlook'] {
+  if (!work || changedFiles === 0) return 'none';
   if (hasDeliveryReceipt(receipt)) return undefined;
   return recorded === true ? 'awaiting-delivery' : recorded === false ? 'patch-not-prepared' : undefined;
 }

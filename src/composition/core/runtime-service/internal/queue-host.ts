@@ -44,7 +44,7 @@ export async function createTargetQueueHost(root: string, instanceId: string, op
           const identity = run.bindings.find(row => row.identity.taskId === task.id && row.identity.attemptId === brief.attemptId)?.identity;
           if (!identity || parts.length >= c.bounds.capacity) continue;
           const patch = await previewConfiguredWorkspacePatch(root, identity, options, c.runControlBinding()).catch(() => null);
-          if (patch && patch.scope.status === 'in-scope') {
+          if (patch?.patch.changes.length && patch.scope.status === 'in-scope') {
             const claim = brief.report?.status === 'reported' ? brief.report.report : null;
             const { added, removed, paths } = workspacePatchChangeFacts(patch.patch, patch.scope);
             parts.push({ identity, details: { title: task.taskBrief?.title ?? task.taskBrief?.task?.split('\n')[0] ?? task.id,
