@@ -54,9 +54,11 @@ asked first (a denied call is answered before the file is touched, so its result
 inside the root, not denied, parent not a symlinked directory), the file's version (sha256 of its bytes, or `absent`), the new
 content and a bounded unified diff (LCS ≤ 4M cells, else summarized); a plan error is the call's result and nothing is asked.
 When `old_string` is missing, chat and workers receive an ordinary error with no file content. A unique longest prefix of the
-first nonblank line (after trimming, at least eight UTF-16 units and half the line) locates a possible start and the first
-difference. A weak prefix needs a unique match of at least eight units ignoring whitespace and a whitespace-only difference
-across the block. Otherwise the tool suggests a `read_file` search. Only exact matches can produce a write plan.
+first nonblank line (after trimming, at least eight UTF-16 units and half the line) locates a possible start. The hint
+prefers the first text difference over earlier spacing or line ending differences. A weak prefix needs a unique match of
+at least eight units ignoring whitespace and a whitespace-only difference across the block. Otherwise the tool suggests
+a `read_file` search. For multiline misses the hint names the required separator when the read view hides it or the
+request uses the wrong one. Mixed endings call for single-line edits. Only exact matches can produce a write plan.
 The call's decision is the stricter of the `agent-tool` decision and the `operation` decision for `workspace.file.write` (`execute`), and
 the write floor (`.github/**`, CI files, hooks, package manifests, `.deckent/**`, agent configuration, `AGENTS.md`/`CLAUDE.md`,
 `Makefile`, `Dockerfile`) raises `allow` to `require-approval` in standart and full-auto (a launched full-access turn lowers it,

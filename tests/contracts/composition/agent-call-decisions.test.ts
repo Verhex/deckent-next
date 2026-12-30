@@ -122,6 +122,19 @@ it.skipIf(process.platform !== 'linux')('returns the same ordinary edit miss to 
   }
 });
 
+it.skipIf(process.platform !== 'linux')('keeps the CRLF retry and the real text difference within the worker error line', async () => {
+  const { decisions, root } = await fixture([snapshot('allow', null)], { realAreas: true, worker: true });
+  const original = '\r\n'.repeat(100_000) + '  Customer balance\r\n' + 'same\r\n'.repeat(10) + 'amount = 23\r\n';
+  await writeFile(join(root, args.path), original);
+  const given = { ...args, old_string: 'Customer balance\n' + 'same\n'.repeat(10) + 'amount = 24' };
+  await decisions.authorize(edit, given);
+  const result = decisions.prepare(edit, given);
+  if (result.ok) throw new Error('Expected an edit miss');
+  expect(result.text).toContain('differs at 100012. read_file lines 100004-100012.');
+  expect(result.text).toContain('send \\r\\n between lines, or edit one line at a time.');
+  expect(result.text.length).toBeLessThanOrEqual(200);
+});
+
 /** MODES-3: a policy snapshot with the company grant `permission-mode`/`set` `full-access` (null: none) and a v3 mode entry. */
 const withAccess = (tool: Effect, grant: Effect | null, revision = `p-fa-${tool}-${grant}`, mode = 'full-auto') => {
   const base = snapshot(tool, 'full-auto', revision) as { grants: unknown[] } & Record<string, unknown>;

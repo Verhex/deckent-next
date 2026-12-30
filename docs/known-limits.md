@@ -304,6 +304,8 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   read to the write without the model having looked at the text, which Deckent cannot see. A resumed conversation reads the file again too. After older messages are compacted the file is read again. `edit_file` needs its exact old text to be in the current
   file once and keeps everything else, so it also works on a file that changed elsewhere. If the old text is missing,
   the tool leaves the file untouched and suggests line numbers to reread or a search with `read_file`. The hint contains no file text.
+  `read_file` displays CRLF and CR as LF. For multiline edits, use the line endings in the hint or edit one line at a time.
+  `edit_file` never converts line endings automatically.
   A worker delivery is written only while the files
   still have the content its plan started from. Two limits remain: the last check and the write are not one step, so a write by another program in that
   very short moment can be lost; and nothing reserves a file, so a chat edit can make a running worker's delivery conflict. This applies to

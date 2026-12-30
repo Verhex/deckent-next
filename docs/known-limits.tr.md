@@ -302,7 +302,9 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   bakmadan okumadan yazmaya geçer ve Deckent bunu göremez. Sürdürülen konuşmada da dosya yeniden okunur. Eski iletiler özetlendiğinde dosya yeniden okunur. `edit_file` eski metnin
   güncel dosyada tam olarak bir kez geçmesini ister ve geri kalan her şeyi korur; bu yüzden başka yeri değişmiş dosyada da çalışır.
   Eski metin bulunamazsa araç dosyayı değiştirmez. Yeniden okunacak satır numaralarını verir ya da `read_file` ile arama önerir.
-  İpucunda dosya içeriği yer almaz. İşçi teslimi yalnız dosyalar hâlâ planının başladığı içerikteyken yazılır. İki sınır kalır: son denetim ile yazma tek adım değildir, o çok kısa anda başka bir programın yazdığı kaybolabilir;
+  İpucunda dosya içeriği yer almaz. `read_file`, CRLF ve CR satır sonlarını LF olarak gösterir. Birden çok satırı değiştirirken
+  ipucundaki satır sonunu kullanın ya da satırları tek tek düzenleyin. `edit_file` satır sonlarını kendiliğinden dönüştürmez.
+  İşçi teslimi yalnız dosyalar hâlâ planının başladığı içerikteyken yazılır. İki sınır kalır: son denetim ile yazma tek adım değildir, o çok kısa anda başka bir programın yazdığı kaybolabilir;
   ayrıca hiçbir şey dosyayı ayırmaz, sohbet düzenlemesi süren bir işçinin teslimini çakıştırabilir. Bu, düzenleme araçları için geçerlidir;
   kabuk komutu (örneğin `cat > dosya`) her program gibi yazar ve sohbetin okuduğu içerikle karşılaştırılmaz. *Önceki davranış için:* `terminal.directWork` ayarını `false` yapın (`/config`; yalnız bir kişi
   değiştirebilir). Sohbet o zaman düzenleme, kabuk ve MCP aracı sunmaz, MCP sunucusu başlatmaz; değişiklik isteği plan kartına dönüşür,
