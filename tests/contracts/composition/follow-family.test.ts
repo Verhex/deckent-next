@@ -11,6 +11,8 @@ import { connectConfiguredModel } from '#composition/core/model-connect/index.js
 import * as activation from '#composition/core/model-activation/index.js';
 import { globalStateRoot, loadConfig } from '#platform/index.js';
 import { me, runtime } from '../support/chat-turn-harness.js';
+import { fakeAccount, limits } from '../../fixtures/native-headless/account.js';
+import { testIsolation } from '../../fixtures/native-headless/connection.js';
 import { personMarkersUnset } from '../support/person-env.js';
 
 const scopeId = 'scope', channelId = 'claude-cli-subscription', older = 'claude-sonnet-5-5', newer = 'claude-sonnet-5-6';
@@ -66,7 +68,7 @@ async function fixture(channel = channelId, previous = older, next = newer, outs
   const panel = async (locale: 'en' | 'tr') => (await modelPanelSource(f.project, scopeId, {
     inspectDeclaredModels, inspectModelCatalog: activation.inspectConfiguredModelCatalog,
   }, { ...options, force: true }, locale).inspect()).notes;
-  return { ...f, options, panel, run, notice, version, controller, config, state, receipts };
+  return { ...f, executable, configDir, options, panel, run, notice, version, controller, config, state, receipts };
 }
 
 it.skipIf(process.platform !== 'linux')('follows once in v43, leaves chat alone and respects a later shutdown', async () => {
@@ -193,3 +195,28 @@ it.skipIf(process.platform !== 'linux')('never follows a login outside the insta
   expect(f.receipts()).toHaveLength(0);
   expect(await f.state()).toMatchObject({ activation: null, familyFollow: 'connection' });
 });
+
+it.skipIf((await testIsolation()).status !== 'available')('queries the connected account only for an eligible service candidate', async () => {
+  const f = await fixture('codex-cli-subscription', 'gpt-6.2-astra', 'gpt-6.3-astra');
+  const reader = vi.spyOn(adapters, 'readHeadlessCredits');
+  const scan = () => activation.startFamilyFollow(f.project, [scopeId], f.options, 0, f.controller.signal, f.notice);
+  await fakeAccount(f.executable, f.configDir, { ...limits(), rateLimitsByLimitId: { other: limits(null).rateLimits } });
+  await scan();
+  await f.config();
+  await f.panel('en');
+  f.version.mockResolvedValue(null);
+  await scan();
+  expect(reader).not.toHaveBeenCalled();
+  f.version.mockResolvedValue('9.1.0');
+  await scan();
+  expect(reader).toHaveBeenCalledOnce();
+  expect(await f.state()).toMatchObject({ activation: null, familyFollow: 'credits' });
+  expect(f.receipts()).toHaveLength(0);
+  await fakeAccount(f.executable, f.configDir, limits());
+  await scan();
+  await scan();
+  expect(await f.state()).toMatchObject({ activation: { state: 'active' }, familyFollow: 'opened' });
+  expect(reader).toHaveBeenCalledTimes(2);
+  expect(f.receipts()).toHaveLength(1);
+  expect(f.notice).toHaveBeenCalledOnce();
+}, 15000);

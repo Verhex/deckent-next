@@ -2141,6 +2141,7 @@
         "src/domain/core/principal",
         "src/domain/core/run",
         "src/adapters/core/sqlite-model-invocation",
+        "src/adapters/core/native-cli-account",
         "src/adapters/core/native-cli-headless",
         "src/adapters/core/native-cli-registry",
         "src/capabilities/core/native-agent-execution",
@@ -5149,6 +5150,16 @@
         "src/adapters/core/sqlite-ledger"
       ],
       "plan": "EXECUTION"
+    },
+    "src/adapters/core/native-cli-account": {
+      "dependencies": [
+        "src/adapters/core/native-cli-registry",
+        "src/capabilities/core/native-agent-execution",
+        "src/adapters/core/native-cli-headless",
+        "src/adapters/core/process-runner",
+        "src/platform/core/utils"
+      ],
+      "plan": "PROVIDERS"
     },
     "src/adapters/core/native-cli-headless": {
       "dependencies": [

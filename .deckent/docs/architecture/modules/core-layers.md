@@ -80,8 +80,16 @@ No client action, witness exemption on manual commands or implicit policy grant 
 The application compares registered generations against the highest active sibling in that scope and subscription channel.
 Both rows need a current lifecycle, worker role, matching source-bound profiles with AI consent and the same login
 capacity key and executable. Both login and run state must be inside the installation.
-A sealed CLI measurement must meet the new minimum. The credit port requires verified
-absence of credits and unlimited use. The local Codex reader is unconnected, so its candidates wait.
+A sealed CLI measurement must meet the new minimum. Only after these checks does the service query a Codex
+candidate. Catalog and panel reads never start the service probe. The connected absolute executable is resolved
+and pinned under the existing headless isolation rules. The login lock covers the isolated process, which runs
+in a fresh private directory. The experimental stdio sequence is `initialize`, `initialized`, `account/rateLimits/read`.
+The 0.179.0 schema requires `rateLimits` and permits a null or absent `rateLimitsByLimitId`. The main snapshot
+and every supplied bucket must each report `hasCredits: false` and `unlimited: false`. Unknown credit shapes,
+mismatched responses, cancellation, errors, a 10 second timeout or output over 256 KiB across both streams
+leave the candidate waiting. The runner ends the process group and retains neither stream. Only two flags
+reach the application. No model turn starts. Quota consumption is unmeasured and the check cannot establish
+the balance at a later dispatch.
 The sealed audit decision precedes the v43 command. Under the writer lock, the catalog store rechecks the channel,
 source and target revisions, retirement and any explicit chat shutdown. Only an absent worker row can advance.
 The v43 receipt records the activation, workload and policy grant. Only a new write emits the service notice.

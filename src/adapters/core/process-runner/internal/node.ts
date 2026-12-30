@@ -6,9 +6,12 @@ import type { ProcessMeasurement } from './process-measurement.js';
 const REALM_TRAP = 'trap "" INT; ';
 const REALM_EXEC = 'exec "$0" "$@"';
 const JOIN_GROUP = 'if printf "%s\\n" "$$" 2>/dev/null >&4; then printf 1 >&5; fi; exec 4>&- 5>&-; ';
+type LineAction = 'stop' | 'reply' | void;
 /** A v2 stdout line consumer: complete lines in order (UTF-8, without the newline); `stop` ends the process group at once (reason `stopped`).
  * `ended` runs once when stdout has ended (in the sandbox: the tree exited) and its last (partial) line was consumed; unsandboxed, that can be while the process itself still runs. */
-export type ProcessLineConsumer = ((line: string, signal?: AbortSignal) => 'stop' | void | Promise<'stop' | void>) & { readonly ended?: () => void;
+export type ProcessLineConsumer = ((line: string, signal?: AbortSignal) => LineAction | Promise<LineAction>) & { readonly ended?: () => void;
+  /** Private two-step exchange: send this fixed continuation once on 'reply'. Both streams share outputBytes and leave no payload in evidence. */
+  readonly privateReply?: string;
   /** Filter private diagnostics synchronously before any retention or output accounting. */
   readonly filterStderr?: (chunk: Buffer, keep: (bytes: Buffer) => void) => void;
   /** 246a: the spawned process (the group leader: the realm's launcher) right after spawn; the worker's incarnation is recorded from it. */
@@ -24,6 +27,9 @@ async function runNodeProcessInner(input: ProcessCommand, signal?: AbortSignal, 
   const command = parsed.data, v2 = command.schemaVersion === 2 ? command : null, start = performance.now();
   if (onLine && !v2?.maxLineBytes) throw new ProcessRunnerError('PROCESS_RUNNER_INVALID');
   const errLimit = v2?.stderrBytes ?? command.outputBytes, stdin = v2?.stdinBase64 === undefined ? null : Buffer.from(v2.stdinBase64, 'base64');
+  const reply = onLine?.privateReply;
+  if (reply !== undefined && (!stdin || Buffer.byteLength(reply) > command.outputBytes || onLine?.filterStderr))
+    throw new ProcessRunnerError('PROCESS_RUNNER_INVALID');
   const evidence = (values: Partial<ProcessEvidence>): ProcessEvidence => Object.freeze({ schemaVersion: 1, requestId: command.requestId,
     started: false, reason: 'start-failed', exitCode: null, signal: null, stdoutBase64: '', stderrBase64: '',
     stdoutTruncated: false, stderrTruncated: false, ...values, durationMs: performance.now() - start });
@@ -50,7 +56,7 @@ async function runNodeProcessInner(input: ProcessCommand, signal?: AbortSignal, 
     if (child.pid !== undefined) { try { onLine?.spawned?.(child.pid); } catch { /* reporting never stops the process */ } }
     const out = child.stdout!, err = child.stderr!;
     const stdout: Buffer[] = []; const stderr: Buffer[] = []; let outBytes = 0; let errBytes = 0; let pending = Buffer.alloc(0);
-    let started = false, closed = false; let reason: ProcessEvidence['reason'] | undefined; let stdoutTruncated = false; let stderrTruncated = false;
+    let started = false, closed = false, replied = false; let reason: ProcessEvidence['reason'] | undefined; let stdoutTruncated = false; let stderrTruncated = false;
     let grace: NodeJS.Timeout | undefined, lines = Promise.resolve();
     let interruptLine: (() => void) | undefined;
     const consumer = new AbortController();
@@ -69,7 +75,14 @@ async function runNodeProcessInner(input: ProcessCommand, signal?: AbortSignal, 
     const line = async (bytes: Buffer) => {
       if (reason !== undefined) return;
       const interruption = new Promise<void>(resolve => { interruptLine = resolve; });
-      try { if (await Promise.race([onLine?.(bytes.toString('utf8'), consumer.signal), interruption]) === 'stop') stop('stopped'); }
+      try {
+        const text = reply === undefined ? bytes.toString('utf8') : new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+        const action = await Promise.race([onLine?.(text, consumer.signal), interruption]);
+        if (action === 'reply' && reply !== undefined && !replied && child.stdin && !closed && !reason) {
+          replied = true;
+          child.stdin.write(reply);
+        } else if (action === 'stop' || action === 'reply') stop('stopped');
+      }
       catch { stop('stopped'); }
       finally { interruptLine = undefined; }
     };
@@ -77,9 +90,16 @@ async function runNodeProcessInner(input: ProcessCommand, signal?: AbortSignal, 
     signal?.addEventListener('abort', abort, { once: true }); if (signal?.aborted) abort();
     child.on('spawn', () => { started = true; });
     child.on('error', () => { reason ??= 'start-failed'; });
-    if (stdin && child.stdin) { child.stdin.on('error', () => { /* A child that exits without reading its input is judged by exit evidence. */ }); child.stdin.end(stdin); }
+    if (stdin && child.stdin) {
+      child.stdin.on('error', () => { if (reply !== undefined) stop('stopped'); });
+      if (reply === undefined) child.stdin.end(stdin);
+      else child.stdin.write(stdin);
+    }
     out.on('data', (chunk: Buffer) => {
-      const kept = chunk.subarray(0, Math.max(0, command.outputBytes - outBytes)); stdout.push(kept); outBytes += kept.length;
+      if (reply !== undefined && outBytes + errBytes + chunk.length > command.outputBytes) return stop('stopped');
+      const kept = chunk.subarray(0, Math.max(0, command.outputBytes - outBytes));
+      if (reply === undefined) stdout.push(kept);
+      outBytes += kept.length;
       if (onLine) {
         // Await each consumer before accepting the next line; total queued bytes remain output-bounded.
         lines = lines.then(async () => {
@@ -95,9 +115,22 @@ async function runNodeProcessInner(input: ProcessCommand, signal?: AbortSignal, 
       if (kept.length !== chunk.length) { stdoutTruncated = true; stop('output-limit'); }
     });
     let outputEnded = false;
-    const ended = async () => { if (onLine && pending.length > 0) { const last = pending; pending = Buffer.alloc(0); await line(last); } if (!outputEnded) { outputEnded = true; onLine?.ended?.(); } };
+    const ended = async () => {
+      if (outputEnded) return;
+      outputEnded = true;
+      if (reply !== undefined) {
+        // A private reply must be newline framed. EOF without a decision cannot complete the exchange.
+        if (started && !closed && !reason) stop('stopped');
+      } else if (onLine && pending.length > 0) await line(pending);
+      onLine?.ended?.();
+    };
     out.on('end', () => { if (onLine) lines = lines.then(ended); });
     const keepError = (chunk: Buffer) => {
+      if (reply !== undefined) {
+        errBytes += chunk.length;
+        if (outBytes + errBytes > command.outputBytes) stop('stopped');
+        return;
+      }
       const kept = chunk.subarray(0, Math.max(0, errLimit - errBytes)); stderr.push(kept); errBytes += kept.length;
       if (kept.length !== chunk.length) { stderrTruncated = true; stop('output-limit'); }
     };

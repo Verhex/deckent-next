@@ -7,9 +7,10 @@ import { assessFamilyWorker, composeModelRolePolicy, configuredInvocationProfile
   ModelCatalogApplication, familyPermission, familyOwner, familyConsent, modelInvocationProfileDigest, verifiedPrincipal, verifyCatalogActivationChange,
   workerRoleKeys, type FamilyConnection, type FamilyCreditReader, type FamilyFollowStatus, type ModelCatalogChannelView } from '#engine/index.js';
 import { invocationCapacityResource, isNativeCliHeadlessAdapter, nativeCliAgent, nativeCliHeadlessDefinitionSchema,
-  openSqliteLedgerReadOnly, openSqliteModelCatalogReader, openSqliteModelCatalogStore, PROVIDER_CONNECT_KINDS, readHeadlessSealedVersion } from '#adapters/index.js';
+  openSqliteLedgerReadOnly, openSqliteModelCatalogReader, openSqliteModelCatalogStore, PROVIDER_CONNECT_KINDS, readHeadlessCredits, readHeadlessSealedVersion } from '#adapters/index.js';
 import { execJsonTransportKind } from '#capabilities/index.js';
 import { inspectNativeStateCustody, loadConfig, withBackgroundWrites, type ConfigLoadOptions } from '#platform/index.js';
+import { configuredBubblewrap } from '#composition/core/model-invocation/index.js';
 import { inspectConfiguredModelUse } from '#composition/core/model-use/index.js';
 import { loadConfiguredScopeContext, withScopeAudit } from '#composition/core/scoped-request/index.js';
 import { configuredDeclarations } from './admit.js';
@@ -91,7 +92,15 @@ export async function familyStatuses(context: Context, scopeId: string, options:
 
 async function follow(context: Context, options: ConfigLoadOptions, scopeId: string, channel: Channel,
   pair: ReturnType<typeof familyCandidates>[number], signal: AbortSignal, notice?: Notice, credits?: FamilyCreditReader) {
-  const plan = await assess(context, options, scopeId, channel, pair, signal, credits);
+  // Only the service supplies a live reader. Resolve the exact profile already checked by connection in this snapshot.
+  const read: FamilyCreditReader = credits ?? (async (login, cancel) => {
+    const profile = configuredInvocationProfiles(context.config).find(row => row.scopeId === login.scopeId
+      && isDeepStrictEqual(row.reference, login.reference));
+    if (!profile || profile.schemaVersion !== 2 || !isNativeCliHeadlessAdapter(profile.adapter)) return null;
+    return readHeadlessCredits(nativeCliHeadlessDefinitionSchema.parse(profile.adapter.definition), profile.protocol.family,
+      configuredBubblewrap(options), cancel);
+  });
+  const plan = await assess(context, options, scopeId, channel, pair, signal, read);
   if (!('command' in plan) || signal.aborted) return;
   const { command, guard } = plan, { channelId, modelId, commandId } = command;
   const { principal, resource, verdict } = permission(context, scopeId, channelId, modelId);
