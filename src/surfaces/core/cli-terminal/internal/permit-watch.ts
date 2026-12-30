@@ -1,8 +1,7 @@
-import { isCodedError, t, type Locale } from '#platform/index.js';
+import { isCodedError, shortId, t, type Locale } from '#platform/index.js';
 import WATCH from './permit-watch.json' with { type: 'json' };
 import type { DeliveryTarget, TerminalDeliveryPort } from '#surfaces/core/delivery-port/index.js';
 import type { QueueQuery, QueueReadClient, TargetBatchExecution, WaitingDelivery } from '#engine/index.js';
-import { permitHeldText } from '#surfaces/core/effect-confirmation/index.js';
 
 export type PermitDeliveryPort = (query: QueueQuery) => Promise<TargetBatchExecution>;
 /** What the open terminal learns from the watch: a line to say (with the part it is about), or a finished beat (null). `waits`: the part's ticket that stands for the person's answer; said on every beat, the listener keeps it to once; null: a ready part that has no ticket. */
@@ -74,9 +73,9 @@ export function waitingDeliveriesNotice(ports: Readonly<{ /** This installation 
 export function permitTerminal(context: Readonly<{ permitDeliveryQueue?: PermitDeliveryPort; unseenOrders?(scopeId: string, keys: readonly string[]): Promise<readonly string[]>; waitingDeliveries?: (scopeId: string) => Promise<readonly WaitingDelivery[]>; deliveryQueue?: Pick<QueueReadClient, 'listTargetQueue'> }>, port: TerminalDeliveryPort | undefined,
   input: Readonly<{ scopeId: string; pageSize: number; armed: boolean; enabled(): Promise<boolean>; queued(): Promise<boolean>; locale: Locale; errorText(error: unknown): string; /** Null: not a person's terminal. */ beatMs: number | null }>) {
   const { locale } = input, { permitDeliveryQueue: deliver, deliveryQueue: queue, waitingDeliveries } = context;
-  const unanswered = ({ scopeId, runId, taskId }: Pick<WaitingDelivery, 'scopeId' | 'runId' | 'taskId'>) => t('terminal.permit.unanswered', { task: taskId, run: runId, scope: scopeId }, locale);
+  const unanswered = ({ runId, taskId }: Pick<WaitingDelivery, 'scopeId' | 'runId' | 'taskId'>) => t('terminal.permit.notice', { title: shortId(taskId), run: shortId(runId) }, locale);
   const watch = deliver && queue ? permitDeliveryWatch({ scopeId: input.scopeId, pageSize: input.pageSize, armed: input.armed, enabled: input.enabled, list: query => queue.listTargetQueue(query), deliver,
-    delivered: row => t('terminal.permit.delivered', { task: row.identity.taskId, target: row.target.id, run: row.identity.runId, scope: row.identity.scopeId }, locale),
+    delivered: row => t('terminal.permit.delivered', { title: shortId(row.identity.taskId), run: shortId(row.identity.runId) }, locale),
     waiting: row => unanswered(row.identity), failed: error => t('terminal.permit.waiting', { error: input.errorText(error) }, locale) }) : null;
   const notice = watch && waitingDeliveries ? waitingDeliveriesNotice({ queued: input.queued, read: () => waitingDeliveries(input.scopeId), many: count => t('terminal.permit.waitingMany', { count }, locale),
     unseen: async keys => context.unseenOrders?.(input.scopeId, keys) ?? keys,
@@ -85,7 +84,7 @@ export function permitTerminal(context: Readonly<{ permitDeliveryQueue?: PermitD
       : part.reason === 'order-failed' ? t('terminal.deliveryOrder.failed', { jobs: part.runId }, locale)
       : part.reason === 'order-timeout' ? t('terminal.deliveryOrder.timeout', { jobs: part.runId }, locale)
       : part.reason === 'order-expired' ? t('terminal.deliveryOrder.expired', { jobs: part.runId }, locale)
-      : part.reason === 'order-held' ? t('terminal.deliveryOrder.blocked', { jobs: part.runId }, locale) : part.commandId !== null ? unanswered(part) : t('terminal.permit.ready', { task: part.taskId, run: part.runId, scope: part.scopeId, why: permitHeldText(part.reason ?? '', locale) }, locale) }, watch.say) : null;
+      : part.reason === 'order-held' ? t('terminal.deliveryOrder.blocked', { jobs: part.runId }, locale) : part.commandId !== null ? unanswered(part) : t('terminal.permit.ready', { title: shortId(part.taskId), run: shortId(part.runId) }, locale) }, watch.say) : null;
   // The delivery beat first: what the permit just delivered no longer waits.
   const beat = watch && input.beatMs !== null ? setInterval(() => { void watch.tick().then(notice); }, input.beatMs).unref() : null;
   return { arm: () => watch?.arm(), stop: () => { if (beat) clearInterval(beat); }, ...(watch ? { subscribe: watch.subscribe } : {}),

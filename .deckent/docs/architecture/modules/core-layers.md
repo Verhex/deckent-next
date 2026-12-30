@@ -139,6 +139,10 @@ AuditFollow and Nervous re-parsing. Since beta.2.1 the audit application writer 
 refusal deckent itself decided (`deckent-decision`) on a local basis at a chat or worker tool call (`canWriteAuditSubject`); CLI- and
 adapter-reported refusals are not written, and nothing is backfilled. Existing subjects retain their schema and canonical bytes.
 Refusals remain best effort and add no seal-before-response or stop behaviour.
+A missing `old_string` is an ordinary planning error outside this refusal summary. The default `deckent-worker-core@9`
+asks for one reread and corrected retry in that case. The [edit tool](agent-tools.md) still requires an exact match,
+including line endings. Its retry hint accounts for the LF display of CRLF and CR in `read_file`.
+Previously pinned worker instructions retain their original text and version.
 Beta.2.3 writes the `installation-rebind` v1 contract readable since beta.2. Under existing file custody, the repair owner supplies
 the locked change to the audit application before publication and reports each source or project outcome separately. The operation
 follows the published lineage head where available. Each company-pinned scope receives its own seal and keyed binding projection.
@@ -197,6 +201,19 @@ the supervisor starts a container only after the daemon reports that network mod
 scope only: unix sockets inside dependency read-only binds are not checked. The native worker bootstrap additionally requires its per-launch capability, delivered as a private read-only file mount (no key in argv, environment, profile or logs), before the one credential read; the supervisor verifies that capability mount with the socket and bootstrap. Long socket paths use the private IPC root hidden by every open shell sandbox, including sockets opened after spawn. A lost Attempt whose record carries no block (written before alpha.56), an unreadable one
 or a wider one is held for a person (`isolation-unproven`), never continued. A worker route to customer systems is new owner-admitted
 scope (a governed worker operation route that stamps the Attempt producer); a non-Docker adapter must record the same block when it lands.
+
+For each contained native worker shell, the bubblewrap adapter intersects the current file masks with the
+workspace deny rules and exact tracked paths. A hard link alone never qualifies. Ordinary calls and calls with
+input mounts use the same preparation. Git runs directly in a separate bubblewrap sandbox with read-only clone
+metadata and a private directory beside the checkout. It marks those paths `assume-unchanged` in a copy of the
+index, preserving sparse checkout entries. The shell sees only the copy mounted read-only at `.git/index`.
+Other repositories use their own indexes. The adapter removes the temporary files after the call. If preparation
+fails, all masks and the original read-only index remain in place.
+
+The clone keeps its original index. Patch capture and `run_check` compare the host tree with the base under
+the existing patch exclusions. Credential paths such as `.npmrc` stay excluded. The worker tree gate scans
+the actual files independently, and delivery applies the retained changes to its own base.
+
 A circuit breaker counted from sealed decisions survives a restart, and a case already
 decided in shadow is not asked again after the switch to live. Every escalation and Nervous hold code is shown in words (EN/TR) on
 `run inspect`, `/runs`, the monitor and the hold card; `deckent doctor` names both modes and the grant state.
@@ -340,6 +357,21 @@ renumbers at landing if needed). Every step is additive; no earlier row is read 
 An older build refuses a newer ledger, so going back to alpha.54 means restoring the backup taken before the switch; the switch and
 rollback notes are in [known limits](../../../../docs/known-limits.md#core-layers).
 
+
+### Reading delivery responsibility in the terminal
+
+The terminal uses the authorized Run view. It shows a pending delivery as queued only when the view is complete and
+the newest ticket for every pending part matches its current Attempt and says the service owns the next step.
+This read grants no permit. After the final yes, progress and results leave input in the composer.
+The terminal follows one part at a time by scope, Run and Task. A complete Run queue view identifies a successor
+in submission order. A conflict retry follows the service's enqueued Run and command IDs, one hop per poll.
+The terminal checks the same scope, task and target, rejects cycles and stops at 32 hops per chain
+(`terminal-delivery/internal/window.json`). The new job gets its own card and consent. A refused, failed or
+exhausted retry ends polling. After a lost execution response the terminal reads the ticket without resending.
+Reconciliation continues in the background.
+A human decision appears once and returns the part to the strip even when the permit watch is off.
+Returned batch outcomes precede the current part status. Only a confirmed delivery gets a success line.
+Job numbers expand on collisions among observed jobs. Reads and decisions still use the full scoped identity.
 
 ### Subscription source binding (alpha.63 K18 author candidate)
 

@@ -19,13 +19,13 @@ describe.skipIf(process.platform !== 'linux' || !process.env['DECKENT_TEST_DOCKE
     await open.shows(WAITS); const fresh = await f.terminal(BEAT); await fresh.shows(WAITS); await sleep(BEAT * 6); expect(fresh.output().split(WAITS)).toHaveLength(2);
     await fresh.type('/deliver\r'); await fresh.shows(LIST); await fresh.type('\r'); await fresh.shows('Awaiting human confirmation'); await fresh.type('n'); await fresh.shows('It left the delivery queue');
     const after = await f.terminal(BEAT); await f.arrive('later.txt'); await sleep(BEAT * 5); expect(after.output()).not.toContain('waits for your answer'); expect(await f.files()).not.toContain('package.json');
-    expect([open, fresh, after].map(tty => tty.output()).join('').replace(/[│┃\s]+/gu, '')).toContain('permitwithdraw--scopes--runr1');
+    expect([open, fresh, after].map(tty => tty.output()).join('').replace(/[│┃\s]+/gu, '')).not.toContain('permitwithdraw--scopes--runr1');
   });
   it('a yes that came too late moves nothing and says how to go on; closing it is no answer, and the current card delivers', async () => {
     const f = await job(['package.json']); await f.start(); await f.ready('t'); const tty = await f.terminal(BEAT); await tty.type('/do ship it\r'); await tty.shows('it touches a place that always asks', 90_000); await tty.shows('Awaiting human confirmation');
     await tty.type(CTRL_O); await tty.shows('WINDOW-FOCUS'); await tty.type('y'); await tty.shows('y write this'); const moved = await git(f.target, 'commit-tree', `${f.base}^{tree}`, '-p', f.base, '-m', 'moved'); await git(f.target, 'update-ref', TARGET, moved, f.base);
     await tty.type('y'); await tty.shows('Adopt the verified'); await tty.type('y'); await tty.shows('This yes does not count'); expect(await f.head()).toBe(moved);
-    await tty.type('\u001b'); await f.standing('t'); await tty.shows(WAITS); expect((await f.audit('work-permit-refused')).map(row => (row as { cause: string }).cause)).toEqual(['asked']);
+    await tty.type('\u001b'); await f.standing('t'); await tty.shows('Ship the part (job r1) waits for your answer'); expect((await f.audit('work-permit-refused')).map(row => (row as { cause: string }).cause)).toEqual(['asked']);
     await tty.type('/deliver\r'); await tty.shows(CARD); await tty.shows('Awaiting human confirmation'); await tty.type('y'); await tty.shows('y write this'); await tty.type('y'); await tty.shows('Adopt the verified'); await tty.type('y');
     await until(f.files, rows => rows.includes('package.json'), 'the part arrives', f.notes);
   });
