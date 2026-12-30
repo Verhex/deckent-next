@@ -31,7 +31,7 @@ export interface WorkPermitPorts {
   tickets(scopeId: string, runId: string): readonly TargetQueueRecord[];
   /** The delivery summary under the grantor's own read authority (never the shadow's system read), with every path the patch changes on its candidate's base, the size of that
    * changed text, and whether what it was built on is really there. */
-  summarize(record: TargetQueueRecord): Promise<Readonly<{ summary: DeliverySummary; changedPaths: readonly string[]; changedBytes: number; startsProven: boolean }> | null>;
+  summarize(record: TargetQueueRecord): Promise<Readonly<{ summary: DeliverySummary; changedPaths: readonly string[]; changedBytes: number; startsProven: boolean; merge?: { readonly verificationConfigured: boolean } }> | null>;
 }
 type Ahead = Readonly<{ scopeId: string; runId: string; taskId: string }>;
 type PartAnswer = Readonly<{ state: 'asked'; reason: WorkPermitHoldReason | null; commandId: string | null; after?: Ahead; carries?: CarriedRefusals }> | Readonly<{ state: 'delivering' | 'delivered'; after?: Ahead }> | Readonly<{ state: 'declined'; dropped: boolean }>;
@@ -304,6 +304,7 @@ export class WorkPermitApplication {
     const { alwaysAskPaths } = await this.ports.conditions(), risk = permitRiskData(permit.workClasses, alwaysAskPaths);
     const read = await this.ports.summarize(record);
     if (!read) return 'unreadable';
+    if (read.merge && !read.merge.verificationConfigured) return 'rule';
     const { summary, changedBytes, changedPaths, startsProven } = read;
     if (!startsProven) return 'predecessor'; // delivered once, but the branch does not hold it now
     if (sensitivePaths(changedPaths, alwaysAskPaths).length) return 'sensitive';

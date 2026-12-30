@@ -45,9 +45,9 @@ async function ticketText(view: TargetQueueView, locale: 'en' | 'tr') {
  * outcome). The reconciler keeps the step; while r4's exit is pending or unknown the reason states only the fact, and a settled Run keeps the
  * ordinary sentence. Status line, list and ticket text, in both languages. */
 async function verifyUnsettledReread(call: (operation: string, input: unknown) => Promise<unknown>, exits: Map<string, 'pending' | 'unknown'>) {
-  const fact = { en: 'The delivery base changed. No merge is attempted.', tr: 'Teslim tabanı değişti. Merge denenmez.' };
-  const ordinary = { en: 'The delivery base changed. Check the patch on the current base and prepare a new candidate; if its paths changed, produce a new patch. No merge is attempted.',
-    tr: 'Teslim tabanı değişti. Yamayı güncel tabanda kontrol edip yeni bir aday hazırlayın; dokunduğu yollar değiştiyse yeni bir yama üretin. Merge denenmez.' };
+  const fact = { en: 'The delivery base changed. Deckent does not merge your branch.', tr: 'Teslim tabanı değişti. Deckent dalınızı başka bir dalla birleştirmez.' };
+  const ordinary = { en: 'The delivery base changed. Check the patch on the current base and prepare a new candidate. If the changes conflict, produce a new patch. Deckent does not merge your branch.',
+    tr: 'Teslim tabanı değişti. Yamayı güncel tabanda kontrol edip yeni bir aday hazırlayın. Değişiklikler çakışırsa yeni bir yama üretin. Deckent dalınızı başka bir dalla birleştirmez.' };
   const prepare = { en: /new candidate|new patch/iu, tr: /yeni (bir )?aday|yeni (bir )?yama/iu }, step = { en: /Do not rerun|deckent run inspect/u, tr: /Yeniden çalıştırmayın|deckent run inspect/u };
   exits.delete('r3'); // q3's own held line stays out of the list
   for (const exit of ['pending', 'unknown', undefined] as const) {
@@ -261,7 +261,7 @@ describe.skipIf(process.platform !== 'linux')('queue generation fence: no target
       // (q3's publication is first proven not applied, which parks it and frees the target). K09 R13: q4's own observation stays inconclusive.
       f.reconciliation.result = 'not-applied'; await c.advance(); f.reconciliation.result = 'unknown'; f.candidates.set('q4', await f.commit(f.candidates.get('q2')!, 'candidate-4')); f.adoptRefusals.set('q4', 'PATCH_BASE_ADVANCED'); f.exits.set('r4', 'pending');
       expect(await c.enqueue('q4', 4)).toMatchObject({ state: 'queued' }); await c.advance();
-      const moved = await c.confirm('q4') as TargetBatchExecution, fact = { en: 'The delivery base changed. No merge is attempted.', tr: 'Teslim tabanı değişti. Merge denenmez.' };
+      const moved = await c.confirm('q4') as TargetBatchExecution, fact = { en: 'The delivery base changed. Deckent does not merge your branch.', tr: 'Teslim tabanı değişti. Deckent dalınızı başka bir dalla birleştirmez.' };
       expect.soft(moved.items).toEqual([expect.objectContaining({ commandId: 'q4', reason: 'PATCH_BASE_ADVANCED', exitReconciliation: 'pending', identity: { scopeId: SCOPE, runId: 'r4' } })]);
       for (const [locale, prepare] of [['en', /new candidate|new patch/iu], ['tr', /yeni (bir )?aday|yeni (bir )?yama/iu]] as const) {
         expect.soft(renderQueueExecution(moved, locale)).toContain(fact[locale]); expect.soft(renderQueueExecution(moved, locale)).not.toMatch(prepare); }

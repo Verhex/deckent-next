@@ -1220,8 +1220,8 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
 - **Checkout edilmiş bir dala dala alma yapılamaz.** Dala alma yalnız hiçbir çalışma ağacının kullanmadığı bir dalı ilerletir;
   üzerinde çalıştığınız dal (çoğu zaman `main`) reddedilir. *Yol:* ayrı bir dal açın (`git branch deckent/first-job HEAD`),
   onu `execution.adoption.targets` içine yazın ve birleştirmeyi kendiniz yapın.
-- **Aynı dala bayat hazırlanmış doğrudan teslim reddedilir,** dal hâlâ teslim tabanında değilse (`ADOPTION_BASE_CHANGED`). deckent sizin için
-  rebase ya da merge yapmaz. *Yol:* güncel tabanda yeniden teslim edin.
+- **Aynı dala bayat hazırlanmış doğrudan teslim reddedilir,** dal hâlâ teslim tabanında değilse (`ADOPTION_BASE_CHANGED`). Deckent dalınızı
+  yeniden tabanlamaz veya başka bir dalla birleştirmez. *Yol:* güncel tabanda yeniden teslim edin.
 - **Bayat bir checkout'ta üretilen yama uygulanmayabilir.** Teslim kontrolü, bir şey yazılmadan önce durdurur.
   *Yol:* isteği güncel kaynakla yeniden çalıştırın.
 - **alpha.64’ten alpha.63.3’e geri dönüş yoktur (owner 2026-11-09; son alpha).** alpha.64 onay kökeni, teslim modu,
@@ -2435,11 +2435,20 @@ bileşenlerle denendi (abonelik Brain'i ayrıca lead'in gerçek yalıtılmış �
   Tek bir çalışma içinde beyan edilen kapsam yolları ya da iş kayıtları kesişen görevler artık art arda çalışır (kart sırayı gösterir);
   farklı çalışmaların görevleri ve dallı bir çalışmanın görevleri başlamadan önce hâlâ yalnız teslimde karşılaşır. Beyan edilen kayıt
   `resources` alanı işi sıralar ama işçide henüz zorlanmaz.
-- **Tabanı ilerlemiş bir teslim bir kez, yalnız teslim niyetinizle yeniden denenir.** `deliveryIntent: "service-reattempt"` ile
+- **Aynı metin dosyasındaki ayrı değişiklikler birlikte teslim edilebilir.** Örneğin iki iş farklı bölümlere madde eklerse
+  teslim kuyruğu bunları özel bir Git adayında birleştirir. İkinci işin eklediği ve sildiği satırların kabul edilen yamayla
+  aynı kaldığını kontrol eder ve birleşmiş adayı denetler. Denetim başarısız olursa teslim durur.
+  `execution.adoption.verification` ayarlanmamışsa izniniz olsa bile birleşmiş aday için size sorulur. Boyut, kapsam ve
+  her zaman sorulan yolların kuralları geçerlidir. Çalışma ağacınız değişmez.
+  Git bitişik satırları çakışma sayabilir. Çakışmalar, ikili dosyalar, silme, yeniden adlandırma, kip veya tür değişiklikleri,
+  filtreler ve özel birleştirme sürücüleri bu yolun dışında kalır. Git sürümünüz `check-attr --source` ve
+  `merge-file --object-id` seçeneklerini desteklemelidir. Eski sürüme dönmeden önce birleşmiş adayları teslim edin veya
+  biletlerini iptal edin. Eski sürüm bu adayları yeniden hazırlayamaz.
+- **Çakışma sürerse yalnız teslim niyetinizle bir kez yeniden denenebilir.** `deliveryIntent: "service-reattempt"` ile
   kuyruğa alırsanız servis o görevi güncel tabanda yeni bir çalışma olarak bir kez yeniden çalıştırır. Zincirli görev, öncülü
   benimsendikten sonra yeniden çalışır. Yeniden çalışan görev aynı iki teslim kartını alır. Niyet yoksa ya da sınır aşıldıysa
-  (`targetQueue.reattempts`, varsayılan 1) yeni denemeyi siz oluşturursunuz. İş birleştirilmez, yeniden çalıştırılır; bu ikinci
-  bir işçi çalışması demektir. Etkisi kanıtlanmamış ya da çözülmemiş görevler hiç yeniden çalıştırılmaz. `/deliver` penceresi
+  (`targetQueue.reattempts`, varsayılan 1) yeni denemeyi siz oluşturursunuz. Yeniden denemede işçi ikinci
+  kez çalışır. Etkisi kanıtlanmamış ya da çözülmemiş görevler hiç yeniden çalıştırılmaz. `/deliver` penceresi
   niyeti her zaman gönderir ve bunu bir satırla söyler; `y` ile güncel tabanda hazırlamayı sunan reddedilmiş önizleme ekranında da.
   `targetQueue.reattempts` 0 ise niyet gönderilmez, satır gösterilmez. Bu ayar satırla tuşunuz arasında değişirse istek o anki ayara uyar.
 - **Bir dosyayı çalışmanın ilk tabanındaki hâline aynen döndüren zincirli görev, değişikliği geri almaz.** Yaması o dosyayı içermez; öncülü teslim

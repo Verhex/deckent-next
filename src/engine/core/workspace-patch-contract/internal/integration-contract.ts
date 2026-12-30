@@ -9,8 +9,8 @@ export type IntegrationCommand = z.infer<typeof integrationCommandSchema>;
  * worker started. `left` null = one of those patches cannot be read, so nothing proves that they are on a branch. */
 export interface PatchStarts { readonly written: ReadonlyMap<string, readonly (PatchFile | null)[]>; readonly left: ReadonlyMap<string, PatchFile | null> | null }
 /** A patch as it applies on one base commit: what a card shows, a permit measures and the delivery writes. `startsProven`: its starts are really on that commit. */
-export interface EffectivePatch { readonly patch: WorkspacePatch; readonly startsProven: boolean }
-export interface IntegrationObservation { readonly digest: string; readonly source: string; readonly head: string; /** Only for a patch with starts: as it applies on `head`. */ readonly effective?: EffectivePatch }
+export interface EffectivePatch { readonly patch: WorkspacePatch; readonly startsProven: boolean; readonly merged?: true }
+export interface IntegrationObservation { readonly digest: string; readonly source: string; readonly head: string; /** For a patch with starts, account for those already on `head`. */ readonly effective?: EffectivePatch }
 const manifestFields = { kind: z.literal('integration-candidate'),
   command: integrationCommandSchema, patch: artifactReceiptSchema, observation: z.string().regex(/^[a-f0-9]{64}$/),
   workspace: persistedString(z.string().min(1)), snapshotDigest: z.string().regex(/^[a-f0-9]{64}$/),

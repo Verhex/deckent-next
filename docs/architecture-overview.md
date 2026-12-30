@@ -80,9 +80,13 @@ that is not work that ran successfully. `deckent do` (`/do` in the terminal) ask
 grants no authority itself. In a plain chat the model makes small changes itself (file edits, commands, connected MCP
 tools), inside the permission mode and policy; large or parallel work becomes the same plan card in the same chat turn
 (`propose_work`). With `terminal.directWork: false` and a configured worker registry every change goes to that card.
-Adding an MCP server and changing a setting stay proposals, each on its own card. Delivery to a registered Git integration target goes through that target's queue:
-publish and adopt each show their frozen batch and need a separate confirmation, and rollback is its own
-confirmed operation.
+Adding an MCP server and changing a setting stay proposals, each on its own card.
+
+Delivery to a registered Git target goes through its queue. If two jobs change separate lines of one regular text file,
+the queue can combine them in a private Git object store. It checks that every added and removed line matches the
+accepted patch and verifies the combined commit before publication. A job permit is checked against the actual change
+on the new base. Without a configured system check, a merged candidate needs a person's decision. Outside the permit,
+publication and adoption each require confirmation of the frozen batch. Rollback requires separate confirmation.
 
 **Restart after worker approval expiry (beta.2.3).** File and closed sandbox writes confined
 to the source attempt’s workspace do not block a restart. The new attempt starts in its own workspace from the Run base. Partial edits from the previous attempt do not carry over.

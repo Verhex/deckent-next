@@ -1224,7 +1224,7 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   working on (often `main`) is refused. *Workaround:* create a separate branch (`git branch deckent/first-job HEAD`),
   list it in `execution.adoption.targets`, and merge it yourself.
 - **A stale prepared direct delivery to the same branch is refused** unless the branch is still at the delivery base
-  (`ADOPTION_BASE_CHANGED`). deckent never rebases or merges for you. *Workaround:* deliver again on the current base.
+  (`ADOPTION_BASE_CHANGED`). Deckent never rebases or merges your branch. *Workaround:* deliver again on the current base.
 - **A patch made on a stale checkout can fail to apply.** The delivery check stops it before anything is written.
   *Workaround:* re-run the request on the current source.
 - **No rollback from alpha.64 to alpha.63.3 (owner 2026-11-09; last alpha).** Alpha.64 writes approval origin, delivery mode,
@@ -2448,10 +2448,18 @@ fakes (the subscription Brain also with real isolated calls by the lead), not ye
   Inside one Run, tasks whose declared scope paths or business records overlap now run one after another (the card shows the
   order); tasks of different Runs, and a branch Run's tasks before they start, still meet only at delivery. Declared record
   `resources` order work but are not enforced on the worker yet.
-- **A delivery whose base advanced is re-attempted once, and only under your delivery intent.** Enqueue with
+- **Separate edits in one text file can travel together.** For example, if two jobs add items in different sections, the
+  delivery queue combines them in a private Git candidate. It checks that the second job still adds and removes exactly the
+  accepted lines and runs verification on the combined result. A failed check blocks delivery. Without a configured
+  `execution.adoption.verification`, a merged candidate needs your answer even with a permit. The usual size, scope and
+  always-ask rules still apply. Your checkout stays untouched.
+  Git may reject adjacent edits. Conflicts, binary files, deletions, renames, mode or type changes, filters and custom merge
+  drivers cannot use this path. It requires Git support for `check-attr --source` and `merge-file --object-id`.
+  Finish or cancel pending merged tickets before downgrading. An older version cannot rebuild them.
+- **A remaining conflict can trigger one re-attempt under your delivery intent.** Enqueue with
   `deliveryIntent: "service-reattempt"` and the service re-runs that task once as a new Run on the current base. A chained task
   is re-run after its predecessor is adopted. The re-run task gets the same two delivery cards. Without the intent, or past the
-  bound (`targetQueue.reattempts`, default 1), you create the new attempt yourself. The work is re-run, not merged, so it costs a
+  bound (`targetQueue.reattempts`, default 1), you create the new attempt yourself. A re-attempt costs a
   second worker run. Tasks with unproven or unresolved effects are never re-run. The `/deliver` window always sends the intent and says so in one
   line, also on the refused-preview screen where `y` prepares on the current base; with `targetQueue.reattempts` 0 it sends none
   and shows no line. If that setting changes between the line and your key, the request follows the setting at that moment.
