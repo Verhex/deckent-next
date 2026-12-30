@@ -61,6 +61,7 @@ it.each(['en', 'tr'] as const)('%s a waiting notice shows a short job number and
     await until(() => shown.stdout.frame.includes(locale === 'en' ? 'waits for your answer' : 'yanıtınızı bekliyor'), 'notice');
     expect(shown.stdout.frame).not.toMatch(/0123456789abcdef|deckent task|\/deliver/u);
     expect(shown.stdout.frame).toContain('012345678'); expect(shown.stdout.frame).toContain('01234567f');
+    expect(shown.stdout.frame).toContain(locale === 'en' ? 'awaits your approval' : 'onayınızı bekliyor');
     expect(shown.stdout.frame).toContain('Another invoice'); expect(shown.stdout.frame).toContain('Invoice report');
   } finally { watch.stop(); shown.instance.unmount(); }
 });
@@ -244,13 +245,13 @@ it('a successful queue answer releases the input and leaves one delivery line ev
     expect(shown.stdout.frame.split('Delivered: ORDER-TASK')).toHaveLength(2);
   } finally { release(); shown.instance.unmount(); }
 });
-it.each(['unknown', 'offline', 'reason', 'partial', 'error'])('the last yes never takes the draft back when execution returns %s', async how => {
+it.each(['unknown', 'offline', 'disconnected', 'reason', 'partial', 'error'])('the last yes never takes the draft back when execution returns %s', async how => {
   const settled = { commandId: 'ticket', state: 'settled', published: true };
   const uncertain = how === 'unknown' || how === 'offline';
   const outcome = uncertain ? { settledPrefix: 0, items: [{ ...settled, state: 'unknown' }] }
     : { settledPrefix: 1, items: how === 'partial' ? [settled, { commandId: 'other', state: 'refused', published: false, reason: 'QUEUE_CONFLICT' }] : [{ ...settled, reason: 'QUEUE_RECOVERY_REQUIRED' }] };
-  let release!: () => void, sent: string[] = [], done = false, delivered = !uncertain, offline = how === 'offline';
-  const gate = new Promise<void>(resolve => { release = resolve; }).then(() => { done = true; if (how === 'error') throw ErrorRegistry.createError('QUEUE_CONFLICT'); });
+  let release!: () => void, sent: string[] = [], done = false, delivered = !uncertain, offline = how === 'offline' || how === 'disconnected';
+  const gate = new Promise<void>(resolve => { release = resolve; }).then(() => { done = true; if (how === 'disconnected') throw ErrorRegistry.createError('LOCAL_RUNTIME_UNAVAILABLE'); if (how === 'error') throw ErrorRegistry.createError('QUEUE_CONFLICT'); });
   const shown = await openCard(true, async () => 'none', f => {
     sent = serviceCards(f, undefined, undefined, undefined, gate, outcome);
     const queue = f.port.queue as unknown as { inspect(): Promise<object> }, { inspect } = queue;
@@ -277,6 +278,8 @@ it.each(['unknown', 'offline', 'reason', 'partial', 'error'])('the last yes neve
     if (offline) expect(shown.stdout.frame).not.toContain('Delivered: ORDER-TASK');
     offline = false; delivered = true;
     await until(() => shown.stdout.frame.includes('Delivered: ORDER-TASK'), 'settlement');
+    if (how === 'reason') expect(shown.stdout.frame).not.toContain('Reconcile it before continuing');
+    expect(shown.stdout.frame).not.toContain('ORDER-TASK · awaiting delivery');
     if (how === 'partial') expect(shown.stdout.frame).toContain('other: refused');
     shown.stdin.write('\u001b'); await settle(100);
     expect(shown.stdout.frame.split('Delivered: ORDER-TASK')).toHaveLength(2);

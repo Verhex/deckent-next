@@ -202,7 +202,7 @@
   "terminal.permit.unanswered": "Part {task} (job {run}) waits for your answer, and the parts behind it wait with it. Open its card: deckent task deliver --scope {sh_scope} --run {sh_run} --task {sh_task} (or /deliver).",
   "terminal.permit.left": "Part {task} (job {run}) waits for your answer. Open its card: deckent task deliver --scope {sh_scope} --run {sh_run} --task {sh_task} (or /deliver).",
   "terminal.permit.leftUnread": "Part {task} (job {run}): its card closed without an answer. Its state could not be read now. To see it: deckent task deliver --scope {sh_scope} --run {sh_run} --task {sh_task} (or /deliver).",
-  "terminal.permit.ready": "{title} (job {run}) is ready.",
+  "terminal.permit.ready": "{title} (job {run}) awaits your approval.",
   "terminal.permit.waitingMany": "{count} parts wait for your decision; other work may wait behind some of them. /deliver shows them all.",
   "terminal.permit.stale": "The queue did not take this card as it stands: the branch, the part's ticket, the queue's order or the rules may have changed. Press r here, or open /deliver, for the current card and answer that one. Closing this window is no answer: the part keeps waiting for you.",
   "terminal.permit.noRecorded": "Your No was recorded. Nothing was delivered. The ticket is still waiting; /deliver opens it again to reconsider.",

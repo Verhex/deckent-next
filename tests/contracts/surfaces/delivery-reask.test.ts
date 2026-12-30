@@ -38,7 +38,7 @@ async function terminal(change: Change = {}) {
     deliveryQueue: { async enqueueTargetQueue(input: { commandId: string }) { made.push(input.commandId); candidate(`candidate-${made.length}`); return view(input.commandId); }, inspectTargetQueue: async (input: { commandId: string }) => ({ schemaVersion: 1, record: view(input.commandId) }), listTargetQueue: async () => ({ schemaVersion: 1, records: [] }) },
     confirmDeliveryQueue: async (input: { commandId: string }) => { confirmed.push(input.commandId); throw new Error('unused'); } } as never, { env: homeEnv(join(root, 'home')) })!;
   const labels = { ...WORKLINE_TEST_LABELS, windows: SLASH_WINDOW_TEST_LABELS, work: workSurfaceLabels(lang), delivery: deliveryWindowLabels(lang) };
-  const ledger = { scopeId: 's', workerHeartbeatMs: change.heartbeatMs ?? 25, listRunIds: async () => ['r'], inspectRun: async () => state.run, listWorkers: async () => ({ schemaVersion: 1, scopeId: 's', sources: [] }), listApprovalPage: async () => ({ items: [], nextAfter: null }) };
+  const ledger = { scopeId: 's', workerHeartbeatMs: change.heartbeatMs ?? 25, listRunIds: async () => ['r'], inspectRun: async (id: string) => id === 'r' ? state.run : id === 'retry-job' ? awaiting(id) : null, listWorkers: async () => ({ schemaVersion: 1, scopeId: 's', sources: [] }), listApprovalPage: async () => ({ items: [], nextAfter: null }) };
   const shown = mountWorkline({ labels, ledger, pollMs: 25, maxTrackedRuns: 4, delivery: { port, confirmTimeoutMs: 60_000 }, decisionArmMs: change.armMs ?? 0 } as never, 160, { rows: 48 });
   const has = (text: string) => bare(shown.stdout.frame).includes(bare(text)), sees = (text: string) => until(() => has(text), text), press = async (key: string) => { await settle(40 + (change.armMs ?? 0)); shown.stdin.write(key); };
   return { ...shown, port, state, made, confirmed, candidate, view, has, sees, press, open: () => press('/deliver\r') };
@@ -93,19 +93,57 @@ it.each(['requeue', 'retry'])('follows the part to its new ticket without a perm
     shown.state.ticket = how === 'requeue' ? { state: 'parked', nextAction: 'wait-service', reason: 'QUEUE_BASE_MOVED', position: null,
       delegation: { grantedBy: { id: 'h', issuer: 'os', subject: '1' }, runId: 'r', requeues: 0 } }
       : { state: 'settled', outcome: 'conflict-needs-reattempt', nextAction: 'wait-service', reason: 'PATCH_BASE_ADVANCED',
-      reattempt: { state: 'running', count: 1, bound: 1, cause: 'PATCH_BASE_ADVANCED' } };
+      reattempt: { state: 'running', runId: 'retry-job', count: 1, bound: 1, cause: 'PATCH_BASE_ADVANCED' } };
     await shown.open(); await shown.sees(PREPARE); await shown.press('y'); await shown.sees('The service is retrying');
-    const old = shown.view(shown.made[0]!), next = { ...old, commandId: 'successor', state: 'awaiting-confirmation', outcome: null, nextAction: 'confirm-batch', responsibility: 'human', reason: null } as const;
+    const old = shown.view(shown.made[0]!), runId = how === 'retry' ? 'retry-job' : 'r';
+    const next = targetQueueViewSchema.parse({ ...old, commandId: 'successor', identity: { ...old.identity, runId }, reattempt: undefined,
+      state: 'awaiting-confirmation', outcome: null, nextAction: 'confirm-batch', responsibility: 'human', reason: null, position: 1 });
     await shown.press('draft');
-    shown.state.run = { ...shown.state.run, targetQueue: { truncated: false, records: [old, next, { ...next, commandId: 'other', identity: { ...next.identity, taskId: 'other' } }] } };
+    let delivered = false;
+    if (how === 'retry') {
+      shown.state.ticket.reattempt = { ...old.reattempt, state: 'enqueued', commandId: next.commandId };
+      Object.assign(shown.port.queue!, { inspect: async (_scope: string, id: string) => id !== next.commandId ? shown.view(id)
+        : delivered ? { ...next, state: 'settled', outcome: 'adopted', nextAction: 'inspect-receipt' } : next });
+    } else shown.state.run = { ...shown.state.run, targetQueue: { truncated: false, records: [old, next, { ...next, commandId: 'other', identity: { ...next.identity, taskId: 'other' } }] } };
     await shown.sees('Awaiting your approval'); await settle(100);
     expect(shown.stdout.frame).not.toMatch(/new attempt|new candidate|Confirm exact batch/u);
     expect(shown.stdout.frame.split('Awaiting your approval')).toHaveLength(2);
     expect(shown.has('ORDER-TASK · awaiting delivery')).toBe(true);
     expect(shown.has('> draft')).toBe(true);
-    Object.assign(shown.port.queue!, { inspect: async (_scope: string, id: string) => id === 'successor' ? next : old });
+    if (how === 'requeue') Object.assign(shown.port.queue!, { inspect: async (_scope: string, id: string) => id === 'successor' ? next : old });
+    else expect(shown.has('retry-job')).toBe(true);
     await shown.press('\u0015'); await shown.open(); await shown.sees('successor');
+    if (how === 'retry') {
+      expect(shown.has('Run retry-job · Task task')).toBe(true);
+      await shown.press('\u001b'); await shown.sees('waits for your answer');
+      await shown.press('\u0014'); await shown.press('\r'); await shown.sees('successor');
+      expect(shown.has('Run retry-job · Task task')).toBe(true);
+      await shown.press('\u001b'); await until(() => !shown.has('refresh queue'), 'ticket closed');
+      delivered = true;
+      await shown.sees('Delivered: ORDER-TASK'); await settle(100);
+      expect(shown.stdout.frame.split('Delivered: ORDER-TASK')).toHaveLength(2);
+      expect(shown.has('ORDER-TASK · awaiting delivery')).toBe(false);
+    }
     expect(shown.made).toHaveLength(1); expect(shown.confirmed).toEqual([]);
+  } finally { shown.instance.unmount(); }
+});
+it.each([['refused', 'The service declined the retry'], ['failed', 'The retry failed'], ['exhausted', 'No retries left'],
+  ['cycle', 'could not verify the next ticket'], ['mismatch', 'could not verify the next ticket']] as const)('stops following a retry on %s', async (state, message) => {
+  const shown = await terminal(); try {
+    await shown.open(); await shown.sees(PREPARE); await shown.press('y'); await shown.sees('Verifying candidate');
+    const original = shown.made[0]!, reads: string[] = [];
+    const conflict = { state: 'settled', outcome: 'conflict-needs-reattempt', reason: 'PATCH_BASE_ADVANCED', nextAction: 'wait-service' };
+    const link = { state: 'enqueued', count: 1, bound: 2, cause: 'PATCH_BASE_ADVANCED', runId: 'retry-job', commandId: 'second' };
+    shown.state.ticket = { ...conflict, reattempt: state === 'cycle' || state === 'mismatch' ? link : { state, count: 1, bound: 1, cause: link.cause } };
+    Object.assign(shown.port.queue!, { inspect: async (_scope: string, id: string) => {
+      reads.push(id);
+      const view = shown.view(id);
+      return id === original ? view : { ...view, identity: { ...view.identity, runId: link.runId, scopeId: state === 'mismatch' ? 'other' : 's' },
+        reattempt: { ...link, count: 2, runId: 'r', commandId: original } };
+    } });
+    await shown.sees(message); const count = reads.length; await settle(120);
+    expect(reads).toHaveLength(count);
+    expect(shown.confirmed).toEqual([]); expect(shown.has('Delivered:')).toBe(false);
   } finally { shown.instance.unmount(); }
 });
 // Review REV-362, P2: the two readers of one ticket.

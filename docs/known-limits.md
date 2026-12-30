@@ -1199,7 +1199,8 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   backup. Native terminal/socket/crash and N1 load
   acceptance are still separate gates; there is no measured capacity claim. Queue inspection reports last-known state, and
   position counts this authorized scope only. While the terminal stays open, it follows the part in the background during service work and reconciliation.
-  When the job view shows a replacement ticket for that part, the terminal follows it too. A change that needs your answer appears once in the conversation and in the work strip, even with work permits off. Use `/deliver` to open the current card. A ticket waiting for a person can still block a later ticket covered by a permit.
+  The terminal follows a replacement ticket for the same part. If a conflict starts a new job, it follows the new job and ticket named by the service, up to 32 job changes per chain. It stops if the link cannot be verified or the retry ends without a ticket. After a connection loss during delivery it checks the outcome again without resending your answer.
+  A change that needs your answer appears once in the conversation and in the work strip, even with work permits off. Use `/deliver` to open the current card. A ticket waiting for a person can still block a later ticket covered by a permit.
   The job list says “Queued” when every pending part has a current ticket waiting for the service and the queue view is complete.
   A ticket prepared on top of another part stops when that part leaves the queue (`QUEUE_AHEAD_REMOVED`). The service prepares its own tickets again, within `targetQueue.requeueMax`; one you made
   yourself is yours: `r` on it, or `/deliver` again, opens the part's current ticket or a new preview, and nothing is prepared before your new yes, also when that preview is refused because the target moved: `y` there prepares a new ticket, `r` only reads again.

@@ -340,7 +340,11 @@ The terminal uses the authorized Run view. It shows a pending delivery as queued
 the newest ticket for every pending part matches its current Attempt and says the service owns the next step.
 This read grants no permit. After the final yes, progress and results leave input in the composer.
 The terminal follows one part at a time by scope, Run and Task. A complete Run queue view identifies a successor
-in submission order. The service supplies live retry state. Reconciliation continues in the background.
+in submission order. A conflict retry follows the service's enqueued Run and command IDs, one hop per poll.
+The terminal checks the same scope, task and target, rejects cycles and stops at 32 hops per chain
+(`terminal-delivery/internal/window.json`). The new job gets its own card and consent. A refused, failed or
+exhausted retry ends polling. After a lost execution response the terminal reads the ticket without resending.
+Reconciliation continues in the background.
 A human decision appears once and returns the part to the strip even when the permit watch is off.
 Returned batch outcomes precede the current part status. Only a confirmed delivery gets a success line.
 Job numbers expand on collisions among observed jobs. Reads and decisions still use the full scoped identity.
