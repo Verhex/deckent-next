@@ -92,7 +92,7 @@ export function bindDeliverySentence<C extends Context, Peer extends { pid: numb
               record = row;
             }
             const part = 'request' in item ? fresh.find(p => sameAttemptIdentity(p.identity, identity)) : item;
-            if (part && (part.outputDigest !== patch.outputDigest || !('request' in item) && part.previous)) return 'blocked';
+            if (part && (!part.paths.length || part.outputDigest !== patch.outputDigest || !('request' in item) && part.previous)) return 'blocked';
             const risk = part && await permit.sensitivity?.(part.paths, !!part.sensitive);
             let sensitive: { batch: string; reason: string } | undefined;
             if (risk && part && (risk.reasons.length || shown)) {

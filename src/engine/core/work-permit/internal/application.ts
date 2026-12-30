@@ -398,7 +398,7 @@ export class WorkPermitApplication {
     if (!granting || record.state === 'awaiting-confirmation') {
       if (record.verification?.phase !== 'accepted' || !record.candidate) return holdSentence('task');
       const read = await this.ports.summarize(record), verification = read?.summary.tests.verification, worker = read?.summary.tests.worker;
-      if (!read?.startsProven || verification?.state !== 'available' || verification.phase !== 'accepted'
+      if (!read?.startsProven || !read.changedPaths.length || verification?.state !== 'available' || verification.phase !== 'accepted'
         || worker?.state === 'available' && (worker.failed || worker.notRun)
         || read.summary.acceptance.verdict !== 'accepted' && !part.acceptedCause || read.summary.change.state !== 'available' || read.summary.change.scope !== 'in-scope') return holdSentence('rule');
       if (read.merge && !read.merge.verificationConfigured) return holdSentence('merge-verification');

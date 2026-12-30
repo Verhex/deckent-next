@@ -1,3 +1,4 @@
+export { queueVerificationRow, readVerificationDelivery, verificationPage } from './internal/queue-verification.js';
 export { decodeRunListRow } from './internal/run-list.js';
 export { deferLedgerAnchor, openLedgerStore, openLedgerDatabase, openSqliteLedger, openSqliteLedgerReadOnly, openSqliteLedgerAnchor, ledgerFileIdentity, sidecarFreeLedgerPath, requireRestoredLedgerSchema } from './internal/connection.js';
 export { openLedgerSurfaceTail, readLedgerSurfaceSnapshot, waitForLedger, type LedgerSurfaceKind, type LedgerSubscriptionKind } from './internal/surface-tail.js';

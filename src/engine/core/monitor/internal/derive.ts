@@ -224,21 +224,22 @@ function closeReasonOf(attempt: MonitorLedgerAttempt): MonitorCloseReason | null
 /**
  * M2: what an accepted Run without any integration/delivery/adoption receipt owes its delivery. Only tasks that carry work input deliver a patch:
  * one whose dispatch recorded no retained patch is `patch-not-prepared` (the preparation failure itself is not recorded in the ledger, so no cause is claimed),
- * else a retained patch awaits delivery; no such task means nothing to deliver. Unknown evidence (an older reader without the patch record) yields no outlook.
+ * else a nonempty retained patch awaits delivery; no such task means nothing to deliver. Unknown evidence (an older reader without the patch record) yields no outlook.
  */
 function deliveryOf(e: MonitorRunEvidence, state: MonitorRunState): Pick<MonitorRun, 'deliveryOutlook' | 'deliverySetAside' | 'deliveryPending' | 'deliveryStatus'> {
   if (state !== 'accepted') return {};
   const { snapshot, deliveryReceipts, delivery } = e.run;
   if (e.run.deliveryOutputPermitted === false) return { deliveryStatus: 'not-visible' };
-  if (snapshot.execution.verificationFor) return { deliveryStatus: 'none' };
+  if (snapshot.execution.verificationFor || e.run.queueVerificationFor) return { deliveryStatus: 'none' };
   if (!deliveryReceipts && delivery && hasDeliveryReceipt(delivery)) return { deliveryStatus: deliverySummary([{ runDelivery: delivery }]) };
   const { scopeId, runId } = snapshot.identity;
   const parts = snapshot.graph.tasks.flatMap(task => {
     if (snapshot.progress.find(value => value.taskId === task.id)?.phase !== 'accepted') return [];
     const identity = snapshot.bindings.find(binding => binding.identity.taskId === task.id)?.identity;
     const receipt = deliveryReceipts ? aggregateDelivery(deliveryReceipts.filter(value => identity && value.identity && sameAttemptIdentity(value.identity, identity))) : delivery ?? null;
-    const recorded = attemptOf(e.run, task.id)?.dispatch?.patchRecorded;
-    const deliveryOutlook = taskDeliveryOutlook(!!task.workInput, receipt, recorded);
+    const attempt = attemptOf(e.run, task.id);
+    const changedFiles = attempt?.content?.patch?.fileCount ?? e.run.evaluations?.find(row => row.identity.taskId === task.id)?.workspaceChange?.changedFiles;
+    const deliveryOutlook = taskDeliveryOutlook(!!task.workInput, receipt, attempt?.dispatch?.patchRecorded, changedFiles);
     const aside = deliveryOutlook === 'awaiting-delivery' && e.dismissed?.has(`${scopeId}\0${runId}\0${task.id}`);
     return [{ runDelivery: receipt, deliveryOutlook, ...(aside ? { setAside: true as const } : {}) }];
   });

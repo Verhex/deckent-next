@@ -23,7 +23,7 @@ interface QueuePreparationPorts {
   target(previous: TargetQueueRecord | null): Promise<IntegrationTarget>;
   readonly delivery: IntegrationDeliveryTarget;
   provider(record: TargetQueueRecord): Promise<PrivateCandidateWorkspace>;
-  withAdmission<T>(work: (app: RunAdmissionApplication) => Promise<T>): Promise<T>;
+  withAdmission<T>(verificationFor: string, work: (app: RunAdmissionApplication) => Promise<T>): Promise<T>;
   /** OTONOM-TESLIM shadow writer (workspaceQueueShadow); absent = no shadow evaluation. */
   shadow?(record: TargetQueueRecord): Promise<void>;
 }
@@ -57,7 +57,7 @@ export function createWorkspaceQueuePreparation(c: QueuePreparationContext, stor
       const proof = await expected(record), ids = queueCommandIds(record), candidate = record.candidate!;
       if (proof.profileFingerprint !== candidate.profileFingerprint || JSON.stringify(proof.criteria) !== JSON.stringify(candidate.criteria)) throw new CandidateBindingError('CANDIDATE_MISMATCH');
       const provider = await ports.provider(record);
-      await ports.withAdmission(app => new PrivateCandidateRunAdmission(app,
+      await ports.withAdmission(ids.delivery, app => new PrivateCandidateRunAdmission(app,
         { async loadCandidate(scopeId, commandId) { const current = c.queue.load(scopeId, commandId); return current?.state === 'verifying' ? current.candidate : null; } },
         provider, { async assert(value, admission) {
           if (queueDigest(value) !== queueDigest(candidate) || JSON.stringify(admission.graph) !== JSON.stringify(proof.graph)) throw new CandidateBindingError('CANDIDATE_MISMATCH');
