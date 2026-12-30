@@ -1,7 +1,11 @@
-import { QUEUE_AHEAD_REMOVED, QUEUE_BASE_MOVED, TargetQueueError, queueTerminal, type TargetQueueRecord, type CandidateBinding, type CandidateEvidence } from '#domain/index.js';
+import { isCodedError } from '#platform/index.js';
+import type { QueuePermit } from './permit-execution.js';
+import { queueApprover, QUEUE_AHEAD_REMOVED, QUEUE_BASE_MOVED, TargetQueueError, queueTerminal, type TargetQueueRecord, type CandidateBinding, type VerifiedPrincipal, type CandidateEvidence } from '#domain/index.js';
 import type { TargetQueueApplication, TargetQueueBounds } from './target-queue.js';
 import { reasonOf } from './batch-execution.js';
 export interface TargetQueuePreparation {
+  /** Check coverage and the accepted starts on the live target before spending a verification slot. */
+  canProbe?(record: TargetQueueRecord): Promise<boolean>;
   /** Trusted producer checks source, accepted Task and live target, then prepares on the preceding verified candidate. */
   prepare(record: TargetQueueRecord, predecessor: TargetQueueRecord | null): Promise<CandidateBinding>;
   admitVerification(record: TargetQueueRecord): Promise<void>;
@@ -16,9 +20,49 @@ export class TargetQueueDriver {
   constructor(private readonly app: TargetQueueApplication, private readonly bounds: TargetQueueBounds,
     private readonly preparation: TargetQueuePreparation, private readonly owner: string, private readonly now: () => number,
     /** The target's version as observed for this turn, under its lock; null = not observed, so no waiting ticket is judged by it. */ private readonly version: string | null = null,
-    /** Reads the target once more, only after a preparation met a conflict. */ private readonly moved: () => Promise<boolean> = async () => false) {}
+    /** Reads the target once more after a preparation conflict or before a change of order. */ private readonly moved: () => Promise<boolean> = async () => false) {}
   /** The first shadow failure of this turn (diagnosis only; the queue already moved on). */
   shadowFailure: unknown = null;
+  /** Under the target lock. Test only a verified standalone candidate for promotion, never its chained predecessor's tree. */
+  async pass(rows: readonly TargetQueueRecord[], permit: QueuePermit, principal: VerifiedPrincipal, policy: string) {
+    const head = rows[0]!, scope = head.request.identity.scopeId;
+    if (rows.length < 2 || !rows.some(row => row.request.delegation) || !this.bounds.revalidations || head.state !== 'awaiting-confirmation' || head.ownerInstance !== this.owner
+      || !principal.scopeIds.includes(scope) || head.request.policyRevision !== policy || this.app.current(head).revision !== head.revision
+      || rows.some(row => row.request.operation === 'rollback' || row.batchDigest)) return;
+    const eligible = async (row: TargetQueueRecord) => {
+      if (!row.request.delegation) return false;
+      try { await permit.assert(row, principal); return true; }
+      catch (error) {
+        if (!isCodedError(error, 'WORK_PERMIT_HOLD')) throw error;
+        return ['unreadable', 'job-stopped', 'grant-invalid'].includes(String(error.params?.['reason'])) ? null : false;
+      }
+    };
+    if (head.schedule?.role === 'first') {
+      if (await eligible(head) === false) this.app.reschedule([head], head, 'normal', this.owner, this.now());
+      return;
+    }
+    if ((head.schedule?.passed ?? 0) >= this.bounds.revalidations || await eligible(head) !== false) return;
+    const active = rows.filter(row => row.state !== 'queued');
+    for (const row of rows.slice(1, this.bounds.perTarget)) {
+      const { request } = row;
+      if (request.identity.scopeId !== scope || request.policyRevision !== policy || request.deadline <= this.now()
+        || JSON.stringify(queueApprover(request)) !== JSON.stringify(queueApprover(head.request))) return;
+      if (row.schedule?.role === 'probe' && (row.state === 'verifying' || row.state === 'revalidating')) { await this.advance([row]); return; }
+      if (row.state !== 'queued' && row.state !== 'awaiting-confirmation') return;
+      if (request.delegation) {
+        const ready = row.state === 'queued' ? await (this.preparation.canProbe?.(row) ?? permit.carries(row)) : await eligible(row);
+        if (ready === null) return;
+        if (ready) {
+          if (active.some(item => item.state !== 'awaiting-confirmation') || request.submittedAt + this.bounds.batchWindowMs > this.now()) return;
+          const prefix = rows.slice(0, Math.max(rows.indexOf(active.at(-1)!), rows.indexOf(row)) + 1);
+          if (row.schedule?.role === 'probe' && row.candidate?.effectiveVersion !== head.candidate?.effectiveVersion || this.version !== null && await this.moved()) return;
+          this.app.reschedule(prefix, row, row.schedule?.role === 'probe' ? 'first' : 'probe', this.owner, this.now());
+          return;
+        }
+      }
+      if ((row.schedule?.passed ?? 0) >= this.bounds.revalidations) return;
+    }
+  }
   async advance(input: readonly TargetQueueRecord[]): Promise<void> {
     const first = input[0]; if (!first) return;
     let records = input;
@@ -40,7 +84,10 @@ export class TargetQueueDriver {
       }
       // The same comparison a yes is checked with: a ticket prepared on another version can only be refused, and until it leaves nothing behind it moves.
       if (waited && standing !== (record.request.operation === 'rollback' ? record.candidate?.candidateVersion : record.candidate?.effectiveVersion)) {
-        this.parkSuffix(records, record.ordinal, QUEUE_BASE_MOVED); return;
+        // A human answer won during a probe. Its independent candidate now needs the adopted base.
+        if (record.schedule?.role === 'probe') this.app.reschedule([record], record, 'normal', this.owner, this.now());
+        else this.parkSuffix(records, record.ordinal, QUEUE_BASE_MOVED);
+        return;
       }
       if (record.state === 'revalidating') {
         let candidate: CandidateBinding;
@@ -90,4 +137,17 @@ export class TargetQueueDriver {
       if (record.ordinal >= ordinal && ['revalidating', 'verifying', 'awaiting-confirmation'].includes(record.state)) this.app.transition(record, { state: 'parked', reason: record.ordinal === ordinal || reason === QUEUE_BASE_MOVED ? reason : QUEUE_AHEAD_REMOVED });
     }
   }
+}
+
+/** One holder per target key. A service turn skips a held key; a human request waits for the bounded service turn holding its key instead of
+ * being refused for the service's own housekeeping (PR #97 CI: a consented execute met the batch-window turn). It waits for the open terminal's own `permit` request too, which repeats by itself. A second request stays BUSY; a person's no (`drop`) waits for every holder. */
+export function targetKeyLock() {
+  const held = new Map<string, { by: 'turn' | 'permit' | 'request' | 'drop'; released: Promise<void> }>();
+  const lock = async <T>(key: string, work: () => Promise<T>, by: 'turn' | 'permit' | 'request' | 'drop' = 'turn'): Promise<T> => {
+    for (let holder = held.get(key); holder && (by === 'drop' || by === 'request' && holder.by !== 'request' || by === 'permit' && holder.by === 'turn'); holder = held.get(key)) await holder.released;
+    if (held.has(key)) throw new TargetQueueError('QUEUE_TARGET_BUSY');
+    let release!: () => void; held.set(key, { by, released: new Promise<void>(resolve => { release = resolve; }) });
+    try { return await work(); } finally { held.delete(key); release(); }
+  };
+  return { held: held as ReadonlyMap<string, unknown>, lock };
 }

@@ -19,6 +19,8 @@ export interface TargetQueueStore {
   head(key: string): TargetQueueRecord | null;
   /** Atomically reserve only a contiguous queued prefix; another scope or policy cuts the batch. */
   reserve(first: TargetQueueRecord, owner: string, now: number, bounds: TargetQueueBounds, audit: TargetQueueAudit): readonly TargetQueueRecord[];
+  /** Compare the whole observed prefix and commit every replacement and audit event together. */
+  reschedule?(rows: readonly TargetQueueRecord[], replace: (row: TargetQueueRecord, epoch: number) => TargetQueueRecord, audit: TargetQueueAudit): void;
   list(scopeId: string, after: string | null, limit: number): readonly TargetQueueRecord[];
   ahead?(record: TargetQueueRecord, limit: number): readonly TargetQueueRecord[];
   change(previous: TargetQueueRecord, next: TargetQueueRecord, bounds: TargetQueueBounds, audit: (store: AuditStore, record: TargetQueueRecord) => void): TargetQueueRecord;
@@ -94,17 +96,44 @@ export class TargetQueueApplication {
     if (!ownerInstance || record.state !== 'queued' || record.request.deadline <= now) throw new TargetQueueError('QUEUE_CONFLICT');
     return this.store.reserve(record, ownerInstance, now, this.bounds, this.audit);
   }
+  /** Only private, pre-effect work can be replaced. A probe has its own epoch and no prospective parent. */
+  reschedule(rows: readonly TargetQueueRecord[], selected: TargetQueueRecord, role: 'probe' | 'first' | 'normal', owner: string, now: number) {
+    const first = rows[0]!, pass = role === 'first', reset = role === 'normal';
+    if (!this.store.reschedule || !rows.includes(selected) || !owner || first.state !== 'awaiting-confirmation'
+      || !reset && (first === selected || !selected.request.delegation || first.schedule?.role === 'first')
+      || pass && (selected.schedule?.role !== 'probe' || selected.state !== 'awaiting-confirmation' || selected.verification?.phase !== 'accepted'
+        || !selected.candidate || selected.candidate.effectiveVersion !== first.candidate?.effectiveVersion)
+      || rows.some(row => row.key !== first.key || row.batchDigest || row.request.operation === 'rollback'
+        || !sameActor(queueApprover(row.request), queueApprover(first.request)) || row.request.identity.scopeId !== first.request.identity.scopeId
+        || row.request.policyRevision !== first.request.policyRevision || row.request.deadline <= now
+        || row.state !== 'queued' && (row.state !== 'awaiting-confirmation' || row.ownerInstance !== owner)
+        || pass && row.ordinal < selected.ordinal && (row.schedule?.passed ?? 0) >= this.bounds.revalidations))
+      throw new TargetQueueError('QUEUE_CONFLICT');
+    this.store.reschedule(rows, (row, epoch) => {
+      const revision = row.revision + 1;
+      if (pass && row === selected) return { ...row, revision, schedule: { ...row.schedule!, role } };
+      const skipped = pass && row.ordinal < selected.ordinal, probe = role === 'probe' && row === selected;
+      const affected = pass || (reset ? row === selected : row.ordinal >= selected.ordinal);
+      if (!affected || row.state === 'queued' && !skipped && !probe) return row;
+      const { verifyingSince: _since, ...prior } = row; void _since;
+      return { ...prior, schemaVersion: 2, revision, candidate: null, verification: null, effectCommandIds: [],
+        schedule: { generation: (row.schedule?.generation ?? 0) + 1, passed: (row.schedule?.passed ?? 0) + Number(skipped), role: probe ? 'probe' : 'normal' },
+        state: probe ? 'revalidating' : 'queued', epoch: probe ? epoch : row.epoch, ownerInstance: probe ? owner : null, leaseDeadline: probe ? now + this.bounds.leaseMs : null };
+    }, this.audit);
+  }
   current(record: TargetQueueRecord): TargetQueueRecord {
     const current = this.store.load(record.request.identity.scopeId, record.request.commandId);
     if (!current) throw new TargetQueueError('QUEUE_CORRUPT');
     return current;
   }
   /** A new service holding ledger custody records a higher epoch. `batchDigest` is set by the same CAS that enters publishing/adopting, so
-   * null proves no effect started: that ticket parks in this ONE durable transition, with no target write, and an interrupted recovery
+   * null proves no effect started. Verified tickets involved in a pass retain their turn. Other pre-effect tickets park and an interrupted recovery
    * leaves it unchanged rather than looking in flight (Astra 2609 F2-R). Only a started effect goes to reconciling, where Git is fenced. */
-  recover(record: TargetQueueRecord, ownerInstance: string, now: number): TargetQueueRecord {
+  recover(record: TargetQueueRecord, ownerInstance: string, now: number, probing = false): TargetQueueRecord {
     if (record.state === 'queued' || queueTerminal(record.state)) throw new TargetQueueError('QUEUE_CONFLICT');
     const owned = { ownerInstance, epoch: this.store.epoch(record.key) + 1, leaseDeadline: now + this.bounds.leaseMs };
+    if ((record.schedule || probing) && record.state === 'awaiting-confirmation' && record.batchDigest === null)
+      return this.store.change(record, { ...record, ...owned, revision: record.revision + 1 }, this.bounds, this.audit);
     if (record.batchDigest !== null) return this.transition(record, { state: 'reconciling', ...owned });
     const evidence = createHash('sha256').update(JSON.stringify({ preEffect: record.state, revision: record.revision, ...owned })).digest('hex');
     return this.transition(record, { state: 'parked', ...owned, evidenceRefs: [...record.evidenceRefs, evidence] });
@@ -141,9 +170,12 @@ export function newQueueRecord(request: TargetQueueRequest, ordinal: number): Ta
 }
 export function assertQueueChange(previous: TargetQueueRecord, next: TargetQueueRecord) {
   if (encodeCommandProjection('queue-request:1', previous.request) !== encodeCommandProjection('queue-request:1', next.request)
-    || previous.key !== next.key || previous.ordinal !== next.ordinal || next.revision !== previous.revision + 1 || queueTerminal(previous.state)
+    || JSON.stringify(previous.schedule) !== JSON.stringify(next.schedule) || previous.key !== next.key || previous.ordinal !== next.ordinal || next.revision !== previous.revision + 1 || queueTerminal(previous.state)
     || (previous.state !== 'revalidating' && next.verifyingSince !== previous.verifyingSince)) // the start of a verification never moves
     throw new TargetQueueError('QUEUE_CONFLICT');
+  if (previous.state === 'awaiting-confirmation' && next.state === previous.state && previous.batchDigest === null
+    && next.epoch > previous.epoch && next.ownerInstance && next.leaseDeadline !== null
+    && JSON.stringify(next) === JSON.stringify({ ...previous, revision: next.revision, epoch: next.epoch, ownerInstance: next.ownerInstance, leaseDeadline: next.leaseDeadline })) return;
   queueNextState(previous, next.state);
   // Astra 2609 F2-R, amended by BENIMSEME-DEPO-KIMLIGI: a started effect (batchDigest set) parks only with a typed reason and new evidence —
   // the executor's receipt that the adoption was observed not applied under the current generation and its journal intent released.

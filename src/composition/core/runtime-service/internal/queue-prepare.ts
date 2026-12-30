@@ -15,7 +15,7 @@ async function queueWorkspace(c: QueueContext) {
 }
 export async function queuePreparation(root: string, c: QueueContext, options: ConfigLoadOptions) {
   const { store, patches, context } = await queueWorkspace(c), advised = queueCandidateTarget({ ...c, readStart: 'service' }, store); // the shadow advises as the service, from its own records
-  return createWorkspaceQueuePreparation(context, store, patches, {
+  const preparation = createWorkspaceQueuePreparation(context, store, patches, {
     delivery: new GitIntegrationDelivery(c.git), withAdmission: work => withConfiguredRunAdmission(root, c, options, work),
     shadow: workspaceQueueShadow(store, { shadow: autonomyShadowWriter(c.layout), artifacts: c.artifacts, maxBytes: c.config.artifacts.maxBytes, scopeMode: c.scopeMode, effective: advised.effective.bind(advised),
       known: getConfigKnownSecrets(c.config), now: Date.now }),
@@ -28,6 +28,12 @@ export async function queuePreparation(root: string, c: QueueContext, options: C
       return { capture: () => provider.captureSource(record.candidate!.candidateVersion) };
     },
   });
+  return { ...preparation, async canProbe(record: TargetQueueRecord) {
+    const { identity } = record.request, run = await store.loadRun(identity.scopeId, identity.runId);
+    if (!run || typeof await queueWorkPermit(root, c, options).covers(run, identity.taskId, c.principal) === 'string') return false;
+    const { patch } = await patches.preview(identity, undefined, true);
+    return (await queueCandidateTarget(c, store).effective(null, patch))?.startsProven === true;
+  } };
 }
 export async function queueEffects(c: QueueContext, peer: LocalPeerIdentity | undefined, consent: (operation: TargetBatch['operation'], last?: true) => Promise<void>) {
   const { store, patches, verifier, context } = await queueWorkspace(c), clock = new SystemTrustedClock();

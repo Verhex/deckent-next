@@ -15,7 +15,7 @@ export { TargetBatchExecutor } from './internal/batch-execution.js';
 export type { TargetBatchEffects, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ TargetBatchConsents, TargetBatchExecution, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ QueueEffectResult } from './internal/batch-execution.js';
 export { projectTargetQueue, queueAdvisesRepeat, queueNeedsExitState, targetQueueViewSchema, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ queueReattemptViewSchema } from './internal/queue-view.js';
 export type { /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ QueueNextAction, TargetQueueView, QueueReattemptView, QueueExitReconciliation } from './internal/queue-view.js';
-export { TargetQueueDriver } from './internal/queue-driver.js';
+export { TargetQueueDriver, targetKeyLock } from './internal/queue-driver.js';
 export type { TargetQueuePreparation } from './internal/queue-driver.js';
 export { queueRollbackSchema, queueEnqueueSchema, queueQuerySchema, queueListSchema, queueChallengeSchema, queueChallengeRequestSchema, queueAnswerSchema, queueExecuteSchema,
   queueInspectionSchema, queuePageSchema, queueConsentSchema, queueExecutionSchema } from './internal/queue-protocol.js';
