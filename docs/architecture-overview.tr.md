@@ -139,6 +139,8 @@ makinede `deckent doctor` çıktısını inceleyin.
 
 Sağlayıcı API anahtarları seçili sır deposu portuyla çözülür ve ajana sunulan içerikten
 maskelenir. Bağlı Claude/Codex CLI işçileri girişi kendi CLI alanında tutar; deckent token'larını okumaz.
+Oturum açma klasöründeki ilgisiz dosya etkinliği bir işçiyi durdurmaz; oturumun kendisi yenilendiğinde deckent, sıradaki
+işçi başlamadan önce onu yeniden denetler.
 Claude Docker aboneliği reddedilir. Codex Docker token'ları host aktarıcısında kalır; Cursor ayrı sınırlı kimlik
 bilgisi kopyası kullanır. Bu yollar sağlayıcı API anahtarından ayrıdır. Dosya ve şifreli dosya depoları aynı işletim
 sistemi kullanıcısıyla çalışan her programa karşı koruma sağlamaz; şifreli deponun açma

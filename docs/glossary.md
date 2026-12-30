@@ -66,6 +66,11 @@ Permission a person can give on one job's plan card (off by default) to deliver 
 to the registered, unprotected delivery branch without another card, for a limited time and only while their deckent terminal
 is open. Sensitive places and parts over the size limits still ask.
 
+## Hold
+
+A person or a permitted AI tool can hold a job, so none of its new tasks start. A worker that is already running finishes
+its work. The job then gives its place in the pool to other jobs, and resuming the job evaluates the saved result.
+
 ## Hard floor
 
 The protections a permission mode cannot relax. Sensitive paths and actions include deckent
