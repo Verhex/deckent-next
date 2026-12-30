@@ -76,7 +76,7 @@ async function delivery(options: Parameters<typeof job>[0] & { summary?: 'large'
   const done = (run: RunSnapshot) => ({ ...run, progress: run.graph.tasks.map(row => ({ taskId: row.id, phase: 'accepted', unresolvedEffects: false, eligibility: { kind: 'immediate' } })),
     bindings: run.graph.tasks.map(row => ({ identity: { scopeId: 's', runId: run.identity.runId, taskId: row.id, attemptId: `${run.identity.runId}-${row.id}`, generation: 1, layoutRevision: 'l' }, observedKind: 'exited' })) }) as unknown as RunSnapshot;
   const runs = new Map([['r', done(j.started.run)]]);
-  const state = { now: 100, principal: person as VerifiedPrincipal, terminal: 'tty', mcp: false, size: options.summary, proven: true, failAudit: false, on: true, epoch: EPOCH as string | null, feature: options.feature === true, allowed: true, rules: [] as unknown[], bytes: 40, ask: options.ask ?? [] as readonly string[], paths: null as readonly string[] | null, outOfScope: [] as readonly string[], unverified: false, tickets: (rows: readonly TargetQueueRecord[]) => rows, restrictions: [] as unknown[], registry: undefined as WorkPermitConditions['registry'], limits: { maxFiles: 10, maxLines: 300, maxBytes: 65_536 }, loaded: null as ApprovalRecord | null };
+  const state = { now: 100, principal: person as VerifiedPrincipal, terminal: 'tty', mcp: false, size: options.summary, proven: true, merged: false, configured: false, failAudit: false, on: true, epoch: EPOCH as string | null, feature: options.feature === true, allowed: true, rules: [] as unknown[], bytes: 40, ask: options.ask ?? [] as readonly string[], paths: null as readonly string[] | null, outOfScope: [] as readonly string[], unverified: false, tickets: (rows: readonly TargetQueueRecord[]) => rows, restrictions: [] as unknown[], registry: undefined as WorkPermitConditions['registry'], limits: { maxFiles: 10, maxLines: 300, maxBytes: 65_536 }, loaded: null as ApprovalRecord | null };
   const conditions = async (): Promise<WorkPermitConditions> => ({ workClasses: !state.on ? [] : state.feature ? ['small', 'feature'] : ['small'], alwaysAskPaths: state.ask, registry: state.registry, limits: state.limits, permitEpoch: state.epoch, targetAllowed: value => state.allowed && value === ref, policy: { schemaVersion: 1, revision: 'p1', grants: state.rules, restrictions: state.restrictions } as never });
   const audit = { load: (scope: string, id: string) => j.audit.load(scope, id), listKind: j.audit.listKind.bind(j.audit), record: (event: Parameters<typeof j.audit.record>[0]) => { if (state.failAudit) throw new Error('disk full'); return j.audit.record(event); } } as typeof j.audit;
   const permit = new WorkPermitApplication({ visible: async () => true, requeueMax: options.requeueMax ?? 0, integrity: j.integrity, audit, now: () => state.now, conditions, loadRun: async (_scope, runId) => runs.get(runId) ?? null,
@@ -85,7 +85,7 @@ async function delivery(options: Parameters<typeof job>[0] & { summary?: 'large'
     async summarize(record) {
       if (state.size === 'throws') throw new Error('unreadable'); if (state.size === 'null') return null;
       const run = runs.get(record.request.identity.runId)!, taskId = record.request.identity.taskId, accepted = { ...run, graph: { ...run.graph, tasks: run.graph.tasks.map(row => ({ ...row, acceptanceCriteria: ['exit'] })) } } as RunSnapshot;
-      return { startsProven: state.proven, changedPaths: state.paths ?? [`src/${taskId}/x.ts`], changedBytes: state.bytes, summary: projectDeliverySummary({ operation: 'deliver', identity: record.request.identity, run: accepted, target: { id: ref, protected: false }, report: null,
+      return { ...(state.merged ? { merge: { verificationConfigured: state.configured } } : {}), startsProven: state.proven, changedPaths: state.paths ?? [`src/${taskId}/x.ts`], changedBytes: state.bytes, summary: projectDeliverySummary({ operation: 'deliver', identity: record.request.identity, run: accepted, target: { id: ref, protected: false }, report: null,
         model: { provider: 'native-a', evidenceCapability: 'session-events', requested: { channelId: 'c', modelId: 'm', auxiliaryModelIds: [] }, init: 'm', usage: ['m'], verdict: 'start-name-matched', unexpected: [], evidence: 'sealed' } as never,
         verification: state.unverified ? null : { runId: 'verify', run: { ...accepted, identity: { ...accepted.identity, runId: 'verify' } } as RunSnapshot },
         change: { adapter: 'workspace-patch', paths: [`src/${taskId}/x.ts`], added: state.size === 'large' ? 5000 : 3, removed: 1, scope: state.outOfScope.length ? 'out-of-scope' : 'in-scope', outOfScope: state.outOfScope } }) };
@@ -309,6 +309,17 @@ describe('owner 373: one yes covers the delivery of a job\'s small parts', () =>
     expect(['human-tty', 'ai-policy', 'system'].map(kind => verifyWorkPermitGrant(run, sealed(kind), f.integrity) !== null)).toEqual([true, false, false]);
     expect(verifyWorkPermitGrant(run, null, f.integrity)).toBeNull();
     nothingMoved(f);
+  });
+
+  it('asks before a merged delivery without a configured check and applies the permit to its effective change', async () => {
+    const f = await delivery({ tasks: [task('a')], ask: ['pricing/**'] });
+    f.state.merged = true;
+    await expect(f.move('a')).rejects.toMatchObject(held('merge-verification'));
+    f.state.configured = true; f.state.paths = ['pricing/offer'];
+    await expect(f.move('a')).rejects.toMatchObject(held('sensitive'));
+    f.state.paths = ['src/a/x.ts']; f.state.bytes = 65537;
+    await expect(f.move('a')).rejects.toMatchObject(held('size')); nothingMoved(f);
+    f.state.bytes = 40; expect(await f.move('a')).toMatchObject({ settledPrefix: 1 });
   });
 
   it('the decision row that cannot be written stops the move before any effect', async () => {

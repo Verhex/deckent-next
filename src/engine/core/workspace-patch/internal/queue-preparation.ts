@@ -46,8 +46,11 @@ export function createWorkspaceQueuePreparation(c: QueuePreparationContext, stor
       const preview = await patches.preview(record.request.identity, undefined, true);
       if (checked.observation.head !== preview.patch.baseCommit && c.bounds.revalidations === 0) throw new CandidateBindingError('CANDIDATE_MISMATCH');
       const prepared = await integrations.prepare({ schemaVersion: 1, identity: record.request.identity, commandId: ids.candidate, proposal: checked.proposal, ...(record.request.replacesCommandId ? { replacesCommandId: record.request.replacesCommandId } : {}) }, store);
+      const patch = (await patches.preview(record.request.identity, undefined, true)).patch;
+      const effective = await target.effective?.(prepared.manifest, patch);
+      if (effective?.merged) patches.assertScope(await patches.scope(patch.identity, effective.patch));
       const plan = await ports.delivery.plan({ schemaVersion: 1, commandId: ids.delivery, identity: record.request.identity, integrationCommandId: ids.candidate },
-        prepared.manifest, (await patches.preview(record.request.identity, undefined, true)).patch, queueCommitMetadata(record, proof.original));
+        prepared.manifest, effective?.patch ?? patch, { ...queueCommitMetadata(record, proof.original), ...(effective?.merged ? { merged: true } : {}) });
       return bindIntegrationCandidate(record.request.target, (await patches.preview(record.request.identity, undefined, true)).patch, prepared.manifest, prepared.receipt, plan, proof.criteria, proof.profileFingerprint);
     },
     async admitVerification(record) {

@@ -14,7 +14,7 @@ export function assertQueueWorkTarget(selected: WorkTargetDeclaration | null, re
 /** The one Git target of a queue's candidates: the same accepted starts for their preparation, their cards, the permit and the delivery. */
 export function queueCandidateTarget(c: Readonly<{ git: ConstructorParameters<typeof GitIntegrationTarget>[0]; limits: ConstructorParameters<typeof GitIntegrationTarget>[1]; artifacts: FileArtifactStore; readStart: PatchStartAccess }>, store: Parameters<typeof permitPatchStarts>[0],
   prospective?: ConstructorParameters<typeof GitIntegrationTarget>[2]) {
-  return new GitIntegrationTarget(c.git, c.limits, prospective, permitPatchStarts(store, c.artifacts, c.limits.maxBytes, c.readStart));
+  return new GitIntegrationTarget(c.git, c.limits, prospective, permitPatchStarts(store, c.artifacts, c.limits.maxBytes, c.readStart), 'queue');
 }
 async function openQueueContext(root: string, scopeId: string, options: ConfigLoadOptions, peer: LocalPeerIdentity | undefined, readOnly: boolean | 'inspect', firstUse: FirstUse) {
   const context = await (peer ? loadConfiguredPeerScopeContext(root, scopeId, { ...options, force: true }, peer, readOnly ? 'read' : 'write')

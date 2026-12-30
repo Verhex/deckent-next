@@ -27,7 +27,8 @@ export class GitIntegrationDelivery implements IntegrationDeliveryTarget {
     const tree = await this.tree(candidate, patch, baseCommit, deadline);
     const message = t('git.delivery.message', { title: redactForRecord(metadata.title).replace(/[\p{Cc}\p{Cf}]/gu, ' ').slice(0, 256),
         run: command.identity.runId, task: command.identity.taskId, phase: metadata.acceptance.phase, criteria: metadata.acceptance.criteria,
-        revision: metadata.acceptance.runRevision, unverified: note(metadata.acceptance) }, 'en');
+        revision: metadata.acceptance.runRevision, unverified: note(metadata.acceptance) }, 'en') + (metadata.merged
+          ? t('git.delivery.textMerge', { base: patch.baseCommit, parent: baseCommit, digest: manifest.patch.digest }, 'en') : '');
     const args = ['commit-tree', '--no-gpg-sign', tree, '-p', baseCommit];
     let commit = await candidate.run(args, message, undefined, deadline, metadata.deliveredAtMs);
     if (metadata.expectedCommit && commit !== metadata.expectedCommit) {

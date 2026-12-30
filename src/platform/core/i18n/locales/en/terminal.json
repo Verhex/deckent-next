@@ -182,6 +182,7 @@
   "terminal.permit.held.askEach": "you chose to be asked at each delivery.",
   "terminal.permit.held.limit": "the job began inside your start limit, and that limit does not include this delivery.",
   "terminal.permit.held.task": "the permit does not cover this part.",
+  "terminal.permit.held.mergeVerification": "Your approval is needed because no check is configured for the merged change.",
   "terminal.permit.held.rule": "its evidence does not meet the permit rule.",
   "terminal.permit.held.withdrawn": "you took the permit back.",
   "terminal.permit.held.expired": "the permit has ended.",

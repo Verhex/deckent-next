@@ -761,7 +761,7 @@ onto the ledger catalog; Codex/Cursor output-side model evidence (none documente
   approved immutable patch may be prepared again on a descendant tip when every touched before-mode/blob identity is unchanged; candidate
   manifest / delivery plan v2 record the original `baseCommit` and the `effectiveBaseCommit` (v1 evidence stays readable; earlier v1-only
   binaries cannot read v2), and adoption CAS and the delivery commit parent use the effective base. Prepared/verified candidates stay pinned
-  (another tip movement needs a fresh candidate, reverified). Overlap, rewritten history, a stale prepared candidate or a publication race is
+  (another tip movement needs a fresh candidate, reverified). Unresolved overlap, rewritten history, a stale prepared candidate or a publication race is
   the typed `PATCH_BASE_ADVANCED` (observation and delivery) instead of `PATCH_CONFLICT`, with no new delivery-reference effect; recovery =
   historically a new Run on the current base; the source-candidate queue below adds current-base private preparation. No new legacy transition/effect flow, policy bypass or approval relaxation; ledger unchanged. K4 = A: for a
   self/dogfood target `baseRef` is the adoption target branch and the target checkout HEAD is detached; the fenced adoption advances the
@@ -1175,6 +1175,26 @@ budget refuses drift. An unresolved preparation/admission is not automatically r
 admission parks the ticket at once with its typed code (`QUEUE_VERIFICATION_NOT_ADMITTED` when untyped) and next action `prepare-current`.
 A refused re-preparation settles with its outcome and its typed code on the ticket, view and audit (`QUEUE_PREPARATION_REFUSED` when
 untyped); the status window shows that code's text next to the outcome.
+
+**Same-file queue delivery.** On a registered Git ref, only the queue may defer an exact path intersection to private preparation.
+The original blob must match the retained before image. Intervening versions must remain regular UTF-8 text blobs of the same mode.
+A changed path restored to the original, a path prefix conflict, a rename endpoint or a change to an applicable attributes file
+in the patch still stops preparation. Accepted starts retain their exact ordered identity checks. Direct and working-tree delivery
+retain their existing rules.
+
+The Git adapter checks the original and effective trees and intervening attribute changes, then runs Git's built-in `merge-file --object-id` on
+current, original and accepted blobs. Before claiming the integration it tests the merge in a temporary private object directory
+and checks the effective scope. A conflict, unsupported attributes (including `text=auto` and `diff`), unavailable merge tools
+or an exceeded merge budget return `PATCH_BASE_ADVANCED` without allocating a candidate. Unsafe or corrupt input keeps its own
+refusal. The winner repeats the check in the private candidate. Only a clean result qualifies. The ordered signed lines of
+the two zero-context blob diffs must match, including duplicates, whitespace and missing final newlines. The adapter disables
+external diff and text conversion. Only preparation writes merge inputs and results. Reads recompute the merge from private objects.
+The v2 manifest still binds the original patch receipt, both bases and the resulting snapshot. The candidate commit records the
+three-way merge, both base IDs and the accepted patch digest. The queue, verification source and publication reconstruct the same
+tree. Cards and permit decisions use its effective change, including scope, size and always-ask paths. Without a configured
+`execution.adoption.verification` the merge needs a person even if the original criteria pass. The queue still requires accepted
+evidence on that exact candidate. No ledger or wire format changes. Older binaries can read the records but cannot recreate
+a pending merged candidate. Finish or cancel pending tickets before switching back.
 
 The private-candidate Run uses normal create/reserve/execute/evaluate authority. Its graph retains original evaluator definitions and
 pinned evaluator implementations and conjunctively adds the current adoption bar; a verification profile must be installed. A policy
