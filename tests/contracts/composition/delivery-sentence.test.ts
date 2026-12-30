@@ -4,10 +4,14 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { mcpPrincipalRef } from '#domain/index.js';
 import { productResourcePath, clearConfigCache, prepareProductDirectory, getConfigFieldDefault, automationMarker } from '#platform/index.js';
 import { ensureConfiguredTerminalIdentity } from '#composition/core/scoped-request/index.js';
-import { RUNTIME_SERVICE_SCHEMA_VERSION, runtimeTargetQueueTerminal, fingerprintGitSource, patchDigest, patchExclusions, queueTicketCommandIds, type WaitingDelivery } from '#engine/index.js';
+import { RUNTIME_SERVICE_SCHEMA_VERSION, deliveryAskClient, runtimeTargetQueueTerminal, queueCommandIds, type TargetQueueView, fingerprintGitSource, patchDigest, patchExclusions, queueTicketCommandIds, type WaitingDelivery } from '#engine/index.js';
 import { readLocalOsIdentity, FileArtifactStore, openSqliteAttemptStore } from '#adapters/index.js';
-import { evaluateConfiguredTask } from '#composition/core/runs/index.js';
+import { evaluateConfiguredTask, inspectConfiguredRun } from '#composition/core/runs/index.js';
 import { configuredTargetQueueTerminal } from '#composition/core/runtime-service/index.js';
+import { deliveryWindowLabels } from '#surfaces/core/work-labels/index.js';
+import { recordingPort } from '../support/recording-delivery-port.js';
+import { mountWorkline, settle, until, WORKLINE_TEST_LABELS } from '../support/workline-harness.js';
+import { SLASH_WINDOW_TEST_LABELS } from '../support/slash-window-labels.js';
 import { waitingDeliveriesNotice } from '#surfaces/core/cli-terminal/index.js';
 import { bindChatOperations, deliveryRunIds } from '#composition/core/chat-operations/index.js';
 // Same queue host without a listening service.
@@ -24,9 +28,9 @@ vi.mock('#adapters/core/local-principal/internal/interactive.js', async original
 const roots: string[] = [];
 afterEach(async () => { vi.restoreAllMocks(); vi.unstubAllEnvs(); clearConfigCache(); await Promise.all(roots.map(root => rm(root, { recursive: true, force: true }))); });
 
-it.skipIf(process.platform !== 'linux').each(['decline', 'decline and restart', 'batch decline', 'unanswered', 'write failure', 'defaults', 'long checks', 'no system check', 'restart and failure'] as const)('checks delivery orders through the queue host and real Git with %s', async scenario => {
+it.skipIf(process.platform !== 'linux').each(['decline', 'decline and restart', 'batch decline', 'three behind a card', 'unanswered', 'write failure', 'defaults', 'long checks', 'no system check', 'restart and failure'] as const)('checks delivery orders through the queue host and real Git with %s', async scenario => {
   tty.open = true;
-  const card = ['decline', 'decline and restart', 'batch decline', 'unanswered', 'write failure'].includes(scenario);
+  const card = ['decline', 'decline and restart', 'batch decline', 'three behind a card', 'unanswered', 'write failure'].includes(scenario);
   const defaults = scenario === 'defaults' || card, absent = scenario === 'no system check', failure = scenario === 'restart and failure';
   for (const [name, value] of Object.entries(process.env)) if (automationMarker({ [name]: value }, getConfigFieldDefault('cli').agentEnvironment)) vi.stubEnv(name, '');
   vi.stubEnv('DECKENT_TEST_DOCKER_IMAGE', 'sha256:' + 'a'.repeat(64));
@@ -47,7 +51,8 @@ it.skipIf(process.platform !== 'linux').each(['decline', 'decline and restart', 
   } finally { registry.close(); }
   const artifacts = new FileArtifactStore({ root: await prepareProductDirectory(layout, 'artifacts'), maxBytes: 65536 });
   const store = await openSqliteAttemptStore(path, { busyTimeoutMs: 1000, journalMode: 'wal', durability: 'full' }, { now: Date.now, timeoutMs: 86400000 }, 'forbid', custodyProfiles);
-  const ids = card ? ['a', 'b'] : ['a', 'b', 'c', 'd', 'e'];
+  const behind = scenario === 'three behind a card';
+  const ids = behind ? ['a', 'b', 'd', 'f'] : card ? ['a', 'b'] : ['a', 'b', 'c', 'd', 'e'];
   // Replace only the worker process with its retained output. Use real evaluation, acceptance, preparation and Git effects.
   const execute = async (runId: string, file?: string, exitCode = 0) => {
     const identity = { scopeId, runId, taskId: 't', attemptId: 'worker-' + runId, generation: 1, layoutRevision: layout.revision };
@@ -75,7 +80,7 @@ it.skipIf(process.platform !== 'linux').each(['decline', 'decline and restart', 
   const db = new DatabaseSync(path, { readOnly: true });
   const ticket = (id: string) => db.prepare('SELECT record FROM target_queue').all().map(row => JSON.parse(String(row.record))).filter(r => r.request.identity.runId === id).sort((a, b) => b.ordinal - a.ordinal)[0];
   try {
-    for (const id of ids) await execute(id, id === 'e' ? '.github/workflows/check.yml' : id + '.txt');
+    for (const id of ids) await execute(id, behind && id === 'a' ? 'package.json' : id === 'e' ? '.github/workflows/check.yml' : id + '.txt');
     const start = (id: string) => createTargetQueueHost(project, id, options, (scope, prefix) => deliveryRunIds(project, options, scope, prefix));
     let host = await start('one');
     const peer = { pid: process.pid, uid: process.getuid!(), gid: process.getgid!(), assurance: 'linux-so-peercred' as const };
@@ -118,6 +123,67 @@ it.skipIf(process.platform !== 'linux').each(['decline', 'decline and restart', 
       if (scenario === 'decline and restart' || scenario === 'batch decline') await enqueue('b', 'unanswered');
       await prepare('mine');
       const query = { schemaVersion: 1 as const, scopeId, commandId: 'mine' };
+      if (behind) {
+        const { port } = recordingPort();
+        port.ask = deliveryAskClient({ queued: async () => true, carriesPermit: async () => false, direct: async () => null, interactive: async () => {}, call });
+        port.queue = {
+          reattempt: async () => false, prepareCurrent: async () => { throw new Error('unexpected preparation'); },
+          inspect: async (scopeId, commandId) => (await call('inspectTargetQueue', { schemaVersion: 1, scopeId, commandId }) as { record: TargetQueueView }).record,
+          confirm: (scopeId, commandId, ask) => confirm({ schemaVersion: 1, scopeId, commandId }, view => ask(view, [])),
+        };
+        const typed = vi.fn(say);
+        const terminal = mountWorkline({
+          labels: { ...WORKLINE_TEST_LABELS, windows: SLASH_WINDOW_TEST_LABELS, delivery: deliveryWindowLabels('en') },
+          delivery: { port, confirmTimeoutMs: 60_000 },
+          ledger: { scopeId, workerHeartbeatMs: 100, listRunIds: async () => ids,
+            inspectRun: async runId => (await inspectConfiguredRun(project, { schemaVersion: 1, scopeId, runId }, options)).run!,
+            listWorkers: async () => ({ schemaVersion: 1, scopeId, sources: [] }) },
+          async *streamTurn(messages, _signal, input) {
+            expect(input?.cardWindows?.typedDelivery).toBe(true);
+            expect(messages.at(-1)?.content).toContain(words);
+            const line = await typed('once');
+            yield { kind: 'text', text: line! }; yield { kind: 'done', finish: 'stop' };
+          },
+        }, 160, { rows: 48 });
+        try {
+          expect(ticket('a').state).toBe('awaiting-confirmation');
+          await settle(60);
+          for (const letter of words) { terminal.stdin.write(letter); await settle(10); }
+          terminal.stdin.write('\r');
+          await until(() => terminal.stdout.text.includes('3 iş teslim ediliyor'), 'typed delivery order');
+          expect(typed).toHaveBeenCalledOnce(); expect(request).not.toHaveBeenCalled();
+          elapsed += 1000;
+          for (const id of ['f', 'd', 'b', 'a']) {
+            await host.tick();
+            if (id === 'f') await host.tick(); // first select the independent probe, then prepare it
+            const row = ticket(id);
+            expect(row.state, id).toBe('verifying');
+            await execute(queueCommandIds(row).verificationRun); await host.tick();
+            if (id === 'f') {
+              expect(ticket(id)).toMatchObject({ state: 'awaiting-confirmation', schedule: { role: 'probe' } });
+              await host.tick(); // promote the verified probe on the next service turn
+            }
+            if (id !== 'a') expect(ticket(id), id).toMatchObject({ state: 'settled', outcome: id === 'f' ? 'adopted' : 're-prepared+adopted' });
+          }
+          expect(await git(target, 'rev-list', '--count', base + '..' + TARGET)).toBe('3');
+          expect(await git(target, 'ls-tree', '--name-only', TARGET)).toBe('b.txt\nd.txt\nf.txt\nnote.txt');
+          expect(ticket('a')).toMatchObject({ state: 'awaiting-confirmation', request: { commandId: 'mine' },
+            candidate: { effectiveVersion: await git(target, 'rev-parse', TARGET) }, schedule: { passed: 1 } });
+          expect(db.prepare("SELECT 1 FROM audit_events WHERE kind='target-batch-decision'").all()).toEqual([]);
+          expect(terminal.stdout.frame).not.toMatch(/refresh queue|Delivering…/u);
+          terminal.stdin.write('/deliver\r');
+          // Only one task remains, so /deliver opens it directly.
+          await until(() => terminal.stdout.frame.includes('Awaiting human confirmation'), 'the waiting ticket')
+            .catch(error => { throw new Error(String(error) + terminal.stdout.frame); });
+          expect(terminal.stdout.frame).toContain('mine');
+          await expect(confirm(query, async view => {
+            expect(view.items.map(item => item.commandId)).toEqual(['mine']);
+            return 'no';
+          })).rejects.toMatchObject({ code: 'DELIVERY_CONFIRMATION_DECLINED' });
+          expect(await git(target, 'rev-list', '--count', base + '..' + TARGET)).toBe('3');
+        } finally { terminal.instance.unmount(); }
+        return;
+      }
       if (scenario === 'unanswered') {
         await expect(confirm(query, async () => 'closed')).rejects.toMatchObject({ code: 'DELIVERY_CONFIRMATION_UNANSWERED' });
         expect(await say('after-esc')).toContain('Teslim edildi: a.');

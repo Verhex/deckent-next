@@ -7,7 +7,7 @@ import { permitHeldText } from '#surfaces/core/effect-confirmation/index.js';
 import { permitTerminal, permitDeliveryWatch, waitingDeliveriesNotice } from '#surfaces/core/cli-terminal/index.js';
 import { workPermitTargetRef } from '#composition/core/runs/index.js';
 import { deliveryAskClient, queueExecuteSchema, runtimeTargetQueueTerminal, targetQueueViewSchema, WORK_PERMIT_HOLD_REASONS } from '#engine/index.js';
-import { DECISION_ARM_DEFAULT } from '#surfaces/core/terminal-window/index.js';
+import { DECISION_ARM_DEFAULT, DECISION_REPEAT_MS } from '#surfaces/core/terminal-window/index.js';
 import { changeDismissal, awaitingDeliveryTargets, consentMatches, type DeliveryAnswer, type DeliveryConsent } from '#surfaces/core/delivery-port/index.js';
 import { deliveryWindowLabels, workSurfaceLabels } from '#surfaces/core/work-labels/index.js';
 import { clearConfigCache, CORE_SCHEMA, ErrorRegistry } from '#platform/index.js';
@@ -544,17 +544,52 @@ it('a ready part without a ticket is said where no card of it stands; the open c
   const shown = await openCard(false, async () => 'dropped');
   try { shown.waits(null); shown.waits(null, 'other', 'OTHER-LINE'); await until(() => shown.stdout.text.includes('OTHER-LINE'), 'the other part'); await settle(80); expect(lines(shown)).toBe(0); expect(bare(shown.stdout.frame)).not.toContain(bare(NOW)); } finally { shown.instance.unmount(); }
 });
-it.each([['r', true, 'QUEUE_CONFLICT', true], ['\u001b', true, 'QUEUE_CONFLICT', true], ['r', false, 'QUEUE_CONFLICT', true], ['r', true, 'QUEUE_TARGET_BUSY', true], ['r', true, 'QUEUE_CONFIRMATION_REQUIRED', true], ['r', true, 'QUEUE_CONFLICT', false]] as const)('a card the queue refuses gives the current one (%j, after a yes: %j, %s, job with a permit: %j); closing it is no answer', async (key, yes, code, permit) => {
-  const noes: string[] = []; let current = 'ticket';
-  const shown = await openCard(true, async () => { noes.push(current); return 'dropped'; }, f => { const { ask } = f.port, queue = f.port.queue as unknown as { inspect(scope: string, id: string): Promise<object>; confirm: unknown }, { inspect } = queue;
-    f.port.ask = async (...args) => { const answer = await ask(...args) as { asked: object }; return { ...answer, asked: { ...answer.asked, commandId: current } } as never; };
-    queue.inspect = async (scope, id) => ({ ...await inspect(scope, id), commandId: id }); queue.confirm = async (_scope: string, _id: string, ask: (view: unknown, summaries: unknown[]) => Promise<boolean>) => { if (yes) await ask(consentOf(), []); current = 'ticket-2'; throw ErrorRegistry.createError(code); }; }, { permit });
+it.each([['QUEUE_CONFLICT', true, true], ['QUEUE_TARGET_BUSY', false, true], ['QUEUE_CONFIRMATION_REQUIRED', true, false]] as const)('refreshes one refused card without replaying input (%s, exact yes: %j, permit: %j)', async (code, yes, permit) => {
+  let confirms = 0, reads = 0, noes = 0;
+  const shown = await openCard(true, async () => { noes++; return 'dropped'; }, f => {
+    const queue = f.port.queue!, { inspect } = queue;
+    queue.inspect = async (...args) => {
+      if (confirms && ++reads === 1 && !yes) throw ErrorRegistry.createError('QUEUE_TARGET_BUSY');
+      return { ...(await inspect(...args))!, basis: { observed: 'base', effective: confirms ? 'later' : 'base', candidate: 'next' } };
+    };
+    queue.confirm = async (_scope, _id, ask) => {
+      confirms++;
+      if (yes) expect(await ask(consentOf() as never, [])).toBe('yes');
+      throw ErrorRegistry.createError(code);
+    };
+  }, { permit }, undefined, DECISION_ARM_DEFAULT);
   try {
-    await settle(40); shown.stdin.write('y'); if (yes) { await until(() => shown.stdout.frame.includes('c'.repeat(20)), 'the exact card'); await settle(40); shown.stdin.write('y'); }
-    await until(() => bare(shown.stdout.frame).includes(bare('The queue did not take this card')), 'the refusal'); expect(bare(shown.stdout.frame).includes(bare('This yes does not count'))).toBe(yes); expect(shown.stdout.frame).not.toContain('Confirm exact batch'); expect(shown.stdout.frame).not.toContain('Awaiting human confirmation'); expect(shown.stdout.frame).toContain('r: refresh queue');
-    await settle(40); shown.stdin.write(key); if (key === 'r') { await until(() => shown.stdout.frame.includes('ticket-2'), 'the current card'); expect(shown.stdout.frame).toContain('Awaiting human confirmation'); }
-    else { await until(() => !shown.stdout.frame.includes('r: refresh queue'), 'closed'); shown.waits('ticket-2'); await until(() => lines(shown) > 0, 'the line'); }
-    expect(noes).toEqual([]);
+    const press = async () => { await settle(DECISION_REPEAT_MS + 150); shown.stdin.write('y'); };
+    await press();
+    if (yes) { await until(() => shown.stdout.frame.includes('c'.repeat(20)), 'the exact card'); await press(); }
+    await until(() => shown.stdout.frame.includes('Card refreshed because another job was delivered.'), 'the current card');
+    for (let i = 0; i < 8; i++) { shown.stdin.write('y'); await settle(70); }
+    expect(shown.stdout.frame).toContain('Awaiting human confirmation');
+    expect(shown.stdout.frame).not.toContain('y write this');
+    expect(shown.stdout.text).not.toContain('r: refresh queue · n: close');
+    expect(confirms).toBe(1); expect(reads).toBe(yes ? 1 : 2);
+    await settle(400); shown.stdin.write('\u001b'); await until(() => !shown.stdout.frame.includes(title), 'closed');
+    expect(noes).toBe(0);
+  } finally { shown.instance.unmount(); }
+});
+it('uses the replacement ticket after a conflict and leaves it answerable on Esc', async () => {
+  let current = 'ticket';
+  const shown = await openCard(true, async () => 'dropped', ({ port }) => {
+    const { ask } = port, queue = port.queue!, { inspect } = queue;
+    port.ask = async (...args) => {
+      const answer = await ask(...args);
+      return answer.state === 'asked' ? { ...answer, asked: { ...answer.asked, commandId: current } } : answer;
+    };
+    queue.inspect = async (scope, id) => ({ ...(await inspect(scope, id))!, commandId: id });
+    queue.confirm = async () => { current = 'ticket-2'; throw ErrorRegistry.createError('QUEUE_CONFLICT'); };
+  });
+  try {
+    await settle(40); shown.stdin.write('y');
+    await until(() => shown.stdout.frame.includes('ticket-2'), 'the replacement');
+    expect(shown.stdout.frame).toContain('Awaiting human confirmation');
+    expect(shown.stdout.frame).not.toContain('This yes does not count');
+    shown.stdin.write('\u001b'); await until(() => !shown.stdout.frame.includes(title), 'closed');
+    shown.waits('ticket-2'); await until(() => lines(shown) > 0, 'the waiting part');
   } finally { shown.instance.unmount(); }
 });
 it('a service that takes the closing terminal\'s no and never answers does not hold the terminal', async () => {

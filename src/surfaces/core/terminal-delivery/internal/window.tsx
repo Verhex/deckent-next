@@ -81,6 +81,7 @@ export interface DeliveryWindowLabels {
   readonly diffListHints: string; readonly diffHints: string; readonly diffHeader: string; readonly diffUnavailable: string;
   readonly diffEmpty: string; readonly diffHidden: string; readonly diffPosition: string;
 }
+type RefusedCard = { previous: TargetQueueView; yes: boolean; retry: number };
 type DeliveryOpening = 'foreground' | 'background' | 'deferred';
 /** The time to answer one card: it starts when the card is first drawn (`start`) and never outlasts the service's own end of it. */
 type CardClock = { until?: number; /** One value for the card's whole life: starting or ticking the clock never makes it another question. */ readonly key: number; readonly left: () => number; readonly start: () => void };
@@ -90,7 +91,7 @@ type ExactCard = Readonly<{ kind: 'confirm'; waiting: Waiting }> | Readonly<{ ki
  * its step says only the read error, the ticket as last read and the returned outcomes). */
 type Stage = Readonly<{ kind: 'recovery'; reason?: string; checking?: true; blocked?: true; drop?: true }> | Readonly<{ kind: 'permission'; card: CliCardRequest; resolve: (answer: EffectAnswer) => void; clock?: CardClock }> | Readonly<{ kind: 'loading'; record?: string }> | Readonly<{ kind: 'ready' | 'working' | 'adopting' }> | ExactCard
   /** A card whose time ran out: it stays readable and decides nothing. `over`: its command has ended, so `r` may open the current card. */
-  | Readonly<{ kind: 'expired'; of: ExactCard; over?: true }> | Readonly<{ kind: 'queue' | 'queue-working'; sending?: boolean }>
+  | Readonly<{ kind: 'expired'; of: ExactCard; over?: true }> | Readonly<{ kind: 'queue' | 'queue-working'; sending?: boolean; refreshed?: string }>
   | Readonly<{ kind: 'delivered' }> | Readonly<{ kind: 'verify' }> | Readonly<{ kind: 'done' }> | Readonly<{ kind: 'failed'; error: string; code: string | null; read?: true; /** The queue refused this card: `r` opens the current one. */ stale?: true }>;
 /** The verification choice of the selected branch: the candidates (null while read), the selected row and the last refusal or read failure. */
 type Verify = { runs: readonly VerificationCandidate[] | null; selected: number; status: string; mismatch?: boolean; templateInput?: 'missing' | 'approved' | undefined; kind?: string; capped?: number; unread?: true };
@@ -168,9 +169,9 @@ const ticketRead = (entry: Entry, map: ReadonlyMap<string, Entry>, stages: reado
   return () => entry.ticketRead === request && isOpen() && stages.includes(entry.stage.kind); };
 /** M1: one handler for every ticket read: a view replaces the ticket with its `settled` (its old summary cleared); a missing ticket says so and stays closable
  * (r reads again). True when a view was shown (its summary is read next). */
-function showTicket(entry: Entry, view: TargetQueueView | null, missing: string): boolean {
+function showTicket(entry: Entry, view: TargetQueueView | null, missing: string, refreshed?: string): boolean {
   if (!view) { entry.stage = { kind: 'failed', error: fillTemplate(missing, { command: entry.queue?.commandId ?? '' }), code: null, read: true }; return false; }
-  if (entry.stage.kind !== 'queue' || entry.queue?.state !== view.state) showQuestion(entry, { kind: 'queue' });
+  if (entry.stage.kind !== 'queue' || entry.queue?.state !== view.state) showQuestion(entry, { kind: 'queue', ...refreshed ? { refreshed } : {} });
   if (entry.queue !== view) delete entry.queueSummary;
   entry.queue = view; entry.settled = view.state === 'settled'; return true;
 }
@@ -282,7 +283,7 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
     if (words && entry.queue?.state !== 'parked') latest.current.summary(`${fillTemplate(words.summaryTicket, { title: humanRecordText(entry.target.title, known) })}\n${words.queue?.status(view) ?? ''}`, 'warning');
     delete entry.queue; delete entry.queueSummary; entry.askedUsed = true; entry.reselect = true; loadRef.current(entry); return true;
   }, []);
-  const load = useCallback((entry: Entry, how: 'offer' | 'person' = 'person') => {
+  const load = useCallback((entry: Entry, how: 'offer' | 'person' = 'person', refused?: RefusedCard) => {
     const current = latest.current.port; if (!current) return;
     // M1: a reopened ticket loads afresh (its previous summary cleared); an older read never writes into it.
     entry.loads++;
@@ -332,12 +333,40 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
     }
     // Owner 373: no question about this part is read or drawn before the service recorded that its person is asked; a part the job's permit delivers has none.
     const asked = entry.askedUsed ? undefined : entry.asked; entry.askedUsed = true;
+    // A pass returns the waiting ticket to preparation. Only refresh the question, never repeat a confirmation or execution.
+    const retry = () => {
+      if (!refused || refused.retry >= WINDOW.refreshDelaysMs.length) return false;
+      const { retry } = refused;
+      setTimeout(() => { if (live()) load(entry, how, { ...refused, retry: retry + 1 }); }, WINDOW.refreshDelaysMs[retry]);
+      return true;
+    };
+    const readFailed = (error: unknown) => {
+      if (!live() || (codeOf(error) === 'QUEUE_TARGET_BUSY' || codeOf(error) === 'QUEUE_CONFLICT') && retry()) return;
+      refuse(error);
+    };
     if (!asked) {
-      current.ask(entry.target, how).then(answer => { if (!live()) return; if (answer.state === 'asked') { keepAsked(entry, answer.asked); carried.current.delete(entry.target.key); load(entry); } else { carried.current.delete(entry.target.key); deliveredKeys.current.delete(entry.target.key); carryRef.current(entry.target, answer.state, answer.after); } }, error => { if (live()) refuse(error); });
+      current.ask(entry.target, how).then(answer => { if (!live()) return; if (answer.state === 'asked') { keepAsked(entry, answer.asked); carried.current.delete(entry.target.key); load(entry, how, refused); } else { carried.current.delete(entry.target.key); deliveredKeys.current.delete(entry.target.key); carryRef.current(entry.target, answer.state, answer.after); } }, readFailed);
       return;
     }
     if (asked.commandId !== null && current.queue && !delivered) { // its own ticket already waits: a second one would only stand behind it
-      current.queue.inspect(entry.target.scopeId, asked.commandId).then(view => { if (!live()) return; if (showTicket(entry, view, latest.current.labels?.queue?.missing ?? '')) summarize(entry); changed(); }, error => { if (live()) refuse(error); });
+      current.queue.inspect(entry.target.scopeId, asked.commandId).then(view => {
+        if (!live()) return;
+        const words = latest.current.labels;
+        let refreshed: string | undefined;
+        if (refused && view && words) {
+          if (view.nextAction === 'wait-service') {
+            if (retry()) return;
+            entry.openWhenReady = view.commandId;
+          }
+          if (view.state === 'awaiting-confirmation') {
+            const before = refused.previous;
+            refreshed = before.commandId === view.commandId && before.basis && view.basis && before.basis.effective !== view.basis.effective
+              ? t('queue.window.refreshed', {}, words.locale) : refused.yes ? words.permit?.yesLost : undefined;
+          }
+        }
+        if (showTicket(entry, view, words?.queue?.missing ?? '', refreshed)) summarize(entry);
+        changed();
+      }, readFailed);
       return;
     }
     if (delivered && current.previewDelivered) { current.previewDelivered(entry.target).then(view => askedCard(view, asked)).then(preview => { if (!live()) return;
@@ -632,8 +661,13 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
         const disconnected = ['LOCAL_RUNTIME_UNAVAILABLE', 'LOCAL_RUNTIME_TRANSPORT', 'RUNTIME_SERVICE_TRANSPORT'].includes(codeOf(error) ?? '');
         sendFailed(entry, stale ? t('queue.window.changed', {}, labels.locale) : latest.current.errorText(error), disconnected); return;
       }
+      if (isOpen() && stale && answer !== 'no' && entry.queue && codeOf(error) !== 'DELIVERY_CONFIRMATION_DECLINED') {
+        const previous = entry.queue;
+        delete entry.queue; delete entry.queueSummary; delete entry.held; entry.askedUsed = true; entry.reselect = true;
+        load(entry, 'person', { previous, yes: answer === 'yes', retry: 0 }); changed(); return;
+      }
       if (isOpen() && stale) { entry.stage = { kind: 'failed', error: stale, code: codeOf(error), stale: true }; changed(); } else if (isOpen()) fail(entry, error); else lateError(entry, error); });
-  }, [card, changed, declineTicket, endDeclined, fail, finished, lateError, ranOut, reconcile, refreshQueue, sendFailed]);
+  }, [card, changed, declineTicket, endDeclined, fail, finished, lateError, load, ranOut, reconcile, refreshQueue, sendFailed]);
   /** A delivery's definite outcome (its own result, a receipt read meanwhile or its durable record): recorded and its durable line written whatever the
    * window shows. The adoption question checks the person again (the adoption port keeps its own effect-time check); a refusal keeps the delivery shown. */
   const settleDelivery = useCallback((entry: Entry, preview: Pick<DeliveryPreview, 'workingTree' | 'adoptionTargets' | 'permissionTarget'>, outcome: DeliveryOutcome, isOpen: () => boolean) => {
@@ -1252,6 +1286,7 @@ function stageLines(entry: LinesEntry, labels: DeliveryWindowLabels, known?: Kno
   const { target, preview, delivered, adopted } = entry, stage = entry.stage.kind === 'expired' ? entry.stage.of : entry.stage;
   if (stage.kind === 'permission') return [line(stage.card.title, { bold: true }), ...(stage.card.body ?? []).map(value => stage.card.exactBody ? exact(value) : line(value)), ...stage.card.options.map(option => line(option.label))];
   const rows: WindowLine[] = [line(fillTemplate(labels.ids, { run: shortId(target.runId), task: target.taskId }), { role: 'muted' })];
+  if (stage.kind === 'queue' && stage.refreshed) rows.push(line(stage.refreshed, { role: 'warning' }));
   if (stage.kind === 'recovery' && target.recovery) {
     if (stage.drop && stage.reason) return [...rows, line(stage.reason)];
     const delivery = typeof target.recovery === 'string' ? '—' : target.recovery.commandId;

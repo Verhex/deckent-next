@@ -373,6 +373,8 @@ A human decision appears once and returns the part to the strip even when the pe
 Preparing a ticket with `y` in this terminal also opens its question once when ready, including on a verified retry in a new job.
 Service work releases the window. A draft or another window keeps focus until the person switches to the card with Ctrl+O.
 Closing the card with Esc leaves it available through `/deliver`.
+When another delivery passes, the terminal discards a rejected yes and reads the current question in the same window.
+It bounds retries during preparation, arms the new card afresh and never resends a decision. An explicit no keeps its original scope and ends the card.
 Returned batch outcomes precede the current part status. Only a confirmed delivery gets a success line.
 Job numbers expand on collisions among observed jobs. Reads and decisions still use the full scoped identity.
 

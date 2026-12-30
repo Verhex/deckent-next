@@ -2,6 +2,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { TargetBatchConfirmation, TargetBatchExecutor } from '#engine/index.js';
 import { clearConfigCache } from '#platform/index.js';
 import { git, TARGET } from '../support/delivery-queue-fixture.js';
 import { BEAT, CARD, closeJobs, CTRL_O, job, LIST, stateModelEvidence, until } from '../support/work-permit-job.js';
@@ -27,18 +28,49 @@ describe.skipIf(process.platform !== 'linux' || !process.env['DECKENT_TEST_DOCKE
     const f = await job(['package.json']); await f.start(); await f.ready('t'); const tty = await f.terminal(BEAT); await tty.type('/do ship it\r'); await tty.shows('it touches a place that always asks', 90_000); await tty.shows('Awaiting human confirmation');
     await tty.type(CTRL_O); await tty.shows('WINDOW-FOCUS'); await tty.type('y'); await tty.shows('y write this'); const moved = await git(f.target, 'commit-tree', `${f.base}^{tree}`, '-p', f.base, '-m', 'moved'); await git(f.target, 'update-ref', TARGET, moved, f.base);
     expect((await f.standing('t')).basis?.effective).toBe(moved);
-    await tty.type('y'); await tty.shows('This yes does not count'); await tty.shows('Press r here');
+    await tty.type('y'); await tty.shows('This yes does not count'); await tty.shows('Awaiting human confirmation'); expect(tty.screen()).not.toContain('Press r here');
     expect(tty.output()).not.toContain('Adopt the verified'); expect(await f.head()).toBe(moved);
     expect(await f.audit('work-permit-decision')).toEqual([]);
     await tty.type('\u001b'); await f.standing('t'); await tty.shows('Ship the part (job r1) waits for your answer'); expect((await f.audit('work-permit-refused')).map(row => (row as { cause: string }).cause)).toEqual(['asked']);
     await tty.type('/deliver\r'); await tty.shows(CARD); await tty.shows('Awaiting human confirmation'); await tty.type('y'); await tty.shows('y write this'); await tty.type('y'); await tty.shows('Adopt the verified'); await tty.type('y');
     await until(f.files, rows => rows.includes('package.json'), 'the part arrives', f.notes);
   });
+  it.each(['during', 'after'] as const)('a yes %s an independent delivery refreshes the same question without a second key', async when => {
+    const f = await job(['package.json', 'later.txt']); await f.start();
+    const before = await f.standing('t'); await f.standing('u');
+    // Only the second terminal runs the permit watch while the first is answering.
+    const tty = await f.terminal(3_600_000);
+    await tty.type('/deliver\r'); await tty.shows(LIST); await tty.type('\r'); await tty.shows('Awaiting human confirmation');
+    await tty.type('y'); await tty.shows('y write this');
+    const execute = TargetBatchExecutor.prototype.execute, release = Promise.withResolvers<void>();
+    const answer = vi.spyOn(TargetBatchConfirmation.prototype, 'answerCard');
+    const gate = vi.spyOn(TargetBatchExecutor.prototype, 'execute').mockImplementationOnce(async function (this: TargetBatchExecutor, ...args) {
+      await release.promise;
+      return execute.apply(this, args);
+    });
+    try {
+      await f.terminal(BEAT);
+      await until(async () => gate.mock.calls.length, n => n === 1, 'the permit holds the target', f.notes);
+      if (when === 'after') { release.resolve(); await f.arrive('later.txt'); await f.standing('t'); }
+      await tty.type('y');
+      await until(async () => answer.mock.calls.length, n => n === 1, 'the service received the answer', f.notes);
+      if (when === 'during') { expect(await f.head()).toBe(f.base); release.resolve(); }
+      await tty.shows('Card refreshed because another job was delivered.');
+      await tty.shows('Awaiting human confirmation');
+      expect(tty.screen()).toContain(CARD + 'Part t');
+      expect(tty.output()).not.toContain('r: refresh queue · n: close');
+      expect(await f.files()).toContain('later.txt'); expect(await f.files()).not.toContain('package.json');
+      expect(await f.standing('t')).toMatchObject({ commandId: before.commandId, basis: { effective: await f.head() } });
+      expect(await f.audit('target-batch-decision')).toEqual([]);
+      await tty.type('y'); await tty.shows('y write this'); await tty.type('y'); await tty.shows('Adopt the verified'); await tty.type('y');
+      await f.arrive('package.json', 'later.txt');
+    } finally { release.resolve(); gate.mockRestore(); answer.mockRestore(); }
+  });
   it('a timeout keeps the ticket while the independent part passes, and /deliver asks again on the new base', async () => {
-    const f = await job(['package.json', 'later.txt']); await f.start(); await f.ready('t'); await until(f.tickets, rows => rows.length === 2, 'the part behind it', f.notes); const before = (await f.standing('t')).commandId, tty = await f.terminal(BEAT, 'on', '6000');
+    const f = await job(['package.json', 'later.txt']); await f.start(); await f.ready('t'); await until(f.tickets, rows => rows.length === 2, 'the part behind it', f.notes); const before = (await f.standing('t')).commandId, tty = await f.terminal(3_600_000, 'on', '6000');
     await tty.type('/do ship it\r'); await tty.shows('it touches a place that always asks', 90_000); await tty.shows('Awaiting human confirmation'); await tty.type(CTRL_O); await tty.shows('WINDOW-FOCUS');
     await tty.type('y'); await tty.shows('y write this'); await tty.shows('Time is up'); // the publication card
-    await f.arrive('later.txt'); const passed = await f.head(); expect(passed).not.toBe(f.base);
+    await f.terminal(BEAT); await f.arrive('later.txt'); const passed = await f.head(); expect(passed).not.toBe(f.base);
     const causes = async () => (await f.audit('work-permit-refused')).map(row => (row as { cause: string }).cause);
     const kept = async () => {
       expect(await causes()).toEqual(['asked']); expect(await f.audit('work-permit-decision')).toMatchObject([{ taskId: 'u' }]);
