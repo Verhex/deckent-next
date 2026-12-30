@@ -1,5 +1,5 @@
 import { readFailureReasonText, readHeadlessDiagnosticIdentifier } from '#platform/index.js';
-import { clockText, t, type Locale } from '#platform/index.js';
+import { clockText, redactSensitive, terminalSafeText, t, type Locale } from '#platform/index.js';
 import { acceptanceCheckOutcome, type ENVIRONMENT_TIMED_OUT_CODE, type WorkerFinalReportResult, type WorkerPhase } from '#domain/index.js';
 import type { MONITOR_ENVIRONMENT_DETAIL, WorkerProcessState } from '#engine/index.js';
 import type { MonitorDeliveryState, MonitorDeliveryOutlook, MonitorBlockerCode, MonitorInstallStatus, MonitorRunState, MonitorTask, StopCause } from '#engine/index.js';
@@ -135,10 +135,16 @@ export function blockerDetailText(detail: string, locale: Locale): string {
     // C3: a registered short reason in its allowlisted sentence or as the recorded code, the code always kept; else the recorded detail.
     : registeredDetail(detail, readFailureReasonText(detail, locale));
 }
-/** PRE-7: the next step after an acceptance check the worker could not run. Deckent's preflight checks only declared requirements, so an
- * undeclared missing tool reaches the worker; the operator may declare it on the task's template (never added automatically). */
-export function notAcceptedNextStep(reason: NonNullable<MonitorTask['evaluation']['reason']>, profile: Readonly<{ id: string; version: number }> | null, locale: Locale): string[] {
-  return reason === 'acceptance-check-not-run' ? [t('task.acceptance.checkNotRunNext', { template: profile?.id ?? '—', version: profile?.version ?? '—' }, locale)] : [];
+/** Prefer the first reported issue to speculative environment advice. Chat omits the template hint (undefined profile). */
+export function notAcceptedNextStep(reason: NonNullable<MonitorTask['evaluation']['reason']>, profile: MonitorTask['profile'] | undefined,
+  locale: Locale, report?: WorkerFinalReportResult | null): string[] {
+  if (report?.status === 'reported') {
+    for (const value of report.report.openIssues) {
+      const issue = redactSensitive(terminalSafeText(value)).replace(/\s+/gu, ' ').trim();
+      if (issue) return [t('task.acceptance.openIssueNext', { issue }, locale)];
+    }
+  }
+  return reason === 'acceptance-check-not-run' && profile !== undefined ? [t('task.acceptance.checkNotRunNext', { template: profile?.id ?? '—', version: profile?.version ?? '—' }, locale)] : [];
 }
 /** PRE-34: the shared stop cause in words (one map, every monitor surface); `unrecorded` keeps the honest "not recorded". */
 export function stopCauseText(cause: StopCause, locale: Locale): string {

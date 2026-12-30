@@ -453,8 +453,8 @@ export function WorklineApp(props: WorklineProps) {
     if (runs.length && !execution.signal.aborted && !runs.every(run => completion.settled(run.runId))) await performRef.current('/tasks', [], execution, 'background');
   }, [completion.register, completion.settled]);
   /** A refusal for want of a free place also names the Runs that hold one; any other refusal adds nothing. */
-  const capacityHolders = useCallback(async (code: string | null, signal: AbortSignal) => code === 'MODEL_INVOCATION_CAPACITY_EXHAUSTED' && ledger && !signal.aborted
-    ? (await capacityHolderLines(ledger, labels.work?.jobs?.locale ?? 'en')).map(line => notice('info', line)) : [], [ledger, labels.work]);
+  const capacityHolders = useCallback(async (signal: AbortSignal, refusal?: { error: unknown }) => ledger && !signal.aborted
+    ? (await capacityHolderLines(ledger, labels.work?.jobs?.locale ?? 'en', refusal)).map(line => notice('info', line)) : [], [ledger, labels.work]);
   const opening = useRef(props.openingNotices), later = useRef(props.opening?.notices), tools = useRef(props.modelTools);
   useEffect(() => {
     const said = (notices: WorklineProps['openingNotices']) => { if (notices?.length) push(notices.map(item => notice(item.level, item.text))); };
@@ -566,6 +566,10 @@ export function WorklineApp(props: WorklineProps) {
         const requested: StepRequest[] = []; let finish: string | null = null; const mcpAllowed: string[] = [], mcpAdded: string[] = [], trustAsked = new Set<string>();
         for await (const streamed of props.secretGrant ? secretGrantTurn(start, props.secretGrant, ask, signal, () => bound) : start()) {
           let delta = streamed;
+          if (delta.kind === 'capacity') {
+            push(delta.wait === null ? await capacityHolders(signal) : [notice('info', delta.wait)]);
+            continue;
+          }
           if (delta.kind === 'work') {
             if (!proposed.has(delta.callId)) proposed.set(delta.callId, dirtyLine());
             if (delta.phase === 'quota-wait' && delta.untilMs !== undefined && delta.attempt !== undefined && delta.maxAttempts !== undefined) {
@@ -631,7 +635,7 @@ export function WorklineApp(props: WorklineProps) {
         push(assistantLedgerEntries(renderCompleteReply(humanRecordText(reply, props.knownSecrets), startedAtMs, Date.now())));
       } serviceStarted.current = false;
     } catch (error) {
-      const { code: refused, next } = turnRefusal(error);
+      const { next } = turnRefusal(error);
       const waitsForModel = !continuation && next === 'draft' && !signal.aborted && await onboarding.usable();
       if (!continuation) history.current = (next === 'start-service' && props.startService) || waitsForModel ? messages.slice(0, attachments ? -2 : -1) : messages; // D11-M2: the resent line (and its attachment) is added once, by its own turn
       // Owner 2026-11-02: keep the unsent draft and name /provider without opening a card.
@@ -639,7 +643,7 @@ export function WorklineApp(props: WorklineProps) {
       if (!continuation && next === 'start-service' && props.startService && !signal.aborted && !serviceStarted.current) { serviceStarted.current = true; // BeUser M-09: absent (nothing reached it) → start it as at open, send the line again as a new turn
         const line = await props.startService().catch((failure: unknown) => { push([notice('error', errorText(error)), notice('error', errorText(failure))]); return null; });
         if (line) { push([notice('info', line)]); panel.controller.send({ kind: 'submit', context: panel.controller.snapshot().context, inputId: `input-${++inputSequence.current}`, text, mentions: mentioned }); return; } throw error; }
-      push([notice('error', errorText(error)), ...await capacityHolders(refused, signal)]);
+      push([notice('error', errorText(error)), ...await capacityHolders(signal, { error })]);
       if (props.spending && props.info && !signal.aborted && next === 'show-spending') {
         try { await infoWindow.show(await props.spending(), props.info.labels, signal); }
         catch (failure) { push([notice('error', errorText(failure))]); }
@@ -776,7 +780,7 @@ export function WorklineApp(props: WorklineProps) {
           push([notice('error', `${errorText(error)}\n${admissionRecovery(commandId, locale, refused !== 'RUN_PROPOSAL_OUTCOME_UNKNOWN')}`)]);
           return true;
         }
-        const holders = await capacityHolders(refused, execution.signal);
+        const holders = await capacityHolders(execution.signal, { error });
         if (!execution.signal.aborted && props.doPlan.localFallback && props.doPlan.here && await props.doPlan.offerHere?.(refused)) { // owner option A: K1 data, K4 card, K5 every time
           // B2: the refusal and its next step are on screen before any offer to run here; the fallback is never silent.
           push([notice('warning', refused && !errorText(error).includes(refused) ? `${errorText(error)} (${refused})` : errorText(error)), ...holders]);

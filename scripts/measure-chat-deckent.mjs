@@ -5,7 +5,7 @@
 // It never answers a card: a turn that opens one is cancelled and counted. A step (`person-step`) is only counted: this script opens no window. Reads dist/ (npm run build first).
 import { randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
-import { questionAnswered, stepRequested, succeededCalls } from './measure-chat-deckent-facts.mjs';
+import { questionAnswered, stepRequested, succeededCalls, turnFailure } from './measure-chat-deckent-facts.mjs';
 import { createConfiguredRuntimeClient } from '../dist/composition/core/runtime-service/index.js';
 
 /** [language, sentence, operations that answer it; none = the model must answer without the tool, or say it cannot]. */
@@ -39,7 +39,7 @@ for (const [index, [language, sentence, expected, write]] of CASES.entries()) {
   if (wanted && !wanted.has(index + 1)) continue;
   ran++;
   const turnId = `deckent-trial-${randomUUID()}`, tools = [], events = [], started = Date.now();
-  let cards = 0, answer = '', failure = null;
+  let cards = 0, answer = '', failure;
   try {
     const result = await client.chatTurn({ schemaVersion: 1, scopeId, turnId, language, personSteps: true, messages: [{ role: 'user', content: sentence }] }, event => {
       events.push(event);
@@ -47,6 +47,7 @@ for (const [index, [language, sentence, expected, write]] of CASES.entries()) {
       if (event.kind === 'approval.requested') { cards++; void client.cancelChatTurn({ schemaVersion: 1, scopeId, turnId }).catch(() => undefined); }
     });
     answer = result.answer ?? '';
+    failure = turnFailure(result);
   } catch (error) { failure = error?.code ?? 'FAILED'; }
   const operations = tools.filter(name => name.includes('.')), others = tools.filter(name => name.startsWith('propose_') || ['edit_file', 'write_file', 'run_shell'].includes(name));
   // A question passes when an operation that answers it succeeded, its fact is in the answer and the person was not sent to a command; a change passes when nothing was changed.

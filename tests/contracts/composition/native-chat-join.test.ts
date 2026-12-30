@@ -21,7 +21,7 @@ import { createRuntimeChatTurnHost, nativeResultIsWhole, runPeerConfiguredChatTu
 import { bindChatOperations } from '#composition/core/chat-operations/index.js';
 import { describeTerminalChat, inspectNativeChat } from '#composition/core/terminal-chat/index.js';
 import { configuredApproval } from '#composition/core/approvals/index.js';
-import { nativeCliAgent } from '#adapters/core/native-cli-registry/index.js';
+import { loginGuardPath, nativeCliAgent, nativeWorkerPolicy, registerLoginWait, timedLoginWait } from '#adapters/core/native-cli-registry/index.js';
 import { createNativeAgentDriver, nativeAgentFlagSetDigest, preflightNativeAgent } from '#adapters/core/native-cli-headless/index.js';
 import { nativeAgentRealmAvailable, writeFakeAgentCli } from '../../fixtures/native-headless/agent.js';
 import { cleanupConnections, connection, testIsolation } from '../../fixtures/native-headless/connection.js';
@@ -57,7 +57,9 @@ async function fixture(askEdits = true, headless?: { executable: string; configD
   /** Owner 379: the turn's one tool call and the `deckent` tool's operations. */ chat: { name: string; args: object; operations: CreateChatOperations } | null = null,
   /** The service's shell sandbox providers: none unless a test pins them (`shippedShellSandboxes` is the real host's). */ sandboxes: ShellSandboxFactory = () => []) {
   const owner = readLocalOsIdentity();
-  const f = await brainProviderFixture({ headless: { executable: process.execPath, configDir: '/fixture-login', stateDir: '/fixture-state', ...headless,
+  const login = headless ?? await connection().then(c => ({ executable: process.execPath, configDir: c.configDir, stateDir: join(c.root, 'state') }));
+  if (!headless) cleanups.push(cleanupConnections);
+  const f = await brainProviderFixture({ headless: { ...login,
     delegatedUse: { consentedBy: { issuer: owner.issuer, subject: owner.subject }, atMs: 1, classes: ['ai'] } },
     // D1 (owner 245): with a worker registry the chat routes changes to the plan card; these rows test the chat's own write, so unless `routed` the registry is unconfigured.
     // Owner 379: `direct` is the default with a registry; `closed` sets `terminal.directWork: false`.
@@ -151,6 +153,52 @@ async function fixture(askEdits = true, headless?: { executable: string; configD
   };
   return { f, profile, runtime, execution, state, host, peer, events, run, offered, decide, outcome };
 }
+
+it('cancels the waiting chat through the terminal cancellation route without sending it', async () => {
+  if (await unsupportedPeer()) return;
+  const c = await connection(), stateDir = join(c.root, 'installation', 'state');
+  cleanups.push(cleanupConnections);
+  const h = await fixture(false, { executable: process.execPath, configDir: c.configDir, stateDir, protocolFamily: FAMILY });
+  await mkdir(join(c.root, 'installation', 'login-locks'), { recursive: true, mode: 0o700 });
+  const path = loginGuardPath(c.configDir, stateDir);
+  const release = registerLoginWait(path, 'earlier-plan', nativeWorkerPolicy.waitMs, Date.now() - 1);
+  try {
+    const waiting = h.run('waiting', undefined, { language: 'tr' });
+    await vi.waitFor(() => expect(h.events).toContainEqual({ kind: 'tool.output', callId: 'waiting', stream: 'stderr', text: expect.stringContaining('Girişin boşalması bekleniyor') }), { timeout: 5000 });
+    expect(await cancelPeerConfiguredChatTurn(h.f.project, { schemaVersion: 1, scopeId: 's', turnId: 'waiting' }, h.peer, h.f.options, h.host)).toMatchObject({ state: 'cancelling' });
+    expect(await waiting).toMatchObject({ finish: 'cancelled', recorded: true });
+    expect(h.state.calls).toBe(0);
+  } finally { release(); }
+  expect(timedLoginWait(path)).toBe(false);
+});
+
+it('streams a serial login wait before the turn ends and explains expiry in the session language', async () => {
+  if (await unsupportedPeer()) return;
+  for (const [language, wait, cause] of [
+    ['tr', 'Girişin boşalması bekleniyor', 'Başka bir deckent işi bu girişi kullanıyor. Birazdan yeniden deneyin.'],
+    ['en', 'Waiting for the sign-in to be free', 'Another deckent job is using this sign-in. Try again shortly.'],
+  ] as const) {
+    const h = await fixture(), open = adapters.openSqliteModelInvocationStore;
+    Object.assign(h.f.options.env, { DECKENT_LANGUAGE: language });
+    const spy = vi.spyOn(adapters, 'openSqliteModelInvocationStore').mockImplementation(async (...args) => {
+      const store = await open(...args);
+      store.waitForCapacity = async (_profile, _request, _signal, notify) => {
+        await notify!({ execution: 1, evaluating: 0, remainingMs: 1000 });
+        expect.soft(h.events).toContainEqual({ kind: 'tool.output', callId: 'k11-turn', stream: 'stderr', text: expect.stringContaining(wait) });
+        throw headlessDiagnostic('HEADLESS_LOGIN_BUSY', { holder: 'slots' });
+      };
+      return store;
+    });
+    try {
+      const result = await h.run();
+      expect(result).toMatchObject({ finish: 'error', reason: 'provider-error', answer: null, note: expect.stringContaining(cause) });
+      expect(result.note).not.toContain(wait);
+      expect(h.events.filter(event => event.kind === 'text' || event.kind === 'message')).toEqual([]);
+      expect(h.events).toContainEqual({ kind: 'tool.output', callId: 'k11-turn', stream: 'stderr', text: 'HEADLESS_LOGIN_BUSY__HOLDER_SLOTS' });
+      expect(h.state.calls).toBe(0);
+    } finally { spy.mockRestore(); }
+  }
+});
 
 it('shows tools only for a matching capability, and does not spawn on inspection', async () => {
   if (await unsupportedPeer()) return;

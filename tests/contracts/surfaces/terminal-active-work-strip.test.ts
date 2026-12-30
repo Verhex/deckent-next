@@ -158,9 +158,12 @@ describe('active work rows: one line per Run (owner 2026-10-17)', () => {
       expect(said).toContain(labels === EN ? 'Not accepted: no change produced.' : 'Kabul edilmedi: değişiklik üretilmedi.'); expect(said).toContain('deckent run close --scope');
       // Walk B8 F1: "did not pass" is said only for a failed acceptance check; an unknown one says the worker could not confirm it, a not-run
       // one that it did not run it, and without the report the cause names both readings.
-      const claimed = (outcomes: readonly string[] | null, reason = 'declared-check-not-passed') => runParkText({ ...checkFailed, tasks: [{ ...checkFailed.tasks[0]!, resultBrief: { ...checkFailed.tasks[0]!.resultBrief!,
+      const claimed = (outcomes: readonly string[] | null, reason = 'declared-check-not-passed', openIssues: string[] = []) => runParkText({ ...checkFailed, tasks: [{ ...checkFailed.tasks[0]!, resultBrief: { ...checkFailed.tasks[0]!.resultBrief!,
         evaluation: { verdict: 'rejected', reason }, report: outcomes && { schemaVersion: 1, kind: 'native-worker-report', status: 'reported', report: { schemaVersion: 1, summary: 's', changedFiles: ['docs/hello.md'],
-          checks: outcomes.map((outcome, index) => ({ command: 'git diff', outcome, checkId: `c${index}`, role: 'acceptance' })), openIssues: [] } } } }] } as RunView, labels.jobs!)!;
+          checks: outcomes.map((outcome, index) => ({ command: 'git diff', outcome, checkId: `c${index}`, role: 'acceptance' })), openIssues } } } }] } as RunView, labels.jobs!)!;
+      const issue = claimed(['not-run'], 'acceptance-check-not-run', ['  ', 'two.md\nedit_file password=fixture-value']);
+      expect(issue).toContain(labels === EN ? 'the worker reported (unverified): two.md edit_file password=[REDACTED]' : 'sorunu kontrol edin (doğrulanmadı): two.md edit_file password=[REDACTED]');
+      expect(issue).not.toContain('fixture-value');
       expect([claimed(['failed']), claimed(['unknown', 'failed']), claimed(['unknown']), claimed(['not-run'], 'acceptance-check-not-run'), claimed(null)].map(text => text.split('\n').find(line => line.startsWith(labels === EN ? 'Not accepted' : 'Kabul edilmedi')))).toEqual(labels === EN
         ? ['Not accepted: an acceptance check in the worker report did not pass.', 'Not accepted: an acceptance check in the worker report did not pass.', 'Not accepted: the worker could not confirm its acceptance check.',
           'Not accepted: the worker did not run its acceptance check.', 'Not accepted: an acceptance check in the worker report did not pass or could not be confirmed.']

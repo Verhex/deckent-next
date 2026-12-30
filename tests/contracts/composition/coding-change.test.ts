@@ -135,6 +135,29 @@ it.for(['en', 'tr'] as const)('real acceptance ledger reaches inspect and monito
   expect(out.join('')).toContain(message); expect(err).toEqual([]);
 });
 
+it('inspect and evaluate put the untrusted open issue before any environment advice', async context => {
+  const stdout = reportLine({ schemaVersion: 1, summary: 'partial', changedFiles: ['one.md'], openIssues: ['two.md edit_file failed'],
+    checks: [{ command: 'check', outcome: 'not-run', checkId: 'unit', role: 'acceptance' }] });
+  const f = await fixture(context, 1, undefined, stdout), result = await evaluateConfiguredTask(f.project, f.command, f.options);
+  const snapshot = await inspectMonitor(f.project, f.options), surface = await loadMonitorSurface();
+  for (const locale of ['en', 'tr'] as const) {
+    const hint = locale === 'en' ? 'check the problem the worker reported (unverified): two.md edit_file failed' : 'işçinin bildirdiği şu sorunu kontrol edin (doğrulanmadı): two.md edit_file failed';
+    const monitor = surface.renderMonitorText(snapshot, { locale, width: 200, ascii: true });
+    expect(monitor).toContain(hint);
+    expect(monitor).not.toContain('deckent config set admission.registry');
+    for (const args of [['run', 'inspect', '--scope', 's', '--id', 'r'],
+      ['task', 'evaluate', '--scope', 's', '--run', 'r', '--task', 't', '--attempt', 'a', '--generation', '1',
+        '--layout-revision', f.identity.layoutRevision, '--command-id', 'evaluation', '--expected-revision', '2']]) {
+      let text = '';
+      expect(await main([...args, '--lang', locale], { env: { NO_COLOR: '1' }, stdout: { write(value: string) { text += value; } },
+        async inspectRun() { return { schemaVersion: 1 as const, layout: f.layout, run: result.evaluation.run }; }, async evaluateTask() { return result; } })).toBe(0);
+      expect(text).toContain(t('task.acceptance.checkNotRun', {}, locale));
+      expect(text).toContain(hint);
+      expect(text).not.toContain('deckent config set admission.registry');
+    }
+  }
+});
+
 it('an explicitly allowed no-change task still refuses a foreign retained patch without mutation', async context => {
   const f = await fixture(context, 2, true);
   await expect(evaluateConfiguredTask(f.project, f.command, f.options)).rejects.toMatchObject({ code: 'TASK_EVIDENCE_INVALID' });

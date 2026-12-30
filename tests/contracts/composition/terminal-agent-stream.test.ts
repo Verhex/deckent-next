@@ -210,6 +210,26 @@ describe('terminal agent turn stream', () => {
     expect(out).toBe('Done.\n'); expect(err).toBe('edit_file ok\n-teh c1\n+  the [hidden]\nedit_file denied\nrun_shell ok\n');
   });
 
+  it('keeps the wait on stderr and out of the answer and recovery history, even on disconnect', async () => {
+    for (const lost of [false, true]) {
+      let out = '', err = '';
+      const p = ports(async (command, emit) => {
+        emit({ kind: 'tool.output', callId: command.turnId, stream: 'stderr', text: 'Waiting for a slot' });
+        if (lost) throw ErrorRegistry.createError('LOCAL_RUNTIME_TRANSPORT');
+        emit({ kind: 'text', text: 'Only once.' });
+        emit({ kind: 'tool.started', callId: command.turnId, name: 'read_file', target: 'a.ts' });
+        emit({ kind: 'tool.output', callId: command.turnId, stream: 'stderr', text: 'tool stderr' });
+        emit({ kind: 'tool.finished', callId: command.turnId, name: 'read_file', status: 'ok', ms: 1, bytes: 0 });
+        return result({ turnId: command.turnId, answer: 'Only once.' });
+      });
+      const line = await streamLineTurn(streamTerminalAgentTurn(input, p.value), { out: { write: text => { out += text; } },
+        err: { write: text => { err += text; } }, cancel: () => {}, project: text => text, toolLine: () => 'read', approvalLine: () => '' });
+      expect(err).toBe(lost ? 'Waiting for a slot\n' : 'Waiting for a slot\nread\n');
+      expect(JSON.stringify([line, out])).not.toContain('Waiting for a slot');
+      if (!lost) expect(out).toBe('Only once.\n');
+    }
+  });
+
   it('N1 2026-12-28: a turn whose whole text came before its last tool is not written again; a lost tail after a tool still is completed', async () => {
     const texts = async (answer: string, ...after: string[]) => (await collect(streamTerminalAgentTurn(input, ports(async (command, onEvent) => {
       onEvent({ kind: 'text', text: 'I will check.' });
