@@ -1238,8 +1238,8 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
 - **Checkout edilmiş bir dala dala alma yapılamaz.** Dala alma yalnız hiçbir çalışma ağacının kullanmadığı bir dalı ilerletir;
   üzerinde çalıştığınız dal (çoğu zaman `main`) reddedilir. *Yol:* ayrı bir dal açın (`git branch deckent/first-job HEAD`),
   onu `execution.adoption.targets` içine yazın ve birleştirmeyi kendiniz yapın.
-- **Aynı dala bayat hazırlanmış doğrudan teslim reddedilir,** dal hâlâ teslim tabanında değilse (`ADOPTION_BASE_CHANGED`). deckent sizin için
-  rebase ya da merge yapmaz. *Yol:* güncel tabanda yeniden teslim edin.
+- **Aynı dala bayat hazırlanmış doğrudan teslim reddedilir,** dal hâlâ teslim tabanında değilse (`ADOPTION_BASE_CHANGED`). Deckent dalınızı
+  yeniden tabanlamaz veya başka bir dalla birleştirmez. *Yol:* güncel tabanda yeniden teslim edin.
 - **Bayat bir checkout'ta üretilen yama uygulanmayabilir.** Teslim kontrolü, bir şey yazılmadan önce durdurur.
   *Yol:* isteği güncel kaynakla yeniden çalıştırın.
 - **alpha.64’ten alpha.63.3’e geri dönüş yoktur (owner 2026-11-09; son alpha).** alpha.64 onay kökeni, teslim modu,
@@ -1424,12 +1424,19 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   parçayı yalnız sizin evetiniz teslim eder. Sonucu kenara koymak da aynıdır, geri getirseniz bile. Listelemek ya da incelemek hiçbir şeyi bitirmez. deckent size sorduğunu kaydedemezse (örneğin çalışma servisi durmuşsa) kart açılmaz ve bunu söyler. İzinli teslim çoktan başladıysa da kart açılmaz; terminal teslimin sürdüğünü söyler. Bekletilen iş hiçbir şey teslim etmez. Modeli kanıtlanmamış ya da başka bir kuralı karşılamayan parça eskisi gibi sorar; açık terminal o bileti
   giderek uzayan aralıklarla (en seyrek 16 bakışta bir) yeniden dener, böylece bekletip sürdürdüğünüz iş, size bir kart sorulmadıysa devam eder. Böyle bir işte her teslim kartı yalnız bir
   parçanın adını taşır ve evetiniz başka parçayı teslim etmez. Bir parçaya yalnız n (kuyruk biletinde ya da teslim kartında) hayır demektir; o parçanın biletini kuyruktan çıkarır; arkasındaki parçalar yeniden hazırlanıp ilerler; `/deliver` o parça için yeni bilet açar, servis kendiliğinden açmaz. Arkadaki bir parça için kendi açtığınız bilet de o anda durur ve kendiliğinden yeniden hazırlanmaz: o parçayı `/deliver` ile yeniden açın. Kenara koymak da aynısını yapar.
-  Teslimi çoktan başladıysa hiçbir şey durdurulmaz ve terminal bunu söyler. Hayır yanıtı servisi en çok yaklaşık 10 saniye bekler. Esc, yalnız Enter, Ctrl+C, kartın yerini başka bir pencerenin alması, süresi dolan kart ve kapatılan ya da zorla sonlandırılan terminal yanıt değildir: hiçbir şey reddedilmez, bilet kendi süresi bitene kadar arkasındaki parçalarla birlikte beklemeye devam eder ve izin o parçayı teslim etmez.
+  Teslimi çoktan başladıysa hiçbir şey durdurulmaz ve terminal bunu söyler. Hayır yanıtı servisi en çok yaklaşık 10 saniye bekler. Esc, yalnız Enter, Ctrl+C, kartın yerini başka bir pencerenin alması, süresi dolan kart ve kapatılan ya da zorla sonlandırılan terminal yanıt değildir: hiçbir şey reddedilmez, bilet kendi süresi bitene kadar beklemeye devam eder ve izin o parçayı teslim etmez.
   Birebir kart kalan süreyi gösterir (`approvals.sessionTtlMs`, varsayılan 1 dakika, kart ilk göründüğünde başlar; servisin süresi daha erken biterse o geçerlidir). Süre dolunca terminaldeki kart okunmak üzere açık kalır ama yanıt almaz, `r` güncel kartı açar; kart kendiliğinden yenilenmez. Açık olan ya da sonra açtığınız başka bir terminaliniz kısa iş numarasını ve bekleyen parçanın başlığını bir kez gösterir, başlığı okuyamazsa kısa parça numarasını kullanır (o terminal açılırken ayar açıksa, yalnız sırası gelen parça için ve yalnız hizmet iznin size ait olduğunu doğrulayabildiyse; durdurulan bir işin, bir ayarın ya da politikanın beklettiği parça için satır çıkmaz); `/deliver` da gösterir. Teslim kuyruğu kullanan kurulumda, ayar kapalı olsa da, terminaliniz iki durumu daha bir kez söyler: kuyruğun başında yanıtınızı bekleyip arkadakileri tutan biletiniz (elle açmış olsanız da) ve servisin bilet hazırlamadığı hazır parça (başlatma sınırınız teslimi kapsamıyorsa, izni geri aldıysanız, süresi bittiyse, izin yedekten dönüşten önce ya da eski bir sürümle verildiyse ya da her teslimde sorulmasını seçtiyseniz; önceki bileti durmuş olsa da). Üçten çok yeni durum tek satırda sayılır. Satır yalnız işin izni ya da bileti size aitse çıkar; onu okumak bilet, izin ya da yanıt oluşturmaz. Anahtar, kimlik ya da kapsam kaydı da oluşturmaz: kurulumun anahtarı, kimliği ya da kapsamın kaydı eksikken ya da projenin ortak kuruluma bağlantısı artık geçerli değilken size bir şey söylenmez. İznin hâlâ kapsadığı bir bilet için, değişikliği yanıtınızı gerektirecek olsa bile (hassas dosya, boyut), ayar açıkken açılmış bir terminal onu sorana kadar bu satır çıkmaz. Başlatma sınırını başkası çizdiyse size bir şey söylenmez. Eski bir servis bu soruyu tanımaz ve satır çıkmaz. Bir parçanın bekleyen biletini yanıt vermeden kapattığınızda terminal parçanın beklediğini, durumunun okunamadığını ya da bilet bu arada durduysa durumunu ve sıradaki adımı söyler. Hayır ya da kenara koyma ile çıkan her bilet, arkadaki parçaların `targetQueue.requeueMax` yeniden sıraya alma hakkından (varsayılan 2)
   birini kullanır; hak bitince onlar da sorar. Hayır dediğiniz ya da kenara koyduğunuz bir parçanın değişikliğinden başlayan parça o değişikliği yine taşır: her teslim kartı
   bunu evetinizden önce o parçanın adıyla söyler (kayıt okunamazsa bilinmediğini söyler) ve orada evetiniz onu da teslim eder. Bu kayıtlar her etkiden hemen önce yeniden okunur: kartın söylediğinden
-  farklıysa (örneğin bu arada başka bir terminalde hayır dediyseniz) hiçbir şey teslim edilmez ve güncel kart yeniden sorar; yayımlama ile dalın taşınması arasındaysa dal taşınmaz ve bilet durur. Bu son okumadan sonra, etkinin sürdüğü birkaç milisaniye içinde verilen hayır görülmez ve o teslim tamamlanır. İzinsiz işte bu satır çıkmaz; kart yalnız dosyaları listeler. Yanıtlamadığınız bir kartın arkasındaki parça bekler ve terminal hangi parçanın yanıtını beklediğini adıyla söyler; yanıt gelmezse o biletin süresi ve
-  yeniden sıraya alma hakkı bitene kadar bekler. İzinsiz işte hayır, bileti eskisi gibi bekletir ve bir kart birkaç parçayı birden taşıyabilir, ama kenara konmuş olanı asla; orada
+  farklıysa (örneğin bu arada başka bir terminalde hayır dediyseniz) hiçbir şey teslim edilmez ve güncel kart yeniden sorar; yayımlama ile dalın taşınması arasındaysa dal taşınmaz ve bilet durur. Bu son okumadan sonra, etkinin sürdüğü birkaç milisaniye içinde verilen hayır görülmez ve o teslim tamamlanır. İzinsiz işte bu satır çıkmaz; kart yalnız dosyaları listeler.
+  Siz karar verirken açık bir terminal teslim istediğinde izninizin kapsadığı en eski bağımsız parça öne geçebilir.
+  Terminalde kayda alınan teslim sözünüz, terminali kapatsanız da geçişe izin verir. Aynı sözün kapsadığı ardışık bağımsız işler tek geçiş hakkı kullanır.
+  Her işin doğrulaması ve teslim anındaki izin denetimi ayrıdır. Kaydedilmiş evet önceliklidir.
+  Geçişten sonra eski onay kartına verdiğiniz `y` ve `n` yanıtları kaydedilmez. Her bilet en çok iki kez geçilebilir.
+  Daha düşük bir `targetQueue.revalidations` değeri bu sınırı düşürür (sıfır geçişi kapatır). Deckent parçanızı yeniden hazırlayıp denetler. `/deliver` ile tekrar açıp yeni farkı
+  inceleyin ve ardından `y` ile onaylayın. Eski sürümler teslimden sonra da v2 kuyruk kayıtlarını okuyamaz.
+  Geri dönmeden önce teslimleri uzlaştırın ve ilk sıra değişikliğinden önceki doğrulanmış yedeği geri yükleyin.
+  İzinsiz işte hayır, bileti eskisi gibi bekletir ve bir kart birkaç parçayı birden taşıyabilir, ama kenara konmuş olanı asla; orada
   kenara konan parçanın bileti kuyrukta kalır ve arkasındakileri bekletebilir. Yeniden deneme işi kapsanmaz;
   çakışmada kaç yeniden deneme başlayabileceğini kart söyler, `targetQueue.reattempts` sonradan yükseltilse de o iş için artmaz. Ayar sonradan daraltılırsa
   (sınıflar, dal, `alwaysAskPaths`, kapatma) önceden verilmiş izinler de durur; genişletmek onları genişletmez. `validityMs` süresini kısaltmak da onları kısaltmaz: her izin kartında yazan saatte biter. Düz `deckent approval` kartında üçüncü yanıt yoktur: izni
@@ -2455,11 +2462,25 @@ bileşenlerle denendi (abonelik Brain'i ayrıca lead'in gerçek yalıtılmış �
   Tek bir çalışma içinde beyan edilen kapsam yolları ya da iş kayıtları kesişen görevler artık art arda çalışır (kart sırayı gösterir);
   farklı çalışmaların görevleri ve dallı bir çalışmanın görevleri başlamadan önce hâlâ yalnız teslimde karşılaşır. Beyan edilen kayıt
   `resources` alanı işi sıralar ama işçide henüz zorlanmaz.
-- **Tabanı ilerlemiş bir teslim bir kez, yalnız teslim niyetinizle yeniden denenir.** `deliveryIntent: "service-reattempt"` ile
+- **Aynı metin dosyasındaki ayrı değişiklikler birlikte teslim edilebilir.** Örneğin iki iş farklı bölümlere madde eklerse
+  teslim kuyruğu bunları özel bir Git adayında birleştirir. İkinci işin eklediği ve sildiği satırların kabul edilen yamayla
+  aynı kaldığını kontrol eder ve birleşmiş adayı denetler. Ayrı satırlardaki iki değişiklik birlikte hataya yol açabilir.
+  Örneğin aynı madde iki kez eklenebilir. Denetim yalnızca kapsadığı hataları yakalar. Denetim başarısız olursa teslim durur.
+  `execution.adoption.verification` ayarlanmamışsa izniniz olsa bile birleşmiş aday için size sorulur. Boyut, kapsam ve
+  her zaman sorulan yolların kuralları geçerlidir. Çalışma ağacınız değişmez.
+  Git bitişik satırları çakışma sayabilir. Çakışmalar, ikili dosyalar, silme, yeniden adlandırma, kip veya tür değişiklikleri,
+  filtreler ve özel birleştirme sürücüleri bu yolun dışında kalır. Dosyada `text=auto` veya `diff` özniteliği varsa ya da
+  yama dosyayı etkileyen bir `.gitattributes` dosyasını değiştiriyorsa birleştirme yapılmaz. Git sürümünüz
+  `check-attr --source` ve `merge-file --object-id` seçeneklerini desteklemelidir. Her Git komutunun çıktısı
+  `execution.git.outputBytes` sınırına, birleştirme sırasında okunan sürümler ve birleşmiş sonuçların toplamı
+  `artifacts.maxBytes` sınırına sığmalıdır. Büyük bir dosyada tek satırlık değişiklik bile bu sınırları aşabilir.
+  Birleştirme yapılamazsa kuyruk bunu çakışma sayar. Eski sürüme dönmeden önce birleşmiş adayları teslim edin veya
+  biletlerini iptal edin. Eski sürüm bu adayları yeniden hazırlayamaz.
+- **Çakışma sürerse yalnız teslim niyetinizle bir kez yeniden denenebilir.** `deliveryIntent: "service-reattempt"` ile
   kuyruğa alırsanız servis o görevi güncel tabanda yeni bir çalışma olarak bir kez yeniden çalıştırır. Zincirli görev, öncülü
   benimsendikten sonra yeniden çalışır. Yeniden çalışan görev aynı iki teslim kartını alır. Niyet yoksa ya da sınır aşıldıysa
-  (`targetQueue.reattempts`, varsayılan 1) yeni denemeyi siz oluşturursunuz. İş birleştirilmez, yeniden çalıştırılır; bu ikinci
-  bir işçi çalışması demektir. Etkisi kanıtlanmamış ya da çözülmemiş görevler hiç yeniden çalıştırılmaz. `/deliver` penceresi
+  (`targetQueue.reattempts`, varsayılan 1) yeni denemeyi siz oluşturursunuz. Yeniden denemede işçi ikinci
+  kez çalışır. Etkisi kanıtlanmamış ya da çözülmemiş görevler hiç yeniden çalıştırılmaz. `/deliver` penceresi
   niyeti her zaman gönderir ve bunu bir satırla söyler; `y` ile güncel tabanda hazırlamayı sunan reddedilmiş önizleme ekranında da.
   `targetQueue.reattempts` 0 ise niyet gönderilmez, satır gösterilmez. Bu ayar satırla tuşunuz arasında değişirse istek o anki ayara uyar.
 - **Bir dosyayı çalışmanın ilk tabanındaki hâline aynen döndüren zincirli görev, değişikliği geri almaz.** Yaması o dosyayı içermez; öncülü teslim

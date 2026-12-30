@@ -101,7 +101,7 @@ export function projectDeliverySummary(facts: DeliverySummaryFacts): DeliverySum
   const changed = facts.change === 'refused' ? 'withheld' : facts.change === 'unread' ? null : facts.change === 'withheld' || facts.change === null ? facts.change : deliveryChangeFactsSchema.parse(facts.change);
   const top = Math.max(0, Math.min(facts.topPaths ?? LIMITS.maxTopPaths, LIMITS.maxTopPaths));
   const change = changed === 'withheld' ? { state: 'withheld' as const, ...unread } : changed ? { state: 'available' as const, adapter: changed.adapter,
-    files: changed.paths.length, added: changed.added, removed: changed.removed,
+    files: changed.paths.length, added: changed.added, removed: changed.removed, ...(changed.merged ? { merged: true as const } : {}),
     topPaths: changed.paths.slice(0, top).map(path => safe(path, LIMITS.pathChars, known).text), topPathsOmitted: Math.max(0, changed.paths.length - top),
     scope: changed.scope, outOfScope: changed.outOfScope.slice(0, LIMITS.maxOutOfScopePaths).map(path => safe(path, LIMITS.pathChars, known).text),
     outOfScopeCount: changed.outOfScope.length } : { state: 'unavailable' as const, ...unread };

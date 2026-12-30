@@ -33,6 +33,7 @@ export function renderDeliverySummary(summary: DeliverySummary, locale: Locale, 
   const { outcome, change, tests, model, risk, acceptance } = summary;
   lines.push(outcome.state === 'available' ? t('delivery.outcome', { summary: outcome.truncated ? `${safe(outcome.summary)} …` : safe(outcome.summary) }, locale)
     : outcome.state === 'withheld' ? t('delivery.outcome.withheld', {}, locale) : t('delivery.outcome.unavailable', {}, locale));
+  if (change.state === 'available' && change.merged && summary.operation !== 'rollback') lines.push(t('delivery.change.merged', {}, locale));
   if (omit.has('change')) { /* the card lists its own exact changes */ }
   else if (change.state !== 'available') lines.push(change.state === 'withheld' ? t('delivery.change.withheld', {}, locale) : t('delivery.change.unavailable', {}, locale));
   else {

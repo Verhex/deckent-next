@@ -48,7 +48,7 @@ it('a held ticket is named from the beat after the first refusal, and only when 
   const f = watch(Object.keys(reasons).map(id => row(id)), async id => { const reason = reasons[id]; throw ErrorRegistry.createError('WORK_PERMIT_HOLD', reason === undefined ? {} : { params: { reason } }); });
   await f.tick(); expect(f.waits).toEqual([]); await f.tick(); expect(f.waits).toEqual([['waits mine', { runId: 'r', taskId: 'mine' }, 'mine']]);
   // Every reason the service knows is decided here, so a new one is named only on purpose.
-  const all = watch(WORK_PERMIT_HOLD_REASONS.map(id => row(id)), async reason => { throw ErrorRegistry.createError('WORK_PERMIT_HOLD', { params: { reason } }); }), silent = ['no-permit', 'limit', 'grant-invalid', 'off', 'target', 'policy', 'job-stopped', 'ended', 'rule-changed', 'rule', 'unreadable'];
+  const all = watch(WORK_PERMIT_HOLD_REASONS.map(id => row(id)), async reason => { throw ErrorRegistry.createError('WORK_PERMIT_HOLD', { params: { reason } }); }), silent = ['no-permit', 'limit', 'grant-invalid', 'off', 'target', 'policy', 'job-stopped', 'ended', 'rule-changed', 'rule', 'merge-verification', 'unreadable'];
   await all.tick(); await all.tick(); expect(all.waits.map(said => (said as string[])[2])).toEqual(WORK_PERMIT_HOLD_REASONS.filter(reason => !silent.includes(reason)));
 });
 it('summarizes completed orders on open and announces each later result once', async () => {
@@ -164,7 +164,7 @@ it.each([['en', ['at most 4 files', 'only while your terminal is open', 'Re-atte
     startPermit.status.mockResolvedValueOnce({ enabled: true, status: null }); await expect(run('withdraw')).rejects.toMatchObject({ code: 'START_PERMIT_REFUSED' }); expect(cards).toHaveLength(3);
   } finally { io.mockRestore(); scope.mockRestore(); }
 });
-it.each([['size', /over the size limit/u], ['scope', /outside/u], ['ask-each', /asked at each delivery/u], ['limit', /start limit, and that limit does not include this delivery/u], ['restored', /restored from a backup, moved or copied, or by an older version/u]])('F2/F4: a card names why the permit did not deliver the part (%s)', (reason, text) => {
+it.each([['merge-verification', /no check is configured/u], ['size', /over the size limit/u], ['scope', /outside/u], ['ask-each', /asked at each delivery/u], ['limit', /start limit, and that limit does not include this delivery/u], ['restored', /restored from a backup, moved or copied, or by an older version/u]])('F2/F4: a card names why the permit did not deliver the part (%s)', (reason, text) => {
   expect(permitHeldText(reason, 'en')).toMatch(text); expect(permitHeldText(reason, 'tr')).not.toBe(permitHeldText('unreadable', 'tr')); expect(permitHeldText(reason, 'en')).not.toContain('took the permit back');
 });
 
@@ -378,7 +378,7 @@ it.each(['r', '\u001b'] as const)('a long card whose time ran out on its first p
     await press('y'); await until(() => sent.at(-1) === 'execute', 'the delivery'); expect(sent).toEqual(['allow:publish', 'allow:adopt', 'execute']); expect(noes).toBe(0);
   } finally { shown.instance.unmount(); }
 });
-it.each([['waits', 1, async () => false, LEFT, 'the parts behind it wait'], ['holds others', 1, async () => true, 'and the parts behind it wait with it', null], ['cannot be read', 0, async () => false, 'Its state could not be read', LEFT]] as const)('Esc on a part\'s ticket sends no No and says how it stands: it %s', async (_how, readable, behind, text, never) => {
+it.each([['waits', 1, async () => false, LEFT, 'Independent parts'], ['has others behind it', 1, async () => true, 'Independent parts covered by your permit may go ahead', 'the parts behind it wait'], ['cannot be read', 0, async () => false, 'Its state could not be read', LEFT]] as const)('Esc on a part\'s ticket sends no No and says how it stands: it %s', async (_how, readable, behind, text, never) => {
   let noes = 0, away = false; const shown = await openCard(true, async () => { noes++; return 'dropped'; }, f => { const queue = f.port.queue as unknown as { inspect(): Promise<object>; behind: unknown }, { inspect } = queue; queue.behind = behind; queue.inspect = async () => { if (away) throw ErrorRegistry.createError('LOCAL_RUNTIME_UNAVAILABLE'); return inspect(); }; });
   try { away = !readable; await settle(40); shown.stdin.write('\u001b'); await until(() => !shown.stdout.frame.includes(title) && bare(shown.stdout.text).includes(bare(text)), 'how it stands'); expect(noes).toBe(0); if (never) expect(bare(shown.stdout.text)).not.toContain(bare(never)); } finally { shown.instance.unmount(); }
 });

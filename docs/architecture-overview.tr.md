@@ -82,8 +82,13 @@ Başarısız ön koşul, bağımlı görevleri atlanmış olarak kapatabilir; bu
 vermez. Düz sohbette model küçük değişiklikleri (dosya düzenleme, komut, bağlı MCP araçları) izin kipi ve politika
 içinde kendisi yapar; büyük ya da paralel iş aynı sohbet turunda aynı plan kartına dönüşür (`propose_work`). İşçi kaydı
 ayarlıyken `terminal.directWork: false` seçilirse her değişiklik o karta gider. MCP sunucusu ekleme ve ayar değiştirme, her biri kendi kartıyla öneri
-olarak kalır. Kayıtlı bir Git entegrasyon hedefine teslim o hedefin kuyruğundan geçer: yayımlama ve
-benimseme dondurulmuş partilerini gösterir ve ayrı onay ister; geri alma ayrıca onaylanan bir işlemdir.
+olarak kalır.
+
+Kayıtlı Git hedefine teslim o hedefin kuyruğundan geçer. İki iş aynı normal metin dosyasının ayrı satırlarını değiştirirse
+kuyruk bunları özel Git nesne deposunda birleştirebilir. Eklenen ve silinen satırları kabul edilen yamayla karşılaştırır.
+Yayımlamadan önce birleşmiş adayı denetler. İş iznini yeni tabandaki gerçek farka yeniden uygular. Sistem denetimi
+ayarlanmamışsa birleşmiş aday için kişiye sorar. İznin dışında kalan teslimlerde yayımlama ve dala alma için sabitlenmiş
+iş listesi ayrı ayrı onaylanır. Geri alma da ayrıca onay gerektirir.
 
 **Süresi dolan işçi onayından sonra yeniden başlatma (beta.2.3).** Kaynak denemenin çalışma
 klasörüyle sınırlı dosya ve kapalı korumalı alan yazıları yeniden başlatmayı durdurmaz.

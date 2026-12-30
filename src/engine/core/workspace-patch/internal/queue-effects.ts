@@ -35,7 +35,8 @@ export function createWorkspaceQueueEffects(c: QueueEffectContext, ports: QueueE
     const { manifest, patch } = await readQueueCandidate(record, store, c.artifacts, c.maxBytes), ids = queueCommandIds(record);
     const run = await store.loadRun(record.request.identity.scopeId, record.request.identity.runId);
     if (!run) throw new TargetQueueError('QUEUE_CORRUPT');
-    const plan = await planQueueCommit(record, run, metadata => ports.delivery().plan({ schemaVersion: 1, commandId: ids.delivery, identity: record.request.identity, integrationCommandId: ids.candidate }, manifest, patch, metadata));
+    const effective = await candidates.effective?.(manifest, patch);
+    const plan = await planQueueCommit(record, run, metadata => ports.delivery().plan({ schemaVersion: 1, commandId: ids.delivery, identity: record.request.identity, integrationCommandId: ids.candidate }, manifest, effective?.patch ?? patch, { ...metadata, ...(effective?.merged ? { merged: true } : {}) }));
     if (plan.commit !== record.candidate?.candidateVersion) throw new TargetQueueError('QUEUE_CONFLICT');
     return { manifest, patch, plan, ids };
   };

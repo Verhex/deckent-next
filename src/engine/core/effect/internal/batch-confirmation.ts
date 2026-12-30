@@ -1,3 +1,5 @@
+import { targetQueueKey } from './queue-key.js';
+import type { TargetQueueStore } from './target-queue.js';
 import { encodeCommandProjection, TargetQueueError } from '#domain/index.js';
 import { DecisionCapabilityRing } from '#engine/core/authentication/index.js';
 import { targetBatchDigest, type TargetBatch } from './target-batch.js';
@@ -21,6 +23,15 @@ export class TargetBatchConfirmation {
   constructor(private readonly authority: BatchWitnessAuthority, private readonly capacity: number, private readonly now: () => number, private readonly monotonic: () => number = now) {
     if (!Number.isSafeInteger(capacity) || capacity < 1) throw new TargetQueueError('QUEUE_CAPACITY');
     this.ring = new DecisionCapabilityRing('target-batch', 1, capacity);
+  }
+  answered(cards: ReadonlyMap<string, { batch: TargetBatch; guard?: unknown }>, key: string) {
+    return [...cards.values()].some(card => card.guard && card.batch.expiresAt > this.now() && targetQueueKey(card.batch.target) === key);
+  }
+  invalidate<T extends { batch: TargetBatch }>(cards: Map<string, T>, key: string, queue: TargetQueueStore) {
+    for (const [digest, { batch }] of cards) if (targetQueueKey(batch.target) === key
+      && batch.items.some(item => queue.load(item.scopeId, item.commandId)?.revision !== item.revision)) {
+      cards.delete(digest); this.challenges.delete(digest); this.ring.revoke(batch.items[0]!.scopeId, digest);
+    }
   }
   private async witness(peer: BatchPeer): Promise<string> {
     if (peer.channel !== 'terminal' || !Number.isSafeInteger(peer.peerPid) || peer.peerPid < 1 || !await this.authority.sessionActive(peer))

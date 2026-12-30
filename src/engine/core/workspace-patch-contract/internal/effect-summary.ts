@@ -36,9 +36,9 @@ function patchLineCounts(patch?: Pick<WorkspacePatch, 'changes'>) {
 }
 /** The workspace target's fill of the DeliverySummary `change` section: every changed path, +/− and the K6 scope classification (with G1's
  * instruction-surface writes). */
-export function workspacePatchChangeFacts(patch: Pick<WorkspacePatch, 'changes'>, scope: PatchScope, direction: 'forward' | 'reverse' = 'forward'): DeliveryChangeFacts {
+export function workspacePatchChangeFacts(patch: Pick<WorkspacePatch, 'changes'>, scope: PatchScope, direction: 'forward' | 'reverse' = 'forward', merged?: true): DeliveryChangeFacts {
   const { added, removed } = patchLineCounts(patch), counts = direction === 'forward' ? { added, removed } : { added: removed, removed: added };
-  return Object.freeze({ adapter: 'workspace-patch', paths: Object.freeze(patch.changes.map(change => change.path)), ...counts,
+  return Object.freeze({ adapter: 'workspace-patch', ...(merged ? { merged } : {}), paths: Object.freeze(patch.changes.map(change => change.path)), ...counts,
     scope: scope.status, outOfScope: scope.status === 'unscoped' ? Object.freeze([]) : scope.outOfScope,
     ...(scope.instructionSurface ? { instructionSurface: scope.instructionSurface } : {}) });
 }

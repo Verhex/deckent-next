@@ -91,7 +91,8 @@ export class WorkspaceDeliveryApplication {
       const inspected = await this.inspection.inspect({ schemaVersion: 1, identity: command.identity, commandId: command.integrationCommandId }, credential);
       if (!inspected.manifest || !inspected.receipt) throw new WorkspacePatchError('PATCH_INTEGRATION_PENDING');
       const preview = await this.patches.preview(command.identity, credential);
-      const applied = (await this.candidate.effective?.(inspected.manifest, preview.patch))?.patch;
+      const effective = await this.candidate.effective?.(inspected.manifest, preview.patch), applied = effective?.patch;
+      const publicationPatch = effective?.merged ? effective.patch : preview.patch;
       this.patches.assertScope(applied ? await this.patches.scope(command.identity, applied) : preview.scope); // K6 enforce: refused before the delivery intent or any Git reference is written
       await this.candidate.verify(inspected.manifest, preview.patch);
       if (JSON.stringify(inspected.manifest.patch) !== JSON.stringify(preview.receipt)) throw new WorkspacePatchError('PATCH_CORRUPT');
@@ -99,8 +100,8 @@ export class WorkspaceDeliveryApplication {
       const run = await this.store.loadRun(command.identity.scopeId, command.identity.runId);
       if (!run) throw new WorkspacePatchError('PATCH_CORRUPT');
       const summary = deliverySummary(run, command.identity, applied ?? preview.patch, this.known);
-      const plan = previous?.intent.plan ?? integrationDeliveryPlanSchema.parse(await this.target.plan(command, inspected.manifest, preview.patch,
-        { title: summary.title, acceptance: summary.acceptance, deliveredAtMs: this.clock.sample().wallMs }));
+      const plan = previous?.intent.plan ?? integrationDeliveryPlanSchema.parse(await this.target.plan(command, inspected.manifest, publicationPatch,
+        { ...(effective?.merged ? { merged: true } : {}), title: summary.title, acceptance: summary.acceptance, deliveredAtMs: this.clock.sample().wallMs }));
       if (!previous) publication = await this.target.lockPublication?.(plan);
       const confirm = await this.confirmation.confirm({ operation: 'deliver-integration', scopeId: command.identity.scopeId,
         commandId: command.commandId, actor, resource: plan.ref,
@@ -115,7 +116,7 @@ export class WorkspaceDeliveryApplication {
       await this.assertObservation(inspected.manifest, preview.patch);
       await authorize(); await assertSessionActive(verified.session, this.sessions, this.clock);
       await confirm();
-      const setAside = await this.target.publish(plan, inspected.manifest, preview.patch);
+      const setAside = await this.target.publish(plan, inspected.manifest, publicationPatch);
       return result(await this.store.finishDelivery(intent), setAside);
     } finally { publication?.release(); }
   }

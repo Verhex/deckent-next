@@ -10,18 +10,21 @@ import { assertIntegrationBase } from './integration-base.js';
 import { copyPrivateCommit } from './copy-private.js';
 import { applyWorkspacePatchChanges } from './patch-apply.js';
 import { observeIntegration } from './integration-observe.js';
+import { privateTextMerge } from './text-merge.js';
 import { cardReadDeadline } from './card-read.js';
 /** Only the winning durable command creates a candidate. Interrupted allocation is held, never adopted. */
 export class GitIntegrationTarget implements IntegrationTarget {
   constructor(private readonly options: GitWorkspaceOptions, private readonly limits: PatchLimits,
     private readonly prospective?: Readonly<{ commit: string; repository: string }>,
     /** The accepted patches a patch was built on, where its job's permit lets them arrive before it (`permitPatchStarts`); absent = none. */
-    private readonly starts?: (patch: WorkspacePatch) => Promise<PatchStarts | null>) {}
+    private readonly starts?: (patch: WorkspacePatch) => Promise<PatchStarts | null>,
+    private readonly queue?: 'queue') {}
   async observe(patch: WorkspacePatch): Promise<IntegrationObservation> {
-    const starts = await this.starts?.(patch) ?? null, { effective: onTarget, ...current } = await observeIntegration(this.options, this.limits, patch, starts);
+    const starts = await this.starts?.(patch) ?? null, { effective: onTarget, ...current } = await observeIntegration(this.options, this.limits, patch, starts, this.queue);
     if (!this.prospective) return onTarget ? { ...current, effective: onTarget } : current;
     const git = new GitCommand({ ...this.options, sourceRoot: this.prospective.repository }); await git.custody();
-    const effective = await assertIntegrationBase(args => git.run(args), patch, this.prospective.commit, this.budget(), starts);
+    const budget = this.budget();
+    const effective = await assertIntegrationBase(args => git.raw(args, budget.deadline), patch, this.prospective.commit, budget, starts, this.queue && 'preflight');
     return { ...(starts ? { effective } : {}), source: current.source, head: this.prospective.commit, digest: patchDigest(JSON.stringify({ current, prospective: this.prospective.commit })) };
   }
   private location(command: IntegrationIntent['command']) {
@@ -45,15 +48,26 @@ export class GitIntegrationTarget implements IntegrationTarget {
     const git = new GitCommand({ ...this.options, timeoutMs, sourceRoot: lease.workspace }); await git.custody(); return { lease, git };
   }
   async effective(manifest: IntegrationManifest | null, patch: WorkspacePatch, since?: number) {
-    const starts = await this.starts?.(patch); if (!starts) return null;
+    const starts = await this.starts?.(patch);
+    if (!starts && !manifest && this.queue) return { patch, startsProven: true };
+    if (!starts && !(this.queue && manifest?.schemaVersion === 2 && manifest.effectiveBaseCommit !== patch.baseCommit)) return null;
     const budget = since === undefined ? this.budget() : new SnapshotBudget(this.limits, cardReadDeadline(since, this.options.timeoutMs)); budget.time(); const timeoutMs = budget.deadline - Date.now();
-    if (!manifest) return (await observeIntegration({ ...this.options, timeoutMs }, this.limits, patch, starts)).effective ?? null;
+    if (!manifest) return (await observeIntegration({ ...this.options, timeoutMs }, this.limits, patch, starts, this.queue)).effective ?? null;
     const { lease, git } = await this.candidate(manifest.command, patch, timeoutMs); if (lease.workspace !== manifest.workspace) throw new WorkspacePatchError('PATCH_CORRUPT');
-    return assertIntegrationBase(args => git.run(args, '', undefined, budget.deadline), patch, manifest.schemaVersion === 2 ? manifest.effectiveBaseCommit : patch.baseCommit, budget, starts);
+    return this.onBase(git, patch, manifest.schemaVersion === 2 ? manifest.effectiveBaseCommit : patch.baseCommit, budget, starts);
   }
-  private async expected(command: IntegrationIntent['command'], patch: WorkspacePatch, baseCommit: string) {
-    // Base identity only: every `before` must be exactly the base object (mode and blob id); no base content is read.
-    const { lease, git } = await this.candidate(command, patch), { patch: effective } = await assertIntegrationBase(args => git.run(args), patch, baseCommit, this.budget(), await this.starts?.(patch));
+  async preflight(patch: WorkspacePatch, head: string) {
+    if (!this.queue || !this.options.baseRef) return null;
+    const git = new GitCommand({ ...this.options, sourceRoot: this.prospective?.repository ?? this.options.sourceRoot });
+    await git.custody();
+    return this.onBase(git, patch, head, this.budget(), await this.starts?.(patch), 'probe');
+  }
+  private onBase(git: GitCommand, patch: WorkspacePatch, base: string, budget: SnapshotBudget, starts?: PatchStarts | null, prepare: boolean | 'probe' = false) {
+    return assertIntegrationBase(args => git.raw(args, budget.deadline), patch, base, budget, starts,
+      this.queue && this.options.baseRef ? privateTextMerge(git, budget, prepare) : undefined);
+  }
+  private async expected(command: IntegrationIntent['command'], patch: WorkspacePatch, baseCommit: string, prepare = false) {
+    const { lease, git } = await this.candidate(command, patch), { patch: effective } = await this.onBase(git, patch, baseCommit, this.budget(), await this.starts?.(patch), prepare);
     const listing = parseBaseListing(await git.run(['ls-tree', '-r', '-z', '-l', '--full-tree', baseCommit]), this.budget()); const algorithm = hashAlgorithmOf(baseCommit);
     assertIntegrationBefore(listing, algorithm, effective);
     return { lease, listing, algorithm, effective };
@@ -66,13 +80,13 @@ export class GitIntegrationTarget implements IntegrationTarget {
     await makePrivateDirectory(parent); await this.directory(parent);
     // Exclusive directory is a second fence against unknown filesystem residue.
     await mkdir(this.location(intent.command), { mode: 0o700 });
-    const actual = await observeIntegration(this.options, this.limits, patch, await this.starts?.(patch) ?? null);
+    const actual = await observeIntegration(this.options, this.limits, patch, await this.starts?.(patch) ?? null, this.queue);
     const lease = await this.broker(intent.command, patch).allocate({ schemaVersion: 1, identity: intent.command.identity, baseCommit: actual.head });
     if (this.prospective) {
       await copyPrivateCommit(this.options, this.prospective.repository, lease.workspace, observation.head, actual.head);
       await new GitCommand({ ...this.options, sourceRoot: lease.workspace }).run(['checkout', '--detach', observation.head]);
     }
-    const { listing, algorithm, effective } = await this.expected(intent.command, patch, observation.head);
+    const { listing, algorithm, effective } = await this.expected(intent.command, patch, observation.head, true);
     const kept = new Set(effective.changes.map(change => change.path));
     const initial = await readWorkspace(lease.workspace, this.budget(), { listing, algorithm, keep: kept });
     const snapshot = prepareIntegrationSnapshot(listing, algorithm, effective, initial);
