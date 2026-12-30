@@ -10,10 +10,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { PermissionModeView } from '#domain/index.js';
 import { resolveWorklinePalette, WorklinePaletteProvider } from '#surfaces/core/terminal-kit-ink/index.js';
 import { cells, resolveRenderGlyphs, RenderGlyphsContext, span } from '#surfaces/core/terminal-render-ink/index.js';
-import { DECISION_ARM_DEFAULT, DECISION_DRAWN_MS, DECISION_REPEAT_MS, QueuedListOpeningContext, WindowStackProvider } from '#surfaces/core/terminal-window/index.js';
+import { DECISION_ARM_DEFAULT, DECISION_DRAWN_MS, DECISION_REPEAT_MS, DecisionArmLabelsContext, QueuedListOpeningContext, WindowStackProvider } from '#surfaces/core/terminal-window/index.js';
 import { configPanelTree, editEntry, maskEntry, mcpPanelTree, mcpArgs, mcpPair, mcpWizardSteps, modePanelTree, type ConfigPanelPort, type ConfigPanelView, type McpPanelPort,
   type McpServerDraft, type McpTrustQuestion, type PanelNotice } from '#surfaces/core/terminal-panels/index.js';
 import { SettingsPanel } from '#surfaces/core/terminal-provider/index.js';
+import { decisionArmLabels } from '#surfaces/core/cli-human/index.js';
 import { terminalPanelLabels } from '#surfaces/core/work-labels/index.js';
 
 // T3 L4 PANELS — the `/mode`, `/config` and `/mcp` windows on the real Ink view (in-process ports): locked rows say why and cannot be chosen,
@@ -91,6 +92,29 @@ it('112: an armed queued catalog still waits anew when it enters a scope decisio
   view.stdin.write(ENTER); await tick(20); expect(results).toEqual([]);
   await tick(220);
   expect(results).toEqual([{ kind: 'selected', path: ['value'], id: 'value', scope: 'project' }]);
+});
+
+it('a list filter typed over a row that acts at once is not text typed on the scope card it leads to; text typed on that card still is', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+  const results: unknown[] = [], words = decisionArmLabels('en'), labels = terminalPanelLabels('en').picker;
+  const view = mount(createElement(DecisionArmLabelsContext.Provider, { value: words }, createElement(PickerWindow, {
+    title: [span('Models')], bodyRows: 1, position: '', labels, submitFilter: true,
+    tree: { title: 'Models', items: [{ id: 'offer', label: 'New model', unscoped: true }, { id: 'codex', label: 'Codex' }], scopes: [{ id: 'session', label: 'This session' }] },
+    onResult: result => { results.push(result); } })));
+  const tick = async (ms: number) => { await new Promise(resolve => setImmediate(resolve)); await vi.advanceTimersByTimeAsync(ms); await view.flush(); };
+  await tick(20); // the row that acts at once was drawn only a moment ago, so it cannot be answered yet
+  for (const key of 'cod') { view.stdin.write(key); await tick(25); }
+  expect(view.frame()).toContain('filter: cod');
+  await tick(1500); view.stdin.write(ENTER); await tick(20);
+  expect(view.frame()).toContain('This session'); expect(view.frame()).toContain(words.arming);
+  await tick(DECISION_ARM_DEFAULT);
+  expect(view.frame()).not.toContain(words.typedText); expect(view.frame()).toContain(labels.hintScope);
+  for (const key of 'ok') { view.stdin.write(key); await tick(25); }
+  expect(view.frame()).toContain(words.typedText);
+  await tick(DECISION_REPEAT_MS); view.stdin.write(ENTER); await tick(300);
+  expect(results).toEqual([]); expect(view.frame()).toContain(words.unchosen);
+  await tick(1500); view.stdin.write(ENTER); await tick(300);
+  expect(results).toEqual([{ kind: 'selected', path: ['codex'], id: 'codex', scope: 'session' }]);
 });
 
 describe('/mode window', () => {
