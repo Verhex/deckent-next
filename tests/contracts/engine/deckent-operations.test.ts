@@ -218,6 +218,23 @@ describe('steps the model asks the person\'s terminal to open', () => {
       for (const input of [{ decision: 'allow' }, { key: 'y' }, { text: 'yes' }]) expect(planDeckentStep(id, { input }).kind).toBe('refused');
     }
   });
+  it('ties a short yes to the offer the model made in its own words, and to that kind of card only', () => {
+    const yes = (id: 'approvals.open' | 'deliveries.open', offer: string, words = 'evet') => namesStep(id, words, undefined, offer);
+    for (const offer of ['İki kart bekliyor. Birini açmamı ister misiniz?', 'Onay kartını açayım mı?', 'Bu kartı açmamı ister misin?', 'Would you like me to open the approval card for you?', 'Want me to open it?', 'Bir onay var. **Kartı açmamı ister misiniz?** 🙂', 'Shall I open the approval card?', 'Onay kartını açmamı ister misiniz?'])
+      expect(yes('approvals.open', offer), offer).toBe(true);
+    for (const offer of ['Teslim görünümünü açmamı ister misiniz?', 'Shall I open the delivery view?', 'Teslim kartını açayım mı?', '7a7f1d02 işini açmamı ister misiniz?', 'Want me to open it?'])
+      expect(yes('deliveries.open', offer, 'tamam'), offer).toBe(true);
+    for (const offer of ['Teslim kartını açayım mı?', 'README dosyasını açmamı ister misin?', 'Shall I open the config file?', 'Should I approve the card?', 'Kartı açmamı ister misiniz? Yoksa testleri koşayım mı?', 'Onay kartını açabilirim.', ''])
+      expect(yes('approvals.open', offer), offer).toBe(false);
+    for (const offer of ['Onay kartını açmamı ister misiniz?', 'Shall I open the approval card?', 'Shall I deliver it?']) expect(yes('deliveries.open', offer), offer).toBe(false);
+    for (const words of ['evet onu sil', 'hayır', 'no', 'evet, testleri koş']) expect(yes('approvals.open', 'Onay kartını açmamı ister misiniz?', words), words).toBe(false);
+  });
+  it('gives the model the exact offer, for the views it can open only', async () => {
+    const text = async (steps: Parameters<typeof deckentTurnToolSpec>[1], language: 'en' | 'tr') => prompt({}, [...BASE, deckentTurnToolSpec(ALL, steps, [])], language);
+    expect(await text(['approvals.open', 'deliveries.open'], 'tr')).toContain('“Onay kartını açmamı ister misiniz?” ya da “Teslim görünümünü açmamı ister misiniz?”');
+    expect(await text(['approvals.open'], 'en')).toContain('“Shall I open the approval card?”');
+    expect(await text(['approvals.open'], 'en')).not.toContain('delivery view');
+  });
   it('has no input that could carry a secret or an answer to a card', () => {
     const fields = Object.keys(DECKENT_STEPS).flatMap(id => Object.keys((JSON.parse((planDeckentStep(id as DeckentStepId, { mode: 'describe' }) as { text: string }).text) as { input: { properties?: object } }).input.properties ?? {}));
     expect([...new Set(fields)].sort()).toEqual(['address', 'approval', 'connection', 'model', 'run']);

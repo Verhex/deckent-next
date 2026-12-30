@@ -8,10 +8,15 @@
     "suffixes": ["a", "e", "ı", "i", "u", "ü", "ya", "ye", "yı", "yi", "yu", "yü", "na", "ne", "nı", "ni"],
     "marks": "[?\"“”„«»`>;]|(?:^|[\\s(])['‘’]"
   },
-  "accept": ["evet", "evet aç", "aç", "olur", "yes", "yes open it", "open it"],
+  "accept": ["evet", "evet aç", "evet açın", "evet lütfen", "aç", "açın", "olur", "olur aç", "tamam", "tamam aç", "yes", "yes please", "yes open it", "open it", "ok", "okay", "sure"],
   "offers": {
-    "approvals.open": ["(?:onay kartını |kartı |bekleyen onay kartını )?açmamı ister misin(?:iz)?", "(?:should i|shall i|would you like me to|do you want me to) open (?:it|the (?:approval )?card)"],
-    "deliveries.open": ["(?:teslim (?:görünümünü|penceresini|kartını) )?açmamı ister misin(?:iz)?", "(?:should i|shall i|would you like me to|do you want me to) open (?:it|the delivery (?:view|window|card))"]
+    "phrases": ["açmamı ister", "açayım mı", "açalım mı", "should i open", "shall i open", "want me to open", "like me to open"],
+    "words": ["işini", "misin", "misiniz", "mı", "birini", "sizin", "senin", "için", "hemen", "would", "do", "you", "for", "of", "them"],
+    "ask": {
+      "tr": { "approvals.open": "“Onay kartını açmamı ister misiniz?”", "deliveries.open": "“Teslim görünümünü açmamı ister misiniz?”" },
+      "en": { "approvals.open": "“Shall I open the approval card?”", "deliveries.open": "“Shall I open the delivery view?”" }
+    },
+    "stems": { "approvals.open": ["onay", "kart", "karar", "approv", "card", "decision"], "deliveries.open": ["teslim", "deliver"] }
   },
   "polite": ["onay kartını açar mısın", "onay kartını açar mısınız", "can you open the approval card", "show me the approval card"],
   "open": ["aç", "açın", "açalım", "open"],
