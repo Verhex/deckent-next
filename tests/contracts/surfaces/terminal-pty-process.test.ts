@@ -295,6 +295,7 @@ describe.skipIf(process.platform === 'win32')('deckent terminal in a real pseudo
     expect(result.timeout, result.output).toBeUndefined();
     expect(result.status).toBe(0);
     expect(result.output).toContain('Continue where you left off?');
+    expect(result.output).toContain('Connected to service');
     expect(f.requests()).toBe(2);
     expect(f.lastRequest()).toContain('received-before-crash');
     expect(JSON.parse(f.lastRequest()).messages.at(-1).content).toMatch(/^\n\n--- deckent session note: active work /u);
