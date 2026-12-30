@@ -6,7 +6,9 @@ import * as adapters from '#adapters/index.js';
 import { modelPanelSource } from '#surfaces/core/cli-terminal/index.js';
 import { inspectDeclaredModels } from '#composition/core/provider-catalog/index.js';
 import { familyCandidates, assessFamilyWorker } from '#engine/index.js';
-import { aiAuthorityFloor } from '#domain/index.js';
+import { createConfiguredConfigApplication } from '#composition/core/config/index.js';
+import { renderConfigExplanation } from '#surfaces/core/config/index.js';
+import { aiAuthorityFloor, CORE_MODEL_ROLES, WORK_CLASS_WORKER_ROLE, roleModelKey } from '#domain/index.js';
 import { connectConfiguredModel } from '#composition/core/model-connect/index.js';
 import * as activation from '#composition/core/model-activation/index.js';
 import { globalStateRoot, loadConfig } from '#platform/index.js';
@@ -93,6 +95,27 @@ it.skipIf(process.platform !== 'linux')('follows once in v43, leaves chat alone 
   expect(f.receipts()).toHaveLength(1);
 });
 
+it.skipIf(process.platform !== 'linux')('honors an explicit installation shutdown and explains it in both languages', async () => {
+  const f = await fixture(), path = join(globalStateRoot(f.env)!, 'config.json');
+  const original = JSON.parse(await readFile(path, 'utf8').catch(() => '{}'));
+  const install = (enabled: boolean) => writeFile(path, JSON.stringify({ ...original, models: { headless: { autoActivateFamilyUpdates: enabled } } }), { mode: 0o600 });
+  const inspect = async () => (await createConfiguredConfigApplication(f.project, { ...f.options, force: true })
+    .inspect({ keyPath: 'models.headless.autoActivateFamilyUpdates' })).fields[0]!;
+  await f.config();
+  await install(false);
+  await f.run();
+  expect(f.receipts()).toHaveLength(0);
+  const field = await inspect();
+  expect(field).toMatchObject({ value: false, source: 'global' });
+  expect(renderConfigExplanation(field, 'en')).toContain('disabled for this installation');
+  expect(renderConfigExplanation(field, 'tr')).toContain('Bu kurulumda');
+  await install(true);
+  await f.config(undefined, false);
+  expect(await inspect()).toMatchObject({ value: false, source: 'project' });
+  await f.config(value => { delete value.models; });
+  expect(await inspect()).toMatchObject({ value: true, source: 'global' });
+});
+
 it.skipIf(process.platform !== 'linux')('requires a current profile, matching login, AI consent, active older generation, measured version and service grant', async () => {
   const f = await fixture();
   for (const change of ['missing', 'consent', 'login', 'scope', 'binding']) {
@@ -118,6 +141,34 @@ it.skipIf(process.platform !== 'linux')('requires a current profile, matching lo
   expect(f.receipts()).toHaveLength(0);
 });
 
+it.skipIf(process.platform !== 'linux')('rechecks the setting, policy, measured version and a valid role withdrawal after opening the writer', async () => {
+  const f = await fixture(), open = adapters.openSqliteModelCatalogStore;
+  const path = join(globalStateRoot(f.env)!, 'config.json');
+  const original = JSON.parse(await readFile(path, 'utf8').catch(() => '{}'));
+  const role = CORE_MODEL_ROLES.models.find(row => row.channelId === channelId && row.modelId === newer)!;
+  const withoutWorker = { ...role, roles: role.roles.filter(value => value !== WORK_CLASS_WORKER_ROLE),
+    version: role.version + 1, override: { previousVersion: role.version } };
+  const model_roles = { schemaVersion: 1, overlays: [{ schemaVersion: 1, revision: 'withdraw', roles: [], exceptions: [], models: [withoutWorker] }] };
+  const writer = vi.spyOn(adapters, 'openSqliteModelCatalogStore');
+  for (const change of ['setting', 'policy', 'version', 'role']) {
+    await f.config();
+    await f.writePolicy(f.grants);
+    f.version.mockResolvedValue('9.1.0');
+    writer.mockClear().mockImplementationOnce(async (...args) => {
+      const store = await open(...args);
+      if (change === 'setting') await f.config(undefined, false);
+      if (change === 'policy') await f.writePolicy(f.grants.filter(g => g.id !== 'follow'));
+      if (change === 'version') f.version.mockResolvedValue('0.1.0');
+      if (change === 'role') await writeFile(path, JSON.stringify({ ...original, model_roles }), { mode: 0o600 });
+      return store;
+    });
+    await f.run();
+    expect(writer, change).toHaveBeenCalledOnce();
+    expect(f.receipts(), change).toHaveLength(0);
+  }
+  expect(await f.state()).toMatchObject({ activation: null, familyFollow: 'role' });
+});
+
 it.skipIf(process.platform !== 'linux')('checks the older activation again after opening the writer', async () => {
   const f = await fixture(); await f.config();
   const open = adapters.openSqliteModelCatalogStore;
@@ -141,11 +192,30 @@ it.skipIf(process.platform !== 'linux')('keeps Codex waiting without a verified 
     expect(read).toHaveBeenCalledOnce();
     expect(f.receipts()).toHaveLength(0);
   }
+  const diagnostic = vi.fn();
+  await activation.followConfiguredFamilies(f.project, scopeId, f.options, f.controller.signal, f.notice,
+    async () => { throw new Error('private failure'); }, diagnostic);
+  expect(diagnostic).toHaveBeenCalledExactlyOnceWith({ code: 'QUERY_UNEXPECTED_FAILURE', diagnosticId: expect.any(String), detail: 'follow-family' });
   await f.run();
   expect(await f.state()).toMatchObject({ activation: null, familyFollow: 'credits' });
   expect(await f.panel('en')).toContain('gpt-6.3-astra is waiting because credit status could not be verified.');
   await activation.followConfiguredFamilies(f.project, scopeId, f.options, f.controller.signal, f.notice, async () => ({ hasCredits: false, unlimited: false }));
   expect(f.receipts()).toHaveLength(1);
+});
+
+it.skipIf(process.platform !== 'linux')('does not follow a different family after an unwitnessed register', async () => {
+  const target = 'claude-opus-5-6', f = await fixture(channelId, older, target);
+  await f.config();
+  vi.spyOn(adapters, 'attestLocalInteractiveTerminal').mockResolvedValue(false);
+  const catalog = JSON.parse(await readFile(join(process.cwd(), 'assets/model-catalog/claude-cli-subscription.json'), 'utf8'));
+  catalog.revision = 'changed-family';
+  const row = catalog.providers[0].models.find((m: { nativeId: string }) => m.nativeId === target);
+  row.familyId = 'anthropic.sonnet';
+  row.generation = [9, 0];
+  await activation.applyConfiguredModelCatalog(f.project, { schemaVersion: 1, scopeId, commandId: 'register', action: 'register', catalog }, f.options);
+  await f.run();
+  expect(f.receipts()).toHaveLength(0);
+  expect(await f.state()).toMatchObject({ activation: null });
 });
 
 it.skipIf(process.platform !== 'linux')('requires an active channel, exact family increase, current lifecycle and role in the same scope', async () => {
@@ -161,13 +231,41 @@ it.skipIf(process.platform !== 'linux')('requires an active channel, exact famil
   for (const row of [
     { ...b, activation: { state: 'inactive' as const, revision: 2 } },
     { ...b, chatState: 'inactive' as const },
-    { ...b, model: { ...b.model, familyId: 'other' } },
-    { ...b, model: { ...b.model, generation: a.model.generation } },
-    { ...b, model: { ...b.model, generation: [4, 9] as const } },
+    { ...b, modelId: 'unknown', model: { ...b.model, nativeId: 'unknown' } },
     { ...b, model: { ...b.model, lifecycle: { ...b.model.lifecycle, retiredOn: '2020-01-01' } } },
   ]) expect(familyCandidates({ ...channel, models: [a, row] }, now)).toEqual([]);
+  const forged = { ...a, model: { ...a.model, familyId: 'other', generation: [9, 9] as const } };
+  const lower = { ...b, model: { ...b.model, generation: [1, 0] as const, minCliVersion: '1.0.0' } };
+  expect(familyCandidates({ ...channel, models: [forged, lower] }, now)[0]?.minimum).toBe('2.1.354');
+  const higher = { ...b, model: { ...b.model, minCliVersion: '9.9.9' } };
+  expect(familyCandidates({ ...channel, models: [a, higher] }, now)[0]?.minimum).toBe('9.9.9');
+  const strictPrior = { ...a, model: { ...a.model, minCliVersion: '9.9.8' } };
+  expect(familyCandidates({ ...channel, models: [strictPrior, b] }, now)[0]?.minimum).toBe('9.9.8');
+  const unknown = { ...a, modelId: 'unknown', model: { ...a.model, nativeId: 'unknown' } };
+  expect(familyCandidates({ ...channel, models: [unknown, b] }, now)).toEqual([]);
+  expect(familyCandidates({ ...channel, channelId: 'other', models: [a, b] }, now)).toEqual([]);
+  const roles = new Set([older, newer].map(modelId => roleModelKey({ channelId, modelId })));
+  for (const mismatch of ['resourceKey', 'executable']) {
+    const plan = await assessFamilyWorker(scopeId, channel, pairs[0]!, { roles, authorize: async () => true, signal: f.controller.signal,
+      connection: async row => ({ reference: { providerId: channelId, providerVersion: 1, modelId: row.model.id, modelVersion: 1 },
+        resourceKey: 'same-login', executable: '/same-cli', digest: 'a'.repeat(64), version: '9.1.0', checkCredits: false, [mismatch]: row.modelId }) });
+    expect(plan, mismatch).toEqual({ status: 'connection' });
+  }
   expect(await assessFamilyWorker(scopeId, channel, pairs[0]!, { roles: new Set(), authorize: async () => true,
     connection: async () => null, signal: f.controller.signal })).toEqual({ status: 'role' });
+});
+
+it.skipIf(process.platform !== 'linux')('reports a bounded service diagnostic without raw failure data and retries safely', async () => {
+  const f = await fixture(), diagnostic = vi.fn().mockRejectedValueOnce(new Error('sink unavailable'));
+  await f.config();
+  const scan = () => activation.startFamilyFollow(f.project, [scopeId], f.options, 0, f.controller.signal, f.notice, diagnostic);
+  vi.spyOn(adapters, 'openSqliteModelCatalogStore').mockRejectedValueOnce(Object.assign(new Error('private-message'.repeat(500)), { code: 'PRIVATE_CODE' }));
+  await scan();
+  expect(f.receipts()).toHaveLength(0);
+  expect(diagnostic).toHaveBeenCalledExactlyOnceWith({ code: 'QUERY_UNEXPECTED_FAILURE', diagnosticId: expect.stringMatching(/^[a-f0-9-]{36}$/u), detail: 'follow-family' });
+  await scan();
+  expect(f.receipts()).toHaveLength(1);
+  expect(diagnostic).toHaveBeenCalledOnce();
 });
 
 it.skipIf(process.platform !== 'linux')('retries on the interval without overlap and joins cancellation after one notice', async () => {

@@ -1,4 +1,5 @@
 {
+  "config.familyFollowBlocked": "Bu kurulumda yeni modellerin işçilere otomatik açılması kapalı. Proje ayarı bunu açamaz.",
   "config.field.models.headless.autoActivateFamilyUpdates": "Politika izin verdiğinde etkin abonelik ailesindeki bağlı yeni modelleri işçilere aç.",
   "models.family.notice": "{scope} · {model} işçilere açıldı. {previous} yedekte. Sabitlediğiniz modeller değişmedi.",
   "models.family.opened": "{model} işçilere kendiliğinden açıldı.",

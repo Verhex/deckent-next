@@ -1,4 +1,4 @@
-import { evaluatePolicy, isAiPrincipal, policyResources, subscriptionDelegationRefusal, type Policy, type VerifiedPrincipal, familyOf, isFamilyFollower, orderCatalogFamilies, roleModelKey, type ModelReference } from '#domain/index.js';
+import { evaluatePolicy, isAiPrincipal, policyResources, subscriptionDelegationRefusal, type Policy, type VerifiedPrincipal, packagedFamilyModel, isFamilyFollower, orderCatalogFamilies, roleModelKey, type ModelReference } from '#domain/index.js';
 import { compareToolchainVersions } from '#engine/core/toolchain-currency/index.js';
 import { isRetiredCatalogModel, modelCatalogTargetId, sameModelCatalogRequest, verifyCatalogActivationChange,
   type ModelCatalogChannelView, type ModelCatalogReader } from './catalog.js';
@@ -45,24 +45,31 @@ export async function followedWorker(reader: ModelCatalogReader, scopeId: string
 export function familyCandidates(channel: Channel, now: number) {
   const { channelId, models } = channel;
   if (channel.activation?.state !== 'active' || channel.channel.kind !== 'native-cli' || !('billing' in channel.channel) || channel.channel.billing !== 'subscription') return [];
-  const members = models.map(entry => ({ ...entry, channelId }));
+  // A register needs no witness. Only the package can establish a family or generation.
+  const members = models.flatMap(entry => {
+    const model = packagedFamilyModel(channelId, entry.modelId);
+    return model && entry.model.nativeId === entry.modelId ? [{ channelId, model, entry: { ...entry, channelId } }] : [];
+  });
   const active = new Map<string, typeof members[number]>();
   const candidates = [];
   const ordered = orderCatalogFamilies(members);
-  for (const entry of ordered) {
-    const { familyId, generation } = familyOf(entry);
-    if (!familyId || !generation || entry.activation?.state !== 'active' || active.has(familyId)) continue;
-    active.set(familyId, entry);
+  for (const member of ordered) {
+    const { familyId } = member.model;
+    if (familyId && member.entry.activation?.state === 'active' && !active.has(familyId)) active.set(familyId, member);
   }
-  for (const entry of ordered) {
-    const { familyId, generation } = familyOf(entry);
-    const previous = familyId && active.get(familyId);
-    if (!previous || !generation || entry.activation !== null) continue;
-    const older = familyOf(previous).generation!;
+  for (const { model, entry } of ordered) {
+    const { familyId, generation } = model;
+    const prior = familyId && active.get(familyId);
+    if (!prior || !generation || entry.activation !== null) continue;
+    const older = prior.model.generation!, previous = prior.entry;
     if (older[0] > generation[0] || older[0] === generation[0] && older[1] >= generation[1]) continue;
-    if ([entry, previous].some(row => row.model.lifecycle.state !== 'active' || isRetiredCatalogModel(row, now)
-      || !('pricing' in row.model) || row.model.pricing.kind !== 'subscription' || row.chatState === 'inactive')) continue;
-    candidates.push({ entry, previous });
+    const records: Entry['model'][] = [model, entry.model, prior.model, previous.model];
+    if (entry.chatState === 'inactive' || previous.chatState === 'inactive'
+      || records.some(row => row.lifecycle.state !== 'active'
+        || isRetiredCatalogModel({ model: row }, now) || !('pricing' in row) || row.pricing.kind !== 'subscription')) continue;
+    const minimum = records.map(row => row.minCliVersion).reduce((left, right) =>
+      left && right && (compareToolchainVersions(left, right) > 0 ? left : right));
+    candidates.push({ entry, previous, minimum });
   }
   return candidates;
 }
@@ -76,9 +83,10 @@ export async function assessFamilyWorker(scopeId: string, channel: Channel, pair
   if (!await ports.authorize(entry.modelId)) return hold('policy');
   const current = await ports.connection(entry), prior = await ports.connection(previous);
   if (!current || !prior || current.resourceKey !== prior.resourceKey || current.executable !== prior.executable) return hold('connection');
-  if (!current.version || !entry.model.minCliVersion || compareToolchainVersions(current.version, entry.model.minCliVersion) < 0) return hold('version');
+  const { minimum } = pair;
+  if (!minimum || [current, prior].some(login => !login.version || compareToolchainVersions(login.version, minimum) < 0)) return hold('version');
   if (current.checkCredits) {
-    const credits = await ports.credits?.({ scopeId, resourceKey: current.resourceKey, reference: current.reference }, ports.signal).catch(() => null);
+    const credits = await ports.credits?.({ scopeId, resourceKey: current.resourceKey, reference: current.reference }, ports.signal);
     if (credits?.hasCredits !== false || credits.unlimited !== false) return hold('credits');
   }
   return { status: 'scheduled' as const, roles: ports.roles, command: commandFor(scopeId, channelId, entry.modelId), current, prior,

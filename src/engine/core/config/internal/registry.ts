@@ -1,6 +1,6 @@
 import { configSchemaNode, ProjectedConfigNode, projectConfigSchema, type ConfigSchemaNode } from './schema-node.js';
 import { z } from 'zod';
-import { AGENT_ENVIRONMENT_KEY, CONFIG_FIELDS, agentEnvironmentFloor, agentEnvironmentInLayer, isAgentEnvironmentIndex, configSections, configRegistryGeneration, createDefaultConfig, isRecord, isSensitiveConfigKey, getConfigKnownSecrets, redactForRecord, type KnownSecretSnapshot, resolveLocale, messageText } from '#platform/index.js';
+import { AGENT_ENVIRONMENT_KEY, FAMILY_FOLLOW_KEY, familyFollowBlocked, CONFIG_FIELDS, agentEnvironmentFloor, agentEnvironmentInLayer, isAgentEnvironmentIndex, configSections, configRegistryGeneration, createDefaultConfig, isRecord, isSensitiveConfigKey, getConfigKnownSecrets, redactForRecord, type KnownSecretSnapshot, resolveLocale, messageText } from '#platform/index.js';
 import { ConfigApplicationError, type ConfigDefinition, type ConfigFieldView, type ConfigSnapshot } from './contract.js';
 import RESTART_EXEMPT from './restart-exempt.json' with { type: 'json' };
 
@@ -128,7 +128,8 @@ export function configFieldView(snapshot: ConfigSnapshot, keyPath: string): Conf
   // K3: an index of the floored marker list is the written layer's own element (what `set`/`unset` edit, absent: not defined); the whole key's
   // source is the project only when it adds a name, else the installation when its VALID list made the floor, else the default.
   const own = isAgentEnvironmentIndex(keyPath), whole = keyPath === AGENT_ENVIRONMENT_KEY, element = own ? atConfigPath(snapshot.document, path) : undefined;
-  const projectValue = keyPath === 'installation.sealedPackageStoreMaxBytes' ? undefined : atConfigPath(snapshot.project, sourcePath);
+  const blocked = keyPath === FAMILY_FOLLOW_KEY && familyFollowBlocked(snapshot.global, snapshot.project);
+  const projectValue = blocked || keyPath === 'installation.sealedPackageStoreMaxBytes' ? undefined : atConfigPath(snapshot.project, sourcePath);
   const added = whole ? agentEnvironmentFloor(snapshot.global, snapshot.project).length > agentEnvironmentFloor(snapshot.global, {}).length : projectValue !== undefined;
   const installed = whole ? agentEnvironmentInLayer(snapshot.global) : atConfigPath(snapshot.global, sourcePath) !== undefined;
   const source = own ? snapshot.layer : env ? 'env' : added ? 'project' : installed ? 'global' : 'default';
@@ -138,7 +139,7 @@ export function configFieldView(snapshot: ConfigSnapshot, keyPath: string): Conf
   const toolchains = snapshot.effective.toolchains, providers = [...new Set(toolchains.image.consents.flatMap(record => record.providers))];
   const derived = own ? element : atConfigPath({ ...snapshot.effective, toolchains: { ...toolchains, image: { ...toolchains.image, providers } } }, path);
   const value = redact(derived, path, secretPaths, getConfigKnownSecrets(snapshot.effective)), defaultValue = own ? undefined : redact(atConfigPath(defaults, path) ?? (declaredDefault.success ? declaredDefault.data : undefined), path);
-  const descriptionKey = schema.description ?? definition.descriptionKey;
+  const descriptionKey = blocked ? 'config.familyFollowBlocked' : schema.description ?? definition.descriptionKey;
   return { key: keyPath, value, defaultValue, source, descriptionKey,
     description: messageText(descriptionKey, resolveLocale(undefined, snapshot.env, snapshot.effective.language)) ?? descriptionKey, schema: schemaDisplayView(jsonSchemaView(schema, schemaKey), path, secretPaths),
     binding: definition.binding, apply: path.some((name, i) => i > 0 && liveMember(path.slice(0, i).join('.'), name)) ? 'live' : definition.apply,

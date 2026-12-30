@@ -252,7 +252,7 @@ async function startUnderCustody(projectRoot: string, observer: ConfiguredRuntim
   toolchainRefresh = Promise.allSettled([
     startToolchainRefresh(projectRoot, options, observer, controller.signal, ports.toolchainRefresh).done,
     startFamilyFollow(projectRoot, [...scopes?.pins.keys() ?? []], options, config.toolchains.update.intervalMs, controller.signal,
-      event => observer.onFamilyFollow?.(event)),
+      event => observer.onFamilyFollow?.(event), event => observer.onQueryFailure?.({ ...event, code: ErrorRegistry.has(event.code) ? event.code : 'QUERY_UNEXPECTED_FAILURE' })),
   ]).then(() => undefined);
   let resolveDone!: () => void; let rejectDone!: (error: unknown) => void; let resolveSettled!: () => void; const settled = new Promise<void>(resolve => { resolveSettled = resolve; });
   const done = new Promise<void>((resolve, reject) => { resolveDone = resolve; rejectDone = reject; });

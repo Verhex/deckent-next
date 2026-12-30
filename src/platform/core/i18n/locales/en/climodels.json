@@ -1,4 +1,5 @@
 {
+  "config.familyFollowBlocked": "Automatically enabling new models for workers is disabled for this installation. A project cannot turn them on.",
   "config.field.models.headless.autoActivateFamilyUpdates": "Enable newer connected models in an active subscription family for workers when policy permits.",
   "models.family.notice": "{scope} · {model} enabled for workers. {previous} remains available as a backup. Pinned models are unchanged.",
   "models.family.opened": "{model} was enabled automatically for workers.",

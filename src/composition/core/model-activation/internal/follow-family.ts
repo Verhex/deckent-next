@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { lstat, realpath } from 'node:fs/promises';
 import { setTimeout as wait } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
@@ -21,6 +21,7 @@ import { catalogApplication } from './catalog.js';
 type Context = Awaited<ReturnType<typeof loadConfiguredScopeContext>>;
 type Channel = Extract<ModelCatalogChannelView, { access: 'allowed' }>;
 type Entry = Channel['models'][number];
+type Diagnostic = (event: { code: string; diagnosticId: string; detail: string }) => void | Promise<void>;
 type Notice = (event: { scopeId: string; channelId: string; modelId: string; previous: string }) => void | Promise<void>;
 const digest = (input: unknown) => createHash('sha256').update(JSON.stringify(input)).digest('hex');
 const conflict = (): never => { throw new ModelCatalogError('MODEL_CATALOG_REVISION_CONFLICT'); };
@@ -70,7 +71,11 @@ async function assess(context: Context, options: ConfigLoadOptions, scopeId: str
   pair: ReturnType<typeof familyCandidates>[number], signal: AbortSignal, credits?: FamilyCreditReader) {
   return assessFamilyWorker(scopeId, channel, pair, { roles: await workerRoles(context, scopeId), signal, credits,
     authorize: async modelId => permission(context, scopeId, channel.channelId, modelId).verdict.decision === 'allow',
-    connection: entry => connection(context, options, scopeId, channel, entry).catch(() => null) });
+    connection: entry => {
+      const pending = connection(context, options, scopeId, channel, entry);
+      // The service supplies a reader and records failures. A panel read only projects the hold.
+      return credits ? pending : pending.catch(() => null);
+    } });
 }
 
 /** Read projection only. No service command, credit query or process is exposed to the caller. */
@@ -155,8 +160,9 @@ async function follow(context: Context, options: ConfigLoadOptions, scopeId: str
 }
 
 /** Service composition only. The scheduler supplies a scope, never a model or a caller-selected credential. */
-export async function followConfiguredFamilies(root: string, scopeId: string, input: ConfigLoadOptions, signal: AbortSignal, notice?: Notice, credits?: FamilyCreditReader) {
-  const options = { ...input, force: true, heal: false, signal };
+export async function followConfiguredFamilies(root: string, scopeId: string, input: ConfigLoadOptions, signal: AbortSignal, notice?: Notice, credits?: FamilyCreditReader, diagnostic?: Diagnostic) {
+  const options = { ...input, force: true, heal: false, requireValidGlobal: true, signal };
+  let reported = false;
   if (signal.aborted) return;
   const context = await loadConfiguredScopeContext(root, scopeId, options, 'read');
   if (!familyOwner(context.principal, scopeId) || !context.config.models.headless.autoActivateFamilyUpdates) return;
@@ -166,18 +172,25 @@ export async function followConfiguredFamilies(root: string, scopeId: string, in
     for (const pair of familyCandidates(channel, Date.now())) {
       if (signal.aborted) return;
       try { await follow(context, options, scopeId, channel, pair, signal, notice, credits); }
-      catch { /* A refusal or concurrent change leaves this row for the next observation. */ }
+      catch (error) {
+        // At most one code per scope and sweep. Never copy a message, path, profile or provider output.
+        if (signal.aborted || reported || !diagnostic) continue;
+        reported = true;
+        const code = error instanceof ModelCatalogError ? error.code : 'QUERY_UNEXPECTED_FAILURE';
+        try { await diagnostic({ code, diagnosticId: randomUUID(), detail: 'follow-family' }); }
+        catch { /* A failed diagnostic sink must not stop the sweep. */ }
+      }
     }
   }
 }
 
-export async function startFamilyFollow(root: string, scopes: readonly string[], options: ConfigLoadOptions, intervalMs: number, signal: AbortSignal, notice?: Notice) {
+export async function startFamilyFollow(root: string, scopes: readonly string[], options: ConfigLoadOptions, intervalMs: number, signal: AbortSignal, notice?: Notice, diagnostic?: Diagnostic) {
   while (!signal.aborted) {
     const enabled = await loadConfig(root, { ...options, force: true, heal: false, signal })
       .then(config => config.models.headless.autoActivateFamilyUpdates, () => false);
     if (enabled) for (const scope of scopes) {
       if (signal.aborted) return;
-      await withBackgroundWrites(root, () => followConfiguredFamilies(root, scope, options, signal, notice)).catch(() => undefined);
+      await withBackgroundWrites(root, () => followConfiguredFamilies(root, scope, options, signal, notice, undefined, diagnostic)).catch(() => undefined);
     }
     if (!intervalMs || signal.aborted) return;
     try { await wait(intervalMs, undefined, { signal }); } catch { return; }

@@ -1,5 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
-import { ModelCatalogError, identitySchema, parseModelCatalogActivationRecord, parseModelCatalogChannelRecord, parseModelCatalogModelRecord,
+import { packagedFamilyModel, ModelCatalogError, identitySchema, parseModelCatalogActivationRecord, parseModelCatalogChannelRecord, parseModelCatalogModelRecord,
   parseModelCatalogReceipt, planModelCatalogRegistration, transitionModelCatalogActivation, exactModelIdSchema,
   type ModelCatalogActivationRecord, type ModelCatalogChannelRecord, type ModelCatalogChange, type ModelCatalogModelRecord,
   type ModelCatalogReceipt } from '#domain/index.js';
@@ -140,7 +140,10 @@ export class SqliteModelCatalogStore extends CatalogRows implements ModelCatalog
               || previous?.state !== 'active' || previous.revision !== basis.previousActivation
               || models.find(row => row.modelId === basis.previous)?.revision !== basis.previousRevision
               || models.find(row => row.modelId === modelId)?.revision !== basis.revision
-              || models.some(row => (row.modelId === modelId || row.modelId === basis.previous) && isRetiredCatalogModel(row, now))
+              || [modelId, basis.previous].some(id => {
+                const model = packagedFamilyModel(channelId, id);
+                return !model || isRetiredCatalogModel({ model }, now) || isRetiredCatalogModel(models.find(row => row.modelId === id)!, now);
+              })
               || basis.references.some(ref => loadActivationRecord(this.db, scopeId, ref)?.state === 'inactive'))
               throw new ModelCatalogError('MODEL_CATALOG_REVISION_CONFLICT');
           }

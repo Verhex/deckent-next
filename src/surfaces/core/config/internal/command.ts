@@ -1,3 +1,4 @@
+import { FAMILY_FOLLOW_KEY } from '#platform/index.js';
 import { randomUUID } from 'node:crypto';
 import { shellWord, ErrorRegistry, isCodedError, PACKAGE_NAME } from '#platform/index.js';
 import { MODEL_ROLE_REPAIR, configDisplayView, getConfigKnownSecrets, getConfigValue, globalConfigEnvironment, globalConfigOptions, isAgentEnvironmentIndex, loadConfig, type ConfigLoadOptions, type ConfigWarning, type ExitCode } from '#platform/index.js';
@@ -257,7 +258,7 @@ function renderConfigChanged(keyPath: string, layer: 'project' | 'global', apply
     : remaining === null || isAgentEnvironmentIndex(keyPath) ? t('config.surface.removedEntry', { ...values, value: remaining ? shown(remaining) : '-' }, locale)
     : t('config.surface.removed', { ...values, value: shown(remaining), source: sourceWord(remaining.source, locale) }, locale),
     ...applyGuidance(apply, locale, keyPath),
-    ...(result.overridden ? [t('config.surface.overridden', {}, locale)] : []),
+    ...(result.overridden ? [layer === 'project' && keyPath === FAMILY_FOLLOW_KEY ? t('config.familyFollowBlocked', {}, locale) : t('config.surface.overridden', {}, locale)] : []),
     ...(service ? [{ current: t('config.surface.service.current', {}, locale), stale: t('config.surface.service.stale', {}, locale),
       unknown: t('config.surface.service.unknown', {}, locale), stopped: t('config.surface.service.stopped', {}, locale) }[service]] : [])];
 }

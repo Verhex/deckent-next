@@ -13,23 +13,26 @@ import { roleModelKey } from './model-role.js';
 type Member = { channelId: string; model: CatalogModel };
 type Family = Pick<CatalogModel, 'familyId' | 'generation'>;
 
-// Only classification crosses from a packaged document to an older registered row.
 function packagedFamilies() {
-  const families = new Map<string, Family>();
+  const families = new Map<string, CatalogModel>();
   for (const seed of [anthropicApi, claudeCliSubscription, codexCliSubscription, cursorCliSubscription, deepseekApi, openaiApi, openrouterApi, zaiApi, zaiCnApi]) {
     for (const { id: channelId, models } of parseProviderCatalogDocument(seed).providers) {
-      for (const { nativeId: modelId, familyId, generation } of models) {
-        if (familyId !== undefined) families.set(roleModelKey({ channelId, modelId }), { familyId, generation });
+      for (const model of models) {
+        if (model.familyId !== undefined) families.set(roleModelKey({ channelId, modelId: model.nativeId }), model);
       }
     }
   }
   return families;
 }
-let packaged: ReadonlyMap<string, Family> | undefined;
+let packaged: ReadonlyMap<string, CatalogModel> | undefined;
+export function packagedFamilyModel(channelId: string, modelId: string) {
+  packaged ??= packagedFamilies();
+  return packaged.get(roleModelKey({ channelId, modelId }));
+}
 export function familyOf({ channelId, model }: Member): Family {
   if (model.familyId !== undefined) return model;
-  packaged ??= packagedFamilies();
-  return packaged.get(roleModelKey({ channelId, modelId: model.nativeId })) ?? model;
+  const seed = packagedFamilyModel(channelId, model.nativeId);
+  return seed ? { familyId: seed.familyId, generation: seed.generation } : model;
 }
 
 /** Explicit families compete across the selected channels. A general role list keeps each channel and family's slots. */

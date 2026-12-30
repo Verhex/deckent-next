@@ -70,14 +70,18 @@ A native template supplies the login. For an open request, the assigned model us
 login. Explicit request pins, prepared profiles and replayed Runs retain their exact models. Registering new family data
 updates changed catalog rows without changing the channel or model activation rows or the v1 binding definition.
 
-**Worker family follow.** The protected `models.headless.autoActivateFamilyUpdates` switch defaults off. The runtime
+**Worker family follow.** The protected `models.headless.autoActivateFamilyUpdates` switch defaults off. An explicit installation
+`false` prevents a project opt-in. An absent installation value leaves that choice to the project. The runtime
 service checks its registered scopes serially after listening and on the toolchain interval independently of image builds.
 It joins the cancelled loop before releasing custody. The local scope owner must be able to inspect the channel.
 Only the composition-issued workload (owner issuer plus `/family-follow`, same subject) may use the scoped
 `model-activation / follow-family` grant on the catalog target digest. Its floor refuses every other operation.
 No client action, witness exemption on manual commands or implicit policy grant is added.
 
-The application compares registered generations against the highest active sibling in that scope and subscription channel.
+The service compares generations against the highest active sibling in that scope and subscription channel.
+Only the packaged catalog establishes either family and generation, keyed by channel and exact native model ID.
+Missing entries cannot qualify. Both catalogs must allow the lifecycle and subscription, and the higher CLI minimum applies.
+Dispatch keeps its existing registered-family precedence.
 Both rows need a current lifecycle, worker role, matching source-bound profiles with AI consent and the same login
 capacity key and executable. Both login and run state must be inside the installation.
 A sealed CLI measurement must meet the new minimum. Only after these checks does the service query a Codex
@@ -97,6 +101,8 @@ the balance at a later dispatch.
 The sealed audit decision precedes the v43 command. Under the writer lock, the catalog store rechecks the channel,
 source and target revisions, retirement and any explicit chat shutdown. Only an absent worker row can advance.
 The v43 receipt records the activation, workload and policy grant. Only a new write emits the service notice.
+A failed candidate check emits at most one diagnostic per scope per sweep through the service error observer.
+It carries only a registered code, a random diagnostic ID and the fixed operation name. Cancellation emits none.
 The panel identifies the current first revision by its receipt. No profile, consent, chat or payment record changes.
 
 Class and folder limits and delivery permits remain sealed. Open assignments inside a valid start limit can select a
