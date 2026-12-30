@@ -89,7 +89,7 @@ async function delivery(options: Parameters<typeof job>[0] & { summary?: 'large'
     async summarize(record) {
       if (state.size === 'throws') throw new Error('unreadable'); if (state.size === 'null') return null;
       const run = runs.get(record.request.identity.runId)!, taskId = record.request.identity.taskId, accepted = { ...run, graph: { ...run.graph, tasks: run.graph.tasks.map(row => ({ ...row, acceptanceCriteria: ['exit'] })) } } as RunSnapshot;
-      return { startsProven: state.proven, changedPaths: state.paths ?? [`src/${taskId}/x.ts`], changedBytes: state.bytes, summary: projectDeliverySummary({ operation: 'deliver', identity: record.request.identity, run: accepted, target: { id: ref, protected: false }, report: state.worker ? { status: 'reported', report: { checks: [{ outcome: state.worker }] } } as never : null,
+      return { startsProven: state.proven, changedPaths: state.paths ?? [`src/${taskId}/x.ts`], changedBytes: state.bytes, summary: projectDeliverySummary({ operation: 'deliver', identity: record.request.identity, run: accepted, target: { id: ref, protected: false }, report: state.worker ? { status: 'reported', report: { summary: 'done', checks: [{ outcome: state.worker }] } } as never : null,
         model: { provider: 'native-a', evidenceCapability: 'session-events', requested: { channelId: 'c', modelId: 'm', auxiliaryModelIds: [] }, init: 'm', usage: ['m'], verdict: 'start-name-matched', unexpected: [], evidence: 'sealed' } as never,
         verification: state.unverified ? null : { runId: 'verify', run: { ...accepted, identity: { ...accepted.identity, runId: 'verify' } } as RunSnapshot },
         change: { adapter: 'workspace-patch', paths: [`src/${taskId}/x.ts`], added: state.size === 'large' ? 5000 : 3, removed: 1, scope: state.outOfScope.length ? 'out-of-scope' : 'in-scope', outOfScope: state.outOfScope } }) };
@@ -869,7 +869,9 @@ describe('one delivery sentence at the witnessed queue', () => {
     const original = await capture(); f.state.terminal = 'another';
     expect(await original!(['r'], signal)).toEqual([['blocked']]); f.state.terminal = 'tty';
     for (const outcome of ['failed', 'not-run'] as const) {
-      f.state.worker = outcome; expect(await send()).toEqual([['blocked']]);
+      f.state.worker = outcome;
+      await expect(f.permit.sentence(f.ticket('a'), person, { orderDigest: 'd'.repeat(64), wordsDigest: 'e'.repeat(64), expiresAt: Date.now() + 1000 })).rejects.toMatchObject(held('rule'));
+      expect(await send()).toEqual([['blocked']]);
     }
     f.state.worker = null;
     f.state.policy = 'p2'; expect(await send()).toEqual([['blocked']]); f.state.policy = 'p1';
@@ -925,6 +927,24 @@ describe('one delivery sentence at the witnessed queue', () => {
       expect(f.ticket('a')).toMatchObject({ state: 'parked', reason: 'WORK_PERMIT_HOLD' });
       expect(f.moves).toEqual([]);
     }
+  });
+  it('honours a legacy batch decline on an expired ticket before granting a new order', async () => {
+    const f = await delivery({ on: false, tasks: [task('a')] }), identity = f.runs.get('r')!.bindings[0]!.identity;
+    await f.call('enqueueTargetQueue', { schemaVersion: 1, commandId: 'old', identity, target }); await f.wait();
+    const { request, key } = f.ticket('a');
+    f.audit.record({ schemaVersion: 1, eventId: 'old-no', scopeId: 's', principal: { issuer: person.issuer, subject: person.subject }, policyRevision: 'p1',
+      atMs: request.submittedAt + 1, subject: { kind: 'target-batch-decision', operation: 'adopt', batchDigest: 'a'.repeat(64), answer: 'decline', peerPid: 42, witnessDigest: 'b'.repeat(64) } });
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(request.deadline + 1);
+    try {
+      await f.wait();
+      expect(f.ticket('a').reason).toBe('QUEUE_DEADLINE_PASSED');
+      expect(f.permit.declinedDelivery(identity, key, '0'.repeat(64))).toBe(false);
+      expect(f.permit.declinedDelivery(identity, '0'.repeat(64), request.outputDigest)).toBe(false);
+      f.ready.set('r', { identity, outputDigest: request.outputDigest, paths: ['src/a/x.ts'], revision: 3, unknown: false });
+      const send = await f.service.deliverySentence('s', peer, person, 'deliver all', 'new');
+      expect(await send!(['r'], new AbortController().signal)).toEqual([['declined']]);
+      expect(f.queue.pending(16)).toEqual([]);
+    } finally { clock.mockRestore(); }
   });
   it('reports each part of a named job and leaves a later job outside the order', async () => {
     const f = await delivery({ on: false, ask: ['src/b/**'] }), runId = 'aabdd22a-0000-4000-8000-000000000000';

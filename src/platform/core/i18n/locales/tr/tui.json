@@ -1417,6 +1417,7 @@
   "terminal.deliveryOrder.delivered": "Teslim edildi: {jobs}.",
   "terminal.deliveryOrder.waiting": "Kabul veya kuyruk denetimi bekliyor: {jobs}.",
   "terminal.deliveryOrder.sensitive": "Hassas değişiklikler /deliver içinde kararınızı bekliyor: {jobs}.",
+  "terminal.deliveryOrder.declined": "Hayır dediğiniz işler teslim edilmedi: {jobs}. Her işi /deliver içinde seçip evet diyebilirsiniz.",
   "terminal.deliveryOrder.refused": "Kenara bırakıldı veya reddedildi: {jobs}.",
   "terminal.deliveryOrder.blocked": "Sıra veya güvenlik denetimi teslimi durdurdu: {jobs}.",
   "terminal.deliveryOrder.unknown": "{jobs} için sonuç belirsiz. Teslim kaydını kontrol edin.",

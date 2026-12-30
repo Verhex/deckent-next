@@ -10,7 +10,7 @@ export { targetQueueKey } from './internal/queue-key.js';
 export { prepareTargetBatch, targetBatchDigest } from './internal/target-batch.js';
 export type { TargetBatch, TargetBatchItem } from './internal/target-batch.js';
 export { TargetBatchConfirmation } from './internal/batch-confirmation.js';
-export type { BatchPeer, BatchTerminalWitness, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ BatchWitnessAuthority } from './internal/batch-confirmation.js';
+export type { BatchPeer, BatchTerminalWitness, BatchWitnessAuthority } from './internal/batch-confirmation.js';
 export { TargetBatchExecutor } from './internal/batch-execution.js';
 export type { TargetBatchEffects, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ TargetBatchConsents, TargetBatchExecution, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ QueueEffectResult } from './internal/batch-execution.js';
 export { projectTargetQueue, queueAdvisesRepeat, queueNeedsExitState, targetQueueViewSchema, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ queueReattemptViewSchema } from './internal/queue-view.js';

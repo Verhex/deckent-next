@@ -38,14 +38,14 @@ export async function createTargetQueueHost(root: string, instanceId: string, op
         if (!run || run.revision !== view.revision || view.targetQueue?.truncated) continue;
         for (const task of view.tasks) {
           const unknown = task.decision?.reason === 'worker-check-unknown', brief = task.resultBrief;
-          if (!brief?.attemptId || brief.setAside || brief.dismissalUnread || brief.verificationFor || !unknown && !awaitingDeliveryTask(view, task)
-            || view.targetQueue?.records.some(row => row.identity.attemptId === brief.attemptId && !(row.operation === 'delivery'
-              && (row.state === 'expired' || row.state === 'parked' && (row.reason === 'QUEUE_VERIFICATION_TIMED_OUT' || row.reason === 'QUEUE_DEADLINE_PASSED'))))) continue;
+          if (!brief?.attemptId || brief.setAside || brief.dismissalUnread || brief.verificationFor || !unknown && !awaitingDeliveryTask(view, task)) continue;
+          const previous = view.targetQueue?.records.some(row => row.identity.attemptId === brief.attemptId && !(row.operation === 'delivery'
+              && (row.state === 'expired' || row.state === 'parked' && (row.reason === 'QUEUE_VERIFICATION_TIMED_OUT' || row.reason === 'QUEUE_DEADLINE_PASSED'))));
           const identity = run.bindings.find(row => row.identity.taskId === task.id && row.identity.attemptId === brief.attemptId)?.identity;
           if (!identity || parts.length >= c.bounds.capacity) continue;
           const patch = await previewConfiguredWorkspacePatch(root, identity, options, c.runControlBinding()).catch(() => null);
           if (patch && patch.scope.status === 'in-scope')
-            parts.push({ identity, sensitive: !!patch.scope.instructionSurface?.length, revision: run.revision, unknown, outputDigest: patch.receipt.digest, paths: patch.patch.changes.map(row => row.path) });
+            parts.push({ identity, previous: !!previous, sensitive: !!patch.scope.instructionSurface?.length, revision: run.revision, unknown, outputDigest: patch.receipt.digest, paths: patch.patch.changes.map(row => row.path) });
         }
       }
       return parts;
@@ -53,9 +53,10 @@ export async function createTargetQueueHost(root: string, instanceId: string, op
     effects: queueEffects, permit: async c => queueWorkPermit(root, c, options), waiting: (scopeId, peer) => queueWaiting(root, scopeId, options, peer), permitted: queueDeliveredUnderPermit, permitEnded: (c, record) => queuePermitEnded(root, c, options, record), preparation: c => queuePreparation(root, c, options), captureProcess: captureLocalInteractiveTerminal,
     reattempt: (c, record, act) => queueReattempt(root, c, options, record, act),
     isMcp: () => localPrincipalChannel() === 'mcp',
-    async record(peer: BatchPeer, digest: string, operation: TargetBatch['operation'], answer: 'allow' | 'decline') {
+    async record(peer: BatchPeer, digest: string, operation: TargetBatch['operation'], answer: 'allow' | 'decline', batch: TargetBatch) {
       await withQueueContext(root, peer.scopeId, options, undefined, false, async c => {
-        recordTargetBatchDecision(peer, digest, operation, answer, await captureLocalInteractiveTerminal(peer.peerPid, Number(peer.principal.subject)), new SqliteAuditStore(c.db), c.integrity, c.document.revision, Date.now());
+        recordTargetBatchDecision(peer, digest, operation, answer, await captureLocalInteractiveTerminal(peer.peerPid, Number(peer.principal.subject)), new SqliteAuditStore(c.db), c.integrity, c.document.revision, Date.now(),
+          answer === 'decline' ? batch.items.map(item => c.queue.load(item.scopeId, item.commandId)!) : []);
       });
     },
   });

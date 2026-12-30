@@ -87,6 +87,7 @@ export const bindChatOperations = (checkInstallation?: InstallationCheck): Creat
         case 'delivered': return t('terminal.deliveryOrder.delivered', { jobs }, language);
         case 'waiting': return t('terminal.deliveryOrder.waiting', { jobs }, language);
         case 'blocked': return t('terminal.deliveryOrder.blocked', { jobs }, language);
+        case 'declined': return t('terminal.deliveryOrder.declined', { jobs }, language);
         case 'refused': return t('terminal.deliveryOrder.refused', { jobs }, language);
         case 'sensitive': return t('terminal.deliveryOrder.sensitive', { jobs }, language);
         case 'unknown': return t('terminal.deliveryOrder.unknown', { jobs }, language);

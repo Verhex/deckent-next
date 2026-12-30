@@ -42,7 +42,7 @@ type CarriedRefusals = 'unknown' | readonly Readonly<{ taskId: string; how: 'dec
 type WaitingPart = Ahead & Readonly<{ commandId: string | null; reason: WorkPermitHoldReason | 'order-done' | 'order-failed' | 'order-timeout' | 'order-expired' | 'order-held' | null }>;
 type Person = Readonly<{ id: string; issuer: string; subject: string }>;
 const sentenceKey = (id: string, used = false) => sha256(encodeCommandProjection('delivery-sentence:1', { id, used }));
-const holdSentence = (reason: WorkPermitHoldReason | 'work-class'): never => { throw ErrorRegistry.createError('WORK_PERMIT_HOLD', { params: { reason } }); };
+const holdSentence = (reason: WorkPermitHoldReason | 'work-class' | 'declined'): never => { throw ErrorRegistry.createError('WORK_PERMIT_HOLD', { params: { reason } }); };
 const samePerson = (a: Person, b: Person) => a.id === b.id && a.issuer === b.issuer && a.subject === b.subject;
 /** With these the service makes no ticket for the job, and nothing but its person's answer changes that. */
 const NO_TICKET: readonly WorkPermitHoldReason[] = ['limit', 'withdrawn', 'ask-each', 'expired', 'restored'], /** These pass by themselves, or nothing is known. */ PASSING: readonly WorkPermitHoldReason[] = ['job-stopped', 'unreadable'];
@@ -176,9 +176,30 @@ export class WorkPermitApplication {
   setAside(record: TargetQueueRecord): boolean {
     const at = this.partRefused(record.request.identity); return at !== null && (!!record.request.delegation || !!record.request.reattempt || at >= record.request.submittedAt);
   }
+  /** All tickets for this attempt, patch and physical target, including those that timed out before the current order. */
+  declinedDelivery(identity: AttemptIdentity, key: string, outputDigest: string): boolean {
+    const { scopeId, runId } = identity;
+    const tickets = this.ports.tickets(scopeId, runId).filter(row => row.key === key && row.request.operation !== 'rollback'
+      && row.request.outputDigest === outputDigest && sameAttemptIdentity(row.request.identity, identity));
+    if (!tickets.length) return false;
+    const since = tickets.reduce((first, row) => Math.min(first, row.request.submittedAt), Number.MAX_SAFE_INTEGER);
+    const rows = this.ports.audit.listRecentKind(scopeId, 'target-batch-decision', since, AUDIT_PAGE_MAX);
+    if (rows.length === AUDIT_PAGE_MAX) return holdSentence('unreadable');
+    return rows.some(({ event: { subject, atMs } }) => {
+      if (subject.kind !== 'target-batch-decision' || subject.answer !== 'decline' || subject.operation === 'rollback') return false;
+      // Older seals named only the batch digest. Any matching ticket open at that time could have been on the card.
+      if (!subject.declinedParts) return tickets.some(({ request }) => request.submittedAt <= atMs && atMs <= request.deadline);
+      return subject.declinedParts.some(part => part.targetKey === key && part.outputDigest === outputDigest
+        && tickets.some(row => row.request.commandId === part.commandId));
+    });
+  }
   /** The tickets one card may name: a part of a job with a permit stands alone, and a set-aside part of any job is never carried along. What cannot be read stands alone too. */
   async cardRows(rows: readonly TargetQueueRecord[]): Promise<readonly TargetQueueRecord[]> {
-    const alone = (record: TargetQueueRecord) => this.carries(record).catch(() => true), [first, ...rest] = rows;
+    const [first, ...rest] = rows;
+    const alone = async (record: TargetQueueRecord) => {
+      try { return await this.carries(record) || this.declinedDelivery(record.request.identity, record.key, record.request.outputDigest); }
+      catch { return true; }
+    };
     if (!first || !rest.length || await alone(first)) return rows.slice(0, 1);
     const kept = [first], aside = (part: Ahead) => { try { return partDismissal(this.ports.audit, part) !== null; } catch { return true; } };
     for (const record of rest) { if (aside(record.request.identity) || await alone(record)) break; kept.push(record); }
@@ -345,15 +366,15 @@ export class WorkPermitApplication {
     }
     const atMs = this.ports.now(), prior = this.ordered(record, principal, action === 'assert');
     if (granting ? prior || audit.load(scopeId, sentenceKey(commandId)) : !prior) return holdSentence('grant-invalid');
-    // Earlier batch declines name only the digest. A partial history cannot prove this person did not revoke.
-    const interrupted = (kind: 'target-batch-decision' | 'run-lifecycle' | 'delivery-dismissed', since: number) => {
+    if (this.declinedDelivery(identity, record.key, outputDigest)) return holdSentence('declined');
+    const interrupted = (kind: 'run-lifecycle' | 'delivery-dismissed', since: number) => {
       const rows = audit.listRecentKind(scopeId, kind, since, AUDIT_PAGE_MAX);
-      return rows.length === AUDIT_PAGE_MAX || rows.some(({ event: { subject: s } }) => s.kind === 'target-batch-decision' ? s.answer === 'decline'
-        : s.kind === 'run-lifecycle' ? s.runId === runId && ['hold', 'close'].includes(s.action)
+      return rows.length === AUDIT_PAGE_MAX || rows.some(({ event: { subject: s } }) => s.kind === 'run-lifecycle'
+        ? s.runId === runId && ['hold', 'close'].includes(s.action)
         : s.kind === 'delivery-dismissed' && s.runId === runId && s.taskId === taskId && s.action === 'dismiss');
     };
     const since = audit.load(scopeId, sentenceKey(commandId))?.event.atMs ?? atMs;
-    if (interrupted('target-batch-decision', record.request.submittedAt) || interrupted('run-lifecycle', since) || interrupted('delivery-dismissed', since)) return holdSentence('refused');
+    if (interrupted('run-lifecycle', since) || interrupted('delivery-dismissed', since)) return holdSentence('refused');
     if (action === 'assert') return;
     const subject = granting ? { kind: 'delivery-sentence', orderDigest: action.orderDigest, wordsDigest: action.wordsDigest, runId, taskId, attemptId,
       commandId, outputDigest, personId: principal.id, requestDigest: sha256(encodeCommandProjection('queue-request:1', record.request)), targetKey: record.key,

@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { mcpPrincipalRef } from '#domain/index.js';
 import { productResourcePath, clearConfigCache, prepareProductDirectory, getConfigFieldDefault, automationMarker } from '#platform/index.js';
 import { ensureConfiguredTerminalIdentity } from '#composition/core/scoped-request/index.js';
-import { RUNTIME_SERVICE_SCHEMA_VERSION, fingerprintGitSource, patchDigest, patchExclusions, queueTicketCommandIds, type WaitingDelivery } from '#engine/index.js';
+import { RUNTIME_SERVICE_SCHEMA_VERSION, runtimeTargetQueueTerminal, fingerprintGitSource, patchDigest, patchExclusions, queueTicketCommandIds, type WaitingDelivery } from '#engine/index.js';
 import { readLocalOsIdentity, FileArtifactStore, openSqliteAttemptStore } from '#adapters/index.js';
 import { evaluateConfiguredTask } from '#composition/core/runs/index.js';
 import { configuredTargetQueueTerminal } from '#composition/core/runtime-service/index.js';
@@ -19,14 +19,15 @@ import { fixtureExecution } from '../support/execution-registry.js';
 import { custodyProfiles, dispatchAdmission, grantTestLaunch } from '../support/custody.js';
 
 const tty = vi.hoisted(() => ({ open: true }));
-vi.mock('#adapters/index.js', async original => ({ ...await original<object>(), attestLocalInteractiveTerminal: async () => tty.open,
+vi.mock('#adapters/core/local-principal/internal/interactive.js', async original => ({ ...await original<object>(), attestLocalInteractiveTerminal: async () => tty.open,
   captureLocalInteractiveTerminal: async () => tty.open ? { processStart: 'start', terminal: '/dev/pts/1' } : null }));
 const roots: string[] = [];
 afterEach(async () => { vi.restoreAllMocks(); vi.unstubAllEnvs(); clearConfigCache(); await Promise.all(roots.map(root => rm(root, { recursive: true, force: true }))); });
 
-it.skipIf(process.platform !== 'linux').each(['defaults', 'long checks', 'no system check', 'restart and failure'] as const)('orders four deliveries through the queue host and real Git with %s', async scenario => {
+it.skipIf(process.platform !== 'linux').each(['decline', 'decline and restart', 'batch decline', 'unanswered', 'write failure', 'defaults', 'long checks', 'no system check', 'restart and failure'] as const)('checks delivery orders through the queue host and real Git with %s', async scenario => {
   tty.open = true;
-  const defaults = scenario === 'defaults', absent = scenario === 'no system check', failure = scenario === 'restart and failure';
+  const card = ['decline', 'decline and restart', 'batch decline', 'unanswered', 'write failure'].includes(scenario);
+  const defaults = scenario === 'defaults' || card, absent = scenario === 'no system check', failure = scenario === 'restart and failure';
   for (const [name, value] of Object.entries(process.env)) if (automationMarker({ [name]: value }, getConfigFieldDefault('cli').agentEnvironment)) vi.stubEnv(name, '');
   vi.stubEnv('DECKENT_TEST_DOCKER_IMAGE', 'sha256:' + 'a'.repeat(64));
   const { project, target, options, layout, base } = await queueProject({ roots, prefix: 'dn-order-', workers: { verify: '0', small: '0' }, revision: 'test',
@@ -46,7 +47,7 @@ it.skipIf(process.platform !== 'linux').each(['defaults', 'long checks', 'no sys
   } finally { registry.close(); }
   const artifacts = new FileArtifactStore({ root: await prepareProductDirectory(layout, 'artifacts'), maxBytes: 65536 });
   const store = await openSqliteAttemptStore(path, { busyTimeoutMs: 1000, journalMode: 'wal', durability: 'full' }, { now: Date.now, timeoutMs: 86400000 }, 'forbid', custodyProfiles);
-  const ids = ['a', 'b', 'c', 'd', 'e'];
+  const ids = card ? ['a', 'b'] : ['a', 'b', 'c', 'd', 'e'];
   // Replace only the worker process with its retained output. Use real evaluation, acceptance, preparation and Git effects.
   const execute = async (runId: string, file?: string, exitCode = 0) => {
     const identity = { scopeId, runId, taskId: 't', attemptId: 'worker-' + runId, generation: 1, layoutRevision: layout.revision };
@@ -95,6 +96,81 @@ it.skipIf(process.platform !== 'linux').each(['defaults', 'long checks', 'no sys
       expect.soft(await note(words)).toContain('klavyeden');
       expect.soft(await note('işleri teslim al artık')).toContain('işleri teslim al');
       expect(await note('son durumu göster')).toBeUndefined();
+      expect.soft(await note('sonucu teslim et')).toBeUndefined();
+      expect.soft(await note('deliver a summary of the report')).toBeUndefined();
+    }
+    if (card) {
+      const call = (operation: string, input: unknown) => host.execute({ schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION, requestId: operation, operation, input,
+        delivery: { maxResultBytes: 1 << 16 } } as never, peer, 1 << 17);
+      const confirm = runtimeTargetQueueTerminal(call, async () => {});
+      const clock = Date.now;
+      let elapsed = 0;
+      vi.spyOn(Date, 'now').mockImplementation(() => clock() + elapsed);
+      const enqueue = async (runId: string, commandId: string) => {
+        const identity = { scopeId, runId, taskId: 't', attemptId: 'worker-' + runId, generation: 1, layoutRevision: layout.revision };
+        await call('enqueueTargetQueue', { schemaVersion: 1, commandId, identity, target: { kind: 'git-ref', id: TARGET } });
+      };
+      const prepare = async (commandId: string) => {
+        elapsed += 1000; await host.tick();
+        await execute(queueTicketCommandIds(scopeId, commandId).verificationRun); await host.tick();
+      };
+      await enqueue('a', 'mine');
+      if (scenario === 'decline and restart' || scenario === 'batch decline') await enqueue('b', 'unanswered');
+      await prepare('mine');
+      const query = { schemaVersion: 1 as const, scopeId, commandId: 'mine' };
+      if (scenario === 'unanswered') {
+        await expect(confirm(query, async () => 'closed')).rejects.toMatchObject({ code: 'DELIVERY_CONFIRMATION_UNANSWERED' });
+        expect(await say('after-esc')).toContain('Teslim edildi: a.');
+        expect(await git(target, 'ls-tree', '--name-only', TARGET)).toContain('a.txt');
+        return;
+      }
+      if (scenario === 'write failure') {
+        const ledger = new DatabaseSync(path);
+        try {
+          ledger.exec("CREATE TRIGGER no_decision BEFORE INSERT ON audit_events WHEN NEW.kind='target-batch-decision' BEGIN SELECT RAISE(ABORT,'full'); END");
+          await expect(confirm(query, async () => 'no')).rejects.toThrow();
+          ledger.exec('DROP TRIGGER no_decision');
+        } finally { ledger.close(); }
+        await say('after-failure');
+        expect(ticket('a').state).toBe('parked');
+        expect(await git(target, 'rev-parse', TARGET)).toBe(base);
+        return;
+      }
+      if (scenario === 'batch decline') {
+        await execute(queueTicketCommandIds(scopeId, 'unanswered').verificationRun); await host.tick();
+        await expect(confirm(query, async view => {
+          expect(view.items.map(item => item.commandId)).toEqual(['mine', 'unanswered']); return 'no';
+        })).rejects.toMatchObject({ code: 'DELIVERY_CONFIRMATION_DECLINED' });
+        expect(await say('after-batch')).toMatch(/hayır dediğiniz.*b, a\./iu);
+        expect(await git(target, 'rev-parse', TARGET)).toBe(base);
+        expect(await confirm(query, async view => {
+          expect(view.items.map(item => item.commandId)).toEqual(['mine']); return 'yes';
+        })).toMatchObject({ settledPrefix: 1 });
+        expect(await git(target, 'ls-tree', '--name-only', TARGET)).toBe('a.txt\nnote.txt');
+        return;
+      }
+      await expect(confirm(query, async () => 'no')).rejects.toMatchObject({ code: 'DELIVERY_CONFIRMATION_DECLINED' });
+      if (scenario === 'decline and restart') {
+        expect(ticket('b').state).toBe('verifying');
+        host = await start('two'); expect(await host.recover()).toEqual([]);
+        expect(ticket('b').state).toBe('parked');
+        expect(await say('again')).toMatch(/hayır dediğiniz.*a\./iu);
+        expect(ticket('b').request.commandId).toBe('unanswered');
+        expect(ticket('a').request.commandId).toBe('mine');
+        expect(await git(target, 'rev-parse', TARGET)).toBe(base);
+        return;
+      }
+      elapsed += 11 * 60_000; await host.tick();
+      expect(ticket('a').reason).toBe('QUEUE_DEADLINE_PASSED');
+      expect(await say('after')).toMatch(/hayır dediğiniz.*a\./iu);
+      expect(ticket('a').request.commandId).toBe('mine');
+      elapsed += 1000; await host.tick();
+      await execute(queueTicketCommandIds(scopeId, ticket('b').request.commandId).verificationRun); await host.tick();
+      expect(await git(target, 'ls-tree', '--name-only', TARGET)).toBe('b.txt\nnote.txt');
+      await enqueue('a', 'manual'); await prepare('manual');
+      expect(await confirm({ ...query, commandId: 'manual' }, async () => 'yes')).toMatchObject({ settledPrefix: 1, items: [{ state: 'settled', published: true }] });
+      expect(await git(target, 'ls-tree', '--name-only', TARGET)).toBe('a.txt\nb.txt\nnote.txt');
+      return;
     }
     const initial = await say('turn');
     expect(initial).toContain('Hassas değişiklikler /deliver içinde kararınızı bekliyor: e.');

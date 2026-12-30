@@ -7,9 +7,9 @@ import { deliverUnderPermit, type QueuePermit } from './permit-execution.js';
 import { targetQueueKey } from './queue-key.js';
 
 const sha256 = (text: string) => createHash('sha256').update(text).digest('hex');
-type SentenceResult = 'delivered' | 'queued' | 'checking' | 'pending' | 'ready' | 'work-class' | 'waiting' | 'sensitive' | 'refused' | 'blocked' | 'unknown' | 'unconfigured';
+type SentenceResult = 'delivered' | 'queued' | 'checking' | 'pending' | 'ready' | 'work-class' | 'waiting' | 'sensitive' | 'declined' | 'refused' | 'blocked' | 'unknown' | 'unconfigured';
 export type DeliverySentence = (ids: readonly string[], signal: AbortSignal) => Promise<readonly (readonly SentenceResult[])[]>;
-export type SentencePart = Readonly<{ identity: AttemptIdentity; unknown: boolean; revision: number; outputDigest: string; sensitive?: boolean; paths: readonly string[] }>;
+export type SentencePart = Readonly<{ identity: AttemptIdentity; unknown: boolean; revision: number; outputDigest: string; sensitive?: boolean; previous?: boolean; paths: readonly string[] }>;
 type Ticket = Parameters<typeof deliverUnderPermit>[1];
 type Context = Ticket['context'] & { target: { current?(): Promise<TargetBinding> }; accepted(identity: AttemptIdentity): Promise<{ acceptedRevision: number; outputDigest: string }> };
 export interface SentencePorts<C> {
@@ -66,6 +66,9 @@ export function bindDeliverySentence<C extends Context, Peer extends { pid: numb
               || isAiPrincipal(principal) || principal.id !== person.id || principal.subject !== person.subject || principal.issuer !== person.issuer
               || revision !== c.document.revision || JSON.stringify(target) !== JSON.stringify(await c.target.current?.())) throw new TargetQueueError('QUEUE_AUTHORITY_REQUIRED');
             signal.throwIfAborted();
+            const patch = 'request' in item ? item.request : item;
+            if (!permit.declinedDelivery) return 'blocked';
+            if (permit.declinedDelivery(identity, targetQueueKey(target), patch.outputDigest)) return 'declined';
             let record: TargetQueueRecord;
             if ('request' in item) {
               const row = await c.app.inspect(scopeId, item.request.commandId, principal);
@@ -79,6 +82,7 @@ export function bindDeliverySentence<C extends Context, Peer extends { pid: numb
               }
               record = row;
             } else {
+              if (item.previous) return 'waiting';
               if (item.sensitive) return 'sensitive';
               if (!permit.checkOrder || (await c.accepted(identity)).outputDigest !== item.outputDigest) return 'blocked';
               await permit.checkOrder(identity, principal, target.target.id, revision, item.paths);
@@ -104,7 +108,7 @@ export function bindDeliverySentence<C extends Context, Peer extends { pid: numb
           }), 'request');
         } catch (error) {
           const reason = isCodedError(error, 'WORK_PERMIT_HOLD') && error.params?.['reason'];
-          status = begun ? 'unknown' : reason === 'sensitive' || reason === 'work-class' || reason === 'refused' ? reason : isCodedError(error, 'ADOPTION_VERIFICATION_NOT_CONFIGURED') ? 'unconfigured' : 'blocked';
+          status = begun ? 'unknown' : reason === 'sensitive' || reason === 'work-class' || reason === 'declined' || reason === 'refused' ? reason : isCodedError(error, 'ADOPTION_VERIFICATION_NOT_CONFIGURED') ? 'unconfigured' : 'blocked';
         }
         const done = results.get(runId) ?? [];
         done.push(status); results.set(runId, done);

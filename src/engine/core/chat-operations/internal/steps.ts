@@ -53,7 +53,7 @@ export function typedWords(messages: readonly { readonly role: string; readonly 
 // A hint carries no authority, including when the model never asks to open the delivery view.
 export function deliveryOrderHint(words: string) {
   if (deliveryOrder(words)) return 'keyboard';
-  return /(?:^| )tesl[iİ]m +(?:al|et)(?:[ .!?]|$)|^(?:please +)?deliver +/iu.test(words) ? 'phrase' : null;
+  return /(?:^| )(?:i[şs]leri|bitenleri|hepsini|işini|[a-f0-9]{8}) +teslim +(?:al|et)(?:[ .!?]|$)|^(?:please +)?deliver +(?:the +)?(?:all|everything|jobs?|tasks?|work|[a-f0-9]{8})(?:[ .!?]|$)/iu.test(words.replaceAll('İ', 'i')) ? 'phrase' : null;
 }
 export function terminalDeliveryOrder(words: string, typed?: boolean) {
   return typed ? deliveryOrder(words) : null;

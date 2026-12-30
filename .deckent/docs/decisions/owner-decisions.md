@@ -2269,4 +2269,6 @@ Source: the K05 review rounds (Astra 4202–4204, 4213), the Desktop S1a BeUser 
   Already accepted work has the same verification requirements as delivery by card, including when no extra system check is configured.
   The sole amendment to 266 covers `worker-check-unknown`. Only a configured system check permits this acceptance without showing the patch.
   The record says so, and the check must pass before delivery. Failed and unrun checks, AI/MCP decisions, sensitive changes and prior refusals stay out.
+  An explicit no covers every patch on that card for its target across ticket expiry, restart and further orders.
+  Only a separate yes for that job in `/deliver` can deliver it. Esc and card expiry are unanswered.
   The order lasts at most 24 hours. Queue waiting consumes that window. Each ticket gets its own time from the start of its verification.

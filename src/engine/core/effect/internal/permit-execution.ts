@@ -12,6 +12,7 @@ import type { OrderWindow, TargetQueueApplication, TargetQueueBounds, TargetQueu
  * `carries`: the ticket's job has a permit. `setAside`: its person set this part aside or said no to it after the ticket was made. `cardRows`: the tickets one card may name. */
 export interface QueuePermit {
   ordered?(record: TargetQueueRecord, principal: VerifiedPrincipal): Pick<OrderWindow, 'commandId' | 'expiresAt'> | null;
+  declinedDelivery?(identity: TargetQueueRecord['request']['identity'], key: string, outputDigest: string): boolean;
   checkOrder?(identity: TargetQueueRecord['request']['identity'], principal: VerifiedPrincipal, target: string, revision: string, paths: readonly string[]): Promise<unknown>;
   sentence?(record: TargetQueueRecord, principal: VerifiedPrincipal, action: 'assert' | 'consume' | { orderDigest: string; wordsDigest: string; expiresAt: number }): Promise<void>;
   carries(record: TargetQueueRecord): Promise<boolean>; setAside(record: TargetQueueRecord): boolean; cardRows(rows: readonly TargetQueueRecord[]): Promise<readonly TargetQueueRecord[]>; readonly ask: AskPart; /** The deliveries that stand still until this person answers; it writes nothing. */ waiting(scopeId: string, principal: VerifiedPrincipal, from: Readonly<{ pending: readonly TargetQueueRecord[]; runs: readonly Readonly<{ scopeId: string; runId: string; grantedBy: Readonly<{ id: string; issuer: string; subject: string }> }>[] }>): Promise<readonly WaitingDelivery[]>; asked(record: TargetQueueRecord, principal: VerifiedPrincipal, policyRevision: string): Promise<void>;
@@ -48,10 +49,19 @@ export async function dropTicket(c: DropContext, record: TargetQueueRecord, pend
   }
   return 'dropped';
 }
-/** The person declined this card: a job with a permit loses that part's ticket. Any other ticket keeps waiting, as before; so does one that could not be taken out, and its card says so. */
-export async function dropDeclined(permit: QueuePermit | undefined, c: DropContext & Readonly<{ document: Readonly<{ revision: string }> }>, batch: TargetBatch, snapshot: () => Promise<readonly TargetQueueRecord[]>, lock: (key: string, work: () => Promise<void>) => Promise<void>): Promise<void> {
+/** The batch decision keeps every no. Permit and order tickets also leave the queue. Other tickets wait for individual cards. */
+export async function dropDeclined(sealed: boolean, permit: QueuePermit | undefined, c: DropContext & Readonly<{ document: Readonly<{ revision: string }> }>, batch: TargetBatch, snapshot: () => Promise<readonly TargetQueueRecord[]>, lock: (key: string, work: () => Promise<void>) => Promise<void>): Promise<void> {
+  if (batch.operation === 'rollback') return;
+  if (!sealed) {
+    // An authenticated no that could not be sealed must not leave a runnable order.
+    for (const item of batch.items) {
+      const row = c.queue.load(item.scopeId, item.commandId);
+      if (row?.state === 'awaiting-confirmation') c.app.transition(row, { state: 'parked', reason: 'WORK_PERMIT_HOLD' });
+    }
+    return;
+  }
   const [item] = batch.items, first = item && c.queue.load(item.scopeId, item.commandId);
-  if (!permit || !first || batch.operation === 'rollback') return;
+  if (!permit || !first) return;
   const drop = async () => {
     const ours: TargetQueueRecord[] = [];
     for (const { scopeId, commandId } of batch.items) { const record = c.queue.load(scopeId, commandId); if (record && (await permit.carries(record) || permit.ordered?.(record, c.principal))) ours.push(record); }
