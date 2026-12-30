@@ -190,6 +190,13 @@ the supervisor starts a container only after the daemon reports that network mod
 scope only: unix sockets inside dependency read-only binds are not checked. The native worker bootstrap additionally requires its per-launch capability, delivered as a private read-only file mount (no key in argv, environment, profile or logs), before the one credential read; the supervisor verifies that capability mount with the socket and bootstrap. Long socket paths use the private IPC root hidden by every open shell sandbox, including sockets opened after spawn. A lost Attempt whose record carries no block (written before alpha.56), an unreadable one
 or a wider one is held for a person (`isolation-unproven`), never continued. A worker route to customer systems is new owner-admitted
 scope (a governed worker operation route that stamps the Attempt producer); a non-Docker adapter must record the same block when it lands.
+
+In native worker shells, the bounded launcher reads mount points inside bubblewrap and checks which files in the Attempt
+are bound to `/dev/null`. It marks only tracked matches as `assume-unchanged` in a private index on the call’s tmpfs.
+The clone’s read-only Git metadata and object visibility stay unchanged. The shell and its children inherit
+`GIT_INDEX_FILE` only when setup succeeds. Patch capture and `run_check` compare the host tree with the base independently
+of that index. Delivery applies the retained changes to its own base.
+
 A circuit breaker counted from sealed decisions survives a restart, and a case already
 decided in shadow is not asked again after the switch to live. Every escalation and Nervous hold code is shown in words (EN/TR) on
 `run inspect`, `/runs`, the monitor and the hold card; `deckent doctor` names both modes and the grant state.

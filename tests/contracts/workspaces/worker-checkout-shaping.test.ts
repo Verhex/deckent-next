@@ -4,7 +4,10 @@ import { mkdir, mkdtemp, readFile, rm, unlink, writeFile } from 'node:fs/promise
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { GitWorkspaceBroker, applyAcceptedPredecessorPatches, compileNativeCodingDockerProfile, dockerTaskHiddenPaths, completeHiddenBase, diffAgainstBase, hashAlgorithmOf, listBase, readBaseBlobs, readWorkspace,
+import { nativeWorkerBoundSandboxes, nativeWorkerToolBounds } from '#capabilities/index.js';
+import { measureTestShellHost } from '../../fixtures/shell-host.js';
+import { bubblewrapShellSandbox, createWorkspaceScope, GitIntegrationDelivery, GitIntegrationTarget, GitWorkingTreeDelivery, nativeCliAgent, withAttemptCopy, type ShellCapabilities, type ShellSandbox,
+  GitWorkspaceBroker, applyAcceptedPredecessorPatches, compileNativeCodingDockerProfile, dockerTaskHiddenPaths, completeHiddenBase, diffAgainstBase, hashAlgorithmOf, listBase, readBaseBlobs, readWorkspace,
   SnapshotBudget, type GitWorkspaceLease } from '#adapters/index.js';
 import { assertPatchScope, capturedWorkspacePatch, classifyPatchScope, patchDigest, patchExclusions, patchFile, type WorkspacePatch } from '#engine/index.js';
 import { instructionSurfacePaths, workspacePathHidden } from '#domain/index.js';
@@ -19,12 +22,12 @@ const BASE: Record<string, string> = { 'AGENTS.md': 'root agents\n', 'CLAUDE.md'
   'src/code.ts': 'export const code = 1;\n' };
 afterEach(async () => { await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
 
-async function fixture() {
+async function fixture(extra: Record<string, string> = {}) {
   const root = await mkdtemp(join(tmpdir(), 'deckent-checkout-shaping-')); roots.push(root);
-  const sourceRoot = join(root, 'source'), workspaceRoot = join(root, 'workspaces'); await mkdir(sourceRoot); await mkdir(workspaceRoot);
+  const sourceRoot = join(root, 'source'), workspaceRoot = join(root, 'workspaces'); await mkdir(sourceRoot); await mkdir(workspaceRoot, { mode: 0o700 });
   const git = async (cwd: string, ...args: string[]) => (await exec('git', ['-C', cwd, ...args], { timeout: 10000 })).stdout.trim();
   await git(sourceRoot, 'init', '-q'); await git(sourceRoot, 'config', 'user.name', 'Fixture'); await git(sourceRoot, 'config', 'user.email', 'fixture@example.invalid');
-  for (const [path, text] of Object.entries(BASE)) { await mkdir(dirname(join(sourceRoot, path)), { recursive: true }); await writeFile(join(sourceRoot, path), text); }
+  for (const [path, text] of Object.entries({ ...BASE, ...extra })) { await mkdir(dirname(join(sourceRoot, path)), { recursive: true }); await writeFile(join(sourceRoot, path), text); }
   await git(sourceRoot, 'add', '-A'); await git(sourceRoot, 'commit', '-qm', 'base');
   const options = { sourceRoot, workspaceRoot, gitExecutable: (await exec('which', ['git'])).stdout.trim(), timeoutMs: 10000, outputBytes: 1_048_576 };
   const broker = new GitWorkspaceBroker(options), base = await broker.captureSourceBase();
@@ -45,6 +48,48 @@ const work = async (workspace: string) => {
 };
 
 describe.skipIf(process.platform !== 'linux')('worker checkout shaping (C2): sparse clone without the instruction surface', () => {
+  it('keeps masked tracked files out of worker status, diff, check copy and delivery', async context => {
+    const host = await measureTestShellHost();
+    if (host.bubblewrap.status !== 'available') return context.skip(host.bubblewrap.status);
+    const f = await fixture({ '.npmrc': 'fixture=true\n', "pkg 123 'one'/.npmrc": 'nested=true\n', 'note.md': 'before\n' });
+    const lease = await f.allocate('worker'), cwd = lease.workspace, state = f.options.workspaceRoot;
+    const bounds = nativeWorkerToolBounds(nativeCliAgent('codex-jsonl')!.headless.isolation.limits);
+    const shell = async (root: string) => {
+      const layout = { project: await createWorkspaceScope(root), scratchDir: null, writeFloor: () => false,
+        hardFloor: { roots: [state], homeDenied: () => false }, containedWorkspaceRoot: state };
+      const [provider] = nativeWorkerBoundSandboxes<ShellCapabilities, Extract<ReturnType<ShellSandbox['usable']>, { ok: true }>>([bubblewrapShellSandbox(layout)], bounds);
+      const ready = provider!.usable(host); if (!ready.ok) throw Error(ready.reason);
+      return (command: string, projectReadOnly = true) => ready.realm.run({ command, cwd: root, environment: { PATH: '/usr/bin:/bin' }, projectReadOnly, writeFloorReadOnly: true });
+    };
+    const run = await shell(cwd);
+    const inspect = 'git status --porcelain --untracked-files=all && git diff HEAD';
+    const clean = await run(inspect);
+    expect(clean, clean.output).toMatchObject({ exitCode: 0, output: '' });
+    const sparse = await shell((await f.allocate('sparse', HIDDEN)).workspace);
+    expect(await sparse(inspect)).toMatchObject({ exitCode: 0, output: '' });
+    expect(await run('! cat .npmrc 2>/dev/null && ! (echo bad >.npmrc) 2>/dev/null && ! (echo bad >.git/index) 2>/dev/null && echo after >note.md', false))
+      .toMatchObject({ exitCode: 0, output: '' });
+    expect(await f.git(cwd, 'ls-files', '-v', '--', '.npmrc')).toBe('H .npmrc');
+    const edited = await run(inspect);
+    expect(edited.exitCode).toBe(0);
+    expect(edited.output).toContain(' M note.md\n');
+    expect(edited.output).toContain('+after');
+    expect(edited.output).not.toContain('.npmrc');
+    const patch = await capture(f, lease, null);
+    expect(patch.changes.map(change => change.path)).toEqual(['note.md']);
+    await withAttemptCopy(lease.identity, f.options, limits, null, async copy => { expect(copy.changed).toEqual(['note.md']); });
+    const target = new GitIntegrationTarget(f.options, limits), command = { schemaVersion: 1 as const, commandId: 'test', identity: patch.identity, proposal: '0'.repeat(20) };
+    const serialized = JSON.stringify(patch);
+    const manifest = await target.prepare({ schemaVersion: 1, command, observation: (await target.observe(patch)).digest,
+      actor: { id: 'owner', issuer: 'test', subject: 'owner' }, patch: { schemaVersion: 1, scopeId: 's', digest: patchDigest(serialized), byteLength: Buffer.byteLength(serialized) } }, patch);
+    await target.verify(manifest, patch);
+    const plan = await new GitIntegrationDelivery(f.options).plan({ schemaVersion: 1, identity: patch.identity, commandId: 'deliver', integrationCommandId: command.commandId }, manifest, patch);
+    expect(await f.git(manifest.workspace, 'diff', '--name-only', plan.baseCommit, plan.commit)).toBe('note.md');
+    await new GitWorkingTreeDelivery(f.options, limits).publish(plan, manifest, patch);
+    expect(await f.git(f.options.sourceRoot, 'diff', '--name-only', 'HEAD')).toBe('note.md');
+    expect(await readFile(join(f.options.sourceRoot, 'note.md'), 'utf8')).toBe('after\n');
+  });
+
   it('leaves out exactly the hidden set, keeps everything else and starts with a clean git status', async () => {
     const f = await fixture(), lease = await f.allocate('sparse', HIDDEN);
     const tracked = (await f.git(lease.workspace, 'ls-files')).split('\n');
