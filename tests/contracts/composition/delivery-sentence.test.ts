@@ -1,0 +1,320 @@
+import { DatabaseSync } from 'node:sqlite';
+import { rm, readFile, writeFile } from 'node:fs/promises';
+import { afterEach, expect, it, vi } from 'vitest';
+import { mcpPrincipalRef } from '#domain/index.js';
+import { productResourcePath, clearConfigCache, prepareProductDirectory, getConfigFieldDefault, automationMarker } from '#platform/index.js';
+import { ensureConfiguredTerminalIdentity } from '#composition/core/scoped-request/index.js';
+import { RUNTIME_SERVICE_SCHEMA_VERSION, deliveryAskClient, runtimeTargetQueueTerminal, queueCommandIds, type TargetQueueView, fingerprintGitSource, patchDigest, patchExclusions, queueTicketCommandIds, type WaitingDelivery } from '#engine/index.js';
+import { readLocalOsIdentity, FileArtifactStore, openSqliteAttemptStore } from '#adapters/index.js';
+import { evaluateConfiguredTask, inspectConfiguredRun } from '#composition/core/runs/index.js';
+import { configuredTargetQueueTerminal } from '#composition/core/runtime-service/index.js';
+import { deliveryWindowLabels } from '#surfaces/core/work-labels/index.js';
+import { recordingPort } from '../support/recording-delivery-port.js';
+import { mountWorkline, settle, until, WORKLINE_TEST_LABELS } from '../support/workline-harness.js';
+import { SLASH_WINDOW_TEST_LABELS } from '../support/slash-window-labels.js';
+import { waitingDeliveriesNotice } from '#surfaces/core/cli-terminal/index.js';
+import { bindChatOperations, deliveryRunIds } from '#composition/core/chat-operations/index.js';
+// Same queue host without a listening service.
+// eslint-disable-next-line no-restricted-imports
+import { createTargetQueueHost } from '#composition/core/runtime-service/internal/queue-host.js';
+import { git, TARGET, queueProject, graph } from '../support/delivery-queue-fixture.js';
+import { openConfiguredAttemptStore } from '../support/configured-open.js';
+import { fixtureExecution } from '../support/execution-registry.js';
+import { custodyProfiles, dispatchAdmission, grantTestLaunch } from '../support/custody.js';
+
+const tty = vi.hoisted(() => ({ open: true }));
+vi.mock('#adapters/core/local-principal/internal/interactive.js', async original => ({ ...await original<object>(), attestLocalInteractiveTerminal: async () => tty.open,
+  captureLocalInteractiveTerminal: async () => tty.open ? { processStart: 'start', terminal: '/dev/pts/1' } : null }));
+const roots: string[] = [];
+afterEach(async () => { vi.restoreAllMocks(); vi.unstubAllEnvs(); clearConfigCache(); await Promise.all(roots.map(root => rm(root, { recursive: true, force: true }))); });
+
+it.skipIf(process.platform !== 'linux').each(['decline', 'decline and restart', 'batch decline', 'three behind a card', 'unanswered', 'write failure', 'defaults', 'long checks', 'no system check', 'restart and failure'] as const)('checks delivery orders through the queue host and real Git with %s', async scenario => {
+  tty.open = true;
+  const card = ['decline', 'decline and restart', 'batch decline', 'three behind a card', 'unanswered', 'write failure'].includes(scenario);
+  const defaults = scenario === 'defaults' || card, absent = scenario === 'no system check', failure = scenario === 'restart and failure';
+  for (const [name, value] of Object.entries(process.env)) if (automationMarker({ [name]: value }, getConfigFieldDefault('cli').agentEnvironment)) vi.stubEnv(name, '');
+  vi.stubEnv('DECKENT_TEST_DOCKER_IMAGE', 'sha256:' + 'a'.repeat(64));
+  const { project, target, options, layout, base } = await queueProject({ roots, prefix: 'dn-order-', workers: { verify: '0', small: '0' }, revision: 'test',
+    withoutVerification: absent, targetQueue: defaults ? {} : { batchWindowMs: 1, ttlMs: 900_000, verificationTimeoutMs: 900_000 } });
+  const { path, store: opened } = await openConfiguredAttemptStore(project, options); opened.close();
+  const { id, issuer, subject, assurance } = readLocalOsIdentity(), actor = { id, issuer, subject }, scopeId = 's', person = { ...actor, assurance, scopeIds: [scopeId] };
+  const policy = productResourcePath(layout, 'policy'), document = JSON.parse(await readFile(policy, 'utf8'));
+  for (const kind of ['run', 'scope', 'attempt']) document.grants.push({ id: 'chat-' + kind, principals: [mcpPrincipalRef(person)], scopes: [scopeId],
+    resource: { kind, ids: 'all' }, actions: [kind === 'attempt' ? 'read-output' : 'inspect'], effect: 'allow' });
+  await writeFile(policy, JSON.stringify(document)); clearConfigCache();
+  await ensureConfiguredTerminalIdentity(project, scopeId, options);
+  const registry = new DatabaseSync(path);
+  try {
+    const company = String(registry.prepare('SELECT company_id FROM companies').get()?.company_id ?? 'default');
+    registry.prepare('INSERT OR IGNORE INTO companies(company_id) VALUES(?)').run(company);
+    registry.prepare("INSERT OR IGNORE INTO scope_registry(scope_id,company_id,origin) VALUES(?,?,'admission')").run(scopeId, company);
+  } finally { registry.close(); }
+  const artifacts = new FileArtifactStore({ root: await prepareProductDirectory(layout, 'artifacts'), maxBytes: 65536 });
+  const store = await openSqliteAttemptStore(path, { busyTimeoutMs: 1000, journalMode: 'wal', durability: 'full' }, { now: Date.now, timeoutMs: 86400000 }, 'forbid', custodyProfiles);
+  const behind = scenario === 'three behind a card';
+  const ids = behind ? ['a', 'b', 'd', 'f'] : card ? ['a', 'b'] : ['a', 'b', 'c', 'd', 'e'];
+  // Replace only the worker process with its retained output. Use real evaluation, acceptance, preparation and Git effects.
+  const execute = async (runId: string, file?: string, exitCode = 0) => {
+    const identity = { scopeId, runId, taskId: 't', attemptId: 'worker-' + runId, generation: 1, layoutRevision: layout.revision };
+    if (file) {
+      const simple = graph('small'), execution = structuredClone(fixtureExecution(simple));
+      execution.criteria[0]!.evaluator.implementation = { id: 'process-exit', version: 1 };
+      const tasks = simple.tasks.map(task => ({ ...task, workInput: { schemaVersion: 1, task: 'Add file', scope: { paths: [file] }, acceptance: 'Added',
+        model: { channelId: 'test-channel', modelId: 'test-model', auxiliaryModelIds: [] } } }));
+      await store.createRun({ commandId: 'create-' + runId, actor, identity: { runId, scopeId, layoutRevision: layout.revision },
+        graph: { ...simple, schemaVersion: 3, tasks }, execution, now: Date.now(), policy: { schemaVersion: 2, poolId: 'p', capacity: { executionSlots: 1, inFlightSlots: 1 }, ordering: ['t'] } });
+    }
+    await store.reserveRunTasks({ commandId: 'reserve-' + runId, actor, scopeId, runId, expectedRevision: 0, now: Date.now(), identities: [identity] });
+    const claim = { owner: 'fixture', request: { protocolVersion: 1 as const, identity, workspace: '/private/workspace', argv: ['test'] } };
+    await store.claimDispatch(dispatchAdmission(claim)); await grantTestLaunch(store, claim);
+    const stdout = file ? JSON.stringify({ schemaVersion: 1, kind: 'native-worker-report', status: 'reported', report: { schemaVersion: 1, summary: 'done', changedFiles: [file],
+      checks: [{ command: 'npm test', checkId: 'unit', role: 'acceptance', outcome: runId === 'c' ? 'unknown' : 'passed' }], openIssues: [] } }) : '';
+    await store.retainDispatchOutput(claim, await artifacts.put(scopeId, Buffer.from(JSON.stringify({ schemaVersion: 1, identity, completeness: 'complete', stdout, stderr: '' }))));
+    await store.finishDispatch(claim, { handle: 'h', exitCode, interrupted: false });
+    if (file) await store.retainDispatchPatch(claim, await artifacts.put(scopeId, Buffer.from(JSON.stringify({ schemaVersion: 1, kind: 'workspace-patch', identity,
+      source: { schemaVersion: 1, adapter: { id: 'git', version: 1 }, sourceFingerprint: fingerprintGitSource({ schemaVersion: 1, sourceRoot: target, repositoryRoot: target }) },
+      baseCommit: base, snapshotDigest: 'b'.repeat(64), exclusions: patchExclusions, changes: [{ path: file, before: null, after: { mode: '100644', text: 'test\n', digest: patchDigest('test\n') } }] }))));
+    const result = await evaluateConfiguredTask(project, { schemaVersion: 1, commandId: 'evaluate-' + runId, identity, expectedRevision: 2 }, options);
+    expect(result.evaluation.run.tasks[0]!.phase).toBe(exitCode ? 'failed' : runId === 'c' ? 'awaiting-decision' : 'accepted');
+  };
+  const db = new DatabaseSync(path, { readOnly: true });
+  const ticket = (id: string) => db.prepare('SELECT record FROM target_queue').all().map(row => JSON.parse(String(row.record))).filter(r => r.request.identity.runId === id).sort((a, b) => b.ordinal - a.ordinal)[0];
+  try {
+    for (const id of ids) await execute(id, behind && id === 'a' ? 'package.json' : id === 'e' ? '.github/workflows/check.yml' : id + '.txt');
+    const start = (id: string) => createTargetQueueHost(project, id, options, (scope, prefix) => deliveryRunIds(project, options, scope, prefix));
+    let host = await start('one');
+    const peer = { pid: process.pid, uid: process.getuid!(), gid: process.getgid!(), assurance: 'linux-so-peercred' as const };
+    const words = 'işleri teslim al', signal = new AbortController().signal, request = vi.fn();
+    const say = async (turn: string) => {
+      const order = await host.deliverySentence(scopeId, peer, person, words, turn);
+      const tool = bindChatOperations()({ projectRoot: project, options, scopeId, person, peer, reference: {} as never, language: 'tr',
+        steps: { words, request, deliver: order!, cardWindows: { version: 1, deliveries: true, typedDelivery: true } } });
+      expect(await tool.execute({ operation: 'deliveries.open' }, signal, turn)).toMatchObject({ status: 'ok' });
+      const line = await tool.openCard!(signal, true);
+      await expect(order!(ids, signal)).rejects.toThrow();
+      return line;
+    };
+    if (failure) {
+      const note = (words: string, typedDelivery?: true) => bindChatOperations()({ projectRoot: project, options, scopeId, person, peer, reference: {} as never, language: 'tr',
+        steps: { words, request, deliver: vi.fn(), cardWindows: { version: 1, deliveries: true, ...(typedDelivery ? { typedDelivery } : {}) } } }).openCard!(signal, true);
+      expect.soft(await note(words, true)).toContain('Yardımcı');
+      expect.soft(await note(words)).toContain('klavyeden');
+      expect.soft(await note('işleri teslim al artık')).toContain('işleri teslim al');
+      expect(await note('son durumu göster')).toBeUndefined();
+      expect.soft(await note('sonucu teslim et')).toBeUndefined();
+      expect.soft(await note('deliver a summary of the report')).toBeUndefined();
+    }
+    if (card) {
+      const call = (operation: string, input: unknown) => host.execute({ schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION, requestId: operation, operation, input,
+        delivery: { maxResultBytes: 1 << 16 } } as never, peer, 1 << 17);
+      const confirm = runtimeTargetQueueTerminal(call, async () => {});
+      const clock = Date.now;
+      let elapsed = 0;
+      vi.spyOn(Date, 'now').mockImplementation(() => clock() + elapsed);
+      const enqueue = async (runId: string, commandId: string) => {
+        const identity = { scopeId, runId, taskId: 't', attemptId: 'worker-' + runId, generation: 1, layoutRevision: layout.revision };
+        await call('enqueueTargetQueue', { schemaVersion: 1, commandId, identity, target: { kind: 'git-ref', id: TARGET } });
+      };
+      const prepare = async (commandId: string) => {
+        elapsed += 1000; await host.tick();
+        await execute(queueTicketCommandIds(scopeId, commandId).verificationRun); await host.tick();
+      };
+      await enqueue('a', 'mine');
+      if (scenario === 'decline and restart' || scenario === 'batch decline') await enqueue('b', 'unanswered');
+      await prepare('mine');
+      const query = { schemaVersion: 1 as const, scopeId, commandId: 'mine' };
+      if (behind) {
+        const { port } = recordingPort();
+        port.ask = deliveryAskClient({ queued: async () => true, carriesPermit: async () => false, direct: async () => null, interactive: async () => {}, call });
+        port.queue = {
+          reattempt: async () => false, prepareCurrent: async () => { throw new Error('unexpected preparation'); },
+          inspect: async (scopeId, commandId) => (await call('inspectTargetQueue', { schemaVersion: 1, scopeId, commandId }) as { record: TargetQueueView }).record,
+          confirm: (scopeId, commandId, ask) => confirm({ schemaVersion: 1, scopeId, commandId }, view => ask(view, [])),
+        };
+        const typed = vi.fn(say);
+        const terminal = mountWorkline({
+          labels: { ...WORKLINE_TEST_LABELS, windows: SLASH_WINDOW_TEST_LABELS, delivery: deliveryWindowLabels('en') },
+          delivery: { port, confirmTimeoutMs: 60_000 },
+          ledger: { scopeId, workerHeartbeatMs: 100, listRunIds: async () => ids,
+            inspectRun: async runId => (await inspectConfiguredRun(project, { schemaVersion: 1, scopeId, runId }, options)).run!,
+            listWorkers: async () => ({ schemaVersion: 1, scopeId, sources: [] }) },
+          async *streamTurn(messages, _signal, input) {
+            expect(input?.cardWindows?.typedDelivery).toBe(true);
+            expect(messages.at(-1)?.content).toContain(words);
+            const line = await typed('once');
+            yield { kind: 'text', text: line! }; yield { kind: 'done', finish: 'stop' };
+          },
+        }, 160, { rows: 48 });
+        try {
+          expect(ticket('a').state).toBe('awaiting-confirmation');
+          await settle(60);
+          for (const letter of words) { terminal.stdin.write(letter); await settle(10); }
+          terminal.stdin.write('\r');
+          await until(() => terminal.stdout.text.includes('3 iş teslim ediliyor'), 'typed delivery order');
+          expect(typed).toHaveBeenCalledOnce(); expect(request).not.toHaveBeenCalled();
+          elapsed += 1000;
+          for (const id of ['f', 'd', 'b', 'a']) {
+            await host.tick();
+            if (id === 'f') await host.tick(); // first select the independent probe, then prepare it
+            const row = ticket(id);
+            expect(row.state, id).toBe('verifying');
+            await execute(queueCommandIds(row).verificationRun); await host.tick();
+            if (id === 'f') {
+              expect(ticket(id)).toMatchObject({ state: 'awaiting-confirmation', schedule: { role: 'probe' } });
+              await host.tick(); // promote the verified probe on the next service turn
+            }
+            if (id !== 'a') expect(ticket(id), id).toMatchObject({ state: 'settled', outcome: id === 'f' ? 'adopted' : 're-prepared+adopted' });
+          }
+          expect(await git(target, 'rev-list', '--count', base + '..' + TARGET)).toBe('3');
+          expect(await git(target, 'ls-tree', '--name-only', TARGET)).toBe('b.txt\nd.txt\nf.txt\nnote.txt');
+          expect(ticket('a')).toMatchObject({ state: 'awaiting-confirmation', request: { commandId: 'mine' },
+            candidate: { effectiveVersion: await git(target, 'rev-parse', TARGET) }, schedule: { passed: 1 } });
+          expect(db.prepare("SELECT 1 FROM audit_events WHERE kind='target-batch-decision'").all()).toEqual([]);
+          expect(terminal.stdout.frame).not.toMatch(/refresh queue|Delivering…/u);
+          terminal.stdin.write('/deliver\r');
+          // Only one task remains, so /deliver opens it directly.
+          await until(() => terminal.stdout.frame.includes('Awaiting human confirmation'), 'the waiting ticket')
+            .catch(error => { throw new Error(String(error) + terminal.stdout.frame); });
+          expect(terminal.stdout.frame).toContain('mine');
+          await expect(confirm(query, async view => {
+            expect(view.items.map(item => item.commandId)).toEqual(['mine']);
+            return 'no';
+          })).rejects.toMatchObject({ code: 'DELIVERY_CONFIRMATION_DECLINED' });
+          expect(await git(target, 'rev-list', '--count', base + '..' + TARGET)).toBe('3');
+        } finally { terminal.instance.unmount(); }
+        return;
+      }
+      if (scenario === 'unanswered') {
+        await expect(confirm(query, async () => 'closed')).rejects.toMatchObject({ code: 'DELIVERY_CONFIRMATION_UNANSWERED' });
+        expect(await say('after-esc')).toContain('Teslim edildi: a.');
+        expect(await git(target, 'ls-tree', '--name-only', TARGET)).toContain('a.txt');
+        return;
+      }
+      if (scenario === 'write failure') {
+        const ledger = new DatabaseSync(path);
+        try {
+          ledger.exec("CREATE TRIGGER no_decision BEFORE INSERT ON audit_events WHEN NEW.kind='target-batch-decision' BEGIN SELECT RAISE(ABORT,'full'); END");
+          await expect(confirm(query, async () => 'no')).rejects.toThrow();
+          ledger.exec('DROP TRIGGER no_decision');
+        } finally { ledger.close(); }
+        const reply = await say('after-failure');
+        expect(reply).toContain('a için teslim durdu. İşi /deliver');
+        expect(reply).not.toContain('denetimi bekliyor: a');
+        expect(ticket('a').state).toBe('parked');
+        expect(await git(target, 'rev-parse', TARGET)).toBe(base);
+        return;
+      }
+      if (scenario === 'batch decline') {
+        await execute(queueTicketCommandIds(scopeId, 'unanswered').verificationRun); await host.tick();
+        await expect(confirm(query, async view => {
+          expect(view.items.map(item => item.commandId)).toEqual(['mine', 'unanswered']); return 'no';
+        })).rejects.toMatchObject({ code: 'DELIVERY_CONFIRMATION_DECLINED' });
+        expect(await say('after-batch')).toMatch(/hayır dediğiniz.*b, a\./iu);
+        expect(await git(target, 'rev-parse', TARGET)).toBe(base);
+        expect(await confirm(query, async view => {
+          expect(view.items.map(item => item.commandId)).toEqual(['mine']); return 'yes';
+        })).toMatchObject({ settledPrefix: 1 });
+        expect(await git(target, 'ls-tree', '--name-only', TARGET)).toBe('a.txt\nnote.txt');
+        return;
+      }
+      await expect(confirm(query, async () => 'no')).rejects.toMatchObject({ code: 'DELIVERY_CONFIRMATION_DECLINED' });
+      if (scenario === 'decline and restart') {
+        expect(ticket('b').state).toBe('verifying');
+        host = await start('two'); expect(await host.recover()).toEqual([]);
+        expect(ticket('b').state).toBe('parked');
+        expect(await say('again')).toMatch(/hayır dediğiniz.*a\./iu);
+        expect(ticket('b').request.commandId).toBe('unanswered');
+        expect(ticket('a').request.commandId).toBe('mine');
+        expect(await git(target, 'rev-parse', TARGET)).toBe(base);
+        return;
+      }
+      elapsed += 11 * 60_000; await host.tick();
+      expect(ticket('a').reason).toBe('QUEUE_DEADLINE_PASSED');
+      expect(await say('after')).toMatch(/hayır dediğiniz.*a\./iu);
+      expect(ticket('a').request.commandId).toBe('mine');
+      elapsed += 1000; await host.tick();
+      await execute(queueTicketCommandIds(scopeId, ticket('b').request.commandId).verificationRun); await host.tick();
+      expect(await git(target, 'ls-tree', '--name-only', TARGET)).toBe('b.txt\nnote.txt');
+      await enqueue('a', 'manual'); await prepare('manual');
+      expect(await confirm({ ...query, commandId: 'manual' }, async () => 'yes')).toMatchObject({ settledPrefix: 1, items: [{ state: 'settled', published: true }] });
+      expect(await git(target, 'ls-tree', '--name-only', TARGET)).toBe('a.txt\nb.txt\nnote.txt');
+      return;
+    }
+    const initial = await say('turn');
+    expect(initial).toContain('Hassas değişiklikler /deliver içinde kararınızı bekliyor: e.');
+    expect(request).not.toHaveBeenCalled();
+    if (absent) {
+      expect(initial).toContain('c için sistem denetimi ayarlanmamış');
+      expect(ticket('c')).toBeUndefined();
+      await host.tick();
+      await execute(queueTicketCommandIds(scopeId, ticket('d').request.commandId).verificationRun);
+      await host.tick();
+      expect(ticket('d')).toMatchObject({ state: 'settled', outcome: 'adopted' });
+      return;
+    }
+    expect(initial).toContain('4 iş teslim ediliyor');
+    const accepted = db.prepare("SELECT record FROM audit_events WHERE kind='run-lifecycle'").all().map(r => JSON.parse(String(r.record)).event);
+    expect(accepted).toContainEqual(expect.objectContaining({ schemaVersion: 6, principal: { issuer, subject }, subject: expect.objectContaining({
+      action: 'accept', runId: 'c', patchShown: false, sentencePatch: ticket('c').request.outputDigest, evidence: 'worker-check-unknown' }) }));
+    const clock = Date.now;
+    let elapsed = 1000;
+    vi.spyOn(Date, 'now').mockImplementation(() => clock() + elapsed);
+    for (const id of ['d', 'c', 'b', 'a']) {
+      await host.tick();
+      const row = ticket(id);
+      expect(row, id).toMatchObject({ state: 'verifying' });
+      if (id === 'd' && failure) {
+        const repeated = await say('again');
+        expect(repeated).toContain('4 iş zaten teslim ediliyor');
+        expect(repeated).toContain('Denetleniyor: d.');
+        expect(repeated).toContain('Sırada: c, b, a.');
+        expect(ticket(id).request.commandId).toBe(row.request.commandId);
+      }
+      tty.open = false;
+      elapsed += 5 * 60_000;
+      if (id === 'c') { host = await start('two'); expect(await host.recover()).toEqual([]); }
+      await host.tick();
+      if (defaults) expect(ticket(id)).toMatchObject({ state: 'parked', reason: 'QUEUE_VERIFICATION_TIMED_OUT' });
+      else expect(ticket(id).state).toBe('verifying');
+      elapsed += 8 * 60_000;
+      await execute(queueTicketCommandIds(scopeId, row.request.commandId).verificationRun, undefined, failure && id === 'd' ? 1 : 0);
+      if (defaults) continue;
+      await host.tick();
+      expect(ticket(id)).toMatchObject({ state: 'settled', outcome: failure && id === 'd' ? 'verification-failed' : id === 'd' || failure && id === 'c' ? 'adopted' : 're-prepared+adopted' });
+    }
+    tty.open = true;
+    const reopened = await start('three');
+    const summary = await reopened.execute({ schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION, requestId: 'ask', operation: 'challengeTargetQueue',
+      input: { schemaVersion: 1, scopeId, ask: 'waiting' }, delivery: { maxResultBytes: 1 << 16 } } as never, peer, 1 << 17);
+    expect(summary).toMatchObject({ waiting: expect.arrayContaining(ids.slice(0, 4).map(runId => expect.objectContaining({
+      runId, reason: defaults ? 'order-timeout' : failure && runId === 'd' ? 'order-failed' : 'order-done' }))) });
+    if (defaults) {
+      const old = ticket('c').request.commandId;
+      expect(await git(target, 'rev-parse', TARGET)).toBe(base);
+      expect(await say('retry')).toContain('4 iş teslim ediliyor');
+      expect(ticket('c').request.commandId).not.toBe(old);
+      expect(ticket('c').state).toBe('queued');
+      elapsed += 1000;
+      await host.tick(); expect(ticket('d').state).toBe('verifying');
+      elapsed += 86_400_000;
+      host = await start('after-expiry'); expect(await host.recover()).toEqual([]);
+      for (const id of ['c', 'b', 'a']) { await host.tick(); expect(ticket(id).state).toBe('expired'); }
+      const retry = await say('after-expiry');
+      expect(retry).toContain('4 iş teslim ediliyor');
+      expect(retry).not.toContain('Kabul veya kuyruk denetimi bekliyor');
+      return;
+    }
+    if (!failure) {
+      const said: (string | null)[] = [];
+      const open = () => {
+        const terminal = configuredTargetQueueTerminal(project, options);
+        return waitingDeliveriesNotice({ queued: async () => true, read: async () => (summary as { waiting: readonly WaitingDelivery[] }).waiting,
+          unseen: keys => terminal.unseenOrders(scopeId, keys), text: String, many: String, summary: n => 'completed ' + n }, text => said.push(text));
+      };
+      await open()(); await open()();
+      expect(said).toEqual(['completed 4']);
+    }
+    expect(await git(target, 'ls-tree', '--name-only', TARGET)).toBe(failure ? 'a.txt\nb.txt\nc.txt\nnote.txt' : 'a.txt\nb.txt\nc.txt\nd.txt\nnote.txt');
+    expect(await git(target, 'rev-list', '--count', base + '..' + TARGET)).toBe(failure ? '3' : '4');
+  } finally { db.close(); store.close(); }
+}, 60000);

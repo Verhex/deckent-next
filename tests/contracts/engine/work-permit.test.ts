@@ -1,15 +1,19 @@
+import { bindChatOperations } from '#composition/core/chat-operations/index.js';
+import * as invocation from '#composition/core/model-invocation/index.js';
+import * as monitor from '#composition/core/monitor/index.js';
+import * as reads from '#composition/core/runs/index.js';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { GitQueueTarget, WORKSPACE_WRITE_APPROVAL_FLOOR, openSqliteAttemptStore, openSqliteRunProposalStore } from '#adapters/index.js';
+import { SqliteAuditStore, fingerprintGitSource, GitIntegrationAdoption, GitIntegrationDelivery, GitIntegrationTarget, GitQueueTarget, WORKSPACE_WRITE_APPROVAL_FLOOR, openSqliteAttemptStore, openSqliteRunProposalStore } from '#adapters/index.js';
 import { SqliteTargetQueue } from '#adapters/core/target-queue-store/index.js';
 import { drawStartPermit, workClassRegistryDigest } from '#engine/core/work-permit/index.js';
-import { ApprovalApplication, RunAdmissionApplication, RunProposalApplication, RUNTIME_SERVICE_SCHEMA_VERSION, TargetQueueApplication, WorkPermitApplication, WORK_PERMIT_HOLD_REASONS,
+import { recordTargetBatchDecision, type BatchWitnessAuthority, bindIntegrationCandidate, patchDigest, patchExclusions, patchFile, queueCommandIds, workspacePatchSchema, type TargetQueuePreparation, ApprovalApplication, RunAdmissionApplication, RunProposalApplication, RUNTIME_SERVICE_SCHEMA_VERSION, TargetQueueApplication, WorkPermitApplication, WORK_PERMIT_HOLD_REASONS,
   assertRunDeliveryIntent, autonomyRuleDigest, composeRunWorkPermit, permitGaps, permitGapLines, permitKinds, createTargetQueueService, deliveredUnderPermit, deliverUnderPermit, permitLines, permitOmittedLine, projectDeliverySummary, approvalRequestDigest, sealApproval, sensitivePaths, stepRunDelivery, targetQueueKey, workspacePatchChangeFacts, verifyWorkPermitGrant, patchStartsOf, permitPatchStarts, withdrawWorkPermit, refuseWorkPermitPart, declineWorkPermitPart, deliveryDismissalEvent, runtimeTargetQueueTerminal, createWorkspaceQueueEffects, queueTicketCommandIds, WorkspaceAdoptionApplication, type EffectConfirmation,
   type QueueServiceContext, type TargetBatchEffects, type TargetQueueView, type WorkPermitConditions } from '#engine/index.js';
-import { CORE_WORK_CLASSES, mcpPrincipalRef, queueRequeueBound, type ApprovalRecord, type RunProposal, type RunSnapshot, type TargetQueueRecord, type VerifiedPrincipal } from '#domain/index.js';
+import { deliveryOrder, CORE_WORK_CLASSES, mcpPrincipalRef, queueRequeueBound, type ApprovalRecord, type RunProposal, type RunSnapshot, type TargetQueueRecord, type VerifiedPrincipal } from '#domain/index.js';
 import { renderQueueStatus } from '#surfaces/core/effect-confirmation/index.js';
 import { fixtureExecution } from '../support/execution-registry.js';
 import { fixtureRunAuthority } from '../support/run-authority.js';
@@ -35,9 +39,49 @@ function repository() {
   const git = (...args: string[]) => execFileSync('/usr/bin/git', ['-C', sourceRoot, ...args], { encoding: 'utf8' }).trim();
   git('init', '-q', '-b', 'main'); git('config', 'user.email', 'test@example.invalid'); git('config', 'user.name', 'Test'); git('config', 'gc.auto', '0');
   writeFileSync(join(sourceRoot, 'note.txt'), 'base\n'); git('add', '.'); git('commit', '-qm', 'base'); git('branch', 'dogfood/adopted'); writeFileSync(join(sourceRoot, 'wip.txt'), 'own work\n');
-  const queueTarget = new GitQueueTarget({ sourceRoot, workspaceRoot, gitExecutable: '/usr/bin/git', timeoutMs: 10_000, outputBytes: 65_536, baseRef: ref }, 'installation', 'registered', [ref], []);
-  return { git, queueTarget, checkout: () => [git('rev-parse', 'main'), git('symbolic-ref', 'HEAD'), git('status', '--porcelain'), git('ls-files', '-s')],
-    move() { const from = git('rev-parse', ref), to = git('commit-tree', `${ref}^{tree}`, '-p', from, '-m', 'part'); git('update-ref', ref, to, from); } };
+  const options = { sourceRoot, workspaceRoot, gitExecutable: '/usr/bin/git', timeoutMs: 10_000, outputBytes: 65_536, baseRef: ref };
+  const queueTarget = new GitQueueTarget(options, 'installation', 'registered', [ref], []);
+  const base = git('rev-parse', ref), checked = new Map<string, string>();
+  const patch = (identity: TargetQueueRecord['request']['identity']) => workspacePatchSchema.parse({
+    schemaVersion: 1, kind: 'workspace-patch', identity, source: { schemaVersion: 1, adapter: { id: 'git', version: 1 },
+      sourceFingerprint: fingerprintGitSource({ schemaVersion: 1, sourceRoot, repositoryRoot: sourceRoot }) },
+    baseCommit: base, snapshotDigest: patchDigest(identity.taskId), exclusions: patchExclusions,
+    changes: [{ path: `src/${identity.taskId}/x.ts`, before: null, after: patchFile(Buffer.from(identity.taskId + '\n'), '100644') }] });
+  const receipt = (value: unknown) => ({ schemaVersion: 1 as const, scopeId: 's', digest: patchDigest(JSON.stringify(value)), byteLength: Buffer.byteLength(JSON.stringify(value)) });
+  const prepare = async (record: TargetQueueRecord, previous: TargetQueueRecord | null) => {
+    const { identity } = record.request, input = patch(identity), ids = queueCommandIds(record);
+    const prior = previous && prepared.get(queueCommandIds(previous).candidate);
+    const target = new GitIntegrationTarget(options, { maxBytes: 65536, maxEntries: 1000, maxDepth: 32, maxPathBytes: 1024 },
+      prior ? { commit: prior.plan.commit, repository: prior.manifest.workspace } : undefined, undefined, 'queue');
+    const command = { schemaVersion: 1 as const, commandId: ids.candidate, identity, proposal: '0'.repeat(20) };
+    const manifest = await target.prepare({ schemaVersion: 1, command, patch: receipt(input), observation: (await target.observe(input)).digest,
+      actor: { id: person.id, issuer: person.issuer, subject: person.subject } }, input);
+    await target.verify(manifest, input);
+    const plan = await new GitIntegrationDelivery(options).plan({ schemaVersion: 1, identity, commandId: ids.delivery, integrationCommandId: ids.candidate }, manifest, input);
+    return { manifest, plan, input };
+  };
+  const prepared = new Map<string, { manifest: Awaited<ReturnType<GitIntegrationTarget['prepare']>>; plan: Awaited<ReturnType<GitIntegrationDelivery['plan']>>; input: ReturnType<typeof patch> }>();
+  return { git, queueTarget, checked, checkout: () => [git('rev-parse', 'main'), git('symbolic-ref', 'HEAD'), git('status', '--porcelain'), git('ls-files', '-s')],
+    output: (identity: TargetQueueRecord['request']['identity']) => receipt(patch(identity)).digest,
+    async prepare(record: TargetQueueRecord, previous: TargetQueueRecord | null) {
+      const value = await prepare(record, previous); prepared.set(queueCommandIds(record).candidate, value);
+      return bindIntegrationCandidate(record.request.target, value.input, value.manifest, receipt(value.manifest), value.plan, ['1'.repeat(64)], '2'.repeat(64));
+    },
+    async verify(record: TargetQueueRecord) {
+      const { manifest, plan, input } = prepared.get(queueCommandIds(record).candidate)!;
+      const result = execFileSync('/usr/bin/git', ['-C', manifest.workspace, 'show', plan.commit + ':' + input.changes[0]!.path], { encoding: 'utf8' });
+      expect(result.trim()).toBe(record.request.identity.taskId);
+      checked.set(queueCommandIds(record).verificationRun, plan.commit);
+    },
+    async publish(record: TargetQueueRecord, fence: string) {
+      const { manifest, plan, input } = prepared.get(queueCommandIds(record).candidate)!;
+      await new GitIntegrationDelivery(options, JSON.parse(fence)).publish(plan, manifest, input);
+    },
+    async move(record: TargetQueueRecord, fence: string) {
+      const adapter = new GitIntegrationAdoption(options, JSON.parse(fence)), observed = await adapter.observe(ref);
+      await adapter.move(ref, record.candidate!.effectiveVersion, record.candidate!.candidateVersion, observed.fence,
+        { sequence: (observed.fence?.sequence ?? 0) + 1, scopeId: 's', commandId: queueCommandIds(record).adoption });
+    } };
 }
 const closers: (() => void)[] = [], EPOCH = 'e'.repeat(64);
 afterEach(() => { for (const close of closers.splice(0).reverse()) close(); });
@@ -66,26 +110,26 @@ async function job(options: { on?: boolean; feature?: boolean; ask?: readonly st
     return { first, accepted, card: record, run: (await store.loadRun('s', runId))! };
   };
   const started = await start(options.tasks ?? [task('a'), task('b'), task('c')]);
-  return { ...f, store, start, started };
+  return { ...f, path, store, start, started };
 }
 
 /** The job's accepted parts, a real queue on the same ledger, the real permit decision and a service whose adapter effects are counted. */
-async function delivery(options: Parameters<typeof job>[0] & { summary?: 'large' | 'null' | 'throws'; git?: ReturnType<typeof repository>; requeueMax?: number } = {}) {
+async function delivery(options: Parameters<typeof job>[0] & { later?: string; summary?: 'large' | 'null' | 'throws'; git?: ReturnType<typeof repository>; requeueMax?: number } = {}) {
   const binding = options.git ? await options.git.queueTarget.resolveTarget(target) : { schemaVersion: 1 as const, installationId: 'i', adapter: { id: 'git', version: 1 }, resourceBinding: 'a'.repeat(64), target };
   const j = await job(options), queue = new SqliteTargetQueue(j.db), bounds = { capacity: 16, perTarget: 8, activeTargets: 2, batchSize: 4, batchWindowMs: 1, leaseMs: 1000, verificationTimeoutMs: 60_000, revalidations: 2, reattempts: 1, requeueMax: options.requeueMax ?? 0 };
   const done = (run: RunSnapshot) => ({ ...run, progress: run.graph.tasks.map(row => ({ taskId: row.id, phase: 'accepted', unresolvedEffects: false, eligibility: { kind: 'immediate' } })),
     bindings: run.graph.tasks.map(row => ({ identity: { scopeId: 's', runId: run.identity.runId, taskId: row.id, attemptId: `${run.identity.runId}-${row.id}`, generation: 1, layoutRevision: 'l' }, observedKind: 'exited' })) }) as unknown as RunSnapshot;
   const runs = new Map([['r', done(j.started.run)]]);
-  const state = { now: 100, principal: person as VerifiedPrincipal, terminal: 'tty', mcp: false, size: options.summary, proven: true, merged: false, configured: false, failAudit: false, on: true, epoch: EPOCH as string | null, feature: options.feature === true, allowed: true, rules: [] as unknown[], bytes: 40, ask: options.ask ?? [] as readonly string[], paths: null as readonly string[] | null, outOfScope: [] as readonly string[], unverified: false, tickets: (rows: readonly TargetQueueRecord[]) => rows, restrictions: [] as unknown[], registry: undefined as WorkPermitConditions['registry'], limits: { maxFiles: 10, maxLines: 300, maxBytes: 65_536 }, loaded: null as ApprovalRecord | null };
-  const conditions = async (): Promise<WorkPermitConditions> => ({ workClasses: !state.on ? [] : state.feature ? ['small', 'feature'] : ['small'], alwaysAskPaths: state.ask, registry: state.registry, limits: state.limits, permitEpoch: state.epoch, targetAllowed: value => state.allowed && value === ref, policy: { schemaVersion: 1, revision: 'p1', grants: state.rules, restrictions: state.restrictions } as never });
-  const audit = { load: (scope: string, id: string) => j.audit.load(scope, id), listKind: j.audit.listKind.bind(j.audit), record: (event: Parameters<typeof j.audit.record>[0]) => { if (state.failAudit) throw new Error('disk full'); return j.audit.record(event); } } as typeof j.audit;
+  const state = { now: 100, worker: null as 'failed' | 'not-run' | null, policy: 'p1', configured: true, merged: false, principal: person as VerifiedPrincipal, terminal: 'tty', mcp: false, size: options.summary, proven: true, failAudit: false, on: true, epoch: EPOCH as string | null, feature: options.feature === true, allowed: true, rules: [] as unknown[], bytes: 40, ask: options.ask ?? [] as readonly string[], paths: null as readonly string[] | null, outOfScope: [] as readonly string[], unverified: false, tickets: (rows: readonly TargetQueueRecord[]) => rows, restrictions: [] as unknown[], registry: undefined as WorkPermitConditions['registry'], limits: { maxFiles: 10, maxLines: 300, maxBytes: 65_536 }, loaded: null as ApprovalRecord | null };
+  const conditions = async (): Promise<WorkPermitConditions> => ({ verificationConfigured: state.configured, workClasses: !state.on ? [] : state.feature ? ['small', 'feature'] : ['small'], alwaysAskPaths: state.ask, registry: state.registry, limits: state.limits, permitEpoch: state.epoch, targetAllowed: value => state.allowed && value === ref, policy: { schemaVersion: 1, revision: state.policy, grants: state.rules, restrictions: state.restrictions } as never });
+  const audit = { load: (scope: string, id: string) => j.audit.load(scope, id), listKind: j.audit.listKind.bind(j.audit), listRecentKind: j.audit.listRecentKind.bind(j.audit), record: (event: Parameters<typeof j.audit.record>[0]) => { if (state.failAudit) throw new Error('disk full'); return j.audit.record(event); } } as typeof j.audit;
   const permit = new WorkPermitApplication({ visible: async () => true, requeueMax: options.requeueMax ?? 0, integrity: j.integrity, audit, now: () => state.now, conditions, loadRun: async (_scope, runId) => runs.get(runId) ?? null,
     tickets: (scopeId: string, runId: string) => state.tickets(queue.forRun(scopeId, runId, 16)),
     loadApproval: (scopeId, id) => state.loaded ?? j.approvals.load(scopeId, id),
     async summarize(record) {
       if (state.size === 'throws') throw new Error('unreadable'); if (state.size === 'null') return null;
       const run = runs.get(record.request.identity.runId)!, taskId = record.request.identity.taskId, accepted = { ...run, graph: { ...run.graph, tasks: run.graph.tasks.map(row => ({ ...row, acceptanceCriteria: ['exit'] })) } } as RunSnapshot;
-      return { ...(state.merged ? { merge: { verificationConfigured: state.configured } } : {}), startsProven: state.proven, changedPaths: state.paths ?? [`src/${taskId}/x.ts`], changedBytes: state.bytes, summary: projectDeliverySummary({ operation: 'deliver', identity: record.request.identity, run: accepted, target: { id: ref, protected: false }, report: null,
+      return { ...(state.merged ? { merge: { verificationConfigured: state.configured } } : {}), startsProven: state.proven, changedPaths: state.paths ?? [`src/${taskId}/x.ts`], changedBytes: state.bytes, summary: projectDeliverySummary({ operation: 'deliver', identity: record.request.identity, run: accepted, target: { id: ref, protected: false }, report: state.worker ? { status: 'reported', report: { summary: 'done', checks: [{ outcome: state.worker }] } } as never : null,
         model: { provider: 'native-a', evidenceCapability: 'session-events', requested: { channelId: 'c', modelId: 'm', auxiliaryModelIds: [] }, init: 'm', usage: ['m'], verdict: 'start-name-matched', unexpected: [], evidence: 'sealed' } as never,
         verification: state.unverified ? null : { runId: 'verify', run: { ...accepted, identity: { ...accepted.identity, runId: 'verify' } } as RunSnapshot },
         change: { adapter: 'workspace-patch', paths: [`src/${taskId}/x.ts`], added: state.size === 'large' ? 5000 : 3, removed: 1, scope: state.outOfScope.length ? 'out-of-scope' : 'in-scope', outOfScope: state.outOfScope } }) };
@@ -93,25 +137,33 @@ async function delivery(options: Parameters<typeof job>[0] & { summary?: 'large'
   const grantOf = (run: RunSnapshot) => { const grant = permit.grant(run); return grant && { target: grant.permit.target, grantedBy: grant.grantedBy }; };
   const app = new TargetQueueApplication(queue, { async authorize() {}, async validate(request) { if (request.delegation) { const run = runs.get(request.identity.runId) ?? null; assertRunDeliveryIntent(run, request, run && grantOf(run)); } } }, bounds, () => {});
   const context: QueueServiceContext = { get principal() { return state.principal; }, document: { revision: 'p1' }, config: { targetQueue: { capacity: 16, ttlMs: 600_000 } }, queue, bounds, app,
-    target: { async binding() { return binding; }, async describe() { return display; }, async current() { return binding; } }, accepted: async () => ({ acceptedRevision: 3, outputDigest: 'c'.repeat(64) }), async describeCandidate() { return { changes: ['x'] }; } };
+    target: { async binding() { return binding; }, async describe() { return display; }, async current() { return binding; } }, accepted: async identity => ({ acceptedRevision: 3, outputDigest: options.git?.output(identity) ?? 'c'.repeat(64) }), async describeCandidate() { return { changes: ['x'] }; } };
   let head = 0; const id = (taskId: string) => Buffer.from(taskId.padEnd(32, 'x')).toString('hex');
   const candidate = (record: TargetQueueRecord, previous: TargetQueueRecord | null) => ({ schemaVersion: 1, target: binding, identity: record.request.identity, sourceBinding: 'd'.repeat(64), outputDigest: 'c'.repeat(64), observedVersion: `V${head}`, effectiveVersion: previous?.candidate?.candidateVersion ?? `V${head}`,
-    candidateVersion: `V-${record.request.identity.taskId}`, candidateDigest: id(record.request.identity.taskId), custodyReceipt: 'f'.repeat(64), criteria: ['1'.repeat(64)], profileFingerprint: '2'.repeat(64), replacesCommandId: null }) as const;
-  const made = new Map<string, ReturnType<typeof candidate>>();
-  const preparation = { async prepare(record: TargetQueueRecord, previous: TargetQueueRecord | null) { const value = candidate(record, previous); made.set(record.request.commandId, value); return value; }, async admitVerification() {}, effectIds: (record: TargetQueueRecord) => [1, 2, 3, 4].map(n => `${record.request.commandId}-${n}`),
+    candidateVersion: `V${Number(previous?.candidate?.candidateVersion.slice(1) ?? head) + 1}`, candidateDigest: id(record.request.identity.taskId), custodyReceipt: 'f'.repeat(64), criteria: ['1'.repeat(64)], profileFingerprint: '2'.repeat(64), replacesCommandId: null }) as const;
+  const pending = new Set<string>(), failed = new Set<string>();
+  const preparation: TargetQueuePreparation = { async prepare(record, previous) { return options.git ? options.git.prepare(record, previous) : candidate(record, previous); },
+    async admitVerification(record) { await options.git?.verify(record); }, effectIds: record => Object.values(queueCommandIds(record)),
     async evidence(record: TargetQueueRecord) { const c = record.candidate!; return { schemaVersion: 1, candidateDigest: c.candidateDigest, custodyReceipt: c.custodyReceipt, sourceBinding: c.sourceBinding, candidateVersion: c.candidateVersion,
-      profileFingerprint: c.profileFingerprint, criteria: c.criteria, identity: c.identity, evidenceReceipt: '3'.repeat(64), phase: 'accepted' as const }; } };
+      profileFingerprint: c.profileFingerprint, criteria: c.criteria, identity: c.identity, evidenceReceipt: options.git ? patchDigest(options.git.checked.get(queueCommandIds(record).verificationRun)!) : '3'.repeat(64), phase: pending.has(record.request.identity.taskId) ? 'pending' as const : failed.has(record.request.identity.taskId) ? 'failed' as const : 'accepted' as const }; } };
   const decisions = () => j.audit.list('s', 0, 100).filter(row => row.event.subject.kind === 'work-permit-decision').map(row => row.event);
   const refusals = () => j.audit.list('s', 0, 100).filter(row => row.event.subject.kind === 'work-permit-refused').map(row => row.event.subject);
   const moves: string[] = [], during = { publish: (() => {}) as () => void | Promise<void>, adopt: (() => {}) as () => void | Promise<void>, target: undefined as (() => void) | undefined, /** Once, while the next service turn holds the target's lock. */ turn: undefined as (() => Promise<void>) | undefined };
-  const effects: TargetBatchEffects = { fence: async (value, owner, epoch) => options.git ? JSON.stringify(await options.git.queueTarget.fence(targetQueueKey(value), owner, epoch)) : 'fence', async validate() {}, async publish(record) { expect(!runs.get(record.request.identity.runId)?.proposal?.permit || refusals().length > 0 || decisions().some(row => (row.subject as { commandId?: string }).commandId === record.request.commandId)).toBe(true);
-      moves.push(`publish:${record.request.identity.taskId}`); await during.publish(); return { state: 'settled', evidenceRefs: ['4'.repeat(64)] }; },
-    async adopt(record) { await during.adopt(); options.git?.move(); moves.push(`adopt:${record.request.identity.taskId}`); head++; return { state: 'settled', evidenceRefs: ['5'.repeat(64)] }; },
+  const effects: TargetBatchEffects = { fence: async (value, owner, epoch) => options.git ? JSON.stringify(await options.git.queueTarget.fence(targetQueueKey(value), owner, epoch)) : 'fence', async validate() {}, async publish(record, fence) { expect(!runs.get(record.request.identity.runId)?.proposal?.permit || refusals().length > 0 || decisions().some(row => (row.subject as { commandId?: string }).commandId === record.request.commandId)).toBe(true);
+      await options.git?.publish(record, fence); moves.push(`publish:${record.request.identity.taskId}`); await during.publish(); return { state: 'settled', evidenceRefs: ['4'.repeat(64)] }; },
+    async adopt(record, fence) { await during.adopt(); await options.git?.move(record, fence); moves.push(`adopt:${record.request.identity.taskId}`); head++; return { state: 'settled', evidenceRefs: ['5'.repeat(64)] }; },
     async lookup(record) { return moves.includes(`adopt:${record.request.identity.taskId}`) ? { state: 'settled', evidenceRefs: ['5'.repeat(64)] } : { state: 'not-applied' }; }, release: async () => ({ state: 'refused', evidenceRefs: ['6'.repeat(64)] }) };
-  const answered = vi.fn(async () => {});
+  const answered = vi.fn<BatchWitnessAuthority['record']>(async () => {});
   /** As the adoption: its guard, the target checks, then the last read right before the move. */
   const checked = (consent: (operation: 'adopt', last?: true) => Promise<void>): TargetBatchEffects => ({ ...effects, async adopt(...input) { if (during.target) { await consent('adopt'); during.target(); await consent('adopt', true); } return effects.adopt(...input); } });
-  const make = (instanceId: string) => createTargetQueueService({ instanceId, config: { targetQueue: { capacity: 16, candidateSlots: 2, batchWindowMs: 1 } }, withScope: async (_scope, _peer, _read, work) => work(context), snapshot: async () => queue.pending(16),
+  const ready = new Map<string, { identity: TargetQueueRecord['request']['identity']; outputDigest: string; paths: string[]; unknown: boolean; revision: number }>();
+  const accept = vi.fn(async ({ identity: { runId } }: { identity: TargetQueueRecord['request']['identity'] }) => {
+    const run = runs.get(runId)!;
+    runs.set(runId, { ...run, progress: run.progress.map(part => ({ ...part, phase: 'accepted', decision: undefined, acceptedCause: 'worker-check-unknown', acceptedEvidence: 'model-unverified' })) } as RunSnapshot);
+  });
+  const make = (instanceId: string) => createTargetQueueService({ instanceId,
+    sentenceParts: async () => [...ready.values()], acceptSentence: async (_c: unknown, part: Parameters<typeof accept>[0]) => accept(part),
+    sentenceEffects: async (_c: unknown, consent: never) => checked(consent), config: { targetQueue: { capacity: 16, candidateSlots: 2, batchWindowMs: 1 } }, withScope: async (_scope, _peer, _read, work) => work(context), snapshot: async () => queue.pending(16),
     withActor: (async (_subject: unknown, work: () => Promise<unknown>) => work()) as never, effects: async (_c: unknown, _peer: unknown, consent: never) => checked(consent), permit: async () => { const { turn } = during; during.turn = undefined; await turn?.(); return permit; }, permitted: async (_c, record) => deliveredUnderPermit(j.audit, record), permitEnded: (_c, record) => permit.ended(record, state.principal), preparation: async () => preparation, isMcp: () => state.mcp, record: answered,
     captureProcess: async () => state.terminal ? { processStart: 'start', terminal: state.terminal } : null, reattempts: async () => [], waiting: async (scopeId: string) => permit.waiting(scopeId, state.principal, { pending: queue.pending(16), runs: queue.intentRuns(8) }),
     intents: async () => queue.intentRuns(8), deliver: async (_c, item) => { const run = runs.get(item.runId)!, grant = await permit.active(run, person);
@@ -124,10 +176,15 @@ async function delivery(options: Parameters<typeof job>[0] & { summary?: 'large'
   const ticket = (taskId: string, runId = 'r') => queue.forRun('s', runId, 16).find(row => row.request.identity.taskId === taskId)!;
   const move = (taskId: string, runId = 'r') => call<{ settledPrefix: number; items: { state: string; reason?: string }[] }>('executeTargetQueue', { schemaVersion: 1, scopeId: 's', commandId: ticket(taskId, runId).request.commandId, permit: true });
   /** Service turns until the front ticket waits for its answer. */
-  const wait = async () => { for (let turn = 0; turn < 12; turn++) { await new Promise(resolve => setTimeout(resolve, 3)); await service.tick(); } };
+  const wait = async (turns = 12) => { for (let turn = 0; turn < turns; turn++) { await new Promise(resolve => setTimeout(resolve, 3)); await service.tick(); } };
+  if (options.later) {
+    const full = runs.get('r')!;
+    runs.set('r', { ...full, progress: full.progress.filter(row => row.taskId !== options.later) });
+    await wait(); runs.set('r', full);
+  }
   await wait();
   const front = () => queue.pending(16)[0]!.request.identity.taskId;
-  return { ...j, queue, runs, state, permit, moves, during, decisions, answered, call, ticket, move, wait, front, restart, refusals, app, done, bounds };
+  return { ...j, ready, accept, preparation, pending, failed, get service() { return service; }, queue, runs, state, permit, moves, during, decisions, answered, call, ticket, move, wait, front, restart, refusals, app, done, bounds };
 }
 const held = (reason: typeof WORK_PERMIT_HOLD_REASONS[number]) => ({ code: 'WORK_PERMIT_HOLD', params: { reason } });
 const nothingMoved = (f: Awaited<ReturnType<typeof delivery>>) => { expect(f.moves).toEqual([]); expect(f.decisions()).toEqual([]); expect(f.ticket(f.front()).state).toBe('awaiting-confirmation'); };
@@ -282,8 +339,8 @@ describe('owner 373: one yes covers the delivery of a job\'s small parts', () =>
     const other = await f.start([task('z')], 'r2'); f.runs.set('r2', f.done(other.run)); await f.wait();
     await expect(f.move('z', 'r2')).rejects.toMatchObject({ code: 'QUEUE_CONFLICT' }); nothingMoved(f);
     // The same revision too: only the ticket's own identity tells the front from the requested one. Nothing is sealed and no effect is built.
-    const front = f.ticket('a'), foreign = { ...front, request: { ...front.request, commandId: 'z', identity: { ...front.request.identity, runId: 'r2' } } } as TargetQueueRecord, decide = vi.fn(), effects = vi.fn();
-    const direct = (requested: TargetQueueRecord) => deliverUnderPermit({ assert: async () => null, decide, asked: async () => {} }, { scopeId: 's', commandId: requested.request.commandId, pending: [front, foreign], context: { app: f.app, queue: { load: () => requested } as never, bounds: f.bounds,
+    const front = f.ticket('a'), foreign = { ...front, request: { ...front.request, commandId: 'z', identity: { ...front.request.identity, runId: 'r2' } } } as TargetQueueRecord, decide = vi.spyOn(f.permit, 'decide'), effects = vi.fn();
+    const direct = (requested: TargetQueueRecord) => deliverUnderPermit(f.permit, { scopeId: 's', commandId: requested.request.commandId, pending: [front, foreign], context: { app: f.app, queue: { load: () => requested } as never, bounds: f.bounds,
       principal: person, document: { revision: 'p1' }, config: { targetQueue: { ttlMs: 60_000 } } }, witness: { processStart: 'p', terminal: 't' } as never, live: async () => null, effects });
     await expect(direct(foreign)).rejects.toMatchObject({ code: 'QUEUE_CONFLICT' }); expect(decide).not.toHaveBeenCalled(); expect(effects).not.toHaveBeenCalled();
     // Run r2 carrying r's approval, or r's permit: neither is the input that approval sealed.
@@ -313,7 +370,7 @@ describe('owner 373: one yes covers the delivery of a job\'s small parts', () =>
 
   it('asks before a merged delivery without a configured check and applies the permit to its effective change', async () => {
     const f = await delivery({ tasks: [task('a')], ask: ['pricing/**'] });
-    f.state.merged = true;
+    f.state.merged = true; f.state.configured = false;
     await expect(f.move('a')).rejects.toMatchObject(held('merge-verification'));
     f.state.configured = true; f.state.paths = ['pricing/offer'];
     await expect(f.move('a')).rejects.toMatchObject(held('sensitive'));
@@ -395,6 +452,116 @@ describe('owner 373: one yes covers the delivery of a job\'s small parts', () =>
   // Attack review r1 (2026-12-26), P1-1 and P1-2: a no or a set-aside holds nobody else up, and no other part's yes carries that part along.
   const three = { tasks: [task('a'), task('b'), task('c')], requeueMax: 3 }, no = async (f: Delivery, publishDigest?: string) => expect(answer(f, await open(f, publishDigest), 'decline')).rejects.toMatchObject({ code: 'DELIVERY_CONFIRMATION_DECLINED' });
   const ask = (f: Delivery, taskId: string, how: 'person' | 'offer' | 'no') => f.call<object>('challengeTargetQueue', { schemaVersion: 1, scopeId: 's', runId: 'r', taskId, ask: how });
+  it('reads both v1 ticket shapes without rewriting them, and rejects an unknown record version', async () => {
+    const f = await delivery({ tasks: [task('a')] }), ticket = waiting(f);
+    expect(ticket.schemaVersion).toBe(1);
+    const { reason, verifyingSince, ...legacy } = ticket; void reason;
+    expect(verifyingSince).toBeDefined();
+    const write = (record: unknown) => f.db.prepare('UPDATE target_queue SET record=? WHERE scope_id=? AND command_id=?')
+      .run(JSON.stringify(record), 's', ticket.request.commandId);
+    write(legacy); expect(waiting(f)).toEqual(legacy);
+    write({ ...legacy, schemaVersion: 3 }); expect(() => waiting(f)).toThrow('QUEUE_CORRUPT');
+  });
+  it('an independent permitted ticket passes a waiting person and the older ticket is checked on the new base', async () => {
+    const repo = repository(), before = repo.checkout(), f = await delivery({ tasks: [task('a'), task('b')], git: repo, later: 'b' });
+    const original = waiting(f), old = await open(f);
+    expect(original).toMatchObject({ state: 'awaiting-confirmation', request: { identity: { taskId: 'a' } } });
+    expect(await ask(f, 'b', 'offer')).toMatchObject({ state: 'delivering' });
+    await f.wait();
+    expect(f.front()).toBe('a');
+    const publish = repo.publish;
+    repo.publish = async (row, fence) => {
+      expect((await inspect(f, original.request.commandId)).record).toMatchObject({ position: 2, basis: null });
+      expect((await inspect(f, row.request.commandId)).record.position).toBe(1);
+      await publish(row, fence);
+    };
+    expect(await f.move('b')).toMatchObject({ settledPrefix: 1 }); repo.publish = publish;
+    await expect(answer(f, old, 'allow')).rejects.toMatchObject({ code: 'QUEUE_CONFIRMATION_REQUIRED' });
+    expect(f.answered).not.toHaveBeenCalled();
+    await expect(answer(f, { ...old, capability: '0'.repeat(old.capability.length) }, 'decline')).rejects.toMatchObject({ code: 'QUEUE_CONFIRMATION_REQUIRED' });
+    expect(f.refusals()).toMatchObject([{ cause: 'asked' }]);
+    const b = repo.git('rev-parse', ref);
+    expect(repo.git('ls-tree', '-r', '--name-only', b)).toBe('note.txt\nsrc/b/x.ts');
+    await f.wait();
+    const fresh = waiting(f);
+    expect(fresh).toMatchObject({ state: 'awaiting-confirmation', ordinal: original.ordinal, request: original.request, candidate: { effectiveVersion: b }, verification: { phase: 'accepted' } });
+    expect(repo.checked.size).toBe(3);
+    expect(repo.checked.get(queueCommandIds(fresh).verificationRun)).toBe(fresh.candidate!.candidateVersion);
+    expect(fresh.verification!.evidenceReceipt).not.toBe(original.verification!.evidenceReceipt);
+    await expect(answer(f, old, 'allow')).rejects.toMatchObject({ code: 'QUEUE_CONFIRMATION_REQUIRED' });
+    await expect(underPermit(f)).rejects.toMatchObject(held('refused'));
+    const confirm = runtimeTargetQueueTerminal(f.call as never, async () => {});
+    expect(await confirm({ schemaVersion: 1, scopeId: 's', commandId: original.request.commandId }, async card => {
+      expect(card.items[0]).toMatchObject({ from: b, to: fresh.candidate!.candidateVersion }); return 'yes';
+    })).toMatchObject({ settledPrefix: 1 });
+    expect(repo.git('rev-parse', ref + '^')).toBe(b);
+    expect(repo.git('ls-tree', '-r', '--name-only', ref)).toBe('note.txt\nsrc/a/x.ts\nsrc/b/x.ts');
+    expect(f.moves).toEqual(['publish:b', 'adopt:b', 'publish:a', 'adopt:a']); expect(repo.checkout()).toEqual(before);
+  });
+  it('rebuilds a chained candidate alone, recovers its priority and still honors a withdrawal before publication', async () => {
+    const f = await delivery(three), original = waiting(f), chained = f.ticket('b');
+    expect(chained.candidate!.effectiveVersion).toBe(original.candidate!.candidateVersion);
+    await open(f); await f.wait();
+    const rows = f.queue.pending(16);
+    f.app.reschedule(rows, rows[1]!, 'first', original.ownerInstance!, Date.now());
+    const first = waiting(f);
+    expect(first.request.identity.taskId).toBe('b');
+    expect(first.candidate!.effectiveVersion).toBe(original.candidate!.effectiveVersion);
+    expect(first.effectCommandIds).not.toEqual(chained.effectCommandIds);
+    expect(f.queue.pending(1, first)[0]!.request.commandId).toBe(original.request.commandId);
+    await f.restart();
+    expect(waiting(f)).toMatchObject({ schedule: { role: 'first' }, ownerInstance: 'service-2' });
+    expect(() => f.app.transition(first, { state: 'publishing', batchDigest: '9'.repeat(64) })).toThrow('QUEUE_CONFLICT');
+    withdrawWorkPermit(f.audit, { scopeId: 's', runId: 'r', principal: person, policyRevision: 'p1', atMs: 110 });
+    await expect(underPermit(f)).rejects.toMatchObject(held('withdrawn')); await f.wait();
+    expect(f.front()).toBe('a'); nothingMoved(f);
+  });
+  it('does not pass an unmet predecessor, a held permit, or an earlier recorded answer', async () => {
+    const f = await delivery({ tasks: [task('a'), task('b', 'small', 'small', [after('a')]), task('c', 'small', 'small', [after('b')])] });
+    await open(f); await f.wait();
+    expect(f.front()).toBe('a'); expect(f.ticket('b').schedule).toBeUndefined(); expect(f.ticket('c').schedule).toBeUndefined();
+    const g = await delivery(three); g.state.paths = ['package.json'];
+    const card = await open(g); await g.wait(); expect(g.front()).toBe('a'); nothingMoved(g);
+    await answer(g, card, 'allow'); g.state.paths = null; await g.wait();
+    expect(g.front()).toBe('a'); expect(g.ticket('b').schedule).toBeUndefined();
+  });
+  it('a restart during the independent check keeps the waiting prefix and only the current service can answer', async () => {
+    const f = await delivery({ tasks: [task('a'), task('b')], later: 'b' }), card = await open(f);
+    await f.wait(2);
+    expect(f.ticket('b')).toMatchObject({ schedule: { role: 'probe' }, state: 'awaiting-confirmation' });
+    expect(f.front()).toBe('a');
+    await f.restart();
+    await expect(answer(f, card, 'allow')).rejects.toMatchObject({ code: 'QUEUE_CONFIRMATION_REQUIRED' });
+    expect(f.front()).toBe('a'); await f.wait();
+    expect(f.front()).toBe('a'); expect(await f.move('b')).toMatchObject({ settledPrefix: 1 });
+    await f.wait(); expect(f.front()).toBe('a'); expect(await personDelivers(f)).toMatchObject({ settledPrefix: 1 });
+  });
+  it('rolls back a failed promotion and refuses a stale prefix after another process starts publishing', async () => {
+    const f = await delivery({ tasks: [task('a'), task('b')], later: 'b' }), old = waiting(f);
+    await open(f);
+    const schedule = f.queue.reschedule.bind(f.queue);
+    const writer = vi.spyOn(f.queue, 'reschedule').mockImplementation((rows, replace, audit) => schedule(rows, replace, (store, row) => {
+      audit(store, row); if (row.schedule?.role === 'first') throw new Error('lost audit');
+    }));
+    await f.wait(); await expect(f.move('b')).rejects.toThrow('lost audit'); writer.mockRestore();
+    expect(waiting(f)).toEqual(old); expect(f.ticket('b').schedule?.role).toBe('probe');
+    const snapshot = f.queue.pending(16);
+    // A competing writer crashes with its transaction open, then commits the same publishing CAS on the next run.
+    const publish = (commit: boolean) => execFileSync(process.execPath, ['--input-type=module', '-e', `
+      import { DatabaseSync } from 'node:sqlite';
+      const db = new DatabaseSync(process.argv[1]);
+      db.exec('BEGIN IMMEDIATE');
+      const n = db.prepare("UPDATE target_queue SET state='publishing', revision=revision+1, record=? WHERE command_id=? AND record=?")
+        .run(...process.argv.slice(2));
+      if (n.changes !== 1) throw new Error('lost race');
+      if (${commit}) db.exec('COMMIT');
+      process.exit(0);
+    `, f.path, JSON.stringify({ ...old, revision: old.revision + 1, state: 'publishing', batchDigest: 'a'.repeat(64) }), old.request.commandId, JSON.stringify(old)]);
+    publish(false); expect(f.queue.pending(16)).toEqual(snapshot);
+    publish(true);
+    expect(() => f.app.reschedule(snapshot, snapshot[1]!, 'first', old.ownerInstance!, Date.now())).toThrow('QUEUE_CONFLICT');
+    await f.wait(); expect(waiting(f).state).toBe('publishing'); expect(f.moves).toEqual([]);
+  });
   const change = (f: Delivery, taskId: string, action: 'dismiss' | 'restore') => f.audit.record(deliveryDismissalEvent({ scopeId: 's', principal: person, policyRevision: 'p1', runId: 'r', taskId, attemptId: `r-${taskId}`, action, atMs: Date.now() }));
   const setAside = (f: Delivery, taskId: string) => { change(f, taskId, 'dismiss'); refuseWorkPermitPart(f.audit, { scopeId: 's', runId: 'r', taskId, cause: 'set-aside', principal: person, policyRevision: 'p1', atMs: Date.now() }); };
   it.each(['the card', 'its second card', 'the part itself'] as const)('a no on %s takes the middle part out of the queue; the others arrive under the permit and it never does, also after a restart', async where => {
@@ -467,8 +634,9 @@ describe('owner 373: one yes covers the delivery of a job\'s small parts', () =>
     expect(sent.filter(value => value === 'decline')).toHaveLength(how === 'no' ? 1 : 0); expect(sent).not.toContain('executeTargetQueue'); expect(f.moves).toEqual([]);
     await f.wait(); expect(f.refusals().map(row => (row as { cause: string }).cause)).toEqual(how === 'no' ? ['asked', 'declined'] : ['asked']);
     if (how === 'no') { expect(f.front()).toBe('b'); return; }
+    if (step === 'publish') { expect(f.front()).toBe('a'); expect(await f.move('b')).toMatchObject({ settledPrefix: 1 }); await f.wait(); }
     expect(waiting(f)).toMatchObject({ state: 'awaiting-confirmation', request: { commandId } }); await expect(underPermit(f)).rejects.toMatchObject(held('refused'));
-    expect(await confirm(query, async view => { shown.push(view.operation); return 'yes'; })).toMatchObject({ items: [{ state: 'settled' }] }); expect(shown).toEqual(['publish', 'adopt']); expect(f.moves).toEqual(['publish:a', 'adopt:a']);
+    expect(await confirm(query, async view => { shown.push(view.operation); return 'yes'; })).toMatchObject({ items: [{ state: 'settled' }] }); expect(shown).toEqual(['publish', 'adopt']); expect(f.moves).toEqual([...(step === 'publish' ? ['publish:b', 'adopt:b'] : []), 'publish:a', 'adopt:a']);
   });
   // Review REV-322 P1 (2026-12-26): what the card said about the refused parts is part of what the yes answers.
   const built = async () => { const f = await delivery({ tasks: [task('a'), task('b', 'small', 'small', [after('a')])], requeueMax: 3 }); await ask(f, 'a', 'person'); setAside(f, 'a'); await f.wait(); expect(f.front()).toBe('b'); return f; };
@@ -566,7 +734,9 @@ describe('owner 373: one yes covers the delivery of a job\'s small parts', () =>
     const f = await delivery(three), [first, second] = f.queue.pending(16).map(row => row.request.identity.taskId) as [string, string]; expect(await ask(f, second, 'offer')).toEqual({ state: 'delivering' }); // the permit still delivers the first
     await open(f); const after = { scopeId: 's', runId: 'r', taskId: first }; expect(await ask(f, second, 'offer')).toEqual({ state: 'delivering', after }); expect(f.refusals()).toHaveLength(1);
     expect(await ask(f, second, 'person')).toMatchObject({ state: 'asked', after }); expect(await ask(f, first, 'person')).not.toHaveProperty('after');
-    expect(await personDelivers(f)).toMatchObject({ items: [{ state: 'settled' }] }); await f.wait(); expect(await ask(f, ['a', 'b', 'c'].find(id => id !== first && id !== second)!, 'offer')).toMatchObject({ state: 'delivering', after: { taskId: second } });
+    expect(await personDelivers(f)).toMatchObject({ items: [{ state: 'settled' }] }); await f.wait();
+    expect(await ask(f, 'c', 'offer')).toEqual({ state: 'delivering', after: { ...after, taskId: second } });
+    expect(f.front()).toBe(second); expect(await f.move('c')).toMatchObject({ settledPrefix: 1 });
   });
   it('the card does not open when that record cannot be written, and the person is told; an unreadable record holds too', async () => {
     const f = await delivery({ tasks: [task('a')] }); f.state.failAudit = true; await expect(open(f)).rejects.toMatchObject({ code: 'QUEUE_ASK_NOT_RECORDED' }); expect(f.answered).not.toHaveBeenCalled();
@@ -622,11 +792,108 @@ describe('owner 373: one yes covers the delivery of a job\'s small parts', () =>
     }
     if (restored) f.state.epoch = 'a'.repeat(64); f.runs.set('r2', f.done(run)); await f.wait(); return f;
   };
-  it('a ticket the person made by hand holds three permitted parts: it alone is named, to that person only', async () => {
-    const f = await behind(true); expect(f.queue.pending(16).map(row => row.request.identity.taskId)).toEqual(['z', 'a', 'b', 'c']); const before = counts(f);
+  it.each(['job-stopped', 'unreadable', 'grant-invalid', 'lease'] as const)('returns interrupted priority after restart (%s)', async reason => {
+    const f = await behind(true), rows = f.queue.pending(16);
+    // The previous service stopped between the priority write and the first effect.
+    expect(f.front()).toBe('z'); f.app.reschedule(rows, rows[1]!, 'first', rows[0]!.ownerInstance!, Date.now());
+    expect(f.front()).toBe('a');
+    const run = f.runs.get('r2')!;
+    if (reason === 'job-stopped') f.runs.set('r2', { ...run, cancelRequested: true } as RunSnapshot);
+    if (reason === 'unreadable') f.state.size = 'throws';
+    if (reason === 'grant-invalid') f.runs.set('r2', { ...run, proposal: { ...run.proposal!, permit: { ...run.proposal!.permit!, maxLines: 9999 } } } as RunSnapshot);
+    await f.restart();
+    if (reason === 'lease') {
+      await f.permit.assert(waiting(f), person);
+      const expires = waiting(f).leaseDeadline!, clock = vi.spyOn(Date, 'now').mockReturnValue(expires);
+      try { await f.wait(1); } finally { clock.mockRestore(); }
+    } else await expect(f.permit.assert(waiting(f), person)).rejects.toMatchObject(held(reason));
+    await f.wait();
+    expect(f.front()).toBe('z');
+    expect(await personDelivers(f)).toMatchObject({ items: [{ commandId: 'mine', state: 'settled' }] });
+    expect(f.moves).toEqual(['publish:z', 'adopt:z']);
+  });
+  it('keeps the original card usable without a terminal to start the permitted delivery', async () => {
+    const f = await delivery({ tasks: [task('a'), task('b')], later: 'b' }), original = waiting(f);
+    await open(f); f.state.terminal = ''; await f.wait();
+    await expect(f.move('b')).rejects.toMatchObject({ code: 'QUEUE_AUTHORITY_REQUIRED' });
+    f.state.terminal = 'tty';
+    expect(waiting(f)).toEqual(original);
+    expect(f.ticket('b')).toMatchObject({ state: 'awaiting-confirmation', schedule: { role: 'probe' } });
+    expect(await personDelivers(f)).toMatchObject({ items: [{ commandId: original.request.commandId, state: 'settled' }] });
+    expect(f.moves).toEqual(['publish:a', 'adopt:a']);
+  });
+  it('releases a promotion under the target lock if the decision cannot be sealed', async () => {
+    const f = await behind(true);
+    f.state.failAudit = true;
+    await expect(f.move('a', 'r2')).rejects.toThrow('disk full');
+    expect(f.front()).toBe('z'); expect(f.ticket('a', 'r2').schedule?.role).toBe('normal');
+    expect(f.decisions()).toEqual([]); expect(f.moves).toEqual([]);
+    f.state.failAudit = false; await f.wait();
+    expect(await personDelivers(f)).toMatchObject({ items: [{ commandId: 'mine', state: 'settled' }] });
+  });
+  it('skips a persistent probe failure and delivers the next independent ticket', async () => {
+    const f = await behind(true);
+    f.preparation.canProbe = async row => { if (row.request.identity.taskId === 'b') throw new Error('unreadable patch'); return true; };
+    expect(await f.move('a', 'r2')).toMatchObject({ settledPrefix: 1 }); await f.wait();
+    expect(f.ticket('b', 'r2').state).toBe('queued');
+    expect(await f.move('c', 'r2')).toMatchObject({ settledPrefix: 1 });
+    expect(f.moves).toEqual(['publish:a', 'adopt:a', 'publish:c', 'adopt:c']);
+  });
+  it('checks the ticket revision on answer before the next turn invalidates the card', async () => {
+    const f = await delivery(three), card = await open(f);
+    await f.app.cancel(waiting(f), person);
+    await expect(answer(f, card, 'allow')).rejects.toMatchObject({ code: 'QUEUE_CONFIRMATION_REQUIRED' });
+    expect(f.answered).not.toHaveBeenCalled(); expect(f.moves).toEqual([]);
+  });
+  it('releases the answer lock before taking a declined ticket out under its own lock', async () => {
+    const f = await delivery(three), first = waiting(f), turn = vi.fn(async () => {});
+    const decline = f.permit.declined.bind(f.permit);
+    vi.spyOn(f.permit, 'declined').mockImplementationOnce(async (...args) => {
+      f.during.turn = turn;
+      await f.service.tick();
+      await decline(...args);
+    });
+    await no(f);
+    expect(turn).toHaveBeenCalledOnce();
+    expect(f.app.current(first).state).toBe('cancelled');
+  }, 5000);
+  it('keeps a live card for a no on every shown patch after a revision change, never for a yes', async () => {
+    const f = await delivery(three), run = f.runs.get('r')!;
+    f.runs.set('r', { ...run, proposal: { ...run.proposal!, permit: undefined } } as unknown as RunSnapshot);
+    const shown = await open(f), rows = f.queue.pending(16);
+    await f.app.cancel(rows[2]!, person);
+    await f.service.tick();
+    await expect(answer(f, shown, 'allow')).rejects.toMatchObject({ code: 'QUEUE_CONFIRMATION_REQUIRED' });
+    f.answered.mockImplementationOnce(async (peer, digest, operation, value, batch) => {
+      recordTargetBatchDecision(peer, digest, operation, value, { processStart: 'start', terminal: 'tty' },
+        new SqliteAuditStore(f.db), f.integrity, 'p1', Date.now(), batch.items.map(item => f.queue.load(item.scopeId, item.commandId)!));
+    });
+    await expect(answer(f, shown, 'decline')).rejects.toMatchObject({ code: 'DELIVERY_CONFIRMATION_DECLINED' });
+    await expect(answer(f, shown, 'decline')).rejects.toMatchObject({ code: 'QUEUE_CONFIRMATION_REQUIRED' });
+    await f.restart();
+    expect(f.audit.listRecentKind('s', 'target-batch-decision', 0, 10)).toMatchObject([{ event: { schemaVersion: 6, subject: {
+      declinedParts: rows.map(({ key, request }) => ({ commandId: request.commandId, targetKey: key, outputDigest: request.outputDigest })) } } }]);
+    expect(f.moves).toEqual([]);
+  });
+  it('refuses publication of a verified but non-head ticket inside the SQLite transaction', async () => {
+    const f = await delivery(three), second = f.queue.pending(16)[1]!;
+    expect(second.state).toBe('awaiting-confirmation');
+    expect(() => f.app.transition(second, { state: 'publishing', batchDigest: '9'.repeat(64) })).toThrow('QUEUE_TARGET_BUSY');
+    expect(f.app.current(second)).toEqual(second);
+  });
+  it('the oldest permitted parts pass a manual ticket up to its durable bound, then only its owner hears about it', async () => {
+    const f = await behind(true);
+    f.bounds.revalidations = 8; // More base retries never let a third part pass the same unanswered card.
+    for (const next of ['a', 'b']) {
+      expect(f.front()).toBe('z'); expect(f.ticket(next, 'r2').schedule?.role).toBe('probe'); expect(await f.move(next, 'r2')).toMatchObject({ settledPrefix: 1 }); await f.wait();
+    }
+    await f.restart(); await f.wait();
+    expect(f.queue.pending(16).map(row => row.request.identity.taskId)).toEqual(['z', 'c']); expect(waiting(f).schedule?.passed).toBe(2);
+    expect(f.ticket('c', 'r2').state).toBe('queued');
+    const before = counts(f);
     expect((await still(f)).waiting).toEqual([{ scopeId: 's', runId: 'r', taskId: 'z', commandId: 'mine', reason: null }]); f.state.on = false; expect((await still(f)).waiting).toHaveLength(1); f.state.on = true; // the setting changes nothing here
     f.state.principal = other; expect((await still(f)).waiting).toEqual([]); f.state.principal = person; f.state.mcp = true; await expect(still(f)).rejects.toBeTruthy(); f.state.mcp = false; expect(counts(f)).toEqual(before);
-    expect(await personDelivers(f)).toMatchObject({ items: [{ commandId: 'mine', state: 'settled' }] }); await f.wait(); expect((await still(f)).waiting).toEqual([]); expect(await f.move('a', 'r2')).toMatchObject({ settledPrefix: 1 }); // the permit was not used up by the reading
+    expect(await personDelivers(f)).toMatchObject({ items: [{ commandId: 'mine', state: 'settled' }] }); await f.wait(); expect((await still(f)).waiting).toEqual([]); expect(await f.move('c', 'r2')).toMatchObject({ settledPrefix: 1 }); // the permit was not used up by the reading
   });
   it('ready parts of a job whose start limit covers no delivery have no ticket: the drawer, and nobody else, hears why until they answer', async () => {
     const f = await behind(false, true), ready = (taskId: string) => ({ scopeId: 's', runId: 'r2', taskId, commandId: null, reason: 'limit' }), before = counts(f); expect(f.queue.pending(16)).toEqual([]);
@@ -783,5 +1050,314 @@ describe('owner 373: one yes covers the delivery of a job\'s small parts', () =>
     expect(sensitivePaths(authority)).toEqual(authority);
     // Ordinary work in any layer stays free, in this product and in a customer's.
     expect(sensitivePaths(['src/adapters/core/monitor-ledger/internal/run-page.ts', 'src/surfaces/core/cli-admin/internal/backup.ts', 'src/engine/core/memory/index.ts', 'src/app/core/config/theme.ts', 'src/adapters/orders.ts', 'src/a/x.ts', 'README.md', 'src/hooks/useThing.ts', 'lib/package.ts'])).toEqual([]);
+  });
+});
+
+
+describe('one delivery sentence at the witnessed queue', () => {
+  const peer = { pid: 42, uid: 1000 };
+  it('accepts only the entire direct order, with any identifier supplied by the person', () => {
+    for (const words of ['işleri teslim al', 'tüm işleri teslim al', 'bitenleri teslim al', 'lütfen işleri teslim al', 'isleri teslim al lütfen.  ', 'Lütfen, tüm işleri teslim al.', 'hepsini teslim et', 'hazır işleri teslim al', 'deliver the finished jobs', 'biten işleri teslim al',
+      'hepsini teslim al', 'teslimleri yap', 'teslimi sen yap', 'teslim et hepsini', 'deliver them all', 'handle the delivery', 'deliver all the jobs', 'make the deliveries', 'deliver all of them', 'you handle the delivery', 'take delivery of the finished jobs']) expect(deliveryOrder(words)).toEqual({ run: null });
+    expect(deliveryOrder("aabdd22a'yı teslim et")).toEqual({ run: 'aabdd22a' });
+    for (const words of ['aabdd22a işini teslim al', 'deliver job aabdd22a']) expect(deliveryOrder(words)).toEqual({ run: 'aabdd22a' });
+    for (const words of ['işleri teslim al ama c hariç', 'lütfen işleri teslim alma', 'işleri teslim al?', 'işleri teslim alma', '“işleri teslim al”', 'işleri teslim al\nno', 'evet', 'deliver it', 'do not deliver the finished jobs']) expect(deliveryOrder(words)).toBeNull();
+  });
+  it('requires configured verification for a merge at grant and again before moving the branch', async () => {
+    const f = await delivery({ on: false, tasks: [task('a')] });
+    await f.call('enqueueTargetQueue', { schemaVersion: 1, commandId: 'mine', identity: f.runs.get('r')!.bindings[0]!.identity, target });
+    await f.wait();
+    f.state.merged = true; f.state.configured = false;
+    await expect(f.permit.sentence(f.ticket('a'), person, { orderDigest: 'd'.repeat(64), wordsDigest: 'e'.repeat(64), expiresAt: Date.now() + 1000 })).rejects.toMatchObject(held('merge-verification'));
+    f.state.configured = true;
+    f.during.publish = () => { f.state.configured = false; };
+    const order = await f.service.deliverySentence('s', peer, person, 'deliver all', 'once');
+    await order!(['r'], new AbortController().signal);
+    expect(f.moves).toEqual(['publish:a']);
+  });
+  const waitingCard = async () => {
+    const f = await delivery({ on: false, tasks: [task('z')] });
+    await f.call('enqueueTargetQueue', { schemaVersion: 1, commandId: 'waiting', identity: f.runs.get('r')!.bindings[0]!.identity, target });
+    await f.wait();
+    return f;
+  };
+  const orderBehind = async (f: Awaited<ReturnType<typeof delivery>>, ids: string[], dependent = false) => {
+    for (const id of ids) {
+      const tasks = dependent ? [task('parent'), task(id, 'small', 'small', [after('parent')])] : [task(id)];
+      const run = f.done((await f.start(tasks, id)).run);
+      f.runs.set(id, run);
+      f.ready.set(id, { identity: run.bindings.at(-1)!.identity, paths: ['src/x.ts'], outputDigest: 'c'.repeat(64), unknown: false, revision: run.revision });
+    }
+    const order = await f.service.deliverySentence('s', peer, person, 'işleri teslim al', ids.join('-'));
+    expect(await order!(ids, new AbortController().signal)).toEqual(ids.map(() => ['queued']));
+  };
+  it('shares the two-pass bound across separate orders and keeps the same probe deadline on restart', async () => {
+    const f = await waitingCard();
+    f.bounds.revalidations = 8;
+    await orderBehind(f, ['a']); await f.wait(2);
+    const probe = f.ticket('a', 'a'), seal = f.permit.ordered(probe, person);
+    expect(probe).toMatchObject({ state: 'awaiting-confirmation', schedule: { role: 'probe' } });
+    expect(seal).toBeTruthy();
+    const resume = vi.spyOn(f.app, 'resumeOrder');
+    f.state.now += 1000;
+    await f.restart();
+    expect(resume).toHaveBeenCalledWith(probe, 'service-2', expect.any(Number));
+    expect(f.permit.ordered(f.ticket('a', 'a'), person)).toEqual(seal);
+    expect(f.ticket('a', 'a').verifyingSince).toBe(probe.verifyingSince);
+    await f.wait();
+    for (const id of ['b', 'c']) { await orderBehind(f, [id]); await f.wait(); }
+    expect(f.moves).toEqual(['publish:a', 'adopt:a', 'publish:b', 'adopt:b']);
+    expect(f.ticket('z').schedule?.passed).toBe(2);
+    expect(f.ticket('c', 'c').state).toBe('queued');
+    expect(f.decisions()).toEqual([]);
+  });
+  it('never gives a dependent patch priority and leaves a recorded yes ahead of an independent order', async () => {
+    const f = await waitingCard();
+    await orderBehind(f, ['b'], true); await f.wait();
+    expect(f.ticket('b', 'b').schedule).toBeUndefined();
+    const card = await f.call<{ digest: string; capability: string }>('challengeTargetQueue', { schemaVersion: 1, scopeId: 's', commandId: 'waiting', operation: 'publish' });
+    await f.call('answerTargetQueue', { schemaVersion: 1, scopeId: 's', digest: card.digest, capability: card.capability, answer: 'allow' });
+    await orderBehind(f, ['c']); await f.wait();
+    expect(f.ticket('c', 'c').schedule).toBeUndefined();
+    const all = await f.service.deliverySentence('s', peer, person, 'deliver all', 'including-head');
+    await all!(['r', 'c'], new AbortController().signal);
+    await f.wait();
+    expect(f.moves).toEqual([]);
+  });
+  it('returns the whole order to its place if sealing the first delivery fails', async () => {
+    const f = await waitingCard();
+    await orderBehind(f, ['a', 'b']);
+    await f.wait(2);
+    f.state.failAudit = true;
+    await expect(f.wait(1)).rejects.toThrow('disk full');
+    expect(f.queue.pending(16).map(row => row.request.identity.taskId)).toEqual(['z', 'a', 'b']);
+    expect(f.moves).toEqual([]);
+  });
+  it('keeps the unanswered card while one witnessed order delivers three independent jobs once without a yes', async () => {
+    const repo = repository(), f = await delivery({ git: repo, on: false, tasks: [task('z')], ask: ['src/z/**'] });
+    await f.call('enqueueTargetQueue', { schemaVersion: 1, commandId: 'waiting', identity: f.runs.get('r')!.bindings[0]!.identity, target });
+    await f.wait();
+    const query = { schemaVersion: 1, scopeId: 's', commandId: 'waiting' };
+    const card = () => f.call<{ capability: string; digest: string }>('challengeTargetQueue', { ...query, operation: 'publish' });
+    const stale = await card(), ids = ['a', 'b', 'c'];
+    for (const id of ids) {
+      const run = f.done((await f.start([task(id)], id)).run), identity = run.bindings[0]!.identity;
+      f.runs.set(id, run);
+      f.ready.set(id, { identity, outputDigest: repo.output(identity), paths: [`src/${id}/x.ts`], unknown: false, revision: run.revision });
+    }
+    const order = await f.service.deliverySentence('s', peer, person, 'işleri teslim al', 'once');
+    expect(await order!(['r', ...ids], new AbortController().signal)).toEqual([['sensitive'], ['queued'], ['queued'], ['queued']]);
+    f.state.terminal = ''; await f.wait(3);
+    expect(f.queue.pending(16).map(ticket => ticket.request.identity.taskId)).toEqual(['b', 'c', 'z']);
+    await f.restart(); await f.wait();
+    expect(f.answered).not.toHaveBeenCalled();
+    expect(repo.git('rev-list', '--count', `main..${ref}`)).toBe('3');
+    expect(repo.git('ls-tree', '-r', '--name-only', ref)).toBe('note.txt\nsrc/a/x.ts\nsrc/b/x.ts\nsrc/c/x.ts');
+    expect(f.moves).toEqual(ids.flatMap(id => [`publish:${id}`, `adopt:${id}`]));
+    expect(f.queue.pending(16)).toMatchObject([{ schemaVersion: 2, state: 'awaiting-confirmation', request: { commandId: 'waiting' },
+      schedule: { passed: 1 }, candidate: { effectiveVersion: repo.git('rev-parse', ref) } }]);
+    f.state.terminal = 'tty';
+    const decline = (shown: typeof stale) => f.call('answerTargetQueue', { schemaVersion: 1, scopeId: 's', capability: shown.capability, digest: shown.digest, answer: 'decline' });
+    await expect(decline(stale)).rejects.toMatchObject({ code: 'QUEUE_CONFIRMATION_REQUIRED' });
+    await expect(decline(await card())).rejects.toMatchObject({ code: 'DELIVERY_CONFIRMATION_DECLINED' });
+    expect(f.answered).toHaveBeenCalledOnce();
+  }, 30_000);
+  it('queues accepted attempts, resumes verification after restart and moves only passed patches on Git', async () => {
+    const repo = repository(), before = repo.checkout(), f = await delivery({ git: repo, on: false, ask: ['src/e/**'] });
+    for (const id of ['a', 'b', 'c', 'd', 'e']) {
+      const run = f.done((await f.start([task(id)], id)).run), unknown = id === 'c';
+      f.runs.set(id, unknown ? { ...run, progress: [{ ...run.progress[0], phase: 'awaiting-decision', decision: { reason: 'worker-check-unknown' } }] } as RunSnapshot : run);
+      f.ready.set(id, { identity: run.bindings[0]!.identity, paths: [`src/${id}/x.ts`], outputDigest: repo.output(run.bindings[0]!.identity), unknown, revision: run.revision });
+    }
+    const order = await f.service.deliverySentence('s', peer, person, 'biten işleri teslim al', 'once'), signal = new AbortController().signal;
+    expect(await order!([...f.ready.keys()], signal)).toEqual([['queued'], ['queued'], ['queued'], ['queued'], ['sensitive']]);
+    expect(f.accept).toHaveBeenCalledOnce();
+    await expect(order!(['a'], signal)).rejects.toThrow();
+    f.pending.add('a'); f.failed.add('d'); await f.wait(); expect(f.ticket('a', 'a').state).toBe('verifying');
+    f.state.terminal = ''; await f.restart(); f.pending.clear(); await f.wait(); await f.restart(); await f.wait();
+    expect(f.moves).toEqual(['publish:a', 'adopt:a', 'publish:b', 'adopt:b', 'publish:c', 'adopt:c']);
+    expect(f.ticket('d', 'd').outcome).toBe('verification-failed');
+    const results = await f.permit.waiting('s', person, { pending: [], runs: [] });
+    expect(results.map(row => row.reason)).toEqual(['order-failed', 'order-done', 'order-done', 'order-done']);
+    const failed = f.ticket('d', 'd');
+    f.state.tickets = rows => rows[0]?.request.identity.runId === 'd'
+      ? [...rows, { ...failed, ordinal: failed.ordinal + 1, request: { ...failed.request, commandId: 'manual' }, outcome: 'adopted' }] : rows;
+    expect((await f.permit.waiting('s', person, { pending: [], runs: [] })).some(row => row.reason === 'order-failed')).toBe(false);
+    const last = f.ticket('a', 'a');
+    expect(f.permit.ordered(last, person)).toBeNull();
+    await expect(f.permit.sentence(last, person, 'consume')).rejects.toBeDefined();
+    expect(repo.git('rev-list', '--count', `main..${ref}`)).toBe('3'); expect(repo.checkout()).toEqual(before); expect(f.answered).not.toHaveBeenCalled();
+  });
+  it('honors a no, dismissal, changed patch and expiry across restarts and never accepts without a configured check', async () => {
+    const f = await delivery({ on: false }), signal = new AbortController().signal;
+    for (const id of ['a', 'b', 'c', 'd', 'e']) {
+      const run = f.done((await f.start([task(id)], id)).run), unknown = id === 'e';
+      f.runs.set(id, unknown ? { ...run, progress: [{ ...run.progress[0], phase: 'awaiting-decision', decision: { reason: 'worker-check-unknown' } }] } as RunSnapshot : run);
+      f.ready.set(id, { identity: run.bindings[0]!.identity, outputDigest: 'c'.repeat(64), revision: run.revision, paths: ['src/x.ts'], unknown });
+    }
+    f.state.configured = false;
+    const order = await f.service.deliverySentence('s', peer, person, 'teslimleri yap', 'once');
+    expect(await order!([...f.ready.keys()], signal)).toEqual([['queued'], ['queued'], ['queued'], ['queued'], ['unconfigured']]);
+    expect(f.accept).not.toHaveBeenCalled();
+    expect(await f.call('challengeTargetQueue', { schemaVersion: 1, ask: 'no', scopeId: 's', runId: 'a', taskId: 'a' })).toMatchObject({ state: 'declined', dropped: true });
+    const ticket = f.ticket('b', 'b');
+    expect(f.permit.ordered(ticket, person)).toBeTruthy();
+    expect(f.permit.ordered({ ...ticket, request: { ...ticket.request, outputDigest: '0'.repeat(64) } }, person)).toBeNull();
+    declineWorkPermitPart(f.audit, { scopeId: 's', runId: 'b', taskId: 'b', principal: person, atMs: Date.now(), policyRevision: 'p1' });
+    const third = f.ticket('c', 'c'), { identity } = third.request;
+    f.audit.record(deliveryDismissalEvent({ scopeId: 's', principal: person, policyRevision: 'p1', runId: 'c', taskId: 'c', attemptId: identity.attemptId, action: 'dismiss', atMs: Date.now() }));
+    await expect(f.permit.checkOrder(identity, person, ref, 'p1')).rejects.toMatchObject({ params: { reason: 'refused' } });
+    f.audit.record(deliveryDismissalEvent({ scopeId: 's', principal: person, policyRevision: 'p1', runId: 'c', taskId: 'c', attemptId: identity.attemptId, action: 'restore', atMs: Date.now() }));
+    f.pending.add('d'); await f.restart(); await f.wait();
+    expect(f.moves).toEqual([]);
+    expect(f.ticket('c', 'c')).toMatchObject({ state: 'parked', reason: 'WORK_PERMIT_HOLD' });
+    expect(f.ticket('d', 'd').state).toBe('verifying'); f.pending.clear();
+    expect(f.permit.ordered(f.ticket('d', 'd'), person)).toBeTruthy();
+    const expires = f.permit.ordered(f.ticket('d', 'd'), person)!.expiresAt;
+    expect(expires - f.ticket('d', 'd').request.submittedAt).toBeGreaterThan(86_300_000);
+    f.state.now = expires - 1; expect(f.permit.ordered(f.ticket('d', 'd'), person)).toBeTruthy();
+    f.state.now++;
+    expect(f.permit.ordered(f.ticket('d', 'd'), person)).toBeNull();
+    await f.restart(); await f.wait();
+    expect(f.moves).toEqual([]);
+  });
+  it('binds the person and terminal, rejects changed input, missing evidence, denied targets and failed audit', async () => {
+    const f = await delivery({ on: false, tasks: [task('a')] }), signal = new AbortController().signal;
+    const capture = (actor = person) => f.service.deliverySentence('s', peer, actor, 'hepsini teslim et', 'turn');
+    f.state.mcp = true; expect(await capture()).toBeNull(); f.state.mcp = false;
+    expect(await capture({ ...person, ...mcpPrincipalRef(person) })).toBeNull();
+    f.state.terminal = ''; expect(await capture()).toBeNull(); f.state.terminal = 'tty';
+    const early = await capture();
+    await f.call('enqueueTargetQueue', { schemaVersion: 1, commandId: 'mine', identity: f.runs.get('r')!.bindings[0]!.identity, target }); await f.wait();
+    expect(await early!(['r'], signal)).toEqual([['waiting']]);
+    const send = async () => (await capture())!(['r'], signal);
+    const original = await capture(); f.state.terminal = 'another';
+    expect(await original!(['r'], signal)).toEqual([['blocked']]); f.state.terminal = 'tty';
+    for (const outcome of ['failed', 'not-run'] as const) {
+      f.state.worker = outcome;
+      await expect(f.permit.sentence(f.ticket('a'), person, { orderDigest: 'd'.repeat(64), wordsDigest: 'e'.repeat(64), expiresAt: Date.now() + 1000 })).rejects.toMatchObject(held('rule'));
+      expect(await send()).toEqual([['blocked']]);
+    }
+    f.state.worker = null;
+    f.state.policy = 'p2'; expect(await send()).toEqual([['blocked']]); f.state.policy = 'p1';
+    f.state.unverified = true; expect(await send()).toEqual([['blocked']]); f.state.unverified = false;
+    f.state.allowed = false; expect(await send()).toEqual([['blocked']]); f.state.allowed = true;
+    f.state.failAudit = true; expect(await send()).toEqual([['blocked']]); f.state.failAudit = false;
+    const aborted = new AbortController(); aborted.abort();
+    expect(await (await capture())!(['r'], aborted.signal)).toEqual([['waiting']]);
+    const named = await f.service.deliverySentence('s', peer, person, "aabdd22a'yı teslim et", 'named');
+    await expect(named!(['r'], signal)).rejects.toThrow('QUEUE_AUTHORITY_REQUIRED');
+    const before = await capture(), read = f.queue.load.bind(f.queue);
+    const changed = vi.spyOn(f.queue, 'load').mockImplementation((scope, id) => {
+      const old = read(scope, id); return old && { ...old, request: { ...old.request, outputDigest: '0'.repeat(64) } };
+    });
+    expect(await before!(['r'], signal)).toEqual([['blocked']]); changed.mockRestore();
+    declineWorkPermitPart(f.audit, { scopeId: 's', runId: 'r', taskId: 'a', principal: person, atMs: 100, policyRevision: 'p1' });
+    expect(await send()).toEqual([['refused']]);
+    nothingMoved(f);
+  });
+  it('starts the ticket clock at verification even for an existing queued ticket and keeps the original request intact', async () => {
+    const f = await delivery({ on: false, tasks: [task('a'), task('b')] });
+    for (const { identity } of f.runs.get('r')!.bindings)
+      await f.call('enqueueTargetQueue', { schemaVersion: 1, commandId: identity.taskId, identity, target });
+    const request = f.ticket('b').request;
+    const send = await f.service.deliverySentence('s', peer, person, 'deliver all', 'existing');
+    expect(await send!(['r'], new AbortController().signal)).toEqual([['queued', 'queued']]);
+    f.pending.add('a'); await f.wait();
+    const now = vi.spyOn(Date, 'now').mockReturnValue(request.deadline + 1);
+    try {
+      f.state.now = Date.now(); await f.wait();
+      expect(f.ticket('a')).toMatchObject({ state: 'parked' });
+      expect(f.ticket('b').request).toEqual(request);
+      expect(f.moves).toEqual(['publish:b', 'adopt:b']);
+    } finally { now.mockRestore(); }
+  });
+  it('separates a work class outside the order from sensitive paths', async () => {
+    const f = await delivery({ on: false, tasks: [task('a', 'test'), task('b', 'design'), task('c', 'architecture')] });
+    for (const { identity } of f.runs.get('r')!.bindings)
+      await expect(f.permit.checkOrder(identity, person, ref, 'p1', ['src/a.ts'])).rejects.toMatchObject({ params: { reason: 'work-class' } });
+  });
+  it('keeps a hold, close or batch refusal effective even after the job looks ready again', async () => {
+    for (const action of ['hold', 'close', 'decline'] as const) {
+      const f = await delivery({ on: false, tasks: [task('a')] }), run = f.runs.get('r')!;
+      f.state.now = Date.now();
+      f.ready.set('r', { identity: run.bindings[0]!.identity, outputDigest: 'c'.repeat(64), paths: ['src/a/x.ts'], revision: run.revision, unknown: false });
+      const send = await f.service.deliverySentence('s', peer, person, 'deliver all', action);
+      expect(await send!(['r'], new AbortController().signal)).toEqual([['queued']]);
+      f.audit.record({ schemaVersion: 1, eventId: action, scopeId: 's', principal: { issuer: person.issuer, subject: person.subject }, policyRevision: 'p1',
+        atMs: Date.now(), subject: action === 'decline'
+          ? { kind: 'target-batch-decision', operation: 'publish', batchDigest: 'a'.repeat(64), answer: action, peerPid: 42, witnessDigest: 'b'.repeat(64) }
+          : { kind: 'run-lifecycle', runId: 'r', commandId: action, action, taskId: null, revision: 4, evidence: null } });
+      await f.wait();
+      expect(f.ticket('a')).toMatchObject({ state: 'parked', reason: 'WORK_PERMIT_HOLD' });
+      expect(f.moves).toEqual([]);
+    }
+  });
+  it('honours a legacy batch decline on an expired ticket before granting a new order', async () => {
+    const f = await delivery({ on: false, tasks: [task('a')] }), identity = f.runs.get('r')!.bindings[0]!.identity;
+    await f.call('enqueueTargetQueue', { schemaVersion: 1, commandId: 'old', identity, target }); await f.wait();
+    const { request, key } = f.ticket('a');
+    f.audit.record({ schemaVersion: 1, eventId: 'old-no', scopeId: 's', principal: { issuer: person.issuer, subject: person.subject }, policyRevision: 'p1',
+      atMs: request.submittedAt + 1, subject: { kind: 'target-batch-decision', operation: 'adopt', batchDigest: 'a'.repeat(64), answer: 'decline', peerPid: 42, witnessDigest: 'b'.repeat(64) } });
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(request.deadline + 1);
+    try {
+      await f.wait();
+      expect(f.ticket('a').reason).toBe('QUEUE_DEADLINE_PASSED');
+      expect(f.permit.declinedDelivery(identity, key, '0'.repeat(64))).toBe(false);
+      expect(f.permit.declinedDelivery(identity, '0'.repeat(64), request.outputDigest)).toBe(false);
+      f.ready.set('r', { identity, outputDigest: request.outputDigest, paths: ['src/a/x.ts'], revision: 3, unknown: false });
+      const send = await f.service.deliverySentence('s', peer, person, 'deliver all', 'new');
+      expect(await send!(['r'], new AbortController().signal)).toEqual([['declined']]);
+      expect(f.queue.pending(16)).toEqual([]);
+    } finally { clock.mockRestore(); }
+  });
+  it('reports each part of a named job and leaves a later job outside the order', async () => {
+    const f = await delivery({ on: false, ask: ['src/b/**'] }), runId = 'aabdd22a-0000-4000-8000-000000000000';
+    const run = f.done((await f.start([task('a'), task('b')], runId)).run); f.runs.set(runId, run);
+    for (const { identity } of [...run.bindings, f.runs.get('r')!.bindings[2]!])
+      await f.call('enqueueTargetQueue', { schemaVersion: 1, commandId: identity.taskId, identity, target });
+    await f.wait();
+    const deliver = await f.service.deliverySentence('s', peer, person, "aabdd22a'yı teslim et", 'turn');
+    expect(await deliver!([runId], new AbortController().signal)).toEqual([['delivered', 'sensitive']]);
+    expect(f.moves).toEqual(['publish:a', 'adopt:a']);
+  });
+  it('moves three verified jobs in order without a card, holds the sensitive fourth and cannot replay', async () => {
+    const f = await delivery({ on: false, ask: ['src/d/**'] }), ids = ['aabdd22a', 'aa000002', 'aa000003', 'aa000004'];
+    for (const [index, runId] of ids.entries()) {
+      const run = f.done((await f.start([task('abcd'[index]!)], runId)).run); f.runs.set(runId, run);
+      await f.call('enqueueTargetQueue', { schemaVersion: 1, commandId: runId, identity: run.bindings[0]!.identity, target });
+    }
+    await f.wait();
+    expect(f.queue.pending(16).map(row => row.state)).toEqual(Array(4).fill('awaiting-confirmation'));
+    const deliver = await f.service.deliverySentence('s', peer, person, 'işleri teslim al', 'turn');
+    const signal = new AbortController().signal;
+    // Replace only the chat inventory and principal lookup. The actual step, policy, queue, verification evidence and sealed audit run in-process.
+    const grants = [['run', 'inspect'], ['attempt', 'read-output']].map(([kind, action]) => ({ id: kind, principals: [{ issuer: person.issuer, subject: person.subject }, mcpPrincipalRef(person)], scopes: ['s'], resource: { kind, ids: 'all' }, actions: [action], effect: 'allow' }));
+    const load = vi.spyOn(invocation, 'loadPeerInvocationContext').mockResolvedValue({ config: { inspection: { workers: { maxEntries: 50 } } },
+      principal: { ...person, ...mcpPrincipalRef(person) }, document: { schemaVersion: 1, revision: 'p1', grants, restrictions: [] } } as never);
+    const access = vi.spyOn(monitor, 'inspectSurfaceAccess').mockResolvedValue(true as never);
+    const listed = vi.spyOn(monitor, 'inspectSurfaceRunIds').mockResolvedValue(ids);
+    const views = vi.spyOn(reads, 'readConfiguredDeliveryRuns').mockResolvedValue(ids.map(runId => {
+      const ticket = f.queue.load('s', runId)!;
+      return { runId, state: { kind: 'terminal' }, tasks: [{ phase: 'accepted', resultBrief: { attemptId: ticket.request.identity.attemptId } }],
+        targetQueue: { records: [{ state: ticket.state, identity: ticket.request.identity }] } };
+    }) as never);
+    try {
+      const request = vi.fn(), tool = bindChatOperations()({ projectRoot: '.', options: {}, scopeId: 's', person, peer: peer as never, reference: {} as never, language: 'tr',
+        steps: { words: 'işleri teslim al', request, deliver: deliver!, cardWindows: { version: 1, deliveries: true, typedDelivery: true } } });
+      const args = { operation: 'deliveries.open' };
+      expect(await tool.execute({ ...args, input: { run: ids[0] } }, signal, 'narrow')).toMatchObject({ status: 'error' });
+      expect(await tool.authorize(args)).toMatchObject({ decision: 'allow' });
+      expect(await tool.execute(args, signal, 'one')).toMatchObject({ status: 'ok' });
+      expect(f.moves).toEqual([]);
+      expect(await tool.openCard!(signal, true)).toBe('Teslim edildi: aabdd22a, aa000002, aa000003. Hassas değişiklikler /deliver içinde kararınızı bekliyor: aa000004.');
+      expect(request).not.toHaveBeenCalled();
+    } finally { load.mockRestore(); access.mockRestore(); listed.mockRestore(); views.mockRestore(); }
+    expect(f.moves).toEqual(['publish:a', 'adopt:a', 'publish:b', 'adopt:b', 'publish:c', 'adopt:c']);
+    expect(f.answered).not.toHaveBeenCalled();
+    const records = f.audit.list('s', 0, 100).map(row => row.event).filter(event => event.subject.kind === 'delivery-sentence');
+    expect(records).toHaveLength(3);
+    expect(records[0]).toMatchObject({ schemaVersion: 6, principal: { subject: 'owner' }, subject: { runId: ids[0], wordsDigest: expect.stringMatching(/^[0-9a-f]{64}$/u), outputDigest: 'c'.repeat(64) } });
+    await expect(deliver!(ids, signal)).rejects.toThrow();
   });
 });

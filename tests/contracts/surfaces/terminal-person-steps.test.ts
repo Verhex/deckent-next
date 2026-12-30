@@ -238,3 +238,22 @@ it('opens a read-only delivery from chat without asking, restoring or stopping a
   view.stdin.write('y'); await until(() => ask.mock.calls.length === 1, 'separate key').catch(error => { throw new Error(String(error) + view.stdout.frame); });
   expect(ask.mock.calls[0]![1]).toBe('person'); expect(dismiss).not.toHaveBeenCalled();
 });
+
+it('sends a direct delivery order only for the freshly typed turn', async () => {
+  const observed: boolean[] = [], words = 'işleri teslim al';
+  const view = mountWorkline({ labels: { ...WORKLINE_TEST_LABELS, windows: SLASH_WINDOW_TEST_LABELS, work: workSurfaceLabels('en'), delivery: deliveryWindowLabels('en') },
+    delivery: { port: recordingPort({ dismissable: true }).port, confirmTimeoutMs: 60_000 },
+    ledger: { scopeId: 's', listRunIds: async () => [], listWorkers: async () => ({ schemaVersion: 1, scopeId: 's', sources: [] }) } as unknown as WorklineLedgerPorts,
+    async *streamTurn(messages, _signal, input) {
+      expect(messages.at(-1)?.content).toContain(words);
+      observed.push(!!input?.cardWindows?.typedDelivery);
+      yield { kind: 'text', text: 'ANSWER' }; yield { kind: 'done', finish: 'stop' };
+    } }, 160, { rows: 48 });
+  open.push(view);
+  await settle(60);
+  for (const character of words) { view.stdin.write(character); await settle(10); }
+  view.stdin.write('\r'); await until(() => observed.length === 1, 'typed order'); await settle(150);
+  view.stdin.write(words); await settle(60); view.stdin.write('\r');
+  await until(() => observed.length === 2, 'pasted order');
+  expect(observed).toEqual([true, false]);
+});

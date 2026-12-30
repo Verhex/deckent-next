@@ -12,6 +12,8 @@ export const applyConfiguredRunLifecycle = (root: string, command: unknown, opti
  * saw: the target binding and the receipt digest that patch preview returned; another target or patch now refuses before anything is written. */
 export const applyConfiguredPersonRunLifecycle = (root: string, command: unknown, options: ConfigLoadOptions, shown: Readonly<{ binding: string; patch: string }>) =>
   applyLifecycle(root, command, options, false, undefined, shown);
+export const acceptConfiguredSentencePatch = (root: string, command: unknown, options: ConfigLoadOptions, binding: string, patch: string) =>
+  applyLifecycle(root, command, options, false, undefined, { binding, patch, sentence: true });
 export const parkConfiguredRunProgression = (root: string, command: unknown, options: ConfigLoadOptions = {}) => applyLifecycle(root, command, options, 'park');
 export const advanceConfiguredRunLifecycle = (root: string, query: RunQuery, options: ConfigLoadOptions = {}) => applyLifecycle(root, query, options, true);
 /** S6R-3: the Nervous broker's safety hold (source bound here, never by a caller; not exported to any surface). */
@@ -21,7 +23,7 @@ const controlOnly = new Proxy({} as ConstructorParameters<typeof RunDecisionAppr
   get() { throw ErrorRegistry.createError('INVENTORY_UNAVAILABLE'); },
 });
 async function applyLifecycle(projectRoot: string, input: unknown, options: ConfigLoadOptions, maintain: boolean | 'park' | 'nervous', selected?: string,
-  shown?: Readonly<{ binding: string; patch: string }>) {
+  shown?: Readonly<{ binding: string; patch: string; sentence?: true }>) {
   try {
     const command = maintain === 'park' ? runProgressionParkCommandSchema.parse(input) : maintain === 'nervous' ? runSafetyHoldOnceSchema.parse(input) : maintain ? runQuerySchema.parse(input) : runLifecycleCommandSchema.parse(input);
     const control = !maintain && 'action' in command && (command.action === 'hold' || command.action === 'resume'), channel = control ? localPrincipalChannel() : undefined;
@@ -57,7 +59,7 @@ async function applyLifecycle(projectRoot: string, input: unknown, options: Conf
           if (accept === undefined) return attest();
           if (!shown || localPrincipalChannel() || automationMarker(process.env, agents) || automationMarker(options.env ?? process.env, agents) || !await attest()) return false;
           if (accept === null) throw ErrorRegistry.createError('RUN_DECISION_NOT_READY');
-          // The patch read now must be the one the person was shown.
+          // Bind the same patch read for the preview or the explicit order.
           if ((await previewConfiguredWorkspacePatch(projectRoot, accept, options, binding)).receipt.digest !== shown.patch) throw ErrorRegistry.createError('RUN_CONTROL_BINDING_CHANGED');
           return true;
         }, Date.now, config.approvals.requestTtlMs, config.approvals.requestTtlMs, resolveLocale(undefined, options.env ?? process.env, config.language));
@@ -76,8 +78,8 @@ async function applyLifecycle(projectRoot: string, input: unknown, options: Conf
             }
             const writer = await openConfiguredLedger(admitted, { migration: 'forbid' });
             if (control && integrity) bindWorkerRestart(writer, admitted, integrity);
-            // The person's accept carries the shown patch digest and its target's ledger file into the transaction, which checks both under the write lock.
-            const person = shown && write.action === 'accept' ? { ...write, shownPatch: shown.patch } : write;
+            // The person's accept carries the bound patch digest and its target's ledger file into the transaction, which checks both under the write lock.
+            const person = shown && !shown.sentence && write.action === 'accept' ? { ...write, shownPatch: shown.patch } : write;
             try { return await writer.commitRunLifecycle(person, audit, undefined, clock, shown || control ? admitted.ledgerFile : undefined); } finally { writer.close(); }
           };
           if (!channel && !recheck && !control) return commit();
@@ -89,7 +91,7 @@ async function applyLifecycle(projectRoot: string, input: unknown, options: Conf
         { authorize: (identity, actor) => policy.authorizeIdentity('evaluate', identity, actor) }, audit => new AuditApplication(audit, integrity!),
         Date.now, config.runRuntime.parking.timeoutMs, document.revision, decisions,
         { maxWaitMs: config.runRuntime.quotaRecovery.maxWaitMs, maxRewaits: config.runRuntime.quotaRecovery.maxRewaits });
-      const receipt = maintain === 'park' ? await app.parkProgression(command) : maintain === 'nervous' ? await app.holdOnce('nervous', command) : maintain ? await app.advance(command) : await app.execute(command, undefined, channel);
+      const receipt = maintain === 'park' ? await app.parkProgression(command) : maintain === 'nervous' ? await app.holdOnce('nervous', command) : maintain ? await app.advance(command) : await app.execute(command, undefined, channel, shown?.sentence ? shown.patch : undefined);
       if (!receipt) return null;
       return Object.freeze({ schemaVersion: 1 as const, layout, lifecycle: { schemaVersion: 1 as const, commandId: receipt.commandId, run: projectRunView(receipt.snapshot) } });
       } finally { approvals?.close(); }

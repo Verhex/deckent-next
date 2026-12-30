@@ -1296,6 +1296,19 @@ cannot be kept no card opens (`QUEUE_ASK_NOT_RECORDED`). List and inspect write 
 `assets/delivery-summary/permit-sensitive-paths.json` or the installation's additive `alwaysAskPaths` holds as `sensitive`, even when the plan names the path; the rule digest binds both lists. A held Run (`readRunHold`), changed text above the sealed `maxBytes`
 (`work-permit-limits.json`) and a base-advanced re-attempt whose source permit no longer covers the part also stop. The queue view marks a ticket the permit delivered (`delegation.permit`). No ledger migration and no protocol number: an older service refuses the request and the card asks.
 
+**Passing an unanswered ticket.** Under the target lock the driver checks the oldest eligible independent part for the same
+person, scope and policy. It prepares and verifies the part alone on the live base. A permit needs a live terminal request and a fresh permit check. A sealed delivery
+order can also give priority to its verified part. Consecutive independent parts of that order share one pass.
+Each part still needs its own verification and authority for each effect. A refusal before publication releases priority under the same lock. A service turn
+returns an interrupted promotion when the permit no longer checks out or the lease expires. Unmet patch predecessors, rollback and uncertain effects cannot pass. A recorded yes takes precedence. The usual
+terminal, permit, authority, generation and branch checks still gate publication and adoption.
+The SQLite transaction compares the prefix, records priority, invalidates superseded candidates and audits each revision.
+Ordinals and deadlines stay fixed. Queue records migrate from v1 to v2 on first rescheduling, with a preparation generation,
+role and persistent pass count bounded by the lower of two and `targetQueue.revalidations`. New generations have distinct command and verification
+Run IDs. A passed ticket gets a fresh candidate, checks and cards on the resulting base. A changed revision rejects an old yes. Until expiry, a witnessed no still seals the original
+card's parts in `declinedParts`. The service parks pre-effect tickets under the answer lock if that write fails.
+After a successful seal it releases the lock before taking it again to remove declined tickets.
+
 **Standing start limit (owner 375; off by default).** `approvals.startPermit` `{schemaVersion: 1, enabled}`. A person at a terminal seals one limit per scope as a
 `work-permit-granted` audit event (classes with the registry digest, jobs in all / per day in a sealed time zone / open at once, tasks per job, end, optional delivery terms); it
 is never edited, only withdrawn (`work-permit-withdrawn` with `permitId`) and drawn again. Grants of a scope have deterministic, gap-free ids, so the newest is found by keyed
@@ -1325,8 +1338,8 @@ waiting ticket stale at its pre-effect revalidation (typed refusal, no queue eff
 and delegates to the existing latest-adoption rollback owner; no automatic rollback of a partially adopted batch occurs.
 
 Startup raises durable ownership in the ledger. The CAS that enters publishing or adopting also records the consented batch digest,
-so a ticket without one never started an effect: it is parked in the same single ledger transition that raises its owner/epoch, with
-no target write. A failed or interrupted recovery therefore leaves it unchanged, or (after an older two-step recovery) reconciling
+so a ticket without one never started an effect. Recovery retains verified v2 tickets and the waiting prefix during a probe. It parks other
+pre-effect tickets in the same ledger transition that raises ownership, without a target write. No card survives restart. A failed or interrupted recovery therefore leaves it unchanged, or (after an older two-step recovery) reconciling
 without a batch digest, which the next start also parks from the ledger. Work whose effect may have started (a batch digest is
 present) is physically fenced before its exact adoption/rollback fence lookup. An unattributed publication/move stays reconciling and blocks that target.
 BENIMSEME-DEPO-KIMLIGI: a failed publish/adopt keeps its typed code on the ticket (`reason`, also in its `target-queue` audit event) and is

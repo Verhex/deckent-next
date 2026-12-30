@@ -25,6 +25,7 @@ export async function queueProject(input: {
   revision: string;
   config?: Record<string, unknown>;
   targetQueue?: Record<string, unknown>;
+  withoutVerification?: boolean;
 }) {
   const root = await mkdtemp(join(tmpdir(), input.prefix)); input.roots.push(root);
   const project = join(root, 'project'), target = join(root, 'target'), data = join(root, 'data');
@@ -45,7 +46,7 @@ export async function queueProject(input: {
     admission: { poolId: 'p', executionSlots: 1, inFlightSlots: 1, ordering: 'input-order', registry },
     execution: { docker: { executable: '/usr/bin/docker', ...bounds }, git: { gitExecutable: '/usr/bin/git', timeoutMs: 10000, outputBytes: 65536 },
       // The installation's adoption bar (a `verify` Run on the exact candidate) is added to each Task's own criterion.
-      adoption: { targets: [TARGET], verification: { kind: 'verify', required: true, criteria: [{ evaluator: criterion.evaluator, parameters: criterion.parameters }] } },
+      adoption: { targets: [TARGET], verification: input.withoutVerification ? undefined : { kind: 'verify', required: true, criteria: [{ evaluator: criterion.evaluator, parameters: criterion.parameters }] } },
       workTargets: { schemaVersion: 1, targets: [{ id: 'n1', kind: 'git', path: target, baseRef: TARGET }] } },
     // Three enqueues land inside one collection window, so they form one FIFO prefix of one epoch.
     targetQueue: input.targetQueue ?? { batchWindowMs: 4000 },

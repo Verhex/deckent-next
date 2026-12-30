@@ -186,7 +186,7 @@ export function submitDelivery(port: TerminalDeliveryPort, preview: DeliveryCard
 }
 
 /** F2-5: a task's human title: the Brain-authored title, else the instruction's first line within the window's bound (never the whole instruction). */
-function taskTitle(task: RunView['tasks'][number], fallbackTitle: string): string {
+export function taskTitle(task: RunView['tasks'][number], fallbackTitle: string): string {
   const titled = task.taskBrief?.title?.trim(), first = task.taskBrief?.task?.split(/\r?\n/u).find(line => line.trim())?.trim().replace(/\s+/gu, ' ');
   const text = titled || first, chars = text ? [...text] : [];
   return !text ? fallbackTitle : chars.length > PORT.titleChars ? `${chars.slice(0, PORT.titleChars - 1).join('')}…` : text;

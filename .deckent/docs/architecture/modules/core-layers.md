@@ -358,6 +358,26 @@ An older build refuses a newer ledger, so going back to alpha.54 means restoring
 rollback notes are in [known limits](../../../../docs/known-limits.md#core-layers).
 
 
+### Reading delivery responsibility in the terminal
+
+The terminal uses the authorized Run view. It shows a pending delivery as queued only when the view is complete and
+the newest ticket for every pending part matches its current Attempt and says the service owns the next step.
+This read grants no permit. After the final yes, progress and results leave input in the composer.
+The terminal follows one part at a time by scope, Run and Task. A complete Run queue view identifies a successor
+in submission order. A conflict retry follows the service's enqueued Run and command IDs, one hop per poll.
+The terminal checks the same scope, task and target, rejects cycles and stops at 32 hops per chain
+(`terminal-delivery/internal/window.json`). The new job gets its own card and consent. A refused, failed or
+exhausted retry ends polling. After a lost execution response the terminal reads the ticket without resending.
+Reconciliation continues in the background.
+A human decision appears once and returns the part to the strip even when the permit watch is off.
+Preparing a ticket with `y` in this terminal also opens its question once when ready, including on a verified retry in a new job.
+Service work releases the window. A draft or another window keeps focus until the person switches to the card with Ctrl+O.
+Closing the card with Esc leaves it available through `/deliver`.
+When another delivery passes, the terminal discards a rejected yes and reads the current question in the same window.
+It bounds retries during preparation, arms the new card afresh and never resends a decision. An explicit no keeps its original scope and ends the card.
+Returned batch outcomes precede the current part status. Only a confirmed delivery gets a success line.
+Job numbers expand on collisions among observed jobs. Reads and decisions still use the full scoped identity.
+
 ### Subscription source binding (alpha.63 K18 author candidate)
 
 The native headless v1 definition expands with optional `sourceBinding@1`: installation, company, scope and owning principal.
@@ -373,3 +393,13 @@ its sealed UID and canonical login directory using registry capacity, without re
 moved or invalid directory metadata gives the reconnect refusal, never a capacity-exhaustion diagnosis. The claim transaction owns
 this metadata write; occupancy observations do not bind resources. A failed claim rolls back a newly established resource.
 Author fixture evidence lives in external `proof/ALPHA63/k18`; assembled release, independent and live acceptance remain separate.
+
+## Terminal delivery order (2026-12-30)
+
+The terminal marks a fresh keyboard order in the optional v36 card capabilities. Before the model runs the service checks the last line and terminal witness, then snapshots visible tickets and retained patches. A recorded, completed, unsteered turn can use that snapshot once through `deliveries.open`. The model supplies no decision or target. Other requests keep the read-only view.
+
+Owner 380 lets `RunLifecycleApplication` record a person's acceptance of a worker's unknown check against the retained patch with `patchShown: false` when system verification is configured. The queue accepts the resulting revision as usual. Ordinary accepted work with no unknown check follows the same criteria as a card, including installations without an extra system check. A merged patch requires configured system verification for both permit and sentence delivery. Acceptance, enqueue and seal are separate writes. An interruption can leave accepted work or a waiting ticket without automatic delivery.
+
+`WorkPermitApplication` seals a v6 `delivery-sentence` event for each eligible ticket. Its digest binds the request including actor, attempt, patch, target, policy and deadline. The seal expires within 24 hours of capture or at a shorter configured permit limit. Queue waiting uses this window. For a ticket ordered while queued, the service counts `targetQueue.ttlMs` and `targetQueue.verificationTimeoutMs` from the persisted start of that ticket's verification. A repeated sentence reports an active order without renewing it. After a pre-effect timeout or expiry, a fresh typed order can submit a new ticket for the same accepted patch unless the person declined it. The next service owner can reclaim the identical pre-effect ticket under a higher epoch. After queue verification the application checks withdrawals, current policy, dependencies and changed paths, then records `delivery-sentence-used` with the candidate and evidence before the existing single-ticket executor starts. Publication and adoption each recheck consent. Interrupted effects follow queue reconciliation. The terminal reads recent outcomes through the existing waiting query. A newer ticket supersedes stale notices. The terminal remembers a bounded set of notice digests per person and scope with its private session history. This presentation state grants no authority. Sensitive changes and work outside the allowed classes remain in `/deliver`.
+
+A delivery card's explicit no seals every ticket ID, target key and patch digest together in one v6 `target-batch-decision`. A revision change blocks a yes while a witnessed no on the still-live card covers its original parts. Closing or timing out sends no answer. The service parks waiting tickets if recording the no fails. Before submission, sealing and each effect, the order checks all matching tickets for the attempt, including expired ones. Legacy digest-only decisions conservatively cover tickets whose lifetimes overlap the decision. Incomplete history blocks the order. A declined patch can return on its own card for a fresh human decision.

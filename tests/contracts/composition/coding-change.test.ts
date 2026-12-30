@@ -7,7 +7,7 @@ import { afterEach, expect, it, vi, type TestContext } from 'vitest';
 import { FileArtifactStore, readMonitorLedger, openSqliteAttemptStore } from '#adapters/index.js';
 import * as adapters from '#adapters/index.js';
 import { patchDigest, patchExclusions, projectMonitorRun } from '#engine/index.js';
-import { applyConfiguredPersonRunLifecycle, evaluateConfiguredTask } from '../../../src/composition/core/runs/index.js';
+import { acceptConfiguredSentencePatch, applyConfiguredPersonRunLifecycle, evaluateConfiguredTask } from '../../../src/composition/core/runs/index.js';
 import { applyRunLifecycle, inspectRun, previewConfiguredWorkspacePatch } from '../../../src/index.js';
 import { openConfiguredAttemptStore } from '../support/configured-open.js';
 import { main } from '#surfaces/index.js';
@@ -300,6 +300,17 @@ it('a valid report never accepts by itself: no patch fails as no-change-produced
       const receipt = db.prepare('SELECT command FROM run_receipts').all().map(row => JSON.parse(String(row.command))).filter(row => row.action === 'accept');
       expect(receipt).toEqual([expect.objectContaining({ attemptId: 'a', decision: expect.objectContaining({ requiredAssurance: 'peer-session', metAssurance: 'peer-session' }) })]);
     } finally { db.close(); }
+    const sentence = await fixture(context, 1, undefined, unknown), initial = (await evaluateConfiguredTask(sentence.project, sentence.command, sentence.options)).evaluation.run;
+    const order = command({ attemptId: 'a' }, initial.revision), retained = await show(sentence);
+    const acceptOrder = (patch: string) => acceptConfiguredSentencePatch(sentence.project, order, sentence.options, retained.binding, patch);
+    await expect(acceptOrder('0'.repeat(64))).rejects.toMatchObject({ code: 'RUN_CONTROL_BINDING_CHANGED' });
+    expect((await acceptOrder(retained.patch))!.lifecycle.run.tasks[0]).toMatchObject({ phase: 'accepted', acceptedCause: 'worker-check-unknown' });
+    const ledgerRead = new DatabaseSync(sentence.path, { readOnly: true });
+    try {
+      const events = ledgerRead.prepare('SELECT record FROM audit_events').all().map(row => JSON.parse(String(row.record)).event);
+      expect(events.find(event => event.subject.commandId === order.commandId)).toMatchObject({ schemaVersion: 6,
+        subject: { action: 'accept', deciderClass: 'human-tty', attemptId: 'a', patchShown: false, sentencePatch: retained.patch } });
+    } finally { ledgerRead.close(); }
     // Lead 4061-4: without a retained patch the unconfirmed report keeps its reason, its output digest recorded on the decision; the accept is refused
     // for lack of a usable patch. A patch retained later returns the task once to the same decision, now acceptable; a reject keeps the reason.
     const decide = async (f: typeof g, action: 'accept' | 'reject', revision: number) => {

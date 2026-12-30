@@ -1712,7 +1712,6 @@
     "src/surfaces/core/cli-terminal": {
       "dependencies": [
         "src/surfaces/core/run-result",
-        "src/surfaces/core/effect-confirmation",
         "src/engine/core/secret-store",
         "src/domain/core/model-invocation",
         "src/capabilities/core/run-planner",

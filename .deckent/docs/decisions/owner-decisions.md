@@ -2264,3 +2264,11 @@ Source: the K05 review rounds (Astra 4202–4204, 4213), the Desktop S1a BeUser 
   permission mode and policy. Large or parallel work, or work the person wants workers to do, goes through `propose_work`. No permission, card or
   always-ask class is relaxed. One setting closes it (`terminal.directWork`, open by default); closed keeps 245/245a as they were. 245b stands.
   Undo and file reservation between the chat and workers are separate work.
+- **380: one delivery order (2026-12-30, “10 kere y yapmak zorunda olmamalıyım, bu işi ai yapabilmeli benim yerime”)**
+  A person's typed terminal order covers the named or currently ready patches once, through restart until expiry or withdrawal.
+  Already accepted work has the same verification requirements as delivery by card, including when no extra system check is configured.
+  The sole amendment to 266 covers `worker-check-unknown`. Only a configured system check permits this acceptance without showing the patch.
+  The record says so, and the check must pass before delivery. Failed and unrun checks, AI/MCP decisions, sensitive changes and prior refusals stay out.
+  An explicit no covers every patch on that card for its target across ticket expiry, restart and further orders.
+  Only a separate yes for that job in `/deliver` can deliver it. Esc and card expiry are unanswered.
+  The order lasts at most 24 hours. Queue waiting consumes that window. Each ticket gets its own time from the start of its verification.

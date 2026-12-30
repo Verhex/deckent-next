@@ -5,11 +5,16 @@ import { inspectSurfaceAccess, inspectSurfaceRunChanges, inspectSurfaceRunIds } 
 import { readConfiguredDeliveryRuns } from '#composition/core/runs/index.js';
 import { inspectConfiguredWorkers } from '#composition/core/worker-observation/index.js';
 
+export async function deliveryRunIds(root: string, options: ConfigLoadOptions, scopeId: string, prefix: string | null) {
+  const ids = await inspectSurfaceRunIds(root, scopeId, options, undefined, prefix ? 'all' : 'unfinished', id => !prefix || id.startsWith(prefix));
+  return ids.length > DECKENT_OPERATION_LIMITS.deliveryRuns || prefix && ids.length !== 1 ? [] : ids;
+}
+
 export const asPerson = <T>(work: () => Promise<T>) => withLocalPrincipalChannel(undefined, work, localPrincipalPeer());
 /** The short name of a job: what was asked, never what a worker answered. */
 export const jobTitle = (run: RunView) => { const brief = run.tasks.map(task => task.taskBrief).find(value => value?.title ?? value?.task); return brief?.title ?? brief?.task ?? run.tasks[0]?.id ?? ''; };
 /** One job's delivery: its open rows, or the state of a delivery that is done. */
-export type JobDelivery = Readonly<{ status: RunView['deliveryStatus']; available: boolean; open: readonly Omit<DeckentJobRow<'deliveries.list'>, 'run' | 'title'>[]; delivered: string | undefined }>;
+export type JobDelivery = Readonly<{ multiple: boolean; unknownCheck: boolean; setAside: boolean; incomplete: boolean; status: RunView['deliveryStatus']; available: boolean; open: readonly Omit<DeckentJobRow<'deliveries.list'>, 'run' | 'title'>[]; delivered: string | undefined }>;
 
 /**
  * The reads a first-run AI actor cannot make itself (they ask `attempt/read-output`), made as the person. This file is their only door: the raw views
@@ -50,14 +55,21 @@ export function personJobReads(input: Readonly<{ projectRoot: string; scopeId: s
     async deliveries(ids: readonly string[]): Promise<ReadonlyMap<string, { readonly title: string; readonly revision: number; readonly delivery: JobDelivery | null }>> {
       const jobs = ids.filter(visible), runs = jobs.length ? await asPerson(() => readConfiguredDeliveryRuns(projectRoot, scopeId, jobs, options)).catch(() => []) : [];
       return new Map(runs.map(run => {
-        const briefs = run.tasks.flatMap(task => task.resultBrief ?? []), queue = run.targetQueue?.records ?? [], tickets = queue.filter(ticket => ticket.state !== 'settled' && ticket.state !== 'cancelled');
+        const briefs = run.tasks.flatMap(task => task.resultBrief ?? []), queue = run.targetQueue?.records ?? [];
+        // The view is chronological. A retry replaces the stopped ticket for this attempt on this target.
+        const tickets = queue.filter((ticket, index) => ticket.state !== 'settled' && ticket.state !== 'cancelled'
+          && !((ticket.state === 'expired' || ticket.state === 'parked') && queue.some((later, i) => i > index
+            && later.identity.attemptId === ticket.identity.attemptId && later.operation === ticket.operation
+            && later.target.kind === ticket.target.kind && later.target.id === ticket.target.id)));
         const told = (attemptId: string) => access.output(attemptId) !== 'closed' && access.personSeesOutput(attemptId);
         // Every task of one read has a brief: none = refused to the person, or the job moved on before its results were read. The queue is a read of its own, so each ticket is judged by its own attempt.
         const checked = run.tasks.every(({ phase, resultBrief: brief }) => brief && (brief.attemptId ? told(brief.attemptId) : phase !== 'accepted' && !brief.deliveryOutlook && !brief.runDelivery))
           && queue.every(ticket => told(ticket.identity.attemptId)) && !(run.targetQueue?.truncated && !tickets.length);
         const waits = briefs.find(brief => !brief.setAside && (brief.deliveryOutlook === 'awaiting-delivery' || brief.deliveryOutlook === 'patch-not-prepared'))?.deliveryOutlook;
         const open = tickets.length ? tickets.map(({ state, responsibility }) => ({ state, by: responsibility })) : waits ? [{ state: waits, by: 'human' }] : [];
-        return [run.runId, { revision: run.revision, title: say(jobTitle(run), 200), delivery: !checked ? null : { status: run.deliveryStatus, available: run.tasks.some(task => awaitingDeliveryTask(run, task)), open, delivered: briefs.map(brief => brief.runDelivery?.state).find(Boolean) } }] as const;
+        return [run.runId, { revision: run.revision, title: say(jobTitle(run), 200), delivery: !checked ? null : {
+          multiple: run.tasks.length > 1 || run.state.kind !== 'terminal', unknownCheck: run.tasks.some(task => task.decision?.reason === 'worker-check-unknown'), setAside: briefs.some(brief => !!brief.setAside),
+          incomplete: !!run.targetQueue?.truncated, status: run.deliveryStatus, available: run.tasks.some(task => awaitingDeliveryTask(run, task)), open, delivered: briefs.map(brief => brief.runDelivery?.state).find(Boolean) } }] as const;
       }));
     },
     /** The workers of visible jobs: those confirmed running, and how many could not be confirmed or are closed to the AI actor by an output rule. */

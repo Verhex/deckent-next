@@ -1,3 +1,6 @@
+import type { QueueAnswer } from './queue-protocol.js';
+import { targetQueueKey, type targetKeyLock } from './queue-key.js';
+import type { TargetQueueStore } from './target-queue.js';
 import { encodeCommandProjection, TargetQueueError } from '#domain/index.js';
 import { DecisionCapabilityRing } from '#engine/core/authentication/index.js';
 import { targetBatchDigest, type TargetBatch } from './target-batch.js';
@@ -6,12 +9,12 @@ export interface BatchPeer {
   readonly peerPid: number; readonly channel: 'terminal' | 'mcp' | 'sdk' | 'ai';
 }
 export interface BatchTerminalWitness { readonly processStart: string; readonly terminal: string }
-/** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export interface BatchWitnessAuthority {
+export interface BatchWitnessAuthority {
   /** Service derives this from SO_PEERCRED and the controlling terminal; never from request fields. */
   capture(peer: BatchPeer): Promise<BatchTerminalWitness | null>;
   sessionActive(peer: BatchPeer): Promise<boolean>;
   /** Sealed decision and capability consumption must commit before any existing effect owner is called. */
-  record(peer: BatchPeer, batchDigest: string, operation: TargetBatch['operation'], answer: 'allow' | 'decline'): Promise<void>;
+  record(peer: BatchPeer, batchDigest: string, operation: TargetBatch['operation'], answer: 'allow' | 'decline', batch: TargetBatch): Promise<void>;
 }
 interface Challenge { readonly peer: string; readonly witness: string; readonly digest: string; readonly batch: TargetBatch; readonly issuedAt: number; readonly monotonicExpiresAt: number }
 /** Exact-batch, operation-separated one-use capabilities. Service restart loses them; neither TTL nor a client boolean grants consent. */
@@ -21,6 +24,16 @@ export class TargetBatchConfirmation {
   constructor(private readonly authority: BatchWitnessAuthority, private readonly capacity: number, private readonly now: () => number, private readonly monotonic: () => number = now) {
     if (!Number.isSafeInteger(capacity) || capacity < 1) throw new TargetQueueError('QUEUE_CAPACITY');
     this.ring = new DecisionCapabilityRing('target-batch', 1, capacity);
+  }
+  answered(cards: ReadonlyMap<string, { batch: TargetBatch; guard?: unknown }>, key: string) {
+    return [...cards.values()].some(card => card.guard && card.batch.expiresAt > this.now() && targetQueueKey(card.batch.target) === key);
+  }
+  // Keep unanswered capabilities until expiry. A revision change invalidates consent, never the right to decline the shown parts.
+  invalidate<T extends { batch: TargetBatch; guard?: unknown }>(cards: Map<string, T>, key: string, queue: TargetQueueStore) {
+    for (const [digest, { batch, guard }] of cards) if (guard && targetQueueKey(batch.target) === key
+      && batch.items.some(item => queue.load(item.scopeId, item.commandId)?.revision !== item.revision)) {
+      cards.delete(digest); this.challenges.delete(digest); this.ring.revoke(batch.items[0]!.scopeId, digest);
+    }
   }
   private async witness(peer: BatchPeer): Promise<string> {
     if (peer.channel !== 'terminal' || !Number.isSafeInteger(peer.peerPid) || peer.peerPid < 1 || !await this.authority.sessionActive(peer))
@@ -38,8 +51,25 @@ export class TargetBatchConfirmation {
     this.challenges.set(digest, { peer: encodeCommandProjection('batch-peer:1', peer), witness, digest, batch: frozen, issuedAt: now, monotonicExpiresAt: this.monotonic() + batch.expiresAt - now });
     return this.ring.mint({ scopeId: peer.scopeId, approvalId: digest, principal: peer.principal, peerPid: peer.peerPid, expiresAt: batch.expiresAt }, now);
   }
+  /** Serialize the decision with priority changes. Removal takes the same non-reentrant lock after the no is durable. */
+  async answerCard(peer: BatchPeer, card: { batch: TargetBatch; guard?: () => Promise<void> }, answer: QueueAnswer,
+    target: { lock: ReturnType<typeof targetKeyLock>['lock']; queue: TargetQueueStore; park(): void; drop(): Promise<void> }) {
+    let declined = false;
+    try {
+      await target.lock(targetQueueKey(card.batch.target), async () => {
+        if (answer.answer === 'allow' && card.batch.items.some(item => target.queue.load(item.scopeId, item.commandId)?.revision !== item.revision))
+          throw new TargetQueueError('QUEUE_CONFIRMATION_REQUIRED');
+        card.guard = await this.answer(peer, card.batch, answer.capability, answer.answer, async sealed => {
+          if (sealed) declined = true;
+          else target.park();
+        });
+      }, 'drop');
+    } finally {
+      if (declined) await target.drop();
+    }
+  }
   /** Only the trusted terminal producer supplies the answer after showing the manifest. Public SDK/MCP have no decision producer. */
-  async answer(peer: BatchPeer, batch: TargetBatch, capability: string, answer: 'allow' | 'decline'): Promise<() => Promise<void>> {
+  async answer(peer: BatchPeer, batch: TargetBatch, capability: string, answer: 'allow' | 'decline', onDecline?: (sealed: boolean) => Promise<void>): Promise<() => Promise<void>> {
     const digest = targetBatchDigest(batch), challenge = this.challenges.get(digest);
     const witness = await this.witness(peer);
     if (challenge && (this.now() < challenge.issuedAt || this.monotonic() >= challenge.monotonicExpiresAt)) throw new TargetQueueError('QUEUE_EXPIRED');
@@ -48,7 +78,9 @@ export class TargetBatchConfirmation {
       throw new TargetQueueError('QUEUE_CONFIRMATION_REQUIRED');
     // Revoke before awaiting audit, closing two-answer races. Audit failure loses this capability and never applies an effect.
     this.ring.revoke(peer.scopeId, digest); this.challenges.delete(digest);
-    await this.authority.record(peer, digest, batch.operation, answer);
+    try { await this.authority.record(peer, digest, batch.operation, answer, challenge.batch); }
+    catch (error) { if (answer === 'decline') await onDecline?.(false); throw error; }
+    if (answer === 'decline') await onDecline?.(true);
     if (answer !== 'allow') throw new TargetQueueError('DELIVERY_CONFIRMATION_DECLINED'); // only after its record: a surface may say that this no was kept
     return async () => {
       const currentWitness = await this.witness(peer);

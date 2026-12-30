@@ -28,13 +28,23 @@ export function deliveryNext(status: DeliveryStatus, locale: Locale, context?: M
   }
 }
 export function runResultText(run: RunView | ReturnType<typeof runResult> | DeliveryStatus, locale: Locale, hint: boolean | 'short' = true): string | undefined {
-  const { status, pending } = typeof run === 'string' ? { status: run, pending: false } : 'status' in run ? run : runResult(run);
-  return status && [deliveryWord(status, locale), hint && deliveryNext(pending ? 'awaiting-delivery' : status, locale, hint === 'short' ? hint : undefined)].filter(Boolean).join(' · ');
+  const { status, pending, queued } = typeof run === 'string' ? { status: run, pending: false, queued: false } : 'status' in run ? run : runResult(run);
+  if (queued && status === 'awaiting-delivery') return t('monitor.global.queued', {}, locale);
+  return status && [deliveryWord(status, locale), hint && deliveryNext(pending && !queued ? 'awaiting-delivery' : status, locale, hint === 'short' ? hint : undefined)].filter(Boolean).join(' · ');
 }
 export function runResult(run: RunView) {
   const status = runDeliveryStatus(run);
-  const pending = !!status && status !== 'not-visible' && run.tasks?.some(task => task.phase === 'accepted' && task.resultBrief && taskDeliveryStatus(task.resultBrief) === 'awaiting-delivery');
-  return { status, pending, complete: status === 'none' || status === 'delivered' };
+  const parts = status && status !== 'not-visible' ? run.tasks?.filter(task => task.phase === 'accepted' && task.resultBrief && taskDeliveryStatus(task.resultBrief) === 'awaiting-delivery') ?? [] : [];
+  const pending = parts.length > 0;
+  // Only the latest ticket for this attempt counts. A mixed job still needs its person's decision.
+  const queue = run.targetQueue;
+  const latest = pending && queue && !queue.truncated ? new Map(queue.records.map(row => [row.identity.taskId, row])) : null;
+  const queued = !!latest && parts.every(task => {
+    const ticket = latest.get(task.id);
+    return ticket?.operation === 'delivery' && ticket.identity.attemptId === task.resultBrief?.attemptId
+      && ticket.responsibility === 'service' && ticket.nextAction === 'wait-service';
+  });
+  return { status, pending, queued, complete: status === 'none' || status === 'delivered' };
 }
 export function scopeRunSummary(snapshot: MonitorSnapshot, scopeId: string, locale: Locale): string[] {
   const install = snapshot.installs.find(row => row.id === 'current');

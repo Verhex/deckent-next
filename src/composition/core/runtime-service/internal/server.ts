@@ -132,7 +132,7 @@ async function startUnderCustody(projectRoot: string, observer: ConfiguredRuntim
   const preparedRecovery = await prepareConfiguredCancellationRuntime(projectRoot, observer, options, paced());
   const preparedReconciliation = await prepareConfiguredReconciliationRuntime(projectRoot, { onPage: (command, result) => observer.onReconciliationPage?.(command, result), onError: (command, error) => observer.onReconciliationError?.(command, error), }, options, scopes?.policyScopeIds ?? [], paced());
   const instanceId = randomUUID();
-  const targetQueue = await createTargetQueueHost(projectRoot, instanceId, options); for (const error of await targetQueue.recover()) await reportQueryError(queryFailure(error), async () => getConfigKnownSecrets(config), observer.onQueryFailure);
+  const targetQueue = await createTargetQueueHost(projectRoot, instanceId, options, ports.deliveryRunIds); for (const error of await targetQueue.recover()) await reportQueryError(queryFailure(error), async () => getConfigKnownSecrets(config), observer.onQueryFailure);
   /* The send owner names this instance and the custody it holds: only a later start holding that custody proves its open calls ended. */ const modelHost = { ownerId: runtimeServiceModelOwnerId(guard.custodyId, instanceId), controllers: new ModelInvocationControllers(config.service.maxConcurrentExecutions),
     ...(ports.modelInvocationClock ? { clock: ports.modelInvocationClock } : {}) };
   const turns: ActiveTurns = new Map();
@@ -141,7 +141,7 @@ async function startUnderCustody(projectRoot: string, observer: ConfiguredRuntim
   const chatTurnHost = createRuntimeChatTurnHost(modelHost, turnStop.signal, scratchActivity, ports.fetchTransport, ports.shellSandboxes, config.mcp.maxServers,
     createConfiguredNativeChatRuntime(projectRoot, options),
     ports.planWork ? (...args) => withRunProgressionSession(runSession, () => ports.planWork!(...args)) : undefined,
-    ports.proposalViews, ports.planSameTurn, signRefusalTarget, event => { void Promise.resolve(observer.onSameTurnRefused?.(event)).catch(() => undefined); }, ports.chatOperations);
+    ports.proposalViews, ports.planSameTurn, signRefusalTarget, event => { void Promise.resolve(observer.onSameTurnRefused?.(event)).catch(() => undefined); }, ports.chatOperations, targetQueue.deliverySentence);
   const workspaceFiles = createRuntimeWorkspaceFileHost();
   const preparedModelCancellation = await prepareConfiguredModelCancellationRuntime(projectRoot, modelHost.controllers, { onPage: (command, result) => observer.onModelCancellationPage?.(command, result), onError: (command, error) => observer.onModelCancellationError?.(command, error), }, options, paced());
   const build = readRunningBuild();
@@ -323,7 +323,8 @@ async function startUnderCustody(projectRoot: string, observer: ConfiguredRuntim
   /** One trusted clock for model tariff freshness, quote/send validation and durable invocation times (default: SystemTrustedClock). */ readonly modelInvocationClock?: TrustedClock;
   /** Clock and wait of the idle stop (default: monotonic clock and timer). */ readonly idleClock?: Pick<RuntimeServiceIdleOptions, 'now' | 'wait'>; /** alpha.64 B: the plan a chat turn's `propose_work` runs (absent: not offered). */ readonly planWork?: PlanServiceRun; readonly planSameTurn?: CreateServiceSameTurnPlanning;
   /** alpha.64 B/C: the proposal card and choice views (the CLI host lends them; composition never imports surfaces). */ readonly proposalViews?: () => Promise<AgentProposalViews>;
-  /** Owner 379: the operations of the chat's `deckent` tool (absent: not offered). */ readonly chatOperations?: CreateChatOperations }
+  /** Owner 379: the operations of the chat's `deckent` tool (absent: not offered). */ readonly chatOperations?: CreateChatOperations;
+  readonly deliveryRunIds?: (scopeId: string, prefix: string | null) => Promise<readonly string[]> }
 export async function startConfiguredRuntimeService(projectRoot: string, observer: ConfiguredRuntimeServiceObserver,
   options: ConfigLoadOptions = {}, ports: RuntimeServicePorts = {}) {
   try { return await startService(projectRoot, observer, options, ports); }

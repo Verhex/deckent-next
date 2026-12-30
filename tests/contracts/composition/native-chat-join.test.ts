@@ -32,6 +32,8 @@ import { FIRST_RUN_TOOL_NAMES, ModelInvocationControllers, ModelInvocationPolicy
 import { clearConfigCache, clockText, ErrorRegistry, headlessDiagnostic, redactForRecord, snapshotKnownSecrets, SystemTrustedClock, t } from '#platform/index.js';
 import { openSqliteAgentTurnStore, shippedShellSandboxes, type ShellSandboxFactory } from '#adapters/index.js';
 import * as adapters from '#adapters/index.js';
+import * as engine from '#engine/index.js';
+import * as scoped from '#composition/core/scoped-request/index.js';
 import { runDurableAgentTurn } from '#engine/index.js';
 import { bindSessionScope, streamLineTurn, type TurnDelta } from '#surfaces/core/terminal-kit/index.js';
 import { streamTerminalAgentTurn } from '#surfaces/core/terminal-turn/index.js';
@@ -54,7 +56,7 @@ async function unsupportedPeer() {
   return true;
 }
 async function fixture(askEdits = true, headless?: { executable: string; configDir: string; stateDir: string; protocolFamily: string }, routed: false | 'closed' | 'direct' = false,
-  /** Owner 379: the turn's one tool call and the `deckent` tool's operations. */ chat: { name: string; args: object; operations: CreateChatOperations } | null = null,
+  /** Owner 379: the turn's one tool call and the `deckent` tool's operations. */ chat: { name: string; args: object; operations: CreateChatOperations; capture?: Parameters<typeof createRuntimeChatTurnHost>[13] } | null = null,
   /** The service's shell sandbox providers: none unless a test pins them (`shippedShellSandboxes` is the real host's). */ sandboxes: ShellSandboxFactory = () => []) {
   const owner = readLocalOsIdentity();
   const login = headless ?? await connection().then(c => ({ executable: process.execPath, configDir: c.configDir, stateDir: join(c.root, 'state') }));
@@ -78,7 +80,8 @@ async function fixture(askEdits = true, headless?: { executable: string; configD
   await writeFile(join(f.data, 'bindings.json'), JSON.stringify({ schemaVersion: 3, revision: 'person-ask-edits', bindings: [],
     modes: askEdits ? [{ id: 'person-ask', principal: { issuer: person.issuer, subject: person.subject }, scopes: ['s'], mode: 'standart', askEdits: true }] : [] }), { mode: 0o600 });
   clearConfigCache();
-  const peer = await terminalRuntimePeer(createTerminalRuntimeClient(f.project, f.options));
+  const peer = chat?.capture ? { pid: process.pid, uid: process.getuid!(), gid: process.getgid!(), assurance: 'linux-so-peercred' as const }
+    : await terminalRuntimePeer(createTerminalRuntimeClient(f.project, f.options));
   const state = { limitAfterTool: null as null | 'credits-required' | 'quota', quotaWindow: null as null | { field: string; subtype: string; resetsAtMs: number },
     paidExtraUsage: null as null | { kind: string; status: string; window: string; resetsAtMs: number | null }, builtinPlugins: [] as string[], cliVersion: '2.1.322', servers: [] as Server[], calls: 0, closes: 0, revoked: false, result: '', steps: [] as ((results: readonly string[]) => Promise<readonly [string, object]>)[], results: [] as string[], token: '', prompt: '', tools: [] as string[], channels: [] as (string | undefined)[] };
   const pin = Object.freeze({ scopeId: 's', fixture: true });
@@ -129,7 +132,7 @@ async function fixture(askEdits = true, headless?: { executable: string; configD
       refusal: () => null,
       close: async () => { state.closes++; for (const server of state.servers.splice(0)) { server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); } } }; } };
   const host = createRuntimeChatTurnHost({ ownerId: 'k11-test-service', controllers: new ModelInvocationControllers(2) }, new AbortController().signal,
-    undefined, undefined, sandboxes, undefined, runtime, undefined, undefined, undefined, undefined, undefined, chat?.operations);
+    undefined, undefined, sandboxes, undefined, runtime, undefined, undefined, undefined, undefined, undefined, chat?.operations, chat?.capture);
   const events: AgentTurnStreamEvent[] = [];
   let offer!: (event: Extract<AgentTurnStreamEvent, { kind: 'approval.requested' }>) => void;
   const offered = new Promise<Extract<AgentTurnStreamEvent, { kind: 'approval.requested' }>>(resolve => { offer = resolve; });
@@ -153,6 +156,30 @@ async function fixture(askEdits = true, headless?: { executable: string; configD
   };
   return { f, profile, runtime, execution, state, host, peer, events, run, offered, decide, outcome };
 }
+
+it('binds delivery to a witnessed typed turn and closes it on steering or missing recording', async () => {
+  if (await unsupportedPeer()) return;
+  const deliver = vi.fn(async () => []), capture = vi.fn(async () => deliver);
+  let witnessed = false, recorded = true, steer = false;
+  const witness = vi.spyOn(scoped, 'personWitness').mockImplementation(() => ({ attest: async () => witnessed, grade: async () => witnessed ? 'person' : 'none' }));
+  const h = await fixture(false, undefined, false, { name: 'deckent', args: {}, capture, operations: input => ({
+    ...bindChatOperations()(input), openCard: async (signal, ok) => { if (input.steps?.deliver && ok) await input.steps.deliver(['r'], signal); return undefined; },
+  }) });
+  const loop = vi.spyOn(engine, 'runDurableAgentTurn').mockImplementation(async () => {
+    if (steer) for (const turn of h.host.running.values()) turn.steer.seen.add('change');
+    return { finish: 'stop', answer: 'ready', note: null, rounds: 1, toolCalls: 1, recorded, replayed: false, steer: { joined: [], returned: [] } } as never;
+  });
+  const run = (id: string, typed = true) => h.run(id, [{ role: 'user', content: 'deliver all' }],
+    { personSteps: true, cardWindows: { version: 1, deliveries: true, ...(typed ? { typedDelivery: true } : {}) } });
+  try {
+    await run('unwitnessed'); witnessed = true; await run('pasted', false);
+    expect(capture).not.toHaveBeenCalled();
+    steer = true; await run('steered'); steer = false;
+    recorded = false; await run('unrecorded'); recorded = true;
+    expect(capture).toHaveBeenCalledTimes(2); expect(deliver).not.toHaveBeenCalled();
+    await run('direct'); expect(deliver).toHaveBeenCalledTimes(1);
+  } finally { witness.mockRestore(); loop.mockRestore(); }
+});
 
 it('cancels the waiting chat through the terminal cancellation route without sending it', async () => {
   if (await unsupportedPeer()) return;
