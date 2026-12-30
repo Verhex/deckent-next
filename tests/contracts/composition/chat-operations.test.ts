@@ -385,6 +385,12 @@ describe.skipIf(process.platform !== 'linux')('steps the model asks the person\'
     const f = await dayOne(); await recordJob(f, READY, 'Add the edge tests', 'running'); const before = durable(f);
     const connect = await step(f, 'Claude\'u bağla', 'provider.connect', { connection: 'claude-cli-subscription' });
     expect(steps(connect.events), connect.text).toEqual([{ kind: 'person-step', callId: 'call_1', named: true, step: { operation: 'provider.connect', connection: 'claude-cli-subscription' } }]);
+    const suggestion = { connection: 'new-model' };
+    const add = await step(f, 'yeni modeli ekle', 'provider.connect', suggestion, [{ operation: 'provider.connect', input: suggestion }]);
+    expect(steps(add.events)).toEqual([{ kind: 'person-step', callId: 'call_1', named: true, step: { operation: 'provider.connect', ...suggestion } }]);
+    expect(steps((await step(f, "Luna 6.1'i ekle", 'provider.connect', suggestion)).events)).toMatchObject([{ named: true, step: suggestion }]);
+    expect(steps((await step(f, 'yeni modeli ekle', 'provider.connect', { ...suggestion, address: 'https://example.org' })).events)).toEqual([]);
+    expect(steps((await step(f, 'README dosyasını özetle', 'provider.connect', suggestion)).events)).toEqual([]);
     expect(connect.text).toContain('Not done yet'); expect(connect.card).toBe(false);
     expect(steps((await step(f, 'yerel modelimi bağla localhost:1234', 'provider.connect', { connection: 'local-openai', address: 'http://localhost:1234' })).events)).toMatchObject([{ named: true, step: { address: 'http://localhost:1234' } }]);
     // A path the person did not type is shown on a card first.
@@ -424,6 +430,7 @@ describe.skipIf(process.platform !== 'linux')('steps the model asks the person\'
     expect(headless).toMatchObject({ status: 'error', text: expect.stringContaining('only the interactive deckent terminal') }); expect(steps(headless.events)).toEqual([]);
     expect(offered(f)).toEqual(Object.keys(DECKENT_OPERATIONS));
     const closed = await step(f, 'Claude\'u bağla', 'provider.connect', { connection: 'claude-cli-subscription' });
+    expect((await step(f, 'yeni modeli ekle', 'provider.connect', { connection: 'new-model' })).status).toBe('denied');
     expect(closed.status).toBe('denied'); expect(steps(closed.events)).toEqual([]);
     expect(offered(f)).toEqual([...Object.keys(DECKENT_OPERATIONS), 'model.use', 'jobs.cancel', 'jobs.hold', 'jobs.resume', 'mode.change']);
   }, 90_000);

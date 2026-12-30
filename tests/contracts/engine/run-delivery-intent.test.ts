@@ -131,9 +131,9 @@ async function verifyQueueHold(kind: HoldKind, exit: ExitState) {
     const repeat = { en: /new attempt|Start a new Run|rerun with|new candidate|new patch/iu, tr: /yeni (bir )?deneme|yeni bir iş başlat|yeni (bir )?aday|yeni (bir )?yama/iu } as const;
     const step = exit === 'pending' ? { en: 'Do not rerun', tr: 'Yeniden çalıştırmayın' } : { en: 'deckent run inspect --scope s --id r', tr: 'deckent run inspect --scope s --id r' };
     const conflict = { en: 'Conflict: the target base advanced', tr: 'Çakışma: hedef tabanı ilerledi' } as const, wait = { en: 'Wait for service', tr: 'Servisi bekle' } as const;
-    const reason = exit === null ? { en: 'The delivery base changed. Check the patch on the current base and prepare a new candidate. If the changes conflict, produce a new patch. Deckent does not merge your branch.',
-      tr: 'Teslim tabanı değişti. Yamayı güncel tabanda kontrol edip yeni bir aday hazırlayın. Değişiklikler çakışırsa yeni bir yama üretin. Deckent dalınızı başka bir dalla birleştirmez.' }
-      : { en: 'The delivery base changed. Deckent does not merge your branch.', tr: 'Teslim tabanı değişti. Deckent dalınızı başka bir dalla birleştirmez.' };
+    const reason = exit === null ? { en: 'The delivery base changed. Check the patch on the current base and prepare a new candidate. If the changes conflict, produce a new patch. deckent does not merge your branch.',
+      tr: 'Teslim tabanı değişti. Yamayı güncel tabanda kontrol edip yeni bir aday hazırlayın. Değişiklikler çakışırsa yeni bir yama üretin. deckent dalınızı başka bir dalla birleştirmez.' }
+      : { en: 'The delivery base changed. deckent does not merge your branch.', tr: 'Teslim tabanı değişti. deckent dalınızı başka bir dalla birleştirmez.' };
     for (const locale of ['en', 'tr'] as const) for (const text of [renderQueueStatus(view, locale), renderQueueList(page, 's', 8, locale), await ticketText(view, locale)]) {
       if (serviceOwned) { expect.soft(text).toContain(wait[locale]); expect.soft(text).toContain(reason[locale]); }
       if (exit === null) { expect.soft(text).toMatch(repeat[locale]); continue; }
