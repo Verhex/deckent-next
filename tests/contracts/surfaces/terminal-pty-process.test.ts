@@ -271,12 +271,13 @@ describe.skipIf(process.platform === 'win32')('deckent terminal in a real pseudo
   it.skipIf(process.platform !== 'linux')('offers a saved interruption when the terminal reopens', async () => {
     const f = await governedChat(() => { runtimes[0]!.kill('SIGKILL'); });
     await startRuntime(f.projectRoot, f.env);
+    // The card names its keys once they count; a key pressed before that is refused as too quick.
     const args = ['terminal', 'workline', '--scope', 'scope'];
-    const cut = await inPty(f.projectRoot, f.env, args, [['deckent workline', 'hello\r'], ['Continue where you left off?', 'n'], ['deckent workline', '/exit\r']]);
+    const cut = await inPty(f.projectRoot, f.env, args, [['deckent workline', 'hello\r'], ['y continue', 'n'], ['deckent workline', '/exit\r']]);
     expect(cut.status, cut.output).toBe(0);
     expect(f.requests()).toBe(1);
     await startRuntime(f.projectRoot, f.env);
-    const reopened = await inPty(f.projectRoot, f.env, args, [['Continue where you left off?', 'y'], ['pty-ok', '/exit\r']]);
+    const reopened = await inPty(f.projectRoot, f.env, args, [['y continue', 'y'], ['pty-ok', '/exit\r']]);
     expect(reopened.status, reopened.output).toBe(0);
     expect(f.requests()).toBe(2);
     expect(f.lastRequest()).toContain('received-before-crash');
@@ -289,11 +290,12 @@ describe.skipIf(process.platform === 'win32')('deckent terminal in a real pseudo
       void startRuntime(f.projectRoot, f.env).then(done, reject);
     }));
     const [result] = await Promise.all([inPty(f.projectRoot, f.env, ['terminal', 'workline', '--scope', 'scope'], [
-      ['deckent workline', 'hello\r'], ['Connected to service', 'y'], ['pty-ok', '/exit\r'],
+      ['deckent workline', 'hello\r'], ['y continue', 'y'], ['pty-ok', '/exit\r'],
     ]), replacement]);
     expect(result.timeout, result.output).toBeUndefined();
     expect(result.status).toBe(0);
     expect(result.output).toContain('Continue where you left off?');
+    expect(result.output).toContain('Connected to service');
     expect(f.requests()).toBe(2);
     expect(f.lastRequest()).toContain('received-before-crash');
     expect(JSON.parse(f.lastRequest()).messages.at(-1).content).toMatch(/^\n\n--- deckent session note: active work /u);

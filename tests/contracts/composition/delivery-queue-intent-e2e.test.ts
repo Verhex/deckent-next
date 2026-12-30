@@ -142,6 +142,7 @@ describe.skipIf(process.platform !== 'linux' || !process.env['DECKENT_TEST_DOCKE
 
     // Owner 373: the composed facts a work permit is decided from, read for this real waiting ticket under the owner's own policy: the setting and target from
     // disk at each check, and a readable summary. This Run has an explicit intent, so it carries no permit and its cards below stay.
+    expect(notes).toEqual([]);
     const file = join(f.project, '.deckent/config.json'), text = await readFile(file, 'utf8'), config = JSON.parse(text);
     await withQueueContext(f.project, SCOPE, f.options, undefined, false, async c => {
       const permit = queueWorkPermit(f.project, c, f.options), { ports } = permit as unknown as { ports: WorkPermitPorts }, record = c.queue.load(SCOPE, queued!.commandId)!;
@@ -161,7 +162,8 @@ describe.skipIf(process.platform !== 'linux' || !process.env['DECKENT_TEST_DOCKE
     const head = await git(f.target, 'rev-parse', TARGET);
     expect(await git(f.target, 'show', `${head}:shared.txt`)).toBe('base\nfirst');
     expect(await ticket()).toMatchObject({ state: 'settled', outcome: 'adopted' });
-    expect(notes).toEqual([]);
+    // The edit above rewrites the settings under the running service: a read that meets it is refused and tried again.
+    expect(notes.filter(note => note.code !== 'CONFIG_CONCURRENT_REVISION_HOLD')).toEqual([]);
 
     // Owner 373 (SEC-002): setting a result aside in a job with a work permit also keeps the person's no to delivering it; bringing the result back does not undo that.
     const identity = queued!.identity, aside = (action: string) => cliInPty(f.project, f.env, ['task', action, '--scope', SCOPE, '--run', 'r1', '--task', identity.taskId, '--attempt', identity.attemptId, '--layout-revision', identity.layoutRevision, '--generation', String(identity.generation)], [['', '']]);
