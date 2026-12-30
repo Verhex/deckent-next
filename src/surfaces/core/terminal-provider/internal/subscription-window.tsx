@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { fillTemplate, span, useTerminalHandover } from '#surfaces/core/terminal-render-ink/index.js';
 import { PICKER_INITIAL } from '#surfaces/core/terminal-picker/index.js';
-import { EntryWindow, LinesWindow, PickerWindow, QuestionWindow, type PanelLabels, type PanelLine, type ProviderModelOutcome, type ProviderPanelKind } from '#surfaces/core/terminal-panels/index.js';
+import { EntryWindow, LinesWindow, PickerWindow, QuestionWindow, type ModelOffer, type PanelLabels, type PanelLine, type ProviderModelOutcome, type ProviderPanelKind } from '#surfaces/core/terminal-panels/index.js';
 import type { ProviderDelegateClass, ProviderSubscriptionOutcome, ProviderSubscriptionPort } from './context.js';
 import type { NativeAgentLoginMethod } from '#capabilities/index.js';
 
@@ -21,10 +21,10 @@ const DIR_BODY_ROWS = 4;
  * connect, and the person's delegated-use card: the consent in force ticked (a first connect takes ai, the default consent; workers need it), MCP never
  * grantable; a widening asks once more on an armed card.
  */
-export function SubscriptionWindow({ port, kind, labels, onDone, onBack, existing = false, guarded = false, unsupported }: { readonly port: ProviderSubscriptionPort; readonly kind: ProviderPanelKind;
+export function SubscriptionWindow({ port, offer, kind, labels, onDone, onBack, existing = false, guarded = false, unsupported }: { readonly port: ProviderSubscriptionPort; readonly kind: ProviderPanelKind;
   readonly labels: PanelLabels; readonly onDone: (outcome: ProviderModelOutcome) => void; readonly onBack: () => void;
   /** The person chose to connect the sign-in already in deckent's own directory: no CLI sign-in, as `deckent models connect` does. */
-  readonly existing?: boolean;
+  readonly existing?: boolean; readonly offer?: ModelOffer | undefined;
   /** Opened from the chat, not by a key: the choices that start the sign-in arm first, so a held Enter answers none of them. */
   readonly guarded?: boolean;
   /** Asked after the person's first choice: the refusal when this host cannot run the sign-in (absent: the list already said so). */
@@ -39,7 +39,8 @@ export function SubscriptionWindow({ port, kind, labels, onDone, onBack, existin
     : show(existing ? { kind: 'existing', lines: ready.lines } : { kind: 'dir', owned: ready.owned, lines: ready.lines })); };
   const opened = useRef(prepare);
   useEffect(() => { opened.current(); return () => { live.current = false; }; }, []);
-  const connect = (configDir: string | null, delegate?: readonly ProviderDelegateClass[]) => port.connect(kind.id, configDir, delegate);
+  const connect = (configDir: string | null, delegate?: readonly ProviderDelegateClass[]) =>
+    offer ? port.connect(kind.id, configDir, delegate, offer) : port.connect(kind.id, configDir, delegate);
   const methods = port.methods?.(kind.id) ?? [];
   const chooseMethod = (configDir: string | null) => methods.length > 1 ? show({ kind: 'method', configDir }) : signIn(configDir, methods[0]?.id);
   // Lead 2026-10-31: the card opens with the consent in force ticked (ai after a first connect), so an unchanged Enter keeps it; revoking is an untick.
@@ -68,8 +69,9 @@ export function SubscriptionWindow({ port, kind, labels, onDone, onBack, existin
   if (step.kind === 'ended') return step.retry
     ? <QuestionWindow title={step.title} lines={step.lines} hints={words.retryKeys} position={labels.position} onAnswer={answer => { if (answer) prepare(); else onBack(); }} />
     : <LinesWindow title={step.title} lines={step.lines} hints={labels.provider.resultHints} position={labels.position} onClose={onBack} />;
-  if (step.kind === 'existing') return <QuestionWindow title={fillTemplate(words.existingQuestion, { kind: kind.label })} lines={step.lines} hints={words.existingKeys}
-    position={labels.position} onAnswer={answer => { if (!answer) { onBack(); return; } supported(() => { show({ kind: 'busy' }); void connected(null, []); }); }} />;
+  if (step.kind === 'existing') return <QuestionWindow title={offer?.label ?? fillTemplate(words.existingQuestion, { kind: kind.label })}
+    lines={offer ? [{ label: kind.label, text: offer.question }] : step.lines} hints={offer?.hints ?? words.existingKeys}
+    position={labels.position} onAnswer={answer => { if (!answer) { offer?.dismiss(); onBack(); return; } supported(() => { show({ kind: 'busy' }); void connected(null, []); }); }} />;
   if (step.kind === 'other') return <EntryWindow key="login-dir" title={`${kind.label} · ${words.otherTitle}`} hints={words.otherHint} position={labels.position} problem={step.problem}
     onCancel={prepare} onSubmit={text => { if (!text.trim().startsWith('/')) return words.otherAbsolute; chooseMethod(text.trim()); return null; }} />;
   if (step.kind === 'method') return <PickerWindow confirm={guarded} title={title(`${kind.label} · ${words.methodTitle}`)} body={[{ spans: [span(words.methodHint ?? '')] }]} bodyRows={DIR_BODY_ROWS} wholeBody

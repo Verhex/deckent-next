@@ -218,6 +218,9 @@ export const bindChatOperations = (checkInstallation?: InstallationCheck): Creat
       const found = resolveModelStep(call.input, models.filter(model => access.visibleModel(model.reference)).map(model => ({ reference: model.reference, nativeId: model.nativeId, ready: model.availability.invocable, problem: model.availability.reason?.code ?? null })), steps.words, (await asPerson(() => configuredTerminalModel(projectRoot, options)))?.reference ?? null);
       if ('refused' in found) throw new Unseen(found.refused);
       named = found.named; request = { operation: call.operation, candidates: found.candidates.slice(0, PERSON_STEP_MODELS).map(model => model.reference) };
+    } else if (call.operation === 'provider.connect' && call.input.connection === 'new-model') {
+      if (!named || call.input.address !== undefined) throw new Unseen('error=not-asked; no address or sign-in for a model suggestion');
+      request = { operation: call.operation, connection: call.input.connection };
     } else if (call.operation === 'provider.connect') {
       const { connection, address } = call.input, kind = PROVIDER_CONNECT_LISTED.find(item => item.id === connection);
       if (!kind) throw new Unseen(`error=unknown-connection; ids: ${PROVIDER_CONNECT_LISTED.map(item => item.id).join(', ')}`);
