@@ -290,7 +290,7 @@ describe.skipIf(process.platform === 'win32')('deckent terminal in a real pseudo
       void startRuntime(f.projectRoot, f.env).then(done, reject);
     }));
     const [result] = await Promise.all([inPty(f.projectRoot, f.env, ['terminal', 'workline', '--scope', 'scope'], [
-      ['deckent workline', 'hello\r'], ['Connected to service', 'y'], ['pty-ok', '/exit\r'],
+      ['deckent workline', 'hello\r'], ['y continue', 'y'], ['pty-ok', '/exit\r'],
     ]), replacement]);
     expect(result.timeout, result.output).toBeUndefined();
     expect(result.status).toBe(0);

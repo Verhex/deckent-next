@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { hostname, tmpdir, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -144,13 +144,14 @@ describe.skipIf(process.platform !== 'linux' || !process.env['DECKENT_TEST_DOCKE
     // disk at each check, and a readable summary. This Run has an explicit intent, so it carries no permit and its cards below stay.
     expect(notes).toEqual([]);
     const file = join(f.project, '.deckent/config.json'), text = await readFile(file, 'utf8'), config = JSON.parse(text);
+    const replace = async (next: string) => { await writeFile(`${file}.next`, next, { mode: 0o600 }); await rename(`${file}.next`, file); };
     await withQueueContext(f.project, SCOPE, f.options, undefined, false, async c => {
       const permit = queueWorkPermit(f.project, c, f.options), { ports } = permit as unknown as { ports: WorkPermitPorts }, record = c.queue.load(SCOPE, queued!.commandId)!;
       const off = await ports.conditions(); expect(off.workClasses).toEqual([]); expect([TARGET, 'refs/heads/main'].map(ref => off.targetAllowed(ref))).toEqual([true, false]);
       try {
-        config.execution.adoption.workPermit = { schemaVersion: 1, enabled: true, validityMs: 60_000, coveredClasses: 'small-and-feature' }; await writeFile(file, JSON.stringify(config));
+        config.execution.adoption.workPermit = { schemaVersion: 1, enabled: true, validityMs: 60_000, coveredClasses: 'small-and-feature' }; await replace(JSON.stringify(config));
         expect((await ports.conditions()).workClasses).toEqual(['small', 'feature']);
-      } finally { await writeFile(file, text); }
+      } finally { await replace(text); }
       expect(await ports.summarize(record)).toMatchObject({ changedPaths: ['shared.txt'], changedBytes: 6, summary: { operation: 'deliver', target: { state: 'available', id: TARGET, protected: false }, acceptance: { verdict: 'accepted' }, risk: { workClass: 'small', sizeBucket: 'tiny' },
         tests: { verification: { state: 'available', phase: 'accepted' } }, change: { state: 'available', files: 1 }  } });
       await expect(permit.assert(record, c.principal)).rejects.toMatchObject({ code: 'WORK_PERMIT_HOLD', params: { reason: 'no-permit' } });
