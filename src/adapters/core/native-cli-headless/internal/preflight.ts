@@ -84,7 +84,7 @@ export function headlessAuth(auth: HeadlessEntry['headless']['auth'], output: Re
  * unisolated spawn exist on any path: an unusable realm is refused typed before any spawn, on every check.
  */
 export async function headlessPreflight(entry: HeadlessEntry, definition: NativeCliHeadlessDefinition, now: () => number, isolation: HeadlessIsolation,
-  signal?: AbortSignal, agent?: Readonly<{ flagSetDigest: string; requiredFlags: readonly string[]; worker?: LoginUse | undefined }>, selection?: 'new' | 'path'): Promise<HeadlessPreflight> {
+  signal?: AbortSignal, agent?: Readonly<{ flagSetDigest: string; requiredFlags: readonly string[]; worker?: LoginUse | undefined; refresh?: boolean }>, selection?: 'new' | 'path'): Promise<HeadlessPreflight> {
   const uid = process.getuid?.();
   if (uid === undefined) refuse('HEADLESS_PREFLIGHT_FAILED', { check: 'program-owner-unverified' });
   if (uid !== definition.ownerUid) refuse('HEADLESS_OWNER_MISMATCH');
@@ -118,7 +118,7 @@ export async function headlessPreflight(entry: HeadlessEntry, definition: Native
   const revision = headlessExecutableRevision(entry, program);
   const key = JSON.stringify([revision, definition.stateDir, definition.configDir, definition.minCliVersion, flagSetDigest, seal.path, seal.version, login]);
   const cached = passed.get(key);
-  if (cached) return cached;
+  if (cached && !agent?.refresh) return cached;
   const env = buildHeadlessEnv(headless, runDir, definition.configDir);
   const run = async (args: readonly string[], cwd = runDir, spawnEnv = env, configDir = definition.configDir) => {
     // No emptying here: another process's preflight must never remove an in-flight call's prompt file (only `send` empties, under maxInFlight).

@@ -1,6 +1,6 @@
 import { runAwaitsExitReconciliation as needsExitReconciliation, runProgressionDiagnosticSchema, taskExitEvidenceDeadline as taskExitDeadline, type RunProgressionDiagnostic } from '#domain/index.js';
 import type { RunObservation, RunView, TaskWorkerModel } from '#engine/index.js';
-import { ErrorRegistry, isCodedError, isHeadlessVersionGap, shellWord, t, terminalSafeText, type Locale } from '#platform/index.js';
+import { ErrorRegistry, headlessDiagnosticIdentifier, isCodedError, isHeadlessVersionGap, shellWord, t, terminalSafeText, type Locale } from '#platform/index.js';
 /** Private presentation projection; the public RunView and its serialized form are unchanged. */
 export type ObservedRun = RunView & { readonly observation?: RunObservation; readonly progression?: RunProgressionDiagnostic | undefined;
   /** The tasks' worker model views, whose `endCause` says why a worker itself ended. */ readonly models?: readonly TaskWorkerModel[] };
@@ -68,7 +68,8 @@ export function workerCheckGuidance(run: RunView, shown: string, locale: Locale)
     return { code, resume: t('run.exitEvidence.resume', { scope: run.scopeId, run: shown }, locale) };
   }
   const expired = code === 'NATIVE_WORKER_RESERVATION_EXPIRED';
-  if (!code || (!expired && !isHeadlessVersionGap(code) && code !== 'NATIVE_AGENT_CAPABILITY_UNSEALED' && code !== 'NATIVE_WORKER_PREPARATION_BUSY' && code !== 'NATIVE_WORKER_VERIFICATION_WAIT')) return undefined;
+  const stale = code === headlessDiagnosticIdentifier('HEADLESS_PREFLIGHT_FAILED', { check: 'agent-observation-identity-unverified' });
+  if (!code || (!expired && !stale && !isHeadlessVersionGap(code) && code !== 'NATIVE_AGENT_CAPABILITY_UNSEALED' && code !== 'NATIVE_WORKER_PREPARATION_BUSY' && code !== 'NATIVE_WORKER_VERIFICATION_WAIT')) return undefined;
   const args = { scope: run.scopeId, run: shown };
   return { code, resume: !run.cancellationRequested && run.pool?.activeDispatch === false
     ? expired ? t('run.control.reservationResume', args, locale) : t('run.control.workerCheckResume', args, locale)

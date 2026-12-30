@@ -1,10 +1,12 @@
+import { spawnSync } from 'node:child_process';
+import { bubblewrapObservation } from '#adapters/core/host-shell/index.js';
 import { withRecordedToolError, errorCallArgs } from '../../fixtures/native-headless/recorded-error.js';
 import { mkdir, readFile, readdir, rename, stat, symlink, writeFile } from 'node:fs/promises';
 import * as files from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { parseModelBindingDefinition, modelInvocationProfileSchema, readHeadlessRejection, type AgentTurnEvent, type ModelInvocationDelta, type ModelInvocationDeltaSink, type NativeCallObservation } from '#domain/index.js';
-import { createNativeAgentDriver, preflightNativeAgent, readNativeAgentObservation, headlessFlagSetDigest, nativeCliHeadlessDefinitionSchema } from '#adapters/core/native-cli-headless/index.js';
+import { createNativeAgentDriver, preflightNativeAgent, readNativeAgentObservation, headlessFlagSetDigest, headlessLoginLockPath, nativeCliHeadlessDefinitionSchema } from '#adapters/core/native-cli-headless/index.js';
 import { inspectNativeCliWorker } from '#adapters/core/native-cli-worker/index.js';
 import { nativeCliAgent } from '#adapters/core/native-cli-registry/index.js';
 import { createNativeToolBridge } from '#adapters/core/native-tool-bridge/index.js';
@@ -76,6 +78,7 @@ it('keeps no-model preflight observations incomplete, never upgrades text seals,
   const f = await fixture(families[0]!);
   expect(await readNativeAgentObservation(f.profile)).toBeNull();
   const before = headlessFlagSetDigest(f.entry), sealed = await preflightNativeAgent(f.profile, Date.now, testIsolation);
+  await writeFile(join(f.c.configDir, 'other-session'), '');
   const observed = await readNativeAgentObservation(f.profile);
   expect(observed).toMatchObject({ cli: true, login: true, environment: true, execution: sealed.execution });
   expect(observed?.toolSurface).toBeNull(); expect(observed?.plugins).toBeNull();
@@ -86,6 +89,91 @@ it('keeps no-model preflight observations incomplete, never upgrades text seals,
   expect(f.propose).not.toHaveBeenCalled();
   expect(await readNativeAgentObservation(f.profile, () => Date.now() + f.entry.agent.observationMaxAgeMs! + 1)).toBeNull();
   await writeFile(String(f.profile.adapter.definition['executable']), '\n', { flag: 'a' });
+  expect(await readNativeAgentObservation(f.profile)).toBeNull();
+});
+
+// Exercise the real preflight and file checks even on hosts without the bundled sandbox. Only the fixture CLI runs.
+async function observationFixture() {
+  const f = await fixture(families[1]!), info = await files.lstat(process.execPath, { bigint: true });
+  const runner = vi.spyOn(processRunner, 'runNodeProcess').mockImplementation(async input => {
+    const args = input.args.slice(input.args.lastIndexOf(f.program) + 1);
+    const result = spawnSync(f.program, args, { env: {}, cwd: f.c.root, timeout: 3000 });
+    return { schemaVersion: 1, requestId: input.requestId, started: true, reason: 'exit', exitCode: result.status, signal: null,
+      stdoutBase64: result.stdout.toString('base64'), stderrBase64: result.stderr.toString('base64'), stdoutTruncated: false, stderrTruncated: false, durationMs: 1 };
+  });
+  close.push(async () => runner.mockRestore());
+  return { f, runner, check: () => preflightNativeAgent(f.profile, Date.now, async () => ({ ...bubblewrapObservation('available'), status: 'available',
+    launcher: { source: 'system', path: process.execPath, version: '0.13.0', sha256: null, overlay: false,
+      identity: `${info.dev}:${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}` } })) };
+}
+async function duringPublication(check: () => Promise<unknown>, path: string) {
+  const write = files.writeFile;
+  const during = vi.spyOn(files, 'writeFile').mockImplementation(async (...args) => {
+    await write(...args);
+    if (String(args[0]).includes('/agent-') && String(args[0]).endsWith('.tmp')) await write(path, 'changed');
+  });
+  try { await check(); } finally { during.mockRestore(); }
+}
+it.skipIf(process.platform !== 'linux')('keeps a shared login observation through unrelated writes during publication and before a worker read', async () => {
+  const { f, check } = await observationFixture(), dir = f.c.configDir;
+  await duringPublication(check, join(dir, 'other-session'));
+  await stat(join(dir, 'other-session'));
+  expect.soft(await readNativeAgentObservation(f.profile)).toMatchObject({ cli: true, login: true });
+  await check();
+  await writeFile(join(dir, 'another-session'), '');
+  expect(await readNativeAgentObservation(f.profile)).toMatchObject({ cli: true, login: true });
+});
+
+it.skipIf(process.platform !== 'linux')('invalidates the observation on login metadata, directory, symlink and Deckent login changes', async () => {
+  const { f, runner, check } = await observationFixture(), dir = f.c.configDir, old = dir + '-old';
+  const marker = headlessLoginLockPath(dir, join(f.c.root, 'state')).replace(/\.lock$/u, '.login');
+  await check();
+  const read = () => readNativeAgentObservation(f.profile);
+  const inspect = files.lstat;
+  const changedOwner = vi.spyOn(files, 'lstat').mockImplementation(async (path, options) => {
+    const info = await inspect(path, options);
+    if (path === dir) Object.assign(info, { uid: BigInt(process.getuid!() + 1) });
+    return info;
+  });
+  try { expect(await read()).toBeNull(); } finally { changedOwner.mockRestore(); }
+  await files.chmod(dir, 0o750);
+  expect(await read()).toBeNull();
+  await files.chmod(dir, 0o700);
+  await rename(dir, old);
+  await mkdir(dir, { mode: 0o700 });
+  expect(await read()).toBeNull();
+  await rename(dir, dir + '-new');
+  await symlink(old, dir);
+  expect(await read()).toBeNull();
+  await files.unlink(dir);
+  await rename(old, dir);
+  expect(await read()).toMatchObject({ cli: true });
+  await writeFile(marker, 'sign-in');
+  expect(await read()).toBeNull();
+  await files.unlink(marker);
+  const login = join(dir, 'auth.json');
+  await writeFile(login, 'first', { mode: 0o600 });
+  expect(await read()).toBeNull();
+  await check();
+  expect(await read()).toMatchObject({ cli: true });
+  await files.chmod(login, 0o400);
+  expect(await read()).toBeNull();
+  await files.chmod(login, 0o600);
+  await check();
+  await writeFile(login, 'renewed');
+  expect(await read()).toBeNull();
+  runner.mockClear();
+  await check();
+  expect(runner.mock.calls.some(([input]) => input.args.at(-1) === 'status')).toBe(true);
+  expect(await read()).toMatchObject({ cli: true });
+  await writeFile(f.program, '\n', { flag: 'a' });
+  expect(await read()).toBeNull();
+});
+
+it.skipIf(process.platform !== 'linux')('reports a login change that prevents publishing the first observation', async () => {
+  const { f, check } = await observationFixture();
+  await expect(duringPublication(check, join(f.c.configDir, 'auth.json'))).rejects.toMatchObject({
+    code: 'HEADLESS_PREFLIGHT_FAILED', params: { check: 'agent-observation-identity-unverified' } });
   expect(await readNativeAgentObservation(f.profile)).toBeNull();
 });
 
@@ -114,7 +202,7 @@ it('does not mark the guarded surface ready when native run-file removal fails',
 
 it('keeps a newer observation and skips a readiness write prepared for a changed program', async () => {
   if (!await nativeAgentRealmAvailable(expect.getState().testPath ?? 'unknown', expect.getState().currentTestName ?? 'unknown')) return;
-  for (const change of ['newer observation', 'program identity'] as const) {
+  for (const change of ['newer observation', 'program identity', 'unreadable login'] as const) {
     const f = await fixture(families[1]!), h = await f.start();
     const stateDir = join(f.c.root, 'state');
     const names = (await readdir(stateDir)).filter(name => name.startsWith('agent-'));
@@ -129,6 +217,7 @@ it('keeps a newer observation and skips a readiness write prepared for a changed
       if (typeof args[0] !== 'string' || !/\/agent-run-[^/]+$/u.test(args[0])) return;
       duringDisposal();
       if (change === 'newer observation') await writeFile(path, expected, { mode: 0o600 });
+      else if (change === 'unreadable login') await symlink('missing', join(f.c.configDir, 'auth.json'));
       else await writeFile(f.program, '\n', { flag: 'a' });
     });
     try {

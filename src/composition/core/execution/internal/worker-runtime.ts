@@ -42,13 +42,16 @@ export function createConfiguredNativeCliWorkerRuntime(root: string, options: Co
         profileDigest: query.binding.profileDigest, flagSetDigest: nativeAgentFlagSetDigest(entry) }))?.execution;
       return execution ? evidence(query.use).read(query.scopeId, query.binding, execution) : null;
     },
-    async prepare(profile, signal) {
+    async prepare(profile, signal, resourceKey) {
       const entry = nativeCliAgent(profile.protocol.family); if (!entry) return 'NATIVE_AGENT_CAPABILITY_UNSEALED';
       const definition = nativeCliHeadlessDefinitionSchema.parse(profile.adapter.definition);
+      const digest = modelInvocationProfileDigest(profile), { configDir, stateDir } = definition;
+      // A standalone check has no ledger reservation. Count its slot separately from any reserved work.
+      const worker = { configDir, stateDir, family: profile.protocol.family, resourceKey: resourceKey ?? digest, ledger: '' };
       const result = await prepareNativeWorkerObservation({ read: diagnose => readNativeAgentObservation(profile, Date.now, false, diagnose),
         claim: () => nativeWorkerEvidenceFile(definition.stateDir, definition.ownerUid, entry.headless.limits.preflightOutputBytes,
-          modelInvocationProfileDigest(profile), 'worker-preflight').claim({ waitMs: entry.headless.limits.preflightTimeoutMs, pollMs: nativeWorkerPolicy.pollMs, signal }),
-        preflight: () => preflightNativeAgent(profile, Date.now, isolation, signal) });
+          digest, 'worker-preflight').claim({ waitMs: entry.headless.limits.preflightTimeoutMs, pollMs: nativeWorkerPolicy.pollMs, signal }),
+        preflight: () => preflightNativeAgent(profile, Date.now, isolation, signal, worker) });
       if (signal?.aborted) throw ErrorRegistry.createError('DISPATCH_FENCED');
       return result;
     },

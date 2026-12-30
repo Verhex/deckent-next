@@ -92,7 +92,7 @@ describe('subscription prerequisite query', () => {
     expect(readHeadlessDiagnosticIdentifier(reason, 'tr')).toBe("Abonelik CLI'ı bağlanan yolda yok.");
     const withoutDiagnostic = await inspectSubscriptionReadiness(query('worker'), { read: async () => null });
     await expect(nativeWorkerReadiness({} as never, undefined, executable, { readiness: async () => withoutDiagnostic, f08 }))
-      .resolves.toEqual({ state: 'waiting', reason: 'NATIVE_AGENT_CLI_UNAVAILABLE' });
+      .resolves.toEqual({ state: 'waiting', reason: 'NATIVE_AGENT_CAPABILITY_UNSEALED' });
     expect(executable).not.toHaveBeenCalled();
     expect(f08).not.toHaveBeenCalled();
     expect(await inspectSubscriptionReadiness(query('chat'), reader))

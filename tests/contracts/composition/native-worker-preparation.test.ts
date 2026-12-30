@@ -4,6 +4,8 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import * as loginRegistry from '#adapters/core/native-cli-registry/index.js';
+import { withHeadlessLoginLock } from '#adapters/core/native-cli-headless/index.js';
 import * as adapters from '#adapters/index.js';
 import { modelInvocationProfileSchema } from '#domain/index.js';
 import { modelInvocationProfileDigest } from '#engine/index.js';
@@ -33,19 +35,19 @@ it('keeps the current release refusal after a successful reread, and reports the
   expect(await prepareNativeWorkerObservation({ read, preflight, claim: async () => null })).toBeNull();
   expect(preflight).not.toHaveBeenCalled();
 });
-async function fixture() {
+async function fixture(shared = false) {
   const root = await mkdtemp(join(tmpdir(), 'k26-preparation-')); roots.push(root);
-  const global = join(root, 'global'), configDir = join(global, 'headless', 'logins', 'fixture'), stateDir = join(global, 'headless', 'connections', 'fixture'), bin = join(root, 'bin');
+  const global = join(root, 'global'), configDir = join(global, 'headless', shared ? 'connections' : 'logins', 'login-fixture'), stateDir = join(global, 'headless', 'connections', 'fixture'), bin = join(root, 'bin');
   for (const path of [configDir, stateDir, bin]) await mkdir(path, { recursive: true, mode: 0o700 });
   const registry = (await import('../../../assets/native-coding/commands.json', { with: { type: 'json' } })).default;
-  const family = registry.adapters.claude.capabilities.eventStream!;
+  const family = shared ? registry.adapters.codex.headless.protocolFamily : registry.adapters.claude.capabilities.eventStream!;
   const executable = await writeFakeAgentCli(bin, family, { answer: 'must-not-run-a-model' });
   const f = await brainProviderFixture({ headless: { executable, configDir, stateDir, protocolFamily: family } });
   const profile = modelInvocationProfileSchema.parse(f.config.provider_invocation_profiles.profiles[0]);
   const runtime = createConfiguredNativeCliWorkerRuntime(f.project, { env: { ...f.options.env, DECKENT_GLOBAL_HOME: global } })!;
   const query = { surface: 'worker' as const, scopeId: profile.scopeId, reference: profile.reference,
     profileDigest: modelInvocationProfileDigest(profile), flagSetDigest: adapters.nativeAgentFlagSetDigest(adapters.nativeCliAgent(family)!) };
-  return { f, profile, runtime, query, record: join(stateDir, `agent-${query.profileDigest}.json`), stateDir };
+  return { f, profile, runtime, query, configDir, record: join(stateDir, `agent-${query.profileDigest}.json`), stateDir };
 }
 
 it('K26: the execution owner prepares cold and expired observations while readiness stays read-only', async () => {
@@ -64,6 +66,44 @@ it('K26: the execution owner prepares cold and expired observations while readin
     expect(await h.runtime.readiness.read(h.query)).toMatchObject({ cli: true, execution: { profileDigest: h.query.profileDigest } });
     expect(JSON.parse(await readFile(h.record, 'utf8')).checkedAtMs).toBeGreaterThan(record.checkedAtMs);
     expect(h.f.posts).toBe(0);
+  } finally { await h.f.close(); }
+});
+
+it('refreshes aged and renewed worker observations alongside a worker, but never during sign-in', async () => {
+  if (!await nativeAgentRealmAvailable(expect.getState().testPath!, expect.getState().currentTestName!)) return;
+  const h = await fixture(true);
+  try {
+    const { configDir, stateDir } = h, family = h.profile.protocol.family, entry = loginRegistry.nativeCliAgent(family)!;
+    const isolation = entry.headless.isolation, auth = join(configDir, 'auth.json');
+    vi.spyOn(loginRegistry, 'nativeCliAgent').mockReturnValue({ ...entry, headless: { ...entry.headless,
+      isolation: { ...isolation, refreshLock: { ...isolation.refreshLock, waitMs: 500 } } } });
+    await writeFile(auth, '{}', { mode: 0o600 });
+    const prepare = () => h.runtime.prepare!(h.profile);
+    expect(await prepare()).toBeNull();
+    const use = { configDir, stateDir, resourceKey: 'fixture', family, ledger: h.f.path };
+    const release = await adapters.reserveWorkerLogin(entry, use, new AbortController().signal);
+    expect(release).toBeTruthy();
+    try {
+      const record = JSON.parse(await readFile(h.record, 'utf8'));
+      record.checkedAtMs -= entry.agent.observationMaxAgeMs! + 1;
+      await writeFile(h.record, JSON.stringify(record));
+      expect(await adapters.readNativeAgentObservation(h.profile)).toBeNull();
+      expect.soft(await prepare()).toBeNull();
+      expect.soft(await adapters.readNativeAgentObservation(h.profile)).toMatchObject({ login: true });
+      await writeFile(auth, '{"renewed":true}');
+      expect(await adapters.readNativeAgentObservation(h.profile)).toBeNull();
+      expect.soft(await prepare()).toBeNull();
+      expect.soft(await adapters.readNativeAgentObservation(h.profile)).toMatchObject({ login: true });
+    } finally { await release!(); }
+    await withHeadlessLoginLock(entry, configDir, stateDir, Date.now, async () => {
+      await writeFile(auth, '{}');
+      expect(await prepare()).toBe('HEADLESS_LOGIN_BUSY__HOLDER_GUARD');
+      expect(await adapters.readNativeAgentObservation(h.profile)).toBeNull();
+    }, undefined, undefined, true);
+    expect(await prepare()).toBeNull();
+    loginRegistry.stopLogin(loginRegistry.loginGuardPath(configDir, stateDir));
+    await writeFile(auth, '{"renewed":true}');
+    expect(await prepare()).toBe('HEADLESS_LOGIN_REQUIRED__REASON_WORKER_STOPPED');
   } finally { await h.f.close(); }
 });
 

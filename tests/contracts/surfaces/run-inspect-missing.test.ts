@@ -52,6 +52,7 @@ it('still prints an existing Run with exit 0; a dependency-failed Run names the 
   expect(heldTr).toContain('deckent işçinin bittiğini kanıtladığında yeri boşaltır'); expect(heldEn).not.toMatch(/Inspect again|service diagnosis/u);
   for (const locale of ['en', 'tr'] as const) for (const [failureCode, enText, trText] of [
     ['HEADLESS_PREFLIGHT_FAILED__CHECK_VERSION__REASON_TOO_OLD__2.1.354__2.1.321', 'Update the CLI and try again', 'CLI’ı güncelle'],
+    ['HEADLESS_PREFLIGHT_FAILED__CHECK_AGENT_OBSERVATION_IDENTITY_UNVERIFIED', 'The recorded agent observation could not be verified against the current login metadata.', 'Kayıtlı ajan gözlemi mevcut oturum üstverisiyle doğrulanamadı.'],
     ['NATIVE_WORKER_PREPARATION_BUSY', 'Another worker held the preparation lock', 'hazırlık kilidi başka bir işçideydi'],
     ['NATIVE_AGENT_CAPABILITY_UNSEALED', 'Current verification for agent execution', 'ajan yürütmesinin güncel doğrulaması'],
     ['NATIVE_WORKER_RESERVATION_EXPIRED', 'reservation expired before dispatch', 'gönderilmeden önce rezervasyon süresi doldu'],

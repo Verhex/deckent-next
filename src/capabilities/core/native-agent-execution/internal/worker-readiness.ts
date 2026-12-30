@@ -21,7 +21,8 @@ export async function nativeWorkerReadiness(binding: NativeCliWorkerBinding, fla
     if (readiness.state !== 'ready') {
       const diagnostic = readiness.diagnostic;
       const reason = diagnostic ? headlessDiagnosticIdentifier(diagnostic.code, diagnostic.params ?? {}) : undefined;
-      return { state: 'waiting' as const, reason: reason ?? readiness.reason };
+      const missing = readiness.state === 'unknown' && readiness.reason === 'NATIVE_AGENT_CLI_UNAVAILABLE';
+      return { state: 'waiting' as const, reason: reason ?? (missing ? 'NATIVE_AGENT_CAPABILITY_UNSEALED' : readiness.reason) };
     }
     const { execution } = readiness;
     let diagnostic: HeadlessDiagnosticIdentifier | undefined;
