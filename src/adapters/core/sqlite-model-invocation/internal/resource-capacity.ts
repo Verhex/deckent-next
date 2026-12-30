@@ -1,6 +1,7 @@
 import { loginWaiting, waitForLogin } from './login-wait.js';
 import type { DatabaseSync } from 'node:sqlite';
-import { loginOccupancy, loginTaskWaits, workerBinding, workerLogin, nativeCliLoginCapacity } from '#adapters/core/native-cli-registry/index.js';
+import { headlessDiagnostic } from '#platform/index.js';
+import { loginGuardPath, loginOccupancy, loginTaskWaits, workerBinding, workerLogin, nativeCliLoginCapacity } from '#adapters/core/native-cli-registry/index.js';
 import type { ModelInvocationProfile, RunSnapshot } from '#domain/index.js';
 import { bindCapacityResource, findCapacityResource, readCapacityOccupancy, readRunResourceCapacity as readLedgerRunResourceCapacity } from '#adapters/core/sqlite-ledger/index.js';
 import { hasCapacityRoom, ModelInvocationStoreError, verifyModelInvocationReceipt } from '#engine/index.js';
@@ -35,27 +36,39 @@ export function ensureLoginCapacityResource(db: DatabaseSync, profile: LoginProf
 }
 /** Read-only: whether that rule would bind the login's resource now (a preview never writes it). */
 export const loginCapacityFirstUse = (profile: LoginProfile): boolean => nativeCliLoginCapacity(profile)?.firstUseSlots() != null;
+function usableLogin(use: Parameters<typeof workerLogin>[0]) {
+  const policy = workerLogin(use, 'invocation');
+  if (policy?.state === 'stopped') throw headlessDiagnostic('HEADLESS_LOGIN_REQUIRED', { reason: 'worker-stopped' });
+  if (!policy || policy.state !== 'ready') throw headlessDiagnostic('HEADLESS_LOGIN_BUSY', { holder: 'ledger-conflict' });
+  return policy;
+}
+function room(resource: NonNullable<ReturnType<typeof findCapacityResource>>, shared: boolean, occupancy: ReturnType<typeof readCapacityResourceOccupancy>) {
+  return shared ? occupancy.execution === 0 : hasCapacityRoom(resource.capacity, occupancy);
+}
 export async function waitForResource(db: DatabaseSync, profile: ModelInvocationProfile, request: string, signal?: AbortSignal, notify?: Parameters<typeof waitForLogin>[5]) {
   const login = nativeCliLoginCapacity(profile);
   if (!login) return;
+  signal?.throwIfAborted();
   const resource = findCapacityResource(db, login.binding);
-  if (!resource) return;
-  const policy = workerLogin({ ...login.definition, family: profile.protocol.family, resourceKey: resource.resourceKey, ledger: db.location()! });
-  if (policy?.state !== 'ready') return;
-  return waitForLogin(db, policy.path, request, () => {
-    const local = readCapacityResourceOccupancy(db, resource.resourceKey);
-    const remote = loginOccupancy(policy.path, resource.resourceKey);
+  if (!resource && !login.firstUseSlots()) reconnect();
+  const use = { ...login.definition, family: profile.protocol.family, resourceKey: resource?.resourceKey ?? '', ledger: db.location()! };
+  const { path } = usableLogin(use);
+  return waitForLogin(db, path, request, () => {
+    const policy = usableLogin(use);
+    const current = resource ?? findCapacityResource(db, login.binding);
+    const local = current ? readCapacityResourceOccupancy(db, current.resourceKey) : { execution: 0, inFlight: 0 };
+    const remote = loginOccupancy(path, current?.resourceKey);
+    // Without a kernel lock table (macOS, some containers) this ledger's own calls still queue; the file locks taken at admission decide the rest.
     const extra = remote.execution + Number(remote.exclusive || remote.pending);
-    return { execution: local.execution + extra, inFlight: local.inFlight + extra };
+    return { execution: local.execution + extra, inFlight: local.inFlight + extra, available: !extra && (!current || room(current, policy.shared, local)) };
   }, signal, notify);
 }
 export function assertInvocationResourceCapacity(db: DatabaseSync, profile: ModelInvocationProfile) {
   const resource = ensureLoginCapacityResource(db, profile);
   if (!resource) return;
-  const login = nativeCliLoginCapacity(profile);
-  const policy = login && workerLogin({ ...login.definition, family: profile.protocol.family, resourceKey: resource.resourceKey, ledger: db.location()! });
-  const occupancy = readCapacityResourceOccupancy(db, resource.resourceKey);
-  if (policy?.state === 'ready' ? occupancy.execution !== 0 : !hasCapacityRoom(resource.capacity, occupancy)) throw new ModelInvocationStoreError('MODEL_INVOCATION_CAPACITY_EXHAUSTED');
+  const login = nativeCliLoginCapacity(profile)!;
+  const policy = usableLogin({ ...login.definition, family: profile.protocol.family, resourceKey: resource.resourceKey, ledger: db.location()! });
+  if (!room(resource, policy.shared, readCapacityResourceOccupancy(db, resource.resourceKey))) throw new ModelInvocationStoreError('MODEL_INVOCATION_CAPACITY_EXHAUSTED');
 }
 export const resourceTaskWaits = (run: RunSnapshot) => loginTaskWaits(run.execution.tasks);
 export const readRunResourceCapacity = (db: DatabaseSync, run: RunSnapshot) => {
@@ -68,7 +81,10 @@ export const readRunResourceCapacity = (db: DatabaseSync, run: RunSnapshot) => {
     const binding = workers.get(key);
     if (!binding) return undefined;
     const policy = workerLogin({ ...binding.definition, resourceKey: key, family: binding.protocolFamily, ledger: db.location()! });
-    if (!policy) return undefined;
+    if (!policy) {
+      const path = loginGuardPath(binding.definition.configDir, binding.definition.stateDir);
+      return loginWaiting(path) ? held : undefined;
+    }
     if (modelHeld || policy.state !== 'ready') return 0;
     const remote = loginOccupancy(policy.path, key);
     const free = remote.exclusive ? 0 : Math.max(0, policy.limit - remote.execution);

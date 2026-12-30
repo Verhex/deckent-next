@@ -73,15 +73,18 @@ export function reopenLogin(path: string) {
   loginTransition(path, 'reopened');
 }
 /** The first ledger is an observation only. Shared kernel slots span project resource UUIDs. */
-export function workerLogin(use: LoginUse, bind = false) {
+export function workerLogin(use: LoginUse, bind: boolean | 'invocation' = false) {
   const entry = nativeCliAgent(use.family), limit = entry && nativeWorkerPolicy.limits[entry.id];
-  if (!limit || !entry || limit <= entry.headless.connect.maxInFlight) return null;
+  if (!limit || !entry) return null;
+  // Serial workers need no shared slots. Model calls still coordinate through the same private queue.
+  const shared = limit > entry.headless.connect.maxInFlight;
+  if (!shared && bind !== 'invocation') return null;
   const path = loginGuardPath(use.configDir, use.stateDir), root = dirname(path);
   try {
     if (bind) mkdirSync(root, { recursive: true, mode: 0o700 });
     const info = lstatSync(root);
     if (!info.isDirectory() || info.uid !== process.getuid?.() || (info.mode & 0o077)) throw new Error();
-    if (bind) {
+    if (bind === true) {
       const stamp = digest(JSON.stringify([use.ledger, use.resourceKey, entry.id]));
       if (!publish(path + '.owner', stamp) && marker(path + '.owner') !== stamp
         && publish(path + '.seen-' + stamp, '1')) loginTransition(path, 'ledger-changed');
@@ -89,6 +92,6 @@ export function workerLogin(use: LoginUse, bind = false) {
     const stopped = marker(path + '.stopped') !== null;
     const external = relative(realpathSync(dirname(root)), realpathSync(use.configDir)).split(sep)[0] === '..';
     const unobservable = lockTable() === null;
-    return { path, external, unobservable, limit: stopped ? 0 : external || unobservable ? entry.headless.connect.maxInFlight : limit, state: stopped ? 'stopped' as const : 'ready' as const };
+    return { path, shared, external, unobservable, limit: stopped ? 0 : external || unobservable ? entry.headless.connect.maxInFlight : limit, state: stopped ? 'stopped' as const : 'ready' as const };
   } catch { return { path, limit: 0, state: 'conflict' as const }; }
 }

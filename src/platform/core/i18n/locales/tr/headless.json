@@ -1,7 +1,7 @@
 {
   "headless.agent.resource.modelWait": "Girişin boşalması bekleniyor. Çalışan veya ayrılmış yer sayısı {execution}, değerlendirme bekleyen iş sayısı {evaluating}. En çok {remainingSeconds} saniye kaldı. Yer açılmasını bekleyin veya isteği iptal edin.",
   "error.headless.loginBusy.ledgerConflict": "Özel giriş koordinasyon dizini veya kayıtları doğrulanamadı. Kurulum durum kökündeki sahipliği ve izinleri denetleyin.",
-  "error.headless.loginBusy.slots": "Paylaşılan giriş yerleri dolu. Projelerdeki etkin işleri deckent workers ile kontrol edin ve yer açılmasını bekleyin.",
+  "error.headless.loginBusy.slots": "Paylaşılan giriş yerleri dolu. Başka bir deckent işi bu girişi kullanıyor. Birazdan yeniden deneyin.",
   "error.headless.loginBusy.metadata": "Giriş kaydı süresinde bırakılamadı. Sonraki kilit alımında sahipsiz kayıtlar otomatik denetlenir.",
   "error.headless.loginRequired.workerStopped": "Codex girişi yenilenmeli. Yeni işçiler durduruldu. Yeniden giriş yapın. deckent models login --connection codex",
   "error.headless.lockLegacyUnverified": "Önceki denetim oturum açma kilidini alamadı. Kesin neden doğrulanamadı.",

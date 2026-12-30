@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { isRunIntentResult } from '#engine/index.js';
 import { brainPlanCommandSchema } from '#domain/index.js';
+import { isModelCapacityRefusal } from '#surfaces/core/recovery-text/index.js';
 import { brainProposalLines, reusableCommandText } from '#surfaces/core/run-planning/index.js';
 import { PACKAGE_NAME, emit, getConfigKnownSecrets, loadConfig, resolveLocale, ErrorRegistry, clockText, DeckentError, isUnconfirmedAdmission, admissionRecovery, isCodedError, t, type Locale } from '#platform/index.js';
 import type { BrainPlanProgress } from '#domain/index.js';
@@ -42,7 +43,7 @@ export async function doCommand(argv: readonly string[], context: RunCommandCont
       stderr.write(`${admissionRecovery(shown, locale, !json && error.code !== 'RUN_PROPOSAL_OUTCOME_UNKNOWN')}${hidden}\n`);
     }
     // No free place: the jobs that hold one, each read under this person's own inspection rights. The barrel reaches the terminal UI, so only a refusal loads it.
-    if (isCodedError(error, 'MODEL_INVOCATION_CAPACITY_EXHAUSTED') && context.inspectRun && context.inspectSurfaceRunIds) {
+    if (isModelCapacityRefusal(error) && context.inspectRun && context.inspectSurfaceRunIds) {
       const { capacityHolderLines } = await import('#surfaces/core/terminal-ledger/index.js');
       const lines = await capacityHolderLines({ listRunIds: select => context.inspectSurfaceRunIds!(root, scopeId, options, undefined, select),
         inspectRun: async runId => (await context.inspectRun!(root, { schemaVersion: 1, scopeId, runId }, options)).run }, locale);

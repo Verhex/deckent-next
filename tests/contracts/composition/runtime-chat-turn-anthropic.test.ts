@@ -3,7 +3,8 @@ import { createServer, type Server } from 'node:https';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { hostname, tmpdir, userInfo } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import * as adapters from '#adapters/index.js';
 import { encodeModelBindingDefinition } from '#domain/core/provider-catalog/index.js';
 import type { AgentTurnStreamEvent } from '#domain/index.js';
 import { anthropicPublishedTariff, openSqliteModelActivationStore } from '#adapters/index.js';
@@ -91,6 +92,26 @@ async function runtime(capabilities: readonly string[] = ['tool-calls', 'chat-te
 }
 
 describe.skipIf(process.platform !== 'linux')('agent chat turn with Claude through the runtime service', () => {
+  it('streams feature admission on turn stderr through the socket without adding to the model answer', async () => {
+    const f = await runtime();
+    const open = adapters.openSqliteModelInvocationStore;
+    const spy = vi.spyOn(adapters, 'openSqliteModelInvocationStore').mockImplementation(async (...args) => {
+      const store = await open(...args);
+      store.waitForCapacity = async (_profile, _request, _signal, notify) => {
+        await notify?.({ execution: 1, evaluating: 0, remainingMs: 1000 });
+        return undefined;
+      };
+      return store;
+    });
+    try {
+      const events: AgentTurnStreamEvent[] = [];
+      const result = await f.client().chatTurn({ ...ask('feature-wait'), language: 'tr' }, event => events.push(event));
+      expect(events).toContainEqual({ kind: 'tool.output', callId: 'feature-wait', stream: 'stderr', text: expect.stringContaining('Girişin boşalması bekleniyor') });
+      expect(events.flatMap(event => event.kind === 'text' ? [event.text] : []).join('')).toBe('It exports a.');
+      expect(result.answer).toBe('It exports a.');
+    } finally { spy.mockRestore(); }
+  }, 30_000);
+
   it('runs a governed tool round with Messages wire, replays the thinking block in the same turn and streams reasoning and text', async () => {
     const f = await runtime();
     const events: AgentTurnStreamEvent[] = [];

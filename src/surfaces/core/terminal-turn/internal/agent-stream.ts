@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { interruptedReply, CHAT_STOP_NOTE, type AgentToolClass, type AgentTurnMessage, type AgentTurnStreamEvent, type ChatTurnCancellation, type ChatTurnCommand, type ChatTurnNotice, type ChatTurnResult, type ChatTurnSteer, type ChatTurnSteerResult, type ModelReference } from '#domain/index.js';
 import { agentToolArgumentsDigest, turnReasonText, createAgentCompactionGuard, type AgentTurnAdmission } from '#engine/index.js';
-import { t, resolveLocale, isCodedError, DeckentError, optionalField, ErrorRegistry, type ConfigLoadOptions } from '#platform/index.js';
+import { t, resolveLocale, headlessDiagnosticIdentifier, isCodedError, DeckentError, optionalField, ErrorRegistry, type ConfigLoadOptions } from '#platform/index.js';
 import type { PanelTurnBinding, TurnDelta, TurnSteer } from '#surfaces/core/terminal-kit/index.js';
 import { terminalCompactionExpected } from './turn-phase.js';
 
@@ -82,6 +82,11 @@ export async function* streamTerminalAgentTurn(input: TerminalAgentTurnInput, po
     catch { unknown.add(name); }
   };
   const onEvent = (event: AgentTurnStreamEvent) => {
+    // An active tool owns its output even if it chose the same id as the turn.
+    if (event.kind === 'tool.output' && event.stream === 'stderr' && event.callId === command.turnId && !running.has(event.callId)) {
+      const full = event.text === headlessDiagnosticIdentifier('HEADLESS_LOGIN_BUSY', { holder: 'slots' });
+      queue.push({ delta: { kind: 'capacity', wait: full ? null : event.text }, usageRound: null }); notify(); return;
+    }
     if (event.kind === 'text') { pendingText += event.text; roundText += event.text; turnText += event.text; }
     if (event.kind === 'message') {
       const message = event.message;

@@ -24,6 +24,15 @@ describe.skipIf(process.platform !== 'linux')('workspace write (T-L4 slice 2)', 
     expect(toolErrorClass(await plan('../invalid'))).toBe('ordinary');
   });
 
+  it('explains identical edits and writes without echoing file content', async () => {
+    const { scope } = await workspace(), path = 'src/a.ts';
+    const edit = await planWorkspaceEdit(scope, 'edit_file', { path, old_string: 'const b = 2', new_string: 'const b = 2' });
+    const write = await planWorkspaceEdit(scope, 'write_file', { path, content: 'export const a = 1;\nexport const b = 2;\n' });
+    expect.soft(edit).toMatchObject({ ok: false, error: 'no change: old_string and new_string are identical. Nothing was written. Retry with the edited text in new_string.' });
+    expect.soft(write).toMatchObject({ ok: false, error: 'no change: the file already has this content. Nothing was written. Send different content, or continue if this is what you want.' });
+    expect([toolErrorClass(edit), toolErrorClass(write)]).toEqual(['ordinary', 'ordinary']);
+  });
+
   it('plans an exact edit as a diff against the current version, and refuses ambiguous, missing and pattern-bearing surprises', async () => {
     const { scope } = await workspace();
     const plan = await planWorkspaceEdit(scope, 'edit_file', { path: 'src/a.ts', old_string: 'const b = 2', new_string: 'const b = 3' });

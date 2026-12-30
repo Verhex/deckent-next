@@ -127,7 +127,7 @@ async function evaluateTask(values: ReadonlyMap<string, string>, context: TaskCo
   emit(result, { json, ...(context.stdout ? { stdout: context.stdout } : {}), render: data => {
     const task = data.evaluation.run.tasks.find(value => value.id === taskId); if (!task) throw ErrorRegistry.createError('RUN_STORE_CORRUPT');
     return [t('cli.task.evaluate.result', { task: taskId, command: commandId, phase: phaseWord(task.phase, locale), revision: data.evaluation.run.revision }, locale),
-      ...(task.notAcceptedReason ? [notAcceptedLabel(task.notAcceptedReason, locale), ...notAcceptedNextStep(task.notAcceptedReason, task.profile, locale)] : [])].join('\n');
+      ...(task.notAcceptedReason ? [notAcceptedLabel(task.notAcceptedReason, locale), ...notAcceptedNextStep(task.notAcceptedReason, task.profile, locale, task.resultBrief?.report)] : [])].join('\n');
   } });
 }
 
