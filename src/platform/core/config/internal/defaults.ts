@@ -18,13 +18,13 @@ export function createDefaultConfig(): DeckentConfig {
 }
 
 export const FAMILY_FOLLOW_KEY = 'models.headless.autoActivateFamilyUpdates';
-function familyFollowSetting(layer: JsonRecord) {
-  const models = layer['models'], headless = isRecord(models) && models['headless'];
-  return isRecord(headless) ? headless['autoActivateFamilyUpdates'] : undefined;
+/** `undefined` only when the layer says nothing; a malformed parent is a value, not silence. */
+function familyFollowSetting(layer: JsonRecord): unknown {
+  return FAMILY_FOLLOW_KEY.split('.').reduce<unknown>((value, key) => isRecord(value) ? value[key] : value, layer);
 }
 /** An absent installation choice leaves the project free to opt in, even though the default is off. */
 export const familyFollowBlocked = (global: JsonRecord, project: JsonRecord) =>
-  familyFollowSetting(global) === false && familyFollowSetting(project) === true;
+  ![undefined, true].includes(familyFollowSetting(global) as boolean | undefined) && familyFollowSetting(project) === true;
 
 /** Preserve derived-default absence until validation sees the effective service capacity. */
 export function mergeConfigLayers(global: JsonRecord, project: JsonRecord): DeckentConfig {

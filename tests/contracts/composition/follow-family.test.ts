@@ -116,6 +116,20 @@ it.skipIf(process.platform !== 'linux')('honors an explicit installation shutdow
   expect(await inspect()).toMatchObject({ value: true, source: 'global' });
 });
 
+it.skipIf(process.platform !== 'linux')('stays closed while the installation settings are damaged or hold a malformed choice', async () => {
+  const f = await fixture(), path = join(globalStateRoot(f.env)!, 'config.json');
+  const original = await readFile(path, 'utf8').catch(() => '{}');
+  const choice = (models: unknown) => JSON.stringify({ ...JSON.parse(original), models });
+  await f.config();
+  for (const text of ['{broken', choice(false), choice({ headless: null }), choice({ headless: { autoActivateFamilyUpdates: 'false' } })]) {
+    await writeFile(path, text, { mode: 0o600 });
+    await f.run().catch(() => undefined); // The service skips a sweep it cannot read settings for.
+    expect(f.receipts(), text).toHaveLength(0);
+  }
+  await writeFile(path, original, { mode: 0o600 });
+  await f.run(); expect(f.receipts()).toHaveLength(1);
+});
+
 it.skipIf(process.platform !== 'linux')('requires a current profile, matching login, AI consent, active older generation, measured version and service grant', async () => {
   const f = await fixture();
   for (const change of ['missing', 'consent', 'login', 'scope', 'binding']) {
