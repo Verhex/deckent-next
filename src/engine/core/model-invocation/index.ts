@@ -17,7 +17,7 @@ export { /** @deprecated No importer in Core; barrel name kept for one release (
 export type { /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ ModelInvocationProfileDeliveryAssessment, ModelInvocationDeliveryFinding,
   ModelInvocationDeliverySurface, ModelInvocationDeliveryProfileTarget } from './internal/profile-delivery.js';
 export { ModelInvocationStoreError } from './internal/port.js';
-export type { ModelInvocationAdmission, ModelInvocationClaimResult, ModelInvocationRecord, ModelInvocationStore,
+export type { ModelCapacityNotice, ModelInvocationAdmission, ModelInvocationClaimResult, ModelInvocationRecord, ModelInvocationStore,
   ModelInvocationPurgeAdmission, ModelInvocationPurgeResult, ModelInvocationPurgeStore, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ ModelInvocationStoreErrorCode } from './internal/port.js';
 
 export { createModelInvocationResponseEvidence, verifyModelInvocationResponseEvidence, modelInvocationResponseEvidenceUpperBound } from './internal/response-evidence.js';

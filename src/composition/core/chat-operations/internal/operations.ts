@@ -2,7 +2,7 @@ import { addressRefusal, addressTyped, agentToolResult, atLeast, DECKENT_OPERATI
   type DeckentOperationId, type DeckentOperationInput, type DeckentOperationResult, type DeckentJobRow, type RunView } from '#engine/index.js';
 import { localIntegrityKeyAbsent, openReadOnlyApprovalStore, PROVIDER_CONNECT_LISTED, withMcpPrincipal } from '#adapters/index.js';
 import { PERSON_STEP_MODELS, type PersonStep } from '#domain/index.js';
-import { currencyAmountText, ErrorRegistry, getConfigKnownSecrets, isCodedError, redactForRecord, shortId, t, terminalSafeText, type ConfigLoadOptions } from '#platform/index.js';
+import { clockText, currencyAmountText, ErrorRegistry, getConfigKnownSecrets, isCodedError, redactForRecord, shortId, t, terminalSafeText, type ConfigLoadOptions } from '#platform/index.js';
 import type { CreateChatOperations } from '#composition/core/agent-turn/index.js';
 import { configuredApproval } from '#composition/core/approvals/index.js';
 import { inspectConfiguredInvocableModels, loadPeerInvocationContext } from '#composition/core/model-invocation/index.js';
@@ -62,7 +62,7 @@ export const bindChatOperations = (checkInstallation?: InstallationCheck): Creat
       const { store, close } = openReadOnlyApprovalStore(await context.path(), context.config.storage.sqlite);
       try { return store.list(scopeId, null, 1).length > 0; } finally { close(); }
     }
-    function summary(run: RunView, known: JobDelivery | null | undefined): DeckentJobRow<'runs.list'> {
+    function summary(run: RunView, known: JobDelivery | null | undefined): Omit<DeckentJobRow<'runs.list'>, 'changedAt'> {
       const { state } = run, waitsFor = needsOutcomeDecision(run) ? 'person-outcome-unknown' : state.kind === 'parked' ? state.reason : run.workerApprovalWaits?.some(wait => wait.status === 'awaiting-decision') ? 'worker-approval'
         : run.quotaWaits?.length || run.channelWaits?.length ? 'quota' : run.exitEvidenceWaits?.length ? 'exit-evidence' : null;
       const delivery = known ? known.open[0]?.state ?? known.delivered : 'not-visible';
@@ -72,10 +72,19 @@ export const bindChatOperations = (checkInstallation?: InstallationCheck): Creat
         tasks: { total: run.tasks.length, done: run.tasks.filter(task => task.phase === 'accepted').length } };
     }
     const answers: Handlers = {
-      async 'runs.list'({ state, limit }) {
-        const { ids, partial } = await jobs.runIds(state === 'open' ? 'unfinished' : 'all'), page = ids.slice(0, limit), states = await jobs.deliveries(page), waiting = offered.includes('approvals.list') ? await answers['approvals.list']({}) : null;
-        return { total: ids.length, ...(waiting ? { awaitingApproval: waiting.partial ? atLeast(waiting.total) : waiting.total } : {}), ...(partial ? { partial: true as const } : {}),
-          runs: (await views(page)).map(run => summary(run, states.get(run.runId)?.delivery)) };
+      async 'runs.list'(query) {
+        const { ids, changes, partial, ...dates } = await jobs.list(query);
+        const page = ids.slice(0, query.limit), states = await jobs.deliveries(page), waiting = offered.includes('approvals.list') ? await answers['approvals.list']({}) : null;
+        const runs = (await views(page)).flatMap(run => {
+          const change = changes.get(run.runId), current = change?.revision === run.revision;
+          const summaryRow = summary(run, states.get(run.runId)?.delivery);
+          const row = { ...summaryRow, changedAt: current && change.at !== null ? clockText(change.at) : null };
+          if (query.state !== 'failed-today') return [row];
+          if (!current || change.failedAt === null || !change.failure) return [];
+          return [{ ...row, failure: change.failure, failedAt: clockText(change.failedAt) }];
+        });
+        const incomplete = partial || runs.length !== page.length;
+        return { total: ids.length - (page.length - runs.length), ...dates, ...(waiting ? { awaitingApproval: waiting.partial ? atLeast(waiting.total) : waiting.total } : {}), ...(incomplete ? { partial: true as const } : {}), runs };
       },
       async 'runs.show'({ run: asked }) {
         const { ids, partial, matches } = await jobsNamed(jobs, asked);

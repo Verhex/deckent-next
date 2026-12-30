@@ -1,7 +1,7 @@
-import { awaitingDeliveryTask, workerKind, type DeckentJobRow, type DeckentOperationAccess, type RunView } from '#engine/index.js';
+import { awaitingDeliveryTask, DECKENT_OPERATION_LIMITS, workerKind, type DeckentJobRow, type DeckentOperationInput, type DeckentOperationAccess, type RunView } from '#engine/index.js';
 import { localPrincipalPeer, withLocalPrincipalChannel } from '#adapters/index.js';
-import { ErrorRegistry, shortId, type ConfigLoadOptions } from '#platform/index.js';
-import { inspectSurfaceAccess, inspectSurfaceRunIds } from '#composition/core/monitor/index.js';
+import { clockText, ErrorRegistry, shortId, type ConfigLoadOptions } from '#platform/index.js';
+import { inspectSurfaceAccess, inspectSurfaceRunChanges, inspectSurfaceRunIds } from '#composition/core/monitor/index.js';
 import { readConfiguredDeliveryRuns } from '#composition/core/runs/index.js';
 import { inspectConfiguredWorkers } from '#composition/core/worker-observation/index.js';
 
@@ -23,9 +23,27 @@ export function personJobReads(input: Readonly<{ projectRoot: string; scopeId: s
     async runIds(select: 'all' | 'unfinished') {
       // The id list answers a refused or failed read with no ids; "no jobs" may be said only after the same read's access check passed.
       if (!await asPerson(() => inspectSurfaceAccess(projectRoot, scopeId, options))) throw ErrorRegistry.createError('INVENTORY_UNAVAILABLE');
-      const list = (kind: typeof select) => asPerson(() => inspectSurfaceRunIds(projectRoot, scopeId, options, undefined, kind)), listed = await list(select);
-      // The list looks at the newest `maxEntries` jobs; at that many, older ones may exist.
-      return { ids: listed.filter(visible), partial: (select === 'all' ? listed : await list('all')).length >= input.maxEntries };
+      let seen = 0;
+      const ids = await asPerson(() => inspectSurfaceRunIds(projectRoot, scopeId, options, undefined, select, id => {
+        if (!visible(id)) return false;
+        seen++;
+        return true;
+      }));
+      return { ids, partial: seen > input.maxEntries };
+    },
+    async list({ state, limit }: DeckentOperationInput<'runs.list'>) {
+      const listed = state === 'failed-today' ? null : await this.runIds(state === 'open' ? 'unfinished' : 'all');
+      const { changes, partial } = await asPerson(() => inspectSurfaceRunChanges(projectRoot, scopeId, options, visible,
+        listed?.ids.slice(0, limit), DECKENT_OPERATION_LIMITS.runReceipts, input.signal));
+      const local = new Date(), start = local.setHours(0, 0, 0, 0), end = local.setHours(24, 0, 0, 0), today = clockText(start);
+      if (listed) return { ...listed, changes, partial: listed.partial || partial, today };
+      const ids: string[] = [];
+      let unknownFailureTime = 0;
+      for (const [id, { failedAt }] of changes) {
+        if (failedAt === null) unknownFailureTime++;
+        else if (failedAt >= start && failedAt < end) ids.push(id);
+      }
+      return { ids, changes, partial: partial || unknownFailureTime > 0, today, unknownFailureTime, deliveryFailures: 'not-checked' as const };
     },
     /** Where each job's delivery stands. Null where that cannot be told: an output rule closes one of its attempts to the AI actor, the person cannot see
      * one, or an attempt could not be checked. Missing data never reads as "no rule". A job that could not be read is absent. */

@@ -25,7 +25,7 @@ export function createConfiguredNativeChatRuntime(projectRoot: string, options: 
       if (!pins.has(pin)) throw new ModelInvocationError('MODEL_INVOCATION_PROFILE_CONFLICT');
       await recheckCurrentModelUse(ports, projectRoot, profile, actor, pin as NonNullable<Awaited<ReturnType<typeof pinModel>>>);
     },
-    async preflight(profile, signal) { await preflightNativeAgent(profile, Date.now, isolation, signal); },
+    async preflight(profile, signal, onLoginWait) { await preflightNativeAgent(profile, Date.now, isolation, signal, undefined, onLoginWait); },
     driver: async input => createNativeAgentDriver({ ...input, now: Date.now, isolation }),
   };
   return Object.freeze(runtime);

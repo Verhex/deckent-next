@@ -164,7 +164,7 @@ it('cancels the waiting chat through the terminal cancellation route without sen
   const release = registerLoginWait(path, 'earlier-plan', nativeWorkerPolicy.waitMs, Date.now() - 1);
   try {
     const waiting = h.run('waiting', undefined, { language: 'tr' });
-    await vi.waitFor(() => expect(h.events).toContainEqual({ kind: 'tool.output', callId: 'waiting', stream: 'stderr', text: expect.stringContaining('Girişin boşalması bekleniyor') }), { timeout: 5000 });
+    await vi.waitFor(() => expect(h.events).toContainEqual({ kind: 'tool.output', callId: 'waiting', stream: 'stderr', text: expect.stringContaining('Bu girişi başka bir iş kullanıyor') }), { timeout: 5000 });
     expect(await cancelPeerConfiguredChatTurn(h.f.project, { schemaVersion: 1, scopeId: 's', turnId: 'waiting' }, h.peer, h.f.options, h.host)).toMatchObject({ state: 'cancelling' });
     expect(await waiting).toMatchObject({ finish: 'cancelled', recorded: true });
     expect(h.state.calls).toBe(0);
@@ -175,15 +175,22 @@ it('cancels the waiting chat through the terminal cancellation route without sen
 it('streams a serial login wait before the turn ends and explains expiry in the session language', async () => {
   if (await unsupportedPeer()) return;
   for (const [language, wait, cause] of [
-    ['tr', 'Girişin boşalması bekleniyor', 'Başka bir deckent işi bu girişi kullanıyor. Birazdan yeniden deneyin.'],
-    ['en', 'Waiting for the sign-in to be free', 'Another deckent job is using this sign-in. Try again shortly.'],
+    ['tr', 'Bu girişi başka bir iş kullanıyor', 'Başka bir deckent işi bu girişi kullanıyor. Birazdan yeniden deneyin.'],
+    ['en', 'Another job is using this sign-in', 'Another deckent job is using this sign-in. Try again shortly.'],
   ] as const) {
     const h = await fixture(), open = adapters.openSqliteModelInvocationStore;
     Object.assign(h.f.options.env, { DECKENT_LANGUAGE: language });
+    if (language === 'tr') {
+      const ready = h.runtime.readiness.read;
+      h.runtime.readiness.read = vi.fn<typeof ready>(ready).mockResolvedValueOnce(null);
+      h.runtime.preflight = async (_profile, _signal, notify) => {
+        await notify!({ limit: 1, execution: 1, evaluating: 0, remainingMs: 30_000 });
+      };
+    }
     const spy = vi.spyOn(adapters, 'openSqliteModelInvocationStore').mockImplementation(async (...args) => {
       const store = await open(...args);
       store.waitForCapacity = async (_profile, _request, _signal, notify) => {
-        await notify!({ execution: 1, evaluating: 0, remainingMs: 1000 });
+        await notify!({ limit: 1, execution: 1, evaluating: 0, remainingMs: 1000 });
         expect.soft(h.events).toContainEqual({ kind: 'tool.output', callId: 'k11-turn', stream: 'stderr', text: expect.stringContaining(wait) });
         throw headlessDiagnostic('HEADLESS_LOGIN_BUSY', { holder: 'slots' });
       };
@@ -193,6 +200,8 @@ it('streams a serial login wait before the turn ends and explains expiry in the 
       const result = await h.run();
       expect(result).toMatchObject({ finish: 'error', reason: 'provider-error', answer: null, note: expect.stringContaining(cause) });
       expect(result.note).not.toContain(wait);
+      const waits = h.events.flatMap(event => event.kind === 'tool.output' && event.text.includes(wait) ? [event.text] : []);
+      expect(waits).toEqual([expect.stringContaining(language === 'tr' ? '30 sn' : '1 s')]);
       expect(h.events.filter(event => event.kind === 'text' || event.kind === 'message')).toEqual([]);
       expect(h.events).toContainEqual({ kind: 'tool.output', callId: 'k11-turn', stream: 'stderr', text: 'HEADLESS_LOGIN_BUSY__HOLDER_SLOTS' });
       expect(h.state.calls).toBe(0);

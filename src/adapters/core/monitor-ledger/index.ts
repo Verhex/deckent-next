@@ -35,6 +35,7 @@ export async function stampMonitorInstall(config: import('#platform/index.js').R
 
 export { readMonitorStatus } from './internal/install.js';
 export { readMonitorRunResults } from './internal/run-brief.js';
+export { readRunChanges } from './internal/run-changes.js';
 export { listSurfaceRunIds, followLedgerSurface } from './internal/surface-follow.js';
 export { readMonitorWorkerContent } from './internal/worker-content.js';
 export async function readMonitorRunPage(...args: Parameters<typeof import('./internal/run-page.js').readMonitorRunPage>) {

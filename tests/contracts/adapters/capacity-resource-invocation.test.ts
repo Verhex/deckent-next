@@ -1,3 +1,4 @@
+import { acquireLedgerLock } from '#adapters/core/local-runtime-socket/index.js';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import { mkdir, rename } from 'node:fs/promises';
@@ -44,8 +45,11 @@ it('queues a serial login across store connections until the first response, ahe
   try {
     const first = (await plan.claim(f.first)).record.receipt.claim;
     await plan.permitSend(first, 'planner', 3);
+    await mkdir(join(f.c.root, 'login-locks'), { mode: 0o700, recursive: true });
+    const held = acquireLedgerLock(loginGuardPath(f.c.configDir, join(f.c.root, 'state')) + '.guard');
     const waiting = chat.waitForCapacity!(f.second.profile, f.second.requestDigest, cancel.signal, notice);
-    expect(notice).toHaveBeenCalledWith({ execution: 1, evaluating: 0, remainingMs: expect.any(Number) });
+    try { expect.soft(notice).toHaveBeenCalledWith({ limit: 1, execution: 1, evaluating: 0, remainingMs: expect.any(Number) }); }
+    finally { held.release(); }
     await expect(chat.claim(f.second)).rejects.toMatchObject({ code: 'MODEL_INVOCATION_CAPACITY_EXHAUSTED' });
     expect(await chat.loadReceipt('two', 'invoke')).toBeNull();
     await plan.recordResponse(first, { schemaVersion: 1, native: { id: 'plan' }, usage: null }, 4);
@@ -285,6 +289,10 @@ it('counts a model call against a worker reservation and a worker reservation ag
     expect(await slots()).toEqual({ executionSlots: 0, inFlightSlots: 0 });
     release!();
     await model.claim(f.first);
+    const guard = acquireLedgerLock(workerLogin(use)!.path + '.guard'), stop = new AbortController(), busy = vi.fn();
+    const behindModel = model.waitForCapacity!(target, f.second.requestDigest, stop.signal, busy);
+    try { expect(busy).toHaveBeenCalledWith({ limit: 8, execution: 1, evaluating: 0, remainingMs: expect.any(Number) }); }
+    finally { stop.abort(); guard.release(); await behindModel.catch(() => undefined); }
     expect(await slots()).toEqual({ executionSlots: 0, inFlightSlots: 0 });
     await expect(runs.reserveRunTasks(claim)).rejects.toMatchObject({ code: 'RUN_CAPACITY_OR_ORDER' });
     await model.cancelInvocation({ command: { schemaVersion: 1, commandId: 'cancel', scopeId: 'one', targetCommandId: 'invoke', reference: f.first.command.reference,
@@ -294,7 +302,7 @@ it('counts a model call against a worker reservation and a worker reservation ag
     const cancel = new AbortController();
     const notice = vi.fn();
     const queued = model.waitForCapacity!(target, f.second.requestDigest, cancel.signal, notice);
-    expect(notice).toHaveBeenCalledWith({ execution: 1, evaluating: 0, remainingMs: expect.any(Number) });
+    expect(notice).toHaveBeenCalledWith({ limit: 8, execution: 1, evaluating: 0, remainingMs: expect.any(Number) });
     expect(await slots()).toEqual({ executionSlots: 1, inFlightSlots: 1 });
     cancel.abort();
     await expect(queued).rejects.toMatchObject({ name: 'AbortError' });

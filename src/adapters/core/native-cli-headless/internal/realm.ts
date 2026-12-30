@@ -142,7 +142,8 @@ async function loginMasks(configDir: string, realm: HeadlessEntry['headless']['i
   return Object.freeze({ directories: directories.sort(), files: files.sort(), copies, cleanupError });
 }
 
-export type HeadlessSpawn = Readonly<{ worker?: import('#adapters/core/native-cli-registry/index.js').LoginUse | undefined; executable: string; program: HeadlessExecutable; args: readonly string[]; env: Readonly<Record<string, string>>; stateDir: string; runDir: string; configDir: string;
+export type HeadlessSpawn = Readonly<{ onLoginWait?: import('#engine/index.js').ModelCapacityNotice | undefined;
+  worker?: import('#adapters/core/native-cli-registry/index.js').LoginUse | undefined; executable: string; program: HeadlessExecutable; args: readonly string[]; env: Readonly<Record<string, string>>; stateDir: string; runDir: string; configDir: string;
   promptFile?: string | undefined; mcpConfigFile?: string | undefined; mcp?: Parameters<typeof openNativeEgressGateway>[0]['mcp']; measurement?: ProcessMeasurement; now: () => number }>;
 /** f5: the connection's refusal record beside `preflight.json` (doctor reads it without a spawn). */
 export const HEADLESS_EGRESS_RECORD = 'egress.json';
@@ -187,7 +188,7 @@ export async function runHeadlessIsolated(entry: HeadlessEntry, isolation: Headl
     entered = true;
     primaryResult = await runLocked(entry, isolation, spawn, bounds, signal, onLine);
     return primaryResult;
-  }, signal, spawn.worker); }
+  }, signal, spawn.worker, false, spawn.onLoginWait); }
   catch (error) {
     if (primaryResult && error instanceof DeckentError)
       return { ...primaryResult, cleanupError: primaryResult.cleanupError ?? error };

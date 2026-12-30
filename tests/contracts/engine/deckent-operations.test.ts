@@ -38,6 +38,7 @@ describe('the deckent tool', () => {
     expect(agentToolSpecSchema.safeParse(deckentToolSpec(ALL)).success).toBe(true);
     const some = deckentToolSpec(['runs.list', 'models.list']);
     expect(some).toMatchObject({ name: 'deckent', toolClass: 'read', inputSchema: { required: ['operation'], properties: { operation: { enum: ['runs.list', 'models.list'] } } } });
+    expect(some.description).toContain('failed-today');
     expect(some.description).not.toContain('approvals.list: ');
   });
   it('describes an operation on request, runs a typed input, and answers a wrong one with its schema; free command text never runs', () => {
@@ -52,7 +53,7 @@ describe('the deckent tool', () => {
   });
   it('a result holds only declared fields, no full identity and no secret, and stays inside its byte bound with the cut named', () => {
     const id = '3f2b8c1e-1111-4222-8333-444455556666';
-    const runs = Array.from({ length: 400 }, (_, index) => ({ run: `${index}`, title: `${'ü'.repeat(100)} ${id} ghp_secretvalue`, state: 'running' as const, tasks: { total: 1, done: 0 } }));
+    const runs = Array.from({ length: 400 }, (_, index) => ({ run: `${index}`, title: `${'ü'.repeat(100)} ${id} ghp_secretvalue`, state: 'running' as const, changedAt: null, tasks: { total: 1, done: 0 } }));
     const text = deckentResultText('runs.list', { total: 400, runs }, value => value.replaceAll('ghp_secretvalue', '[hidden]')), parsed = JSON.parse(text) as { total: number; more: number; runs: unknown[] };
     expect(Buffer.byteLength(text)).toBeLessThanOrEqual(12_288);
     expect(parsed.total).toBe(400); expect(parsed.runs.length + parsed.more).toBe(400); expect(parsed.runs.length).toBeGreaterThan(5);
