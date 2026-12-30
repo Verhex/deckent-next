@@ -83,11 +83,15 @@ capacity key and executable. Both login and run state must be inside the install
 A sealed CLI measurement must meet the new minimum. Only after these checks does the service query a Codex
 candidate. Catalog and panel reads never start the service probe. The connected absolute executable is resolved
 and pinned under the existing headless isolation rules. The login lock covers the isolated process, which runs
-in a fresh private directory. The experimental stdio sequence is `initialize`, `initialized`, `account/rateLimits/read`.
+in a fresh private directory. Only this probe sets `CODEX_SQLITE_HOME` to that directory so repeated reads
+avoid masked state files in the login directory. It reuses the worker's file credential store override.
+Codex 0.179.0 reads an explicit `sqlite_home` before the environment and lacks `--ignore-user-config` for
+`app-server`. The experimental stdio sequence is `initialize`, `initialized`, `account/rateLimits/read`.
 The 0.179.0 schema requires `rateLimits` and permits a null or absent `rateLimitsByLimitId`. The main snapshot
 and every supplied bucket must each report `hasCredits: false` and `unlimited: false`. Unknown credit shapes,
-mismatched responses, cancellation, errors, a 10 second timeout or output over 256 KiB across both streams
-leave the candidate waiting. The runner ends the process group and retains neither stream. Only two flags
+mismatched responses, cancellation, errors including failed cleanup, a timeout or output over 256 KiB across
+both streams leave the candidate waiting. The 10 second budget includes 3 seconds for shutdown after
+interrupting the process group on timeout or cancellation. The runner retains neither stream. Only two flags
 reach the application. No model turn starts. Quota consumption is unmeasured and the check cannot establish
 the balance at a later dispatch.
 The sealed audit decision precedes the v43 command. Under the writer lock, the catalog store rechecks the channel,

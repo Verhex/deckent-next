@@ -3,7 +3,7 @@ import { mkdtemp, rmdir } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import { isRecord } from '#platform/index.js';
 import { nativeCliHeadless } from '#adapters/core/native-cli-registry/index.js';
-import { buildHeadlessEnv, type NativeCliHeadlessDefinition } from '#capabilities/index.js';
+import { buildHeadlessEnv, execJsonTransportKind, type NativeCliHeadlessDefinition } from '#capabilities/index.js';
 import { resolveHeadlessExecutable, privateHeadlessDir, runHeadlessIsolated,
   type HeadlessIsolation } from '#adapters/core/native-cli-headless/index.js';
 import type { ProcessLineConsumer } from '#adapters/core/process-runner/index.js';
@@ -52,11 +52,20 @@ function project(result: Record<string, unknown>): Credits | null {
 
 export async function readHeadlessCredits(definition: NativeCliHeadlessDefinition, family: string, isolation: HeadlessIsolation,
   cancel: AbortSignal): Promise<Credits | null> {
-  const signal = AbortSignal.any([cancel, AbortSignal.timeout(timeoutMs)]);
   const { configDir, stateDir, ownerUid } = definition;
   try {
-    const entry = nativeCliHeadless(family), args = entry?.command.appServer?.args;
-    if (!entry || !args || signal.aborted || process.getuid?.() !== ownerUid || !isAbsolute(definition.executable)) return null;
+    const entry = nativeCliHeadless(family), server = entry?.command.appServer, worker = entry?.command.agent;
+    const accountRunDir = entry?.headless.env.accountRunDir;
+    if (!entry || !server || !accountRunDir || worker?.transport.kind !== execJsonTransportKind
+      || cancel.aborted || process.getuid?.() !== ownerUid || !isAbsolute(definition.executable)) return null;
+    const { configFlag } = worker.transport;
+    const store = worker.args.filter((arg, i) => worker.args[i - 1] === configFlag && arg.startsWith('cli_auth_credentials_store='));
+    if (store.length !== 1) return null;
+    const args = [...server.args, configFlag, store[0]!];
+    // Reserve the runner's interrupt grace inside the deadline, including time spent waiting for the login.
+    const interruptGraceMs = entry.headless.limits.killGraceMs;
+    if (interruptGraceMs >= timeoutMs) return null;
+    const signal = AbortSignal.any([cancel, AbortSignal.timeout(timeoutMs - interruptGraceMs)]);
     const program = await resolveHeadlessExecutable(entry, definition.executable, ownerUid);
     await privateHeadlessDir(stateDir, ownerUid);
     const runDir = await mkdtemp(join(stateDir, 'credits-'));
@@ -83,8 +92,8 @@ export async function readHeadlessCredits(definition: NativeCliHeadlessDefinitio
         return 'stop';
       };
       const outcome = await runHeadlessIsolated(entry, isolation, { program, executable: program.executable, args, runDir, stateDir,
-        configDir, env: buildHeadlessEnv(entry.headless, runDir, configDir), now: Date.now },
-      { timeoutMs, outputBytes, maxLineBytes: outputBytes, stdinBase64: Buffer.from(request + '\n').toString('base64') },
+        configDir, env: { ...buildHeadlessEnv(entry.headless, runDir, configDir), [accountRunDir]: runDir }, now: Date.now },
+      { timeoutMs, interruptGraceMs, outputBytes, maxLineBytes: outputBytes, stdinBase64: Buffer.from(request + '\n').toString('base64') },
       signal, Object.assign(consume, { privateReply }));
       return !signal.aborted && outcome.reason === 'stopped' && !outcome.cleanupError ? credits : null;
     } finally { await rmdir(runDir); }

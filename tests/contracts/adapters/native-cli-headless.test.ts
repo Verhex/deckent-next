@@ -351,6 +351,7 @@ describe.skipIf(process.platform !== 'linux' || !sandbox)('Codex headless turn (
     expect(made.argv).not.toContain('--max-turns');
     for (const flag of codexHeadless.forbiddenFlags) expect(made.argv.some(arg => arg === flag || arg.startsWith(flag + '='))).toBe(false);
     expect(made.env).toMatchObject({ CODEX_HOME: configDir, HOME: join(root, 'state', 'run'), PATH: '/usr/bin:/bin' });
+    expect(made.env).not.toHaveProperty('CODEX_SQLITE_HOME');
     for (const name of codexHeadless.env.deny) expect(made.env).not.toHaveProperty(name);
   });
 
