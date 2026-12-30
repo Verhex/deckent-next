@@ -23,6 +23,7 @@ type Ports = Readonly<{
   /** A y/N card with nothing chosen beforehand; only `y` is yes. */ confirm(question: Readonly<{ title: string; lines: readonly Readonly<{ label: string; text: string }>[]; prompt: string }>, signal: AbortSignal): Promise<boolean>;
   openProvider(focus: ProviderPanelFocus, execution: LocalExecution): Promise<boolean>; openMode(execution: LocalExecution): Promise<boolean>;
   job(action: 'cancel' | 'hold' | 'resume', runId: string | null, execution: LocalExecution): Promise<void>;
+  card(step: Extract<PersonStep, { targets: unknown }>, execution: LocalExecution): Promise<void>;
   openApproval(approvalId: string, execution: LocalExecution): Promise<void>;
   /** A fact for the model with the person's next message. */ note(fact: string): void;
 }>;
@@ -100,7 +101,9 @@ export async function runPersonSteps(requests: readonly StepRequest[], execution
   for (const { named, step } of requests) {
     if (execution.signal.aborted) break;
     try {
-      if (step.operation === 'provider.connect') await connect(step, named);
+      if ('targets' in step) {
+        if (named && requests.length === 1) await ports.card(step, execution);
+      } else if (step.operation === 'provider.connect') await connect(step, named);
       else if (step.operation === 'model.use') {
         if (!ports.model) { tell(t('terminal.step.unavailable', {}, locale), 'warning'); continue; }
         const all = await choices(), wanted = new Set(step.candidates.map(referenceId)), offered = all.filter(choice => usable(choice) && wanted.has(referenceId(choice.reference)));

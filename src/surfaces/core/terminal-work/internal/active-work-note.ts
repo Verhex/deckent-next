@@ -22,12 +22,12 @@ function runState(run: RunView): string {
 }
 
 /** The note, or '' when the strip is empty. Rows in the strip's order (the /do, deliveries, then Runs), at most eight, each title bounded. */
-export function activeWorkModelNote(input: { readonly active: ActiveDo | null; readonly runs: readonly TrackedRun[]; readonly deliveries?: readonly ActiveDelivery[];
+export function activeWorkModelNote(input: { readonly active: ActiveDo | null; readonly runs: readonly TrackedRun[]; readonly deliveries?: readonly ActiveDelivery[]; readonly deliveryWindow?: boolean;
   readonly nowMs: number; /** Owner 379: what became of a step the model asked for (terminal-written facts). */ readonly facts?: readonly string[] }): string {
   const rows = [
     ...(input.facts ?? []).map(fact => `- ${fact}`),
     ...(input.active ? [`- /do ${title(input.active.title)}: ${input.active.phase === 'planning' ? 'planning' : 'waiting for the person\'s approval'}, ${elapsed(input.nowMs - input.active.sinceMs)}`] : []),
-    ...(input.deliveries ?? []).map(delivery => `- delivery ${title(delivery.title)}: ${delivery.unknown === 'recovery' ? 'the original delivery needs verification' : delivery.unknown ? 'the outcome of its sent command is not known yet' : 'waiting for the person\'s delivery decision'} (/deliver), ${elapsed(input.nowMs - delivery.sinceMs)}`),
+    ...(input.deliveries ?? []).map(delivery => `- delivery ${title(delivery.title)}: ${delivery.unknown === 'recovery' ? 'the original delivery needs verification' : delivery.unknown ? 'the outcome of its sent command is not known yet' : 'waiting for the person\'s delivery decision'}${input.deliveryWindow ? '' : ' (/deliver)'}, ${elapsed(input.nowMs - delivery.sinceMs)}`),
     ...input.runs.map(({ run, sinceMs }) => `- Run ${run.runId} ${title(run.tasks.find(task => task.taskBrief?.task)?.taskBrief?.task ?? 'untitled')}: ${runState(run)}, ${elapsed(input.nowMs - sinceMs)}`),
   ];
   if (!rows.length) return '';

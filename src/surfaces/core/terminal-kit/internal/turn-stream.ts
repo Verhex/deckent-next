@@ -1,6 +1,6 @@
 import type { PanelTurnBinding } from './panel-contract.js';
 import { CHAT_TURN_STEER_LINES } from '#domain/index.js';
-import type { AgentContextQuality, AgentShellPosture, AgentToolApprovalSettlement, AgentToolCardCall, AgentToolClass, AgentToolUndo, ApprovalPreviewCutFacts, AgentToolCallStatus, AgentTurnMessage, AgentTurnStreamEvent, PersonStep } from '#domain/index.js';
+import type { ChatTurnCommand, AgentContextQuality, AgentShellPosture, AgentToolApprovalSettlement, AgentToolCardCall, AgentToolClass, AgentToolUndo, ApprovalPreviewCutFacts, AgentToolCallStatus, AgentTurnMessage, AgentTurnStreamEvent, PersonStep } from '#domain/index.js';
 
 /** `tool.finished`'s optional `cleanup` (Astra 2124), derived from the agent-turn event rather than importing the agent-tool
  * module directly (`AgentToolCleanup` itself is declared in `agent-tool`; this unit takes only the `AgentToolClass` type from there). */
@@ -109,7 +109,7 @@ export const TURN_STEER_LINES = CHAT_TURN_STEER_LINES;
 /** `turn.reference` (v23, T4 MODEL-SWITCH): the model this session pinned with `/model`; the service uses exactly it or refuses. */
 type WorklineModelReference = Readonly<{ providerId: string; providerVersion: number; modelId: string; modelVersion: number }>;
 export type WorklineStreamTurn = (messages: readonly AgentChatMessage[], signal: AbortSignal, turn?: Readonly<{ reasoning?: 'off'; sessionId?: string; fullAccess?: true;
-  /** v36: the interactive terminal opens the steps the model asks for. */ personSteps?: true;
+  /** v36: the interactive terminal opens the steps the model asks for. */ personSteps?: true; cardWindows?: ChatTurnCommand['cardWindows'];
   reference?: WorklineModelReference; onTurnBound?: (binding: PanelTurnBinding, steer?: TurnSteer) => void }>) => AsyncIterable<TurnDelta>;
 
 /** Collects a stream into the final answer text (for line mode and tests); reasoning is excluded. */

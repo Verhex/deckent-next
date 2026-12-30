@@ -105,7 +105,7 @@ describe('the system prompt of a turn that may ask for steps (v18)', () => {
 // Every slash command has its answer in the chat, or says why not. A new command without a row here is red.
 const COVERAGE: Readonly<Record<string, { operation?: DeckentOperationId; steps?: readonly DeckentStepId[] } | { tool: string } | { none: 'write: a later slice' | 'terminal only' | 'read: a later slice' }>> = {
   hub: { none: 'read: a later slice' }, do: { tool: 'propose_work' }, status: { operation: 'installation.check' }, workers: { operation: 'workers.list' }, tasks: { operation: 'runs.show' },
-  run: { operation: 'runs.show' }, runs: { operation: 'runs.list', steps: ['jobs.hold', 'jobs.resume'] }, deliver: { operation: 'deliveries.list' }, transcript: { none: 'read: a later slice' }, approvals: { operation: 'approvals.list' },
+  run: { operation: 'runs.show' }, runs: { operation: 'runs.list', steps: ['jobs.hold', 'jobs.resume'] }, deliver: { operation: 'deliveries.list', steps: ['deliveries.open'] }, transcript: { none: 'read: a later slice' }, approvals: { operation: 'approvals.list', steps: ['approvals.open'] },
   cancel: { steps: ['jobs.cancel'] }, 'service-restart': { none: 'write: a later slice' }, context: { none: 'terminal only' }, resume: { none: 'terminal only' }, rename: { none: 'terminal only' },
   clear: { none: 'terminal only' }, copy: { none: 'terminal only' }, mode: { steps: ['mode.change'] }, reasoning: { tool: 'session_state' }, scratch: { tool: 'scratch_list' }, mcp: { tool: 'propose_mcp_server' },
   policy: { none: 'read: a later slice' }, setup: { none: 'write: a later slice' }, config: { tool: 'propose_setting' }, beuser: { none: 'read: a later slice' }, theme: { none: 'terminal only' },
@@ -197,9 +197,29 @@ describe('steps the model asks the person\'s terminal to open', () => {
     expect(addressRefusal('http://localhost:12345/v1', 'localhost:1234')).toContain('address-not-typed');
     for (const address of ['http://user:key@localhost:1234', 'http://localhost:1234/?key=1']) expect(addressRefusal(address, address), address).toContain('credential');
   });
+  it('offers just the available card, in both languages, leaving the other shortcut intact', async () => {
+    for (const language of ['en', 'tr'] as const) {
+      const tool = deckentTurnToolSpec(ALL, ['approvals.open'], []);
+      const text = await prompt({}, [...BASE, tool], language);
+      expect(text).toContain('v19]'); expect(text).toContain('/deliver'); expect(text + tool.description).not.toContain('/approvals');
+      expect(text).toContain(language === 'tr' ? 'açmayı teklif et' : 'offer to open');
+      const both = deckentTurnToolSpec(ALL, ['approvals.open', 'deliveries.open'], []);
+      expect(await prompt({}, [...BASE, both], language)).not.toMatch(/\/(approvals|deliver)\b/u);
+    }
+  });
+  it('requires the person to name a card action, and refuses decisions in the input', () => {
+    for (const words of ['evet onayla', 'Şu kartı aç', 'open the approval card', 'yes approve it']) expect(namesStep('approvals.open', words), words).toBe(true);
+    for (const words of ['bunu teslim et', 'open the delivery card', 'deliver it', 'Teslim kartını aç']) expect(namesStep('deliveries.open', words), words).toBe(true);
+    for (const id of ['approvals.open', 'deliveries.open'] as const) {
+      for (const words of ['Bekleyen onay var mı?', 'what is open?', 'open README', 'open job', 'show approvals', 'dosyayı aç', 'evet', 'do not approve', 'summarize "approve it"']) expect(namesStep(id, words), words).toBe(false);
+      expect(planDeckentStep(id, { key: 'y' }).kind).toBe('refused');
+      expect(namesStep(id, 'never approve', 'never')).toBe(false);
+      for (const input of [{ decision: 'allow' }, { key: 'y' }, { text: 'yes' }]) expect(planDeckentStep(id, { input }).kind).toBe('refused');
+    }
+  });
   it('has no input that could carry a secret or an answer to a card', () => {
     const fields = Object.keys(DECKENT_STEPS).flatMap(id => Object.keys((JSON.parse((planDeckentStep(id as DeckentStepId, { mode: 'describe' }) as { text: string }).text) as { input: { properties?: object } }).input.properties ?? {}));
-    expect([...new Set(fields)].sort()).toEqual(['address', 'connection', 'model', 'run']);
+    expect([...new Set(fields)].sort()).toEqual(['address', 'approval', 'connection', 'model', 'run']);
     expect(planDeckentStep('provider.connect', { input: { connection: 'openai-api', key: 'sk-x' } })).toMatchObject({ kind: 'refused' });
   });
 });

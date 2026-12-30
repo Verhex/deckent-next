@@ -1,9 +1,12 @@
-import { afterEach, expect, it } from 'vitest';
+import { awaiting } from '../support/delivery-window-runs.js';
+import { recordingPort } from '../support/recording-delivery-port.js';
+import type { WorklineLedgerPorts } from '#surfaces/core/terminal-ledger/index.js';
+import { afterEach, expect, it, vi } from 'vitest';
 import type { AgentTurnStreamEvent } from '#domain/index.js';
 import { activeWorkModelNote } from '#surfaces/core/terminal-work/index.js';
 import { resumedHistoryEntries, type WorklineProps } from '#surfaces/core/terminal/index.js';
 import type { ModelPanelChoice, ModelPanelReference } from '#surfaces/core/terminal-panels/index.js';
-import { terminalPanelLabels } from '#surfaces/core/work-labels/index.js';
+import { terminalPanelLabels, deliveryWindowLabels, workSurfaceLabels } from '#surfaces/core/work-labels/index.js';
 import { SLASH_WINDOW_TEST_LABELS } from '../support/slash-window-labels.js';
 import { mountWorkline, settle, until, WORKLINE_TEST_LABELS } from '../support/workline-harness.js';
 
@@ -206,4 +209,31 @@ it('an approved MCP server continues by itself in one new turn, and the screen s
     turns++; yield { kind: 'tool', phase: 'finished', callId: 'c', name: 'propose_mcp_server', target: '.', status: 'denied', ms: 1 }; yield { kind: 'text', text: 'DECLINED' }; yield { kind: 'done', finish: 'stop' };
   } } as Partial<WorklineProps>); let turns = 0;
   open.push(declined); await settle(60); declined.stdin.write('add fx'); await settle(30); declined.stdin.write('\r'); await until(() => declined.stdout.text.includes('DECLINED'), 'the answer'); await settle(300); expect(turns).toBe(1);
+});
+
+it('opens a read-only delivery from chat without asking, restoring or stopping a ticket before a separate key', async () => {
+  const job = awaiting(), aside = { ...job, tasks: job.tasks.map(row => ({ ...row, resultBrief: { ...row.resultBrief!, setAside: true as const } })) };
+  let current = job;
+  const recorded = recordingPort({ dismissable: true }), ask = vi.fn(recorded.port.ask), dismiss = vi.fn(recorded.port.dismiss);
+  const view = mountWorkline({ labels: { ...WORKLINE_TEST_LABELS, windows: SLASH_WINDOW_TEST_LABELS, work: workSurfaceLabels('en'), delivery: deliveryWindowLabels('en') },
+    delivery: { port: { ...recorded.port, ask, dismiss }, confirmTimeoutMs: 60_000 },
+    ledger: { scopeId: 's', listRunIds: async () => ['r'], inspectRun: async () => current, listWorkers: async () => ({ schemaVersion: 1, scopeId: 's', sources: [] }) } as unknown as WorklineLedgerPorts,
+    async *streamTurn(_messages, _signal, input) {
+      expect(input?.cardWindows?.deliveries).toBe(true);
+      yield { kind: 'person-step', callId: 'd', named: true, step: { operation: 'deliveries.open', scopeId: 's', targets: [{ id: 'r', revision: 3 }] } };
+      yield { kind: 'text', text: 'ANSWER' }; yield { kind: 'done', finish: 'stop' };
+    }, decisionArmMs: 0 }, 160, { rows: 48 });
+  open.push(view);
+  const show = async () => {
+    await settle(60); view.stdin.write('deliver it'); await settle(); view.stdin.write('\r');
+    await until(() => view.stdout.frame.includes('ORDER-TASK') && view.stdout.frame.includes('Read-only'), 'read-only delivery');
+    await settle(80);
+  };
+  current = aside; await show();
+  expect(ask).not.toHaveBeenCalled(); expect(dismiss).not.toHaveBeenCalled();
+  view.stdin.write('\r'); await until(() => !view.stdout.frame.includes('Read-only'), 'closed on Enter');
+  view.stdin.write('\r'); await settle(80); expect(ask).not.toHaveBeenCalled(); expect(dismiss).not.toHaveBeenCalled();
+  current = job; await show(); expect(ask).not.toHaveBeenCalled();
+  view.stdin.write('y'); await until(() => ask.mock.calls.length === 1, 'separate key').catch(error => { throw new Error(String(error) + view.stdout.frame); });
+  expect(ask.mock.calls[0]![1]).toBe('person'); expect(dismiss).not.toHaveBeenCalled();
 });

@@ -4,7 +4,7 @@ import { AI_PROPOSAL_REGISTRY, type AgentToolSpec, type AgentTurnMessage, type S
 import { PACKAGE_VERSION, type ProductLayout } from '#platform/index.js';
 import { AGENT_CONTEXT_CARRY_VERSION, AGENT_CONTEXT_RENDER_VERSION } from './carry.js';
 import { renderAgentSessionContext, SCRATCH_EDIT_TOOLS, type AgentSessionSnapshot } from './session-context.js';
-import { deckentStepsPrompt, offeredDeckentOperations, offeredDeckentSteps } from '#engine/core/chat-operations/index.js';
+import { decisionSurfaces, deckentStepsPrompt, offeredDeckentOperations, offeredDeckentSteps } from '#engine/core/chat-operations/index.js';
 import ROUTE from './worker-route.json' with { type: 'json' };
 
 /**
@@ -129,13 +129,12 @@ export function renderAgentTurnSystemPrompt(input: { readonly projectRoot: strin
   const { projectRoot, layout, tools, scratch, network, model, mcp, language, shell, outputLimitTokens, session, responseStyle, bridgedCli, routeToWorker, directWork, planInTurn } = input, offers = (name: string) => tools.some(tool => tool.name === name);
   const planned = !!planInTurn && (!!routeToWorker || !!directWork || !!bridgedCli) && offers(AI_PROPOSAL_REGISTRY.tools.work), inTurn = planned ? [route(directWork ? ROUTE.directPlanInTurn : ROUTE.planInTurn).replaceAll('{prefix}', planInTurn!.challengePrefix)] : [], hosts = network ? (network.allowedHosts.length > NAMED_HOSTS_MAX ? `${network.allowedHosts.length} hosts` : network.allowedHosts.join(', ')) : '';
   const data = shown(projectRoot, layout.root), steps = offeredDeckentSteps(tools), operations = offeredDeckentOperations(tools).filter(id => !steps.some(step => step === id));
-  // v16: looking is the model's own work; the person's commands stay named only for what the person decides.
-  const lookup = (line: string) => operations.length ? line.replace(/; \/runs shows jobs; .*$/u, '; the person decides waiting cards in /approvals and deliveries in /deliver.') : line;
+  const lookup = (line: string) => operations.length ? line.replace(/; \/runs shows jobs; .*$/u, decisionSurfaces(steps)) : line;
   const named = (toolClass: AgentToolSpec['toolClass']) => tools.filter(tool => tool.toolClass === toolClass).map(tool => tool.name).join(', ');
   const classes = [['Read tools', named('read'), ' They change nothing.'], ['Edit tools', named('edit'), ''],
     ['Shell tool', named('shell'), shellNote(shell)]] as const;
   const lines = [
-    `[Deckent runtime instructions v${steps.length ? DECKENT_STEPS_PROMPT_VERSION : directWork ? ROUTE.directVersion : operations.length ? DECKENT_TOOL_PROMPT_VERSION : planned ? ROUTE.planInTurnVersion : routeToWorker ? ROUTE.version : bridgedCli ? CHANGE_ROUTE_PROMPT_VERSION : AGENT_TURN_SYSTEM_PROMPT_VERSION}]`,
+    `[Deckent runtime instructions v${steps.some(id => id.endsWith('.open')) ? 19 : steps.length ? DECKENT_STEPS_PROMPT_VERSION : directWork ? ROUTE.directVersion : operations.length ? DECKENT_TOOL_PROMPT_VERSION : planned ? ROUTE.planInTurnVersion : routeToWorker ? ROUTE.version : bridgedCli ? CHANGE_ROUTE_PROMPT_VERSION : AGENT_TURN_SYSTEM_PROMPT_VERSION}]`,
     `Running deckent: ${PACKAGE_VERSION}; channel: ${PACKAGE_VERSION.includes('-') ? PACKAGE_VERSION.split('-')[1]!.split('.')[0] : 'stable'}.`
       + ' This identifies the running service. A project checkout may be a different revision; verify its version before drawing conclusions about live behavior.',
     'These instructions come from the deckent runtime service, not from the user. You are the coding assistant of the deckent operator'
@@ -152,7 +151,7 @@ export function renderAgentTurnSystemPrompt(input: { readonly projectRoot: strin
       + ' intermediate data and diagrams (Mermaid .mmd or SVG source as text) there with scratch_write, and read them with scratch_read and'
       + ` scratch_list (paths relative to it)${routeToWorker && !offers('run_shell') ? '' : '; run_shell gets it as TMPDIR, and shell commands may address it by this absolute path'}. It never`
       + ` changes the project; an area unused for ${scratch.retentionDays} days is removed.`] : []),
-    ...(operations.length ? ['', 'deckent\'s live state:', ROUTE.live.replace('{operations}', operations.join(', ')), ...deckentStepsPrompt(steps), steps.length ? ROUTE.liveReads.replace('The tool only reads: it', 'The tool itself') : ROUTE.liveReads, ROUTE.liveTitles] : []),
+    ...(operations.length ? ['', 'deckent\'s live state:', ROUTE.live.replace('{operations}', operations.join(', ')), ...deckentStepsPrompt(steps, language), steps.length ? ROUTE.liveReads.replace('The tool only reads: it', 'The tool itself') : ROUTE.liveReads, ROUTE.liveTitles] : []),
     '', 'deckent features you may point the user to (commands for the user; they are not among your tools):',
     // v13: line mode runs only /status, /context, /help and /exit (or /quit) locally and cancels a turn at its first approval (cli-terminal runSession, line-stream).
     ...(bridgedCli ? ['- These slash commands, and those in the session context below, work only in the interactive deckent terminal; line mode supports only'

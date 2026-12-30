@@ -29,7 +29,7 @@ export function personJobReads(input: Readonly<{ projectRoot: string; scopeId: s
     },
     /** Where each job's delivery stands. Null where that cannot be told: an output rule closes one of its attempts to the AI actor, the person cannot see
      * one, or an attempt could not be checked. Missing data never reads as "no rule". A job that could not be read is absent. */
-    async deliveries(ids: readonly string[]): Promise<ReadonlyMap<string, { readonly title: string; readonly delivery: JobDelivery | null }>> {
+    async deliveries(ids: readonly string[]): Promise<ReadonlyMap<string, { readonly title: string; readonly revision: number; readonly delivery: JobDelivery | null }>> {
       const jobs = ids.filter(visible), runs = jobs.length ? await asPerson(() => readConfiguredDeliveryRuns(projectRoot, scopeId, jobs, options)).catch(() => []) : [];
       return new Map(runs.map(run => {
         const briefs = run.tasks.flatMap(task => task.resultBrief ?? []), queue = run.targetQueue?.records ?? [], tickets = queue.filter(ticket => ticket.state !== 'settled' && ticket.state !== 'cancelled');
@@ -39,7 +39,7 @@ export function personJobReads(input: Readonly<{ projectRoot: string; scopeId: s
           && queue.every(ticket => told(ticket.identity.attemptId)) && !(run.targetQueue?.truncated && !tickets.length);
         const waits = briefs.find(brief => !brief.setAside && (brief.deliveryOutlook === 'awaiting-delivery' || brief.deliveryOutlook === 'patch-not-prepared'))?.deliveryOutlook;
         const open = tickets.length ? tickets.map(({ state, responsibility }) => ({ state, by: responsibility })) : waits ? [{ state: waits, by: 'human' }] : [];
-        return [run.runId, { title: say(jobTitle(run), 200), delivery: !checked ? null : { status: run.deliveryStatus, open, delivered: briefs.map(brief => brief.runDelivery?.state).find(Boolean) } }] as const;
+        return [run.runId, { revision: run.revision, title: say(jobTitle(run), 200), delivery: !checked ? null : { status: run.deliveryStatus, open, delivered: briefs.map(brief => brief.runDelivery?.state).find(Boolean) } }] as const;
       }));
     },
     /** The workers of visible jobs: those confirmed running, and how many could not be confirmed or are closed to the AI actor by an output rule. */

@@ -1,3 +1,4 @@
+import { SLASH_WINDOW_TEST_LABELS } from '../support/slash-window-labels.js';
 import { withSurfaceSnapshot } from '#surfaces/core/terminal-admin/index.js';
 import { decisionArmLabels } from '#surfaces/core/cli-human/index.js';
 import { exitTypedText } from '../support/workline-harness.js';
@@ -166,6 +167,35 @@ describe('work surface: approvals', () => {
       } };
     return { ledger, decisions, records, lists: () => lists };
   }
+
+  it('opens the named approval only after a complete answer, without taking a draft or approving on Enter', async () => {
+    for (const scenario of ['stop', 'length', 'draft', 'gone', 'error', 'cancelled', 'repeat', 'choice'] as const) {
+      const fake = approvals([approval('first'), approval('second')]), gate = Promise.withResolvers<void>();
+      let started = false;
+      const view = mount({ labels: { ...labels, windows: SLASH_WINDOW_TEST_LABELS }, ledger: fake.ledger, async *streamTurn() {
+        started = true;
+        const step = { operation: 'approvals.open', scopeId: 'scope-a', targets: [{ id: 'second', revision: 0 }, ...(scenario === 'choice' ? [{ id: 'first', revision: 0 }] : [])] } as const;
+        yield { kind: 'person-step', named: true, callId: 'one', step };
+        if (scenario === 'repeat') yield { kind: 'person-step', named: true, callId: 'one', step };
+        await gate.promise;
+        yield { kind: 'text', text: 'ANSWER' };
+        yield { kind: 'done', finish: scenario === 'length' || scenario === 'error' || scenario === 'cancelled' ? scenario : 'stop' };
+      } });
+      await view.type('evet onayla\r'); await until(() => started, 'started');
+      if (scenario === 'draft') await view.type('new text');
+      if (scenario === 'gone') fake.records.delete('second');
+      gate.resolve(); await until(() => view.stdout.text.includes('ANSWER'), 'finished'); await settle(100);
+      if (scenario === 'choice') {
+        await view.card('> A-ITEM 1 first', 'choose among visible records');
+        view.stdin.write('\u001b[B'); await settle(40); await view.type('\r'); await view.card('Approval: second', 'picked card');
+        expect(fake.decisions).toHaveLength(0); view.instance.unmount(); continue;
+      }
+      if (scenario === 'stop') { await view.card('summary second', 'right card'); await view.type('\r\r'); await settle(); }
+      else expect(view.stdout.text, scenario).not.toContain('summary second');
+      expect(view.stdout.text).not.toContain('summary first'); expect(fake.decisions.some(item => item.decision === 'allow')).toBe(false);
+      view.instance.unmount();
+    }
+  });
 
   // The whole output after a yes whose job did not start: the terminal's own line says once that the decision is recorded.
   it.each((['en', 'tr'] as const).flatMap(locale => (['own', 'ai'] as const).map(who => [locale, who] as const)))('a yes without a start says once that it is recorded (%s, %s)', async (locale, who) => {

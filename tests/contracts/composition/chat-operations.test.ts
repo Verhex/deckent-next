@@ -226,6 +226,35 @@ describe.skipIf(process.platform !== 'linux')('steps the model asks the person\'
   const step = (f: Fixture, content: string, operation: string, input: object = {}, also?: readonly Record<string, unknown>[]) => f.call('deckent', { operation, input }, 'deny', { personSteps: true, content, ...(also ? { also } : {}) });
   const texts = (answer: Awaited<ReturnType<typeof step>>) => answer.events.flatMap(event => event.kind === 'message' && event.message.role === 'tool' ? [event.message.content] : []);
 
+  it('only a capable client gets card requests, bound to visible waiting records, without deciding', async () => {
+    const f = await dayOne(); await recordJob(f, READY, 'open the approval card', 'ready'); await recordWorkerCard(f, READY);
+    const before = durable(f), cardWindows = { version: 1, approvals: true, deliveries: true } as const;
+    const open = async (content: string, operation: string, input = {}) => steps((await f.call('deckent', { operation, input }, 'deny', { personSteps: true, cardWindows, content })).events);
+    expect(steps((await step(f, 'evet onayla', 'approvals.open')).events)).toEqual([]);
+    expect(offered(f)).not.toContain('approvals.open'); expect(offered(f)).not.toContain('deliveries.open');
+    expect(await open('evet onayla', 'approvals.open')).toMatchObject([{ named: true, step: { operation: 'approvals.open', scopeId: 'scope', targets: [{ id: expect.any(String), revision: 0 }] } }]);
+    expect(await open('bunu teslim et', 'deliveries.open', { run: '5a5a5a5a' })).toMatchObject([{ step: { operation: 'deliveries.open', targets: [{ id: READY }] } }]);
+    expect(await open('Bekleyen onay var mı?', 'approvals.open')).toEqual([]);
+    expect(await open('özetle' + NOTE + 'open the approval card', 'approvals.open')).toEqual([]);
+    expect(await open('evet onayla', 'approvals.open', { approval: 'gone' })).toEqual([]);
+    expect(await open('deliver it', 'deliveries.open', { run: READY, key: 'y' })).toEqual([]);
+    expect(durable(f)).toBe(before);
+    const other = '5a5a5a5a-2222-4222-8333-444455556666';
+    await recordJob(f, other, 'other delivery', 'ready');
+    const ambiguous = await open('open delivery 5a5a5a5a', 'deliveries.open', { run: '5a5a5a5a' });
+    expect(ambiguous).toHaveLength(1);
+    expect(ambiguous).toMatchObject([{ step: { targets: expect.arrayContaining([expect.objectContaining({ id: READY }), expect.objectContaining({ id: other })]) } }]);
+    expect(await open('open delivery ' + READY, 'deliveries.open', { run: other })).toEqual([]);
+    expect(await open('open delivery ' + READY, 'deliveries.open', { run: READY })).toMatchObject([{ step: { targets: [{ id: READY }] } }]);
+    const late = await f.call('deckent', {}, 'deny', { personSteps: true, cardWindows, content: 'evet onayla',
+      rounds: [{ calls: [['deckent', { operation: 'approvals.open' }]] },
+        { before: () => f.writeAuthority([...DAY_ONE, rule('no-card', 'agent-tool', ['deckent.approvals.open'], 'deny')], null, 'late'), calls: [['deckent', { operation: 'models.list' }]] }] });
+    expect(late.text).toContain('requested'); expect(steps(late.events)).toEqual([]);
+    await f.writeAuthority([...DAY_ONE, aiRule('closed', 'attempt', 'read-output', [READY + '-t'])], null, 'r2');
+    expect(await open('deliver it', 'deliveries.open', { run: READY })).toEqual([]);
+    expect(await open('open the approval card', 'approvals.open')).toEqual([]);
+  }, 60_000);
+
   it('a named request reaches the terminal as one typed step; nothing is written, no card is made and the model hears "not done yet"', async () => {
     const f = await dayOne(); await recordJob(f, READY, 'Add the edge tests', 'running'); const before = durable(f);
     const connect = await step(f, 'Claude\'u bağla', 'provider.connect', { connection: 'claude-cli-subscription' });

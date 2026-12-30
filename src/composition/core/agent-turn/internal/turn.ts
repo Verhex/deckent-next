@@ -67,8 +67,8 @@ export type PlanServiceRun = (root: string, input: BrainPlanCommand, options: Co
 export type CreateChatOperations = (input: { readonly projectRoot: string; readonly options: ConfigLoadOptions; readonly peer: LocalPeerIdentity; readonly scopeId: string;
   readonly person: Awaited<ReturnType<typeof loadPeerInvocationContext>>['principal']; readonly reference: NonNullable<ChatTurnCommand['reference']>; readonly language: Locale;
   /** v36: only for a client whose terminal opens windows for the person: what the person typed for this turn, and the way a checked step reaches that terminal. */
-  readonly steps?: { readonly words: string; request(callId: string, named: boolean, step: PersonStep): void } }) => Readonly<{
-  offered(): Promise<readonly AgentToolSpec[]>; authorize(args: Record<string, unknown> | undefined): Promise<{ readonly decision: 'allow' | 'deny'; readonly revision: string }>;
+  readonly steps?: { readonly cardWindows?: ChatTurnCommand['cardWindows']; readonly words: string; request(callId: string, named: boolean, step: PersonStep): void } }) => Readonly<{
+  openCard?(signal: AbortSignal): Promise<void>; offered(): Promise<readonly AgentToolSpec[]>; authorize(args: Record<string, unknown> | undefined): Promise<{ readonly decision: 'allow' | 'deny'; readonly revision: string }>;
   execute(args: Record<string, unknown>, signal: AbortSignal, callId: string): Promise<AgentToolOutcome> }>;
 export function createRuntimeChatTurnHost(model: RuntimeModelInvocationHost, signal: AbortSignal, scratch = createScratchActivity(),
   fetchTransport: HttpFetchTransport = SYSTEM_FETCH_TRANSPORT, shellSandboxes: ShellSandboxFactory = shippedShellSandboxes, mcpMaxServers?: number, nativeAgent?: NativeChatRuntime, planWork?: PlanServiceRun, proposalViews?: () => Promise<AgentProposalViews>, planSameTurn?: CreateServiceSameTurnPlanning,
@@ -260,7 +260,7 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
         undefined, invokeSignal ?? planSignal), planSignal, observe, checkPackageCard) } : {}) }) : null;
     // Owner 379: deckent's own state, read by the model itself; decided per operation for the AI actor and the person, in both loops.
     const operations = workspace && host.chatOperations ? host.chatOperations({ projectRoot, options, peer, scopeId: command.scopeId, person: native?.witness ?? context.principal, reference, language,
-      ...(command.personSteps ? { steps: { words: typedWords(command.messages, SESSION_NOTE_MARK), request: (callId: string, named: boolean, step: PersonStep) => channel.emit({ kind: 'person-step', callId, named, step }) } } : {}) }) : null;
+      ...(command.personSteps ? { steps: { cardWindows: command.cardWindows, words: typedWords(command.messages, SESSION_NOTE_MARK), request: (callId: string, named: boolean, step: PersonStep) => channel.emit({ kind: 'person-step', callId, named, step }) } } : {}) }) : null;
     // NATIVE-BAGLAM: `session_state` is offered only where policy allows it now (decided like every call; never a default grant).
     const toolAuthority = new AgentToolPolicyAuthorization(context.policy), candidates: readonly AgentToolSpec[] = workspace ? [...workspace.specs, ...CHAT_EDIT_TOOL_SPECS, RUN_SHELL_TOOL_SPEC, ...SCRATCH_TOOL_SPECS,
       ...(fetcher ? [FETCH_URL_TOOL_SPEC] : []), ...mcpTools.specs, PROPOSE_MCP_SERVER_TOOL_SPEC, ...(await agentProposals?.offered() ?? []), ...(await operations?.offered() ?? []), ...(await toolAuthority.decide(SESSION_STATE_TOOL_SPEC, command.scopeId, context.principal) === 'allow' ? [SESSION_STATE_TOOL_SPEC] : [])] : [];
@@ -726,8 +726,9 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
     const fitted = fitChatTurnResult(Object.freeze({ schemaVersion: 1, turnId: command.turnId, finish: result.finish, ...(result.finish === 'error' ? { reason: result.reason ?? 'unknown' as const } : {}), note, rounds: result.rounds, toolCalls: result.toolCalls,
       answer: answerBytes <= AGENT_TURN_ANSWER_MAX_BYTES ? answer : null, answerBytes, replayed: result.replayed, recorded: result.recorded, notices, steer: result.steer }),
     delivery.maxResultBytes);
-    return await flushRefusals?.() === 'refusal-audit-loss'
-      ? withRefusalAuditLoss(fitted, closing, policyRecorded === false, language, delivery.maxResultBytes) : fitted;
+    if (await flushRefusals?.() === 'refusal-audit-loss') return withRefusalAuditLoss(fitted, closing, policyRecorded === false, language, delivery.maxResultBytes);
+    if (result.finish === 'stop' && !result.replayed && !signal.aborted && policyRecorded !== false && answer?.trim()) await operations?.openCard?.(signal);
+    return fitted;
   } finally {
     /* S5 D1: the turn's `policy-turn` record, however the turn ends. */ await flushPolicy?.(); await flushRefusals?.(); connection.stop();
     if (registered) host.running.delete(key);

@@ -42,7 +42,7 @@ export const DECKENT_OPERATIONS = Object.freeze({
       verdict: text(40).optional(), problem: text(128).optional(), openIssues: z.array(text(300)).max(5).optional() })) }) }),
   'workers.list': define({ version: 1, effect: 'read', requires: [RUN, LISTED, { kind: 'scope', action: 'inspect' }], rows: 'workers', summary: 'workers confirmed running now and their job; unconfirmed counts workers whose process could not be confirmed (never call them running), hidden those this chat may not see; no input',
     input: z.strictObject({}), result: z.strictObject({ total: count, partial: z.literal(true).optional(), unconfirmed: count.optional(), hidden: count.optional(), workers: z.array(z.strictObject({ run: jobId, task: text(256), process: text(32) })) }) }),
-  'approvals.list': define({ version: 1, effect: 'read', requires: [{ kind: 'approval', action: 'inspect' }], rows: 'approvals', summary: 'cards waiting for the person\'s decision; no summary = a worker\'s own request this chat may not read, hidden = cards it may not see: the person sees both in /approvals; no input',
+  'approvals.list': define({ version: 1, effect: 'read', requires: [{ kind: 'approval', action: 'inspect' }], rows: 'approvals', summary: 'cards waiting for the person\'s decision; no summary = a worker\'s own request this chat may not read, hidden = cards it may not see; no input',
     input: z.strictObject({}), result: z.strictObject({ total: count, partial: z.literal(true).optional(), approvals: z.array(z.strictObject({ approval: jobId, about: text(40), summary: text(300).optional(), run: jobId.optional(), minutesLeft: count })), hidden: count.optional() }) }),
   'deliveries.list': define({ version: 1, effect: 'read', requires: [RUN, LISTED], rows: 'deliveries', summary: 'finished work awaiting delivery and the delivery queue; hidden = jobs whose delivery state cannot be seen here; no input',
     input: z.strictObject({}), result: z.strictObject({ total: count, partial: z.literal(true).optional(), hidden: count.optional(), deliveries: z.array(z.strictObject({ run: jobId, title: text(200), state: text(40), by: text(40).optional() })) }) }),
@@ -91,8 +91,8 @@ export const DECKENT_TOOL_NAME = 'deckent';
 export const isDeckentOperation = (id: unknown): id is DeckentOperationId => typeof id === 'string' && Object.hasOwn(DECKENT_OPERATIONS, id);
 
 /** The one tool, naming the operations both actors may use now. Their ids also stand in the system prompt, so the request digest binds the set. */
-export const deckentToolSpec = (offered: readonly DeckentOperationId[]): AgentToolSpec => Object.freeze({ name: DECKENT_TOOL_NAME, version: 1, toolClass: 'read' as const,
-  description: 'Read deckent\'s own live state for the person. Changes nothing. Operations:\n' + offered.map(id => `${id}: ${DECKENT_OPERATIONS[id].summary}`).join('\n')
+export const deckentToolSpec = (offered: readonly DeckentOperationId[], opensApprovals = false): AgentToolSpec => Object.freeze({ name: DECKENT_TOOL_NAME, version: 1, toolClass: 'read' as const,
+  description: 'Read deckent\'s own live state for the person. Changes nothing. Operations:\n' + offered.map(id => `${id}: ${id === 'approvals.list' && !opensApprovals ? DECKENT_OPERATIONS[id].summary.replace('; no input', ': the person sees both in /approvals; no input') : DECKENT_OPERATIONS[id].summary}`).join('\n')
     + '\nmode "describe" returns one operation\'s full input and result schema.',
   inputSchema: { type: 'object' as const, additionalProperties: false, required: ['operation'], properties: { operation: { type: 'string', enum: [...offered] },
     input: { type: 'object', description: 'The operation\'s input; omit when it takes none.' }, mode: { type: 'string', enum: ['run', 'describe'], description: 'run (default) or describe.' } } } });
