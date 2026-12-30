@@ -1,3 +1,4 @@
+export { requestedModel, showNewer } from './internal/offer.js';
 export * from './internal/context.js';
 export { providerPanelPort, providerOutcomeWord } from './internal/provider-port.js';
 export { providerDisplayName } from './internal/provider-label.js';

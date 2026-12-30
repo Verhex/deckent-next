@@ -1,7 +1,7 @@
 import type { SecretProjectTarget } from '#engine/index.js';
 import type { ConfigLoadOptions, Locale, ResolvedConfig } from '#platform/index.js';
 import type { ModelCommandContext } from '#surfaces/core/cli-models/index.js';
-import type { PanelLine, ProviderModelOutcome, ProviderPanelPort } from '#surfaces/core/terminal-panels/index.js';
+import type { ModelOffer, PanelLine, ProviderModelOutcome, ProviderPanelPort } from '#surfaces/core/terminal-panels/index.js';
 import type { ModelReference } from '#domain/index.js';
 import type { NativeAgentReadiness, NativeAgentLoginMethod } from '#capabilities/index.js';
 
@@ -111,7 +111,7 @@ export interface ProviderSubscriptionPort {
   /** The CLI's own sign-in (null dir: the Brain's own); `refused`: nothing started (person check, isolation, a missing CLI). */
   login(kind: string, configDir: string | null, method?: NativeAgentLoginMethod): Promise<Readonly<{ signedIn: boolean; refused: boolean; title: string; lines: readonly PanelLine[] }>>;
   /** The governed connect; `delegate` absent keeps the earlier choice. `delegate` in the outcome: who may use the login now. */
-  connect(kind: string, configDir: string | null, delegate?: readonly ProviderDelegateClass[]): Promise<ProviderSubscriptionOutcome>;
+  connect(kind: string, configDir: string | null, delegate?: readonly ProviderDelegateClass[], offer?: ModelOffer): Promise<ProviderSubscriptionOutcome>;
 }
 export type ProviderWindowPort = ProviderPanelPort & { readonly subscription?: ProviderSubscriptionPort;
   readonly subscriptionReadiness?: SubscriptionReadinessPort;

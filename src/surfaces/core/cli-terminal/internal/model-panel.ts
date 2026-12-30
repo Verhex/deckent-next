@@ -1,3 +1,4 @@
+import { subscriptionOffers } from './newer.js';
 import { globalConfigOptions, DeckentError, ErrorRegistry, loadConfig, t, terminalSafeText, type ConfigLoadOptions, type Locale } from '#platform/index.js';
 import { randomUUID } from 'node:crypto';
 import { basename } from 'node:path';
@@ -64,6 +65,8 @@ function readinessReason(error: unknown, locale: Locale): string {
 /** The /model window renders the shared scoped invocation read model; picking still rechecks through governed preparation. */
 export function modelPanelSource(root: string, scopeId: string, host: Host, options: ConfigLoadOptions, locale: Locale): ModelPanelSource {
   const supplied = options;
+  let sessionOffers: ReturnType<typeof subscriptionOffers> | undefined;
+  const offers = () => sessionOffers ??= subscriptionOffers(root, scopeId, host, supplied, locale);
   const defaultBlocked = () => host.configApplication && host.resolveConfigPrincipal ? null : t('tui.model.defaultReadOnly', {}, locale);
   /** BeUser AYSE-16: the exact model's declared protocol family and all its capabilities, or null when it is not declared. */
   const protocolOf = async (reference: ModelReference | null) => {
@@ -72,6 +75,7 @@ export function modelPanelSource(root: string, scopeId: string, host: Host, opti
     return model?.protocols.length ? { family: model.protocols[0]!.family, capabilities: model.protocols.flatMap(protocol => protocol.capabilities) } : null;
   };
   return {
+    newer: (signal, wanted) => offers().read(signal, wanted),
     ...(host.inspectModelReadiness ? { async checkPrice(choice: ModelPanelChoice) {
       await host.inspectModelReadiness!(root, scopeId, choice.reference, options);
     } } : {}),
@@ -126,9 +130,12 @@ export function modelPanelSource(root: string, scopeId: string, host: Host, opti
         const plan = reads.describeTerminalChatPlan ? await reads.describeTerminalChatPlan(root, options, scopeId).catch(() => null) : null;
         // Display names from the ledger catalog when it knows the model (best effort; the exact reference is always shown).
         const display = new Map<string, string>(), priority = new Map<string, number>(), workers = new Map<string, boolean>(), workerTokens = new Map<string, readonly unknown[]>();
+        let newer: ModelPanelView['offers'] = [];
         if (reads.inspectModelCatalog) {
           try {
-            for (const channel of (await reads.inspectModelCatalog(root, { schemaVersion: 1, scopeId }, options)).channels) {
+            const catalog = await reads.inspectModelCatalog(root, { schemaVersion: 1, scopeId }, options);
+            if (config) newer = offers().from(config, catalog);
+            for (const channel of catalog.channels) {
               if (channel.access === 'denied') continue;
               for (const entry of channel.models) {
                 workerTokens.set(`${channel.channelId}@${channel.providerVersion}/${entry.model.id}@${entry.model.version}`, [channel.activation, entry.activation]);
@@ -213,7 +220,7 @@ export function modelPanelSource(root: string, scopeId: string, host: Host, opti
         // Walk A4: with no chat model chosen, the window says how to choose one, before the optional Brain suggestion.
         if (!choices.some(choice => choice.configured)) notes.push(t('tui.model.chatChoose', {}, locale));
         if (planners.length) notes.push(t('tui.model.brain.suggest', { models: planners.map(choice => choice.label).join(', ') }, locale));
-        return { title, choices, subscriptionChecked: true, fixTitle: t('tui.model.reconcile.title', {}, locale), fixApply: t('cli.init.policyModes.cardApply', {}, locale), fixKeep: t('tui.model.reconcile.keep', {}, locale), notes: [...notes, ...(note ? [note] : [])], defaultBlocked: defaultBlocked(),
+        return { title, choices, offers: newer, subscriptionChecked: true, fixTitle: t('tui.model.reconcile.title', {}, locale), fixApply: t('cli.init.policyModes.cardApply', {}, locale), fixKeep: t('tui.model.reconcile.keep', {}, locale), notes: [...notes, ...(note ? [note] : [])], defaultBlocked: defaultBlocked(),
           ...(plan && !plan.reference && !plan.skippedDefault ? { defaultUnset: true as const } : {}) };
       } finally { opening?.dispose(); }
     },
