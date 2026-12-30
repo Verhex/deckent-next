@@ -8,7 +8,7 @@ import { openUnattendedWork, type UnattendedWork } from './worker-check.js';
 /** K16 owns the shared isolated driver/readiness; K1 owns the tool session. No invocation claim is opened for this Run worker. */
 export interface NativeCliWorkerRuntime {
   reserveLogin?(binding: NativeCliWorkerBinding, signal: AbortSignal): Promise<null | ((() => Promise<void>) & { markTerminationUnconfirmed?(): Promise<void> })>;
-  prepare?(profile: import('#domain/index.js').ModelInvocationProfile, signal?: AbortSignal): Promise<import('#capabilities/index.js').NativeAgentReadinessReason | 'NATIVE_WORKER_PREPARATION_BUSY' | HeadlessDiagnosticIdentifier | null>;
+  prepare?(profile: import('#domain/index.js').ModelInvocationProfile, signal?: AbortSignal, resourceKey?: string): Promise<import('#capabilities/index.js').NativeAgentReadinessReason | 'NATIVE_WORKER_PREPARATION_BUSY' | HeadlessDiagnosticIdentifier | null>;
   readonly readiness: SubscriptionReadinessReader;
   /** `use`: the point's fresh K5 resolution, reused by its evidence target; `execution`: the seal its readiness read (no second observation read). */
   f08(query: Readonly<{ scopeId: string; reference: import('#domain/index.js').ModelReference; binding: NativeCliWorkerBinding; use?: NativeWorkerUse;
@@ -40,7 +40,7 @@ export function createConfiguredNativeCliWorkerPorts(root: string, scopeId: stri
     return { readiness, f08 };
   };
   return {
-    ...(runtime.prepare ? { prepare: async (binding: NativeCliWorkerBinding, signal?: AbortSignal) => runtime.prepare!((await recheckNativeWorkerUse(root, scopeId, binding, options)).profile, signal) } : {}),
+    ...(runtime.prepare ? { prepare: async (binding: NativeCliWorkerBinding, signal?: AbortSignal) => runtime.prepare!((await recheckNativeWorkerUse(root, scopeId, binding, options)).profile, signal, binding.resourceKey) } : {}),
     readiness: async binding => (await readinessPoint(binding)).readiness, readinessPoint,
     async f08(binding) {
       const current = await resolveNativeWorkerUse(root, scopeId, binding, options);

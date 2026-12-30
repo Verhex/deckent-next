@@ -84,7 +84,7 @@ it('K17: worker ports use fresh K5 workload authority and the existing K6 reserv
     const reads = vi.mocked(runtime.readiness.read).mock.calls.length;
     expect(await inspectNativeCliWorker(frozen, ports)).toEqual({ state: 'ready', execution: seal }); expect(runtime.readiness.read).toHaveBeenCalledTimes(reads + 1);
     expect(runtime.f08).toHaveBeenLastCalledWith(expect.objectContaining({ execution: seal, use: expect.objectContaining({ pin: frozen.modelUsePin }) }));
-    expect(await ports.prepare!(frozen, signal)).toBeNull(); expect(runtime.prepare).toHaveBeenCalledWith(profile, signal);
+    expect(await ports.prepare!(frozen, signal)).toBeNull(); expect(runtime.prepare).toHaveBeenCalledWith(profile, signal, resource.resourceKey);
     await ports.recheck(request, frozen, signal);
     const contested = createConfiguredNativeCliWorkerPorts(f.project, 's', store as never, f.options, { ...runtime, reserveLogin: async () => null });
     expect(await contested.capacity.acquire(request, frozen, signal)).toEqual({ state: 'waiting' });

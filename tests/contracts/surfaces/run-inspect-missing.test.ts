@@ -50,11 +50,9 @@ it('still prints an existing Run with exit 0; a dependency-failed Run names the 
   const heldEn = renderRunInspect({ run: held } as never, 'en', false), heldTr = renderRunInspect({ run: held } as never, 'tr', false);
   expect(heldEn).toContain("The attempt's outcome is unknown and it keeps a pool slot. `deckent run cancel --scope s --id 9c7f9e72` frees the slot once deckent proves the worker has ended; the outcome stays unknown and nothing is retried.");
   expect(heldTr).toContain('deckent işçinin bittiğini kanıtladığında yeri boşaltır'); expect(heldEn).not.toMatch(/Inspect again|service diagnosis/u);
-  const stale = { ...held, state: { ...held.state, failureCode: 'HEADLESS_PREFLIGHT_FAILED__CHECK_AGENT_OBSERVATION_IDENTITY_UNVERIFIED' },
-    pool: { ...held.pool, activeDispatch: false } };
-  expect(renderRunInspect({ run: stale } as never, 'tr', false)).toContain('Kayıtlı ajan gözlemi mevcut oturum üstverisiyle doğrulanamadı.');
   for (const locale of ['en', 'tr'] as const) for (const [failureCode, enText, trText] of [
     ['HEADLESS_PREFLIGHT_FAILED__CHECK_VERSION__REASON_TOO_OLD__2.1.354__2.1.321', 'Update the CLI and try again', 'CLI’ı güncelle'],
+    ['HEADLESS_PREFLIGHT_FAILED__CHECK_AGENT_OBSERVATION_IDENTITY_UNVERIFIED', 'The recorded agent observation could not be verified against the current login metadata.', 'Kayıtlı ajan gözlemi mevcut oturum üstverisiyle doğrulanamadı.'],
     ['NATIVE_WORKER_PREPARATION_BUSY', 'Another worker held the preparation lock', 'hazırlık kilidi başka bir işçideydi'],
     ['NATIVE_AGENT_CAPABILITY_UNSEALED', 'Current verification for agent execution', 'ajan yürütmesinin güncel doğrulaması'],
     ['NATIVE_WORKER_RESERVATION_EXPIRED', 'reservation expired before dispatch', 'gönderilmeden önce rezervasyon süresi doldu'],

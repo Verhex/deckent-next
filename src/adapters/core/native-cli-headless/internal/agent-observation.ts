@@ -84,18 +84,19 @@ export async function prepareNativeAgentObservation(profile: ModelInvocationProf
       ...(surface === 'NATIVE_AGENT_PLUGIN_UNEXPECTED' ? { plugins: false } : { toolSurface: false }) } : {}) };
   if (preflight.program.identity !== program.identity) headlessExecutableRefusal({ check: 'agent-program-changed' }, program.chosen, program.executable);
   if (preflight.executable !== execution.executable || preflight.version !== execution.cliVersion) refuse('HEADLESS_PREFLIGHT_FAILED', { check: 'agent-seal' });
+  // Readiness is best effort after a model response. Preflight must report a failed observation.
+  const onFailure = (error: unknown) => { if (!surface) throw error; };
+  const checkedAtMs = now(), login = await identity(profile, program).catch(onFailure);
+  if (!login) return async () => {};
   const path = targetPath(profile, definition.stateDir), temporary = `${path}.${randomUUID()}.tmp`;
   const record = recordSchema.parse({ schemaVersion: 1, scopeId: profile.scopeId, reference: profile.reference,
-    checkedAtMs: now(), identity: await identity(profile, program), observed });
+    checkedAtMs, identity: login, observed });
   const publish = async () => {
     try {
       await writeFile(temporary, JSON.stringify(record), { mode: 0o600, flag: 'wx' });
-      const recheck = resolveHeadlessExecutable(entry, definition.executable, definition.ownerUid, 'recheck');
-      const current = surface ? await recheck.catch(() => null) : await recheck;
-      if (!current || record.identity !== await identity(profile, current)) {
-        if (!surface) refuse('HEADLESS_PREFLIGHT_FAILED', { check: current?.identity === program.identity ? 'agent-observation-identity-unverified' : 'agent-program-changed' });
-        return;
-      }
+      const current = await resolveHeadlessExecutable(entry, definition.executable, definition.ownerUid, 'recheck');
+      if (record.identity !== await identity(profile, current))
+        refuse('HEADLESS_PREFLIGHT_FAILED', { check: current.identity === program.identity ? 'agent-observation-identity-unverified' : 'agent-program-changed' });
       const stored = await readObservationRecord(path, definition.ownerUid, entry.headless.limits.preflightOutputBytes).catch(() => undefined);
       if (stored === undefined || stored && stored.checkedAtMs > record.checkedAtMs && stored.scopeId === profile.scopeId
         && isDeepStrictEqual(stored.reference, profile.reference) && stored.observed.execution.profileDigest === execution.profileDigest) return;
@@ -103,10 +104,9 @@ export async function prepareNativeAgentObservation(profile: ModelInvocationProf
     } finally { await rm(temporary, { force: true }); }
   };
   return async () => {
-    const previous = publications.get(path) ?? Promise.resolve();
-    const pending = previous.then(publish, publish);
+    const pending = (publications.get(path) ?? Promise.resolve()).then(publish, publish);
     publications.set(path, pending);
-    try { await pending; }
+    try { await pending.catch(onFailure); }
     finally { if (publications.get(path) === pending) publications.delete(path); }
   };
 }

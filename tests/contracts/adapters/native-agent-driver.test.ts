@@ -202,7 +202,7 @@ it('does not mark the guarded surface ready when native run-file removal fails',
 
 it('keeps a newer observation and skips a readiness write prepared for a changed program', async () => {
   if (!await nativeAgentRealmAvailable(expect.getState().testPath ?? 'unknown', expect.getState().currentTestName ?? 'unknown')) return;
-  for (const change of ['newer observation', 'program identity'] as const) {
+  for (const change of ['newer observation', 'program identity', 'unreadable login'] as const) {
     const f = await fixture(families[1]!), h = await f.start();
     const stateDir = join(f.c.root, 'state');
     const names = (await readdir(stateDir)).filter(name => name.startsWith('agent-'));
@@ -217,6 +217,7 @@ it('keeps a newer observation and skips a readiness write prepared for a changed
       if (typeof args[0] !== 'string' || !/\/agent-run-[^/]+$/u.test(args[0])) return;
       duringDisposal();
       if (change === 'newer observation') await writeFile(path, expected, { mode: 0o600 });
+      else if (change === 'unreadable login') await symlink('missing', join(f.c.configDir, 'auth.json'));
       else await writeFile(f.program, '\n', { flag: 'a' });
     });
     try {

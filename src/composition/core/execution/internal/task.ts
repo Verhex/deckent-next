@@ -120,7 +120,7 @@ export async function executeConfiguredTask(projectRoot: string, input: AttemptI
       const backend = native ? prepareNativeWorkerBackend() : prepareDockerWorkerBackend();
       // Configured preparation waits in the claim itself. A port returning busy earlier still has a bounded deferral.
       let backendRefusal = await backend.prepare();
-      // A login refresh can race publication or the first worker read. Repeat only the fenced preparation, before dispatch.
+      // Retry only publication or the first readiness read. A later stale read in open() parks without reopening resources.
       if (native && nativePorts?.prepare && !signal.aborted && backendRefusal &&
         backendRefusal === headlessDiagnosticIdentifier('HEADLESS_PREFLIGHT_FAILED', { check: 'agent-observation-identity-unverified' })) {
         backendRefusal = await backend.prepare();
