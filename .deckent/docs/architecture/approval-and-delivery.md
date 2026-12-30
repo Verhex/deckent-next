@@ -1297,8 +1297,9 @@ cannot be kept no card opens (`QUEUE_ASK_NOT_RECORDED`). List and inspect write 
 (`work-permit-limits.json`) and a base-advanced re-attempt whose source permit no longer covers the part also stop. The queue view marks a ticket the permit delivered (`delegation.permit`). No ledger migration and no protocol number: an older service refuses the request and the card asks.
 
 **Passing an unanswered ticket.** Under the target lock the driver checks the oldest eligible delegated part for the same
-person, scope and policy. It prepares and verifies the part alone on the live base. Only a successful permit check can give it
-priority. Unmet patch predecessors, rollback and uncertain effects cannot pass. A recorded yes takes precedence. The usual
+person, scope and policy. It prepares and verifies the part alone on the live base. Only a live terminal request for that verified part can give it
+priority after a fresh permit check. A refusal before publication releases priority under the same lock. A service turn
+returns an interrupted promotion when the permit no longer checks out or the lease expires. Unmet patch predecessors, rollback and uncertain effects cannot pass. A recorded yes takes precedence. The usual
 terminal, permit, authority, generation and branch checks still gate publication and adoption.
 The SQLite transaction compares the prefix, records priority, invalidates superseded candidates and audits each revision.
 Ordinals and deadlines stay fixed. Queue records migrate from v1 to v2 on first rescheduling, with a preparation generation,

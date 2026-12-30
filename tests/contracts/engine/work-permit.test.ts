@@ -172,7 +172,7 @@ async function delivery(options: Parameters<typeof job>[0] & { later?: string; s
   }
   await wait();
   const front = () => queue.pending(16)[0]!.request.identity.taskId;
-  return { ...j, queue, runs, state, permit, moves, during, decisions, answered, call, ticket, move, wait, front, restart, refusals, app, done, bounds };
+  return { ...j, queue, runs, state, permit, preparation, moves, during, decisions, answered, call, ticket, move, wait, front, restart, refusals, app, done, bounds };
 }
 const held = (reason: typeof WORK_PERMIT_HOLD_REASONS[number]) => ({ code: 'WORK_PERMIT_HOLD', params: { reason } });
 const nothingMoved = (f: Awaited<ReturnType<typeof delivery>>) => { expect(f.moves).toEqual([]); expect(f.decisions()).toEqual([]); expect(f.ticket(f.front()).state).toBe('awaiting-confirmation'); };
@@ -446,12 +446,18 @@ describe('owner 373: one yes covers the delivery of a job\'s small parts', () =>
     expect(original).toMatchObject({ state: 'awaiting-confirmation', request: { identity: { taskId: 'a' } } });
     expect(await ask(f, 'b', 'offer')).toMatchObject({ state: 'delivering' });
     await f.wait();
-    expect(f.front()).toBe('b');
-    expect((await inspect(f, original.request.commandId)).record).toMatchObject({ position: 2, basis: null });
-    expect((await inspect(f, waiting(f).request.commandId)).record.position).toBe(1);
+    expect(f.front()).toBe('a');
+    const publish = repo.publish;
+    repo.publish = async (row, fence) => {
+      expect((await inspect(f, original.request.commandId)).record).toMatchObject({ position: 2, basis: null });
+      expect((await inspect(f, row.request.commandId)).record.position).toBe(1);
+      await publish(row, fence);
+    };
+    expect(await f.move('b')).toMatchObject({ settledPrefix: 1 }); repo.publish = publish;
     await expect(answer(f, old, 'allow')).rejects.toMatchObject({ code: 'QUEUE_CONFIRMATION_REQUIRED' });
     expect(f.answered).not.toHaveBeenCalled();
-    expect(await underPermit(f)).toMatchObject({ settledPrefix: 1 });
+    await expect(answer(f, old, 'decline')).rejects.toMatchObject({ code: 'QUEUE_CONFIRMATION_REQUIRED' });
+    expect(f.refusals()).toMatchObject([{ cause: 'asked' }]);
     const b = repo.git('rev-parse', ref);
     expect(repo.git('ls-tree', '-r', '--name-only', b)).toBe('note.txt\nsrc/b/x.ts');
     await f.wait();
@@ -474,6 +480,8 @@ describe('owner 373: one yes covers the delivery of a job\'s small parts', () =>
     const f = await delivery(three), original = waiting(f), chained = f.ticket('b');
     expect(chained.candidate!.effectiveVersion).toBe(original.candidate!.candidateVersion);
     await open(f); await f.wait();
+    const rows = f.queue.pending(16);
+    f.app.reschedule(rows, rows[1]!, 'first', original.ownerInstance!, Date.now());
     const first = waiting(f);
     expect(first.request.identity.taskId).toBe('b');
     expect(first.candidate!.effectiveVersion).toBe(original.candidate!.effectiveVersion);
@@ -503,7 +511,7 @@ describe('owner 373: one yes covers the delivery of a job\'s small parts', () =>
     await f.restart();
     await expect(answer(f, card, 'allow')).rejects.toMatchObject({ code: 'QUEUE_CONFIRMATION_REQUIRED' });
     expect(f.front()).toBe('a'); await f.wait();
-    expect(f.front()).toBe('b'); expect(await underPermit(f)).toMatchObject({ settledPrefix: 1 });
+    expect(f.front()).toBe('a'); expect(await f.move('b')).toMatchObject({ settledPrefix: 1 });
     await f.wait(); expect(f.front()).toBe('a'); expect(await personDelivers(f)).toMatchObject({ settledPrefix: 1 });
   });
   it('rolls back a failed promotion and refuses a stale prefix after another process starts publishing', async () => {
@@ -513,7 +521,7 @@ describe('owner 373: one yes covers the delivery of a job\'s small parts', () =>
     const writer = vi.spyOn(f.queue, 'reschedule').mockImplementation((rows, replace, audit) => schedule(rows, replace, (store, row) => {
       audit(store, row); if (row.schedule?.role === 'first') throw new Error('lost audit');
     }));
-    await expect(f.wait()).rejects.toThrow('lost audit'); writer.mockRestore();
+    await f.wait(); await expect(f.move('b')).rejects.toThrow('lost audit'); writer.mockRestore();
     expect(waiting(f)).toEqual(old); expect(f.ticket('b').schedule?.role).toBe('probe');
     const snapshot = f.queue.pending(16);
     // A competing writer crashes with its transaction open, then commits the same publishing CAS on the next run.
@@ -604,7 +612,7 @@ describe('owner 373: one yes covers the delivery of a job\'s small parts', () =>
     expect(sent.filter(value => value === 'decline')).toHaveLength(how === 'no' ? 1 : 0); expect(sent).not.toContain('executeTargetQueue'); expect(f.moves).toEqual([]);
     await f.wait(); expect(f.refusals().map(row => (row as { cause: string }).cause)).toEqual(how === 'no' ? ['asked', 'declined'] : ['asked']);
     if (how === 'no') { expect(f.front()).toBe('b'); return; }
-    if (step === 'publish') { expect(f.front()).toBe('b'); expect(await underPermit(f)).toMatchObject({ settledPrefix: 1 }); await f.wait(); }
+    if (step === 'publish') { expect(f.front()).toBe('a'); expect(await f.move('b')).toMatchObject({ settledPrefix: 1 }); await f.wait(); }
     expect(waiting(f)).toMatchObject({ state: 'awaiting-confirmation', request: { commandId } }); await expect(underPermit(f)).rejects.toMatchObject(held('refused'));
     expect(await confirm(query, async view => { shown.push(view.operation); return 'yes'; })).toMatchObject({ items: [{ state: 'settled' }] }); expect(shown).toEqual(['publish', 'adopt']); expect(f.moves).toEqual([...(step === 'publish' ? ['publish:b', 'adopt:b'] : []), 'publish:a', 'adopt:a']);
   });
@@ -704,7 +712,9 @@ describe('owner 373: one yes covers the delivery of a job\'s small parts', () =>
     const f = await delivery(three), [first, second] = f.queue.pending(16).map(row => row.request.identity.taskId) as [string, string]; expect(await ask(f, second, 'offer')).toEqual({ state: 'delivering' }); // the permit still delivers the first
     await open(f); const after = { scopeId: 's', runId: 'r', taskId: first }; expect(await ask(f, second, 'offer')).toEqual({ state: 'delivering', after }); expect(f.refusals()).toHaveLength(1);
     expect(await ask(f, second, 'person')).toMatchObject({ state: 'asked', after }); expect(await ask(f, first, 'person')).not.toHaveProperty('after');
-    expect(await personDelivers(f)).toMatchObject({ items: [{ state: 'settled' }] }); await f.wait(); expect(await ask(f, ['a', 'b', 'c'].find(id => id !== first && id !== second)!, 'offer')).toEqual({ state: 'delivering' }); expect(f.front()).toBe('c');
+    expect(await personDelivers(f)).toMatchObject({ items: [{ state: 'settled' }] }); await f.wait();
+    expect(await ask(f, 'c', 'offer')).toEqual({ state: 'delivering', after: { ...after, taskId: second } });
+    expect(f.front()).toBe(second); expect(await f.move('c')).toMatchObject({ settledPrefix: 1 });
   });
   it('the card does not open when that record cannot be written, and the person is told; an unreadable record holds too', async () => {
     const f = await delivery({ tasks: [task('a')] }); f.state.failAudit = true; await expect(open(f)).rejects.toMatchObject({ code: 'QUEUE_ASK_NOT_RECORDED' }); expect(f.answered).not.toHaveBeenCalled();
@@ -760,10 +770,69 @@ describe('owner 373: one yes covers the delivery of a job\'s small parts', () =>
     }
     if (restored) f.state.epoch = 'a'.repeat(64); f.runs.set('r2', f.done(run)); await f.wait(); return f;
   };
+  it.each(['job-stopped', 'unreadable', 'grant-invalid', 'lease'] as const)('returns interrupted priority after restart (%s)', async reason => {
+    const f = await behind(true), rows = f.queue.pending(16);
+    // The previous service stopped between the priority write and the first effect.
+    expect(f.front()).toBe('z'); f.app.reschedule(rows, rows[1]!, 'first', rows[0]!.ownerInstance!, Date.now());
+    expect(f.front()).toBe('a');
+    const run = f.runs.get('r2')!;
+    if (reason === 'job-stopped') f.runs.set('r2', { ...run, cancelRequested: true } as RunSnapshot);
+    if (reason === 'unreadable') f.state.size = 'throws';
+    if (reason === 'grant-invalid') f.runs.set('r2', { ...run, proposal: { ...run.proposal!, permit: { ...run.proposal!.permit!, maxLines: 9999 } } } as RunSnapshot);
+    await f.restart();
+    if (reason === 'lease') {
+      await f.permit.assert(waiting(f), person);
+      const expires = waiting(f).leaseDeadline!, clock = vi.spyOn(Date, 'now').mockReturnValue(expires);
+      try { await f.wait(1); } finally { clock.mockRestore(); }
+    } else await expect(f.permit.assert(waiting(f), person)).rejects.toMatchObject(held(reason));
+    await f.wait();
+    expect(f.front()).toBe('z');
+    expect(await personDelivers(f)).toMatchObject({ items: [{ commandId: 'mine', state: 'settled' }] });
+    expect(f.moves).toEqual(['publish:z', 'adopt:z']);
+  });
+  it('keeps the original card usable without a terminal to start the permitted delivery', async () => {
+    const f = await delivery({ tasks: [task('a'), task('b')], later: 'b' }), original = waiting(f);
+    await open(f); f.state.terminal = ''; await f.wait();
+    await expect(f.move('b')).rejects.toMatchObject({ code: 'QUEUE_AUTHORITY_REQUIRED' });
+    f.state.terminal = 'tty';
+    expect(waiting(f)).toEqual(original);
+    expect(f.ticket('b')).toMatchObject({ state: 'awaiting-confirmation', schedule: { role: 'probe' } });
+    expect(await personDelivers(f)).toMatchObject({ items: [{ commandId: original.request.commandId, state: 'settled' }] });
+    expect(f.moves).toEqual(['publish:a', 'adopt:a']);
+  });
+  it('releases a promotion under the target lock if the decision cannot be sealed', async () => {
+    const f = await behind(true);
+    f.state.failAudit = true;
+    await expect(f.move('a', 'r2')).rejects.toThrow('disk full');
+    expect(f.front()).toBe('z'); expect(f.ticket('a', 'r2').schedule?.role).toBe('normal');
+    expect(f.decisions()).toEqual([]); expect(f.moves).toEqual([]);
+    f.state.failAudit = false; await f.wait();
+    expect(await personDelivers(f)).toMatchObject({ items: [{ commandId: 'mine', state: 'settled' }] });
+  });
+  it('skips a persistent probe failure and delivers the next independent ticket', async () => {
+    const f = await behind(true);
+    f.preparation.canProbe = async row => { if (row.request.identity.taskId === 'b') throw new Error('unreadable patch'); return true; };
+    expect(await f.move('a', 'r2')).toMatchObject({ settledPrefix: 1 }); await f.wait();
+    expect(f.ticket('b', 'r2').state).toBe('queued');
+    expect(await f.move('c', 'r2')).toMatchObject({ settledPrefix: 1 });
+    expect(f.moves).toEqual(['publish:a', 'adopt:a', 'publish:c', 'adopt:c']);
+  });
+  it('checks the ticket revision on answer before the next turn invalidates the card', async () => {
+    const f = await delivery(three), card = await open(f);
+    await f.app.cancel(waiting(f), person);
+    await expect(answer(f, card, 'allow')).rejects.toMatchObject({ code: 'QUEUE_CONFIRMATION_REQUIRED' });
+    expect(f.answered).not.toHaveBeenCalled(); expect(f.moves).toEqual([]);
+  });
+  it('refuses publication of a verified but non-head ticket inside the SQLite transaction', async () => {
+    const f = await delivery(three), second = f.queue.pending(16)[1]!;
+    expect(second.state).toBe('awaiting-confirmation');
+    expect(() => f.app.transition(second, { state: 'publishing', batchDigest: '9'.repeat(64) })).toThrow('QUEUE_TARGET_BUSY');
+    expect(f.app.current(second)).toEqual(second);
+  });
   it('the oldest permitted parts pass a manual ticket up to its durable bound, then only its owner hears about it', async () => {
     const f = await behind(true);
     for (const next of ['a', 'b']) {
-      expect(f.front()).toBe(next); expect(await f.move(next, 'r2')).toMatchObject({ settledPrefix: 1 }); await f.wait();
+      expect(f.front()).toBe('z'); expect(f.ticket(next, 'r2').schedule?.role).toBe('probe'); expect(await f.move(next, 'r2')).toMatchObject({ settledPrefix: 1 }); await f.wait();
     }
     await f.restart(); await f.wait();
     expect(f.queue.pending(16).map(row => row.request.identity.taskId)).toEqual(['z', 'c']); expect(waiting(f).schedule?.passed).toBe(2);

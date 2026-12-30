@@ -1409,7 +1409,8 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   birini kullanır; hak bitince onlar da sorar. Hayır dediğiniz ya da kenara koyduğunuz bir parçanın değişikliğinden başlayan parça o değişikliği yine taşır: her teslim kartı
   bunu evetinizden önce o parçanın adıyla söyler (kayıt okunamazsa bilinmediğini söyler) ve orada evetiniz onu da teslim eder. Bu kayıtlar her etkiden hemen önce yeniden okunur: kartın söylediğinden
   farklıysa (örneğin bu arada başka bir terminalde hayır dediyseniz) hiçbir şey teslim edilmez ve güncel kart yeniden sorar; yayımlama ile dalın taşınması arasındaysa dal taşınmaz ve bilet durur. Bu son okumadan sonra, etkinin sürdüğü birkaç milisaniye içinde verilen hayır görülmez ve o teslim tamamlanır. İzinsiz işte bu satır çıkmaz; kart yalnız dosyaları listeler.
-  Siz karar verirken izninizin kapsadığı en eski bağımsız parça öne geçebilir. Her bilet en çok `targetQueue.revalidations`
+  Siz karar verirken açık bir terminal teslim istediğinde izninizin kapsadığı en eski bağımsız parça öne geçebilir.
+  Geçişten sonra eski onay kartına verdiğiniz `y` ve `n` yanıtları kaydedilmez. Her bilet en çok `targetQueue.revalidations`
   kez geçilebilir (sıfır geçişi kapatır). Deckent parçanızı yeniden hazırlayıp denetler. `/deliver` ile tekrar açıp yeni farkı
   inceleyin ve ardından `y` ile onaylayın. Eski sürümler teslimden sonra da v2 kuyruk kayıtlarını okuyamaz.
   Geri dönmeden önce teslimleri uzlaştırın ve ilk sıra değişikliğinden önceki doğrulanmış yedeği geri yükleyin.

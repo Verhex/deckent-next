@@ -5,6 +5,7 @@ import { queueExecuteSchema, queueExecutionSchema, queueQuerySchema, type QueueQ
 import { TargetBatchExecutor, type TargetBatchEffects, type TargetBatchExecution } from './batch-execution.js';
 import type { BatchTerminalWitness } from './batch-confirmation.js';
 import type { AskPart, CarriedRefusals, DeliveryAskAnswer, DeliveryAskCommand, DeliveryDecline, PartQueue, WaitingDelivery } from './delivery-ask.js';
+import type { TargetQueueDriver } from './queue-driver.js';
 import type { TargetQueueApplication, TargetQueueBounds, TargetQueueStore } from './target-queue.js';
 /** The answer of a job permit for one ticket (owner 373): `decide` seals it before any effect, `assert` checks every condition again. Both refuse by throwing.
  * `asked` records, for good, that the person was asked about the ticket's part (nothing for a job without a permit); `ask` does it for a part before its card.
@@ -100,13 +101,29 @@ export async function dropRepeated(c: DropContext, records: readonly TargetQueue
   }
   return dropped;
 }
-/** One waiting ticket under its job's permit. Only the front ticket of the target and never a batch, so another job's ticket is not carried along. The same
- * live terminal and every permit condition are checked again before the publication and before the adoption; the decision is sealed before either. */
-export async function deliverUnderPermit(permit: QueuePermit | undefined, input: Readonly<{ scopeId: string; commandId: string; pending: readonly TargetQueueRecord[];
+type PermitDelivery = Readonly<{ scopeId: string; commandId: string; pending: readonly TargetQueueRecord[];
+  passing?: { driver(): Promise<TargetQueueDriver>; invalidate(): void } | null;
   context: Readonly<{ app: TargetQueueApplication; queue: TargetQueueStore; bounds: TargetQueueBounds; principal: VerifiedPrincipal; document: Readonly<{ revision: string }>;
     config: Readonly<{ targetQueue: Readonly<{ ttlMs: number }> }> }>;
-  witness: BatchTerminalWitness; live(): Promise<BatchTerminalWitness | null>; effects(consent: () => Promise<void>): Promise<TargetBatchEffects>; /** The decision is sealed and the delivery starts. */ begin?(): void }>): Promise<TargetBatchExecution> {
+  witness: BatchTerminalWitness; live(): Promise<BatchTerminalWitness | null>; effects(consent: () => Promise<void>): Promise<TargetBatchEffects>; /** The decision is sealed and the delivery starts. */ begin?(): void }>;
+/** The terminal request and any change of priority share the target lock. Only the requested verified probe can pass. */
+export async function deliverUnderPermit(permit: QueuePermit | undefined, input: PermitDelivery): Promise<TargetBatchExecution> {
   if (!permit) throw ErrorRegistry.createError('WORK_PERMIT_HOLD', { params: { reason: 'off' } });
+  const { context: c, scopeId, commandId, pending, passing } = input;
+  const requested = pending.find(row => row.request.identity.scopeId === scopeId && row.request.commandId === commandId);
+  if (!passing || requested === pending[0] || requested?.schedule?.role !== 'probe') return deliverFirst(permit, input);
+  const driver = await passing.driver();
+  const release = await driver.pass(pending, permit, c.principal, c.document.revision, requested);
+  if (!release) throw new TargetQueueError('QUEUE_CONFLICT');
+  try {
+    passing.invalidate();
+    const head = c.queue.head(requested.key);
+    if (!head) throw new TargetQueueError('QUEUE_CONFLICT');
+    return await deliverFirst(permit, { ...input, pending: [head] });
+  } finally { release(); }
+}
+/** One ticket, never a batch. Recheck the live terminal and permit before publication and adoption. */
+async function deliverFirst(permit: QueuePermit, input: PermitDelivery): Promise<TargetBatchExecution> {
   const { context: c, scopeId, commandId, witness } = input, now = Date.now();
   const batch = prepareTargetBatch(input.pending, 'publish', { ...c.bounds, batchSize: 1 }, now, now + c.config.targetQueue.ttlMs), item = batch.items[0]!, record = c.queue.load(scopeId, commandId);
   if (item.commandId !== commandId || item.scopeId !== scopeId || record?.revision !== item.revision) throw new TargetQueueError('QUEUE_CONFLICT');

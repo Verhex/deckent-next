@@ -13,30 +13,42 @@ beforeAll(stateModelEvidence); afterEach(closeJobs, 60_000);
 const WAITS = 'Part t (job r1) waits for your answer';
 
 describe.skipIf(process.platform !== 'linux' || !process.env['DECKENT_TEST_DOCKER_IMAGE'])('a waiting question of a job with a permit', { timeout: 240_000 }, () => {
-  it('is named in an open and in a new terminal after the one that asked was killed; after the no it is not, and the part behind it arrives', async () => {
+  it('is named in an open and in a new terminal after the one that asked was killed; the independent part arrives before the no, which ends the notice', async () => {
     const f = await job(['package.json', 'later.txt']); await f.start(); await f.ready('t'); const open = await f.terminal(BEAT), asking = await f.terminal(BEAT);
     await asking.type('/do ship it\r'); await asking.shows('it touches a place that always asks', 90_000); await asking.close(); // killed
     await open.shows(WAITS); const fresh = await f.terminal(BEAT); await fresh.shows(WAITS); await sleep(BEAT * 6); expect(fresh.output().split(WAITS)).toHaveLength(2);
-    await fresh.type('/deliver\r'); await fresh.shows(LIST); await fresh.type('\r'); await fresh.shows('Awaiting human confirmation'); await fresh.type('n'); await fresh.shows('It left the delivery queue');
-    const after = await f.terminal(BEAT); await f.arrive('later.txt'); await sleep(BEAT * 5); expect(after.output()).not.toContain('waits for your answer'); expect(await f.files()).not.toContain('package.json');
+    await f.arrive('later.txt'); await f.standing('t'); expect(await f.files()).not.toContain('package.json');
+    expect(await f.audit('work-permit-decision')).toMatchObject([{ taskId: 'u' }]);
+    await fresh.type('/deliver\r'); await fresh.shows(CARD + 'Part t'); await fresh.shows('Awaiting human confirmation'); await fresh.type('n'); await fresh.shows('It left the delivery queue');
+    const after = await f.terminal(BEAT); await sleep(BEAT * 5); expect(after.output()).not.toContain('waits for your answer'); expect(await f.files()).not.toContain('package.json');
     expect([open, fresh, after].map(tty => tty.output()).join('').replace(/[│┃\s]+/gu, '')).toContain('permitwithdraw--scopes--runr1');
   });
   it('a yes that came too late moves nothing and says how to go on; closing it is no answer, and the current card delivers', async () => {
     const f = await job(['package.json']); await f.start(); await f.ready('t'); const tty = await f.terminal(BEAT); await tty.type('/do ship it\r'); await tty.shows('it touches a place that always asks', 90_000); await tty.shows('Awaiting human confirmation');
     await tty.type(CTRL_O); await tty.shows('WINDOW-FOCUS'); await tty.type('y'); await tty.shows('y write this'); const moved = await git(f.target, 'commit-tree', `${f.base}^{tree}`, '-p', f.base, '-m', 'moved'); await git(f.target, 'update-ref', TARGET, moved, f.base);
-    await tty.type('y'); await tty.shows('Adopt the verified'); await tty.type('y'); await tty.shows('This yes does not count'); expect(await f.head()).toBe(moved);
+    expect((await f.standing('t')).basis?.effective).toBe(moved);
+    await tty.type('y'); await tty.shows('This yes does not count'); await tty.shows('Press r here');
+    expect(tty.output()).not.toContain('Adopt the verified'); expect(await f.head()).toBe(moved);
+    expect(await f.audit('work-permit-decision')).toEqual([]);
     await tty.type('\u001b'); await f.standing('t'); await tty.shows(WAITS); expect((await f.audit('work-permit-refused')).map(row => (row as { cause: string }).cause)).toEqual(['asked']);
     await tty.type('/deliver\r'); await tty.shows(CARD); await tty.shows('Awaiting human confirmation'); await tty.type('y'); await tty.shows('y write this'); await tty.type('y'); await tty.shows('Adopt the verified'); await tty.type('y');
     await until(f.files, rows => rows.includes('package.json'), 'the part arrives', f.notes);
   });
-  it('a card nobody answers in time is no No: the ticket and the branch stay, the parts behind wait, and /deliver asks again and delivers', async () => {
+  it('a timeout keeps the ticket while the independent part passes, and /deliver asks again on the new base', async () => {
     const f = await job(['package.json', 'later.txt']); await f.start(); await f.ready('t'); await until(f.tickets, rows => rows.length === 2, 'the part behind it', f.notes); const before = (await f.standing('t')).commandId, tty = await f.terminal(BEAT, 'on', '6000');
     await tty.type('/do ship it\r'); await tty.shows('it touches a place that always asks', 90_000); await tty.shows('Awaiting human confirmation'); await tty.type(CTRL_O); await tty.shows('WINDOW-FOCUS');
-    const causes = async () => (await f.audit('work-permit-refused')).map(row => (row as { cause: string }).cause), kept = async () => { expect(await causes()).toEqual(['asked']); expect((await f.standing('t')).commandId).toBe(before); expect(await f.head()).toBe(f.base); };
-    await tty.type('y'); await tty.shows('y write this'); await tty.shows('Time is up'); await kept(); // the publication card
+    await tty.type('y'); await tty.shows('y write this'); await tty.shows('Time is up'); // the publication card
+    await f.arrive('later.txt'); const passed = await f.head(); expect(passed).not.toBe(f.base);
+    const causes = async () => (await f.audit('work-permit-refused')).map(row => (row as { cause: string }).cause);
+    const kept = async () => {
+      expect(await causes()).toEqual(['asked']); expect(await f.audit('work-permit-decision')).toMatchObject([{ taskId: 'u' }]);
+      expect(await f.standing('t')).toMatchObject({ commandId: before, basis: { effective: passed } });
+      expect(await f.head()).toBe(passed); expect(await f.files()).not.toContain('package.json');
+    };
+    await kept();
     await tty.type('r'); await tty.shows('Awaiting human confirmation'); await tty.type('y'); await tty.shows('y write this'); await tty.type('y'); await tty.shows('Adopt the verified'); await tty.shows('Time is up'); await kept(); // the adoption card
     await tty.type('\u001b'); await tty.shows(WAITS); await kept();
-    await tty.type('/deliver\r'); await tty.shows(LIST); await tty.type('\r'); await tty.shows('Awaiting human confirmation'); await tty.type('y'); await tty.shows('y write this'); await tty.type('y'); await tty.shows('Adopt the verified'); await tty.type('y');
+    await tty.type('/deliver\r'); await tty.shows(CARD + 'Part t'); await tty.shows('Awaiting human confirmation'); await tty.type('y'); await tty.shows('y write this'); await tty.type('y'); await tty.shows('Adopt the verified'); await tty.type('y');
     await f.arrive('package.json', 'later.txt'); expect(await causes()).toEqual(['asked']);
   });
   it('with the setting off, a new terminal still names the ticket that holds the others, once and without a record; its card left open comes back in the next terminal on the same ticket', async () => {

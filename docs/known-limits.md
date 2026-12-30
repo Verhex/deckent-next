@@ -1414,7 +1414,8 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   `targetQueue.requeueMax` re-queues (2 by default) of the parts behind it; after that they ask you too. A part that starts from the change of a part you said no to or set aside still carries that change: each delivery card of it
   says so by the part's name before your yes (or that this is unknown, when the record cannot be read), and your yes there delivers it too. These records are read again right before each effect: if they no longer match
   what the card said, for example because you said no in another terminal meanwhile, nothing is delivered and the current card asks you again; between publishing and moving the branch, the branch does not move and the ticket stops. A no given after that last read, in the few milliseconds the effect itself takes, is not seen and that delivery goes through. In a job without a permit no such line is shown; the card only lists the files.
-  While you decide, the oldest independent part covered by your permit can pass. Each ticket can be passed up to
+  While you decide, the oldest independent part covered by your permit can pass when an open terminal requests its delivery.
+  After a pass, neither `y` nor `n` on the old confirmation card is recorded. Each ticket can be passed up to
   `targetQueue.revalidations` times (zero disables passing). Deckent prepares and checks your part again. Reopen it with
   `/deliver` and review the new change before pressing `y`. Older versions cannot read v2 queue records, even after delivery.
   Before downgrading, reconcile deliveries and restore a verified backup from before the first rescheduling.

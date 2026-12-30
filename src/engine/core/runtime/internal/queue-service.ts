@@ -121,6 +121,7 @@ export function createTargetQueueService<C extends QueueServiceContext, Peer ext
   const reconcile = (c: C, record: TargetQueueRecord) => reconcileQueueRecord(ports, c, record);
   /** Per-key retry time of a reconciling head: doubles from the batch window up to the lease (existing bounds; no new literal policy). */
   const backoff = new Map<string, { at: number; delay: number }>(), reattempts = reattemptScheduler(ports);
+  const driverFor = async (c: C, head: TargetQueueRecord) => new TargetQueueDriver(c.app, c.bounds, await ports.preparation(c), instanceId, Date.now, c.target.version?.(head.request.target.target) ?? null, c.target.moved?.bind(c.target));
   const service = {
     async run(signal: AbortSignal, wait: PacedWait, onError: (error: unknown) => Promise<void>) {
       while (!signal.aborted) { let failed = false; try { await service.tick(); } catch (error) { failed = true; await onError(error); }
@@ -158,10 +159,9 @@ export function createTargetQueueService<C extends QueueServiceContext, Peer ext
           if (records[0]?.request.operation === 'rollback' && records[0].state === 'queued') { await initializeRollback(c, records[0]); return; }
           const permit = await ports.permit?.(c);
           if (await dropSetAside(permit, c, records).catch((error: unknown) => { failure ??= error; return false; }) || await dropRepeated(c, records).catch((error: unknown) => { failure ??= error; return false; })) return;
-          const driver = new TargetQueueDriver(c.app, c.bounds, await ports.preparation(c), instanceId, Date.now, c.target.version?.(records[0]!.request.target.target) ?? null, c.target.moved?.bind(c.target)); try {
+          const driver = await driverFor(c, records[0]!); try {
             await driver.advance(records);
-            if (permit && !confirmation.answered(challenges, key))
-              await driver.pass(records, permit, c.principal, c.document.revision);
+            if (permit && !confirmation.answered(challenges, key)) await driver.pass(records, permit, c.principal, c.document.revision);
             confirmation.invalidate(challenges, key, c.queue);
           } finally { shadowFailure ??= driver.shadowFailure; }
         })));
@@ -259,7 +259,8 @@ export function createTargetQueueService<C extends QueueServiceContext, Peer ext
               return withQueueExitStates(c, scopeId, await new TargetBatchExecutor(c.app, c.queue, await ports.effects(c, peer, async () => rollback.guard!()), { assert: async () => rollback.guard!() }, Date.now).rollback(rollback.batch));
             }
             if ('permit' in command) return withQueueExitStates(c, scopeId, await parts.deliver(first.request.identity, async begin => deliverUnderPermit(await ports.permit?.(c), { begin, context: c, scopeId, commandId: command.commandId, pending: (await ports.snapshot()).filter(row => row.key === first.key),
-              witness, live: () => ports.captureProcess(peer.pid, peer.uid), effects: consent => ports.effects(c, peer, consent) }))); // owner 373: a sealed job permit answers instead of a card; no confirmation answer is written
+              passing: confirmation.answered(challenges, first.key) ? null : { driver: () => driverFor(c, first), invalidate: () => confirmation.invalidate(challenges, first.key, c.queue) },
+              witness, live: () => ports.captureProcess(peer.pid, peer.uid), effects: consent => ports.effects(c, peer, consent) })));
             const publish = challenges.get(command.publishDigest), adopt = challenges.get(command.adoptDigest);
             if (!publish?.guard || !adopt?.guard || publish.peer !== peerKey || adopt.peer !== peerKey || publish.batch.items[0]?.commandId !== command.commandId) throw new TargetQueueError('QUEUE_CONFIRMATION_REQUIRED');
             await assertCardRows(await ports.permit?.(c), c, publish.batch); challenges.delete(command.publishDigest); challenges.delete(command.adoptDigest);

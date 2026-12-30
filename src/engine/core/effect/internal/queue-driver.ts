@@ -23,12 +23,12 @@ export class TargetQueueDriver {
     /** Reads the target once more after a preparation conflict or before a change of order. */ private readonly moved: () => Promise<boolean> = async () => false) {}
   /** The first shadow failure of this turn (diagnosis only; the queue already moved on). */
   shadowFailure: unknown = null;
-  /** Under the target lock. Test only a verified standalone candidate for promotion, never its chained predecessor's tree. */
-  async pass(rows: readonly TargetQueueRecord[], permit: QueuePermit, principal: VerifiedPrincipal, policy: string) {
+  /** A service turn prepares a standalone candidate. Only the live terminal request for that candidate
+   * may promote it, under the same target lock as its delivery. */
+  async pass(rows: readonly TargetQueueRecord[], permit: QueuePermit, principal: VerifiedPrincipal, policy: string, requested?: TargetQueueRecord) {
     const head = rows[0]!, scope = head.request.identity.scopeId;
-    if (rows.length < 2 || !rows.some(row => row.request.delegation) || !this.bounds.revalidations || head.state !== 'awaiting-confirmation' || head.ownerInstance !== this.owner
-      || !principal.scopeIds.includes(scope) || head.request.policyRevision !== policy || this.app.current(head).revision !== head.revision
-      || rows.some(row => row.request.operation === 'rollback' || row.batchDigest)) return;
+    if (head.state !== 'awaiting-confirmation' || head.ownerInstance !== this.owner || !principal.scopeIds.includes(scope)
+      || this.app.current(head).revision !== head.revision || head.batchDigest) return;
     const eligible = async (row: TargetQueueRecord) => {
       if (!row.request.delegation) return false;
       try { await permit.assert(row, principal); return true; }
@@ -38,26 +38,42 @@ export class TargetQueueDriver {
       }
     };
     if (head.schedule?.role === 'first') {
-      if (await eligible(head) === false) this.app.reschedule([head], head, 'normal', this.owner, this.now());
+      // A crash can leave a promotion without its delivery. Never renew priority on a service turn.
+      if (this.now() >= (head.leaseDeadline ?? 0) || await eligible(head) !== true) this.app.reschedule([head], head, 'normal', this.owner, this.now());
       return;
     }
+    if (rows.length < 2 || head.request.policyRevision !== policy || !rows.some(row => row.request.delegation)
+      || rows.some(row => row.request.operation === 'rollback' || row.batchDigest)) return;
     if ((head.schedule?.passed ?? 0) >= this.bounds.revalidations || await eligible(head) !== false) return;
+    const canProbe = async (row: TargetQueueRecord) => {
+      try { return await (this.preparation.canProbe?.(row) ?? permit.carries(row)); }
+      catch { return false; } // A failed preview cannot authorize this part or block the next one.
+    };
     const active = rows.filter(row => row.state !== 'queued');
     for (const row of rows.slice(1, this.bounds.perTarget)) {
       const { request } = row;
       if (request.identity.scopeId !== scope || request.policyRevision !== policy || request.deadline <= this.now()
         || JSON.stringify(queueApprover(request)) !== JSON.stringify(queueApprover(head.request))) return;
-      if (row.schedule?.role === 'probe' && (row.state === 'verifying' || row.state === 'revalidating')) { await this.advance([row]); return; }
+      if (row.schedule?.role === 'probe' && (row.state === 'verifying' || row.state === 'revalidating')) { if (!requested) await this.advance([row]); return; }
       if (row.state !== 'queued' && row.state !== 'awaiting-confirmation') return;
       if (request.delegation) {
-        const ready = row.state === 'queued' ? await (this.preparation.canProbe?.(row) ?? permit.carries(row)) : await eligible(row);
+        const ready = row.state === 'queued' ? await canProbe(row) : await eligible(row);
         if (ready === null) return;
         if (ready) {
+          const promote = row.schedule?.role === 'probe';
+          if (promote ? row !== requested : requested !== undefined) return;
           if (active.some(item => item.state !== 'awaiting-confirmation') || request.submittedAt + this.bounds.batchWindowMs > this.now()) return;
           const prefix = rows.slice(0, Math.max(rows.indexOf(active.at(-1)!), rows.indexOf(row)) + 1);
-          if (row.schedule?.role === 'probe' && row.candidate?.effectiveVersion !== head.candidate?.effectiveVersion || this.version !== null && await this.moved()) return;
-          this.app.reschedule(prefix, row, row.schedule?.role === 'probe' ? 'first' : 'probe', this.owner, this.now());
-          return;
+          if (promote && row.candidate?.effectiveVersion !== head.candidate?.effectiveVersion
+            || this.version !== null && (head.candidate?.effectiveVersion !== this.version || await this.moved())) return;
+          this.app.reschedule(prefix, row, promote ? 'first' : 'probe', this.owner, this.now());
+          if (!promote) return;
+          // Release a refused promotion before the next card opens. Never touch a started effect.
+          return () => {
+            const current = this.app.current(row);
+            if (current.state === 'awaiting-confirmation' && current.schedule?.role === 'first')
+              this.app.reschedule([current], current, 'normal', this.owner, this.now());
+          };
         }
       }
       if ((row.schedule?.passed ?? 0) >= this.bounds.revalidations) return;
