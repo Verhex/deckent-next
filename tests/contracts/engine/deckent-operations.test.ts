@@ -227,6 +227,8 @@ describe('steps the model asks the person\'s terminal to open', () => {
     for (const offer of ['Teslim kartını açayım mı?', 'README dosyasını açmamı ister misin?', 'Shall I open the config file?', 'Should I approve the card?', 'Kartı açmamı ister misiniz? Yoksa testleri koşayım mı?', 'Onay kartını açabilirim.', ''])
       expect(yes('approvals.open', offer), offer).toBe(false);
     for (const offer of ['Onay kartını açmamı ister misiniz?', 'Shall I open the approval card?', 'Shall I deliver it?']) expect(yes('deliveries.open', offer), offer).toBe(false);
+    const from = performance.now();
+    expect(yes('approvals.open', '-'.repeat(256_000) + 'x')).toBe(false); expect(performance.now() - from, 'a long rule in the answer never holds the service').toBeLessThan(1_000);
     for (const words of ['evet onu sil', 'hayır', 'no', 'evet, testleri koş']) expect(yes('approvals.open', 'Onay kartını açmamı ister misiniz?', words), words).toBe(false);
   });
   it('gives the model the exact offer, for the views it can open only', async () => {

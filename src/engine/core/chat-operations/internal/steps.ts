@@ -74,7 +74,7 @@ export function namesStep(id: DeckentStepId, words: string, reference?: string, 
     if (new RegExp(RULES.order.marks, 'u').test(words) || tokens(words).some(word => RULES.negations.includes(word))) return false;
     // Only the last question can qualify a short yes. It supplies neither an identifier nor a decision.
     if (RULES.accept.includes(plain.replace(',', '').replace(/[.!]$/u, '').replace(/\s+/gu, ' '))) {
-      const said = previous?.replace(/[^\p{L}\p{N}?]+$/u, '') ?? '';
+      const said = previous?.slice(-1_000).replace(/[^\p{L}\p{N}?]+$/u, '') ?? '';
       return said.endsWith('?') && offersCard(id, said.slice(0, -1).split(/[.!?\n]/u).at(-1)!, fold);
     }
     const rule = RULES.cards[id], typed = tokens(words.split(/\s+/u).filter(part => !reference || part.replace(/^#/u, '').replace(/[.!]$/u, '') !== reference).join(' '))
