@@ -6,14 +6,13 @@ import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import { modelInvocationProfileSchema, type ModelInvocationProfile } from '#domain/index.js';
-import { modelInvocationProfileDigest } from '#engine/index.js';
+import { modelInvocationProfileDigest, type ModelCapacityNotice } from '#engine/index.js';
 import { nativeAgentExecutionSchema, type NativeAgentReadinessReason } from '#capabilities/index.js';
-import { nativeCliAgent, nativeLoginIdentity } from '#adapters/core/native-cli-registry/index.js';
+import { loginRecordPath, nativeCliAgent, nativeLoginIdentity } from '#adapters/core/native-cli-registry/index.js';
 import { isNativeCliHeadlessAdapter, nativeCliHeadlessDefinitionSchema, refuse } from './contract.js';
 import { nativeAgentFlagSetDigest, headlessRequiredFlags } from './env.js';
 import { closedPreflightRefusal, headlessPreflight, type HeadlessPreflight } from './preflight.js';
 import type { HeadlessIsolation } from './realm.js';
-import { loginRecordPath } from './login-lock.js';
 import { headlessExecutableRefusal, resolveHeadlessExecutable, type HeadlessExecutable } from './executable.js';
 
 export function agentTarget(input: ModelInvocationProfile) {
@@ -24,11 +23,11 @@ export function agentTarget(input: ModelInvocationProfile) {
 }
 /** No model call. A separate agent flag set, never the tool-less v1 capability. Tool/plugin observations remain absent until a guarded turn. */
 export async function preflightNativeAgent(profile: ModelInvocationProfile, now: () => number, isolation: HeadlessIsolation, signal?: AbortSignal,
-  worker?: import('#adapters/core/native-cli-registry/index.js').LoginUse) {
+  worker?: import('#adapters/core/native-cli-registry/index.js').LoginUse, onLoginWait?: ModelCapacityNotice) {
   const { entry, definition } = agentTarget(profile), flagSetDigest = nativeAgentFlagSetDigest(entry);
   const requiredFlags = headlessRequiredFlags({ ...entry, headless: { ...entry.headless, args: entry.agent.args } });
   const observed = await readNativeAgentObservation(profile, now); // A stale login needs a real status probe before a new observation.
-  const preflight = await headlessPreflight(entry, definition, now, isolation, signal, { flagSetDigest, requiredFlags, worker, refresh: !observed });
+  const preflight = await headlessPreflight(entry, definition, now, isolation, signal, { flagSetDigest, requiredFlags, worker, onLoginWait, refresh: !observed });
   const execution = nativeAgentExecutionSchema.parse({ schemaVersion: 1, capability: 'NativeAgentExecution', executable: preflight.executable,
     cliVersion: preflight.version, flagSetDigest, profileDigest: modelInvocationProfileDigest(profile), ownerUid: definition.ownerUid });
   if (!observed && !await readNativeAgentObservation(profile, now)) {

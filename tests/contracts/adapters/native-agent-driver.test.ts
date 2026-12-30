@@ -1,3 +1,4 @@
+import { acquireLedgerLock } from '#adapters/core/local-runtime-socket/index.js';
 import { spawnSync } from 'node:child_process';
 import { bubblewrapObservation } from '#adapters/core/host-shell/index.js';
 import { withRecordedToolError, errorCallArgs } from '../../fixtures/native-headless/recorded-error.js';
@@ -93,19 +94,36 @@ it('keeps no-model preflight observations incomplete, never upgrades text seals,
 });
 
 // Exercise the real preflight and file checks even on hosts without the bundled sandbox. Only the fixture CLI runs.
-async function observationFixture() {
-  const f = await fixture(families[1]!), info = await files.lstat(process.execPath, { bigint: true });
+async function observationFixture(family = families[1]!) {
+  const f = await fixture(family), info = await files.lstat(process.execPath, { bigint: true });
   const runner = vi.spyOn(processRunner, 'runNodeProcess').mockImplementation(async input => {
     const args = input.args.slice(input.args.lastIndexOf(f.program) + 1);
-    const result = spawnSync(f.program, args, { env: {}, cwd: f.c.root, timeout: 3000 });
+    const result = spawnSync(f.program, args, { env: { [f.entry.headless.env.configDir]: f.c.configDir }, cwd: f.c.root, timeout: 3000 });
     return { schemaVersion: 1, requestId: input.requestId, started: true, reason: 'exit', exitCode: result.status, signal: null,
       stdoutBase64: result.stdout.toString('base64'), stderrBase64: result.stderr.toString('base64'), stdoutTruncated: false, stderrTruncated: false, durationMs: 1 };
   });
   close.push(async () => runner.mockRestore());
-  return { f, runner, check: () => preflightNativeAgent(f.profile, Date.now, async () => ({ ...bubblewrapObservation('available'), status: 'available',
+  return { f, runner, check: (signal?: AbortSignal, onWait?: Parameters<typeof preflightNativeAgent>[5]) => preflightNativeAgent(f.profile, Date.now, async () => ({ ...bubblewrapObservation('available'), status: 'available',
     launcher: { source: 'system', path: process.execPath, version: '0.13.0', sha256: null, overlay: false,
-      identity: `${info.dev}:${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}` } })) };
+      identity: `${info.dev}:${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}` } }), signal, undefined, onWait) };
 }
+it.skipIf(process.platform !== 'linux')('announces a cold preflight blocked on the real login guard and cancels before spawning', async () => {
+  const { f, check, runner } = await observationFixture(families[0]!), cancel = new AbortController(), notice = vi.fn();
+  await mkdir(join(f.c.root, 'login-locks'), { mode: 0o700 });
+  const path = headlessLoginLockPath(f.c.configDir, join(f.c.root, 'state')) + '.guard';
+  const held = acquireLedgerLock(path), pending = check(cancel.signal, notice);
+  try {
+    await vi.waitFor(() => expect(notice).toHaveBeenCalledOnce());
+    expect(notice).toHaveBeenCalledWith(expect.objectContaining({ remainingMs: expect.any(Number), limit: 1, execution: 1 }));
+    cancel.abort();
+    await expect(pending).rejects.toMatchObject({ code: 'HEADLESS_PREFLIGHT_FAILED', params: { check: 'cancelled' } });
+    expect(runner).not.toHaveBeenCalled();
+    expect(() => acquireLedgerLock(path)).toThrow('LOCAL_RUNTIME_ALREADY_RUNNING');
+  } finally { cancel.abort(); held.release(); await pending.catch(() => undefined); }
+  await check(undefined, notice);
+  expect(notice).toHaveBeenCalledOnce();
+});
+
 async function duringPublication(check: () => Promise<unknown>, path: string) {
   const write = files.writeFile;
   const during = vi.spyOn(files, 'writeFile').mockImplementation(async (...args) => {

@@ -2,11 +2,10 @@ import { randomUUID } from 'node:crypto';
 import { lstat, open, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, basename, join } from 'node:path';
 import { markerBusy } from './marker.js';
-import { withExclusiveFileLock } from './lock.js';
+import { withExclusiveFileLock, type Bounds } from './lock.js';
 import { isCodedError, refuseHeadlessDiagnostic as refuse } from '#platform/index.js';
 
 export const barrier = JSON.stringify({ schemaVersion: 3, shared: true });
-type Bounds = { waitMs: number; pollMs: number; signal?: AbortSignal | undefined };
 const warnedTemporary = new Map<string, string>();
 async function persist(path: string, text: string) {
   const temp = join(dirname(path), '.tmp-' + process.pid + '-' + randomUUID());

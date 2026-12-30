@@ -35,6 +35,8 @@ vermez; kimlik ve yetki politikası denetimleri her zaman geçerlidir.
 | baseline | temel durum |
 | witness | tanık |
 | recovery / fence / dispatch | kurtarma / sınır işareti / dağıtım |
+| start boundary | başlatma sınırı |
+| work permit | iş izni |
 
 Brain, Hub, workline, token (model birimi), MCP, CLI ve API değişmez. Kapsam, profil ve
 bağlantı zaten Türkçedir. Aşağıda kavramların ürün içindeki anlamları açıklanır.
@@ -85,6 +87,19 @@ Bekleyen onay isteğinin terminaldeki görünümüdür: eylem veya komut, yer, i
 kapsam, gerekçe, risk, geri alınabilirlik ve süre sonu. İstek ve yetkili karar kalıcı kayıtlardır;
 kart bu kayıtları gösterir. Sürenin dolması ya da pencerenin kapanması onay vermez.
 MCP yüzeyi onayları listeler ve inceler; onay kararı veremez.
+
+## Başlatma sınırı (start boundary)
+
+Kişinin terminalde `deckent permit draw` ile çizdiği sınırdır (varsayılan olarak kapalıdır): belirli bir tarihe kadar, yapay zekâ
+araçlarının ve betiklerin önerdiği işler, listelenen iş sınıflarının, klasörlerin ve sayıların içinde kaldıkları sürece kart olmadan
+başlayabilir. Sınırın dışında kalan her şey sorulur ve politika reddettiğini yine reddeder. Teslimatları yalnızca kişi iş izni
+ayarı açıkken `--delivery` eklerse kapsar ve hiçbir zaman bir iş izninin verdiğinden fazlasını kapsamaz.
+
+## İş izni (work permit)
+
+Kişinin tek bir işin plan kartında verebildiği izindir (varsayılan olarak kapalıdır): o işin, yolları belirtilmiş küçük parçaları
+kayıtlı ve korumasız teslim dalına başka bir kart olmadan, sınırlı bir süre için ve yalnız kişinin deckent terminali açıkken
+teslim edilebilir. Hassas yerler ve boyut sınırlarını aşan parçalar yine sorulur.
 
 ## Değişmez koruma sınırı (hard floor)
 

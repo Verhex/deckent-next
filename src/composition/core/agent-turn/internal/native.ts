@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { ModelInvocationError, NATIVE_CLI_HEADLESS_ADAPTER_ID, type HeadlessRejectionBody, type ModelInvocationProfile, type VerifiedPrincipal } from '#domain/index.js';
-import { modelInvocationProfileDigest, configuredInvocationProfiles, type AgentRoundOutcome, type ModelInvocationNativePort } from '#engine/index.js';
+import { modelInvocationProfileDigest, configuredInvocationProfiles, type ModelCapacityNotice, type AgentRoundOutcome, type ModelInvocationNativePort } from '#engine/index.js';
 import { nativeCliAgent, nativeAgentCorrelationKind, createNativeToolBridge, withMcpPrincipal, type NativeToolBridgeLimits } from '#adapters/index.js';
 import { type SubscriptionReadinessReader } from '#composition/core/subscription-readiness/index.js';
 import type { ClaudeRateLimit, NativeAgentExecution, NativeAgentReadinessReason, ToolSessionPort } from '#capabilities/index.js';
@@ -29,11 +29,11 @@ export interface NativeChatRuntime {
   readonly readiness: SubscriptionReadinessReader;
   readonly limits: NativeToolBridgeLimits;
   /** No model call; establishes prerequisites only. Never overrides a known surface refusal. */
-  preflight?(profile: ModelInvocationProfile, signal: AbortSignal): Promise<void>;
+  preflight?(profile: ModelInvocationProfile, signal: AbortSignal, onLoginWait?: ModelCapacityNotice): Promise<void>;
   resolveModelUse(profile: ModelInvocationProfile, actor: VerifiedPrincipal,
     check: { readonly action: 'pin' } | { readonly action: 'recheck'; readonly pin: object }): Promise<object | void | null>;
   /** K2 wraps proposals to correlate Claude tool_use; K3 retains the exact recorded call/result lookup. */
-  driver(input: { readonly profile: ModelInvocationProfile; readonly execution: NativeAgentExecution; readonly session: ToolSessionPort; readonly onPaidUsage?: (limit: ClaudeRateLimit, signal?: AbortSignal) => Promise<void>; readonly paidExtraUsage?: 'continue' | 'stop-at-limit' }): Promise<{
+  driver(input: { readonly profile: ModelInvocationProfile; readonly execution: NativeAgentExecution; readonly session: ToolSessionPort; readonly onLoginWait?: ModelCapacityNotice | undefined; readonly onPaidUsage?: (limit: ClaudeRateLimit, signal?: AbortSignal) => Promise<void>; readonly paidExtraUsage?: 'continue' | 'stop-at-limit' }): Promise<{
     readonly port: ToolSessionPort;
     admit(signal?: AbortSignal): Promise<void>;
     native(bridge: Bridge, secrets: { readonly configured: KnownSecretSnapshot; readonly turn: KnownSecretSnapshot }): ModelInvocationNativePort;
@@ -46,7 +46,7 @@ export interface NativeChatRuntime {
 }
 /** Bridge lifetime is inside the governed invocation; K1 alone authorizes, executes and settles proposals. */
 export async function withNativeChatInvocation(input: { readonly runtime: NativeChatRuntime; readonly profile: ModelInvocationProfile;
-  readonly execution: NativeAgentExecution; readonly session: ToolSessionPort; readonly signal: AbortSignal;
+  readonly execution: NativeAgentExecution; readonly session: ToolSessionPort; readonly onLoginWait?: ModelCapacityNotice | undefined; readonly signal: AbortSignal;
   readonly knownSecrets: KnownSecretSnapshot; readonly onPaidUsage?: (limit: ClaudeRateLimit, signal?: AbortSignal) => Promise<void>; readonly paidExtraUsage?: 'continue' | 'stop-at-limit';
   recheck(): Promise<void>; markToolLimitReached(): void },
   invoke: (binding: { readonly profileDigest: string; readonly port: ModelInvocationNativePort; admit(signal?: AbortSignal): Promise<void>;
@@ -59,7 +59,7 @@ export async function withNativeChatInvocation(input: { readonly runtime: Native
   const session: ToolSessionPort = { ...input.session, propose: (call, correlation, signal) => withMcpPrincipal(async () => {
     await recheck(); return input.session.propose(call, correlation, signal);
   }) };
-  const driver = await input.runtime.driver({ profile: input.profile, execution: input.execution, session, ...(input.onPaidUsage ? { onPaidUsage: input.onPaidUsage } : {}), ...(input.paidExtraUsage ? { paidExtraUsage: input.paidExtraUsage } : {}) });
+  const driver = await input.runtime.driver({ profile: input.profile, execution: input.execution, session, onLoginWait: input.onLoginWait, ...(input.onPaidUsage ? { onPaidUsage: input.onPaidUsage } : {}), ...(input.paidExtraUsage ? { paidExtraUsage: input.paidExtraUsage } : {}) });
   let bridge: Bridge | undefined;
   let outcome: AgentRoundOutcome;
   let cleanupFailure: { error: unknown } | undefined;

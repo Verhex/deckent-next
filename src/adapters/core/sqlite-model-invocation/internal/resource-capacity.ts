@@ -56,11 +56,15 @@ export async function waitForResource(db: DatabaseSync, profile: ModelInvocation
   return waitForLogin(db, path, request, () => {
     const policy = usableLogin(use);
     const current = resource ?? findCapacityResource(db, login.binding);
-    const local = current ? readCapacityResourceOccupancy(db, current.resourceKey) : { execution: 0, inFlight: 0 };
+    let modelHeld = false;
+    const local = current ? readCapacityOccupancy(db, current.resourceKey, claimedLogin, () => { modelHeld = true; }) : { execution: 0, inFlight: 0 };
     const remote = loginOccupancy(path, current?.resourceKey);
     // Without a kernel lock table (macOS, some containers) this ledger's own calls still queue; the file locks taken at admission decide the rest.
     const extra = remote.execution + Number(remote.exclusive || remote.pending);
-    return { execution: local.execution + extra, inFlight: local.inFlight + extra, available: !extra && (!current || room(current, policy.shared, local)) };
+    // An exclusive model call holds both its ledger claim and the guard. Only the notice merges them.
+    const displayed = extra - Number(modelHeld && remote.exclusive);
+    return { limit: policy.limit, execution: local.execution + displayed, inFlight: local.inFlight + displayed,
+      available: !extra && (!current || room(current, policy.shared, local)) };
   }, signal, notify);
 }
 export function assertInvocationResourceCapacity(db: DatabaseSync, profile: ModelInvocationProfile) {

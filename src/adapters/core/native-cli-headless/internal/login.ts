@@ -3,13 +3,13 @@ import { randomUUID } from 'node:crypto';
 import { lstat, mkdir, realpath, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { assertGlobalConfigEnvironment, headlessDiagnostic, DeckentError } from '#platform/index.js';
-import { reopenLogin, nativeCliAgent, nativeCliHeadless } from '#adapters/core/native-cli-registry/index.js';
+import { loginGuardPath, loginRecordPath, reopenLogin, nativeCliAgent, nativeCliHeadless } from '#adapters/core/native-cli-registry/index.js';
 import { failedGatewayDirectoryRemoval } from '#adapters/core/native-connection/index.js';
 import { refuse } from './contract.js';
 import { headlessExecutable } from './connect.js';
 import { resolveHeadlessExecutable } from './executable.js';
 import { buildHeadlessEnv, headlessLoginEnv } from './env.js';
-import { loginLockPath, loginRecordPath, withLoginLock } from './login-lock.js';
+import { withLoginLock } from './login-lock.js';
 import { configReadRefusal, emptyRunDir, headlessAuth, privateDir } from './preflight.js';
 import { headlessIsolationSeal, runHeadlessIsolated, type HeadlessIsolation } from './realm.js';
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export type HeadlessLoginExit = 'completed' | 'cancelled' | 'failed';
@@ -86,7 +86,7 @@ async function finishSignIn(input: HeadlessLoginInput, entry: NonNullable<Return
   const decoded = (base64: string) => Buffer.from(base64, 'base64').toString('utf8');
   const auth = status.reason === 'exit' && !status.limit ? headlessAuth(headless.auth, { exitCode: status.exitCode, stdout: decoded(status.stdoutBase64), stderr: decoded(status.stderrBase64) }, input.configDir) : null;
   const signedIn = auth?.state === 'signed-in';
-  if (signedIn && status.exitCode === 0 && exit === 'completed' && !status.cleanupError) reopenLogin(loginLockPath(input.configDir, input.stateDir));
+  if (signedIn && status.exitCode === 0 && exit === 'completed' && !status.cleanupError) reopenLogin(loginGuardPath(input.configDir, input.stateDir));
   const statusIssue = status.limit ? headlessDiagnostic('HEADLESS_LIMIT_REACHED', { limit: status.limit })
     : auth?.state === 'signed-out' ? headlessDiagnostic('HEADLESS_LOGIN_REQUIRED', { reason: auth.reason })
       : auth?.state === 'config-dir' ? headlessDiagnostic('HEADLESS_PREFLIGHT_FAILED', { check: 'config-dir', reason: auth.reason })

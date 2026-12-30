@@ -5,7 +5,7 @@ export { createNativeCliHeadlessPort } from './internal/port.js';
 export type { /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ NativeCliHeadlessPort } from './internal/port.js';
 export { headlessExecutable, prepareHeadlessConnection, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ headlessConsent, headlessConnectionAdapter, readHeadlessLogins, readHeadlessSealedVersion } from './internal/connect.js';
 /** The CLI headless step a protocol family has (registry data), for callers that shape a request for it. */
-export { nativeCliHeadless, nativeCliAgentBridge } from '#adapters/core/native-cli-registry/index.js';
+export { nativeCliHeadless, nativeCliAgentBridge, loginGuardPath as headlessLoginLockPath } from '#adapters/core/native-cli-registry/index.js';
 export { headlessOwnedLoginDir, runHeadlessLogin } from './internal/login.js';
 export type { HeadlessLoginResult, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ HeadlessLoginExit } from './internal/login.js';
 export { nativeAgentExecutionSchema, nativeAgentReadinessReasonSchema, nativeAgentReadinessSchema } from './internal/contract.js';
@@ -15,7 +15,7 @@ export type { ToolSession, ToolSessionPort, NativeAgentCorrelation, NativeAgentT
 export { nativeAgentInitReason, nativeAgentItemReason } from '#capabilities/index.js';
 export { headlessFlagSetDigest, nativeAgentFlagSetDigest } from './internal/env.js'; export { codexAgentArgv, codexAgentTurn, type CodexAgentResultLookup } from './internal/codex-agent.js';
 
-export { reserveWorkerLogin, withLoginLock as withHeadlessLoginLock, loginLockPath as headlessLoginLockPath } from './internal/login-lock.js';
+export { reserveWorkerLogin, withLoginLock as withHeadlessLoginLock } from './internal/login-lock.js';
 export { prepareClaudeAgentRun, createClaudeAgentDriver, ClaudeAgentError } from '#adapters/core/native-cli-claude-agent/index.js';
 export type { /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ ClaudeAgentResult, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ ClaudeAgentDriver } from '#adapters/core/native-cli-claude-agent/index.js';
 export { headlessPreflight, parseHeadlessVersion } from './internal/preflight.js';

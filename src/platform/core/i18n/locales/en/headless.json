@@ -1,5 +1,6 @@
 {
-  "headless.agent.resource.modelWait": "Waiting for the sign-in to be free. Active or reserved: {execution}. Awaiting evaluation: {evaluating}. Up to {remainingSeconds} seconds left. Wait for release or cancel this request.",
+  "headless.agent.resource.modelWait": "Another job is using this sign-in, so wait up to {remainingSeconds} s or press Esc to cancel.",
+  "headless.agent.resource.modelWaitShared": "This sign-in is busy ({execution} of {limit} slots in use), so wait up to {remainingSeconds} s or press Esc to cancel.",
   "error.headless.loginBusy.ledgerConflict": "The private sign-in coordination directory or its records could not be verified. Check ownership and permissions under the installation state root.",
   "error.headless.loginBusy.slots": "Shared sign-in slots are full. Another deckent job is using this sign-in. Try again shortly.",
   "error.headless.loginBusy.metadata": "The sign-in record could not be released in time. The next lock acquisition checks abandoned records automatically.",
