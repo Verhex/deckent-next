@@ -1,6 +1,7 @@
 import { shellWord, SystemTrustedClock, terminalSafeText } from '#platform/index.js';
 import { execFile } from 'node:child_process';
-import { lstat, realpath } from 'node:fs/promises';
+import { join } from 'node:path';
+import { lstat, mkdtemp, realpath, rm, rmdir } from 'node:fs/promises';
 import type { GitWorkspaceOptions } from '#adapters/core/git-workspace/index.js';
 import { WorkspacePatchError } from '#engine/index.js';
 import format from './delivery-format.json' with { type: 'json' };
@@ -20,22 +21,41 @@ export async function checkGitCustodyDirectory(path: string, explain = false) {
 /** Bounded Git process for reference writers: no hooks, fsmonitor, replace objects, network or user/system config.
  * The fixed author/committer identity also names reflog entries. */
 export class GitCommand {
-  constructor(private readonly options: GitWorkspaceOptions, private readonly rejectWarnings = false) {}
-  run(args: string[], input: string | Uint8Array = '', index?: string, deadline = Date.now() + this.options.timeoutMs, deliveredAtMs = new SystemTrustedClock().sample().wallMs) {
+  constructor(private readonly options: GitWorkspaceOptions, private readonly rejectWarnings = false, private readonly objects?: string) {}
+  /** One private loose-object store for a merge probe. Remove only the blobs the probe named. */
+  async probe<T>(run: (git: GitCommand, record: (id: string) => void) => Promise<T>) {
+    const root = await mkdtemp(join(this.options.workspaceRoot, '.merge-')), ids = new Set<string>();
+    const record = (id: string) => {
+      if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(id)) throw new WorkspacePatchError('PATCH_UNSAFE');
+      ids.add(id);
+    };
+    try { return await run(new GitCommand(this.options, false, root), record); }
+    finally {
+      const dirs = new Set<string>();
+      for (const id of ids) {
+        const dir = join(root, id.slice(0, 2)); dirs.add(dir);
+        await rm(join(dir, id.slice(2)), { force: true });
+      }
+      for (const dir of dirs) await rmdir(dir).catch(error => { if (error.code !== 'ENOENT') throw error; });
+      await rmdir(root);
+    }
+  }
+  run(args: string[], input: string | Uint8Array = '', index?: string, deadline = Date.now() + this.options.timeoutMs, deliveredAtMs = new SystemTrustedClock().sample().wallMs, raw = false) {
     // The remaining budget is spent before Git starts: report the configured bound like the snapshot scan does (Astra 2367 P2).
     if (Date.now() >= deadline) throw new WorkspacePatchError('PATCH_LIMIT', 'time', { observed: this.options.timeoutMs + Math.max(0, Date.now() - deadline), limit: this.options.timeoutMs });
     const date = new Date(deliveredAtMs).toISOString();
     const identity = this.options.deliveryIdentity ?? format;
     return new Promise<string>((resolve, reject) => {
       const child = execFile(this.options.gitExecutable, localGitArgs(this.options.sourceRoot, args), {
-        env: { ...GIT_LOCAL_ENV,
+        env: { ...GIT_LOCAL_ENV, ...(this.objects ? { GIT_OBJECT_DIRECTORY: this.objects } : {}),
           ...(index ? { GIT_INDEX_FILE: index } : {}), GIT_AUTHOR_NAME: identity.authorName, GIT_AUTHOR_EMAIL: identity.authorEmail,
           GIT_COMMITTER_NAME: identity.authorName, GIT_COMMITTER_EMAIL: identity.authorEmail, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date },
         timeout: Math.max(1, deadline - Date.now()), maxBuffer: this.options.outputBytes, encoding: 'utf8',
-      }, (error, stdout, stderr) => error || this.rejectWarnings && stderr ? reject(gitFailure(error)) : resolve(stdout.trim()));
+      }, (error, stdout, stderr) => error || this.rejectWarnings && stderr ? reject(gitFailure(error)) : resolve(raw ? stdout : stdout.trim()));
       child.stdin?.on('error', () => undefined); child.stdin?.end(input);
     });
   }
+  raw(args: string[], deadline: number) { return this.run(args, '', undefined, deadline, undefined, true); }
   async gitDirectory() { return inspectGitDeliveryDirectory(this.options); }
   async custody() {
     for (const path of [this.options.sourceRoot, this.options.workspaceRoot]) await checkGitCustodyDirectory(path);

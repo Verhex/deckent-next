@@ -1,9 +1,11 @@
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { hostname, tmpdir, userInfo } from 'node:os';
 import { dirname, join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
-import { FileArtifactStore, openSqliteAttemptStore } from '#adapters/index.js';
-import { patchDigest, patchExclusions, type DeliverySummaryRequest } from '#engine/index.js';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { git } from '../support/delivery-queue-fixture.js';
+import { renderDeliverySummary } from '#surfaces/core/delivery-summary/index.js';
+import { FileArtifactStore, openSqliteAttemptStore, GitIntegrationTarget, SqliteTargetQueue, fingerprintGitSource } from '#adapters/index.js';
+import { patchDigest, patchExclusions, patchFile, queueTicketCommandIds, workspacePatchSchema, type DeliverySummaryRequest } from '#engine/index.js';
 import { describeConfiguredDeliverySummaries } from '#composition/core/workspace-patch/index.js';
 import { openConfiguredAttemptStore } from '../support/configured-open.js';
 import { clearConfigCache, prepareProductDirectory, resolveGlobalConfigPaths } from '#platform/index.js';
@@ -17,12 +19,15 @@ import { homeEnv } from '../support/host-platform.js';
  * bound; a boundary Unicode card projects; one bad card in a host batch degrades alone instead of blanking every card.
  */
 const canary = 'registered-delivery-fixture-canary', roots: string[] = [], emoji = '\u{1F600}';
-afterEach(async () => { clearConfigCache(); await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
+afterEach(async () => { vi.restoreAllMocks(); clearConfigCache(); await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
 
-async function fixture() {
+async function fixture(merge = false) {
   const root = await mkdtemp(join(tmpdir(), 'dn-summary-composition-')); roots.push(root);
   const project = join(root, 'project'); await mkdir(join(project, '.deckent'), { recursive: true });
-  await writeFile(join(project, '.deckent/config.json'), JSON.stringify({ layout: { root: join(root, 'data') } }));
+  const sourceRoot = join(root, 'target'), baseRef = 'refs/heads/feature', gitOptions = { gitExecutable: '/usr/bin/git', timeoutMs: 10000, outputBytes: 65536 };
+  await writeFile(join(project, '.deckent/config.json'), JSON.stringify({ layout: { root: join(root, 'data') }, ...(merge ? { execution: {
+    docker: { executable: 'docker', imageId: 'sha256:' + 'a'.repeat(64) }, git: gitOptions,
+    workTargets: { schemaVersion: 1, targets: [{ id: 'registered', kind: 'git', path: sourceRoot, baseRef }] } } } : {}) }));
   const options = { env: homeEnv(join(root, 'home')), secretResolver: async () => canary };
   // SEC-3: only the installation layer may name a $DECK secret; it makes the literal a config-known secret of every load.
   const installation = resolveGlobalConfigPaths(options.env).platformPath; await mkdir(dirname(installation), { recursive: true });
@@ -50,7 +55,31 @@ async function fixture() {
     changedFiles: [`src/${canary}.txt`], checks: [], openIssues: [] } };
   await store.retainDispatchOutput(claim, await artifacts.put('s', Buffer.from(JSON.stringify({ schemaVersion: 1, identity, completeness: 'complete', stdout: JSON.stringify(report), stderr: '' }))));
   await store.finishDispatch(claim, { handle: 'h', exitCode: 0, interrupted: false });
-  await store.retainDispatchPatch(claim, await artifacts.put('s', Buffer.from(JSON.stringify({ schemaVersion: 1, kind: 'workspace-patch', identity,
+  if (merge) {
+    const text = 'one\ntwo\nthree\nfour\nfive\n', file = (value: string) => patchFile(Buffer.from(value), '100644');
+    await mkdir(join(sourceRoot, 'src'), { recursive: true, mode: 0o700 });
+    await git(sourceRoot, 'init', '-q', '-b', 'feature');
+    const save = async (value: string) => {
+      await writeFile(join(sourceRoot, 'src/list'), value); await git(sourceRoot, 'add', 'src/list');
+      await git(sourceRoot, '-c', 'user.name=Fixture', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'edit');
+      return git(sourceRoot, 'rev-parse', 'HEAD');
+    };
+    const baseCommit = await save(text), effectiveVersion = await save(text.replace('one', 'first'));
+    const sourceBinding = fingerprintGitSource({ schemaVersion: 1, sourceRoot, repositoryRoot: sourceRoot });
+    const patch = workspacePatchSchema.parse({ schemaVersion: 1, kind: 'workspace-patch', identity, baseCommit, exclusions: patchExclusions, snapshotDigest: 'a'.repeat(64),
+      source: { schemaVersion: 1, adapter: { id: 'git', version: 1 }, sourceFingerprint: sourceBinding },
+      changes: [{ path: 'src/list', before: file(text), after: file(text.replace('five', 'last')) }] });
+    const receipt = await artifacts.put('s', Buffer.from(JSON.stringify(patch))); await store.retainDispatchPatch(claim, receipt);
+    const target = new GitIntegrationTarget({ ...gitOptions, sourceRoot, baseRef, workspaceRoot: await prepareProductDirectory(opened.layout, 'workspaces') },
+      { maxBytes: 65536, maxDepth: 32, maxEntries: 1000, maxPathBytes: 1024 }, undefined, undefined, 'queue');
+    const command = { schemaVersion: 1 as const, commandId: queueTicketCommandIds('s', 'ticket').candidate, identity, proposal: '0'.repeat(20) };
+    const { record: { intent } } = await store.claimIntegration({ schemaVersion: 1, command, actor, patch: receipt, observation: (await target.observe(patch)).digest });
+    const manifest = await target.prepare(intent, patch), kept = await artifacts.put('s', Buffer.from(JSON.stringify(manifest)));
+    await store.finishIntegration(intent, kept);
+    // Supply only the queue lookup. The card must reopen the recorded Git candidate under the person's rights.
+    vi.spyOn(SqliteTargetQueue.prototype, 'load').mockReturnValue({ request: { commandId: 'ticket', identity, outputDigest: receipt.digest },
+      candidate: { identity, effectiveVersion, sourceBinding, custodyReceipt: kept.digest, candidateDigest: manifest.snapshotDigest } } as never);
+  } else await store.retainDispatchPatch(claim, await artifacts.put('s', Buffer.from(JSON.stringify({ schemaVersion: 1, kind: 'workspace-patch', identity,
     source: { schemaVersion: 1, adapter: { id: 'git', version: 1 }, sourceFingerprint: 'c'.repeat(64) }, baseCommit: 'a'.repeat(40), snapshotDigest: 'b'.repeat(64), exclusions: patchExclusions,
     changes: [{ path: `src/${canary}.txt`, before: null, after: { mode: '100644', text: 'rotated\n', digest: patchDigest('rotated\n') } }] }))));
   store.close();
@@ -58,6 +87,7 @@ async function fixture() {
   await writeFile(join(root, 'data/policy.json'), JSON.stringify({ schemaVersion: 1, revision: 'summary', restrictions: [], grants: [
     { id: 'inspect', effect: 'allow', actions: ['inspect'], scopes: ['s'], principals, resource: { kind: 'scope', ids: ['s'] } },
     { id: 'run', effect: 'allow', actions: ['inspect'], scopes: ['s'], principals, resource: { kind: 'run', ids: ['r'] } },
+    { id: 'target', effect: 'allow', actions: ['use'], scopes: ['s'], principals, resource: { kind: 'work-target', ids: ['registered'] } },
     { id: 'output', effect: 'allow', actions: ['read-output'], scopes: ['s'], principals, resource: { kind: 'attempt', ids: ['a'] } },
   ] }), { mode: 0o600 });
   const request: DeliverySummaryRequest = { schemaVersion: 1, identity, operation: 'deliver', target: { id: 'refs/heads/feature', protected: false }, verificationRunId: null };
@@ -65,6 +95,13 @@ async function fixture() {
 }
 
 describe.skipIf(process.platform === 'win32')('human delivery-card summaries through the real composition', () => {
+  it.skipIf(process.platform !== 'linux')('reads the merged difference from the ticket, even when the card lists its own file counts', async () => {
+    const f = await fixture(true), [card, plain] = await describeConfiguredDeliverySummaries(f.project, [{ ...f.request, ticketCommandId: 'ticket' }, f.request], f.options);
+    expect(card?.change).toMatchObject({ state: 'available', merged: true, added: 1, removed: 1, topPaths: ['src/list'] });
+    expect(plain?.change).not.toHaveProperty('merged');
+    expect(renderDeliverySummary(card!, 'tr', { omit: ['change'] }).join(' ')).toContain('aynı dosyadaki başka bir teslimle birleştirildi');
+    expect(renderDeliverySummary(card!, 'en').join(' ')).toContain('merged with another delivery in the same file');
+  });
   it('R3: masks a config-known secret that matches no credential pattern in the title, the worker outcome and the paths', async () => {
     const f = await fixture(), [summary] = await describeConfiguredDeliverySummaries(f.project, [f.request], f.options);
     expect(summary).toMatchObject({ title: { source: 'work-input' }, outcome: { state: 'available', truncated: true }, change: { state: 'available', files: 1 } });

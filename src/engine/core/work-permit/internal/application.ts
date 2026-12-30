@@ -10,7 +10,7 @@ import { patchPredecessors, permitClassesCovered, permitRiskData, readWorkPermit
 /** Why a delivery asks its person instead of moving under the permit. `refused` = the person was asked about this part or set it aside; `predecessor` = a part whose change it
  * carries is not on the target; `ended` = its ticket stopped, or never came, and the service will not try again by itself; `sensitive` = the patch touches a place that always asks; `scope` = it changes a file outside the places the plan named;
  * `restored` = the permit is from before a restore from a backup, or from a version that did not tie it to this installation's epoch; `limit` = the standing limit the job started under does not include this delivery; `ask-each` = on the plan card the person chose to be asked at each delivery; `rule` = another unmet `autonomy@1` condition; `unreadable` = a fact could not be read. */
-export const WORK_PERMIT_HOLD_REASONS = ['no-permit', 'grant-invalid', 'limit', 'restored', 'off', 'target', 'withdrawn', 'ask-each', 'expired', 'policy', 'job-stopped', 'task', 'refused', 'ended', 'predecessor', 'rule-changed', 'rule', 'size', 'scope', 'sensitive', 'unreadable'] as const;
+export const WORK_PERMIT_HOLD_REASONS = ['no-permit', 'grant-invalid', 'limit', 'restored', 'off', 'target', 'withdrawn', 'ask-each', 'expired', 'policy', 'job-stopped', 'task', 'refused', 'ended', 'predecessor', 'rule-changed', 'rule', 'merge-verification', 'size', 'scope', 'sensitive', 'unreadable'] as const;
 export type WorkPermitHoldReason = typeof WORK_PERMIT_HOLD_REASONS[number];
 type Withdrawal = Extract<AuditEvent['subject'], { kind: 'work-permit-withdrawn' }>;
 type Refusal = Extract<AuditEvent['subject'], { kind: 'work-permit-refused' }>;
@@ -31,7 +31,7 @@ export interface WorkPermitPorts {
   tickets(scopeId: string, runId: string): readonly TargetQueueRecord[];
   /** The delivery summary under the grantor's own read authority (never the shadow's system read), with every path the patch changes on its candidate's base, the size of that
    * changed text, and whether what it was built on is really there. */
-  summarize(record: TargetQueueRecord): Promise<Readonly<{ summary: DeliverySummary; changedPaths: readonly string[]; changedBytes: number; startsProven: boolean }> | null>;
+  summarize(record: TargetQueueRecord): Promise<Readonly<{ summary: DeliverySummary; changedPaths: readonly string[]; changedBytes: number; startsProven: boolean; merge?: { readonly verificationConfigured: boolean } }> | null>;
 }
 type Ahead = Readonly<{ scopeId: string; runId: string; taskId: string }>;
 type PartAnswer = Readonly<{ state: 'asked'; reason: WorkPermitHoldReason | null; commandId: string | null; after?: Ahead; carries?: CarriedRefusals }> | Readonly<{ state: 'delivering' | 'delivered'; after?: Ahead }> | Readonly<{ state: 'declined'; dropped: boolean }>;
@@ -304,6 +304,7 @@ export class WorkPermitApplication {
     const { alwaysAskPaths } = await this.ports.conditions(), risk = permitRiskData(permit.workClasses, alwaysAskPaths);
     const read = await this.ports.summarize(record);
     if (!read) return 'unreadable';
+    if (read.merge && !read.merge.verificationConfigured) return 'merge-verification';
     const { summary, changedBytes, changedPaths, startsProven } = read;
     if (!startsProven) return 'predecessor'; // delivered once, but the branch does not hold it now
     if (sensitivePaths(changedPaths, alwaysAskPaths).length) return 'sensitive';

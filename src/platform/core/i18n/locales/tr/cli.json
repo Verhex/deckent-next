@@ -482,6 +482,7 @@
   "cli.task.delivery.prompt.rollbackFiles": "Bu dosyalar teslimden önceki hâline geri yüklensin mi? y/N: ",
   "cli.task.delivery.operation.rollbackFiles": "Dosyalarınızı teslimden önceki hâline geri getir",
   "cli.task.delivery.operation.rollbackAdoption": "Dalı geri taşı",
+  "git.delivery.textMerge": "\n{base} tabanından {parent} üzerine üç yönlü metin birleştirmesi\nKabul edilen yamanın SHA-256 özeti {digest}\n",
   "git.delivery.message": "{title}\n\nKoşum: {run}\nGörev: {task}\nKabul: Görev {phase}{unverified}; kriter {criteria}; koşum revision {revision}\n",
   "git.delivery.personAccept": " (bir kişi kabul etti; işçi kontrolünü doğrulayamadı; model kanıtı doğrulanamadı)",
   "git.delivery.personAcceptVerified": " (bir kişi kabul etti; işçi kontrolünü doğrulayamadı; model kanıtı doğrulandı)",
