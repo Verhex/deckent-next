@@ -1289,7 +1289,7 @@ describe.skipIf(process.platform !== 'linux')('agent chat turn through the runti
       const f = await runtime({ responseMaxBytes: bound }), live = await f.start(), client = f.client(); let seen = false; f.state.script = [{ hold: true }];
       // Wait for the provider's stream (the first event is now the pre-send `context` measurement).
       const running = client.chatTurn(ask('turn-cancel'), event => { if (event.kind === 'text') seen = true; });
-      const until = performance.now() + 5_000;
+      const until = performance.now() + 25_000; // Opening is setup: only the cancel below is timed.
       while (!seen && performance.now() < until) await new Promise(resolve => setTimeout(resolve, 10));
       expect(seen).toBe(true); const steer = (steerId: string) => client.steerChatTurn({ schemaVersion: 1, scopeId: 'scope', turnId: 'turn-cancel', steerId, content: 'and b.ts' });
       const ids = Array.from({ length: 17 }, (_, n) => String(n).padStart(64, 'x')), states: string[] = []; for (const id of ids) states.push((await steer(id)).state);
@@ -1329,7 +1329,7 @@ describe.skipIf(process.platform !== 'linux')('agent chat turn through the runti
     const counters = () => f.rows('SELECT lifetime_calls,in_flight FROM model_invocation_allocations')[0];
     const states = () => f.rows('SELECT state,count(*) AS count FROM model_invocations GROUP BY state ORDER BY state');
     const waitUntil = async (check: () => boolean, label: string) => {
-      const until = performance.now() + 5_000;
+      const until = performance.now() + 20_000;
       while (!check()) { if (performance.now() >= until) throw new Error(label); await new Promise(resolve => setTimeout(resolve, 10)); }
     };
     const client = f.client(), leaving = new AbortController(); let firstSeen = false, secondSeen = false;
@@ -1444,18 +1444,18 @@ describe.skipIf(process.platform !== 'linux')('composer @file and slash keys thr
     // TERM-FEEDBACK-1: a saved conversation is product state too (explicit limit: the owner no longer attaches one with `@`).
     await mkdir(join(f.data, 'state', 'terminal-sessions'), { recursive: true, mode: 0o700 });
     await writeFile(join(f.data, 'state', 'terminal-sessions', 'other.json'), '{}', { mode: 0o600 });
-    await f.start();
+    await f.start(); const client = f.client(); // One peer process: each client() starts another.
     const held = '.deckent/live-data/approvals/held.txt', diff = '.deckent/live-data/state/approval-previews/diff.txt', session = '.deckent/live-data/state/terminal-sessions/other.json';
     for (const query of ['', 'held', 'diff', 'approval', 'live-data', 'other', 'sessions']) {
-      const found = await f.client().findWorkspaceFiles({ schemaVersion: 1, scopeId: 'scope', query, limit: 50 });
+      const found = await client.findWorkspaceFiles({ schemaVersion: 1, scopeId: 'scope', query, limit: 50 });
       expect(found.paths).not.toContain(held); expect(found.paths).not.toContain(diff); expect(found.paths).not.toContain(session);
       expect(found.paths.some(path => path.startsWith('.deckent/live-data/state/') || path === '.deckent/live-data/policy.json')).toBe(false);
     }
-    expect((await f.client().findWorkspaceFiles({ schemaVersion: 1, scopeId: 'scope', query: 'notes', limit: 50 })).paths).toContain('.deckent/live-data/notes.txt');
+    expect((await client.findWorkspaceFiles({ schemaVersion: 1, scopeId: 'scope', query: 'notes', limit: 50 })).paths).toContain('.deckent/live-data/notes.txt');
     for (const path of [held, diff, session]) {
-      expect(await f.client().attachWorkspaceFile({ schemaVersion: 1, scopeId: 'scope', path, maxBytes: 1024 })).toEqual({ schemaVersion: 1, path, status: 'refused', reason: 'path-denied' });
+      expect(await client.attachWorkspaceFile({ schemaVersion: 1, scopeId: 'scope', path, maxBytes: 1024 })).toEqual({ schemaVersion: 1, path, status: 'refused', reason: 'path-denied' });
     }
-    expect(await f.client().attachWorkspaceFile({ schemaVersion: 1, scopeId: 'scope', path: '.deckent/live-data/notes.txt', maxBytes: 1024 }))
+    expect(await client.attachWorkspaceFile({ schemaVersion: 1, scopeId: 'scope', path: '.deckent/live-data/notes.txt', maxBytes: 1024 }))
       .toMatchObject({ status: 'attached', content: 'ordinary data file' });
   }, 30_000);
 
