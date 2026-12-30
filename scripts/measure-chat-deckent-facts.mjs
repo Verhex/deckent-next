@@ -33,3 +33,16 @@ export function turnFailure({ finish, answer, note }) {
   if (finish === 'stop' && answer?.trim()) return null;
   return `finish=${finish}${answer?.trim() ? '' : ' | empty answer'} | note=${note ?? '-'}`;
 }
+
+/** Keep counting every mention. Only an explicit option in the same clause gets the shortcut label. */
+export function commandMentions(answer) {
+  const result = { required: [], optional: [] };
+  for (const clause of answer.split(/[.!?;\n]/u)) {
+    const optional = /optional|if you (want|prefer|like)|you can also|[iİ]stersen|isteğe bağlı|dilersen/iu.test(clause)
+      && !/must|need to|have to|required|zorunlu|gerek|şart/iu.test(clause);
+    for (const [command] of clause.matchAll(/\/(?:runs|approvals|tasks|workers|status|doctor|usage|model|deliver|provider|mode|cancel)\b/gu)) {
+      result[optional ? 'optional' : 'required'].push(command);
+    }
+  }
+  return result;
+}

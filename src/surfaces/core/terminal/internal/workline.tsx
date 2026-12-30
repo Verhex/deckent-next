@@ -492,10 +492,63 @@ export function WorklineApp(props: WorklineProps) {
     panel.controller.send({ kind: 'submit', context: panel.controller.snapshot().context, inputId, text, mentions: [] }); };
   const stepLocale = labels.work?.jobs?.locale ?? 'en', openSteps = useRef<(requests: readonly StepRequest[], execution: LocalExecution, session: string) => Promise<StepFollowUp | null>>(async () => null);
   const offerDefault = useRef<(choice: ModelPanelChoice, execution: LocalExecution, session: string) => Promise<void>>(async () => undefined);
+  const drafting = useRef(Boolean(props.initialDraft?.text)), freeForCard = useRef<() => boolean>(() => false);
+  const cardWindows = labels.windows && ledger ? { version: 1 as const,
+    ...(labels.work && ledger.listApprovalPage && ledger.decideApproval ? { approvals: true as const } : {}),
+    ...(deliveries.available && ledger.listRunIds ? { deliveries: true as const } : {}) } : undefined;
+  const pickDelivery = async (execution: LocalExecution, shown: readonly DeliveryTarget[], older: readonly DeliveryTarget[]) => {
+    const words = labels.delivery!;
+    const pick = async (targets: readonly DeliveryTarget[], more: number) => panel.pick(execution, { kind: 'job-picker', title: words.pickerTitle, rows: [...targets.map(target =>
+      [span(projectHumanPickerText(target.title, props.knownSecrets).label, { bold: target.setAside === undefined }), span(` · ${shortId(target.runId)} · ${target.taskId}`, { role: 'muted' })]),
+    ...(more ? [[span(fillTemplate(words.older, { count: more }), { role: 'muted' })]] : [])] }, Array.from({ length: targets.length + (more ? 1 : 0) }, (_, index) => String(index)));
+    let picked: DeliveryTarget | undefined = shown.length === 1 && !older.length ? shown[0] : undefined;
+    while (!picked && !execution.signal.aborted) {
+      const choice = await pick(shown, older.length);
+      if (choice === null) return undefined;
+      picked = shown[Number(choice)];
+      if (!picked) { const from = await pick(older, 0); if (from !== null) picked = older[Number(from)]; } // Esc there goes back to the first list
+    }
+    return picked;
+  };
   const stepPorts = (session: string): Parameters<typeof runPersonSteps>[2] => ({ locale: stepLocale, hints: labels.windows?.hints ?? '', labels: props.panels?.labels, model: settings.model, provider: settings.provider as ProviderWindowPort | undefined, push,
     ask: windows.ask, confirm: (question, signal) => askGrantWindow(slot, labels.work?.window.position ?? '{from}-{to}/{total}', question, signal),
     openProvider: (focus, at) => settings.open('provider', '', at, focus), openMode: at => settings.open('mode', '', at),
     job: async (action, runId, at) => { if (action === 'cancel') await work.run('cancel', '', at, undefined, runId ?? undefined); else await work.run('runs', action, at, undefined, runId ?? undefined); },
+    card: async (step, at) => {
+      const ready = () => !at.signal.aborted && sessionId() === session && freeForCard.current();
+      const skipped = (message = t('terminal.step.cardSkipped', {}, stepLocale)) => { if (!at.signal.aborted) push([systemSummaryEntry(message)]); };
+      if (!ledger || ledger.scopeId !== step.scopeId || !ready()) return skipped();
+      if (step.operation === 'approvals.open') {
+        if (!cardWindows?.approvals) return skipped();
+        await work.openApproval(step.targets.length === 1 ? step.targets[0]!.id : undefined, at, { targets: step.targets, unavailable: step.unavailable, ready });
+        return;
+      }
+      if (!cardWindows?.deliveries || !labels.delivery) return skipped();
+      const read = async () => {
+        const ids = step.targets.map(row => row.id);
+        const views = ledger.readDeliveryRuns ? await ledger.readDeliveryRuns(ids) : await loadDeliveryRunViews(ledger, ids);
+        const runs = views.filter(run =>
+          run.scopeId === step.scopeId && step.targets.some(row => row.id === run.runId && row.revision === run.revision));
+        return awaitingDeliveryTargets(runs, labels.delivery!.fallbackTitle);
+      };
+      const rows = await read().catch(() => null);
+      if (!ready() || !rows) return skipped(rows ? undefined : t('terminal.step.cardUnverified', {}, stepLocale));
+      const unavailable = (step.unavailable ?? 0) + step.targets.filter(target => !rows.some(row => row.runId === target.id)).length;
+      if (unavailable) push([systemSummaryEntry(t('terminal.step.cardCount', { count: unavailable }, stepLocale))]);
+      if (!rows.length) return;
+      const picked = await pickDelivery(at, rows, []);
+      if (!picked) return;
+      if (!ready()) return skipped();
+      // The normal window may record a question or restore a result even before preview. Only a fresh y crosses that boundary.
+      const proceed = await panel.pick(at, { kind: 'window', confirm: true, title: t('terminal.step.deliveryView', {}, stepLocale),
+        body: [shortId(picked.runId) + ' · ' + picked.taskId, picked.setAside === undefined ? picked.title : fillTemplate(labels.delivery.dismissedTitle, { title: picked.title }),
+          t('terminal.step.deliveryContinue', {}, stepLocale)],
+        hints: t('terminal.step.keys', {}, stepLocale) }, ['allow', 'deny']);
+      if (proceed !== 'allow' || at.signal.aborted) return;
+      const target = (await read().catch(() => null))?.find(row => row.key === picked.key && row.attemptId === picked.attemptId && row.setAside === picked.setAside);
+      if (!ready() || !target) return skipped();
+      deliveries.open(target, 'foreground');
+    },
     openApproval: async (approvalId, at) => { await work.openApproval(approvalId, at); }, note: fact => { noteFact(session, fact); } });
   openSteps.current = (requests, execution, id) => runPersonSteps(requests, execution, stepPorts(id));
   offerDefault.current = (choice, execution, id) => offerSessionDefault(choice, execution, stepPorts(id));
@@ -555,7 +608,7 @@ export function WorklineApp(props: WorklineProps) {
         // Forward the session and reasoning choices with the composition's generated binding callback.
         // PRE-8: a turn refused by its local preflight (never bound to the service) may start once more after the first-use grant card.
         let bound = false, resume = false;
-        const start = () => props.streamTurn!(wireAgentHistory(messages), signal, { ...(reasoning.current.current ? {} : { reasoning: 'off' as const }), sessionId: session.id(), ...(labels.windows ? { personSteps: true as const } : {}),
+        const start = () => props.streamTurn!(wireAgentHistory(messages), signal, { ...(reasoning.current.current ? {} : { reasoning: 'off' as const }), sessionId: session.id(), ...(labels.windows ? { personSteps: true as const, ...(cardWindows && (cardWindows.approvals || cardWindows.deliveries) ? { cardWindows } : {}) } : {}),
           onTurnBound: (binding, steer) => { bound = true; stream.onTurnBound(binding); turnSteer.bind(steer ?? null); }, ...(mode.fullAccess.current ? { fullAccess: true as const } : {}), ...pinnedFor(session.id()) });
         // While the card waits the turn waits for the person, not the model: the open tail is hidden and comes back for the restarted turn.
         const position = labels.work?.window.position ?? '{from}-{to}/{total}', ask = (question: SecretGrantQuestion, cancel: AbortSignal) => {
@@ -619,7 +672,10 @@ export function WorklineApp(props: WorklineProps) {
           noteFact(conversation, `The trust question for ${name} did not open in this chat; its tools are not usable until the person trusts it in /mcp`); }
         if (answered && (requested.length || follow?.using)) setTurnRunning(false); // the answer is over: its windows take the keyboard, as a command's do
         if (answered && follow?.using && !requested.length && !signal.aborted) await offerDefault.current(follow.using, execution, conversation);
-        const nextTurn = answered && requested.length ? await openSteps.current(requested, execution, conversation) : null;
+        const withCard = requested.some(item => 'targets' in item.step);
+        const mayOpen = withCard ? finish === 'stop' && !!answer.trim() && !resume && !signal.aborted && requested.length === 1 : answered;
+        if (withCard && !mayOpen && !signal.aborted) push([systemSummaryEntry(requested.length > 1 ? t('terminal.step.cardMultiple', {}, stepLocale) : t('terminal.step.cardIncomplete', {}, stepLocale))]);
+        const nextTurn = mayOpen && requested.length ? await openSteps.current(requested, execution, conversation) : null;
         // One turn for everything this message connected. A new MCP server's trust question belongs to that turn's own start, so it starts now
         // instead of waiting for a message; its fact claims nothing about the question.
         const servers = answered && !signal.aborted ? mcpAdded : [];
@@ -818,16 +874,7 @@ export function WorklineApp(props: WorklineProps) {
           await panel.pick(execution, { kind: 'window', title: words.pickerTitle, body: [words.none], hints: labels.work?.jobs?.hints ?? '', confirm: false }, ['close']);
           push([systemSummaryEntry(words.none)]); return true;
         }
-        const pick = async (targets: readonly DeliveryTarget[], more: number) => panel.pick(execution, { kind: 'job-picker', title: words.pickerTitle, rows: [...targets.map(target =>
-          [span(projectHumanPickerText(target.title, props.knownSecrets).label, { bold: target.setAside === undefined }), span(` · ${shortId(target.runId)} · ${target.taskId}`, { role: 'muted' })]),
-        ...(more ? [[span(fillTemplate(words.older, { count: more }), { role: 'muted' })]] : [])] }, Array.from({ length: targets.length + (more ? 1 : 0) }, (_, index) => String(index)));
-        let picked: DeliveryTarget | undefined = shown.length === 1 && !older.length ? shown[0] : undefined;
-        while (!picked && !execution.signal.aborted) {
-          const choice = await pick(shown, older.length);
-          if (choice === null) return true;
-          picked = shown[Number(choice)];
-          if (!picked) { const from = await pick(older, 0); if (from !== null) picked = older[Number(from)]; } // Esc there goes back to the first list
-        }
+        const picked = await pickDelivery(execution, shown, older);
         if (picked && !execution.signal.aborted) deliveries.open(picked, 'foreground');
       } catch (error) { push([notice('error', errorText(error))]); }
       return true;
@@ -1079,6 +1126,11 @@ export function WorklineApp(props: WorklineProps) {
   const localWindowOpen = slot.open;
   // A5 #15: the project-instruction card holds the keys, so it covers the live window too (no window drawn over the card that Esc would close).
   const othersOpen = planning || work.modalOpen || work.pickerOpen || resumePicker !== null || settings.openKind !== null || localWindowOpen || instructions.open;
+  freeForCard.current = () => {
+    const now = panel.controller.snapshot();
+    return !drafting.current && !stripFocus.current && !searchFocus.current && !now.approval && !now.picker && !now.queued.length
+      && !planning && !resumePicker && !settings.openKind && !localWindowOpen && !instructions.open && !deliveries.visible && !liveWin.isOpen();
+  };
   const deliveryShown = !othersOpen && deliveries.visible;
   // TERMINAL-SABIT slice 2: the strip is a view over this session's /do and completion records; its clock ticks at the inspection cadence.
   const activeLabels = labels.work?.activeWork, jobLabels = labels.work?.jobs;
@@ -1135,7 +1187,7 @@ export function WorklineApp(props: WorklineProps) {
   const fullAccessNode = fullAccessLine ? <Text {...palette.warning} wrap="truncate-end">{`${glyphs.mode['full-access']} ${fullAccessLine}`}</Text> : null;
   const composerNode = <StackComposer elsewhere={() => stripFocus.current || searchFocus.current} active={!stripFocused && !searchOpen} prompt={labels.prompt} labels={{ ...labels.composer,
     slash: Object.fromEntries(Object.entries(labels.composer.slash).map(([key, text]) => [key, projectHumanPickerText(text, props.knownSecrets).label])) }}
-    busy={busy} historyText={bareSlash} remember={remember} restore={draft} armedAt={props.armedAt ?? null} maxRows={pinned ? Math.max(1, Math.floor(size.rows / 3)) : undefined}
+    onDraft={entry => { drafting.current = !!entry.text || entry.pastes.length > 0; }} busy={busy} historyText={bareSlash} remember={remember} restore={draft} armedAt={props.armedAt ?? null} maxRows={pinned ? Math.max(1, Math.floor(size.rows / 3)) : undefined}
     menuMaxRows={fullscreenMode && pinned && state.queued.length + turnSteer.steered.length === 0 ? composerListRows(size.rows) : undefined}
     onSubmit={(text, mentioned, entry) => void submit(text, mentioned, entry)} steer={turnSteer.steerable} onSteer={turnSteer.add} onWithdraw={withdraw} {...(handoffs.edit ? { onEditor: handoffs.edit } : {})} onCancel={cancel} onExit={() => { panel.close(); exit(); }}
     {...(props.inputHistory ? { history: props.inputHistory } : {})} {...(props.mentions ? { mentions: props.mentions } : {})}

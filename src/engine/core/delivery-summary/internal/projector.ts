@@ -1,3 +1,4 @@
+import type { RunView } from '#engine/core/runs/index.js';
 import { acceptedUnverified, counterSchema, identitySchema, type AttemptIdentity, type RunSnapshot, type WorkerFinalReportResult, type WorkerModelView } from '#domain/index.js';
 import { redactForRecord, terminalSafeText, EMPTY_KNOWN_SECRETS, type KnownSecretSnapshot } from '#platform/index.js';
 import { z } from 'zod';
@@ -124,4 +125,13 @@ export function projectDeliverySummary(facts: DeliverySummaryFacts): DeliverySum
     risk: { class: workClass !== null && data.smallWorkClasses.includes(workClass) ? 'small' : 'other', workClass, protectedTarget: facts.target?.protected ?? null,
       sizeBucket: changed && changed !== 'withheld' ? sizeBucket(changed, data) : null, flags },
     actions: DELIVERY_SUMMARY_ACTIONS[facts.operation], change }));
+}
+
+// The chat and the terminal must agree on which prepared tasks can enter the delivery view.
+export function awaitingDeliveryTask(run: RunView, task: RunView['tasks'][number]) {
+  if (run.state.kind !== 'terminal' && !task.resultBrief?.beforeEnd) return false;
+  if (task.phase !== 'accepted' || task.resultBrief?.deliveryOutlook !== 'awaiting-delivery' || !task.taskBrief?.task) return false;
+  const delivery = task.resultBrief.runDelivery;
+  const busyOrDone = (row: { state: string }) => ['delivering', 'delivered', 'adopting', 'adopted', 'rolling-back'].includes(row.state);
+  return !delivery || !busyOrDone(delivery) && !delivery.receipts?.some(busyOrDone);
 }

@@ -33,16 +33,19 @@ const define = <Input extends z.ZodType, Result extends z.ZodType>(entry: { read
   readonly input: Input; readonly result: Result; /** The result's list, cut from its end when the byte bound is reached. */ readonly rows: string }) => Object.freeze(entry);
 
 /** The bounds composition reads by; named here, since the published declarations carry no JSON module. */
-export const DECKENT_OPERATION_LIMITS: Readonly<Record<'minRunPrefix' | 'pages' | 'deliveryRuns' | 'installationCheckTimeoutMs', number>> = LIMITS;
+export const DECKENT_OPERATION_LIMITS: Readonly<Record<'minRunPrefix' | 'pages' | 'runReceipts' | 'deliveryRuns' | 'installationCheckTimeoutMs', number>> = LIMITS;
 export const DECKENT_OPERATIONS = Object.freeze({
-  'runs.list': define({ version: 1, effect: 'read', requires: [RUN, LISTED], rows: 'runs', summary: 'jobs (Runs) and what each waits for; completed means execution ended, check deliveryStatus before claiming delivery; input {state?: "open" | "all", limit?}; open (default) = unfinished or undelivered; awaitingApproval counts every card waiting for the person (approvals.list); requested work is no job before its yes',
-    input: z.strictObject({ state: z.enum(['open', 'all']).default('open'), limit }), result: z.strictObject({ total: count, /** Cards still waiting for the person: requested work is no job before its yes. */ awaitingApproval: z.union([count, text(64)]).optional(), partial: z.literal(true).optional(), runs: z.array(run) }) }),
+  'runs.list': define({ version: 3, effect: 'read', requires: [RUN, LISTED], rows: 'runs', summary: 'jobs (Runs) and what each waits for; completed means execution ended, check deliveryStatus before claiming delivery; input {state?: "open" | "all" | "failed-today", limit?}; open (default) = unfinished or undelivered; failed-today = latest unresolved failure or unknown outcome since local midnight (today), excludes cancellations and later successes. Report unknownFailureTime separately. Delivery failures not checked. changedAt = last change or null. partial = incomplete, never say none; awaitingApproval counts every card waiting for the person (approvals.list); requested work is no job before its yes',
+    input: z.strictObject({ state: z.enum(['open', 'all', 'failed-today']).default('open'), limit }), result: z.strictObject({ total: count, /** Cards still waiting for the person: requested work is no job before its yes. */ awaitingApproval: z.union([count, text(64)]).optional(), partial: z.literal(true).optional(), today: text(32).optional(),
+      unknownFailureTime: count.optional(), deliveryFailures: z.literal('not-checked').optional(),
+      runs: z.array(run.extend({ changedAt: text(32).nullable(), failedAt: text(32).optional(),
+        failure: z.enum(['failed', 'incomplete', 'dependency-failed', 'rejected', 'outcome-unknown', 'progression-failed']).optional() })) }) }),
   'runs.show': define({ version: 1, effect: 'read', requires: [RUN, LISTED], rows: 'tasks', summary: 'one job, its tasks and delivery; completed means execution ended, check deliveryStatus before claiming delivery; input {run: "<short number from runs.list>"}',
     input: z.strictObject({ run: z.string().min(1).max(256) }), result: run.extend({ total: count, tasks: z.array(z.strictObject({ title: text(200), phase: text(40), model: text(128).optional(), skipped: text(128).optional(),
       verdict: text(40).optional(), problem: text(128).optional(), openIssues: z.array(text(300)).max(5).optional() })) }) }),
   'workers.list': define({ version: 1, effect: 'read', requires: [RUN, LISTED, { kind: 'scope', action: 'inspect' }], rows: 'workers', summary: 'workers confirmed running now and their job; unconfirmed counts workers whose process could not be confirmed (never call them running), hidden those this chat may not see; no input',
     input: z.strictObject({}), result: z.strictObject({ total: count, partial: z.literal(true).optional(), unconfirmed: count.optional(), hidden: count.optional(), workers: z.array(z.strictObject({ run: jobId, task: text(256), process: text(32) })) }) }),
-  'approvals.list': define({ version: 1, effect: 'read', requires: [{ kind: 'approval', action: 'inspect' }], rows: 'approvals', summary: 'cards waiting for the person\'s decision; no summary = a worker\'s own request this chat may not read, hidden = cards it may not see: the person sees both in /approvals; no input',
+  'approvals.list': define({ version: 1, effect: 'read', requires: [{ kind: 'approval', action: 'inspect' }], rows: 'approvals', summary: 'cards waiting for the person\'s decision; no summary = a worker\'s own request this chat may not read, hidden = cards it may not see; no input',
     input: z.strictObject({}), result: z.strictObject({ total: count, partial: z.literal(true).optional(), approvals: z.array(z.strictObject({ approval: jobId, about: text(40), summary: text(300).optional(), run: jobId.optional(), minutesLeft: count })), hidden: count.optional() }) }),
   'deliveries.list': define({ version: 1, effect: 'read', requires: [RUN, LISTED], rows: 'deliveries', summary: 'finished work awaiting delivery and the delivery queue; hidden = jobs whose delivery state cannot be seen here; no input',
     input: z.strictObject({}), result: z.strictObject({ total: count, partial: z.literal(true).optional(), hidden: count.optional(), deliveries: z.array(z.strictObject({ run: jobId, title: text(200), state: text(40), by: text(40).optional() })) }) }),
@@ -69,7 +72,7 @@ type FieldClass = 'job' | 'output' | 'own';
  * An explicit output rule against the AI actor also closes the attempt's `workers.list`, `deliveries.list` and `approvals.list` rows. `runs.show`'s head has the `runs.list` fields.
  */
 export const DECKENT_ROW_FIELDS = Object.freeze({
-  'runs.list': { run: 'job', title: 'job', state: 'job', waitsFor: 'job', problem: 'job', cancelling: 'job', delivery: 'job', deliveryStatus: 'job', tasks: 'job' },
+  'runs.list': { run: 'job', title: 'job', state: 'job', changedAt: 'job', failedAt: 'job', failure: 'job', waitsFor: 'job', problem: 'job', cancelling: 'job', delivery: 'job', deliveryStatus: 'job', tasks: 'job' },
   'runs.show': { title: 'job', phase: 'job', model: 'job', skipped: 'job', verdict: 'output', problem: 'output', openIssues: 'output' },
   'workers.list': { run: 'job', task: 'job', process: 'job' },
   'approvals.list': { approval: 'job', about: 'job', run: 'job', minutesLeft: 'job', summary: 'output' },
@@ -91,8 +94,8 @@ export const DECKENT_TOOL_NAME = 'deckent';
 export const isDeckentOperation = (id: unknown): id is DeckentOperationId => typeof id === 'string' && Object.hasOwn(DECKENT_OPERATIONS, id);
 
 /** The one tool, naming the operations both actors may use now. Their ids also stand in the system prompt, so the request digest binds the set. */
-export const deckentToolSpec = (offered: readonly DeckentOperationId[]): AgentToolSpec => Object.freeze({ name: DECKENT_TOOL_NAME, version: 1, toolClass: 'read' as const,
-  description: 'Read deckent\'s own live state for the person. Changes nothing. Operations:\n' + offered.map(id => `${id}: ${DECKENT_OPERATIONS[id].summary}`).join('\n')
+export const deckentToolSpec = (offered: readonly DeckentOperationId[], opensApprovals = false): AgentToolSpec => Object.freeze({ name: DECKENT_TOOL_NAME, version: 1, toolClass: 'read' as const,
+  description: 'Read deckent\'s own live state for the person. Changes nothing. Operations:\n' + offered.map(id => `${id}: ${id === 'approvals.list' && !opensApprovals ? DECKENT_OPERATIONS[id].summary.replace('; no input', ': the person sees both in /approvals; no input') : DECKENT_OPERATIONS[id].summary}`).join('\n')
     + '\nmode "describe" returns one operation\'s full input and result schema.',
   inputSchema: { type: 'object' as const, additionalProperties: false, required: ['operation'], properties: { operation: { type: 'string', enum: [...offered] },
     input: { type: 'object', description: 'The operation\'s input; omit when it takes none.' }, mode: { type: 'string', enum: ['run', 'describe'], description: 'run (default) or describe.' } } } });

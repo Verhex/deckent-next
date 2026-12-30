@@ -1,9 +1,10 @@
+import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { FileArtifactStore, openLocalIntegrityAuthority, openSqliteApprovalStore, openSqliteAttemptStore, SqliteTargetQueue } from '#adapters/index.js';
 import { loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
-import { createProviderSpendCheckpoint, parseProviderSpendAccount, patchExclusions, patchFile, requestAgentToolApproval } from '#engine/index.js';
-import { prepareProductDirectory, resolveProductLayout } from '#platform/index.js';
+import { AuditApplication, encodeLostDispatchWrite, createProviderSpendCheckpoint, parseProviderSpendAccount, patchExclusions, patchFile, requestAgentToolApproval } from '#engine/index.js';
+import { createHmacIntegrity, prepareProductDirectory, resolveProductLayout } from '#platform/index.js';
 import { custodyOrDockerProfiles, custodyPrincipal, custodyProfile, dispatchAdmission, dockerDispatchProfile } from './custody.js';
 import { fixtureExecution } from './execution-registry.js';
 
@@ -42,29 +43,49 @@ export async function advanceJob(place: Place, runId: string) {
   try { await store.cancelRun({ commandId: `advance-${runId}`, scopeId: 'scope', runId, expectedRevision: (await store.loadRun('scope', runId))!.revision, actor }); } finally { store.close(); }
 }
 
-/** One coding job in the ledger as the service leaves it: `running` (its worker is started), `ready` (accepted, its patch kept, not delivered) or
- * `failed` (its check failed). Every word the worker wrote starts with `WORKER_`. */
-export async function recordJob(place: Place, runId: string, title: string, until: 'running' | 'ready' | 'failed') {
-  const scopeId = 'scope', identity = { scopeId, runId, taskId: 't', attemptId: `${runId}-t`, layoutRevision: 'layout', generation: 1 }, graph = graphOf(title);
+/** Drive a job through the real ledger. A second, accepted part makes a closed failure incomplete. */
+export async function recordJob(place: Place, runId: string, title: string, until: 'running' | 'ready' | 'failed' | 'cancelled' | 'incomplete' | 'rejected' | 'unknown' | 'accepted' | 'lost',
+  closeAt?: number, started = closeAt ?? Date.now(), /** The first part of an incomplete job failed too, at this time. */ firstFailedAt?: number) {
+  const scopeId = 'scope', tasks = until === 'incomplete' ? [task, { ...task, id: 'u' }] : [task];
+  const graph = tasks.length === 1 ? graphOf(title) : { ...graphOf(title), tasks: tasks.map(t => ({ ...t, workInput: { ...work(title), scope: { paths: [t.id + '/**'] } } })) };
   const store = await openSqliteAttemptStore(place.ledger, { busyTimeoutMs: 1000, journalMode: 'delete', durability: 'full' }, { now: Date.now, timeoutMs: 86_400_000 }, 'forbid', custodyOrDockerProfiles);
+  const revision = async () => (await store.loadRun(scopeId, runId))!.revision;
+  const lifecycle = { schemaVersion: 1 as const, scopeId, runId, actor: { ...actor, assurance: 'os-user' as const }, timeoutMs: 86_400_000 };
   try {
-    await store.createRun({ commandId: `create-${runId}`, actor, identity: { scopeId, runId, layoutRevision: 'layout' }, graph, execution: fixtureExecution(plain), now: Date.now(),
-      policy: { schemaVersion: 2, poolId: 'p', capacity, ordering: ['t'] } });
-    await store.reserveRunTasks({ commandId: `reserve-${runId}`, actor, scopeId, runId, expectedRevision: 0, now: Date.now(), identities: [identity] });
-    const claim = { owner: 'worker', request: { protocolVersion: 1 as const, identity, workspace: join(place.data, 'gone', runId), argv: ['x'] } };
-    await store.claimDispatch(dispatchAdmission(claim, until === 'running' ? dockerDispatchProfile() : custodyProfile));
-    await store.grantLaunch({ claim, principal: { ...custodyPrincipal, scopeIds: [scopeId] }, now: Date.now() });
-    if (until === 'running') return;
-    const artifacts = new FileArtifactStore({ root: await prepareProductDirectory(resolveProductLayout({ projectRoot: place.project, root: place.data }), 'artifacts'), maxBytes: 1_048_576 });
-    const put = (value: object) => artifacts.put(scopeId, Buffer.from(JSON.stringify(value)));
-    await store.retainDispatchOutput(claim, await put({ schemaVersion: 1, identity, completeness: 'complete', stdout: JSON.stringify(REPORT), stderr: '' }));
-    await store.finishDispatch(claim, { handle: runId, exitCode: 0, interrupted: false });
-    const patch = await put({ schemaVersion: 1, kind: 'workspace-patch', identity, source: { schemaVersion: 1, adapter: { id: 'fixture', version: 1 }, sourceFingerprint: 'a'.repeat(64) }, baseCommit: 'b'.repeat(40),
-      snapshotDigest: 'c'.repeat(64), exclusions: patchExclusions, changes: [{ path: 'tests/a.test.ts', before: null, after: patchFile(Buffer.from('x'), '100644') }] });
-    await store.retainDispatchPatch(claim, patch);
-    await store.commitTaskEvaluation({ commandId: `evaluate-${runId}`, actor, expectedRevision: (await store.loadRun(scopeId, runId))!.revision, dispatch: (await store.readDispatch(claim.request))!,
-      evaluation: { schemaVersion: 1, evaluationId: `evaluate-${runId}`, identity, graphRevision: 1, attemptRevision: 1, criteria: [{ criterionId: 'verified', verdict: until === 'failed' ? 'fail' : 'pass', evidenceIds: ['fixture-ok'] }],
-        ...(until === 'failed' ? {} : { workspaceChange: { schemaVersion: 1, patchDigest: patch.digest, changedFiles: 1 } }) } });
+    await store.createRun({ commandId: `create-${runId}`, actor, identity: { scopeId, runId, layoutRevision: 'layout' }, graph, execution: fixtureExecution({ ...plain, tasks }), now: started,
+      policy: { schemaVersion: 2, poolId: 'p', capacity, ordering: tasks.map(t => t.id) } });
+    if (until === 'cancelled') { await store.cancelRun({ commandId: `cancel-${runId}`, actor, scopeId, runId, expectedRevision: 0 }); return; }
+    for (const { id: taskId } of tasks) {
+      const identity = { scopeId, runId, taskId, attemptId: `${runId}-${taskId}`, layoutRevision: 'layout', generation: 1 };
+      await store.reserveRunTasks({ commandId: `reserve-${identity.attemptId}`, actor, scopeId, runId, expectedRevision: await revision(), now: started, identities: [identity] });
+      const claim = { owner: 'worker', request: { protocolVersion: 1 as const, identity, workspace: join(place.data, 'gone', runId), argv: ['x'] } };
+      await store.claimDispatch(dispatchAdmission(claim, until === 'running' ? dockerDispatchProfile() : custodyProfile));
+      await store.grantLaunch({ claim, principal: { ...custodyPrincipal, scopeIds: [scopeId] }, now: started });
+      if (until === 'running') return;
+      if (until === 'lost') {
+        const { write, commandId, command } = encodeLostDispatchWrite({ schemaVersion: 1, identity, owner: claim.owner, actor: { ...custodyPrincipal, scopeIds: [scopeId] },
+          reasonCode: 'WORKER_LOST', now: started, expectedRunRevision: await revision(), expectedAttemptRevision: (await store.load(scopeId, identity.attemptId))!.revision });
+        await store.fenceLostDispatch(write, (target, snapshot) => new AuditApplication(target, createHmacIntegrity('fixture', Buffer.alloc(32, 7))).record({ schemaVersion: 1,
+          eventId: commandId, scopeId, principal: { issuer: write.actor.issuer, subject: write.actor.subject }, policyRevision: 'fixture', atMs: started,
+          subject: { kind: 'run-lifecycle', action: 'hold', runId, taskId, commandId, revision: snapshot.revision, evidence: null, inputDigest: createHash('sha256').update(command).digest('hex') } }));
+        return;
+      }
+      const artifacts = new FileArtifactStore({ root: await prepareProductDirectory(resolveProductLayout({ projectRoot: place.project, root: place.data }), 'artifacts'), maxBytes: 1_048_576 });
+      const put = (value: object) => artifacts.put(scopeId, Buffer.from(JSON.stringify(value)));
+      await store.retainDispatchOutput(claim, await put({ schemaVersion: 1, identity, completeness: 'complete', stdout: JSON.stringify(REPORT), stderr: '' }));
+      await store.finishDispatch(claim, { handle: runId, exitCode: 0, interrupted: false });
+      const patch = await put({ schemaVersion: 1, kind: 'workspace-patch', identity, source: { schemaVersion: 1, adapter: { id: 'fixture', version: 1 }, sourceFingerprint: 'a'.repeat(64) }, baseCommit: 'b'.repeat(40),
+        snapshotDigest: 'c'.repeat(64), exclusions: patchExclusions, changes: [{ path: 'tests/a.test.ts', before: null, after: patchFile(Buffer.from('x'), '100644') }] });
+      await store.retainDispatchPatch(claim, patch);
+      const verdict = until === 'ready' || until === 'incomplete' && taskId === 't' && firstFailedAt === undefined ? 'pass' : until === 'failed' || until === 'incomplete' ? 'fail' : 'unknown';
+      const commandId = `evaluate-${identity.attemptId}`;
+      await store.commitTaskEvaluation({ now: taskId === 't' && firstFailedAt !== undefined ? firstFailedAt : started, commandId, actor, expectedRevision: await revision(), dispatch: (await store.readDispatch(claim.request))!,
+        evaluation: { schemaVersion: 1, evaluationId: commandId, identity, graphRevision: 1, attemptRevision: 1, criteria: [{ criterionId: 'verified', verdict, evidenceIds: ['fixture-ok'] }],
+          ...(verdict === 'fail' ? {} : { workspaceChange: { schemaVersion: 1, patchDigest: patch.digest, changedFiles: 1 } }) } });
+      if (until === 'rejected' || until === 'accepted') await store.commitRunLifecycle({ ...lifecycle, commandId: `decide-${runId}`, taskId,
+        expectedRevision: await revision(), action: until === 'rejected' ? 'reject' : 'accept', now: started + 1 }, () => {});
+    }
+    if (closeAt !== undefined) await store.commitRunLifecycle({ ...lifecycle, commandId: `close-${runId}`, expectedRevision: await revision(), action: 'close', now: closeAt }, () => {});
   } finally { store.close(); }
 }
 

@@ -1,7 +1,7 @@
 import { loadComposedConfig } from '#composition/core/root/index.js';
 import { resolve } from 'node:path';
 import { ErrorRegistry, SystemTrustedClock, inspectProductDirectory, ManagedFileError, isAuthorizationRefusal, PERSON_AUTHORIZATION_REFUSALS, type ConfigLoadOptions } from '#platform/index.js';
-import { FileBrainQuotaWaitStore, readMonitorStatus, indexMonitorInstall, listSurfaceRunIds, prepareMonitorInstall, stampMonitorInstall, followLedgerSurface as readLedgerSurface } from '#adapters/index.js';
+import { FileBrainQuotaWaitStore, readMonitorStatus, indexMonitorInstall, readRunChanges, listSurfaceRunIds, prepareMonitorInstall, stampMonitorInstall, followLedgerSurface as readLedgerSurface } from '#adapters/index.js';
 import { MonitorApplication, DispatchInventoryPolicyAuthorization, type MonitorLedgerReading, monitorQuerySchema, authorizeApproval, runtimeConfigFreshness, PoolControlPolicyAuthorization, RunPolicyAuthorization, assertPoolControlAllowed, MonitorSourceMemo, monitorScopeDiagnosticsAllowed, type SurfaceNotInitialized, type MonitorQuery, type MonitorSnapshot, type MonitorRecall } from '#engine/index.js';
 import { inspectWorkerLoginWaits, inspectConfiguredWorkers } from '#composition/core/worker-observation/index.js';
 import { createConfiguredRuntimeClient } from '#composition/core/runtime-service/index.js';
@@ -140,10 +140,20 @@ async function inspectMonitor(root: string, options: ConfigLoadOptions, query: M
 }
 /** Snapshot reads use the stream's fresh collection admission. */ export async function inspectSurfaceAccess(root: string, scopeId: string, options: ConfigLoadOptions) { const read = await authorizeSurfaceRead(root, scopeId, options); return read && !('access' in read) ? { binding: read.binding, policy: read.policy, kinds: read.kinds } : null; }
 /** Only the Runs the person may inspect, before any count; a person who may inspect none is refused, as a Run's own inspection would. */
-export async function inspectSurfaceRunIds(root: string, scopeId: string, options: ConfigLoadOptions, binding?: string, select?: Parameters<typeof listSurfaceRunIds>[1]) {
+export async function inspectSurfaceRunIds(root: string, scopeId: string, options: ConfigLoadOptions, binding?: string, select?: Parameters<typeof listSurfaceRunIds>[1], narrow?: (id: string) => boolean) {
   let changed = false;
   const read = await authorizeSurfaceRead(root, scopeId, options, binding === undefined ? undefined : { binding, changed: () => { changed = true; } });
   if (changed) throw ErrorRegistry.createError('RUN_CONTROL_BINDING_CHANGED');
   if (!read || 'access' in read || !read.kinds.includes('run')) return [];
   const { allowByDefault, exceptions } = await read.inspectable().catch(error => { throw queryFailure(error); }), named = new Set(exceptions);
-  return listSurfaceRunIds(read, select, runId => allowByDefault !== named.has(runId)); }
+  return listSurfaceRunIds(read, select, runId => allowByDefault !== named.has(runId) && (!narrow || narrow(runId))); }
+
+/** The person's collection admission and the chat's joint inspection decision precede every job time and count. */
+export async function inspectSurfaceRunChanges(root: string, scopeId: string, options: ConfigLoadOptions, visible: (id: string) => boolean,
+  page: readonly string[] | undefined, receiptLimit: number, signal: AbortSignal) {
+  const read = await authorizeSurfaceRead(root, scopeId, options);
+  if (!read || 'access' in read || !read.kinds.includes('run')) throw ErrorRegistry.createError('INVENTORY_UNAVAILABLE');
+  const { allowByDefault, exceptions } = await read.inspectable(), named = new Set(exceptions);
+  return readRunChanges(read.ledger, read.config.storage.sqlite, scopeId, page ? { page } : { failures: true, maxEntries: read.config.inspection.workers.maxEntries },
+    id => visible(id) && allowByDefault !== named.has(id), receiptLimit, signal);
+}

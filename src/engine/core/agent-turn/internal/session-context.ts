@@ -106,13 +106,14 @@ export async function agentSessionSnapshot(input: { readonly policy: unknown; re
     // A shell no realm can serve refuses every call, whatever policy says.
     effect: tool.toolClass === 'shell' && input.shell?.kind === 'unavailable' ? 'refused' as const
       : ((effect: AgentSessionEffect) => effect === 'runs' && WINDOW_TOOLS.has(tool.name) ? 'asks' as const : effect)(effectOf(await input.decide(tool, cell, tool.toolClass === 'shell' ? shell : undefined).catch(() => null))) }))) })));
-  return Object.freeze({ schemaVersion: offeredDeckentOperations(input.tools).length ? DECKENT_TOOL_CONTEXT_VERSION : AGENT_SESSION_CONTEXT_VERSION, deckent: PACKAGE_VERSION, scopeId: input.scopeId, sessionId: input.sessionId,
+  const operations = offeredDeckentOperations(input.tools);
+  return Object.freeze({ schemaVersion: operations.length ? DECKENT_TOOL_CONTEXT_VERSION : AGENT_SESSION_CONTEXT_VERSION, deckent: PACKAGE_VERSION, scopeId: input.scopeId, sessionId: input.sessionId,
     mode: name ? { name, askEdits: !input.fullAccess && (person?.askEdits ?? false), meaning: MODE_MEANING[name] } : null, thinking: input.thinking,
     model: { nativeId: input.model.nativeId, providerId: input.model.providerId, modelId: input.model.modelId,
       capabilities: input.model.protocols.slice(0, MAX_PROTOCOLS).map(protocol => ({ protocol: protocol.family,
         supported: protocol.capabilities.filter(capability => capability.state === 'supported').map(capability => capability.id).slice(0, MAX_CAPABILITIES) })) },
     tools, sessionState: input.tools.some(tool => tool.name === SESSION_STATE_TOOL_SPEC.name),
-    surfaces: AGENT_SESSION_SURFACES.map(([command, purpose]) => ({ command, purpose })), rules: AGENT_SESSION_RULES });
+    surfaces: AGENT_SESSION_SURFACES.filter(([command]) => !(command === '/approvals' && operations.includes('approvals.open') || command === '/deliver' && operations.includes('deliveries.open'))).map(([command, purpose]) => ({ command, purpose })), rules: AGENT_SESSION_RULES });
 }
 
 /** One tool's effect phrase: a single effect for a single-cell tool, else each cell named ("a read-only command runs at once; ..."). */

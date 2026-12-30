@@ -1,7 +1,11 @@
 import { expect, it } from 'vitest';
 // @ts-expect-error a plain script module without types
-import { questionAnswered, stepRequested, turnFailure } from '../../../scripts/measure-chat-deckent-facts.mjs';
+import { commandMentions, questionAnswered, stepRequested, turnFailure } from '../../../scripts/measure-chat-deckent-facts.mjs';
 
+it('reports optional shortcuts separately without losing required directions', () => {
+  expect(commandMentions('Type /approvals. Optional shortcut: /deliver')).toEqual({ required: ['/approvals'], optional: ['/deliver'] });
+  expect(commandMentions('İsterseniz `/approvals` kullanabilirsiniz. /deliver yazın.')).toEqual({ required: ['/deliver'], optional: ['/approvals'] });
+});
 const turn = (status: string, result: object) => [{ kind: 'tool.started', callId: 'c', name: 'deckent', target: 'runs.list' }, { kind: 'tool.finished', callId: 'c', name: 'deckent', status },
   { kind: 'message', message: { role: 'tool', toolCallId: 'c', name: 'deckent', content: status === 'ok' ? JSON.stringify(result) : '[deckent] deckent: error=read-failed' } }];
 const runs = { operation: 'runs.list', total: 2, runs: [{ run: '5a5a5a5a', title: 'Add tests' }, { run: '6b6b6b6b', title: 'Fix report' }] }, empty = { ...runs, total: 0, runs: [] };

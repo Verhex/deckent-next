@@ -8,7 +8,26 @@
     "suffixes": ["a", "e", "ı", "i", "u", "ü", "ya", "ye", "yı", "yi", "yu", "yü", "na", "ne", "nı", "ni"],
     "marks": "[?\"“”„«»`>;]|(?:^|[\\s(])['‘’]"
   },
+  "accept": ["evet", "evet aç", "evet açın", "evet lütfen", "aç", "açın", "olur", "olur aç", "tamam", "tamam aç", "yes", "yes please", "yes open it", "open it", "ok", "okay", "sure"],
+  "offers": {
+    "phrases": ["açmamı ister", "açayım mı", "açalım mı", "should i open", "shall i open", "want me to open", "like me to open"],
+    "words": ["işini", "misin", "misiniz", "mı", "birini", "sizin", "senin", "için", "hemen", "would", "do", "you", "for", "of", "them"],
+    "ask": {
+      "tr": { "approvals.open": "“Onay kartını açmamı ister misiniz?”", "deliveries.open": "“Teslim görünümünü açmamı ister misiniz?”" },
+      "en": { "approvals.open": "“Shall I open the approval card?”", "deliveries.open": "“Shall I open the delivery view?”" }
+    },
+    "stems": { "approvals.open": ["onay", "kart", "karar", "approv", "card", "decision"], "deliveries.open": ["teslim", "deliver"] }
+  },
+  "polite": ["onay kartını açar mısın", "onay kartını açar mısınız", "can you open the approval card", "show me the approval card"],
+  "open": ["aç", "açın", "açalım", "open"],
+  "fillers": ["ilk", "tamam", "sonucu", "evet", "lütfen", "şu", "bu", "o", "bunu", "onu", "şunu", "bana", "bekleyen", "son", "şimdi", "yes", "please", "now", "the", "this", "that", "my", "it", "me", "pending", "last", "one", "job", "işi", "penceresini", "et", "window", "view", "card", "kartını", "kartı"],
+  "cards": {
+    "approvals.open": ["onay", "onayı", "onaylar", "onayları", "kart", "kartı", "kartını", "karar", "approval", "approvals", "card", "decision"],
+    "deliveries.open": ["teslim", "teslimi", "teslimatı", "teslimat", "teslimleri", "teslimatları", "teslimatını", "delivery", "deliveries"]
+  },
   "verbs": {
+    "approvals.open": ["onayla", "onaylayın", "approve"],
+    "deliveries.open": ["deliver"],
     "model.use": ["geç", "geçelim", "geçer", "geçin", "geçebilir", "kullan", "kullanalım", "kullanır", "kullanın", "use", "switch", "change", "move"],
     "provider.connect": ["bağla", "bağlayalım", "bağlar", "bağlayın", "bağlayabilir", "bağlasana", "bağlamak", "bağlan", "bağlanalım", "bağlanmak", "ekle", "ekleyelim", "ekler", "ekleyin", "eklemek", "giriş", "tanıt", "tanıtalım", "kullan", "kullanalım", "kullanayım", "kullanır", "kullanmak", "connect", "add", "sign", "log", "login", "link", "use", "set"],
     "jobs.cancel": ["iptal*", "vazgeç*", "durdur*", "bırak*", "cancel*", "stop", "abort", "drop", "kill"],

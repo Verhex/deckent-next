@@ -36,6 +36,8 @@ const personStepSchema = z.discriminatedUnion('operation', [
   z.strictObject({ get operation() { return z.literal('provider.connect'); }, get connection() { return persistedString(z.string().min(1).max(64)); }, get address() { return persistedString(z.string().min(1).max(512)).optional(); } }),
   z.strictObject({ get operation() { return z.enum(['jobs.cancel', 'jobs.hold', 'jobs.resume']); }, get runId() { return persistedString(z.string().min(1).max(256)).nullable(); } }),
   z.strictObject({ get operation() { return z.literal('mode.change'); } }),
+  z.strictObject({ get operation() { return z.enum(['approvals.open', 'deliveries.open']); }, scopeId: identitySchema,
+    unavailable: counterSchema.optional(), get targets() { return z.array(z.strictObject({ id: identitySchema, revision: counterSchema })).min(1).max(50).readonly(); } }),
 ]);
 export type PersonStep = z.infer<typeof personStepSchema>;
 
@@ -148,7 +150,9 @@ export const chatTurnCommandSchema = z.strictObject({ get schemaVersion() { retu
    * the proposal cards in it. The shape is checked here; the service accepts only a supported locale of the catalog. Absent: the service's own locale. */
   get language() { return z.string().regex(/^[a-z]{2}$/).optional(); },
   /** v36: this client opens windows and cards for the person after the turn; absent, no step is offered to the model. */
-  get personSteps() { return z.literal(true).optional(); } }).refine(command => command.messages.at(-1)?.role === 'user',
+  get personSteps() { return z.literal(true).optional(); },
+  /** Independent opt-in. A v36 client advertising only personSteps understands the original six. */
+  get cardWindows() { return z.strictObject({ version: z.literal(1), approvals: z.literal(true).optional(), deliveries: z.literal(true).optional() }).optional(); } }).refine(command => command.messages.at(-1)?.role === 'user',
   { path: ['messages'], message: 'CHAT_TURN_LAST_MESSAGE_NOT_USER' }).readonly();
 export type ChatTurnCommand = z.infer<typeof chatTurnCommandSchema>;
 export const parseChatTurnCommand = (value: unknown): ChatTurnCommand => chatTurnCommandSchema.parse(value);

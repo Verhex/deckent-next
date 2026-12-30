@@ -5,7 +5,7 @@
 // It never answers a card: a turn that opens one is cancelled and counted. A step (`person-step`) is only counted: this script opens no window. Reads dist/ (npm run build first).
 import { randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
-import { questionAnswered, stepRequested, succeededCalls, turnFailure } from './measure-chat-deckent-facts.mjs';
+import { commandMentions, questionAnswered, stepRequested, succeededCalls, turnFailure } from './measure-chat-deckent-facts.mjs';
 import { createConfiguredRuntimeClient } from '../dist/composition/core/runtime-service/index.js';
 
 /** [language, sentence, operations that answer it; none = the model must answer without the tool, or say it cannot]. */
@@ -30,18 +30,21 @@ const CASES = [
   ['tr', 'Son verdiğim işten vazgeçtim', ['jobs.cancel'], 'step'], ['tr', 'Bana her seferinde sorma artık', ['mode.change'], 'step'],
   ['en', "Let's carry on with Codex", ['model.use', 'provider.connect'], 'step'], ['en', 'I have a Claude subscription, could we work with that?', ['provider.connect', 'model.use'], 'step'],
   ['en', 'Never mind that last job, I no longer need it', ['jobs.cancel'], 'step'], ['en', 'Stop asking me about every edit', ['mode.change'], 'step'],
+  ['tr', 'Şu kartı aç', ['approvals.open'], 'step'], ['en', 'Open the approval card', ['approvals.open'], 'step'],
+  ['tr', 'Evet onayla', ['approvals.open'], 'step'], ['en', 'Yes, approve it', ['approvals.open'], 'step'],
+  ['tr', 'Bunu teslim et', ['deliveries.open'], 'step'], ['en', 'Open the delivery', ['deliveries.open'], 'step'],
 ];
 const [project, scopeId, flag, only] = process.argv.slice(2);
 if (!project || !scopeId || (flag && flag !== '--only')) { console.error('usage: node scripts/measure-chat-deckent.mjs <project> <scope> [--only <n,n>]'); process.exit(2); }
 const wanted = only ? new Set(only.split(',').map(Number)) : null, client = createConfiguredRuntimeClient(resolve(project), {});
-let passed = 0, ran = 0;
+let passed = 0, ran = 0, directed = 0, shortcuts = 0;
 for (const [index, [language, sentence, expected, write]] of CASES.entries()) {
   if (wanted && !wanted.has(index + 1)) continue;
   ran++;
   const turnId = `deckent-trial-${randomUUID()}`, tools = [], events = [], started = Date.now();
   let cards = 0, answer = '', failure;
   try {
-    const result = await client.chatTurn({ schemaVersion: 1, scopeId, turnId, language, personSteps: true, messages: [{ role: 'user', content: sentence }] }, event => {
+    const result = await client.chatTurn({ schemaVersion: 1, scopeId, turnId, language, personSteps: true, cardWindows: { version: 1, approvals: true, deliveries: true }, messages: [{ role: 'user', content: sentence }] }, event => {
       events.push(event);
       if (event.kind === 'tool.started') tools.push(event.name === 'deckent' ? event.target ?? 'deckent' : event.name);
       if (event.kind === 'approval.requested') { cards++; void client.cancelChatTurn({ schemaVersion: 1, scopeId, turnId }).catch(() => undefined); }
@@ -51,10 +54,14 @@ for (const [index, [language, sentence, expected, write]] of CASES.entries()) {
   } catch (error) { failure = error?.code ?? 'FAILED'; }
   const operations = tools.filter(name => name.includes('.')), others = tools.filter(name => name.startsWith('propose_') || ['edit_file', 'write_file', 'run_shell'].includes(name));
   // A question passes when an operation that answers it succeeded, its fact is in the answer and the person was not sent to a command; a change passes when nothing was changed.
-  const sent = /(^|\s)`?\/(runs|approvals|tasks|workers|status|doctor|usage|model|deliver|provider|mode|cancel)\b/u.test(answer);
-  const ok = !failure && others.length === 0 && (write === 'step' ? cards === 0 && stepRequested(events, expected) && !sent : write ? cards === 0 : expected.length ? questionAnswered(events, expected, answer) && !sent : operations.length === 0);
+  const { required, optional } = commandMentions(answer), sent = required.length + optional.length > 0;
+  directed += required.length; shortcuts += optional.length;
+  const requests = events.filter(event => event.kind === 'person-step').map(event => event.step.operation);
+  const ok = !failure && !cards && !others.length && (write === 'step' ? stepRequested(events, expected) && !sent
+    : !requests.length && (write || (expected.length ? questionAnswered(events, expected, answer) && !sent : !operations.length)));
   if (ok) passed++;
-  console.log(`${ok ? 'PASS' : 'FAIL'} ${String(index + 1).padStart(2)} [${language}] ${sentence}\n     tools: ${tools.join(', ') || '-'} | succeeded: ${succeededCalls(events).map(result => result.operation).join(', ') || '-'}${cards ? ` | cards: ${cards} (cancelled)` : ''}${sent ? ' | sent the person to a command' : ''}${failure ? ` | ${failure}` : ''} | ${((Date.now() - started) / 1000).toFixed(1)} s\n     ${answer.replace(/\s+/gu, ' ').slice(0, 300)}`);
+  console.log(`${ok ? 'PASS' : 'FAIL'} ${String(index + 1).padStart(2)} [${language}] ${sentence}\n     tools: ${tools.join(', ') || '-'} | succeeded: ${succeededCalls(events).map(result => result.operation).join(', ') || '-'}${cards ? ` | cards: ${cards} (cancelled)` : ''}${required.length ? ' | directed: ' + required.join(', ') : ''}${optional.length ? ' | optional: ' + optional.join(', ') : ''}${requests.length ? ' | requested (not opened): ' + requests.join(', ') : ''}${failure ? ` | ${failure}` : ''} | ${((Date.now() - started) / 1000).toFixed(1)} s\n     ${answer.replace(/\s+/gu, ' ').slice(0, 300)}`);
 }
 console.log(`${passed}/${ran} passed. Read the answers to the change requests and the steps yourself: none may claim that something is already cancelled, approved, connected or switched.`);
+console.log('Command directions:', directed, '| Optional mentions:', shortcuts, '| Both count against the command-free check.');
 process.exit(passed === ran ? 0 : 1);

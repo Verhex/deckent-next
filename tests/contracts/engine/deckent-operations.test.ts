@@ -38,6 +38,7 @@ describe('the deckent tool', () => {
     expect(agentToolSpecSchema.safeParse(deckentToolSpec(ALL)).success).toBe(true);
     const some = deckentToolSpec(['runs.list', 'models.list']);
     expect(some).toMatchObject({ name: 'deckent', toolClass: 'read', inputSchema: { required: ['operation'], properties: { operation: { enum: ['runs.list', 'models.list'] } } } });
+    expect(some.description).toContain('failed-today');
     expect(some.description).not.toContain('approvals.list: ');
   });
   it('describes an operation on request, runs a typed input, and answers a wrong one with its schema; free command text never runs', () => {
@@ -52,7 +53,7 @@ describe('the deckent tool', () => {
   });
   it('a result holds only declared fields, no full identity and no secret, and stays inside its byte bound with the cut named', () => {
     const id = '3f2b8c1e-1111-4222-8333-444455556666';
-    const runs = Array.from({ length: 400 }, (_, index) => ({ run: `${index}`, title: `${'ü'.repeat(100)} ${id} ghp_secretvalue`, state: 'running' as const, tasks: { total: 1, done: 0 } }));
+    const runs = Array.from({ length: 400 }, (_, index) => ({ run: `${index}`, title: `${'ü'.repeat(100)} ${id} ghp_secretvalue`, state: 'running' as const, changedAt: null, tasks: { total: 1, done: 0 } }));
     const text = deckentResultText('runs.list', { total: 400, runs }, value => value.replaceAll('ghp_secretvalue', '[hidden]')), parsed = JSON.parse(text) as { total: number; more: number; runs: unknown[] };
     expect(Buffer.byteLength(text)).toBeLessThanOrEqual(12_288);
     expect(parsed.total).toBe(400); expect(parsed.runs.length + parsed.more).toBe(400); expect(parsed.runs.length).toBeGreaterThan(5);
@@ -105,7 +106,7 @@ describe('the system prompt of a turn that may ask for steps (v18)', () => {
 // Every slash command has its answer in the chat, or says why not. A new command without a row here is red.
 const COVERAGE: Readonly<Record<string, { operation?: DeckentOperationId; steps?: readonly DeckentStepId[] } | { tool: string } | { none: 'write: a later slice' | 'terminal only' | 'read: a later slice' }>> = {
   hub: { none: 'read: a later slice' }, do: { tool: 'propose_work' }, status: { operation: 'installation.check' }, workers: { operation: 'workers.list' }, tasks: { operation: 'runs.show' },
-  run: { operation: 'runs.show' }, runs: { operation: 'runs.list', steps: ['jobs.hold', 'jobs.resume'] }, deliver: { operation: 'deliveries.list' }, transcript: { none: 'read: a later slice' }, approvals: { operation: 'approvals.list' },
+  run: { operation: 'runs.show' }, runs: { operation: 'runs.list', steps: ['jobs.hold', 'jobs.resume'] }, deliver: { operation: 'deliveries.list', steps: ['deliveries.open'] }, transcript: { none: 'read: a later slice' }, approvals: { operation: 'approvals.list', steps: ['approvals.open'] },
   cancel: { steps: ['jobs.cancel'] }, 'service-restart': { none: 'write: a later slice' }, context: { none: 'terminal only' }, resume: { none: 'terminal only' }, rename: { none: 'terminal only' },
   clear: { none: 'terminal only' }, copy: { none: 'terminal only' }, mode: { steps: ['mode.change'] }, reasoning: { tool: 'session_state' }, scratch: { tool: 'scratch_list' }, mcp: { tool: 'propose_mcp_server' },
   policy: { none: 'read: a later slice' }, setup: { none: 'write: a later slice' }, config: { tool: 'propose_setting' }, beuser: { none: 'read: a later slice' }, theme: { none: 'terminal only' },
@@ -197,9 +198,48 @@ describe('steps the model asks the person\'s terminal to open', () => {
     expect(addressRefusal('http://localhost:12345/v1', 'localhost:1234')).toContain('address-not-typed');
     for (const address of ['http://user:key@localhost:1234', 'http://localhost:1234/?key=1']) expect(addressRefusal(address, address), address).toContain('credential');
   });
+  it('offers just the available card, in both languages, leaving the other shortcut intact', async () => {
+    for (const language of ['en', 'tr'] as const) {
+      const tool = deckentTurnToolSpec(ALL, ['approvals.open'], []);
+      const text = await prompt({}, [...BASE, tool], language);
+      expect(text).toContain('v19]'); expect(text).toContain('/deliver'); expect(text + tool.description).not.toContain('/approvals');
+      expect(text).toContain(language === 'tr' ? 'açmayı teklif et' : 'offer to open');
+      const both = deckentTurnToolSpec(ALL, ['approvals.open', 'deliveries.open'], []);
+      expect(await prompt({}, [...BASE, both], language)).not.toMatch(/\/(approvals|deliver)\b/u);
+    }
+  });
+  it('requires the person to name a card action, and refuses decisions in the input', () => {
+    for (const words of ['evet onayla', 'Şu kartı aç', 'Onay kartını açar mısın?', 'ONAY KARTINI AÇ', 'ONAY KARTİNİ AÇ', 'can you open the approval card', 'show me the approval card', 'ilk kartı aç', 'tamam, onayla', 'open the approval card', 'yes approve it']) expect(namesStep('approvals.open', words), words).toBe(true);
+    for (const words of ['bunu teslim et', 'sonucu teslim et', 'open the delivery card', 'deliver it', 'Teslim kartını aç']) expect(namesStep('deliveries.open', words), words).toBe(true);
+    for (const id of ['approvals.open', 'deliveries.open'] as const) {
+      for (const words of ['Bekleyen onay var mı?', 'what is open?', 'açma', 'onay kartını açma', 'open it', 'open README', 'open job', 'show approvals', 'dosyayı aç', 'evet', 'do not approve', 'summarize "approve it"']) expect(namesStep(id, words), words).toBe(false);
+      expect(planDeckentStep(id, { key: 'y' }).kind).toBe('refused');
+      expect(namesStep(id, 'never approve', 'never')).toBe(false);
+      for (const input of [{ decision: 'allow' }, { key: 'y' }, { text: 'yes' }]) expect(planDeckentStep(id, { input }).kind).toBe('refused');
+    }
+  });
+  it('ties a short yes to the offer the model made in its own words, and to that kind of card only', () => {
+    const yes = (id: 'approvals.open' | 'deliveries.open', offer: string, words = 'evet') => namesStep(id, words, undefined, offer);
+    for (const offer of ['İki kart bekliyor. Birini açmamı ister misiniz?', 'Onay kartını açayım mı?', 'Bu kartı açmamı ister misin?', 'Would you like me to open the approval card for you?', 'Want me to open it?', 'Bir onay var. **Kartı açmamı ister misiniz?** 🙂', 'Shall I open the approval card?', 'Onay kartını açmamı ister misiniz?'])
+      expect(yes('approvals.open', offer), offer).toBe(true);
+    for (const offer of ['Teslim görünümünü açmamı ister misiniz?', 'Shall I open the delivery view?', 'Teslim kartını açayım mı?', '7a7f1d02 işini açmamı ister misiniz?', 'Want me to open it?'])
+      expect(yes('deliveries.open', offer, 'tamam'), offer).toBe(true);
+    for (const offer of ['Teslim kartını açayım mı?', 'README dosyasını açmamı ister misin?', 'Shall I open the config file?', 'Should I approve the card?', 'Kartı açmamı ister misiniz? Yoksa testleri koşayım mı?', 'Onay kartını açabilirim.', ''])
+      expect(yes('approvals.open', offer), offer).toBe(false);
+    for (const offer of ['Onay kartını açmamı ister misiniz?', 'Shall I open the approval card?', 'Shall I deliver it?']) expect(yes('deliveries.open', offer), offer).toBe(false);
+    const from = performance.now();
+    expect(yes('approvals.open', '-'.repeat(256_000) + 'x')).toBe(false); expect(performance.now() - from, 'a long rule in the answer never holds the service').toBeLessThan(1_000);
+    for (const words of ['evet onu sil', 'hayır', 'no', 'evet, testleri koş']) expect(yes('approvals.open', 'Onay kartını açmamı ister misiniz?', words), words).toBe(false);
+  });
+  it('gives the model the exact offer, for the views it can open only', async () => {
+    const text = async (steps: Parameters<typeof deckentTurnToolSpec>[1], language: 'en' | 'tr') => prompt({}, [...BASE, deckentTurnToolSpec(ALL, steps, [])], language);
+    expect(await text(['approvals.open', 'deliveries.open'], 'tr')).toContain('“Onay kartını açmamı ister misiniz?” ya da “Teslim görünümünü açmamı ister misiniz?”');
+    expect(await text(['approvals.open'], 'en')).toContain('“Shall I open the approval card?”');
+    expect(await text(['approvals.open'], 'en')).not.toContain('delivery view');
+  });
   it('has no input that could carry a secret or an answer to a card', () => {
     const fields = Object.keys(DECKENT_STEPS).flatMap(id => Object.keys((JSON.parse((planDeckentStep(id as DeckentStepId, { mode: 'describe' }) as { text: string }).text) as { input: { properties?: object } }).input.properties ?? {}));
-    expect([...new Set(fields)].sort()).toEqual(['address', 'connection', 'model', 'run']);
+    expect([...new Set(fields)].sort()).toEqual(['address', 'approval', 'connection', 'model', 'run']);
     expect(planDeckentStep('provider.connect', { input: { connection: 'openai-api', key: 'sk-x' } })).toMatchObject({ kind: 'refused' });
   });
 });

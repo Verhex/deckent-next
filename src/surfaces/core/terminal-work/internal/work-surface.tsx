@@ -50,6 +50,7 @@ export type TurnApprovalRequest = Readonly<{ approvalId: string; revision: numbe
 const APPROVAL_NOTIFY_MIN_MS = 10_000;
 /** The most characters of the work a decision's line names. */
 const DECIDED_TEXT = 80;
+type ChatCard = { readonly unavailable?: number | undefined; readonly targets: readonly { id: string; revision: number }[]; ready(): boolean };
 function approvalNotice(work: WorkSurfaceLabels, count: number, partial: boolean): string {
   return partial ? count ? fillTemplate(work.approvalNotifyPartial ?? work.approvalsTruncated, { count, pages: APPROVAL_SCAN_MAX_PAGES }) : work.approvalCountUnknown ?? work.approvalPollFailed
     : count ? fillTemplate(work.approvalNotify, { count }) : '';
@@ -87,7 +88,7 @@ export function useWorkSurface({ panel, state, ledger, known, labels, push, erro
     const pending = page.items.filter(item => isPendingApproval(item, Date.now()));
     setApprovalStatus(approvalNotice(work!, pending.length, after !== null || page.nextAfter !== null)); onPending?.(pending, after === null && page.nextAfter === null);
   }, error => setApprovalStatus(`${work!.approvalPollFailed}: ${errorText(error)}`));
-  const run = async (command: 'approvals' | 'cancel' | 'runs', args: string, execution: LocalExecution, selectedApprovalId?: string, selectedRunId?: string, preview?: string, auto = false): Promise<void | 'unconfirmed'> => {
+  const run = async (command: 'approvals' | 'cancel' | 'runs', args: string, execution: LocalExecution, selectedApprovalId?: string, selectedRunId?: string, preview?: string, auto: boolean | ChatCard = false): Promise<void | 'unconfirmed'> => {
     if (!work || !ledger) return; let quiet = false;
     const title = command === 'approvals' ? work.window.approvalsTitle : command === 'runs' ? work.live!.runsTitle : work.jobs!.runTitle;
     slashSummary.current = [];
@@ -106,11 +107,18 @@ export function useWorkSurface({ panel, state, ledger, known, labels, push, erro
         if (!execution.signal.aborted) await cancelRun(view, answer === 'allow');
         return;
       }
-      const { pending, truncated } = await scanPendingApprovals(ledger.listApprovalPage!, Date.now());
-      setApprovalStatus(approvalNotice(work!, pending.length, truncated));
+      const { pending: all, truncated } = await scanPendingApprovals(ledger.listApprovalPage!, Date.now());
+      setApprovalStatus(approvalNotice(work!, all.length, truncated));
+      const chat = typeof auto === 'object' ? auto : null;
+      const pending = chat ? all.filter(item => chat.targets.some(row => item.approvalId === row.id && item.revision === row.revision)) : all;
+      if (chat && (!chat.ready() || !pending.length)) { output(t('terminal.step.cardSkipped', {}, work.jobs?.locale)); return; }
+      if (chat) {
+        const count = (chat.unavailable ?? 0) + chat.targets.length - pending.length;
+        if (count) push([systemSummaryEntry(t('terminal.step.cardCount', { count }, work.jobs?.locale))]);
+      }
       // L1: a card opened by itself whose approval was answered, withdrawn or expired meanwhile opens nothing and says nothing.
-      if (auto && !pending.some(item => item.approvalId === selectedApprovalId)) { quiet = true; return; }
-      const clearSession = ledger.clearSessionStanding && work.sessionStandingClear ? work.jobs!.clearSession : undefined;
+      if (auto === true && !pending.some(item => item.approvalId === selectedApprovalId)) { quiet = true; return; }
+      const clearSession = !chat && ledger.clearSessionStanding && work.sessionStandingClear ? work.jobs!.clearSession : undefined;
       const status = truncated ? fillTemplate(work.approvalsTruncated, { pages: APPROVAL_SCAN_MAX_PAGES }) : approvalNotice(work!, pending.length, false);
       if (!pending.length && !clearSession) {
         await panel.pick(execution, { kind: 'window', title, body: [truncated ? work.approvalCountUnknown ?? work.approvalPollFailed : work.approvalsNone, ...(status ? [status] : [])], hints: work.jobs!.hints, confirm: false }, ['close']);
@@ -134,6 +142,7 @@ export function useWorkSurface({ panel, state, ledger, known, labels, push, erro
       }
       // An unreadable proposal offers no third answer; the card's own text still names the permit and the command that takes it back.
       const permit = await ledger.offersPermit?.(target).catch(() => false) === true;
+      if (chat && (!chat.ready() || Date.now() >= target.expiresAt)) { output(t('terminal.step.cardSkipped', {}, work.jobs?.locale)); return; }
       while (!execution.signal.aborted) {
         pickedReason.current = undefined;
         const answer = await panel.pick(execution, { kind: 'approval', ...(permit ? { permit } : {}), approval: preview === undefined ? target : { ...target, plan: 'do' as const }, remaining: pending.length - 1, ...(preview === undefined ? {} : { preview, requireVisiblePackageReview: true }) }, ['allow', ...(permit ? ['allow-ask'] : []), 'deny']);
@@ -153,6 +162,7 @@ export function useWorkSurface({ panel, state, ledger, known, labels, push, erro
       }
     } catch (error) {
       if (!slashSummary.current?.some(text => text.includes(errorText(error)))) output(errorText(error));
+      if (typeof auto === 'object') return;
       // The plan must not advance on a missing decision receipt.
       if (preview !== undefined) return 'unconfirmed';
       await panel.pick(execution, { kind: 'window', title, body: slashSummary.current ?? [errorText(error)], hints: work.jobs!.hints, confirm: false }, ['close']);
@@ -243,7 +253,7 @@ export function useWorkSurface({ panel, state, ledger, known, labels, push, erro
       {card}
     </>
   );
-  return { openApproval: (approvalId: string, execution: LocalExecution, auto = false) => run('approvals', '', execution, approvalId, undefined, undefined, auto), approvalStatus, observeWorkers, observeApprovals, observeRuns, run, decideApproval, noteUnsettled, modalOpen: modal !== null, pickerOpen, region, workers };
+  return { openApproval: (approvalId: string | undefined, execution: LocalExecution, auto: boolean | ChatCard = false) => run('approvals', '', execution, approvalId, undefined, undefined, auto), approvalStatus, observeWorkers, observeApprovals, observeRuns, run, decideApproval, noteUnsettled, modalOpen: modal !== null, pickerOpen, region, workers };
 }
 /** Legacy string compatibility; the actual card consumes completed spans/counts in a Provider child. */
 export function approvalCardLines(approval: WorklineApproval, work: WorkSurfaceLabels, preview: string | undefined, covers: string | null, context: ApprovalWindowContext = {}, now = Date.now()): string[] {

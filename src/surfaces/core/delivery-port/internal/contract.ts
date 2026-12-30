@@ -1,5 +1,5 @@
 import { sameAttemptIdentity, type AttemptIdentity } from '#domain/index.js';
-import { declineBound, queueDeliveryCommandId, unchangedCommandId, queueTargetConfigRefusal, type AskedDelivery, type DeliveryAsk, type DeliveryDecline, type EffectAnswer, type DeliveryRecoveryRequest, type IntegrationDeliveryCommand, type IntegrationAdoptionCommand, type DeliverySummary, type EffectConfirmationView, type RunView, type TargetQueueView, type QueueConsent, type TargetBatchExecution } from '#engine/index.js';
+import { awaitingDeliveryTask, declineBound, queueDeliveryCommandId, unchangedCommandId, queueTargetConfigRefusal, type AskedDelivery, type DeliveryAsk, type DeliveryDecline, type EffectAnswer, type DeliveryRecoveryRequest, type IntegrationDeliveryCommand, type IntegrationAdoptionCommand, type DeliverySummary, type EffectConfirmationView, type RunView, type TargetQueueView, type QueueConsent, type TargetBatchExecution } from '#engine/index.js';
 import { ErrorRegistry } from '#platform/index.js';
 import PORT from './deliver-port.json' with { type: 'json' };
 
@@ -247,15 +247,12 @@ export function awaitingDeliveryTargets(runs: readonly RunView[], fallbackTitle:
   const targets = new Map<string, DeliveryTarget>();
   for (const run of runs) {
     for (const task of run.tasks) {
-      if (run.state.kind !== 'terminal' && !task.resultBrief?.beforeEnd) continue;
-      const instruction = task.taskBrief?.task;
+      if (!awaitingDeliveryTask(run, task)) continue;
+      const instruction = task.taskBrief!.task!;
       const aside = task.resultBrief?.setAside === true; // BeUser M-33: a set-aside one is listed to bring back
-      if (task.phase !== 'accepted' || task.resultBrief?.deliveryOutlook !== 'awaiting-delivery' || !instruction) continue;
       const identity = { scopeId: run.scopeId, runId: run.runId, taskId: task.id, attemptId: task.resultBrief?.attemptId ?? null };
       const key = deliveryTargetKey(identity), title = taskTitle(task, fallbackTitle);
       const delivery = task.resultBrief?.runDelivery;
-      if (inProgress(delivery) || delivery?.receipts?.some(row => row.state === 'delivered' || row.state === 'adopted') || delivery?.state === 'adopting' || delivery?.state === 'rolling-back' ||
-        delivery?.state === 'adopted' || delivery?.state === 'delivered') continue;
       if (targets.has(key)) continue;
       const candidate = delivery?.state === 'integrated' ? delivery : delivery?.receipts?.filter(value => value.state === 'integrated').at(-1);
       if (candidate && !exactReceiptId(candidate.commandId)) {
