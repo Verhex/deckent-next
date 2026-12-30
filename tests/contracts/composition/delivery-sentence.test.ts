@@ -317,6 +317,7 @@ it.skipIf(process.platform !== 'linux').each(['sensitive yes', 'sensitive partia
             candidate: { effectiveVersion: await git(target, 'rev-parse', TARGET) }, schedule: { passed: 0 } });
           expect(db.prepare("SELECT 1 FROM audit_events WHERE kind='target-batch-decision'").all()).toEqual([]);
           expect(terminal.stdout.frame).not.toMatch(/refresh queue|Delivering…/u);
+          if (!separate) elapsed += 9 * 60_000; // Past the probe extension, still within the waiting ticket's own ten minutes.
           terminal.stdin.write('/deliver\r');
           // Only one task remains, so /deliver opens it directly.
           await until(() => terminal.stdout.frame.includes('Awaiting human confirmation'), 'the waiting ticket')
