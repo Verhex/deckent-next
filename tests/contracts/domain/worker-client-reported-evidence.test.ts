@@ -8,8 +8,8 @@ describe('client-reported model evidence verdict (alpha.54 CX, owner Q4)', () =>
   const admitted = { modelId: 'gpt-6-luna', auxiliaryModelIds: [] as string[] };
   const verify = (startedModel: string | null, pin: Parameters<typeof verifyWorkerModels>[0]['admitted'] = admitted) =>
     verifyWorkerModels({ evidenceCapability: 'client-reported', admitted: pin, startedModel, usedModels: null });
-  it('is a capability of its own next to the shipped three', () => {
-    expect(modelUsageEvidenceSchema.options).toEqual(['session-events', 'session-start-name', 'client-reported', 'none']);
+  it('keeps client reports distinct from session and start-name evidence', () => {
+    expect(modelUsageEvidenceSchema.options).toEqual(['session-events', 'optional-session-events', 'session-start-name', 'client-reported', 'none']);
   });
   it('labels a name equal to the admitted exact id client-reported, never verified', () => {
     expect(verify('gpt-6-luna')).toEqual({ status: 'client-reported', admitted: 'gpt-6-luna', observed: ['gpt-6-luna'], unexpected: [] });

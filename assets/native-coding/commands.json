@@ -534,6 +534,12 @@
         ],
         "transport": {
           "kind": "codex-mcp",
+          "workerModel": {
+            "reader": "responses-websocket-v1",
+            "filter": "error,tungstenite::protocol=trace,tungstenite::protocol::frame=off,opentelemetry_sdk=off,opentelemetry_otlp=off",
+            "maxBytes": 134217728,
+            "modelUsageEvidence": "optional-session-events"
+          },
           "source": "proof/ALPHA63/A0/RESULT.md (2026-11-03) A0-3; R replaces command/args with HTTP url and bearer_token_env_var",
           "configFlag": "-c",
           "mcpConfig": {

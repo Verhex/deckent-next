@@ -925,8 +925,15 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   taşıyan kayıtlı bir katalog satırı varsa bağlanır; kullanılabilir koşul yoksa reddedilir (`MODEL_CONNECT_PRICE_REQUIRED` ya da
   `MODEL_CONNECT_TARIFF_UNVERIFIED`), fiyat asla tahmin edilmez. *Yol:* fiyatıyla bir katalog satırı kaydedin ya da model
   sunucusunu bu makinede çalıştırın.
-- **Codex işçisinin modeli yalnız istemci beyanıdır, Cursor işçisinin modeli yalnız adla denetlenir.** Model başına kullanımı yalnız
-  Claude Code bildirir (`verified`). Codex çözdüğü modeli konteyner içindeki kendi oturum günlüğüne yazar; deckent ilk turun modelini o
+- **Codex model kanıtı işçinin nasıl çalıştığına bağlıdır.** Yeni bir bağlı abonelik işçisinde deckent, gelen WebSocket
+  yanıtlarında sağlayıcının bildirdiği modeli sabitlenen adla karşılaştırır. Başlangıç ve bitiş adları eşleşirse sonuç
+  `verified`, farklı bir ad ya da Codex'in model değişikliği bildirimi varsa `substituted` olur. Bu bilgi kurulu CLI'ın
+  tanılamasına dayanır ve sağlayıcının iç yönlendirmesini kanıtlamaz. Biçim değişirse, akış HTTPS'e (SSE) geçerse, tanılama
+  sınırı aşılırsa ya da token toplamı tutmazsa kanıt eksik kalabilir. Farklı ad veya model değişikliği bildirimi yoksa model
+  `unverified` görünür. İş ölçütlerini karşılıyorsa kabul edilir, ancak sormadan teslim edilmez. Okuyucu, istem ve yanıt içerikleri dahil
+  tanılama satırlarını atar. Eski profiller kayıtlı kanıt türünü korur.
+  Eski bir deckent sürümü, yeni kanıt türüyle başlamış işlerin kaydını okuyamaz. Claude Code model başına kullanım bildirir.
+  **Docker'da** Codex çözdüğü modeli konteyner içindeki kendi oturum günlüğüne yazar. deckent ilk turun modelini o
   günlükten okur (sınırlı, bağlantı izlenmez; konteynerden yalnız model ve Codex sürümü çıkar) ve `client-reported` ("istemci beyanı")
   kaydeder. İstenen model, tam kimliğiyle ya da katalogdaki bir adıyla, bu etiketle ölçütlerine göre kabul edilir; başka bir ad
   `client-reported-mismatch` okunur ve deneme bir insan için tutulur; ad yoksa eskisi gibi `unverified` kalır ve ölçütlerine göre kabul
@@ -936,7 +943,7 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   ölçütlerine göre kabul edilir; katalogun başka bir model için kaydettiği ad `substituted` okunur ve başarısız olur; ad yoksa ya
   da bilinmiyorsa `unverified` okunur ve deneme bir insan için tutulur, sessizce kabul edilmez. `selection: provider` taşıyan Cursor
   katalog girdisi (`auto`) model seçimini Cursor'a bırakır ve `provider-chosen` okunur; model eşleşmesi iddia etmez. *Etki:*
-  istemci beyanı ya da eşleşen ad, Claude'un model başına kullanımından zayıf kanıttır; kendi günlüğünü değiştiren bir Codex işçisi
+  istemci beyanı ya da eşleşen ad, Claude'un model başına kullanımından zayıf kanıttır; kendi günlüğünü değiştiren bir Docker Codex işçisi
   başka bir modeli gizleyebilir.
 - **Cursor model yeniden adlandırması o modeldeki tüm Cursor denemelerini tutabilir.** Paketli adlar Cursor 2026.10.19-6bbf2c4
   sürümünden ölçüldü; işçi imajı kurulu Cursor sürümünü kaydeder ama sabitlemez. Bir güncelleme modeli yeniden adlandırırsa, katalog

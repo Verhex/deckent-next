@@ -9,6 +9,8 @@ const JOIN_GROUP = 'if printf "%s\\n" "$$" 2>/dev/null >&4; then printf 1 >&5; f
 /** A v2 stdout line consumer: complete lines in order (UTF-8, without the newline); `stop` ends the process group at once (reason `stopped`).
  * `ended` runs once when stdout has ended (in the sandbox: the tree exited) and its last (partial) line was consumed; unsandboxed, that can be while the process itself still runs. */
 export type ProcessLineConsumer = ((line: string, signal?: AbortSignal) => 'stop' | void | Promise<'stop' | void>) & { readonly ended?: () => void;
+  /** Filter private diagnostics synchronously before any retention or output accounting. */
+  readonly filterStderr?: (chunk: Buffer, keep: (bytes: Buffer) => void) => void;
   /** 246a: the spawned process (the group leader: the realm's launcher) right after spawn; the worker's incarnation is recorded from it. */
   readonly spawned?: (pid: number) => void; readonly beforeSpawn?: () => Promise<void> };
 /** Linux comparison profile: explicit environment, closed (v1) or bounded (v2) stdin, owned process group, raw bounded output.
@@ -95,10 +97,14 @@ async function runNodeProcessInner(input: ProcessCommand, signal?: AbortSignal, 
     let outputEnded = false;
     const ended = async () => { if (onLine && pending.length > 0) { const last = pending; pending = Buffer.alloc(0); await line(last); } if (!outputEnded) { outputEnded = true; onLine?.ended?.(); } };
     out.on('end', () => { if (onLine) lines = lines.then(ended); });
-    err.on('data', (chunk: Buffer) => {
+    const keepError = (chunk: Buffer) => {
       const kept = chunk.subarray(0, Math.max(0, errLimit - errBytes)); stderr.push(kept); errBytes += kept.length;
       if (kept.length !== chunk.length) { stderrTruncated = true; stop('output-limit'); }
-    });
+    };
+    const filter = onLine?.filterStderr;
+    err.on('data', filter ? (chunk: Buffer) => {
+      try { filter(chunk, keepError); } catch { stop('stopped'); }
+    } : keepError);
     child.on('close', async (exitCode, exitSignal) => {
       if (grace !== undefined) { clearTimeout(grace); group('SIGKILL'); grace = undefined; }
       closed = true; // A notice deadline after exit must never signal a reused process id.

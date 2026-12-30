@@ -180,7 +180,7 @@ export function verifyWorkerModels(input: Readonly<{ provider?: z.infer<typeof w
     const own = input.startedModel === input.admitted.modelId || (input.admitted.reportedNames ?? []).includes(input.startedModel);
     return Object.freeze({ status: own ? 'client-reported' : 'client-reported-mismatch', admitted, observed, unexpected: own ? none : Object.freeze([input.startedModel]) });
   }
-  if (input.evidenceCapability !== 'session-events' || input.admitted === null) return Object.freeze({ status: 'unverified', admitted, observed, unexpected: none });
+  if (input.admitted === null || (input.evidenceCapability !== 'session-events' && input.evidenceCapability !== 'optional-session-events')) return Object.freeze({ status: 'unverified', admitted, observed, unexpected: none });
   const allowed = new Set([input.admitted.modelId, ...input.admitted.auxiliaryModelIds]);
   const unexpected = new Set(observed.filter(model => !allowed.has(model)));
   if (input.startedModel !== null && input.startedModel !== input.admitted.modelId) unexpected.add(input.startedModel);
