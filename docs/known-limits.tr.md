@@ -85,6 +85,10 @@ Kimlik bilgisi okuma tablosu, çalışma alanlarında ve HOME altındaki tam kon
 
 Alpha.63 işçi adayı, kalıcı işçi kanıtını ilk korumalı deneme ile üretir. Okunamayan kayıt veya sonucu belirsiz doğrulama kilidi uzlaştırma bekletir; kendiliğinden yeniden denenmez. Görev girdileri ve önceki görevin çıktıları yalnız araçların salt okunur görünümündedir; CLI giriş yalıtım alanına girmez. Gerçek hesap ve monte sürüm kabulü açıktır.
 
+Native işçinin kabuğunda Git, geçerli erişim kurallarının maskelediği `.npmrc` gibi izlenen dosyaları değişmiş göstermez. Böyle dosyalar varsa her çağrı yalnız o çalışma ağacına ait salt okunur bir indeks kopyası kullanır. Bu işlem seyrek kopyalarda da çalışır. Aynı kabuktaki diğer depolar kendi indekslerini kullanır. `git restore` gibi `index.lock` gerektiren komutlar yine başarısız olur. Yalnız sabit bağları yüzünden maskelenen bir dosya değişmiş görünebilir ve Git farkı gösteremeyebilir.
+
+Maskeler Git geçmişini silmez. Bu düzenleme maskelenmiş dizinleri ve sohbet kabuklarını kapsamaz. Kopya hazırlanamazsa Git maskelenmiş bir dosyayı değişmiş gösterebilir veya farkı gösteremeyebilir. Kimlik bilgisi dosyalarındaki değişiklikler yamaya ve `run_check` için hazırlanan çalışma kopyasına alınmaz. İşçinin gizli bilgi denetimi gerçek dosyaları inceler.
+
 Native işçinin girdi görünümleri (görev çıktıları, devir girdileri ve bağımlılık bağları), kabul sırasında mevcut girdi sınırları içinde deneme gözetimine kopyalanır. Kaynak dosyalarda daha sonra yapılan değişiklikler, kabul edilmiş bu görünümde artık görülmez ve ret üretmez. Her okuma ve shell çalıştırması özel kopyanın içeriğini ve gözetimini denetler; kopya, deneme gözetimi bırakılana kadar disk kullanır. Ortam kontrolleri ve araç oturumları kendi görünümlerini ayrı kabul eder.
 
 Native ortam kontrolleri çalışma iptali veya servis kapanışıyla durur. Çalışma iptali yapılandırılmış ilerleme aralığında gözlenir; kapanış sinyali kontrole doğrudan iletilir. Başarısız işçi yetki denetimi araç oturumunu revoke ederek sonraki çağrıları engeller. Temizliği kesinleştirilemeyen kaynaklar unknown kalır; revoke tamamlanmış etkileri geri almaz. Monte sürüm kabulü açıktır.

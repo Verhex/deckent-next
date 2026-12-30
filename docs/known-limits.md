@@ -85,6 +85,10 @@ The credential read table protects the login files `.codex/auth.json`, `.claude/
 
 The alpha.63 worker candidate verifies its first guarded Attempt before retaining worker evidence. An unreadable record or an unresolved verification claim keeps the worker waiting for reconciliation; it is never retried automatically. Task artifacts and predecessor outputs are read-only tool inputs and are absent from the CLI login realm. Real-account and assembled-release acceptance remain open.
 
+In a native worker shell, Git ignores tracked files masked by the current access rules, such as `.npmrc`. For those files, each call uses a read-only index copy scoped to the checkout. This also works in sparse checkouts. Other repositories in the same shell keep their own indexes. Git commands that need `index.lock`, such as `git restore`, still fail. A file masked solely because it has multiple hard links can appear modified and its diff can fail.
+
+The masks do not erase Git history. This adjustment does not cover masked directories or chat shells. If the copy cannot be prepared, Git can report a masked file as modified or fail to show a diff. Changes to credential files remain excluded from patches and from the working copy used by `run_check`. The worker tree gate checks the actual files.
+
 Native worker input views (task artifacts, handoffs and dependency mounts) are copied into Attempt custody at admission, within the existing input bounds. Later changes to the original files are no longer seen or refused by that admitted view. Each read and shell run checks the private copy's content and custody; the copy uses disk until Attempt custody is released. Environment checks and tool sessions admit their own views.
 
 Native environment checks stop on Run cancellation or service shutdown. Run cancellation is observed at the configured progression interval; shutdown signals the check directly. A failed worker authority check revokes the tool session, preventing later calls. Unconfirmed cleanup remains unknown; revocation does not undo completed effects. Assembled-release acceptance remains open.

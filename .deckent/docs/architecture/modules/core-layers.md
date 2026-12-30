@@ -201,6 +201,19 @@ the supervisor starts a container only after the daemon reports that network mod
 scope only: unix sockets inside dependency read-only binds are not checked. The native worker bootstrap additionally requires its per-launch capability, delivered as a private read-only file mount (no key in argv, environment, profile or logs), before the one credential read; the supervisor verifies that capability mount with the socket and bootstrap. Long socket paths use the private IPC root hidden by every open shell sandbox, including sockets opened after spawn. A lost Attempt whose record carries no block (written before alpha.56), an unreadable one
 or a wider one is held for a person (`isolation-unproven`), never continued. A worker route to customer systems is new owner-admitted
 scope (a governed worker operation route that stamps the Attempt producer); a non-Docker adapter must record the same block when it lands.
+
+For each contained native worker shell, the bubblewrap adapter intersects the current file masks with the
+workspace deny rules and exact tracked paths. A hard link alone never qualifies. Ordinary calls and calls with
+input mounts use the same preparation. Git runs directly in a separate bubblewrap sandbox with read-only clone
+metadata and a private directory beside the checkout. It marks those paths `assume-unchanged` in a copy of the
+index, preserving sparse checkout entries. The shell sees only the copy mounted read-only at `.git/index`.
+Other repositories use their own indexes. The adapter removes the temporary files after the call. If preparation
+fails, all masks and the original read-only index remain in place.
+
+The clone keeps its original index. Patch capture and `run_check` compare the host tree with the base under
+the existing patch exclusions. Credential paths such as `.npmrc` stay excluded. The worker tree gate scans
+the actual files independently, and delivery applies the retained changes to its own base.
+
 A circuit breaker counted from sealed decisions survives a restart, and a case already
 decided in shadow is not asked again after the switch to live. Every escalation and Nervous hold code is shown in words (EN/TR) on
 `run inspect`, `/runs`, the monitor and the hold card; `deckent doctor` names both modes and the grant state.
