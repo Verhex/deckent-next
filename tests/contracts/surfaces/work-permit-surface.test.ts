@@ -572,6 +572,30 @@ it.each([['QUEUE_CONFLICT', true, true], ['QUEUE_TARGET_BUSY', false, true], ['Q
     expect(noes).toBe(0);
   } finally { shown.instance.unmount(); }
 });
+it.each([true, false])('reopens once after a rejected adoption yes, ticket remains: %j', async remains => {
+  let confirms = 0, asks = 0;
+  const shown = await openCard(true, async () => 'none', ({ port }) => {
+    const { ask } = port;
+    port.ask = async (...args) => {
+      asks++;
+      const answer = await ask(...args);
+      return !remains && confirms && answer.state === 'asked' ? { ...answer, asked: { ...answer.asked, commandId: null } } : answer;
+    };
+    port.queue!.confirm = async (_scope, _id, ask) => {
+      confirms++;
+      for (const operation of ['publish', 'adopt']) expect(await ask({ ...consentOf(), operation } as never, [])).toBe('yes');
+      throw ErrorRegistry.createError('QUEUE_CONFIRMATION_REQUIRED');
+    };
+  }, {}, undefined, DECISION_ARM_DEFAULT);
+  try {
+    for (const text of [CARDS.publish, CARDS.adopt, 'This yes does not count.']) {
+      await settle(DECISION_REPEAT_MS + 150); shown.stdin.write('y'); await until(() => shown.stdout.frame.includes(text), text);
+    }
+    expect(shown.stdout.frame).toContain(remains ? 'Awaiting human confirmation' : 'note.txt');
+    for (let i = 0; i < 8; i++) { shown.stdin.write('y'); await settle(70); }
+    expect(confirms).toBe(1); expect(asks).toBe(2);
+  } finally { shown.instance.unmount(); }
+});
 it('uses the replacement ticket after a conflict and leaves it answerable on Esc', async () => {
   let current = 'ticket';
   const shown = await openCard(true, async () => 'dropped', ({ port }) => {

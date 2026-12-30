@@ -28,9 +28,9 @@ vi.mock('#adapters/core/local-principal/internal/interactive.js', async original
 const roots: string[] = [];
 afterEach(async () => { vi.restoreAllMocks(); vi.unstubAllEnvs(); clearConfigCache(); await Promise.all(roots.map(root => rm(root, { recursive: true, force: true }))); });
 
-it.skipIf(process.platform !== 'linux').each(['sensitive yes', 'sensitive partial', 'sensitive no', 'decline', 'decline and restart', 'batch decline', 'three behind a card', 'unanswered', 'write failure', 'defaults', 'long checks', 'no system check', 'restart and failure'] as const)('checks delivery orders through the queue host and real Git with %s', async scenario => {
+it.skipIf(process.platform !== 'linux').each(['sensitive yes', 'sensitive partial', 'sensitive no', 'decline', 'decline and restart', 'batch decline', 'three behind a card', 'three orders', 'unanswered', 'write failure', 'defaults', 'long checks', 'no system check', 'restart and failure'] as const)('checks delivery orders through the queue host and real Git with %s', async scenario => {
   tty.open = true;
-  const card = ['decline', 'decline and restart', 'batch decline', 'three behind a card', 'unanswered', 'write failure'].includes(scenario);
+  const card = ['decline', 'decline and restart', 'batch decline', 'three behind a card', 'three orders', 'unanswered', 'write failure'].includes(scenario);
   const defaults = scenario === 'defaults' || card, absent = scenario === 'no system check', failure = scenario === 'restart and failure';
   for (const [name, value] of Object.entries(process.env)) if (automationMarker({ [name]: value }, getConfigFieldDefault('cli').agentEnvironment)) vi.stubEnv(name, '');
   vi.stubEnv('DECKENT_TEST_DOCKER_IMAGE', 'sha256:' + 'a'.repeat(64));
@@ -51,7 +51,7 @@ it.skipIf(process.platform !== 'linux').each(['sensitive yes', 'sensitive partia
   } finally { registry.close(); }
   const artifacts = new FileArtifactStore({ root: await prepareProductDirectory(layout, 'artifacts'), maxBytes: 65536 });
   const store = await openSqliteAttemptStore(path, { busyTimeoutMs: 1000, journalMode: 'wal', durability: 'full' }, { now: Date.now, timeoutMs: 86400000 }, 'forbid', custodyProfiles);
-  const behind = scenario === 'three behind a card';
+  const separate = scenario === 'three orders', behind = scenario === 'three behind a card' || separate;
   const mixed = scenario.startsWith('sensitive');
   const ids = mixed ? ['a', 'b', 'd', 'e', 'f'] : behind ? ['a', 'b', 'd', 'f'] : card ? ['a', 'b'] : ['a', 'b', 'c', 'd', 'e'];
   // Replace only the worker process with its retained output. Use real evaluation, acceptance, preparation and Git effects.
@@ -81,7 +81,7 @@ it.skipIf(process.platform !== 'linux').each(['sensitive yes', 'sensitive partia
   const db = new DatabaseSync(path, { readOnly: true });
   const ticket = (id: string) => db.prepare('SELECT record FROM target_queue').all().map(row => JSON.parse(String(row.record))).filter(r => r.request.identity.runId === id).sort((a, b) => b.ordinal - a.ordinal)[0];
   try {
-    for (const id of ids) await execute(id, mixed && id === 'd' ? 'package.json' : mixed && id === 'f' ? 'scripts/check.sh' : behind && id === 'a' ? 'package.json' : id === 'e' ? '.github/workflows/check.yml' : id + '.txt');
+    for (const id of separate ? ['a', 'f'] : ids) await execute(id, mixed && id === 'd' ? 'package.json' : mixed && id === 'f' ? 'scripts/check.sh' : behind && id === 'a' ? 'package.json' : id === 'e' ? '.github/workflows/check.yml' : id + '.txt');
     const start = (id: string) => createTargetQueueHost(project, id, options, (scope, prefix) => deliveryRunIds(project, options, scope, prefix));
     let host = await start('one');
     const peer = { pid: process.pid, uid: process.getuid!(), gid: process.getgid!(), assurance: 'linux-so-peercred' as const };
@@ -223,34 +223,48 @@ it.skipIf(process.platform !== 'linux').each(['sensitive yes', 'sensitive partia
           async *streamTurn(messages, _signal, input) {
             expect(input?.cardWindows?.typedDelivery).toBe(true);
             expect(messages.at(-1)?.content).toContain(words);
-            const line = await typed('once');
+            const line = await typed('turn-' + typed.mock.calls.length);
             yield { kind: 'text', text: line! }; yield { kind: 'done', finish: 'stop' };
           },
         }, 160, { rows: 48 });
         try {
           expect(ticket('a').state).toBe('awaiting-confirmation');
-          await settle(60);
-          for (const letter of words) { terminal.stdin.write(letter); await settle(10); }
-          terminal.stdin.write('\r');
-          await until(() => terminal.stdout.text.includes('3 iş teslim ediliyor'), 'typed delivery order');
-          expect(typed).toHaveBeenCalledOnce(); expect(request).not.toHaveBeenCalled();
-          elapsed += 1000;
-          for (const id of ['f', 'd', 'b', 'a']) {
+          if (!separate) elapsed += 9 * 60_000;
+          const submit = async (count: number, turn: number) => {
+            await settle(60);
+            for (const letter of words) { terminal.stdin.write(letter); await settle(10); }
+            terminal.stdin.write('\r');
+            await until(() => typed.mock.calls.length === turn, 'typed delivery order');
+            const line = await typed.mock.results.at(-1)!.value;
+            expect(line).toContain(count + ' iş teslim ediliyor');
+            expect(line).toContain('Add file (a)');
+            expect(request).not.toHaveBeenCalled();
+            elapsed += 1000;
+          };
+          const verify = async (id: string) => {
             await host.tick();
-            if (id === 'f') await host.tick(); // first select the independent probe, then prepare it
             const row = ticket(id);
             expect(row.state, id).toBe('verifying');
+            if (!separate && id !== 'a') elapsed += 4 * 60_000;
             await execute(queueCommandIds(row).verificationRun); await host.tick();
-            if (id === 'f') {
+          };
+          for (const [i, id] of ['f', 'd', 'b'].entries()) {
+            const probe = separate || !i;
+            if (separate && i) await execute(id, id + '.txt');
+            if (probe) { await submit(separate ? 1 : 3, i + 1); await host.tick(); }
+            await verify(id);
+            if (probe) {
               expect(ticket(id)).toMatchObject({ state: 'awaiting-confirmation', schedule: { role: 'probe' } });
-              await host.tick(); // promote the verified probe on the next service turn
+              await host.tick();
             }
-            if (id !== 'a') expect(ticket(id), id).toMatchObject({ state: 'settled', outcome: id === 'f' ? 'adopted' : 're-prepared+adopted' });
+            expect(ticket(id), id).toMatchObject({ state: 'settled', outcome: id === 'f' ? 'adopted' : 're-prepared+adopted' });
+            if (separate) elapsed += 4 * 60_000;
+            if (separate || i === 2) await verify('a');
           }
           expect(await git(target, 'rev-list', '--count', base + '..' + TARGET)).toBe('3');
           expect(await git(target, 'ls-tree', '--name-only', TARGET)).toBe('b.txt\nd.txt\nf.txt\nnote.txt');
           expect(ticket('a')).toMatchObject({ state: 'awaiting-confirmation', request: { commandId: 'mine' },
-            candidate: { effectiveVersion: await git(target, 'rev-parse', TARGET) }, schedule: { passed: 1 } });
+            candidate: { effectiveVersion: await git(target, 'rev-parse', TARGET) }, schedule: { passed: 0 } });
           expect(db.prepare("SELECT 1 FROM audit_events WHERE kind='target-batch-decision'").all()).toEqual([]);
           expect(terminal.stdout.frame).not.toMatch(/refresh queue|Delivering…/u);
           terminal.stdin.write('/deliver\r');

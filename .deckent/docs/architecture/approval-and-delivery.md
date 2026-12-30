@@ -1298,13 +1298,14 @@ cannot be kept no card opens (`QUEUE_ASK_NOT_RECORDED`). List and inspect write 
 
 **Passing an unanswered ticket.** Under the target lock the driver checks the oldest eligible independent part for the same
 person, scope and policy. It prepares and verifies the part alone on the live base. A permit needs a live terminal request and a fresh permit check. A sealed delivery
-order can also give priority to its verified part. Consecutive independent parts of that order share one pass.
+order can also give priority to its verified part. Up to `targetQueue.batchSize` consecutive independent parts of that order share a turn without spending a permit pass.
 Each part still needs its own verification and authority for each effect. A refusal before publication releases priority under the same lock. A service turn
 returns an interrupted promotion when the permit no longer checks out or the lease expires. Unmet patch predecessors, rollback and uncertain effects cannot pass. A recorded yes takes precedence. The usual
 terminal, permit, authority, generation and branch checks still gate publication and adoption.
 The SQLite transaction compares the prefix, records priority, invalidates superseded candidates and audits each revision.
-Ordinals and deadlines stay fixed. Queue records migrate from v1 to v2 on first rescheduling, with a preparation generation,
-role and persistent pass count bounded by the lower of two and `targetQueue.revalidations`. New generations have distinct command and verification
+Ordinals, original requests and issued consent deadlines stay fixed. A typed order protects the waiting prefix through the probe
+and priority group with a bounded `deferredDeadline`. The next verification caps it at one original ticket lifetime from that check. Queue records migrate from v1 to v2 on first rescheduling, with a preparation generation,
+role and persistent permit pass count bounded by the lower of two and `targetQueue.revalidations`. New generations have distinct command and verification
 Run IDs. A passed ticket gets a fresh candidate, checks and cards on the resulting base. A changed revision rejects an old yes. Until expiry, a witnessed no still seals the original
 card's parts in `declinedParts`. The service parks pre-effect tickets under the answer lock if that write fails.
 After a successful seal it releases the lock before taking it again to remove declined tickets.

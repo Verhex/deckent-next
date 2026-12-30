@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { targetBatchDigest, type SensitiveBatch } from './target-batch.js';
 import type { BatchPeer, TargetBatchConfirmation } from './batch-confirmation.js';
 import type { QueueAnswer, SensitiveCard, SensitiveResult } from './queue-protocol.js';
-import { encodeCommandProjection, isAiPrincipal, sameAttemptIdentity, TargetQueueError, type AttemptIdentity, type TargetBinding, type TargetQueueRecord, type VerifiedPrincipal } from '#domain/index.js';
+import { encodeCommandProjection, isAiPrincipal, queueApprover, queueTicketDeadline, sameAttemptIdentity, TargetQueueError, type AttemptIdentity, type TargetBinding, type TargetQueueRecord, type VerifiedPrincipal } from '#domain/index.js';
 import { isCodedError } from '#platform/index.js';
 import limits from './delivery-ask-limits.json' with { type: 'json' };
 import type { deliveryParts } from './delivery-ask.js';
@@ -11,7 +11,7 @@ import { targetQueueKey } from './queue-key.js';
 
 const sha256 = (text: string) => createHash('sha256').update(text).digest('hex');
 type SentenceResult = 'delivered' | 'queued' | 'checking' | 'pending' | 'ready' | 'work-class' | 'waiting' | 'sensitive' | 'declined' | 'refused' | 'blocked' | 'unknown' | 'unconfigured';
-export type DeliverySentence = (ids: readonly string[], signal: AbortSignal) => Promise<readonly (readonly SentenceResult[])[]>;
+export type DeliverySentence = (ids: readonly string[], signal: AbortSignal, waiting?: (runId: string) => void) => Promise<readonly (readonly SentenceResult[])[]>;
 export type SentencePart = Readonly<{ identity: AttemptIdentity; unknown: boolean; revision: number; outputDigest: string; sensitive?: boolean; previous?: boolean; details?: Pick<SensitiveCard['items'][number], 'title' | 'report' | 'added' | 'removed'>; paths: readonly string[] }>;
 type Ticket = Parameters<typeof deliverUnderPermit>[1];
 type Context = Ticket['context'] & { target: { current?(): Promise<TargetBinding> }; accepted(identity: AttemptIdentity): Promise<{ acceptedRevision: number; outputDigest: string }> };
@@ -56,7 +56,7 @@ export function bindDeliverySentence<C extends Context, Peer extends { pid: numb
     const digest = approved && targetBatchDigest(approved);
     const items = [...rows, ...fresh.filter(part => !rows.some(row => sameAttemptIdentity(row.request.identity, part.identity)))];
     let used = false;
-    return async (ids: readonly string[], signal: AbortSignal) => {
+    return async (ids: readonly string[], signal: AbortSignal, waiting?: (runId: string) => void) => {
       if (used || ports.isMcp(peer) || !approved && order.run && (ids.length !== 1 || !ids[0]!.startsWith(order.run))) throw new TargetQueueError('QUEUE_AUTHORITY_REQUIRED');
       used = true;
       const held: SensitiveBatch['items'][number][] = [];
@@ -130,9 +130,17 @@ export function bindDeliverySentence<C extends Context, Peer extends { pid: numb
             }
             if (!record || !['queued', 'revalidating', 'verifying', 'awaiting-confirmation'].includes(record.state)) return 'blocked';
             signal.throwIfAborted();
-            if (Date.now() >= Math.min(expiresAt, record.request.deadline)) return 'blocked';
+            if (Date.now() >= Math.min(expiresAt, queueTicketDeadline(record))) return 'blocked';
             await permit.sentence(record, principal, { wordsDigest, orderDigest, expiresAt, ...(sensitive ? { sensitive } : {}) });
-            if (record.state !== 'awaiting-confirmation' || c.queue.head(record.key)?.ordinal !== record.ordinal || answered(record.key)) return 'queued';
+            const head = c.queue.head(record.key);
+            if (answered(record.key)) return 'queued';
+            if (head?.ordinal !== record.ordinal) {
+              if (waiting && head?.state === 'awaiting-confirmation' && head.request.identity.scopeId === scopeId
+                && JSON.stringify(queueApprover(head.request)) === JSON.stringify(queueApprover(record.request)) && !permit.ordered?.(head, principal))
+                waiting(head.request.identity.runId);
+              return 'queued';
+            }
+            if (record.state !== 'awaiting-confirmation') return 'queued';
             const execution = await resume(c, record, permit, () => { begun = true; });
             return execution?.settledPrefix === 1 ? 'delivered' : execution?.items[0]?.state === 'unknown' ? 'unknown' : 'blocked';
           }), 'request');
@@ -154,7 +162,7 @@ export function bindDeliverySentence<C extends Context, Peer extends { pid: numb
   };
   const capture = async (scopeId: string, peer: Peer, person: VerifiedPrincipal, words: string, turnId: string): Promise<DeliverySentence | null> => {
     const send = await prepare(scopeId, peer, person, words, turnId);
-    return send && (async (ids, signal) => (await send(ids, signal)).results);
+    return send && (async (ids, signal, waiting) => (await send(ids, signal, waiting)).results);
   };
   const deliver = async (scopeId: string, peer: Peer, person: VerifiedPrincipal, batch: SensitiveBatch): Promise<SensitiveResult> => {
     const send = await prepare(scopeId, peer, person, '', '', batch);

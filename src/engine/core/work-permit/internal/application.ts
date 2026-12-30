@@ -1,4 +1,4 @@
-import { auditEventVersion, AUDIT_EVENT_SCHEMA_VERSION, AuditError, encodeCommandProjection, evaluatePolicy, isAiPrincipal, queueApprover, queueRequeueBound, queueRequeueCause, queueTerminal, readRunHold, sameAttemptIdentity, standingDecision, type AttemptIdentity, type ApprovalRecord, type AuditEvent, type Policy, type RunSnapshot,
+import { auditEventVersion, AUDIT_EVENT_SCHEMA_VERSION, AuditError, encodeCommandProjection, evaluatePolicy, isAiPrincipal, queueApprover, queueTicketDeadline, queueRequeueBound, queueRequeueCause, queueTerminal, readRunHold, sameAttemptIdentity, standingDecision, type AttemptIdentity, type ApprovalRecord, type AuditEvent, type Policy, type RunSnapshot,
   type TargetQueueRecord, type VerifiedPrincipal, type WorkClassRegistry } from '#domain/index.js';
 import { ErrorRegistry, sha256, type IntegrityAuthority } from '#platform/index.js';
 import { AUDIT_PAGE_MAX, partDismissal, type AuditApplication } from '#engine/core/audit/index.js';
@@ -413,7 +413,7 @@ export class WorkPermitApplication {
     if (action === 'assert') return;
     const subject = granting ? { kind: 'delivery-sentence', ...(sensitive ? { sensitive } : {}), orderDigest: action.orderDigest, wordsDigest: action.wordsDigest, runId, taskId, attemptId,
       commandId, outputDigest, personId: principal.id, requestDigest: sha256(encodeCommandProjection('queue-request:1', record.request)), targetKey: record.key,
-      expiresAt: Math.min(action.expiresAt, record.state === 'queued' ? Infinity : record.request.deadline, atMs + (now.validityMs ?? Infinity)) } as const
+      expiresAt: Math.min(action.expiresAt, record.state === 'queued' ? Infinity : queueTicketDeadline(record), atMs + (now.validityMs ?? Infinity)) } as const
       : { kind: 'delivery-sentence-used', commandId, orderDigest: prior!.orderDigest, revision: record.revision, candidateDigest: record.candidate!.candidateDigest, evidenceReceipt: record.verification!.evidenceReceipt } as const;
     audit.record({ schemaVersion: auditEventVersion(subject), eventId: sentenceKey(commandId, !granting), scopeId,
       principal: { issuer: principal.issuer, subject: principal.subject }, policyRevision, atMs, subject });

@@ -1398,6 +1398,7 @@
   "terminal.step.cardUnavailable": "İstenen kayıt açılamıyor. Değişmiş veya henüz hazır olmayabilir.",
   "terminal.deliveryOrder.unreadable": "Durumu okunamadı: {jobs}.",
   "terminal.deliveryOrder.unconfigured": "{jobs} için sistem denetimi ayarlanmamış.",
+  "terminal.deliveryOrder.cardWaiting": "{title} ({job}) hâlâ yanıtınızı bekliyor. Kartı /deliver ile açabilirsiniz.",
   "terminal.deliveryOrder.summary": "{count} iş teslim ediliyor.",
   "terminal.deliveryOrder.active": "{count} iş zaten teslim ediliyor.",
   "terminal.deliveryOrder.checking": "Denetleniyor: {jobs}.",

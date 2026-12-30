@@ -63,7 +63,8 @@ export const bindChatOperations = (checkInstallation?: InstallationCheck): Creat
       if (delivery.setAside) return 'refused';
       return delivery.open.length || delivery.unknownCheck ? 'queue' : null;
     };
-    const selected = ids.filter(id => waiting(id) === 'queue'), results = selected.length ? await steps.deliver(selected, signal) : [];
+    let waitingRun: string | undefined;
+    const selected = ids.filter(id => waiting(id) === 'queue'), results = selected.length ? await steps.deliver(selected, signal, id => { waitingRun = id; }) : [];
     const outcomes = ids.map(id => {
       const state = waiting(id), delivery = states.get(id)?.delivery;
       if (state !== 'queue') return [state];
@@ -94,6 +95,13 @@ export const bindChatOperations = (checkInstallation?: InstallationCheck): Creat
       }
     });
     const count = outcomes.filter(row => row.some(state => state === 'checking' || state === 'pending' || state === 'ready')).length;
+    if (waitingRun) {
+      const read = states.get(waitingRun) ?? (await jobs.deliveries([waitingRun]).catch(() => null))?.get(waitingRun);
+      if (read?.waitingTitle) {
+        const title = redactForRecord(terminalSafeText(read.waitingTitle), getConfigKnownSecrets(context.config)).replace(/\s+/gu, ' ').trim().slice(0, 200);
+        lines.push(t('terminal.deliveryOrder.cardWaiting', { title, job: shortId(waitingRun) }, language));
+      }
+    }
     if (count) lines.unshift(t('terminal.deliveryOrder.active', { count }, language));
     return lines.filter(Boolean).join(' ') || t('terminal.deliveryOrder.none', {}, language);
   }

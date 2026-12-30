@@ -89,7 +89,7 @@ type Waiting = Readonly<{ view: EffectConfirmationView; resolve: (answer: Effect
 type ExactCard = Readonly<{ kind: 'confirm'; waiting: Waiting }> | Readonly<{ kind: 'queue-confirm'; view: Omit<QueueConsent, 'capability'>; summaries?: readonly (DeliverySummary | null)[]; resolve: (answer: EffectAnswer) => void; clock?: CardClock }>;
 /** `loading.record`: the held command whose record `r` reads (its row names that read, not the patch check). `failed.read`: a ticket read failed (DW round 7:
  * its step says only the read error, the ticket as last read and the returned outcomes). */
-type Stage = Readonly<{ kind: 'recovery'; reason?: string; checking?: true; blocked?: true; drop?: true }> | Readonly<{ kind: 'permission'; card: CliCardRequest; resolve: (answer: EffectAnswer) => void; clock?: CardClock }> | Readonly<{ kind: 'loading'; record?: string }> | Readonly<{ kind: 'ready' | 'working' | 'adopting' }> | ExactCard
+type Stage = Readonly<{ kind: 'recovery'; reason?: string; checking?: true; blocked?: true; drop?: true }> | Readonly<{ kind: 'permission'; card: CliCardRequest; resolve: (answer: EffectAnswer) => void; clock?: CardClock }> | Readonly<{ kind: 'loading'; record?: string }> | Readonly<{ kind: 'ready' | 'working' | 'adopting'; refreshed?: string }> | ExactCard
   /** A card whose time ran out: it stays readable and decides nothing. `over`: its command has ended, so `r` may open the current card. */
   | Readonly<{ kind: 'expired'; of: ExactCard; over?: true }> | Readonly<{ kind: 'queue' | 'queue-working'; sending?: boolean; refreshed?: string }>
   | Readonly<{ kind: 'delivered' }> | Readonly<{ kind: 'verify' }> | Readonly<{ kind: 'done' }> | Readonly<{ kind: 'failed'; error: string; code: string | null; read?: true; /** The queue refused this card: `r` opens the current one. */ stale?: true }>;
@@ -307,7 +307,8 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
     const delivered = entry.target.delivered ?? entry.delivered ?? undefined, refuse = (error: unknown) => { showQuestion(entry, { kind: 'failed', error: latest.current.errorText(error), code: codeOf(error) }); changed(); };
     const ready = () => {
       entry.readyUntil = performance.now() + latest.current.confirmTimeoutMs;
-      showQuestion(entry, { kind: 'ready' });
+      const refreshed = refused?.yes && latest.current.labels?.permit?.yesLost;
+      showQuestion(entry, { kind: 'ready', ...refreshed ? { refreshed } : {} });
       changed();
     };
     const opened = openedNow(entry, entries.current), token = entry.loads, isOpen = () => entry.loads === token && opened(), live = () => entry.stage.kind === 'loading' && isOpen();
@@ -354,6 +355,7 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
         const words = latest.current.labels;
         let refreshed: string | undefined;
         if (refused && view && words) {
+          if (refused.yes && words.queue?.delivered(view) && words.permit?.yesLost) latest.current.summary(words.permit.yesLost, 'warning');
           if (view.nextAction === 'wait-service') {
             if (retry()) return;
             entry.openWhenReady = view.commandId;
@@ -656,15 +658,16 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
       if (answer === 'expired' || answer === 'closed') { if (!isOpen()) reconcile(entry); else if (!ranOut(entry)) refreshQueue(entry); return; }
       // The refusal does not say why (the branch, the ticket, the queue's order or the policy), so the text does not either.
       const said = latest.current.labels?.permit, stale = QUEUE_CARD_OLD.has(codeOf(error) ?? '') && said?.stale ? [...answer === 'yes' && said.yesLost ? [said.yesLost] : [], said.stale].join(' ') : undefined;
+      if (isOpen() && stale && answer !== 'no' && entry.queue && codeOf(error) !== 'DELIVERY_CONFIRMATION_DECLINED') {
+        if (sending(entry)) entry.opening = 'deferred';
+        const previous = entry.queue;
+        delete entry.queue; delete entry.queueSummary; delete entry.held; entry.askedUsed = true; entry.reselect = true;
+        load(entry, 'person', { previous, yes: answer === 'yes', retry: 0 }); changed(); return;
+      }
       if (isOpen() && sending(entry)) {
         const labels = latest.current.labels!;
         const disconnected = ['LOCAL_RUNTIME_UNAVAILABLE', 'LOCAL_RUNTIME_TRANSPORT', 'RUNTIME_SERVICE_TRANSPORT'].includes(codeOf(error) ?? '');
         sendFailed(entry, stale ? t('queue.window.changed', {}, labels.locale) : latest.current.errorText(error), disconnected); return;
-      }
-      if (isOpen() && stale && answer !== 'no' && entry.queue && codeOf(error) !== 'DELIVERY_CONFIRMATION_DECLINED') {
-        const previous = entry.queue;
-        delete entry.queue; delete entry.queueSummary; delete entry.held; entry.askedUsed = true; entry.reselect = true;
-        load(entry, 'person', { previous, yes: answer === 'yes', retry: 0 }); changed(); return;
       }
       if (isOpen() && stale) { entry.stage = { kind: 'failed', error: stale, code: codeOf(error), stale: true }; changed(); } else if (isOpen()) fail(entry, error); else lateError(entry, error); });
   }, [card, changed, declineTicket, endDeclined, fail, finished, lateError, load, ranOut, reconcile, refreshQueue, sendFailed]);
@@ -1299,7 +1302,7 @@ function stageLines(entry: LinesEntry, labels: DeliveryWindowLabels, known?: Kno
   const { target, preview, delivered, adopted } = entry, stage = entry.stage.kind === 'expired' ? entry.stage.of : entry.stage;
   if (stage.kind === 'permission') return [line(stage.card.title, { bold: true }), ...(stage.card.body ?? []).map(value => stage.card.exactBody ? exact(value) : line(value)), ...stage.card.options.map(option => line(option.label))];
   const rows: WindowLine[] = [line(fillTemplate(labels.ids, { run: shortId(target.runId), task: target.taskId }), { role: 'muted' })];
-  if (stage.kind === 'queue' && stage.refreshed) rows.push(line(stage.refreshed, { role: 'warning' }));
+  if ((stage.kind === 'queue' || stage.kind === 'ready') && stage.refreshed) rows.push(line(stage.refreshed, { role: 'warning' }));
   if (stage.kind === 'recovery' && target.recovery) {
     if (stage.drop && stage.reason) return [...rows, line(stage.reason)];
     const delivery = typeof target.recovery === 'string' ? '—' : target.recovery.commandId;

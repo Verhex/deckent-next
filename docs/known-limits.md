@@ -1439,10 +1439,11 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   says so by the part's name before your yes (or that this is unknown, when the record cannot be read), and your yes there delivers it too. These records are read again right before each effect: if they no longer match
   what the card said, for example because you said no in another terminal meanwhile, nothing is delivered and the current card asks you again; between publishing and moving the branch, the branch does not move and the ticket stops. A no given after that last read, in the few milliseconds the effect itself takes, is not seen and that delivery goes through. In a job without a permit no such line is shown; the card only lists the files.
   While you decide, the oldest independent part covered by your permit can pass when an open terminal requests its delivery.
-  A delivery order sealed in your terminal can also pass after you close it. Consecutive independent jobs from one order share a turn.
+  A delivery order sealed in your terminal can also pass after you close it. Each turn covers up to `targetQueue.batchSize` consecutive independent jobs from the same order (16 by default).
+  These turns leave the permit’s pass count unchanged. The reply names the waiting card. When its ticket is checked again, its lifetime starts afresh. The old card still expires on time.
   Each job still needs its own verification and permission at delivery. A recorded yes goes first.
-  After a pass, the old card rejects `y`. The terminal briefly waits for the target and opens the current card once in the same window. It requires a fresh keypress. Until the card expires, `n` still records a refusal for every patch shown. If the service cannot save your no, it stops pending tickets on that card. Check them in `/deliver`. Each ticket can be passed at most twice.
-  A lower `targetQueue.revalidations` reduces this limit (zero disables passing). deckent prepares and checks your part again. If you closed the card,
+  After a pass, the old card rejects `y`. The terminal briefly waits for the target and opens the current card once in the same window. It requires a fresh keypress. Until the card expires, `n` still records a refusal for every patch shown. If the service cannot save your no, it stops pending tickets on that card. Check them in `/deliver`. Without a typed order, a work permit can pass a ticket at most twice.
+  A lower `targetQueue.revalidations` reduces this limit (zero disables permit passes). deckent prepares and checks your part again. If you closed the card,
   reopen it with `/deliver` and review the change before pressing `y`. Older versions cannot read v2 queue records, even after delivery.
   Before downgrading, reconcile deliveries and restore a verified backup from before the first rescheduling.
   In a job without a permit a no leaves the ticket waiting and one card can still name several

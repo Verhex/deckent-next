@@ -70,7 +70,8 @@ export class TargetQueueDriver {
     }
     if (rows.length < 2 || head.request.policyRevision !== policy
       || rows.some(row => row.request.operation === 'rollback' || row.batchDigest)) return;
-    if (!this.app.canBePassed(head) || await eligible(head) !== false) return;
+    if (await eligible(head) !== false) return;
+    let permitPass = this.app.canBePassed(head);
     const canProbe = async (row: TargetQueueRecord) => {
       try { return await (this.preparation.canProbe?.(row) ?? permit.carries(row)); }
       catch { return false; } // A failed preview cannot authorize this part or block the next one.
@@ -94,7 +95,7 @@ export class TargetQueueDriver {
         || JSON.stringify(queueApprover(request)) !== JSON.stringify(queueApprover(head.request))) return;
       if (row.schedule?.role === 'probe' && (row.state === 'verifying' || row.state === 'revalidating')) { if (!requested) await this.advance([row], order ?? undefined); return; }
       if (row.state !== 'queued' && row.state !== 'awaiting-confirmation') return;
-      if (order || request.delegation) {
+      if (order || permitPass && request.delegation) {
         const ready = order ? await independent(row) : row.state === 'queued' ? await canProbe(row) : await eligible(row);
         if (ready === null) return;
         if (ready) {
@@ -119,7 +120,7 @@ export class TargetQueueDriver {
           return;
         }
       }
-      if (!this.app.canBePassed(row)) return;
+      permitPass &&= this.app.canBePassed(row);
     }
   }
   async advance(input: readonly TargetQueueRecord[], order?: OrderWindow, single = !!order): Promise<void> {

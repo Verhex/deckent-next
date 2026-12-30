@@ -845,6 +845,14 @@ describe('owner 373: one yes covers the delivery of a job\'s small parts', () =>
     await expect(answer(f, card, 'allow')).rejects.toMatchObject({ code: 'QUEUE_CONFIRMATION_REQUIRED' });
     expect(f.answered).not.toHaveBeenCalled(); expect(f.moves).toEqual([]);
   });
+  it('parks the passed queued ticket if the no on its original card cannot be recorded', async () => {
+    const f = await behind(true), shown = await open(f);
+    await f.move('a', 'r2');
+    expect(f.ticket('z').state).toBe('queued');
+    f.answered.mockRejectedValueOnce(new Error('disk full'));
+    await expect(answer(f, shown, 'decline')).rejects.toThrow('disk full');
+    expect(f.ticket('z')).toMatchObject({ state: 'parked', reason: 'WORK_PERMIT_HOLD' });
+  });
   it('releases the answer lock before taking a declined ticket out under its own lock', async () => {
     const f = await delivery(three), first = waiting(f), turn = vi.fn(async () => {});
     const decline = f.permit.declined.bind(f.permit);
@@ -1081,9 +1089,9 @@ describe('one delivery sentence at the witnessed queue', () => {
     await f.wait();
     return f;
   };
-  const orderBehind = async (f: Awaited<ReturnType<typeof delivery>>, ids: string[], dependent = false) => {
+  const orderBehind = async (f: Awaited<ReturnType<typeof delivery>>, ids: string[], dependent?: string) => {
     for (const id of ids) {
-      const tasks = dependent ? [task('parent'), task(id, 'small', 'small', [after('parent')])] : [task(id)];
+      const tasks = id === dependent ? [task('parent'), task(id, 'small', 'small', [after('parent')])] : [task(id)];
       const run = f.done((await f.start(tasks, id)).run);
       f.runs.set(id, run);
       f.ready.set(id, { identity: run.bindings.at(-1)!.identity, paths: ['src/x.ts'], outputDigest: 'c'.repeat(64), unknown: false, revision: run.revision });
@@ -1091,7 +1099,7 @@ describe('one delivery sentence at the witnessed queue', () => {
     const order = await f.service.deliverySentence('s', peer, person, 'işleri teslim al', ids.join('-'));
     expect(await order!(ids, new AbortController().signal)).toEqual(ids.map(() => ['queued']));
   };
-  it('shares the two-pass bound across separate orders and keeps the same probe deadline on restart', async () => {
+  it('charges no permit passes for separate orders and keeps the same probe deadline on restart', async () => {
     const f = await waitingCard();
     f.bounds.revalidations = 8;
     await orderBehind(f, ['a']); await f.wait(2);
@@ -1106,14 +1114,35 @@ describe('one delivery sentence at the witnessed queue', () => {
     expect(f.ticket('a', 'a').verifyingSince).toBe(probe.verifyingSince);
     await f.wait();
     for (const id of ['b', 'c']) { await orderBehind(f, [id]); await f.wait(); }
-    expect(f.moves).toEqual(['publish:a', 'adopt:a', 'publish:b', 'adopt:b']);
-    expect(f.ticket('z').schedule?.passed).toBe(2);
-    expect(f.ticket('c', 'c').state).toBe('queued');
+    expect(f.moves).toEqual(['publish:a', 'adopt:a', 'publish:b', 'adopt:b', 'publish:c', 'adopt:c']);
+    expect(f.ticket('z').schedule?.passed).toBe(0);
     expect(f.decisions()).toEqual([]);
+  });
+  it.each(['separate orders', 'middle dependency'] as const)('ends the first priority group at %s', async reason => {
+    const f = await waitingCard();
+    if (reason === 'separate orders') {
+      await orderBehind(f, ['a']); await orderBehind(f, ['b', 'c']);
+    } else await orderBehind(f, ['a', 'b', 'c'], 'b');
+    await f.wait(3);
+    expect(f.moves).toEqual(['publish:a', 'adopt:a']);
+    expect(f.queue.pending(16).map(row => row.request.identity.taskId)).toEqual(['z', 'b', 'c']);
+  });
+  it('names the waiting job outside a single-job order even with permit passes disabled', async () => {
+    const f = await waitingCard(), id = 'aabdd22a', waiting = vi.fn();
+    f.bounds.revalidations = 0;
+    const run = f.done((await f.start([task('a')], id)).run);
+    f.runs.set(id, run);
+    f.ready.set(id, { identity: run.bindings[0]!.identity, paths: ['src/a/x.ts'], outputDigest: 'c'.repeat(64), unknown: false, revision: run.revision });
+    const order = await f.service.deliverySentence('s', peer, person, 'deliver job aabdd22a', 'named');
+    expect(await order!([id], new AbortController().signal, waiting)).toEqual([['queued']]);
+    expect(waiting).toHaveBeenCalledWith('r');
+    await f.wait();
+    expect(f.moves).toEqual(['publish:a', 'adopt:a']);
+    expect(f.ticket('z')).toMatchObject({ state: 'awaiting-confirmation', schedule: { passed: 0 } });
   });
   it('never gives a dependent patch priority and leaves a recorded yes ahead of an independent order', async () => {
     const f = await waitingCard();
-    await orderBehind(f, ['b'], true); await f.wait();
+    await orderBehind(f, ['b'], 'b'); await f.wait();
     expect(f.ticket('b', 'b').schedule).toBeUndefined();
     const card = await f.call<{ digest: string; capability: string }>('challengeTargetQueue', { schemaVersion: 1, scopeId: 's', commandId: 'waiting', operation: 'publish' });
     await f.call('answerTargetQueue', { schemaVersion: 1, scopeId: 's', digest: card.digest, capability: card.capability, answer: 'allow' });
@@ -1155,7 +1184,7 @@ describe('one delivery sentence at the witnessed queue', () => {
     expect(repo.git('ls-tree', '-r', '--name-only', ref)).toBe('note.txt\nsrc/a/x.ts\nsrc/b/x.ts\nsrc/c/x.ts');
     expect(f.moves).toEqual(ids.flatMap(id => [`publish:${id}`, `adopt:${id}`]));
     expect(f.queue.pending(16)).toMatchObject([{ schemaVersion: 2, state: 'awaiting-confirmation', request: { commandId: 'waiting' },
-      schedule: { passed: 1 }, candidate: { effectiveVersion: repo.git('rev-parse', ref) } }]);
+      schedule: { passed: 0 }, candidate: { effectiveVersion: repo.git('rev-parse', ref) } }]);
     f.state.terminal = 'tty';
     const decline = (shown: typeof stale) => f.call('answerTargetQueue', { schemaVersion: 1, scopeId: 's', capability: shown.capability, digest: shown.digest, answer: 'decline' });
     await expect(decline(stale)).rejects.toMatchObject({ code: 'QUEUE_CONFIRMATION_REQUIRED' });

@@ -1398,6 +1398,7 @@
   "terminal.step.cardUnavailable": "The requested item is unavailable. It may have changed or may not be ready.",
   "terminal.deliveryOrder.unreadable": "Could not check {jobs}.",
   "terminal.deliveryOrder.unconfigured": "No system check configured for {jobs}.",
+  "terminal.deliveryOrder.cardWaiting": "{title} (job {job}) still needs your answer in /deliver.",
   "terminal.deliveryOrder.summary": "Delivering {count} jobs.",
   "terminal.deliveryOrder.active": "Delivery is already in progress for {count} jobs.",
   "terminal.deliveryOrder.checking": "Checking {jobs}.",
