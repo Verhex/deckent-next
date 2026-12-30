@@ -158,13 +158,17 @@ export type ModelPanelChoice = Readonly<{ reference: ModelPanelReference; label:
   configured: boolean;
   /** J1: the chosen Brain model (`brain_planner.reference`), marked on the row. */
   brain?: boolean }>;
-export type ModelPanelView = Readonly<{ title: string; choices: readonly ModelPanelChoice[]; notes: readonly string[];
+export type ModelOffer = Readonly<{ kind: string; nativeId: string; label: string; notice: string;
+  question: string; hints: string; dismiss(): void;
+  login(consent?: boolean): Promise<{ executable: string; configDir: string }> }>;
+export type ModelPanelView = Readonly<{ offers?: readonly ModelOffer[]; title: string; choices: readonly ModelPanelChoice[]; notes: readonly string[];
   /** Why "also make default" cannot be offered (null: it can). */
   defaultBlocked: string | null; /** No default model was ever chosen and no single connected model stands in for it: a new session asks. */ defaultUnset?: true; subscriptionChecked?: true; fixTitle?: string; fixApply?: string; fixKeep?: string }>;
 /** What the host binds for `/model`: the models and, when decided, the governed default write (the `/config` writer, approval-aware). */
 /** T4-B (owner 2026-10-08, Jev 77898686): the default was written but this project names its own model, which keeps winning here. */
 type ModelDefaultOutcome = ConfigPanelOutcome & Readonly<{ shadow?: Readonly<{ projectModel: string }> | null }>;
 export interface ModelPanelSource {
+  newer?(signal?: AbortSignal, wanted?: string): Promise<readonly ModelOffer[]>;
   inspect(progress?: (view: ModelPanelView) => void | Promise<void>, signal?: AbortSignal): Promise<ModelPanelView>;
   readonly provider?: ProviderPanelPort;
   fix?(choice: ModelPanelChoice, action: 'activate' | 'deactivate' | 'reconcile'): Promise<void>;

@@ -452,7 +452,11 @@ export function providerPanelPort(root: string, scopeId: string, host: Host & { 
     ...(host.connectModel ? { connectModel: (request: ProviderModelRequest) => connectChosen(request).then(chosen => chosen.outcome) } : {}),
     ...(host.connectModel && connect.login && connect.loginDir ? { subscription: subscriptionPort({ root, policy: host, scopeId, get options() { return options; }, locale, errorText: connectErrorText, connect: { ...connect, login: connect.login, loginDir: connect.loginDir },
       kindLabel: id => kindLabel(kindOf(id), id, locale), refusal: () => isolation, measure: measureIsolation,
-      connectModel: (kind, cli, delegate) => connectChosen({ kind, endpoint: null, model: PULL }, { ...(cli ? { cli } : {}), ...(delegate ? { delegate: [...delegate] } : {}) }) }) } : {}),
+      connectModel: async (kind, cli, delegate, offer) => {
+        const login = offer ? await offer.login(delegate !== undefined) : cli;
+        return connectChosen({ kind, endpoint: null, model: offer ? SEED + offer.nativeId : PULL },
+          { ...(login ? { cli: login } : {}), ...(delegate ? { delegate: [...delegate] } : {}) });
+      } }) } : {}),
     get transparency(): readonly PanelLine[] {
       return [{ label: t('tui.provider.field.storage', {}, locale), text: custodyText(backend, locale), tone: 'muted' }];
     },

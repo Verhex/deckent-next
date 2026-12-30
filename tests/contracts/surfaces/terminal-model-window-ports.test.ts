@@ -1,8 +1,9 @@
-import { modelPanelSource } from '#surfaces/core/cli-terminal/index.js';
+import { SLASH_WINDOW_TEST_LABELS } from '../support/slash-window-labels.js';
+import { modelPanelSource, providerPanelPort } from '#surfaces/core/cli-terminal/index.js';
 import { afterEach, describe, expect, it } from 'vitest';
 import { t } from '#platform/index.js';
 import type { BudgetPanelPort, ConfigPanelOutcome, ModelPanelChoice, ModelPanelSource, ModelPanelView } from '#surfaces/core/terminal-panels/index.js';
-import { terminalPanelLabels } from '#surfaces/core/work-labels/index.js';
+import { terminalPanelLabels, workSurfaceLabels } from '#surfaces/core/work-labels/index.js';
 import { mountWorkline, settle, until, WORKLINE_TEST_LABELS } from '../support/workline-harness.js';
 
 // FOLLOWUPS 2026-10-09 item 1: the real workline (in-memory TTY) rebuilt the host's `/model` source and dropped its optional `budget` and
@@ -217,4 +218,110 @@ it('an empty /model in the workline offers "Connect a model…" first and Enter 
   await until(() => keys.length === 1, 'key reached the provider port');
   expect(keys).toEqual([CANARY]);
   expect(view.stdout.frame).not.toContain(CANARY);
+});
+
+function subscription(channelId = 'codex-cli-subscription', previous = 'gpt-6.1-sol', next = 'gpt-6.2-sol') {
+  const cli = { executable: '/fixture/cli', configDir: '/fixture/account' };
+  const profile = (modelId: string) => ({ schemaVersion: 2, id: modelId, scopeId: 'scope', version: 1, billingAxis: 'subscription',
+    reference: { ...ref(modelId.replace(/^claude-/u, '')), providerId: channelId }, bindingDigest: 'b'.repeat(64), protocol: { family: 'cli', version: 'v1' },
+    adapter: { id: 'native-cli-headless', version: 1, definition: { ...cli, schemaVersion: 1, ownerUid: 1, stateDir: '/fixture/state', minCliVersion: '1.0.0', delegatedUse: null } },
+    allocation: { id: 'a', maxCalls: null, maxInFlight: 1 }, limits: { requestMaxBytes: 1024, responseMaxBytes: 1024, timeoutMs: 1000 } });
+  const profiles = [profile(previous)];
+  const entry = (modelId: string) => ({ modelId, activation: null as null | { state: string }, chatState: 'active',
+    model: { id: profile(modelId).reference.modelId, version: 1, nativeId: modelId, familyId: 'untrusted', generation: [99, 99], lifecycle: { state: 'active', retiredOn: null } } });
+  const base = entry(previous), target = entry(next); base.activation = { state: 'active' };
+  const channel = { channelId, access: 'allowed', providerVersion: 1, activation: { state: 'active' }, models: [base] };
+  const kind = { id: channelId, labelKey: 'tui.provider.kind.codexCli', presentation: 'hidden', secretName: null, billing: 'subscription', available: true, headlessLogin: true, blocked: null, models: [], detail: '', modelBlocked: null, keyName: null };
+  const model = modelPanelSource('/fixture', 'scope', { providerConnect: { kinds: [kind] } as never,
+    openModelInspection: async () => ({ config: { provider_invocation_profiles: { profiles } }, dispose() {}, host: {
+      inspectDeclaredModels: async () => ({ status: 'declared', catalog: { providers: [{ id: channelId, version: 1, models: [{ ...base.model, protocols: [] }] }] } }),
+      inspectModelActivation: async () => ({ activation: base.activation }),
+      inspectModelCatalog: async () => ({ scopeId: 'scope', channels: [channel] }) } } as never) }, {}, 'tr');
+  const writes: unknown[] = [];
+  const provider = providerPanelPort('/fixture', 'scope', { providerConnect: { kinds: [kind], loginDir: async () => ({ owned: '/fixture/owned' }),
+    login: async () => { throw new Error('unexpected login'); } } as never,
+    connectModel: async (_root, command) => {
+      writes.push(command);
+      return { status: 'connected', reference: profile(next).reference, notCarried: [], carriedModels: [], steps: {}, tariff: 'unmetered',
+        cli: { configDir: cli.configDir, owned: true, delegate: ['ai'] } } as never;
+    } }, {}, 'tr', String);
+  return { model, provider, writes, channel, cli, profiles, target, bind: () => { profiles.push(profile(next)); channel.models.push(target); } };
+}
+
+it('offers only newer packaged siblings on the same scoped subscription and rechecks a dismissal or deactivation', async () => {
+  const f = subscription(), read = () => f.model.newer!();
+  const [offer] = await read();
+  expect(offer?.nativeId).toBe('gpt-6.2-sol');
+  const source = f.channel.models[0]!;
+  source.model.version++; expect(await read()).toEqual([]); source.model.version--;
+  f.channel.activation.state = 'inactive'; expect(await read()).toEqual([]); f.channel.activation.state = 'active';
+  const older = subscription('codex-cli-subscription', 'gpt-6-sol');
+  expect((await older.model.newer!())[0]?.nativeId).toBe('gpt-6.2-sol');
+  expect((await older.model.newer!(undefined, 'gpt-6.1-sol'))[0]?.nativeId).toBe('gpt-6.1-sol');
+  f.bind(); expect((await read()).map(row => row.nativeId)).toEqual(['gpt-6.2-sol']);
+  await expect(offer!.login()).rejects.toMatchObject({ code: 'MODEL_ACTIVATION_REVISION_CONFLICT' });
+  f.target.model.id = 'different'; expect(await read()).toEqual([]); f.target.model.id = f.target.modelId;
+  const [bound] = await read(); expect(await bound!.login()).toEqual(f.cli);
+  f.target.activation = { state: 'inactive' };
+  expect(await read()).toEqual([]);
+  await expect(bound!.login()).rejects.toBeDefined(); expect(f.writes).toEqual([]);
+  f.target.activation = null; f.target.chatState = 'inactive'; expect(await read()).toEqual([]);
+  f.target.chatState = 'active'; f.target.model.lifecycle.state = 'retired'; expect(await read()).toEqual([]);
+  f.target.model.lifecycle.state = 'active'; f.profiles[1]!.adapter.definition.configDir = '/other'; expect(await read()).toEqual([]);
+  f.profiles[1]!.adapter.definition.configDir = f.cli.configDir; f.profiles[0]!.scopeId = 'other'; expect(await read()).toEqual([]);
+  f.profiles[0]!.scopeId = 'scope'; f.channel.access = 'denied'; expect(await read()).toEqual([]);
+  expect(await subscription('openai-api').model.newer!()).toEqual([]);
+  expect(await subscription('codex-cli-subscription', 'gpt-6.2-sol').model.newer!()).toEqual([]);
+  expect(await subscription('codex-cli-subscription', 'gpt-6-luna').model.newer!()).toEqual([]);
+  expect((await subscription('claude-cli-subscription', 'claude-opus-5-5').model.newer!()).map(row => row.nativeId)).toEqual(['claude-opus-5-6']);
+});
+
+it('shows the same suggestion at startup and first in /models, asks before connecting and remembers not now', async () => {
+  let reads = 0;
+  const ready = Promise.withResolvers<void>(), f = subscription();
+  const model = { ...f.model, provider: f.provider, newer: (signal?: AbortSignal) => { reads++; return f.model.newer!(signal); } };
+  const view = mountWorkline({ labels: WORKLINE_TEST_LABELS, streamTurn, panels: { ports: { model }, labels: terminalPanelLabels('tr') },
+    opening: { ready: ready.promise, notices: async () => [], wait: 'waiting' } }, 120);
+  mounted.push(view.instance);
+  await until(() => view.stdout.frame.includes('BANNER'), 'first frame');
+  await settle(50);
+  expect(reads).toBe(0);
+  ready.resolve();
+  await until(() => view.stdout.frame.includes('GPT-6.2-Sol'), 'opening notice');
+  await settle(80); view.stdin.write('/models\r');
+  await until(() => view.stdout.frame.includes('Yeni model ·'), 'model list');
+  expect(view.stdout.frame).toMatch(/> +Yeni model · GPT-6.2-Sol ekle/u);
+  await settle(80); view.stdin.write(ENTER);
+  await until(() => view.stdout.frame.includes('Şimdi değil'), 'question');
+  expect(f.writes).toEqual([]);
+  await settle(120); view.stdin.write('n'); await settle(150);
+  expect(f.writes).toEqual([]); expect(await f.model.newer!()).toEqual([]);
+  expect(reads).toBe(1);
+  expect(view.stdout.frame).not.toContain('Yeni model · GPT-6.2-Sol ekle');
+});
+
+it.each(['yeni modeli ekle', "Sol 6.2'yi ekle"])('opens the guarded question for %s and reuses just the selected login', async words => {
+  const f = subscription(), { provider, writes: commands } = f, offer = (await f.model.newer!())[0]!;
+  const view = mountWorkline({ labels: { ...WORKLINE_TEST_LABELS, windows: SLASH_WINDOW_TEST_LABELS, work: workSurfaceLabels('tr') },
+    panels: { ports: { provider, model: { ...f.model, provider, inspect: async () => MODELS } }, labels: terminalPanelLabels('tr') },
+    async *streamTurn() {
+      yield { kind: 'person-step', callId: 'add', named: true, step: { operation: 'provider.connect', connection: 'new-model' } };
+      yield { kind: 'text', text: 'Checking' }; yield { kind: 'done', finish: 'stop' };
+    } }, 120);
+  mounted.push(view.instance);
+  await settle(100); view.stdin.write("Luna 6.1'i ekle\r");
+  await until(() => view.stdout.frame.includes('bu modeli henüz tanımıyor'), 'unknown model');
+  expect(commands).toEqual([]);
+  await settle(80); view.stdin.write(words + '\r');
+  await until(() => view.stdout.frame.includes('Şimdi değil'), 'selected model');
+  expect(commands).toEqual([]);
+  await settle(100); view.stdin.write('y');
+  await until(() => commands.length > 0, 'governed connect');
+  expect(commands).toEqual([expect.objectContaining({ model: { nativeId: 'gpt-6.2-sol' }, connection: f.channel.channelId, cli: f.cli })]);
+  await until(() => view.stdout.frame.includes('sizden başka'), 'delegated use remains a separate choice');
+  f.bind(); f.target.activation = { state: 'active' };
+  expect(await f.model.newer!()).toEqual([]);
+  expect(await offer.login(true)).toEqual(f.cli);
+  f.target.activation.state = 'inactive';
+  await expect(offer.login(true)).rejects.toBeDefined();
 });

@@ -216,7 +216,7 @@ export function nearestSlashCommand(name: string, commands: readonly SlashComman
 export function parseSlashLine(line: string): { command: string; args: string } | null {
   const trimmed = line.trim();
   if (!trimmed.startsWith('/')) return null;
-  const body = trimmed.slice(1);
+  const body = trimmed.slice(1).replace(/^models(?= |$)/iu, 'model');
   const space = body.indexOf(' ');
   if (space < 0) return { command: body.toLowerCase(), args: '' };
   return { command: body.slice(0, space).toLowerCase(), args: body.slice(space + 1).trim() };

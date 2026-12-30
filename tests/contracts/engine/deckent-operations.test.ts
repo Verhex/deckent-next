@@ -241,5 +241,8 @@ describe('steps the model asks the person\'s terminal to open', () => {
     const fields = Object.keys(DECKENT_STEPS).flatMap(id => Object.keys((JSON.parse((planDeckentStep(id as DeckentStepId, { mode: 'describe' }) as { text: string }).text) as { input: { properties?: object } }).input.properties ?? {}));
     expect([...new Set(fields)].sort()).toEqual(['address', 'approval', 'connection', 'model', 'run']);
     expect(planDeckentStep('provider.connect', { input: { connection: 'openai-api', key: 'sk-x' } })).toMatchObject({ kind: 'refused' });
+    expect(DECKENT_STEPS['provider.connect'].summary).toContain('new-model');
+    expect(planDeckentStep('provider.connect', { input: { connection: 'new-model', approve: true } })).toMatchObject({ kind: 'refused' });
+    expect(namesStep('provider.connect', 'yeni modeli ekle')).toBe(true);
   });
 });

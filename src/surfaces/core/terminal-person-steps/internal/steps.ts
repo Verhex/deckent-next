@@ -1,13 +1,13 @@
 import type { PersonStep } from '#domain/index.js';
 import { shortId, t, type Locale } from '#platform/index.js';
-import { pinSessionModel, referenceId, type ProviderPanelFocus, type ProviderWindowPort } from '#surfaces/core/terminal-provider/index.js';
+import { requestedModel, pinSessionModel, referenceId, type ProviderPanelFocus, type ProviderWindowPort } from '#surfaces/core/terminal-provider/index.js';
 import type { ModelPanelChoice, ModelPanelPort, ModelPanelReference, PanelLabels } from '#surfaces/core/terminal-panels/index.js';
 import { span } from '#surfaces/core/terminal-render/index.js';
 import type { SlashPickSpec } from '#surfaces/core/terminal-session/index.js';
 import { systemSummaryEntry, type LocalExecution } from '#surfaces/core/terminal-work/index.js';
 import type { WorkLedgerEntry } from '#surfaces/core/terminal-ledger/index.js';
 
-export type StepRequest = Readonly<{ named: boolean; step: PersonStep }>;
+export type StepRequest = Readonly<{ named: boolean; step: PersonStep; words?: string }>;
 /**
  * The one turn the terminal starts itself after a message's steps: everything they connected as facts (English, model-facing), the model that turn
  * runs on when a connection changed it (`using`, said to it in `running`) and the one to return to if it does not answer. `pin`: the session's
@@ -98,11 +98,21 @@ export async function runPersonSteps(requests: readonly StepRequest[], execution
     using = next; pin = ports.model.pinned(); connected.push(`provider.connect ${step.connection}: connected`);
   }
 
-  for (const { named, step } of requests) {
+  for (const { named, step, words } of requests) {
     if (execution.signal.aborted) break;
     try {
       if ('targets' in step) {
         if (named && requests.length === 1) await ports.card(step, execution);
+      } else if (step.operation === 'provider.connect' && step.connection === 'new-model') {
+        if (!named || !words || step.address !== undefined) continue;
+        const wanted = requestedModel(words);
+        if (wanted === undefined) { tell(t('tui.model.unknownName', {}, locale)); continue; }
+        const offers = await ports.model?.newer?.(execution.signal, wanted ?? undefined);
+        const offer = wanted === null ? offers?.[0] : offers?.find(row => row.nativeId === wanted);
+        if (execution.signal.aborted) break;
+        if (!offer || !ports.provider) { tell(t('tui.model.noOffer', {}, locale)); continue; }
+        const opened = await ports.openProvider({ kind: offer.kind, offer, largeContext: large, answered() {} }, execution);
+        if (!opened && !execution.signal.aborted) tell(t('terminal.step.unavailable', {}, locale), 'warning');
       } else if (step.operation === 'provider.connect') await connect(step, named);
       else if (step.operation === 'model.use') {
         if (!ports.model) { tell(t('terminal.step.unavailable', {}, locale), 'warning'); continue; }
