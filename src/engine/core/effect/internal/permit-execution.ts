@@ -14,8 +14,10 @@ import type { OrderWindow, TargetQueueApplication, TargetQueueBounds, TargetQueu
 export interface QueuePermit {
   ordered?(record: TargetQueueRecord, principal: VerifiedPrincipal): Pick<OrderWindow, 'commandId' | 'expiresAt'> & { orderDigest: string } | null;
   declinedDelivery?(identity: TargetQueueRecord['request']['identity'], key: string, outputDigest: string): boolean;
-  checkOrder?(identity: TargetQueueRecord['request']['identity'], principal: VerifiedPrincipal, target: string, revision: string, paths: readonly string[]): Promise<{ run: { graph: { tasks: readonly { id: string; dependencies: readonly (string | { startFrom?: string | undefined })[] }[] } } }>;
-  sentence?(record: TargetQueueRecord, principal: VerifiedPrincipal, action: 'assert' | 'consume' | { orderDigest: string; wordsDigest: string; expiresAt: number }): Promise<void>;
+  sensitivity?(paths: readonly string[], instruction: boolean): Promise<{ reasons: string[]; digest: string }>;
+  askSensitive?(identity: TargetQueueRecord['request']['identity'], principal: VerifiedPrincipal, revision: string): Promise<void>;
+  checkOrder?(identity: TargetQueueRecord['request']['identity'], principal: VerifiedPrincipal, target: string, revision: string, paths: readonly string[], approved?: string, instruction?: boolean): Promise<{ run: { graph: { tasks: readonly { id: string; dependencies: readonly (string | { startFrom?: string | undefined })[] }[] } } }>;
+  sentence?(record: TargetQueueRecord, principal: VerifiedPrincipal, action: 'assert' | 'consume' | { orderDigest: string; wordsDigest: string; expiresAt: number; sensitive?: { batch: string; reason: string } }): Promise<void>;
   carries(record: TargetQueueRecord): Promise<boolean>; setAside(record: TargetQueueRecord): boolean; cardRows(rows: readonly TargetQueueRecord[]): Promise<readonly TargetQueueRecord[]>; readonly ask: AskPart; /** The deliveries that stand still until this person answers; it writes nothing. */ waiting(scopeId: string, principal: VerifiedPrincipal, from: Readonly<{ pending: readonly TargetQueueRecord[]; runs: readonly Readonly<{ scopeId: string; runId: string; grantedBy: Readonly<{ id: string; issuer: string; subject: string }> }>[] }>): Promise<readonly WaitingDelivery[]>; asked(record: TargetQueueRecord, principal: VerifiedPrincipal, policyRevision: string): Promise<void>;
   declined(record: TargetQueueRecord, principal: VerifiedPrincipal, policyRevision: string): Promise<void>; carried(record: TargetQueueRecord): Promise<CarriedRefusals | null>;
   assert(record: TargetQueueRecord, principal: VerifiedPrincipal): Promise<unknown>; decide(record: TargetQueueRecord, principal: VerifiedPrincipal, policyRevision: string): Promise<void> }
@@ -50,8 +52,9 @@ export async function dropTicket(c: DropContext, record: TargetQueueRecord, pend
   }
   return 'dropped';
 }
+type DeclineTickets = { operation: TargetBatch['operation'] | 'deliver'; items: readonly { scopeId: string; commandId: string }[] };
 // Still under the answer lock, before any service turn can resume a ticket whose no could not be sealed.
-export function parkUnrecordedDecline(c: DropContext, batch: TargetBatch) {
+export function parkUnrecordedDecline(c: DropContext, batch: DeclineTickets) {
   if (batch.operation === 'rollback') return;
   for (const item of batch.items) {
     const row = c.queue.load(item.scopeId, item.commandId);
@@ -59,7 +62,7 @@ export function parkUnrecordedDecline(c: DropContext, batch: TargetBatch) {
   }
 }
 /** The batch decision keeps every no. Permit and order tickets also leave the queue. Other tickets wait for individual cards. */
-export async function dropDeclined(permit: QueuePermit | undefined, c: DropContext & Readonly<{ document: Readonly<{ revision: string }> }>, batch: TargetBatch, snapshot: () => Promise<readonly TargetQueueRecord[]>, lock: (key: string, work: () => Promise<void>) => Promise<void>): Promise<void> {
+export async function dropDeclined(permit: QueuePermit | undefined, c: DropContext & Readonly<{ document: Readonly<{ revision: string }> }>, batch: DeclineTickets, snapshot: () => Promise<readonly TargetQueueRecord[]>, lock: (key: string, work: () => Promise<void>) => Promise<void>): Promise<void> {
   if (batch.operation === 'rollback') return;
   const [item] = batch.items, first = item && c.queue.load(item.scopeId, item.commandId);
   if (!permit || !first) return;

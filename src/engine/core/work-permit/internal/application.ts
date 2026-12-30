@@ -1,9 +1,9 @@
-import { auditEventVersion, AUDIT_EVENT_SCHEMA_VERSION, AuditError, encodeCommandProjection, evaluatePolicy, isAiPrincipal, queueApprover, queueRequeueBound, queueRequeueCause, queueTerminal, readRunHold, sameAttemptIdentity, standingDecision, type AttemptIdentity, type ApprovalRecord, type AuditEvent, type Policy, type RunSnapshot,
+import { auditEventVersion, AUDIT_EVENT_SCHEMA_VERSION, AuditError, encodeCommandProjection, evaluatePolicy, isAiPrincipal, queueApprover, queueTicketDeadline, queueRequeueBound, queueRequeueCause, queueTerminal, readRunHold, sameAttemptIdentity, standingDecision, type AttemptIdentity, type ApprovalRecord, type AuditEvent, type Policy, type RunSnapshot,
   type TargetQueueRecord, type VerifiedPrincipal, type WorkClassRegistry } from '#domain/index.js';
 import { ErrorRegistry, sha256, type IntegrityAuthority } from '#platform/index.js';
 import { AUDIT_PAGE_MAX, partDismissal, type AuditApplication } from '#engine/core/audit/index.js';
 import { DELIVERY_RISK_DATA, AUTONOMY_RULE, autonomyFacts, autonomyRuleDigest, deliverySummaryDigest, evaluateAutonomy, type DeliverySummary } from '#engine/core/delivery-summary/index.js';
-import { sensitivePaths } from '#engine/core/permit-card/index.js';
+import { sensitivity, sensitivePaths } from '#engine/core/permit-card/index.js';
 import { insideFolders, loadStartPermit, standingRuleDigest, startPermitWithdrawn } from './start-permit.js';
 import { neededClasses, patchPredecessors, permitClassesCovered, permitRiskData, readWorkPermitGrant, type WorkPermitGrant, type WorkPermitLimits } from './permit.js';
 
@@ -39,7 +39,7 @@ type PartAnswer = Readonly<{ state: 'asked'; reason: WorkPermitHoldReason | null
 /** The same shape the delivery protocol carries (`carriedRefusalsSchema`). */
 type CarriedRefusals = 'unknown' | readonly Readonly<{ taskId: string; how: 'declined' | 'set-aside' }>[];
 /** One delivery that stands still until its person answers. `commandId` null: the part is ready and the service makes no ticket for it, and `reason` says why. */
-type WaitingPart = Ahead & Readonly<{ commandId: string | null; reason: WorkPermitHoldReason | 'order-done' | 'order-failed' | 'order-timeout' | 'order-expired' | 'order-held' | null }>;
+type WaitingPart = Ahead & Readonly<{ batch?: string; commandId: string | null; reason: WorkPermitHoldReason | 'order-done' | 'order-failed' | 'order-timeout' | 'order-expired' | 'order-held' | null }>;
 type Person = Readonly<{ id: string; issuer: string; subject: string }>;
 const sentenceKey = (id: string, used = false) => sha256(encodeCommandProjection('delivery-sentence:1', { id, used }));
 const holdSentence = (reason: WorkPermitHoldReason | 'work-class' | 'declined'): never => { throw ErrorRegistry.createError('WORK_PERMIT_HOLD', { params: { reason } }); };
@@ -181,6 +181,14 @@ export class WorkPermitApplication {
     const { scopeId, runId } = identity;
     const tickets = this.ports.tickets(scopeId, runId).filter(row => row.key === key && row.request.operation !== 'rollback'
       && row.request.outputDigest === outputDigest && sameAttemptIdentity(row.request.identity, identity));
+    const command = sha256(encodeCommandProjection('delivery-part:1', identity));
+    for (let after = 0; ;) {
+      const page = this.ports.audit.listKind(scopeId, 'target-batch-decision', after, AUDIT_PAGE_MAX);
+      if (page.some(({ event: { subject } }) => subject.kind === 'target-batch-decision' && subject.operation === 'deliver' && subject.answer === 'decline'
+        && subject.declinedParts?.some(part => part.targetKey === key && part.outputDigest === outputDigest && part.commandId === command))) return true;
+      if (page.length < AUDIT_PAGE_MAX) break;
+      after = page.at(-1)!.sequence;
+    }
     if (!tickets.length) return false;
     const since = tickets.reduce((first, row) => Math.min(first, row.request.submittedAt), Number.MAX_SAFE_INTEGER);
     const rows = this.ports.audit.listRecentKind(scopeId, 'target-batch-decision', since, AUDIT_PAGE_MAX);
@@ -277,14 +285,17 @@ export class WorkPermitApplication {
       for (const { taskId, phase } of run.progress) if (phase === 'accepted' && !ticketed.has(taskId) && acceptedAttempt(run, taskId)
         && run.execution.tasks.find(row => row.taskId === taskId)?.workspaceDelivery !== 'none' && this.partRefused({ scopeId, runId, taskId }) === null) found.push({ scopeId, runId, taskId, commandId: null, reason });
     } catch { continue; } // one unreadable job does not silence the others
-    for (const { event } of this.ports.audit.listRecentKind(scopeId, 'delivery-sentence', 0, this.ports.noticeLimit ?? AUDIT_PAGE_MAX)) try {
+    const orders = this.ports.audit.listRecentKind(scopeId, 'delivery-sentence', 0, this.ports.noticeLimit ?? AUDIT_PAGE_MAX);
+    const active = new Set(orders.flatMap(({ event: { subject } }) => subject.kind === 'delivery-sentence' && subject.sensitive
+      && pending.some(row => row.request.identity.scopeId === scopeId && row.request.commandId === subject.commandId) ? [subject.sensitive.batch] : []));
+    for (const { event } of orders) try {
       const s = event.subject;
-      if (s.kind !== 'delivery-sentence' || s.personId !== principal.id || event.principal.subject !== principal.subject || event.principal.issuer !== principal.issuer
+      if (s.kind !== 'delivery-sentence' || s.sensitive && active.has(s.sensitive.batch) || s.personId !== principal.id || event.principal.subject !== principal.subject || event.principal.issuer !== principal.issuer
         || !await this.ports.visible({ scopeId, runId: s.runId }, principal)) continue;
       const rows = this.ports.tickets(scopeId, s.runId), ticket = rows.find(row => row.request.commandId === s.commandId);
       if (!ticket || !queueTerminal(ticket.state) || rows.some(row => row.request.identity.taskId === s.taskId
         && row.key === ticket.key && row.ordinal > ticket.ordinal)) continue;
-      found.push({ scopeId, runId: s.runId, taskId: s.taskId, commandId: s.commandId,
+      found.push({ scopeId, runId: s.runId, taskId: s.taskId, commandId: s.commandId, ...(s.sensitive ? { batch: s.sensitive.batch } : {}),
         reason: adopted(ticket) ? 'order-done' : ticket.outcome === 'verification-failed' ? 'order-failed'
           : ticket.reason === 'QUEUE_VERIFICATION_TIMED_OUT' ? 'order-timeout'
           : ticket.state === 'expired' || ticket.reason === 'QUEUE_DEADLINE_PASSED' ? 'order-expired' : 'order-held' });
@@ -322,7 +333,20 @@ export class WorkPermitApplication {
     return comes && queue.preparing() ? null : 'ended';
   }
   /** Owner 380: check before accepting an unknown and again before sealing and at each effect. */
-  async checkOrder(identity: AttemptIdentity, principal: VerifiedPrincipal, target: string, policyRevision: string, paths: readonly string[] = []) {
+  async askSensitive({ scopeId, runId, taskId }: AttemptIdentity, principal: VerifiedPrincipal, policyRevision: string) {
+    const run = await this.ports.loadRun(scopeId, runId);
+    if (!run?.proposal?.permit) return;
+    if (carriedRefusals(this.ports.audit, run, taskId, () => this.ports.tickets(scopeId, runId))) return holdSentence('refused');
+    refuseWorkPermitPart(this.ports.audit, { scopeId, runId, taskId, cause: 'asked', principal, policyRevision, atMs: this.ports.now() });
+  }
+  private risk(paths: readonly string[], added: readonly string[], instruction: boolean) {
+    const reasons = sensitivity(paths, added, instruction);
+    return { reasons, digest: sha256(encodeCommandProjection('sensitive-delivery:1', { reasons, instruction, paths: [...paths].sort() })) };
+  }
+  async sensitivity(paths: readonly string[], instruction: boolean) {
+    return this.risk(paths, (await this.ports.conditions()).alwaysAskPaths, instruction);
+  }
+  async checkOrder(identity: AttemptIdentity, principal: VerifiedPrincipal, target: string, policyRevision: string, paths: readonly string[] = [], approved?: string, instruction = false) {
     const { scopeId, runId, taskId } = identity, { audit } = this.ports;
     if (isAiPrincipal(principal) || principal.assurance !== 'os-user' || !principal.scopeIds.includes(scopeId) || !await this.ports.visible(identity, principal)) return holdSentence('policy');
     const run = await this.ports.loadRun(scopeId, runId), now = await this.ports.conditions(), task = run?.graph.tasks.find(item => item.id === taskId);
@@ -331,7 +355,8 @@ export class WorkPermitApplication {
     if (run.execution.verificationFor || !attempt || !sameAttemptIdentity(identity, attempt) || !part || part.phase !== 'accepted' && part.decision?.reason !== 'worker-check-unknown') return holdSentence('task');
     if (!now.targetAllowed(target) || now.policy.revision !== policyRevision) return holdSentence('policy');
     if (this.partRefused(identity) !== null || partDismissal(audit, identity) !== null) return holdSentence('refused');
-    if (sensitivePaths(paths, now.alwaysAskPaths).length) return holdSentence('sensitive');
+    const risk = this.risk(paths, now.alwaysAskPaths, instruction);
+    if (approved ? risk.digest !== approved : risk.reasons.length) return holdSentence('sensitive');
     if (!neededClasses(task, now.registry)?.every(id => DELIVERY_RISK_DATA.smallWorkClasses.includes(id) || id === 'feature')) return holdSentence('work-class');
     if ((part.acceptedCause || part.decision) && !now.verificationConfigured) throw ErrorRegistry.createError('ADOPTION_VERIFICATION_NOT_CONFIGURED');
     return { run, part, now };
@@ -349,12 +374,20 @@ export class WorkPermitApplication {
         || used.candidateDigest !== record.candidate?.candidateDigest || used.evidenceReceipt !== record.verification?.evidenceReceipt)) return null;
     return seal;
   }
-  async sentence(record: TargetQueueRecord, principal: VerifiedPrincipal, action: 'consume' | 'assert' | { orderDigest: string; wordsDigest: string; expiresAt: number }) {
+  async sentence(record: TargetQueueRecord, principal: VerifiedPrincipal, action: 'consume' | 'assert' | { orderDigest: string; wordsDigest: string; expiresAt: number; sensitive?: { batch: string; reason: string } }) {
     const { identity, commandId, outputDigest, target, operation, policyRevision } = record.request, { scopeId, runId, taskId, attemptId } = identity;
     const { audit } = this.ports, granting = typeof action === 'object';
     if (operation === 'rollback' || target.target.kind !== 'git-ref' || !samePerson(queueApprover(record.request), principal)) return holdSentence('target');
     const { run, part, now } = await this.checkOrder(identity, principal, target.target.id, policyRevision);
     if (part.phase !== 'accepted') return holdSentence('task');
+    const prior = this.ordered(record, principal, action === 'assert');
+    const sensitive = granting ? action.sensitive : prior?.sensitive;
+    if (sensitive) {
+      const event = audit.load(scopeId, sensitive.batch)?.event;
+      if (event?.subject.kind !== 'target-batch-decision' || event.subject.operation !== 'deliver' || event.subject.answer !== 'allow'
+        || event.subject.batchDigest !== sensitive.batch || event.principal.subject !== principal.subject || event.principal.issuer !== principal.issuer
+        || event.policyRevision !== policyRevision) return holdSentence('grant-invalid');
+    }
     if (!granting || record.state === 'awaiting-confirmation') {
       if (record.verification?.phase !== 'accepted' || !record.candidate) return holdSentence('task');
       const read = await this.ports.summarize(record), verification = read?.summary.tests.verification, worker = read?.summary.tests.worker;
@@ -362,10 +395,11 @@ export class WorkPermitApplication {
         || worker?.state === 'available' && (worker.failed || worker.notRun)
         || read.summary.acceptance.verdict !== 'accepted' && !part.acceptedCause || read.summary.change.state !== 'available' || read.summary.change.scope !== 'in-scope') return holdSentence('rule');
       if (read.merge && !read.merge.verificationConfigured) return holdSentence('merge-verification');
-      if (read.summary.risk.flags.includes('instruction-surface') || sensitivePaths(read.changedPaths, now.alwaysAskPaths).length) return holdSentence('sensitive');
+      const risk = this.risk(read.changedPaths, now.alwaysAskPaths, read.summary.risk.flags.includes('instruction-surface'));
+      if (sensitive ? risk.digest !== sensitive.reason : risk.reasons.length) return holdSentence('sensitive');
       if (!this.predecessorsDelivered(record, run, run.graph.tasks.map(t => t.id))) return holdSentence('predecessor');
     }
-    const atMs = this.ports.now(), prior = this.ordered(record, principal, action === 'assert');
+    const atMs = this.ports.now();
     if (granting ? prior || audit.load(scopeId, sentenceKey(commandId)) : !prior) return holdSentence('grant-invalid');
     if (this.declinedDelivery(identity, record.key, outputDigest)) return holdSentence('declined');
     const interrupted = (kind: 'run-lifecycle' | 'delivery-dismissed', since: number) => {
@@ -377,9 +411,9 @@ export class WorkPermitApplication {
     const since = audit.load(scopeId, sentenceKey(commandId))?.event.atMs ?? atMs;
     if (interrupted('run-lifecycle', since) || interrupted('delivery-dismissed', since)) return holdSentence('refused');
     if (action === 'assert') return;
-    const subject = granting ? { kind: 'delivery-sentence', orderDigest: action.orderDigest, wordsDigest: action.wordsDigest, runId, taskId, attemptId,
+    const subject = granting ? { kind: 'delivery-sentence', ...(sensitive ? { sensitive } : {}), orderDigest: action.orderDigest, wordsDigest: action.wordsDigest, runId, taskId, attemptId,
       commandId, outputDigest, personId: principal.id, requestDigest: sha256(encodeCommandProjection('queue-request:1', record.request)), targetKey: record.key,
-      expiresAt: Math.min(action.expiresAt, record.state === 'queued' ? Infinity : record.request.deadline, atMs + (now.validityMs ?? Infinity)) } as const
+      expiresAt: Math.min(action.expiresAt, record.state === 'queued' ? Infinity : queueTicketDeadline(record), atMs + (now.validityMs ?? Infinity)) } as const
       : { kind: 'delivery-sentence-used', commandId, orderDigest: prior!.orderDigest, revision: record.revision, candidateDigest: record.candidate!.candidateDigest, evidenceReceipt: record.verification!.evidenceReceipt } as const;
     audit.record({ schemaVersion: auditEventVersion(subject), eventId: sentenceKey(commandId, !granting), scopeId,
       principal: { issuer: principal.issuer, subject: principal.subject }, policyRevision, atMs, subject });

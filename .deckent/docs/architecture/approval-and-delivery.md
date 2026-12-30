@@ -1298,13 +1298,14 @@ cannot be kept no card opens (`QUEUE_ASK_NOT_RECORDED`). List and inspect write 
 
 **Passing an unanswered ticket.** Under the target lock the driver checks the oldest eligible independent part for the same
 person, scope and policy. It prepares and verifies the part alone on the live base. A permit needs a live terminal request and a fresh permit check. A sealed delivery
-order can also give priority to its verified part. Consecutive independent parts of that order share one pass.
+order can also give priority to its verified part. Up to `targetQueue.batchSize` consecutive independent parts of that order share a turn without spending a permit pass.
 Each part still needs its own verification and authority for each effect. A refusal before publication releases priority under the same lock. A service turn
 returns an interrupted promotion when the permit no longer checks out or the lease expires. Unmet patch predecessors, rollback and uncertain effects cannot pass. A recorded yes takes precedence. The usual
 terminal, permit, authority, generation and branch checks still gate publication and adoption.
 The SQLite transaction compares the prefix, records priority, invalidates superseded candidates and audits each revision.
-Ordinals and deadlines stay fixed. Queue records migrate from v1 to v2 on first rescheduling, with a preparation generation,
-role and persistent pass count bounded by the lower of two and `targetQueue.revalidations`. New generations have distinct command and verification
+Ordinals, original requests and issued consent deadlines stay fixed. A typed order protects the waiting prefix through the probe
+and priority group with a bounded `deferredDeadline`. The next verification caps it at one original ticket lifetime from that check. Queue records migrate from v1 to v2 on first rescheduling, with a preparation generation,
+role and persistent permit pass count bounded by the lower of two and `targetQueue.revalidations`. New generations have distinct command and verification
 Run IDs. A passed ticket gets a fresh candidate, checks and cards on the resulting base. A changed revision rejects an old yes. Until expiry, a witnessed no still seals the original
 card's parts in `declinedParts`. The service parks pre-effect tickets under the answer lock if that write fails.
 After a successful seal it releases the lock before taking it again to remove declined tickets.
@@ -1629,3 +1630,21 @@ call.
 identity and guard with the target's retained project and guard (same root and confirmed targets too): another project, a
 quarantined target or a positive archived guard without its project refuse; a set without the project stages a null guard (data
 recovery only), an unflagged complete legacy set stages its project's guard.
+
+## Sensitive deliveries after a terminal order (owner 381, 2026-12-30)
+
+The order under 380 still covers ordinary changes directly. Its captured attempts that require a sensitive-path or instruction
+decision form one `deliver` manifest in `TargetBatchConfirmation`. It includes the person’s order, policy revision, target binding,
+attempt identities, retained output digests, reasons and the exact displayed list. The service reads the paths from the retained
+patch and the reasons from the permit registry and installation rules. It records the question for parts with a permit.
+Only the originating witnessed terminal can take the question once through `challengeTargetQueue`. The capability stays outside
+the chat. The ordinary decision window guards focus, quiet input, paste, repeats and display through the last page.
+The details key and a local request for details in the same conversation display the same snapshot and never send an answer.
+
+`answerTargetQueue` consumes the challenge once and seals a v6 `target-batch-decision`. A no uses the same declined parts
+with an attempt-derived identifier for jobs that may have no ticket yet. A yes re-reads the captured jobs and compares each
+patch, risk and target. A changed item needs a fresh card. Later jobs cannot join. The existing per-ticket order references the
+sealed yes and binds the reason and paths. The normal queue verifies each candidate and checks that order again immediately
+before publication and adoption. No additional human answer is needed. A failed check still stops delivery.
+Unanswered cards disappear on service restart. Sealed orders follow the same recovery rules as 380.
+The terminal distinguishes queued work from completed work and groups the observed outcomes of the sensitive batch.

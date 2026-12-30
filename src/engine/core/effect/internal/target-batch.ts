@@ -8,7 +8,14 @@ export interface TargetBatchItem { readonly scopeId: string; readonly commandId:
   readonly from: string; readonly to: string; readonly effectCommandIds: readonly string[] }
 export interface TargetBatch { readonly schemaVersion: 1; readonly operation: 'publish' | 'adopt' | 'rollback'; readonly target: TargetBinding;
   readonly ownerInstance: string; readonly epoch: number; readonly policyRevision: string; readonly expiresAt: number; readonly items: readonly TargetBatchItem[] }
-export function targetBatchDigest(batch: TargetBatch): string { return createHash('sha256').update(encodeCommandProjection('target-batch:1', batch)).digest('hex'); }
+export interface SensitiveBatch {
+  readonly operation: 'deliver'; readonly target: TargetBinding; readonly policyRevision: string; readonly expiresAt: number;
+  readonly orderDigest: string; readonly wordsDigest: string; readonly until: number; readonly prefix: string | null;
+  readonly items: readonly { scopeId: string; commandId: string; ticket?: string; outputDigest: string; reason: string; unknown: boolean;
+    view: import('./queue-protocol.js').SensitiveCard['items'][number] }[];
+}
+export type DecisionBatch = TargetBatch | SensitiveBatch;
+export function targetBatchDigest(batch: DecisionBatch): string { return createHash('sha256').update(encodeCommandProjection('target-batch:1', batch)).digest('hex'); }
 /** Select only the already verified FIFO prefix of one target; failures and pending verification cut the chain. No new arrival enters consent. */
 export function prepareTargetBatch(input: readonly TargetQueueRecord[], operation: TargetBatch['operation'], bounds: TargetQueueBounds,
   now: number, expiresAt: number, order?: OrderWindow): TargetBatch {

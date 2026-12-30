@@ -1,7 +1,7 @@
 import { displayId, requestTargetPermission, type CliCardRequest } from '#surfaces/core/cli-human/index.js';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { randomUUID } from 'node:crypto';
-import type { AskedDelivery, CarriedRefusals, EffectAnswer, PartAhead, DeliverySummary, EffectConfirmationView, RunView, TargetBatchExecution, TargetQueueView, QueueConsent } from '#engine/index.js';
+import type { SensitiveCard, AskedDelivery, CarriedRefusals, EffectAnswer, PartAhead, DeliverySummary, EffectConfirmationView, RunView, TargetBatchExecution, TargetQueueView, QueueConsent } from '#engine/index.js';
 import { shortId, t, type KnownSecretSnapshot } from '#platform/index.js';
 import { fillTemplate, humanRecordText, span, type SpanStyle } from '#surfaces/core/terminal-render/index.js';
 import { decisionKey } from '#surfaces/core/terminal-kit/index.js';
@@ -89,7 +89,7 @@ type Waiting = Readonly<{ view: EffectConfirmationView; resolve: (answer: Effect
 type ExactCard = Readonly<{ kind: 'confirm'; waiting: Waiting }> | Readonly<{ kind: 'queue-confirm'; view: Omit<QueueConsent, 'capability'>; summaries?: readonly (DeliverySummary | null)[]; resolve: (answer: EffectAnswer) => void; clock?: CardClock }>;
 /** `loading.record`: the held command whose record `r` reads (its row names that read, not the patch check). `failed.read`: a ticket read failed (DW round 7:
  * its step says only the read error, the ticket as last read and the returned outcomes). */
-type Stage = Readonly<{ kind: 'recovery'; reason?: string; checking?: true; blocked?: true; drop?: true }> | Readonly<{ kind: 'permission'; card: CliCardRequest; resolve: (answer: EffectAnswer) => void; clock?: CardClock }> | Readonly<{ kind: 'loading'; record?: string }> | Readonly<{ kind: 'ready' | 'working' | 'adopting' }> | ExactCard
+type Stage = Readonly<{ kind: 'recovery'; reason?: string; checking?: true; blocked?: true; drop?: true }> | Readonly<{ kind: 'permission'; card: CliCardRequest; resolve: (answer: EffectAnswer) => void; clock?: CardClock }> | Readonly<{ kind: 'loading'; record?: string }> | Readonly<{ kind: 'ready' | 'working' | 'adopting'; refreshed?: string }> | ExactCard
   /** A card whose time ran out: it stays readable and decides nothing. `over`: its command has ended, so `r` may open the current card. */
   | Readonly<{ kind: 'expired'; of: ExactCard; over?: true }> | Readonly<{ kind: 'queue' | 'queue-working'; sending?: boolean; refreshed?: string }>
   | Readonly<{ kind: 'delivered' }> | Readonly<{ kind: 'verify' }> | Readonly<{ kind: 'done' }> | Readonly<{ kind: 'failed'; error: string; code: string | null; read?: true; /** The queue refused this card: `r` opens the current one. */ stale?: true }>;
@@ -307,7 +307,8 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
     const delivered = entry.target.delivered ?? entry.delivered ?? undefined, refuse = (error: unknown) => { showQuestion(entry, { kind: 'failed', error: latest.current.errorText(error), code: codeOf(error) }); changed(); };
     const ready = () => {
       entry.readyUntil = performance.now() + latest.current.confirmTimeoutMs;
-      showQuestion(entry, { kind: 'ready' });
+      const refreshed = refused?.yes && latest.current.labels?.permit?.yesLost;
+      showQuestion(entry, { kind: 'ready', ...refreshed ? { refreshed } : {} });
       changed();
     };
     const opened = openedNow(entry, entries.current), token = entry.loads, isOpen = () => entry.loads === token && opened(), live = () => entry.stage.kind === 'loading' && isOpen();
@@ -353,6 +354,7 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
         if (!live()) return;
         const words = latest.current.labels;
         let refreshed: string | undefined;
+        if (refused?.yes && view && words?.queue?.delivered(view) && words.permit?.yesLost) latest.current.summary(words.permit.yesLost, 'warning');
         if (view?.nextAction === 'wait-service' && (how === 'offer' || refused)) {
           if (retry()) return;
           entry.openWhenReady = { commandId: view.commandId, source: refused || entry.opening === 'foreground' ? 'prepared' : 'deferred' };
@@ -360,7 +362,7 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
         if (refused && view?.state === 'awaiting-confirmation' && words) {
           const before = refused.previous;
           refreshed = before.commandId === view.commandId && before.basis && view.basis && before.basis.effective !== view.basis.effective
-            ? t('queue.window.refreshed', {}, words.locale) : refused.yes ? words.permit?.yesLost : undefined;
+            ? refused.yes ? t('queue.window.refreshedYes', {}, words.locale) : t('queue.window.refreshed', {}, words.locale) : refused.yes ? words.permit?.yesLost : undefined;
         }
         if (showTicket(entry, view, words?.queue?.missing ?? '', refreshed)) summarize(entry);
         changed();
@@ -654,15 +656,16 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
       if (answer === 'expired' || answer === 'closed') { if (!isOpen()) reconcile(entry); else if (!ranOut(entry)) refreshQueue(entry); return; }
       // The refusal does not say why (the branch, the ticket, the queue's order or the policy), so the text does not either.
       const said = latest.current.labels?.permit, stale = QUEUE_CARD_OLD.has(codeOf(error) ?? '') && said?.stale ? [...answer === 'yes' && said.yesLost ? [said.yesLost] : [], said.stale].join(' ') : undefined;
+      if (isOpen() && stale && answer !== 'no' && entry.queue && codeOf(error) !== 'DELIVERY_CONFIRMATION_DECLINED') {
+        if (sending(entry)) entry.opening = 'deferred';
+        const previous = entry.queue;
+        delete entry.queue; delete entry.queueSummary; delete entry.held; entry.askedUsed = true; entry.reselect = true;
+        load(entry, 'person', { previous, yes: answer === 'yes', retry: 0 }); changed(); return;
+      }
       if (isOpen() && sending(entry)) {
         const labels = latest.current.labels!;
         const disconnected = ['LOCAL_RUNTIME_UNAVAILABLE', 'LOCAL_RUNTIME_TRANSPORT', 'RUNTIME_SERVICE_TRANSPORT'].includes(codeOf(error) ?? '');
         sendFailed(entry, stale ? t('queue.window.changed', {}, labels.locale) : latest.current.errorText(error), disconnected); return;
-      }
-      if (isOpen() && stale && answer !== 'no' && entry.queue && codeOf(error) !== 'DELIVERY_CONFIRMATION_DECLINED') {
-        const previous = entry.queue;
-        delete entry.queue; delete entry.queueSummary; delete entry.held; entry.askedUsed = true; entry.reselect = true;
-        load(entry, 'person', { previous, yes: answer === 'yes', retry: 0 }); changed(); return;
       }
       if (isOpen() && stale) { entry.stage = { kind: 'failed', error: stale, code: codeOf(error), stale: true }; changed(); } else if (isOpen()) fail(entry, error); else lateError(entry, error); });
   }, [card, changed, declineTicket, endDeclined, fail, finished, lateError, load, ranOut, reconcile, refreshQueue, sendFailed]);
@@ -1031,9 +1034,22 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
     && runs === verification?.runs && selection === verification?.selected && refusal === verification?.status && kind === verification?.kind
     && preview === visible?.preview && delivered === visible?.delivered && sent === visible?.sent && heldRead === visible?.heldRead && file === visible?.fileSel,
   [visible, question, branch, verification, runs, selection, refusal, kind, preview, delivered, sent, heldRead, file]);
+  const focused = useRef(false);
+  // A typed order takes the place of passive previews only. Never displace a focused window or a command in flight.
+  const orderReady = (view: SensitiveCard) => {
+    if (!input.ledger || visible && (focused.current || visible.opening !== 'background')) return false;
+    for (const { runId, taskId } of view.items) {
+      const key = deliveryTargetKey({ scopeId: input.ledger.scopeId, runId, taskId }), entry = entries.current.get(key);
+      if (entry?.opening !== 'background' || entry.uncertain || entry.settingAside || openCommands.current.has(key)
+        || !['ready', 'loading', 'queue', 'expired'].includes(entry.stage.kind)) continue;
+      entries.current.delete(key); order.current = order.current.filter(id => id !== key);
+      changed();
+    }
+    return !visible || !entries.current.has(visible.target.key) || visible.stage.kind === 'ready';
+  };
   const element = visible && labels ? <WindowOpeningContext.Provider value={visible.opening === 'deferred' ? 'background' : visible.opening}>
     {/* DW round 6: a held result's title says what its hold proves (its outcome is not known yet), with the task's own title. */}
-    <Window key={`${visible.target.key}:${visible.mounts}`} title={[span(fillTemplate(labels.title, { title: humanRecordText(visible.uncertain && !visible.heldRead?.known
+    <Window onFocusChange={value => { focused.current = value; }} key={`${visible.target.key}:${visible.mounts}`} title={[span(fillTemplate(labels.title, { title: humanRecordText(visible.uncertain && !visible.heldRead?.known
       ? fillTemplate(labels.heldTitle, { title: visible.target.title }) : visible.target.title, input.known) }))]}
       body={deliveryLines(visible, labels, input.known, Boolean(port?.queue)).map((row, index) => index === 0 && ticking ? { ...row, onDrawn: ticking.start } : row)} hints={withDismiss(visible, labels, hintsOf(visible, labels, Boolean(port?.queue)), Boolean(port?.dismiss))} position={input.position}
       // B5 F10: once the card's own pane is the delivery result (stage `done`), it is read-only: input stays in the composer, Ctrl+O reads it.
@@ -1157,7 +1173,7 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
   const pending = [...entries.current.values()].filter(entry => !entry.settled && !sending(entry)
     && (!entry.following || entry.retryDepth && entry.queue?.state === 'awaiting-confirmation')).map(entry => Object.freeze({ key: entry.target.key, title: entry.target.title, sinceMs: entry.sinceMs, runId: entry.target.runId, ...(entry.uncertain || (entry.stage.kind === 'recovery' && entry.stage.drop) ? { unknown: 'held' as const } : entry.stage.kind === 'recovery' ? { unknown: 'recovery' as const } : {}) }));
   const progress = labels && [...entries.current.values()].some(sending) ? t('queue.window.sending', {}, labels.locale) : null;
-  return { available: Boolean(port && labels), progress, open, element, visible: visible !== null, deferred: visible?.opening === 'deferred', pending, permitBeat, permitDelivered, permitWaits,
+  return { available: Boolean(port && labels), orderReady, progress, open, element, visible: visible !== null, deferred: visible?.opening === 'deferred', pending, permitBeat, permitDelivered, permitWaits,
     /** F-W4: a slash command the person types steps the shown read-only result pane (stage `done`; its line is in the transcript) aside, so the command's window shows. */
     closeResult: () => { if (visible?.stage.kind === 'done') close(visible); }, settleElsewhere, candidates: (runs: readonly RunView[]) => {
     settleElsewhere(runs);
@@ -1284,7 +1300,7 @@ function stageLines(entry: LinesEntry, labels: DeliveryWindowLabels, known?: Kno
   const { target, preview, delivered, adopted } = entry, stage = entry.stage.kind === 'expired' ? entry.stage.of : entry.stage;
   if (stage.kind === 'permission') return [line(stage.card.title, { bold: true }), ...(stage.card.body ?? []).map(value => stage.card.exactBody ? exact(value) : line(value)), ...stage.card.options.map(option => line(option.label))];
   const rows: WindowLine[] = [line(fillTemplate(labels.ids, { run: shortId(target.runId), task: target.taskId }), { role: 'muted' })];
-  if (stage.kind === 'queue' && stage.refreshed) rows.push(line(stage.refreshed, { role: 'warning' }));
+  if ((stage.kind === 'queue' || stage.kind === 'ready') && stage.refreshed) rows.push(line(stage.refreshed, { role: 'warning' }));
   if (stage.kind === 'recovery' && target.recovery) {
     if (stage.drop && stage.reason) return [...rows, line(stage.reason)];
     const delivery = typeof target.recovery === 'string' ? '—' : target.recovery.commandId;

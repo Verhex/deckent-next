@@ -46,9 +46,9 @@ export const AUDIT_RUN_DECISION_SCHEMA_VERSION = 3;
 export const AUDIT_PERMIT_BOUNDS_SCHEMA_VERSION = 4;
 /** The start limit that also names the one check its workers may run; a limit without it allows none. */
 export const AUDIT_PERMIT_CHECK_SCHEMA_VERSION = 5;
-type VersionedSubject = Readonly<{ kind: string; declinedParts?: unknown; sentencePatch?: unknown; epoch?: unknown; folders?: unknown; check?: unknown; summary?: Readonly<{ kind: string; folders?: unknown }>; attemptId?: unknown; requiredAssurance?: unknown; evidence?: unknown }>;
+type VersionedSubject = Readonly<{ kind: string; operation?: unknown; declinedParts?: unknown; sentencePatch?: unknown; epoch?: unknown; folders?: unknown; check?: unknown; summary?: Readonly<{ kind: string; folders?: unknown }>; attemptId?: unknown; requiredAssurance?: unknown; evidence?: unknown }>;
 /** The version an event with this subject is written as, chosen by its content. */
-export const auditEventVersion = (subject: VersionedSubject): 1 | 2 | 3 | 4 | 5 | 6 => subject.kind === 'delivery-sentence' || subject.kind === 'delivery-sentence-used' || subject.declinedParts !== undefined || subject.sentencePatch !== undefined ? 6 : subject.kind === 'work-permit-granted' && subject.check !== undefined ? AUDIT_PERMIT_CHECK_SCHEMA_VERSION : subject.kind === 'work-permit-granted' && (subject.epoch !== undefined || subject.folders !== undefined) ? AUDIT_PERMIT_BOUNDS_SCHEMA_VERSION : subject.kind === 'run-lifecycle'
+export const auditEventVersion = (subject: VersionedSubject): 1 | 2 | 3 | 4 | 5 | 6 => subject.kind === 'delivery-sentence' || subject.kind === 'delivery-sentence-used' || subject.operation === 'deliver' && subject.kind === 'target-batch-decision' || subject.declinedParts !== undefined || subject.sentencePatch !== undefined ? 6 : subject.kind === 'work-permit-granted' && subject.check !== undefined ? AUDIT_PERMIT_CHECK_SCHEMA_VERSION : subject.kind === 'work-permit-granted' && (subject.epoch !== undefined || subject.folders !== undefined) ? AUDIT_PERMIT_BOUNDS_SCHEMA_VERSION : subject.kind === 'run-lifecycle'
   && (subject.attemptId !== undefined || subject.requiredAssurance !== undefined || subject.evidence === 'worker-check-unknown') ? AUDIT_RUN_DECISION_SCHEMA_VERSION : auditSummaryVersion(subject.summary);
 export const AUDIT_SHELL_HEAD_MAX_CHARS = 200;
 /** FA-TRACKED-WARN: the most workspace-relative paths one `tracked-files-changed` list names (its count is always the full number). */
@@ -120,9 +120,9 @@ const governedAuditSubjectSchema = z.discriminatedUnion('kind', [
     get invocationId() { return identitySchema.optional(); }, get commandId() { return identitySchema.optional(); }, get call() { return callRef.optional(); } }),
   /** v6: one person's exact order and one covered patch. No reusable consent or raw chat text. */
   z.strictObject({ get kind() { return z.literal('delivery-sentence'); }, orderDigest: digest, wordsDigest: digest, runId: identitySchema, taskId: identitySchema,
-    commandId: identitySchema, attemptId: identitySchema, personId: identitySchema, requestDigest: digest, outputDigest: digest, targetKey: digest, expiresAt: counterSchema }),
+    commandId: identitySchema, attemptId: identitySchema, personId: identitySchema, requestDigest: digest, outputDigest: digest, targetKey: digest, sensitive: z.strictObject({ batch: digest, reason: digest }).optional(), expiresAt: counterSchema }),
   z.strictObject({ kind: z.literal('delivery-sentence-used'), orderDigest: digest, commandId: identitySchema, revision: counterSchema, candidateDigest: digest, evidenceReceipt: digest }),
-  z.strictObject({ get kind() { return z.literal('target-batch-decision'); }, batchDigest: digest, get operation() { return z.enum(['publish', 'adopt', 'rollback']); }, get answer() { return z.enum(['allow', 'decline']); }, get peerPid() { return counterSchema.positive(); }, witnessDigest: digest,
+  z.strictObject({ get kind() { return z.literal('target-batch-decision'); }, batchDigest: digest, get operation() { return z.enum(['publish', 'adopt', 'rollback', 'deliver']); }, get answer() { return z.enum(['allow', 'decline']); }, get peerPid() { return counterSchema.positive(); }, witnessDigest: digest,
     declinedParts: z.array(z.strictObject({ commandId: identitySchema, targetKey: digest, outputDigest: digest })).min(1).optional() }),
   z.strictObject({ get kind() { return z.literal('target-queue'); }, commandId: identitySchema, targetKey: digest, get ordinal() { return counterSchema.positive(); },
     revision: counterSchema, state: identitySchema, payloadDigest: digest, recordDigest: digest, get reason() { return z.string().regex(/^[A-Z][A-Z0-9_]{2,63}$/).optional(); } }),

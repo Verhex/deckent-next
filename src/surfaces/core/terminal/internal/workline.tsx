@@ -1,20 +1,18 @@
-import { TimingWindowFrame } from '#surfaces/core/terminal-kit-ink/index.js';
-import { runWithTiming, currentTiming, type TimingTrace } from '#platform/index.js';
 import { useOnboardingHandoff, type OnboardingFocus, type OnboardingHandoff } from '#surfaces/core/terminal-onboarding/index.js';
 import { useInstructionContext, type ProjectInstructionLabels } from '#surfaces/core/project-instructions/index.js';
 import type { ProjectInstructionPort } from '#engine/index.js';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, createElement, type ComponentProps } from 'react';
-import { renderToString, Box, Static, Text, useApp, useStdout } from 'ink';
+import { renderToString, Box, Static, Text, useApp, useInput, useStdout } from 'ink';
 import { cardCopy, CLIPBOARD_LIMITS, runCopyCommand, runTerminalHost, type TerminalHostContext, type TerminalShell, type TerminalThemeRequest, useAttentionNotice, useDraftHandoffs, type ClipboardResult, type CopyLabels, type DraftHandoffLabels, type ExternalEditorPort, type TerminalHandover } from '#surfaces/core/terminal-host/index.js';
 import { useWorklinePanel, type LocalExecution, LedgerEntryRow, liveRunEntry, dispatchWorkCommand, openingWorkText, systemSummaryEntry, useRunCompletion, type LedgerEntryLabels, immediateSlashAction, type WatchState, type MonitorWindowLoader, type WorklineActionLabels, useWorkSurface,
   ActiveWorkStrip, ActiveWorkSummary, activeWorkItems, activeWorkModelNote, activeWorkRows, useActiveWorkClock, type ActiveDo, type ActiveWorkItem, isToolStep, rowSpaceBefore } from '#surfaces/core/terminal-work/index.js';
-import { parseSlashLine, keepsTypedArgument, type LocalSlashCommand, WORKLINE_SLASH_COMMANDS, isInspectSlashCommand, addSessionUsage, bindInspectPorts, EMPTY_SESSION_USAGE, type InspectSlashPorts, type SessionUsageView, surfaceFollowLine, type TerminalLocalContext, type WorklineInkPalette, type WorklineStreamTurn, nearestSlashCommand, secretGrantTurn, offerMcpGrants, treeChangeLine, openingGate, type SecretGrantCardPort, type SecretGrantQuestion, WorklinePaletteProvider, useWorklinePalette, useWorklineWatch, useSurfacePushFeed } from '#surfaces/core/terminal-kit-ink/index.js';
+import { TimingWindowFrame, parseSlashLine, keepsTypedArgument, type LocalSlashCommand, WORKLINE_SLASH_COMMANDS, isInspectSlashCommand, addSessionUsage, bindInspectPorts, EMPTY_SESSION_USAGE, type InspectSlashPorts, type SessionUsageView, surfaceFollowLine, type TerminalLocalContext, type WorklineInkPalette, type WorklineStreamTurn, nearestSlashCommand, secretGrantTurn, offerMcpGrants, treeChangeLine, openingGate, type SecretGrantCardPort, type SecretGrantQuestion, WorklinePaletteProvider, useWorklinePalette, useWorklineWatch, useSurfacePushFeed } from '#surfaces/core/terminal-kit-ink/index.js';
 import { wireAgentHistory } from '#surfaces/core/terminal-kit/index.js';
 import { StatusStrip } from './status-strip.js';
 import { useLiveWindows } from './workline-live.js';
 import { openAssistantStream, renderAssistantStream, renderCompleteReply, type AssistantStreamStep, AssistantLive, type AssistantRenderLabels, type ToolGroupView, useTerminalSize } from '#surfaces/core/terminal-render-ink/index.js';
 import { humanRecordText, projectHumanPickerText, HumanTextContext, RenderGlyphsContext, useRenderGlyphs } from '#surfaces/core/terminal-render-ink/index.js';
-import { optionalField, ErrorRegistry, isUnconfirmedAdmission, admissionRecovery, redactForRecord, type KnownSecretSnapshot } from '#platform/index.js';
+import { shortId, t, runWithTiming, currentTiming, type TimingTrace, optionalField, ErrorRegistry, isUnconfirmedAdmission, admissionRecovery, redactForRecord, type KnownSecretSnapshot } from '#platform/index.js';
 import { FIRST_RUN_TOOL_NAMES, isRunIntentResult, workerKind, type RunPlanningResult } from '#engine/index.js';
 import { deliveryOrder, interruptedCalls, type BrainPlanProgress } from '#domain/index.js';
 import { assistantLedgerEntries, streamStepEntries, workerReportToLedgerEntries, WORK_LEDGER_SCHEMA_VERSION, type WorkLedgerEntry, type WorklineApproval, ledgerEntriesForWorkers, capacityHolderLines, loadRunViewsForWatch, loadDeliveryRunViews, type WorklineLedgerPorts, fillTemplate, agentHistory, appendLedger, boundAgentHistory, compactLedger, EMPTY_LEDGER, LEDGER_TAIL_LIMIT, plainChatHistory, remarkAttachments, type AgentChatMessage, type ChatTurnMessage, type LedgerBuffer, type LedgerRow, notice } from '#surfaces/core/terminal-ledger/index.js';
@@ -39,8 +37,7 @@ import { BANNER_KEY, splitRendered, useTranscriptBlocks } from './workline-trans
 import { useWorklineSettings, type WorklinePanels } from './workline-settings.js';
 import type { ModelPanelChoice, ModelPanelReference } from '#surfaces/core/terminal-panels/index.js';
 import { openTaskAction, type TaskWindowAction } from '#surfaces/core/terminal-work/index.js';
-import { awaitingDeliveryTargets, foldDeliveries, useDeliveryWindows, type DeliveryTarget, type DeliveryWindowLabels, type TerminalDeliveryPort } from '#surfaces/core/terminal-delivery/index.js';
-import { shortId, t } from '#platform/index.js';
+import { useOrderCard, type OrderCardReady, pickWaiting, awaitingDeliveryTargets, foldDeliveries, useDeliveryWindows, type DeliveryTarget, type DeliveryWindowLabels, type TerminalDeliveryPort } from '#surfaces/core/terminal-delivery/index.js';
 import { referenceId, showNewer, type ProviderWindowPort } from '#surfaces/core/terminal-provider/index.js';
 import { followUpHolds, offerSessionDefault, runPersonSteps, type StepFollowUp, type StepRequest } from '#surfaces/core/terminal-person-steps/index.js';
 import { QueuedLines, useTurnSteer, type QueueLabels, type QueueReason } from './workline-queue.js';
@@ -222,6 +219,8 @@ export interface WorklineProps {
   /** ADAYLAR 16b (QW): whether the configured model takes tools (`describeTerminalChat` `tools`); `none` is said once as a system line. */
   readonly modelTools?: 'available' | 'none' | 'unknown' | 'unverified';
 }
+// Listen before the composer checks its synchronous focus guard.
+function AnswerRepeat({ observe }: Pick<ReturnType<typeof useOrderCard>, 'observe'>) { useInput(observe); return null; }
 /** The stack routes input by the window's opening cause; Ctrl+O transfers the one input owner. */
 function StackComposer({ elsewhere, menuMaxRows, ...props }: ComponentProps<typeof Composer> & { readonly elsewhere?: () => boolean }) {
   const owner = useFocusOwner();
@@ -317,7 +316,7 @@ export function WorklineApp(props: WorklineProps) {
   const completion = useRunCompletion({ limit: props.maxTrackedRuns, labels: labels.work?.jobs, ledger, pollMs, refused: completionRefused, push, errorText, onSettled: onRunSettled, denied: deniedFor, deliveryCards: Boolean(props.delivery?.port && labels.delivery), ...(ledger?.permitGiven ? { permitGiven: ledger.permitGiven } : {}) });
   // A permitted part can be ready before its Run ends. On reopen it belongs in the count, without a new offer or preview.
   const deliveryRuns = useMemo(() => completion.tracked.filter(item => !item.restored || item.run.state.kind === 'terminal').map(item => item.run), [completion.tracked]);
-  const drafting = useRef(Boolean(props.initialDraft?.text)), freeForCard = useRef<() => boolean>(() => false);
+  const drafting = useRef(Boolean(props.initialDraft?.text)), freeForCard = useRef<OrderCardReady>(() => false);
   const deliveries = useDeliveryWindows({ port: props.delivery?.port, labels: labels.delivery, runs: deliveryRuns, ledger, freeForCard: () => freeForCard.current(), summary: (text, level) => push([systemSummaryEntry(text, level)]),
     errorText, position: labels.work?.window.position ?? '{from}-{to}/{total}', known: props.knownSecrets, confirmTimeoutMs: props.delivery?.confirmTimeoutMs ?? 0, followMs: ledger?.workerHeartbeatMs ?? pollMs, redo: text => setDraft(last => ({ seq: (last?.seq ?? 0) + 1, entry: { text, pastes: [] } })) });
   // Restoring the strip does not add another session's work to a model prompt.
@@ -496,19 +495,15 @@ export function WorklineApp(props: WorklineProps) {
   const cardWindows = labels.windows && ledger ? { version: 1 as const,
     ...(labels.work && ledger.listApprovalPage && ledger.decideApproval ? { approvals: true as const } : {}),
     ...(deliveries.available && ledger.listRunIds ? { deliveries: true as const } : {}) } : undefined;
+  const orderCard = useOrderCard({ read: props.delivery?.port.sensitiveDelivery, scopeId: ledger?.scopeId, locale: labels.delivery?.locale, slot,
+    session: sessionId, ready: view => freeForCard.current(view), say: text => push([systemSummaryEntry(text)]), known: props.knownSecrets,
+    timeoutMs: props.delivery?.confirmTimeoutMs ?? 0, position: labels.work?.window.position ?? '{from}-{to}/{total}' });
   const pickDelivery = async (execution: LocalExecution, shown: readonly DeliveryTarget[], older: readonly DeliveryTarget[]) => {
     const words = labels.delivery!;
     const pick = async (targets: readonly DeliveryTarget[], more: number) => panel.pick(execution, { kind: 'job-picker', title: words.pickerTitle, rows: [...targets.map(target =>
       [span(projectHumanPickerText(target.title, props.knownSecrets).label, { bold: target.setAside === undefined }), span(` · ${shortId(target.runId)} · ${target.taskId}`, { role: 'muted' })]),
     ...(more ? [[span(fillTemplate(words.older, { count: more }), { role: 'muted' })]] : [])] }, Array.from({ length: targets.length + (more ? 1 : 0) }, (_, index) => String(index)));
-    let picked: DeliveryTarget | undefined = shown.length === 1 && !older.length ? shown[0] : undefined;
-    while (!picked && !execution.signal.aborted) {
-      const choice = await pick(shown, older.length);
-      if (choice === null) return undefined;
-      picked = shown[Number(choice)];
-      if (!picked) { const from = await pick(older, 0); if (from !== null) picked = older[Number(from)]; } // Esc there goes back to the first list
-    }
-    return picked;
+    return pickWaiting(shown, older, execution.signal, pick);
   };
   const stepPorts = (session: string): Parameters<typeof runPersonSteps>[2] => ({ locale: stepLocale, hints: labels.windows?.hints ?? '', labels: props.panels?.labels, model: settings.model, provider: settings.provider as ProviderWindowPort | undefined, push,
     ask: windows.ask, confirm: (question, signal) => askGrantWindow(slot, labels.work?.window.position ?? '{from}-{to}/{total}', question, signal),
@@ -670,8 +665,10 @@ export function WorklineApp(props: WorklineProps) {
         const unasked = (untrusted.current.get(conversation) ?? []).filter(name => !trustAsked.has(name)); untrusted.current.set(conversation, answered ? [] : unasked);
         if (answered) for (const name of unasked) { push([systemSummaryEntry(t('terminal.step.trustNotAsked', { server: name }, stepLocale), 'warning')]);
           noteFact(conversation, `The trust question for ${name} did not open in this chat; its tools are not usable until the person trusts it in /mcp`); }
-        if (answered && (requested.length || follow?.using)) setTurnRunning(false); // the answer is over: its windows take the keyboard, as a command's do
+        const readOrder = execution.input.inputId.startsWith('delivery-order-') && cardWindows?.deliveries && finish === 'stop' && !signal.aborted && !requested.length;
+        if (answered && (requested.length || follow?.using || readOrder)) setTurnRunning(false); // the answer is over: its windows take the keyboard, as a command's do
         if (answered && follow?.using && !requested.length && !signal.aborted) await offerDefault.current(follow.using, execution, conversation);
+        if (readOrder) await orderCard.open(signal);
         const withCard = requested.some(item => 'targets' in item.step);
         const mayOpen = withCard ? finish === 'stop' && !!answer.trim() && !resume && !signal.aborted && requested.length === 1 : answered;
         if (withCard && !mayOpen && !signal.aborted) push([systemSummaryEntry(requested.length > 1 ? t('terminal.step.cardMultiple', {}, stepLocale) : t('terminal.step.cardIncomplete', {}, stepLocale))]);
@@ -763,6 +760,7 @@ export function WorklineApp(props: WorklineProps) {
       push([systemSummaryEntry(line)]); await runTurn('', [], execution, { follow: { ...next, facts: [...next.facts, ...(running ? [running] : [])] } }); return true; }
     const chatIntent = onboarding.intent(execution.input.inputId)?.destination === 'chat', slash = chatIntent ? null : parseSlashLine(line);
     if (chatIntent) onboarding.settled(execution.input.inputId);
+    if (!slash && orderCard.details(line)) { push([chat('user', line)]); await orderCard.open(execution.signal, true); return true; }
     if (!slash) { await runTurn(line, mentioned, execution); return true; }
     deliveries.closeResult(); // F-W4: a typed slash command is never hidden behind a delivery's read-only result pane
     // SLASH-WINDOWS (owner 2026-10-08): with window words the rich terminal takes no typed arguments; a bare command opens its window or picker.
@@ -1104,6 +1102,7 @@ export function WorklineApp(props: WorklineProps) {
   // Journey queued-messages: a line sent while another runs waits in the FIFO and is listed above the composer (`QueuedLines`), not in the conversation.
   const waiting = useRef(new Map<string, string>());
   const submit = (typed: string, mentions: readonly string[] = [], entry?: ComposerHistoryEntry, keyed = false) => {
+    if (!mentions.length && orderCard.showDetails(typed)) { push([chat('user', typed)]); return; }
     const before = panel.controller.snapshot(), text = bareSlash(typed), inputId = `${keyed && !before.active && !before.queued.length && !mentions.length && deliveryOrder(typed) ? 'delivery-order' : 'input'}-${++inputSequence.current}`;
     if (text !== typed) typedArgumentInputs.current.add(inputId);
     if (panel.controller.send({ kind: 'submit', context: before.context, inputId, text, mentions }) && before.active) {
@@ -1125,10 +1124,10 @@ export function WorklineApp(props: WorklineProps) {
 
   // A5 #15: the project-instruction card holds the keys, so it covers the live window too (no window drawn over the card that Esc would close).
   const othersOpen = planning || work.modalOpen || work.pickerOpen || resumePicker !== null || settings.openKind !== null || slot.open || instructions.open;
-  freeForCard.current = () => {
+  freeForCard.current = order => {
     const now = panel.controller.snapshot();
     return !drafting.current && !stripFocus.current && !searchFocus.current && !now.approval && !now.picker && !now.queued.length
-      && !planning && !resumePicker && !settings.openKind && !slot.open && !instructions.open && !deliveries.visible && !liveWin.isOpen();
+      && !planning && !resumePicker && !settings.openKind && !slot.open && !instructions.open && !liveWin.isOpen() && (order ? deliveries.orderReady(order) : !deliveries.visible);
   };
   const deliveryShown = !othersOpen && deliveries.visible && !(deliveries.deferred && liveWin.isOpen());
   // TERMINAL-SABIT slice 2: the strip is a view over this session's /do and completion records; its clock ticks at the inspection cadence.
@@ -1184,13 +1183,14 @@ export function WorklineApp(props: WorklineProps) {
   const queueNode = <BesideWindows><QueuedLines queued={state.queued.flatMap(item => { const text = waiting.current.get(item.inputId); return text === undefined ? [] : [humanRecordText(text, props.knownSecrets)]; })}
     steered={turnSteer.steered.map(text => humanRecordText(text, props.knownSecrets))} reason={reason === 'turn' ? labels.queued : words[reason]} labels={words} /></BesideWindows>;
   const fullAccessNode = fullAccessLine ? <Text {...palette.warning} wrap="truncate-end">{`${glyphs.mode['full-access']} ${fullAccessLine}`}</Text> : null;
-  const composerNode = <StackComposer elsewhere={() => stripFocus.current || searchFocus.current} active={!stripFocused && !searchOpen} prompt={labels.prompt} labels={{ ...labels.composer,
+  const composerNode = <><AnswerRepeat observe={orderCard.observe} /><StackComposer elsewhere={() => orderCard.repeating() || stripFocus.current || searchFocus.current} active={!stripFocused && !searchOpen} prompt={labels.prompt} labels={{ ...labels.composer,
     slash: Object.fromEntries(Object.entries(labels.composer.slash).map(([key, text]) => [key, projectHumanPickerText(text, props.knownSecrets).label])) }}
-    onDraft={entry => { drafting.current = !!entry.text || entry.pastes.length > 0; }} busy={busy} historyText={bareSlash} remember={remember} restore={draft} armedAt={props.armedAt ?? null} maxRows={pinned ? Math.max(1, Math.floor(size.rows / 3)) : undefined}
+    onDraft={entry => { drafting.current = !!entry.text || entry.pastes.length > 0;
+      orderCard.draft(entry.text, () => setDraft(last => ({ seq: (last?.seq ?? 0) + 1, entry: { text: '', pastes: [] } }))); }} busy={busy} historyText={bareSlash} remember={remember} restore={draft} armedAt={props.armedAt ?? null} maxRows={pinned ? Math.max(1, Math.floor(size.rows / 3)) : undefined}
     menuMaxRows={fullscreenMode && pinned && state.queued.length + turnSteer.steered.length === 0 ? composerListRows(size.rows) : undefined}
     onSubmit={(text, mentioned, entry, keyed) => void submit(text, mentioned, entry, keyed)} steer={turnSteer.steerable} onSteer={turnSteer.add} onWithdraw={withdraw} {...(handoffs.edit ? { onEditor: handoffs.edit } : {})} onCancel={cancel} onExit={() => { panel.close(); exit(); }}
     {...(props.inputHistory ? { history: props.inputHistory } : {})} {...(props.mentions ? { mentions: props.mentions } : {})}
-    {...(props.mentionDelayMs === undefined ? {} : { mentionDelayMs: props.mentionDelayMs })} />;
+    {...(props.mentionDelayMs === undefined ? {} : { mentionDelayMs: props.mentionDelayMs })} /></>;
   const copyFailure = copyRefused?.reason === 'too-large' ? labels.viewport?.copyTooLarge : labels.viewport?.copyUnavailable;
   const hintNode = copyRefused && copyFailure ? <Text {...palette.error} wrap="truncate-end">{fillTemplate(copyFailure, { bytes: copyRefused.bytes, max: CLIPBOARD_LIMITS.maxBytes })}</Text>
     : copied !== null ? <CopiedNotice count={copied} label={labels.viewport?.copied} /> : <WindowFocusHint composer={labels.focus?.composer} window={labels.focus?.window} fallback={labels.hint} />;
@@ -1217,7 +1217,7 @@ export function WorklineApp(props: WorklineProps) {
     </WindowOpeningContext.Provider>
     {/* A covering window takes the screen and keyboard without discarding the live window's selection. */}
     {liveWin.renderWindow(othersOpen || deliveryShown)}
-    {/* A prepared ticket that came back while the person was busy also waits behind the live window. */}
+    {orderCard.progress ? <Text wrap="truncate-end">{orderCard.progress}</Text> : null}
     {deliveries.progress ? <Text wrap="truncate-end">{deliveries.progress}</Text> : null}
     {deliveryShown ? deliveries.element : null}
     <QueuedListOpeningContext.Provider key={state.picker?.pickerHandle} value={queuedListOpening.current}>

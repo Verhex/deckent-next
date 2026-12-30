@@ -3,7 +3,7 @@ import type { TargetQueueRecord } from '#domain/index.js';
 import { SqliteTargetQueue, captureLocalInteractiveTerminal, localPrincipalChannel, withLocalPrincipalChannel, readLocalOsIdentity, type LocalPeerIdentity, SqliteAuditStore, openSqliteLedgerReadOnly } from '#adapters/index.js';
 import { readConfiguredDeliveryRuns, acceptConfiguredSentencePatch } from '#composition/core/runs/index.js';
 import { previewConfiguredWorkspacePatch } from '#composition/core/workspace-patch/index.js';
-import { awaitingDeliveryTask, type SentencePart, createTargetQueueService, selectQueueActor, recordTargetBatchDecision, type BatchPeer, type TargetBatch } from '#engine/index.js';
+import { workspacePatchChangeFacts, awaitingDeliveryTask, type SentencePart, createTargetQueueService, selectQueueActor, recordTargetBatchDecision, type BatchPeer, type DecisionBatch } from '#engine/index.js';
 import { loadComposedConfig } from '#composition/core/root/index.js';
 import { pendingTickets, queueDeliveredUnderPermit, queuePermitEnded, queueWaiting, queueWorkPermit } from './queue-permit.js';
 import { queueEffects, queuePreparation, queueReattempt, queueRunDelivery } from './queue-prepare.js';
@@ -44,8 +44,13 @@ export async function createTargetQueueHost(root: string, instanceId: string, op
           const identity = run.bindings.find(row => row.identity.taskId === task.id && row.identity.attemptId === brief.attemptId)?.identity;
           if (!identity || parts.length >= c.bounds.capacity) continue;
           const patch = await previewConfiguredWorkspacePatch(root, identity, options, c.runControlBinding()).catch(() => null);
-          if (patch && patch.scope.status === 'in-scope')
-            parts.push({ identity, previous: !!previous, sensitive: !!patch.scope.instructionSurface?.length, revision: run.revision, unknown, outputDigest: patch.receipt.digest, paths: patch.patch.changes.map(row => row.path) });
+          if (patch && patch.scope.status === 'in-scope') {
+            const claim = brief.report?.status === 'reported' ? brief.report.report : null;
+            const { added, removed, paths } = workspacePatchChangeFacts(patch.patch, patch.scope);
+            parts.push({ identity, details: { title: task.taskBrief?.title ?? task.taskBrief?.task?.split('\n')[0] ?? task.id,
+                report: claim ? [claim.summary, ...claim.openIssues].join(' · ') : null, added, removed },
+              previous: !!previous, sensitive: !!patch.scope.instructionSurface?.length, revision: run.revision, unknown, outputDigest: patch.receipt.digest, paths });
+          }
         }
       }
       return parts;
@@ -53,10 +58,10 @@ export async function createTargetQueueHost(root: string, instanceId: string, op
     effects: queueEffects, permit: async c => queueWorkPermit(root, c, options), waiting: (scopeId, peer) => queueWaiting(root, scopeId, options, peer), permitted: queueDeliveredUnderPermit, permitEnded: (c, record) => queuePermitEnded(root, c, options, record), preparation: c => queuePreparation(root, c, options), captureProcess: captureLocalInteractiveTerminal,
     reattempt: (c, record, act) => queueReattempt(root, c, options, record, act),
     isMcp: () => localPrincipalChannel() === 'mcp',
-    async record(peer: BatchPeer, digest: string, operation: TargetBatch['operation'], answer: 'allow' | 'decline', batch: TargetBatch) {
+    async record(peer: BatchPeer, digest: string, operation: DecisionBatch['operation'], answer: 'allow' | 'decline', batch: DecisionBatch) {
       await withQueueContext(root, peer.scopeId, options, undefined, false, async c => {
         recordTargetBatchDecision(peer, digest, operation, answer, await captureLocalInteractiveTerminal(peer.peerPid, Number(peer.principal.subject)), new SqliteAuditStore(c.db), c.integrity, c.document.revision, Date.now(),
-          answer === 'decline' ? batch.items.map(item => c.queue.load(item.scopeId, item.commandId)!) : []);
+          answer === 'decline' && batch.operation !== 'deliver' ? batch.items.map(item => c.queue.load(item.scopeId, item.commandId)!) : [], batch.operation === 'deliver' ? batch : undefined);
       });
     },
   });

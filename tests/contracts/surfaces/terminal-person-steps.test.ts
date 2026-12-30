@@ -1,4 +1,5 @@
-import { awaiting } from '../support/delivery-window-runs.js';
+import { pendingBrainFixture } from '../support/brain-proposal.js';
+import { awaiting, run, RUNNING } from '../support/delivery-window-runs.js';
 import { recordingPort } from '../support/recording-delivery-port.js';
 import type { WorklineLedgerPorts } from '#surfaces/core/terminal-ledger/index.js';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -257,3 +258,227 @@ it('sends a direct delivery order only for the freshly typed turn', async () => 
   await until(() => observed.length === 2, 'pasted order');
   expect(observed).toEqual([true, false]);
 });
+
+it('shows one guarded delivery card, reads the same details by key and chat, and only answers a fresh yes', async () => {
+  const answer = vi.fn(async () => ({ delivered: ['job'], stopped: ['other'], queued: [], unknown: [], changed: false }));
+  const port = recordingPort().port;
+  port.sensitiveDelivery = vi.fn(async () => ({ answer, view: { digest: 'a'.repeat(64), expiresAt: Date.now() + 60_000, target: 'refs/heads/test',
+    items: [{ runId: 'job', taskId: 'one', title: 'Release', reasons: ['packages'], paths: ['package.json'], added: 3, removed: 2, report: 'Version updated', verification: 'pending' as const }] } }));
+  let turns = 0;
+  const view = mountWorkline({ labels: { ...WORKLINE_TEST_LABELS, windows: SLASH_WINDOW_TEST_LABELS, work: workSurfaceLabels('en'), delivery: deliveryWindowLabels('en') },
+    decisionArmMs: 300, delivery: { port, confirmTimeoutMs: 60_000 },
+    ledger: { scopeId: 's', listRunIds: async () => [], listWorkers: async () => ({ schemaVersion: 1, scopeId: 's', sources: [] }) } as unknown as WorklineLedgerPorts,
+    async *streamTurn() { turns++; yield { kind: 'text', text: 'ANSWER' }; yield { kind: 'done', finish: 'stop' }; } }, 145, { rows: 42 });
+  open.push(view);
+  const type = async (text: string) => { await settle(80); for (const key of text) { view.stdin.write(key); await settle(12); } view.stdin.write('\r'); };
+  const see = async (text: string) => { await until(() => view.stdout.frame.includes(text), text); await settle(560); };
+  await type('işleri teslim al');
+  await until(() => view.stdout.frame.includes('Sensitive changes'), 'one automatic card');
+  for (let repeat = 0; repeat < 12; repeat++) { view.stdin.write('y'); await settle(35); }
+  await settle(800); expect(answer).not.toHaveBeenCalled();
+  view.stdin.write('\x1b[B'); await settle(400);
+  expect(view.stdout.frame).toContain('Release');
+  view.stdin.write('d'); await see('package.json');
+  expect(view.stdout.frame).toContain('+3'); expect(view.stdout.frame).toContain('Version updated');
+  view.stdin.write('y'); await settle(80); expect(answer).not.toHaveBeenCalled();
+  view.stdin.write('\x1b'); await see('Sensitive changes');
+  view.stdin.write('\x1b'); await settle(130);
+  await type('detaylandır'); await see('package.json');
+  expect(turns).toBe(1);
+  view.stdin.write('d'); await see('Sensitive changes');
+  view.stdin.write('\x1b[200~y\x1b[201~'); await settle(120);
+  view.stdin.write('yy'); await settle(700); expect(answer).not.toHaveBeenCalled();
+  view.stdin.write('\x1b[B'); await settle(560); view.stdin.write('y');
+  await until(() => answer.mock.calls.length === 1, 'single fresh answer');
+  expect(answer).toHaveBeenCalledWith('yes');
+  expect(port.sensitiveDelivery).toHaveBeenCalledOnce();
+  await until(() => view.stdout.text.includes('Delivered job.') && view.stdout.text.includes('other'), 'mixed result');
+});
+
+it('replaces the passive preview with one order card and requires the last page before a fresh yes', async () => {
+  const { port } = recordingPort(), pending = pendingBrainFixture(), answer = vi.fn(async () => ({ delivered: ['r'], stopped: [], queued: [], unknown: [], changed: false }));
+  port.sensitiveDelivery = async () => ({ answer, view: { expiresAt: Date.now() + 60_000, digest: 'b'.repeat(64), target: 'test',
+    items: Array.from({ length: 36 }, (_, i) => ({ runId: i ? 'job-' + i : 'r', taskId: 'task', title: 'Patch-' + i, paths: ['package.json'],
+      reasons: ['packages'], added: 1, removed: 0, report: null, verification: 'pending' as const })) } });
+  let current = run(RUNNING, 'active');
+  const work = workSurfaceLabels('en'), windowTitle = 'Delivery · ORDER-TASK';
+  const view = mountWorkline({ labels: { ...WORKLINE_TEST_LABELS, windows: SLASH_WINDOW_TEST_LABELS, work, delivery: deliveryWindowLabels('en'),
+    focus: { composer: 'INPUT-FOCUS', window: 'WINDOW-FOCUS', decide: 'DECIDE-HINT' } },
+    ledger: { scopeId: 's', workerHeartbeatMs: 60_000, listRunIds: async () => ['r'], inspectRun: async () => current,
+      listWorkers: async () => ({ schemaVersion: 1, scopeId: 's', sources: [] }), listApprovalPage: async () => ({ items: [], nextAfter: null }) } as unknown as WorklineLedgerPorts,
+    pollMs: 25, maxTrackedRuns: 4, delivery: { port, confirmTimeoutMs: 60_000 },
+    async *streamTurn() { yield { kind: 'text', text: 'ANSWER' }; yield { kind: 'done', finish: 'stop' }; },
+    doPlan: { planning: 'PLANNING', cancelHint: 'CANCEL', requestHint: 'REQUEST', lines: () => ['WORK-STARTED', 'PLAN-RESULT'],
+      plan: async () => ({ ...pending, run: current, proposal: { ...pending.proposal, status: 'accepted', approval: null } }) },
+  }, 160, { rows: 36 });
+  open.push(view);
+  const press = async (keys: string, ms = 70) => { view.stdin.write(keys); await settle(ms); };
+  await settle(80); await press('/do process order\r');
+  for (const label of ['PLAN-RESULT', work.live!.tasksTitle]) {
+    await until(() => view.stdout.frame.includes(label), label); await press('\u000f'); await press('\x1b');
+  }
+  await until(() => view.stdout.frame.includes(work.jobs!.runStates['running']), 'running');
+  current = awaiting();
+  await until(() => view.stdout.frame.includes(windowTitle) && view.stdout.frame.includes('DECIDE-HINT'), 'passive preview');
+  for (const letter of 'işleri teslim al') await press(letter, 12);
+  await press('\r'); await until(() => view.stdout.frame.includes('Sensitive changes'), 'one order card');
+  expect(view.stdout.frame).not.toContain('Patch-35');
+  await settle(100); await press('y', 200);
+  for (let page = 0; page < 10 && !view.stdout.frame.includes('Patch-35'); page++) await press('y', 200);
+  expect(view.stdout.frame).toContain('Patch-35');
+  expect(answer).not.toHaveBeenCalled();
+  await press('y', 200);
+  expect(answer).toHaveBeenCalledOnce();
+  expect(view.stdout.frame).not.toContain(windowTitle);
+});
+
+function batchTerminal(locale: 'tr' | 'en' = 'tr', timeout = 60_000) {
+  const { port } = recordingPort(), sent: string[] = [];
+  const result = { delivered: ['job'], stopped: [], queued: [], unknown: [], changed: false };
+  const answer = vi.fn(async () => result);
+  let reads = 0;
+  const read = vi.fn(async () => ({ answer, view: { digest: (++reads).toString().repeat(64), expiresAt: Date.now() + timeout, target: 'test',
+    items: [{ runId: 'job', taskId: 'one', title: 'Patch-' + reads, reasons: ['packages'], paths: ['package.json'], added: 1, removed: 0, report: null, verification: 'pending' as const }] } }));
+  port.sensitiveDelivery = read;
+  const view = mountWorkline({ labels: { ...WORKLINE_TEST_LABELS, windows: SLASH_WINDOW_TEST_LABELS, work: workSurfaceLabels(locale), delivery: deliveryWindowLabels(locale) },
+    decisionArmMs: 300, delivery: { port, confirmTimeoutMs: timeout },
+    ledger: { scopeId: 's', listRunIds: async () => [], listWorkers: async () => ({ schemaVersion: 1, scopeId: 's', sources: [] }) } as unknown as WorklineLedgerPorts,
+    async *streamTurn(messages) { sent.push(String(messages.at(-1)?.content)); yield { kind: 'text', text: 'ANSWER' }; yield { kind: 'done', finish: 'stop' }; } }, 150, { rows: 42 });
+  open.push(view);
+  const press = async (key: string, ms = 80) => { view.stdin.write(key); await settle(ms); };
+  const type = async (line = 'işleri teslim al') => { await settle(80); for (const key of line) await press(key, 12); await press('\r'); };
+  const start = async () => { await type(); await until(() => view.stdout.frame.includes('Patch-1'), 'first card'); await settle(520); };
+  return { ...view, sent, start, press, type, answer, read, result };
+}
+
+it('distinguishes permanent refusal from leaving a batch unanswered', async () => {
+  const card = batchTerminal(); await card.start();
+  expect(card.stdout.frame).toContain('n hiçbiri (kalıcı)');
+  expect(card.stdout.frame).toContain('Esc yanıtsız');
+});
+
+for (const locale of ['tr', 'en'] as const) {
+  it('reports an unread card without claiming an uncertain delivery in ' + locale, async () => {
+    const card = batchTerminal(locale);
+    card.read.mockRejectedValueOnce({ code: 'LOCAL_RUNTIME_UNAVAILABLE' });
+    await card.type(); await until(() => card.read.mock.calls.length > 0, 'read'); await settle(100);
+    expect(card.stdout.text).toContain(locale === 'tr' ? 'Yanıt gönderilmedi' : 'No answer was sent');
+    expect(card.stdout.text).not.toMatch(/belirsiz|uncertain/u);
+    expect(card.answer).not.toHaveBeenCalled();
+  });
+
+  it('reopens a rejected yes and distinguishes a lost reply in ' + locale, async () => {
+    const card = batchTerminal(locale);
+    card.answer.mockRejectedValueOnce({ code: 'QUEUE_CONFIRMATION_REQUIRED' }).mockRejectedValueOnce({ code: 'LOCAL_RUNTIME_TRANSPORT' });
+    await card.start(); await card.press('y', 800);
+    expect(card.stdout.text).toContain(locale === 'tr' ? 'Bu Evet sayılmadı' : 'This yes does not count');
+    expect(card.stdout.text).not.toMatch(/belirsiz|uncertain/u);
+    expect(card.stdout.frame).toContain('Patch-2');
+    expect(card.answer).toHaveBeenCalledOnce();
+    await card.press('\x1b[B'); await card.press('y', 300);
+    expect(card.stdout.text).toContain(locale === 'tr' ? 'sonuç belirsiz' : 'result is uncertain');
+    expect(card.read).toHaveBeenCalledTimes(2);
+  });
+}
+
+it('keeps held input out of the draft and asks afresh for the changed part', async () => {
+  const card = batchTerminal();
+  card.answer.mockImplementationOnce(async () => { await settle(310); return { ...card.result, stopped: ['job', 'other'], delivered: [], changed: true }; });
+  await card.start();
+  for (let i = 0; i < 18; i++) await card.press('y', 45);
+  expect(card.stdout.frame).not.toContain('Patch-2');
+  await settle(850);
+  expect.soft(card.stdout.text).not.toMatch(/job(?:, other)? için teslim durdu/u);
+  expect.soft(card.stdout.text).toContain('yeni kart');
+  expect.soft(card.stdout.text).not.toContain('yyy');
+  expect(card.stdout.frame).toContain('Patch-2');
+  expect(card.stdout.text).toContain('other için teslim durdu');
+  expect(card.answer).toHaveBeenCalledOnce();
+  await card.press('y', 400);
+  expect(card.answer).toHaveBeenCalledTimes(2);
+});
+
+it('opens details on the first chat request while the question is still open', async () => {
+  const card = batchTerminal(); await card.start(); await card.press('\u000f'); await card.type('detaylandır');
+  await settle(450); expect(card.stdout.frame).toContain('package.json');
+  expect(card.sent).toHaveLength(1); expect(card.read).toHaveBeenCalledOnce(); expect(card.answer).not.toHaveBeenCalled();
+  await card.press('\x1b'); expect(card.stdout.frame).not.toContain('package.json');
+});
+
+it('sends the first details message after an unanswered card expires to chat', async () => {
+  const card = batchTerminal('tr', 1100); await card.start(); await card.press('\x1b');
+  await until(() => card.stdout.text.includes('Yanıt verilmedi'), 'left unanswered'); await settle(650);
+  await card.type('details'); await settle(150);
+  expect(card.sent).toEqual(['işleri teslim al', 'details']); expect(card.answer).not.toHaveBeenCalled();
+});
+
+const uncertain = { tr: 'Bu işler için sonuç belirsiz. /deliver ile kontrol edin.', en: 'The delivery result is uncertain. Check /deliver.' };
+
+it('queues every letter during a five-second answer, excluding only the held yes', async () => {
+  const card = batchTerminal();
+  card.answer.mockImplementationOnce(async () => { await settle(5000); return card.result; });
+  await card.start(); await card.press('y', 500);
+  for (let i = 0; i < 5; i++) await card.press('y', 40);
+  await card.type('merhaba');
+  expect(card.stdout.frame).toContain('Yanıt kontrol ediliyor');
+  expect(card.stdout.frame).toContain('QUEUED');
+  expect(card.sent).toHaveLength(1);
+  await until(() => card.sent.length === 2, 'queue drains after the answer');
+  expect(card.sent[1]).toBe('merhaba');
+  expect(card.answer).toHaveBeenCalledOnce();
+});
+
+it('Esc leaves a hanging yes, advances the queue and ignores a late changed result', async () => {
+  const card = batchTerminal(), late = Promise.withResolvers<typeof card.result>();
+  card.answer.mockReturnValueOnce(late.promise);
+  await card.start(); await card.press('y'); await card.type('yeni'); await card.press('\x1b', 250);
+  expect(card.sent[1]).toBe('yeni');
+  late.resolve({ ...card.result, changed: true }); await settle(300);
+  expect(card.read).toHaveBeenCalledOnce();
+  expect(card.stdout.frame.split(uncertain.tr)).toHaveLength(2);
+  expect(card.stdout.text).not.toMatch(/iptal edildi|gönderilmedi|yeni kart/iu);
+});
+
+it('Ctrl+C releases a hung first read without reporting a sent answer or opening a late card', async () => {
+  const card = batchTerminal(), gate = Promise.withResolvers<void>(), read = card.read.getMockImplementation()!;
+  card.read.mockImplementationOnce(async () => { await gate.promise; return read(); });
+  await card.type(); await card.type('devam'); await card.press('\x03', 200);
+  expect(card.sent[1]).toBe('devam');
+  gate.resolve(); await settle(300);
+  expect(card.stdout.text).not.toMatch(/belirsiz|Patch-1/u);
+});
+
+it('Ctrl+O then Ctrl+C releases a hung replacement read and ignores the late card', async () => {
+  const card = batchTerminal(), gate = Promise.withResolvers<void>(), read = card.read.getMockImplementation()!;
+  card.answer.mockResolvedValueOnce({ ...card.result, changed: true });
+  await card.start(); card.read.mockImplementationOnce(async () => { await gate.promise; return read(); });
+  await card.press('y'); await until(() => card.read.mock.calls.length === 2, 'replacement read');
+  await card.press('\x0f'); await card.type('devam'); await card.press('\x03', 200);
+  expect(card.sent[1]).toBe('devam');
+  gate.resolve(); await settle(400);
+  expect(card.stdout.frame.split(uncertain.tr)).toHaveLength(2);
+  expect(card.stdout.text).not.toMatch(/Patch-2|yeni kart|gönderilmedi/u);
+});
+
+for (const locale of ['tr', 'en'] as const) {
+  it('bounds the ' + (locale === 'tr' ? 'answer' : 'replacement read') + ' and reports uncertainty in ' + locale, async () => {
+    const card = batchTerminal(locale, 1500);
+    await card.start();
+    if (locale === 'tr') card.answer.mockReturnValueOnce(new Promise(() => {}));
+    else {
+      card.answer.mockResolvedValueOnce({ ...card.result, changed: true });
+      card.read.mockReturnValueOnce(new Promise(() => {}));
+    }
+    await card.press('y'); await card.type('next'); await settle(1600);
+    expect(card.stdout.text).toContain(uncertain[locale]);
+    expect(card.sent[1]).toBe('next');
+  });
+
+  it('reports only the missing card after a rejected yes in ' + locale, async () => {
+    const card = batchTerminal(locale);
+    card.answer.mockRejectedValueOnce({ code: 'QUEUE_CONFIRMATION_REQUIRED' });
+    await card.start(); card.read.mockRejectedValueOnce(new Error('unavailable')); await card.press('y', 450);
+    expect(card.stdout.text).toContain(locale === 'tr' ? 'Güncel kart bulunamadı' : 'No current card was found');
+    expect(card.stdout.text).not.toMatch(/Güncel kart açılıyor|Opening the current card/u);
+  });
+}

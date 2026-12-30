@@ -114,7 +114,7 @@ export function createTargetQueueService<C extends QueueServiceContext, Peer ext
   const backoff = new Map<string, { at: number; delay: number }>(), reattempts = reattemptScheduler(ports);
   const driverFor = async (c: C, head: TargetQueueRecord) => new TargetQueueDriver(c.app, c.bounds, await ports.preparation(c), instanceId, Date.now, c.target.version?.(head.request.target.target) ?? null, c.target.moved?.bind(c.target));
   const answered = (key: string) => confirmation.answered(challenges, key);
-  const orders = bindDeliverySentence<C, Peer>(ports, lock, parts, deliveryOrder, answered);
+  const orders = bindDeliverySentence<C, Peer>(ports, lock, parts, deliveryOrder, answered, confirmation);
   const service = { deliverySentence: orders.capture,
     async run(signal: AbortSignal, wait: PacedWait, onError: (error: unknown) => Promise<void>) {
       while (!signal.aborted) { let failed = false; try { await service.tick(); } catch (error) { failed = true; await onError(error); }
@@ -222,8 +222,11 @@ export function createTargetQueueService<C extends QueueServiceContext, Peer ext
           const batchPeer: BatchPeer = { scopeId, sessionId: `${witness.processStart}:${witness.terminal}`, principal: { issuer: c.principal.issuer, subject: c.principal.subject }, peerPid: peer.pid, channel: 'terminal' };
           const peerKey = encodeCommandProjection('batch-peer:1', batchPeer);
           for (const [digest, entry] of challenges) if (entry.batch.expiresAt <= Date.now()) challenges.delete(digest);
+          if ('ask' in input && input.ask === 'sensitive') return confirmation.take(batchPeer);
           if (request.operation === 'answerTargetQueue') {
             const answer = queueAnswerSchema.parse(input), entry = challenges.get(answer.digest);
+            const sensitive = orders.answer(batchPeer, peer, c, answer);
+            if (sensitive) return sensitive;
             if (!entry || entry.peer !== peerKey) throw new TargetQueueError('QUEUE_CONFIRMATION_REQUIRED');
             await confirmation.answerCard(batchPeer, entry, answer, {
               lock, queue: c.queue, park: () => parkUnrecordedDecline(c, entry.batch),

@@ -1,5 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
-import { encodeCommandProjection, targetQueueRequestSchema, targetQueueRecordSchema, queueDelegationSchema, sameQueueDelivery, TargetQueueError,
+import { encodeCommandProjection, targetQueueRequestSchema, targetQueueRecordSchema, queueDelegationSchema, queueTicketDeadline, sameQueueDelivery, TargetQueueError,
   type TargetQueueRequest, type TargetQueueRecord } from '#domain/index.js';
 import { targetQueueKey, decodeTargetQueueRow, assertTargetQueueBounds, newQueueRecord, assertQueueChange, type TargetQueueStore, type TargetQueueBounds, type TargetQueueAudit } from '#engine/index.js';
 import { SqliteAuditStore } from '#adapters/core/audit-store/index.js';
@@ -96,7 +96,7 @@ export class SqliteTargetQueue implements TargetQueueStore {
       for (const row of this.db.prepare(`SELECT * FROM target_queue WHERE target_key=? AND ${open} ORDER BY ordinal LIMIT ?`).all(first.key, bounds.batchSize)) {
         const before = decodeTargetQueueRow(row);
         if (before.request.operation !== first.request.operation || before.state !== 'queued' || before.request.identity.scopeId !== first.request.identity.scopeId || before.request.policyRevision !== first.request.policyRevision
-          || JSON.stringify(before.request.actor) !== JSON.stringify(first.request.actor) || before.request.deadline <= now) break;
+          || JSON.stringify(before.request.actor) !== JSON.stringify(first.request.actor) || queueTicketDeadline(before) <= now) break;
         const next = targetQueueRecordSchema.parse({ ...before, revision: before.revision + 1, state: 'revalidating', ownerInstance: owner, epoch, leaseDeadline: now + bounds.leaseMs });
         assertQueueChange(before, next);
         records.push(this.write(before, next, audit));

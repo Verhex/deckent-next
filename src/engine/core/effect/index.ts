@@ -8,7 +8,7 @@ export { TargetQueueApplication, decodeTargetQueueRow, assertTargetQueueBounds, 
 export type { TargetQueueStore, TargetQueueBounds, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ TargetQueueAuthority, TargetQueueAudit } from './internal/target-queue.js';
 export { targetQueueKey } from './internal/queue-key.js';
 export { prepareTargetBatch, targetBatchDigest } from './internal/target-batch.js';
-export type { TargetBatch, TargetBatchItem } from './internal/target-batch.js';
+export type { DecisionBatch, SensitiveBatch, TargetBatch, TargetBatchItem } from './internal/target-batch.js';
 export { TargetBatchConfirmation } from './internal/batch-confirmation.js';
 export type { BatchPeer, BatchTerminalWitness, BatchWitnessAuthority } from './internal/batch-confirmation.js';
 export { TargetBatchExecutor } from './internal/batch-execution.js';
@@ -17,7 +17,7 @@ export { projectTargetQueue, queueAdvisesRepeat, queueNeedsExitState, targetQueu
 export type { /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ QueueNextAction, TargetQueueView, QueueReattemptView, QueueExitReconciliation } from './internal/queue-view.js';
 export { TargetQueueDriver } from './internal/queue-driver.js';
 export type { TargetQueuePreparation } from './internal/queue-driver.js';
-export { queueRollbackSchema, queueEnqueueSchema, queueQuerySchema, queueListSchema, queueChallengeSchema, queueChallengeRequestSchema, queueAnswerSchema, queueExecuteSchema,
+export { sensitiveDeliveryClient, type SensitiveCard, type SensitiveDelivery, type SensitiveResult, queueRollbackSchema, queueEnqueueSchema, queueQuerySchema, queueListSchema, queueChallengeSchema, queueChallengeRequestSchema, queueAnswerSchema, queueExecuteSchema,
   queueInspectionSchema, queuePageSchema, queueConsentSchema, queueExecutionSchema } from './internal/queue-protocol.js';
 export type { /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ QueueRollback, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ QueueEnqueue, QueueQuery, QueueList, QueueChallenge, QueueAnswer, QueueExecute, QueueConsent, QueueReadClient, QueueSubmitClient } from './internal/queue-protocol.js';
 

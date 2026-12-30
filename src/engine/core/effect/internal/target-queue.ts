@@ -1,13 +1,13 @@
 import { createHash } from 'node:crypto';
 import { targetQueueKey } from './queue-key.js';
 import { assertCandidateEvidence, targetQueueRequestSchema, targetQueueRecordSchema, TargetQueueError, queueTerminal, queueNextState,
-  encodeCommandProjection, isMcpPrincipal, queueApprover, queueRequeueBound, queueRequeueCause, sameAttemptIdentity, type TargetQueueRequest, type TargetQueueRecord, type TargetBinding, type VerifiedPrincipal } from '#domain/index.js';
+  encodeCommandProjection, isMcpPrincipal, queueApprover, queueTicketDeadline, queueRequeueBound, queueRequeueCause, sameAttemptIdentity, type TargetQueueRequest, type TargetQueueRecord, type TargetBinding, type VerifiedPrincipal } from '#domain/index.js';
 import type { AuditStore } from '#engine/core/audit/index.js';
 
-// Only the witnessed single-ticket path supplies a verified seal. Every ordinary request keeps its original deadline.
+// Only the witnessed single-ticket path supplies a verified seal. An order never extends a previously issued card.
 export interface OrderWindow { readonly commandId: string; readonly expiresAt: number; readonly ttlMs: number }
 export function queueDeadline(record: TargetQueueRecord, order?: OrderWindow) {
-  if (!order || order.commandId !== record.request.commandId || record.request.operation === 'rollback') return record.request.deadline;
+  if (!order || order.commandId !== record.request.commandId || record.request.operation === 'rollback') return queueTicketDeadline(record);
   return record.verifyingSince === undefined ? order.expiresAt : Math.min(order.expiresAt, record.verifyingSince + order.ttlMs);
 }
 export interface TargetQueueBounds { readonly capacity: number; readonly perTarget: number; readonly activeTargets: number;
@@ -99,7 +99,7 @@ export class TargetQueueApplication {
     return this.transition(record, { state: 'revalidating', ownerInstance, epoch: this.store.epoch(record.key) + 1, leaseDeadline: now + this.bounds.leaseMs });
   }
   reserve(record: TargetQueueRecord, ownerInstance: string, now: number): readonly TargetQueueRecord[] {
-    if (!ownerInstance || record.state !== 'queued' || record.request.deadline <= now) throw new TargetQueueError('QUEUE_CONFLICT');
+    if (!ownerInstance || record.state !== 'queued' || queueTicketDeadline(record) <= now) throw new TargetQueueError('QUEUE_CONFLICT');
     return this.store.reserve(record, ownerInstance, now, this.bounds, this.audit);
   }
   async initializeRollback(record: TargetQueueRecord, principal: VerifiedPrincipal, instanceId: string, now: () => number) {
@@ -115,7 +115,7 @@ export class TargetQueueApplication {
   }
   /** Only private, pre-effect work can be replaced. A probe has its own epoch and no prospective parent. */
   reschedule(rows: readonly TargetQueueRecord[], selected: TargetQueueRecord, role: 'probe' | 'first' | 'normal', owner: string, now: number, orders = new Map<TargetQueueRecord, OrderWindow>()) {
-    const first = rows[0]!, pass = role === 'first', reset = role === 'normal';
+    const first = rows[0]!, order = orders.get(selected), pass = role === 'first', reset = role === 'normal';
     if (!this.store.reschedule || !rows.includes(selected) || !owner || first.state !== 'awaiting-confirmation' && !(reset && first.state === 'queued' && first.schedule?.role === 'first')
       || reset && (first !== selected || rows.slice(1).some(row => row.state !== 'queued' || row.schedule?.role !== 'first'))
       || !reset && (first === selected || !selected.request.delegation && !orders.has(selected) || first.schedule?.role === 'first')
@@ -125,17 +125,24 @@ export class TargetQueueApplication {
         || !sameActor(queueApprover(row.request), queueApprover(first.request)) || row.request.identity.scopeId !== first.request.identity.scopeId
         || row.request.policyRevision !== first.request.policyRevision || !reset && queueDeadline(row, orders.get(row)) <= now
         || row.state !== 'queued' && (row.state !== 'awaiting-confirmation' || row.ownerInstance !== owner)
-        || pass && row.ordinal < selected.ordinal && !this.canBePassed(row)))
+        || pass && !order && row.ordinal < selected.ordinal && !this.canBePassed(row)))
       throw new TargetQueueError('QUEUE_CONFLICT');
     this.store.reschedule(rows, (row, epoch) => {
       const revision = row.revision + 1;
+      // Keep the unanswered prefix alive during the probe, including when its verification fails.
+      const displaced = order && row.ordinal < selected.ordinal;
+      if (displaced && role === 'probe') {
+        const until = Math.min(order.expiresAt, now + Math.min(order.ttlMs, this.bounds.verificationTimeoutMs));
+        return { ...row, revision, deferredDeadline: Math.max(queueTicketDeadline(row), until + order.ttlMs) };
+      }
       if (pass && row === selected) return { ...row, revision, schedule: { ...row.schedule!, role } };
       const skipped = pass && row.ordinal < selected.ordinal, probe = role === 'probe' && row === selected;
       const affected = pass || reset || row.ordinal >= selected.ordinal;
       if (!affected || !reset && row.state === 'queued' && !skipped && !probe && !orders.has(row)) return row;
       const { verifyingSince: _since, ...prior } = row; void _since;
-      return { ...prior, schemaVersion: 2, revision, candidate: null, verification: null, effectCommandIds: [],
-        schedule: { generation: (row.schedule?.generation ?? 0) + 1, passed: (row.schedule?.passed ?? 0) + Number(skipped), role: probe ? 'probe' : pass && orders.has(row) ? 'first' : 'normal' },
+      return { ...prior, schemaVersion: 2, revision, ...(displaced && pass ? { deferredDeadline: order.expiresAt + order.ttlMs } : {}),
+        candidate: null, verification: null, effectCommandIds: [],
+        schedule: { generation: (row.schedule?.generation ?? 0) + 1, passed: (row.schedule?.passed ?? 0) + Number(skipped && !order), role: probe ? 'probe' : pass && orders.has(row) ? 'first' : 'normal' },
         state: probe ? 'revalidating' : 'queued', epoch: probe ? epoch : row.epoch, ownerInstance: probe ? owner : null, leaseDeadline: probe ? now + this.bounds.leaseMs : null };
     }, this.audit);
   }
@@ -160,7 +167,7 @@ export class TargetQueueApplication {
       return this.store.change(record, { ...record, ...owned, revision: record.revision + 1 }, this.bounds, this.audit);
     if (record.batchDigest !== null) return this.transition(record, { state: 'reconciling', ...owned });
     const evidence = createHash('sha256').update(JSON.stringify({ preEffect: record.state, revision: record.revision, ...owned })).digest('hex');
-    return this.transition(record, { state: 'parked', ...owned, ...(now >= record.request.deadline ? { reason: 'QUEUE_DEADLINE_PASSED' } : {}), evidenceRefs: [...record.evidenceRefs, evidence] });
+    return this.transition(record, { state: 'parked', ...owned, ...(now >= queueTicketDeadline(record) ? { reason: 'QUEUE_DEADLINE_PASSED' } : {}), evidenceRefs: [...record.evidenceRefs, evidence] });
   }
   async list(scopeId: string, after: string | null, limit: number, principal: VerifiedPrincipal): Promise<readonly TargetQueueRecord[]> {
     if (!principal.scopeIds.includes(scopeId) || limit > this.bounds.capacity) throw new TargetQueueError('QUEUE_AUTHORITY_REQUIRED');
@@ -177,7 +184,7 @@ export class TargetQueueApplication {
   }
   transition(previous: TargetQueueRecord, fields: Partial<Pick<TargetQueueRecord, 'state' | 'ownerInstance' | 'epoch' | 'leaseDeadline' | 'candidate' | 'verification' | 'batchDigest' | 'effectCommandIds' | 'evidenceRefs' | 'outcome' | 'reason' | 'verifyingSince'>>): TargetQueueRecord {
     queueNextState(previous, fields.state ?? previous.state);
-    const next = targetQueueRecordSchema.parse({ ...previous, ...fields, revision: previous.revision + 1 });
+    const next = targetQueueRecordSchema.parse({ ...previous, ...fields, deferredDeadline: afterWait(previous, fields.verifyingSince), revision: previous.revision + 1 });
     assertQueueChange(previous, next);
     return this.store.change(previous, next, this.bounds, this.audit);
   }
@@ -192,8 +199,14 @@ export function newQueueRecord(request: TargetQueueRequest, ordinal: number): Ta
   return targetQueueRecordSchema.parse({ schemaVersion: 1, request, key: targetQueueKey(request.target), ordinal, revision: 0, state: 'queued',
     ownerInstance: null, epoch: 0, leaseDeadline: null, candidate: null, verification: null, batchDigest: null, effectCommandIds: [], evidenceRefs: [], outcome: null });
 }
+// Once the displaced ticket starts its own check again it has at most its original lifetime.
+function afterWait(record: TargetQueueRecord, since?: number) {
+  if (record.deferredDeadline === undefined || since === undefined || record.state !== 'revalidating') return record.deferredDeadline;
+  return Math.min(record.deferredDeadline, since + (record.request.deadline - record.request.submittedAt));
+}
 export function assertQueueChange(previous: TargetQueueRecord, next: TargetQueueRecord) {
   if (encodeCommandProjection('queue-request:1', previous.request) !== encodeCommandProjection('queue-request:1', next.request)
+    || next.deferredDeadline !== afterWait(previous, next.verifyingSince)
     || JSON.stringify(previous.schedule) !== JSON.stringify(next.schedule) || previous.key !== next.key || previous.ordinal !== next.ordinal || next.revision !== previous.revision + 1 || queueTerminal(previous.state)
     || (previous.state !== 'revalidating' && next.verifyingSince !== previous.verifyingSince)) // the start of a verification never moves
     throw new TargetQueueError('QUEUE_CONFLICT');

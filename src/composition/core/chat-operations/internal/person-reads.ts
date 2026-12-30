@@ -52,7 +52,7 @@ export function personJobReads(input: Readonly<{ projectRoot: string; scopeId: s
     },
     /** Where each job's delivery stands. Null where that cannot be told: an output rule closes one of its attempts to the AI actor, the person cannot see
      * one, or an attempt could not be checked. Missing data never reads as "no rule". A job that could not be read is absent. */
-    async deliveries(ids: readonly string[]): Promise<ReadonlyMap<string, { readonly title: string; readonly revision: number; readonly delivery: JobDelivery | null }>> {
+    async deliveries(ids: readonly string[]): Promise<ReadonlyMap<string, { readonly title: string; readonly waitingTitle: string | undefined; readonly revision: number; readonly delivery: JobDelivery | null }>> {
       const jobs = ids.filter(visible), runs = jobs.length ? await asPerson(() => readConfiguredDeliveryRuns(projectRoot, scopeId, jobs, options)).catch(() => []) : [];
       return new Map(runs.map(run => {
         const briefs = run.tasks.flatMap(task => task.resultBrief ?? []), queue = run.targetQueue?.records ?? [];
@@ -67,7 +67,10 @@ export function personJobReads(input: Readonly<{ projectRoot: string; scopeId: s
           && queue.every(ticket => told(ticket.identity.attemptId)) && !(run.targetQueue?.truncated && !tickets.length);
         const waits = briefs.find(brief => !brief.setAside && (brief.deliveryOutlook === 'awaiting-delivery' || brief.deliveryOutlook === 'patch-not-prepared'))?.deliveryOutlook;
         const open = tickets.length ? tickets.map(({ state, responsibility }) => ({ state, by: responsibility })) : waits ? [{ state: waits, by: 'human' }] : [];
-        return [run.runId, { revision: run.revision, title: say(jobTitle(run), 200), delivery: !checked ? null : {
+        const head = checked && tickets.find(ticket => ticket.position === 1 && ticket.state === 'awaiting-confirmation');
+        const brief = head && run.tasks.find(task => task.id === head.identity.taskId)?.taskBrief;
+        const waitingTitle = head ? say(brief && (brief.title ?? brief.task?.split('\n')[0]) || head.identity.taskId, 200) : undefined;
+        return [run.runId, { revision: run.revision, waitingTitle, title: say(jobTitle(run), 200), delivery: !checked ? null : {
           multiple: run.tasks.length > 1 || run.state.kind !== 'terminal', unknownCheck: run.tasks.some(task => task.decision?.reason === 'worker-check-unknown'), setAside: briefs.some(brief => !!brief.setAside),
           incomplete: !!run.targetQueue?.truncated, status: run.deliveryStatus, available: run.tasks.some(task => awaitingDeliveryTask(run, task)), open, delivered: briefs.map(brief => brief.runDelivery?.state).find(Boolean) } }] as const;
       }));

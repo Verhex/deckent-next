@@ -55,9 +55,12 @@ export const targetQueueRecordSchema = z.strictObject({ schemaVersion: z.union([
   effectCommandIds: z.array(identitySchema), evidenceRefs: z.array(digest), outcome: targetQueueOutcomeSchema.nullable(),
   /** Additive (BENIMSEME-DEPO-KIMLIGI): the typed code of the failure an effect stopped on, or why a started ticket parked as not applied. */
   reason: queueReasonSchema.nullable().optional(),
+  /** A typed order displaced this ticket. Only its wait can grow, never an issued card or order. */
+  deferredDeadline: counterSchema.optional(),
   /** Additive: when this ticket's verification began (ms), written once with `verifying`; absent on a ticket from before it, whose bound counts from `submittedAt`. */
   verifyingSince: counterSchema.optional() }).refine(row => (row.schemaVersion === 2) === !!row.schedule).readonly();
 export type TargetQueueRecord = z.infer<typeof targetQueueRecordSchema>;
+export const queueTicketDeadline = (record: TargetQueueRecord) => record.deferredDeadline ?? record.request.deadline;
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export type TargetQueueState = z.infer<typeof targetQueueStateSchema>;
 export type TargetQueueOutcome = z.infer<typeof targetQueueOutcomeSchema>;
 export class TargetQueueError extends CodedError {

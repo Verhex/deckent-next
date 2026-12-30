@@ -1348,6 +1348,7 @@
   "queue.window.retryUnverified": "{title} · Terminal sonraki bileti doğrulayamadığı için izlemeyi durdurdu.",
   "queue.window.retrying": "{title} · Servis yeniden deniyor.",
   "queue.window.refreshed": "Başka bir iş teslim edildiği için kart yenilendi.",
+  "queue.window.refreshedYes": "Başka bir iş teslim edildiği için kart yenilendi ve bu Evet sayılmadı.",
   "queue.window.changed": "Bu Evet sayılmaz. Güncel kartı açıp yeniden inceleyin.",
   "queue.window.running": "Servis veya doğrulama bekleniyor…",
   "queue.window.done": "Kuyruk sonucu: {settled} benimsendi; {total} iş raporlandı.",

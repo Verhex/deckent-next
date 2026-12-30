@@ -251,8 +251,8 @@ it('the automatic /do card opens once when u passes during the first read of t',
   } finally { pass.resolve(); shown.instance.unmount(); }
 });
 /** The real terminal with one finished part of a job with a permit; its card opens with /deliver, on the part's ticket when it has one. */
-async function openCard(ticket: boolean, decline: () => Promise<'dropped' | 'none' | 'started'>, change: (recorded: ReturnType<typeof recordingPort>) => void = () => {}, asked: object = {}, step = ticket ? 'Awaiting human confirmation' : 'note.txt', decisionArmMs = 0, confirmTimeoutMs = 60_000) {
-  const recorded = recordingPort({ targets: ['refs/heads/x'] }), { port } = recorded, labels = { ...WORKLINE_TEST_LABELS, windows: SLASH_WINDOW_TEST_LABELS, work: workSurfaceLabels('en'), delivery: deliveryWindowLabels('en') };
+async function openCard(ticket: boolean, decline: () => Promise<'dropped' | 'none' | 'started'>, change: (recorded: ReturnType<typeof recordingPort>) => void = () => {}, asked: object = {}, step = ticket ? 'Awaiting human confirmation' : 'note.txt', decisionArmMs = 0, confirmTimeoutMs = 60_000, locale: 'en' | 'tr' = 'en') {
+  const recorded = recordingPort({ targets: ['refs/heads/x'] }), { port } = recorded, labels = { ...WORKLINE_TEST_LABELS, windows: SLASH_WINDOW_TEST_LABELS, work: workSurfaceLabels('en'), delivery: deliveryWindowLabels(locale) };
   port.ask = async ({ scopeId, runId, taskId }) => ({ state: 'asked', asked: { scopeId, runId, taskId, reason: null, commandId: ticket ? 'ticket' : null, permit: true, ...asked } }) as never;
   port.decline = decline;
   const view = waitingTicket();
@@ -260,7 +260,7 @@ async function openCard(ticket: boolean, decline: () => Promise<'dropped' | 'non
   const ledger = { scopeId: 's', workerHeartbeatMs: 25, listRunIds: async () => ['r'], inspectRun: async () => awaiting(), listWorkers: async () => ({ schemaVersion: 1, scopeId: 's', sources: [] }), listApprovalPage: async () => ({ items: [], nextAfter: null }) };
   let beat: (text: string, part: object, ticket: string | null) => void = () => {};
   const shown = mountWorkline({ labels, ledger, pollMs: 25, maxTrackedRuns: 4, delivery: { port, confirmTimeoutMs }, decisionArmMs, permitDelivered: (listener: typeof beat) => { beat = listener; return () => {}; } } as never, 160, { rows: 48 });
-  shown.stdin.write('/deliver\r'); if (step !== 'Verifying candidate') await until(() => shown.stdout.frame.includes(title) && !shown.stdout.frame.includes(labels.delivery.loading), 'card'); await until(() => shown.stdout.frame.includes(step), 'its step');
+  shown.stdin.write('/deliver\r'); if (step !== 'Verifying candidate') await until(() => shown.stdout.frame.includes(locale === 'tr' ? 'Teslim · ORDER-TASK' : title) && !shown.stdout.frame.includes(labels.delivery.loading), 'card'); await until(() => shown.stdout.frame.includes(step), 'its step');
   return { ...shown, view, /** What the watch says when this ticket of the card's part waits. */ waits: (id: string | null = 'ticket', taskId = 'task', text = 'WAITS-LINE') => beat(text, { scopeId: 's', runId: 'r', taskId }, id) };
 }
 it.each([['its ticket', true], ['its preview', false]] as const)('closing the terminal while a part\'s card stands on %s is no answer: no No is sent', async (_step, ticket) => {
@@ -575,7 +575,7 @@ it('a ready part without a ticket is said where no card of it stands; the open c
   const shown = await openCard(false, async () => 'dropped');
   try { shown.waits(null); shown.waits(null, 'other', 'OTHER-LINE'); await until(() => shown.stdout.text.includes('OTHER-LINE'), 'the other part'); await settle(80); expect(lines(shown)).toBe(0); expect(bare(shown.stdout.frame)).not.toContain(bare(NOW)); } finally { shown.instance.unmount(); }
 });
-it.each([['QUEUE_CONFLICT', true, true], ['QUEUE_TARGET_BUSY', false, true], ['QUEUE_CONFIRMATION_REQUIRED', true, false]] as const)('refreshes one refused card without replaying input (%s, exact yes: %j, permit: %j)', async (code, yes, permit) => {
+it.each([['QUEUE_CONFLICT', true, true], ['QUEUE_TARGET_BUSY', false, true], ['QUEUE_CONFIRMATION_REQUIRED', true, false], ['QUEUE_CONFLICT', true, true, 'tr']] as const)('refreshes one refused card without replaying input (%s, exact yes: %j, permit: %j)', async (code, yes, permit, locale = 'en') => {
   let confirms = 0, reads = 0, noes = 0;
   const shown = await openCard(true, async () => { noes++; return 'dropped'; }, f => {
     const queue = f.port.queue!, { inspect } = queue;
@@ -588,19 +588,45 @@ it.each([['QUEUE_CONFLICT', true, true], ['QUEUE_TARGET_BUSY', false, true], ['Q
       if (yes) expect(await ask(consentOf() as never, [])).toBe('yes');
       throw ErrorRegistry.createError(code);
     };
-  }, { permit }, undefined, DECISION_ARM_DEFAULT);
+  }, { permit }, locale === 'tr' ? 'İnsan onayı bekliyor' : undefined, DECISION_ARM_DEFAULT, undefined, locale);
   try {
     const press = async () => { await settle(DECISION_REPEAT_MS + 150); shown.stdin.write('y'); };
     await press();
     if (yes) { await until(() => shown.stdout.frame.includes('c'.repeat(20)), 'the exact card'); await press(); }
-    await until(() => shown.stdout.frame.includes('Card refreshed because another job was delivered.'), 'the current card');
+    await until(() => shown.stdout.frame.includes(locale === 'tr' ? 'Başka bir iş' : 'another job'), 'the current card');
+    expect(shown.stdout.frame).toContain(locale === 'tr' ? 'Başka bir iş teslim edildiği için kart yenilendi ve bu Evet sayılmadı.'
+      : yes ? 'The card was refreshed after another job was delivered, so this yes does not count.' : 'Card refreshed because another job was delivered.');
     for (let i = 0; i < 8; i++) { shown.stdin.write('y'); await settle(70); }
-    expect(shown.stdout.frame).toContain('Awaiting human confirmation');
+    expect(shown.stdout.frame).toContain(locale === 'tr' ? 'İnsan onayı bekliyor' : 'Awaiting human confirmation');
     expect(shown.stdout.frame).not.toContain('y write this');
     expect(shown.stdout.text).not.toContain('r: refresh queue · n: close');
     expect(confirms).toBe(1); expect(reads).toBe(yes ? 1 : 2);
-    await settle(400); shown.stdin.write('\u001b'); await until(() => !shown.stdout.frame.includes(title), 'closed');
+    await settle(400); shown.stdin.write('\u001b'); await until(() => !shown.stdout.frame.includes(locale === 'tr' ? 'Teslim · ORDER-TASK' : title), 'closed');
     expect(noes).toBe(0);
+  } finally { shown.instance.unmount(); }
+});
+it.each([true, false])('reopens once after a rejected adoption yes, ticket remains: %j', async remains => {
+  let confirms = 0, asks = 0;
+  const shown = await openCard(true, async () => 'none', ({ port }) => {
+    const { ask } = port;
+    port.ask = async (...args) => {
+      asks++;
+      const answer = await ask(...args);
+      return !remains && confirms && answer.state === 'asked' ? { ...answer, asked: { ...answer.asked, commandId: null } } : answer;
+    };
+    port.queue!.confirm = async (_scope, _id, ask) => {
+      confirms++;
+      for (const operation of ['publish', 'adopt']) expect(await ask({ ...consentOf(), operation } as never, [])).toBe('yes');
+      throw ErrorRegistry.createError('QUEUE_CONFIRMATION_REQUIRED');
+    };
+  }, {}, undefined, DECISION_ARM_DEFAULT);
+  try {
+    for (const text of [CARDS.publish, CARDS.adopt, 'This yes does not count.']) {
+      await settle(DECISION_REPEAT_MS + 150); shown.stdin.write('y'); await until(() => shown.stdout.frame.includes(text), text);
+    }
+    expect(shown.stdout.frame).toContain(remains ? 'Awaiting human confirmation' : 'note.txt');
+    for (let i = 0; i < 8; i++) { shown.stdin.write('y'); await settle(70); }
+    expect(confirms).toBe(1); expect(asks).toBe(2);
   } finally { shown.instance.unmount(); }
 });
 it('uses the replacement ticket after a conflict and leaves it answerable on Esc', async () => {

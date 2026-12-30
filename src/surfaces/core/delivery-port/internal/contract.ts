@@ -82,6 +82,7 @@ export type DeliveryIds = Readonly<{ candidate: string; delivery: string }>;
 export type LocalCommand = IntegrationDeliveryCommand | IntegrationAdoptionCommand;
 export type CommandStatus = Readonly<{ state: 'started' | 'unapplied' | 'absent' }> | (CommandRecord & { state: 'completed' });
 export interface TerminalDeliveryPort {
+  sensitiveDelivery?: import('#engine/index.js').SensitiveDelivery;
   /** Owner 373: before any question about a part's delivery. `offer`: nobody chose the part, so a part its job's permit still delivers gets no card. A refusal means no card. */
   ask(target: DeliveryTarget, ask: 'person' | 'offer'): Promise<DeliveryAsk>;
   /** The person's no to a part of a job with a permit: its ticket leaves the queue. */
