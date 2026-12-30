@@ -8,6 +8,8 @@ import { dirname } from 'node:path';
  */
 export interface BubblewrapView {
   readonly containedWorkspaceRoot?: string;
+  /** Per-call copy for the contained worker's read-only repository. */
+  readonly workerIndex?: string;
   /** The project root: read-write (the one place a command changes). */
   readonly projectRoot: string;
   /** Astra 2170 R1: the project bound read-only (an unbounded call the owner did not approve); absent = read-write. */
@@ -100,6 +102,10 @@ function viewMounts(view: BubblewrapView): ViewMount[] {
   for (const path of view.sealedPaths ?? view.open?.sealed ?? []) add(path, ['--ro-bind', path, path], false, true);
   for (const path of view.writablePaths ?? []) add(path, ['--bind', path, path], true, false);
   for (const path of view.readOnlyPaths) add(path, ['--ro-bind', path, path], false, true);
+  if (view.workerIndex) {
+    const target = `${view.projectRoot}/.git/index`;
+    add(target, ['--ro-bind', view.workerIndex, target], false, true);
+  }
   for (const path of view.maskedDirectories) add(path, ['--tmpfs', path], false, true);
   for (const path of view.emptiedDirectories ?? []) add(path, ['--perms', '0555', '--tmpfs', path], false, true);
   for (const path of view.maskedFiles) add(path, ['--ro-bind', '/dev/null', path], false, true);

@@ -9,6 +9,7 @@ import { BUBBLEWRAP_HOME_WALK_MAX_ENTRIES, HOME_CREDENTIAL_REFUSAL, maskHomeCred
 export { /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ BUBBLEWRAP_HOME_WALK_MAX_DEPTH, BUBBLEWRAP_HOME_WALK_MAX_ENTRIES } from './home-credentials.js';
 import { BASELINE_IGNORED_DIRS } from '#adapters/core/workspace-read/index.js';
 import { BUBBLEWRAP_ANCESTOR_PIN_MAX, BUBBLEWRAP_ARGUMENT_MAX_BYTES, BUBBLEWRAP_ARGUMENT_MAX_COUNT, BUBBLEWRAP_SYSTEM_PATHS, bubblewrapArgumentPlan, ancestorPins, type BubblewrapView } from './arguments.js';
+import { withWorkerIndex } from './worker-index.js';
 import { BUBBLEWRAP_OVERLAY_VERSION, verifyBubblewrapLauncher } from './launcher.js';
 import { argumentCountRefusal, SANDBOX_VIEW_TOO_LARGE } from './argument-refusal.js';
 /** The approval card's line for a bubblewrap run (merge Astra 2170 x MODES-3): the write part comes from the same view the sandbox
@@ -467,11 +468,13 @@ export function bubblewrapShellSandbox(layout: ShellSandboxLayout, options: Bubb
       return Object.freeze({ status: 'spawn-failed', ...('stateRootRefused' in view && view.stateRootRefused ? { stateRootRefused: true as const } : {}), exitCode: null, signal: null, output: `[deckent] sandbox: ${'code' in view && view.code ? `${view.code}: ` : ''}${view.reason}; nothing was run.`, totalBytes: 0, omittedBytes: 0,
         durationMs: Math.round(performance.now() - started), cleanup: 'clean' });
     }
-    const tail = ['--', BASH_LAUNCH.file, ...BASH_LAUNCH.args(request.command)];
-    const launch = prepareLaunch(await recheckRuntimeSocketMasks(view.view), tail, options.maxArgumentBytes ?? BUBBLEWRAP_ARGUMENT_MAX_BYTES, environment);
-    if (!launch.ok) return Object.freeze({ status: 'spawn-failed', exitCode: null, signal: null, output: `[deckent] sandbox: ${launch.reason}; nothing was run.`, totalBytes: 0, omittedBytes: 0,
-      durationMs: Math.round(performance.now() - started), cleanup: 'clean' });
-    return runShellProcess({ file: bwrap, args: () => launch.args }, request);
+    return withWorkerIndex(bwrap, await recheckRuntimeSocketMasks(view.view), layout.project.denied, request, async current => {
+      const tail = ['--', BASH_LAUNCH.file, ...BASH_LAUNCH.args(request.command)];
+      const launch = prepareLaunch(current, tail, options.maxArgumentBytes ?? BUBBLEWRAP_ARGUMENT_MAX_BYTES, environment);
+      if (!launch.ok) return Object.freeze({ status: 'spawn-failed', exitCode: null, signal: null, output: `[deckent] sandbox: ${launch.reason}; nothing was run.`, totalBytes: 0, omittedBytes: 0,
+        durationMs: Math.round(performance.now() - started), cleanup: 'clean' });
+      return runShellProcess({ file: bwrap, args: () => launch.args }, request);
+    });
   } });
   return Object.freeze({ kind: 'bubblewrap',
     usable(capabilities: ShellCapabilities): ReturnType<ShellSandbox['usable']> {

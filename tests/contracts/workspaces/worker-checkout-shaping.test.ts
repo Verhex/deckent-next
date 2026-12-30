@@ -1,12 +1,12 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { mkdir, mkdtemp, readFile, rm, unlink, writeFile } from 'node:fs/promises';
+import { link, mkdir, mkdtemp, readFile, readdir, rm, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { nativeWorkerBoundSandboxes, nativeWorkerToolBounds } from '#capabilities/index.js';
 import { measureTestShellHost } from '../../fixtures/shell-host.js';
-import { bubblewrapShellSandbox, createWorkspaceScope, GitIntegrationDelivery, GitIntegrationTarget, GitWorkingTreeDelivery, nativeCliAgent, withAttemptCopy, type ShellCapabilities, type ShellSandbox,
+import { bubblewrapShellSandbox, createWorkspaceScope, DEFAULT_WORKSPACE_READ_DENY, GitIntegrationDelivery, GitIntegrationTarget, GitWorkingTreeDelivery, nativeCliAgent, scanWorkerTree, withAttemptCopy, type ShellCapabilities, type ShellSandbox,
   GitWorkspaceBroker, applyAcceptedPredecessorPatches, compileNativeCodingDockerProfile, dockerTaskHiddenPaths, completeHiddenBase, diffAgainstBase, hashAlgorithmOf, listBase, readBaseBlobs, readWorkspace,
   SnapshotBudget, type GitWorkspaceLease } from '#adapters/index.js';
 import { assertPatchScope, capturedWorkspacePatch, classifyPatchScope, patchDigest, patchExclusions, patchFile, type WorkspacePatch } from '#engine/index.js';
@@ -54,10 +54,13 @@ describe.skipIf(process.platform !== 'linux')('worker checkout shaping (C2): spa
     const f = await fixture({ '.npmrc': 'fixture=true\n', "pkg 123 'one'/.npmrc": 'nested=true\n', 'note.md': 'before\n' });
     const lease = await f.allocate('worker'), cwd = lease.workspace, state = f.options.workspaceRoot;
     const bounds = nativeWorkerToolBounds(nativeCliAgent('codex-jsonl')!.headless.isolation.limits);
-    const shell = async (root: string) => {
-      const layout = { project: await createWorkspaceScope(root), scratchDir: null, writeFloor: () => false,
+    const { nativeWorkerViewSandboxes } = await import('../../../src/composition/core/execution/internal/worker-inputs.js');
+    const shell = async (root: string, input?: string, extraDeny: string[] = []) => {
+      const layout = { project: await createWorkspaceScope(root, [...DEFAULT_WORKSPACE_READ_DENY, ...extraDeny]), scratchDir: null, writeFloor: () => false,
         hardFloor: { roots: [state], homeDenied: () => false }, containedWorkspaceRoot: state };
-      const [provider] = nativeWorkerBoundSandboxes<ShellCapabilities, Extract<ReturnType<ShellSandbox['usable']>, { ok: true }>>([bubblewrapShellSandbox(layout)], bounds);
+      const providers = nativeWorkerViewSandboxes(layout, { views: input ? [{ source: input, target: '/deckent/inputs/fixture', file: true }] : [],
+        validate: async () => undefined, read: async () => null }, [bubblewrapShellSandbox(layout)]);
+      const [provider] = nativeWorkerBoundSandboxes<ShellCapabilities, Extract<ReturnType<ShellSandbox['usable']>, { ok: true }>>(providers, bounds);
       const ready = provider!.usable(host); if (!ready.ok) throw Error(ready.reason);
       return (command: string, projectReadOnly = true) => ready.realm.run({ command, cwd: root, environment: { PATH: '/usr/bin:/bin' }, projectReadOnly, writeFloorReadOnly: true });
     };
@@ -65,8 +68,27 @@ describe.skipIf(process.platform !== 'linux')('worker checkout shaping (C2): spa
     const inspect = 'git status --porcelain --untracked-files=all && git diff HEAD';
     const clean = await run(inspect);
     expect(clean, clean.output).toMatchObject({ exitCode: 0, output: '' });
-    const sparse = await shell((await f.allocate('sparse', HIDDEN)).workspace);
+    const other = await run('cd "$(mktemp -d)" && git init -q && echo isolated >a && git add a && git -c user.name=Fixture -c user.email=fixture@example.invalid commit -qm base && git ls-tree --name-only HEAD && test -z "${GIT_INDEX_FILE+x}"');
+    expect(other, other.output).toMatchObject({ exitCode: 0, output: 'a\n' });
+    const shaped = await f.allocate('sparse', HIDDEN);
+    const sparse = await shell(shaped.workspace, join(cwd, 'note.md'));
+    expect(await sparse(`test -s /deckent/inputs/fixture && test ! -e AGENTS.md && ${inspect}`)).toMatchObject({ exitCode: 0, output: '' });
+    // Credential paths are excluded from patches. The gate still sees the real file.
+    await writeFile(join(shaped.workspace, '.npmrc'), 'fixture=changed\n');
     expect(await sparse(inspect)).toMatchObject({ exitCode: 0, output: '' });
+    const gate = await scanWorkerTree(shaped.workspace, { allowPatternPaths: [], acknowledgedDenyPaths: [], maxFiles: 1000,
+      maxFileBytes: limits.maxBytes, maxTotalBytes: limits.maxBytes, timeoutMs: 10000 });
+    expect(gate).toMatchObject({ status: 'refused', findings: expect.arrayContaining([expect.objectContaining({ path: '.npmrc' })]) });
+    // A later policy mask affects this call only. Both snapshots keep the actual edit.
+    expect(await sparse('echo changed >note.md', false)).toMatchObject({ exitCode: 0 });
+    const masked = await shell(shaped.workspace, join(cwd, 'note.md'), ['note.md']);
+    expect(await masked(inspect)).toMatchObject({ exitCode: 0, output: '' });
+    expect(await sparse('git status --porcelain')).toMatchObject({ exitCode: 0, output: ' M note.md\n' });
+    expect((await capture(f, shaped, HIDDEN)).changes.map(change => change.path)).toEqual(['note.md']);
+    await withAttemptCopy(shaped.identity, f.options, limits, HIDDEN, async copy => { expect(copy.changed).toEqual(['note.md']); });
+    // The copy must never reopen a masked Git index.
+    await link(join(shaped.workspace, '.git/index'), join(shaped.workspace, 'index-alias'));
+    expect(await sparse('! cat .git/index 2>/dev/null && ! cat index-alias 2>/dev/null && ! cat .npmrc 2>/dev/null')).toMatchObject({ exitCode: 0, output: '' });
     expect(await run('! cat .npmrc 2>/dev/null && ! (echo bad >.npmrc) 2>/dev/null && ! (echo bad >.git/index) 2>/dev/null && echo after >note.md', false))
       .toMatchObject({ exitCode: 0, output: '' });
     expect(await f.git(cwd, 'ls-files', '-v', '--', '.npmrc')).toBe('H .npmrc');
@@ -75,6 +97,16 @@ describe.skipIf(process.platform !== 'linux')('worker checkout shaping (C2): spa
     expect(edited.output).toContain(' M note.md\n');
     expect(edited.output).toContain('+after');
     expect(edited.output).not.toContain('.npmrc');
+    for (const command of ['git restore note.md', 'git checkout -- note.md', 'git reset HEAD -- note.md']) {
+      const result = await run(command, false);
+      expect(result.exitCode).not.toBe(0);
+      expect(result.output).toContain('index.lock');
+    }
+    expect(await run('ln note.md x.md', false)).toMatchObject({ exitCode: 0 });
+    const linked = await run('git status --porcelain -- note.md');
+    expect(linked, linked.output).toMatchObject({ exitCode: 0, output: ' M note.md\n' });
+    await unlink(join(cwd, 'x.md'));
+    expect((await readdir(dirname(cwd))).filter(name => name.startsWith('worker-index-'))).toEqual([]);
     const patch = await capture(f, lease, null);
     expect(patch.changes.map(change => change.path)).toEqual(['note.md']);
     await withAttemptCopy(lease.identity, f.options, limits, null, async copy => { expect(copy.changed).toEqual(['note.md']); });

@@ -191,11 +191,17 @@ scope only: unix sockets inside dependency read-only binds are not checked. The 
 or a wider one is held for a person (`isolation-unproven`), never continued. A worker route to customer systems is new owner-admitted
 scope (a governed worker operation route that stamps the Attempt producer); a non-Docker adapter must record the same block when it lands.
 
-In native worker shells, the bounded launcher reads mount points inside bubblewrap and checks which files in the Attempt
-are bound to `/dev/null`. It marks only tracked matches as `assume-unchanged` in a private index on the call’s tmpfs.
-The clone’s read-only Git metadata and object visibility stay unchanged. The shell and its children inherit
-`GIT_INDEX_FILE` only when setup succeeds. Patch capture and `run_check` compare the host tree with the base independently
-of that index. Delivery applies the retained changes to its own base.
+For each contained native worker shell, the bubblewrap adapter intersects the current file masks with the
+workspace deny rules and exact tracked paths. A hard link alone never qualifies. Ordinary calls and calls with
+input mounts use the same preparation. Git runs directly in a separate bubblewrap sandbox with read-only clone
+metadata and a private directory beside the checkout. It marks those paths `assume-unchanged` in a copy of the
+index, preserving sparse checkout entries. The shell sees only the copy mounted read-only at `.git/index`.
+Other repositories use their own indexes. The adapter removes the temporary files after the call. If preparation
+fails, all masks and the original read-only index remain in place.
+
+The clone keeps its original index. Patch capture and `run_check` compare the host tree with the base under
+the existing patch exclusions. Credential paths such as `.npmrc` stay excluded. The worker tree gate scans
+the actual files independently, and delivery applies the retained changes to its own base.
 
 A circuit breaker counted from sealed decisions survives a restart, and a case already
 decided in shadow is not asked again after the switch to live. Every escalation and Nervous hold code is shown in words (EN/TR) on

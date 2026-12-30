@@ -3414,6 +3414,7 @@
     },
     "src/adapters/core/shell-sandbox-bwrap": {
       "dependencies": [
+        "src/engine/core/workspaces",
         "src/platform/core/errors",
         "src/platform/core/host",
         "src/adapters/core/host-shell",
