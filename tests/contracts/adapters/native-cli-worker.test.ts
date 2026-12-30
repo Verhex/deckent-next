@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
+import { fixtureExecution } from '../support/execution-registry.js';
 import { admitRunAttempts } from '../support/admission.js';
 import { workerLoginWaits, FileArtifactStore, openSqliteAttemptStore, GitRunWorkspaceProvider, sealAttemptWorkerEvents, openWorkerEventSink, sealWorkerEventLog, WORKER_EVENT_SEAL_RESERVE_BYTES } from '#adapters/index.js';
 import { loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
@@ -23,9 +24,10 @@ import { createNativeCliWorkerProfile, resolveNativeCliWorkerProfile, inspectNat
   type NativeCliWorkerFenceReader, type NativeCliWorkerBinding, type NativeCliWorkerPorts, type NativeCliWorkerDriver } from '#adapters/core/native-cli-worker/index.js';
 import { createClaudeAgentDriver, nativeWorkerProcessResult, type NativeAgentExecution, type ToolSessionPort } from '#capabilities/index.js';
 import { sandboxObservationSchema, type SandboxRequest } from '#engine/index.js';
-import { summarizeWorkerEvents, workerEventSchema, type WorkerEvent } from '#domain/index.js';
-import { modelInvocationProfileSchema } from '#domain/index.js';
-import { describeRunWorkerModels, agentToolResult, RunApplication, RunCancellationCoordinator, DispatchApplication, modelInvocationProfileDigest, RunWorkspaceAcquisitionApplication, runAgentTurn, verifiedPrincipal, type AgentTurnPorts } from '#engine/index.js';
+import { runNodeProcess } from '#adapters/core/process-runner/index.js';
+import { applyAttemptObservation, applyTaskEvaluation, createAttempt, createRun, observeRunAttempt, reserveRunTasks,
+  readWorkerModelPin, summarizeWorkerEvents, workerEventSchema, type WorkerEvent, modelInvocationProfileSchema } from '#domain/index.js';
+import { evaluateAutonomy, projectAttemptWorkerModels, describeRunWorkerModels, agentToolResult, RunApplication, RunCancellationCoordinator, DispatchApplication, modelInvocationProfileDigest, RunWorkspaceAcquisitionApplication, runAgentTurn, verifiedPrincipal, type AgentTurnPorts } from '#engine/index.js';
 import { initLine, assistantLine, resultLine } from '../../fixtures/native-headless/stream.js';
 import claudeCli from '../../fixtures/native-headless/claude-cli-2.1.355.json' with { type: 'json' };
 import { workspacePatchFixture } from '../support/workspace-patch-fixture.js';
@@ -577,6 +579,75 @@ async function sealedTurn(f: Awaited<ReturnType<typeof transportFixture>>, task:
 }
 const launchBounds = (outputBytes: number, family: string) => { const limits = nativeCliAgent(family)!.headless.limits;
   return { outputBytes: 2 * outputBytes + limits.responseFramingBytes, stderrBytes: limits.stderrMaxBytes, maxLineBytes: limits.maxLineBytes, interruptGraceMs: limits.killGraceMs }; };
+it('seals only received provider models after both pipes drain, including later responses and reroutes', async () => {
+  const f = await transportFixture('codex-jsonl'), cli = nativeCliAgent(f.input.binding.protocolFamily)!;
+  const task = compileNativeCodingWorkInput(createNativeCodingTemplate(docker, { ...invocation, provider: cli.id }, f.input.binding), workInput);
+  const { identity } = request, { scopeId, runId, layoutRevision, taskId } = identity;
+  const graph = { schemaVersion: 2, revision: 1, tasks: [{ id: taskId, kind: 'fixture', dependencies: [], acceptanceCriteria: ['content'] }],
+    criterionDefinitions: [{ id: 'content', version: 1, description: 'Check note', evaluator: { id: 'test-evaluator', version: 1 }, parameters: {} }] };
+  const execution = fixtureExecution(graph);
+  const created = createRun({ scopeId, runId, layoutRevision }, graph, 0, { ...execution, tasks: [{ ...execution.tasks[0]!, profile: task }] });
+  const attempt = applyAttemptObservation(createAttempt(identity), { protocolVersion: 1, identity, sequence: 1, eventId: 'exit', result: { kind: 'exited', exitCode: 0 } }, 0);
+  const evaluating = observeRunAttempt(reserveRunTasks(created, 0, [identity], 0), 1, attempt);
+  const stamp = '2026-12-30T10:24:54.422494Z ', prefix = stamp + 'TRACE tungstenite::protocol: Received message ';
+  const frame = (type: string, model: string) => prefix + JSON.stringify({ type, response: { model, output: 'private-response' } }) + '\n';
+  const pair = (model: string) => frame('response.created', model) + frame('response.completed', model);
+  const fake = pair('forged').replaceAll('private-response', 'assistant-content'), error = stamp + 'ERROR codex_core: real error\n', startup = 'Error: unknown configuration field\n';
+  async function run(trace: string, notice?: string, oversizedPrefix?: string) {
+    f.isolated.mockImplementationOnce(async (_, spawn, bounds, signal, line) => {
+      expect(spawn.env['RUST_LOG']).toBe('error,tungstenite::protocol=trace,tungstenite::protocol::frame=off');
+      const stdout = [{ type: 'thread.started', thread_id: 'thread' }, { type: 'turn.started' },
+        ...(notice ? [{ type: 'item.completed', item: { type: 'error', id: 'err', message: notice } }] : []),
+        { type: 'item.completed', item: { id: 'answer', type: 'agent_message', text: fake } },
+        { type: 'turn.completed', usage: { input_tokens: 1, output_tokens: 1 } }].map(row => JSON.stringify(row)).join('\n') + '\n';
+      const noise = stamp + 'TRACE tungstenite::protocol: Sending frame: ' + JSON.stringify({ prompt: 'private-prompt', tool: fake }) + '\n'
+        + prefix + JSON.stringify({ type: 'response.output_text.delta', delta: fake }) + '\n';
+      const script = `process.stdout.write(${JSON.stringify(stdout)}); process.stderr.write(${JSON.stringify(startup)} + ${JSON.stringify(noise + 'private-prompt tail\n')}.repeat(200));
+        ${oversizedPrefix ? `process.stderr.write(${JSON.stringify(oversizedPrefix)} + 'x'.repeat(${bounds.maxLineBytes}) + '\\n');` : ''}
+        process.stderr.write(${JSON.stringify(trace + error)});`;
+      const evidence = await runNodeProcess({ ...bounds, schemaVersion: 2, requestId: '12345678-1234-4234-8234-123456789abc',
+        executable: process.execPath, args: ['-e', script], env: {}, cwd: spawn.runDir }, signal, line);
+      expect(Buffer.from(evidence.stderrBase64, 'base64').toString()).toBe(startup + error); // plain text is the CLI's own only before its first log line
+      return { ...evidence, egress: { connected: 0, refused: 0, hosts: {}, other: 0 }, limit: null };
+    });
+    const { result, lines, events } = await sealedTurn(f, task);
+    expect(result.status).toBe('completed');
+    expect(lines.join('')).not.toMatch(/private-prompt|private-response/u);
+    const seal = events.find(event => event.kind === 'model.verification')!;
+    const { provider, evidenceCapability, requested, init, usage, verdict, unexpected, evidence } = projectAttemptWorkerModels(evaluating, taskId, events)!;
+    expect(seal).toMatchObject({ evidenceCapability, status: verdict });
+    const decision = applyTaskEvaluation(evaluating, evaluating.revision, { schemaVersion: 1, evaluationId: 'evaluation', identity,
+      graphRevision: 1, attemptRevision: attempt.revision, criteria: [{ criterionId: 'content', verdict: 'pass', evidenceIds: ['proof'] }],
+      model: { provider, evidenceCapability, requested, init, usage, verdict, unexpected, evidence } }, { now: 1, timeoutMs: 1000 });
+    expect(decision.snapshot.progress[0]!.phase).toBe(verdict === 'substituted' ? 'failed' : 'accepted');
+    return seal;
+  }
+  try {
+    expect(readWorkerModelPin(task.parameters)?.evidenceCapability).toBe('optional-session-events');
+    const { base, binding } = resolveNativeCliWorkerProfile(task);
+    expect(readWorkerModelPin(base.parameters)?.evidenceCapability).toBe('client-reported');
+    expect(readWorkerModelPin({ schemaVersion: 1, base, binding })?.evidenceCapability).toBe('client-reported');
+    const match = pair(f.input.model), verified = await run(match);
+    expect(verified).toMatchObject({ status: 'verified', observed: [f.input.model], evidenceCapability: 'optional-session-events' });
+    const delivery = (modelVerdict: typeof verified.status) => evaluateAutonomy({ operation: 'deliver', targetProtected: false, acceptanceVerdict: 'accepted', verificationPhase: 'accepted',
+      modelVerdict, riskClass: 'small', sizeBucket: 'small', scope: 'in-scope', outOfScopeCount: 0 });
+    expect(delivery(verified.status).verdict).toBe('would-deliver');
+    expect(await run(match + frame('response.created', f.input.model) + frame('response.completed', 'other') + match)).toMatchObject({ status: 'substituted', unexpected: ['other'] });
+    expect(await run('')).toMatchObject({ status: 'unverified', observed: [] });
+    expect(await run(prefix + '{"type":"response.completed"\n')).toMatchObject({ status: 'unverified', observed: [] });
+    expect(await run(match, 'model rerouted: fixture-exact-model -> alternate (Safety)')).toMatchObject({ status: 'substituted', unexpected: ['alternate'] });
+    expect(await run(match + frame('response.created', f.input.model))).toMatchObject({ status: 'unverified' });
+    const fallback = 'Falling back from WebSockets to HTTPS transport. disconnected';
+    const sse = await run(match, fallback);
+    expect(sse.status).toBe('unverified');
+    expect(delivery(sse.status)).toMatchObject({ verdict: 'would-hold', reasons: ['model-verdict-not-eligible'] });
+    expect(await run(frame('response.created', 'other'), fallback)).toMatchObject({ status: 'substituted', unexpected: ['other'] });
+    expect(await run(match, undefined, stamp + 'TRACE tungstenite::protocol: Sending frame: ')).toMatchObject({ status: 'verified' });
+    expect(await run(match, undefined, prefix)).toMatchObject({ status: 'unverified' });
+    expect(await run(match, undefined, 'unknown prefix ')).toMatchObject({ status: 'unverified' });
+    expect(await run(match.replaceAll('"output":', '"usage":{"output_tokens":2},"output":'))).toMatchObject({ status: 'unverified' });
+  } finally { await rm(f.stateDir, { recursive: true, force: true }); }
+});
 it('K17: Claude worker transport preserves task limits and private files through the shared isolated seam', async () => {
   const f = await transportFixture('claude-code-stream-json');
   try {

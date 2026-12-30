@@ -31,8 +31,10 @@ export function nativeCliWorkerParameters(input: ExecutionProfileDefinition) {
   if (!parameters) throw new NativeCliWorkerError('NATIVE_CLI_WORKER_PROFILE_INVALID');
   return parameters;
 }
-export function nativeCliWorkerProfile(base: ExecutionProfileDefinition, binding: NativeCliWorkerBinding, dependencies?: NativeNodeDependencyParameters): ExecutionProfileDefinition {
-  const parameters = parametersSchema.parse(dependencies ? { schemaVersion: 2, base, binding, dependencies } : { schemaVersion: 1, base, binding });
+export function nativeCliWorkerProfile(base: ExecutionProfileDefinition, binding: NativeCliWorkerBinding, dependencies?: NativeNodeDependencyParameters,
+  modelUsageEvidence?: 'optional-session-events'): ExecutionProfileDefinition {
+  const parameters = parametersSchema.parse({ base, binding, ...(modelUsageEvidence ? { modelUsageEvidence } : {}),
+    ...(dependencies ? { schemaVersion: 2, dependencies } : { schemaVersion: 1 }) });
   return executionProfileDefinitionSchema.parse({ id: `native-cli-worker-${createHash('sha256').update(JSON.stringify(parameters)).digest('hex')}`,
     version: 1, adapter: { ...NATIVE_CLI_WORKER_ADAPTER, version: parameters.schemaVersion }, parameters });
 }

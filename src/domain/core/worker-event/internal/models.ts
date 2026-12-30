@@ -29,23 +29,25 @@ const dependencyReference = z.strictObject({ state: z.literal('sealed'), layout:
 export type NativeNodeDependencyReference = z.infer<typeof dependencyReference>;
 const dependencyParameters = z.discriminatedUnion('state', [z.strictObject({ state: z.literal('declared'), layout: dependencyLayout }), dependencyReference]);
 export type NativeNodeDependencyParameters = z.infer<typeof dependencyParameters>;
-/** Capabilities narrows `base` and `binding`; v1 retains its exact historical shape. */
+/** Capabilities narrows `base` and `binding`. Old wrappers inherit the base evidence capability. */
 export const NATIVE_CLI_WORKER_ADAPTER_ID = 'native-cli-worker', NATIVE_CODING_TEMPLATE_ADAPTER_ID = 'native-coding-template';
-const wrapper = { base: z.looseObject({ parameters: z.unknown() }), binding: z.record(z.string(), z.unknown()) };
+const wrapper = { modelUsageEvidence: z.enum(['session-events', 'optional-session-events']).optional(), base: z.looseObject({ parameters: z.unknown() }), binding: z.record(z.string(), z.unknown()) };
 export const nativeCliWorkerWrapperSchema = z.discriminatedUnion('schemaVersion', [z.strictObject({ schemaVersion: z.literal(1), ...wrapper }),
   z.strictObject({ schemaVersion: z.literal(2), ...wrapper, dependencies: dependencyParameters })]);
 /** Versioned task-data wrappers retain the base as the sole model-pin source. This grants no execution route. */
-export function workerTaskParameters(input: unknown): unknown {
-  if (!input || typeof input !== 'object' || !Object.hasOwn(input, 'base')) return input;
-  return nativeCliWorkerWrapperSchema.safeParse(input).data?.base.parameters;
+function workerTask(input: unknown) {
+  if (!input || typeof input !== 'object' || !Object.hasOwn(input, 'base')) return { parameters: input };
+  const wrapped = nativeCliWorkerWrapperSchema.safeParse(input).data;
+  return { parameters: wrapped?.base.parameters, modelUsageEvidence: wrapped?.modelUsageEvidence };
 }
+export function workerTaskParameters(input: unknown): unknown { return workerTask(input).parameters; }
 
 /** The exact-model pin a native worker profile carries (nativeSubscription v2 `model`), or null: not a pinned worker profile. */
 export function readWorkerModelPin(profileParameters: unknown): Readonly<{ provider: WorkerProvider; pin: WorkerModelPin; evidenceCapability: ModelUsageEvidence; reasoningEffort?: WorkerEffort }> | null {
-  const parsed = parametersSchema.safeParse(workerTaskParameters(profileParameters));
+  const task = workerTask(profileParameters), parsed = parametersSchema.safeParse(task.parameters);
   return parsed.success ? Object.freeze({ provider: parsed.data.nativeSubscription.provider, pin: parsed.data.nativeSubscription.model,
     ...(parsed.data.nativeSubscription.reasoningEffort ? { reasoningEffort: parsed.data.nativeSubscription.reasoningEffort } : {}),
-    evidenceCapability: parsed.data.nativeSubscription.modelUsageEvidence ?? readLegacyModelUsageEvidence(parsed.data.nativeSubscription.provider) }) : null;
+    evidenceCapability: task.modelUsageEvidence ?? parsed.data.nativeSubscription.modelUsageEvidence ?? readLegacyModelUsageEvidence(parsed.data.nativeSubscription.provider) }) : null;
 }
 
 /** `sealed`: the host-sealed event log; `invalid`: a sealed log that is not a valid event stream; `live`: the running worker's projected

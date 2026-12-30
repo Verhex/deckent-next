@@ -1,7 +1,7 @@
 import { mkdtemp, realpath, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { WORKER_END_SCHEMA_VERSION, nativeCallObservationSchema, type HeadlessEgress, type RateLimitFact } from '#domain/index.js';
+import { WORKER_END_SCHEMA_VERSION, nativeCallObservationSchema, type WorkerEvent, type HeadlessEgress, type RateLimitFact } from '#domain/index.js';
 import { modelInvocationProfileDigest } from '#engine/index.js';
 import { redactJsonFields, workerEndCode, type DeckentError } from '#platform/index.js';
 import { loginGuardPath, stopLogin, nativeCliAgent, nativeEffortArgs } from '#adapters/core/native-cli-registry/index.js';
@@ -10,6 +10,7 @@ import { createNativeLineObserver, createNormalizerState, createCodexState, flus
 import type { ProcessCommand, ProcessEvidence, ProcessLineConsumer, ProcessMeasurement } from '#adapters/core/process-runner/index.js';
 import { CODEX_TOOL_ITEM_RESERVATION, nativeWorkerPreflight, nativeWorkerToolGate, nativeWorkerProcessResult, type ToolSessionPort, type NativeAgentExecution, type ClaudeAgentResult } from '#capabilities/index.js';
 import type { NativeCliWorkerPorts, NativeCliWorkerDriver } from './ports.js';
+import { codexModelReader } from './codex-model.js';
 import { watchCodexReads } from './read-watch.js';
 import { NativeCliWorkerError } from './profile.js';
 
@@ -74,11 +75,14 @@ export function createNativeCliWorkerDriver(input: Parameters<NativeCliWorkerPor
         try { input.onEvents?.([{ schemaVersion: 1, kind: 'cli.error', sequence: ++sequence, atMs: Math.max(0, Date.now() - state.startMs),
           reason: `NATIVE_WORKER_READ_CALL_UNANSWERED received=${received} ${(bridge.project?.(id) ?? id).slice(0, 96)}` }]); } catch { /* Diagnostics cannot veto a stop. */ }
       });
+      const source = 'workerModel' in entry.agent.transport ? entry.agent.transport.workerModel : undefined;
+      const reader = source?.reader === 'responses-websocket-v1'
+        ? codexModelReader(input.model, entry.headless.limits.maxLineBytes, source.maxBytes, bridge.turnToken, bridge.project) : undefined;
       const turn = claude ? undefined : codexAgentTurn(prepared, checked.preflight, tools.session, id => {
         const host = gate.lookup(id);
         if (!host || host.result.outcome.status === 'ok') return host;
         return { ...host, result: redactJsonFields(host.result, bridge.project) as typeof host.result };
-      }, undefined, undefined, AbortSignal.any([combined, gate.signal]), undefined, 'worker', reads);
+      }, undefined, undefined, AbortSignal.any([combined, gate.signal]), undefined, 'worker', reads, reader?.notice);
       gate.bind(claude ?? { async propose(call, correlation, callSignal) {
         if (!turn?.accepts(call)) throw new NativeCliWorkerError('NATIVE_CLI_WORKER_UNAVAILABLE');
         return input.tools.propose(call, correlation, callSignal);
@@ -86,12 +90,16 @@ export function createNativeCliWorkerDriver(input: Parameters<NativeCliWorkerPor
       const launch = await nativeAgentLaunch(entry, { session: tools.session, runDir, configDir: input.binding.definition.configDir, model: input.model, system: input.system,
         user: input.user, effortArgs, ...(input.maxTurns === undefined ? {} : { maxTurns: input.maxTurns }), turnToken: bridge.turnToken, bridgeUrl: bridge.url,
         timeoutMs: input.deadlineMs, outputMaxBytes: input.outputBytes }); dispose = launch.dispose;
+      let end: Extract<WorkerEvent, { kind: 'session.ended' }> | undefined;
       const state = createNormalizerState([bridge.turnToken], Date.now(), undefined, bridgeToolClasses(entry.bridge.toolPrefix, tools.session.tools)), codex = createCodexState(),
         observer = createNativeLineObserver(entry.command.capabilities.eventStream, state, codex,
         events => {
           for (const event of events) {
-            if (event.kind === 'session.ended') gateway();
-            input.onEvents?.([{ ...event, sequence: ++sequence } as import('#domain/index.js').WorkerEvent]);
+            if (event.kind === 'session.ended') {
+              gateway();
+              if (reader) { end = event as typeof end; continue; }
+            }
+            input.onEvents?.([{ ...event, sequence: ++sequence } as WorkerEvent]);
           }
         });
       if (bridge.project) state.projectError = bridge.project;
@@ -114,7 +122,8 @@ export function createNativeCliWorkerDriver(input: Parameters<NativeCliWorkerPor
           builtinPlugins: facts.builtinPluginCount ? { names: [], omitted: facts.builtinPluginCount } : null, paidExtraUsage: facts.paidExtraUsage });
         if (observation.success) input.onEvents([{ schemaVersion: 1, kind: 'cli.observation', sequence: ++sequence, atMs: Math.max(0, Date.now() - state.startMs), observation: observation.data }]);
       };
-      const evidence = await transport.runIsolated(entry, { ...launch.spawn, executable: checked.preflight.executable, program: checked.preflight.program, stateDir: input.binding.definition.stateDir,
+      const evidence = await transport.runIsolated(entry, { ...launch.spawn,
+        ...(reader && source ? { env: { ...launch.spawn.env, RUST_LOG: source.filter } } : {}), executable: checked.preflight.executable, program: checked.preflight.program, stateDir: input.binding.definition.stateDir,
         mcp: bridge, now: Date.now, ...(input.measurement ? { measurement: input.measurement } : {}) },
       launch.bounds, AbortSignal.any([combined, gate.signal, ...(claude ? [claude.signal] : [])]), Object.assign((raw: string) => {
         const refusal = turn?.line(raw);
@@ -126,8 +135,15 @@ export function createNativeCliWorkerDriver(input: Parameters<NativeCliWorkerPor
         if (stop) { lineStopped = true; return 'stop' as const; }
         if (claude?.observedFacts?.().terminal) observe();
         observer.observe(Buffer.from(raw + '\n'));
-      }, input.onSpawn ? { spawned: input.onSpawn } : {}, input.beforeSpawn ? { beforeSpawn: input.beforeSpawn } : {})).finally(() => { reads?.close(); observe(); });
-      ended = true; gate.stop(); observer.flush(); gateway(); input.onEvents?.(flushUnmapped(state).map(event => ({ ...event, sequence: ++sequence })) as import('#domain/index.js').WorkerEvent[]);
+      }, reader ? { filterStderr: reader.filterStderr } : {}, input.onSpawn ? { spawned: input.onSpawn } : {}, input.beforeSpawn ? { beforeSpawn: input.beforeSpawn } : {})).finally(() => { reads?.close(); observe(); });
+      ended = true; gate.stop(); observer.flush(); gateway(); input.onEvents?.(flushUnmapped(state).map(event => ({ ...event, sequence: ++sequence })) as WorkerEvent[]);
+      // stdout may close before the last model report on stderr. Seal the pair only after both pipes drain.
+      if (end && reader) {
+        const { startedModel, usedModels } = reader.finish(end);
+        if (startedModel) input.onEvents?.([{ schemaVersion: 1, kind: 'session.started', sequence: ++sequence, atMs: end.atMs,
+          provider: entry.id, model: startedModel, cliVersion: checked.preflight.version }]);
+        input.onEvents?.([{ ...end, sequence: ++sequence, ...(usedModels.length ? { models: usedModels } : {}) }]);
+      }
       const finished = claude?.finish(evidence), result = turn?.end({ exited: evidence.reason === 'exit', exitCode: evidence.exitCode }, evidence.egress);
       if (unanswered && !gate.refused() && !lineStopped) return { termination: evidence.cleanupError ? 'unverified' : 'confirmed', status: 'cancelled', text: '',
         failureCode: 'NATIVE_WORKER_READ_CALL_UNANSWERED', ...(evidence.cleanupError ? { cleanupError: evidence.cleanupError } : {}) };

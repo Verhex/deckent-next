@@ -28,6 +28,8 @@ const streamJsonTransportSchema = z.strictObject({ kind: z.literal('claude-mcp')
     stopEvents: z.array(z.string().regex(/^[a-z_]{1,48}(?:\/[a-z_]{1,48})?$/u)).max(64).readonly() }).readonly(),
 }).readonly();
 const execJsonTransportSchema = z.strictObject({ kind: z.literal('codex-mcp'), source: text, configFlag: z.literal('-c'),
+  workerModel: z.strictObject({ reader: z.literal('responses-websocket-v1'), filter: text, maxBytes: positive,
+    modelUsageEvidence: z.literal('optional-session-events') }).readonly(),
   mcpConfig: z.strictObject({ url: z.literal('{bridgeUrl}'), bearer_token_env_var: z.literal('{turnTokenEnv}'), required: z.literal(true),
     enabled_tools: z.literal('{toolNames}'), omit_tools_from: z.tuple([z.literal('deferred'), z.literal('code_mode')]).readonly(),
     default_tools_approval_mode: z.literal('approve'), tool_timeout_sec: z.literal('{approvalTtlSeconds}') }).readonly(), approvalModeSource: text,
