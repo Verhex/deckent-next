@@ -55,7 +55,7 @@ describe.skipIf(process.platform !== 'linux' || !process.env['DECKENT_TEST_DOCKE
       await tty.type('y');
       await until(async () => answer.mock.calls.length, n => n === 1, 'the service received the answer', f.notes);
       if (when === 'during') { expect(await f.head()).toBe(f.base); release.resolve(); }
-      await tty.shows('Card refreshed because another job was delivered.');
+      await tty.shows('The card was refreshed after another job was delivered, so this yes does not count.');
       await tty.shows('Awaiting human confirmation');
       expect(tty.screen()).toContain(CARD + 'Part t');
       expect(tty.output()).not.toContain('r: refresh queue · n: close');

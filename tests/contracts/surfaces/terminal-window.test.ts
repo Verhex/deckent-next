@@ -205,7 +205,7 @@ describe('terminal window frame', () => {
     expect(exceptions.sort()).toEqual([
       'approval-presentation-ink/card.tsx: 2', 'cli-beuser/command.ts: 3', 'cli-human/card-view.tsx: 4', 'cli-human/card.ts: 1', 'monitor/app.tsx: 1', 'monitor/command.ts: 1', 'project-instructions/setup-window.tsx: 3', 'setup/controller.ts: 1', 'terminal-admin/spend-recovery.ts: 5',
       'terminal-approval/approval-decision-view.tsx: 1', 'terminal-beuser/panel.tsx: 2',
-      'terminal-composer/composer.tsx: 1', 'terminal-delivery/window.tsx: 2', 'terminal-onboarding/handoff.ts: 1', 'terminal-onboarding/question.tsx: 1',
+      'terminal-composer/composer.tsx: 1', 'terminal-delivery/order-card.tsx: 1', 'terminal-delivery/window.tsx: 2', 'terminal-onboarding/handoff.ts: 1', 'terminal-onboarding/question.tsx: 1',
       'terminal-panels/config-records.tsx: 1', 'terminal-panels/config-stepper.tsx: 1', 'terminal-panels/entry.tsx: 2', 'terminal-panels/lines.tsx: 2', 'terminal-panels/picker-window.tsx: 5', 'terminal-panels/policy-panel.tsx: 3',
       'terminal-picker/arrow-picker.tsx: 1', 'terminal-picker/list-picker.tsx: 1',
       'terminal-provider/model-panel.tsx: 1', 'terminal-provider/provider-panel.tsx: 1', 'terminal-provider/subscription-window.tsx: 1', 'terminal-session/workline-windows.tsx: 2',

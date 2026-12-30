@@ -1348,6 +1348,7 @@
   "queue.window.retryUnverified": "{title} · Stopped tracking because the terminal could not verify the next ticket.",
   "queue.window.retrying": "{title} · The service is retrying.",
   "queue.window.refreshed": "Card refreshed because another job was delivered.",
+  "queue.window.refreshedYes": "The card was refreshed after another job was delivered, so this yes does not count.",
   "queue.window.changed": "This yes does not count. Open the current card to review it again.",
   "queue.window.running": "Waiting for the service or verification…",
   "queue.window.done": "Queue result: {settled} adopted; {total} items reported.",

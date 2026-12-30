@@ -1438,7 +1438,7 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   Her işin doğrulaması ve teslim anındaki izin denetimi ayrıdır. Kaydedilmiş evet önceliklidir.
   Geçişten sonra eski kartta `y` kabul edilmez. Terminal hedef meşgulse kısa süre bekler ve güncel kartı aynı pencerede bir kez açar. Yanıt vermek için tuşa yeniden basmanız gerekir. Kartın süresi dolana kadar `n` ile verdiğiniz hayır yanıtı gösterilen her yama için kaydedilir. Servis yanıtınızı kaydedemezse karttaki bekleyen biletleri durdurur. Bu işleri `/deliver` içinde kontrol edin. Söz vermediğinizde iş izni bir bileti en çok iki kez geçebilir.
   Daha düşük bir `targetQueue.revalidations` değeri bu sınırı düşürür (sıfır iş izniyle geçişi kapatır). deckent parçanızı yeniden hazırlayıp denetler. Kartı kapattıysanız `/deliver` ile yeniden açın.
-  Yeni farkı inceleyip `y` ile onaylayın. Eski sürümler teslimden sonra da v2 kuyruk kayıtlarını okuyamaz.
+  Yeni farkı inceleyip `y` ile onaylayın. Eski sürümler teslimden sonra da v2 kuyruk kayıtlarını, süresi bu yolla yenilenen biletleri ve ortak karta verilen yanıtın denetim kaydını okuyamaz.
   Geri dönmeden önce teslimleri uzlaştırın ve ilk sıra değişikliğinden önceki doğrulanmış yedeği geri yükleyin.
   İzinsiz işte hayır, bileti eskisi gibi bekletir ve bir kart birkaç parçayı birden taşıyabilir, ama kenara konmuş olanı asla; orada
   kenara konan parçanın bileti kuyrukta kalır ve arkasındakileri bekletebilir. Yeniden deneme işi kapsanmaz;

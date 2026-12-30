@@ -5,11 +5,11 @@ import { bindChatOperations } from '#composition/core/chat-operations/index.js';
 import type { PlanServiceRun } from '#composition/core/agent-turn/index.js';
 import { proposeConfiguredRun } from '#composition/core/runs/index.js';
 import { loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
-import { DECKENT_OPERATION_LIMITS, DECKENT_OPERATIONS, DECKENT_ROW_FIELDS, FIRST_RUN_TOOL_NAMES, type DeckentOperationId } from '#engine/index.js';
+import { DeckentOperationAccess, DECKENT_OPERATION_LIMITS, DECKENT_OPERATIONS, DECKENT_ROW_FIELDS, FIRST_RUN_TOOL_NAMES, type DeckentOperationId } from '#engine/index.js';
 import { firstRunPolicyTemplate, firstRunProposalRules, mcpPrincipalRef } from '#domain/index.js';
 import { readRunChanges, withMcpPrincipal } from '#adapters/index.js';
 import { clockText, shortId } from '#platform/index.js';
-import { closeModeRuntimes, me, modeRuntime, rule } from '../support/agent-turn-modes.js';
+import { closeModeRuntimes, me, modeRuntime, principal, reference, rule } from '../support/agent-turn-modes.js';
 import { proposalFixture } from '../support/run-proposal.js';
 import { advanceJob, recordJob, recordSpending, recordTicket, recordWorkerCard } from '../support/chat-work-records.js';
 import { doctorVerdict } from '#surfaces/index.js';
@@ -305,6 +305,17 @@ describe.skipIf(process.platform !== 'linux')('steps the model asks the person\'
   const texts = (answer: Awaited<ReturnType<typeof step>>) => answer.events.flatMap(event => event.kind === 'message' && event.message.role === 'tool' ? [event.message.content] : []);
 
   const windows = { personSteps: true, cardWindows: { version: 1, approvals: true, deliveries: true }, language: 'en' } as const;
+  it('reports a failed final read before submitting any delivery order', async () => {
+    const f = await dayOne(), signal = new AbortController().signal, deliver = vi.fn();
+    const peer = { pid: process.pid, uid: process.getuid!(), gid: process.getgid!(), assurance: 'linux-so-peercred' as const };
+    const tool = bindChatOperations()({ projectRoot: f.project, options: { env: f.env }, scopeId: 'scope', person: principal, peer, reference, language: 'tr',
+      steps: { words: 'işleri teslim al', request: vi.fn(), deliver, cardWindows: { version: 1, deliveries: true, typedDelivery: true } } });
+    expect(await tool.execute({ operation: 'deliveries.open' }, signal, 'order')).toMatchObject({ status: 'ok' });
+    vi.spyOn(DeckentOperationAccess.prototype, 'offeredSteps').mockRejectedValueOnce(new Error('offline'));
+    expect(await tool.openCard!(signal, true)).toContain('Teslim isteği gönderilmedi');
+    expect(deliver).not.toHaveBeenCalled();
+  });
+
   it('keeps prepared jobs in a mixed delivery list and never substitutes for a named unavailable job', async () => {
     const f = await dayOne();
     await recordJob(f, READY, 'prepared', 'ready'); await recordJob(f, LIVE, 'unprepared', 'ready'); await recordJob(f, RUN, 'in progress', 'ready'); worker.mixed = true;

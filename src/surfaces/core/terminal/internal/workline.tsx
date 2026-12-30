@@ -497,7 +497,7 @@ export function WorklineApp(props: WorklineProps) {
     ...(labels.work && ledger.listApprovalPage && ledger.decideApproval ? { approvals: true as const } : {}),
     ...(deliveries.available && ledger.listRunIds ? { deliveries: true as const } : {}) } : undefined;
   const orderCard = useOrderCard({ read: props.delivery?.port.sensitiveDelivery, scopeId: ledger?.scopeId, locale: labels.delivery?.locale, slot,
-    session: sessionId, ready: view => freeForCard.current(view), say: text => push([systemSummaryEntry(text)]), known: props.knownSecrets,
+    session: sessionId, ready: (view, replacing) => freeForCard.current(view, replacing), say: text => push([systemSummaryEntry(text)]), known: props.knownSecrets,
     timeoutMs: props.delivery?.confirmTimeoutMs ?? 0, position: labels.work?.window.position ?? '{from}-{to}/{total}' });
   const pickDelivery = async (execution: LocalExecution, shown: readonly DeliveryTarget[], older: readonly DeliveryTarget[]) => {
     const words = labels.delivery!;
@@ -1103,6 +1103,7 @@ export function WorklineApp(props: WorklineProps) {
   // Journey queued-messages: a line sent while another runs waits in the FIFO and is listed above the composer (`QueuedLines`), not in the conversation.
   const waiting = useRef(new Map<string, string>());
   const submit = (typed: string, mentions: readonly string[] = [], entry?: ComposerHistoryEntry, keyed = false) => {
+    if (!mentions.length && orderCard.showDetails(typed)) { push([chat('user', typed)]); return; }
     const before = panel.controller.snapshot(), text = bareSlash(typed), inputId = `${keyed && !before.active && !before.queued.length && !mentions.length && deliveryOrder(typed) ? 'delivery-order' : 'input'}-${++inputSequence.current}`;
     if (text !== typed) typedArgumentInputs.current.add(inputId);
     if (panel.controller.send({ kind: 'submit', context: before.context, inputId, text, mentions }) && before.active) {
@@ -1124,10 +1125,10 @@ export function WorklineApp(props: WorklineProps) {
 
   // A5 #15: the project-instruction card holds the keys, so it covers the live window too (no window drawn over the card that Esc would close).
   const othersOpen = planning || work.modalOpen || work.pickerOpen || resumePicker !== null || settings.openKind !== null || slot.open || instructions.open;
-  freeForCard.current = order => {
+  freeForCard.current = (order, replacing) => {
     const now = panel.controller.snapshot();
     return !drafting.current && !stripFocus.current && !searchFocus.current && !now.approval && !now.picker && !now.queued.length
-      && !planning && !resumePicker && !settings.openKind && !slot.open && !instructions.open && !liveWin.isOpen() && (order ? deliveries.orderReady(order) : !deliveries.visible);
+      && !planning && !resumePicker && !settings.openKind && (!slot.open || replacing === true) && !instructions.open && !liveWin.isOpen() && (order ? deliveries.orderReady(order) : !deliveries.visible);
   };
   const deliveryShown = !othersOpen && deliveries.visible && !(deliveries.deferred && liveWin.isOpen());
   // TERMINAL-SABIT slice 2: the strip is a view over this session's /do and completion records; its clock ticks at the inspection cadence.

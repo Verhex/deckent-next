@@ -362,7 +362,7 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
         if (refused && view?.state === 'awaiting-confirmation' && words) {
           const before = refused.previous;
           refreshed = before.commandId === view.commandId && before.basis && view.basis && before.basis.effective !== view.basis.effective
-            ? t('queue.window.refreshed', {}, words.locale) : refused.yes ? words.permit?.yesLost : undefined;
+            ? refused.yes ? t('queue.window.refreshedYes', {}, words.locale) : t('queue.window.refreshed', {}, words.locale) : refused.yes ? words.permit?.yesLost : undefined;
         }
         if (showTicket(entry, view, words?.queue?.missing ?? '', refreshed)) summarize(entry);
         changed();
