@@ -928,8 +928,15 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   catalog row with `connect.tariff` covers that model; without usable terms it is refused (`MODEL_CONNECT_PRICE_REQUIRED` or
   `MODEL_CONNECT_TARIFF_UNVERIFIED`), never priced by guess. *Workaround:* register a catalog row with its price, or run the
   model server on this machine.
-- **A Codex worker's model is only client-reported, and a Cursor worker's model is checked by name only.** Only Claude Code reports
-  per-model usage (`verified`). Codex writes the model it resolved into its own session log inside the container; deckent reads the
+- **Codex model evidence depends on how the worker runs.** For a new connected subscription worker, deckent compares the
+  provider-reported model in received WebSocket responses with the pinned name. Matching starts and completions give
+  `verified`. A different name or a Codex reroute notice gives `substituted`. This relies on the installed CLI's diagnostics
+  and does not prove the provider's internal routing. A format change, HTTPS streaming (SSE), a diagnostic limit or a token
+  count mismatch can leave the evidence incomplete. Without a different name or reroute notice, the model stays `unverified`.
+  The task can pass its criteria, but delivery requires confirmation. The reader discards the trace, including prompts and response bodies.
+  Older profiles retain their evidence capability.
+  An older deckent cannot read the records of jobs that started with the new capability. Claude Code reports per-model usage.
+  **In Docker**, Codex writes the model it resolved into its own session log inside the container. deckent reads the
   first turn's model from that log (bounded, no links followed; only the model and the Codex version leave the container) and records
   `client-reported` (Turkish: "istemci beyanı"). The admitted model, by its exact id or a catalog name of it, is accepted by its criteria
   with that label; another name reads `client-reported-mismatch` and the attempt is held for a person; no name stays `unverified` and is
@@ -939,7 +946,7 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   accepted by its criteria; a name the catalog records for another model reads `substituted` and fails; no name or an unknown
   name reads `unverified` and the attempt is held for a human, never accepted silently. A Cursor catalog entry with
   `selection: provider` (`auto`) leaves the model choice to Cursor and reads `provider-chosen`; it never claims a model match.
-  *Impact:* a client-reported or matched name is weaker evidence than Claude's per-model usage, and a Codex worker that rewrites its
+  *Impact:* a client-reported or matched name is weaker evidence than Claude's per-model usage, and a Docker Codex worker that rewrites its
   own log can hide another model.
 - **Cursor renames can hold every Cursor attempt on that model.** The packaged names were measured from Cursor
   2026.10.19-6bbf2c4, and the worker image records the installed Cursor version but does not pin it. If an update renames a

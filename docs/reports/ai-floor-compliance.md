@@ -2538,11 +2538,11 @@ Regenerate: `npm run report:ai-floor`. Check without writing: `npm run report:ai
 - `src/domain/core/provider-catalog/internal/endpoint-key.ts`: `c8dd1bc19a4d4a92776062154ebd4b367930cdee6a682e16e5726f756fea258a`
 - `src/domain/core/provider-catalog/internal/model-maker.ts`: `f21deeedab722f6f50bb21f268d9aa9bbd1f31049683bd9e85cbeeaf9d8c019c`
 - `src/domain/core/provider-catalog/internal/model-role.ts`: `ecfa20cf4b8197c3c130d6e63784bc3780db7dfaa8c4d8ae9ffa7c3a49828688`
-- `src/domain/core/provider-catalog/internal/native-cli.ts`: `e6fa9cd8d4522e6b0b40fd3dfa33258ecb0dc532c1f6514e99ce1027fba6c931`
+- `src/domain/core/provider-catalog/internal/native-cli.ts`: `5cc61f97f68a82bbeebbb61c766c2992424b39ebf4b0de22f53d337d7a88c11f`
 - `src/domain/core/provider-catalog/internal/worker-effort.ts`: `18072f14a324e255c663dec0e94fb29199e2d58304f5532222b95399208b2458`
 - `src/domain/core/provider-catalog/internal/worker-readiness.ts`: `afa8d8c5b68cf859cec5ae95a2f26d71bd0da0b0632ffabb04293859f12166bd`
 - `src/domain/core/worker-event/index.ts`: `523e1ff6b91b0057787dd4f7bea0560965165877a0c929186fd7a365c940d0a7`
-- `src/domain/core/worker-event/internal/contract.ts`: `9fdb8d6eb132181a281dbf209455c0f5c86cc95b49b928bc5e646766afd381f0`
-- `src/domain/core/worker-event/internal/models.ts`: `e0b3225ed8c1b3a7e4eb41a49b6eafbffe990f871dd34f931b77bafd68c39d0f`
+- `src/domain/core/worker-event/internal/contract.ts`: `e4e5053801ddb940ae10a095bf1cd95d870bbd83862ad4680cdfce3442b0441c`
+- `src/domain/core/worker-event/internal/models.ts`: `9f8331c2a37e17818baf907ce9909841d1cbafb1a993197840ce5ed004b213b1`
 - `src/domain/core/worker-event/internal/quota.ts`: `7f795cb7dfaece7c6bb0e0d08a4d67c59641d17c66532c65b373423f37b99fe7`
 - `src/domain/core/worker-event/internal/report.ts`: `b615bc0e7760b0f46dffff34f3d671c230c99ea84af4854bcd20744e6ed1bcc1`

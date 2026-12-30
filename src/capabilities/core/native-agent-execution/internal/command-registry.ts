@@ -21,7 +21,7 @@ const argumentsSchema = z.array(argument).readonly();
   // report is the worker's final answer text (CLIs without a structured-output flag).
   structuredReport: z.union([z.strictObject({ flag, channel: z.enum(['inline-json', 'schema-file']) }).readonly(),
     z.strictObject({ flag: z.null(), channel: z.literal('final-text-json') }).readonly()]).nullable(),
-  modelUsageEvidence: modelUsageEvidenceSchema,
+  modelUsageEvidence: modelUsageEvidenceSchema.exclude(['optional-session-events']),
   /** Native stdout event format the mounted worker normalizes; selects the normalizer by data, never by adapter id. */
   eventStream: z.enum(['claude-code-stream-json', 'codex-exec-json', 'cursor-agent-stream-json']),
 }).readonly();

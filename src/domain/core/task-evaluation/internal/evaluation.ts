@@ -39,7 +39,7 @@ export const taskEvaluationSchema = z.strictObject({ schemaVersion: z.literal(1)
   evidenceDigests: z.array(z.string().regex(/^[a-f0-9]{64}$/)).max(4).readonly().optional(),
   returnEvidence: z.strictObject({ kind: z.enum(['output', 'model-seal', 'workspace-patch', 'criterion-evidence']), digest: z.string().regex(/^[a-f0-9]{64}$/) }).readonly().optional(),
 }).readonly();
-/** Acceptance consequence: an undeclared model fails the attempt; an attempt with session-event model usage without a sealed
+/** Acceptance consequence: an undeclared model fails the attempt; an attempt requiring session events without a sealed
  * 'verified' verdict is held; attempts without per-model evidence stay accepted by their criteria, visibly unverified.
  * Session-start-name evidence (owner K1/K2 2026-10-22): a matched start name or a provider-chosen entry is accepted by its criteria with the
  * verdict visible (neither claims per-model usage); a start name that maps to another model fails like any substitution; a missing or

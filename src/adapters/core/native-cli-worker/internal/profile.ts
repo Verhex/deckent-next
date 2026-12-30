@@ -20,10 +20,15 @@ export function resolveNativeCliWorkerProfile(input: ExecutionProfileDefinition)
     || !task.nativeSubscription.promptDelivery || !task.nativeSubscription.model || task.nativeSubscription.model.auxiliaryModelIds.length
     || task.nativeSubscription.preflight?.discovery !== 'disabled') throw new NativeCliWorkerError('NATIVE_CLI_WORKER_PROFILE_INVALID');
   const flag = entry.command.capabilities.maxTurns?.flag, turns = flag ? task.argv.indexOf(flag) : -1;
-  return Object.freeze({ base, binding, entry, ...task, ...(parameters.schemaVersion === 2 ? { dependencies: parameters.dependencies } : {}), ...(turns >= 0 ? { maxTurns: Number(task.argv[turns + 1]) } : {}) });
+  const evidence = parameters.modelUsageEvidence;
+  if (evidence && (!('workerModel' in entry.agent.transport) || entry.agent.transport.workerModel.modelUsageEvidence !== evidence))
+    throw new NativeCliWorkerError('NATIVE_CLI_WORKER_PROFILE_INVALID');
+  return Object.freeze({ base, binding, entry, ...task, ...(evidence ? { nativeSubscription: { ...task.nativeSubscription, modelUsageEvidence: evidence } } : {}), ...(parameters.schemaVersion === 2 ? { dependencies: parameters.dependencies } : {}), ...(turns >= 0 ? { maxTurns: Number(task.argv[turns + 1]) } : {}) });
 }
 export function createNativeCliWorkerProfile(base: ExecutionProfileDefinition, binding: NativeCliWorkerBinding, dependencies?: NativeNodeDependencyParameters): ExecutionProfileDefinition {
-  const profile = nativeCliWorkerProfile(base, binding, dependencies); resolveNativeCliWorkerProfile(profile); return profile;
+  const transport = nativeCliAgent(binding.protocolFamily)?.agent.transport;
+  const profile = nativeCliWorkerProfile(base, binding, dependencies, transport && 'workerModel' in transport ? transport.workerModel.modelUsageEvidence : undefined);
+  resolveNativeCliWorkerProfile(profile); return profile;
 }
 
 export function selectNativePackageProfile(profile: ExecutionProfileDefinition) {
