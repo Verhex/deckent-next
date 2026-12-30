@@ -29,7 +29,7 @@ export function loginWaiting(path: string) {
 }
 const full = () => headlessDiagnostic('HEADLESS_LOGIN_BUSY', { holder: 'slots' });
 /** Serialize wait registration with reservations. No SQLite transaction or process guard spans the sleep. */
-export async function waitForLogin(db: DatabaseSync, path: string, request: string, occupancy: () => { execution: number; inFlight: number; available: boolean },
+export async function waitForLogin(db: DatabaseSync, path: string, request: string, occupancy: () => { limit: number; execution: number; inFlight: number; available: boolean },
   signal?: AbortSignal, notify?: import('#engine/index.js').ModelInvocationRuntime['capacityNotice']) {
   const { pollMs, waitMs, queueLimit } = nativeWorkerPolicy;
   const key = createHash('sha256').update(request).digest('hex');
@@ -45,11 +45,11 @@ export async function waitForLogin(db: DatabaseSync, path: string, request: stri
       signal?.throwIfAborted();
       const now = Date.now();
       if (now >= deadline) throw full();
-      const { execution, inFlight, available } = occupancy();
+      const { limit, execution, inFlight, available } = occupancy();
       if (queue(path, now)[0] === record && available) return release;
       if (!announced && notify) {
         announced = true;
-        await notify({ execution, evaluating: Math.max(0, inFlight - execution), remainingMs: deadline - now });
+        await notify({ limit, execution, evaluating: Math.max(0, inFlight - execution), remainingMs: deadline - now });
       }
       await delay(Math.min(deadline - now, pollMs), undefined, { signal });
     }

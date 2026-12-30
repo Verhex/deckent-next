@@ -1,5 +1,6 @@
 {
-  "headless.agent.resource.modelWait": "Girişin boşalması bekleniyor. Çalışan veya ayrılmış yer sayısı {execution}, değerlendirme bekleyen iş sayısı {evaluating}. En çok {remainingSeconds} saniye kaldı. Yer açılmasını bekleyin veya isteği iptal edin.",
+  "headless.agent.resource.modelWait": "Bu girişi başka bir iş kullanıyor, en çok {remainingSeconds} sn beklenir, Esc ile vazgeçebilirsiniz.",
+  "headless.agent.resource.modelWaitShared": "Bu girişte {limit} yerden {execution} tanesi dolu, en çok {remainingSeconds} sn beklenir, Esc ile vazgeçebilirsiniz.",
   "error.headless.loginBusy.ledgerConflict": "Özel giriş koordinasyon dizini veya kayıtları doğrulanamadı. Kurulum durum kökündeki sahipliği ve izinleri denetleyin.",
   "error.headless.loginBusy.slots": "Paylaşılan giriş yerleri dolu. Başka bir deckent işi bu girişi kullanıyor. Birazdan yeniden deneyin.",
   "error.headless.loginBusy.metadata": "Giriş kaydı süresinde bırakılamadı. Sonraki kilit alımında sahipsiz kayıtlar otomatik denetlenir.",

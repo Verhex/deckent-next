@@ -2,14 +2,13 @@ import { randomUUID } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { loginOccupancy, timedLoginWait, loginTransition, loginGuardPath, workerLogin, type LoginUse } from '#adapters/core/native-cli-registry/index.js';
+import type { ModelCapacityNotice } from '#engine/index.js';
+import { loginWaitObserver, loginOccupancy, timedLoginWait, loginTransition, loginGuardPath, workerLogin, type LoginUse } from '#adapters/core/native-cli-registry/index.js';
 import { ensurePrivateLockDirectory, cliLockHeld, legacyBusy, removeOwnMarker, type LegacyBusy, withSharedFileLock, withExclusiveFileLock, type ExclusiveFileLock, barrier, enterSharedFile, releaseGuard, acquisitionFailed, runUnderGuard } from '#adapters/core/file-lock/index.js';
 import { DeckentError, PinnedFileError, probeProcessExistence, readPinnedFile } from '#platform/index.js';
 import { refuse } from './contract.js';
 import type { HeadlessEntry } from './env.js';
 
-export const loginRecordPath = (configDir: string, stateDir: string) => loginGuardPath(configDir, stateDir).replace(/\.lock$/u, '.login');
-export const loginLockPath = loginGuardPath;
 const read = async (path: string) => {
   try { return (await readPinnedFile(path))?.bytes.toString('utf8') ?? null; }
   catch (error) {
@@ -39,34 +38,35 @@ export async function reserveWorkerLogin(entry: HeadlessEntry, worker: LoginUse,
     throw error;
   }
 }
-export async function withLoginLock<T>(entry: HeadlessEntry, configDir: string, stateDir: string, now: () => number, run: () => Promise<T>, signal?: AbortSignal, worker?: LoginUse, voluntary: boolean | ((active: number) => void) = false): Promise<T> {
+export async function withLoginLock<T>(entry: HeadlessEntry, configDir: string, stateDir: string, now: () => number, run: () => Promise<T>, signal?: AbortSignal, worker?: LoginUse, voluntary: boolean | ((active: number) => void) = false, notify?: ModelCapacityNotice): Promise<T> {
   if (worker && reserved.has(worker) && worker.configDir === configDir && worker.stateDir === stateDir) {
     signal?.throwIfAborted();
     if (workerLogin(worker)?.state !== 'ready') refuse('HEADLESS_LOGIN_REQUIRED', { reason: 'worker-stopped' });
     return run();
   }
-  const held = await acquireLogin(entry, configDir, stateDir, now, signal, worker, voluntary);
+  const held = await acquireLogin(entry, configDir, stateDir, now, signal, worker, voluntary, false, notify);
   return runUnderGuard(held.lock, run, held.cleanup, signal);
 }
 async function acquireLogin(entry: HeadlessEntry, configDir: string, stateDir: string, now: () => number, signal: AbortSignal | undefined,
-  worker: LoginUse | undefined, voluntary: boolean | ((active: number) => void), immediate = false) {
-  const { names, waitMs, pollMs } = entry.headless.isolation.refreshLock, path = loginLockPath(configDir, stateDir), directory = dirname(path);
+  worker: LoginUse | undefined, voluntary: boolean | ((active: number) => void), immediate = false, notify?: ModelCapacityNotice) {
+  const { names, waitMs, pollMs } = entry.headless.isolation.refreshLock, path = loginGuardPath(configDir, stateDir), directory = dirname(path);
   await ensurePrivateLockDirectory(directory);
   const token = randomUUID(), deadline = performance.now() + (immediate ? 0 : waitMs);
   const share = worker && worker.configDir === configDir && worker.stateDir === stateDir && workerLogin(worker) ? worker : undefined;
   let lock: Pick<ExclusiveFileLock, 'release'> | null, custody: Awaited<ReturnType<typeof enterSharedFile>> = null;
   const intent = voluntary ? await withExclusiveFileLock(path + '.intent-' + token, { waitMs: 0, pollMs, signal }) : null;
+  const onWait = notify && loginWaitObserver(entry, configDir, path, deadline, notify);
   let announced = -1;
   try {
     for (;;) {
       let holder: 'cli' | 'guard' | 'slots' | LegacyBusy = 'guard';
       const serial = share && workerLogin(share)?.unobservable;
-      lock = await (share && !serial ? withSharedFileLock : withExclusiveFileLock)(`${path}.guard`, { waitMs: voluntary ? 0 : Math.max(0, deadline - performance.now()), pollMs, signal })
+      lock = await (share && !serial ? withSharedFileLock : withExclusiveFileLock)(`${path}.guard`, { waitMs: voluntary ? 0 : Math.max(0, deadline - performance.now()), pollMs, signal, onWait })
         .catch((error: unknown) => acquisitionFailed(error, signal));
       if (lock) {
         try {
           if (share || await read(path) === barrier) {
-            custody = await enterSharedFile(path, share?.resourceKey, { waitMs: immediate ? waitMs : Math.max(0, deadline - performance.now()), pollMs, signal }, read, waitMs, () => {
+            custody = await enterSharedFile(path, share?.resourceKey, { waitMs: immediate ? waitMs : Math.max(0, deadline - performance.now()), pollMs, signal, onWait }, read, waitMs, () => {
               const policy = share && workerLogin(share);
               if (!policy || policy.path !== path || policy.state === 'conflict') refuse('HEADLESS_LOGIN_BUSY', { holder: 'ledger-conflict' });
               if (policy.state === 'stopped') refuse('HEADLESS_LOGIN_REQUIRED', { reason: 'worker-stopped' });
@@ -97,6 +97,7 @@ async function acquireLogin(entry: HeadlessEntry, configDir: string, stateDir: s
         if (typeof voluntary === 'function' && announced !== active) voluntary(active);
         announced = active;
       } else if (performance.now() >= deadline) refuse('HEADLESS_LOGIN_BUSY', { holder });
+      if (onWait) await onWait();
       await delay(pollMs, undefined, signal ? { signal } : undefined);
     }
     return { lock, custody, cleanup: () => custody ? custody.release() : removeOwnMarker(path, token, read) };

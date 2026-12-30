@@ -94,11 +94,12 @@ async function runtime(capabilities: readonly string[] = ['tool-calls', 'chat-te
 describe.skipIf(process.platform !== 'linux')('agent chat turn with Claude through the runtime service', () => {
   it('streams feature admission on turn stderr through the socket without adding to the model answer', async () => {
     const f = await runtime();
+    let limit = 1;
     const open = adapters.openSqliteModelInvocationStore;
     const spy = vi.spyOn(adapters, 'openSqliteModelInvocationStore').mockImplementation(async (...args) => {
       const store = await open(...args);
       store.waitForCapacity = async (_profile, _request, _signal, notify) => {
-        await notify?.({ execution: 1, evaluating: 0, remainingMs: 1000 });
+        await notify?.({ limit, execution: 1, evaluating: 0, remainingMs: 29500 });
         return undefined;
       };
       return store;
@@ -106,9 +107,17 @@ describe.skipIf(process.platform !== 'linux')('agent chat turn with Claude throu
     try {
       const events: AgentTurnStreamEvent[] = [];
       const result = await f.client().chatTurn({ ...ask('feature-wait'), language: 'tr' }, event => events.push(event));
-      expect(events).toContainEqual({ kind: 'tool.output', callId: 'feature-wait', stream: 'stderr', text: expect.stringContaining('Girişin boşalması bekleniyor') });
+      expect(events.filter(event => event.kind === 'tool.output' && event.callId === 'feature-wait')).toEqual([
+        { kind: 'tool.output', callId: 'feature-wait', stream: 'stderr', text: 'Bu girişi başka bir iş kullanıyor, en çok 30 sn beklenir, Esc ile vazgeçebilirsiniz.' },
+      ]);
+      expect(JSON.stringify([result, f.requests])).not.toContain('Esc');
       expect(events.flatMap(event => event.kind === 'text' ? [event.text] : []).join('')).toBe('It exports a.');
       expect(result.answer).toBe('It exports a.');
+      limit = 8;
+      events.length = 0;
+      await f.client().chatTurn({ ...ask('shared-wait'), language: 'en' }, event => events.push(event));
+      expect(events).toContainEqual({ kind: 'tool.output', callId: 'shared-wait', stream: 'stderr',
+        text: 'This sign-in is busy (1 of 8 slots in use), so wait up to 30 s or press Esc to cancel.' });
     } finally { spy.mockRestore(); }
   }, 30_000);
 
@@ -116,6 +125,7 @@ describe.skipIf(process.platform !== 'linux')('agent chat turn with Claude throu
     const f = await runtime();
     const events: AgentTurnStreamEvent[] = [];
     expect(await f.client().chatTurn(ask('turn-claude'), event => events.push(event))).toMatchObject({ finish: 'stop', rounds: 2 });
+    expect(events.some(event => event.kind === 'tool.output' && event.callId === 'turn-claude')).toBe(false);
     expect(f.requests).toHaveLength(2);
     for (const request of f.requests) {
       expect(request.headers['x-api-key']).toBe(SECRET); expect(request.headers['authorization']).toBeUndefined();
