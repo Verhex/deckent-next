@@ -10,7 +10,7 @@ import { CHAT_LOCAL_OPERATIONS, executionRegistrySchema, NATIVE_CLI_HEADLESS_ADA
 import { SessionStanding, SessionApprovalAnswers, agentCallPermissionMode, agentToolApprovalSummary, agentCompactionInstruction, AGENT_TURN_ANSWER_MAX_BYTES, AgentToolPolicyAuthorization, AgentTurnStoreError, admitFullAccessTurn,
   agentCompactionTranscript, agentToolApprovalFacts, agentToolUndo, agentTurnAdmission, settleAgentToolApproval, configuredInvocationProfiles, boundApprovalPreview, prepareApprovalPreview, createTurnDecisionCapabilities, parseAgentCompactionSummary,
   renderAgentTurnSystemPrompt, directWorkToolSpecs, SESSION_STATE_TOOL_SPEC, DECKENT_TOOL_NAME, deckentToolSpec, typedWords, AI_PROPOSAL_TOOL_SPECS, agentSessionSnapshot, agentSessionStateText, requestAgentToolApproval, replayMayHaveEffects, runDurableAgentTurn, withAgentTurnSystemPrompt, projectModelIngressField, type AgentRoundOutcome, type AgentTurnPorts, type TurnDecisionCapabilities,
-  ModelInvocationPolicyAuthorization, type ModelInvocationDelivery, type RunPlanningResult } from '#engine/index.js';
+  ModelInvocationPolicyAuthorization, type ModelCapacityNotice, type ModelInvocationDelivery, type RunPlanningResult } from '#engine/index.js';
 import { liveEnvironment, DeckentError, headlessDiagnosticIdentifier, isHeadlessDiagnosticCode, t, messageText, workTurnNote, turnCauseText, getConfigKnownSecrets, ErrorRegistry, LOCALES, prepareProductDirectory, resolveLocale, sha256, SystemTrustedClock, type ConfigLoadOptions, type Locale, type ResolvedConfig } from '#platform/index.js';
 import { agentMcpToolScope, agentGlobalStateRoots, terminalTextChatFamilies, agentTurnWriteFloor, isSelfSourceProject, agentAuthorityPaths, agentProductStateDeny, agentShellSandboxLayout, sealedRootEntryRefused, agentWorkspaceDeny, createWorkspaceReadTools, WORKSPACE_READ_TOOL_SPECS, CHAT_EDIT_TOOL_SPECS, withWorkspaceFileToken, openLocalIntegrityAuthority, openSqliteApprovalStore, openSqliteAgentTurnStore, OPENAI_CHAT_COMPLETIONS_FAMILY, ANTHROPIC_MESSAGES_FAMILY,
   OPENAI_CHAT_ENABLE_THINKING_CAPABILITY, OPENAI_CHAT_TOOL_CALLS_CAPABILITY, openScratchSession, projectEditArea, readTerminalChatConfig, readTerminalDirectWork, readTerminalResponseStyle, effectiveTerminalOutputCap, readTerminalScratchConfig,
@@ -26,7 +26,7 @@ import { createMcpProposals } from './mcp-propose.js';
 import { createAgentProposals, type AgentProposalViews } from '#composition/core/same-turn-planning/index.js';
 import { createChatSameTurnPlanning, type CreateServiceSameTurnPlanning } from '#composition/core/same-turn-planning/index.js';
 import { createAgentCallApprovals, describeAgentCall } from './call-approvals.js';
-import { invokePeerConfiguredAgentModel, notifyNativePaidUsage, invokePeerConfiguredFeatureModel, loadPeerInvocationContext, measurePeerConfiguredModel, inspectPeerConfiguredModelInvocation, type RuntimeModelInvocationHost } from '#composition/core/model-invocation/index.js';
+import { createModelWaitNotice, invokePeerConfiguredAgentModel, notifyNativePaidUsage, invokePeerConfiguredFeatureModel, loadPeerInvocationContext, measurePeerConfiguredModel, inspectPeerConfiguredModelInvocation, type RuntimeModelInvocationHost } from '#composition/core/model-invocation/index.js';
 import { inspectModelBinding } from '#composition/core/provider-catalog/index.js';
 import { terminalModelHere, inspectNativeChat, inspectNativeChatForVerification, hasRetainedSubscriptionFailure, readRetainedSubscriptionFailure, subscriptionRejectionError } from '#composition/core/terminal-chat/index.js';
 import { queryFailure } from '#composition/core/query-errors/index.js';
@@ -107,7 +107,7 @@ const BUILTIN_TOOL_CLASSES: ReadonlyMap<string, AgentToolClass> = new Map([...WO
 export const builtinAgentToolClass = (name: string): AgentToolClass | null => BUILTIN_TOOL_CLASSES.get(name) ?? null;
 /** Round command id (Astra 2074 D3): the same turn and round is the same governed invocation, so a replay never bills twice. */
 export const chatTurnRoundCommandId = (scopeId: string, turnId: string, round: number) => sha256(`turn-round:1\0${scopeId}\0${turnId}\0${round}`);
-type ChatTurnStart = { readonly command: ChatTurnCommand; readonly witness: Awaited<ReturnType<typeof loadPeerInvocationContext>>;
+type ChatTurnStart = { readonly capacity: ModelCapacityNotice; readonly command: ChatTurnCommand; readonly witness: Awaited<ReturnType<typeof loadPeerInvocationContext>>;
   readonly config: ResolvedConfig; readonly reference: ChatTurnCommand['reference']; readonly profile: ModelInvocationProfile | undefined };
 /** One governed terminal turn: authenticated peer, fresh policy and tools; the engine owns execution.
  * Required events drain before further work; disconnect, own-principal cancellation and stop abort the turn. */
@@ -121,7 +121,9 @@ export async function runPeerConfiguredChatTurn(projectRoot: string, input: unkn
   // T4 MODEL-SWITCH/S19, T4-B D1: a session pin wins over project/default/config; a refused pin never falls back.
   const reference = command.reference ?? (await terminalModelHere(projectRoot, options)).choice?.reference ?? readTerminalChatConfig(config)?.reference;
   const profile = configuredInvocationProfiles(config).find(profile => profile.scopeId === command.scopeId && JSON.stringify(profile.reference) === JSON.stringify(reference));
-  const loaded = { command, witness, config, reference, profile };
+  const language = resolveLocale(command.language, options.env ?? process.env, config.language);
+  const capacity = createModelWaitNotice(language, text => channel.emit({ kind: 'tool.output', callId: command.turnId, stream: 'stderr', text }));
+  const loaded = { command, witness, config, reference, profile, capacity };
   if (profile?.adapter.id === NATIVE_CLI_HEADLESS_ADAPTER_ID) {
     const observed = await inspectNativeChat(profile, host.nativeAgent);
     const start = async (controller?: AbortController) => {
@@ -131,13 +133,12 @@ export async function runPeerConfiguredChatTurn(projectRoot: string, input: unkn
       if (readiness.state === 'unknown' && host.nativeAgent?.preflight) {
         const preflightSignal = AbortSignal.any([host.signal, channel.signal, ...(controller ? [controller.signal] : [])]);
         try {
-          await host.nativeAgent.preflight(profile, preflightSignal);
+          await host.nativeAgent.preflight(profile, preflightSignal, capacity);
           ({ execution, readiness } = await inspectNativeChatForVerification(profile, host.nativeAgent));
           diagnostic = readiness.diagnostic;
         } catch (error) {
           diagnostic = error instanceof DeckentError && isHeadlessDiagnosticCode(error.code) ? error : undefined;
           if (preflightSignal.aborted) {
-            const language = resolveLocale(command.language, options.env ?? process.env, witness.config.language);
             const notice = diagnostic?.params?.['check'] === 'cancelled' ? undefined : diagnostic?.localize?.(language).message;
             if (notice && !channel.signal.aborted) channel.emit({ kind: 'text', text: notice + '\n' });
             return runChatTurn(projectRoot, loaded, peer, options, delivery, host, channel, undefined, controller, notice);
@@ -146,14 +147,12 @@ export async function runPeerConfiguredChatTurn(projectRoot: string, input: unkn
         }
       }
       if (execution && readiness.state !== 'ready') {
-        const language = resolveLocale(command.language, options.env ?? process.env, witness.config.language);
         channel.emit({ kind: 'text', text: (diagnostic?.localize?.(language).message ?? t('headless.agent.readiness.verifying', {}, language)) + '\n' });
         await channel.drained();
       }
       if (execution && host.nativeAgent) return withMcpPrincipal(() => runChatTurn(projectRoot, loaded, peer, options,
         delivery, host, channel, { profile, execution, witness: witness.principal }, controller));
       const reason = readiness.state === 'ready' ? 'NATIVE_AGENT_CAPABILITY_UNSEALED' : readiness.reason;
-      const language = resolveLocale(command.language, options.env ?? process.env, witness.config.language);
       const notice = diagnostic?.params?.['check'] === 'cancelled' ? undefined : diagnostic?.localize?.(language).message;
       channel.emit({ kind: 'text', text: (notice ?? nativeChatReasonText(reason, language, readiness.state === 'unknown')) + '\n' });
       await channel.drained();
@@ -176,7 +175,7 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
   delivery: ModelInvocationDelivery, host: RuntimeChatTurnHost, channel: RuntimeServiceTurnChannel,
   native?: { readonly profile: import('#domain/index.js').ModelInvocationProfile; readonly execution: NativeAgentExecution; readonly witness: Awaited<ReturnType<typeof loadPeerInvocationContext>>['principal'] }, controller?: AbortController,
   preflightNotice?: string): Promise<ChatTurnResult> {
-  const { command, config, reference, profile } = loaded;
+  const { command, config, reference, profile, capacity } = loaded;
   const clock = new SystemTrustedClock();
   // Native execution authenticates the AI actor separately from the person who witnessed the turn.
   const context = native ? await loadPeerInvocationContext(projectRoot, command.scopeId, options, peer, 'write') : loaded.witness;
@@ -413,8 +412,6 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
             ? subscriptionRejectionError(returned.body, true)
             : reasonText(returned.reason, returned.check);
         };
-        // Turn-scoped stderr keeps model admission separate from the answer on the existing v36 stream.
-        const capacity = { language, emit: (text: string) => channel.emit({ kind: 'tool.output', callId: command.turnId, stream: 'stderr', text }) };
         let result: Awaited<ReturnType<typeof invokePeerConfiguredFeatureModel>>;
         try {
           // The round's result stays inside the service (bounded by the profile's response limit); no transport delivery applies.
@@ -433,7 +430,7 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
         } catch (error) {
           const failure = queryFailure(error), returned = returnedDiagnosis();
           const full = failure.code === 'HEADLESS_LOGIN_BUSY' && failure.params?.['holder'] === 'slots' && headlessDiagnosticIdentifier(failure.code, failure.params);
-          if (full && !roundSignal.aborted) capacity.emit(full);
+          if (full && !roundSignal.aborted) channel.emit({ kind: 'tool.output', callId: command.turnId, stream: 'stderr', text: full });
           const nativeCode = agent?.refusal();
           const refusal = reasonText(nativeCode, agent?.refusalCheck()) ?? (returned && await mayReadReturnedRefusal(invocation) ? returned : null);
           const diagnosis = refusal ?? (isHeadlessDiagnosticCode(failure.code)
@@ -532,7 +529,7 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
       invokeRound,
       ...(sameTurn && agentProposals ? { planning: sameTurn.planning, finishPlanning: agentProposals.finishSameTurn } : {}),
       ...(native && runtime ? { invokeAgent: (input: Parameters<NonNullable<AgentTurnPorts['invokeAgent']>>[0],
-        onDelta: Parameters<AgentTurnPorts['invokeRound']>[1], agentSignal: AbortSignal) => withNativeChatInvocation({ runtime, profile: native.profile, onPaidUsage, paidExtraUsage: config.models.headless.paidExtraUsage,
+        onDelta: Parameters<AgentTurnPorts['invokeRound']>[1], agentSignal: AbortSignal) => withNativeChatInvocation({ runtime, profile: native.profile, onLoginWait: capacity, onPaidUsage, paidExtraUsage: config.models.headless.paidExtraUsage,
           execution: native.execution, session: input.session, signal: agentSignal, knownSecrets: getConfigKnownSecrets(context.config), recheck: recheckNative,
           markToolLimitReached: input.markToolLimitReached },
         binding => invokeRound(input, onDelta, agentSignal, binding)) } : {}),

@@ -12,7 +12,7 @@ export { inspectConfiguredInvocableModels } from './internal/invocable-now.js';
 export { readHeadlessGovernedUse } from './internal/native.js';
 export { createCatalogTariffLookup } from '#engine/index.js';
 export { prepareConfiguredSiwcContinuation, siwcLimitContinuation, configuredContinuationPin, carryContinuationPin } from './internal/continuation.js';
-export { invokePeerConfiguredAgentModel } from './internal/invoke.js';
+export { createModelWaitNotice, invokePeerConfiguredAgentModel } from './internal/invoke.js';
 export { configuredBubblewrap } from './internal/native.js';
 export { invoke as invokeConfiguredModelWithOptions } from './internal/invoke.js';
 export { notifyNativeBuiltinPlugins, notifyNativePaidUsage } from '#engine/index.js';

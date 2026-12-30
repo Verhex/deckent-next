@@ -53,6 +53,19 @@ principal, scope, reason, risk, reversibility and expiry. The request and author
 are durable records; the approval card itself is a view. Expiry or closing the window does not approve
 execution. The MCP surface can list and inspect approvals; it cannot decide them.
 
+## Start boundary
+
+A limit a person draws at the terminal with `deckent permit draw` (off by default): until a set date, work proposed by AI
+tools and scripts can start without a card while it stays inside the listed work classes, folders and counts. Anything
+outside it is asked, and what policy denies stays denied. It covers deliveries only if the person adds `--delivery` while
+the work permit setting is on, and never beyond what a work permit allows.
+
+## Work permit
+
+Permission a person can give on one job's plan card (off by default) to deliver that job's small parts with declared paths
+to the registered, unprotected delivery branch without another card, for a limited time and only while their deckent terminal
+is open. Sensitive places and parts over the size limits still ask.
+
 ## Hard floor
 
 The protections a permission mode cannot relax. Sensitive paths and actions include deckent

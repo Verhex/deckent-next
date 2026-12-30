@@ -36,7 +36,7 @@ export interface ModelInvocationCancellationStore {
   cancelInvocation(input: ModelInvocationCancellationAdmission): Promise<ModelInvocationCancellationResult>;
   close(): void;
 }
-export type ModelCapacityNotice = (counts: { execution: number; evaluating: number; remainingMs: number }) => void | Promise<void>;
+export type ModelCapacityNotice = (counts: { limit: number; execution: number; evaluating: number; remainingMs: number }) => void | Promise<void>;
 export interface ModelInvocationStore {
   waitForCapacity?(profile: ModelInvocationProfile, requestDigest: string, signal?: AbortSignal, notify?: ModelCapacityNotice): Promise<(() => void) | undefined>;
   loadReceipt(scopeId: string, commandId: string): Promise<ModelInvocationRecord | null>;
