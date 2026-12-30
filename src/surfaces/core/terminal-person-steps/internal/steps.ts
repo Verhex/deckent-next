@@ -106,10 +106,13 @@ export async function runPersonSteps(requests: readonly StepRequest[], execution
       } else if (step.operation === 'provider.connect' && step.connection === 'new-model') {
         if (!named || !words || step.address !== undefined) continue;
         const wanted = requestedModel(words);
-        if (wanted === undefined) { tell(t('tui.model.unknownName', {}, locale)); continue; }
-        const offers = await ports.model?.newer?.(execution.signal, wanted ?? undefined);
-        const offer = wanted === null ? offers?.[0] : offers?.find(row => row.nativeId === wanted);
+        if (wanted === 'ignore') continue;
+        if (wanted === 'unknown') { tell(t('tui.model.unknownName', {}, locale)); continue; }
+        if (wanted === 'ambiguous') { tell(t('tui.model.chooseOffer', {}, locale)); continue; }
+        const offers = await ports.model?.newer?.(execution.signal, wanted);
         if (execution.signal.aborted) break;
+        if (offers && offers.length > 1) { tell(t('tui.model.chooseOffer', {}, locale)); continue; }
+        const offer = offers?.[0];
         if (!offer || !ports.provider) { tell(t('tui.model.noOffer', {}, locale)); continue; }
         const opened = await ports.openProvider({ kind: offer.kind, offer, largeContext: large, answered() {} }, execution);
         if (!opened && !execution.signal.aborted) tell(t('terminal.step.unavailable', {}, locale), 'warning');

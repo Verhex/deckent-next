@@ -158,6 +158,7 @@ export type ModelPanelChoice = Readonly<{ reference: ModelPanelReference; label:
   configured: boolean;
   /** J1: the chosen Brain model (`brain_planner.reference`), marked on the row. */
   brain?: boolean }>;
+export type ModelOfferRequest = Readonly<{ channelId?: string; nativeId?: string }>;
 export type ModelOffer = Readonly<{ kind: string; nativeId: string; label: string; notice: string;
   question: string; hints: string; dismiss(): void;
   login(consent?: boolean): Promise<{ executable: string; configDir: string }> }>;
@@ -168,7 +169,8 @@ export type ModelPanelView = Readonly<{ offers?: readonly ModelOffer[]; title: s
 /** T4-B (owner 2026-10-08, Jev 77898686): the default was written but this project names its own model, which keeps winning here. */
 type ModelDefaultOutcome = ConfigPanelOutcome & Readonly<{ shadow?: Readonly<{ projectModel: string }> | null }>;
 export interface ModelPanelSource {
-  newer?(signal?: AbortSignal, wanted?: string): Promise<readonly ModelOffer[]>;
+  /** Omitted for automatic suggestions. An explicit request can include a dismissed offer. */
+  newer?(signal?: AbortSignal, wanted?: ModelOfferRequest): Promise<readonly ModelOffer[]>;
   inspect(progress?: (view: ModelPanelView) => void | Promise<void>, signal?: AbortSignal): Promise<ModelPanelView>;
   readonly provider?: ProviderPanelPort;
   fix?(choice: ModelPanelChoice, action: 'activate' | 'deactivate' | 'reconcile'): Promise<void>;

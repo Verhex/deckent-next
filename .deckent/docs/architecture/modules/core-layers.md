@@ -66,7 +66,9 @@ Once the terminal is ready, the scoped model inspection can suggest a newer Code
 Only the packaged channel, exact identity, family and generation classify either sibling for this suggestion. The
 `/model` window (also `/models`) reuses its own inspection. The chat step `provider.connect` accepts `new-model` as a
 window request. Only the person's message can name the target. The existing sign-in and delegation cards use
-`models.connect` with a single seed ID and the same login, rechecked before submission. Dismissal lasts for this terminal.
+`models.connect` with a single seed ID and the same login, rechecked before submission.
+Dismissal hides automatic suggestions at startup and in `/models` for this terminal. Explicit chat requests include
+dismissed suggestions, respect a named subscription and require a single match. Ambiguity leads back to `/models`.
 A selector with `familyId` tries matching registered rows in descending generation order. Ties retain input order.
 Inactive, role-refused, retired and CLI-incompatible attempts leave reasons in the assignment seal. Approval details
 show the first skip within the selected entry. Ordinary role selectors preserve the registry positions of each channel and family,

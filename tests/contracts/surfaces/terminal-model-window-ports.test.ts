@@ -1,4 +1,5 @@
 import { SLASH_WINDOW_TEST_LABELS } from '../support/slash-window-labels.js';
+import { requestedModel } from '#surfaces/core/terminal-provider/index.js';
 import { modelPanelSource, providerPanelPort } from '#surfaces/core/cli-terminal/index.js';
 import { afterEach, describe, expect, it } from 'vitest';
 import { t } from '#platform/index.js';
@@ -245,19 +246,55 @@ function subscription(channelId = 'codex-cli-subscription', previous = 'gpt-6.1-
       return { status: 'connected', reference: profile(next).reference, notCarried: [], carriedModels: [], steps: {}, tariff: 'unmetered',
         cli: { configDir: cli.configDir, owned: true, delegate: ['ai'] } } as never;
     } }, {}, 'tr', String);
-  return { model, provider, writes, channel, cli, profiles, target, bind: () => { profiles.push(profile(next)); channel.models.push(target); } };
+  return { model, provider, writes, channel, cli, profiles, target, addLogin(modelId: string) {
+    const other = profile(modelId);
+    other.adapter.definition.configDir = '/other';
+    profiles.push(other);
+    channel.models.push({ ...entry(modelId), activation: { state: 'active' } });
+  }, bind: () => { profiles.push(profile(next)); channel.models.push(target); } };
 }
+
+it('finds subscription names inside requests in either language without guessing a target', () => {
+  const codex = { channelId: 'codex-cli-subscription' }, claude = { channelId: 'claude-cli-subscription' };
+  for (const words of ['yeni modeli ekle lütfen', 'lütfen yeni modeli ekle', 'yeni modeli ekler misin', 'yeni modeli bağla',
+    'en yeni modeli ekle', 'can you add the new model', 'connect the new model', 'add the latest model', 'bana yeni modeli ekler misin', 'would you please add the newest model'])
+    expect.soft(requestedModel(words), words).toEqual({});
+  expect.soft(requestedModel('yeni claude modelini ekle')).toEqual(claude);
+  expect.soft(requestedModel('connect the new Codex model')).toEqual(codex);
+  for (const words of ['GPT-6.2-Sol modelini ekle', 'GPT-6.2-Sol bağla', 'add gpt-6.2-sol please', "SOL 6.2'Yİ EKLE", "Sol 6.2'yi ekle", 'add gpt-6.2-sol', 'add 6.2 Sol'])
+    expect.soft(requestedModel(words), words).toEqual({ ...codex, nativeId: 'gpt-6.2-sol' });
+  for (const words of ['opus 5.6 modelini ekle', 'opus 5.6 ekle', 'connect Claude Opus 5.6'])
+    expect.soft(requestedModel(words), words).toEqual({ ...claude, nativeId: 'claude-opus-5-6' });
+  for (const words of ['add GPT-6.20-Sol', 'Opus 5.60 ekle', 'add sol 6.2.1', "Luna 6.1'i ekle"])
+    expect.soft(requestedModel(words), words).toBe('unknown');
+  for (const words of ['add sol 6.2 or opus 5.6', 'Claude Sol 6.2 ekle', 'add GPT-6.2', 'opus ekle', 'add the new Cursor model', 'add sol 6.2 or 6.1', 'add GPT-6.2-Sol-mini', 'add sol 6.2 to Cursor'])
+    expect.soft(requestedModel(words), words).toBe('ambiguous');
+  for (const words of ['yeni modeli ekleme', 'do not add the new model'])
+    expect.soft(requestedModel(words), words).toBe('ignore');
+});
+
+it('excludes an unbound inactive worker and rechecks a changed login directory alone', async () => {
+  const f = subscription(), [offer] = await f.model.newer!();
+  f.profiles[0]!.adapter.definition.configDir = '/another';
+  await expect(offer!.login()).rejects.toMatchObject({ code: 'MODEL_ACTIVATION_REVISION_CONFLICT' });
+  f.profiles[0]!.adapter.definition.configDir = f.cli.configDir;
+  f.target.activation = { state: 'inactive' };
+  f.channel.models.push(f.target);
+  expect(await f.model.newer!()).toEqual([]);
+  expect(f.writes).toEqual([]);
+});
 
 it('offers only newer packaged siblings on the same scoped subscription and rechecks a dismissal or deactivation', async () => {
   const f = subscription(), read = () => f.model.newer!();
   const [offer] = await read();
   expect(offer?.nativeId).toBe('gpt-6.2-sol');
+  expect(await f.model.newer!(undefined, { channelId: 'claude-cli-subscription' })).toEqual([]);
   const source = f.channel.models[0]!;
   source.model.version++; expect(await read()).toEqual([]); source.model.version--;
   f.channel.activation.state = 'inactive'; expect(await read()).toEqual([]); f.channel.activation.state = 'active';
   const older = subscription('codex-cli-subscription', 'gpt-6-sol');
   expect((await older.model.newer!())[0]?.nativeId).toBe('gpt-6.2-sol');
-  expect((await older.model.newer!(undefined, 'gpt-6.1-sol'))[0]?.nativeId).toBe('gpt-6.1-sol');
+  expect((await older.model.newer!(undefined, { nativeId: 'gpt-6.1-sol' }))[0]?.nativeId).toBe('gpt-6.1-sol');
   f.bind(); expect((await read()).map(row => row.nativeId)).toEqual(['gpt-6.2-sol']);
   await expect(offer!.login()).rejects.toMatchObject({ code: 'MODEL_ACTIVATION_REVISION_CONFLICT' });
   f.target.model.id = 'different'; expect(await read()).toEqual([]); f.target.model.id = f.target.modelId;
@@ -296,12 +333,14 @@ it('shows the same suggestion at startup and first in /models, asks before conne
   expect(f.writes).toEqual([]);
   await settle(120); view.stdin.write('n'); await settle(150);
   expect(f.writes).toEqual([]); expect(await f.model.newer!()).toEqual([]);
+  expect((await f.model.newer!(undefined, {}))[0]?.nativeId).toBe('gpt-6.2-sol');
   expect(reads).toBe(1);
   expect(view.stdout.frame).not.toContain('Yeni model · GPT-6.2-Sol ekle');
 });
 
-it.each(['yeni modeli ekle', "Sol 6.2'yi ekle"])('opens the guarded question for %s and reuses just the selected login', async words => {
+it.each([['yeni modeli ekle', false], ["Sol 6.2'yi ekle", true]] as const)('opens the guarded question for %s and reuses just the selected login', async (words, multiple) => {
   const f = subscription(), { provider, writes: commands } = f, offer = (await f.model.newer!())[0]!;
+  if (multiple) f.addLogin('gpt-6-astra');
   const view = mountWorkline({ labels: { ...WORKLINE_TEST_LABELS, windows: SLASH_WINDOW_TEST_LABELS, work: workSurfaceLabels('tr') },
     panels: { ports: { provider, model: { ...f.model, provider, inspect: async () => MODELS } }, labels: terminalPanelLabels('tr') },
     async *streamTurn() {
@@ -312,15 +351,27 @@ it.each(['yeni modeli ekle', "Sol 6.2'yi ekle"])('opens the guarded question for
   await settle(100); view.stdin.write("Luna 6.1'i ekle\r");
   await until(() => view.stdout.frame.includes('bu modeli henüz tanımıyor'), 'unknown model');
   expect(commands).toEqual([]);
+  if (multiple) {
+    await settle(80); view.stdin.write('can you add the new model\r');
+    await until(() => view.stdout.frame.includes('Tek bir model adı'), 'ambiguous suggestions');
+    expect(view.stdout.frame).not.toContain('Şimdi değil');
+  }
   await settle(80); view.stdin.write(words + '\r');
   await until(() => view.stdout.frame.includes('Şimdi değil'), 'selected model');
+  expect(commands).toEqual([]);
+  expect(view.stdout.frame).toContain('gpt-6.1-sol');
+  await settle(100); view.stdin.write('\u001b');
+  await until(() => !view.stdout.frame.includes('Şimdi değil'), 'dismissed');
+  expect((await f.model.newer!()).map(row => row.nativeId)).toEqual(multiple ? ['gpt-6.3-astra'] : []);
+  await settle(100); view.stdin.write(words + '\r');
+  await until(() => view.stdout.frame.includes('Şimdi değil'), 'explicit request after Esc');
   expect(commands).toEqual([]);
   await settle(100); view.stdin.write('y');
   await until(() => commands.length > 0, 'governed connect');
   expect(commands).toEqual([expect.objectContaining({ model: { nativeId: 'gpt-6.2-sol' }, connection: f.channel.channelId, cli: f.cli })]);
   await until(() => view.stdout.frame.includes('sizden başka'), 'delegated use remains a separate choice');
   f.bind(); f.target.activation = { state: 'active' };
-  expect(await f.model.newer!()).toEqual([]);
+  expect((await f.model.newer!()).map(row => row.nativeId)).toEqual(multiple ? ['gpt-6.3-astra'] : []);
   expect(await offer.login(true)).toEqual(f.cli);
   f.target.activation.state = 'inactive';
   await expect(offer.login(true)).rejects.toBeDefined();
