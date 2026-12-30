@@ -139,6 +139,15 @@ export type AgentTurnStreamEvent = z.infer<typeof agentTurnStreamEventSchema>;
  */
 /** Protocol vocabulary of `chatTurn.reasoning` (v16), not a configuration value. */
 const CHAT_TURN_REASONING = Object.freeze(['on', 'off'] as const);
+/** A complete imperative only. No free text, inferred reference, previous turn or quoted command. */
+export function deliveryOrder(words: string): { run: string | null } | null {
+  const line = words.replaceAll('İ', 'i').toLowerCase().replace(/[.!]$/u, '');
+  if (/^(?:(?:(?:(?:hazır|biten) )?işleri|hepsini) teslim (?:al|et)|teslim (?:al|et) hepsini|teslimleri yap|teslimi sen yap)$/u.test(line)
+    || /^(?:(?:deliver|take delivery of) (?:them all|everything|all of them|all|(?:all )?(?:the )?(?:(?:finished|ready|completed) )?(?:jobs|tasks|work))|(?:you )?(?:make|handle|do) the deliver(?:y|ies)(?: yourself)?)$/u.test(line)) return { run: null };
+  const named = /^(.+?)(?: işini|['’]y?[ıiuü])? teslim (?:al|et)$/u.exec(line) ?? /^(?:deliver|take delivery of) (?:the )?(?:job |task )?(.+)$/u.exec(line);
+  const match = /^([a-f0-9]{8}(?:-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})?)$/u.exec(named?.[1] ?? '');
+  return match ? { run: match[1]! } : null;
+}
 export const chatTurnCommandSchema = z.strictObject({ get schemaVersion() { return z.literal(1); }, scopeId: identitySchema, turnId: identitySchema,
   get messages() { return z.array(agentTurnMessageSchema).min(1); }, get reasoning() { return z.enum(CHAT_TURN_REASONING).optional(); }, get sessionId() { return identitySchema.optional(); },
   /** v17 (MODES-3): the turn runs in full access — only when the person launched the terminal so and a company grant allows it; never implied. */
@@ -152,7 +161,7 @@ export const chatTurnCommandSchema = z.strictObject({ get schemaVersion() { retu
   /** v36: this client opens windows and cards for the person after the turn; absent, no step is offered to the model. */
   get personSteps() { return z.literal(true).optional(); },
   /** Independent opt-in. A v36 client advertising only personSteps understands the original six. */
-  get cardWindows() { return z.strictObject({ version: z.literal(1), approvals: z.literal(true).optional(), deliveries: z.literal(true).optional() }).optional(); } }).refine(command => command.messages.at(-1)?.role === 'user',
+  get cardWindows() { return z.strictObject({ version: z.literal(1), approvals: z.literal(true).optional(), deliveries: z.literal(true).optional(), typedDelivery: z.literal(true).optional() }).optional(); } }).refine(command => command.messages.at(-1)?.role === 'user',
   { path: ['messages'], message: 'CHAT_TURN_LAST_MESSAGE_NOT_USER' }).readonly();
 export type ChatTurnCommand = z.infer<typeof chatTurnCommandSchema>;
 export const parseChatTurnCommand = (value: unknown): ChatTurnCommand => chatTurnCommandSchema.parse(value);

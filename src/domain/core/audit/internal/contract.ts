@@ -46,9 +46,9 @@ export const AUDIT_RUN_DECISION_SCHEMA_VERSION = 3;
 export const AUDIT_PERMIT_BOUNDS_SCHEMA_VERSION = 4;
 /** The start limit that also names the one check its workers may run; a limit without it allows none. */
 export const AUDIT_PERMIT_CHECK_SCHEMA_VERSION = 5;
-type VersionedSubject = Readonly<{ kind: string; epoch?: unknown; folders?: unknown; check?: unknown; summary?: Readonly<{ kind: string; folders?: unknown }>; attemptId?: unknown; requiredAssurance?: unknown; evidence?: unknown }>;
+type VersionedSubject = Readonly<{ kind: string; sentencePatch?: unknown; epoch?: unknown; folders?: unknown; check?: unknown; summary?: Readonly<{ kind: string; folders?: unknown }>; attemptId?: unknown; requiredAssurance?: unknown; evidence?: unknown }>;
 /** The version an event with this subject is written as, chosen by its content. */
-export const auditEventVersion = (subject: VersionedSubject): 1 | 2 | 3 | 4 | 5 => subject.kind === 'work-permit-granted' && subject.check !== undefined ? AUDIT_PERMIT_CHECK_SCHEMA_VERSION : subject.kind === 'work-permit-granted' && (subject.epoch !== undefined || subject.folders !== undefined) ? AUDIT_PERMIT_BOUNDS_SCHEMA_VERSION : subject.kind === 'run-lifecycle'
+export const auditEventVersion = (subject: VersionedSubject): 1 | 2 | 3 | 4 | 5 | 6 => subject.kind === 'delivery-sentence' || subject.kind === 'delivery-sentence-used' || subject.sentencePatch !== undefined ? 6 : subject.kind === 'work-permit-granted' && subject.check !== undefined ? AUDIT_PERMIT_CHECK_SCHEMA_VERSION : subject.kind === 'work-permit-granted' && (subject.epoch !== undefined || subject.folders !== undefined) ? AUDIT_PERMIT_BOUNDS_SCHEMA_VERSION : subject.kind === 'run-lifecycle'
   && (subject.attemptId !== undefined || subject.requiredAssurance !== undefined || subject.evidence === 'worker-check-unknown') ? AUDIT_RUN_DECISION_SCHEMA_VERSION : auditSummaryVersion(subject.summary);
 export const AUDIT_SHELL_HEAD_MAX_CHARS = 200;
 /** FA-TRACKED-WARN: the most workspace-relative paths one `tracked-files-changed` list names (its count is always the full number). */
@@ -118,6 +118,10 @@ const governedAuditSubjectSchema = z.discriminatedUnion('kind', [
     get turnId() { return identitySchema.optional(); }, get runId() { return identitySchema.optional(); }, get taskId() { return identitySchema.optional(); },
     get attemptId() { return identitySchema.optional(); }, get generation() { return counterSchema.positive().optional(); },
     get invocationId() { return identitySchema.optional(); }, get commandId() { return identitySchema.optional(); }, get call() { return callRef.optional(); } }),
+  /** v6: one person's exact order and one covered patch. No reusable consent or raw chat text. */
+  z.strictObject({ get kind() { return z.literal('delivery-sentence'); }, orderDigest: digest, wordsDigest: digest, runId: identitySchema, taskId: identitySchema,
+    commandId: identitySchema, attemptId: identitySchema, personId: identitySchema, requestDigest: digest, outputDigest: digest, targetKey: digest, expiresAt: counterSchema }),
+  z.strictObject({ kind: z.literal('delivery-sentence-used'), orderDigest: digest, commandId: identitySchema, revision: counterSchema, candidateDigest: digest, evidenceReceipt: digest }),
   z.strictObject({ get kind() { return z.literal('target-batch-decision'); }, batchDigest: digest, get operation() { return z.enum(['publish', 'adopt', 'rollback']); }, get answer() { return z.enum(['allow', 'decline']); }, get peerPid() { return counterSchema.positive(); }, witnessDigest: digest }),
   z.strictObject({ get kind() { return z.literal('target-queue'); }, commandId: identitySchema, targetKey: digest, get ordinal() { return counterSchema.positive(); },
     revision: counterSchema, state: identitySchema, payloadDigest: digest, recordDigest: digest, get reason() { return z.string().regex(/^[A-Z][A-Z0-9_]{2,63}$/).optional(); } }),
@@ -136,9 +140,9 @@ const governedAuditSubjectSchema = z.discriminatedUnion('kind', [
     // S5b: present only for a safety hold and its resume, so every operator event keeps its earlier shape.
     get holdSource() { return runSafetyHoldSourceSchema.optional(); },
     runId: identitySchema, commandId: identitySchema, get taskId() { return identitySchema.nullable(); }, revision: counterSchema,
-    // Owner 266 (v3 only): the attempt a task decision is bound to and, for a person's accept of an unconfirmed worker check, the levels.
+    // Owners 266 and 380 (v3 and v6): the attempt a task decision is bound to and, for a person's accept of an unconfirmed worker check, the levels.
     get attemptId() { return identitySchema.optional(); }, get requiredAssurance() { return identitySchema.optional(); }, get metAssurance() { return identitySchema.optional(); },
-    get evidence() { return z.enum(['model-unverified', 'worker-check-unknown']).nullable(); } }),
+    sentencePatch: digest.optional(), patchShown: z.literal(false).optional(), get evidence() { return z.enum(['model-unverified', 'worker-check-unknown']).nullable(); } }),
   z.strictObject({get kind() { return z.literal('decision-port'); },get action() { return z.enum(['ask','record','outcome']); },get phase() { return z.enum(['admitted','observed']); },
     decisionId:identitySchema,caseDigest:digest,get adviceDigest() { return digest.nullable(); },get selectedOption() { return identitySchema.nullable(); }}),
   /**
@@ -506,10 +510,14 @@ export const auditSubjectSchema = z.union([governedAuditSubjectSchema,
     get skipped() { return z.array(z.strictObject({ ruleId: identitySchema, heldBy: identitySchema })).min(1).max(8).optional(); },
     get policyDigestBefore() { return digest.optional(); }, get policyDigest() { return digest.optional(); } }),
 ]);
-export const auditEventSchema = z.strictObject({ get schemaVersion() { return z.union([z.literal(AUDIT_EVENT_SCHEMA_VERSION), z.literal(AUDIT_EDIT_FOLDERS_SCHEMA_VERSION), z.literal(AUDIT_RUN_DECISION_SCHEMA_VERSION), z.literal(AUDIT_PERMIT_BOUNDS_SCHEMA_VERSION), z.literal(AUDIT_PERMIT_CHECK_SCHEMA_VERSION)]); },
+export const auditEventSchema = z.strictObject({ get schemaVersion() { return z.union([z.literal(AUDIT_EVENT_SCHEMA_VERSION), z.literal(AUDIT_EDIT_FOLDERS_SCHEMA_VERSION), z.literal(AUDIT_RUN_DECISION_SCHEMA_VERSION), z.literal(AUDIT_PERMIT_BOUNDS_SCHEMA_VERSION), z.literal(AUDIT_PERMIT_CHECK_SCHEMA_VERSION), z.literal(6)]); },
   eventId: identitySchema, scopeId: identitySchema, principal: auditPrincipalSchema, policyRevision: identitySchema, atMs: counterSchema, subject: auditSubjectSchema })
   // REVISE 4019 e: the version names the shape, like dispatch v3: an edit summary's `folders` exactly when v2.
-  .superRefine((event, context) => { if (event.subject.kind === 'work-permit-withdrawn' && (event.subject.runId === undefined) === (event.subject.permitId === undefined))
+  .superRefine((event, context) => { if (event.subject.kind === 'run-lifecycle' && (event.subject.sentencePatch !== undefined || event.subject.patchShown !== undefined)
+      && (!event.subject.sentencePatch || event.subject.patchShown !== false || event.subject.action !== 'accept' || !event.subject.attemptId
+        || event.subject.deciderClass !== 'human-tty' || event.subject.evidence !== 'worker-check-unknown'))
+      context.addIssue({ code: 'custom', message: 'AUDIT_INVALID' });
+    if (event.subject.kind === 'work-permit-withdrawn' && (event.subject.runId === undefined) === (event.subject.permitId === undefined))
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['subject'], message: 'WORK_PERMIT_WITHDRAWN_ONE_TARGET' }); if (auditEventVersion(event.subject as VersionedSubject) !== event.schemaVersion
     || (event.subject.kind === 'work-permit-granted' && ((event.subject.epoch === undefined) !== (event.subject.folders === undefined) || event.subject.check !== undefined && event.subject.folders === undefined))
     || (event.subject.kind === 'run-lifecycle' && (event.subject.requiredAssurance === undefined) !== (event.subject.metAssurance === undefined)))

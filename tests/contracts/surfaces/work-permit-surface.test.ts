@@ -51,6 +51,15 @@ it('a held ticket is named from the beat after the first refusal, and only when 
   const all = watch(WORK_PERMIT_HOLD_REASONS.map(id => row(id)), async reason => { throw ErrorRegistry.createError('WORK_PERMIT_HOLD', { params: { reason } }); }), silent = ['no-permit', 'limit', 'grant-invalid', 'off', 'target', 'policy', 'job-stopped', 'ended', 'rule-changed', 'rule', 'unreadable'];
   await all.tick(); await all.tick(); expect(all.waits.map(said => (said as string[])[2])).toEqual(WORK_PERMIT_HOLD_REASONS.filter(reason => !silent.includes(reason)));
 });
+it('summarizes completed orders on open and announces each later result once', async () => {
+  const said: (string | null)[] = [], item = (commandId: string, reason: string | null) => ({ scopeId: 's', runId: 'r', taskId: commandId, commandId, reason });
+  const rows = [item('a', 'order-done'), item('b', 'order-done'), item('c', null)];
+  const tick = waitingDeliveriesNotice({ queued: async () => true, read: async () => rows, text: part => part.reason ?? 'waiting',
+    many: String, summary: count => 'completed ' + count }, text => said.push(text));
+  await tick(); await tick(); expect(said).toEqual(['completed 2', 'waiting']);
+  rows.splice(2, 1, item('c', 'order-done'), item('d', 'order-failed'));
+  await tick(); await tick(); expect(said.slice(2)).toEqual(['order-done', 'order-failed']);
+});
 it('what waits for the person is said once per state, several new ones as one line, and a service that is away or a job without a queue says nothing', async () => {
   const said: unknown[] = [], part = (taskId: string, commandId: string | null) => ({ scopeId: 's', runId: 'r', taskId, commandId, reason: commandId ? null : 'limit' }); let rows = [part('a', null), part('b', 'ticket')], queued = true, away = false;
   const read = vi.fn(async () => { if (away) throw ErrorRegistry.createError('LOCAL_RUNTIME_UNAVAILABLE'); return rows; }), tick = waitingDeliveriesNotice({ queued: async () => queued, read, text: item => `line ${item.taskId}`, many: count => `${count} wait` }, (text, about, ticket) => { said.push([text, about?.taskId, ticket]); });

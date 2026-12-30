@@ -356,3 +356,11 @@ its sealed UID and canonical login directory using registry capacity, without re
 moved or invalid directory metadata gives the reconnect refusal, never a capacity-exhaustion diagnosis. The claim transaction owns
 this metadata write; occupancy observations do not bind resources. A failed claim rolls back a newly established resource.
 Author fixture evidence lives in external `proof/ALPHA63/k18`; assembled release, independent and live acceptance remain separate.
+
+## Terminal delivery order (2026-12-30)
+
+The terminal marks a fresh keyboard order in the optional v36 card capabilities. Before the model runs the service checks the last line and terminal witness, then snapshots visible tickets and retained patches. A recorded, completed, unsteered turn can use that snapshot once through `deliveries.open`. The model supplies no decision or target. Other requests keep the read-only view.
+
+Owner 380 lets `RunLifecycleApplication` record a person's acceptance of a worker's unknown check against the retained patch with `patchShown: false` when system verification is configured. The queue accepts the resulting revision as usual. Acceptance, enqueue and seal are separate writes. An interruption can leave accepted work or a waiting ticket without automatic delivery.
+
+`WorkPermitApplication` seals a v6 `delivery-sentence` event for each eligible ticket. Its digest binds the request including actor, attempt, patch, target, policy and deadline. Expiry respects both queue and permit limits. The next service owner can reclaim the identical pre-effect ticket under a higher epoch. After queue verification the application checks withdrawals, current policy, dependencies and changed paths, then records `delivery-sentence-used` with the candidate and evidence before the existing single-ticket executor starts. Publication and adoption each recheck consent. Interrupted effects follow queue reconciliation. The terminal reads recent outcomes through the existing waiting query. Sensitive changes remain in `/deliver`.

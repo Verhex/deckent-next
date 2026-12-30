@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { ErrorRegistry } from '#platform/index.js';
-import { TargetQueueError, encodeCommandProjection, targetQueueRequestSchema, queueApprover, queueRequeueBound, queueRequeueCause, type TargetQueueRecord, type TargetBinding, type TargetDisplay, type VerifiedPrincipal, type AttemptIdentity, type EffectTargetRef } from '#domain/index.js';
-import { targetQueueKey, TargetQueueDriver, TargetBatchConfirmation, TargetBatchExecutor, prepareTargetBatch, targetBatchDigest, projectTargetQueue, queueNeedsExitState, queueRollbackSchema, queueEnqueueSchema, queueQuerySchema, queueListSchema, queueChallengeSchema, queueChallengeRequestSchema, queueAnswerSchema, queueExecuteSchema,
+import { deliveryOrder, TargetQueueError, encodeCommandProjection, targetQueueRequestSchema, queueApprover, queueRequeueBound, queueRequeueCause, type TargetQueueRecord, type TargetBinding, type TargetDisplay, type VerifiedPrincipal, type AttemptIdentity, type EffectTargetRef } from '#domain/index.js';
+import { targetKeyLock, bindDeliverySentence, type SentencePorts, targetQueueKey, TargetQueueDriver, TargetBatchConfirmation, TargetBatchExecutor, prepareTargetBatch, targetBatchDigest, projectTargetQueue, queueNeedsExitState, queueRollbackSchema, queueEnqueueSchema, queueQuerySchema, queueListSchema, queueChallengeSchema, queueChallengeRequestSchema, queueAnswerSchema, queueExecuteSchema,
   type BatchPeer, type BatchTerminalWitness, type TargetBatch, type TargetBatchEffects, type TargetQueueApplication, type TargetQueueBounds, type TargetQueueStore, type TargetQueuePreparation,
   type QueueReattemptView, type QueueExitReconciliation, type TargetBatchExecution, type QueuePermit, askForPart, assertCardRows, assertShown, type ShownCard, cardCarries, cardRows, deliverUnderPermit, deliveryParts, dropDeclined, dropRepeated, dropSetAside, dropTicket, recordAsked, waitingAnswer } from '#engine/core/effect/index.js';
 import type { PacedWait } from '#engine/core/idle-pace/index.js';
@@ -18,7 +18,7 @@ export interface QueueServiceContext {
   exitReconciliation?(identity: AttemptIdentity): Promise<QueueExitReconciliation | undefined>;
 }
 interface QueueServicePeer { readonly pid: number; readonly uid: number }
-/** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export interface QueueServicePorts<C extends QueueServiceContext, Peer extends QueueServicePeer> {
+/** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export interface QueueServicePorts<C extends QueueServiceContext, Peer extends QueueServicePeer> extends SentencePorts<C> {
   readonly instanceId: string; readonly config: { readonly targetQueue: { readonly capacity: number; readonly candidateSlots: number; readonly batchWindowMs: number; readonly leaseMs?: number } };
   withScope<T>(scopeId: string, peer: Peer | undefined, readOnly: boolean, work: (context: C) => Promise<T>): Promise<T>;
   snapshot(): Promise<readonly TargetQueueRecord[]>;
@@ -44,18 +44,6 @@ type QueueHuman = Readonly<{ id: string; issuer: string; subject: string }>;
 async function reconcileQueueRecord<C extends QueueServiceContext, Peer extends QueueServicePeer>(ports: QueueServicePorts<C, Peer>, c: C, record: TargetQueueRecord) {
   const refuse = async () => { throw new TargetQueueError('QUEUE_CONFIRMATION_REQUIRED'); };
   return new TargetBatchExecutor(c.app, c.queue, await ports.effects(c, undefined, refuse), { assert: refuse }, Date.now).reconcile(record);
-}
-/** One holder per target key. A service turn skips a held key; a human request waits for the bounded service turn holding its key instead of
- * being refused for the service's own housekeeping (PR #97 CI: a consented execute met the batch-window turn). It waits for the open terminal's own `permit` request too, which repeats by itself. A second request stays BUSY; a person's no (`drop`) waits for every holder. */
-function targetKeyLock() {
-  const held = new Map<string, { by: 'turn' | 'permit' | 'request' | 'drop'; released: Promise<void> }>();
-  const lock = async <T>(key: string, work: () => Promise<T>, by: 'turn' | 'permit' | 'request' | 'drop' = 'turn'): Promise<T> => {
-    for (let holder = held.get(key); holder && (by === 'drop' || by === 'request' && holder.by !== 'request' || by === 'permit' && holder.by === 'turn'); holder = held.get(key)) await holder.released;
-    if (held.has(key)) throw new TargetQueueError('QUEUE_TARGET_BUSY');
-    let release!: () => void; held.set(key, { by, released: new Promise<void>(resolve => { release = resolve; }) });
-    try { return await work(); } finally { held.delete(key); release(); }
-  };
-  return { held: held as ReadonlyMap<string, unknown>, lock };
 }
 /** D1a/D2b: one bounded step per base-advanced ticket under intent per turn; waiting ones back off like a reconciling head (existing bounds).
  * The last step's result stays in memory for the view (last known): a pending Run-create card or a typed admission refusal is not durable. */
@@ -133,7 +121,8 @@ export function createTargetQueueService<C extends QueueServiceContext, Peer ext
   const reconcile = (c: C, record: TargetQueueRecord) => reconcileQueueRecord(ports, c, record);
   /** Per-key retry time of a reconciling head: doubles from the batch window up to the lease (existing bounds; no new literal policy). */
   const backoff = new Map<string, { at: number; delay: number }>(), reattempts = reattemptScheduler(ports);
-  const service = {
+  const orders = bindDeliverySentence<C, Peer>(ports, lock, parts, deliveryOrder);
+  const service = { deliverySentence: orders.capture,
     async run(signal: AbortSignal, wait: PacedWait, onError: (error: unknown) => Promise<void>) {
       while (!signal.aborted) { let failed = false; try { await service.tick(); } catch (error) { failed = true; await onError(error); }
         await wait(config.targetQueue.batchWindowMs, signal, failed || backoff.size > 0 || reattempts.pending(), reattempts.dueInMs()); }
@@ -141,6 +130,9 @@ export function createTargetQueueService<C extends QueueServiceContext, Peer ext
     async recover() {
       const failures: unknown[] = [];
       for (const record of await ports.snapshot()) if (record.state !== 'queued') try { await ports.withActor(record, () => ports.withScope(record.request.identity.scopeId, undefined, false, async c => {
+        if (!record.batchDigest && (await ports.permit?.(c))?.ordered?.(record, c.principal)) {
+          c.app.resumeOrder(record, instanceId, Date.now()); return;
+        }
         // Ownership and the park decision are one ledger transition; a ticket whose effect never started is parked without a target write.
         const recovered = c.app.recover(record, instanceId, Date.now());
         if (recovered.state === 'parked') return;
@@ -168,7 +160,14 @@ export function createTargetQueueService<C extends QueueServiceContext, Peer ext
         }
         await lock(key, () => ports.withActor(records[0]!, () => ports.withScope(records[0]!.request.identity.scopeId, undefined, false, async c => {
           if (records[0]?.request.operation === 'rollback' && records[0].state === 'queued') { await initializeRollback(c, records[0]); return; }
-          if (await dropSetAside(await ports.permit?.(c), c, records).catch((error: unknown) => { failure ??= error; return false; }) || await dropRepeated(c, records).catch((error: unknown) => { failure ??= error; return false; })) return; /* the rest moves on the next turn */ const driver = new TargetQueueDriver(c.app, c.bounds, await ports.preparation(c), instanceId, Date.now, c.target.version?.(records[0]!.request.target.target) ?? null, c.target.moved?.bind(c.target)); try { await driver.advance(records); } finally { shadowFailure ??= driver.shadowFailure; }
+          const permit = await ports.permit?.(c);
+          if (await dropSetAside(permit, c, records).catch((error: unknown) => { failure ??= error; return false; }) || await dropRepeated(c, records).catch((error: unknown) => { failure ??= error; return false; })) return;
+          const first = records[0]!, ordered = permit?.ordered?.(first, c.principal);
+          const driver = new TargetQueueDriver(c.app, c.bounds, await ports.preparation(c), instanceId, Date.now, c.target.version?.(records[0]!.request.target.target) ?? null, c.target.moved?.bind(c.target)); try {
+            await driver.advance(records, !!ordered);
+            const current = c.app.current(first);
+            if (ordered && current.state === 'awaiting-confirmation') await orders.resume(c, current, permit);
+          } finally { shadowFailure ??= driver.shadowFailure; }
         })));
       })); const failed = results.find(result => result.status === 'rejected'); if (failed?.status === 'rejected') failure = failed.reason; }
       // The scan runs every turn, even when a target's turn failed: one failing key never pauses every re-attempt.

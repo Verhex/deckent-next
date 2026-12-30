@@ -29,15 +29,20 @@ export async function queuePreparation(root: string, c: QueueContext, options: C
     },
   });
 }
-export async function queueEffects(c: QueueContext, peer: LocalPeerIdentity | undefined, consent: (operation: TargetBatch['operation'], last?: true) => Promise<void>) {
+export async function queueEffects(c: QueueContext, peer: LocalPeerIdentity | undefined, consent: (operation: TargetBatch['operation'], last?: true) => Promise<void>, order?: () => Promise<void>) {
   const { store, patches, verifier, context } = await queueWorkspace(c), clock = new SystemTrustedClock();
   return createWorkspaceQueueEffects({ ...context, allowedTargets: c.config.execution!.adoption.targets }, {
     patches, store, clock, consent, assertAdoptionTarget: c.assertAdoptionTarget, known: getConfigKnownSecrets(c.config), source: new GitRunWorkspaceProvider(new GitWorkspaceBroker(c.git)),
     inspection: new WorkspaceIntegrationInspection(store, c.artifacts, verifier, c.authorization, c.config.artifacts.maxBytes), candidate: queueCandidateTarget(c, store),
     delivery: fence => new GitIntegrationDelivery(c.git, fence), adoption: fence => new GitIntegrationAdoption(c.git, fence),
-    fence: async (target, owner, epoch) => JSON.stringify(await c.target.fence(targetQueueKey(target), owner, epoch, peer ? 'execute' : 'recover')),
+    fence: async (target, owner, epoch) => JSON.stringify(await c.target.fence(targetQueueKey(target), owner, epoch, peer || order ? 'execute' : 'recover')),
     evidence: async record => (await queuePreparation(c.config.projectRoot, c, { heal: false })).evidence(record),
-    async sessions() { if (!peer) throw new TargetQueueError('QUEUE_AUTHORITY_REQUIRED');
+    async sessions() {
+      if (order) {
+        await order();
+        return LocalOsSessionAuthority.create(c.principal.scopeIds, c.config.approvals.sessionTtlMs, clock);
+      }
+      if (!peer) throw new TargetQueueError('QUEUE_AUTHORITY_REQUIRED');
       const authority = await LocalOsSessionAuthority.create(c.principal.scopeIds, c.config.approvals.sessionTtlMs, clock, peer); authority.requireInteractiveTerminal(); return authority; },
   });
 }

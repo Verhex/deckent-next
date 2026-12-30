@@ -121,8 +121,8 @@ export class SqliteTargetQueue implements TargetQueueStore {
     assertQueueChange(previous, next);
     return this.transaction(() => {
       const head = this.head(previous.key);
-      if (next.state === 'revalidating' && (!head || head.ordinal !== previous.ordinal)) throw new TargetQueueError('QUEUE_TARGET_BUSY');
-      if (next.state === 'revalidating' && Number(this.db.prepare(`SELECT count(DISTINCT target_key) AS n FROM target_queue WHERE ${open} AND state!='queued'`).get()?.n) >= bounds.activeTargets) throw new TargetQueueError('QUEUE_CAPACITY');
+      if (previous.state === 'queued' && next.state === 'revalidating' && (!head || head.ordinal !== previous.ordinal)) throw new TargetQueueError('QUEUE_TARGET_BUSY');
+      if (previous.state === 'queued' && next.state === 'revalidating' && Number(this.db.prepare(`SELECT count(DISTINCT target_key) AS n FROM target_queue WHERE ${open} AND state!='queued'`).get()?.n) >= bounds.activeTargets) throw new TargetQueueError('QUEUE_CAPACITY');
       const changed = this.db.prepare('UPDATE target_queue SET revision=?,state=?,record=? WHERE scope_id=? AND command_id=? AND record=?')
         .run(next.revision, next.state, JSON.stringify(next), previous.request.identity.scopeId, previous.request.commandId, JSON.stringify(previous));
       if (changed.changes !== 1) throw new TargetQueueError('QUEUE_CONFLICT');

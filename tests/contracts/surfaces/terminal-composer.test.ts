@@ -328,6 +328,13 @@ function mount(props: Partial<ComposerProps> = {}, columns = 120, tier: Paramete
 }
 
 describe('composer rendered by Ink (no colour tier)', () => {
+  it('distinguishes a typed order from the same pasted, recalled or chunked line', async () => {
+    const direct: boolean[] = [], words = 'işleri teslim al';
+    const view = mount({ onSubmit: (line, _files, _entry, keyed) => { expect(line).toBe(words); direct.push(!!keyed); } });
+    await view.type(words);
+    await view.keys('\r', '\u001b[A', '\r', '\u001b[200~' + words + '\u001b[201~', '\r', words, '\r');
+    expect(direct).toEqual([true, false, false, false]);
+  });
   it('shows a visible caret marker that follows arrows, Home/End and word jumps', async () => {
     const view = mount();
     await view.type('hello world');

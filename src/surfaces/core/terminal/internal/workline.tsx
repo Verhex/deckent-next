@@ -16,7 +16,7 @@ import { openAssistantStream, renderAssistantStream, renderCompleteReply, type A
 import { humanRecordText, projectHumanPickerText, HumanTextContext, RenderGlyphsContext, useRenderGlyphs } from '#surfaces/core/terminal-render-ink/index.js';
 import { optionalField, ErrorRegistry, isUnconfirmedAdmission, admissionRecovery, redactForRecord, type KnownSecretSnapshot } from '#platform/index.js';
 import { FIRST_RUN_TOOL_NAMES, isRunIntentResult, workerKind, type RunPlanningResult } from '#engine/index.js';
-import { interruptedCalls, type BrainPlanProgress } from '#domain/index.js';
+import { deliveryOrder, interruptedCalls, type BrainPlanProgress } from '#domain/index.js';
 import { assistantLedgerEntries, streamStepEntries, workerReportToLedgerEntries, WORK_LEDGER_SCHEMA_VERSION, type WorkLedgerEntry, type WorklineApproval, ledgerEntriesForWorkers, capacityHolderLines, loadRunViewsForWatch, loadDeliveryRunViews, type WorklineLedgerPorts, fillTemplate, agentHistory, appendLedger, boundAgentHistory, compactLedger, EMPTY_LEDGER, LEDGER_TAIL_LIMIT, plainChatHistory, remarkAttachments, type AgentChatMessage, type ChatTurnMessage, type LedgerBuffer, type LedgerRow, notice } from '#surfaces/core/terminal-ledger/index.js';
 import { useConversationSession, type ConversationSessionLabels, type ConversationSessionPort } from '#surfaces/core/terminal-session/index.js';
 import { freshContextHistory } from '#surfaces/core/terminal-conversation/index.js';
@@ -608,7 +608,7 @@ export function WorklineApp(props: WorklineProps) {
         // Forward the session and reasoning choices with the composition's generated binding callback.
         // PRE-8: a turn refused by its local preflight (never bound to the service) may start once more after the first-use grant card.
         let bound = false, resume = false;
-        const start = () => props.streamTurn!(wireAgentHistory(messages), signal, { ...(reasoning.current.current ? {} : { reasoning: 'off' as const }), sessionId: session.id(), ...(labels.windows ? { personSteps: true as const, ...(cardWindows && (cardWindows.approvals || cardWindows.deliveries) ? { cardWindows } : {}) } : {}),
+        const start = () => props.streamTurn!(wireAgentHistory(messages), signal, { ...(reasoning.current.current ? {} : { reasoning: 'off' as const }), sessionId: session.id(), ...(labels.windows ? { personSteps: true as const, ...(cardWindows && (cardWindows.approvals || cardWindows.deliveries) ? { cardWindows: execution.input.inputId.startsWith('delivery-order-') && cardWindows.deliveries && deliveryOrder(text) ? { ...cardWindows, typedDelivery: true as const } : cardWindows } : {}) } : {}),
           onTurnBound: (binding, steer) => { bound = true; stream.onTurnBound(binding); turnSteer.bind(steer ?? null); }, ...(mode.fullAccess.current ? { fullAccess: true as const } : {}), ...pinnedFor(session.id()) });
         // While the card waits the turn waits for the person, not the model: the open tail is hidden and comes back for the restarted turn.
         const position = labels.work?.window.position ?? '{from}-{to}/{total}', ask = (question: SecretGrantQuestion, cancel: AbortSignal) => {
@@ -1103,8 +1103,8 @@ export function WorklineApp(props: WorklineProps) {
   const bareSlash = (text: string): string => { const slash = parseSlashLine(text); return slash && keepsTypedArgument(slash.command) ? redactForRecord(text, props.knownSecrets) : labels.windows && slash?.args ? `/${slash.command}` : text; };
   // Journey queued-messages: a line sent while another runs waits in the FIFO and is listed above the composer (`QueuedLines`), not in the conversation.
   const waiting = useRef(new Map<string, string>());
-  const submit = (typed: string, mentions: readonly string[] = [], entry?: ComposerHistoryEntry) => {
-    const before = panel.controller.snapshot(), text = bareSlash(typed), inputId = `input-${++inputSequence.current}`;
+  const submit = (typed: string, mentions: readonly string[] = [], entry?: ComposerHistoryEntry, keyed = false) => {
+    const before = panel.controller.snapshot(), text = bareSlash(typed), inputId = `${keyed && !before.active && !before.queued.length && !mentions.length && deliveryOrder(typed) ? 'delivery-order' : 'input'}-${++inputSequence.current}`;
     if (text !== typed) typedArgumentInputs.current.add(inputId);
     if (panel.controller.send({ kind: 'submit', context: before.context, inputId, text, mentions }) && before.active) {
       const kept = new Set(panel.controller.snapshot().queued.map(item => item.inputId));
@@ -1189,7 +1189,7 @@ export function WorklineApp(props: WorklineProps) {
     slash: Object.fromEntries(Object.entries(labels.composer.slash).map(([key, text]) => [key, projectHumanPickerText(text, props.knownSecrets).label])) }}
     onDraft={entry => { drafting.current = !!entry.text || entry.pastes.length > 0; }} busy={busy} historyText={bareSlash} remember={remember} restore={draft} armedAt={props.armedAt ?? null} maxRows={pinned ? Math.max(1, Math.floor(size.rows / 3)) : undefined}
     menuMaxRows={fullscreenMode && pinned && state.queued.length + turnSteer.steered.length === 0 ? composerListRows(size.rows) : undefined}
-    onSubmit={(text, mentioned, entry) => void submit(text, mentioned, entry)} steer={turnSteer.steerable} onSteer={turnSteer.add} onWithdraw={withdraw} {...(handoffs.edit ? { onEditor: handoffs.edit } : {})} onCancel={cancel} onExit={() => { panel.close(); exit(); }}
+    onSubmit={(text, mentioned, entry, keyed) => void submit(text, mentioned, entry, keyed)} steer={turnSteer.steerable} onSteer={turnSteer.add} onWithdraw={withdraw} {...(handoffs.edit ? { onEditor: handoffs.edit } : {})} onCancel={cancel} onExit={() => { panel.close(); exit(); }}
     {...(props.inputHistory ? { history: props.inputHistory } : {})} {...(props.mentions ? { mentions: props.mentions } : {})}
     {...(props.mentionDelayMs === undefined ? {} : { mentionDelayMs: props.mentionDelayMs })} />;
   const copyFailure = copyRefused?.reason === 'too-large' ? labels.viewport?.copyTooLarge : labels.viewport?.copyUnavailable;

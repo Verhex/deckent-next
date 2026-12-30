@@ -99,6 +99,12 @@ export class TargetQueueApplication {
     if (!current) throw new TargetQueueError('QUEUE_CORRUPT');
     return current;
   }
+  /** The new custodian may continue only the identical pre-effect ticket. No verification admission or effect is replayed. */
+  resumeOrder(record: TargetQueueRecord, ownerInstance: string, now: number) {
+    const next = targetQueueRecordSchema.parse({ ...record, revision: record.revision + 1, ownerInstance,
+      epoch: this.store.epoch(record.key) + 1, leaseDeadline: now + this.bounds.leaseMs });
+    return this.store.change(record, next, this.bounds, this.audit);
+  }
   /** A new service holding ledger custody records a higher epoch. `batchDigest` is set by the same CAS that enters publishing/adopting, so
    * null proves no effect started: that ticket parks in this ONE durable transition, with no target write, and an interrupted recovery
    * leaves it unchanged rather than looking in flight (Astra 2609 F2-R). Only a started effect goes to reconciling, where Git is fenced. */
@@ -144,6 +150,12 @@ export function assertQueueChange(previous: TargetQueueRecord, next: TargetQueue
     || previous.key !== next.key || previous.ordinal !== next.ordinal || next.revision !== previous.revision + 1 || queueTerminal(previous.state)
     || (previous.state !== 'revalidating' && next.verifyingSince !== previous.verifyingSince)) // the start of a verification never moves
     throw new TargetQueueError('QUEUE_CONFLICT');
+  if (previous.state === next.state && ['revalidating', 'verifying', 'awaiting-confirmation'].includes(next.state)) {
+    const { ownerInstance, epoch, leaseDeadline, revision } = next;
+    if (!ownerInstance || !leaseDeadline || epoch <= previous.epoch || previous.batchDigest !== null
+      || JSON.stringify(next) !== JSON.stringify({ ...previous, ownerInstance, epoch, leaseDeadline, revision })) throw new TargetQueueError('QUEUE_CONFLICT');
+    return;
+  }
   queueNextState(previous, next.state);
   // Astra 2609 F2-R, amended by BENIMSEME-DEPO-KIMLIGI: a started effect (batchDigest set) parks only with a typed reason and new evidence —
   // the executor's receipt that the adoption was observed not applied under the current generation and its journal intent released.

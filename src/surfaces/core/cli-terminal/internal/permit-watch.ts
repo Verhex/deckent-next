@@ -51,14 +51,18 @@ export function permitDeliveryWatch(ports: Readonly<{ scopeId: string; /** Never
 }
 /** What waits for this person whatever the setting says, and whoever made the ticket: read from the service, which names only this person's own deliveries. Each state is said once in this
  * terminal, several new ones as one line. Reading changes nothing, and a service that is away or older says nothing. */
-export function waitingDeliveriesNotice(ports: Readonly<{ /** This installation delivers through the queue. */ queued(): Promise<boolean>; read(): Promise<readonly WaitingDelivery[]>; text(part: WaitingDelivery): string; many(count: number): string }>, say: PermitListener) {
-  const said = new Set<string>(); let busy = false;
+export function waitingDeliveriesNotice(ports: Readonly<{ /** This installation delivers through the queue. */ queued(): Promise<boolean>; read(): Promise<readonly WaitingDelivery[]>; summary?(count: number): string; text(part: WaitingDelivery): string; many(count: number): string }>, say: PermitListener) {
+  const said = new Set<string>(); let busy = false, initial = true;
   return async (): Promise<void> => {
     if (busy) return; busy = true;
     try {
       if (!await ports.queued()) return;
-      const fresh = (await ports.read()).filter(part => { const key = JSON.stringify([part.scopeId, part.runId, part.taskId, part.commandId ?? part.reason]); return !said.has(key) && said.add(key); });
-      if (fresh.length > WATCH.waitingLinesMax) say(ports.many(fresh.length)); else for (const part of fresh) say(ports.text(part), part, part.commandId);
+      const fresh = (await ports.read()).filter(part => { const key = JSON.stringify([part.scopeId, part.runId, part.taskId, part.commandId, part.reason]); return !said.has(key) && said.add(key); });
+      const done = fresh.filter(part => part.reason === 'order-done'), rest = fresh.filter(part => !part.reason?.startsWith('order-'));
+      if (initial && done.length && ports.summary) say(ports.summary(done.length));
+      for (const part of fresh) if (part.reason?.startsWith('order-') && !(initial && ports.summary && part.reason === 'order-done')) say(ports.text(part));
+      initial = false;
+      if (rest.length > WATCH.waitingLinesMax) say(ports.many(rest.length)); else for (const part of rest) say(ports.text(part), part, part.commandId);
     } catch { return; } finally { busy = false; }
   };
 }
@@ -71,7 +75,10 @@ export function permitTerminal(context: Readonly<{ permitDeliveryQueue?: PermitD
     delivered: row => t('terminal.permit.delivered', { task: row.identity.taskId, target: row.target.id, run: row.identity.runId, scope: row.identity.scopeId }, locale),
     waiting: row => unanswered(row.identity), failed: error => t('terminal.permit.waiting', { error: input.errorText(error) }, locale) }) : null;
   const notice = watch && waitingDeliveries ? waitingDeliveriesNotice({ queued: input.queued, read: () => waitingDeliveries(input.scopeId), many: count => t('terminal.permit.waitingMany', { count }, locale),
-    text: part => part.commandId !== null ? unanswered(part) : t('terminal.permit.ready', { task: part.taskId, run: part.runId, scope: part.scopeId, why: permitHeldText(part.reason ?? '', locale) }, locale) }, watch.say) : null;
+    summary: count => t('terminal.deliveryOrder.recent', { count }, locale),
+    text: part => part.reason === 'order-done' ? t('terminal.deliveryOrder.delivered', { jobs: part.runId }, locale)
+      : part.reason === 'order-failed' ? t('terminal.deliveryOrder.failed', { jobs: part.runId }, locale)
+      : part.reason === 'order-held' ? t('terminal.deliveryOrder.blocked', { jobs: part.runId }, locale) : part.commandId !== null ? unanswered(part) : t('terminal.permit.ready', { task: part.taskId, run: part.runId, scope: part.scopeId, why: permitHeldText(part.reason ?? '', locale) }, locale) }, watch.say) : null;
   // The delivery beat first: what the permit just delivered no longer waits.
   const beat = watch && input.beatMs !== null ? setInterval(() => { void watch.tick().then(notice); }, input.beatMs).unref() : null;
   return { arm: () => watch?.arm(), stop: () => { if (beat) clearInterval(beat); }, ...(watch ? { subscribe: watch.subscribe } : {}),

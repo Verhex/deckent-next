@@ -19,14 +19,15 @@ export class TargetQueueDriver {
     /** Reads the target once more, only after a preparation met a conflict. */ private readonly moved: () => Promise<boolean> = async () => false) {}
   /** The first shadow failure of this turn (diagnosis only; the queue already moved on). */
   shadowFailure: unknown = null;
-  async advance(input: readonly TargetQueueRecord[]): Promise<void> {
+  async advance(input: readonly TargetQueueRecord[], single = false): Promise<void> {
     const first = input[0]; if (!first) return;
-    let records = input;
+    let records = single ? [first] : input;
     if (first.state === 'queued' && first.request.operation === 'rollback') return;
     if (first.state === 'queued') {
       if (this.now() >= first.request.deadline) { this.app.transition(first, { state: 'expired' }); return; }
       if (this.now() < first.request.submittedAt + this.bounds.batchWindowMs) return;
-      records = this.app.reserve(first, this.owner, this.now());
+      // A check that fails must not remove unrelated orders behind this one.
+      records = single ? [this.app.claim(first, this.owner, this.now())] : this.app.reserve(first, this.owner, this.now());
     }
     if (records[0]?.ownerInstance !== this.owner) throw new TargetQueueError('QUEUE_RECOVERY_REQUIRED');
     let previous: TargetQueueRecord | null = null, standing = this.version;

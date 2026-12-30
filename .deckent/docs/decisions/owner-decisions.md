@@ -2264,3 +2264,7 @@ Source: the K05 review rounds (Astra 4202–4204, 4213), the Desktop S1a BeUser 
   permission mode and policy. Large or parallel work, or work the person wants workers to do, goes through `propose_work`. No permission, card or
   always-ask class is relaxed. One setting closes it (`terminal.directWork`, open by default); closed keeps 245/245a as they were. 245b stands.
   Undo and file reservation between the chat and workers are separate work.
+- **380: one delivery order (2026-12-30, “10 kere y yapmak zorunda olmamalıyım, bu işi ai yapabilmeli benim yerime”)**
+  A person's typed terminal order covers the named or currently ready patches once, through restart until expiry or withdrawal.
+  It amends 266 only for worker-check-unknown. The person's acceptance records that the patch was not shown. Delivery requires
+  Deckent's configured check to pass. Failed and unrun checks, AI/MCP decisions, sensitive changes and prior refusals stay out.
