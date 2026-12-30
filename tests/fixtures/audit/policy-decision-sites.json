@@ -42,6 +42,7 @@
     "src/engine/core/policy/internal/administration-status.ts": { "sites": 1, "class": "read-gate", "note": "scope/inspect" },
     "src/engine/core/policy/internal/agent-tool.ts": { "sites": 1, "class": "sealed", "kind": "policy-turn", "note": "tool-list exposure is a filter; revalidation after an approved card is noted in policy-turn (stage effect)" },
     "src/engine/core/policy/internal/authorize.ts": { "sites": 2, "class": "unsealed", "note": "attempt actions; scope/inspect is a read-gate" },
+    "src/engine/core/model-activation/internal/follow-family.ts": { "sites": 1, "class": "unsealed", "note": "the service's own follow-family check; a refusal opens nothing, shows as waiting in the model view and is checked again on the next sweep; opening is audited" },
     "src/engine/core/policy/internal/model-activation.ts": { "sites": 2, "class": "unsealed", "note": "activate/deactivate; inspect is a read-gate" },
     "src/engine/core/policy/internal/model-invocation.ts": { "sites": 1, "class": "unsealed", "note": "invoke/purge/cancel; inspect is a read-gate" },
     "src/engine/core/policy/internal/permission-mode-admin.ts": { "sites": 1, "class": "sealed", "kind": "permission-mode-change" },
