@@ -143,6 +143,12 @@ describe.skipIf(process.platform !== 'linux')('daily failures on the first-run p
     expect(await json(f, 'runs.list', today)).toMatchObject({ total: 0, today: clockText(midnight), deliveryFailures: 'not-checked', runs: [] });
   }, 60_000);
 
+  it('counts a part that failed today although another part of the job failed yesterday', async () => {
+    const f = await dayOne(), midnight = new Date().setHours(0, 0, 0, 0);
+    await recordJob(f, READY, 'Two parts', 'incomplete', undefined, midnight, midnight - 1);
+    expect(await json(f, 'runs.list', today)).toMatchObject({ total: 1, runs: [{ run: shortId(READY), failedAt: clockText(midnight) }] });
+  }, 60_000);
+
   it('distinguishes a rejection, an unknown evaluation and a lost worker with an audited unknown outcome', async () => {
     const f = await dayOne(), now = Date.now();
     await recordJob(f, READY, 'Rejected', 'rejected');

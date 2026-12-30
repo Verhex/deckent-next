@@ -54,7 +54,7 @@ export function readRunChanges(path: string, options: SqliteLedgerOptions, scope
     }
     if (!changes.size) return { changes, partial };
     // One bounded tail. Only receipts of selected, visible jobs in this scope consume the budget.
-    const pending = new Set(changes.keys());
+    const pending = new Set(changes.keys()), dated = new Set<string>();
     const receipts = db.prepare(`SELECT command_id, command, json_extract(snapshot,'$.identity.runId') AS id,
       json_extract(snapshot,'$.revision') AS revision, json_extract(snapshot,'$.state.outcome') AS outcome,
       CASE WHEN ? THEN json_extract(snapshot,'$.progress') END AS progress
@@ -94,7 +94,7 @@ export function readRunChanges(path: string, options: SqliteLedgerOptions, scope
         if (!pending.size) break;
         continue;
       }
-      // Walk backwards: each earlier producer supersedes the later close, even if its clock is missing.
+      // Walk backwards: the newest failure of a part supersedes the later close, even if its clock is missing; an older part's failure does not hide it.
       const evaluated = command.evaluation?.identity;
       const evaluation = action === 'apply-task-evaluation' && evaluated?.scopeId === scopeId && evaluated.runId === id && command.expectedRevision === row.revision - 1;
       const taskId = evaluation ? evaluated.taskId : lost ? identity.taskId : lifecycle ? command.taskId : undefined;
@@ -104,7 +104,8 @@ export function readRunChanges(path: string, options: SqliteLedgerOptions, scope
         const task = (JSON.parse(String(row.progress)) as RunSnapshot['progress']).find(t => t.taskId === taskId);
         if (task && (task.phase === 'failed' || undecided(task)) && (evaluation || lost || action === 'park-task' || action === 'reject')) {
           if (action === 'reject') change.failure = 'rejected';
-          change.failedAt = at;
+          if (!dated.has(id)) change.failedAt = at;
+          dated.add(id);
         }
       }
     }

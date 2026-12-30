@@ -45,7 +45,7 @@ export async function advanceJob(place: Place, runId: string) {
 
 /** Drive a job through the real ledger. A second, accepted part makes a closed failure incomplete. */
 export async function recordJob(place: Place, runId: string, title: string, until: 'running' | 'ready' | 'failed' | 'cancelled' | 'incomplete' | 'rejected' | 'unknown' | 'accepted' | 'lost',
-  closeAt?: number, started = closeAt ?? Date.now()) {
+  closeAt?: number, started = closeAt ?? Date.now(), /** The first part of an incomplete job failed too, at this time. */ firstFailedAt?: number) {
   const scopeId = 'scope', tasks = until === 'incomplete' ? [task, { ...task, id: 'u' }] : [task];
   const graph = tasks.length === 1 ? graphOf(title) : { ...graphOf(title), tasks: tasks.map(t => ({ ...t, workInput: { ...work(title), scope: { paths: [t.id + '/**'] } } })) };
   const store = await openSqliteAttemptStore(place.ledger, { busyTimeoutMs: 1000, journalMode: 'delete', durability: 'full' }, { now: Date.now, timeoutMs: 86_400_000 }, 'forbid', custodyOrDockerProfiles);
@@ -77,9 +77,9 @@ export async function recordJob(place: Place, runId: string, title: string, unti
       const patch = await put({ schemaVersion: 1, kind: 'workspace-patch', identity, source: { schemaVersion: 1, adapter: { id: 'fixture', version: 1 }, sourceFingerprint: 'a'.repeat(64) }, baseCommit: 'b'.repeat(40),
         snapshotDigest: 'c'.repeat(64), exclusions: patchExclusions, changes: [{ path: 'tests/a.test.ts', before: null, after: patchFile(Buffer.from('x'), '100644') }] });
       await store.retainDispatchPatch(claim, patch);
-      const verdict = until === 'ready' || until === 'incomplete' && taskId === 't' ? 'pass' : until === 'failed' || until === 'incomplete' ? 'fail' : 'unknown';
+      const verdict = until === 'ready' || until === 'incomplete' && taskId === 't' && firstFailedAt === undefined ? 'pass' : until === 'failed' || until === 'incomplete' ? 'fail' : 'unknown';
       const commandId = `evaluate-${identity.attemptId}`;
-      await store.commitTaskEvaluation({ now: started, commandId, actor, expectedRevision: await revision(), dispatch: (await store.readDispatch(claim.request))!,
+      await store.commitTaskEvaluation({ now: taskId === 't' && firstFailedAt !== undefined ? firstFailedAt : started, commandId, actor, expectedRevision: await revision(), dispatch: (await store.readDispatch(claim.request))!,
         evaluation: { schemaVersion: 1, evaluationId: commandId, identity, graphRevision: 1, attemptRevision: 1, criteria: [{ criterionId: 'verified', verdict, evidenceIds: ['fixture-ok'] }],
           ...(verdict === 'fail' ? {} : { workspaceChange: { schemaVersion: 1, patchDigest: patch.digest, changedFiles: 1 } }) } });
       if (until === 'rejected' || until === 'accepted') await store.commitRunLifecycle({ ...lifecycle, commandId: `decide-${runId}`, taskId,
