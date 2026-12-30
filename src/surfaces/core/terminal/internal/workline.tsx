@@ -41,7 +41,7 @@ import type { ModelPanelChoice, ModelPanelReference } from '#surfaces/core/termi
 import { openTaskAction, type TaskWindowAction } from '#surfaces/core/terminal-work/index.js';
 import { awaitingDeliveryTargets, foldDeliveries, useDeliveryWindows, type DeliveryTarget, type DeliveryWindowLabels, type TerminalDeliveryPort } from '#surfaces/core/terminal-delivery/index.js';
 import { shortId, t } from '#platform/index.js';
-import { referenceId, type ProviderWindowPort } from '#surfaces/core/terminal-provider/index.js';
+import { referenceId, showNewer, type ProviderWindowPort } from '#surfaces/core/terminal-provider/index.js';
 import { followUpHolds, offerSessionDefault, runPersonSteps, type StepFollowUp, type StepRequest } from '#surfaces/core/terminal-person-steps/index.js';
 import { QueuedLines, useTurnSteer, type QueueLabels, type QueueReason } from './workline-queue.js';
 
@@ -459,9 +459,9 @@ export function WorklineApp(props: WorklineProps) {
   useEffect(() => {
     const said = (notices: WorklineProps['openingNotices']) => { if (notices?.length) push(notices.map(item => notice(item.level, item.text))); };
     said(opening.current); void later.current?.().then(said, () => undefined);
-    // ADAYLAR 16b: a configured model without tool use is said once, before the person asks it to read or change anything.
     if (tools.current === 'none' && labels.toolsNone) push([systemSummaryEntry(labels.toolsNone, 'warning')]);
     else if (tools.current === 'unverified' && labels.toolsUnverified) push([systemSummaryEntry(labels.toolsUnverified)]);
+    return showNewer(opened, props.panels?.ports.model, said);
   }, [push]); useEffect(() => props.serviceLost?.(text => push([notice('error', text)])), [props.serviceLost, push]); const { permitBeat, permitDelivered, permitWaits } = deliveries;
   useEffect(() => props.permitDelivered?.((text, part, waits) => { if (text === null) permitBeat(); else if (!part || (waits !== undefined ? permitWaits(part, waits, text) : permitDelivered(part, text))) push([notice('info', text)]); }), [props.permitDelivered, push, permitBeat, permitDelivered, permitWaits]);
   useWorklineWatch(watch.workers && Boolean(ledger) && !pushLive && !ledger?.readSurfaceSnapshot, followWorkers, pollMs, () => ledgerEntriesForWorkers(ledger!, 'watch'), batch => {
@@ -636,7 +636,7 @@ export function WorklineApp(props: WorklineProps) {
             const line = await proposed.get(delta.callId), { tool, target, ...plan } = delta; void tool; void target;
             delta = { ...plan, plan: true, preview: line ? `${delta.preview}\n${line}` : delta.preview };
           }
-          if (delta.kind === 'person-step') requested.push(delta); if (delta.kind === 'done') finish = delta.finish;
+          if (delta.kind === 'person-step') requested.push({ ...delta, words: text }); if (delta.kind === 'done') finish = delta.finish;
           if (delta.kind === 'tool' && delta.phase === 'finished' && delta.name === FIRST_RUN_TOOL_NAMES.proposeMcpToolName) { const name = mcpAllowed.shift(); if (name && delta.status === 'ok') mcpAdded.push(name); }
           // The cards name their server: the proposal the person said yes to, and the trust question of a server that was just added.
           if (delta.kind === 'approval') { const card = /^(propose-mcp-server|mcp-trust)-(.+)-(?:proposal|launch|tools)$/u.exec(delta.callId);
