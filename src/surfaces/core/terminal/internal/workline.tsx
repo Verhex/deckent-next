@@ -317,7 +317,8 @@ export function WorklineApp(props: WorklineProps) {
   const completion = useRunCompletion({ limit: props.maxTrackedRuns, labels: labels.work?.jobs, ledger, pollMs, refused: completionRefused, push, errorText, onSettled: onRunSettled, denied: deniedFor, deliveryCards: Boolean(props.delivery?.port && labels.delivery), ...(ledger?.permitGiven ? { permitGiven: ledger.permitGiven } : {}) });
   // A permitted part can be ready before its Run ends. On reopen it belongs in the count, without a new offer or preview.
   const deliveryRuns = useMemo(() => completion.tracked.filter(item => !item.restored || item.run.state.kind === 'terminal').map(item => item.run), [completion.tracked]);
-  const deliveries = useDeliveryWindows({ port: props.delivery?.port, labels: labels.delivery, runs: deliveryRuns, ledger, summary: (text, level) => push([systemSummaryEntry(text, level)]),
+  const drafting = useRef(Boolean(props.initialDraft?.text)), freeForCard = useRef<() => boolean>(() => false);
+  const deliveries = useDeliveryWindows({ port: props.delivery?.port, labels: labels.delivery, runs: deliveryRuns, ledger, freeForCard: () => freeForCard.current(), summary: (text, level) => push([systemSummaryEntry(text, level)]),
     errorText, position: labels.work?.window.position ?? '{from}-{to}/{total}', known: props.knownSecrets, confirmTimeoutMs: props.delivery?.confirmTimeoutMs ?? 0, followMs: ledger?.workerHeartbeatMs ?? pollMs, redo: text => setDraft(last => ({ seq: (last?.seq ?? 0) + 1, entry: { text, pastes: [] } })) });
   // Restoring the strip does not add another session's work to a model prompt.
   const localRuns = useMemo(() => completion.tracked.filter(item => !item.restored), [completion.tracked]);
@@ -492,7 +493,6 @@ export function WorklineApp(props: WorklineProps) {
     panel.controller.send({ kind: 'submit', context: panel.controller.snapshot().context, inputId, text, mentions: [] }); };
   const stepLocale = labels.work?.jobs?.locale ?? 'en', openSteps = useRef<(requests: readonly StepRequest[], execution: LocalExecution, session: string) => Promise<StepFollowUp | null>>(async () => null);
   const offerDefault = useRef<(choice: ModelPanelChoice, execution: LocalExecution, session: string) => Promise<void>>(async () => undefined);
-  const drafting = useRef(Boolean(props.initialDraft?.text)), freeForCard = useRef<() => boolean>(() => false);
   const cardWindows = labels.windows && ledger ? { version: 1 as const,
     ...(labels.work && ledger.listApprovalPage && ledger.decideApproval ? { approvals: true as const } : {}),
     ...(deliveries.available && ledger.listRunIds ? { deliveries: true as const } : {}) } : undefined;
@@ -1130,7 +1130,7 @@ export function WorklineApp(props: WorklineProps) {
     return !drafting.current && !stripFocus.current && !searchFocus.current && !now.approval && !now.picker && !now.queued.length
       && !planning && !resumePicker && !settings.openKind && !slot.open && !instructions.open && !deliveries.visible && !liveWin.isOpen();
   };
-  const deliveryShown = !othersOpen && deliveries.visible;
+  const deliveryShown = !othersOpen && deliveries.visible && !(deliveries.deferred && liveWin.isOpen());
   // TERMINAL-SABIT slice 2: the strip is a view over this session's /do and completion records; its clock ticks at the inspection cadence.
   const activeLabels = labels.work?.activeWork, jobLabels = labels.work?.jobs;
   const stripTicking = activeDo !== null || deliveries.pending.length > 0 || completion.tracked.some(item => item.run.state.kind !== 'terminal');
@@ -1217,7 +1217,7 @@ export function WorklineApp(props: WorklineProps) {
     </WindowOpeningContext.Provider>
     {/* A covering window takes the screen and keyboard without discarding the live window's selection. */}
     {liveWin.renderWindow(othersOpen || deliveryShown)}
-    {/* TESLIM-PENCERESI: the delivery window gives way to every card, picker and slash window and returns after it; it takes the live window's place. */}
+    {/* A prepared ticket that came back while the person was busy also waits behind the live window. */}
     {deliveries.progress ? <Text wrap="truncate-end">{deliveries.progress}</Text> : null}
     {deliveryShown ? deliveries.element : null}
     <QueuedListOpeningContext.Provider key={state.picker?.pickerHandle} value={queuedListOpening.current}>

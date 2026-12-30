@@ -81,7 +81,7 @@ export interface DeliveryWindowLabels {
   readonly diffListHints: string; readonly diffHints: string; readonly diffHeader: string; readonly diffUnavailable: string;
   readonly diffEmpty: string; readonly diffHidden: string; readonly diffPosition: string;
 }
-type DeliveryOpening = 'foreground' | 'background';
+type DeliveryOpening = 'foreground' | 'background' | 'deferred';
 /** The time to answer one card: it starts when the card is first drawn (`start`) and never outlasts the service's own end of it. */
 type CardClock = { until?: number; /** One value for the card's whole life: starting or ticking the clock never makes it another question. */ readonly key: number; readonly left: () => number; readonly start: () => void };
 type Waiting = Readonly<{ view: EffectConfirmationView; resolve: (answer: EffectAnswer) => void; clock?: CardClock }>;
@@ -119,6 +119,8 @@ const VERIFY_RETRY = new Set(['ADOPTION_NOT_VERIFIED', 'ADOPTION_VERIFICATION_MI
 interface Entry {
   target: DeliveryTarget; readonly sinceMs: number;
   retryDepth?: number;
+  /** A preparation requested here may bring back its question once, also on a verified retry. */
+  openWhenReady?: string;
   recoveryReported?: true;
   opening: DeliveryOpening; generation: number; inputRevision: number; stage: Stage; /** The record that the person is asked about this part; every question below is drawn from it. One read uses it (its ticket can be replaced), the next asks again. */ asked?: AskedDelivery; askedUsed?: boolean; /** The next preview first reads what the Run offers for this part now: a ticket's preparation leaves its candidate there, so the target read before it is no longer the current one. */ reselect?: true; /** Why the job's permit did not deliver the part. */ held?: string; /** The part that stands before this one and waits for its own answer. */ after?: PartAhead | undefined; preview: DeliveryCard | null; consent: DeliveryConsent | null;
   delivered: DeliveryOutcome | null; adopted: AdoptionOutcome | null;
@@ -186,6 +188,7 @@ interface DeliveryWindowsInput {
   readonly redo?: (text: string) => void;
   /** The session cadence for reading tickets in the background. */
   readonly followMs?: number;
+  freeForCard(): boolean;
 }
 
 /**
@@ -256,6 +259,7 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
     const view = entry.queue, read = latest.current.port?.queue?.summary, request = entry.ticketRead, isOpen = openedNow(entry, entries.current);
     const words = latest.current.labels?.queue;
     const stop = view && retryStop(view);
+    if (view && !inService(view)) delete entry.openWhenReady;
     if (view && words && !entry.uncertain && (stop || sent || words.delivered(view) || inService(view))) {
       // A confirmed adoption supersedes the single ticket's earlier recovery instruction.
       if (!entry.recoveryReported || !words.delivered(view)) reportBatch(entry);
@@ -278,7 +282,7 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
     if (words && entry.queue?.state !== 'parked') latest.current.summary(`${fillTemplate(words.summaryTicket, { title: humanRecordText(entry.target.title, known) })}\n${words.queue?.status(view) ?? ''}`, 'warning');
     delete entry.queue; delete entry.queueSummary; entry.askedUsed = true; entry.reselect = true; loadRef.current(entry); return true;
   }, []);
-  const load = useCallback((entry: Entry) => {
+  const load = useCallback((entry: Entry, how: 'offer' | 'person' = 'person') => {
     const current = latest.current.port; if (!current) return;
     // M1: a reopened ticket loads afresh (its previous summary cleared); an older read never writes into it.
     entry.loads++;
@@ -329,7 +333,7 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
     // Owner 373: no question about this part is read or drawn before the service recorded that its person is asked; a part the job's permit delivers has none.
     const asked = entry.askedUsed ? undefined : entry.asked; entry.askedUsed = true;
     if (!asked) {
-      current.ask(entry.target, 'person').then(answer => { if (!live()) return; if (answer.state === 'asked') { keepAsked(entry, answer.asked); carried.current.delete(entry.target.key); load(entry); } else { carried.current.delete(entry.target.key); deliveredKeys.current.delete(entry.target.key); carryRef.current(entry.target, answer.state, answer.after); } }, error => { if (live()) refuse(error); });
+      current.ask(entry.target, how).then(answer => { if (!live()) return; if (answer.state === 'asked') { keepAsked(entry, answer.asked); carried.current.delete(entry.target.key); load(entry); } else { carried.current.delete(entry.target.key); deliveredKeys.current.delete(entry.target.key); carryRef.current(entry.target, answer.state, answer.after); } }, error => { if (live()) refuse(error); });
       return;
     }
     if (asked.commandId !== null && current.queue && !delivered) { // its own ticket already waits: a second one would only stand behind it
@@ -358,7 +362,8 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
       });
   }, [changed, summarize, askInstead]);
   loadRef.current = load;
-  const open = useCallback((requested: DeliveryTarget, opening: DeliveryOpening, asked?: AskedDelivery) => {
+  const open = useCallback((requested: DeliveryTarget, source: DeliveryOpening | 'prepared', asked?: AskedDelivery) => {
+    const opening = source === 'prepared' ? latest.current.freeForCard() ? 'foreground' : 'deferred' : source;
     const port = latest.current.port, words = latest.current.labels, target = heldTarget(plain.current.get(requested) ?? requested); if (!port || !words) return;
     if (opening === 'foreground') foreground.current = target.key;
     if (target.setAside !== undefined) { const { setAside: title, ...rest } = target, back = Object.freeze({ ...rest, title });
@@ -387,9 +392,9 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
     if (reopen) { entry.generation++; entry.target = entry.delivered && !target.delivered ? Object.freeze({ ...target, delivered: entry.delivered }) : target; }
     delete entry.following; entry.closed = false; entry.opening = opening; entry.mounts++;
     // A failed open window reads again on /deliver too (same opening: its load token drops older reads; the worker's changes stay bound to the opening).
-    if (reopen || entry.stage.kind === 'failed' && !entry.delivered) { if (!reopen) entry.target = target; load(entry); }
+    if (reopen || entry.stage.kind === 'failed' && !entry.delivered) { if (!reopen) entry.target = target; load(entry, source === 'prepared' ? 'offer' : 'person'); }
     order.current = opening === 'foreground' ? [target.key, ...order.current.filter(key => key !== target.key)]
-      : order.current.includes(target.key) ? order.current : [...order.current, target.key];
+      : [...order.current.filter(key => key !== target.key), target.key];
     changed();
   }, [changed, load]);
   const openRef = useRef(open); openRef.current = open;
@@ -575,6 +580,7 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
       : { active: isOpen, ...(evidence.preview?.queueTarget ? { expected: { identity: evidence.preview.identity, target: evidence.preview.queueTarget,
         reattempt: Boolean(evidence.preview.reattempt) } } : {}), sent: request => track(key, 'queue', { ...request, commandId: id, ...evidence }), unaccepted: () => track(key, 'queue', undefined) })
       .then(view => { track(key, 'queue', undefined); holdState(entry); if (!isOpen()) { entry.queue = view; reconcile(entry); return; }
+        if (inService(view)) entry.openWhenReady = view.commandId;
         if (showTicket(entry, view, latest.current.labels?.queue?.missing ?? '')) summarize(entry); changed(); }, refused);
   }, [changed, fail, lateError, reconcile, summarize]);
   /** A no was kept: its window is over; /deliver opens the part again. */
@@ -890,7 +896,7 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
     // DW: a result whose command is held is never dropped: it stays listed and /deliver opens it again.
     const held = openCommands.current.has(entry.target.key);
     if ((stage.kind === 'delivered' || stage.kind === 'expired' && entry.delivered) && !held) entry.settled = true;
-    entry.closed = true; waitsSaid.current.delete(entry.target.key);
+    entry.closed = true; delete entry.openWhenReady; waitsSaid.current.delete(entry.target.key);
     if (entry.retryDepth && entry.queue?.state === 'awaiting-confirmation' && !no && !held) {
       entry.following = true; waitsSaid.current.set(entry.target.key, entry.queue.commandId);
     }
@@ -952,6 +958,7 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
           if (entries.current.has(nextKey) || deliveredKeys.current.has(nextKey) || openCommands.current.has(nextKey)) { changed(); return; }
           part = newEntry({ key: nextKey, scopeId, runId, taskId, attemptId, title: entry.target.title }, 'background');
           part.retryDepth = (entry.retryDepth ?? 0) + 1; part.closed = true; part.following = true;
+          if (entry.openWhenReady === before.commandId) part.openWhenReady = view.commandId;
           part.stage = { kind: 'queue' }; entries.current.set(nextKey, part);
         }
         part.queue = view;
@@ -964,13 +971,16 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
           return;
         }
         const approval = view.state === 'awaiting-confirmation';
-        if (part.retryDepth && approval) {
+        const resume = approval && part.openWhenReady === view.commandId;
+        delete part.openWhenReady;
+        if (part.retryDepth && approval && !resume) {
           if (before.commandId === view.commandId && before.state === view.state && waitsSaid.current.get(key) === view.commandId) return;
         } else delete part.following;
         part.settled = false;
         if (words.delivered(view)) { finished(part, words.notice(view, title)); return; }
         if (!approval || permitWaits(part.target, view.commandId)) latest.current.summary(approval && part.retryDepth
           ? t('queue.window.retryApproval', { title, run: jobNumber(part.target.runId) }, labels.locale) : words.notice(view, title));
+        if (resume) openRef.current(part.target, 'prepared');
         changed();
       }, () => undefined).finally(() => { busy = false; });
     }, followMs);
@@ -989,7 +999,7 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
     && runs === verification?.runs && selection === verification?.selected && refusal === verification?.status && kind === verification?.kind
     && preview === visible?.preview && delivered === visible?.delivered && sent === visible?.sent && heldRead === visible?.heldRead && file === visible?.fileSel,
   [visible, question, branch, verification, runs, selection, refusal, kind, preview, delivered, sent, heldRead, file]);
-  const element = visible && labels ? <WindowOpeningContext.Provider value={visible.opening}>
+  const element = visible && labels ? <WindowOpeningContext.Provider value={visible.opening === 'deferred' ? 'background' : visible.opening}>
     {/* DW round 6: a held result's title says what its hold proves (its outcome is not known yet), with the task's own title. */}
     <Window key={`${visible.target.key}:${visible.mounts}`} title={[span(fillTemplate(labels.title, { title: humanRecordText(visible.uncertain && !visible.heldRead?.known
       ? fillTemplate(labels.heldTitle, { title: visible.target.title }) : visible.target.title, input.known) }))]}
@@ -1115,7 +1125,7 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
   const pending = [...entries.current.values()].filter(entry => !entry.settled && !sending(entry)
     && (!entry.following || entry.retryDepth && entry.queue?.state === 'awaiting-confirmation')).map(entry => Object.freeze({ key: entry.target.key, title: entry.target.title, sinceMs: entry.sinceMs, runId: entry.target.runId, ...(entry.uncertain || (entry.stage.kind === 'recovery' && entry.stage.drop) ? { unknown: 'held' as const } : entry.stage.kind === 'recovery' ? { unknown: 'recovery' as const } : {}) }));
   const progress = labels && [...entries.current.values()].some(sending) ? t('queue.window.sending', {}, labels.locale) : null;
-  return { available: Boolean(port && labels), progress, open, element, visible: visible !== null, pending, permitBeat, permitDelivered, permitWaits,
+  return { available: Boolean(port && labels), progress, open, element, visible: visible !== null, deferred: visible?.opening === 'deferred', pending, permitBeat, permitDelivered, permitWaits,
     /** F-W4: a slash command the person types steps the shown read-only result pane (stage `done`; its line is in the transcript) aside, so the command's window shows. */
     closeResult: () => { if (visible?.stage.kind === 'done') close(visible); }, settleElsewhere, candidates: (runs: readonly RunView[]) => {
     settleElsewhere(runs);

@@ -1212,7 +1212,10 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   terminal/socket/crash ve N1 yük kabulü ayrı kapılardır; ölçülmüş kapasite iddiası yoktur. Konum yalnız yetkili kapsamı sayar;
   görünüm son bilinen durumdur. Terminal açık kaldığı sürece servis çalışırken veya sonucu doğrularken parçayı arka planda izler.
   Terminal aynı parçanın yeni biletini izler. Çakışma yüzünden yeni bir iş başlarsa servisin bildirdiği yeni işi ve bileti izler. Bir zincirde en fazla 32 kez iş değiştirir. Sonraki bileti doğrulayamazsa veya deneme biletsiz biterse izlemeyi durdurur. Servis denemeyi reddettiğinde ya da yeni iş önce kendi onayını beklediğinde de izleme durur; sonradan gelen bilet bildirimsiz olarak `/deliver` listesinde görünür. Teslim sırasında bağlantı koparsa yanıtınızı yeniden göndermeden sonucu tekrar kontrol eder.
-  Yanıtınız gerektiğinde iş izni kapalı olsa bile konuşmada bir kez haber verir ve parçayı iş şeridinde gösterir. Güncel kartı `/deliver` ile açabilirsiniz. Kişinin yanıtını bekleyen bir bilet, arkasındaki izin kapsamına giren bileti hâlâ bekletebilir.
+  Yanıtınız gerektiğinde iş izni kapalı olsa bile konuşmada bir kez haber verir ve parçayı iş şeridinde gösterir.
+  Bileti bu terminalde `y` ile hazırlattıysanız kart hazır olunca bir kez kendiliğinden açılır. Servis parçayı yeni bir işte tekrar denediğinde de aynı kural geçerlidir.
+  Yazı yazıyorsanız veya başka bir pencere açıksa kart arka planda bekler. Kart göründüğünde Ctrl+O ile karta geçebilirsiniz. Esc ile kapattığınız kartı `/deliver` ile yeniden açabilirsiniz.
+  Kişinin yanıtını bekleyen bir bilet, arkasındaki izin kapsamına giren bileti hâlâ bekletebilir.
   Kuyruk görünümü tam olduğunda ve bekleyen her parçanın güncel bileti servisi beklediğinde iş listesinde “Sırada” yazar.
   Başka bir parçanın üzerine hazırlanan bilet, o parça kuyruktan çıkınca durur (`QUEUE_AHEAD_REMOVED`). Servis kendi biletlerini `targetQueue.requeueMax` sınırı içinde yeniden hazırlar; sizin
   hazırladığınız bilet sizindir: üzerinde `r` ya da yeniden `/deliver`, parçanın güncel biletini veya yeni bir önizleme açar ve yeni Evet yanıtınızdan önce hiçbir şey hazırlanmaz; hedef ilerlediği için bu önizleme reddedilse de: orada `y` yeni bilet hazırlar, `r` yalnız yeniden okur.
