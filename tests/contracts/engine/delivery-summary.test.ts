@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { AUTONOMY_HOLD_REASONS, AUTONOMY_RULE, DELIVERY_MODEL_VERDICTS, DELIVERY_RISK_DATA, DeliverySummaryApplication, autonomyFacts, autonomyRuleDigest,
   deliverySummarySchema, evaluateAutonomy, planQueueCommit, projectDeliverySummary, queueCommitMetadata, workspacePatchChangeFacts, classifyPatchScope,
   type AutonomyFacts, type DeliverySummaryFacts, type DeliveryChangeFacts } from '#engine/index.js';
-import { snapshotKnownSecrets } from '#platform/index.js';
+import { snapshotKnownSecrets, unifiedDiff } from '#platform/index.js';
 import { INSTRUCTION_SURFACE_PATHS, type RunSnapshot, TargetQueueRecord, VerifiedPrincipal, WorkerFinalReportResult, WorkerModelView } from '#domain/index.js';
 
 /** TESLIM-KARTI-OZET + OTONOM-TESLIM shadow rule (alpha.53 A1): one generic envelope, typed withheld/unavailable sections, rule as data. */
@@ -149,6 +149,13 @@ describe('DeliverySummary projector', () => {
     const file = (text: string) => ({ mode: '100644' as const, text, digest: 'd'.repeat(64) });
     const patch = { changes: [{ path: 'src/large.ts', before: file('old\n'.repeat(2001)), after: file('new\n'.repeat(2001)) }] };
     expect(workspacePatchChangeFacts(patch, classifyPatchScope(patch, ['src/**'], 'warn', INSTRUCTION_SURFACE_PATHS))).toMatchObject({ added: 2001, removed: 2001 });
+  });
+  it('a one-line addition in a file past the comparison bound counts as one line and shows its real place', () => {
+    const lines = Array.from({ length: 2489 }, (_, index) => `line ${index + 1}`), text = (rows: string[]) => `${rows.join('\n')}\n`;
+    const file = (value: string) => ({ mode: '100644' as const, text: value, digest: 'd'.repeat(64) }), before = text(lines), after = text([...lines.slice(0, 2000), 'new', ...lines.slice(2000)]);
+    const patch = { changes: [{ path: 'docs/long.md', before: file(before), after: file(after) }] };
+    expect(workspacePatchChangeFacts(patch, classifyPatchScope(patch, ['docs/**'], 'warn', INSTRUCTION_SURFACE_PATHS))).toMatchObject({ added: 1, removed: 0 });
+    expect(unifiedDiff('docs/long.md', before, after).split('\n').slice(2)).toEqual(['@@ -1998,6 +1998,7 @@', ' line 1998', ' line 1999', ' line 2000', '+new', ' line 2001', ' line 2002', ' line 2003']);
   });
   it('ISY-35: a one-sided huge comparison is summarized by its real table size, not diffed row by row', () => {
     const file = (text: string) => ({ mode: '100644' as const, text, digest: 'd'.repeat(64) });
