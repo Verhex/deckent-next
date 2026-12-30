@@ -50,7 +50,7 @@ export type TurnApprovalRequest = Readonly<{ approvalId: string; revision: numbe
 const APPROVAL_NOTIFY_MIN_MS = 10_000;
 /** The most characters of the work a decision's line names. */
 const DECIDED_TEXT = 80;
-type ChatCard = { readonly targets: readonly { id: string; revision: number }[]; ready(): boolean };
+type ChatCard = { readonly unavailable?: number | undefined; readonly targets: readonly { id: string; revision: number }[]; ready(): boolean };
 function approvalNotice(work: WorkSurfaceLabels, count: number, partial: boolean): string {
   return partial ? count ? fillTemplate(work.approvalNotifyPartial ?? work.approvalsTruncated, { count, pages: APPROVAL_SCAN_MAX_PAGES }) : work.approvalCountUnknown ?? work.approvalPollFailed
     : count ? fillTemplate(work.approvalNotify, { count }) : '';
@@ -112,6 +112,10 @@ export function useWorkSurface({ panel, state, ledger, known, labels, push, erro
       const chat = typeof auto === 'object' ? auto : null;
       const pending = chat ? all.filter(item => chat.targets.some(row => item.approvalId === row.id && item.revision === row.revision)) : all;
       if (chat && (!chat.ready() || !pending.length)) { output(t('terminal.step.cardSkipped', {}, work.jobs?.locale)); return; }
+      if (chat) {
+        const count = (chat.unavailable ?? 0) + chat.targets.length - pending.length;
+        if (count) push([systemSummaryEntry(t('terminal.step.cardCount', { count }, work.jobs?.locale))]);
+      }
       // L1: a card opened by itself whose approval was answered, withdrawn or expired meanwhile opens nothing and says nothing.
       if (auto === true && !pending.some(item => item.approvalId === selectedApprovalId)) { quiet = true; return; }
       const clearSession = !chat && ledger.clearSessionStanding && work.sessionStandingClear ? work.jobs!.clearSession : undefined;

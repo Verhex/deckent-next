@@ -220,7 +220,7 @@ it('opens a read-only delivery from chat without asking, restoring or stopping a
     ledger: { scopeId: 's', listRunIds: async () => ['r'], inspectRun: async () => current, listWorkers: async () => ({ schemaVersion: 1, scopeId: 's', sources: [] }) } as unknown as WorklineLedgerPorts,
     async *streamTurn(_messages, _signal, input) {
       expect(input?.cardWindows?.deliveries).toBe(true);
-      yield { kind: 'person-step', callId: 'd', named: true, step: { operation: 'deliveries.open', scopeId: 's', targets: [{ id: 'r', revision: 3 }] } };
+      yield { kind: 'person-step', callId: 'd', named: true, step: { operation: 'deliveries.open', scopeId: 's', targets: [{ id: 'r', revision: 3 }, { id: 'gone', revision: 1 }], unavailable: 1 } };
       yield { kind: 'text', text: 'ANSWER' }; yield { kind: 'done', finish: 'stop' };
     }, decisionArmMs: 0 }, 160, { rows: 48 });
   open.push(view);
@@ -230,6 +230,7 @@ it('opens a read-only delivery from chat without asking, restoring or stopping a
     await settle(80);
   };
   current = aside; await show();
+  expect(view.stdout.text).toContain('Unavailable items: 2');
   expect(ask).not.toHaveBeenCalled(); expect(dismiss).not.toHaveBeenCalled();
   view.stdin.write('\r'); await until(() => !view.stdout.frame.includes('Read-only'), 'closed on Enter');
   view.stdin.write('\r'); await settle(80); expect(ask).not.toHaveBeenCalled(); expect(dismiss).not.toHaveBeenCalled();

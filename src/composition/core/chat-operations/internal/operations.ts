@@ -2,7 +2,7 @@ import { addressRefusal, addressTyped, agentToolResult, atLeast, DECKENT_OPERATI
   type DeckentOperationId, type DeckentOperationInput, type DeckentOperationResult, type DeckentJobRow, type RunView } from '#engine/index.js';
 import { localIntegrityKeyAbsent, openReadOnlyApprovalStore, PROVIDER_CONNECT_LISTED, withMcpPrincipal } from '#adapters/index.js';
 import { PERSON_STEP_MODELS, type PersonStep } from '#domain/index.js';
-import { currencyAmountText, ErrorRegistry, getConfigKnownSecrets, isCodedError, redactForRecord, shortId, terminalSafeText, type ConfigLoadOptions } from '#platform/index.js';
+import { currencyAmountText, ErrorRegistry, getConfigKnownSecrets, isCodedError, redactForRecord, shortId, t, terminalSafeText, type ConfigLoadOptions } from '#platform/index.js';
 import type { CreateChatOperations } from '#composition/core/agent-turn/index.js';
 import { configuredApproval } from '#composition/core/approvals/index.js';
 import { inspectConfiguredInvocableModels, loadPeerInvocationContext } from '#composition/core/model-invocation/index.js';
@@ -17,7 +17,7 @@ export type InstallationCheck = (projectRoot: string, options: ConfigLoadOptions
   readonly rows: readonly Readonly<{ id: string; state: string; text: string; next?: string; run?: { readonly runId: string; readonly scopeId?: string } }>[] }>;
 type Context = Awaited<ReturnType<typeof loadPeerInvocationContext>>;
 type Card = Extract<PersonStep, { operation: 'approvals.open' | 'deliveries.open' }>;
-type Target = Card['targets'][number];
+type Target = Card['targets'][number] & { unavailable?: boolean };
 type Handlers = { readonly [Id in DeckentOperationId]: (input: DeckentOperationInput<Id>) => Promise<DeckentOperationResult<Id>> };
 const refused = (detail: string) => agentToolResult({ status: 'error' as const, text: `[deckent] ${DECKENT_TOOL_NAME}: ${detail}` }, 'ordinary');
 /** The providers the terminal's `/provider` window lists. */
@@ -46,6 +46,7 @@ export const bindChatOperations = (checkInstallation?: InstallationCheck): Creat
 
   const supported = (id: DeckentStepId) => id === 'approvals.open' ? steps?.cardWindows?.approvals === true
     : id === 'deliveries.open' ? steps?.cardWindows?.deliveries === true : true;
+  let cardFailure: string | undefined;
   let pending: { callId: string; operation: Card['operation']; ref: string | undefined; targets: readonly Target[] } | undefined;
 
   async function handlers(context: Context, access: DeckentOperationAccess, offered: readonly DeckentOperationId[], signal: AbortSignal, targets?: Target[]): Promise<Handlers> {
@@ -118,7 +119,7 @@ export const bindChatOperations = (checkInstallation?: InstallationCheck): Creat
         const { ids, partial } = await jobs.runIds('unfinished'), page = ids.slice(0, BOUNDS.deliveryRuns), states = await jobs.deliveries(page);
         if (targets) for (const id of page) {
           const state = states.get(id);
-          if (state?.delivery?.open.length) targets.push({ id, revision: state.revision });
+          if (state?.delivery?.open.length) targets.push({ id, revision: state.revision, unavailable: !state.delivery.available });
         }
         const deliveries = page.flatMap(id => { const known = states.get(id); return known?.delivery?.open.map(row => ({ run: shortId(id), title: known.title, ...row })) ?? []; });
         const hidden = page.filter(id => !states.get(id)?.delivery).length;
@@ -154,19 +155,20 @@ export const bindChatOperations = (checkInstallation?: InstallationCheck): Creat
   }
 
   // Use exactly the list's row filters, keeping full identities out of the model's result.
-  async function cardTargets(context: Context, access: DeckentOperationAccess, operation: Card['operation'], ref: string | undefined, signal: AbortSignal) {
+  async function cardTargets(context: Context, access: DeckentOperationAccess, operation: Card['operation'], ref: string | undefined, signal: AbortSignal, suggested?: string) {
     if (!supported(operation) || !(await access.offeredSteps(reference)).includes(operation)) throw new Unseen('error=step-unavailable');
     const targets: Target[] = [], list = operation === 'approvals.open' ? 'approvals.list' : 'deliveries.list';
     const result = await (await handlers(context, access, [list], signal, targets))[list]({});
-    const exact = targets.filter(target => target.id === ref);
-    if (result.partial && !exact.length) throw new Unseen('error=incomplete-list; ask the person for the full id');
-    const matches = exact.length ? exact : ref === undefined ? targets : targets.filter(target => ref.length >= BOUNDS.minRunPrefix && target.id.startsWith(ref));
+    const named = ref ?? suggested;
+    const exact = targets.filter(target => target.id === named);
+    if (result.partial && (!ref || !exact.length)) throw new Unseen('error=incomplete-list; ask the person for the full id');
+    const matches = exact.length ? exact : named === undefined ? targets : targets.filter(target => named.length >= BOUNDS.minRunPrefix && target.id.startsWith(named));
     if (!matches.length) throw new Unseen('error=card-not-found; ask the person to choose');
-    // A title or tool result cannot select among multiple records on the person's behalf.
-    const typed = ref && steps?.words.split(/\s+/u).some(part => part.replace(/^#/u, '').replace(/[.!]$/u, '') === ref);
-    const choices = typed ? matches : targets;
-    if (choices.length > 50) throw new Unseen('error=too-many-matches; ask the person for a longer id');
-    return choices;
+    const choices = ref ? matches : targets;
+    const ready = choices.filter(row => !row.unavailable).map(({ id, revision }) => ({ id, revision }));
+    if (!ready.length) throw new Unseen('error=card-not-found; no available view');
+    if (ready.length > 50) throw new Unseen('error=too-many-matches; ask the person for a longer id');
+    return { targets: ready, unavailable: choices.filter(row => row.unavailable).map(row => row.id) };
   }
 
   /**
@@ -180,17 +182,25 @@ export const bindChatOperations = (checkInstallation?: InstallationCheck): Creat
     if (call.kind === 'refused') throw new Unseen(call.text);
     if (!steps) throw new Unseen('error=no-window-here; only the interactive deckent terminal can open this for the person; nothing was opened or changed');
     if (!steps.words) throw new Unseen('error=not-asked; the person wrote nothing in this turn, so nothing may be opened; nothing changed');
+    if (pending) throw new Unseen('error=already-requested');
     if (requested.has(id)) throw new Unseen('error=already-requested in this turn; do not ask again, the person decides in the window');
     if (requested.size >= DECKENT_STEP_LIMIT) throw new Unseen(`error=too-many-steps; at most ${DECKENT_STEP_LIMIT} in one turn`);
-    if (pending) throw new Unseen('error=already-requested');
     if (call.operation === 'approvals.open' || call.operation === 'deliveries.open') {
-      const ref = (call.operation === 'approvals.open' ? call.input.approval : call.input.run)?.trim().replace(/^#/u, '');
-      if (!namesStep(id, steps.words, ref) || requested.size) throw new Unseen('error=not-asked; offer to open it, never decide');
-      const targets = await cardTargets(context, access, call.operation, ref, signal);
-      signal.throwIfAborted();
-      if (requested.size) throw new Unseen('error=already-requested');
+      const supplied = (call.operation === 'approvals.open' ? call.input.approval : call.input.run)?.trim().replace(/^#/u, '');
+      // The model's own reference cannot narrow the person's choice.
+      const parts = steps.words.split(/\s+/u).map(part => part.replace(/^#/u, '').replace(/[.!]$/u, ''));
+      const ref = parts.find(part => part === supplied || /^[a-f0-9]{4,}(?:-[a-f0-9]+)*$/iu.test(part));
+      if (!namesStep(id, steps.words, ref, steps.previous) || requested.size) throw new Unseen('error=not-asked; offer to open it, never decide');
       requested.add(id);
-      pending = { operation: call.operation, callId, ref, targets };
+      try {
+        if (ref && supplied && ref !== supplied) throw new Unseen('error=card-not-found; identifier mismatch');
+        const { targets } = await cardTargets(context, access, call.operation, ref, signal, supplied);
+        signal.throwIfAborted();
+        pending = { operation: call.operation, callId, ref, targets };
+      } catch (error) {
+        cardFailure = t('terminal.step.cardUnavailable', {}, language);
+        throw error;
+      }
       return JSON.stringify({ operation: id, state: 'requested', note: 'Say only that you requested the view. Nothing was decided or changed. End this answer now.' });
     }
     let request: PersonStep, named = namesStep(id, steps.words);
@@ -221,20 +231,29 @@ export const bindChatOperations = (checkInstallation?: InstallationCheck): Creat
   }
 
   return {
-    async openCard(signal) {
-      if (!pending || !steps) return;
+    async openCard(signal, complete) {
+      if (cardFailure || !pending || !steps) return cardFailure;
+      if (!complete) return t('terminal.step.cardIncomplete', {}, language);
       const { operation, callId, ref, targets } = pending; pending = undefined;
       try {
         const context = await load(), current = await cardTargets(context, accessOf(context), operation, ref, signal);
-        if (!signal.aborted && current.length === targets.length && current.every((row, i) => row.id === targets[i]?.id && row.revision === targets[i]?.revision))
-          steps.request(callId, true, { operation, scopeId, targets });
-      } catch { /* A failed reread cannot open a card or undo a completed answer. */ }
+        const added = current.targets.some(row => !targets.some(old => old.id === row.id && old.revision === row.revision));
+        // A changed selection needs a picker. A single surviving item may open only if it is still the same record.
+        if ((ref && (added || targets.length !== current.targets.length)) || (added && current.targets.length === 1))
+          return t('terminal.step.cardUnavailable', {}, language);
+        const missing = new Set(current.unavailable);
+        for (const old of targets) if (!current.targets.some(row => row.id === old.id)) missing.add(old.id);
+        if (!signal.aborted) steps.request(callId, true, { operation, scopeId, targets: current.targets, ...(missing.size ? { unavailable: missing.size } : {}) });
+        return added ? t('terminal.step.cardChanged', {}, language) : undefined;
+      } catch { return t('terminal.step.cardUnverified', {}, language); }
     },
     async offered() {
       const { ids, asks } = await load().then(async context => { const access = accessOf(context); return { ids: await allowed(access), asks: steps?.words ? (await access.offeredSteps(reference)).filter(supported) : [] }; }).catch(() => ({ ids: [], asks: [] }));
       return ids.length ? [deckentTurnToolSpec(ids, asks, PROVIDER_CONNECT_LISTED.map(kind => kind.id))] : [];
     },
     async authorize(args) {
+      // Identical reads are deduplicated after authorization and never reach execute a second time.
+      if (pending && isDeckentStep(args?.['operation']) && args?.['mode'] !== 'describe') cardFailure = t('terminal.step.cardMultiple', {}, language);
       try {
         const context = await load(), access = accessOf(context), ids = await allowed(access), asked = args?.['operation'];
         if (steps && isDeckentStep(asked)) return { decision: supported(asked) && (await access.offeredSteps(reference)).includes(asked) ? 'allow' : 'deny', revision: context.document.revision };

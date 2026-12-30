@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { AgentToolSpec, ModelReference } from '#domain/index.js';
+import { ACTIVE_WORK_NOTE_MARK, type AgentTurnMessage, type AgentToolSpec, type ModelReference } from '#domain/index.js';
 import { toInputJsonSchema } from '#platform/index.js';
 import { DECKENT_OPERATIONS, deckentToolSpec, offeredDeckentOperations, type DeckentOperationId, type Need } from './registry.js';
 import RULES from './person-steps.json' with { type: 'json' };
@@ -53,11 +53,20 @@ export function typedWords(messages: readonly { readonly role: string; readonly 
 /** Lower case in both languages: a dotted capital I folds to `i`, so a Turkish and an English spelling meet. */
 const tokens = (text: string) => text.replaceAll('İ', 'i').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
 /** True when the person's own short message names the action itself. Cards require a direct request. Other steps can be suggestions. */
-export function namesStep(id: DeckentStepId, words: string, reference?: string): boolean {
+export function namesStep(id: DeckentStepId, words: string, reference?: string, previous?: string): boolean {
   if (!words || words.length > RULES.directMaxChars || words.includes('\n')) return false;
   if (id === 'approvals.open' || id === 'deliveries.open') {
-    const rule = RULES.cards[id], typed = tokens(words.split(/\s+/u).filter(part => !reference || part.replace(/^#/u, '').replace(/[.!]$/u, '') !== reference).join(' '));
+    const fold = (text: string) => text.replaceAll('İ', 'i').toLowerCase().replaceAll('ı', 'i');
+    const plain = fold(words.trim().replace(/\?$/u, ''));
+    if (id === 'approvals.open' && RULES.polite.some(request => plain === fold(request))) return true;
     if (new RegExp(RULES.order.marks, 'u').test(words) || tokens(words).some(word => RULES.negations.includes(word))) return false;
+    // Only the last question can qualify a short yes. It supplies neither an identifier nor a decision.
+    if (RULES.accept.includes(plain.replace(',', '').replace(/[.!]$/u, '').replace(/\s+/gu, ' '))) {
+      const question = previous?.trim().slice(-RULES.directMaxChars - 1).split(/[.!\n]/u).at(-1)?.trim();
+      return !!question && question.length <= RULES.directMaxChars && RULES.offers[id].some(pattern => new RegExp('^' + fold(pattern) + '\\?$', 'u').test(fold(question)));
+    }
+    const rule = RULES.cards[id], typed = tokens(words.split(/\s+/u).filter(part => !reference || part.replace(/^#/u, '').replace(/[.!]$/u, '') !== reference).join(' '))
+      .map(word => rule.find(item => fold(item) === fold(word)) ?? word);
     const action = RULES.verbs[id].some(verb => typed.includes(verb)) || id === 'deliveries.open' && typed.join(' ').includes('teslim et');
     return (action || typed.some(word => RULES.open.includes(word)) && typed.some(word => rule.includes(word)))
       && typed.every(word => RULES.fillers.includes(word) || RULES.open.includes(word) || rule.includes(word) || RULES.verbs[id].includes(word));
@@ -139,3 +148,13 @@ export const deckentStepsPrompt = (steps: readonly DeckentStepId[], language?: s
   ...(steps.some(id => id.endsWith('.open')) ? [language === 'tr'
     ? '- Sunulan açma adımlarında komut yazdırma. Bilgi sorusuna olguyla yanıt ver, bekleyen varsa açmayı teklif et. Yalnız açık istekle tek pencere iste. “Evet onayla” karar sayılmaz. Sadece açmayı istediğini söyle.'
     : '- For offered card steps never direct the person to type a command. Answer questions with facts and offer to open pending items. Request one window only on explicit request. “Yes, approve it” never counts as a decision. Say only that you requested the view.'] : [])] : [];
+
+/** Only the offered delivery step replaces the command hint in the terminal's latest note. */
+export function deckentStepMessages(messages: readonly AgentTurnMessage[], tools: readonly AgentToolSpec[]): readonly AgentTurnMessage[] {
+  const last = messages.at(-1);
+  if (last?.role !== 'user' || !offeredDeckentOperations(tools).includes('deliveries.open')) return messages;
+  const at = last.content.indexOf(ACTIVE_WORK_NOTE_MARK);
+  if (at < 0) return messages;
+  const note = last.content.slice(at).replace(/^(- delivery .*?) \(\/deliver\)(?=, \d+[smh]$)/gmu, '$1');
+  return [...messages.slice(0, -1), { ...last, content: last.content.slice(0, at) + note }];
+}

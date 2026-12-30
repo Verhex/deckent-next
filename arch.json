@@ -2283,6 +2283,7 @@
     },
     "src/composition/core/chat-operations": {
       "dependencies": [
+        "src/engine/core/delivery-summary",
         "src/adapters/core/provider-connect",
         "src/domain/core/agent-turn",
         "src/adapters/core/approval-store",
@@ -3220,6 +3221,7 @@
     },
     "src/engine/core/chat-operations": {
       "dependencies": [
+        "src/domain/core/agent-turn",
         "src/domain/core/provider-catalog",
         "src/capabilities/core/agent-tool-result",
         "src/domain/core/agent-tool",

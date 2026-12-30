@@ -37,7 +37,7 @@ const personStepSchema = z.discriminatedUnion('operation', [
   z.strictObject({ get operation() { return z.enum(['jobs.cancel', 'jobs.hold', 'jobs.resume']); }, get runId() { return persistedString(z.string().min(1).max(256)).nullable(); } }),
   z.strictObject({ get operation() { return z.literal('mode.change'); } }),
   z.strictObject({ get operation() { return z.enum(['approvals.open', 'deliveries.open']); }, scopeId: identitySchema,
-    get targets() { return z.array(z.strictObject({ id: identitySchema, revision: counterSchema })).min(1).max(50).readonly(); } }),
+    unavailable: counterSchema.optional(), get targets() { return z.array(z.strictObject({ id: identitySchema, revision: counterSchema })).min(1).max(50).readonly(); } }),
 ]);
 export type PersonStep = z.infer<typeof personStepSchema>;
 

@@ -1,4 +1,5 @@
-import { interruptedCalls, interruptedReply } from '#domain/index.js';
+import { z } from 'zod';
+import { chatTurnCommandSchema, interruptedCalls, interruptedReply } from '#domain/index.js';
 import { agentToolArgumentsDigest, uncertainToolRepeat } from '#engine/index.js';
 import { ErrorRegistry } from '#platform/index.js';
 import { describe, expect, it } from 'vitest';
@@ -34,6 +35,18 @@ function toolLines(deltas: readonly TurnDelta[]) {
 }
 
 describe('terminal agent turn stream', () => {
+  it('sends cardWindows only to a known matching service and keeps the prior strict v36 chat working', async () => {
+    const prior = z.strictObject(chatTurnCommandSchema.unwrap().shape).omit({ cardWindows: true });
+    const cardWindows = { version: 1, deliveries: true } as const;
+    for (const supported of [false, undefined, true]) {
+      const p = ports(async command => result({ turnId: command.turnId }));
+      await collect(streamTerminalAgentTurn({ ...input, personSteps: true, cardWindows }, supported === undefined ? p.value : { ...p.value, supportsCardWindows: async () => supported }));
+      expect(p.commands[0]?.personSteps).toBe(true);
+      if (supported) expect(p.commands[0]?.cardWindows).toEqual(cardWindows);
+      else expect(prior.safeParse(p.commands[0]).success).toBe(true);
+    }
+  });
+
   // v30 (owner S5, tema L6): the bound turn hands its steer to the surface, a joined line keeps its steerId, and done carries the steer outcome
   // and each MCP notice with its rendered text and a key of kind, server and code (its free detail is no part of the key).
   it('maps service events to deltas, carries the tool target to its finished line, and ends with one done and the note', async () => {

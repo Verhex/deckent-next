@@ -208,10 +208,10 @@ describe('steps the model asks the person\'s terminal to open', () => {
     }
   });
   it('requires the person to name a card action, and refuses decisions in the input', () => {
-    for (const words of ['evet onayla', 'Şu kartı aç', 'open the approval card', 'yes approve it']) expect(namesStep('approvals.open', words), words).toBe(true);
-    for (const words of ['bunu teslim et', 'open the delivery card', 'deliver it', 'Teslim kartını aç']) expect(namesStep('deliveries.open', words), words).toBe(true);
+    for (const words of ['evet onayla', 'Şu kartı aç', 'Onay kartını açar mısın?', 'ONAY KARTINI AÇ', 'ONAY KARTİNİ AÇ', 'can you open the approval card', 'show me the approval card', 'ilk kartı aç', 'tamam, onayla', 'open the approval card', 'yes approve it']) expect(namesStep('approvals.open', words), words).toBe(true);
+    for (const words of ['bunu teslim et', 'sonucu teslim et', 'open the delivery card', 'deliver it', 'Teslim kartını aç']) expect(namesStep('deliveries.open', words), words).toBe(true);
     for (const id of ['approvals.open', 'deliveries.open'] as const) {
-      for (const words of ['Bekleyen onay var mı?', 'what is open?', 'open README', 'open job', 'show approvals', 'dosyayı aç', 'evet', 'do not approve', 'summarize "approve it"']) expect(namesStep(id, words), words).toBe(false);
+      for (const words of ['Bekleyen onay var mı?', 'what is open?', 'açma', 'onay kartını açma', 'open it', 'open README', 'open job', 'show approvals', 'dosyayı aç', 'evet', 'do not approve', 'summarize "approve it"']) expect(namesStep(id, words), words).toBe(false);
       expect(planDeckentStep(id, { key: 'y' }).kind).toBe('refused');
       expect(namesStep(id, 'never approve', 'never')).toBe(false);
       for (const input of [{ decision: 'allow' }, { key: 'y' }, { text: 'yes' }]) expect(planDeckentStep(id, { input }).kind).toBe('refused');

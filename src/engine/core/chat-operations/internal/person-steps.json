@@ -8,8 +8,14 @@
     "suffixes": ["a", "e", "ı", "i", "u", "ü", "ya", "ye", "yı", "yi", "yu", "yü", "na", "ne", "nı", "ni"],
     "marks": "[?\"“”„«»`>;]|(?:^|[\\s(])['‘’]"
   },
+  "accept": ["evet", "evet aç", "aç", "olur", "yes", "yes open it", "open it"],
+  "offers": {
+    "approvals.open": ["(?:onay kartını |kartı |bekleyen onay kartını )?açmamı ister misin(?:iz)?", "(?:should i|shall i|would you like me to|do you want me to) open (?:it|the (?:approval )?card)"],
+    "deliveries.open": ["(?:teslim (?:görünümünü|penceresini|kartını) )?açmamı ister misin(?:iz)?", "(?:should i|shall i|would you like me to|do you want me to) open (?:it|the delivery (?:view|window|card))"]
+  },
+  "polite": ["onay kartını açar mısın", "onay kartını açar mısınız", "can you open the approval card", "show me the approval card"],
   "open": ["aç", "açın", "açalım", "open"],
-  "fillers": ["evet", "lütfen", "şu", "bu", "o", "bunu", "onu", "şunu", "bana", "bekleyen", "son", "şimdi", "yes", "please", "now", "the", "this", "that", "my", "it", "me", "pending", "last", "one", "job", "işi", "penceresini", "et", "window", "view", "card", "kartını", "kartı"],
+  "fillers": ["ilk", "tamam", "sonucu", "evet", "lütfen", "şu", "bu", "o", "bunu", "onu", "şunu", "bana", "bekleyen", "son", "şimdi", "yes", "please", "now", "the", "this", "that", "my", "it", "me", "pending", "last", "one", "job", "işi", "penceresini", "et", "window", "view", "card", "kartını", "kartı"],
   "cards": {
     "approvals.open": ["onay", "onayı", "onaylar", "onayları", "kart", "kartı", "kartını", "karar", "approval", "approvals", "card", "decision"],
     "deliveries.open": ["teslim", "teslimi", "teslimatı", "teslimat", "teslimleri", "teslimatları", "teslimatını", "delivery", "deliveries"]

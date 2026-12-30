@@ -9,7 +9,7 @@ import { CHAT_LOCAL_OPERATIONS, executionRegistrySchema, NATIVE_CLI_HEADLESS_ADA
   agentToolCardCallSchema, AI_PROPOSAL_REGISTRY, type AgentToolCardCall, type AgentTurnStreamEvent, type ChatTurnCancellationResult, type ChatTurnResult, type JsonObject, type ModelInvocationCommand, type PersonStep } from '#domain/index.js';
 import { SessionStanding, SessionApprovalAnswers, agentCallPermissionMode, agentToolApprovalSummary, agentCompactionInstruction, AGENT_TURN_ANSWER_MAX_BYTES, AgentToolPolicyAuthorization, AgentTurnStoreError, admitFullAccessTurn,
   agentCompactionTranscript, agentToolApprovalFacts, agentToolUndo, agentTurnAdmission, settleAgentToolApproval, configuredInvocationProfiles, boundApprovalPreview, prepareApprovalPreview, createTurnDecisionCapabilities, parseAgentCompactionSummary,
-  renderAgentTurnSystemPrompt, directWorkToolSpecs, SESSION_STATE_TOOL_SPEC, DECKENT_TOOL_NAME, deckentToolSpec, typedWords, AI_PROPOSAL_TOOL_SPECS, agentSessionSnapshot, agentSessionStateText, requestAgentToolApproval, replayMayHaveEffects, runDurableAgentTurn, withAgentTurnSystemPrompt, projectModelIngressField, type AgentRoundOutcome, type AgentTurnPorts, type TurnDecisionCapabilities,
+  renderAgentTurnSystemPrompt, directWorkToolSpecs, SESSION_STATE_TOOL_SPEC, DECKENT_TOOL_NAME, deckentToolSpec, deckentStepMessages, typedWords, AI_PROPOSAL_TOOL_SPECS, agentSessionSnapshot, agentSessionStateText, requestAgentToolApproval, replayMayHaveEffects, runDurableAgentTurn, withAgentTurnSystemPrompt, projectModelIngressField, type AgentRoundOutcome, type AgentTurnPorts, type TurnDecisionCapabilities,
   ModelInvocationPolicyAuthorization, type ModelInvocationDelivery, type RunPlanningResult } from '#engine/index.js';
 import { liveEnvironment, DeckentError, headlessDiagnosticIdentifier, isHeadlessDiagnosticCode, t, messageText, workTurnNote, turnCauseText, getConfigKnownSecrets, ErrorRegistry, LOCALES, prepareProductDirectory, resolveLocale, sha256, SystemTrustedClock, type ConfigLoadOptions, type Locale, type ResolvedConfig } from '#platform/index.js';
 import { agentMcpToolScope, agentGlobalStateRoots, terminalTextChatFamilies, agentTurnWriteFloor, isSelfSourceProject, agentAuthorityPaths, agentProductStateDeny, agentShellSandboxLayout, sealedRootEntryRefused, agentWorkspaceDeny, createWorkspaceReadTools, WORKSPACE_READ_TOOL_SPECS, CHAT_EDIT_TOOL_SPECS, withWorkspaceFileToken, openLocalIntegrityAuthority, openSqliteApprovalStore, openSqliteAgentTurnStore, OPENAI_CHAT_COMPLETIONS_FAMILY, ANTHROPIC_MESSAGES_FAMILY,
@@ -67,8 +67,8 @@ export type PlanServiceRun = (root: string, input: BrainPlanCommand, options: Co
 export type CreateChatOperations = (input: { readonly projectRoot: string; readonly options: ConfigLoadOptions; readonly peer: LocalPeerIdentity; readonly scopeId: string;
   readonly person: Awaited<ReturnType<typeof loadPeerInvocationContext>>['principal']; readonly reference: NonNullable<ChatTurnCommand['reference']>; readonly language: Locale;
   /** v36: only for a client whose terminal opens windows for the person: what the person typed for this turn, and the way a checked step reaches that terminal. */
-  readonly steps?: { readonly cardWindows?: ChatTurnCommand['cardWindows']; readonly words: string; request(callId: string, named: boolean, step: PersonStep): void } }) => Readonly<{
-  openCard?(signal: AbortSignal): Promise<void>; offered(): Promise<readonly AgentToolSpec[]>; authorize(args: Record<string, unknown> | undefined): Promise<{ readonly decision: 'allow' | 'deny'; readonly revision: string }>;
+  readonly steps?: { readonly cardWindows?: ChatTurnCommand['cardWindows']; readonly words: string; readonly previous?: string; request(callId: string, named: boolean, step: PersonStep): void } }) => Readonly<{
+  openCard?(signal: AbortSignal, complete: boolean): Promise<string | undefined>; offered(): Promise<readonly AgentToolSpec[]>; authorize(args: Record<string, unknown> | undefined): Promise<{ readonly decision: 'allow' | 'deny'; readonly revision: string }>;
   execute(args: Record<string, unknown>, signal: AbortSignal, callId: string): Promise<AgentToolOutcome> }>;
 export function createRuntimeChatTurnHost(model: RuntimeModelInvocationHost, signal: AbortSignal, scratch = createScratchActivity(),
   fetchTransport: HttpFetchTransport = SYSTEM_FETCH_TRANSPORT, shellSandboxes: ShellSandboxFactory = shippedShellSandboxes, mcpMaxServers?: number, nativeAgent?: NativeChatRuntime, planWork?: PlanServiceRun, proposalViews?: () => Promise<AgentProposalViews>, planSameTurn?: CreateServiceSameTurnPlanning,
@@ -259,8 +259,9 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
       ...(host.planWork ? { plan: (plan, planSignal, observe, checkPackageCard) => host.planWork!(projectRoot, plan, planOptions, (invocation, invokeSignal) => invokePeerConfiguredFeatureModel(projectRoot, invocation, peer, options, undefined, host.model,
         undefined, invokeSignal ?? planSignal), planSignal, observe, checkPackageCard) } : {}) }) : null;
     // Owner 379: deckent's own state, read by the model itself; decided per operation for the AI actor and the person, in both loops.
+    const previous = command.messages.at(-2);
     const operations = workspace && host.chatOperations ? host.chatOperations({ projectRoot, options, peer, scopeId: command.scopeId, person: native?.witness ?? context.principal, reference, language,
-      ...(command.personSteps ? { steps: { cardWindows: command.cardWindows, words: typedWords(command.messages, SESSION_NOTE_MARK), request: (callId: string, named: boolean, step: PersonStep) => channel.emit({ kind: 'person-step', callId, named, step }) } } : {}) }) : null;
+      ...(command.personSteps ? { steps: { cardWindows: command.cardWindows, ...(previous?.role === 'assistant' && !previous.toolCalls.length ? { previous: previous.content } : {}), words: typedWords(command.messages, SESSION_NOTE_MARK), request: (callId: string, named: boolean, step: PersonStep) => channel.emit({ kind: 'person-step', callId, named, step }) } } : {}) }) : null;
     // NATIVE-BAGLAM: `session_state` is offered only where policy allows it now (decided like every call; never a default grant).
     const toolAuthority = new AgentToolPolicyAuthorization(context.policy), candidates: readonly AgentToolSpec[] = workspace ? [...workspace.specs, ...CHAT_EDIT_TOOL_SPECS, RUN_SHELL_TOOL_SPEC, ...SCRATCH_TOOL_SPECS,
       ...(fetcher ? [FETCH_URL_TOOL_SPEC] : []), ...mcpTools.specs, PROPOSE_MCP_SERVER_TOOL_SPEC, ...(await agentProposals?.offered() ?? []), ...(await operations?.offered() ?? []), ...(await toolAuthority.decide(SESSION_STATE_TOOL_SPEC, command.scopeId, context.principal) === 'allow' ? [SESSION_STATE_TOOL_SPEC] : [])] : [];
@@ -680,7 +681,7 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
     };
     const result = await runDurableAgentTurn({ claim: { scopeId: command.scopeId, turnId: command.turnId, principalKey, requestDigest, claimedAtMs: clock.sample().wallMs },
       drained: () => channel.drained(),
-      messages: command.messages, tools, ...(native ? { nativeSession: { schemaVersion: 1 as const, turnId: command.turnId, generation: 1, tools, approvalTtlMs: context.config.approvals.requestTtlMs } } : {}), signal, language, emit: event => { if (event.kind !== 'done') channel.emit(event); },
+      messages: deckentStepMessages(command.messages, tools), tools, ...(native ? { nativeSession: { schemaVersion: 1 as const, turnId: command.turnId, generation: 1, tools, approvalTtlMs: context.config.approvals.requestTtlMs } } : {}), signal, language, emit: event => { if (event.kind !== 'done') channel.emit(event); },
       admission: agentTurnAdmission(chat.maxCompletionTokens, context.config.service.inputMaxBytes, chat.compactionThresholdTokens), fullAccess,
       approverNoteMaxChars: context.config.approvals.approverNoteMaxChars }, store, ports);
     steer.closed = true; // a replayed turn never ran the loop: its stored ids answer, nothing is accepted now
@@ -691,12 +692,10 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
     const mayHaveRun = !!work || (result.replayed && replayMayHaveEffects(result));
     const unplanned = !mayHaveRun && result.finish === 'error' ? agentProposals?.unsettledPlanIntent?.() : null;
     if (unplanned) host.onPlanningRefused?.({ turnId: command.turnId, invocationId: sameTurn?.invocationId ?? null, reason: sameTurn?.planning.refusal ?? null });
-    // A7 walk: the terminal's session note at the end of the person's latest message (ACTIVE_WORK_NOTE_MARK, terminal-work) is model-facing;
-    // the /do line names only what the person typed.
-    const last = [...command.messages].reverse().find(message => message.role === 'user')?.content, noteAt = typeof last === 'string' ? last.indexOf(SESSION_NOTE_MARK) : -1;
-    const asked = typeof last === 'string' && noteAt >= 0 ? last.slice(0, noteAt) : last;
-    // B7 F2: the /do line carries the person's own words, never the model's rewrite of them in propose_work (the plan's request only when no message text).
-    const own = typeof asked === 'string' && asked.trim() ? asked : null;
+    // B7 F2: the /do line names only what the person typed, without the terminal's session note.
+    const last = command.messages.at(-1)!.content, noteAt = last.indexOf(SESSION_NOTE_MARK);
+    const asked = noteAt >= 0 ? last.slice(0, noteAt) : last;
+    const own = asked.trim() ? asked : null;
     // B9 (real Codex asked "Do you want me to propose …?" and stopped): a routed turn that offered the work tool and ended with no tool call at all
     // ends with the same /do step in the person's words; the turn's own tool-call count is the signal, never a reading of the text.
     const unproposed = routed && result.finish === 'stop' && result.toolCalls === 0 && tools.some(tool => tool.name === AI_PROPOSAL_REGISTRY.tools.work);
@@ -727,8 +726,8 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
       answer: answerBytes <= AGENT_TURN_ANSWER_MAX_BYTES ? answer : null, answerBytes, replayed: result.replayed, recorded: result.recorded, notices, steer: result.steer }),
     delivery.maxResultBytes);
     if (await flushRefusals?.() === 'refusal-audit-loss') return withRefusalAuditLoss(fitted, closing, policyRecorded === false, language, delivery.maxResultBytes);
-    if (result.finish === 'stop' && !result.replayed && !signal.aborted && policyRecorded !== false && answer?.trim()) await operations?.openCard?.(signal);
-    return fitted;
+    const cardNote = !result.replayed && !signal.aborted && policyRecorded !== false && await operations?.openCard?.(signal, result.finish === 'stop' && !!answer?.trim());
+    return cardNote ? fitChatTurnResult({ ...fitted, note: [fitted.note, cardNote].filter(Boolean).join('\n') }, delivery.maxResultBytes) : fitted;
   } finally {
     /* S5 D1: the turn's `policy-turn` record, however the turn ends. */ await flushPolicy?.(); await flushRefusals?.(); connection.stop();
     if (registered) host.running.delete(key);

@@ -19,7 +19,7 @@ describe('active work note', () => {
         { run: run({ kind: 'parked', reason: 'needs-input', since: 0, deadline: 1 } as RunView['state'], 'ask me', 'run-2'), sinceMs: 0 },
         { run: run({ kind: 'terminal', outcome: 'completed', reason: 'completed' } as RunView['state'], 'done', 'run-3'), sinceMs: 0 }] });
     expect(note.startsWith(ACTIVE_WORK_NOTE_MARK)).toBe(true);
-    expect(activeWorkModelNote({ active: null, runs: [], deliveries: [{ key: 'd', title: 'patch ready', sinceMs: 1 }], deliveryWindow: true, nowMs: 2 })).not.toContain('/deliver');
+    expect(activeWorkModelNote({ active: null, runs: [], deliveries: [{ key: 'd', title: 'patch ready', sinceMs: 1 }], nowMs: 2 })).toContain('/deliver');
     expect(note.split('\n').slice(3)).toEqual(['- /do "sipariş akışını düzelt": planning, 60s', '- delivery "patch ready": waiting for the person\'s delivery decision (/deliver), 100s',
       '- delivery "original": the original delivery needs verification (/deliver), 100s',
       '- Run run-1 "ERP export": running, 3m', '- Run run-2 "ask me": needs the person, 3m', '- Run run-3 "done": finished (completed), 3m']);

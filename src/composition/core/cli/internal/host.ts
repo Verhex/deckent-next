@@ -218,7 +218,7 @@ export function createCliHost(base: CliHostBase, serviceEntry?: string): Paramet
     secretGrantCard: { offer: terminalSecretGrantOffer, target: inspectSecretProjectTarget, grant: (root, scopeId, name, opts, target) => changeProjectSecretGrant(root, scopeId, name, 'grant', 'card', opts, undefined, target).then(() => {}),
       check: (root, scopeId, name, opts) => typed(assertConfiguredProjectCredential(root, scopeId, name, opts)) },
     streamTerminalChat: (projectRoot, input, options, signal) => streamTerminalAgentTurn({ projectRoot, ...input, options, ...(signal ? { signal } : {}) },
-      { chatTurn: runRuntimeChatTurn, cancelChatTurn: cancelRuntimeChatTurn, preflight: assertTerminalChatReady, toolClass: builtinAgentToolClass,
+      { chatTurn: runRuntimeChatTurn, supportsCardWindows: async (root, options) => await inspectRuntimeServiceBuild(root, options) === 'same', cancelChatTurn: cancelRuntimeChatTurn, preflight: assertTerminalChatReady, toolClass: builtinAgentToolClass,
         // v30: Ctrl+Enter's line for the running turn (owner S5) and the typed MCP notices in this terminal's language (tema L6).
         steerChatTurn: steerRuntimeChatTurn, describeNotice: notice => renderMcpStartNotice(notice, locale),
         // PRE-8 v2: the provider credential decision before the turn binds (no value read); SECRET_GRANT_REQUIRED opens the first-use card.

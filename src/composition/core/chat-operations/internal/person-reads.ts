@@ -1,4 +1,4 @@
-import { workerKind, type DeckentJobRow, type DeckentOperationAccess, type RunView } from '#engine/index.js';
+import { awaitingDeliveryTask, workerKind, type DeckentJobRow, type DeckentOperationAccess, type RunView } from '#engine/index.js';
 import { localPrincipalPeer, withLocalPrincipalChannel } from '#adapters/index.js';
 import { ErrorRegistry, shortId, type ConfigLoadOptions } from '#platform/index.js';
 import { inspectSurfaceAccess, inspectSurfaceRunIds } from '#composition/core/monitor/index.js';
@@ -9,7 +9,7 @@ export const asPerson = <T>(work: () => Promise<T>) => withLocalPrincipalChannel
 /** The short name of a job: what was asked, never what a worker answered. */
 export const jobTitle = (run: RunView) => { const brief = run.tasks.map(task => task.taskBrief).find(value => value?.title ?? value?.task); return brief?.title ?? brief?.task ?? run.tasks[0]?.id ?? ''; };
 /** One job's delivery: its open rows, or the state of a delivery that is done. */
-export type JobDelivery = Readonly<{ status: RunView['deliveryStatus']; open: readonly Omit<DeckentJobRow<'deliveries.list'>, 'run' | 'title'>[]; delivered: string | undefined }>;
+export type JobDelivery = Readonly<{ status: RunView['deliveryStatus']; available: boolean; open: readonly Omit<DeckentJobRow<'deliveries.list'>, 'run' | 'title'>[]; delivered: string | undefined }>;
 
 /**
  * The reads a first-run AI actor cannot make itself (they ask `attempt/read-output`), made as the person. This file is their only door: the raw views
@@ -39,7 +39,7 @@ export function personJobReads(input: Readonly<{ projectRoot: string; scopeId: s
           && queue.every(ticket => told(ticket.identity.attemptId)) && !(run.targetQueue?.truncated && !tickets.length);
         const waits = briefs.find(brief => !brief.setAside && (brief.deliveryOutlook === 'awaiting-delivery' || brief.deliveryOutlook === 'patch-not-prepared'))?.deliveryOutlook;
         const open = tickets.length ? tickets.map(({ state, responsibility }) => ({ state, by: responsibility })) : waits ? [{ state: waits, by: 'human' }] : [];
-        return [run.runId, { revision: run.revision, title: say(jobTitle(run), 200), delivery: !checked ? null : { status: run.deliveryStatus, open, delivered: briefs.map(brief => brief.runDelivery?.state).find(Boolean) } }] as const;
+        return [run.runId, { revision: run.revision, title: say(jobTitle(run), 200), delivery: !checked ? null : { status: run.deliveryStatus, available: run.tasks.some(task => awaitingDeliveryTask(run, task)), open, delivered: briefs.map(brief => brief.runDelivery?.state).find(Boolean) } }] as const;
       }));
     },
     /** The workers of visible jobs: those confirmed running, and how many could not be confirmed or are closed to the AI actor by an output rule. */

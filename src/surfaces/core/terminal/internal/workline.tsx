@@ -516,11 +516,11 @@ export function WorklineApp(props: WorklineProps) {
     job: async (action, runId, at) => { if (action === 'cancel') await work.run('cancel', '', at, undefined, runId ?? undefined); else await work.run('runs', action, at, undefined, runId ?? undefined); },
     card: async (step, at) => {
       const ready = () => !at.signal.aborted && sessionId() === session && freeForCard.current();
-      const skipped = () => { if (!at.signal.aborted) push([systemSummaryEntry(t('terminal.step.cardSkipped', {}, stepLocale))]); };
+      const skipped = (message = t('terminal.step.cardSkipped', {}, stepLocale)) => { if (!at.signal.aborted) push([systemSummaryEntry(message)]); };
       if (!ledger || ledger.scopeId !== step.scopeId || !ready()) return skipped();
       if (step.operation === 'approvals.open') {
         if (!cardWindows?.approvals) return skipped();
-        await work.openApproval(step.targets.length === 1 ? step.targets[0]!.id : undefined, at, { targets: step.targets, ready });
+        await work.openApproval(step.targets.length === 1 ? step.targets[0]!.id : undefined, at, { targets: step.targets, unavailable: step.unavailable, ready });
         return;
       }
       if (!cardWindows?.deliveries || !labels.delivery) return skipped();
@@ -529,20 +529,23 @@ export function WorklineApp(props: WorklineProps) {
         const views = ledger.readDeliveryRuns ? await ledger.readDeliveryRuns(ids) : await loadDeliveryRunViews(ledger, ids);
         const runs = views.filter(run =>
           run.scopeId === step.scopeId && step.targets.some(row => row.id === run.runId && row.revision === run.revision));
-        const rows = awaitingDeliveryTargets(runs, labels.delivery!.fallbackTitle);
-        return ids.every(id => rows.some(row => row.runId === id)) ? rows : [];
+        return awaitingDeliveryTargets(runs, labels.delivery!.fallbackTitle);
       };
-      const rows = await read();
-      if (!ready() || !rows.length) return skipped();
+      const rows = await read().catch(() => null);
+      if (!ready() || !rows) return skipped(rows ? undefined : t('terminal.step.cardUnverified', {}, stepLocale));
+      const unavailable = (step.unavailable ?? 0) + step.targets.filter(target => !rows.some(row => row.runId === target.id)).length;
+      if (unavailable) push([systemSummaryEntry(t('terminal.step.cardCount', { count: unavailable }, stepLocale))]);
+      if (!rows.length) return;
       const picked = await pickDelivery(at, rows, []);
-      if (!picked || !ready()) return;
+      if (!picked) return;
+      if (!ready()) return skipped();
       // The normal window may record a question or restore a result even before preview. Only a fresh y crosses that boundary.
       const proceed = await panel.pick(at, { kind: 'window', confirm: true, title: t('terminal.step.deliveryView', {}, stepLocale),
         body: [shortId(picked.runId) + ' · ' + picked.taskId, picked.setAside === undefined ? picked.title : fillTemplate(labels.delivery.dismissedTitle, { title: picked.title }),
           t('terminal.step.deliveryContinue', {}, stepLocale)],
         hints: t('terminal.step.keys', {}, stepLocale) }, ['allow', 'deny']);
       if (proceed !== 'allow' || at.signal.aborted) return;
-      const target = (await read()).find(row => row.key === picked.key && row.attemptId === picked.attemptId && row.setAside === picked.setAside);
+      const target = (await read().catch(() => null))?.find(row => row.key === picked.key && row.attemptId === picked.attemptId && row.setAside === picked.setAside);
       if (!ready() || !target) return skipped();
       deliveries.open(target, 'foreground');
     },
@@ -589,7 +592,7 @@ export function WorklineApp(props: WorklineProps) {
     // Agent history stays whole for runtime compaction (Astra 2091 R1; the registry token threshold bounds growth); only plain turns use the window.
     const system: AgentChatMessage = { role: 'system', content: systemPrompt + await instructions.prepare(signal) },
       asked = [...(continuation ? history.current.slice(0, -1) : history.current), ...(attachments ? [{ role: 'user' as const, content: attachments, attachment: true as const }] : []),
-        { role: 'user' as const, content: text + activeWorkModelNote({ ...workNote.current, deliveryWindow: !!cardWindows?.deliveries, nowMs: Date.now(), facts: [...takeFacts(conversation), ...(follow?.facts ?? [])] }) }];
+        { role: 'user' as const, content: text + activeWorkModelNote({ ...workNote.current, nowMs: Date.now(), facts: [...takeFacts(conversation), ...(follow?.facts ?? [])] }) }];
     const messages = props.streamTurn ? agentHistory(system, asked) : boundAgentHistory(system, asked, historyMessages);
     try {
       // Cancelled while the files were being attached: nothing is sent.
@@ -671,6 +674,7 @@ export function WorklineApp(props: WorklineProps) {
         if (answered && follow?.using && !requested.length && !signal.aborted) await offerDefault.current(follow.using, execution, conversation);
         const withCard = requested.some(item => 'targets' in item.step);
         const mayOpen = withCard ? finish === 'stop' && !!answer.trim() && !resume && !signal.aborted && requested.length === 1 : answered;
+        if (withCard && !mayOpen && !signal.aborted) push([systemSummaryEntry(requested.length > 1 ? t('terminal.step.cardMultiple', {}, stepLocale) : t('terminal.step.cardIncomplete', {}, stepLocale))]);
         const nextTurn = mayOpen && requested.length ? await openSteps.current(requested, execution, conversation) : null;
         // One turn for everything this message connected. A new MCP server's trust question belongs to that turn's own start, so it starts now
         // instead of waiting for a message; its fact claims nothing about the question.

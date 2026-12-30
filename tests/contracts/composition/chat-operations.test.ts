@@ -14,17 +14,21 @@ import { proposalFixture } from '../support/run-proposal.js';
 import { advanceJob, recordJob, recordSpending, recordTicket, recordWorkerCard } from '../support/chat-work-records.js';
 import { doctorVerdict } from '#surfaces/index.js';
 
-// The one replaced boundary: what the container runtime says of a recorded worker (no Docker in this test).
+// Replaced boundaries: the delivery brief in a mixed list and what the container runtime says of a recorded worker (no Docker in this test).
 // `between` runs after a Run was read and before its results are: the moment another process may move the job on.
-const worker = vi.hoisted(() => ({ state: 'running', between: null as null | (() => Promise<void>) }));
+const worker = vi.hoisted(() => ({ state: 'running', mixed: false, between: null as null | (() => Promise<void>) }));
 vi.mock('#adapters/index.js', async original => {
   const real = await original<typeof import('#adapters/index.js')>();
   return { ...real, inspectRecordedTaskActivity: async () => ({ state: worker.state, handle: null }),
-    readMonitorRunResults: async (...args: Parameters<typeof real.readMonitorRunResults>) => { const step = worker.between; worker.between = null; await step?.(); return real.readMonitorRunResults(...args); } };
+    readMonitorRunResults: async (...args: Parameters<typeof real.readMonitorRunResults>) => { const step = worker.between; worker.between = null; await step?.(); const rows = await real.readMonitorRunResults(...args);
+      if (!worker.mixed || args[2].runId === READY) return rows;
+      return new Map([...rows].map(([key, brief]) => [key, args[2].runId === LIVE ? { ...brief, deliveryOutlook: 'patch-not-prepared' as const }
+        : { ...brief, runDelivery: { state: 'delivering' as const, commit: null } }]));
+    } };
 });
 
 // Owner 379: the model answers "which jobs wait?" from deckent's real state through one read tool, inside BOTH the AI actor's and the person's authority.
-afterEach(async () => { worker.state = 'running'; worker.between = null; await closeModeRuntimes(); vi.restoreAllMocks(); });
+afterEach(async () => { worker.state = 'running'; worker.mixed = false; worker.between = null; await closeModeRuntimes(); vi.restoreAllMocks(); });
 const AI = mcpPrincipalRef(me[0]!), SECRET = 'ghp_0123456789abcdefghijklmnopqrstuvwxyzAB';
 const grant = (id: string, kind: string, actions: string[], principals: readonly object[], effect = 'allow') => ({ id, effect, actions, scopes: ['scope'], principals, resource: { kind, ids: 'all' } });
 const OBSERVE = [['run', 'inspect'], ['attempt', 'read-output'], ['approval', 'inspect'], ['provider-spend-account', 'inspect'], ['model-invocation', 'inspect'], ['scope', 'inspect']] as const;
@@ -226,6 +230,54 @@ describe.skipIf(process.platform !== 'linux')('steps the model asks the person\'
   const step = (f: Fixture, content: string, operation: string, input: object = {}, also?: readonly Record<string, unknown>[]) => f.call('deckent', { operation, input }, 'deny', { personSteps: true, content, ...(also ? { also } : {}) });
   const texts = (answer: Awaited<ReturnType<typeof step>>) => answer.events.flatMap(event => event.kind === 'message' && event.message.role === 'tool' ? [event.message.content] : []);
 
+  const windows = { personSteps: true, cardWindows: { version: 1, approvals: true, deliveries: true }, language: 'en' } as const;
+  it('keeps prepared jobs in a mixed delivery list and never substitutes for a named unavailable job', async () => {
+    const f = await dayOne();
+    await recordJob(f, READY, 'prepared', 'ready'); await recordJob(f, LIVE, 'unprepared', 'ready'); await recordJob(f, RUN, 'in progress', 'ready'); worker.mixed = true;
+    expect((await ask(f, 'deliveries.list')).text).toContain('patch-not-prepared');
+    const open = (content: string, input = {}) => f.call('deckent', { operation: 'deliveries.open', input }, 'deny', { ...windows, content });
+    expect.soft(steps((await open('bunu teslim et')).events)).toMatchObject([{ step: { targets: [{ id: READY }], unavailable: 2 } }]);
+    const named = await open('open delivery ' + LIVE, { run: LIVE });
+    expect.soft(steps(named.events)).toEqual([]);
+    expect(named.result).toMatchObject({ note: expect.stringContaining('unavailable') });
+    // Two jobs become unavailable while the answer is being written.
+    worker.mixed = false;
+    const changed = await f.call('deckent', {}, 'deny', { ...windows, content: 'bunu teslim et', rounds: [{ calls: [['deckent', { operation: 'deliveries.open' }]] },
+      { before: async () => { worker.mixed = true; }, calls: [['deckent', { operation: 'models.list' }]] }] });
+    expect(steps(changed.events)).toMatchObject([{ step: { targets: [{ id: READY }], unavailable: 2 } }]);
+  }, 60_000);
+
+  it('accepts a short yes only after an immediate offer to open a view', async () => {
+    const f = await dayOne(); await recordJob(f, READY, 'offer', 'ready'); await recordWorkerCard(f, READY);
+    const respond = async (content: string, offer: string, operation = 'approvals.open') => steps((await f.call('deckent', { operation }, 'deny',
+      { ...windows, content, history: [{ role: 'assistant', content: offer, toolCalls: [] }] })).events);
+    expect(await respond('yes', 'Should I approve it?')).toEqual([]);
+    expect(await respond('açma', 'Onay kartını açmamı ister misiniz?')).toEqual([]);
+    expect(await respond('yes', 'Should I open the delivery view?')).toEqual([]);
+    for (const reply of ['evet', 'evet aç', 'aç', 'olur']) expect(await respond(reply, 'Bir kart bekliyor. Açmamı ister misiniz?'), reply).toHaveLength(1);
+    for (const reply of ['yes', 'yes, open it', 'open it']) expect(await respond(reply, 'Would you like me to open the delivery view?', 'deliveries.open'), reply).toHaveLength(1);
+  }, 60_000);
+
+  it('refreshes an unnamed choice and explains duplicate requests', async () => {
+    const f = await dayOne(); await recordJob(f, READY, 'first', 'ready'); await recordWorkerCard(f, READY);
+    const options = { ...windows, content: 'open the approval card' }, call = { operation: 'approvals.open' };
+    const fresh = await f.call('deckent', {}, 'deny', { ...options, rounds: [{ calls: [['deckent', call]] },
+      { before: () => recordWorkerCard(f, LIVE), calls: [['deckent', { operation: 'models.list' }]] }] });
+    expect.soft(steps(fresh.events)).toMatchObject([{ step: { targets: [expect.anything(), expect.anything()] } }]);
+    const twice = await f.call('deckent', call, 'deny', { ...options, also: [call] });
+    expect.soft(steps(twice.events)).toEqual([]);
+    expect(twice.result).toMatchObject({ note: expect.stringContaining('multiple requests') });
+  }, 60_000);
+
+  it('keeps the delivery hint in the note unless the service offers the step', async () => {
+    const f = await dayOne(), content = 'look (/deliver)' + NOTE + 'delivery "A": waiting for the person\'s delivery decision (/deliver), 1s';
+    const sent = async () => { await f.call('deckent', { operation: 'models.list' }, 'deny', { ...windows, content });
+      return f.sent.at(-1)?.messages.find(message => message.role === 'user')?.content; };
+    expect.soft(await sent()).toBe(content.replace(' (/deliver),', ','));
+    await f.writeAuthority([...DAY_ONE, rule('no-view', 'agent-tool', ['deckent.deliveries.open'], 'deny')], null, 'no-view');
+    expect(await sent()).toBe(content);
+  }, 60_000);
+
   it('only a capable client gets card requests, bound to visible waiting records, without deciding', async () => {
     const f = await dayOne(); await recordJob(f, READY, 'open the approval card', 'ready'); await recordWorkerCard(f, READY);
     const before = durable(f), cardWindows = { version: 1, approvals: true, deliveries: true } as const;
@@ -249,7 +301,7 @@ describe.skipIf(process.platform !== 'linux')('steps the model asks the person\'
     const late = await f.call('deckent', {}, 'deny', { personSteps: true, cardWindows, content: 'evet onayla',
       rounds: [{ calls: [['deckent', { operation: 'approvals.open' }]] },
         { before: () => f.writeAuthority([...DAY_ONE, rule('no-card', 'agent-tool', ['deckent.approvals.open'], 'deny')], null, 'late'), calls: [['deckent', { operation: 'models.list' }]] }] });
-    expect(late.text).toContain('requested'); expect(steps(late.events)).toEqual([]);
+    expect(late.text).toContain('requested'); expect(steps(late.events)).toEqual([]); expect(late.result).toMatchObject({ note: expect.stringContaining('could not be verified') });
     await f.writeAuthority([...DAY_ONE, aiRule('closed', 'attempt', 'read-output', [READY + '-t'])], null, 'r2');
     expect(await open('deliver it', 'deliveries.open', { run: READY })).toEqual([]);
     expect(await open('open the approval card', 'approvals.open')).toEqual([]);

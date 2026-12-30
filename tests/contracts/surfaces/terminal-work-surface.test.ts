@@ -192,6 +192,7 @@ describe('work surface: approvals', () => {
       }
       if (scenario === 'stop') { await view.card('summary second', 'right card'); await view.type('\r\r'); await settle(); }
       else expect(view.stdout.text, scenario).not.toContain('summary second');
+      if (scenario === 'repeat' || scenario === 'length') expect.soft(view.stdout.text, scenario).toContain(scenario === 'repeat' ? 'multiple requests' : 'answer was incomplete');
       expect(view.stdout.text).not.toContain('summary first'); expect(fake.decisions.some(item => item.decision === 'allow')).toBe(false);
       view.instance.unmount();
     }
