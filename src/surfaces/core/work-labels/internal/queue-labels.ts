@@ -1,11 +1,16 @@
-import { t, type Locale } from '#platform/index.js';
+import { messageText, t, type Locale } from '#platform/index.js';
 import type { DeliveryWindowLabels } from '#surfaces/core/terminal-delivery/index.js';
-import { queueTicketDelivered, renderQueueConsent, renderQueueStatus, renderWindowExecution } from '#surfaces/core/effect-confirmation/index.js';
+import { queueOutcomeWord, queueNextWord, queueReasonText, queueTicketDelivered, renderQueueConsent, renderQueueStatus, renderWindowExecution } from '#surfaces/core/effect-confirmation/index.js';
 import { consentSummaryLines, renderDeliverySummary, ticketSummaryBlock } from '#surfaces/core/delivery-summary/index.js';
 export function queueWindowLabels(locale: Locale): NonNullable<DeliveryWindowLabels['queue']> {
   return { reprepare: t('queue.window.reprepare', {}, locale), reprepareAsk: t('queue.window.reprepareAsk', {}, locale), hints: t('queue.window.refresh', {}, locale), refreshOnly: t('queue.window.refreshOnly', {}, locale), reask: t('queue.window.reask', {}, locale),
     waiting: t('queue.window.waiting', {}, locale), running: t('queue.window.running', {}, locale), missing: t('queue.window.missing', {}, locale),
     card: view => renderQueueConsent(view, locale),
+    notice: (view, title) => {
+      if (queueTicketDelivered(view)) return t('terminal.permit.partDelivered', { title }, locale);
+      const state = queueOutcomeWord(view, locale) || messageText(`queue.state.${view.state}`, locale);
+      return [title, state, queueReasonText(view, locale), view.nextAction === 'wait-service' ? '' : queueNextWord(view, locale)].filter(Boolean).join(' · ');
+    },
     status: view => renderQueueStatus(view, locale), delivered: queueTicketDelivered, result: (execution, job) => renderWindowExecution(execution, job, locale) };
 }
 /** TESLIM-KARTI-OZET words of the delivery window: `brief` leaves out the title, operation and files the window shows in its own rows;

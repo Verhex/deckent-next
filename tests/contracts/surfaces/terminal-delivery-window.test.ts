@@ -1132,23 +1132,23 @@ it('routes a registered target into the queue and asks each exact batch card wit
   await press(h, 'y'); await until(() => frame(h).includes('Queued'), 'durable queue state');
   expect(h.calls).toContain('enqueue'); expect(h.calls).not.toContain('prepare'); expect(h.calls).not.toContain('publish');
   // B22-8 (e): a ticket that does not await confirmation offers no y.
-  expect(squeeze(frame(h))).toContain(squeeze(WORDS.queue!.refreshOnly)); expect(squeeze(frame(h))).not.toContain(squeeze(WORDS.queue!.hints));
+  expect(frame(h)).not.toContain(windowTitle); expect(squeeze(frame(h))).not.toContain(squeeze(WORDS.queue!.refreshOnly)); expect(squeeze(frame(h))).not.toContain(squeeze(WORDS.queue!.hints));
   // M1 round 6: a reopened ticket reads afresh; an older read (A) that fails after the reopen's read (B) never replaces B's view.
   let releaseA = () => {}, inspects = 0, aFailed = false; const heldA = new Promise<void>(resolve => { releaseA = resolve; });
   h.port.queue.inspect = async () => { if (++inspects === 1) { await heldA; aFailed = true; throw Object.assign(new Error('STALE-READ'), { code: 'QUEUE_UNAVAILABLE' }); } return view(); };
-  await type(h, ESC, () => !frame(h).includes(windowTitle), 'ticket window closed');
+  state = 'awaiting-confirmation';
   await type(h, '/deliver\r', () => inspects === 1 && frame(h).includes(windowTitle), 'read A pending');
   await type(h, ESC, () => !frame(h).includes(windowTitle), 'closed while A loads');
-  await type(h, '/deliver\r', () => inspects === 2 && frame(h).includes(windowTitle) && frame(h).includes('Queued'), 'B shown');
+  await type(h, '/deliver\r', () => inspects === 2 && frame(h).includes(windowTitle) && frame(h).includes('Awaiting human confirmation'), 'B shown');
   releaseA(); await until(() => aFailed, 'A failed late');
-  expect(frame(h)).not.toContain('STALE-READ'); expect(frame(h)).toContain('Queued'); h.port.queue.inspect = async () => view();
+  expect(frame(h)).not.toContain('STALE-READ'); expect(frame(h)).toContain('Awaiting human confirmation'); h.port.queue.inspect = async () => view();
   // M1 round 7: a ticket the service no longer returns says so and stays closable; a reopen reads it afresh. DW round 6: Esc writes its last read state (expired) and next action.
   state = 'expired'; await type(h, 'r', () => frame(h).includes('Expired'), 'an expired ticket read'); h.port.queue.inspect = async () => null;
   await type(h, 'r', () => squeeze(frame(h)).includes(squeeze('can no longer be read in this scope')), 'missing ticket said'); const beforeMissing = transcript(h).length;
   await type(h, ESC, () => !frame(h).includes(windowTitle) && transcript(h).slice(beforeMissing).includes('the queue ticket as deckent last read it'), 'missing ticket window closes');
-  for (const shown of ['Expired', 'Next: Re-prepare on current base']) expect(squeeze(frame(h))).toContain(squeeze(shown)); expect(transcript(h).slice(beforeMissing)).not.toContain('left waiting'); h.port.queue.inspect = async () => view(); state = 'queued';
-  await type(h, '/deliver\r', () => frame(h).includes(windowTitle) && frame(h).includes('Queued'), 'ticket read afresh');
-  const offersYes = () => squeeze(frame(h)).includes(squeeze(WORDS.queue!.hints)); state = 'awaiting-confirmation'; await type(h, 'r', offersYes, 'ticket awaits confirmation'); await press(h, 'y');
+  for (const shown of ['Expired', 'Next: Re-prepare on current base']) expect(squeeze(frame(h))).toContain(squeeze(shown)); expect(transcript(h).slice(beforeMissing)).not.toContain('left waiting'); h.port.queue.inspect = async () => view(); state = 'awaiting-confirmation';
+  await type(h, '/deliver\r', () => frame(h).includes(windowTitle) && frame(h).includes('Awaiting human confirmation'), 'ticket read afresh');
+  const offersYes = () => squeeze(frame(h)).includes(squeeze(WORDS.queue!.hints)); await until(offersYes, 'ticket awaits confirmation'); await press(h, 'y');
   // The refused confirmation names the next step; the ticket survives, r reads it again and a fresh y asks the cards.
   await until(() => frame(h).includes(WORDS.next['DELIVERY_INTERACTIVE_REQUIRED']!.slice(0, 40)) && phase === 0, 'refused confirmation, ticket kept');
   expect(squeeze(frame(h))).toContain(squeeze('From the earlier preview of Attempt a#1 (not read again): 1 file changed')); expect(squeeze(frame(h))).not.toContain(squeeze(WORDS.where)); // DW round 8
@@ -1157,18 +1157,11 @@ it('routes a registered target into the queue and asks each exact batch card wit
   await press(h, 'yy'); await press(h, '\u0019'); expect(phase).toBe(0);
   await press(h, 'y'); expect(phase).toBe(0); await press(h, '\r'); expect(phase).toBe(0);
   await press(h, 'y'); await until(() => frame(h).includes('Adopt the verified prefix'), 'separate adoption card'); expect(phase).toBe(1);
-  // M1 round 8: refocusing the window while the confirmed ticket is read again keeps that read; its result shows.
-  let releaseRead = () => {}, readHeld = false; const heldRead = new Promise<void>(resolve => { releaseRead = resolve; });
-  h.port.queue.inspect = async () => { readHeld = true; await heldRead; return view(); };
-  await type(h, 'y', () => readHeld, 'post-confirmation read pending'); expect(phase).toBe(2);
-  await type(h, CTRL_O, () => frame(h).includes(focus.composer), 'composer focus');
-  await type(h, '/deliver\r', () => frame(h).includes(focus.window), 'refocused during the read');
-  releaseRead(); await until(() => frame(h).includes('Adopted'), 'retained queue result'); expect(phase).toBe(2); // a ticket that reached its branch says so and names nobody's next step
-  const reached = frame(h).slice(frame(h).lastIndexOf(windowTitle)); expect(reached).toContain('Delivered → integration'); expect(reached).not.toMatch(/Responsible:|Next:/u); expect(h.calls).toContain('queue-settled');
-  // DW round 2: a later status read that fails keeps the ticket's known state on screen with the failure, and Esc never says "not done" for a ticket that exists (the missing-ticket read above included).
-  h.port.queue.inspect = async () => { throw Object.assign(new Error('LATER-READ-LOST'), { code: 'QUEUE_UNAVAILABLE' }); };
-  await type(h, 'r', () => frame(h).includes('LATER-READ-LOST'), 'a later read failed');
-  expect(frame(h)).toContain('Adopted'); await type(h, ESC, () => !frame(h).includes(windowTitle), 'closed after the failed read');
+  // Settlement stands on the execution response. A later read cannot reopen it or replace it with an error.
+  let reads = 0; h.port.queue.inspect = async () => { reads++; throw Object.assign(new Error('LATER-READ-LOST'), { code: 'QUEUE_UNAVAILABLE' }); };
+  await type(h, 'y', () => frame(h).includes('Delivered: ORDER-TASK → integration'), 'the settlement line');
+  expect(phase).toBe(2); expect(reads).toBe(0); expect(h.calls).toContain('queue-settled');
+  expect(frame(h)).not.toContain(windowTitle); expect(frame(h)).not.toContain('refresh queue');
   expect(transcript(h)).not.toContain('Delivery not done');
   // DW: the confirmation's own returned outcome is kept on the window: a good status read after it never erases it, and when a later read fails Esc names it, never "not done". DW round 6: one combination per execution (a refusal stops the batch): published then refused; settled, the next one "publication not confirmed" (`published: false` proves no absence); not known. Three tickets confirmed: the count is of returned outcomes. DW round 7: "press r" follows the last read ticket (`state`), never the returned outcome.
   const combos: readonly { result: (id: string) => TargetBatchExecution; lines: (id: string) => readonly string[]; waiting: boolean; state: string }[] = [{ result: id => ({ settledPrefix: 0, items: [{ commandId: id, published: true, state: 'refused', reason: 'QUEUE_CONFLICT' }] }), lines: id => ['Returned ticket outcomes: 0 of 1 settled', `${id}: refused (published).`], waiting: true, state: 'queued' },

@@ -1340,6 +1340,7 @@
   "queue.window.done": "Kuyruk sonucu: {settled} benimsendi; {total} iş raporlandı.",
   "queue.window.unconfirmed": "yayımlandığı doğrulanmadı",
   "queue.window.returned": "Bilet sonuçları: {total} sonuçtan {settled} tanesi sonuçlandı, sırayla; durma olursa gerisi yazılmaz.",
+  "queue.window.batchDelivered": "{count} parça teslim edildi.",
   "queue.window.deliveredJob": "Teslim edildi: {title} → {branch}",
   "queue.window.settledReason": "  {ticket}: sonuçlandı ({published}). {reason}",
   "queue.window.waiting": "Servis veya doğrulama bekleniyor. Güncel durumu okumak için r.",

@@ -46,17 +46,28 @@ async function terminal(change: Change = {}) {
 const PREPARE = 'y prepare a queue ticket', ASK = 'Prepare a new queue ticket on the current base?', CONFLICT = ErrorRegistry.get('RUN_STORE_CONFLICT', 'en')!.message.slice(0, 30);
 const stopped = (reason: string) => ({ state: 'parked', nextAction: 'prepare-current', responsibility: 'human', reason, position: null });
 
-it.each(['QUEUE_BASE_MOVED', 'QUEUE_DEADLINE_PASSED', 'QUEUE_AHEAD_REMOVED', 'QUEUE_VERIFICATION_TIMED_OUT'])('r on a ticket stopped by %s opens the current preview; only a new yes makes a new ticket', async reason => {
+it('a service wait releases the input and a later delivery is announced once without a window', async () => {
+  const shown = await terminal(); try {
+    await shown.open(); await shown.sees(PREPARE); await shown.press('y'); await shown.sees('Verifying candidate');
+    expect(shown.stdout.frame).not.toMatch(/refresh queue|Delivery · ORDER-TASK/u);
+    await shown.press('draft'); await shown.sees('> draft');
+    shown.state.ticket = { state: 'settled', outcome: 'adopted', nextAction: 'inspect-receipt' };
+    await shown.sees('Delivered: ORDER-TASK'); await settle(100);
+    expect(shown.stdout.frame.split('Delivered: ORDER-TASK')).toHaveLength(2);
+    expect(shown.has('> draft')).toBe(true); expect(shown.has('refresh queue')).toBe(false);
+  } finally { shown.instance.unmount(); }
+});
+it.each(['QUEUE_BASE_MOVED', 'QUEUE_DEADLINE_PASSED', 'QUEUE_AHEAD_REMOVED', 'QUEUE_VERIFICATION_TIMED_OUT'])('Reopening a ticket stopped by %s opens the current preview; only a new yes makes a new ticket', async reason => {
   const shown = await terminal(); try {
     await shown.open(); await shown.sees(PREPARE); await shown.press('y'); await shown.sees('Verifying candidate'); expect(shown.made).toHaveLength(1);
-    shown.state.ticket = stopped(reason); await shown.press('r'); await until(() => shown.has(PREPARE) || shown.has(CONFLICT), 'an answer to r'); expect(shown.has(CONFLICT)).toBe(false); await settle(80); expect(shown.made).toHaveLength(1);
+    shown.state.ticket = stopped(reason); await shown.open(); await until(() => shown.has(PREPARE) || shown.has(CONFLICT), 'a new preview'); expect(shown.has(CONFLICT)).toBe(false); await settle(80); expect(shown.made).toHaveLength(1);
     shown.state.ticket = { state: 'queued', nextAction: 'wait-service' }; await shown.press('y'); await until(() => shown.made.length === 2, 'the new ticket'); expect(shown.made[1]).not.toBe(shown.made[0]);
   } finally { shown.instance.unmount(); }
 });
 it('r on a refused preview reads the current selection again, and a yes given to an older card is still refused', async () => {
   const shown = await terminal(); try {
     await shown.open(); await shown.sees(PREPARE); await shown.press('y'); await shown.sees('Verifying candidate');
-    shown.state.ticket = stopped('QUEUE_BASE_MOVED'); shown.state.refused = true; await shown.press('r'); await until(() => shown.has(ASK) || shown.has(CONFLICT), 'an answer to r'); expect(shown.has(ASK)).toBe(true);
+    shown.state.ticket = stopped('QUEUE_BASE_MOVED'); shown.state.refused = true; await shown.open(); await until(() => shown.has(ASK) || shown.has(CONFLICT), 'an answer to r'); expect(shown.has(ASK)).toBe(true);
     shown.candidate('candidate-of-another-terminal'); shown.state.refused = false; await shown.press('r'); await until(() => shown.has(PREPARE) || shown.has(CONFLICT), 'the current preview'); expect(shown.has(CONFLICT)).toBe(false);
     shown.candidate('candidate-after-this-card'); await shown.press('y'); await shown.sees(CONFLICT); expect(shown.made).toHaveLength(1);
   } finally { shown.instance.unmount(); }
@@ -69,28 +80,29 @@ it('the current selection is read with the same bounds as the check: nothing to 
     for (const over of [{ deliveryOutlook: 'none' }, { setAside: true }, { runDelivery: { state: 'integrated', commandId: 'open-\u0085c', commit: null } }]) { brief(over); await expect(shown.port.reselect!(old)).rejects.toMatchObject({ code: 'RUN_STORE_CONFLICT' }); }
   } finally { shown.instance.unmount(); }
 });
-it('an open card goes on by itself when its ticket becomes ready; a y pressed before that, or at that moment, opens nothing', async () => {
+it('a background ticket announces when it needs a new answer; a y pressed before that, or at that moment, opens nothing', async () => {
   const shown = await terminal({ armMs: DECISION_ARM_DEFAULT }); try {
     await shown.open(); await shown.sees(PREPARE); await shown.press('y'); await shown.sees('Verifying candidate'); await shown.press('y'); await settle(80); expect(shown.confirmed).toEqual([]);
     shown.state.ticket = { state: 'awaiting-confirmation', nextAction: 'confirm-batch' }; await shown.sees('Awaiting human confirmation'); shown.stdin.write('y'); await settle(80); expect(shown.confirmed).toEqual([]);
+    await shown.press('\u0015'); await shown.open(); await shown.sees('r: refresh queue');
     await settle(DECISION_REPEAT_MS); await shown.press('y'); await until(() => shown.confirmed.length === 1, 'the exact card of a new yes');
   } finally { shown.instance.unmount(); }
 });
 // Review REV-362, P2: the two readers of one ticket.
-it('while the read of an r is under way the card starts none of its own', async () => {
+it('while a reopened ticket is being read there are no background reads', async () => {
   const shown = await terminal({ heartbeatMs: 300 }); try {
     await shown.open(); await shown.sees(PREPARE); await shown.press('y'); await shown.sees('Verifying candidate');
     const queue = shown.port.queue!, { inspect } = queue; let reads = 0, hold = false, release = () => {}; const held = new Promise<void>(resolve => { release = resolve; });
     Object.assign(queue, { inspect: async (...args: Parameters<typeof inspect>) => { reads++; const view = await inspect(...args); if (hold) await held; return view; } });
-    await until(() => reads === 1, 'a read of its own'); hold = true; shown.stdin.write('r'); await until(() => reads === 2, 'the read of r'); await settle(700); expect(reads).toBe(2);
+    await until(() => reads === 1, 'a read of its own'); hold = true; await shown.open(); await until(() => reads === 2, 'the read on reopen'); await settle(700); expect(reads).toBe(2);
     hold = false; release(); await until(() => reads > 2, 'its own reads again');
   } finally { shown.instance.unmount(); }
 });
 it('a next step that changes under the same state and revision is drawn too', async () => {
   const shown = await terminal(), parked = { state: 'parked', reason: 'QUEUE_BASE_MOVED', position: null }; try {
     await shown.open(); await shown.sees(PREPARE); await shown.press('y'); await shown.sees('Verifying candidate');
-    shown.state.ticket = { ...parked, nextAction: 'wait-service' }; await shown.sees('Parked'); expect(shown.has('Responsible: Service')).toBe(true);
-    shown.state.ticket = stopped('QUEUE_BASE_MOVED'); await shown.sees('Responsible: Human'); expect(shown.made).toHaveLength(1);
+    shown.state.ticket = { ...parked, nextAction: 'wait-service' }; await settle(100); expect(shown.has('Re-prepare on current base')).toBe(false);
+    shown.state.ticket = stopped('QUEUE_BASE_MOVED'); await shown.sees('Re-prepare on current base'); expect(shown.made).toHaveLength(1);
   } finally { shown.instance.unmount(); }
 });
 it.each([['en', 'does not run this work again', 'Prepare a new queue ticket'], ['tr', 'bu işi yeniden çalıştırmaz', 'yeni kuyruk bileti hazırlansın mı']] as const)('a change to the same file under a worker that is not run again says so and offers /do, not a ticket that ends the same way (%s)', async (lang, text, ask) => {

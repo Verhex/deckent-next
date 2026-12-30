@@ -334,6 +334,14 @@ An older build refuses a newer ledger, so going back to alpha.54 means restoring
 rollback notes are in [known limits](../../../../docs/known-limits.md#core-layers).
 
 
+### Reading delivery responsibility in the terminal
+
+The terminal uses the authorized Run view. It shows a pending delivery as queued only when the view is complete and
+the newest ticket for every pending part matches its current Attempt and says the service owns the next step.
+This read grants no permit. While waiting, the terminal checks tickets one at a time without opening a question.
+Only a confirmed delivery closes with a success line. Partial and uncertain outcomes keep their per-ticket evidence.
+The short job number and part title are for display only. Reads and decisions still use the full scoped identity.
+
 ### Subscription source binding (alpha.63 K18 author candidate)
 
 The native headless v1 definition expands with optional `sourceBinding@1`: installation, company, scope and owning principal.

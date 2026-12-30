@@ -1,4 +1,4 @@
-import { isCodedError, t, type Locale } from '#platform/index.js';
+import { isCodedError, shortId, t, type Locale } from '#platform/index.js';
 import WATCH from './permit-watch.json' with { type: 'json' };
 import type { DeliveryTarget, TerminalDeliveryPort } from '#surfaces/core/delivery-port/index.js';
 import type { QueueQuery, QueueReadClient, TargetBatchExecution, WaitingDelivery } from '#engine/index.js';
@@ -66,7 +66,7 @@ export function waitingDeliveriesNotice(ports: Readonly<{ /** This installation 
 export function permitTerminal(context: Readonly<{ permitDeliveryQueue?: PermitDeliveryPort; waitingDeliveries?: (scopeId: string) => Promise<readonly WaitingDelivery[]>; deliveryQueue?: Pick<QueueReadClient, 'listTargetQueue'> }>, port: TerminalDeliveryPort | undefined,
   input: Readonly<{ scopeId: string; pageSize: number; armed: boolean; enabled(): Promise<boolean>; queued(): Promise<boolean>; locale: Locale; errorText(error: unknown): string; /** Null: not a person's terminal. */ beatMs: number | null }>) {
   const { locale } = input, { permitDeliveryQueue: deliver, deliveryQueue: queue, waitingDeliveries } = context;
-  const unanswered = ({ scopeId, runId, taskId }: Pick<WaitingDelivery, 'scopeId' | 'runId' | 'taskId'>) => t('terminal.permit.unanswered', { task: taskId, run: runId, scope: scopeId }, locale);
+  const unanswered = ({ runId, taskId }: Pick<WaitingDelivery, 'scopeId' | 'runId' | 'taskId'>) => t('terminal.permit.notice', { title: shortId(taskId), run: shortId(runId) }, locale);
   const watch = deliver && queue ? permitDeliveryWatch({ scopeId: input.scopeId, pageSize: input.pageSize, armed: input.armed, enabled: input.enabled, list: query => queue.listTargetQueue(query), deliver,
     delivered: row => t('terminal.permit.delivered', { task: row.identity.taskId, target: row.target.id, run: row.identity.runId, scope: row.identity.scopeId }, locale),
     waiting: row => unanswered(row.identity), failed: error => t('terminal.permit.waiting', { error: input.errorText(error) }, locale) }) : null;

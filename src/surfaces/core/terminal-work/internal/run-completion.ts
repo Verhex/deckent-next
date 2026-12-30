@@ -44,7 +44,7 @@ export function runParkText(run: ObservedRun, labels: JobWindowLabels, denied: r
 /** Counts use canonical task phases; unavailable output never implies zero delivery work. */
 /** `cards`: this terminal opens an awaiting delivery's card by itself (F-W3), so the line points at that card instead of /deliver. */
 export function runCompletionText(run: ObservedRun, labels: JobWindowLabels, denied: readonly Readonly<{ tool: string; approvalId: string }>[] = [], cards = false, permit = false): string {
-  const { status, pending } = runResult(run);
+  const { status, pending, queued } = runResult(run);
   const counts = { accepted: 0, rejected: 0, failed: 0, cancelled: 0, none: 0, patch: 0, awaiting: 0, unknown: 0 };
   for (const task of run.tasks) {
     if (task.phase === 'accepted') counts.accepted++;
@@ -72,7 +72,7 @@ export function runCompletionText(run: ObservedRun, labels: JobWindowLabels, den
   const awaiting = status === 'awaiting-delivery' || pending || (!status && counts.awaiting > 0);
   const breakdown = counts.patch > 1 || (counts.patch + counts.awaiting > 0 && parts.length > 1);
   const unknown = counts.unknown > 0 && (details || run.tasks.length > 1);
-  const state = status === 'awaiting-delivery' || status === 'none' ? labels.runStates['completed']
+  const state = status === 'awaiting-delivery' && !queued || status === 'none' ? labels.runStates['completed']
     : runStateText(run, labels, awaiting || unknown ? false : 'short');
   const head = [name, state, ...(told.length ? [told.join(', ')] : []),
     ...(evaluators.length ? [fillTemplate(labels.acceptanceEvidence, { evidence: acceptanceEvidenceQualifier(evaluators, labels.locale) })] : [])].join(' · ');
@@ -81,7 +81,7 @@ export function runCompletionText(run: ObservedRun, labels: JobWindowLabels, den
     ...denied.map(row => t('terminal.jobs.parkedDenied', { tool: row.tool, approval: shortId(row.approvalId) }, labels.locale)),
     // F-W6: only the counts that are not zero; a lone awaiting delivery is said by the next line alone.
     ...(breakdown ? [fillTemplate(labels.deliveryCounts, { parts: parts.map(part => fillTemplate(labels.deliveryParts[part], { count: counts[part] })).join(', ') }).concat('.')] : unknown ? [fillTemplate(labels.deliveryUnknown, { unknown: counts.unknown, run: shortId(run.runId) })] : []),
-    ...(awaiting ? [fillTemplate(permit && counts.patch === 0 && labels.deliveryPermit ? labels.deliveryPermit : cards && counts.patch === 0 ? labels.deliveryCard : labels.deliveryNext, { run: shortId(run.runId) })] : [])];
+    ...(awaiting && !queued ? [fillTemplate(permit && counts.patch === 0 && labels.deliveryPermit ? labels.deliveryPermit : cards && counts.patch === 0 ? labels.deliveryCard : labels.deliveryNext, { run: shortId(run.runId) })] : [])];
   // The conversation folds the rows into one paragraph, so the first one ends as a sentence when more follow.
   return rest.length ? [`${head}.`, ...rest].join('\n') : head;
 }

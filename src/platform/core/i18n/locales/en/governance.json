@@ -1340,6 +1340,7 @@
   "queue.window.done": "Queue result: {settled} adopted; {total} items reported.",
   "queue.window.unconfirmed": "publication not confirmed",
   "queue.window.returned": "Returned ticket outcomes: {settled} of {total} settled, in order; a stop leaves out the rest.",
+  "queue.window.batchDelivered": "Delivered {count} parts.",
   "queue.window.deliveredJob": "Delivered: {title} → {branch}",
   "queue.window.settledReason": "  {ticket}: settled ({published}). {reason}",
   "queue.window.waiting": "Waiting for the service or verification. Press r to read the current state.",

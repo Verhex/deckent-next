@@ -196,6 +196,8 @@
   "terminal.permit.carries.declined": "Bu parça, Hayır dediğiniz {parts} değişikliğini de içerir: evetiniz onu da teslim eder.",
   "terminal.permit.carries.aside": "Bu parça, kenara koyduğunuz {parts} değişikliğini de içerir: evetiniz onu da teslim eder.",
   "terminal.permit.carries.unknown": "Bilinmiyor: bu parça, Hayır dediğiniz ya da kenara koyduğunuz bir değişikliği de içeriyor olabilir. Kayıt okunamadı.",
+  "terminal.permit.noticeHolds": "{title} ({run} işi) yanıtınızı bekliyor. Arkasındaki parçalar da bekliyor.",
+  "terminal.permit.notice": "{title} ({run} işi) yanıtınızı bekliyor.",
   "terminal.permit.unanswered": "{task} parçası ({run} işi) yanıtınızı bekliyor; arkasındaki parçalar da onunla bekliyor. Kartını açmak için: deckent task deliver --scope {sh_scope} --run {sh_run} --task {sh_task} (ya da /deliver).",
   "terminal.permit.left": "{task} parçası ({run} işi) yanıtınızı bekliyor. Kartını açmak için: deckent task deliver --scope {sh_scope} --run {sh_run} --task {sh_task} (ya da /deliver).",
   "terminal.permit.leftUnread": "{task} parçası ({run} işi): kartı yanıtsız kapandı. Durumu şu an okunamadı. Görmek için: deckent task deliver --scope {sh_scope} --run {sh_run} --task {sh_task} (ya da /deliver).",

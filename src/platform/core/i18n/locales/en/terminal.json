@@ -196,6 +196,8 @@
   "terminal.permit.carries.declined": "This part also contains the change of {parts}, which you said No to: your yes delivers it too.",
   "terminal.permit.carries.aside": "This part also contains the change of {parts}, which you set aside: your yes delivers it too.",
   "terminal.permit.carries.unknown": "Unknown: whether this part also contains a change you said No to or set aside. The record could not be read.",
+  "terminal.permit.noticeHolds": "{title} (job {run}) waits for your answer, and the parts behind it wait with it.",
+  "terminal.permit.notice": "{title} (job {run}) waits for your answer.",
   "terminal.permit.unanswered": "Part {task} (job {run}) waits for your answer, and the parts behind it wait with it. Open its card: deckent task deliver --scope {sh_scope} --run {sh_run} --task {sh_task} (or /deliver).",
   "terminal.permit.left": "Part {task} (job {run}) waits for your answer. Open its card: deckent task deliver --scope {sh_scope} --run {sh_run} --task {sh_task} (or /deliver).",
   "terminal.permit.leftUnread": "Part {task} (job {run}): its card closed without an answer. Its state could not be read now. To see it: deckent task deliver --scope {sh_scope} --run {sh_run} --task {sh_task} (or /deliver).",
