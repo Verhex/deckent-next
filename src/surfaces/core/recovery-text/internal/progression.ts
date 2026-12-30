@@ -4,6 +4,8 @@ import { ErrorRegistry, isCodedError, isHeadlessVersionGap, shellWord, t, termin
 /** Private presentation projection; the public RunView and its serialized form are unchanged. */
 export type ObservedRun = RunView & { readonly observation?: RunObservation; readonly progression?: RunProgressionDiagnostic | undefined;
   /** The tasks' worker model views, whose `endCause` says why a worker itself ended. */ readonly models?: readonly TaskWorkerModel[] };
+export const isModelCapacityRefusal = (error: unknown): boolean => isCodedError(error, 'MODEL_INVOCATION_CAPACITY_EXHAUSTED')
+  || (isCodedError(error, 'HEADLESS_LOGIN_BUSY') && error.params?.['holder'] === 'slots');
 /** One Run's own read failed because its record is damaged: the other Runs keep theirs. */
 export const isDamagedRun = (error: unknown): boolean => isCodedError(error, 'RUN_STORE_CORRUPT');
 /** The failure of one Run's read, naming the damaged record and what a person can do; any other failure unchanged. */

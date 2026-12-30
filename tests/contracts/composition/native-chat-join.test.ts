@@ -164,7 +164,7 @@ it('cancels the waiting chat through the terminal cancellation route without sen
   const release = registerLoginWait(path, 'earlier-plan', nativeWorkerPolicy.waitMs, Date.now() - 1);
   try {
     const waiting = h.run('waiting', undefined, { language: 'tr' });
-    await vi.waitFor(() => expect(h.events).toContainEqual({ kind: 'text', text: expect.stringContaining('Girişin boşalması bekleniyor') }), { timeout: 5000 });
+    await vi.waitFor(() => expect(h.events).toContainEqual({ kind: 'tool.output', callId: 'waiting', stream: 'stderr', text: expect.stringContaining('Girişin boşalması bekleniyor') }), { timeout: 5000 });
     expect(await cancelPeerConfiguredChatTurn(h.f.project, { schemaVersion: 1, scopeId: 's', turnId: 'waiting' }, h.peer, h.f.options, h.host)).toMatchObject({ state: 'cancelling' });
     expect(await waiting).toMatchObject({ finish: 'cancelled', recorded: true });
     expect(h.state.calls).toBe(0);
@@ -184,7 +184,7 @@ it('streams a serial login wait before the turn ends and explains expiry in the 
       const store = await open(...args);
       store.waitForCapacity = async (_profile, _request, _signal, notify) => {
         await notify!({ execution: 1, evaluating: 0, remainingMs: 1000 });
-        expect(h.events).toContainEqual({ kind: 'text', text: expect.stringContaining(wait) });
+        expect.soft(h.events).toContainEqual({ kind: 'tool.output', callId: 'k11-turn', stream: 'stderr', text: expect.stringContaining(wait) });
         throw headlessDiagnostic('HEADLESS_LOGIN_BUSY', { holder: 'slots' });
       };
       return store;
@@ -193,6 +193,8 @@ it('streams a serial login wait before the turn ends and explains expiry in the 
       const result = await h.run();
       expect(result).toMatchObject({ finish: 'error', reason: 'provider-error', answer: null, note: expect.stringContaining(cause) });
       expect(result.note).not.toContain(wait);
+      expect(h.events.filter(event => event.kind === 'text' || event.kind === 'message')).toEqual([]);
+      expect(h.events).toContainEqual({ kind: 'tool.output', callId: 'k11-turn', stream: 'stderr', text: 'HEADLESS_LOGIN_BUSY__HOLDER_SLOTS' });
       expect(h.state.calls).toBe(0);
     } finally { spy.mockRestore(); }
   }

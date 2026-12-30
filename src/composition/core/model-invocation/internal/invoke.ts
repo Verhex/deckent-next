@@ -57,10 +57,9 @@ export async function invoke({ input, loadContext, options, signal, delivery, ho
   try {
     const command = parsedCommand(input), context = await loadContext(command.scopeId);
     const language = resolveLocale(undefined, options.env ?? process.env, context.config.language);
-    const onCapacity = capacity?.emit ?? onNotice;
     const onPaidUsage = onNotice ? (limit: ClaudeRateLimit, lineSignal?: AbortSignal) => notifyNativePaidUsage(limit, language, host ?? options, terminal ?? '', command.scopeId, onNotice, AbortSignal.any([...(signal ? [signal] : []), ...(lineSignal ? [lineSignal] : [])])) : undefined;
     const forCommand = (value: ModelInvocationCommand) => application({ context, options, host, entry, agent, onPaidUsage, observeSpending: guard?.spending,
-      capacityNotice: onCapacity ? counts => onCapacity(t('headless.agent.resource.modelWait', { ...counts, remainingSeconds: Math.ceil(counts.remainingMs / MILLISECONDS_PER_SECOND) }, capacity?.language ?? language)) : undefined,
+      capacityNotice: capacity ? counts => capacity.emit(t('headless.agent.resource.modelWait', { ...counts, remainingSeconds: Math.ceil(counts.remainingMs / MILLISECONDS_PER_SECOND) }, capacity.language)) : undefined,
       profileGuard: async profile => { await configuredContinuationPin(value)?.(profile); await guard?.profile(profile); } });
     const app = forCommand(input);
     const result = await app.invoke(command, undefined, signal, delivery, onDelta).catch(error => modelSpendRefusal(context, command.scopeId, error));
@@ -117,8 +116,8 @@ export function application({ context, options, host, capacityNotice, readOnly =
 export async function invokeConfiguredFeatureModel(projectRoot: string, input: ModelInvocationCommand, options: ConfigLoadOptions = {}, signal?: AbortSignal) {
   return invoke({ input, loadContext: scopeId => loadInvocationContext(projectRoot, scopeId, options, 'write'), options, signal, entry: 'feature' });
 }
-export async function invokePeerConfiguredFeatureModel(projectRoot: string, input: ModelInvocationCommand, peer: LocalPeerIdentity, options: ConfigLoadOptions = {}, delivery?: ModelInvocationDelivery, host?: RuntimeModelInvocationHost, onDelta?: ModelInvocationDeltaSink, signal?: AbortSignal, onNotice?: (text: string) => void | Promise<void>) {
-  return invoke({ input, loadContext: scopeId => loadPeerInvocationContext(projectRoot, scopeId, options, peer, 'write'), options, signal, delivery, host, onDelta, entry: 'feature', onNotice, terminal: `${peer.uid}:${peer.pid}` });
+export async function invokePeerConfiguredFeatureModel(projectRoot: string, input: ModelInvocationCommand, peer: LocalPeerIdentity, options: ConfigLoadOptions = {}, delivery?: ModelInvocationDelivery, host?: RuntimeModelInvocationHost, onDelta?: ModelInvocationDeltaSink, signal?: AbortSignal, onNotice?: (text: string) => void | Promise<void>, capacity?: InvokeOptions['capacity']) {
+  return invoke({ input, loadContext: scopeId => loadPeerInvocationContext(projectRoot, scopeId, options, peer, 'write'), options, signal, delivery, host, onDelta, entry: 'feature', onNotice, capacity, terminal: `${peer.uid}:${peer.pid}` });
 }
 const MILLISECONDS_PER_SECOND = 1000;
 
