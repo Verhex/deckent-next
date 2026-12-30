@@ -9,6 +9,7 @@ import { cells, plainText, resolveRenderGlyphs, span, HumanTextContext, RenderGl
 import { createWindowDrawing, DecisionArmContext, WindowDrawingContext, CardCopyContext, DECISION_ARM_DEFAULT, DECISION_CARRIED_MS, DECISION_REPEAT_MS, DecisionArmLabelsContext, QuestionRows, questionGuard, cardCopyText, Window, WindowStackProvider, WINDOW_PRIORITY, layoutWindowLines, scrollBy, topWindowLayer, useFocusOwner, type WindowLine } from '#surfaces/core/terminal-window/index.js';
 
 import { ArrowPicker, ListPicker } from '#surfaces/core/terminal-picker/index.js';
+import { useOrderCard } from '#surfaces/core/terminal-delivery/index.js';
 import { clipboardRequest } from '#surfaces/core/terminal-host/index.js';
 import { pickerLabels } from '#surfaces/core/work-labels/index.js';
 import { snapshotKnownSecrets } from '#platform/index.js';
@@ -205,13 +206,13 @@ describe('terminal window frame', () => {
     expect(exceptions.sort()).toEqual([
       'approval-presentation-ink/card.tsx: 2', 'cli-beuser/command.ts: 3', 'cli-human/card-view.tsx: 4', 'cli-human/card.ts: 1', 'monitor/app.tsx: 1', 'monitor/command.ts: 1', 'project-instructions/setup-window.tsx: 3', 'setup/controller.ts: 1', 'terminal-admin/spend-recovery.ts: 5',
       'terminal-approval/approval-decision-view.tsx: 1', 'terminal-beuser/panel.tsx: 2',
-      'terminal-composer/composer.tsx: 1', 'terminal-delivery/order-card.tsx: 2', 'terminal-delivery/window.tsx: 2', 'terminal-onboarding/handoff.ts: 1', 'terminal-onboarding/question.tsx: 1',
+      'terminal-composer/composer.tsx: 1', 'terminal-delivery/order-card.tsx: 1', 'terminal-delivery/window.tsx: 2', 'terminal-onboarding/handoff.ts: 1', 'terminal-onboarding/question.tsx: 1',
       'terminal-panels/config-records.tsx: 1', 'terminal-panels/config-stepper.tsx: 1', 'terminal-panels/entry.tsx: 2', 'terminal-panels/lines.tsx: 2', 'terminal-panels/picker-window.tsx: 5', 'terminal-panels/policy-panel.tsx: 3',
       'terminal-picker/arrow-picker.tsx: 1', 'terminal-picker/list-picker.tsx: 1',
       'terminal-provider/model-panel.tsx: 1', 'terminal-provider/provider-panel.tsx: 1', 'terminal-provider/subscription-window.tsx: 1', 'terminal-session/workline-windows.tsx: 2',
       'terminal-window/fullscreen-workline.tsx: 2', 'terminal-window/info-model.ts: 1', 'terminal-window/info-window.tsx: 4', 'terminal-window/question.tsx: 1', 'terminal-window/window-stack.tsx: 2',
       'terminal-window/window.tsx: 19', 'terminal-work/active-work.tsx: 2', 'terminal-work/live-windows.tsx: 2', 'terminal-work/run-control.tsx: 1',
-      'terminal/workline-mode.ts: 1', 'terminal/workline.tsx: 1',
+      'terminal/workline-mode.ts: 1', 'terminal/workline.tsx: 2',
     ]);
   });
 
@@ -358,4 +359,28 @@ it('card copy follows visible option labels across question/list/arrow/custom fo
   expect(copies.join('')).not.toMatch(/ENTRY-MUST-NOT-COPY|••••|id-\d/u);
   expect(view.frame()).toContain(`SENT ${[...copies[4]!].length}`);
   expect(clipboardRequest(cardCopyText([span('T')], [], ['€€€€']), {}, 10)).toEqual({ ok: false, reason: 'too-large', bytes: 14 });
+});
+
+it('retires the old session while a sensitive answer is pending, including its status and any later result', async () => {
+  const late = Promise.withResolvers<void>(), say = vi.fn(), ask = vi.fn(async () => 'yes');
+  const read = vi.fn(async () => ({ view: { digest: 'a'.repeat(64), target: 'test', expiresAt: Date.now() + 60_000, items: [] },
+    answer: async () => { await late.promise; return { changed: true, delivered: ['old'], stopped: [], queued: [], unknown: [] }; } }));
+  let open!: () => Promise<void>, switchSession!: () => void;
+  function Session() {
+    const [id, select] = useState('first');
+    const card = useOrderCard({ read, session: () => id, scopeId: 's', locale: 'tr', known: undefined, timeoutMs: 60_000,
+      ready: () => true, slot: { ask, close: vi.fn() }, say, position: '' });
+    open = () => card.open(new AbortController().signal);
+    switchSession = () => select('second');
+    return createElement(Text, null, id, card.progress);
+  }
+  const view = mount(createElement(Session));
+  await settle(); const turn = open(); await settle(80);
+  expect(view.frame()).toContain('Yanıt kontrol ediliyor');
+  switchSession(); await settle(80);
+  expect(view.frame().trim()).toBe('second');
+  late.resolve(); await turn;
+  expect(say).not.toHaveBeenCalled();
+  expect(read).toHaveBeenCalledOnce();
+  expect(ask).toHaveBeenCalledOnce();
 });

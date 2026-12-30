@@ -411,3 +411,74 @@ it('sends the first details message after an unanswered card expires to chat', a
   await card.type('details'); await settle(150);
   expect(card.sent).toEqual(['işleri teslim al', 'details']); expect(card.answer).not.toHaveBeenCalled();
 });
+
+const uncertain = { tr: 'Bu işler için sonuç belirsiz. /deliver ile kontrol edin.', en: 'The delivery result is uncertain. Check /deliver.' };
+
+it('queues every letter during a five-second answer, excluding only the held yes', async () => {
+  const card = batchTerminal();
+  card.answer.mockImplementationOnce(async () => { await settle(5000); return card.result; });
+  await card.start(); await card.press('y', 500);
+  for (let i = 0; i < 5; i++) await card.press('y', 40);
+  await card.type('merhaba');
+  expect(card.stdout.frame).toContain('Yanıt kontrol ediliyor');
+  expect(card.stdout.frame).toContain('QUEUED');
+  expect(card.sent).toHaveLength(1);
+  await until(() => card.sent.length === 2, 'queue drains after the answer');
+  expect(card.sent[1]).toBe('merhaba');
+  expect(card.answer).toHaveBeenCalledOnce();
+});
+
+it('Esc leaves a hanging yes, advances the queue and ignores a late changed result', async () => {
+  const card = batchTerminal(), late = Promise.withResolvers<typeof card.result>();
+  card.answer.mockReturnValueOnce(late.promise);
+  await card.start(); await card.press('y'); await card.type('yeni'); await card.press('\x1b', 250);
+  expect(card.sent[1]).toBe('yeni');
+  late.resolve({ ...card.result, changed: true }); await settle(300);
+  expect(card.read).toHaveBeenCalledOnce();
+  expect(card.stdout.frame.split(uncertain.tr)).toHaveLength(2);
+  expect(card.stdout.text).not.toMatch(/iptal edildi|gönderilmedi|yeni kart/iu);
+});
+
+it('Ctrl+C releases a hung first read without reporting a sent answer or opening a late card', async () => {
+  const card = batchTerminal(), gate = Promise.withResolvers<void>(), read = card.read.getMockImplementation()!;
+  card.read.mockImplementationOnce(async () => { await gate.promise; return read(); });
+  await card.type(); await card.type('devam'); await card.press('\x03', 200);
+  expect(card.sent[1]).toBe('devam');
+  gate.resolve(); await settle(300);
+  expect(card.stdout.text).not.toMatch(/belirsiz|Patch-1/u);
+});
+
+it('Ctrl+O then Ctrl+C releases a hung replacement read and ignores the late card', async () => {
+  const card = batchTerminal(), gate = Promise.withResolvers<void>(), read = card.read.getMockImplementation()!;
+  card.answer.mockResolvedValueOnce({ ...card.result, changed: true });
+  await card.start(); card.read.mockImplementationOnce(async () => { await gate.promise; return read(); });
+  await card.press('y'); await until(() => card.read.mock.calls.length === 2, 'replacement read');
+  await card.press('\x0f'); await card.type('devam'); await card.press('\x03', 200);
+  expect(card.sent[1]).toBe('devam');
+  gate.resolve(); await settle(400);
+  expect(card.stdout.frame.split(uncertain.tr)).toHaveLength(2);
+  expect(card.stdout.text).not.toMatch(/Patch-2|yeni kart|gönderilmedi/u);
+});
+
+for (const locale of ['tr', 'en'] as const) {
+  it('bounds the ' + (locale === 'tr' ? 'answer' : 'replacement read') + ' and reports uncertainty in ' + locale, async () => {
+    const card = batchTerminal(locale, 1500);
+    await card.start();
+    if (locale === 'tr') card.answer.mockReturnValueOnce(new Promise(() => {}));
+    else {
+      card.answer.mockResolvedValueOnce({ ...card.result, changed: true });
+      card.read.mockReturnValueOnce(new Promise(() => {}));
+    }
+    await card.press('y'); await card.type('next'); await settle(1600);
+    expect(card.stdout.text).toContain(uncertain[locale]);
+    expect(card.sent[1]).toBe('next');
+  });
+
+  it('reports only the missing card after a rejected yes in ' + locale, async () => {
+    const card = batchTerminal(locale);
+    card.answer.mockRejectedValueOnce({ code: 'QUEUE_CONFIRMATION_REQUIRED' });
+    await card.start(); card.read.mockRejectedValueOnce(new Error('unavailable')); await card.press('y', 450);
+    expect(card.stdout.text).toContain(locale === 'tr' ? 'Güncel kart bulunamadı' : 'No current card was found');
+    expect(card.stdout.text).not.toMatch(/Güncel kart açılıyor|Opening the current card/u);
+  });
+}

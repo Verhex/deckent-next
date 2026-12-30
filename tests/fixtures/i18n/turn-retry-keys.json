@@ -350,6 +350,7 @@
   "terminal.delivery.redoWork",
   "terminal.deliveryOrder.expired",
   "terminal.deliveryOrder.timeout",
+  "terminal.deliveryOrder.unsent",
   "terminal.mcp.status.timed-out",
   "terminal.permit.held.ended",
   "terminal.render.providerRejection.limitReached",
