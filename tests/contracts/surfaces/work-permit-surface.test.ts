@@ -62,12 +62,14 @@ it('summarizes completed orders on open and announces each later result once', a
 });
 it('names the elapsed check setting and distinguishes acceptance from delivery', async () => {
   const terminal = permitTerminal({ deliveryQueue: { listTargetQueue: vi.fn() }, permitDeliveryQueue: vi.fn(),
-    waitingDeliveries: async () => ['order-timeout', 'order-expired'].map(reason => ({ scopeId: 's', taskId: 't', runId: 'r', commandId: reason, reason })) },
+    unseenOrders: async (scope, keys) => scope === 's' ? keys.filter(key => !key.includes('order-failed')) : [],
+    waitingDeliveries: async () => ['order-timeout', 'order-expired', 'order-failed'].map(reason => ({ scopeId: 's', taskId: 't', runId: 'r', commandId: reason, reason })) },
   undefined, { scopeId: 's', pageSize: 4, armed: false, enabled: async () => false, queued: async () => true, locale: 'tr', errorText: String, beatMs: 10 });
   const lines: string[] = [];
   terminal.subscribe!(line => { if (line) lines.push(line); });
   try {
     await until(() => lines.length >= 2, 'timeout and expiry');
+    expect(lines).toHaveLength(2);
     expect(lines[0]).toContain('targetQueue.verificationTimeoutMs');
     for (const line of lines) expect(line).toContain('kabul edildi, teslim edilmedi');
   } finally { terminal.stop(); }

@@ -1419,7 +1419,7 @@
   "terminal.deliveryOrder.sensitive": "Sensitive changes need your decision in /deliver: {jobs}.",
   "terminal.deliveryOrder.declined": "Jobs you declined were not delivered: {jobs}. Select each job in /deliver to say yes.",
   "terminal.deliveryOrder.refused": "Set aside or declined: {jobs}.",
-  "terminal.deliveryOrder.blocked": "Queue or safety checks blocked {jobs}.",
+  "terminal.deliveryOrder.blocked": "Delivery stopped for {jobs}. Check the job in /deliver.",
   "terminal.deliveryOrder.unknown": "Check delivery records for {jobs}. The result is uncertain.",
   "terminal.deliveryOrder.group": "these jobs",
   "terminal.deliveryOrder.stopped": "The turn was interrupted or changed. Type “deliver the finished jobs” again.",

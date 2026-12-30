@@ -1,4 +1,5 @@
-import { targetQueueKey } from './queue-key.js';
+import type { QueueAnswer } from './queue-protocol.js';
+import { targetQueueKey, type targetKeyLock } from './queue-key.js';
 import type { TargetQueueStore } from './target-queue.js';
 import { encodeCommandProjection, TargetQueueError } from '#domain/index.js';
 import { DecisionCapabilityRing } from '#engine/core/authentication/index.js';
@@ -27,8 +28,9 @@ export class TargetBatchConfirmation {
   answered(cards: ReadonlyMap<string, { batch: TargetBatch; guard?: unknown }>, key: string) {
     return [...cards.values()].some(card => card.guard && card.batch.expiresAt > this.now() && targetQueueKey(card.batch.target) === key);
   }
-  invalidate<T extends { batch: TargetBatch }>(cards: Map<string, T>, key: string, queue: TargetQueueStore) {
-    for (const [digest, { batch }] of cards) if (targetQueueKey(batch.target) === key
+  // Keep unanswered capabilities until expiry. A revision change invalidates consent, never the right to decline the shown parts.
+  invalidate<T extends { batch: TargetBatch; guard?: unknown }>(cards: Map<string, T>, key: string, queue: TargetQueueStore) {
+    for (const [digest, { batch, guard }] of cards) if (guard && targetQueueKey(batch.target) === key
       && batch.items.some(item => queue.load(item.scopeId, item.commandId)?.revision !== item.revision)) {
       cards.delete(digest); this.challenges.delete(digest); this.ring.revoke(batch.items[0]!.scopeId, digest);
     }
@@ -48,6 +50,23 @@ export class TargetBatchConfirmation {
     const frozen = JSON.parse(JSON.stringify(batch)) as TargetBatch;
     this.challenges.set(digest, { peer: encodeCommandProjection('batch-peer:1', peer), witness, digest, batch: frozen, issuedAt: now, monotonicExpiresAt: this.monotonic() + batch.expiresAt - now });
     return this.ring.mint({ scopeId: peer.scopeId, approvalId: digest, principal: peer.principal, peerPid: peer.peerPid, expiresAt: batch.expiresAt }, now);
+  }
+  /** Serialize the decision with priority changes. Removal takes the same non-reentrant lock after the no is durable. */
+  async answerCard(peer: BatchPeer, card: { batch: TargetBatch; guard?: () => Promise<void> }, answer: QueueAnswer,
+    target: { lock: ReturnType<typeof targetKeyLock>['lock']; queue: TargetQueueStore; park(): void; drop(): Promise<void> }) {
+    let declined = false;
+    try {
+      await target.lock(targetQueueKey(card.batch.target), async () => {
+        if (answer.answer === 'allow' && card.batch.items.some(item => target.queue.load(item.scopeId, item.commandId)?.revision !== item.revision))
+          throw new TargetQueueError('QUEUE_CONFIRMATION_REQUIRED');
+        card.guard = await this.answer(peer, card.batch, answer.capability, answer.answer, async sealed => {
+          if (sealed) declined = true;
+          else target.park();
+        });
+      }, 'drop');
+    } finally {
+      if (declined) await target.drop();
+    }
   }
   /** Only the trusted terminal producer supplies the answer after showing the manifest. Public SDK/MCP have no decision producer. */
   async answer(peer: BatchPeer, batch: TargetBatch, capability: string, answer: 'allow' | 'decline', onDecline?: (sealed: boolean) => Promise<void>): Promise<() => Promise<void>> {

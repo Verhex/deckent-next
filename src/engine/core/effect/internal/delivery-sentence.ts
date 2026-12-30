@@ -24,7 +24,8 @@ export function bindDeliverySentence<C extends Context, Peer extends { pid: numb
   captureProcess(pid: number, uid: number): Promise<{ processStart: string; terminal: string } | null>;
   withScope<T>(scopeId: string, peer: Peer, readOnly: boolean, work: (c: C) => Promise<T>): Promise<T>;
   permit?(context: C): Promise<QueuePermit>;
-}, lock: <T>(key: string, work: () => Promise<T>, by: 'request') => Promise<T>, parts: ReturnType<typeof deliveryParts>, deliveryOrder: (words: string) => { run: string | null } | null) {
+}, lock: <T>(key: string, work: () => Promise<T>, by: 'request') => Promise<T>, parts: ReturnType<typeof deliveryParts>, deliveryOrder: (words: string) => { run: string | null } | null,
+  answered: (key: string) => boolean) {
   const resume = async (c: C, record: TargetQueueRecord, permit: QueuePermit | undefined, begin?: () => void) => {
     const { identity, commandId } = record.request;
     const sealedOrder = permit?.ordered?.(record, c.principal);
@@ -82,7 +83,7 @@ export function bindDeliverySentence<C extends Context, Peer extends { pid: numb
               }
               record = row;
             } else {
-              if (item.previous) return 'waiting';
+              if (item.previous) return 'blocked';
               if (item.sensitive) return 'sensitive';
               if (!permit.checkOrder || (await c.accepted(identity)).outputDigest !== item.outputDigest) return 'blocked';
               await permit.checkOrder(identity, principal, target.target.id, revision, item.paths);
@@ -102,7 +103,7 @@ export function bindDeliverySentence<C extends Context, Peer extends { pid: numb
             signal.throwIfAborted();
             if (Date.now() >= Math.min(expiresAt, record.request.deadline)) return 'blocked';
             await permit.sentence(record, principal, { wordsDigest, orderDigest, expiresAt });
-            if (record.state !== 'awaiting-confirmation' || c.queue.head(record.key)?.ordinal !== record.ordinal) return 'queued';
+            if (record.state !== 'awaiting-confirmation' || c.queue.head(record.key)?.ordinal !== record.ordinal || answered(record.key)) return 'queued';
             const execution = await resume(c, record, permit, () => { begun = true; });
             return execution?.settledPrefix === 1 ? 'delivered' : execution?.items[0]?.state === 'unknown' ? 'unknown' : 'blocked';
           }), 'request');

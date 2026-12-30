@@ -3,7 +3,7 @@ import { ErrorRegistry } from '#platform/index.js';
 import { deliveryOrder, TargetQueueError, encodeCommandProjection, targetQueueRequestSchema, queueApprover, queueRequeueBound, queueRequeueCause, type TargetQueueRecord, type TargetBinding, type TargetDisplay, type VerifiedPrincipal, type AttemptIdentity, type EffectTargetRef } from '#domain/index.js';
 import { targetKeyLock, bindDeliverySentence, type SentencePorts, targetQueueKey, TargetQueueDriver, TargetBatchConfirmation, TargetBatchExecutor, prepareTargetBatch, targetBatchDigest, projectTargetQueue, queueNeedsExitState, queueRollbackSchema, queueEnqueueSchema, queueQuerySchema, queueListSchema, queueChallengeSchema, queueChallengeRequestSchema, queueAnswerSchema, queueExecuteSchema,
   type BatchPeer, type BatchWitnessAuthority, type BatchTerminalWitness, type TargetBatch, type TargetBatchEffects, type TargetQueueApplication, type TargetQueueBounds, type TargetQueueStore, type TargetQueuePreparation,
-  type QueueReattemptView, type QueueExitReconciliation, type TargetBatchExecution, type QueuePermit, askForPart, assertCardRows, assertShown, type ShownCard, cardCarries, cardRows, deliverUnderPermit, deliveryParts, dropDeclined, dropRepeated, dropSetAside, dropTicket, recordAsked, waitingAnswer } from '#engine/core/effect/index.js';
+  type QueueReattemptView, type QueueExitReconciliation, type TargetBatchExecution, type QueuePermit, askForPart, assertCardRows, assertShown, type ShownCard, cardCarries, cardRows, deliverUnderPermit, deliveryParts, dropDeclined, parkUnrecordedDecline, dropRepeated, dropSetAside, dropTicket, recordAsked, waitingAnswer } from '#engine/core/effect/index.js';
 import type { PacedWait } from '#engine/core/idle-pace/index.js';
 import { runtimeServiceResultCapacity, type RuntimeServiceRequest } from './service-protocol.js';
 const queueDigest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -113,7 +113,8 @@ export function createTargetQueueService<C extends QueueServiceContext, Peer ext
   /** Per-key retry time of a reconciling head: doubles from the batch window up to the lease (existing bounds; no new literal policy). */
   const backoff = new Map<string, { at: number; delay: number }>(), reattempts = reattemptScheduler(ports);
   const driverFor = async (c: C, head: TargetQueueRecord) => new TargetQueueDriver(c.app, c.bounds, await ports.preparation(c), instanceId, Date.now, c.target.version?.(head.request.target.target) ?? null, c.target.moved?.bind(c.target));
-  const orders = bindDeliverySentence<C, Peer>(ports, lock, parts, deliveryOrder);
+  const answered = (key: string) => confirmation.answered(challenges, key);
+  const orders = bindDeliverySentence<C, Peer>(ports, lock, parts, deliveryOrder, answered);
   const service = { deliverySentence: orders.capture,
     async run(signal: AbortSignal, wait: PacedWait, onError: (error: unknown) => Promise<void>) {
       while (!signal.aborted) { let failed = false; try { await service.tick(); } catch (error) { failed = true; await onError(error); }
@@ -157,7 +158,7 @@ export function createTargetQueueService<C extends QueueServiceContext, Peer ext
           const driver = await driverFor(c, records[0]!);
           try {
             await driver.turn(records, permit, c.principal, c.document.revision, c.config.targetQueue.ttlMs,
-              () => confirmation.answered(challenges, key), row => orders.resume(c, row, permit));
+              () => answered(key), row => orders.resume(c, row, permit));
           } finally { confirmation.invalidate(challenges, key, c.queue); shadowFailure ??= driver.shadowFailure; }
         })));
       })); const failed = results.find(result => result.status === 'rejected'); if (failed?.status === 'rejected') failure = failed.reason; }
@@ -224,12 +225,10 @@ export function createTargetQueueService<C extends QueueServiceContext, Peer ext
           if (request.operation === 'answerTargetQueue') {
             const answer = queueAnswerSchema.parse(input), entry = challenges.get(answer.digest);
             if (!entry || entry.peer !== peerKey) throw new TargetQueueError('QUEUE_CONFIRMATION_REQUIRED');
-            await lock(targetQueueKey(entry.batch.target), async () => {
-              if (entry.batch.items.some(item => c.queue.load(item.scopeId, item.commandId)?.revision !== item.revision))
-                throw new TargetQueueError('QUEUE_CONFIRMATION_REQUIRED');
-              entry.guard = await confirmation.answer(batchPeer, entry.batch, answer.capability, answer.answer, async sealed =>
-                dropDeclined(sealed, sealed ? await ports.permit?.(c) : undefined, c, entry.batch, ports.snapshot, (_key, work) => work()));
-            }, 'drop');
+            await confirmation.answerCard(batchPeer, entry, answer, {
+              lock, queue: c.queue, park: () => parkUnrecordedDecline(c, entry.batch),
+              drop: async () => dropDeclined(await ports.permit?.(c), c, entry.batch, ports.snapshot, (key, work) => lock(key, work, 'drop')),
+            });
             return { schemaVersion: 1, digest: answer.digest, allowed: true };
           }
           if ('ask' in input) return parts.ask(input, async preparing => askForPart(await ports.permit?.(c), input, c, { preparing, target: async () => { try { return c.target.current ? targetQueueKey(await c.target.current()) : null; } catch { return null; } }, reattempt: record => reattempts.view(c, record), pending: ports.snapshot, drop: record => lock(record.key, async () => dropTicket(c, record, await ports.snapshot()), 'drop') })); // before any card of one part
@@ -256,7 +255,7 @@ export function createTargetQueueService<C extends QueueServiceContext, Peer ext
               return withQueueExitStates(c, scopeId, await new TargetBatchExecutor(c.app, c.queue, await ports.effects(c, peer, async () => rollback.guard!()), { assert: async () => rollback.guard!() }, Date.now).rollback(rollback.batch));
             }
             if ('permit' in command) return withQueueExitStates(c, scopeId, await parts.deliver(first.request.identity, async begin => deliverUnderPermit(await ports.permit?.(c), { begin, context: c, scopeId, commandId: command.commandId, pending: (await ports.snapshot()).filter(row => row.key === first.key),
-              passing: confirmation.answered(challenges, first.key) ? null : { driver: () => driverFor(c, first), invalidate: () => confirmation.invalidate(challenges, first.key, c.queue) },
+              passing: answered(first.key) ? null : { driver: () => driverFor(c, first), invalidate: () => confirmation.invalidate(challenges, first.key, c.queue) },
               witness, live: () => ports.captureProcess(peer.pid, peer.uid), effects: consent => ports.effects(c, peer, consent) })));
             const publish = challenges.get(command.publishDigest), adopt = challenges.get(command.adoptDigest);
             if (!publish?.guard || !adopt?.guard || publish.peer !== peerKey || adopt.peer !== peerKey || publish.batch.items[0]?.commandId !== command.commandId) throw new TargetQueueError('QUEUE_CONFIRMATION_REQUIRED');

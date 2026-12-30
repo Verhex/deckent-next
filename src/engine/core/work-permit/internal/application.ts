@@ -361,6 +361,7 @@ export class WorkPermitApplication {
       if (!read?.startsProven || verification?.state !== 'available' || verification.phase !== 'accepted'
         || worker?.state === 'available' && (worker.failed || worker.notRun)
         || read.summary.acceptance.verdict !== 'accepted' && !part.acceptedCause || read.summary.change.state !== 'available' || read.summary.change.scope !== 'in-scope') return holdSentence('rule');
+      if (read.merge && !read.merge.verificationConfigured) return holdSentence('merge-verification');
       if (read.summary.risk.flags.includes('instruction-surface') || sensitivePaths(read.changedPaths, now.alwaysAskPaths).length) return holdSentence('sensitive');
       if (!this.predecessorsDelivered(record, run, run.graph.tasks.map(t => t.id))) return holdSentence('predecessor');
     }

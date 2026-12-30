@@ -131,7 +131,9 @@ it.skipIf(process.platform !== 'linux').each(['decline', 'decline and restart', 
           await expect(confirm(query, async () => 'no')).rejects.toThrow();
           ledger.exec('DROP TRIGGER no_decision');
         } finally { ledger.close(); }
-        await say('after-failure');
+        const reply = await say('after-failure');
+        expect(reply).toContain('a için teslim durdu. İşi /deliver');
+        expect(reply).not.toContain('denetimi bekliyor: a');
         expect(ticket('a').state).toBe('parked');
         expect(await git(target, 'rev-parse', TARGET)).toBe(base);
         return;

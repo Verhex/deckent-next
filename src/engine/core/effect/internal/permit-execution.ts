@@ -50,17 +50,17 @@ export async function dropTicket(c: DropContext, record: TargetQueueRecord, pend
   }
   return 'dropped';
 }
-/** The batch decision keeps every no. Permit and order tickets also leave the queue. Other tickets wait for individual cards. */
-export async function dropDeclined(sealed: boolean, permit: QueuePermit | undefined, c: DropContext & Readonly<{ document: Readonly<{ revision: string }> }>, batch: TargetBatch, snapshot: () => Promise<readonly TargetQueueRecord[]>, lock: (key: string, work: () => Promise<void>) => Promise<void>): Promise<void> {
+// Still under the answer lock, before any service turn can resume a ticket whose no could not be sealed.
+export function parkUnrecordedDecline(c: DropContext, batch: TargetBatch) {
   if (batch.operation === 'rollback') return;
-  if (!sealed) {
-    // An authenticated no that could not be sealed must not leave a runnable order.
-    for (const item of batch.items) {
-      const row = c.queue.load(item.scopeId, item.commandId);
-      if (row?.state === 'awaiting-confirmation') c.app.transition(row, { state: 'parked', reason: 'WORK_PERMIT_HOLD' });
-    }
-    return;
+  for (const item of batch.items) {
+    const row = c.queue.load(item.scopeId, item.commandId);
+    if (row && BEFORE_EFFECT.includes(row.state)) c.app.transition(row, { state: 'parked', reason: 'WORK_PERMIT_HOLD' });
   }
+}
+/** The batch decision keeps every no. Permit and order tickets also leave the queue. Other tickets wait for individual cards. */
+export async function dropDeclined(permit: QueuePermit | undefined, c: DropContext & Readonly<{ document: Readonly<{ revision: string }> }>, batch: TargetBatch, snapshot: () => Promise<readonly TargetQueueRecord[]>, lock: (key: string, work: () => Promise<void>) => Promise<void>): Promise<void> {
+  if (batch.operation === 'rollback') return;
   const [item] = batch.items, first = item && c.queue.load(item.scopeId, item.commandId);
   if (!permit || !first) return;
   const drop = async () => {
