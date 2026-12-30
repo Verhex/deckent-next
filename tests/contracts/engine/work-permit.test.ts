@@ -1112,7 +1112,11 @@ describe('one delivery sentence at the witnessed queue', () => {
     expect(resume).toHaveBeenCalledWith(probe, 'service-2', expect.any(Number));
     expect(f.permit.ordered(f.ticket('a', 'a'), person)).toEqual(seal);
     expect(f.ticket('a', 'a').verifyingSince).toBe(probe.verifyingSince);
+    await f.wait(1);
+    expect(f.ticket('z').deferredDeadline).toBe(seal!.expiresAt + 600_000);
     await f.wait();
+    const resumed = f.ticket('z');
+    expect(resumed.deferredDeadline).toBe(resumed.verifyingSince! + 600_000);
     for (const id of ['b', 'c']) { await orderBehind(f, [id]); await f.wait(); }
     expect(f.moves).toEqual(['publish:a', 'adopt:a', 'publish:b', 'adopt:b', 'publish:c', 'adopt:c']);
     expect(f.ticket('z').schedule?.passed).toBe(0);
@@ -1314,7 +1318,7 @@ describe('one delivery sentence at the witnessed queue', () => {
     expect(f.moves).toEqual([]);
   });
   it('keeps a changed patch out of a witnessed yes, asks again and rechecks sensitivity between publication and adoption', async () => {
-    const f = await delivery({ on: false, tasks: [task('a')], ask: ['src/a/**'] }), run = f.runs.get('r')!;
+    const f = await delivery({ on: false, tasks: [task('a'), task('b')], ask: ['src/a/**'] }), run = f.runs.get('r')!;
     const part = { identity: run.bindings[0]!.identity, outputDigest: 'c'.repeat(64), paths: ['src/a/x.ts'], revision: run.revision, unknown: false };
     f.ready.set('r', part);
     const order = await f.service.deliverySentence('s', peer, person, 'deliver all', 'one');
@@ -1345,7 +1349,10 @@ describe('one delivery sentence at the witnessed queue', () => {
     expect(await yes(await card())).toMatchObject({ stopped: ['r'], changed: true });
     f.state.ask = [];
     expect(await yes(await card())).toMatchObject({ stopped: ['r'], changed: true });
-    expect(await yes(await card())).toMatchObject({ queued: ['r'] });
+    const last = await card();
+    f.ready.set('b', { ...part, identity: run.bindings[1]!.identity, paths: ['src/b/x.ts'] });
+    expect(await yes(last)).toMatchObject({ queued: ['r'] });
+    expect(f.ticket('b')).toBeUndefined();
     f.during.target = () => { f.state.ask = ['src/a/**']; };
     await f.wait();
     expect(f.moves).toEqual(['publish:a']);
