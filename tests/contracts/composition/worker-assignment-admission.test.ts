@@ -13,7 +13,7 @@ import { applyModelCatalog, createRun, proposeRun } from '../../../src/index.js'
 import { brainProposalLines } from '#surfaces/core/run-planning/index.js';
 import { openConfiguredAttemptStore } from '../support/configured-open.js';
 import { classifyConfiguredRunSpending, inspectConfiguredWorkerReadiness } from '../../../src/composition/core/runs/index.js';
-import { inspectNativeCliWorker, resolveNativeCliWorkerProfile, isNativeCliWorkerProfile, openSqliteModelCatalogReader, readLocalOsIdentity } from '#adapters/index.js';
+import { inspectNativeCliWorker, resolveNativeCliWorkerProfile, isNativeCliWorkerProfile, openSqliteModelActivationReader, openSqliteModelCatalogReader, readLocalOsIdentity } from '#adapters/index.js';
 import { readWorkerModelPin } from '#domain/index.js';
 import { readFailureReasonText, ErrorRegistry, globalStateRoot, clearConfigCache, loadConfig, prepareProductDirectory } from '#platform/index.js';
 import { seedCatalog, SEED_CHANNEL } from '../support/model-catalog.js';
@@ -34,7 +34,7 @@ const run = (runId: string, workClass?: string) => ({ schemaVersion: 1 as const,
   tasks: [{ id: 't', kind: 'coding', dependencies: [], acceptanceCriteria: ['exit'], ...(workClass ? { workClass } : {}), workInput: input }],
   criterionDefinitions: [{ id: 'exit', version: 1, description: 'Accept zero exit', evaluator: { id: 'process-exit', version: 1 }, parameters: { acceptedExitCodes: [0] } }] } });
 
-async function seeded(fixture = false) {
+async function seeded(fixture = false, legacy = false) {
   const project = await mkdtemp(join(tmpdir(), 'dn-assignment-')); roots.push(project); const data = join(project, 'd');
   await mkdir(join(project, '.deckent'), { recursive: true }); const options = { env: { HOME: join(project, 'h') } }, configPath = join(project, '.deckent/config.json');
   await writeFile(configPath, JSON.stringify({ layout: { root: data }, cancellation: { maxConcurrentDeliveries: 1, recoveryPageSize: 1, maxAttempts: 1, retryDelayMs: 1, claimTtlMs: 10 } }));
@@ -60,7 +60,9 @@ async function seeded(fixture = false) {
     ? witnessedModelActivation('applyModelCatalog', project, options, command(fields))
     : applyModelCatalog(project, command(fields), options);
   const activate = (modelId: string | null, action = 'activate', expectedRevision = 0) => catalog({ action, channelId: SEED_CHANNEL, modelId, expectedRevision });
-  await catalog({ action: 'register', catalog: await seedCatalog() });
+  const seed = await seedCatalog();
+  if (legacy) for (const model of seed.providers[0].models) { delete model.familyId; delete model.generation; }
+  await catalog({ action: 'register', catalog: seed });
   await witnessedModelActivation('applyModelCatalog', project, options, [null, 'claude-sonnet-5-5'].map(modelId =>
     command({ action: 'activate', channelId: SEED_CHANNEL, modelId, expectedRevision: 0 })));
   const read = <T>(sql: string, ...args: string[]) => { const db = new DatabaseSync(path, { readOnly: true }); try { return db.prepare(sql).all(...args) as T[]; } finally { db.close(); } };
@@ -70,12 +72,33 @@ async function seeded(fixture = false) {
   return { project, options, path, activate, runs, execution, catalog, change, configDir };
 }
 
+it('assigns from a legacy ledger without rewriting the catalog, activation revisions or binding digest', async () => {
+  const f = await seeded(false, true), modelId = 'claude-opus-5-5', options = { busyTimeoutMs: 1000 };
+  await f.activate(modelId);
+  const snapshot = async () => {
+    const catalog = await openSqliteModelCatalogReader(f.path, options);
+    try {
+      const bindings = await openSqliteModelActivationReader(f.path, options);
+      try {
+        return { rows: await catalog.models(SEED_CHANNEL), activation: await catalog.activation('s', SEED_CHANNEL, modelId),
+          binding: await bindings.loadRecord('s', { providerId: SEED_CHANNEL, providerVersion: 1, modelId, modelVersion: 1 }) };
+      } finally { bindings.close(); }
+    } finally { catalog.close(); }
+  };
+  const before = await snapshot();
+  expect(before.rows.every(row => row.model.familyId === undefined)).toBe(true);
+  expect(before.binding).toMatchObject({ revision: 1, binding: { digest: expect.stringMatching(/^[a-f0-9]{64}$/) } });
+  await createRun(f.project, run('legacy', 'architecture'), f.options);
+  expect(f.execution('legacy').assignment).toMatchObject({ modelId, candidateIndex: 0, activationRevision: 1, effort: { level: 'high', source: 'candidate' },
+    skipped: [{ modelId: 'claude-opus-5-6', reason: 'WORKER_MODEL_NOT_ACTIVE' }] });
+  expect(await snapshot()).toEqual(before);
+});
+
 it('feature work with no listed model active in the scope is refused naming every candidate; no Run is created', async () => {
   const f = await seeded();
   // feature → standard: Opus is registered but not active here; the Codex and Cursor channels are not in this ledger at all.
   await expect(createRun(f.project, run('feature-none'), f.options)).rejects.toMatchObject({ code: 'WORKER_ASSIGNMENT_NONE', params: expect.objectContaining({ taskId: 't',
-    workClass: 'feature', skipped: 'claude-cli-subscription/claude-opus-5-6: WORKER_MODEL_NOT_ACTIVE; claude-cli-subscription/claude-opus-5-5: WORKER_MODEL_NOT_ACTIVE; codex-cli-subscription/gpt-6.2-sol: WORKER_CHANNEL_NOT_ACTIVE; '
-      + 'codex-cli-subscription/gpt-6.1-sol: WORKER_CHANNEL_NOT_ACTIVE; '
+    workClass: 'feature', skipped: 'claude-cli-subscription/claude-opus-5-6: WORKER_MODEL_NOT_ACTIVE; claude-cli-subscription/claude-opus-5-5: WORKER_MODEL_NOT_ACTIVE; '
       + 'cursor-cli-subscription/claude-opus-5-thinking-high: WORKER_CHANNEL_NOT_ACTIVE' }) });
   // The same ledger cannot supply a Docker profile for a different CLI. Resolve the repair from the connection registry.
   const file = join(f.project, '.deckent/config.json'), config = JSON.parse(await readFile(file, 'utf8'));
@@ -94,7 +117,7 @@ it('small work takes the active listed model; the Run freezes the pin and its se
   const task = f.execution('small');
   expect(readWorkerModelPin(task.profile.parameters)!.pin).toEqual({ channelId: SEED_CHANNEL, modelId: 'claude-sonnet-5-5', auxiliaryModelIds: [] });
   expect(isNativeCliWorkerProfile(task.profile as never)).toBe(true); // the tokenless worker on the person's login, never a Docker profile
-  expect(task.assignment).toMatchObject({ workClass: 'small', workClassRevision: 'work-classes-2026-12-22', candidatePolicy: { id: 'light', version: 3 }, candidateIndex: 1,
+  expect(task.assignment).toMatchObject({ workClass: 'small', workClassRevision: 'work-classes-2026-12-30', candidatePolicy: { id: 'light', version: 4 }, candidateIndex: 0,
     modelId: 'claude-sonnet-5-5', effort: { level: null, source: 'cli-default' }, skipped: [{ modelId: 'claude-sonnet-5-6', reason: 'WORKER_MODEL_NOT_ACTIVE' }] });
   const replay = await createRun(f.project, run('small', 'small'), f.options);
   expect(replay.admission).toEqual(created.admission); expect(f.runs()).toBe(1);
@@ -110,7 +133,7 @@ it('small work takes the active listed model; the Run freezes the pin and its se
     finishedAt: null, expiresAt: new Date(Date.now() + 600_000).toISOString(), imageVersion: null, imageId: null, staleProviders: ['claude'], appliedProfiles: 0, reason: null }));
   const refreshing = await createRun(f.project, run('refresh', 'small'), f.options);
   const comparison = { index: 0, modelId: 'claude-sonnet-5-6', reason: 'WORKER_MODEL_CLI_TOO_OLD', minCliVersion: '2.1.354', cliVersion: '2.1.321' };
-  expect(f.execution('refresh').assignment).toMatchObject({ schemaVersion: 3, modelId: 'claude-sonnet-5-5', candidateIndex: 1,
+  expect(f.execution('refresh').assignment).toMatchObject({ schemaVersion: 3, modelId: 'claude-sonnet-5-5', candidateIndex: 0,
     skipped: [{ ...comparison, source: isolated ? 'measured' : 'recorded' }] });
   const pinned = (id: string) => {
     const command = run(id, 'small');
@@ -139,7 +162,7 @@ it('small work takes the active listed model; the Run freezes the pin and its se
       expect(readWorkerModelPin(profile.parameters)!.pin.modelId).toBe(comparison.modelId);
       expect(resolveNativeCliWorkerProfile(profile as never).nativeSubscription!.preflight!.cliVersion).toBe('2.1.354');
     }
-    expect(f.execution('up').assignment).toMatchObject({ schemaVersion: 1, skipped: [] });
+    expect(f.execution('up').assignment).toMatchObject({ schemaVersion: 2, skipped: [] });
     expect((await createRun(f.project, run('refresh', 'small'), f.options)).admission).toEqual(refreshing.admission);
     await f.change('2.1.321');
     await createRun(f.project, run('down', 'small'), f.options);
@@ -217,7 +240,7 @@ it('a delivery check stays valid evidence when the CLI was updated after its pro
 it('once the scope activates Opus, feature work is assigned to it; spending classification sees the same subscription worker', async () => {
   const f = await seeded(); await f.activate('claude-opus-5-5');
   await createRun(f.project, run('feature'), f.options);
-  expect(f.execution('feature').assignment).toMatchObject({ workClass: 'feature', candidateIndex: 1, modelId: 'claude-opus-5-5' });
+  expect(f.execution('feature').assignment).toMatchObject({ workClass: 'feature', candidateIndex: 0, modelId: 'claude-opus-5-5' });
   const { graph } = run('feature-proposal');
   const proposal = { schemaVersion: 1 as const, commandId: 'p', proposalId: 'p', scopeId: 's', runId: 'feature-proposal', proposer: { id: 'o', issuer: 'test', subject: 'o' },
     source: { kind: 'human' as const }, budgetCeiling: { currency: 'USD', limitMinorUnits: 0 }, requiredPermissions: [], graph };

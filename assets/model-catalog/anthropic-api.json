@@ -1,6 +1,6 @@
 {
   "schemaVersion": 3,
-  "revision": "anthropic-api-2026-12-22",
+  "revision": "anthropic-api-2026-12-30",
   "providers": [
     {
       "id": "anthropic-api",
@@ -23,6 +23,8 @@
           "id": "claude-fable-5-1",
           "version": 1,
           "nativeId": "claude-fable-5-1",
+          "familyId": "anthropic.fable",
+          "generation": [5, 1],
           "protocols": [
             {
               "family": "anthropic-messages",
@@ -97,6 +99,8 @@
           "id": "claude-fable-5-2",
           "version": 1,
           "nativeId": "claude-fable-5-2",
+          "familyId": "anthropic.fable",
+          "generation": [5, 2],
           "protocols": [
             {
               "family": "anthropic-messages",
@@ -173,6 +177,8 @@
           "id": "claude-opus-5-6",
           "version": 1,
           "nativeId": "claude-opus-5-6",
+          "familyId": "anthropic.opus",
+          "generation": [5, 6],
           "protocols": [
             {
               "family": "anthropic-messages",
@@ -261,6 +267,8 @@
           "id": "claude-opus-5-5",
           "version": 1,
           "nativeId": "claude-opus-5-5",
+          "familyId": "anthropic.opus",
+          "generation": [5, 5],
           "protocols": [
             {
               "family": "anthropic-messages",
@@ -335,6 +343,8 @@
           "id": "claude-sonnet-5-6",
           "version": 1,
           "nativeId": "claude-sonnet-5-6",
+          "familyId": "anthropic.sonnet",
+          "generation": [5, 6],
           "protocols": [
             {
               "family": "anthropic-messages",
@@ -422,6 +432,8 @@
           "id": "claude-sonnet-5-5",
           "version": 1,
           "nativeId": "claude-sonnet-5-5",
+          "familyId": "anthropic.sonnet",
+          "generation": [5, 5],
           "protocols": [
             {
               "family": "anthropic-messages",
@@ -496,6 +508,8 @@
           "id": "claude-haiku-5-5",
           "version": 1,
           "nativeId": "claude-haiku-5-5",
+          "familyId": "anthropic.haiku",
+          "generation": [5, 5],
           "protocols": [
             {
               "family": "anthropic-messages",

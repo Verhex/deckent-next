@@ -1,4 +1,4 @@
-import { NATIVE_CLI_WORKER_ADAPTER_ID, nativeCliWorkerWrapperSchema, resolveTaskWorkClass, type ExecutionProfileDefinition, type RunProposalBinding, type RunWorkPermit, type TaskGraph, type WorkClassRegistry } from '#domain/index.js';
+import { NATIVE_CLI_WORKER_ADAPTER_ID, nativeCliWorkerWrapperSchema, resolveTaskWorkClass, type ExecutionProfileDefinition, type RunProposalBinding, type RunWorkPermit, type TaskGraph, type WorkerAssignment, type WorkClassRegistry } from '#domain/index.js';
 import { redactForRecord, shellCommand, t, terminalSafeText, type KnownSecretSnapshot, type Locale } from '#platform/index.js';
 import { sensitivePlaces } from './sensitive-paths.js';
 import limits from './card-limits.json' with { type: 'json' };
@@ -15,6 +15,27 @@ export const permitTargetFitsCard = (permit: Pick<RunWorkPermit, 'target'>, know
 export const pathFitsCard = (path: string, known?: KnownSecretSnapshot): boolean => shown(path, limits.pathChars, known) === path && !/[\p{Cc}\p{Cf}]/u.test(path);
 export const cardPathLimits = Object.freeze({ paths: limits.paths, pathChars: limits.pathChars });
 const permitPaths = ({ graph, permit }: PermitCard) => [...new Set(graph.tasks.filter(task => permit.tasks.includes(task.id)).flatMap(task => task.workInput?.scope.paths ?? []))].sort();
+
+/** ATAMA-1: the worker the system chose for a task (sealed in the admission input the person approves) and the listed ones it skipped; F2-12: how it was chosen goes under details. */
+export function assignmentRows(assignment: WorkerAssignment, locale: Locale, bounds: { assignmentChars: number; workClassChars: number }, known?: KnownSecretSnapshot): { head: string[]; detail: string[] } {
+  const worker = t('assignment.card.worker', { modelId: shown(assignment.modelId, bounds.assignmentChars, known), channelId: shown(assignment.channelId, bounds.assignmentChars, known) }, locale);
+  const sel = 'selector' in assignment ? assignment.selector : undefined, choice = { effort: assignment.effort.level ?? t('assignment.effort.cliDefault', {}, locale), workClass: shown(assignment.workClass, bounds.workClassChars, known), position: assignment.candidateIndex + 1 };
+  const how = !sel && assignment.skipped.length === assignment.candidateIndex ? t('assignment.card.workerChoiceFirst', choice, locale) : t('assignment.card.workerChoice', choice, locale); // A5 #12: plain words
+  const detail = [how];
+  if (sel) {
+    detail.push(t('assignment.card.selector', { position: sel.position + 1, expanded: sel.expanded, revision: shown(sel.roleRevision, bounds.workClassChars, known) }, locale));
+    const skipped = assignment.skipped.find(row => row.index === assignment.candidateIndex);
+    if (skipped) {
+      const model = shown(skipped.modelId, bounds.assignmentChars, known);
+      if ('minCliVersion' in skipped && typeof skipped.minCliVersion === 'string') detail.push(t('assignment.card.cli', { model, minimum: skipped.minCliVersion }, locale));
+      else if (skipped.reason === 'WORKER_MODEL_NOT_ACTIVE') detail.push(t('assignment.card.inactive', { model }, locale));
+      else if (skipped.reason === 'WORKER_MODEL_ROLE_REFUSED') detail.push(t('assignment.card.role', { model }, locale));
+      else if (skipped.reason === 'WORKER_MODEL_RETIRED' || skipped.reason === 'WORKER_MODEL_NOT_CURRENT') detail.push(t('assignment.card.lifecycle', { model }, locale));
+      else detail.push(t('assignment.card.skipped', { model, reason: skipped.reason }, locale));
+    }
+  }
+  return { head: [worker], detail };
+}
 
 /** The sealed package list a worker profile carries (one or none); the plan card names it. */
 export function sealedPackages(profile: Pick<ExecutionProfileDefinition, 'adapter' | 'parameters'>) {

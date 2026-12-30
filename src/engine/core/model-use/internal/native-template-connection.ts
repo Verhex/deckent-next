@@ -1,4 +1,5 @@
 import { configuredInvocationProfiles } from '#engine/core/provider-catalog/index.js';
+import { workerCandidatePool, type ModelCatalogReader, type WorkerAssignmentContext } from '#engine/core/model-activation/index.js';
 import { isDeepStrictEqual } from 'node:util';
 import { NATIVE_CLI_HEADLESS_ADAPTER_ID, isCandidateSelector, resolveTaskWorkClass, resolveWorkClassCandidates, type ExecutionRegistry } from '#domain/index.js';
 import { nativeCliHeadlessDefinitionSchema, nativeCliWorkerBindingSchema, type NativeCliHeadlessDefinition, type NativeCliWorkerBinding } from '#capabilities/index.js';
@@ -48,11 +49,18 @@ export async function connectedModelProfile(config: DeckentConfig, scopeId: stri
   return null;
 }
 /** F4 (BeUser A3): the models a native kind may run on this login: its bound model first, then every work class's candidate on the channel. */
-export async function nativeWorkerModels(config: DeckentConfig, scopeId: string, binding: NativeCliWorkerBinding, registry: ExecutionRegistry, channelId: string) {
+export async function nativeWorkerModels(config: DeckentConfig, context: WorkerAssignmentContext, binding: NativeCliWorkerBinding, registry: ExecutionRegistry, channelId: string, reader: ModelCatalogReader, template: { provider: string; cliVersion: string }) {
+  const { scopeId } = context, pool = workerCandidatePool(reader, context);
   const bound = configuredInvocationProfiles(config).find(profile => profile.scopeId === scopeId && modelInvocationProfileDigest(profile) === binding.profileDigest);
   const catalog = bound?.reference.providerId === channelId ? await new ModelBindingApplication({ read: async () => config.provider_catalog }).inspect(bound.reference) : null;
   const { policy } = resolveTaskWorkClass('small', undefined, registry.workClasses);
-  const candidates = policy.classes.flatMap(workClass => resolveWorkClassCandidates(policy, workClass)?.candidates ?? [])
-    .flatMap(row => !isCandidateSelector(row) && row.channelId === channelId ? [row.modelId] : []);
+  const candidates = new Set<string>();
+  for (const list of new Set(policy.classes.map(workClass => resolveWorkClassCandidates(policy, workClass)))) {
+    for (const row of list?.candidates ?? []) {
+      if (!isCandidateSelector(row)) { if (row.channelId === channelId) candidates.add(row.modelId); continue; }
+      if (!row.familyId || (row.channelIn && !row.channelIn.includes(channelId))) continue;
+      for (const id of await pool.admissible({ ...row, channelIn: [channelId] }, template)) candidates.add(id);
+    }
+  }
   return [...new Set([...catalog?.status === 'declared' ? [catalog.definition.model.nativeId] : [], ...candidates])].map(modelId => ({ channelId, modelId }));
 }

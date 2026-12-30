@@ -2529,9 +2529,10 @@ Regenerate: `npm run report:ai-floor`. Check without writing: `npm run report:ai
 - `src/domain/core/primitives/internal/values.ts`: `a3fac69f055866b7387f6a69f289c76a06b238e3bd45785874947ac05652a4a1`
 - `src/domain/core/principal/index.ts`: `34d34e7172aebce0ed53aae46ef2adaa6bfd62d734b21ad7b24332506e7bc13e`
 - `src/domain/core/principal/internal/principal.ts`: `cd65d09e087f956157342ea8f14b58745bc13fa0fcad60dd987673dcbfd654a7`
-- `src/domain/core/provider-catalog/index.ts`: `08faed84d516dd8b7aa6f85333a85a14b016cc34b8c5c126d476cb05bf2ed253`
+- `src/domain/core/provider-catalog/index.ts`: `6efd3ca9ea5069ba7dc4ea6e0430b0321ec5f4f58053210ee6b3c6e7863441b2`
 - `src/domain/core/provider-catalog/internal/binding.ts`: `8993ed3f60a625cd4da7b030f68a2aa520b42c722c291a00796e1afc9e15e4d9`
-- `src/domain/core/provider-catalog/internal/catalog-document.ts`: `587f0ec51d56f08530014b6ce52da49ef4eca7dddbad3ddc8d3cee840dab9c61`
+- `src/domain/core/provider-catalog/internal/catalog-document.ts`: `2b2a2ef41dbb60cae02c65d07350b5dc05e22a3f83c2c0f589d1a6419a2ad6ae`
+- `src/domain/core/provider-catalog/internal/catalog-families.ts`: `f278a33f23b1f56ff6ddfd64ccb184243894b78f4ea499504a1106b8b8528d46`
 - `src/domain/core/provider-catalog/internal/catalog-metadata.ts`: `0fd6ec004fe800fff33c610bb024260c19a954e5f5e3d6ede5d2e70dc13e4a33`
 - `src/domain/core/provider-catalog/internal/catalog-values.ts`: `05a8df094661a9f8c98b6d5ab46a5df85e0fde93b6310ffa28372eeae50f7ce0`
 - `src/domain/core/provider-catalog/internal/catalog.ts`: `5bceae14bfe3b6fd4b878c0f453715151d7d8c19b3b206f6175d7d632ebe492d`

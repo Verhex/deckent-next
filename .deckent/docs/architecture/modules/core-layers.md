@@ -54,9 +54,21 @@ It chooses the first candidate that passes without a warning. During an image re
 for each earlier candidate skipped for that warning. If all passing candidates warn, the first one wins and the Run carries its warning.
 Explicit pins stay fixed. If no candidate passes, `WORKER_ASSIGNMENT_NONE` reports the reasons. The choice (channel, exact model,
 effort, list position, catalog and WorkClass revisions) is sealed
-per task, and metrics v2 rows carry it. A candidate entry may be a role selector (role, tier bounds, maker and channel filters, effort)
-instead of an exact id; it expands through the model role registry when reached, and every candidate, exact or selected, must hold the
-`worker` role.
+per task, and metrics v2 rows carry it. Each entry is an exact id or a role selector with optional tier, maker, channel,
+family and effort fields. Every selected model must hold the `worker` role.
+
+Catalog v2 and v3 model rows may declare `familyId` and `generation` together. The generation is a pair of nonnegative
+safe integers, so `[6, 10]` follows `[6, 9]`. Record `version` and model names have no part in generation ordering.
+Selection uses a registered family and generation first. For rows without them, the domain looks up just those two
+fields in the validated packaged catalogs by channel and exact native ID. Unmatched rows stay unclassified.
+This lookup never adds candidates to the ledger, changes revisions or binding digests, or grants activation.
+A selector with `familyId` tries matching registered rows in descending generation order. Ties retain input order.
+Inactive, role-refused, retired and CLI-incompatible attempts leave reasons in the assignment seal. Approval details
+show the first skip within the selected entry. Ordinary role selectors preserve the registry positions of each channel and family,
+ordering active siblings within those positions newest first. They can still select rows without family data. The Core lists retain the exact Cursor entries and end with those ordinary selectors.
+A native template supplies the login. For an open request, the assigned model uses its own connected profile on that
+login. Explicit request pins, prepared profiles and replayed Runs retain their exact models. Registering new family data
+updates changed catalog rows without changing the channel or model activation rows or the v1 binding definition.
 
 Tier and role live in one versioned registry, `assets/model-roles/model-roles.json` (roles `brain`, `worker`, `recovery-decision`,
 `memory-evaluator`; tiers `worker` and `frontier`; the BeUser walker and evaluator roles declare `admits: "connected"` instead of a

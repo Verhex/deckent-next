@@ -1,6 +1,6 @@
 {
   "schemaVersion": 3,
-  "revision": "codex-cli-subscription-2026-12-12",
+  "revision": "codex-cli-subscription-2026-12-30",
   "providers": [
     {
       "id": "codex-cli-subscription",
@@ -29,6 +29,8 @@
           "id": "gpt-6.1-sol",
           "version": 1,
           "nativeId": "gpt-6.1-sol",
+          "familyId": "openai.sol",
+          "generation": [6, 1],
           "protocols": [
             {
               "family": "codex-jsonl",
@@ -118,6 +120,8 @@
           "id": "gpt-6-astra",
           "version": 1,
           "nativeId": "gpt-6-astra",
+          "familyId": "openai.astra",
+          "generation": [6, 0],
           "protocols": [
             {
               "family": "codex-jsonl",
@@ -207,6 +211,8 @@
           "id": "gpt-6-sol",
           "version": 1,
           "nativeId": "gpt-6-sol",
+          "familyId": "openai.sol",
+          "generation": [6, 0],
           "protocols": [
             {
               "family": "codex-jsonl",
@@ -296,6 +302,8 @@
           "id": "gpt-6-luna",
           "version": 1,
           "nativeId": "gpt-6-luna",
+          "familyId": "openai.luna",
+          "generation": [6, 0],
           "protocols": [
             {
               "family": "codex-jsonl",
@@ -383,6 +391,8 @@
           "id": "gpt-5.6-sol",
           "version": 1,
           "nativeId": "gpt-5.6-sol",
+          "familyId": "openai.sol",
+          "generation": [5, 6],
           "protocols": [
             {
               "family": "codex-jsonl",
@@ -472,6 +482,8 @@
           "id": "gpt-5.6-terra",
           "version": 1,
           "nativeId": "gpt-5.6-terra",
+          "familyId": "openai.terra",
+          "generation": [5, 6],
           "protocols": [
             {
               "family": "codex-jsonl",
@@ -561,6 +573,8 @@
           "id": "gpt-5.6-luna",
           "version": 1,
           "nativeId": "gpt-5.6-luna",
+          "familyId": "openai.luna",
+          "generation": [5, 6],
           "protocols": [
             {
               "family": "codex-jsonl",
@@ -734,6 +748,8 @@
           "id": "gpt-6.2-sol",
           "version": 1,
           "nativeId": "gpt-6.2-sol",
+          "familyId": "openai.sol",
+          "generation": [6, 2],
           "protocols": [
             {
               "family": "codex-jsonl",
@@ -813,6 +829,8 @@
           "id": "gpt-6.2-astra",
           "version": 1,
           "nativeId": "gpt-6.2-astra",
+          "familyId": "openai.astra",
+          "generation": [6, 2],
           "protocols": [
             {
               "family": "codex-jsonl",
@@ -892,6 +910,8 @@
           "id": "gpt-6.3-astra",
           "version": 1,
           "nativeId": "gpt-6.3-astra",
+          "familyId": "openai.astra",
+          "generation": [6, 3],
           "protocols": [
             {
               "family": "codex-jsonl",
@@ -981,7 +1001,9 @@
         "gpt-6-luna",
         "gpt-5.6-sol",
         "gpt-6.2-sol",
-        "gpt-6.2-astra"
+        "gpt-6.2-astra",
+        "gpt-6.3-astra",
+        "gpt-5.6-terra"
       ]
     }
   ]

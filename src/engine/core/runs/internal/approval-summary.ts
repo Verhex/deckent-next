@@ -1,10 +1,10 @@
 import { advisoryProposalPermissions, dependencyTaskId, getPolicyVocabulary, isConflictEdge, isRecognisedProposalPermission, isWorkloadPrincipalRef, resolveTaskWorkClass,
   NATIVE_CLI_WORKER_ADAPTER_ID, NATIVE_NODE_DEPENDENCY_LAYOUT,
-  type AiExecutionGap, type PolicyDecision, type ProposalPermissionCatalog, type TaskAgentSeal, type WorkClassRegistry, type WorkerAssignment } from '#domain/index.js';
+  type AiExecutionGap, type PolicyDecision, type ProposalPermissionCatalog, type WorkClassRegistry, type WorkerAssignment, type TaskAgentSeal } from '#domain/index.js';
 import { currencyAmountText, redactForRecord, shortId, terminalSafeText, t, type KnownSecretSnapshot, type Locale } from '#platform/index.js';
 import type { BoundRunAdmission } from './admission.js';
 import { previousLine, workMember, type PreviousWork } from '#engine/core/previous-work/index.js';
-import { permitGapNote, permitLines, permitOmittedLine, sealedPackages, taskClassText, type PermitGaps } from '#engine/core/permit-card/index.js';
+import { assignmentRows, permitGapNote, permitLines, permitOmittedLine, sealedPackages, taskClassText, type PermitGaps } from '#engine/core/permit-card/index.js';
 import type { RunCreate } from './store.js';
 import limits from './approval-summary-limits.json' with { type: 'json' };
 
@@ -14,16 +14,13 @@ const field = (raw: string, max: number, known?: KnownSecretSnapshot): string =>
   return clean.length > max ? clean.slice(0, max - 1) + '…' : clean;
 };
 
-/** ATAMA-1: the worker the system chose for a task (sealed in the admission input the person approves) and the listed ones it skipped; F2-12: how it was chosen goes under details. */
-function assignmentRows(assignment: WorkerAssignment | undefined, locale: Locale, known?: KnownSecretSnapshot, agent?: TaskAgentSeal): { head: string[]; detail: string[] } {
+function taskRowsFor(assignment: WorkerAssignment | undefined, locale: Locale, known?: KnownSecretSnapshot, agent?: TaskAgentSeal): { head: string[]; detail: string[] } {
   const named = agent?.name !== undefined && agent.name !== agent.agentId, seal = agent ? { agentId: field(agent.agentId, limits.assignmentChars, known), name: field(agent.name ?? '', limits.assignmentChars, known), revision: agent.revision, standing: agent.standing === 'active' ? t('agent.standing.active', {}, locale) : t('agent.standing.candidate', {}, locale) } : null, chosen = agent && seal ? [named ? t('agent.card.selectedNamed', seal, locale) : t('agent.card.selected', seal, locale), ...(agent.skills.length ? [t('agent.card.skills', { skills: field(agent.skills.map(row => t('agent.card.skill', { skillId: row.skillId, revision: row.revision }, locale)).join(', '), limits.assignmentChars, known) }, locale)] : [])] : []; // S8-1b; F2-11 pinned skills; a64: the name beside the immutable id in the head, so a name can never stand in for another agent's id
   if (!assignment) return { head: chosen, detail: [] };
-  const worker = t('assignment.card.worker', { modelId: field(assignment.modelId, limits.assignmentChars, known), channelId: field(assignment.channelId, limits.assignmentChars, known) }, locale);
-  const sel = 'selector' in assignment ? assignment.selector : undefined, choice = { effort: assignment.effort.level ?? t('assignment.effort.cliDefault', {}, locale), workClass: field(assignment.workClass, limits.workClassChars, known), position: assignment.candidateIndex + 1 };
-  const how = !sel && assignment.skipped.length === assignment.candidateIndex ? t('assignment.card.workerChoiceFirst', choice, locale) : t('assignment.card.workerChoice', choice, locale); // A5 #12: plain words
-  // F-W2: no "skipped before it" count: it named no model and no reason; the choice line says the model is the first that can run here.
-  return { head: [...chosen, worker], detail: [how, ...(sel ? [t('assignment.card.selector', { position: sel.position + 1, expanded: sel.expanded, revision: field(sel.roleRevision, limits.workClassChars, known) }, locale)] : [])] };
+  const rows = assignmentRows(assignment, locale, limits, known);
+  return { head: [...chosen, ...rows.head], detail: rows.detail };
 }
+
 /** One catalog for the person's refusal and the model's 'unrecognised (advisory)' marker, so the two paths cannot diverge (accept_mark). */
 export function runProposalPermissionCatalog(registry: WorkClassRegistry | undefined): ProposalPermissionCatalog {
   return [...getPolicyVocabulary().resources, ...(resolveTaskWorkClass('', undefined, registry).policy.proposalPermissions ?? [])];
@@ -38,7 +35,7 @@ export function renderRunCreateApprovalSummary(command: BoundRunAdmission, creat
   const tasks = create.graph.tasks, permissions = command.proposal ? advisoryProposalPermissions(command.proposal.requiredPermissions, command.graph) : undefined;
   const aiProposal = !!command.proposal && isWorkloadPrincipalRef(create.actor);
   const unknown = t('approval.plan.undeclared', {}, locale), executionOf = (id: string) => create.execution.tasks.find(row => row.taskId === id);
-  const taskTitle = (task: (typeof tasks)[number]) => field(task.workInput?.title ?? task.workInput?.task ?? task.id, limits.titleChars, known), assigned = tasks.slice(0, limits.taskRows).map(task => ({ task, rows: assignmentRows(executionOf(task.id)?.assignment, locale, known, executionOf(task.id)?.agent) }));
+  const taskTitle = (task: (typeof tasks)[number]) => field(task.workInput?.title ?? task.workInput?.task ?? task.id, limits.titleChars, known), assigned = tasks.slice(0, limits.taskRows).map(task => ({ task, rows: taskRowsFor(executionOf(task.id)?.assignment, locale, known, executionOf(task.id)?.agent) }));
   const taskRows = assigned.map(({ task, rows }) => {
     const profile = executionOf(task.id)?.profile;
     const label = profile ? field(profile.id, limits.assignmentChars, known).replace(/[0-9a-f]{32,}/giu, shortId) : '';

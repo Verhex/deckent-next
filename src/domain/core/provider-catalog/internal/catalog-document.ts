@@ -20,16 +20,20 @@ export { CATALOG_CHANNEL_KINDS, NATIVE_CLI_CHANNELS, MODEL_LIFECYCLE_STATES, REA
 const channelV2 = z.strictObject({ kind: z.enum(CATALOG_CHANNEL_KINDS), cli: z.enum(NATIVE_CLI_CHANNELS).nullable(),
   aliases: aliasesSchema });
 /** The v1 model fields (id, version, nativeId, protocols) with the exact-id grammar, plus the selection data. */
-const modelV2 = z.strictObject({ id: identitySchema, version: counterSchema.positive(), nativeId: exactModelIdSchema,
+const modelFields = z.strictObject({ id: identitySchema, version: counterSchema.positive(), nativeId: exactModelIdSchema,
   protocols: z.array(providerProtocolSchema).min(1).readonly(), lifecycle: modelLifecycleSchema,
   minCliVersion: cliVersionSchema.nullable(), efforts: z.array(z.enum(REASONING_EFFORTS)).max(REASONING_EFFORTS.length).readonly(),
   aliases: aliasesSchema,
+  familyId: identitySchema.optional(),
+  generation: z.tuple([counterSchema, counterSchema]).readonly().optional(),
   effortBinding: z.strictObject({ mode: z.literal('fixed-model'), level: z.enum(REASONING_EFFORTS) }).readonly().optional(),
 });
+const pairedFamily = (model: z.infer<typeof modelFields>) => (model.familyId === undefined) === (model.generation === undefined);
+const modelV2 = modelFields.refine(pairedFamily);
 // Additive record metadata: old admission fields are retained and must agree, never a second source of authority.
 const channelV3 = channelV2.extend(channelMetadataSchema.shape).refine(c => c.client === c.cli
   && JSON.stringify(c.aliasesRefused) === JSON.stringify(c.aliases));
-const modelV3 = modelV2.extend(modelMetadataSchema.shape).refine(m => m.channelModelId === m.nativeId
+const modelV3 = modelFields.extend(modelMetadataSchema.shape).refine(pairedFamily).refine(m => m.channelModelId === m.nativeId
   && m.minClientVersion === m.minCliVersion && JSON.stringify(m.reasoning.supportedEfforts) === JSON.stringify(m.efforts)
   && (m.reasoning.defaultEffort === null || m.reasoning.supportedEfforts.includes(m.reasoning.defaultEffort)));
 export const catalogChannelSchema = z.union([channelV3, channelV2]).readonly();

@@ -1,10 +1,10 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { openSqliteLedger } from '#adapters/core/sqlite-ledger/index.js';
 import { openSqliteModelCatalogReader, openSqliteModelCatalogStore, readMonitorLedger } from '#adapters/index.js';
-import { catalogModelRetired, catalogPinModelEvidence, parseModelCatalogCommand, parseProviderCatalogDocument, retiredModelActivationRefusal } from '#domain/index.js';
+import { catalogModelRetired, catalogPinModelEvidence, orderCatalogFamilies, parseModelCatalogCommand, parseProviderCatalogDocument, retiredModelActivationRefusal } from '#domain/index.js';
 import { admitWorkerModels, composeModelRolePolicy, inspectAdmissibleWorkerModels, type ModelCatalogAdmission } from '#engine/index.js';
 const roots: string[] = [];
 afterEach(async () => { await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
@@ -17,6 +17,23 @@ function admission(input: unknown): ModelCatalogAdmission {
   return { command, actor, admittedAtMs: 1, authorizations: targets.map(target => ({ target, action: 'activate', level: command.action === 'register' ? 'installation' : 'scope', authorization: { revision: 'p', ruleId: 'g' } })) };
 }
 describe('catalog v3 packaged seeds through ledger and admission', () => {
+  it('classifies legacy rows only by exact channel and native ID, preserving registered metadata and row identity', async () => {
+    for (const file of await readdir(new URL('../../../assets/model-catalog/', import.meta.url))) {
+      if (!file.endsWith('.json')) continue;
+      for (const { id: channelId, models } of parseProviderCatalogDocument(await seed(file.slice(0, -5))).providers) {
+        for (const { familyId, generation, ...model } of models) {
+          if (!familyId) continue;
+          const legacy = { channelId, model }, other = { channelId: 'other', model };
+          const local = { channelId, model: { ...model, familyId: 'local.family', generation } };
+          const unknown = { channelId, model: { ...model, nativeId: model.nativeId + '-preview' } };
+          const rows = [local, other, unknown, legacy];
+          expect(orderCatalogFamilies(rows, familyId)).toEqual([legacy]);
+          expect(orderCatalogFamilies(rows, 'local.family')).toEqual([local]);
+          expect(model).not.toHaveProperty('familyId');
+        }
+      }
+    }
+  });
   it('has exactly the visible Codex selection, source provenance, ultra, retirement and recommendations', async () => {
     const raw = await seed('codex-cli-subscription'); const doc = parseProviderCatalogDocument(raw);
     expect(doc.schemaVersion).toBe(3);
@@ -30,7 +47,7 @@ describe('catalog v3 packaged seeds through ledger and admission', () => {
       pricing: { kind: 'subscription' }, provenance: { sourceUrl: 'https://raw.githubusercontent.com/openai/codex/rust-v0.177.3/codex-rs/models-manager/models.json', fetchedOn: '2026-12-12' } });
     expect(raw.providers[0].channel).toMatchObject({ client: 'codex', billing: 'subscription', provenance: { fetchedOn: expect.any(String), etag: expect.any(String), clientVersion: expect.stringMatching(/^0\.\d+\.\d+$/) } });
     expect(raw.providers[0].models.find((m: { nativeId: string }) => m.nativeId === 'gpt-5.5').lifecycle).toMatchObject({ state: 'deprecated', retiredOn: '2026-10-14', replacementModelId: 'gpt-6.1-sol' });
-    expect(raw.recommendedActivations[0].modelIds.sort()).toEqual(['gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.1-sol', 'gpt-6-astra', 'gpt-6-sol', 'gpt-6-luna', 'gpt-5.6-sol'].sort());
+    expect(raw.recommendedActivations[0].modelIds.sort()).toEqual(['gpt-6.3-astra', 'gpt-5.6-terra', 'gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.1-sol', 'gpt-6-astra', 'gpt-6-sol', 'gpt-6-luna', 'gpt-5.6-sol'].sort());
     for (const id of existingIds) expect(raw.providers[0].models.find((m: { nativeId: string }) => m.nativeId === id)).toMatchObject({ canonicalModelId: id, vendorId: 'openai', contextWindow: 272000, maxOutputTokens: null, minClientVersion: '0.159.2', pricing: { kind: 'subscription' } });
     // The CLI debug catalog (first observed 0.169.1, re-read 0.174.0) is observed evidence, not a vendor-declared minimum or session-start name.
     const provenance = { localPath: 'codex debug models', fetchedOn: '2026-12-06T01:32:45Z', clientVersion: '0.174.0' };
@@ -38,7 +55,7 @@ describe('catalog v3 packaged seeds through ledger and admission', () => {
       ['gpt-6.2-sol', 'GPT-6.2-Sol', 'Fast, go-to model for coding and everyday work.', 500000, ['text', 'image'], 1],
       ['gpt-6.2-astra', 'GPT-6.2-Astra', 'Our most capable model for complex coding and professional work.', 272000, ['text', 'image'], 2],
     ] as const) expect(doc.providers[0]!.models.find(m => m.nativeId === id)).toEqual({
-      id, version: 1, nativeId: id, channelModelId: id, canonicalModelId: id, vendorId: 'openai', displayName, description,
+      id, version: 1, nativeId: id, familyId: priority === 1 ? 'openai.sol' : 'openai.astra', generation: [6, 2], channelModelId: id, canonicalModelId: id, vendorId: 'openai', displayName, description,
       protocols: [{ family: 'codex-jsonl', version: 'v1', capabilities: [] }], aliases: [],
       lifecycle: { state: 'active', deprecatedOn: null, retireNotBefore: null, retiredOn: null, source: null },
       contextWindow, maxOutputTokens: null, modalities: { input, output: [] },
@@ -110,7 +127,9 @@ describe('catalog v3 packaged seeds through ledger and admission', () => {
     const apply = (command: object) => store.apply(admission({ schemaVersion: 1, commandId: `c${++n}`, scopeId: 's', ...command }));
     const channelId = 'codex-cli-subscription', modelId = 'gpt-6.1-sol';
     try {
-      await apply({ action: 'register', catalog: await seed(channelId) });
+      const legacy = await seed(channelId);
+      for (const model of legacy.providers[0].models) { delete model.familyId; delete model.generation; }
+      await apply({ action: 'register', catalog: legacy });
       const reader = await openSqliteModelCatalogReader(path, options);
       try {
         expect(await reader.activation('s', channelId, modelId)).toBeNull();
@@ -123,6 +142,11 @@ describe('catalog v3 packaged seeds through ledger and admission', () => {
         await expect(admitWorkerModels(task(), 's', reader, Date.parse('2026-10-02'))).rejects.toMatchObject({ code: 'WORKER_MODEL_NOT_ACTIVE' });
         await expect(admitWorkerModels(task('default'), 's', reader, Date.parse('2026-10-02'))).rejects.toMatchObject({ code: 'WORKER_MODEL_ALIAS_REFUSED' });
         await apply({ action: 'activate', channelId, modelId, expectedRevision: 0 });
+        const before = await reader.activation('s', channelId, modelId);
+        await apply({ action: 'register', catalog: await seed(channelId) });
+        expect(await reader.activation('s', channelId, modelId)).toEqual(before);
+        expect(await reader.activation('s', channelId, 'gpt-6.3-astra')).toBeNull();
+        expect((await reader.models(channelId)).find(m => m.modelId === modelId)).toMatchObject({ revision: 2, model: { familyId: 'openai.sol', generation: [6, 1] } });
         await expect(admitWorkerModels(task(modelId, 'codex-cli 0.159.1'), 's', reader, Date.parse('2026-10-02'))).rejects.toMatchObject({ code: 'WORKER_MODEL_CLI_TOO_OLD' });
         // Admitted with no caveat: admission now resolves to its typed warnings (WORKER-AUTO-REFRESH), none without a refresh in flight.
         await expect(admitWorkerModels(task(), 's', reader, Date.parse('2026-10-02'))).resolves.toEqual([]);

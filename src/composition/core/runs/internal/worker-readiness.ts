@@ -24,8 +24,8 @@ export async function inspectConfiguredWorkerReadiness(root: string, scopeId: st
         ? await workerCliVersion(binding).catch(() => null) : null;
       return { profile: version ? withWorkerCliVersion(profile, version) : profile, provider, connectionId: connection?.id, update: binding && nativeCliUpdateCommand(provider) };
     }));
-    return await inspectWorkerReadiness(registry.data, templates, reader,
-      { scopeId, nowMs: Date.now(), imageRefreshInProgress: await isToolchainRefreshInProgress(root, options), roles: composeModelRolePolicy(config['model_roles']) },
+    const assignment = { scopeId, nowMs: Date.now(), imageRefreshInProgress: await isToolchainRefreshInProgress(root, options), roles: composeModelRolePolicy(config['model_roles']) };
+    return await inspectWorkerReadiness(registry.data, templates, reader, assignment,
       (template, input, evidence) => compileNativeCodingWorkInput(template, input, undefined, evidence), async (template, model) => {
         const binding = nativeCliWorkerBindingSchema.safeParse(template.parameters['worker']);
         if (!binding.success) return true;
@@ -33,7 +33,7 @@ export async function inspectConfiguredWorkerReadiness(root: string, scopeId: st
         if (!connection) return false;
         // #192 gap 2: a worker spends the login as the person's AI actor, so a consent without `ai` would refuse the Run (HEADLESS_DELEGATION_REFUSED).
         // F4: every model the kind may run needs it (the bound model first), and the repair names that model; another model's consent is never rewritten by it.
-        const models = await nativeWorkerModels(config, scopeId, binding.data, registry.data, model.channelId);
+        const models = await nativeWorkerModels(config, assignment, binding.data, registry.data, model.channelId, reader, nativeCodingTemplateWorker(template));
         for (const examined of models.some(row => row.modelId === model.modelId) ? models : [...models, model]) {
           const found = examined.modelId === model.modelId ? connection : await connectedModelProfile(config, scopeId, binding.data, examined);
           const classes: readonly string[] = (found?.definition.delegatedUse as { classes?: readonly string[] } | null)?.classes ?? [];

@@ -70,10 +70,10 @@ const selectorList = (max: number) => z.array(identitySchema).min(1).max(max).re
  * registry's order, to the exact catalog models that hold `role` (S2 `model_roles`, the only tier/role owner), pass the optional tier, maker
  * (canonical, via the maker registry) and channel filters, are in the scope's catalog and active there; each expanded model then goes through
  * the same admission check as an exact candidate and the seal records the concrete id plus the expansion digest. A model that is new data
- * (catalog row + role row + activation) thus joins a list with no list or code edit. A maker filter never matches an unknown maker. */
+ * (catalog row + role row + activation) thus joins a list with no list or code edit. Family selectors try registered members newest first and retain refusals in the seal. */
 export const candidateSelectorSchema = z.strictObject({ role: identitySchema, minTier: z.enum(MODEL_TIERS).optional(), maxTier: z.enum(MODEL_TIERS).optional(),
   makerIn: selectorList(limits.selectorMakers).optional(), makerNotIn: selectorList(limits.selectorMakers).optional(),
-  channelIn: selectorList(limits.selectorChannels).optional(), effort: z.enum(REASONING_EFFORTS).optional(),
+  familyId: identitySchema.optional(), channelIn: selectorList(limits.selectorChannels).optional(), effort: z.enum(REASONING_EFFORTS).optional(),
 }).refine(value => (value.makerIn === undefined || value.makerNotIn === undefined)
   && (value.minTier === undefined || value.maxTier === undefined || tierRank(value.minTier) <= tierRank(value.maxTier))).readonly();
 export type CandidateSelector = z.infer<typeof candidateSelectorSchema>;

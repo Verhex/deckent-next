@@ -10,26 +10,29 @@ const profile = { schemaVersion: 1, version: 1, criterionTypes: ['completion'], 
 const overlay = (extra: object) => workClassRegistrySchema.parse({ schemaVersion: 4, revision: 'acme-1', classes: [{ id: 'acme', defaultEffort: 'high', acceptanceProfile: profile }],
   bindings: [], evidenceExtensions: [], candidatePolicies: [], ...extra });
 
-it('the Core seed is registry v5: every class names a declared list of exact catalog models in owner order, ending in one role selector', async () => {
-  expect(CORE_WORK_CLASSES.schemaVersion).toBe(5); expect(CORE_WORK_CLASSES.revision).toBe('work-classes-2026-12-22');
+it('the Core seed is registry v5: every class names a declared list of catalog families and exact models in owner order, ending in a role selector', async () => {
+  expect(CORE_WORK_CLASSES.schemaVersion).toBe(5); expect(CORE_WORK_CLASSES.revision).toBe('work-classes-2026-12-30');
   const policy = mergeWorkClassRegistries(CORE_WORK_CLASSES, []);
   const lists = Object.fromEntries(policy.classes.map(row => [row.id, resolveWorkClassCandidates(policy, row)?.id]));
   expect(lists).toEqual({ small: 'light', test: 'light', feature: 'standard', design: 'deep', architecture: 'deep', 'security-critical': 'deep' });
   const known = new Map<string, Set<string>>();
   for (const name of ['claude-cli-subscription', 'codex-cli-subscription', 'cursor-cli-subscription']) {
     const document = parseProviderCatalogDocument(JSON.parse(await readFile(new URL(`../../../assets/model-catalog/${name}.json`, import.meta.url), 'utf8')));
-    for (const provider of document.providers) known.set(provider.id, new Set(provider.models.filter(model => model.lifecycle.state === 'active').map(model => model.nativeId)));
+    for (const provider of document.providers) known.set(provider.id, new Set(provider.models.filter(model => model.lifecycle.state === 'active').flatMap(model => [model.nativeId, model.familyId ?? model.nativeId])));
   }
   // Every seed candidate is a current model of a packaged native CLI catalog (exact id, never an alias); activation stays the scope's decision.
   for (const list of policy.candidatePolicies ?? []) for (const row of list.candidates) {
-    if (isCandidateSelector(row)) continue;
+    if (isCandidateSelector(row)) {
+      if (row.familyId) expect(known.get(row.channelIn![0]!)?.has(row.familyId)).toBe(true);
+      continue;
+    }
     expect(known.get(row.channelId)?.has(row.modelId), `${row.channelId}/${row.modelId}`).toBe(true);
   }
-  expect(policy.candidatePolicies?.find(row => row.id === 'standard')?.candidates.map(row => [isCandidateSelector(row) ? row.role : row.modelId, row.effort ?? null]))
-    .toEqual([['claude-opus-5-6', null], ['claude-opus-5-5', null], ['gpt-6.2-sol', 'medium'], ['gpt-6.1-sol', 'medium'], ['claude-opus-5-thinking-high', null], [WORK_CLASS_WORKER_ROLE, null]]);
+  expect(policy.candidatePolicies?.find(row => row.id === 'standard')?.candidates.map(row => [isCandidateSelector(row) ? row.familyId ?? row.role : row.modelId, row.effort ?? null]))
+    .toEqual([['anthropic.opus', null], ['openai.sol', 'medium'], ['claude-opus-5-thinking-high', null], [WORK_CLASS_WORKER_ROLE, null]]);
   // M3: each Core list ends in exactly one selector of the worker role, so a model admitted as data (catalog + role row) joins it.
-  expect(Object.fromEntries((policy.candidatePolicies ?? []).map(list => [list.id, [list.version, list.candidates.filter(isCandidateSelector)]]))).toEqual({
-    light: [3, [{ role: 'worker', maxTier: 'worker' }]], standard: [4, [{ role: 'worker', minTier: 'frontier' }]], deep: [5, [{ role: 'worker', minTier: 'frontier', effort: 'high' }]] });
+  expect(Object.fromEntries((policy.candidatePolicies ?? []).map(list => [list.id, [list.version, list.candidates.filter(isCandidateSelector).filter(row => !row.familyId)]]))).toEqual({
+    light: [4, [{ role: 'worker', maxTier: 'worker' }]], standard: [5, [{ role: 'worker', minTier: 'frontier' }]], deep: [6, [{ role: 'worker', minTier: 'frontier', effort: 'high' }]] });
   for (const list of policy.candidatePolicies ?? []) expect(isCandidateSelector(list.candidates.at(-1)!)).toBe(true);
   // The pinned-model path keeps the class targets unchanged (a person's explicit pin; A1 retuning applies to the system assignment).
   expect(Object.fromEntries(CORE_WORK_CLASSES.classes.map(row => [row.id, row.defaultEffort]))).toEqual({ small: 'high', test: 'high', feature: 'xhigh',
@@ -57,14 +60,14 @@ it('an overlay adds its own list, replaces a Core list only against its exact ve
     candidatePolicies: [{ id: 'acme-list', version: 1, candidates: [{ channelId: 'erp-cli', modelId: 'erp-model' }] }] });
   const merged = mergeWorkClassRegistries(CORE_WORK_CLASSES, [own]);
   expect(resolveWorkClassCandidates(merged, merged.classes.find(row => row.id === 'acme'))?.candidates).toEqual([{ channelId: 'erp-cli', modelId: 'erp-model' }]);
-  const replace = (override?: object, version = 5) => overlay({ candidatePolicies: [{ id: 'standard', version, ...(override ? { override } : {}), candidates: [{ channelId: 'c', modelId: 'm' }] }] });
+  const replace = (override?: object, version = 6) => overlay({ candidatePolicies: [{ id: 'standard', version, ...(override ? { override } : {}), candidates: [{ channelId: 'c', modelId: 'm' }] }] });
   expect(() => mergeWorkClassRegistries(CORE_WORK_CLASSES, [replace()])).toThrow('WORK_CLASS_OVERRIDE_DENIED');
-  expect(() => mergeWorkClassRegistries(CORE_WORK_CLASSES, [replace({ previousVersion: 3 }, 5)])).toThrow('WORK_CLASS_OVERRIDE_DENIED');
+  expect(() => mergeWorkClassRegistries(CORE_WORK_CLASSES, [replace({ previousVersion: 4 }, 5)])).toThrow('WORK_CLASS_OVERRIDE_DENIED');
   // M3 bumped the Core lists to version 2: an overlay written against the alpha.54 list (version 1) no longer applies silently.
   expect(() => mergeWorkClassRegistries(CORE_WORK_CLASSES, [replace({ previousVersion: 1 })])).toThrow('WORK_CLASS_OVERRIDE_DENIED');
   // A v4 (exact-only) overlay still replaces a v5 Core list by compare-and-set.
-  const replaced = mergeWorkClassRegistries(CORE_WORK_CLASSES, [replace({ previousVersion: 4 })]);
-  expect(replaced.candidatePolicies?.find(row => row.id === 'standard')).toMatchObject({ version: 5, candidates: [{ channelId: 'c', modelId: 'm' }] });
+  const replaced = mergeWorkClassRegistries(CORE_WORK_CLASSES, [replace({ previousVersion: 5 })]);
+  expect(replaced.candidatePolicies?.find(row => row.id === 'standard')).toMatchObject({ version: 6, candidates: [{ channelId: 'c', modelId: 'm' }] });
   expect(() => mergeWorkClassRegistries(CORE_WORK_CLASSES, [overlay({ candidatePolicies: [{ id: 'fresh', version: 2, override: { previousVersion: 1 }, candidates: [{ channelId: 'c', modelId: 'm' }] }] })]))
     .toThrow('WORK_CLASS_OVERRIDE_DENIED');
   expect(() => mergeWorkClassRegistries(CORE_WORK_CLASSES, [overlay({ classes: [{ id: 'acme', candidatePolicyId: 'nobody', defaultEffort: 'high', acceptanceProfile: profile }] })]))

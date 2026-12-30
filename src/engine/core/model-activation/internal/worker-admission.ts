@@ -68,7 +68,7 @@ const today = (nowMs: number) => new Date(nowMs).toISOString().slice(0, 10);
 /** The UTC day a catalog lifecycle date is compared with (admission, the activation cascade and an explicit activation). */
 export const catalogDay = today;
 
-async function checkModel(reader: ModelCatalogReader, scopeId: string, taskId: string, provider: string, cliVersion: string | null,
+export async function checkModel(reader: ModelCatalogReader, scopeId: string, taskId: string, provider: string, cliVersion: string | null,
   channelId: string, modelId: string, nowMs: number, warnings?: WorkerAdmissionWarning[], subscription?: { source: 'measured' | 'recorded' }): Promise<ModelCatalogModelRecord> {
   const refuse = (code: WorkerModelAdmissionCode, extra: Partial<WorkerModelAdmissionDetail> = {}): never => {
     throw new WorkerModelAdmissionError(code, Object.freeze({ taskId, channelId, modelId, ...extra }));
