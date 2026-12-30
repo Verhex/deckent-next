@@ -49,7 +49,7 @@ function planningWire(planning: SameTurnPlanningPort, pin: SameTurnPlanningPin, 
 }
 /** In-memory driver construction is pure. Admission probes and run files occur only inside the governed invocation. */
 export function createNativeAgentDriver(input: Readonly<{ profile: Prepared['profile']; execution: NativeAgentExecution; session: SameTurnToolSessionPort;
-  now: () => number; isolation: HeadlessIsolation; onPaidUsage?: (limit: ClaudeRateLimit, signal?: AbortSignal) => Promise<void>; paidExtraUsage?: 'continue' | 'stop-at-limit' }>) {
+  now: () => number; isolation: HeadlessIsolation; onLoginWait?: HeadlessSpawn['onLoginWait']; onPaidUsage?: (limit: ClaudeRateLimit, signal?: AbortSignal) => Promise<void>; paidExtraUsage?: 'continue' | 'stop-at-limit' }>) {
   const planning = input.session.planning;
   const { profile, entry, definition } = agentTarget(input.profile), execution = nativeAgentExecutionSchema.parse(input.execution);
   toolSessionSchema.parse(input.session.session);
@@ -85,7 +85,7 @@ export function createNativeAgentDriver(input: Readonly<{ profile: Prepared['pro
     async revoke() { lifetime.abort(); return input.session.revoke(); },
   };
   const checked = async (signal?: AbortSignal) => {
-    const sealed = await preflightNativeAgent(profile, input.now, input.isolation, signal);
+    const sealed = await preflightNativeAgent(profile, input.now, input.isolation, signal, undefined, input.onLoginWait);
     if (!isDeepStrictEqual(sealed.execution, execution)) {
       refusal = 'NATIVE_AGENT_CAPABILITY_UNSEALED'; refuse('HEADLESS_PREFLIGHT_FAILED', { check: 'agent-seal' });
     }

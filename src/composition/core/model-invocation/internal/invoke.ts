@@ -7,7 +7,7 @@ import { t, resolveLocale, SystemTrustedClock, type ConfigLoadOptions, type Trus
 import { configuredModelInvocationDeliverySurfaces } from './delivery-audit.js';
 import { randomUUID } from 'node:crypto';
 import { ModelInvocationError, modelInvocationCommandInputSchema, type ModelInvocationCommand, type ModelInvocationDeltaSink } from '#domain/index.js';
-import { configuredInvocationProfiles, verifiedPrincipal, ModelInvocationApplication, ModelInvocationPolicyAuthorization, ModelBindingApplication, ModelActivationApplication, ModelActivationPolicyAuthorization, assessModelInvocationProfileDeliveries, type ModelInvocationControllers, type ModelInvocationDelivery } from '#engine/index.js';
+import { configuredInvocationProfiles, verifiedPrincipal, ModelInvocationApplication, ModelInvocationPolicyAuthorization, ModelBindingApplication, ModelActivationApplication, ModelActivationPolicyAuthorization, assessModelInvocationProfileDeliveries, type ModelCapacityNotice, type ModelInvocationControllers, type ModelInvocationDelivery } from '#engine/index.js';
 import { openSqliteModelInvocationStore, openSqliteModelActivationReader, openSqliteModelActivationStore, type LocalPeerIdentity } from '#adapters/index.js';
 import { queryFailure } from '#composition/core/query-errors/index.js';
 import { loadInvocationContext, loadPeerInvocationContext } from './context.js';
@@ -21,8 +21,20 @@ type ApplicationOptions = {
   onPaidUsage?: ((limit: ClaudeRateLimit, signal?: AbortSignal) => Promise<void>) | undefined; snapshot?: ModelInspectionSnapshot; readOnly?: boolean; entry?: 'raw' | 'feature'; profileGuard?: InvocationGuard['profile'] | undefined;
   observeSpending?: InvocationGuard['spending'] | undefined; agent?: ModelInvocationNativeBinding | undefined;
 };
+const MILLISECONDS_PER_SECOND = 1000;
+/** Preflight, admission and later rounds share one transient notice, outside the assistant transcript. */
+export function createModelWaitNotice(language: ReturnType<typeof resolveLocale>, emit: (text: string) => void): ModelCapacityNotice {
+  let announced = false;
+  return counts => {
+    if (announced) return;
+    announced = true;
+    const remainingSeconds = Math.ceil(counts.remainingMs / MILLISECONDS_PER_SECOND);
+    emit(counts.limit > 1 ? t('headless.agent.resource.modelWaitShared', { ...counts, remainingSeconds }, language)
+      : t('headless.agent.resource.modelWait', { remainingSeconds }, language));
+  };
+}
 type InvokeOptions = {
-  capacity?: { language: ReturnType<typeof resolveLocale>; emit(text: string): void } | undefined;
+  capacity?: ApplicationOptions['capacityNotice'];
   input: ModelInvocationCommand; loadContext: (scopeId: string) => ReturnType<typeof loadInvocationContext>; options: ConfigLoadOptions;
   signal?: AbortSignal | undefined; delivery?: ModelInvocationDelivery | undefined; host?: RuntimeModelInvocationHost | undefined;
   onDelta?: ModelInvocationDeltaSink | undefined; entry?: 'raw' | 'feature'; onNotice?: ((text: string) => void | Promise<void>) | undefined;
@@ -59,7 +71,7 @@ export async function invoke({ input, loadContext, options, signal, delivery, ho
     const language = resolveLocale(undefined, options.env ?? process.env, context.config.language);
     const onPaidUsage = onNotice ? (limit: ClaudeRateLimit, lineSignal?: AbortSignal) => notifyNativePaidUsage(limit, language, host ?? options, terminal ?? '', command.scopeId, onNotice, AbortSignal.any([...(signal ? [signal] : []), ...(lineSignal ? [lineSignal] : [])])) : undefined;
     const forCommand = (value: ModelInvocationCommand) => application({ context, options, host, entry, agent, onPaidUsage, observeSpending: guard?.spending,
-      capacityNotice: capacity ? counts => capacity.emit(t('headless.agent.resource.modelWait', { ...counts, remainingSeconds: Math.ceil(counts.remainingMs / MILLISECONDS_PER_SECOND) }, capacity.language)) : undefined,
+      capacityNotice: capacity,
       profileGuard: async profile => { await configuredContinuationPin(value)?.(profile); await guard?.profile(profile); } });
     const app = forCommand(input);
     const result = await app.invoke(command, undefined, signal, delivery, onDelta).catch(error => modelSpendRefusal(context, command.scopeId, error));
@@ -119,7 +131,6 @@ export async function invokeConfiguredFeatureModel(projectRoot: string, input: M
 export async function invokePeerConfiguredFeatureModel(projectRoot: string, input: ModelInvocationCommand, peer: LocalPeerIdentity, options: ConfigLoadOptions = {}, delivery?: ModelInvocationDelivery, host?: RuntimeModelInvocationHost, onDelta?: ModelInvocationDeltaSink, signal?: AbortSignal, onNotice?: (text: string) => void | Promise<void>, capacity?: InvokeOptions['capacity']) {
   return invoke({ input, loadContext: scopeId => loadPeerInvocationContext(projectRoot, scopeId, options, peer, 'write'), options, signal, delivery, host, onDelta, entry: 'feature', onNotice, capacity, terminal: `${peer.uid}:${peer.pid}` });
 }
-const MILLISECONDS_PER_SECOND = 1000;
 
 /** Brain keeps its explicit source lineage when an authorized billing continuation changes the model reference. */
 export async function prepareConfiguredFeatureContinuation(root: string, command: ModelInvocationCommand, result: import('#engine/index.js').ModelInvocationResult,

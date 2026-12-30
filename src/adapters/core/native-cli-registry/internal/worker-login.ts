@@ -2,7 +2,7 @@ import { lockTable, marker, loginOccupancy, timedLoginWait } from './login-occup
 import { createHash, randomUUID } from 'node:crypto';
 import { closeSync, constants, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative, sep } from 'node:path';
-import { nativeWorkerLoginViews, readNativeCliWorkerParameters } from '#capabilities/index.js';
+import { type HeadlessEntry, nativeWorkerLoginViews, readNativeCliWorkerParameters } from '#capabilities/index.js';
 import { LOGIN_OBSERVER, nativeCliLoginCapacity, nativeCliAgent, nativeWorkerPolicy } from './registry.js';
 
 export const workerBinding = (profile: Parameters<typeof readNativeCliWorkerParameters>[0]) => readNativeCliWorkerParameters(profile)?.binding;
@@ -10,6 +10,30 @@ const digest = (value: string) => createHash('sha256').update(value).digest('hex
 const LOCK_DIR = 'login-locks';
 export const loginGuardPath = (configDir: string, stateDir: string) =>
   join(dirname(stateDir), LOCK_DIR, digest(configDir).slice(0, 32) + '.lock');
+export const loginRecordPath = (configDir: string, stateDir: string) => loginGuardPath(configDir, stateDir).replace(/\.lock$/u, '.login');
+const externalLogin = (path: string, configDir: string) =>
+  relative(realpathSync(dirname(dirname(path))), realpathSync(configDir)).split(sep)[0] === '..';
+
+/** Before admission only the login locks are observable. A missing lock table means serial use. */
+function loginWaitCounts(entry: HeadlessEntry, configDir: string, path: string) {
+  const limit = nativeWorkerPolicy.limits[entry.id] ?? entry.headless.connect.maxInFlight;
+  if (limit > 1) {
+    try {
+      const held = loginOccupancy(path);
+      if (!held.unobservable && !externalLogin(path, configDir)) return { limit, execution: Math.max(1, held.execution) };
+    } catch { /* An unavailable count must not change lock acquisition. */ }
+  }
+  return { limit: 1, execution: 1 };
+}
+export function loginWaitObserver(entry: HeadlessEntry, configDir: string, path: string, deadline: number,
+  notify: (counts: ReturnType<typeof loginWaitCounts> & { remainingMs: number; evaluating: number }) => void | Promise<void>) {
+  let announced = false;
+  return () => {
+    if (announced) return;
+    announced = true;
+    return notify({ ...loginWaitCounts(entry, configDir, path), evaluating: 0, remainingMs: Math.max(0, deadline - performance.now()) });
+  };
+}
 function syncDirectory(path: string) {
   const fd = openSync(dirname(path), constants.O_DIRECTORY | constants.O_RDONLY);
   try { fsyncSync(fd); } finally { closeSync(fd); }
@@ -90,7 +114,7 @@ export function workerLogin(use: LoginUse, bind: boolean | 'invocation' = false)
         && publish(path + '.seen-' + stamp, '1')) loginTransition(path, 'ledger-changed');
     }
     const stopped = marker(path + '.stopped') !== null;
-    const external = relative(realpathSync(dirname(root)), realpathSync(use.configDir)).split(sep)[0] === '..';
+    const external = externalLogin(path, use.configDir);
     const unobservable = lockTable() === null;
     return { path, shared, external, unobservable, limit: stopped ? 0 : external || unobservable ? entry.headless.connect.maxInFlight : limit, state: stopped ? 'stopped' as const : 'ready' as const };
   } catch { return { path, limit: 0, state: 'conflict' as const }; }

@@ -7,8 +7,7 @@ import { BUBBLEWRAP_ARGUMENT_MAX_COUNT, SANDBOX_VIEW_TOO_LARGE, producibleIsolat
 import { refuse, type NativeCliHeadlessDefinition } from './contract.js';
 import { buildHeadlessEnv, headlessFlagSetDigest, headlessRequiredFlags, type HeadlessEntry } from './env.js';
 import { headlessIsolationSeal, runHeadlessIsolated, type HeadlessIsolation, type HeadlessIsolationSeal } from './realm.js';
-import { stopLogin, loginGuardPath, workerLogin, type LoginUse } from '#adapters/core/native-cli-registry/index.js';
-import { loginRecordPath } from './login-lock.js';
+import { loginRecordPath, stopLogin, loginGuardPath, workerLogin, type LoginUse } from '#adapters/core/native-cli-registry/index.js';
 import { headlessExecutableRefusal, resolveHeadlessExecutable, type HeadlessExecutable } from './executable.js';
 /** A closed record's stored refusal (Doctor and the provider panel). The named sandbox argument-count refusal counts only in the writer's own
  * form: a v1 record over the launcher's fixed bound with counts the isolated launcher can produce; otherwise today's unverified reading. */
@@ -84,7 +83,7 @@ export function headlessAuth(auth: HeadlessEntry['headless']['auth'], output: Re
  * unisolated spawn exist on any path: an unusable realm is refused typed before any spawn, on every check.
  */
 export async function headlessPreflight(entry: HeadlessEntry, definition: NativeCliHeadlessDefinition, now: () => number, isolation: HeadlessIsolation,
-  signal?: AbortSignal, agent?: Readonly<{ flagSetDigest: string; requiredFlags: readonly string[]; worker?: LoginUse | undefined; refresh?: boolean }>, selection?: 'new' | 'path'): Promise<HeadlessPreflight> {
+  signal?: AbortSignal, agent?: Readonly<{ flagSetDigest: string; requiredFlags: readonly string[]; worker?: LoginUse | undefined; refresh?: boolean; onLoginWait?: import('#engine/index.js').ModelCapacityNotice | undefined }>, selection?: 'new' | 'path'): Promise<HeadlessPreflight> {
   const uid = process.getuid?.();
   if (uid === undefined) refuse('HEADLESS_PREFLIGHT_FAILED', { check: 'program-owner-unverified' });
   if (uid !== definition.ownerUid) refuse('HEADLESS_OWNER_MISMATCH');
@@ -125,7 +124,7 @@ export async function headlessPreflight(entry: HeadlessEntry, definition: Native
     const temporary = worker && cwd === runDir ? await mkdtemp(join(definition.stateDir, 'worker-check-')) : undefined;
     const result = await runHeadlessIsolated(entry, isolation, { executable, program, args,
       env: temporary ? buildHeadlessEnv(headless, temporary, configDir) : spawnEnv,
-      worker: configDir === definition.configDir ? worker : undefined, stateDir: definition.stateDir, runDir: temporary ?? cwd, configDir, now },
+      ...(configDir === definition.configDir && { worker, onLoginWait: agent?.onLoginWait }), stateDir: definition.stateDir, runDir: temporary ?? cwd, configDir, now },
       { timeoutMs: headless.limits.preflightTimeoutMs, outputBytes: headless.limits.preflightOutputBytes }, signal)
       .finally(async () => { if (temporary) await rm(temporary, { recursive: true, force: true }); });
     if (result.limit) refuse('HEADLESS_LIMIT_REACHED', { limit: result.limit });
