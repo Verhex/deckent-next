@@ -14,7 +14,7 @@ import PORT from './deliver-port.json' with { type: 'json' };
 export interface DeliveryPortHost extends TargetPermissionHost, Pick<CliBaseContext, 'gitDeliveryPermission'> {
   inspectInventory?: InventoryQueryHandler;
   inspectRun?: (root: string, query: RunQuery, options: ConfigLoadOptions) => Promise<Readonly<{ run: RunView | null }>>;
-  previewWorkspacePatch?: (root: string, identity: AttemptIdentity, options: ConfigLoadOptions) => Promise<Readonly<{ patch: WorkspacePatch; binding?: string }>>;
+  previewWorkspacePatch?: (root: string, identity: AttemptIdentity, options: ConfigLoadOptions) => Promise<Readonly<{ patch: WorkspacePatch; receipt?: { digest: string }; binding?: string }>>;
   checkWorkspaceIntegration?: (root: string, identity: AttemptIdentity, options: ConfigLoadOptions) => ReturnType<WorkspaceIntegrationApplication['check']>;
   prepareWorkspaceIntegration?: (root: string, command: IntegrationCommand, options: ConfigLoadOptions) => ReturnType<WorkspaceIntegrationApplication['prepare']>;
   renderUnifiedDiff?: (path: string, before: string | null, after: string | null) => string;
@@ -202,7 +202,14 @@ export function terminalDeliveryPort(root: string, context: DeliveryPortHost, op
     if (base ? execution.adoption.targets.includes(base) : execution.adoption.targets.length) return {};
     return { permissionTarget: base ?? PORT.suggestedBranch };
   }
-  return { ...(context.sensitiveDelivery ? { sensitiveDelivery: context.sensitiveDelivery } : {}), ask: ({ scopeId, runId, taskId }, how) => askDelivery({ scopeId, runId, taskId }, how), decline: ({ scopeId, runId, taskId }) => askDelivery.decline({ scopeId, runId, taskId }), ...(allow ? { allowTarget: (ref, scope, ask) => allow(root, options, ref, scope, ask) } : {}), checkFresh, ...(inspectRun ? { reselect: target => currentSelection(target, target) } : {}), ...(queue ? { queue } : {}), ...(dismiss ? { dismiss } : {}), ...(record ? { record } : {}),
+  return { ...(context.sensitiveDelivery ? { sensitiveDelivery: context.sensitiveDelivery } : {}), ask: ({ scopeId, runId, taskId }, how) => askDelivery({ scopeId, runId, taskId }, how), async decline({ scopeId, runId, taskId }, shown) {
+    const part = { scopeId, runId, taskId };
+    if (!shown) return askDelivery.decline(part);
+    if ('commandId' in shown) return askDelivery.decline(part, { commandId: shown.commandId });
+    const { identity, outputDigest, queueTarget, asked: { targetKey } } = shown;
+    if (!targetKey || !outputDigest || !queueTarget) throw ErrorRegistry.createError('DELIVERY_CARD_CHANGED');
+    return askDelivery.decline(part, { identity, outputDigest, targetKey, target: queueTarget });
+  }, ...(allow ? { allowTarget: (ref, scope, ask) => allow(root, options, ref, scope, ask) } : {}), checkFresh, ...(inspectRun ? { reselect: target => currentSelection(target, target) } : {}), ...(queue ? { queue } : {}), ...(dismiss ? { dismiss } : {}), ...(record ? { record } : {}),
     ...(reconcileDelivery ? { reconcile: request => reconcileDelivery(root, request, options) } : {}),
     ...(read ? { async status({ identity, binding }, command) {
       const source = command.schemaVersion === 1 ? command.integrationCommandId : command.deliveryCommandId;
@@ -221,7 +228,7 @@ export function terminalDeliveryPort(root: string, context: DeliveryPortHost, op
       const summary = describe ? (await summaries([{ schemaVersion: 1, identity, operation: 'deliver', target: null, verificationRunId: null, topPaths: 0 }]))[0] ?? null : undefined;
       if (config.execution?.workTargets?.targets[0] && !queue) throw ErrorRegistry.createError('RUNTIME_SERVICE_TRANSPORT');
       const files = workingTreeSource(preview.patch.source); // R9p/R9n: the Run's own mode; the yes writes these exact before/after contents into the files
-      const result = Object.freeze({ target, identity, ...optionalField('binding', preview.binding), ...stat, diffs, ...optionalField('summary', summary), source: checked.observation.source, base: checked.observation.head, proposal: checked.proposal,
+      const result = Object.freeze({ target, identity, ...optionalField('binding', preview.binding), ...optionalField('outputDigest', preview.receipt?.digest), ...stat, diffs, ...optionalField('summary', summary), source: checked.observation.source, base: checked.observation.head, proposal: checked.proposal,
         ...(files ? { workingTree: true as const, changes: patchChangeDigests(patch, 'forward') } : {}),
         outOfScope: checked.scope.status === 'out-of-scope' ? checked.scope.outOfScope : [], ...permission(config.execution, files), adoptionTargets: Object.freeze(files ? [] : [...config.execution?.adoption.targets ?? []]),
         verification: verification ? Object.freeze({ kind: verification.kind, required: verification.required }) : null,
@@ -233,8 +240,9 @@ export function terminalDeliveryPort(root: string, context: DeliveryPortHost, op
     // BeUser M-32: what the worker changed, read from the retained patch alone (no integration check, nothing written).
     async patchOnly(target) {
       const identity = await resolveLatestAttempt(inspectInventory, root, target.scopeId, target.runId, target.taskId, options);
-      const patch = (await previewWorkspacePatch(root, identity, options)).patch;
-      return Object.freeze({ target, identity, ...patchStat(patch.changes, renderUnifiedDiff), diffs: patchDiffs(patch.changes, renderUnifiedDiff), source: '', base: patch.baseCommit,
+      const { patch, receipt } = await previewWorkspacePatch(root, identity, options);
+      const ref = queue && (await loadConfig(root, { ...options, force: true })).execution?.workTargets?.targets[0]?.baseRef;
+      return Object.freeze({ target, identity, ...optionalField('outputDigest', receipt?.digest), ...optionalField('queueTarget', ref), ...patchStat(patch.changes, renderUnifiedDiff), diffs: patchDiffs(patch.changes, renderUnifiedDiff), source: '', base: patch.baseCommit,
         proposal: '', outOfScope: [], adoptionTargets: [], verification: null, ...(workingTreeSource(patch.source) ? { workingTree: true as const } : {}) });
     },
     // BeUser M-25/DR2-07: the retained patch binds the delivered Run's mode; an unreadable patch must never guess from today's configuration.

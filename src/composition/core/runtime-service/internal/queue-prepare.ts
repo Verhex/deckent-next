@@ -16,7 +16,7 @@ async function queueWorkspace(c: QueueContext) {
 export async function queuePreparation(root: string, c: QueueContext, options: ConfigLoadOptions) {
   const { store, patches, context } = await queueWorkspace(c), advised = queueCandidateTarget({ ...c, readStart: 'service' }, store); // the shadow advises as the service, from its own records
   const preparation = createWorkspaceQueuePreparation(context, store, patches, {
-    delivery: new GitIntegrationDelivery(c.git), withAdmission: work => withConfiguredRunAdmission(root, c, options, work),
+    delivery: new GitIntegrationDelivery(c.git), withAdmission: (verificationFor, work) => withConfiguredRunAdmission(root, c, options, work, undefined, [], verificationFor),
     shadow: workspaceQueueShadow(store, { shadow: autonomyShadowWriter(c.layout), artifacts: c.artifacts, maxBytes: c.config.artifacts.maxBytes, scopeMode: c.scopeMode, effective: advised.effective.bind(advised),
       known: getConfigKnownSecrets(c.config), now: Date.now }),
     async target(previous) {

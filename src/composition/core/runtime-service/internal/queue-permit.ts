@@ -20,7 +20,10 @@ function permitReads(root: string, c: Pick<PermitContext, 'config' | 'layout' | 
     async conditions() { const { config, policy } = await current(), ref = workPermitTargetRef(config.execution);
       return { verificationConfigured: !!config.execution?.adoption.verification, validityMs: workPermitSetting(config.execution)?.validityMs,
         workClasses: permitWorkClasses(workPermitSetting(config.execution)), alwaysAskPaths: workPermitSetting(config.execution)?.alwaysAskPaths ?? [], registry: workPermitRegistry(config), limits: permitLimits(), targetAllowed: value => value === ref, policy, permitEpoch: await localPermitEpoch(c.layout) }; },
-    requeueMax: c.config.targetQueue.requeueMax, revalidations: c.config.targetQueue.revalidations, visible: (run, principal) => new RunPolicyAuthorization(contextPolicySource({ layout: c.layout, config: c.config })).mayInspect(run, principal),
+    requeueMax: c.config.targetQueue.requeueMax, revalidations: c.config.targetQueue.revalidations,
+    // Old orders can still be resumed or named by the notification reader after an upgrade.
+    visible: async (run, principal) => await new RunPolicyAuthorization(contextPolicySource({ layout: c.layout, config: c.config })).mayInspect(run, principal)
+      && !c.queue.verificationFor(run.scopeId, run.runId),
     tickets(scopeId, runId) { const { capacity } = c.config.targetQueue, rows = c.queue.forRun(scopeId, runId, capacity);
       if (rows.length >= capacity) throw new TargetQueueError('QUEUE_CAPACITY'); return rows; }, // a missing row could be the one that took a part back
     loadApproval: (scopeId, approvalId) => approvals.load(scopeId, approvalId) };

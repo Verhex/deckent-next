@@ -32,6 +32,17 @@ describe.skipIf(process.platform !== 'linux' || !process.env['DECKENT_TEST_DOCKE
     await tty.type('/do ship it\r'); await tty.shows('it touches a place that always asks'); expect(await f.audit('work-permit-refused')).toMatchObject([{ runId: 'r1', taskId: 't', cause: 'asked' }]);
     await tty.type(CTRL_O); await tty.shows('WINDOW-FOCUS'); await tty.type('n'); await tty.shows('It left the delivery queue'); await sleep(BEAT * 5);
     await stop(); await f.start(); await sleep(BEAT * 5); expect(await f.head()).toBe(f.base); expect((await f.tickets()).map(row => row.state)).toEqual(['cancelled']); // the service makes no new one
+    // The ticket is gone. Both previews still seal exactly the same refusal, while Esc seals nothing.
+    const decisions = () => f.audit('target-batch-decision');
+    const [first] = await decisions();
+    expect(first).toMatchObject({ operation: 'deliver', answer: 'decline', declinedParts: [expect.objectContaining({ outputDigest: expect.any(String) })] });
+    await tty.type('/deliver\r'); await tty.shows('n decline (permanent)'); await tty.type('\u001b'); await tty.shows('Delivery left waiting');
+    expect(await decisions()).toEqual([first]);
+    const cli = f.command('task', 'deliver', '--scope', SCOPE, '--run', 'r1', '--task', 't');
+    await cli.shows('n decline (permanent)'); await cli.type('n');
+    const [, second] = await until(decisions, rows => rows.length === 2, 'CLI preview refusal', f.notes);
+    expect(second).toMatchObject({ operation: 'deliver', answer: 'decline', declinedParts: (first as { declinedParts: unknown }).declinedParts });
+    expect(await f.head()).toBe(f.base);
     await tty.type('/deliver\r'); await tty.shows('y prepare a queue ticket'); await tty.type('y'); await tty.shows('Awaiting human confirmation'); // its question comes without a key
     // The branch moves: the ticket is taken back, and r in the same window asks again; only the new yes makes a ticket.
     const moved = await git(f.target, 'commit-tree', `${f.base}^{tree}`, '-p', f.base, '-m', 'moved'), made = (await f.tickets()).length; await git(f.target, 'update-ref', TARGET, moved, f.base);

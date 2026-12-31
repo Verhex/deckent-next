@@ -1,7 +1,7 @@
 import { fixtureDockerRegistry } from '../support/execution-registry.js';
 import { taskGraphSchema } from '#domain/index.js';
 import { EMPTY_KNOWN_SECRETS } from '#platform/index.js';
-import { createWorkspaceQueueEffects, WorkspaceIntegrationInspection, prepareTargetBatch, TargetBatchExecutor, createWorkspaceQueuePreparation, resolveExecutionRegistry, TargetQueueApplication, TargetQueueDriver, WorkspacePatchApplication, workspaceQueueChange,
+import { queueCommandIds, createWorkspaceQueueEffects, WorkspaceIntegrationInspection, prepareTargetBatch, TargetBatchExecutor, createWorkspaceQueuePreparation, resolveExecutionRegistry, TargetQueueApplication, TargetQueueDriver, WorkspacePatchApplication, workspaceQueueChange,
   type IntegrationRecord, type RunAdmission, type RunWorkspaceCustody } from '#engine/index.js';
 import { SqliteTargetQueue } from '#adapters/core/target-queue-store/index.js';
 import { openServiceLedgerAnchor, openSqliteLedger } from '#adapters/index.js';
@@ -270,7 +270,8 @@ exec /usr/bin/git "$@"
           const provider = new GitRunWorkspaceProvider(new GitWorkspaceBroker(f.options, source));
           return { capture: candidate => provider.captureSource(candidate.candidateVersion) };
         },
-        async withAdmission(work) {
+        async withAdmission(verificationFor, work) {
+          expect(verificationFor).toBe(queueCommandIds(ticket).delivery);
           return work({ async create(command: RunAdmission, _credential: unknown, pin: (replay: boolean) => Promise<RunWorkspaceCustody>) {
             custody = await pin(false);
             const source = await gitQueueCandidateSource(queue.load('s', 'q')!, store as never, artifacts, f.options, limits);

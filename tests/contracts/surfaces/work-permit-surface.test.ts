@@ -251,7 +251,7 @@ it('the automatic /do card opens once when u passes during the first read of t',
   } finally { pass.resolve(); shown.instance.unmount(); }
 });
 /** The real terminal with one finished part of a job with a permit; its card opens with /deliver, on the part's ticket when it has one. */
-async function openCard(ticket: boolean, decline: () => Promise<'dropped' | 'none' | 'started'>, change: (recorded: ReturnType<typeof recordingPort>) => void = () => {}, asked: object = {}, step = ticket ? 'Awaiting human confirmation' : 'note.txt', decisionArmMs = 0, confirmTimeoutMs = 60_000, locale: 'en' | 'tr' = 'en') {
+async function openCard(ticket: boolean, decline: () => Promise<'dropped' | 'none' | 'started' | 'delivered' | 'published'>, change: (recorded: ReturnType<typeof recordingPort>) => void = () => {}, asked: object = {}, step = ticket ? 'Awaiting human confirmation' : 'note.txt', decisionArmMs = 0, confirmTimeoutMs = 60_000, locale: 'en' | 'tr' = 'en') {
   const recorded = recordingPort({ targets: ['refs/heads/x'] }), { port } = recorded, labels = { ...WORKLINE_TEST_LABELS, windows: SLASH_WINDOW_TEST_LABELS, work: workSurfaceLabels('en'), delivery: deliveryWindowLabels(locale) };
   port.ask = async ({ scopeId, runId, taskId }) => ({ state: 'asked', asked: { scopeId, runId, taskId, reason: null, commandId: ticket ? 'ticket' : null, permit: true, ...asked } }) as never;
   port.decline = decline;
@@ -266,6 +266,15 @@ async function openCard(ticket: boolean, decline: () => Promise<'dropped' | 'non
 it.each([['its ticket', true], ['its preview', false]] as const)('closing the terminal while a part\'s card stands on %s is no answer: no No is sent', async (_step, ticket) => {
   let sent = 0; const shown = await openCard(ticket, async () => { sent++; return 'dropped'; });
   shown.instance.unmount(); await settle(80); expect(sent).toBe(0);
+});
+it.each(['en', 'tr'] as const)('shows a delivery that finished before No in %s', async locale => {
+  const shown = await openCard(true, async () => 'delivered', undefined, { permit: false }, locale === 'tr' ? 'İnsan onayı bekliyor' : undefined, 0, undefined, locale);
+  try {
+    await settle(40); shown.stdin.write('n');
+    await until(() => !shown.stdout.frame.includes('ORDER-TASK') || /Delivered:|Teslim edildi:|No was recorded|Hayır kaydedildi/u.test(shown.stdout.text), 'the answer');
+    expect(shown.stdout.text).toContain(locale === 'en' ? 'Delivered: ORDER-TASK' : 'Teslim edildi: ORDER-TASK');
+    expect(shown.stdout.text).not.toMatch(/No was recorded|Hayır kaydedildi|Nothing was delivered|Hiçbir şey teslim edilmedi/iu);
+  } finally { shown.instance.unmount(); }
 });
 it.each([['dropped', 'It left the delivery queue'], ['none', 'No ticket of it was waiting']] as const)('a no says what became of the ticket (%s)', async (left, text) => {
   const shown = await openCard(true, async () => left); try { await settle(40); shown.stdin.write('n');
@@ -322,7 +331,7 @@ it.each(['unknown', 'offline', 'disconnected', 'reason', 'partial', 'error'])('t
   });
   try {
     for (const next of [CARDS.publish, CARDS.adopt]) { await settle(50); shown.stdin.write('y'); await until(() => shown.stdout.frame.includes(next), next); }
-    await settle(50); shown.stdin.write('y'); await until(() => sent.includes('execute'), 'execution');
+    await settle(50); shown.stdin.write('y'); await until(() => sent.includes('execute') && !shown.stdout.frame.includes(CARDS.adopt), 'the answered card to leave the screen');
     shown.stdin.write('draft '); await settle(60); release(); await settle(150);
     for (const key of 'nyr') { shown.stdin.write(key); await settle(45); }
     expect(shown.stdout.frame).toContain('> draft nyr');

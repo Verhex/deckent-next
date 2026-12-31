@@ -40,7 +40,7 @@ export type DeliveryFileDiff = Readonly<{ path: string; lines: readonly string[]
 /** `reattempt`: with a queue target, the enqueue carries the bounded service re-attempt intent (`targetQueue.reattempts` > 0). */
 /** `summary`: TESLIM-KARTI-OZET, what the Attempt claims, what acceptance rests on, model and risk (null: not readable; absent: no reader bound). */
 /** `workingTree`: the Run's retained source binds delivery into the project's files; `changes`: each path's before/after digest the yes binds. */
-export type DeliveryPreview = Readonly<{ target: DeliveryTarget; binding?: string; identity: AttemptIdentity; files: readonly DeliveryFileStat[]; diffs?: readonly DeliveryFileDiff[]; added: number; removed: number;
+export type DeliveryPreview = Readonly<{ target: DeliveryTarget; binding?: string; outputDigest?: string; identity: AttemptIdentity; files: readonly DeliveryFileStat[]; diffs?: readonly DeliveryFileDiff[]; added: number; removed: number;
   source: string; base: string; proposal: string; outOfScope: readonly string[]; adoptionTargets: readonly string[]; permissionTarget?: string;
   verification: Readonly<{ kind: string; required: boolean }> | null; queueTarget?: string; reattempt?: true; summary?: DeliverySummary | null; workingTree?: true; changes?: EffectConfirmationView['changes'] }>;
 /** What every delivery question is drawn from: the facts above and the record that the person is being asked (`TerminalDeliveryPort.ask`). There is no other way to make one. */
@@ -85,8 +85,8 @@ export interface TerminalDeliveryPort {
   sensitiveDelivery?: import('#engine/index.js').SensitiveDelivery;
   /** Owner 373: before any question about a part's delivery. `offer`: nobody chose the part, so a part its job's permit still delivers gets no card. A refusal means no card. */
   ask(target: DeliveryTarget, ask: 'person' | 'offer'): Promise<DeliveryAsk>;
-  /** The person's no to a part of a job with a permit: its ticket leaves the queue. */
-  decline?(target: DeliveryTarget): Promise<DeliveryDecline>;
+  /** A shown part binds the refusal to its patch and target, even before a ticket exists. */
+  decline?(target: DeliveryTarget, shown?: DeliveryCard | TargetQueueView): Promise<DeliveryDecline>;
   allowTarget?: import('#surfaces/core/cli-human/index.js').TargetPermission;
   /** Settle only an existing command from verified custody. Never request publication. */
   reconcile?(request: DeliveryRecoveryRequest): Promise<({ state: 'completed' } & DeliveryOutcome) | { state: 'unpublished'; candidateCommandId: string } | { state: 'missing' | 'actor' } | { state: 'unknown'; publisherBusy?: boolean; expected?: CommandRecord & { repo: string } }>;

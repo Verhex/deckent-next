@@ -1,7 +1,7 @@
 import { projectTaskBrief, projectResultBrief } from '#engine/core/runs/index.js';
 import { resolveWorkerUsage, type WorkerObservation } from '#engine/core/worker-observation/index.js';
 import type { AttemptIdentity } from '#domain/index.js';
-import type { MonitorApproval, MonitorInstall, MonitorPool, MonitorService, MonitorSnapshot, MonitorWorker } from './contract.js';
+import type { MonitorApproval, MonitorInstall, MonitorPool, MonitorRun, MonitorService, MonitorSnapshot, MonitorWorker } from './contract.js';
 import { monitorQuerySchema, type MonitorQuery } from './contract.js';
 import type { MonitorLedgerAttempt, MonitorLedgerIndex, MonitorLedgerReading, MonitorLedgerRun, MonitorPorts, MonitorTarget } from './evidence.js';
 import { redactSensitive, terminalSafeText } from '#platform/index.js';
@@ -119,13 +119,16 @@ export class MonitorApplication {
     // The application filters again: an adapter that answered more than it was asked never widens the view.
     const shownPools = reading.pools.filter(pool => visible.has(pool.poolId)), pools = new Map(shownPools.map(pool => [pool.poolId, pool]));
     const dismissed = await this.dismissed(target, reading.runs.filter(run => admitted.has(run.snapshot.identity.scopeId)), diagnostics);
+    const checks = new Set<MonitorRun>();
     const runs = reading.runs.filter(run => admitted.has(run.snapshot.identity.scopeId)).map(run => {
       const own = new Map(run.snapshot.bindings.flatMap(({ identity }) => {
         const key = MonitorApplication.attemptKey(identity);
         const worker = ledger.get(key)?.attempt && byAttempt.get(key);
         return worker ? [[identity.attemptId, worker] as const] : [];
       }));
-      return projectMonitorRun({ run, approvals: reading.approvals, pool: run.poolId ? pools.get(run.poolId) ?? null : null, workers: own, observedAt, dismissed });
+      const projected = projectMonitorRun({ run, approvals: reading.approvals, pool: run.poolId ? pools.get(run.poolId) ?? null : null, workers: own, observedAt, dismissed });
+      if (run.queueVerificationFor) checks.add(projected);
+      return projected;
     }).sort((a, b) => (b.lastActivityMs ?? -1) - (a.lastActivityMs ?? -1));
     // A shown past Attempt's not-verified transcript, keyed by its full identity (admitted scopes only).
     const past = new Map(reading.runs.filter(run => admitted.has(run.snapshot.identity.scopeId))
@@ -163,7 +166,8 @@ export class MonitorApplication {
     const hiddenPools = index.poolIds.length - visible.size, open = !index.scopeIds.length || admitted.size > 0;
     const status = open ? 'available' : refused.length ? 'denied' : 'unavailable';
     return Object.freeze({ id: target.id, path: target.path, status, scopeIds: Object.freeze([...admitted]), service: serviceState, ledgerVersion: reading.ledgerVersion,
-      runs: Object.freeze(runs),
+      // Keep worker and pool evidence, but count the job only once under its original Run.
+      runs: Object.freeze(runs.filter(run => !checks.has(run))),
       workers: Object.freeze(shown.map(enrich)), map: open ? reading.map ?? null : null, approvals: Object.freeze(approvals), pools: Object.freeze(poolViews),
       ...(hiddenPools > 0 ? { hiddenPools } : {}), ...(brainWaits.length ? { brainWaits } : {}), diagnostics: Object.freeze(diagnostics) });
   }

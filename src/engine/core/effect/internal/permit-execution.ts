@@ -1,10 +1,11 @@
-import { QUEUE_AHEAD_REMOVED, queueApprover, queueTerminal, sameQueueDelivery, TargetQueueError, type TargetQueueRecord, type VerifiedPrincipal } from '#domain/index.js';
+import { sameAttemptIdentity, type AttemptIdentity, type TargetBinding, QUEUE_AHEAD_REMOVED, queueApprover, queueTerminal, sameQueueDelivery, TargetQueueError, type TargetQueueRecord, type VerifiedPrincipal } from '#domain/index.js';
 import { ErrorRegistry, isCodedError } from '#platform/index.js';
 import { prepareTargetBatch, type TargetBatch } from './target-batch.js';
 import { queueExecuteSchema, queueExecutionSchema, queueQuerySchema, type QueueQuery } from './queue-protocol.js';
 import { TargetBatchExecutor, type TargetBatchEffects, type TargetBatchExecution } from './batch-execution.js';
-import type { BatchTerminalWitness } from './batch-confirmation.js';
-import type { AskPart, CarriedRefusals, DeliveryAskAnswer, DeliveryAskCommand, DeliveryDecline, PartQueue, WaitingDelivery } from './delivery-ask.js';
+import { targetQueueKey, type targetKeyLock } from './queue-key.js';
+import type { BatchPeer, TargetBatchConfirmation, BatchTerminalWitness } from './batch-confirmation.js';
+import type { AskPart, CarriedRefusals, DeliveryAskAnswer, DeliveryAskCommand, PartQueue, WaitingDelivery } from './delivery-ask.js';
 import type { TargetQueueDriver } from './queue-driver.js';
 import type { OrderWindow, TargetQueueApplication, TargetQueueBounds, TargetQueueStore } from './target-queue.js';
 /** The answer of a job permit for one ticket (owner 373): `decide` seals it before any effect, `assert` checks every condition again. Both refuse by throwing.
@@ -30,17 +31,36 @@ export async function recordAsked(permit: QueuePermit | undefined, batch: Target
   catch (cause) { throw ErrorRegistry.createError('QUEUE_ASK_NOT_RECORDED', { cause }); }
 }
 /** The question about one part, before any card of it: the permit's owner answers from the queue as it is now. */
-export async function askForPart(permit: QueuePermit | undefined, command: DeliveryAskCommand, c: Readonly<{ principal: VerifiedPrincipal; document: Readonly<{ revision: string }> }>,
-  queue: Pick<PartQueue, 'target' | 'reattempt' | 'preparing' | 'drop'> & Readonly<{ pending(): Promise<readonly TargetQueueRecord[]> }>): Promise<DeliveryAskAnswer> {
+export async function askForPart(permit: QueuePermit | undefined, command: DeliveryAskCommand,
+  c: Readonly<{ principal: VerifiedPrincipal; document: Readonly<{ revision: string }>; target: { current?(): Promise<TargetBinding> }; accepted(identity: AttemptIdentity): Promise<{ outputDigest: string }> }>,
+  queue: Pick<PartQueue, 'reattempt' | 'preparing' | 'drop'> & Readonly<{ pending(): Promise<readonly TargetQueueRecord[]>; peer: BatchPeer; confirmation: TargetBatchConfirmation; lock: ReturnType<typeof targetKeyLock>['lock'] }>): Promise<DeliveryAskAnswer> {
   if (!permit) throw new TargetQueueError('QUEUE_AUTHORITY_REQUIRED');
-  return permit.ask(command, c.principal, c.document.revision, { ...queue,
-    front: async record => (await queue.pending()).find(row => row.key === record.key) });
+  const { shown } = command, target = await c.target.current?.().catch(() => undefined), key = target && targetQueueKey(target);
+  const front = async (record: TargetQueueRecord) => (await queue.pending()).find(row => row.key === record.key);
+  if (shown) {
+    if (!target || !key) throw new TargetQueueError('QUEUE_CONFLICT');
+    // Read the ticket, check the patch, record and remove under one lock, including when another terminal won it first.
+    return queue.lock(key, async () => permit.ask(command, c.principal, c.document.revision, { ...queue, front, target: async () => key,
+      shown: { ...('commandId' in shown ? { commandId: shown.commandId } : {}), async bind(identity, ticket) {
+        const current = await c.target.current?.();
+        if (!current || targetQueueKey(current) !== key) throw new TargetQueueError('QUEUE_CONFLICT');
+        const { outputDigest } = await c.accepted(identity);
+        const matches = 'commandId' in shown ? ticket?.request.commandId === shown.commandId
+          : sameAttemptIdentity(identity, shown.identity) && shown.outputDigest === outputDigest && shown.targetKey === key && shown.target === target.target.id;
+        if (!matches || ticket && ticket.request.outputDigest !== outputDigest) throw new TargetQueueError('QUEUE_CONFLICT');
+        return () => queue.confirmation.declinePart(queue.peer, target, identity, outputDigest);
+      } },
+    }), 'drop');
+  }
+  const answer = await permit.ask(command, c.principal, c.document.revision, { ...queue, front, target: async () => key ?? null,
+    drop: record => queue.lock(record.key, () => queue.drop(record), 'drop') });
+  return answer.state === 'asked' && !answer.commandId && key ? { ...answer, targetKey: key } : answer;
 }
 type DropContext = Readonly<{ app: TargetQueueApplication; queue: Pick<TargetQueueStore, 'load'>; principal: VerifiedPrincipal }>;
 const RESERVED = ['revalidating', 'verifying', 'awaiting-confirmation'], BEFORE_EFFECT = ['queued', ...RESERVED];
 /** A ticket its person said no to leaves the queue; one whose effect started is never touched. The reserved tickets behind it were prepared on its change, so they stop
  * too, with that reason: the service prepares its own again on the branch as it is, a person prepares theirs. The caller holds the target's lock. */
-export async function dropTicket(c: DropContext, record: TargetQueueRecord, pending: readonly TargetQueueRecord[]): Promise<DeliveryDecline> {
+export async function dropTicket(c: DropContext, record: TargetQueueRecord, pending: readonly TargetQueueRecord[]): ReturnType<PartQueue['drop']> {
   const current = c.app.current(record);
   if (current.state === 'cancelled') return 'dropped'; // a service turn that read the kept no took it out while this one waited for the target
   if (queueTerminal(current.state)) return 'none';
