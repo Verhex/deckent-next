@@ -50,8 +50,9 @@ async function seeded(fixture = false, legacy = false) {
   // FABLE52: this fixture must admit both candidates before exercising stale-proposal refusal, including Fable's new CLI minimum.
   const configDir = join(globalStateRoot(options.env)!, 'login'), stateDir = join(globalStateRoot(options.env)!, 'state');
   const change = (version: string) => writeFakeCli(project, { logPath: join(configDir, '.claude.json'), version });
-  if (fixture) for (const dir of [configDir, stateDir]) await mkdir(dir, { recursive: true, mode: 0o700 });
-  const workers = await nativeClaudeWorkers(project, 's', options, '2.1.321', fixture ? { executable: await change('2.1.321'), configDir, stateDir } : undefined), config = JSON.parse(await readFile(configPath, 'utf8'));
+  // The recorded-version branch also needs a login inside the fixture installation for the readiness check.
+  for (const dir of [configDir, stateDir]) await mkdir(dir, { recursive: true, mode: 0o700 });
+  const workers = await nativeClaudeWorkers(project, 's', options, '2.1.321', { executable: fixture ? await change('2.1.321') : join(project, 'missing-cli'), configDir, stateDir }), config = JSON.parse(await readFile(configPath, 'utf8'));
   await writeFile(configPath, JSON.stringify({ ...config, admission: { poolId: 'p', executionSlots: 1, inFlightSlots: 1, ordering: 'input-order',
     registry: registry(workers.template('coding', { ...docker })) } })); clearConfigCache();
   let sequence = 0;

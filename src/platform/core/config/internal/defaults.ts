@@ -17,6 +17,15 @@ export function createDefaultConfig(): DeckentConfig {
   return structuredClone(memo);
 }
 
+export const FAMILY_FOLLOW_KEY = 'models.headless.autoActivateFamilyUpdates';
+/** `undefined` only when the layer says nothing; a malformed parent is a value, not silence. */
+function familyFollowSetting(layer: JsonRecord): unknown {
+  return FAMILY_FOLLOW_KEY.split('.').reduce<unknown>((value, key) => isRecord(value) ? value[key] : value, layer);
+}
+/** An absent installation choice leaves the project free to opt in, even though the default is off. */
+export const familyFollowBlocked = (global: JsonRecord, project: JsonRecord) =>
+  ![undefined, true].includes(familyFollowSetting(global) as boolean | undefined) && familyFollowSetting(project) === true;
+
 /** Preserve derived-default absence until validation sees the effective service capacity. */
 export function mergeConfigLayers(global: JsonRecord, project: JsonRecord): DeckentConfig {
   const defaults = createDefaultConfig();
@@ -28,5 +37,7 @@ export function mergeConfigLayers(global: JsonRecord, project: JsonRecord): Deck
   const tools = global['toolchains'];
   const base = isRecord(tools) ? { ...global, toolchains: { ...tools } } : global;
   if (base !== global) delete (base['toolchains'] as JsonRecord)['packageAllowances'];
-  return deepMerge(deepMerge(defaults, base), overlay);
+  const merged = deepMerge(deepMerge(defaults, base), overlay);
+  if (familyFollowBlocked(global, project)) merged.models.headless.autoActivateFamilyUpdates = false;
+  return merged;
 }

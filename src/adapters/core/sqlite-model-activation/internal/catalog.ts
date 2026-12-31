@@ -1,10 +1,11 @@
 import type { DatabaseSync } from 'node:sqlite';
-import { ModelCatalogError, identitySchema, parseModelCatalogActivationRecord, parseModelCatalogChannelRecord, parseModelCatalogModelRecord,
+import { packagedFamilyModel, ModelCatalogError, identitySchema, parseModelCatalogActivationRecord, parseModelCatalogChannelRecord, parseModelCatalogModelRecord,
   parseModelCatalogReceipt, planModelCatalogRegistration, transitionModelCatalogActivation, exactModelIdSchema,
   type ModelCatalogActivationRecord, type ModelCatalogChannelRecord, type ModelCatalogChange, type ModelCatalogModelRecord,
   type ModelCatalogReceipt } from '#domain/index.js';
 import { catalogModelKey, isRetiredCatalogModel, refuseRetiredModelActivation, sameModelCatalogRequest, type ModelCatalogAdmission, type ModelCatalogReader, type ModelCatalogResult,
   type ModelCatalogStore } from '#engine/index.js';
+import { loadActivationRecord } from './read.js';
 import { ledgerTransaction, sqliteFailure } from '#adapters/core/sqlite-ledger/index.js';
 
 type Row = Readonly<Record<string, unknown>>;
@@ -129,6 +130,23 @@ export class SqliteModelCatalogStore extends CatalogRows implements ModelCatalog
           if (command.modelId !== null && !models.some(entry => entry.modelId === command.modelId)) throw new ModelCatalogError('MODEL_CATALOG_NOT_FOUND');
           // A retired model is never turned on, read inside this transaction against the lifecycle the catalog holds now.
           if (command.action === 'activate' && command.modelId !== null) refuseRetiredModelActivation(models, command.modelId, admission.admittedAtMs);
+          const basis = admission.familyBasis;
+          if (basis) {
+            const { scopeId, channelId, modelId } = command;
+            const previous = this.activationRow(scopeId, channelId, basis.previous), channel = this.activationRow(scopeId, channelId, null);
+            const now = admission.now!();
+            if (command.action !== 'activate' || modelId === null || command.expectedRevision !== 0
+              || this.channelRow(channelId)?.revision !== basis.channelRevision || channel?.state !== 'active' || channel.revision !== basis.activation
+              || previous?.state !== 'active' || previous.revision !== basis.previousActivation
+              || models.find(row => row.modelId === basis.previous)?.revision !== basis.previousRevision
+              || models.find(row => row.modelId === modelId)?.revision !== basis.revision
+              || [modelId, basis.previous].some(id => {
+                const model = packagedFamilyModel(channelId, id);
+                return !model || isRetiredCatalogModel({ model }, now) || isRetiredCatalogModel(models.find(row => row.modelId === id)!, now);
+              })
+              || basis.references.some(ref => loadActivationRecord(this.db, scopeId, ref)?.state === 'inactive'))
+              throw new ModelCatalogError('MODEL_CATALOG_REVISION_CONFLICT');
+          }
           const current = this.activationRow(command.scopeId, command.channelId, command.modelId);
           const record = transitionModelCatalogActivation(current, command);
           const written = this.db.prepare(`INSERT INTO model_catalog_activations(scope_id,channel_id,model_id,revision,state,record) VALUES(?,?,?,?,?,?)

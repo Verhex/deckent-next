@@ -18,6 +18,9 @@ export interface ModelCatalogAdmission {
   readonly unretired?: readonly string[];
   /** In memory only: the clock the writer reads the register's lifecycle day from once it holds the write lock. */
   readonly now?: () => number;
+  /** Recheck the source and target under the same lock as the revision-zero write. Never a command field. */
+  readonly familyBasis?: { channelRevision: number; activation: number; revision: number; previous: string;
+    previousRevision: number; previousActivation: number; references: readonly import('#domain/index.js').ModelReference[] };
 }
 /** The key of one catalog model in `unretired`. */
 export const catalogModelKey = (channelId: string, modelId: string) => JSON.stringify([channelId, modelId]);
@@ -166,7 +169,7 @@ export type ModelCatalogChannelView = Readonly<{ channelId: string; access: 'den
   activation: Readonly<{ state: 'active' | 'inactive'; revision: number }> | null;
   models: readonly Readonly<{ modelId: string; revision: number; model: ModelCatalogModelRecord['model'];
     activation: Readonly<{ state: 'active' | 'inactive'; revision: number }> | null; chatState?: 'active' | 'inactive' | null; activationConflict?: boolean;
-    governedUse?: 'outside-installation' }>[] }>;
+    familyFollow?: import('./follow-family.js').FamilyFollowStatus; governedUse?: 'outside-installation' }>[] }>;
 export interface ModelCatalogInspection { readonly schemaVersion: 1; readonly scopeId: string; readonly channels: readonly ModelCatalogChannelView[] }
 /** The scope's active worker models (`channel/model`): an allowed, active channel's active models. One reading for /setup's coding card and doctor. */
 export function activeWorkerModels(inspection: Pick<ModelCatalogInspection, 'channels'>): string[] {

@@ -93,7 +93,7 @@ it.each(FLOORED)('%s is refused for every AI actor even when a policy cell grant
 it('every vocabulary action outside the explicit code floors stays policy-governed for AI', () => {
   const floored = new Set(FLOORED.map(([, kind, , action]) => `${kind}:${action}`));
   const governed = getPolicyVocabulary().resources.flatMap(resource => resource.actions.map(action => `${resource.kind}:${action}`))
-    .filter(cell => !floored.has(cell) && !['backup:restore', 'permission-mode:set'].includes(cell) && !cell.startsWith('secret:'));
+    .filter(cell => !floored.has(cell) && !['backup:restore', 'permission-mode:set', 'model-activation:follow-family'].includes(cell) && !cell.startsWith('secret:'));
   for (const cell of governed) {
     const [kind, action] = cell.split(':') as [string, string];
     expect(aiAuthorityFloor(mcp, { kind, id: 'ordinary-target' }, action), cell).toBe(false);
