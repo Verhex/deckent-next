@@ -236,7 +236,19 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
   }, [changed, partLabel]);
   const orderDelivered = useCallback((view: SensitiveCard, ids: readonly string[]) => {
     const scopeId = latest.current.ledger?.scopeId;
-    if (!scopeId || !ids.length) return;
+    if (!scopeId) return;
+    // Retire only the automatic offers covered by the answer, before uncovering the stack.
+    // They remain available through /deliver. Only the later receipt marks anything delivered.
+    for (const { runId, taskId } of view.items) {
+      const key = deliveryTargetKey({ scopeId, runId, taskId }), entry = entries.current.get(key);
+      seen.current.add(key);
+      carried.current.delete(key); offering.current.delete(key);
+      if (entry && !entry.chosen && !entry.closed && !entry.uncertain && !entry.settingAside && !openCommands.current.has(key)) {
+        entry.closed = true;
+        order.current = order.current.filter(id => id !== key);
+        changed();
+      }
+    }
     // The answer names runs, so a partial result cannot identify a particular task in a multi-task run.
     for (const runId of new Set(ids)) {
       const items = view.items.filter(item => item.runId === runId);
@@ -244,7 +256,7 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
         for (const { taskId } of items) permitDelivered({ scopeId, runId, taskId });
       }
     }
-  }, [permitDelivered]);
+  }, [changed, permitDelivered]);
   const finished = useCallback((entry: Entry, line: string) => {
     if (permitDelivered(entry.target)) latest.current.summary(line);
   }, [permitDelivered]);
@@ -502,12 +514,13 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
     const current = latest.current.port; if (!current || offering.current.has(target.key)) return;
     offering.current.add(target.key);
     current.ask(target, 'offer').then(answer => {
-      offering.current.delete(target.key); unrecorded.current = false;
+      if (!offering.current.delete(target.key)) return;
+      unrecorded.current = false;
       if (entries.current.has(target.key) || deliveredKeys.current.has(target.key)) return; // the person opened it, or it arrived, meanwhile
       if (answer.state !== 'asked') { carry(target, answer.state, answer.after); return; }
       carried.current.delete(target.key); openRef.current(target, 'background', answer.asked);
     }, error => {
-      offering.current.delete(target.key); if (entries.current.has(target.key)) return;
+      if (!offering.current.delete(target.key) || entries.current.has(target.key)) return;
       if (codeOf(error) !== 'QUEUE_ASK_NOT_RECORDED') { openRef.current(target, 'background'); return; } // the same refusal, in its window
       // The job has a permit and the question is not recorded: no card. The next beat asks again.
       carried.current.set(target.key, { target, said: 'unrecorded' }); if (!unrecorded.current) { unrecorded.current = true; latest.current.summary(latest.current.errorText(error), 'error'); }
@@ -1118,13 +1131,13 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
     && preview === visible?.preview && patch === visible?.patch && delivered === visible?.delivered && sent === visible?.sent && heldRead === visible?.heldRead && file === visible?.fileSel,
   [visible, question, branch, verification, runs, selection, refusal, kind, preview, patch, delivered, sent, heldRead, file]);
   const focused = useRef(false);
-  // Cover a passive offer without closing it. Only a receipt retires it.
+  // Cover a passive offer without closing it until the person answers.
   const orderReady = () => !visible || !focused.current && !visible.chosen && visible.diffScroll == null
     && !visible.settingAside && !visible.uncertain && !openCommands.current.has(visible.target.key)
     && ['ready', 'loading', 'queue', 'expired', 'failed', 'done'].includes(visible.stage.kind);
   const element = visible && labels ? <WindowOpeningContext.Provider value={visible.opening === 'deferred' ? 'background' : visible.opening}>
     {/* DW round 6: a held result's title says what its hold proves (its outcome is not known yet), with the task's own title. */}
-    <Window onFocusChange={value => { focused.current = value; }} key={`${visible.target.key}:${visible.mounts}`} title={[span(fillTemplate(labels.title, { title: humanRecordText(visible.uncertain && !visible.heldRead?.known
+    <Window onUnseenDismiss={() => close(visible)} letterKeys={visible.diffScroll == null ? 'ynprdx' : ''} onFocusChange={value => { focused.current = value; }} key={`${visible.target.key}:${visible.mounts}`} title={[span(fillTemplate(labels.title, { title: humanRecordText(visible.uncertain && !visible.heldRead?.known
       ? fillTemplate(labels.heldTitle, { title: visible.target.title }) : visible.target.title, input.known) }))]}
       body={deliveryLines(visible, labels, input.known, Boolean(port?.queue)).map((row, index) => index === 0 && ticking ? { ...row, onDrawn: ticking.start } : row)} hints={withDismiss(visible, labels, hintsOf(visible, labels, Boolean(port?.queue)), Boolean(port?.dismiss))} position={input.position}
       // B5 F10: once the card's own pane is the delivery result (stage `done`), it is read-only: input stays in the composer, Ctrl+O reads it.

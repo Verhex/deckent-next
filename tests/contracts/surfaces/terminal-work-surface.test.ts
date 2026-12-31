@@ -1,13 +1,13 @@
 import { SLASH_WINDOW_TEST_LABELS } from '../support/slash-window-labels.js';
 import { withSurfaceSnapshot } from '#surfaces/core/terminal-admin/index.js';
 import { decisionArmLabels } from '#surfaces/core/cli-human/index.js';
-import { exitTypedText } from '../support/workline-harness.js';
+import { returnToCard } from '../support/workline-harness.js';
 import { panelFixture } from '../support/workline-panel-fixture.js';
 import { PassThrough, Writable } from 'node:stream';
 import { createElement } from 'react';
 import { render } from 'ink';
-import { afterEach, describe, expect, it } from 'vitest';
-import { DECISION_ARM_DEFAULT, DECISION_REPEAT_MS } from '#surfaces/core/terminal-window/index.js';
+import { vi, afterEach, describe, expect, it } from 'vitest';
+import { CardLetterDelay, DECISION_ARM_DEFAULT, DECISION_REPEAT_MS } from '#surfaces/core/terminal-window/index.js';
 import { WorklineApp, WorklinePaletteProvider, resolveWorklinePalette, type WorklineLabels, type WorklineProps, type WorklineApproval,
   type WorkSurfaceLabels } from '#surfaces/core/terminal/index.js';
 import type { RunProposalResult, RunView, WorkerObservationReport } from '#engine/index.js';
@@ -66,12 +66,12 @@ async function until(check: () => boolean, label: string) {
 const mounted: Array<{ unmount(): void }> = [];
 afterEach(() => { for (const instance of mounted.splice(0)) instance.unmount(); });
 
-function mount(props: Partial<WorklineProps>) {
+function mount(props: Partial<WorklineProps>, letterMs = 10) {
   const stdout = new Screen(), stdin = keyboard();
-  const instance = render(createElement(WorklinePaletteProvider, { palette: resolveWorklinePalette('none'), children: createElement(WorklineApp, {
+  const instance = render(createElement(CardLetterDelay.Provider, { value: letterMs }, createElement(WorklinePaletteProvider, { palette: resolveWorklinePalette('none'), children: createElement(WorklineApp, {
     labels, target: 'scope-a · model', systemPrompt: 'SYSTEM', historyMessages: 4, errorText: (error: unknown) => `ERR:${(error as Error).message}`,
     completeTurn: async () => 'unused', decisionArmMs: 0, ...props, ...panelFixture(props),
-  }) }), { stdout: stdout as unknown as NodeJS.WriteStream, stdin: stdin as unknown as NodeJS.ReadStream, debug: true, exitOnCtrlC: false, patchConsole: false });
+  }) })), { stdout: stdout as unknown as NodeJS.WriteStream, stdin: stdin as unknown as NodeJS.ReadStream, debug: true, exitOnCtrlC: false, patchConsole: false });
   mounted.push(instance);
   const type = async (text: string) => { for (const char of text) { stdin.write(char); await settle(2); } };
   const frame = () => stdout.frame;
@@ -274,12 +274,11 @@ describe('work surface: approvals', () => {
     await view.type('\r');
     await view.card('Approval: ap-1', 'card');
     expect(view.frame()).toContain('Run run-1 · task task-1'); expect(view.frame()).toContain('On behalf of: svc'); expect(view.frame()).toMatch(/What: +summary ap-1/u);
-    // Keys that are not y/n/Enter/Esc (legacy "always" key, stray text, a paste) leave the card waiting and never reach the composer.
+    // Keys that are not y/n/Enter/Esc (legacy "always" key, stray text, a paste) remain in the composer, leaving the card waiting.
     await view.type('a'); view.stdin.write('yes'); await settle(60);
     expect(fake.decisions).toEqual([]);
     expect(view.frame()).toContain('Approval: ap-1');
-    expect(view.stdout.text).not.toContain('> a');
-    await exitTypedText(view); expect(fake.decisions).toEqual([]);
+    await returnToCard(view, 'ayes'); expect(fake.decisions).toEqual([]);
     await view.type('y');
     await until(() => view.frame().includes('A-ALLOWED ap-1') && !view.frame().includes(W.deny), 'approved');
     await until(() => view.frame().includes('A-STARTED ap-1'), 'the approved job is started from this card');
@@ -345,6 +344,17 @@ describe('work surface: approvals', () => {
 
 describe('work surface: /cancel', () => {
   const run = { runId: 'run-7', scopeId: 'scope-a', revision: 3, cancellationRequested: false, tasks: [{ phase: 'active' }] } as unknown as RunView;
+  it('keeps the cancellation question open for a sentence', async () => {
+    const cancelRun = vi.fn(async () => 'CANCELLED');
+    const view = mount({ ledger: { ...baseLedger, async listRunIds() { return ['run-7']; }, async inspectRun() { return run; }, cancelRun } }, 1000);
+    await view.type('/cancel\r'); await view.card('> Untitled run', 'cancel picker'); await view.type('\r');
+    await view.card('C-PROMPT', 'cancel question');
+    for (const word of ['yarın', 'nasıl']) {
+      for (const ch of word) { view.stdin.write(ch); await settle(80); }
+      await returnToCard(view, word);
+      expect(view.frame()).toContain('C-PROMPT'); expect(cancelRun).not.toHaveBeenCalled();
+    }
+  });
   it('asks before requesting cancellation, keeps the run on N and requests it against the inspected revision on y', async () => {
     const cancelled: Array<[string, number]> = [];
     const view = mount({ ledger: { ...baseLedger, async listRunIds() { return ['run-7']; }, async inspectRun(runId: string) { return runId === 'run-7' ? run : null; },
@@ -563,7 +573,7 @@ describe('work surface: approval card with standing scopes (G6)', () => {
     for (const row of [W.once, W.session, W.no, W.deny]) expect(view.frame()).toContain(row); expect(view.frame()).not.toContain(W.always);
     await view.type('a'); await settle(60);
     expect(onlySession).toEqual([]);
-    await exitTypedText(view); expect(onlySession).toEqual([]);
+    await returnToCard(view, 'a'); expect(onlySession).toEqual([]);
     await view.type('y');
     await until(() => view.stdout.text.includes('A-ALLOWED appr-s'), 'once');
     expect(onlySession).toEqual([['appr-s', 'allow', undefined]]);
@@ -590,7 +600,7 @@ describe('work surface: approval card with standing scopes (G6)', () => {
     for (const row of [W.once, W.no, W.deny]) expect(view.frame()).toContain(row); expect(view.frame()).not.toContain(W.session);
     await view.type('sa'); await settle(60);
     expect(calls).toEqual([]);
-    await exitTypedText(view); expect(calls).toEqual([]);
+    await returnToCard(view, 'sa'); expect(calls).toEqual([]);
     await view.type('n');
     await until(() => view.stdout.text.includes('A-DENIED appr-p'), 'denied');
   });

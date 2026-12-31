@@ -7,6 +7,7 @@ import type { CardCopyLabels, DecisionArmLabels, QuestionOption } from '#surface
 /** Catalog feedback shared by standalone decision-card hosts. */
 export function decisionArmLabels(locale: Locale): DecisionArmLabels {
   return { arming: t('terminal.decision.arming', {}, locale), ignored: t('terminal.decision.ignored', {}, locale), typedText: t('terminal.decision.typedText', {}, locale), unchosen: t('terminal.decision.unchosen', {}, locale),
+      cardInput: t('terminal.decision.cardInput', {}, locale), selectedYes: t('terminal.decision.selectedYes', {}, locale), selectedNo: t('terminal.decision.selectedNo', {}, locale), selectedKey: t('terminal.decision.selectedKey', {}, locale),
       scroll: t('coding.verification.scroll', {}, locale), locked: t('terminal.decision.locked', {}, locale), revealed: t('terminal.decision.revealed', {}, locale), more: t('terminal.decision.more', {}, locale), choice: t('terminal.decision.choice', {}, locale), quick: t('terminal.decision.quick', {}, locale), resize: t('terminal.decision.resize', {}, locale) };
 }
 

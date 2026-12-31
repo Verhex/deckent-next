@@ -8,17 +8,8 @@ import { useCardCopyOptions } from './card-copy.js';
 import { Window } from './window.js';
 import { WINDOW_PRIORITY } from './window-stack.js';
 
-/**
- * One question contract for the terminal (TERMINAL-SABIT-DUZEN slice 2, owner 2026-10-18): approvals, single-choice and multi-choice
- * questions share these keys — ↑↓ move, Space toggles (multi), Enter submits the highlighted option (single) or the ticked ones (multi),
- * Esc and Ctrl+C cancel. A single-choice question is also answered at once by a shown number 1–9 (owner 2026-10-29) or an option's own letter
- * (`s`, `a`, `q`, …); on a multi-choice question a number only moves. A digit beyond the option count is ignored. A yes/no
- * question's answers declare `role` instead of a letter (BeUser walk16): `optionKey` derives `y`/`n` in every locale, so every yes/no question
- * shows and takes (y)/(n) and an answer without a role (a "Not now" beside a real No) has none. Pasted or
- * multi-character input never answers. A question that takes the keyboard by itself is armed only after `armMs` (registry
- * `decision.json`), so keys typed for the input just before it appeared never decide it. Display and keys only: what a choice is allowed to
- * mean stays with the caller's controller and the service.
- */
+// A single choice offers its own shortcuts and row numbers. In multi-choice,
+// Space toggles, digits move, and Enter submits. Window guards the entire read.
 type QuestionKind = 'single' | 'multi';
 /** `role`: the yes or the no answer of a yes/no question, whose letter the contract derives; `key`: any other answer's own letter. Never both. */
 export type QuestionOption = Readonly<{ id: string; label: string; disabled?: boolean } & ({ key?: string; role?: never } | { role: 'yes' | 'no'; key?: never })>;
@@ -72,7 +63,7 @@ const refuses = (option: QuestionOption) => option.role === 'no' || option.key =
 
 /** A refusal can bypass review by letter, row number or Enter; `answers`: a key that would submit any other choice. */
 export function questionGuard(options: readonly QuestionOption[], state: QuestionState, multi = false) {
-  return { selection: JSON.stringify([options, state]), nonCommit(input: string, key: Key) {
+  return { letterKeys: multi ? '' : options.map(optionKey).join('') + options.map((_, i) => i + 1).join(''), selection: JSON.stringify([options, state]), nonCommit(input: string, key: Key) {
     if (multi) return input === ' ' || /^[1-9]$/u.test(input);
     const step = questionStep('single', options, state, input, key);
     return step.kind === 'submit' && options.some(option => option.id === step.ids[0] && refuses(option));

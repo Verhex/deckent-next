@@ -23,7 +23,7 @@ export const QueuedListOpeningContext = createContext<boolean>(false);
 /** Decision hint-row words (catalog `terminal.decision.*`): arming, typed text and an unchosen answer; neutral marks without them. */
 export type DecisionArmLabels = Readonly<{ arming: string; ignored: string; typedText: string; unchosen: string; scroll?: string; resize?: string; /** Instead of `resize` on a card whose keys decide nothing while it does not fit. */ hidden?: string;
   /** Why an approving answer is unavailable, beside it; and what an approving key did: it showed the last page, one with more after it, or the
-   * chosen row again; `quick`: it came too soon after its last press. */ locked?: string; revealed?: string; more?: string; choice?: string; quick?: string }>;
+   * chosen row again; `quick`: it came too soon after its last press. */ locked?: string; revealed?: string; more?: string; choice?: string; quick?: string; cardInput?: string; selectedYes?: string; selectedNo?: string; selectedKey?: string }>;
 export const DecisionArmLabelsContext = createContext<DecisionArmLabels>(Object.freeze({ arming: '…', ignored: '… ×', typedText: '… × ↵ ↑↓', unchosen: '×' }));
 
 /** The reason approving answers are unavailable in the surrounding window (its end was not shown yet); null: they count. */
@@ -85,7 +85,8 @@ export function useRepeatGuard(opening: unknown, proof: object) {
     stdout.on('resize', cancel); stdin.on('blur', cancel);
     return true;
   };
-  return { pressed, defer, cancel, took: () => { if (last) last = { ...last, took: true }; } };
+  const carriedWait = () => !off && last && (last.took || last.since < opened.current!.at) ? DECISION.singlePressMs : 0;
+  return { pressed, defer, cancel, carriedWait, held: () => { if (last) last = { ...last, repeating: true }; }, took: () => { if (last) last = { ...last, took: true }; } };
 }
 
 /**

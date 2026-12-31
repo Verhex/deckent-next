@@ -6,7 +6,7 @@ import { Box, render, Text, useInput } from 'ink';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { resolveWorklinePalette, WorklinePaletteProvider } from '#surfaces/core/terminal-kit-ink/index.js';
 import { cells, plainText, resolveRenderGlyphs, span, HumanTextContext, RenderGlyphsContext } from '#surfaces/core/terminal-render-ink/index.js';
-import { createWindowDrawing, DecisionArmContext, WindowDrawingContext, CardCopyContext, DECISION_ARM_DEFAULT, DECISION_CARRIED_MS, DECISION_REPEAT_MS, DecisionArmLabelsContext, QuestionRows, questionGuard, cardCopyText, Window, WindowStackProvider, WINDOW_PRIORITY, layoutWindowLines, scrollBy, topWindowLayer, useFocusOwner, type WindowLine } from '#surfaces/core/terminal-window/index.js';
+import { CardLetterDelay, createWindowDrawing, DecisionArmContext, WindowDrawingContext, CardCopyContext, DECISION_ARM_DEFAULT, DECISION_CARRIED_MS, DECISION_REPEAT_MS, DecisionArmLabelsContext, QuestionRows, questionGuard, cardCopyText, Window, WindowStackProvider, WINDOW_PRIORITY, layoutWindowLines, scrollBy, topWindowLayer, useFocusOwner, type WindowLine } from '#surfaces/core/terminal-window/index.js';
 
 import { ArrowPicker, ListPicker } from '#surfaces/core/terminal-picker/index.js';
 import { useOrderCard } from '#surfaces/core/terminal-delivery/index.js';
@@ -211,7 +211,7 @@ describe('terminal window frame', () => {
       'terminal-picker/arrow-picker.tsx: 1', 'terminal-picker/list-picker.tsx: 1',
       'terminal-provider/model-panel.tsx: 1', 'terminal-provider/provider-panel.tsx: 1', 'terminal-provider/subscription-window.tsx: 1', 'terminal-session/workline-windows.tsx: 2',
       'terminal-window/fullscreen-workline.tsx: 2', 'terminal-window/info-model.ts: 1', 'terminal-window/info-window.tsx: 4', 'terminal-window/question.tsx: 1', 'terminal-window/window-stack.tsx: 2',
-      'terminal-window/window.tsx: 19', 'terminal-work/active-work.tsx: 2', 'terminal-work/live-windows.tsx: 2', 'terminal-work/run-control.tsx: 1',
+      'terminal-window/window.tsx: 21', 'terminal-work/active-work.tsx: 2', 'terminal-work/live-windows.tsx: 2', 'terminal-work/run-control.tsx: 1',
       'terminal/workline-mode.ts: 1', 'terminal/workline.tsx: 2',
     ]);
   });
@@ -383,4 +383,27 @@ it('retires the old session while a sensitive answer is pending, including its s
   expect(say).not.toHaveBeenCalled();
   expect(read).toHaveBeenCalledOnce();
   expect(ask).toHaveBeenCalledOnce();
+});
+
+it('binds pending letters to the shown question, session and lifetime', async () => {
+  const answer = vi.fn();
+  let change!: (revision: number) => void;
+  const subjects = [{}, {}, {}, {}];
+  function Session() {
+    const [revision, update] = useState(0);
+    change = update;
+    return createElement(WindowStackProvider, { messages: true }, revision === 3 ? null : createElement(Window, {
+      key: revision < 2 ? 'session-A' : 'session-B', consent: { subject: subjects[revision]!, resize: 'resize' },
+      letterKeys: 'yn', title: [span('Same title')], hints: 'Choose', position: '', onInput: answer,
+    }));
+  }
+  const view = mount(createElement(CardLetterDelay.Provider, { value: 160 },
+    createElement(DecisionArmContext.Provider, { value: 0 }, createElement(Session))));
+  for (const revision of [1, 2, 3]) {
+    await settle(80);
+    await view.press(revision === 2 ? 'n' : 'y');
+    expect(view.frame()).not.toContain('Choose');
+    change(revision); await settle(200);
+    expect(answer).not.toHaveBeenCalled();
+  }
 });

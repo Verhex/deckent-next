@@ -30,8 +30,8 @@ function ports(control?: WorklineLedgerPorts['controlRun']): WorklineLedgerPorts
 }
 const mounted: ReturnType<typeof mountWorkline>[] = [];
 afterEach(() => { for (const item of mounted.splice(0)) item.instance.unmount(); });
-async function open(ledger: WorklineLedgerPorts, locale: 'en' | 'tr' = 'en') {
-  const h = mountWorkline({ labels: { ...WORKLINE_TEST_LABELS, work: locale === 'en' ? EN : TR }, ledger, pollMs: 60_000 }, 160, { rows: 50 }); mounted.push(h);
+async function open(ledger: WorklineLedgerPorts, locale: 'en' | 'tr' = 'en', letterMs = 10) {
+  const h = mountWorkline({ labels: { ...WORKLINE_TEST_LABELS, work: locale === 'en' ? EN : TR }, ledger, pollMs: 60_000 }, 160, { rows: 50, letterMs }); mounted.push(h);
   await settle(30); h.stdin.write('/runs\r');
   await until(() => h.stdout.frame.includes('Old report'), 'runs window');
   return h;
@@ -40,6 +40,16 @@ const press = async (h: ReturnType<typeof mountWorkline>, keys: string, ms = 60)
 const squeeze = (text: string) => text.replace(/[│┃\s]+/gu, '');
 
 describe('Runs window control keys', () => {
+  for (const word of ['yarın', 'nasıl']) it('leaves the run control question open for ' + word, async () => {
+    const control = vi.fn(async () => 'SENT'), h = await open(ports(control), 'en', 1000);
+    await press(h, 'h', 120);
+    await until(() => h.stdout.frame.includes('Hold run 3f2a9c1e'), 'hold card');
+    for (const letter of word) await press(h, letter, 80);
+    expect(h.stdout.frame).toContain('> ' + word);
+    expect(h.stdout.frame).toContain('Hold run 3f2a9c1e');
+    expect(control).not.toHaveBeenCalled();
+  });
+
   it('lists the runs with a selection and offers only the keys each state allows; k shows the retained patch before the accept question and accepts the shown attempt', async () => {
     const expired = view(RUNNING, { kind: 'parked', reason: 'worker-approval-expired', since: 1, deadline: 200 }, 'Approval');
     const wait = { taskId: 'task-id', attemptId: 'old', approvalId: 'expired', since: 1, deadline: 200, status: 'awaiting-decision' as const };

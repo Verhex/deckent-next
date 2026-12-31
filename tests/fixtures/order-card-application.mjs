@@ -1,6 +1,7 @@
 // Compiled Workline and queue host on the same controlling terminal. The planner starts
 // the fixture's admitted Docker job. A scripted chat turn requests the actual order.
-import { existsSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, writeFileSync } from 'node:fs';
 import { withoutActiveWorkNote } from '#surfaces/core/terminal-work/index.js';
 import { setTimeout as delay } from 'node:timers/promises';
 import { runTerminalWorkline, resolveWorklinePalette } from '#surfaces/core/terminal/index.js';
@@ -47,6 +48,8 @@ const port = terminalDeliveryPort(root, { askDelivery, inspectInventory: inspect
   async sensitiveDelivery(scope) {
     const card = await sensitiveDelivery(scope);
     return card && { view: card.view, async answer(value) {
+      if (!existsSync('../reconfirmed')) throw new Error('Premature answer');
+      writeFileSync('../before-answer', execFileSync('/usr/bin/git', ['-C', '../target', 'rev-parse', 'refs/heads/dogfood/adopted'], { encoding: 'utf8' }).trim(), { flag: 'wx' });
       const result = await card.answer(value);
       if (result.queued.includes(runId)) void progress();
       return result;

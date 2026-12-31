@@ -1,7 +1,8 @@
-import { useRef, useState, type ReactNode } from 'react';
+import { useContext, useRef, useState, type ReactNode } from 'react';
 import { Box, Text, useBoxMetrics, useStdout, type DOMElement } from 'ink';
 import { useTerminalSize } from '#surfaces/core/terminal-render-ink/index.js';
-import { WindowStackProvider, useDeciding, useFocusOwner } from './window-stack.js';
+import { DecisionArmLabelsContext } from './arming.js';
+import { useLetterCard, WindowStackProvider, useDeciding, useFocusOwner } from './window-stack.js';
 
 /**
  * Bounded main-screen live area (TERMINAL-SABIT R3): the live part (windows, live answer) and the footer (status, composer, hint) are at
@@ -16,7 +17,7 @@ export function PinnedWorkline({ children, footer, enabled = true }: { readonly 
   const [mode] = useState(() => enabled && stdout.isTTY === true);
   const bounded = mode && size.rows > 0 && size.columns > 0;
   const maxHeight = Math.max(1, size.rows - 1), footerHeight = Math.min(maxHeight, metrics.height || 8);
-  return <WindowStackProvider composerDefault={mode} reservedRows={bounded ? footerHeight + 1 : undefined}>
+  return <WindowStackProvider messages composerDefault={mode} reservedRows={bounded ? footerHeight + 1 : undefined}>
     <Box flexDirection="column" {...(bounded ? { maxHeight, width: size.columns, overflow: 'hidden' as const } : {})}>
       <Box flexDirection="column" flexShrink={1} justifyContent="flex-end" overflow={bounded ? 'hidden' : 'visible'}>
         <Box flexDirection="column" flexShrink={0}>{children}</Box>
@@ -35,6 +36,7 @@ const DECORATED_ROWS = 24;
 
 /** Focus is described in catalog words, without using colour as the only carrier. */
 export function WindowFocusHint({ composer, window, fallback }: { readonly composer?: string | undefined; readonly window?: string | undefined; readonly fallback: string }) {
-  const owner = useFocusOwner();
+  const owner = useFocusOwner(), card = useLetterCard(), words = useContext(DecisionArmLabelsContext);
+  if (card && words.cardInput) return <Text wrap="truncate-end">{[words.cardInput, window].filter(Boolean).join(' · ')}</Text>;
   return <Text wrap="truncate-end">{owner.top ? (owner.composing ? composer : window) ?? fallback : fallback}</Text>;
 }

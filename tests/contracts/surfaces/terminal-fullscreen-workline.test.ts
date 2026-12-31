@@ -141,6 +141,10 @@ describe('full-window Workline: fixed bar', () => {
       expect(open[bottom]).toMatch(/^╰/u); expect(open[bottom + 1]).toMatch(/READY|BUSY/u); expect(open.some(row => row.startsWith('│ > '))).toBe(false);
       const cardTop = open.findIndex(row => row.includes('Approval needed')) - 1;
       expect(cardTop).toBe(2);
+      view.stdin.write('n'); await settle(150);
+      expect(calls).toEqual([]); // An unread question cannot record a refusal either.
+      view.stdin.write('\x1b[F');
+      await until(() => view.stdout.frame.includes('Policy rule: Deletes'), 'last page'); await settle(60);
       view.stdin.write('n');
       await until(() => calls.length === 1 && !view.stdout.frame.includes('Approval needed'), 'card answered and closed');
       await settle(60);

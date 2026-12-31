@@ -11,8 +11,7 @@ import { targetQueueViewSchema, type QueueConsent, type RunView, type TargetBatc
 import type { WorklineLedgerPorts } from '#surfaces/core/terminal-ledger/index.js';
 import { deliveryLines, shellWord } from '#surfaces/core/terminal-delivery/index.js';
 import { fillTemplate } from '#surfaces/core/terminal-render/index.js';
-import { awaitingDeliveryTargets, deliveredTargets, patchDiffs, terminalDeliveryPort, ticketOf, type DeliveryFileDiff, type DeliveryPreview,
-  type QueueRequest } from '#surfaces/core/delivery-port/index.js';
+import { awaitingDeliveryTargets, deliveredTargets, patchDiffs, terminalDeliveryPort, ticketOf, type DeliveryFileDiff, type DeliveryPreview, type QueueRequest } from '#surfaces/core/delivery-port/index.js';
 import { deliveryWindowLabels, workSurfaceLabels } from '#surfaces/core/work-labels/index.js';
 import { awaiting, collidingDeliveries, COMPLETED, receiptRuns, run, RUNNING } from '../support/delivery-window-runs.js';
 import { pendingBrainFixture } from '../support/brain-proposal.js';
@@ -31,8 +30,7 @@ const focus = { composer: 'INPUT-FOCUS', window: 'WINDOW-FOCUS', decide: 'DECIDE
 const mounted: Array<{ unmount(): void }> = [];
 afterEach(() => { for (const view of mounted.splice(0)) view.unmount(); });
 
-/** A real Workline whose /do admits one Run (no approval); the Run then reaches acceptance with a patch awaiting delivery. */
-function harness(options: PortOptions & { locale?: 'en' | 'tr'; port?: boolean; scopeRuns?: readonly RunView[]; fullscreen?: boolean; rows?: number; decisionArmMs?: number } = {}) {
+function harness(options: PortOptions & { locale?: 'en' | 'tr'; port?: boolean; scopeRuns?: readonly RunView[]; fullscreen?: boolean; rows?: number; letterMs?: number; decisionArmMs?: number } = {}) {
   let current: RunView = run(RUNNING, 'active');
   const recorded = recordingPort(options), pending = pendingBrainFixture();
   const withAside = (view: RunView): RunView => ({ ...view, tasks: view.tasks.map(task => recorded.aside.has(`${view.runId}/${task.id}`) && task.resultBrief?.deliveryOutlook === 'awaiting-delivery'
@@ -44,24 +42,19 @@ function harness(options: PortOptions & { locale?: 'en' | 'tr'; port?: boolean; 
     ...(options.port === false ? {} : { delivery: { port: recorded.port, confirmTimeoutMs: 60_000 } }),
     doPlan: { planning: 'PLANNING', cancelHint: 'CANCEL', requestHint: 'REQUEST', lines: () => ['WORK-STARTED', 'PLAN-RESULT'],
       plan: async () => ({ ...pending, run: current, proposal: { ...pending.proposal, status: 'accepted', approval: null } }) },
-    ...(options.fullscreen ? { fullscreen: true } : {}), decisionArmMs: options.decisionArmMs ?? 0 }, 160, { rows: options.rows ?? 48 });
+    ...(options.fullscreen ? { fullscreen: true } : {}), decisionArmMs: options.decisionArmMs ?? 0 }, 160, { rows: options.rows ?? 48, letterMs: options.letterMs ?? 10 });
   mounted.push(view.instance);
   return { view, ...recorded, armMs: options.decisionArmMs ?? 0, set: (next: RunView) => { current = next; } };
 }
 type Harness = ReturnType<typeof harness>;
 const frame = (h: Harness) => h.view.stdout.frame;
 const transcript = (h: Harness) => h.view.stdout.text;
-/** Window rows hard-wrap long exact lines at the frame width: compare without whitespace and frame borders. */
 const squeeze = (text: string) => text.replace(/[│┃\s]+/gu, '');
 const press = async (h: Harness, keys: string, ms = 60) => { h.view.stdin.write(keys); await settle(ms); };
-/** Types keys and waits for what they should show (no fixed time); `typedHint` shows once a refused window has processed a single `y` as typed text. */
 const type = async (h: Harness, keys: string, done: () => boolean, label: string) => { h.view.stdin.write(keys); await until(done, label); };
-/** The window holds the keyboard and its keys count: until it is armed, its hint row says so and a key is swallowed. */
 const windowReady = (h: Harness) => frame(h).includes(focus.window) && !squeeze(frame(h)).includes(squeeze(decisionArmLabels('en').arming));
 const typedHint = (h: Harness) => squeeze(frame(h)).includes(squeeze(decisionArmLabels('en').typedText));
-/** DW: the window says the held command's outcome is not known yet (the frame wraps long rows). */
 const unknownShown = (h: Harness) => squeeze(frame(h)).includes(squeeze('is not known yet (it may already have taken effect)'));
-/** /do admits the Run; its automatic result and /tasks windows are closed explicitly, as a person would. */
 async function admit(h: Harness) {
   await settle(80); await press(h, '/do process order\r');
   await until(() => frame(h).includes('PLAN-RESULT'), 'result window'); await press(h, CTRL_O, h.armMs + 60); await press(h, ESC);
@@ -281,6 +274,13 @@ describe('delivery intent on the queue enqueue (cli-terminal port)', () => {
 });
 
 describe('delivery window on the real Workline', () => {
+  for (const word of ['yarın', 'nasıl']) it('keeps the focused delivery unanswered for ' + word, async () => {
+    const h = harness({ letterMs: 1000 }); await admit(h); h.set(awaiting());
+    await until(() => frame(h).includes('DECIDE-HINT') && frame(h).includes('note.txt'), 'pending offer');
+    await press(h, CTRL_O); for (const letter of word) await press(h, letter, 80);
+    expect(frame(h)).toContain(word); expect(frame(h)).toContain('DECIDE-HINT');
+    expect(h.calls).toEqual(['preview:r']);
+  });
   it('appears on acceptance without taking the composer; composer y never confirms; Ctrl+O then y checks, prepares and delivers once', async () => {
     const h = harness(); await admit(h);
     h.set(awaiting());
@@ -1416,6 +1416,7 @@ describe('read-only diff view in the delivery window', () => {
     // Owner 111: k is text on a card, so k then y delivers nothing and moves nothing; the Enter after it opens nothing.
     await press(h, 'k'); await press(h, 'y', 120); await press(h, '\r'); expect(frame(h)).toContain('› one.txt | +1 -1'); expect(frame(h)).not.toContain('one.txt (1/3)');
     expect(h.calls).toEqual(['preview:r']); expect(h.views).toEqual([]);
+    await press(h, CTRL_O);
     await press(h, DOWN); expect(frame(h)).toContain('› big.bin'); await press(h, '\u001b[A'); expect(frame(h)).toContain('› one.txt');
     await press(h, '\r'); expect(frame(h)).toContain('one.txt (1/3)'); expect(frame(h)).toContain('-old-one'); expect(frame(h)).toContain('+new-one'); expect(frame(h)).toContain(WORDS.diffHints);
     expect(frame(h)).toContain('attempt a#1'); expect(frame(h)).toContain(`base ${BASE.slice(0, 12)}`); expect(frame(h)).toContain('proposal PPPPPPPPPPPP');

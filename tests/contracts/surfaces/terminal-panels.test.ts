@@ -1,3 +1,4 @@
+import { mountWorkline, returnToCard } from '../support/workline-harness.js';
 import { writeFile, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -397,6 +398,27 @@ describe('CS-1 allowed new value preview', () => {
 });
 
 describe('owner 108: the confirmation steps of the settings panels are decision windows', () => {
+  for (const kind of ['policy', 'config'] as const) it('keeps the ' + kind + ' confirmation open while writing a message', async () => {
+    const apply = vi.fn(async () => []), labels = terminalPanelLabels('en');
+    const config: ConfigPanelPort = { ...configPort([]), inspect: async () => ({ ...CONFIG, fields: [
+      { ...CONFIG.fields[0]!, key: 'operations.demo', section: 'operations', description: 'Demo operation' }] }),
+      operationsBaseline: { offer: async () => ({ scopeId: 'scope', digest: 'digest', title: 'CARD-QUESTION', lines: ['what it grants'], later: 'LATER' }), apply } };
+    const view = mountWorkline({ panels: { labels, ports: { config, policy: {
+      scopes: async () => ['scope-a'], inspect: async () => ({ groups: [{ id: 'decision:d1', label: 'DELEGATE-ONE', detail: 'detail', note: 'note' }] }),
+      preview: async (scopeId, groupId, action) => ({ scopeId, groupId, action, digest: 'digest', lines: [{ label: '', text: 'CARD-QUESTION' }], applicable: true, delegation: true }), apply,
+    } } } }, 140, { rows: 40, letterMs: 1000 });
+    mounted.push(view.instance);
+    const frame = () => view.stdout.frame;
+    await settle(80); view.stdin.write('/' + kind + ENTER);
+    const steps = kind === 'policy' ? ['scope-a', 'DELEGATE-ONE', labels.policy!.delegateGrant!] : ['', '', '', 'choose scope'];
+    for (const step of steps) { await drawn(frame, step); await settle(180); view.stdin.write(ENTER); }
+    await drawn(frame, 'CARD-QUESTION');
+    for (const word of ['yarın', 'nasıl']) {
+      for (const ch of word) { view.stdin.write(ch); await settle(80); }
+      await returnToCard(view, word);
+      expect(frame()).toContain('CARD-QUESTION'); expect(apply).not.toHaveBeenCalled();
+    }
+  });
   it('/policy: on the preview that applies, typed text, its Enter and a y inside it apply nothing; a deliberate Enter or y applies once', async () => {
     const applied: string[] = [], group = { id: 'g1', label: 'GROUP-ONE', detail: 'detail', note: 'note' }, words = terminalPanelLabels('en').policy!;
     const port: NonNullable<Parameters<typeof SettingsPanel>[0]['ports']['policy']> = { scopes: async () => ['scope-a'], inspect: async () => ({ groups: [group] }),

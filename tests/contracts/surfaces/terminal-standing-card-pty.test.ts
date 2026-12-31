@@ -88,8 +88,8 @@ describe.skipIf(process.platform === 'win32')('scoped approval card on a real ps
     expect(result.decisions).toEqual(['appr-pty allow always']);
   });
   it('a scope the card did not offer is not a key (a does nothing), s is the session scope, and a refused save is shown with its reason', async () => {
-    const result = await run('a=Text typed here is not an answer.;\r=Nothing was chosen.;s=S-NOT-SAVED-SESSION appr-pty STANDING_DELEGATION', { SCOPES: 'session', SAVED: 'no' });
-    for (const row of ['Text typed here is not an answer.', 'Nothing was chosen.', 'Enter confirm', 'Yes, once (y)', 'Yes, for this session', 'No (n)']) expect(result.output).toContain(row); expect(result.output).not.toContain('Always allow in this project');
+    const result = await run('a=> a;\x15;\x0f=Enter confirm;s=S-NOT-SAVED-SESSION appr-pty STANDING_DELEGATION', { SCOPES: 'session', SAVED: 'no' });
+    for (const row of ['> a', 'Enter confirm', 'Yes, once (y)', 'Yes, for this session', 'No (n)']) expect(result.output).toContain(row); expect(result.output).not.toContain('Always allow in this project');
     expect(result.decisions).toEqual(['appr-pty allow session']);
   });
   it('y stays a single allow without a scope', async () => {

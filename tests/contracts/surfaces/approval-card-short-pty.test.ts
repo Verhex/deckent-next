@@ -30,7 +30,7 @@ function bodyRows(screen: string): string[] {
 }
 
 // Each case is its own process on its own terminal and mostly waits, so the cases run side by side.
-vi.setConfig({ maxConcurrency: 10 });
+vi.setConfig({ maxConcurrency: 3 });
 it.skipIf(process.platform === 'win32').concurrent.each([[18, false, false, 0], [18, true, false, 0], [18, false, true, 0], [20, false, false, 0], [13, false, false, 0], [15, true, false, 0],
   [13, false, false, 2], [13, false, false, 5], [18, false, false, 2], [18, false, false, 5], [24, false, false, 2], [24, false, false, 5], [18, false, true, 5], [24, false, true, 5],
 ] as const)('%i rows (standing answers: %s, inline layout: %s, queued messages: %i): y pages through every line and a separate y at the end approves', async (rows, scopes, inline, queued) => {
@@ -48,7 +48,7 @@ it.skipIf(process.platform === 'win32').concurrent.each([[18, false, false, 0], 
       expect(from, 'a whole page each time').toBe(next); expect(to - from, screen).toBeGreaterThanOrEqual(1);
       expect(body, `the card counts exactly the rows it shows\n${screen}`).toHaveLength(to - from + 1); seen.push(...body);
       next = to + 1; presses++; expect(presses).toBeLessThan(25);
-      await card.type('y'); await pause(780);
+      await card.type('y'); await pause(1300);
     }
     expect(seen).toHaveLength(size);
     expect(seen.flatMap(row => /\bline \d+\./u.exec(row)?.[0] ?? [])).toEqual(Array.from({ length: 20 }, (_, index) => `line ${index + 1}.`));
@@ -87,7 +87,7 @@ it.skipIf(process.platform === 'win32').concurrent.each([18, 12])('%i rows: a wa
   const card = await openDelivery(rows, false, false, 'ended', true);
   try {
     const screen = card.screen(); expect(screen.replace(/[│\s]+/gu, ' '), screen).toContain('Kararı siz verirsiniz.'); expect(screen, screen).toContain('hayır, kuyruktan çıkar');
-    for (let presses = 0; presses < 12 && !card.text().includes('CLOSED'); presses++) { await card.type('y'); await pause(780); } // a y pages first; the one at the end opens the exact card
+    for (let presses = 0; presses < 12 && !card.text().includes('CLOSED'); presses++) { await card.type('y'); await pause(1300); } // a y pages first; the one at the end opens the exact card
     await card.waitFor('CLOSED ticket');
   } finally { await card.close(); }
 }, 60_000);
@@ -115,7 +115,7 @@ it.skipIf(process.platform === 'win32').concurrent.each([[18, false, ''], [18, t
       // Why the job's permit did not deliver this part is whole on the first page, before any key.
       if (held && presses === 0) expect(screen.replace(/[│\s]+/gu, ' ')).toContain('İş izniniz bu parçayı teslim etmedi: teslim bileti durdu ya da hiç hazırlanamadı. Tabanı değiştiyse bu işi /do ile yeniden isteyin. Kararı siz verirsiniz.');
       next = to + 1; presses++; expect(presses).toBeLessThan(25);
-      await card.type('y'); await pause(780);
+      await card.type('y'); await pause(1300);
     }
     const names = seen.flatMap(row => /dosya-\d+\.txt/u.exec(row)?.[0] ?? []), shown = [...new Set(names)];
     expect(shown.length).toBeGreaterThanOrEqual(12); expect(shown).toEqual(Array.from({ length: shown.length }, (_, index) => `dosya-${index + 1}.txt`));
@@ -129,8 +129,8 @@ it.skipIf(process.platform === 'win32').concurrent('9 rows: the delivery card sa
   try {
     const said = () => card.screen().replace(/[│\s]+/gu, ' ');
     expect(said()).toContain('Pencereyi en az 10 satır yapın; n ve Esc kapatır.');
-    await card.type('y'); await pause(780); expect(said()).toContain('en az 10 satır'); expect(said()).not.toContain(QUICK);
-    await card.type('n'); await pause(600); expect(said()).not.toContain('en az 10 satır'); expect(card.text()).not.toContain('CLOSED');
+    await card.type('y'); await pause(1300); expect(said()).toContain('en az 10 satır'); expect(said()).not.toContain(QUICK);
+    await card.type('n'); await pause(1300); expect(said()).not.toContain('en az 10 satır'); expect(card.text()).not.toContain('CLOSED');
   } finally { await card.close(); }
 }, 90_000);
 
@@ -139,8 +139,8 @@ it.skipIf(process.platform === 'win32').concurrent('12 rows: once the files are 
   const card = await openDelivery(12, false, true);
   try {
     const flat = (text: string) => text.replace(/[│\s]+/gu, ' '), waits = /beklemeye devam|en az \d+ satır|Onay verilmedi/u;
-    for (let presses = 0; !card.screen().includes('Kalan metin gösterildi'); presses++) { expect(presses).toBeLessThan(25); await card.type('y'); await pause(780); }
-    await card.type('y'); await pause(1000);
+    for (let presses = 0; !card.screen().includes('Kalan metin gösterildi'); presses++) { expect(presses).toBeLessThan(25); await card.type('y'); await pause(1300); }
+    await card.type('y'); await pause(1500);
     expect(flat(card.screen())).not.toMatch(waits);
     await card.type('yaz'); await pause(300); expect(card.screen(), 'the input bar has the keyboard').toMatch(/│ yaz/u);
     await card.type('\u0015'); await card.type('\u000f'); await pause(780); await card.type('\u001b[H'); await pause(300);

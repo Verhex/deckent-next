@@ -11,6 +11,7 @@ import { AnswerLockContext, DECISION_DRAWN_MS, DecisionArmContext, DecisionArmLa
 import { clampScroll, scrollBy, scrollKeyOf } from './scroll.js';
 import { CardCopyContext, CardCopyOptionsContext, cardCopyText, cardRowRange, cardSelectionText, hyperlinkEnds, isCardCopyKey, type CardSelection } from './card-copy.js';
 import { PointerContext } from './fullscreen-workline.js';
+import { CardMessageContext, useCardLetter } from './card-letter.js';
 import { highlightCells } from './selection.js';
 
 /** A host may identify a specific Window so a person can focus it from its matching work row. */
@@ -119,11 +120,8 @@ function loneKey(events: ReadonlyArray<readonly [string, Key]>): string | null {
   return events.length === 1 && printable(input, key) && [...input].length === 1 ? input : null;
 }
 
-/**
- * Text that reached a choice-only card (owner 107–109). `typed`: every later letter and digit is text until a plain Enter or a navigation
- * key. `early`: the one key swallowed while the card was opening; only its own repeat may follow as a first key, any other letter is text
- * and a plain Enter chooses nothing. Only those keys clear it: a focus round trip, a re-arm or a new question keep both (never less strict).
- */
+// Choice-only windows retain ambiguous text until Enter or navigation. A lone early
+// key can be retried after arming, but never identifies a new answer on its own.
 function useCardText(burstText: boolean) {
   const typed = useRef(false), early = useRef<string | null>(null), [hint, setHint] = useState<'early' | 'text' | 'unchosen' | null>(null);
   const set = (value: boolean, unchosen = false) => { early.current = null; typed.current = value; setHint(value ? 'text' : unchosen ? 'unchosen' : null); };
@@ -214,16 +212,16 @@ interface WindowProps {
   /** `{from}`, `{to}`, `{total}`: shown when the body does not fit. */
   readonly position: string;
   readonly priority?: number;
-  /** Keys first go to the owner; `true` means handled. Unhandled scroll keys (arrows, page, first and last row) move the body. A decision
-   * window delivers keys one stdin read at a time: a read that produced several key events comes with `burst` set, event by event, and the
-   * owner must treat them as text at most (never a decision); the first one it does not take ends the burst and re-arms the window. A read
-   * of navigation keys only (↑↓, page, first and last row; no modifiers) comes as ordinary keys: an owner must never decide on those keys.
-   * `unseen`: the terminal is too small to show this card, armed or not, so an owner that records a No must take its `n` as leaving only. */
+  /** Return true to consume. Bursts are text only. An unseen card cannot record a refusal. */
   readonly onInput?: (input: string, key: Key, meta?: Readonly<{ burst: boolean; atEnd?: boolean; decisionVisible?: boolean; unseen?: boolean }>) => boolean | void;
   /** Pasted text while this decision window holds the keyboard (never a decision; the owner may take it as text). */
   readonly onPaste?: (text: string) => void;
   /** A new question in the same frame re-arms, retaining text swallowed while the last answer was being applied. */
   readonly inputRevision?: number;
+  /** Printable shortcuts offered by this card. Other text belongs to the Workline. */
+  readonly letterKeys?: string;
+  /** A cramped delivery can be closed without recording a No. */
+  readonly onUnseenDismiss?: () => void;
   /** A decision window that takes plain text from a multi-event read right now (an open reason field); without it such a read is dropped
    * whole. Fail closed: a read of unknown shape never reaches a decision owner. */
   readonly burstText?: boolean;
@@ -247,7 +245,7 @@ interface WindowProps {
  * that scrolls by keyboard, a key-hint row, widths measured in display cells. It owns input only while it is the top layer.
  */
 export function Window({ title, status = [], body = [], footer, footerRows = 0, hints, notice, consent, selection, navigationOnly, nonCommit, answers = (input, key) => !nonCommit?.(input, key) && (key.return || decisionKey(input, key) === 'yes'), scrollHint: suppliedHint, position, priority = WINDOW_PRIORITY.window, onInput, onClose, reveal, interactive: listens = true, loading = false, maxColumns, readOnly: readOnlyGiven, decision = !!onInput && !readOnlyGiven, cramped, briefHints,
-  onFocusChange, onPaste, inputRevision, burstText = false, copyOptions = [], resizeText, tall = false }: WindowProps) {
+  onFocusChange, onPaste, inputRevision, letterKeys, onUnseenDismiss, burstText = false, copyOptions = [], resizeText, tall = false }: WindowProps) {
   const interactive = listens && !loading;
   personAsked(); // every terminal card and list is this Window: whatever was selected for it is closed before these rows are visible
   const palette = useWorklinePalette(), glyphs = useRenderGlyphs(), size = useTerminalSize();
@@ -257,7 +255,7 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
   const readOnly = readOnlyGiven ?? (!footer && !decision && priority < WINDOW_PRIORITY.approval && !onInput);
   // A window that says how tall the terminal must be is a card: it takes a decision's room, whatever its priority.
   const card = tall || cramped !== undefined && decision && !readOnly;
-  const focused = useWindowLayer(id, interactive, priority, readOnly, decision && !readOnly, card), reserve = useWindowReserve(), decisionReserve = useDecisionReserve(), answering = useAnsweringWindow();
+  const focused = useWindowLayer(id, interactive, priority, readOnly, decision && !readOnly, card, decision && !!letterKeys && !burstText), reserve = useWindowReserve(), decisionReserve = useDecisionReserve(), answering = useAnsweringWindow();
   /** Rows left free around this window on a terminal `at` rows tall, while it holds the keyboard (a decision may take more) or not. */
   const reservedAt = (at: number, held: boolean) => held && (card || priority >= WINDOW_PRIORITY.approval) && decisionReserve ? decisionReserve(at) : reserve ?? WINDOW_RESERVED_ROWS;
   const acceptsInput = useWindowLayerGuard(id);
@@ -267,8 +265,7 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
   useEffect(() => { if (copied === null) return undefined; const timer = setTimeout(() => setCopied(null), COPIED_MS); return () => clearTimeout(timer); }, [copied]);
   const owner = useFocusOwner(), queue = useDecisionQueue(id, priority);
   useEffect(() => { onFocusChange?.(focused); }, [focused, onFocusChange]);
-  // A decision (a card, a question, any approval-priority window) counts keys only after a quiet arming period from the moment it became
-  // the visible input owner; earlier keys are swallowed and restart the wait (arming.ts). Fail closed: nothing reaches its owner before.
+  // Arm only the visible input owner. Earlier keys cannot answer it.
   const guarded = decision || priority >= WINDOW_PRIORITY.approval, queuedOpening = useContext(QueuedListOpeningContext), queuedList = queuedOpening && !guarded;
   // A queued catalog entering its decision stage must arm anew, even though it already owned the keyboard.
   const arming = useQuietArming(focused && (guarded || queuedList) && !queue.hidden, useContext(DecisionArmContext), queuedOpening ? `${guarded}:${inputRevision}` : inputRevision);
@@ -277,7 +274,7 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
     if (queuedList && !arming.armed()) { arming.touch(); return false; }
     return true;
   };
-  // Owner 108: once text reaches a choice-only card, later letters/digits are text too; only Enter or navigation ends it.
+  // Keep the legacy text guard for ambiguous reads and windows without a composer.
   const typing = useCardText(burstText);
   useEffect(typing.settle, [arming.shown, focused, inputRevision]);
   // A window that stops being a decision (a list leaving its confirm stage) forgets typed text: its next confirm stage starts clean and arms anew.
@@ -298,9 +295,7 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
     if (line.decisionLine) { decisionStart ??= starts[index]; decisionEnd = end; }
     if (line.link) links.fill(line.link, starts[index], end);
     rowLines.fill({ line: index, exact: line.exact === true, labelled: Boolean(line.label?.length) }, starts[index], end); });
-  // A decision shows its choice keys only while they count: focused and armed. Until it is armed (it just appeared, or a key was ignored) the hint
-  // row says so; behind the composer (Ctrl+O back to input) the "Ctrl+O to decide" line speaks instead. Keys on screen ⇔ keys count — one
-  // signal for the person and for a PTY test, whatever frames the renderer skips (CI 2026-10-18). Typed-text exit instructions appear only once their keys count.
+  // Show shortcuts only when they count. Ctrl+O restores a card behind the composer.
   const armLabels = useContext(DecisionArmLabelsContext), behind = owner.top === id && owner.composing;
   const protectedInput = !navigationOnly && (guarded || selection !== undefined);
   const scrollHint = suppliedHint ?? (protectedInput && decisionStart === undefined ? armLabels.scroll : undefined);
@@ -359,9 +354,14 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
   const { currentProof, report, proof } = useDrawnDecision({ content, selection, subject: consent?.subject, revision: inputRevision,
     size, first, visible, start: decisionStart, end: decisionEnd, hidden: queue.hidden || resize, focused, armed: arming.shown });
   const repeats = useRepeatGuard(arming.shown && guarded ? `question:${inputRevision}` : null, proof);
+  const message = useContext(CardMessageContext);
+  const writing = message && guarded && letterKeys && !burstText && !typing.typed.current ? message : null;
+  const letter = useCardLetter(proof, Boolean(writing));
+  const selectedHint = unread || tooShort || resize ? hintText : letter.selected.toLowerCase() === 'y' ? armLabels.selectedYes : letter.selected.toLowerCase() === 'n' ? armLabels.selectedNo
+    : fillTemplate(armLabels.selectedKey ?? '{key}', { key: letter.selected });
   const lastRequired = (decisionStart === undefined ? rows.length : decisionEnd) - 1;
   const mark = protectedInput && !resize && (decisionStart === undefined ? atEnd : decisionVisible) ? report : undefined;
-  const snapshot = { unread, unreadable: tooShort || resize, answers, decisionStart, total: rows.length, first, visible, atEnd, decisionVisible, currentProof, resize, protectedInput, nonCommit, onInput, onClose, onPaste, inputRevision, burstText, title, body, copy, copyOptions };
+  const snapshot = { proof, unread, unreadable: tooShort || resize, answers, decisionStart, total: rows.length, first, visible, atEnd, decisionVisible, currentProof, resize, protectedInput, nonCommit, onInput, onClose, onUnseenDismiss, onPaste, inputRevision, burstText, title, body, copy, copyOptions };
   const latest = useRef(snapshot); latest.current = snapshot;
   const copyCard = () => {
     typing.settle();
@@ -417,9 +417,7 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
       if ((typing.typed.current || typing.early.current !== null) && key.return && !key.ctrl && !key.meta && !key.shift) { typing.set(false, true); return; }
       if (navigationKey(key) || !key.ctrl && !key.meta && !key.shift && (key.leftArrow || key.rightArrow)) typing.set(false);
     }
-    // One rule for every card: a yes before the end is never silent and never an answer. It shows the next whole page, never
-    // skipping a line (as `End` is refused on a review), and says whether more follows; at the end a later, separate press answers.
-    // The same key again too soon (held, or a second press at once) decides nothing on any card, and says so; a plain list may take it.
+    // A positive key pages unread content. A later, separate press can answer.
     if (approving(input, key)) {
       if (current.unreadable) { typing.settle(); return; } // the card already says how tall the window must be; waiting would not help
       if (current.unread) { typing.settle(); repeats.took(); setRevealed(true); setOffset(current.decisionStart ?? clampScroll(current.first + current.visible, current.total, current.visible)); return; }
@@ -442,10 +440,8 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
     if (scroll) { setRevealed(false); setOffset(value => scrollBy(clampScroll(value, current.total, current.visible), scroll, current.total, current.visible)); return; }
     if (key.escape && current.onClose) current.onClose();
   };
-  // Security review 2026-10-18 (keystroke race): Ink parses one stdin read into several key events and dispatches them synchronously, so a
-  // decision window gathers the events of one read and looks at them after the read: a single event is a key press; several (an escape
-  // sequence plus a letter, "text⌫y", a coalesced burst) never decide. Focus or card changes during the read drop it. Fail closed.
-  const burst = useRef<{ events: Array<readonly [string, Key]>; repeated: boolean; owned: boolean; proof: object | null; revision: number | undefined } | null>(null);
+  // Ink can split a single read into several events. Only a lone event may answer.
+  const burst = useRef<{ choice: ReturnType<typeof letter.take>; events: Array<readonly [string, Key]>; repeated: boolean; owned: boolean; proof: object | null; revision: number | undefined } | null>(null);
   const flush = () => {
     const read = burst.current; burst.current = null;
     if (!read) return;
@@ -458,6 +454,38 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
     // A read of copy keys only copies and leaves the arming as it was; mixed with other keys it is one more event of a burst (never decides).
     if (read.events.every(([input, key]) => copyKey(input, key))) { if (read.owned && acceptsInput()) copyCard(); return; }
     if (read.revision !== latest.current.inputRevision) { ignoredText(true); arming.restart(); return; }
+    if (writing && read.owned && acceptsInput() && read.events.length) {
+      const [, key] = read.events[0]!, one = read.events.length === 1;
+      const prior = read.choice;
+      if (prior && one && key.return) { if (!read.repeated) prior.accept(); return; }
+      if (prior && one && key.escape) return;
+      if (read.events.every(([text, pressed]) => printable(text, pressed) && !/\p{Cc}/u.test(text))) {
+        const text = read.events.map(([value]) => value).join('');
+        const shortcut = text.length === 1 && letterKeys?.includes(text.toLowerCase());
+        if (/^([yn])\1+$/iu.test(text)) { ignoredText(); arming.restart(); return; }
+        const early = typing.early.current;
+        if (early && early !== text) { typing.set(false); writing(early + text); return; }
+        if (!arming.armed() && shortcut) { ignoredText(true); arming.touch(); return; }
+        if (early) typing.set(false);
+        if (prior?.text.toLowerCase() === text.toLowerCase() || key.eventType === 'repeat' || read.repeated && shortcut) {
+          repeats.held(); arming.restart(); setQuick(true); return;
+        }
+        if (prior || !shortcut) { typing.set(false); writing((prior?.text ?? '') + text); return; }
+        if (arming.armed()) {
+          const page = latest.current.unread && approving(text, key);
+          const refresh = text === 'r' && latest.current.nonCommit?.(text, key);
+          if (!read.proof && !latest.current.unread && !refresh && !latest.current.unreadable) { typing.remember(text); setQuick(true); return; }
+          const atPress = proof;
+          letter.select(text, repeats.carriedWait(), () => {
+            const now = latest.current;
+            if (!acceptsInput() || !arming.armed() || atPress !== now.proof) return;
+            if (now.unreadable) { if (text.toLowerCase() === 'n') now.onUnseenDismiss?.(); return; }
+            if (page ? now.unread : refresh || read.proof !== null && read.proof === now.currentProof()) deliver(text, key, read.proof);
+          });
+          return;
+        }
+      }
+    }
     if (latest.current.resize && read.owned && acceptsInput() && read.events.length === 1) {
       const [input, key] = read.events[0]!;
       if (key.escape || (!key.ctrl && !key.meta && input.toLowerCase() === 'n' && (latest.current.nonCommit?.(input, key) ?? true))) {
@@ -481,7 +509,7 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
   };
   const begin = () => {
     if (!burst.current) {
-      burst.current = { events: [], repeated: false, owned: true, proof: latest.current.currentProof(), revision: latest.current.inputRevision };
+      burst.current = { choice: letter.take(), events: [], repeated: false, owned: true, proof: latest.current.currentProof(), revision: latest.current.inputRevision };
       setImmediate(flush);
     }
     return burst.current;
@@ -501,10 +529,9 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
     read.events.push([input, key]); read.repeated = repeated;
     if (!acceptsInput()) read.owned = false;
   }, { isActive: focused });
-  // A paste consumer stays active while a decision holds the keyboard, so a paste begun in the input and finished here is still a paste
-  // (Ink would otherwise deliver it as ordinary keys); pasted text never decides and restarts the arming wait.
+  // Keep paste capture active through focus changes. No paste is an answer.
   usePaste(text => {
-    repeats.cancel();
+    letter.take(); repeats.cancel(); if (burst.current) burst.current.owned = false;
     if (queuedList && !acceptsListInput()) return;
     if (!acceptsInput()) return;
     // An entry window takes a paste only while it holds the keyboard (owner F2-18, Astra 3052 R1); a decision card never decides on one.
@@ -549,7 +576,7 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
       {waitingText === null ? null : <Text {...palette.accent} wrap="truncate-end">{waitingText}</Text>}
       {(tooShort && keysShown ? noticeRows : hintRows).map((hint, index) => {
         // In the first hint row's place, so nothing moves and the drawn decision stays as it was.
-        const said = quick && !tooShort && index === 0 && armLabels.quick, row = said ? truncateEnd(said, width, glyphs.ellipsis) : hint;
+        const said = !tooShort && index === 0 && (letter.selected ? selectedHint ?? letter.selected : quick && (arming.shown ? armLabels.quick : armLabels.arming + ' · ' + armLabels.quick)), row = said ? truncateEnd(said, width, glyphs.ellipsis) : hint;
         const text = <Text key={`hint:${index}`} {...(said ? palette.warning : palette.muted)} wrap="truncate">{row}</Text>;
         return index === 0 && mark && !rows.length ? <DrawnText key="decision" text={row} onDrawn={mark}>{text}</DrawnText> : text;
       })}
