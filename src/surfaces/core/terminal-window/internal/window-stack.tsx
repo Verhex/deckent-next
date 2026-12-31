@@ -9,7 +9,8 @@ import type { QuickEscape } from './color-reports.js';
 export const WINDOW_PRIORITY = Object.freeze({ window: 0, approval: 100 } as const);
 
 type Layer = Readonly<{ id: string; priority: number; sequence: number; decision?: boolean; card?: boolean; masked?: boolean }>;
-type Stack = Readonly<{ register: (id: string, priority: number, foreground: boolean, readOnly?: boolean, decision?: boolean, card?: boolean, masked?: boolean) => () => void; top: string | null; open: number; reservedRows: number | undefined;
+type CardKeys = { current: ((text: string) => void) | null };
+type Stack = Readonly<{ cardKeys: CardKeys; register: (id: string, priority: number, foreground: boolean, readOnly?: boolean, decision?: boolean, card?: boolean, masked?: boolean) => () => void; top: string | null; open: number; reservedRows: number | undefined;
   composing: boolean; composerWindows: boolean; accepts: (id: string | null) => boolean; focusTop: () => boolean; focusInput: () => void;
   /** The top layer's priority (null: no window); approval-priority layers in opening order (one shown at a time, "1/3"). */
   letters: boolean; setLetters(id: string | null): void; topPriority: number | null; decisions: readonly string[]; decisionReserve: DecisionReserve | undefined;
@@ -39,7 +40,7 @@ export function topWindowLayer(layers: readonly Layer[]): Layer | null {
 export function WindowStackProvider({ children, reservedRows, decisionReserve, messages, composerDefault = false }: { readonly children: ReactNode; readonly reservedRows?: number | undefined; readonly decisionReserve?: DecisionReserve; readonly messages?: boolean; readonly composerDefault?: boolean }) {
   const [layers, setLayers] = useState<readonly Layer[]>([]);
   const [windowFocused, setWindowFocused] = useState(!composerDefault);
-  const focus = useRef(!composerDefault), currentLayers = useRef(layers);
+  const focus = useRef(!composerDefault), currentLayers = useRef(layers), cardKeys = useRef<CardKeys['current']>(null);
   currentLayers.current = layers;
   const sequence = useRef(0);
   // B5 F10 (lead, option a): set when a decision closes, cleared by the person's next key: a read-only window (body, scroll and Esc only) that
@@ -89,14 +90,14 @@ export function WindowStackProvider({ children, reservedRows, decisionReserve, m
   const answering = topLayer !== null && !composing && (topLayer.priority >= WINDOW_PRIORITY.approval || topLayer.decision === true) ? topLayer.id : null;
   const deciding = topLayer !== null && !composing && (topLayer.priority >= WINDOW_PRIORITY.approval || topLayer.card === true);
   const [letters, setLetters] = useState<string | null>(null);
-  const value = useMemo<Stack>(() => ({ register, top, letters: !!top && top === letters, setLetters, open: layers.length, reservedRows, composing, composerWindows: composerDefault, accepts, focusTop, focusInput, topPriority, decisions, decisionReserve, answering, deciding }),
+  const value = useMemo<Stack>(() => ({ cardKeys, register, top, letters: !!top && top === letters, setLetters, open: layers.length, reservedRows, composing, composerWindows: composerDefault, accepts, focusTop, focusInput, topPriority, decisions, decisionReserve, answering, deciding }),
     [register, top, letters, layers.length, reservedRows, composing, composerDefault, accepts, focusTop, focusInput, topPriority, decisions, decisionReserve, answering, deciding]);
   const { stdin } = useStdin();
-  // The composer listens continuously and checks focus synchronously. Queue the
-  // prefix before the next read, without waiting for a focus render.
-  const message = useCallback((text: string) => {
+  // Transfer separate keys synchronously before the next read. Ambiguous text remains a paste.
+  const message = useCallback((text: string, keyed: boolean) => {
     if (currentLayers.current.some(layer => layer.masked) || stdin.destroyed || stdin.readableEnded || /\p{Cc}/u.test(text)) return;
     focusInput();
+    if (keyed && cardKeys.current) { cardKeys.current(text); return; }
     stdin.unshift('\x1b[200~' + text + '\x1b[201~');
   }, [focusInput, stdin]);
   const canWrite = messages && !layers.some(layer => layer.masked);
@@ -162,10 +163,10 @@ export function BesideWindows({ children }: { readonly children: ReactNode }) {
 }
 
 /** One input owner: the composer listens when no window exists or the person has returned focus to it. */
-export function useFocusOwner(): Readonly<{ idle: boolean; top: string | null; composing: boolean; composerWindows: boolean; inputAllowed: () => boolean; focusTop: () => boolean; focusInput: () => void;
+export function useFocusOwner(): Readonly<{ cardKeys: CardKeys | undefined; idle: boolean; top: string | null; composing: boolean; composerWindows: boolean; inputAllowed: () => boolean; focusTop: () => boolean; focusInput: () => void;
   topPriority: number | null }> {
   const stack = useContext(WindowStackContext);
-  return { idle: !stack || stack.open === 0, top: stack?.top ?? null, composing: stack?.composing ?? true, composerWindows: stack?.composerWindows ?? false,
+  return { cardKeys: stack?.cardKeys, idle: !stack || stack.open === 0, top: stack?.top ?? null, composing: stack?.composing ?? true, composerWindows: stack?.composerWindows ?? false,
     inputAllowed: () => stack?.accepts(null) ?? true, focusTop: () => stack?.focusTop() ?? false, focusInput: () => { stack?.focusInput(); }, topPriority: stack?.topPriority ?? null };
 }
 

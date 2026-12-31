@@ -254,23 +254,78 @@ it('opens a read-only delivery from chat without asking, restoring or stopping a
   expect(ask.mock.calls[0]![1]).toBe('person'); expect(dismiss).not.toHaveBeenCalled();
 });
 
-it('sends a direct delivery order only for the freshly typed turn', async () => {
-  const observed: boolean[] = [], words = 'işleri teslim al';
+const words = 'işleri teslim al', question = 'Deliver the jobs?';
+async function orderInput() {
+  const sent: string[] = [];
   const view = mountWorkline({ labels: { ...WORKLINE_TEST_LABELS, windows: SLASH_WINDOW_TEST_LABELS, work: workSurfaceLabels('en'), delivery: deliveryWindowLabels('en') },
-    delivery: { port: recordingPort({ dismissable: true }).port, confirmTimeoutMs: 60_000 },
+    decisionArmMs: 300, delivery: { port: recordingPort({ dismissable: true }).port, confirmTimeoutMs: 60_000 },
     ledger: { scopeId: 's', listRunIds: async () => [], listWorkers: async () => ({ schemaVersion: 1, scopeId: 's', sources: [] }) } as unknown as WorklineLedgerPorts,
     async *streamTurn(messages, _signal, input) {
-      expect(messages.at(-1)?.content).toContain(words);
-      observed.push(!!input?.cardWindows?.typedDelivery);
+      sent.push(input?.cardWindows?.typedDelivery ? String(messages.at(-1)?.content) : 'ordinary input');
       yield { kind: 'text', text: 'ANSWER' }; yield { kind: 'done', finish: 'stop' };
-    } }, 160, { rows: 48 });
+    } }, 160, { rows: 48, letterMs: 1000 });
   open.push(view);
+  const press = async (key: string, ms = 60) => { view.stdin.write(key); await settle(ms); };
+  const ask = async (line: string) => {
+    await press(line); await press('\r');
+    expect(sent).toEqual([]);
+    expect(view.stdout.frame).toContain(question);
+    expect(view.stdout.frame).toContain(words);
+    await until(() => view.stdout.frame.includes('y yes'), 'armed question');
+    await settle(200);
+  };
   await settle(60);
-  for (const character of words) { view.stdin.write(character); await settle(10); }
-  view.stdin.write('\r'); await until(() => observed.length === 1, 'typed order'); await settle(150);
-  view.stdin.write(words); await settle(60); view.stdin.write('\r');
-  await until(() => observed.length === 2, 'pasted order');
-  expect(observed).toEqual([true, false]);
+  return { ...view, sent, press, ask };
+}
+
+it('sends a direct delivery order only for the freshly typed turn', async () => {
+  const card = await orderInput();
+  for (const character of words) await card.press(character, 12);
+  await card.press('\r', 180);
+  expect(card.sent).toEqual([words]);
+  expect(card.stdout.text).not.toContain(question);
+});
+
+it('asks once for a coalesced delivery order and sends the same order once after yes', async () => {
+  const card = await orderInput();
+  await card.ask(words);
+  await card.press('y', 150);
+  expect(card.sent).toEqual([]);
+  await card.press('\r'); await card.press('\r', 1100);
+  expect(card.sent).toEqual([words]);
+});
+
+it('waits for a lone yes on a pasted delivery order and ignores later repeats', async () => {
+  const card = await orderInput();
+  await card.ask('\x1b[200~' + words + '\x1b[201~');
+  await card.press('y', 700);
+  expect(card.sent).toEqual([]);
+  await until(() => card.sent.length === 1, 'confirmed order');
+  for (let repeat = 0; repeat < 4; repeat++) await card.press('y', 35);
+  expect(card.sent).toEqual([words]);
+});
+
+it('never sends a declined, recalled or pasted delivery order to chat', async () => {
+  const card = await orderInput();
+  for (const [line, key] of [[words, 'n'], [words, '\x1b'], ['\x1b[A', '\x1b'], ['\x1b[200~' + words + '\x1b[201~', 'n']] as const) {
+    await card.ask(line);
+    await card.press(key);
+    await until(() => !card.stdout.frame.includes(question), 'declined question');
+    expect(card.sent).toEqual([]);
+  }
+});
+
+it('guards a delivery question against a sentence, a held yes and a pasted answer', async () => {
+  const card = await orderInput();
+  await card.ask(words);
+  for (const letter of 'yarın bakarız') await card.press(letter, 30);
+  await returnToCard(card, 'yarın bakarız');
+  await settle(520);
+  for (let repeat = 0; repeat < 8; repeat++) await card.press('y', 35);
+  await settle(1200);
+  await card.press('\x1b[200~y\x1b[201~', 1200);
+  expect(card.stdout.frame).toContain(question);
+  expect(card.sent).toEqual([]);
 });
 
 it('shows one guarded delivery card, reads the same details by key and chat, and only answers a fresh yes', async () => {
@@ -326,7 +381,7 @@ for (const locale of ['tr', 'en'] as const) for (const columns of [80, 120, 140]
       async *streamTurn() { yield { kind: 'text', text: 'ANSWER' }; yield { kind: 'done', finish: 'stop' }; },
       doPlan: { planning: 'PLANNING', cancelHint: 'CANCEL', requestHint: 'REQUEST', lines: () => ['WORK-STARTED', 'PLAN-RESULT'],
         plan: async () => ({ ...pending, run: current, proposal: { ...pending.proposal, status: 'accepted', approval: null } }) },
-    }, columns, { rows: 36 });
+    }, columns, { rows: 36, letterMs: columns === 120 ? 100 : 10 });
     open.push(view);
     const press = async (keys: string, ms = 70) => { view.stdin.write(keys); await settle(ms); };
     await settle(80); await press('/do process order\r');
@@ -335,6 +390,17 @@ for (const locale of ['tr', 'en'] as const) for (const columns of [80, 120, 140]
     current = awaiting();
     await until(() => view.stdout.frame.includes(windowTitle) && view.stdout.frame.includes('DECIDE-HINT'), 'passive preview');
     const type = async (text: string) => { for (const letter of text) await press(letter, 12); await press('\r'); };
+    if (columns === 120) {
+      if (tr) {
+        await press('\x0f');
+        await press('iş'); await type('leri teslim al');
+        await until(() => view.stdout.frame.includes('İşleri teslim edeyim mi?'), 'coalesced prefix');
+        await press('\x1b', 200);
+        expect(answer).not.toHaveBeenCalled();
+      }
+      await press('\x0f');
+      expect(view.stdout.frame).toContain('WINDOW-FOCUS');
+    }
     await type(tr ? 'işleri teslim al' : 'deliver the jobs');
     await until(() => view.stdout.frame.includes(title), 'one order card');
     expect(view.stdout.frame).not.toContain(windowTitle);

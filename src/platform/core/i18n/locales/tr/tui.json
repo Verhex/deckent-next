@@ -1475,6 +1475,7 @@
   "terminal.step.cardMultiple": "Birden fazla istek geldiği için kart açılmadı.",
   "terminal.step.cardChanged": "Liste değişti. Güncel kayıtlardan seçim yapın.",
   "terminal.step.cardSkipped": "Kart açılmadı. Hazır olduğunuzda bekleyenlerden seçim yapın.",
+  "terminal.step.confirmDelivery": "İşleri teslim edeyim mi?",
   "terminal.step.keys": "y evet · N/Esc hayır",
   "terminal.step.useTitle": "Bu sohbet {model} modeline geçsin mi?",
   "terminal.step.chooseModel": "Bu sohbet hangi modeli kullansın?",

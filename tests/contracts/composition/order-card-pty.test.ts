@@ -37,7 +37,7 @@ it.skipIf(process.platform !== 'linux' || !process.env.DECKENT_TEST_DOCKER_IMAGE
     [['READY', '/do ship manifest\r'], ['PLAN-RESULT', '\x0f'], ['', '\x1b'],
       ['Background work (live)', '', 'fresh', [resolve(root, 'live-visible'), 'ready']],
       ['Delivery · Ship manifest', 'işleri teslim al\r'], ['Sensitive changes', 'yarın bakarız', 'fresh'],
-      ['yarın bakarız', '', 'fresh'], ['', ''], ['', '\x0f'], ['y all', 'y', 'fresh', [resolve(root, 'reconfirmed'), 'ready']], ['QUEUE-settled', '']], 'tty', false, [48, 120]);
+      ['yarın bakarız', '', 'fresh'], ['', ''], ['', '\x0f'], ['y all', 'y', 'fresh', [resolve(root, 'reconfirmed'), 'ready']], ['QUEUE-settled', '']], 'tty', false, [48, 120], 90);
   expect(output).not.toMatch(/RUN_STORE_CONFLICT|queue-verify-/u);
   expect(await readFile(resolve(root, 'before-answer'), 'utf8')).toBe(base);
   expect(await git(target, 'rev-list', '--count', base + '..' + TARGET)).toBe('1');

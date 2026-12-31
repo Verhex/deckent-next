@@ -19,7 +19,9 @@ describe.skipIf(process.platform !== 'linux' || !process.env['DECKENT_TEST_DOCKE
     await asking.type('/do ship it\r'); await asking.shows('it touches a place that always asks', 90_000); await asking.close(); // killed
     await open.shows(WAITS); const fresh = await f.terminal(BEAT); await fresh.shows(WAITS); await sleep(BEAT * 6); expect(fresh.output().split(WAITS)).toHaveLength(2);
     await f.arrive('later.txt'); await f.standing('t'); expect(await f.files()).not.toContain('package.json');
-    expect(await f.audit('work-permit-decision')).toMatchObject([{ taskId: 'u' }]);
+    // An attempt that stops before its effect is prepared and decided again: one row per attempt, never a second delivery.
+    const decided = await f.audit('work-permit-decision'); expect(decided.length).toBeGreaterThan(0);
+    expect(decided).toEqual(decided.map(() => expect.objectContaining({ taskId: 'u', verdict: 'deliver' }))); expect(await git(f.target, 'rev-list', '--count', `${f.base}..${TARGET}`)).toBe('1');
     await fresh.type('/deliver\r'); await fresh.shows(CARD + 'Part t'); await fresh.shows('Awaiting human confirmation'); await fresh.type('n'); await fresh.shows('It left the delivery queue');
     const after = await f.terminal(BEAT); await sleep(BEAT * 5); expect(after.output()).not.toContain('waits for your answer'); expect(await f.files()).not.toContain('package.json');
     expect([open, fresh, after].map(tty => tty.output()).join('').replace(/[│┃\s]+/gu, '')).not.toContain('permitwithdraw--scopes--runr1');

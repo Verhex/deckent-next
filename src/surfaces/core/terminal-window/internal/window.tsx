@@ -2,8 +2,7 @@ import { stripVTControlCharacters } from 'node:util';
 import { createContext, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Box, Text, Transform, useInput, useIsScreenReaderEnabled, usePaste, useStdout, type DOMElement, type Key } from 'ink';
 import { personAsked } from '#platform/index.js';
-import { decisionKey } from '#surfaces/core/terminal-kit/index.js';
-import { loneKey, printable, useCardText, useWorklinePalette } from '#surfaces/core/terminal-kit-ink/index.js';
+import { decisionKey, loneKey, printable, useCardText, useWorklinePalette } from '#surfaces/core/terminal-kit-ink/index.js';
 import { cells, fillTemplate, graphemes, humanRecordText, padSpans, plainText, sliceSpans, span, spanCells, truncateEnd, wrapCells, wrapSpans, type Span, SpanText, useHumanTextSecrets, useRenderGlyphs, useTerminalSize } from '#surfaces/core/terminal-render-ink/index.js';
 import { useDecisionQueue, useFocusOwner, useWindowLayer, useLetterHint, useWindowLayerGuard, WindowDecideHintContext, WindowReadHintContext, WindowInputContext, useAnsweringWindow, useDecisionReserve, useWindowReserve, WINDOW_PRIORITY } from './window-stack.js';
 import { useWindowNote } from './window-note.js';
@@ -447,7 +446,7 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
         const shortcut = text.length === 1 && shortcuts.includes(text.toLowerCase());
         const write = (value: string) => {
           typing.set(!message);
-          message?.(value);
+          message?.(value, loneKey(read.events) !== null); // A remembered shortcut was itself a lone key.
         };
         if (/^([yn])\1+$/iu.test(text)) { ignoredText(); arming.restart(); return; }
         const early = typing.early.current;

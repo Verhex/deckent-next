@@ -4,7 +4,7 @@ import { PERSON_PACE } from './person-pace.js';
 
 const execute = promisify(execFile);
 /**
- * python3 `pty` driver: each step waits for a text in the output so far, then types its keys 10 ms apart; the view is stopped after the last step
+ * python3 `pty` driver: each step waits for a text in the output so far, then types its keys 10 ms apart by default; the view is stopped after the last step
  * (a fifth argument `until-exit` waits for a one-shot program's own exit instead).
  * A step marked `fresh` waits for its text in the output after the previous step's keys only (a focus label shown earlier does not count);
  * `next` waits for it after the previous step's matched text (a decision window shows its keys only once they count, TERMINAL-SABIT-DUZEN).
@@ -20,6 +20,7 @@ if pid == 0:
     os.execvp(argv[0], argv)
 rows, columns = json.loads(sys.argv[5]) if len(sys.argv) > 5 else [50, 160]
 fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack('HHHH', rows, columns, 0, 0))
+key_delay = float(sys.argv[6]) / 1000 if len(sys.argv) > 6 else 0.01
 out = b''
 sent_at = 0
 matched_at = 0
@@ -54,7 +55,7 @@ for step in steps:
     # One write per key: an escape sequence (PgDn, an arrow) stays whole, as a terminal sends it (CI 2026-10-18: byte by byte it split into
     # several reads on a loaded host and a decision window rightly refused the multi-event read).
     for char in re.findall(r'\x1b\[[A-Z0-9~;<]+|.', send, re.S):
-        person_pace(char); os.write(fd, char.encode()); time.sleep(0.01)
+        person_pace(char); os.write(fd, char.encode()); time.sleep(key_delay)
     sent_at = len(out)
 status = None
 # 'until-exit' (a one-shot CLI that ends by itself): its own exit is the end condition, bounded like a step; past it the result is a
@@ -80,8 +81,8 @@ sys.stdout.write(json.dumps({'status': status, 'output': out.decode('utf8', 'rep
 export type Step = readonly [wait: string, keys: string] | readonly [wait: string, keys: string, fresh: 'fresh' | 'next']
   | readonly [wait: string, keys: string, fresh: 'fresh' | 'next', write: readonly [path: string, text: string]];
 /** Runs `node <program> <mode>` on its own controlling PTY in `project` and types the steps (see DRIVER). */
-export async function inPty(program: string, project: string, env: NodeJS.ProcessEnv, mode: string, steps: readonly Step[], stdin = 'tty', untilExit = false, size: readonly [rows: number, columns: number] = [50, 160]) {
-  const { stdout } = await execute('python3', ['-c', DRIVER, JSON.stringify([process.execPath, program, mode]), JSON.stringify(steps), stdin, untilExit ? 'until-exit' : '', JSON.stringify(size)],
+export async function inPty(program: string, project: string, env: NodeJS.ProcessEnv, mode: string, steps: readonly Step[], stdin = 'tty', untilExit = false, size: readonly [rows: number, columns: number] = [50, 160], keyDelayMs = 10) {
+  const { stdout } = await execute('python3', ['-c', DRIVER, JSON.stringify([process.execPath, program, mode]), JSON.stringify(steps), stdin, untilExit ? 'until-exit' : '', JSON.stringify(size), String(keyDelayMs)],
     { cwd: project, env: { ...process.env, ...env }, timeout: 180_000, maxBuffer: 32 * 1024 * 1024 });
   const result = JSON.parse(stdout) as { status?: number | string; timeout?: string; output: string };
   if (result.timeout) throw new Error(`waited for ${JSON.stringify(result.timeout)}\n${result.output.slice(-6000)}`);

@@ -3,7 +3,7 @@ import { timingEnabled, startTiming, runWithTiming } from '#platform/index.js';
  * Composer view: the single input owner of the workline. Keys go through the pure reducer; this component only
  * renders the draft and turns intents into the callbacks the workline owns (submit, cancel, exit).
  */
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Box, Text, useInput, usePaste, useStdout } from 'ink';
 import { slashMenuRow, useWorklinePalette, useStreamSize } from '#surfaces/core/terminal-kit-ink/index.js';
 import { cleanText, mentionText, paletteCommand, type ComposerMentionPort, type PastePolicy } from './assist.js';
@@ -39,6 +39,8 @@ export interface ComposerProps {
   readonly active?: boolean;
   /** Immediate focus guard for keys arriving in the same chunk as a window focus switch. */
   readonly acceptsInput?: () => boolean;
+  /** Separate printable key reads handed over by a decision card, before the next read. */
+  readonly cardKeys?: { current: ((text: string) => void) | null } | undefined;
   /** Total visible rows, including the frame. The full draft remains editable behind this caret-following viewport. */
   readonly maxRows?: number | undefined;
   /** Total rows while the `/` or `@` menu or the `?` panel is open: a list the person opened may use the rows the conversation can spare. */
@@ -217,6 +219,15 @@ export function Composer(props: ComposerProps): ReactNode {
     return () => clearTimeout(timer);
   }, [dispatch, state.armedAt]);
   const active = props.active ?? true;
+  useLayoutEffect(() => {
+    const keys = props.cardKeys;
+    if (!keys || !active) return;
+    keys.current = text => {
+      if (latest.current.acceptsInput?.() === false) return;
+      for (const character of text) dispatch({ type: 'text', text: character });
+    };
+    return () => { keys.current = null; };
+  }, [active, dispatch, props.cardKeys]);
   // Ink sets `eventType` only on a key it read in the kitty keyboard protocol: from then on Ctrl+Enter is a key of its own here.
   const [kitty, setKitty] = useState(false);
   useInput((input, key) => {
