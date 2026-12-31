@@ -162,7 +162,7 @@ describe('the single approval card', () => {
       decided.push({ ...approval, decision }); release();
       return { approvalId: 'appr-h', runId: '-', taskId: '-', summary: '', requester: '-', revision: 1, status: 'decided' as const, decision, expiresAt: 0 };
     } };
-    const view = mountWorkline({ streamTurn: streamTurn as never, ledger: ledger as never, decisionArmMs: DECISION_ARM_DEFAULT }, 220);
+    const view = mountWorkline({ streamTurn: streamTurn as never, ledger: ledger as never, decisionArmMs: DECISION_ARM_DEFAULT }, 220, { letterMs: 1000 });
     mounted.push(view.instance);
     await settle(20); for (const char of 'go\r') { view.stdin.write(char); await settle(2); }
     await until(() => view.stdout.frame.includes('… 39 more lines'), 'turn card');
@@ -176,7 +176,7 @@ describe('the single approval card', () => {
     expect(frame.indexOf('Deletes (cannot be undone)')).toBeLessThan(frame.indexOf('line 20'));
     expect(frame).toContain('… 39 more lines'); expect(frame).toMatch(/rows 1–\d+ of \d+/u); expect(frame).toContain('R-TURN-HERE'); expect(frame).toContain(NOTHING_RUNS);
     // Even an armed y cannot decide while the rest of the command is off screen.
-    view.stdin.write('y'); await settle(); expect(decided).toEqual([]);
+    view.stdin.write('y'); await settle(1100); expect(decided).toEqual([]);
     const total = /rows 1–\d+ of (\d+)/u.exec(frame)![1];
     let now = Math.ceil(performance.now()); // whole milliseconds: a fractional start can round 149 + 1 below 150
     const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
@@ -322,7 +322,7 @@ describe('the single approval card after Sol 2234', () => {
       if (approval.approvalId === 'card-a') { markADecided(); await aAnswered; await settle(40); throw typed('APPROVAL_ASSURANCE_INSUFFICIENT'); }
       release(); return { approvalId: 'card-b', runId: '-', taskId: '-', summary: '', requester: '-', revision: 1, status: 'decided' as const, decision, expiresAt: 0 };
     } };
-    const view = mountWorkline({ streamTurn: streamTurn as never, ledger: ledger as never, decisionArmMs: DECISION_ARM_DEFAULT }, 220);
+    const view = mountWorkline({ streamTurn: streamTurn as never, ledger: ledger as never, decisionArmMs: DECISION_ARM_DEFAULT }, 220, { letterMs: 1000 });
     mounted.push(view.instance);
     await settle(20); for (const char of 'go\r') { view.stdin.write(char); await settle(2); }
     await until(() => view.stdout.frame.includes('package.json') && view.stdout.frame.includes(DENY), 'card A armed'); await settle(DECISION_REPEAT_MS); // a separate press after the previous test's

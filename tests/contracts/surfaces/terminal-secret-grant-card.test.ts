@@ -121,7 +121,7 @@ describe('PRE-8 first-use card: the agent turn preflight', () => {
 describe('PRE-8 first-use card: the workline window', () => {
   let view: ReturnType<typeof mountWorkline> | null = null;
   afterEach(() => { view?.instance.unmount(); view = null; });
-  const mount = (granted: { value: boolean }, offer = true) => {
+  const mount = (granted: { value: boolean }, offer = true, letterMs = 10) => {
     const calls = { grant: [] as string[] };
     // As in production: the local preflight refuses before the turn is bound to the service; only an admitted turn binds.
     const streamTurn = (_messages: unknown, _signal: unknown, turn?: { sessionId?: string; onTurnBound?: (binding: unknown) => void }) => (async function* (): AsyncGenerator<TurnDelta> {
@@ -132,10 +132,19 @@ describe('PRE-8 first-use card: the workline window', () => {
     })();
     const secretGrant: SecretGrantCardPort = { offer: async () => offer, question: (name, project) => ({ title: `GRANT-CARD ${name} ${project}`, lines: [{ label: 'WHY', text: 'GRANT-DETAIL' }], prompt: 'GRANT-KEYS' }),
       grant: async name => { calls.grant.push(name); granted.value = true; } };
-    view = mountWorkline({ context: { installationId: 'fixture-installation', projectId: 'fixture-project', scopeId: 'scope-a' }, streamTurn: streamTurn as never, secretGrant, errorText: (error: unknown) => `ERR:${(error as { code?: string }).code}` } as never, 200);
+    view = mountWorkline({ context: { installationId: 'fixture-installation', projectId: 'fixture-project', scopeId: 'scope-a' }, streamTurn: streamTurn as never, secretGrant, errorText: (error: unknown) => `ERR:${(error as { code?: string }).code}` } as never, 200, { letterMs });
     return calls;
   };
   const send = async (text: string) => { await until(() => view!.stdout.frame.includes('READY'), 'ready'); view!.stdin.write(text); await settle(20); view!.stdin.write('\r'); };
+  for (const word of ['yarın', 'nasıl']) it('keeps the grant pending for ' + word, async () => {
+    const calls = mount({ value: false }, true, 1000);
+    await send('hello');
+    await until(() => view!.stdout.frame.includes('GRANT-KEYS'), 'grant');
+    for (const ch of word) { view!.stdin.write(ch); await settle(80); }
+    expect(view!.stdout.frame).toContain(word);
+    expect(view!.stdout.frame).toContain('GRANT-CARD');
+    expect(calls.grant).toEqual([]);
+  });
   it('y on the card grants and the same message gets its answer', async () => {
     const granted = { value: false }, calls = mount(granted);
     await send('hello');

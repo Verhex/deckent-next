@@ -1,3 +1,4 @@
+import { decisionArmLabels } from '#surfaces/core/cli-human/index.js';
 import { pendingBrainFixture } from '../support/brain-proposal.js';
 import { awaiting, run, RUNNING } from '../support/delivery-window-runs.js';
 import { deliverySummaryFixture } from '../support/delivery-summary-fixture.js';
@@ -11,7 +12,7 @@ import { resumedHistoryEntries, type WorklineProps } from '#surfaces/core/termin
 import type { ModelPanelChoice, ModelPanelReference } from '#surfaces/core/terminal-panels/index.js';
 import { terminalPanelLabels, deliveryWindowLabels, workSurfaceLabels } from '#surfaces/core/work-labels/index.js';
 import { SLASH_WINDOW_TEST_LABELS } from '../support/slash-window-labels.js';
-import { mountWorkline, settle, until, WORKLINE_TEST_LABELS } from '../support/workline-harness.js';
+import { mountWorkline, returnToCard, settle, until, WORKLINE_TEST_LABELS } from '../support/workline-harness.js';
 
 // Owner 379, the terminal's half: what the service handed over as a step, played by the real workline over fixture model rows.
 const open: ReturnType<typeof mountWorkline>[] = [];
@@ -60,7 +61,7 @@ it('a turn the terminal started itself never shows in a resumed conversation as 
 
 type Played = Readonly<{ steps?: readonly string[]; mcp?: string; tokens?: number; trust?: string; hang?: true; finish?: 'error'; /** After the connections, the model also asks to use this one. */ use?: ModelPanelChoice }>;
 /** A terminal with one ready model whose provider windows really open; `play` says what the service streams for each turn. */
-function connecting(play: (turn: number) => Played, options: Readonly<{ defaultSet?: true; alsoReady?: ModelPanelChoice; /** The connection names no model, so its window cannot offer one. */ silent?: true; /** Holds every model read after the connection was made. */ lookup?: Promise<void> }> = {}) {
+function connecting(play: (turn: number) => Played, options: Readonly<{ letterMs?: number; defaultSet?: true; alsoReady?: ModelPanelChoice; /** The connection names no model, so its window cannot offer one. */ silent?: true; /** Holds every model read after the connection was made. */ lookup?: Promise<void> }> = {}) {
   const sent: string[] = [], references: (ModelPanelReference | undefined)[] = [], ready: ModelPanelChoice[] = [NOW], defaults: string[] = [];
   const made = (kind: string): ModelPanelChoice => ({ ...row(`${kind}-model`, 'subscription'), reference: { ...NOW.reference, providerId: kind, modelId: `${kind}-model` }, group: kind });
   const provider = { transparency: [], prepareKey: async () => ({ grant: false, lines: [] }), kindLabel: (id: string) => id, provides: (kind: string, reference: ModelPanelReference) => reference.providerId === kind,
@@ -81,7 +82,7 @@ function connecting(play: (turn: number) => Played, options: Readonly<{ defaultS
       if (played.tokens) yield { kind: 'context', promptTokens: played.tokens, windowTokens: 200_000, quality: 'measured' };
       if (played.hang) await new Promise<void>(done => signal.addEventListener('abort', () => done(), { once: true }));
       yield { kind: 'text', text: `ANSWER-${sent.length}` }; yield { kind: 'done', finish: played.hang ? 'cancelled' : played.finish ?? 'stop' };
-    } } as unknown as Partial<WorklineProps>);
+    } } as unknown as Partial<WorklineProps>, 200, { letterMs: options.letterMs ?? 10 });
   open.push(view);
   const say = async (text: string) => { await settle(60); view.stdin.write(text); await settle(30); view.stdin.write('\r'); };
   /** The person's part of one connection: yes in its window, then the answer to the window's own "use it now" (without one, the result closed). */
@@ -89,6 +90,17 @@ function connecting(play: (turn: number) => Played, options: Readonly<{ defaultS
     await until(() => view.stdout.frame.includes(`Connected: ${id}`), `${id} connected`); if (!options.silent) await until(() => view.stdout.frame.includes(`Use ${id}-model now`), 'use it now'); await settle(80); if (answer !== '\r') { view.stdin.write(answer); await settle(80); } view.stdin.write('\r'); };
   return { view, sent, references, defaults, say, connect, text: () => view.stdout.text.replace(/[┃\s]+/gu, ' ') };
 }
+
+it('keeps the automatic provider confirmation open for a sentence', async () => {
+  const { view, say } = connecting(() => ({ steps: ['one'] }), { letterMs: 1000 });
+  await say('connect one');
+  await until(() => view.stdout.frame.includes('Connect one now?'), 'connection question');
+  for (const word of ['yarın', 'nasıl']) {
+    for (const ch of word) { view.stdin.write(ch); await settle(80); }
+    await returnToCard(view, word);
+    expect(view.stdout.frame).toContain('Connect one now?'); expect(view.stdout.text).not.toContain('Connected: one');
+  }
+});
 
 it('the connection window asks once whether to use the model, also with a new context in a large conversation; its no is the answer', async () => {
   const large = connecting(at => at === 1 ? { steps: ['one', 'two'], tokens: 60_000 } : {});
@@ -297,7 +309,7 @@ it('shows one guarded delivery card, reads the same details by key and chat, and
   await until(() => view.stdout.text.includes('Delivered job.') && view.stdout.text.includes('other'), 'mixed result');
 });
 
-for (const locale of ['tr', 'en'] as const) for (const columns of [80, 120]) {
+for (const locale of ['tr', 'en'] as const) for (const columns of [80, 120, 140]) {
   it(`covers automatic live work and a passive offer, then restores unanswered work in ${locale} at ${columns}`, async () => {
     const tr = locale === 'tr', title = tr ? 'Hassas değişiklikler' : 'Sensitive changes';
     const { port } = recordingPort(), pending = pendingBrainFixture(), answer = vi.fn(async () => ({ delivered: [tr ? 'job-0' : 'r'], stopped: [], queued: [], unknown: [], changed: false }));
@@ -338,8 +350,11 @@ for (const locale of ['tr', 'en'] as const) for (const columns of [80, 120]) {
     for (let page = 0; page < 10 && !view.stdout.frame.includes('Patch-35'); page++) await press('y', 200);
     expect(view.stdout.frame).toContain('Patch-35');
     expect(answer).not.toHaveBeenCalled();
-    await press('y', 200);
-    expect(answer).toHaveBeenCalledOnce();
+    const decline = columns === 140;
+    if (decline) answer.mockRejectedValueOnce({ code: 'DELIVERY_CONFIRMATION_DECLINED' });
+    await press(decline ? 'n' : 'y', 200);
+    expect(answer).toHaveBeenCalledExactlyOnceWith(decline ? 'no' : 'yes');
+    if (!tr) expect(view.stdout.frame).not.toContain(windowTitle);
     if (tr) {
       expect(view.stdout.frame).toContain(windowTitle);
       await press('\x0f'); await press('\x1b');
@@ -348,7 +363,7 @@ for (const locale of ['tr', 'en'] as const) for (const columns of [80, 120]) {
   });
 }
 
-function batchTerminal(locale: 'tr' | 'en' = 'tr', timeout = 60_000, columns = 150) {
+function batchTerminal(locale: 'tr' | 'en' = 'tr', timeout = 60_000, columns = 150, letterMs = 10) {
   const { port } = recordingPort(), sent: string[] = [];
   const result = { delivered: ['job'], stopped: [], queued: [], unknown: [], changed: false };
   const answer = vi.fn(async () => result);
@@ -356,16 +371,79 @@ function batchTerminal(locale: 'tr' | 'en' = 'tr', timeout = 60_000, columns = 1
   const read = vi.fn(async () => ({ answer, view: { digest: (++reads).toString().repeat(64), expiresAt: Date.now() + timeout, target: 'test',
     items: [{ runId: 'job', taskId: 'one', title: 'Patch-' + reads, reasons: ['packages'], paths: ['package.json'], added: 1, removed: 0, report: null, verification: 'pending' as const }] } }));
   port.sensitiveDelivery = read;
-  const view = mountWorkline({ labels: { ...WORKLINE_TEST_LABELS, windows: SLASH_WINDOW_TEST_LABELS, work: workSurfaceLabels(locale), delivery: deliveryWindowLabels(locale) },
+  const view = mountWorkline({ labels: { ...WORKLINE_TEST_LABELS, decisionArm: decisionArmLabels(locale), focus: { composer: 'INPUT', window: 'CARD', decide: 'Ctrl+O' }, windows: SLASH_WINDOW_TEST_LABELS, work: workSurfaceLabels(locale), delivery: deliveryWindowLabels(locale) },
     decisionArmMs: 300, delivery: { port, confirmTimeoutMs: timeout },
     ledger: { scopeId: 's', workerHeartbeatMs: 60_000, listRunIds: async () => [], listWorkers: async () => ({ schemaVersion: 1, scopeId: 's', sources: [] }) } as unknown as WorklineLedgerPorts,
-    async *streamTurn(messages) { sent.push(String(messages.at(-1)?.content)); yield { kind: 'text', text: 'ANSWER' }; yield { kind: 'done', finish: 'stop' }; } }, columns, { rows: 42 });
+    async *streamTurn(messages) { sent.push(String(messages.at(-1)?.content)); yield { kind: 'text', text: 'ANSWER' }; yield { kind: 'done', finish: 'stop' }; } }, columns, { rows: 42, letterMs });
   open.push(view);
   const press = async (key: string, ms = 80) => { view.stdin.write(key); await settle(ms); };
   const type = async (line = 'işleri teslim al') => { await settle(80); for (const key of line) await press(key, 12); await press('\r'); };
   const start = async () => { await type(); await until(() => view.stdout.frame.includes('Patch-1'), 'first card'); await settle(520); };
   return { ...view, sent, start, press, type, answer, read, result };
 }
+
+for (const locale of ['tr', 'en'] as const) {
+  for (const pace of [80, 250, 600]) {
+    it(`keeps every letter at ${pace} ms in ${locale} across a submit and explicit focus`, async () => {
+      const card = batchTerminal(locale, 120_000, 150, 1000);
+      await card.start();
+      for (const sentence of ['yarın bakarız', 'yes but wait', 'nasıl', 'nedir bu', 'evet', 'hayır']) {
+        for (const letter of sentence) await card.press(letter, pace);
+        expect(card.answer).not.toHaveBeenCalled();
+        expect(card.stdout.frame).toContain(sentence);
+        expect(card.stdout.frame).toContain('Patch-1');
+        expect(card.stdout.frame).toContain('Ctrl+O');
+        await card.press('\x15');
+        await card.press('\x0f', 400);
+      }
+      await card.type('hello');
+      await card.type('yarın bakarız');
+      expect(card.stdout.frame).toContain('QUEUED');
+      expect(card.stdout.frame).toContain('yarın bakarız');
+      expect(card.answer).not.toHaveBeenCalled();
+      await card.press('\x0f', 400); await card.press('\x1b', 350);
+      await until(() => card.sent.length === 3, 'messages released');
+      expect(card.sent.slice(1)).toEqual(['hello', 'yarın bakarız']);
+    }, 60_000);
+  }
+
+  it('selects, cancels and sends only a deliberate single letter in ' + locale, async () => {
+    for (const [key, submit] of [['y', ''], ['n', ''], ['y', '\r']] as const) {
+      const card = batchTerminal(locale, 60_000, 150, 1000);
+      await card.start();
+      await card.press('y'); await card.press('\x1b', 1100);
+      expect(card.answer).not.toHaveBeenCalled();
+      expect(card.stdout.frame).toContain('Patch-1');
+      await card.press(key, 120);
+      expect(card.stdout.frame).toContain(key === 'y' ? locale === 'tr' ? 'Evet seçildi' : 'Yes selected' : locale === 'tr' ? 'Hayır seçildi' : 'No selected');
+      expect(card.answer).not.toHaveBeenCalled();
+      if (submit) await card.press(submit);
+      else await settle(1050);
+      expect(card.answer).toHaveBeenCalledExactlyOnceWith(key === 'y' ? 'yes' : 'no');
+    }
+  });
+}
+
+it('cancels a pending shortcut on paste, blur, focus transfer, resize or expiry', async () => {
+  const card = batchTerminal('tr', 60_000, 150, 250);
+  await card.start();
+  for (const event of ['paste', 'blur', 'resize', 'focus']) {
+    await card.press('y');
+    expect(card.stdout.frame).toContain('Evet seçildi');
+    if (event === 'paste') await card.press('\x1b[200~y\x1b[201~');
+    if (event === 'blur') card.stdin.emit('blur');
+    if (event === 'resize') card.stdout.emit('resize');
+    if (event === 'focus') await card.press('\x0f');
+    await settle(420);
+    expect(card.answer).not.toHaveBeenCalled();
+    if (event === 'paste') await card.press('\x1b[B');
+  }
+  const expired = batchTerminal('en', 1000, 150, 1000);
+  await expired.start(); await expired.press('n');
+  expect(expired.stdout.frame).toContain('No selected');
+  await settle(1100);
+  expect(expired.answer).not.toHaveBeenCalled();
+});
 
 it('distinguishes permanent refusal from leaving a batch unanswered', async () => {
   const card = batchTerminal(); await card.start();
@@ -398,19 +476,21 @@ for (const locale of ['tr', 'en'] as const) {
 }
 
 it('keeps held input out of the draft and asks afresh for the changed part', async () => {
-  const card = batchTerminal();
+  const card = batchTerminal('tr', 60_000, 150, 1000);
   card.answer.mockImplementationOnce(async () => { await settle(310); return { ...card.result, stopped: ['job', 'other'], delivered: [], changed: true }; });
   await card.start();
   for (let i = 0; i < 18; i++) await card.press('y', 45);
   expect(card.stdout.frame).not.toContain('Patch-2');
-  await settle(850);
+  await settle(1100);
+  expect(card.answer).not.toHaveBeenCalled();
+  await card.press('\x1b[B'); await card.press('y', 1700);
   expect.soft(card.stdout.text).not.toMatch(/job(?:, other)? için teslim durdu/u);
   expect.soft(card.stdout.text).toContain('yeni kart');
   expect.soft(card.stdout.text).not.toContain('yyy');
   expect(card.stdout.frame).toContain('Patch-2');
   expect(card.stdout.text).toContain('other için teslim durdu');
   expect(card.answer).toHaveBeenCalledOnce();
-  await card.press('y', 400);
+  await card.press('y', 1250);
   expect(card.answer).toHaveBeenCalledTimes(2);
 });
 
@@ -508,6 +588,7 @@ for (const locale of ['tr', 'en'] as const) {
     expect(card.stdout.frame).not.toContain('Patch-1');
     await card.type(tr ? 'detaylandır' : 'details');
     await until(() => card.stdout.text.includes('package.json'), 'inline details');
+    expect(card.stdout.text).toMatch(/package\.json[^\n]*\n[^\n]*\+1/u);
     await card.press('\x0f'); await card.press('\x1b');
     await until(() => card.stdout.frame.includes(tr ? 'Teslim ayrıntıları' : 'Delivery details'), 'automatic details');
     await card.press('\x1b'); await card.press('\x1b', 350);
@@ -615,4 +696,19 @@ it('checks a conflicting selection against the fresh receipt before dropping a s
   controls.resolve();
   await until(() => view.stdout.frame.includes('Delivered: ORDER-TASK'), 'confirmed delivery');
   expect(view.stdout.text).not.toContain('SELECTION-CONFLICT');
+});
+
+it('preserves order during a zero or one millisecond handoff to the composer', async () => {
+  const card = batchTerminal('tr', 60_000, 150, 1000);
+  await card.start();
+  for (const delay of [0, 1]) {
+    for (const ch of 'yarın nasıl') {
+      card.stdin.write(ch);
+      if (delay) await settle(delay); else await new Promise<void>(resolve => setImmediate(resolve));
+    }
+    await settle(150);
+    expect(card.answer).not.toHaveBeenCalled();
+    expect(card.stdout.frame).toContain('yarın nasıl');
+    await card.press('\x15'); await card.press('\x0f', 400);
+  }
 });

@@ -342,6 +342,28 @@ describe('TTY card contract', () => {
     const row = terminalBuffers(io.written.join(''), 80, 24).text.split('\n').find(line => line.includes('↑↓ choose'));
     expect(row).toBe(`│ ${'↑↓ choose · Enter confirm · Esc cancel · Ctrl+Y copy (card and options)'.padEnd(76)} │`);
   });
+  it('discards whole lines on a CLI card, then takes y alone or y followed by Enter', async () => {
+    const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+    for (const enter of [false, true]) {
+      const io = terminalPair(), controller = new AbortController();
+      const asked = askCliCard({ title: 'Confirm', initial: 'no', explicitDecision: !enter,
+        options: [{ id: 'yes', label: 'Yes', role: 'yes' }, { id: 'no', label: 'No', role: 'no' }] },
+      { locale: 'en', env: { NO_COLOR: '1' }, stdin: io.stdin, stdout: io.stdout, signal: controller.signal });
+      try {
+        await pause(650);
+        for (const line of ['yarın', 'banan', 'bay', 'nasıl', 'nope wait']) {
+          for (const ch of line) { io.stdin.write(ch); await pause(45); }
+          io.stdin.write('\r');
+          expect(await settledWithin(asked, 150), line).toBe('still-waiting');
+          expect(io.written.join('')).toContain('Nothing was chosen');
+        }
+        io.stdin.write('y');
+        expect(await settledWithin(asked, enter ? 150 : 850)).toBe('still-waiting');
+        if (enter) io.stdin.write('\r');
+        expect(await settledWithin(asked, 500)).toBe('yes');
+      } finally { controller.abort(); await asked; }
+    }
+  });
   it('108 probe 3: /policy typed in separate reads never answers a CLI card whose default is No', async () => {
     const io = terminalPair(), controller = new AbortController();
     let answer: string | null | undefined;

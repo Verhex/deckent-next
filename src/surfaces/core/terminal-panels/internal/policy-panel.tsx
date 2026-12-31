@@ -58,7 +58,7 @@ export function PolicyPanel({ port, labels, push, onError, onClose }: { readonly
   };
   const keyed = stage.kind === 'preview' && stage.preview.delegation === true;
   const once = (run: () => void) => { if (acted.current !== stage) { acted.current = stage; run(); } };
-  return <Window maxColumns={80} decision={stage.kind === 'preview'} {...(stage.kind === 'preview' ? { inputRevision: previews.current, selection: at, nonCommit: (input: string, key: { return: boolean }) => keyed ? input.toLowerCase() === 'n' || key.return : key.return && at > 0, copyOptions: keyed ? [] : rows } : {})}
+  return <Window letterKeys={keyed ? 'yn' : ''} maxColumns={80} decision={stage.kind === 'preview'} {...(stage.kind === 'preview' ? { inputRevision: previews.current, selection: at, nonCommit: (input: string, key: { return: boolean }) => keyed ? input.toLowerCase() === 'n' || key.return : key.return && at > 0, copyOptions: keyed ? [] : rows } : {})}
     title={[span(`${words.title} · ${title}`)]} body={panelWindowLines(lines)} hints={keyed ? words.delegationConfirm! : words.hints} position={labels.position}
     footerRows={keyed ? 0 : Math.min(rows.length, 6) + (details.length ? 1 : 0) + (rows.length > 6 ? 1 : 0)}
     onInput={(input, key) => {

@@ -70,7 +70,10 @@ export function mouseFilteredInput(real: NodeJS.ReadStream): Readonly<{ input: N
   // Terminal answers first (color-reports.ts): what is held there is released into this same path, so it still passes the mouse and focus filters.
   // Ink 7.1.1 negotiates on `data`, but its App reads keys on `readable`: replies never enter that queue.
   const colors = createAnswerFilter(deliver, reply => { out.emit('data', reply); });
-  const onData = (chunk: Buffer | string) => colors.push(typeof chunk === 'string' ? chunk : decoder.write(chunk));
+  const onData = (chunk: Buffer | string) => {
+    if (chunk.includes('\x1b')) out.emit('sequence');
+    colors.push(typeof chunk === 'string' ? chunk : decoder.write(chunk));
+  };
   real.on('data', onData);
   real.resume(); // A previous card's close paused this same input.
   const input = Object.assign(out, {

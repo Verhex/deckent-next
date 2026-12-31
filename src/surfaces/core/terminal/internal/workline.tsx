@@ -224,7 +224,7 @@ function AnswerRepeat({ observe }: Pick<ReturnType<typeof useOrderCard>, 'observ
 /** The stack routes input by the window's opening cause; Ctrl+O transfers the one input owner. */
 function StackComposer({ elsewhere, menuMaxRows, ...props }: ComponentProps<typeof Composer> & { readonly elsewhere?: () => boolean }) {
   const owner = useFocusOwner();
-  return <Composer {...props} menuMaxRows={owner.idle ? menuMaxRows : undefined} active={(props.active ?? true) && owner.composing} acceptsInput={() => owner.inputAllowed() && !elsewhere?.()} />;
+  return <Composer {...props} menuMaxRows={owner.idle ? menuMaxRows : undefined} acceptsInput={() => owner.inputAllowed() && !elsewhere?.()} />;
 }
 function chat(role: 'user' | 'assistant', text: string): WorkLedgerEntry {
   return Object.freeze({ schemaVersion: WORK_LEDGER_SCHEMA_VERSION, kind: 'chat' as const, id: 'chat', role, text });

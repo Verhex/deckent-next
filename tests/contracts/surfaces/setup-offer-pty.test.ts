@@ -245,7 +245,7 @@ describe.skipIf(process.platform !== 'linux')('I-S5 bare `deckent` in a folder w
     const partial = await fixture(true);
     // Owner 250: every choice is answered, then Not now on the one Apply card: nothing is written and the setup says what was put off.
     const unfinished = await partial.pty('yes-close-not-applied', [[CARD, 'y'], ['Continue in English?', '1\r'], ['> 3. Folder', '1\r'], ['> 5. Who uses', '1\r'],
-      ['> 6. Permissions', '1\r'], ['Apply these choices', 'n'], ['deckent setup', '\u001b']]);
+      ['> 6. Permissions', '1\r'], ['Apply these choices', 'n'], ['1. Run (y)', '\u001b']]);
     expect(unfinished.timeout, unfinished.output.slice(-3000)).toBeUndefined();
     expect(unfinished.output).toContain('You postponed “Permissions”. Run deckent init in this folder to continue.');
     expect(unfinished.output).toContain('Nothing was applied.');

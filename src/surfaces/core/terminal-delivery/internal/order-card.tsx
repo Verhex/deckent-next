@@ -28,7 +28,7 @@ function Card({ card, input, close }: { card: HeldDelivery; input: Input; close(
     return () => { delete card.showDetails; };
   }, [card, focus]);
   const lines = cardLines(view, input, details);
-  return <Window title={[span(details ? t('terminal.batch.details', {}, locale) : t('terminal.batch.title', {}, locale))]}
+  return <Window letterKeys={details ? '' : 'ynd'} title={[span(details ? t('terminal.batch.details', {}, locale) : t('terminal.batch.title', {}, locale))]}
     body={lines.map(line => ({ spans: [span(line)] }))}
     hints={details ? t('terminal.batch.back', {}, locale) : t('terminal.batch.keys', {}, locale)} position={position}
     inputRevision={Number(details)} consent={{ subject: view, resize: t('terminal.decision.hidden', {}, locale) }}
@@ -43,6 +43,7 @@ function Card({ card, input, close }: { card: HeldDelivery; input: Input; close(
       if (details) { if (key.escape || key.return) show(false); return true; }
       if (decision === 'yes' && !meta?.atEnd) return true;
       const answer = decision === 'yes' || !meta?.unseen && text.toLowerCase() === 'n' ? decision : null;
+      if (answer && input.current() && !input.signal.aborted && Date.now() < card.until) input.delivered(view, []);
       close(answer);
       return true;
     }} />;
@@ -143,7 +144,7 @@ async function askSensitiveDelivery(input: Input) {
     if (Date.now() >= card.until) { held.current = null; return say(t('terminal.batch.expired', {}, locale)); }
     if (!input.ready()) {
       card.deferred = details ? 'details' : 'card';
-      if (details) return say(cardLines(card.view, input, true).join('\n'));
+      if (details) { for (const line of cardLines(card.view, input, true)) say(line); return; }
       const count = new Set(card.view.items.map(item => item.runId)).size;
       return say(input.drafting() ? t('terminal.batch.draft', { count }, locale) : t('terminal.batch.deferred', { count }, locale));
     }

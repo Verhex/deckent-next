@@ -37,6 +37,7 @@ function CliCard({ request, hints, locale, known, finish }: { readonly request: 
     ? options.map(option => option.role === 'yes' || request.recordNo && option.role === 'no' ? { ...option, disabled: true } : option) : options;
   if (closed !== null) return <Text>{closed}</Text>;
   return <Window key={diff ? 'diff' : 'card'} title={[span(humanRecordText(request.title, known))]} body={body} notice={request.notice}
+    letterKeys={diff ? '' : request.explicitDecision ? (request.diffBody ? 'ynd' : 'yn') : guard.letterKeys}
     inputRevision={diff ? 1 : 0} hints={diff ? t('cli.task.deliver.diffBack', {}, locale) : request.hints === undefined ? hints : humanRecordText(hints, known)} position="{from}-{to}/{total}" decision priority={WINDOW_PRIORITY.approval} footerRows={request.explicitDecision ? 0 : request.options.length}
     scrollHint={diff ? t('onboarding.session.scroll', {}, locale) : undefined}
     navigationOnly={request.navigationOnly === true && !review && !options.some(option => option.role)} selection={guard.selection} answers={answers} nonCommit={(input, key) => !request.recordNo && guard.nonCommit(input, key) || Boolean(request.diffBody && input === 'd')}

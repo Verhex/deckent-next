@@ -188,7 +188,7 @@ function harness(decisionArmMs = 0) {
   const view = mountWorkline({ labels: { ...WORKLINE_TEST_LABELS, windows: SLASH_WINDOW_TEST_LABELS, focus, work: EN }, ledger, pollMs: 25, approvalPollMs: 40, maxTrackedRuns: 4, decisionArmMs,
     doPlan: { planning: 'PLANNING', cancelHint: 'CANCEL', requestHint: 'REQUEST', lines: () => ['WORK-STARTED', 'PLAN-RESULT'],
       plan: async () => { plans++; if (!decided) { await gate; return pending; }
-        return { ...pending, run: current, proposal: { ...pending.proposal, status: 'accepted', approval: null } }; } } }, 160, { rows: 40 });
+        return { ...pending, run: current, proposal: { ...pending.proposal, status: 'accepted', approval: null } }; } } }, 160, { rows: 40, letterMs: decisionArmMs ? 1000 : 10 });
   mounted.push(view.instance);
   return { view, decisions, plans: () => plans, release: () => release!(), set: (next: RunView) => { current = next; }, ask: (item: WorklineApproval) => { asks = [...asks, item]; } };
 }
