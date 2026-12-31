@@ -18,7 +18,7 @@ import type { WorkerInstructionStatusHandler, WorkerInstructionTrustHandler } fr
 
 /** The host operations the administration commands use (pool, backup, secret, audit, runtime, toolchains, operation, coding);
  * the CLI's full command context satisfies it. */
-export interface AdminCommandContext extends CliBaseContext, Pick<TerminalLaunchContext, 'restartRuntimeService' | 'runningImageBuild' | 'configChoiceSources' | 'prepareMainSecret' | 'loadInstallationIdentity' | 'inspectModelActivation' | 'inspectModelCatalog'> {
+export interface AdminCommandContext extends CliBaseContext, Pick<TerminalLaunchContext, 'decideApproval' | 'restartRuntimeService' | 'runningImageBuild' | 'configChoiceSources' | 'prepareMainSecret' | 'loadInstallationIdentity' | 'inspectModelActivation' | 'inspectModelCatalog'> {
   verifyAudit?: AuditVerifyHandler;
   /** BeUser S-04: one verified page of a scope's audit log (`deckent audit list`). */
   listAudit?: (root: string, query: AuditListQuery, options: ConfigLoadOptions) => Promise<AuditListView>;
@@ -34,6 +34,7 @@ export interface AdminCommandContext extends CliBaseContext, Pick<TerminalLaunch
   executeOperation?: OperationEffectHandler;
   compensateOperation?: OperationEffectHandler;
   inspectOperation?: OperationInspectHandler;
+  declareOperation?: import('./operation-declare.js').OperationDeclareHandler; inspectApproval?: (input: unknown) => Promise<unknown>;
   inspectToolchainCurrency?: (root: string, options: ConfigLoadOptions) => Promise<ToolchainCurrencyReport>;
   /** `inspected`: the instance this command checked; another one answering is not stopped. */ stopRuntimeService?: (root: string, options: ConfigLoadOptions, reason?: string, inspected?: string) => Promise<{ readonly command: ShutdownCommand; readonly result: ServiceShutdownAdmissionResult }>;
   updateToolchains?: ToolchainUpdateHandler;

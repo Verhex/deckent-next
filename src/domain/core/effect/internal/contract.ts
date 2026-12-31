@@ -102,6 +102,11 @@ export const effectDeclarationSchema = z.strictObject({ get schemaVersion() { re
   get artifact() { return z.strictObject({ reference: persistedString(z.string().min(1).max(512)), digest }).readonly(); },
   principal: actorSchema, approvalId: identitySchema, declaredAt: counterSchema }).readonly();
 export type EffectDeclaration = z.infer<typeof effectDeclarationSchema>;
+/** What a person may state about one recorded command: one line of reason and a bare file name, so a card shows all of it. */
+export const effectStatementSchema = z.strictObject({ scopeId: identitySchema, commandId: identitySchema, outcome: effectDeclarationOutcomeSchema,
+  reason: z.string().transform(value => value.replace(/\s+/gu, ' ').trim()).pipe(z.string().min(1).max(500).refine(value => !/\p{Cc}/u.test(value))),
+  artifact: z.strictObject({ reference: z.string().min(1).max(255).refine(value => !/[\p{Cc}/\\]/u.test(value)), digest }).readonly() }).readonly();
+export type EffectStatement = z.infer<typeof effectStatementSchema>;
 export const effectRecordSchema = z.strictObject({ intent: effectIntentSchema, get sequence() { return persistedInteger().positive().min(Number.MIN_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER); }, state: effectStateSchema,
   get evidence() { return effectEvidenceSchema.nullable(); }, get refusal() { return effectRefusalSchema.nullable(); },
   /** When the result first became unknown. Absent on a record that never was unknown and on one written before it was kept. */
@@ -155,9 +160,9 @@ export function claimEffectRecord(intent: EffectIntent, existing: EffectRecord |
 export function settleEffect(record: EffectRecord, evidence: EffectEvidence): EffectRecord {
   assertEffectTransition(record, { ...record, state: 'settled' }); return effectRecordSchema.parse({ ...record, state: 'settled', evidence, refusal: null });
 }
-/** Pure transition to unknown: the effect may or may not have happened and the target offers no evidence either way. */
-export function markEffectUnknown(record: EffectRecord): EffectRecord {
-  assertEffectTransition(record, { ...record, state: 'unknown' }); return effectRecordSchema.parse({ ...record, state: 'unknown', evidence: null, refusal: null });
+/** Pure transition to unknown: the effect may or may not have happened and the target offers no evidence either way. `at` is kept as the first unknown time. */
+export function markEffectUnknown(record: EffectRecord, at: number): EffectRecord {
+  assertEffectTransition(record, { ...record, state: 'unknown' }); return effectRecordSchema.parse({ ...record, state: 'unknown', evidence: null, refusal: null, unknownAt: record.unknownAt ?? at });
 }
 /** Pure terminal refusal: the target refused before any effect (changed precondition or rejected request). */
 export function refuseEffect(record: EffectRecord, refusal: z.infer<typeof effectRefusalSchema>): EffectRecord {

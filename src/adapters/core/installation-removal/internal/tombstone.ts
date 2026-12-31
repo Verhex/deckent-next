@@ -1,7 +1,7 @@
 import { settleAttachmentRemoval } from '#adapters/core/project-attachment/index.js';
 import { constants } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { lstat, open, readFile, realpath, rename, unlink } from 'node:fs/promises';
+import { lstat, open, readdir, readFile, realpath, rename, unlink } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { assertGlobalConfigEnvironment, PRIVATE_PERMISSION_MASK, generateEd25519Pair, ed25519Signer, signatureMessage, verifyEd25519, sha256, ErrorRegistry, writeTextAtomic, uninstallHoldPath, productResourcePath, retireInstallation,
   removeEmptyPinnedDirectory, boundState, removeBoundMembers, DECKENT_DIR, type ResolvedConfig } from '#platform/index.js';
@@ -118,7 +118,11 @@ export async function completeUninstall(config: ResolvedConfig, plan: UninstallP
     if (plan.purge) await settleAttachmentRemoval(config, plan.installation.id, env);
     await release();
     if (!plan.purge || !own || !lock) return;
-    if (!plan.items.some(item => item.locator === path) && !(await configuredTracking(config))(path)) await lock.remove();
+    const tracked = await configuredTracking(config), kept = (file: string) => plan.items.some(item => item.locator === file) || tracked(file), base = path.slice(0, -'-lock'.length);
+    // The empty per-record locks of external writes: one that is held, unsafe or not empty stays, and never fails a finished removal.
+    for (const file of (await readdir(dirname(path))).map(name => join(dirname(path), name)).filter(file => file.startsWith(base) && /^-target-(?:[0-9a-f]{2}|probe)$/.test(file.slice(base.length)) && !kept(file)))
+      await (await withExclusiveFileLock(file, { waitMs: 0, pollMs: 0 }).catch(() => null))?.remove();
+    if (!kept(path)) await lock.remove();
     for (const folder of [dirname(path), root]) await removeEmptyPinnedDirectory(folder);
   } finally { if (!held) lock?.release(); }
 }

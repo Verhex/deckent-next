@@ -31,6 +31,13 @@ it('plans only missing person cells, excludes AI floors, preserves custom rules,
   // Neither the first-run template nor the founder baseline gives `declare`, not even on the operation they let this person run.
   const operate = (action: string) => evaluatePolicy(resolvePolicyBindings(planned.policy, files.bindings), { principal: { id: 'p', scopeIds: ['s'], ...person, assurance: 'os-user' } as never, scopeId: 's', action, resource: { kind: 'operation', id: 'erp.order.post' } });
   expect(operate('execute').decision).toBe('allow'); expect(operate('declare')).toMatchObject({ decision: 'deny', reason: 'NO_GRANT' });
+  // The command the refusal names gives exactly that: declare on the registered ordinary operations, to this person, in this scope.
+  const named = planOwnerBaseline(planned.policy, files.bindings, { ...input, families: ['operation-declare'] });
+  expect(named.added.map(rule => [rule.actions, rule.scopes, rule.principals, rule.resource])).toEqual([[['declare'], ['s'], [person], { kind: 'operation', ids: ['erp.order.post'] }]]);
+  const verdict = (policy: unknown, action: string) => evaluatePolicy(resolvePolicyBindings(policy, files.bindings), { principal: { id: 'p', scopeIds: ['s'], ...person, assurance: 'os-user' } as never, scopeId: 's', action, resource: { kind: 'operation', id: 'erp.order.post' } }).decision;
+  expect(verdict(named.policy, 'declare')).toBe('allow');
+  const wildcard = { ...files.policy, grants: [{ id: 'all', effect: 'allow', principals: [person], scopes: 'all', actions: 'all', resource: { kind: 'operation', ids: 'all' } }] };
+  expect(verdict(wildcard, 'execute')).toBe('allow'); expect(verdict(wildcard, 'declare')).toBe('deny');
   expect(planned.added.some(rule => ['agent-tool', 'agent-tool-call', 'mcp-server'].includes(rule.resource.kind))).toBe(false);
   expect(planOwnerBaseline(planned.policy, files.bindings, input)).toMatchObject({ status: 'current', added: [] });
   const custom = { id: 'custom', effect: 'allow', principals: [person], scopes: ['s'], actions: ['inspect'], resource: { kind: 'run', ids: 'all' } };

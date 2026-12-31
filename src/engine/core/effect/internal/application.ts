@@ -1,10 +1,11 @@
 import { CodedError, ErrorRegistry } from '#platform/index.js';
 import { createHash } from 'node:crypto';
-import { encodeEffectBinding, describeOperationInput, effectCommandSchema, effectIntentSchema, effectProducerSchema, encodeCommandProjection, EffectError, settleEffect, markEffectUnknown, refuseEffect, assertCompensation,
-  evaluatePolicy, policyResources, isEffectOpen, installationIdSchema, projectIdSchema, type EffectCommand, type EffectDeclaration, type EffectIntentApproval, type EffectRecord, type EffectTargetRef, type OperationDescriptor, type OperationRef,
+import { encodeEffectBinding, describeOperationInput, effectCommandSchema, effectIntentSchema, effectProducerSchema, effectStatementSchema, encodeCommandProjection, EffectError, settleEffect, markEffectUnknown, refuseEffect, declareEffect, assertCompensation,
+  evaluatePolicy, policyResources, isEffectOpen, installationIdSchema, projectIdSchema, type EffectCommand, type EffectDeclaration, type EffectStatement, type EffectIntentApproval, type EffectRecord, type EffectTargetRef, type OperationDescriptor, type OperationRef,
   type OperationInspection, type EffectProducer, type VerifiedPrincipal } from '#domain/index.js';
 import type { TrustedClock } from '#platform/index.js';
 import { authenticateSession, assertSessionActive, type SessionVerifier, type SessionAuthority } from '#engine/core/authentication/index.js';
+import type { AuditStore } from '#engine/core/audit/index.js';
 import type { RunBoundDispatchStore } from '#engine/core/dispatch/index.js';
 import { PolicyAuthorizationError, type PolicySource } from '#engine/core/policy/index.js';
 
@@ -62,6 +63,18 @@ export interface EffectStore {
   claimEffect(intent: EffectRecord['intent']): Promise<EffectRecord>;
   /** Replaces `previous` with `next` only if the stored record still equals `previous` (compare-and-swap). */
   saveEffect(previous: EffectRecord, next: EffectRecord): Promise<EffectRecord>;
+  /** `saveEffect` of a person's close and its audit record in one transaction; a store that cannot do both has no declarations. */
+  closeDeclared?(previous: EffectRecord, next: EffectRecord, audit: (store: AuditStore) => void): Promise<EffectRecord>;
+}
+/** Excludes every process that may write to, settle or close an effect on one target record. Waits for a bounded time, then refuses `EFFECT_TARGET_BUSY`;
+ * a holder that dies frees it. Mandatory for configured targets: without it a resend could still write after a person closed the command. */
+export interface EffectTargetCustody { hold<T>(target: EffectTargetRef, work: () => Promise<T>): Promise<T> }
+/** What a person's card is asked about: their statement, the uncertain record it closes and what the target answered just now. */
+export interface EffectDeclarationAsk { readonly statement: EffectStatement; readonly record: EffectRecord; readonly descriptor: OperationDescriptor; readonly principal: VerifiedPrincipal;
+  readonly location: Readonly<{ installationId: string; projectId: string }>; readonly absent: boolean }
+/** Finds or opens the card. An admitted one also names the audit record its close must be stored with. */
+export interface EffectDeclarationGate {
+  admit(ask: EffectDeclarationAsk): Promise<Readonly<{ pending: EffectApprovalPendingRequest }> | Readonly<{ approvalId: string; closed(record: EffectRecord): (store: AuditStore) => void }>>;
 }
 type Decision = 'allow' | 'require-approval';
 /** Operation-resource authorization that keeps `require-approval` distinct from denial (the approval gate decides what it means). */
@@ -180,7 +193,8 @@ export class EffectApplication {
     /** `surface`: the producer's surface class (POLICY-ADMIN I5-i); absent = a generic producer, which refuses `surface: 'authority'`
      * operations. `producer` (S6R-1, mandatory): the Attempt this composition executes for, or `principal` for a direct command; trusted
      * composition input, never read from the command. */
-    private readonly options: { readonly surface?: 'authority'; readonly producer: EffectProducer; readonly installation?: EffectInstallation }) {
+    private readonly options: { readonly surface?: 'authority'; readonly producer: EffectProducer; readonly installation?: EffectInstallation; readonly custody?: EffectTargetCustody }) {
+    if (targets.requiresInstallationKey && !options.custody) throw new EffectError('EFFECT_INVALID');
     this.producer = effectProducerSchema.parse(options.producer);
   }
 
@@ -193,6 +207,44 @@ export class EffectApplication {
     if ((command.compensates !== undefined) !== (action === 'compensate')) throw new EffectError('EFFECT_INVALID');
     try { return await this.run(command, action, credential); }
     catch (error) { if (error instanceof PendingSignal) return error.outcome; throw error; }
+  }
+  /**
+   * Closes one uncertain write to a configured target by a person's statement. The target is only asked (`lookup`), never written: its own "applied" settles the
+   * record with evidence instead. A claimed record becomes unknown first, so no card ever closes one directly. The card is asked for and used in separate calls;
+   * the target is held only during each call. The same statement again returns the stored one; null means that this scope has no such command.
+   */
+  async declare(input: unknown, approvals: EffectDeclarationGate, credential?: unknown): Promise<EffectOutcome | null> {
+    const statement = effectStatementSchema.parse(input), { scopeId, commandId, outcome, reason, artifact } = statement;
+    const verified = await authenticateSession(this.sessions, this.sessions, this.clock, credential, scopeId);
+    const first = await this.store.loadEffect(scopeId, commandId);
+    if (!first) return null;
+    const { command, wireKey, targetBinding } = first.intent, policy = () => this.authorization.authorize('declare', scopeId, command.operation, verified.principal);
+    await policy();
+    const ended = (record: EffectRecord) => {
+      const stored = record.declaration;
+      if (record.state === 'settled') return this.result(record);
+      if (stored && stored.outcome === outcome && stored.reason === reason && stored.artifact.reference === artifact.reference && stored.artifact.digest === artifact.digest) return this.declared(record);
+      throw new EffectError('EFFECT_NOT_DECLARABLE');
+    };
+    if (!isEffectOpen(first.state)) return ended(first);
+    const { store } = this, descriptor = await this.catalog.resolve(command.operation), target = descriptor && this.targets.resolve(descriptor.targetKind);
+    if (!descriptor || !target) throw new EffectError('EFFECT_OPERATION_UNKNOWN');
+    if (!this.targets.requiresInstallationKey || !store.closeDeclared || descriptor.effectClass === 'read' || descriptor.surface === 'authority') throw new EffectError('EFFECT_NOT_DECLARABLE');
+    const location = verifiedPair(this.options.installation?.pair);
+    if (!wireKey || ![effectWireKey(command), effectWireKeyV2(command, location)].includes(wireKey) || targetBinding !== digest(encodeEffectBinding(descriptor, target.identity()))) throw new EffectError('EFFECT_TARGET_CHANGED');
+    await this.options.installation?.admit?.();
+    return this.hold(command.target, async () => {
+      let record = await this.reload(first);
+      if (!isEffectOpen(record.state)) return ended(record);
+      const found = await this.lookup(target, record);
+      if (found?.status === 'applied') return this.result(await this.save(record, settleEffect(record, this.evidence(found.version))));
+      if (record.state === 'claimed') record = await this.save(record, this.unknown(record));
+      const admission = await approvals.admit({ statement, record, descriptor, principal: verified.principal, location, absent: found?.status === 'absent' });
+      if ('pending' in admission) return this.pending(command, admission.pending);
+      await policy(); await this.options.installation?.revalidate?.(); await assertSessionActive(verified.session, this.sessions, this.clock);
+      const closed = declareEffect(record, { schemaVersion: 1, outcome, reason, artifact, principal: verified.session.principalRef, approvalId: admission.approvalId, declaredAt: this.clock.sample().wallMs });
+      return this.declared(await store.closeDeclared!(record, closed, admission.closed(closed)));
+    });
   }
   async inspect(scopeId: string, commandId: string, credential?: unknown) {
     return (await authorizedRecord({ store: this.store, sessions: this.sessions, authorization: this.authorization, clock: this.clock },
@@ -258,7 +310,7 @@ export class EffectApplication {
       // before observing, looking up or writing, including for open compensations claimed by older versions.
       if (original.intent.targetBinding !== digest(encodeEffectBinding(original.intent.descriptor, identity)) || !namespaced(original)) throw new EffectError('EFFECT_TARGET_CHANGED');
     }
-    if (previous) return this.resume(previous, target, settle, current);
+    if (previous) return isEffectOpen(previous.state) ? this.hold(command.target, async () => this.resume(await this.reload(previous), target, settle, current)) : this.resume(previous, target, settle, current);
     if (descriptor.precondition === 'record-version') {
       if (command.expectedVersion === null) throw new EffectError('EFFECT_INVALID');
       // A stale decision is refused before any intent: the target changed since the caller read it.
@@ -269,14 +321,24 @@ export class EffectApplication {
     // Approval → intent → effect (owner Q1). The gate is asked again right before the first claim (Astra 2128): the admission window is
     // measured at the claim, after the target observation, so an allow that expired meanwhile claims nothing and sends nothing. The
     // claim carries the approval it consumed; every later pass of this command verifies that record, not a window.
-    const approval = await gate(await policy(), null);
-    await revalidate();
-    const intent = effectIntentSchema.parse({ schemaVersion: 1, command, descriptor, actor: verified.session.principalRef,
-      idempotencyKeyHash: scopedKeyHash(command), inputDigest, wireKey, targetBinding: current,
-      ...(approval ? { approval } : {}), producer: this.producer });
-    // The claim rule returns an existing exact intent: only a fresh claim applies; a stored winner takes the stored-state path.
-    const claimed = await this.store.claimEffect(intent).catch(error => this.busy(error, command.scopeId, verified.principal));
-    return claimed.state === 'claimed' ? this.apply(claimed, target, settle) : this.resume(claimed, target, settle, current);
+    return this.hold(command.target, async () => {
+      const approval = await gate(await policy(), null);
+      await revalidate();
+      const intent = effectIntentSchema.parse({ schemaVersion: 1, command, descriptor, actor: verified.session.principalRef,
+        idempotencyKeyHash: scopedKeyHash(command), inputDigest, wireKey, targetBinding: current,
+        ...(approval ? { approval } : {}), producer: this.producer });
+      // The claim rule returns an existing exact intent: only a fresh claim applies. One another process recorded meanwhile may already be sent, so it is asked about first.
+      const raced = await this.store.loadEffect(command.scopeId, command.commandId);
+      const claimed = await this.store.claimEffect(intent).catch(error => this.busy(error, command.scopeId, verified.principal));
+      return claimed.state === 'claimed' && !raced ? this.apply(claimed, target, settle) : this.resume(claimed, target, settle, current);
+    });
+  }
+  private hold<T>(target: EffectTargetRef, work: () => Promise<T>): Promise<T> { return this.options.custody ? this.options.custody.hold(target, work) : work(); }
+  /** The record as it is once the target is held: another pass may have settled or closed it while this one waited. */
+  private async reload(record: EffectRecord): Promise<EffectRecord> {
+    const now = await this.store.loadEffect(record.intent.command.scopeId, record.intent.command.commandId);
+    if (!now || JSON.stringify(now.intent) !== JSON.stringify(record.intent)) throw new EffectError('EFFECT_CONFLICT');
+    return now;
   }
 
   /** A busy refusal names the earlier command only to someone who may inspect that operation; everyone else gets the refusal alone. */
@@ -300,7 +362,7 @@ export class EffectApplication {
     if (found?.status === 'applied') return this.result(await this.save(record, settleEffect(record, this.evidence(found.version))));
     // Only an explicit absence reaches the ordinary send with the recorded key; anything else (null, malformed) stays unknown.
     if (found?.status !== 'absent') {
-      if (record.state !== 'unknown') await this.save(record, markEffectUnknown(record));
+      if (record.state !== 'unknown') await this.save(record, this.unknown(record));
       throw new EffectError('EFFECT_OUTCOME_UNKNOWN');
     }
     return this.apply(record, target, settle);
@@ -329,7 +391,7 @@ export class EffectApplication {
       // Sent but unconfirmed (or refused after an earlier unknown attempt): only the target's idempotency record decides.
       const found = await this.lookup(target, record);
       if (found?.status === 'applied') return this.result(await this.save(record, settleEffect(record, this.evidence(found.version))));
-      if (record.state !== 'unknown') await this.save(record, markEffectUnknown(record));
+      if (record.state !== 'unknown') await this.save(record, this.unknown(record));
       throw new EffectError('EFFECT_OUTCOME_UNKNOWN', { cause: error });
     }
   }
@@ -337,6 +399,7 @@ export class EffectApplication {
   private async lookup(target: EffectTarget, record: EffectRecord) {
     try { return await target.lookup(record.intent.command.target, record.intent.wireKey!); } catch { return null; }
   }
+  private unknown(record: EffectRecord) { return markEffectUnknown(record, this.clock.sample().wallMs); }
   private evidence(version: string | null) { return { kind: 'idempotency-record' as const, version, observedAt: this.clock.sample().wallMs }; }
   /** Compare-and-swap; a concurrent identical replay that lost the race returns the durable outcome the winner recorded. */
   private async save(previous: EffectRecord, next: EffectRecord) {

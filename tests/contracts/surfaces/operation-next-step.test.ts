@@ -55,10 +55,17 @@ describe.skipIf(process.platform === 'win32')('uncertain operation outcome on th
       declaration: { outcome: 'undetermined', declaredAt: Date.UTC(2026, 11, 31) } };
     const executeOperation = vi.fn(async () => outcome);
     const en = await run(f, ['operation', 'execute', '--input', f.input, '--lang', 'en'], { executeOperation });
-    expect(en.stdout).toContain('Closed by a person, not confirmed by the target'); expect(en.stdout).toContain('it could not be determined'); expect(en.stdout).not.toContain('Settled');
+    expect(en.code).toBe(1); expect(en.stdout).toContain('Closed by a person, not confirmed by the target'); expect(en.stdout).toContain('it could not be determined'); expect(en.stdout).not.toContain('Settled');
     const tr = await run(f, ['operation', 'execute', '--input', f.input, '--lang', 'tr'], { executeOperation });
     expect(tr.stdout).toContain('Bir kişi kapattı, hedef doğrulamadı'); expect(tr.stdout).toContain('belirlenemedi'); expect(tr.stdout).not.toContain('Sonuçlandı');
-    expect(JSON.parse((await run(f, ['operation', 'execute', '--input', f.input, '--json'], { executeOperation })).stdout)).toEqual(outcome);
+    const machine = await run(f, ['operation', 'execute', '--input', f.input, '--json'], { executeOperation });
+    expect(machine.code).toBe(1); expect(JSON.parse(machine.stdout)).toEqual(outcome); // the document says declared, the exit code says not a confirmed write
+    const declaration = { outcome: 'undetermined', reason: 'The ERP log is gone', artifact: { reference: 'screen.png', digest: 'd'.repeat(64) }, principal: { id: 'u', issuer: 'host', subject: '1000' }, approvalId: 'a', declaredAt: Date.UTC(2026, 11, 31) };
+    const inspectOperation = vi.fn(async () => ({ schemaVersion: 1 as const, record: { ...record('unknown').record, state: 'declared', declaration } }));
+    for (const [lang, ...texts] of [['en', 'Closed by host/1000', 'it could not be determined', 'not proof'], ['tr', 'host/1000 tarafından', 'belirlenemedi', 'kanıtı değildir']] as const) {
+      const shown = await run(f, ['operation', 'inspect', '--scope', 'erp-company', '--command-id', 'approve-po-1', '--lang', lang], { inspectOperation });
+      expect(shown.code).toBe(0); for (const text of [...texts, 'The ERP log is gone', 'screen.png']) expect(shown.stdout).toContain(text);
+    }
   });
   it('a policy refusal names the missing operation cell and the founder-baseline command; --json keeps POLICY_DENIED (BeUser ZEY-02)', async () => {
     const f = await project();

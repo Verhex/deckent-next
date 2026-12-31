@@ -1,10 +1,11 @@
 import { resolve } from 'node:path';
-import { DeckentError, ErrorRegistry, emit, loadConfig, t, type ConfigLoadOptions, type Locale } from '#platform/index.js';
+import { DeckentError, ErrorRegistry, EXIT_CODES, emit, loadConfig, t, type ConfigLoadOptions, type ExitCode, type Locale } from '#platform/index.js';
 import { effectCommandSchema, type EffectCommand, type EffectDeclaration, type EffectRecord } from '#domain/index.js';
 import { projectInputSchema, type EffectOutcome } from '#engine/index.js';
 import { commandLocale, readJsonInput } from '#surfaces/core/cli-kit/index.js';
 import { cliTableStyle, renderCliTable, renderInputSchema, schemaRequested } from '#surfaces/core/cli-human/index.js';
 import type { AdminCommandContext } from './context.js';
+import { declareOperation } from './operation-declare.js';
 import example from './operation-example.json' with { type: 'json' };
 export type OperationEffectHandler = (root: string, command: EffectCommand, options: ConfigLoadOptions,
   submit?: { readonly awaitApproval?: { readonly timeoutMs: number } }) => Promise<EffectOutcome>;
@@ -23,17 +24,17 @@ const targetKind = (target: { options?: unknown }) => typeof (target.options as 
 /** `deckent operation execute|compensate --input <file|-> [--wait <ms>]` and `inspect --scope <id> --command-id <id>`. A required approval
  * is reported as pending (C12 G2); `--wait` polls the decision up to the given time and resubmits the same command once after an allow.
  * Bare `deckent operation` reads the configured catalog (C-SETUP, review §operation); `--schema` prints the effect command's contract. */
-export async function operationCommand(argv: readonly string[], context: AdminCommandContext): Promise<void> {
+export async function operationCommand(argv: readonly string[], context: AdminCommandContext): Promise<ExitCode | void> {
   const action = argv[1]; const values = new Map<string, string>(); let json = false;
   const help = argv.length === 2 && (action === '--help' || action === '-h');
   const bare = action === undefined || action.startsWith('--') && !help;
-  if (!help && !bare && action !== 'execute' && action !== 'compensate' && action !== 'inspect') throw ErrorRegistry.createError('CLI_USAGE');
-  const schema = !help && !bare && action !== 'inspect' && schemaRequested(argv);
+  if (!help && !bare && action !== 'execute' && action !== 'compensate' && action !== 'inspect' && action !== 'declare') throw ErrorRegistry.createError('CLI_USAGE');
+  const schema = !help && !bare && action !== 'inspect' && action !== 'declare' && schemaRequested(argv);
   // BeUser ZEY-01: `operation --example` prints a filled catalog + target with every field explained; `execute --example` a command for this catalog.
   const exampled = !help && (bare || action === 'execute') && argv.includes('--example');
-  const allowed = bare ? ['--lang'] : action === 'inspect' ? ['--scope', '--command-id', '--lang'] : ['--input', '--wait', '--lang'];
+  const allowed = bare ? ['--lang'] : action === 'inspect' ? ['--scope', '--command-id', '--lang'] : action === 'declare' ? ['--scope', '--command-id', '--outcome', '--reason', '--evidence', '--lang'] : ['--input', '--wait', '--lang'];
   for (let i = bare ? 1 : 2; i < argv.length; i++) {
-    const flag = argv[i]!; if (flag === '--json' && !json) { json = true; continue; }
+    const flag = argv[i]!; if (flag === '--json' && !json && action !== 'declare') { json = true; continue; }
     if ((flag === '--schema' && schema) || (flag === '--example' && exampled)) continue;
     if (!allowed.includes(flag) || values.has(flag)) throw ErrorRegistry.createError('CLI_USAGE');
     const value = argv[++i]; if (!value || value.startsWith('--')) throw ErrorRegistry.createError('CLI_USAGE');
@@ -61,6 +62,7 @@ export async function operationCommand(argv: readonly string[], context: AdminCo
       { ...sinks, json, render: data => renderCatalog(data.catalog, data.targets, locale, cliTableStyle(context)) });
     return;
   }
+  if (action === 'declare') return declareOperation(context, root, options, values, locale, outcome => outcomeText(outcome, locale));
   if (action === 'inspect') {
     const scopeId = values.get('--scope'), commandId = values.get('--command-id');
     if (!scopeId || !commandId || !context.inspectOperation) throw ErrorRegistry.createError('CLI_USAGE');
@@ -89,15 +91,17 @@ export async function operationCommand(argv: readonly string[], context: AdminCo
   let result: EffectOutcome;
   try { result = await handler(root, input as EffectCommand, options, timeoutMs === undefined ? undefined : { awaitApproval: { timeoutMs } }); }
   catch (error) { throw withNextStep(error, command.data, action === 'execute' ? 'execute' : 'compensate', locale); }
-  emit(result, { ...sinks, json, render: data => data.status === 'approval-pending'
+  emit(result, { ...sinks, json, render: data => outcomeText(data, locale) });
+  if (result.status === 'declared') return EXIT_CODES.error; // a person's statement is no confirmed write: a script that resends the command must not read it as one
+}
+const outcomeText = (data: EffectOutcome, locale: Locale) => data.status === 'approval-pending'
     ? t('cli.operation.pending', { operation: data.operation.id, version: data.operation.version, kind: data.target.kind, id: data.target.id,
       approvalId: data.approval.approvalId, expiresAt: new Date(data.approval.expiresAt).toISOString() }, locale)
     : data.status === 'declared'
     ? t('cli.operation.declared', { operation: data.operation.id, version: data.operation.version, kind: data.target.kind, id: data.target.id,
       outcome: declaredOutcome(data.declaration.outcome, locale), at: new Date(data.declaration.declaredAt).toISOString() }, locale)
     : t('cli.operation.settled', { operation: data.operation.id, version: data.operation.version,
-      kind: data.target.kind, id: data.target.id, sequence: data.sequence, recordVersion: data.version ?? t('cli.value.none', {}, locale) }, locale) });
-}
+      kind: data.target.kind, id: data.target.id, sequence: data.sequence, recordVersion: data.version ?? t('cli.value.none', {}, locale) }, locale);
 
 /** What the person stated about an uncertain operation, in the session's language. */
 const declaredOutcome = (outcome: EffectDeclaration['outcome'], locale: Locale | undefined) => outcome === 'applied' ? t('cli.operation.declared.applied', {}, locale)
@@ -114,9 +118,10 @@ function withNextStep(error: unknown, command: EffectCommand, action: 'execute' 
 }
 /** The next step a person can take for a recorded but unsettled operation; a settled or refused record has none. */
 function inspectNextStep(record: EffectRecord, locale: Locale): string[] {
-  const { kind, id } = record.intent.command.target;
-  if (record.state === 'unknown') return [t('cli.operation.inspect.next.unknown', { kind, id }, locale)];
-  if (record.state === 'claimed') return [t('cli.operation.inspect.next.claimed', { kind, id }, locale)];
+  const { scopeId: scope, commandId: command, target: { kind, id } } = record.intent.command;
+  if (record.state === 'unknown') return [t('cli.operation.inspect.next.unknown', { kind, id, scope, command }, locale)];
+  if (record.state === 'claimed') return [t('cli.operation.inspect.next.claimed', { kind, id, scope, command }, locale)];
+  if (record.declaration) return [t('cli.operation.inspect.declared', { person: `${record.declaration.principal.issuer}/${record.declaration.principal.subject}`, at: new Date(record.declaration.declaredAt).toISOString(), outcome: declaredOutcome(record.declaration.outcome, locale), reason: record.declaration.reason, file: record.declaration.artifact.reference, digest: record.declaration.artifact.digest }, locale)];
   return [];
 }
 

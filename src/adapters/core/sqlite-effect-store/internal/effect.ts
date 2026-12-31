@@ -64,7 +64,8 @@ export class SqliteEffectJournal {
       return record;
     });
   }
-  async saveEffect(previousInput: EffectRecord, nextInput: EffectRecord): Promise<EffectRecord> {
+  /** `within` runs in the same transaction after the record changed; what it throws keeps the previous record. */
+  async saveEffect(previousInput: EffectRecord, nextInput: EffectRecord, within?: () => void): Promise<EffectRecord> {
     const previous = effectRecordSchema.parse(previousInput), next = effectRecordSchema.parse(nextInput);
     assertEffectTransition(previous, next);
     const { scopeId, commandId } = next.intent.command;
@@ -72,6 +73,7 @@ export class SqliteEffectJournal {
       const changed = this.db.prepare('UPDATE effect_intents SET state=?,record=? WHERE scope_id=? AND command_id=? AND record=?')
         .run(next.state, JSON.stringify(next), scopeId, commandId, JSON.stringify(previous));
       if (changed.changes !== 1) throw new EffectError('EFFECT_CONFLICT');
+      within?.();
       return next;
     });
   }

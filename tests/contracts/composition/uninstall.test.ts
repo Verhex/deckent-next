@@ -344,6 +344,11 @@ it.skipIf(process.platform !== 'linux' || !existsSync('/usr/bin/git'))('deletes 
     git('init', '-q'); git('add', '-f', '.deckent/bindings.json');
     // R2: a custody-named file the team committed (bytes in it, 0600, single link): holding the lock never makes it removable.
     const lockFile = join(local, 'state/ledger.db-lock'); await writeFile(lockFile, 'TEAM LOCK', { mode: 0o600 }); git('add', '-f', '.deckent/state/ledger.db-lock');
+    // The empty per-record locks of external writes go with the ledger; they are nobody's data.
+    const targetLock = join(local, 'state/ledger.db-target-3f'); await writeFile(targetLock, '', { mode: 0o600 });
+    // One with bytes in it, one that is no private file and a look-alike name stay, and none of them fails the finished removal.
+    const keptLocks = ['target-aa', 'target-bb', 'target-notes'].map(name => join(local, `state/ledger.db-${name}`));
+    await writeFile(keptLocks[0]!, 'BYTES', { mode: 0o600 }); await writeFile(keptLocks[1]!, '', { mode: 0o644 }); await writeFile(keptLocks[2]!, '', { mode: 0o600 });
     const plan = await previewConfiguredUninstall(project, ALL, options), members = plan.items.find(item => item.resourceId === 'global-data')!.members!;
     expect(plan.items.find(item => item.locator === lockFile)).toMatchObject({ action: 'keep', reason: 'vcs-tracked' });
     expect(plan.blockers).toEqual([]); expect(plan).toMatchObject({ purge: true, backup: { required: true } });
@@ -376,6 +381,8 @@ it.skipIf(process.platform !== 'linux' || !existsSync('/usr/bin/git'))('deletes 
     for (const path of members) await expect(lstat(path)).rejects.toMatchObject({ code: 'ENOENT' });
     expect(await readFile(join(local, 'bindings.json'), 'utf8')).toContain('b1'); expect(await readFile(join(local, 'notes.txt'), 'utf8')).toBe('UNKNOWN KEEP');
     expect(await readFile(record, 'utf8')).toBe('CUSTOMER'); expect(await readFile(sock, 'utf8')).toBe('MINE'); expect(await readFile(lockFile, 'utf8')).toBe('TEAM LOCK');
+    expect(plan.items.some(item => item.locator === targetLock)).toBe(false); await expect(lstat(targetLock)).rejects.toMatchObject({ code: 'ENOENT' });
+    for (const path of keptLocks) expect((await lstat(path)).isFile()).toBe(true);
     for (const path of produced) await expect(lstat(path)).rejects.toMatchObject({ code: 'ENOENT' }); expect(await readFile(beside, 'utf8')).toBe('CUSTOMER');
     expect(plan.items.find(item => item.locator === sock)).toMatchObject({ action: 'keep', ownership: 'unknown' });
     (await verifyBackupSet(result.backup.destination!, phrase, getConfigFieldDefault('installation').packageMeasurement)).close();

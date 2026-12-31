@@ -36,7 +36,7 @@ it('keeps a generic unknown intent outside a deleted ledger, fences CAS/replay a
     // Crash after the target effect and before settlement: a fresh instance sees the old claimed record.
     expect(await store().loadEffect('s', 'remove')).toEqual(claim);
     await expect(store().assertUnclaimed()).rejects.toMatchObject({ code: 'EFFECT_TARGET_BUSY' });
-    const unknown = await store().saveEffect(claim, markEffectUnknown(claim));
+    const unknown = await store().saveEffect(claim, markEffectUnknown(claim, 1));
     await expect(store().assertUnclaimed()).rejects.toMatchObject({ code: 'EFFECT_TARGET_BUSY' });
     expect(await store().claimEffect(input)).toEqual(unknown); expect(effects).toBe(1);
     await expect(store().claimEffect({ ...input, command: { ...input.command, commandId: 'other' }, idempotencyKeyHash: 'd'.repeat(64) })).rejects.toMatchObject({ code: 'EFFECT_TARGET_BUSY' });
@@ -97,14 +97,14 @@ it('S3-e1: both EffectStores refuse the same transitions the domain refuses and 
     await file.initialize();
     const descriptor = { schemaVersion: 1, operation: { id: 'record.write', version: 1 }, targetKind: 'record', effectClass: 'write', approval: 'policy', precondition: 'none', compensation: null, inputMaxBytes: 4096 };
     const evidence = { kind: 'fence', version: null, observedAt: 2 } as const;
-    const to = (record: EffectRecord, state: EffectRecord['state']) => effectRecordSchema.parse({ ...record, state, evidence: state === 'settled' ? evidence : null, refusal: state === 'refused' ? 'EFFECT_REJECTED' : null });
+    const to = ({ unknownAt, ...record }: EffectRecord, state: EffectRecord['state']) => effectRecordSchema.parse({ ...record, ...(unknownAt !== undefined && state !== 'refused' ? { unknownAt } : {}), state, evidence: state === 'settled' ? evidence : null, refusal: state === 'refused' ? 'EFFECT_REJECTED' : null });
     const cases = [['settled', 'unknown'], ['refused', 'settled'], ['unknown', 'refused'], ['claimed', 'claimed']] as const;
     for (const [name, store] of [['file', file], ['sqlite', sqlite]] as [string, EffectStore][]) {
       for (const [index, [from, next]] of cases.entries()) {
         const id = `${name}-${index}`, claimed = await store.claimEffect(effectIntentSchema.parse({ schemaVersion: 1, descriptor, actor: { id: 'author', issuer: 'fixture', subject: 'person' },
           command: { schemaVersion: 1, commandId: id, scopeId: 's', operation: descriptor.operation, target: { kind: 'record', id }, idempotencyKey: id, input: null, expectedVersion: null },
           idempotencyKeyHash: String(index).repeat(64), inputDigest: 'b'.repeat(64), producer: { kind: 'principal' } }));
-        const source = from === 'claimed' ? claimed : await store.saveEffect(claimed, from === 'settled' ? settleEffect(claimed, evidence) : from === 'refused' ? refuseEffect(claimed, 'EFFECT_REJECTED') : markEffectUnknown(claimed));
+        const source = from === 'claimed' ? claimed : await store.saveEffect(claimed, from === 'settled' ? settleEffect(claimed, evidence) : from === 'refused' ? refuseEffect(claimed, 'EFFECT_REJECTED') : markEffectUnknown(claimed, 1));
         await expect(store.saveEffect(source, to(source, next)), `${name} ${from}->${next}`).rejects.toMatchObject({ code: 'EFFECT_CONFLICT' });
         expect(await store.loadEffect('s', id)).toEqual(source);
       }

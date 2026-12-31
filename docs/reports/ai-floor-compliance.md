@@ -2501,9 +2501,9 @@ Regenerate: `npm run report:ai-floor`. Check without writing: `npm run report:ai
 - `src/domain/core/attempt/internal/resource-receipt.ts`: `e103a5caff80265ba98b24a126be8433f41eda2aa1f6b71c752b6e0561d2da00`
 - `src/domain/core/command/index.ts`: `1ee12b4bcdd312092a081d6eb8ae046015f059a287c3a064e5cc75c7b70d6e77`
 - `src/domain/core/command/internal/command.ts`: `47b52e03bd5cdcb4b9a5c41c2a81f7cb6b397a9fb16559613b38b43ae2ae87f6`
-- `src/domain/core/effect/index.ts`: `e2b668d3f86d6dba42f9aa81137281a932836b23436aa4b636b94a23c0eb45b8`
+- `src/domain/core/effect/index.ts`: `3a229df9cbea973ddff611b0292f714fb71c646f2a82371e6414333610f8e955`
 - `src/domain/core/effect/internal/candidate.ts`: `8a46a2d1fca3598cdc3ee16cf6d7cf34e16a8dd4e43d841dbf58dfc5a349d3f7`
-- `src/domain/core/effect/internal/contract.ts`: `18e82495c8b15026f10353aa018ab34d293f31ecc78691c9b47b3617f7d4a611`
+- `src/domain/core/effect/internal/contract.ts`: `aead0a7d8a5cabdd47c8610409e1c671ab3fce56840c8f7b8b58c5bbb0a9f74a`
 - `src/domain/core/effect/internal/operation-input.ts`: `a70ab4e9d030af5576ea27c068213cbf594736f3cbef5c296304cc7ca5447504`
 - `src/domain/core/effect/internal/queue.ts`: `20a39c2693d5de48c38d3bc282a7236aad7af65d36f4cbe2f82f6b71cc1bf859`
 - `src/domain/core/model-activation/index.ts`: `5fc222f01d12f2f6b687a8a21c9138d85ecac49ae65b58f87050ea3bc4ba65c7`
@@ -2534,7 +2534,7 @@ Regenerate: `npm run report:ai-floor`. Check without writing: `npm run report:ai
 - `src/domain/core/policy/internal/mcp-capabilities.ts`: `786b00828728799abfa6543043ab9dcdded8866f5c1b17a097a9ee63d5b3b20c`
 - `src/domain/core/policy/internal/mcp-grant.ts`: `a05b34671f9dd88b6c0b6ebbb9d7b05d81b9fc0a6c49675ff25946fdc29f6d23`
 - `src/domain/core/policy/internal/mode.ts`: `c3e88a117c928df28ba8305b7f766f59c91f158cd01d2e051ad491967048d9dc`
-- `src/domain/core/policy/internal/owner-baseline.ts`: `201714958e1ea63db9dad9e57a12b09c2cb9941591413cf514ced3655b7bbc75`
+- `src/domain/core/policy/internal/owner-baseline.ts`: `b80c4d53d42ca2b80ba92267338df224aab30a5f40246b4cabc8c71300cdc1a1`
 - `src/domain/core/policy/internal/people.ts`: `f83fd64af0eda7701190c581c2934be7645e6367a4b9b181135d116275ffe158`
 - `src/domain/core/policy/internal/permission-mode-grant.ts`: `f1d1d090fdebcd82c58a3d08c75f93d81f18375a08b796e6b9987b5f4bb28ae8`
 - `src/domain/core/policy/internal/rebind.ts`: `200cef0ce5f081959963c04fc04fc09aebb3dadf8e14308908ac2cc72335020c`

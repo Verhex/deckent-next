@@ -5,7 +5,7 @@ import { execution, graph, identity as fixtureIdentity } from '../domain/accepta
 import { terminalApproval } from '../support/terminal-runtime-client.js';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { inspectMaskedPeerOperation } from '#composition/core/operations/index.js';
+import { declareConfiguredOperation, inspectMaskedPeerOperation, submitPeerOperation } from '#composition/core/operations/index.js';
 import { mkdtemp, mkdir, rm, writeFile, lstat, readdir, readFile, rename, unlink } from 'node:fs/promises';
 import { tmpdir, hostname, userInfo } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -845,3 +845,48 @@ it.skipIf(process.platform !== 'linux')('[requires Linux live OS session /proc i
   expect(await b.execute(control)).toMatchObject({ status: 'settled', version: '"v4"' });
   expect({ key: (await record(b, 's2', 'b-2'))?.intent.wireKey, posts: shared.operations.length }).toEqual({ key: v2Key(b, control), posts: 3 });
 });
+
+it.skipIf(process.platform !== 'linux')('[requires Linux live OS session /proc identity] a person closes an uncertain operation on a card of their own: refused without a person or a named permission, every step audited, the target never written', async () => {
+  const f = await fixture(), statement = (commandId: string, reason = 'The order is unchanged in the ERP') => ({ scopeId: 's', commandId, outcome: 'not-applied' as const, reason, artifact: { reference: 'screen.png', digest: 'd'.repeat(64) } });
+  const uncertain = async (commandId: string) => { f.server.faults.dropAfterWrite = 1; f.server.faults.lookupDown = 1; await expect(f.execute(f.command(commandId))).rejects.toMatchObject({ code: 'EFFECT_OUTCOME_UNKNOWN' }); };
+  await uncertain('lost'); f.server.idempotency.clear(); const posts = f.server.requests.posts;
+  // This process has no person at a terminal; no peer, MCP or service entry exists at all.
+  await expect(declareConfiguredOperation(f.project, statement('lost'), f.options)).rejects.toMatchObject({ code: 'AUTHORITY_WITNESS_REQUIRED' });
+  const witness = vi.spyOn(engine, 'assertAuthorityWitness').mockImplementation(async () => {});
+  const declare = (input: ReturnType<typeof statement>, answered?: string) => declareConfiguredOperation(f.project, input, f.options, answered);
+  await expect(declare(statement('lost'))).rejects.toMatchObject({ code: 'POLICY_DENIED' });
+  await f.policy('allow', ['execute', 'inspect', 'declare']);
+  expect(await declare(statement('nothing'))).toBeNull();
+  const card = async (input: ReturnType<typeof statement>) => { const asked = await declare(input); if (asked?.status !== 'approval-pending') throw new Error(asked?.status); return asked.approval; };
+  const decide = (approvalId: string, decision: 'allow' | 'deny') => terminalApproval(f.project, 'decide', { schemaVersion: 1, scopeId: 's', approvalId, commandId: `answer-${approvalId}`, expectedRevision: 0, decision, reason: 'Reviewed' }, f.options);
+  const first = await card(statement('lost')); expect((await card(statement('lost'))).approvalId).toBe(first.approvalId);
+  for (const shown of ['post-order@1', 'records/PO-1', 'lost', 'NOT applied', 'The order is unchanged in the ERP', 'screen.png', 'no record of this command', 'cannot be undone']) expect(first.summary).toContain(shown);
+  // A declined card is final: this run reports it, a later one opens a new card that says so. Another statement has a card of its own.
+  await decide(first.approvalId, 'deny'); await expect(declare(statement('lost'), first.approvalId)).rejects.toMatchObject({ code: 'APPROVAL_DENIED' });
+  const second = await card(statement('lost')), other = await card(statement('lost', 'Another reason'));
+  expect(new Set([first.approvalId, second.approvalId, other.approvalId]).size).toBe(3); expect(second.summary).toContain('declined or expired');
+  expect(f.state('lost')).toMatchObject({ state: 'unknown' });
+  await decide(second.approvalId, 'allow');
+  // An allow closes only what the card showed; the audit record is part of the close: when it cannot be written, nothing is closed.
+  expect((await declare(statement('lost', 'Another reason')))!.status).toBe('approval-pending');
+  vi.spyOn(adapterNs.SqliteAuditStore.prototype, 'append').mockImplementationOnce(() => { throw new Error('disk full'); });
+  await expect(declare(statement('lost'))).rejects.toThrow(); expect(f.state('lost')).toMatchObject({ state: 'unknown' });
+  const closed = await declare(statement('lost')); expect(closed).toMatchObject({ status: 'declared', declaration: { outcome: 'not-applied' } });
+  expect((await inspectConfiguredOperation(f.project, { scopeId: 's', commandId: 'lost' }, f.options)).record!.declaration).toMatchObject({ approvalId: second.approvalId, reason: 'The order is unchanged in the ERP' });
+  expect(await declare(statement('lost'))).toEqual(closed);
+  await expect(declare(statement('lost', 'Another reason'))).rejects.toMatchObject({ code: 'EFFECT_NOT_DECLARABLE' });
+  const steps = async () => { const db = new DatabaseSync(f.ledger, { readOnly: true }); try { return db.prepare("SELECT json_extract(record,'$.event.subject.action') action FROM audit_events").all().map(row => row.action as string).filter(action => action?.startsWith('operation-declare')); } finally { db.close(); } };
+  expect(await steps()).toEqual(['operation-declare-request', 'operation-declare-denied', 'operation-declare-request', 'operation-declare-request', 'operation-declare-allowed', 'operation-declare-closed']);
+  // The old command never writes again, for a service client either; the record accepts a new one.
+  expect(await submitPeerOperation(f.project, 'execute', f.command('lost', { expectedVersion: '"v1"' }), peer(), f.options)).toMatchObject({ status: 'declared' });
+  expect(f.server.requests.posts).toBe(posts); expect(await f.execute(f.command('next'))).toMatchObject({ status: 'settled' });
+  // The target's own answer wins over a statement: settled with its evidence, no card.
+  await uncertain('late'); expect(await declare(statement('late'))).toMatchObject({ status: 'settled' });
+  expect((await inspectConfiguredOperation(f.project, { scopeId: 's', commandId: 'late' }, f.options)).record).toMatchObject({ state: 'settled', evidence: { kind: 'idempotency-record' }, unknownAt: expect.any(Number) });
+  // An unanswered card ends too: asking again after its time opens a new one instead of leaving the record closed off.
+  await uncertain('stale'); f.server.idempotency.clear(); const unanswered = await card(statement('stale')), wall = Date.now.bind(Date), wait = unanswered.expiresAt - wall() + 1000;
+  const later = vi.spyOn(Date, 'now').mockImplementation(() => wall() + wait);
+  const renewed = await card(statement('stale')); later.mockRestore();
+  expect(renewed.approvalId).not.toBe(unanswered.approvalId); expect(renewed.summary).toContain('declined or expired'); expect(f.state('stale')).toMatchObject({ state: 'unknown' });
+  witness.mockRestore();
+}, 60_000);

@@ -101,3 +101,49 @@ it('a declaration is neither acceptance evidence nor a reason to repeat a lost A
   const gate = assessRecoveryEffectGate(attempt, [own], RECOVERY_POLICY_SEED);
   expect(gate).toMatchObject({ result: 'open', intents: [{ state: 'declared' }], facts: [] }); expect(recoveryGateRefusal(gate)).toBe('RECOVERY_EFFECTS_OPEN');
 });
+
+it('never sends a write after a person closed it: a resend and a close on one target exclude each other, and the unknown time is kept once', async () => {
+  for (const [name, store] of await backends()) {
+    let wall = 100, lost = true, applied = false, held: Promise<void> | null = null, asked = () => {}; const events: string[] = [];
+    let tail: Promise<unknown> = Promise.resolve();
+    const custody = { hold: <T>(_target: unknown, work: () => Promise<T>): Promise<T> => { const next = tail.then(work, work); tail = next.catch(() => undefined); return next; } };
+    // Only the person's own operating-system session may close a command; every other assurance is under the AI floor.
+    const own = { ...sessions, verifySession: async () => { const seen = await sessions.verifySession(); return { principal: { ...seen.principal, assurance: 'os-user' }, session: { ...seen.session, kind: 'os-user' } }; } };
+    const target = { kind: 'erp', identity: () => 'erp', observe: async () => ({ version: null }),
+      apply: async () => { events.push('write'); if (lost) throw new EffectTargetError('EFFECT_TARGET_UNKNOWN'); return { version: '2' }; },
+      lookup: async () => { asked(); await held; return applied ? { status: 'applied' as const, version: '3' } : { status: 'absent' as const }; } };
+    const app = (used: EffectStore = store) => new EffectApplication({ resolve: async () => descriptor }, { resolve: () => target, requiresInstallationKey: true } as never, used, { admit: async () => {} }, own as never,
+      new OperationPolicyAuthorization({ load: async () => ({ schemaVersion: 1, revision: 'p', restrictions: [], grants: [{ id: 'all', effect: 'allow', principals: 'all', scopes: ['s'], actions: 'all', resource: { kind: 'operation', ids: 'all' } },
+        { id: 'declare', effect: 'allow', principals: 'all', scopes: ['s'], actions: ['declare'], resource: { kind: 'operation', ids: 'all' } }] }) as never }),
+      { sample: () => ({ wallMs: wall, monotonicMs: wall }) }, { producer: { kind: 'principal' }, custody,
+        installation: { pair: { installationId: '5074d8a1-7643-4c0e-9fd5-dee25b7a9d64', projectId: 'bd17afe0-ed78-4b7c-8dd9-80f3b751b8e7' } } } as never);
+    await expect(app().execute(command('lost')), name).rejects.toMatchObject({ code: 'EFFECT_OUTCOME_UNKNOWN' });
+    expect((await store.loadEffect('s', 'lost'))!.unknownAt, name).toBe(100);
+    wall = 200; await expect(app().execute(command('lost'))).rejects.toMatchObject({ code: 'EFFECT_OUTCOME_UNKNOWN' });
+    expect((await store.loadEffect('s', 'lost'))!.unknownAt, name).toBe(100);
+    lost = false; events.length = 0;
+    const gate = { admit: async () => ({ approvalId: 'card', closed: () => () => { events.push('closed'); } }) };
+    const close = (commandId: string, outcome: 'applied' | 'not-applied' = 'not-applied') => app().declare({ scopeId: 's', commandId, outcome, reason: 'read in the ERP', artifact: { reference: 'screen.png', digest: 'd'.repeat(64) } }, gate);
+    // Only the ledger can keep the close and its audit record together; a store that cannot offers no declaration.
+    if (!('closeDeclared' in store)) { await expect(close('lost')).rejects.toMatchObject({ code: 'EFFECT_NOT_DECLARABLE' }); continue; }
+    // Whichever pass holds the target first, nothing is written once the close is stored: the second one reads the record again.
+    const race = async (first: () => Promise<{ status: string } | null>, second: typeof first) => {
+      let release = () => {}; events.length = 0; held = new Promise(resolve => { release = resolve; });
+      const reached = new Promise<void>(resolve => { asked = resolve; }), one = first(); await reached; const two = second();
+      await new Promise(resolve => setTimeout(resolve, 20)); release();
+      const ended = [(await one)!.status, (await two)!.status]; held = null; return [ended, [...events]];
+    };
+    expect(await race(() => close('lost'), () => app().submit('execute', command('lost')))).toEqual([['declared', 'declared'], ['closed']]);
+    expect(await store.loadEffect('s', 'lost')).toMatchObject({ state: 'declared', unknownAt: 100, declaration: { approvalId: 'card', reason: 'read in the ERP' } });
+    await expect(close('lost', 'applied')).rejects.toMatchObject({ code: 'EFFECT_NOT_DECLARABLE' });
+    lost = true; await expect(app().execute(command('second'))).rejects.toMatchObject({ code: 'EFFECT_OUTCOME_UNKNOWN' }); lost = false;
+    expect(await race(() => app().submit('execute', command('second')), () => close('second'))).toEqual([['settled', 'settled'], ['write']]);
+    // An intent nobody confirmed (the process stopped after its write) is asked about first: closed as unknown, or settled when the target says so.
+    const stopped = Object.assign(Object.create(store) as EffectStore, { saveEffect: async () => { throw new Error('stopped'); } });
+    for (const id of ['cut', 'late']) {
+      await expect(app(stopped).execute(command(id))).rejects.toThrow(); expect((await store.loadEffect('s', id))!.state).toBe('claimed');
+      events.length = 0; applied = id === 'late'; await close(id);
+      expect([await store.loadEffect('s', id), events]).toMatchObject(applied ? [{ state: 'settled', evidence: { version: '3' } }, []] : [{ state: 'declared', unknownAt: 200 }, ['closed']]);
+    }
+  }
+});

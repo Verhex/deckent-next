@@ -46,7 +46,7 @@ async function fixture(state: EffectRecord['state'] | 'missing' = 'settled', com
     if (state !== 'missing') {
       const claimed = await store.claimEffect({ ...intent(compensable), actor: binding.effectActor ?? actor });
       if (state !== 'claimed') await store.saveEffect(claimed, state === 'settled' ? settleEffect(claimed, { kind: 'idempotency-record', version: '2', observedAt: binding.observedAt ?? 1 })
-        : state === 'unknown' ? markEffectUnknown(claimed) : refuseEffect(claimed, 'EFFECT_PRECONDITION_CHANGED'));
+        : state === 'unknown' ? markEffectUnknown(claimed, 1) : refuseEffect(claimed, 'EFFECT_PRECONDITION_CHANGED'));
     }
   };
   const beforeGrant = state === 'settled' && (binding.observedAt ?? 1) < (binding.startedAt ?? 1);
@@ -73,7 +73,7 @@ async function addCompensation(store: SqliteAttemptStore, state: EffectRecord['s
     idempotencyKeyHash: createHash('sha256').update(scopeId + commandId).digest('hex') });
   return state === 'claimed' ? claimed : store.saveEffect(claimed, state === 'settled'
     ? settleEffect(claimed, { kind: 'idempotency-record', version: '3', observedAt: 2 })
-    : state === 'unknown' ? markEffectUnknown(claimed) : refuseEffect(claimed, 'EFFECT_REJECTED'));
+    : state === 'unknown' ? markEffectUnknown(claimed, 1) : refuseEffect(claimed, 'EFFECT_REJECTED'));
 }
 describe.skipIf(process.platform === 'win32')('POSIX retained-output operation acceptance', () => {
   // A timestamp tolerance is not causal evidence; earlier settlement remains unknown.
@@ -319,7 +319,7 @@ describe.skipIf(process.platform === 'win32')('POSIX retained-output operation s
   it.each(['missing', 'claimed'] as const)('consumes each new %s → unknown state once while keeping the original deadline', async state => {
     const f = await fixture(state), held = await f.app().execute(f.command);
     const claimed = state === 'missing' ? await f.store.claimEffect(intent()) : (await f.store.loadEffect('s', 'operation'))!;
-    await f.store.saveEffect(claimed, markEffectUnknown(claimed));
+    await f.store.saveEffect(claimed, markEffectUnknown(claimed, 1));
     const returned = await f.app(f.store, false, 200).execute({ ...f.command, commandId: 'new-state', expectedRevision: 3 });
     expect(returned.snapshot.progress[0]!.decision).toMatchObject({ since: 100, deadline: 1100 });
     expect(held.snapshot.progress[0]!.decision!.deadline).toBe(1100);

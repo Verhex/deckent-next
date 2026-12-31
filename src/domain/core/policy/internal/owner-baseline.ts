@@ -21,6 +21,8 @@ export const OWNER_BASELINE_FAMILY_REGISTRY = Object.freeze([
     actions: pick(policyResources.hub.actions, ['inspect', 'search', 'export']) })]) }),
   Object.freeze({ id: 'hub-trust', default: false, personOnly: true, cells: Object.freeze([Object.freeze({ kind: policyResources.hub.kind,
     actions: pick(policyResources.hub.actions, ['sources.add', 'sources.remove', 'refresh', 'install', 'update', 'uninstall']) })]) }),
+  /** Closing an uncertain operation by a person's statement: its cells are the registered operations, which only the installation knows. */
+  Object.freeze({ id: 'operation-declare', default: false, personOnly: true }),
 ] as const);
 /** Only vocabulary actions: a renamed action fails at load, never silently grants nothing. */
 function pick<T extends string>(vocabulary: readonly T[], wanted: readonly T[]): readonly T[] {

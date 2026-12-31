@@ -62,6 +62,7 @@ export * from '#engine/core/work-permit/index.js';
 export { RunCreateApprovalBroker, type StandingStarts, type StandingStartRequest } from '#engine/core/run-approval/index.js';
 export { maskedCoverage, permitCoverageRows, permitGapLines, type PermitCoverage, permitFitsCard, permitLines, permitOmittedLine, sealedPackages, sensitivePaths, sensitivePlaces } from '#engine/core/permit-card/index.js';
 export * from '#engine/core/effect/index.js';
+export * from '#engine/core/effect-declaration/index.js';
 export * from '#engine/core/adapter-registry/index.js';
 
 export * from '#engine/core/worker-observation/index.js';

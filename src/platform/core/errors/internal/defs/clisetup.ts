@@ -25,5 +25,5 @@ export const clisetupErrors: ErrorDefinitions = errorTable('clisetup', {
   // C-SETUP: `operation inspect` of a command this scope has no record of: exit 1, like `run` (review §operation).
   CLI_OPERATION_NOT_FOUND: 'error',
   // C-SETUP: `operation execute|compensate` input that is not an effect command; names the field (was INVENTORY_QUERY_INVALID), exit 2.
-  CLI_OPERATION_INPUT_INVALID: 'usage',
+  CLI_OPERATION_INPUT_INVALID: 'usage', /* `operation declare --evidence`: not a readable, non-empty file, exit 2. */ CLI_OPERATION_EVIDENCE_INVALID: 'usage',
 }));

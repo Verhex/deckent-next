@@ -3087,6 +3087,7 @@
     },
     "src/composition/core/approvals": {
       "dependencies": [
+        "src/engine/core/effect-declaration",
         "src/platform/core/i18n",
         "src/engine/core/policy",
         "src/platform/core/errors",
@@ -3275,6 +3276,24 @@
       ],
       "plan": "SURFACES"
     },
+    "src/engine/core/effect-declaration": {
+      "dependencies": [
+        "src/domain/core/approval",
+        "src/domain/core/audit",
+        "src/domain/core/command",
+        "src/domain/core/effect",
+        "src/domain/core/policy",
+        "src/domain/core/principal",
+        "src/engine/core/approval",
+        "src/engine/core/audit",
+        "src/engine/core/effect",
+        "src/engine/core/policy",
+        "src/platform/core/clock",
+        "src/platform/core/i18n",
+        "src/platform/core/integrity"
+      ],
+      "plan": "EXECUTION"
+    },
     "src/engine/core/effect": {
       "dependencies": [
         "src/domain/core/effect",
@@ -3304,6 +3323,11 @@
     },
     "src/composition/core/operations": {
       "dependencies": [
+        "src/platform/core/integrity",
+        "src/adapters/core/file-lock",
+        "src/adapters/core/audit-store",
+        "src/engine/core/audit",
+        "src/engine/core/effect-declaration",
         "src/adapters/core/contract",
         "src/adapters/core/local-principal",
         "src/engine/core/effect",
@@ -4481,6 +4505,8 @@
     },
     "src/surfaces/core/cli-admin": {
       "dependencies": [
+        "src/surfaces/core/cli-approval",
+        "src/domain/core/approval",
         "src/platform/core/redaction",
         "src/surfaces/core/config",
         "src/domain/core/attempt",
