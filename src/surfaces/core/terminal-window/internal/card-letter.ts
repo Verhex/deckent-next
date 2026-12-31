@@ -47,4 +47,4 @@ export function useCardLetter(proof: object, enabled: boolean) {
 }
 
 /** Only the Workline has a message input below its cards. */
-export const CardMessageContext = createContext<((text: string) => void) | null>(null);
+export const CardMessageContext = createContext<((text: string, keyed: boolean) => void) | null>(null);

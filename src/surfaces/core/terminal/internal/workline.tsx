@@ -16,8 +16,6 @@ import { shortId, t, runWithTiming, currentTiming, type TimingTrace, optionalFie
 import { FIRST_RUN_TOOL_NAMES, isRunIntentResult, workerKind, type RunPlanningResult } from '#engine/index.js';
 import { deliveryOrder, interruptedCalls, type BrainPlanProgress } from '#domain/index.js';
 import { assistantLedgerEntries, streamStepEntries, workerReportToLedgerEntries, WORK_LEDGER_SCHEMA_VERSION, type WorkLedgerEntry, type WorklineApproval, ledgerEntriesForWorkers, capacityHolderLines, loadRunViewsForWatch, loadDeliveryRunViews, type WorklineLedgerPorts, fillTemplate, agentHistory, appendLedger, boundAgentHistory, compactLedger, EMPTY_LEDGER, LEDGER_TAIL_LIMIT, plainChatHistory, remarkAttachments, type AgentChatMessage, type ChatTurnMessage, type LedgerBuffer, type LedgerRow, notice } from '#surfaces/core/terminal-ledger/index.js';
-import { useConversationSession, type ConversationSessionLabels, type ConversationSessionPort } from '#surfaces/core/terminal-session/index.js';
-import { freshContextHistory } from '#surfaces/core/terminal-conversation/index.js';
 import MODEL_SWITCH from './model-switch.json' with { type: 'json' };
 import { ArrowPicker, ARROW_PICKER_ROWS } from '#surfaces/core/terminal-picker/index.js';
 import { CardCopyContext, Window, WindowDecideHintContext, WindowReadHintContext, WindowLayerIdContext, WindowOpeningContext, WindowNoteContext, QueuedListOpeningContext, PinnedWorkline, WindowFocusHint, useFocusOwner, type WindowNote,
@@ -27,10 +25,10 @@ import { turnRefusal } from './turn-refusal.js';
 import { INFO_WINDOW_COMMANDS, useInfoWindow, type WorklineInfo } from './workline-info.js';
 import { formatContextTokens, span } from '#surfaces/core/terminal-render/index.js';
 import { Composer, type ComposerLabels, type ComposerHistoryEntry, type ComposerHistoryPort, type ComposerMentionPort } from '#surfaces/core/terminal-composer/index.js';
-import { mentionAttachments, type WorklineAttachMentions, type WorklineMentionLabels } from '#surfaces/core/terminal-conversation/index.js';
+import { freshContextHistory, mentionAttachments, type WorklineAttachMentions, type WorklineMentionLabels } from '#surfaces/core/terminal-conversation/index.js';
 import { PermissionModeKeys, useWorklineMode, type WorklineModeLabels, type WorklinePermissionModePort } from './workline-mode.js';
 import { useReasoningPreview, type WorklineReasoningLabels } from './workline-reasoning.js';
-import { runScratchWindow, useWorklineScratch, type WorklineScratchLabels, type WorklineScratchPort } from '#surfaces/core/terminal-session/index.js';
+import { useConversationSession, type ConversationSessionLabels, type ConversationSessionPort, runScratchWindow, useWorklineScratch, type WorklineScratchLabels, type WorklineScratchPort } from '#surfaces/core/terminal-session/index.js';
 import { askGrantWindow, askSlashWindow, isReasoningChoice, reasoningSpec, reasoningStatus, unknownCommandSpec, useWindowSlot, type SlashPickSpec, type SlashWindowLabels } from '#surfaces/core/terminal-session/index.js';
 import { CLEAR_SCREEN_AND_SCROLLBACK, CLEAR_SCROLLBACK, startupFrame, writeStartup, type WorklineStartup } from '#surfaces/core/terminal-host/index.js';
 import { BANNER_KEY, splitRendered, useTranscriptBlocks } from './workline-transcript.js';
@@ -39,7 +37,7 @@ import type { ModelPanelChoice, ModelPanelReference } from '#surfaces/core/termi
 import { openTaskAction, type TaskWindowAction } from '#surfaces/core/terminal-work/index.js';
 import { useOrderCard, type OrderCardReady, pickWaiting, awaitingDeliveryTargets, foldDeliveries, useDeliveryWindows, type DeliveryTarget, type DeliveryWindowLabels, type TerminalDeliveryPort } from '#surfaces/core/terminal-delivery/index.js';
 import { referenceId, showNewer, type ProviderWindowPort } from '#surfaces/core/terminal-provider/index.js';
-import { followUpHolds, offerSessionDefault, runPersonSteps, type StepFollowUp, type StepRequest } from '#surfaces/core/terminal-person-steps/index.js';
+import { confirmDeliveryOrder, followUpHolds, offerSessionDefault, runPersonSteps, type StepFollowUp, type StepRequest } from '#surfaces/core/terminal-person-steps/index.js';
 import { QueuedLines, useTurnSteer, type QueueLabels, type QueueReason } from './workline-queue.js';
 
 export interface WorklineLabels extends WorklineActionLabels {
@@ -224,7 +222,7 @@ function AnswerRepeat({ observe }: Pick<ReturnType<typeof useOrderCard>, 'observ
 /** The stack routes input by the window's opening cause; Ctrl+O transfers the one input owner. */
 function StackComposer({ elsewhere, menuMaxRows, ...props }: ComponentProps<typeof Composer> & { readonly elsewhere?: () => boolean }) {
   const owner = useFocusOwner();
-  return <Composer {...props} menuMaxRows={owner.idle ? menuMaxRows : undefined} acceptsInput={() => owner.inputAllowed() && !elsewhere?.()} />;
+  return <Composer {...props} cardKeys={owner.cardKeys} menuMaxRows={owner.idle ? menuMaxRows : undefined} acceptsInput={() => owner.inputAllowed() && !elsewhere?.()} />;
 }
 function chat(role: 'user' | 'assistant', text: string): WorkLedgerEntry {
   return Object.freeze({ schemaVersion: WORK_LEDGER_SCHEMA_VERSION, kind: 'chat' as const, id: 'chat', role, text });
@@ -1006,6 +1004,7 @@ export function WorklineApp(props: WorklineProps) {
   execute.current = async execution => {
     queuedListOpening.current = execution.openedByQueue === true;
     executionTiming.current = currentTiming();
+    if (execution.input.inputId.startsWith('delivery-order-confirm-') && !await confirmDeliveryOrder(execution, stepPorts(session.id()))) return;
     if (execution.input.inputId.startsWith('continue-')) {
       const saved = interrupted.current, words = labels.continuation;
       if (!saved || saved.id !== execution.input.inputId || !words) return;
@@ -1102,9 +1101,11 @@ export function WorklineApp(props: WorklineProps) {
   const bareSlash = (text: string): string => { const slash = parseSlashLine(text); return slash && keepsTypedArgument(slash.command) ? redactForRecord(text, props.knownSecrets) : labels.windows && slash?.args ? `/${slash.command}` : text; };
   // Journey queued-messages: a line sent while another runs waits in the FIFO and is listed above the composer (`QueuedLines`), not in the conversation.
   const waiting = useRef(new Map<string, string>());
-  const submit = (typed: string, mentions: readonly string[] = [], entry?: ComposerHistoryEntry, keyed = false) => {
+  const submit = (typed: string, mentions: readonly string[] = [], entry?: ComposerHistoryEntry, keyed?: boolean) => {
     if (!mentions.length && orderCard.showDetails(typed)) { push([chat('user', typed)]); return; }
-    const before = panel.controller.snapshot(), text = bareSlash(typed), inputId = `${keyed && !before.active && !before.queued.length && !mentions.length && deliveryOrder(typed) ? 'delivery-order' : 'input'}-${++inputSequence.current}`;
+    const before = panel.controller.snapshot(), text = bareSlash(typed);
+    const order = keyed !== undefined && !before.active && !before.queued.length && !mentions.length && deliveryOrder(typed);
+    const inputId = `${order ? keyed ? 'delivery-order' : 'delivery-order-confirm' : 'input'}-${++inputSequence.current}`;
     if (text !== typed) typedArgumentInputs.current.add(inputId);
     if (panel.controller.send({ kind: 'submit', context: before.context, inputId, text, mentions }) && before.active) {
       const kept = new Set(panel.controller.snapshot().queued.map(item => item.inputId));

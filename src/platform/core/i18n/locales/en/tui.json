@@ -1475,6 +1475,7 @@
   "terminal.step.cardMultiple": "The card did not open because there were multiple requests.",
   "terminal.step.cardChanged": "The list changed. Choose from the current items.",
   "terminal.step.cardSkipped": "The card did not open. Choose a waiting item when ready.",
+  "terminal.step.confirmDelivery": "Deliver the jobs?",
   "terminal.step.keys": "y yes · N/Esc no",
   "terminal.step.useTitle": "Switch this chat to {model}?",
   "terminal.step.chooseModel": "Which model should this chat use?",

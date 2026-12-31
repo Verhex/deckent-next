@@ -29,6 +29,13 @@ type Ports = Readonly<{
 }>;
 const KEEP = ':keep';
 
+/** Keep this input active until the person confirms the sentence. Nothing reaches chat on cancellation. */
+export async function confirmDeliveryOrder({ input, signal }: LocalExecution, { locale, confirm }: Pick<Ports, 'locale' | 'confirm'>) {
+  const yes = await confirm({ title: t('terminal.step.confirmDelivery', {}, locale), lines: [{ label: '', text: input.text }],
+    prompt: t('terminal.step.keys', {}, locale) }, signal);
+  return yes && !signal.aborted;
+}
+
 /**
  * Owner 379: opens what the model asked for in the turn that just ended, one after another, through the windows and cards that already exist. The
  * person decides in each; the model hears only a fact afterwards. A step the person's own message did not name says that the model suggests it and
