@@ -56,11 +56,12 @@ son hâliyle okunabilir ([Türkçe](https://github.com/Verhex/deckent-next/blob/
   Docker işçisi yoktur.
 - **Proje dosyalarındaki sırlar.** deckent iş başlamadan bilinen anahtar biçimlerini bulur; düz parolaları, Git geçmişindeki
   sırları ve bağımlılık klasörlerindeki sıkıştırılmış veriyi bulmaz. Tanımlı bağımlılıklarda bilinen sır değerleri, reddedilen
-  anahtar dosyaları ve ikili dosyalardaki kimlik bilgisi desenleri işi durdurur; oradaki diğer sır benzeri metin yalnız
-  incelemeniz için listelenir. Onayladığınız tanınmamış bir sır model sağlayıcısına gidebilir, yeniden kullanılabilir onay sonraki
-  işçileri de kapsar ve onu geri çekmek çalışanları durdurmaz. İşçi, Git geçmişindeki yönerge dosyaları dâhil bunların hepsini
-  okuyabilir. Sırları geçmişten çıkarın, yenileyin ve sır deposu kullanın. Adı `secret` ya da `token` ile biten ayar, değeri
-  yalnız bir ad olsa da işçiyi durdurabilir. Büyük klasörlerde `execution.secretGate.timeoutMs` değerini yükseltin.
+  anahtar dosyaları ve tanınan ikili biçimlerdeki özel anahtarlar ile belirli sağlayıcı belirteçleri işi durdurur; oradaki diğer
+  sır benzeri metin yalnız incelemeniz için listelenir. Onayladığınız tanınmamış bir sır model sağlayıcısına gidebilir, yeniden
+  kullanılabilir onay sonraki işçileri de kapsar ve onu geri çekmek çalışanları durdurmaz. İşçi, Git geçmişindeki yönerge
+  dosyaları dâhil bunların hepsini okuyabilir. Sırları geçmişten çıkarın, yenileyin ve sır deposu kullanın. Adı `secret` ya da
+  `token` ile biten ayar, değeri yalnız bir ad olsa da işçiyi durdurabilir. Büyük klasörlerde `execution.secretGate.timeoutMs`
+  değerini yükseltin.
 - **Tam erişim yalnız bilinen kimlik dosyası yerlerini gizler.** Özel adlı anahtarlar ve ev klasörünüzdeki alışılmadık klasörler
   okunabilir kalır. Oturum dosyasının korunması, klasöründeki diğer ayarları gizlemez. Böyle dosyaları başka yerde tutun.
 - **İşçiler ana makinenin çekirdeğini paylaşır**; Docker'da da Linux yalıtımında da çekirdek düzeyindeki kaçış durdurulmaz.
@@ -194,12 +195,13 @@ son hâliyle okunabilir ([Türkçe](https://github.com/Verhex/deckent-next/blob/
   küçük parçaları da teslim etmesini sağlar. Terminale yazılan teslim emri terminal kapandıktan sonra da, süresi dolana ya da geri
   çekilene dek geçerli kalabilir; sistem denetimi ayarlıysa kendi denetimi doğrulanmamış işi yamayı göstermeden kabul eder. Teslim
   başlamadan önce işi bekleterek, kenara ayırarak, kapatarak ya da reddederek emri geri çekebilirsiniz. Öneri JSON'undaki
-  `delivery` alanı kabul edilen parçaları yalnız kuyruğa alır: onu yalnız kişi gönderebilir ve her teslim yine sorar.
+  `delivery` alanı kabul edilen parçaları kuyruğa alır, yeniden kuyruğa koyar ve çakışmada bir işçi daha başlatabilir: onu yalnız
+  kişi gönderebilir ve her teslim yine sorar.
 - **Hassas dosya denetimi içeriğe değil ada bakar.** Kendi yerlerinizi `alwaysAskPaths` içine ekleyin. Boyut sınırları parça
   başınadır, işin toplamı için sınır yoktur; reddettiğiniz değişiklik, üstüne kurulan sonraki parçayla gelebilir. Bağımlı yamaları
   da inceleyin.
-- **Teslim çakışması ikinci bir işçi çalıştırabilir.** `/deliver` sonrası uygun görev varsayılan olarak bir kez daha denenir ve ek
-  kota ya da para harcar. Önlemek için `targetQueue.reattempts` değerini `0` yapın.
+- **Teslim çakışması ikinci bir işçi çalıştırabilir.** `/deliver` ya da öneri JSON'undaki `delivery` alanı sonrası uygun görev
+  varsayılan olarak bir kez daha denenir ve ek kota ya da para harcar. Önlemek için `targetQueue.reattempts` değerini `0` yapın.
 
 ## ERP ve işlemler
 

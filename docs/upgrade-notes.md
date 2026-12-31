@@ -266,7 +266,7 @@ Assembled-release and real-account journey acceptance remain open.
   until it is removed from every config layer that supplies it. This rollback step is needed even though the ledger remains
   v75 and the runtime protocol remains v31.
 - **If you later roll back from beta.2.1 to beta.2, stop every beta.2.1 process first** (terminals, MCP servers and the runtime
-  service). New-format records stay readable, and cancel/revoke, detach and unregister still work. On new-format records beta.2 refuses withdrawing only a model-use permission and `--relocate`; return to beta.2.1 for them. Shared beta.2.1 backups cannot be restored on beta.2; an older
+  service). New-format records stay readable, and cancel/revoke, detach and unregister still work. On new-format records beta.2 refuses these: attaching a new project, registering again, restoring a cancelled attachment, granting or withdrawing only a model-use permission, `--relocate`, and a full uninstall in an attached folder. Return to beta.2.1 for them. Shared beta.2.1 backups cannot be restored on beta.2; an older
   shared backup is also refused if the current registration is v3. An uninstall begun on beta.2.1 with its last step pending
   keeps its hold. A crash between the registration and identity writes can leave the installation unusable on beta.2 until
   beta.2.1 returns; a half-reconciled attached folder refuses with `PROJECT_ATTACHMENT_DENIED`. Re-running

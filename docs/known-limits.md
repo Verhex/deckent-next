@@ -55,12 +55,12 @@ between versions are in the [upgrade notes](upgrade-notes.md); the longer text t
   Codex Docker worker any process can spend your subscription, up to 1,024 requests per attempt, without seeing the token. Claude
   subscriptions have no Docker worker.
 - **Secrets in project files.** Before work starts deckent finds recognizable key formats, but not plain passwords, secrets in Git
-  history, or data compressed inside dependency folders; in declared dependencies, known secret values, refused key files and
-  credential patterns inside binary files stop the work; other secret-like text there is only listed for you to review. An
-  unrecognized secret you approve can be sent to the model provider, and a reusable approval covers later workers too; withdrawing
-  it does not stop running ones. A worker may read all of these, including instruction files kept in Git history. Remove secrets
-  from history, rotate them and use a secret store. A config key ending in `secret` or `token` can block a worker even when its
-  value is only a name. On large trees raise `execution.secretGate.timeoutMs`.
+  history, or data compressed inside dependency folders; in declared dependencies, known secret values, refused key files, and
+  private keys or certain provider tokens inside recognized binary formats stop the work; other secret-like text there is only
+  listed for you to review. An unrecognized secret you approve can be sent to the model provider, and a reusable approval covers
+  later workers too; withdrawing it does not stop running ones. A worker may read all of these, including instruction files kept
+  in Git history. Remove secrets from history, rotate them and use a secret store. A config key ending in `secret` or `token` can
+  block a worker even when its value is only a name. On large trees raise `execution.secretGate.timeoutMs`.
 - **Full access hides only known credential locations.** Custom-named keys and unusual folders in your home stay readable.
   Protecting a sign-in file does not hide the other settings in its folder. Keep such files elsewhere.
 - **Workers share the host kernel**, in Docker or in the Linux sandbox; a kernel escape is not contained. Use a separate machine
@@ -191,11 +191,12 @@ between versions are in the [upgrade notes](upgrade-notes.md); the longer text t
   also deliver its small parts. A delivery order typed in the terminal can last after the terminal closes, until it expires or is
   withdrawn, and with a configured system check it accepts work whose own check was unconfirmed without showing the patch. Before
   a delivery starts you can withdraw it by holding, setting aside, closing or refusing the job. A `delivery` field in proposal
-  JSON only queues the accepted parts: only a person can send it and each delivery still asks.
+  JSON queues the accepted parts, queues them again and can start one more worker after a conflict: only a person can send it and
+  each delivery still asks.
 - **The sensitive-file check reads names, not content.** Add your own places to `alwaysAskPaths`. Size limits apply to each part,
   there is no total for the job, and a change you refused can arrive with a later part built on it; review dependent patches too.
-- **A delivery conflict can run a second worker.** After `/deliver`, a suitable task is tried once more by default and uses extra
-  quota or money. Set `targetQueue.reattempts` to `0` to prevent it.
+- **A delivery conflict can run a second worker.** After `/deliver` or a `delivery` field in proposal JSON, a suitable task is
+  tried once more by default and uses extra quota or money. Set `targetQueue.reattempts` to `0` to prevent it.
 
 ## ERP and operations
 

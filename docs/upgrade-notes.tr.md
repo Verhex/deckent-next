@@ -265,7 +265,7 @@ Birleşik sürüm ve gerçek hesap yolculuğunun kabulü açıktır.
   katmanından siler; varsayılan değeri (`"continue"`) yazmak anahtarı kaldırmaz. beta.1.2 anahtarı reddeder ve onu sağlayan
   her yapılandırma katmanından silinene kadar çalışmaz. Defter v75 ve runtime protokolü v31 olarak kalsa da bu adım gereklidir.
 - **İleride beta.2.1’den beta.2’ye dönerseniz önce beta.2.1’in tüm süreçlerini durdurun** (terminaller, MCP sunucuları ve runtime
-  servisi). Yeni biçimli kayıtlar okunur; cancel/revoke, detach ve unregister çalışır. Yeni biçimli kayıtlarda beta.2, yalnız model kullanım iznini geri çekmeyi ve `--relocate` işlemini reddeder; bunlar için beta.2.1’e dönün. beta.2.1’in ortak yedekleri beta.2’de
+  servisi). Yeni biçimli kayıtlar okunur; cancel/revoke, detach ve unregister çalışır. Yeni biçimli kayıtlarda beta.2 şunları reddeder: yeni proje bağlamak, yeniden kaydetmek, iptal edilmiş bağlantıyı geri yüklemek, model kullanım izni vermek ya da yalnız onu geri çekmek, `--relocate` ve bağlı klasörde tam kaldırma. Bunlar için beta.2.1’e dönün. beta.2.1’in ortak yedekleri beta.2’de
   geri yüklenemez; mevcut registration v3 ise daha eski ortak yedek de reddedilir. beta.2.1’de başlayıp son adımı bekleyen
   kaldırmanın engeli korunur. Registration ile kimlik yazımı arasında çöküp beta.2’ye dönülürse kurulum beta.2.1 geri gelene
   kadar kullanılamayabilir; yarım uzlaştırılmış bağlı klasör `PROJECT_ATTACHMENT_DENIED` ile durur. İlk yayını geçerli bir ortak
