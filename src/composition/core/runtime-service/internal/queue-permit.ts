@@ -1,5 +1,5 @@
 import { resolve } from 'node:path';
-import { AuditApplication, deliveredUnderPermit, DeliverySummaryApplication, RunPolicyAuthorization, WorkPermitApplication, permitLimits, permitWorkClasses, workspaceQueueChange } from '#engine/index.js';
+import { AuditApplication, waitingMax, deliveredUnderPermit, DeliverySummaryApplication, RunPolicyAuthorization, WorkPermitApplication, permitLimits, permitWorkClasses, workspaceQueueChange } from '#engine/index.js';
 import { localPermitEpoch, openLocalIntegrityAuthority, openSqliteInventoryReader, openSqliteLedgerReadOnly, readScopeCompanies, resolveGitWorkTarget, selectWorkTarget, sidecarFreeLedgerPath, SqliteApprovalStore, SqliteAuditStore, SqliteTargetQueue, type LocalPeerIdentity } from '#adapters/index.js';
 import { TargetQueueError, type RunSnapshot, type TargetQueueRecord, type VerifiedPrincipal } from '#domain/index.js';
 import { DeckentError, getConfigKnownSecrets, isCodedError, loadConfig, type ConfigLoadOptions } from '#platform/index.js';
@@ -12,14 +12,18 @@ import { assertQueueWorkTarget, queueCandidateTarget, type QueueContext } from '
 type PermitContext = Pick<QueueContext, 'config' | 'layout' | 'principal' | 'db' | 'queue' | 'integrity' | 'artifacts' | 'authorization' | 'scopeMode' | 'openAttempts' | 'path' | 'git' | 'limits' | 'readStart'>;
 type PermitPorts = ConstructorParameters<typeof WorkPermitApplication>[0];
 /** What a permit decision reads of the installation. Setting, target and policy come from disk at every check, not from the request's snapshot. */
-function permitReads(root: string, c: Pick<PermitContext, 'config' | 'layout' | 'db' | 'queue'> & { readonly integrity: PermitPorts['integrity'] }, options: ConfigLoadOptions): Omit<PermitPorts, 'loadRun' | 'summarize'> & { current(): Promise<{ policy: Awaited<ReturnType<ReturnType<typeof contextPolicySource>['load']>> }> } {
+function permitReads(root: string, c: Pick<PermitContext, 'config' | 'layout' | 'db' | 'queue'> & { readonly integrity: PermitPorts['integrity'] }, options: ConfigLoadOptions): Omit<PermitPorts, 'loadRun' | 'summarize'> & { current(): Promise<{ config: PermitContext['config']; policy: Awaited<ReturnType<ReturnType<typeof contextPolicySource>['load']>> }> } {
   const approvals = new SqliteApprovalStore(c.db);
   const current = async () => { const config = await loadConfig(root, { ...options, force: true, heal: false });
     return { config, policy: await contextPolicySource({ layout: c.layout, config }).load() }; };
-  return { current, integrity: c.integrity, audit: new AuditApplication(new SqliteAuditStore(c.db), c.integrity), now: Date.now,
+  return { current, noticeLimit: waitingMax, integrity: c.integrity, audit: new AuditApplication(new SqliteAuditStore(c.db), c.integrity), now: Date.now,
     async conditions() { const { config, policy } = await current(), ref = workPermitTargetRef(config.execution);
-      return { workClasses: permitWorkClasses(workPermitSetting(config.execution)), alwaysAskPaths: workPermitSetting(config.execution)?.alwaysAskPaths ?? [], registry: workPermitRegistry(config), limits: permitLimits(), targetAllowed: value => value === ref, policy, permitEpoch: await localPermitEpoch(c.layout) }; },
-    requeueMax: c.config.targetQueue.requeueMax, revalidations: c.config.targetQueue.revalidations, visible: (run, principal) => new RunPolicyAuthorization(contextPolicySource({ layout: c.layout, config: c.config })).mayInspect(run, principal),
+      return { verificationConfigured: !!config.execution?.adoption.verification, validityMs: workPermitSetting(config.execution)?.validityMs,
+        workClasses: permitWorkClasses(workPermitSetting(config.execution)), alwaysAskPaths: workPermitSetting(config.execution)?.alwaysAskPaths ?? [], registry: workPermitRegistry(config), limits: permitLimits(), targetAllowed: value => value === ref, policy, permitEpoch: await localPermitEpoch(c.layout) }; },
+    requeueMax: c.config.targetQueue.requeueMax, revalidations: c.config.targetQueue.revalidations,
+    // Old orders can still be resumed or named by the notification reader after an upgrade.
+    visible: async (run, principal) => await new RunPolicyAuthorization(contextPolicySource({ layout: c.layout, config: c.config })).mayInspect(run, principal)
+      && !c.queue.verificationFor(run.scopeId, run.runId),
     tickets(scopeId, runId) { const { capacity } = c.config.targetQueue, rows = c.queue.forRun(scopeId, runId, capacity);
       if (rows.length >= capacity) throw new TargetQueueError('QUEUE_CAPACITY'); return rows; }, // a missing row could be the one that took a part back
     loadApproval: (scopeId, approvalId) => approvals.load(scopeId, approvalId) };
@@ -30,16 +34,17 @@ export function queueWorkPermit(root: string, c: PermitContext, options: ConfigL
   const { current, ...reads } = permitReads(root, { ...c, integrity: c.integrity }, options);
   return new WorkPermitApplication({ ...reads, async loadRun(scopeId, runId) { return (await c.openAttempts()).loadRun(scopeId, runId); },
     async summarize(record) {
-      const store = await c.openAttempts(), { policy } = await current(), identity = record.request.identity;
+      const store = await c.openAttempts(), { policy, config } = await current(), identity = record.request.identity;
       // The candidate may stand on a branch that was put back since: what the part was built on must be there now as well, or its person decides.
       const target = queueCandidateTarget(c, store), effective: typeof target.effective = async (manifest, patch) => {
         const read = await target.effective(manifest, patch); return read?.startsProven ? { ...read, startsProven: (await target.effective(null, patch))?.startsProven === true } : read; };
-      const { verificationRunId, change, changedBytes, startsProven } = await workspaceQueueChange(record, store, { artifacts: c.artifacts, maxBytes: c.config.artifacts.maxBytes, scopeMode: c.scopeMode, effective });
+      const { verificationRunId, change, changedBytes, startsProven, merged } = await workspaceQueueChange(record, store, { artifacts: c.artifacts, maxBytes: c.config.artifacts.maxBytes, scopeMode: c.scopeMode, effective });
       const summary = await new DeliverySummaryApplication({ store, artifacts: c.artifacts, runs: new RunPolicyAuthorization({ async load() { return policy; } }), attempts: c.authorization,
         known: getConfigKnownSecrets(c.config), change: async () => change })
         // The queue binding refused every protected target before the ticket could wait here, and refuses it again before each effect.
         .describe({ schemaVersion: 1, identity, operation: 'deliver', target: { id: record.request.target.target.id, protected: false }, verificationRunId }, c.principal);
-      return summary && { summary, changedBytes, changedPaths: change.paths, startsProven };
+      return summary && { summary, changedBytes, changedPaths: change.paths, startsProven,
+        ...(merged ? { merge: { verificationConfigured: !!c.config.execution?.adoption.verification && !!config.execution?.adoption.verification } } : {}) };
     } });
 }
 /** Every open ticket, page by page. */

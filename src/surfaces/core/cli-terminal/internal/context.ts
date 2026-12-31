@@ -60,6 +60,7 @@ export interface TerminalLaunchContext extends ProviderPanelHost, MonitorCommand
   withdrawWorkPermit?: (root: string, input: Readonly<{ scopeId: string; runId: string; /** The open plan card's proposal command: its job may not exist yet. */ commandId?: string }>, options: ConfigLoadOptions) => Promise<void>;
   permitDeliveryQueue?: import('./permit-watch.js').PermitDeliveryPort;
   /** The person's own deliveries that stand still until they answer; a read. */
+  unseenOrders?: (scopeId: string, keys: readonly string[]) => Promise<readonly string[]>;
   waitingDeliveries?: (scopeId: string) => Promise<readonly import('#engine/index.js').WaitingDelivery[]>;
   /** BeUser DR3-02: the configured pool's hold (`deckent pool status`), read for the /do card. */
   inspectBeuserMonitor?: (options: ConfigLoadOptions) => Promise<import('#surfaces/core/terminal-beuser/index.js').BeuserMonitorView | null>;

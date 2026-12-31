@@ -849,6 +849,7 @@
         "src/adapters/core/file-artifacts",
         "src/adapters/core/git-patch",
         "src/adapters/core/target-queue-store",
+        "src/engine/core/workspace-patch-contract",
         "src/engine/core/workspace-patch",
         "src/adapters/core/autonomy-shadow",
         "src/capabilities/core/native-agent-execution",
@@ -1713,7 +1714,6 @@
     "src/surfaces/core/cli-terminal": {
       "dependencies": [
         "src/surfaces/core/run-result",
-        "src/surfaces/core/effect-confirmation",
         "src/engine/core/secret-store",
         "src/domain/core/model-invocation",
         "src/capabilities/core/run-planner",
@@ -3424,6 +3424,7 @@
     },
     "src/adapters/core/shell-sandbox-bwrap": {
       "dependencies": [
+        "src/engine/core/workspaces",
         "src/platform/core/errors",
         "src/platform/core/host",
         "src/adapters/core/host-shell",
@@ -5824,6 +5825,7 @@
     },
     "src/surfaces/core/terminal-provider": {
       "dependencies": [
+        "src/engine/core/chat-operations",
         "src/platform/core/host",
         "src/platform/core/output",
         "src/engine/core/secret-store",

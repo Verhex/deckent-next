@@ -62,6 +62,13 @@ safe integers, so `[6, 10]` follows `[6, 9]`. Record `version` and model names h
 Selection uses a registered family and generation first. For rows without them, the domain looks up just those two
 fields in the validated packaged catalogs by channel and exact native ID. Unmatched rows stay unclassified.
 This lookup never adds candidates to the ledger, changes revisions or binding digests, or grants activation.
+Once the terminal is ready, the scoped model inspection can suggest a newer Codex or Claude subscription model.
+Only the packaged channel, exact identity, family and generation classify either sibling for this suggestion. The
+`/model` window (also `/models`) reuses its own inspection. The chat step `provider.connect` accepts `new-model` as a
+window request. Only the person's message can name the target. The existing sign-in and delegation cards use
+`models.connect` with a single seed ID and the same login, rechecked before submission.
+Dismissal hides automatic suggestions at startup and in `/models` for this terminal. Explicit chat requests include
+dismissed suggestions, respect a named subscription and require a single match. Ambiguity leads back to `/models`.
 A selector with `familyId` tries matching registered rows in descending generation order. Ties retain input order.
 Inactive, role-refused, retired and CLI-incompatible attempts leave reasons in the assignment seal. Approval details
 show the first skip within the selected entry. Ordinary role selectors preserve the registry positions of each channel and family,
@@ -171,6 +178,10 @@ AuditFollow and Nervous re-parsing. Since beta.2.1 the audit application writer 
 refusal deckent itself decided (`deckent-decision`) on a local basis at a chat or worker tool call (`canWriteAuditSubject`); CLI- and
 adapter-reported refusals are not written, and nothing is backfilled. Existing subjects retain their schema and canonical bytes.
 Refusals remain best effort and add no seal-before-response or stop behaviour.
+A missing `old_string` is an ordinary planning error outside this refusal summary. The default `deckent-worker-core@9`
+asks for one reread and corrected retry in that case. The [edit tool](agent-tools.md) still requires an exact match,
+including line endings. Its retry hint accounts for the LF display of CRLF and CR in `read_file`.
+Previously pinned worker instructions retain their original text and version.
 Beta.2.3 writes the `installation-rebind` v1 contract readable since beta.2. Under existing file custody, the repair owner supplies
 the locked change to the audit application before publication and reports each source or project outcome separately. The operation
 follows the published lineage head where available. Each company-pinned scope receives its own seal and keyed binding projection.
@@ -229,6 +240,19 @@ the supervisor starts a container only after the daemon reports that network mod
 scope only: unix sockets inside dependency read-only binds are not checked. The native worker bootstrap additionally requires its per-launch capability, delivered as a private read-only file mount (no key in argv, environment, profile or logs), before the one credential read; the supervisor verifies that capability mount with the socket and bootstrap. Long socket paths use the private IPC root hidden by every open shell sandbox, including sockets opened after spawn. A lost Attempt whose record carries no block (written before alpha.56), an unreadable one
 or a wider one is held for a person (`isolation-unproven`), never continued. A worker route to customer systems is new owner-admitted
 scope (a governed worker operation route that stamps the Attempt producer); a non-Docker adapter must record the same block when it lands.
+
+For each contained native worker shell, the bubblewrap adapter intersects the current file masks with the
+workspace deny rules and exact tracked paths. A hard link alone never qualifies. Ordinary calls and calls with
+input mounts use the same preparation. Git runs directly in a separate bubblewrap sandbox with read-only clone
+metadata and a private directory beside the checkout. It marks those paths `assume-unchanged` in a copy of the
+index, preserving sparse checkout entries. The shell sees only the copy mounted read-only at `.git/index`.
+Other repositories use their own indexes. The adapter removes the temporary files after the call. If preparation
+fails, all masks and the original read-only index remain in place.
+
+The clone keeps its original index. Patch capture and `run_check` compare the host tree with the base under
+the existing patch exclusions. Credential paths such as `.npmrc` stay excluded. The worker tree gate scans
+the actual files independently, and delivery applies the retained changes to its own base.
+
 A circuit breaker counted from sealed decisions survives a restart, and a case already
 decided in shadow is not asked again after the switch to live. Every escalation and Nervous hold code is shown in words (EN/TR) on
 `run inspect`, `/runs`, the monitor and the hold card; `deckent doctor` names both modes and the grant state.
@@ -373,6 +397,26 @@ An older build refuses a newer ledger, so going back to alpha.54 means restoring
 rollback notes are in [known limits](../../../../docs/known-limits.md#core-layers).
 
 
+### Reading delivery responsibility in the terminal
+
+The terminal uses the authorized Run view. It shows a pending delivery as queued only when the view is complete and
+the newest ticket for every pending part matches its current Attempt and says the service owns the next step.
+This read grants no permit. After the final yes, progress and results leave input in the composer.
+The terminal follows one part at a time by scope, Run and Task. A complete Run queue view identifies a successor
+in submission order. A conflict retry follows the service's enqueued Run and command IDs, one hop per poll.
+The terminal checks the same scope, task and target, rejects cycles and stops at 32 hops per chain
+(`terminal-delivery/internal/window.json`). The new job gets its own card and consent. A refused, failed or
+exhausted retry ends polling. After a lost execution response the terminal reads the ticket without resending.
+Reconciliation continues in the background.
+A human decision appears once and returns the part to the strip even when the permit watch is off.
+Preparing a ticket with `y` in this terminal also opens its question once when ready, including on a verified retry in a new job.
+Service work releases the window. A draft or another window keeps focus until the person switches to the card with Ctrl+O.
+Closing the card with Esc leaves it available through `/deliver`.
+When another delivery passes, the terminal discards a rejected yes and reads the current question in the same window.
+It bounds retries during preparation, arms the new card afresh and never resends a decision. An explicit no keeps its original scope and ends the card.
+Returned batch outcomes precede the current part status. Only a confirmed delivery gets a success line.
+Job numbers expand on collisions among observed jobs. Reads and decisions still use the full scoped identity.
+
 ### Subscription source binding (alpha.63 K18 author candidate)
 
 The native headless v1 definition expands with optional `sourceBinding@1`: installation, company, scope and owning principal.
@@ -388,3 +432,17 @@ its sealed UID and canonical login directory using registry capacity, without re
 moved or invalid directory metadata gives the reconnect refusal, never a capacity-exhaustion diagnosis. The claim transaction owns
 this metadata write; occupancy observations do not bind resources. A failed claim rolls back a newly established resource.
 Author fixture evidence lives in external `proof/ALPHA63/k18`; assembled release, independent and live acceptance remain separate.
+
+## Terminal delivery order (2026-12-30)
+
+The terminal marks a fresh keyboard order in the optional v36 card capabilities. Before the model runs the service checks the last line and terminal witness, then snapshots visible tickets and retained patches. A recorded, completed, unsteered turn can use that snapshot once through `deliveries.open`. The model supplies no decision or target. Other requests keep the read-only view.
+
+Owner 380 lets `RunLifecycleApplication` record a person's acceptance of a worker's unknown check against the retained patch with `patchShown: false` when system verification is configured. The queue accepts the resulting revision as usual. Ordinary accepted work with no unknown check follows the same criteria as a card, including installations without an extra system check. A merged patch requires configured system verification for both permit and sentence delivery. Acceptance, enqueue and seal are separate writes. An interruption can leave accepted work or a waiting ticket without automatic delivery.
+
+`WorkPermitApplication` seals a v6 `delivery-sentence` event for each eligible ticket. Its digest binds the request including actor, attempt, patch, target, policy and deadline. The seal expires within 24 hours of capture or at a shorter configured permit limit. Queue waiting uses this window. For a ticket ordered while queued, the service counts `targetQueue.ttlMs` and `targetQueue.verificationTimeoutMs` from the persisted start of that ticket's verification. A repeated sentence reports an active order without renewing it. After a pre-effect timeout or expiry, a fresh typed order can submit a new ticket for the same accepted patch unless the person declined it. The next service owner can reclaim the identical pre-effect ticket under a higher epoch. After queue verification the application checks withdrawals, current policy, dependencies and changed paths, then records `delivery-sentence-used` with the candidate and evidence before the existing single-ticket executor starts. Publication and adoption each recheck consent. Interrupted effects follow queue reconciliation. The terminal reads recent outcomes through the existing waiting query. A newer ticket supersedes stale notices. The terminal remembers a bounded set of notice digests per person and scope with its private session history. This presentation state grants no authority. Work outside the allowed classes remains in `/deliver`.
+
+A typed order can pass an unanswered card without consuming a work permit pass. The queue groups at most `targetQueue.batchSize` consecutive independent parts from that order. A recorded yes stays first. The ticket keeps its identity and gets a fresh verification window when its turn returns. A rejected publication or adoption yes reopens the current question once, with no automatic answer.
+
+Under [owner 381](../approval-and-delivery.md#sensitive-deliveries-after-a-terminal-order-owner-381-2026-12-30), the same order offers sensitive changes in one terminal card. The service uses the batch witness and sealed decision for the displayed set. A single yes permits both effects through each matching ticket’s order. The terminal keeps the read-only details with the question in its conversation. Neither model nor MCP has an answer port.
+
+A delivery card's explicit no seals every ticket ID, target key and patch digest together in one v6 `target-batch-decision`. A revision change blocks a yes while a witnessed no on the still-live card covers its original parts. Closing or timing out sends no answer. The service parks waiting tickets if recording the no fails. Before submission, sealing and each effect, the order checks all matching tickets for the attempt, including expired ones. Legacy digest-only decisions conservatively cover tickets whose lifetimes overlap the decision. Incomplete history blocks the order. A declined patch can return on its own card for a fresh human decision.

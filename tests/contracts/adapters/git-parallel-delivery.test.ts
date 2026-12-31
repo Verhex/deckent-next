@@ -1,3 +1,10 @@
+import { fixtureDockerRegistry } from '../support/execution-registry.js';
+import { taskGraphSchema } from '#domain/index.js';
+import { EMPTY_KNOWN_SECRETS } from '#platform/index.js';
+import { queueCommandIds, createWorkspaceQueueEffects, WorkspaceIntegrationInspection, prepareTargetBatch, TargetBatchExecutor, createWorkspaceQueuePreparation, resolveExecutionRegistry, TargetQueueApplication, TargetQueueDriver, WorkspacePatchApplication, workspaceQueueChange,
+  type IntegrationRecord, type RunAdmission, type RunWorkspaceCustody } from '#engine/index.js';
+import { SqliteTargetQueue } from '#adapters/core/target-queue-store/index.js';
+import { openServiceLedgerAnchor, openSqliteLedger } from '#adapters/index.js';
 import { unpermittedAsk } from '../support/delivery-ask.js';
 import { createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
@@ -7,7 +14,7 @@ import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { GitIntegrationTarget, GitIntegrationDelivery, GitIntegrationAdoption, GitWorkspaceBroker, GitRunWorkspaceProvider, LocalOsSessionAuthority, fingerprintGitSource,
+import { gitQueueCandidateSource, GitIntegrationTarget, GitIntegrationDelivery, GitIntegrationAdoption, GitWorkspaceBroker, GitRunWorkspaceProvider, LocalOsSessionAuthority, fingerprintGitSource,
   createWorkspaceScope, projectEditArea, workspaceFileToken, inspectGitDeliveryDirectory, GitQueueTarget, GitWorkingTreeDelivery, captureWorkingTreeBase, removeRunBase, sweepRunBases, workerTreeDenied, openSqliteAttemptStore, resolveGitWorkTarget, type GitWorkspaceOptions } from '#adapters/index.js';
 import { deliveryMode } from '#platform/index.js';
 import { withExclusiveFileLock } from '#adapters/core/file-lock/index.js';
@@ -41,20 +48,20 @@ const confirmation = { async assertAvailable() {}, async confirm(card: import('#
   expect(card.resource).toMatch(/^refs\//); expect(card.to).toMatch(/^[a-f0-9]{40,64}$/); return async () => {};
 } };
 const actor = { id: 'owner', issuer: 'test', subject: 'owner' };
-async function fixture(refOnly: boolean, format = 'sha1', workingTree = false) {
+async function fixture(refOnly: boolean, format = 'sha1', workingTree = false, document?: string) {
   const root = await mkdtemp(join(tmpdir(), 'deckent-parallel-delivery-')); roots.push(root);
   const sourceRoot = join(root, 'source'), workspaceRoot = join(root, 'workspaces');
   await mkdir(sourceRoot, { mode: 0o700 }); await mkdir(workspaceRoot, { mode: 0o700 });
   const git = async (...args: string[]) => (await exec('/usr/bin/git', ['-C', sourceRoot, ...args])).stdout.trim();
   await git('init', '-q', '--object-format=' + format); await git('config', 'user.email', 'test@example.invalid'); await git('config', 'user.name', 'Test');
-  await writeFile(join(sourceRoot, 'a.txt'), 'a before\n'); await writeFile(join(sourceRoot, 'b.txt'), 'b before\n');
+  await writeFile(join(sourceRoot, 'a.txt'), document ?? 'a before\n'); await writeFile(join(sourceRoot, 'b.txt'), 'b before\n');
   await writeFile(join(sourceRoot, 'old.txt'), 'remove\n');
   await git('add', '.'); await git('-c', 'gc.auto=0', 'commit', '-qm', 'base');
   const base = await git('rev-parse', 'HEAD'), targetRef = 'refs/heads/adopted';
   await git('branch', 'adopted', base);
   const options: GitWorkspaceOptions = { sourceRoot, workspaceRoot, gitExecutable: '/usr/bin/git', timeoutMs: 10000, outputBytes: 65536,
     ...(refOnly ? { baseRef: targetRef } : {}), ...(workingTree ? { workingTree: true as const } : {}) };
-  const target = new GitIntegrationTarget(options, limits), delivery = new GitIntegrationDelivery(options), adoption = new GitIntegrationAdoption(options), files = new GitWorkingTreeDelivery(options, limits);
+  const target = new GitIntegrationTarget(options, limits, undefined, undefined, document !== undefined ? 'queue' : undefined), delivery = new GitIntegrationDelivery(options), adoption = new GitIntegrationAdoption(options), files = new GitWorkingTreeDelivery(options, limits);
   // R9n: a working-tree Run's base lives in its private base repository; on this clean tree it is HEAD itself.
   if (workingTree) expect((await captureWorkingTreeBase(options, { scopeId: 's', runId: 'wt' }, limits, workerTreeDenied)).commit).toBe(base);
   const file = (text: string) => patchFile(Buffer.from(text), '100644');
@@ -63,12 +70,12 @@ async function fixture(refOnly: boolean, format = 'sha1', workingTree = false) {
     source: { schemaVersion: 1, adapter: { id: 'git', version: workingTree ? 2 : 1 }, sourceFingerprint: fingerprintGitSource({ schemaVersion: 1, sourceRoot, repositoryRoot: sourceRoot }) },
     baseCommit: base, snapshotDigest: patchDigest(id), exclusions: patchExclusions,
     changes: [{ path, before: before === null ? null : file(before), after: after === null ? null : file(after) }] });
-  const prepare = async (p: WorkspacePatch) => {
+  const prepare = async (p: WorkspacePatch, candidate = target) => {
     const command = { schemaVersion: 1 as const, commandId: p.identity.runId, identity: p.identity, proposal: '0'.repeat(20) };
     const receipt = { schemaVersion: 1 as const, scopeId: 's', digest: patchDigest(JSON.stringify(p)), byteLength: Buffer.byteLength(JSON.stringify(p)) };
-    const manifest = integrationManifestSchema.parse(await target.prepare({ schemaVersion: 1, command, patch: receipt,
-      observation: (await target.observe(p)).digest, actor }, p));
-    await target.verify(manifest, p);
+    const manifest = integrationManifestSchema.parse(await candidate.prepare({ schemaVersion: 1, command, patch: receipt,
+      observation: (await candidate.observe(p)).digest, actor }, p));
+    await candidate.verify(manifest, p);
     return { manifest, receipt };
   };
   const deliver = async (p: WorkspacePatch, candidate?: Awaited<ReturnType<typeof prepare>>, ask = confirmation, writer = delivery) => {
@@ -78,7 +85,7 @@ async function fixture(refOnly: boolean, format = 'sha1', workingTree = false) {
     const store: IntegrationDeliveryStore = { async loadRun() { return { revision: 1, graph: { tasks: [{ id: p.identity.taskId, acceptanceCriteria: ['exit'] }] }, progress: [{ taskId: p.identity.taskId, phase: 'accepted' }] } as RunSnapshot; }, async loadDelivery() { return record; },
       async claimDelivery(intent) { return record = { intent, delivered: false }; }, async finishDelivery(intent) { return record = { intent, delivered: true }; } };
     const clock = { sample: () => ({ wallMs: 1000, monotonicMs: 1 }) }, sessions = await LocalOsSessionAuthority.create(['s'], 10000, clock);
-    const patches = { async preview() { return { patch: p, receipt, scope: { status: 'unscoped' } }; }, assertScope() {} };
+    const patches = { async preview() { return { patch: p, receipt, scope: { status: 'unscoped' } }; }, assertScope() {}, async scope() { return { status: 'unscoped' }; } };
     const inspection = { async inspect() { return { manifest, receipt }; } };
     const app = new WorkspaceDeliveryApplication(patches as never, inspection as never, target, workingTree ? files : writer, store, sessions,
       { async authorizeIdentity(action, identity) { expect(action).toBe('deliver-integration'); expect(identity).toEqual(p.identity); } }, clock, ask);
@@ -112,6 +119,218 @@ async function fixture(refOnly: boolean, format = 'sha1', workingTree = false) {
     refs: await git('for-each-ref', '--format=%(refname) %(objectname)'), candidates: await readdir(workspaceRoot) });
   return { sourceRoot, workspaceRoot, options, git, base, targetRef, target, delivery, files, adoption, patch, prepare, deliver, adopt, advance, state };
 }
+
+describe.skipIf(process.platform !== 'linux')('same-file queue delivery', () => {
+  const lines = 'one\ntwo\nthree\nfour\nfive\nsix\nseven\n';
+  it('adopts three independent changes and keeps CRLF, the checkout, the accepted patch and the effective parent', async () => {
+    const base = lines.replaceAll('\n', '\r\n'), f = await fixture(true, 'sha1', false, base);
+    const initial = await f.state();
+    let expected = base, parent = f.base;
+    for (const word of ['one', 'seven', 'four']) {
+      const insert = (text: string) => text.replace(word, word + '\r\n  added ' + word + '  ');
+      const patch = f.patch(word, 'a.txt', base, insert(base)), original = JSON.stringify(patch);
+      const prepared = await f.prepare(patch);
+      if (parent !== f.base) {
+        const effect = await f.target.effective(prepared.manifest, patch);
+        expect(effect).toMatchObject({ merged: true, startsProven: true, patch: { changes: [{ before: { text: expected }, after: { text: insert(expected) } }] } });
+      }
+      expected = insert(expected);
+      expect(await readFile(join(prepared.manifest.workspace, 'a.txt'), 'utf8')).toBe(expected);
+      const delivered = await f.deliver(patch, prepared);
+      expect(await f.git('rev-parse', delivered.plan.commit + '^')).toBe(parent);
+      if (parent !== f.base) {
+        const message = await f.git('show', '-s', '--format=%B', delivered.plan.commit);
+        expect(message).toContain('Three-way'); expect(message).toContain(parent); expect(message).toContain(prepared.receipt.digest);
+      }
+      parent = (await f.adopt(delivered.record)).toCommit;
+      expect((await exec('/usr/bin/git', ['-C', f.sourceRoot, 'show', f.targetRef + ':a.txt'])).stdout).toBe(expected);
+      expect(JSON.stringify(patch)).toBe(original);
+    }
+    expect(await f.state()).toMatchObject({ head: initial.head, index: initial.index, status: initial.status });
+  });
+  it('prepares on an unpublished SHA-256 predecessor and leaves hooks, refs, the index and the checkout alone', async () => {
+    const f = await fixture(true, 'sha256', false, lines);
+    const first = f.patch('first', 'a.txt', lines, lines.replace('one', 'first')), { manifest } = await f.prepare(first);
+    const plan = await f.delivery.plan({ schemaVersion: 1, commandId: 'publish', integrationCommandId: 'first', identity: first.identity }, manifest, first);
+    const target = new GitIntegrationTarget(f.options, limits, { commit: plan.commit, repository: manifest.workspace }, undefined, 'queue');
+    const marker = join(f.workspaceRoot, 'hook-ran'), hooks = join(f.sourceRoot, '.git/hooks');
+    await writeFile(join(hooks, 'post-checkout'), '#!/bin/sh\ntouch "' + marker + '"\n', { mode: 0o700 });
+    await f.git('config', 'diff.external', 'touch "' + marker + '"');
+    const before = await f.state(), objects = await f.git('count-objects', '-v');
+    const second = f.patch('second', 'a.txt', lines, lines.replace('seven\n', 'last'));
+    const previousObjects = async () => (await exec('/usr/bin/git', ['-C', manifest.workspace, 'count-objects', '-v'])).stdout;
+    const originalObjects = await previousObjects();
+    expect(await target.preflight(second, plan.commit)).toMatchObject({ merged: true, patch: { changes: [{ after: { text: 'first\ntwo\nthree\nfour\nfive\nsix\nlast' } }] } });
+    expect(await previousObjects()).toEqual(originalObjects);
+    const candidate = await f.prepare(second, target);
+    expect(await readFile(join(candidate.manifest.workspace, 'a.txt'), 'utf8')).toBe('first\ntwo\nthree\nfour\nfive\nsix\nlast');
+    expect(await f.state()).toMatchObject({ head: before.head, refs: before.refs, index: before.index });
+    expect(await f.git('count-objects', '-v')).toBe(objects);
+    await expect(lstat(marker)).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+  it('keeps corruption and safety refusals distinct from an unavailable merge', async () => {
+    const f = await fixture(true, 'sha1', false, lines);
+    await writeFile(join(f.sourceRoot, 'a.txt'), lines.replace('one', 'first'));
+    await f.git('commit', '-qam', 'other work');
+    const head = await f.git('rev-parse', 'HEAD'), patch = f.patch('second', 'a.txt', lines, lines.replace('seven', 'ours'));
+    const git = async (args: string[]) => (await exec('/usr/bin/git', ['-C', f.sourceRoot, ...args])).stdout;
+    for (const code of ['PATCH_UNSAFE', 'PATCH_CORRUPT', 'PATCH_LIMIT', 'PATCH_UNAVAILABLE'] as const) {
+      const failure = async () => { throw new WorkspacePatchError(code); };
+      const expected = code === 'PATCH_UNSAFE' || code === 'PATCH_CORRUPT' ? code : 'PATCH_BASE_ADVANCED';
+      await expect(assertIntegrationBase(git, patch, head, new SnapshotBudget(limits, Date.now() + 10000), null, failure)).rejects.toMatchObject({ code: expected });
+    }
+  });
+  it.each(['same', 'adjacent', 'binary', 'intermediate binary', 'restored', 'patch attributes', 'merge', 'filter', 'diff', 'text=auto', 'partial duplicate', 'mode', 'symlink', 'submodule', 'rename', 'directory', 'delete'])('refuses %s without publication', async kind => {
+    const f = await fixture(true, 'sha1', false, lines);
+    if (['merge', 'filter', 'diff', 'text=auto'].includes(kind)) {
+      await writeFile(join(f.sourceRoot, '.gitattributes'), 'a.txt ' + (kind === 'text=auto' ? kind : kind + '=custom') + '\n');
+      await f.git('add', '.gitattributes');
+    }
+    const path = join(f.sourceRoot, 'a.txt');
+    if (kind === 'intermediate binary') { await writeFile(path, lines + '\0'); await f.git('commit', '-qam', 'binary'); }
+    if (kind === 'rename') await f.git('mv', 'a.txt', 'new.txt');
+    else if (kind === 'submodule') await f.git('update-index', '--cacheinfo', '160000', f.base, 'a.txt');
+    else if (kind === 'delete') await f.git('rm', '-q', 'a.txt');
+    else {
+      if (kind === 'symlink') { await rm(path); await symlink('b.txt', path); }
+      else if (kind === 'directory') { await rm(path); await mkdir(path); await writeFile(join(path, 'child'), 'file'); }
+      else { await writeFile(path, kind === 'binary' ? lines + '\0' : lines.replace('one', 'first')); if (kind === 'mode') await chmod(path, 0o755); }
+      await f.git('add', 'a.txt');
+    }
+    await f.git('commit', '-qm', 'other work');
+    if (kind === 'restored') { await writeFile(path, lines); await f.git('commit', '-qam', 'restore'); }
+    await f.advance(await f.git('rev-parse', 'HEAD'));
+    const after = kind === 'same' || kind === 'restored' ? lines.replace('one', 'ours') : kind === 'adjacent' ? lines.replace('two', 'ours') :
+      (kind === 'partial duplicate' ? lines.replace('one', 'first') : lines).replace('seven', 'ours');
+    const marker = join(f.workspaceRoot, 'driver-ran'), refs = await f.git('show-ref');
+    if (kind === 'merge' || kind === 'filter')
+      for (const key of ['merge.custom.driver', 'filter.custom.clean', 'filter.custom.smudge']) await f.git('config', key, 'touch "' + marker + '"');
+    const patch = f.patch('second', 'a.txt', lines, after);
+    if (kind === 'patch attributes') patch.changes.unshift(f.patch('second', '.gitattributes', null, 'a.txt diff=custom\n').changes[0]!);
+    await expect(f.prepare(patch)).rejects.toMatchObject({ code: 'PATCH_BASE_ADVANCED' });
+    expect(await f.git('show-ref')).toBe(refs);
+    await expect(lstat(marker)).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+});
+
+describe.skipIf(process.platform !== 'linux')('verification on a same-file queue candidate', () => {
+  // The admission fixture runs a real Git uniqueness check at the pinned revision. No worker or service is started.
+  it.each(['second', 'unique', 'conflict', 'output', 'bytes', 'check-attr', 'merge-file', 'scope'])('checks the private merge before publication (%s)', async item => {
+    const base = Array.from({ length: 1500 }, (_, i) => 'item ' + (i + 1) + '\n').join('');
+    const f = await fixture(true, 'sha1', false, base);
+    await f.advance((await f.deliver(f.patch('first', 'a.txt', base, base.replace('item 860\n', 'item 860\nunique\n')))).plan.commit);
+    const before = await f.state(), objects = await f.git('count-objects', '-v');
+    const patch = f.patch('second', 'a.txt', base, item === 'conflict' ? base.replace('item 860\n', 'ours\n') : base.replace('item 1440\n', 'item 1440\n' + item + '\n'));
+    const gitExecutable = join(f.sourceRoot, '..', 'limited-git');
+    if (item === 'check-attr' || item === 'merge-file') await writeFile(gitExecutable, `#!/bin/sh
+for arg do if [ "$arg" = "${item}" ]; then exit 129; fi; done
+exec /usr/bin/git "$@"
+`, { mode: 0o700 });
+    const candidate = new GitIntegrationTarget({ ...f.options, ...(item === 'output' ? { outputBytes: 4096 } : {}),
+      ...(item === 'check-attr' || item === 'merge-file' ? { gitExecutable } : {}) },
+      item === 'bytes' ? { ...limits, maxBytes: 20000 } : limits, undefined, undefined, 'queue');
+    const directory = join(f.workspaceRoot, 'integrations'), folders = await readdir(directory);
+    const { identity } = patch, principal = { ...actor, assurance: 'os-user' as const, scopeIds: ['s'] };
+    const registry = fixtureDockerRegistry(['author', 'verify']), evaluator = { id: 'process-exit', version: 1 }, parameters = { acceptedExitCodes: [0] };
+    const graph = taskGraphSchema.parse({ schemaVersion: 4, revision: 1, tasks: [{ id: 't', kind: 'author', dependencies: [], acceptanceCriteria: ['exit'] }],
+      criterionDefinitions: [{ id: 'exit', version: 1, description: 'Zero exit', evaluator, parameters }] });
+    const execution = (value: typeof graph) => resolveExecutionRegistry(value, registry, { profile() {}, criterion() {} });
+    const original = { revision: 1, graph, execution: execution(graph), bindings: [{ identity }], progress: [{ taskId: 't', phase: 'accepted' }] } as unknown as RunSnapshot;
+    const bytes = new Map<string, Uint8Array>();
+    const artifacts = { async put(scopeId: string, data: Uint8Array) { const digest = patchDigest(data); bytes.set(digest, data); return { schemaVersion: 1 as const, scopeId, digest, byteLength: data.length }; },
+      async read(_scope: string, receipt: { digest: string }) { return bytes.get(receipt.digest)!; } };
+    const receipt = await artifacts.put('s', Buffer.from(JSON.stringify(patch))), authorization = { async authorizeIdentity() {} };
+    let stored: IntegrationRecord | null = null, checked: RunSnapshot | null = null, custody: RunWorkspaceCustody | null = null;
+    const store = { async loadBoundDispatch() { return { request: { identity }, terminal: {}, patch: receipt }; }, async loadBoundTask() { return item === 'scope' ? { ...graph.tasks[0], workInput: { scope: { paths: ['b.txt'] } } } : graph.tasks[0]; },
+      async loadRun(_scope: string, id: string) { return id === identity.runId ? original : checked; }, async loadRunWorkspaceCustody() { return custody; },
+      async loadIntegration() { return stored; }, async claimIntegration(intent: IntegrationRecord['intent']) {
+        db.prepare('INSERT INTO workspace_integrations VALUES(?,?,?,NULL)').run('s', intent.command.commandId, JSON.stringify(intent));
+        return { acquired: true, record: { intent, manifest: null } }; },
+      async finishIntegration(intent: IntegrationRecord['intent'], manifest: typeof receipt) { db.prepare('UPDATE workspace_integrations SET manifest=? WHERE command_id=?').run(JSON.stringify(manifest), intent.command.commandId);
+        stored = { intent, manifest }; } };
+    const patches = new WorkspacePatchApplication(store as never, artifacts, { async verify() { return principal; } }, authorization, limits.maxBytes, item === 'scope' ? 'enforce' : 'warn');
+    const path = join(f.workspaceRoot, '..', 'ledger.db'), options = { busyTimeoutMs: 1000, journalMode: 'wal', durability: 'full' } as const;
+    await writeFile(path, '', { mode: 0o600 });
+    const db = openSqliteLedger(path, options, 'allow');
+    const anchor = openServiceLedgerAnchor(path, options);
+    const classified = vi.spyOn(patches, 'scope'), claim = vi.spyOn(store, 'claimIntegration');
+    try {
+      const queue = new SqliteTargetQueue(db), bounds = { capacity: 4, perTarget: 4, activeTargets: 1, batchSize: 1, batchWindowMs: 1, leaseMs: 10000, verificationTimeoutMs: 10000, revalidations: 2 };
+      const app = new TargetQueueApplication(queue, { async authorize() {}, async validate() {} }, bounds, () => {});
+      const gitTarget = new GitQueueTarget(f.options, 'installation', 'registered', [f.targetRef], []);
+      const target = await gitTarget.resolveTarget({ kind: 'git-ref', id: f.targetRef });
+      const ticket = await app.submit({ schemaVersion: 1, commandId: 'q', identity, target, actor, payloadDigest: 'b'.repeat(64), policyRevision: 'p',
+        outputDigest: receipt.digest, acceptedRevision: 1, submittedAt: 1, deadline: 1000 }, principal);
+      const context = { bounds, registry, bar: { required: true, kind: 'verify', criteria: [{ evaluator, parameters }] },
+        maxBytes: limits.maxBytes, principal, artifacts, authorization, queue, async validate() {} };
+      const preparation = createWorkspaceQueuePreparation(context, store, patches, {
+        async target() { return candidate; }, delivery: f.delivery,
+        async provider(record) {
+          const source = await gitQueueCandidateSource(record, store as never, artifacts, f.options, limits);
+          const provider = new GitRunWorkspaceProvider(new GitWorkspaceBroker(f.options, source));
+          return { capture: candidate => provider.captureSource(candidate.candidateVersion) };
+        },
+        async withAdmission(verificationFor, work) {
+          expect(verificationFor).toBe(queueCommandIds(ticket).delivery);
+          return work({ async create(command: RunAdmission, _credential: unknown, pin: (replay: boolean) => Promise<RunWorkspaceCustody>) {
+            custody = await pin(false);
+            const source = await gitQueueCandidateSource(queue.load('s', 'q')!, store as never, artifacts, f.options, limits);
+            const count = await exec('/usr/bin/git', ['-C', source.repositoryRoot, 'grep', '-c', '^unique$', custody.baseRevision, '--', 'a.txt']);
+            checked = { revision: 1, bindings: [{ identity: { ...identity, runId: command.runId } }], graph: command.graph, execution: execution(command.graph), progress: [{ taskId: 't', phase: count.stdout.endsWith(':2\n') ? 'failed' : 'accepted' }] } as unknown as RunSnapshot;
+          } } as never);
+        },
+      });
+      await new TargetQueueDriver(app, bounds, preparation, 'test', () => 5).advance([ticket]);
+      const result = queue.load('s', 'q')!;
+      expect(await f.git('count-objects', '-v')).toEqual(objects);
+      if (!['second', 'unique'].includes(item)) {
+        expect.soft(result).toMatchObject(item === 'scope' ? { outcome: 'stale-refused', reason: 'PATCH_SCOPE_VIOLATION' }
+          : { outcome: 'conflict-needs-reattempt', reason: 'PATCH_BASE_ADVANCED' });
+        expect.soft(claim).not.toHaveBeenCalled();
+        expect.soft(db.prepare('SELECT count(*) AS n FROM workspace_integrations WHERE manifest IS NULL').get()?.n).toBe(0);
+        expect.soft(anchor.activity()?.open(5)).toBe(false);
+        expect.soft(await readdir(directory)).toEqual(folders);
+        expect(await f.state()).toEqual(before);
+        return;
+      }
+      const merged = classified.mock.calls.findIndex(([, value]) => value.changes[0]?.before?.text.includes('unique\n') && value.changes[0]?.after?.text.includes(item + '\n'));
+      expect(classified.mock.invocationCallOrder[merged]).toBeLessThan(claim.mock.invocationCallOrder[0]!);
+      expect(result).toMatchObject({ verification: { candidateVersion: result.candidate?.candidateVersion } });
+      const facts = await workspaceQueueChange(result, store as never, { artifacts, maxBytes: limits.maxBytes, scopeMode: 'warn', effective: f.target.effective.bind(f.target) });
+      expect(facts).toMatchObject({ merged: true, changedBytes: 7, change: { merged: true, paths: ['a.txt'], added: 1, removed: 0 } });
+      expect(await f.state()).toMatchObject({ head: before.head, refs: before.refs, index: before.index });
+      if (item === 'unique') {
+        expect(result).toMatchObject({ state: 'settled', outcome: 'verification-failed', verification: { phase: 'failed' } });
+        expect(() => prepareTargetBatch([result], 'publish', bounds, 6, 100)).toThrow();
+        return;
+      }
+      expect(result.state).toBe('awaiting-confirmation');
+      const clock = { sample: () => ({ wallMs: 1000, monotonicMs: 1 }) }, sessions = await LocalOsSessionAuthority.create(['s'], 10000, clock);
+      const { issuer, subject } = (await sessions.verifySession(undefined)).principal;
+      let delivery: IntegrationDeliveryRecord | null = null, adoption: IntegrationAdoptionRecord | null = null;
+      const journal = { ...store, async loadDelivery() { return delivery; }, async findDelivery() { return delivery; },
+        async claimDelivery(intent: IntegrationDeliveryRecord['intent']) { return delivery = { intent, delivered: false }; },
+        async finishDelivery(intent: IntegrationDeliveryRecord['intent']) { return delivery = { intent, delivered: true }; },
+        async assertAdoptionFence() {}, async loadAdoption() { return adoption; },
+        async claimAdoption(intent: IntegrationAdoptionRecord['intent'], observed: { repository: string }) { return adoption = { intent, sequence: 1, repository: observed.repository, settled: false }; },
+        async finishAdoption(intent: IntegrationAdoptionRecord['intent']) { return adoption = { ...adoption!, intent, settled: true }; } };
+      const effects = createWorkspaceQueueEffects({ ...context, allowedTargets: [f.targetRef], document: { schemaVersion: 1, revision: 'p', restrictions: [],
+        grants: [{ id: 'run', effect: 'allow', actions: ['inspect'], scopes: ['s'], principals: [{ issuer, subject }], resource: { kind: 'run', ids: 'all' } }] } }, {
+        store: journal as never, patches, inspection: new WorkspaceIntegrationInspection(store, artifacts, { async verify() { return principal; } }, authorization, limits.maxBytes),
+        candidate: f.target, source: new GitRunWorkspaceProvider(new GitWorkspaceBroker(f.options)), clock, known: EMPTY_KNOWN_SECRETS,
+        async consent() {}, async sessions() { return sessions; }, async assertAdoptionTarget() {}, evidence: preparation.evidence,
+        delivery: fence => new GitIntegrationDelivery(f.options, fence), adoption: fence => new GitIntegrationAdoption(f.options, fence),
+        fence: async (binding, owner, epoch) => JSON.stringify(await gitTarget.fence(targetQueueKey(binding), owner, epoch)) });
+      const batch = prepareTargetBatch([result], 'publish', bounds, 6, 100);
+      const executed = await new TargetBatchExecutor(app, queue, effects, { async assert() {} }, () => 6).execute(batch, { ...batch, operation: 'adopt' });
+      expect(executed, JSON.stringify(executed)).toMatchObject({ settledPrefix: 1 });
+      expect(queue.load('s', 'q')!.outcome).toBe('re-prepared+adopted');
+      expect(await f.git('rev-parse', f.targetRef)).toBe(result.verification!.candidateVersion);
+      expect(await f.git('show', f.targetRef + ':a.txt')).toContain('item 860\nunique\nitem 861');
+      expect(await f.git('show', f.targetRef + ':a.txt')).toContain('item 1440\nsecond\nitem 1441');
+    } finally { anchor.close(); db.close(); }
+  });
+});
 
 describe.skipIf(process.platform !== 'linux').each([false, true])('parallel delivery (ref-only = %s)', refOnly => {
   it.each(['sha1', 'sha256'])('adopts disjoint original-base patches on the advanced tip and pins verify to the actual %s candidate', async format => {

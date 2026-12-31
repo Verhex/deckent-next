@@ -14,10 +14,17 @@ describe.skipIf(process.platform !== 'linux' || !process.env['DECKENT_TEST_DOCKE
     await until(f.files, rows => rows.includes('package.json'), 'the asked part arrives', f.notes); await sleep(BEAT * 5);
     expect(await f.files()).not.toContain('package-lock.json'); expect((await f.tickets()).filter(row => row.identity.taskId === 'u').map(row => row.state)).toEqual(['cancelled']);
   });
-  it('behind an unanswered card the terminal names the part that needs the answer; after it the permit goes on', async () => {
-    const f = await job(['package.json', 'later.txt']); await f.start(); await f.ready('t'); const tty = await f.terminal(BEAT); await tty.type('/do ship it\r'); await tty.shows('Part u: First your answer is needed for part t', 90_000); await tty.shows('deliver --scope s --run r1 --task t');
-    expect(tty.output()).not.toContain('Being delivered under your permit: Part u'); expect(await f.head()).toBe(f.base); await f.ready('t');
-    const cli = f.command('task', 'deliver', '--scope', 's', '--run', 'r1', '--task', 't'); // the printed line
+  it('an independent part passes an unanswered card and only the fresh card delivers the waiting part', async () => {
+    const f = await job(['package.json', 'later.txt']); await f.start();
+    const original = await f.standing('t'); await f.standing('u');
+    expect(await f.head()).toBe(f.base);
+    const tty = await f.terminal(BEAT); await tty.shows('Part t (job r1) waits for your answer');
+    expect(tty.output()).not.toContain('deliver --scope s --run r1 --task t');
+    await f.arrive('later.txt'); expect(await f.files()).not.toContain('package.json');
+    expect(await f.audit('work-permit-decision')).toMatchObject([{ taskId: 'u' }]);
+    const fresh = await f.standing('t');
+    expect(fresh.commandId).toBe(original.commandId); expect(fresh.basis?.effective).not.toBe(original.basis?.effective);
+    const cli = f.command('task', 'deliver', '--scope', 's', '--run', 'r1', '--task', 't');
     await cli.shows('Write refs/heads/dogfood/adopted?'); await cli.type('y'); await cli.shows('Move refs/heads/dogfood/adopted'); await cli.type('y');
     await until(f.files, rows => rows.includes('package.json') && rows.includes('later.txt'), 'both parts arrive', f.notes); expect(await f.audit('work-permit-decision')).toMatchObject([{ taskId: 'u' }]);
   });

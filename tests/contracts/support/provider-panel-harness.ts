@@ -5,7 +5,7 @@ import { afterEach, expect } from 'vitest';
 import { t } from '#platform/index.js';
 import { resolveWorklinePalette, WorklinePaletteProvider } from '#surfaces/core/terminal-kit-ink/index.js';
 import { resolveRenderGlyphs, RenderGlyphsContext } from '#surfaces/core/terminal-render-ink/index.js';
-import { CardCopyContext, DECISION_ARM_DEFAULT, DECISION_DRAWN_MS, DECISION_REPEAT_MS, DecisionArmLabelsContext, PointerContext, WindowStackProvider, type PointerEvent } from '#surfaces/core/terminal-window/index.js';
+import { CardLetterDelay, CardCopyContext, DECISION_ARM_DEFAULT, DECISION_DRAWN_MS, DECISION_REPEAT_MS, DecisionArmLabelsContext, PointerContext, WindowStackProvider, type PointerEvent } from '#surfaces/core/terminal-window/index.js';
 import { streamCardCopy } from '#surfaces/core/terminal-host/index.js';
 import { cardCopyLabels, decisionArmLabels } from '#surfaces/core/cli-human/index.js';
 import { type ConfigPanelOutcome, type ModelPanelChoice, type ModelPanelPort, type ModelPanelView, type PanelNotice, type ProviderConnectRequest, type ProviderPanelPort, type ProviderPanelView } from '#surfaces/core/terminal-panels/index.js';
@@ -60,7 +60,7 @@ export function splitKeys(keys: string): string[] {
 }
 /** `copy`: the cards take Ctrl+Y through the host's clipboard writer on this screen (as the Workline, a CLI card and onboarding provide it)
  * and a full window's left-button pointer (`pointer` sends one event). */
-export function mount(node: ReactElement, columns = 100, rows = 40, ascii = false, copy = false) {
+export function mount(node: ReactElement, columns = 100, rows = 40, ascii = false, copy = false, letterMs = 10) {
   const stdout = new Screen(columns, rows);
   const stdin = Object.assign(new PassThrough(), { isTTY: true, setRawMode() { return stdin; }, ref() { return stdin; }, unref() { return stdin; } });
   const listeners = new Set<(event: PointerEvent) => void>();
@@ -68,7 +68,7 @@ export function mount(node: ReactElement, columns = 100, rows = 40, ascii = fals
   const stack = createElement(DecisionArmLabelsContext.Provider, { value: decisionArmLabels('en') }, createElement(PointerContext.Provider, { value: copy ? pointerSource : null }, createElement(WindowStackProvider, null, node)));
   const tree = createElement(WorklinePaletteProvider, { palette: resolveWorklinePalette('none'),
     children: createElement(RenderGlyphsContext.Provider, { value: resolveRenderGlyphs(ascii) }, copy ? createElement(CardCopyContext.Provider, { value: streamCardCopy(stdout, cardCopyLabels('en'), {}) }, stack) : stack) });
-  mounted.push(render(tree, { stdout: stdout as unknown as NodeJS.WriteStream, stdin: stdin as unknown as NodeJS.ReadStream, debug: true, exitOnCtrlC: false, patchConsole: false }));
+  mounted.push(render(createElement(CardLetterDelay.Provider, { value: letterMs }, tree), { stdout: stdout as unknown as NodeJS.WriteStream, stdin: stdin as unknown as NodeJS.ReadStream, debug: true, exitOnCtrlC: false, patchConsole: false }));
   return { frame: () => stdout.frame, all: () => stdout.all,
     pointer: async (kind: PointerEvent['kind'], column: number, row: number) => { for (const listener of listeners) listener({ kind, column, row }); await settle(30); }, press: async (keys: string, ms?: number) => { for (const key of splitKeys(keys)) {
       // A deliberate Enter follows the rendered selection. Raw input tests keep their original timing.

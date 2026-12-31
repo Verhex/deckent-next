@@ -1,4 +1,4 @@
-import { addressRefusal, addressTyped, agentToolResult, atLeast, DECKENT_OPERATION_LIMITS as BOUNDS, DECKENT_STEP_LIMIT, DECKENT_TOOL_NAME, DeckentOperationAccess, deckentResultText, deckentRow, deckentTurnToolSpec, isDeckentOperation, isDeckentStep, namesStep, needsOutcomeDecision, planDeckentStep, resolveModelStep, type DeckentStepId, planDeckentCall, waitingApproval,
+import { deliveryOrderHint, terminalDeliveryOrder, addressRefusal, addressTyped, agentToolResult, atLeast, DECKENT_OPERATION_LIMITS as BOUNDS, DECKENT_STEP_LIMIT, DECKENT_TOOL_NAME, DeckentOperationAccess, deckentResultText, deckentRow, deckentTurnToolSpec, isDeckentOperation, isDeckentStep, namesStep, needsOutcomeDecision, planDeckentStep, resolveModelStep, type DeckentStepId, planDeckentCall, waitingApproval,
   type DeckentOperationId, type DeckentOperationInput, type DeckentOperationResult, type DeckentJobRow, type RunView } from '#engine/index.js';
 import { localIntegrityKeyAbsent, openReadOnlyApprovalStore, PROVIDER_CONNECT_LISTED, withMcpPrincipal } from '#adapters/index.js';
 import { PERSON_STEP_MODELS, type PersonStep } from '#domain/index.js';
@@ -34,8 +34,8 @@ class Unseen extends Error {}
  * BOTH the AI actor and the person hold its registered grants on a policy snapshot read at that moment; no explicit `agent-tool` rule closes the
  * tool. Reads run as the AI actor and their rows are cut to what the person may inspect as well. What a first-run AI actor cannot read itself (the job
  * list, delivery and worker state) is read as the person in `person-reads.ts`, which hands on `job` fields only; this person's models and the doctor are
- * measured as the person and cut row by row to the AI actor's rights. What is left out is counted, never named. Nothing here writes: a step (`steps`) is
- * checked and handed to the person's terminal, which opens the window or card that already decides it, as the person.
+ * measured as the person and cut row by row to the AI actor's rights. What is left out is counted, never named. A tool call only requests a step.
+ * A completed turn can consume the original terminal's one-shot order for the captured patches. No model argument supplies an answer.
  */
 export const bindChatOperations = (checkInstallation?: InstallationCheck): CreateChatOperations => input => {
   const { projectRoot, options, peer, scopeId, person, reference, language, steps } = input, requested = new Set<DeckentStepId>();
@@ -46,7 +46,70 @@ export const bindChatOperations = (checkInstallation?: InstallationCheck): Creat
 
   const supported = (id: DeckentStepId) => id === 'approvals.open' ? steps?.cardWindows?.approvals === true
     : id === 'deliveries.open' ? steps?.cardWindows?.deliveries === true : true;
-  let cardFailure: string | undefined;
+  let cardFailure: string | undefined, ordered = false;
+  const order = steps && terminalDeliveryOrder(steps.words, steps.cardWindows?.typedDelivery);
+  async function readDeliveryOrder(signal: AbortSignal) {
+    if (!order || !steps?.deliver) return t('terminal.deliveryOrder.stopped', {}, language);
+    const context = await load(), access = accessOf(context);
+    if (!(await access.offeredSteps(reference)).includes('deliveries.open')) return t('terminal.deliveryOrder.stopped', {}, language);
+    const visible = await access.visibleRun(), jobs = personJobReads({ projectRoot, scopeId, options, access, visible,
+      maxEntries: context.config.inspection.workers.maxEntries, pages: BOUNDS.pages, signal, say: value => value });
+    const { matches: ids, partial } = order.run ? await jobsNamed(jobs, order.run) : await jobs.runIds('unfinished').then(({ ids, partial }) => ({ matches: ids, partial }));
+    if (partial || ids.length > BOUNDS.deliveryRuns || order.run && ids.length !== 1) return t('terminal.deliveryOrder.narrow', {}, language);
+    return { states: await jobs.deliveries(ids), ids, jobs, context, deliver: steps.deliver };
+  }
+  async function finishDelivery(signal: AbortSignal) {
+    const read = await readDeliveryOrder(signal).catch(() => t('terminal.deliveryOrder.unsent', {}, language));
+    if (typeof read === 'string') return read;
+    const { states, ids, jobs, context, deliver } = read;
+    const waiting = (id: string) => {
+      const delivery = states.get(id)?.delivery;
+      if (!delivery || delivery.incomplete) return 'unreadable';
+      if (delivery.setAside) return 'refused';
+      return delivery.open.length || delivery.unknownCheck ? 'queue' : null;
+    };
+    let waitingRun: string | undefined;
+    const selected = ids.filter(id => waiting(id) === 'queue'), results = selected.length ? await deliver(selected, signal, id => { waitingRun = id; }) : [];
+    const outcomes = ids.map(id => {
+      const state = waiting(id), delivery = states.get(id)?.delivery;
+      if (state !== 'queue') return [state];
+      const parts = results[selected.indexOf(id)] ?? [];
+      const multiple = delivery?.multiple || parts.length > 1;
+      const reported = parts.map(part => part === 'delivered' && multiple ? 'parts' as const : part);
+      if (parts.length < (delivery?.open.length ?? 0)) reported.push('waiting');
+      return reported;
+    });
+    const lines = [...new Set(outcomes.flat())].map(result => {
+      const jobs = ids.filter((_, i) => outcomes[i]?.some(state => state === result)).map(id => shortId(id)).join(', ');
+      switch (result) {
+        case 'unreadable': return t('terminal.deliveryOrder.unreadable', { jobs }, language);
+        case 'unconfigured': return t('terminal.deliveryOrder.unconfigured', { jobs }, language);
+        case 'queued': return t('terminal.deliveryOrder.summary', { count: outcomes.filter(row => row.includes('queued')).length }, language);
+        case 'checking': return t('terminal.deliveryOrder.checking', { jobs }, language);
+        case 'pending': return t('terminal.deliveryOrder.pending', { jobs }, language);
+        case 'ready': return t('terminal.deliveryOrder.ready', { jobs }, language);
+        case 'work-class': return t('terminal.deliveryOrder.workClass', { jobs }, language);
+        case 'parts': return t('terminal.deliveryOrder.parts', { jobs }, language);
+        case 'delivered': return t('terminal.deliveryOrder.delivered', { jobs }, language);
+        case 'waiting': return t('terminal.deliveryOrder.waiting', { jobs }, language);
+        case 'blocked': return t('terminal.deliveryOrder.blocked', { jobs }, language);
+        case 'declined': return t('terminal.deliveryOrder.declined', { jobs }, language);
+        case 'refused': return t('terminal.deliveryOrder.refused', { jobs }, language);
+        case 'sensitive': return t('terminal.deliveryOrder.sensitive', { jobs }, language);
+        case 'unknown': return t('terminal.deliveryOrder.unknown', { jobs }, language);
+      }
+    });
+    const count = outcomes.filter(row => row.some(state => state === 'checking' || state === 'pending' || state === 'ready')).length;
+    if (waitingRun) {
+      const read = states.get(waitingRun) ?? (await jobs.deliveries([waitingRun]).catch(() => null))?.get(waitingRun);
+      if (read?.waitingTitle) {
+        const title = redactForRecord(terminalSafeText(read.waitingTitle), getConfigKnownSecrets(context.config)).replace(/\s+/gu, ' ').trim().slice(0, 200);
+        lines.push(t('terminal.deliveryOrder.cardWaiting', { title, job: shortId(waitingRun) }, language));
+      }
+    }
+    if (count) lines.unshift(t('terminal.deliveryOrder.active', { count }, language));
+    return lines.filter(Boolean).join(' ') || t('terminal.deliveryOrder.none', {}, language);
+  }
   let pending: { callId: string; operation: Card['operation']; ref: string | undefined; targets: readonly Target[] } | undefined;
 
   async function handlers(context: Context, access: DeckentOperationAccess, offered: readonly DeckentOperationId[], signal: AbortSignal, targets?: Target[]): Promise<Handlers> {
@@ -191,10 +254,17 @@ export const bindChatOperations = (checkInstallation?: InstallationCheck): Creat
     if (call.kind === 'refused') throw new Unseen(call.text);
     if (!steps) throw new Unseen('error=no-window-here; only the interactive deckent terminal can open this for the person; nothing was opened or changed');
     if (!steps.words) throw new Unseen('error=not-asked; the person wrote nothing in this turn, so nothing may be opened; nothing changed');
-    if (pending) throw new Unseen('error=already-requested');
+    if (pending || ordered) throw new Unseen('error=already-requested');
     if (requested.has(id)) throw new Unseen('error=already-requested in this turn; do not ask again, the person decides in the window');
     if (requested.size >= DECKENT_STEP_LIMIT) throw new Unseen(`error=too-many-steps; at most ${DECKENT_STEP_LIMIT} in one turn`);
     if (call.operation === 'approvals.open' || call.operation === 'deliveries.open') {
+      if (call.operation === 'deliveries.open' && order) {
+        if (!steps.deliver || requested.size || call.input.run !== undefined && call.input.run !== order.run)
+          throw new Unseen('error=delivery-not-authorized; no matching direct terminal order');
+        signal.throwIfAborted();
+        ordered = true; requested.add(id);
+        return JSON.stringify({ operation: id, state: 'requested', note: 'End now. The terminal will check and report the result. Do not claim success.' });
+      }
       const supplied = (call.operation === 'approvals.open' ? call.input.approval : call.input.run)?.trim().replace(/^#/u, '');
       // The model's own reference cannot narrow the person's choice.
       const parts = steps.words.split(/\s+/u).map(part => part.replace(/^#/u, '').replace(/[.!]$/u, ''));
@@ -218,6 +288,9 @@ export const bindChatOperations = (checkInstallation?: InstallationCheck): Creat
       const found = resolveModelStep(call.input, models.filter(model => access.visibleModel(model.reference)).map(model => ({ reference: model.reference, nativeId: model.nativeId, ready: model.availability.invocable, problem: model.availability.reason?.code ?? null })), steps.words, (await asPerson(() => configuredTerminalModel(projectRoot, options)))?.reference ?? null);
       if ('refused' in found) throw new Unseen(found.refused);
       named = found.named; request = { operation: call.operation, candidates: found.candidates.slice(0, PERSON_STEP_MODELS).map(model => model.reference) };
+    } else if (call.operation === 'provider.connect' && call.input.connection === 'new-model') {
+      if (!named || call.input.address !== undefined) throw new Unseen('error=not-asked; no address or sign-in for a model suggestion');
+      request = { operation: call.operation, connection: call.input.connection };
     } else if (call.operation === 'provider.connect') {
       const { connection, address } = call.input, kind = PROVIDER_CONNECT_LISTED.find(item => item.id === connection);
       if (!kind) throw new Unseen(`error=unknown-connection; ids: ${PROVIDER_CONNECT_LISTED.map(item => item.id).join(', ')}`);
@@ -241,7 +314,21 @@ export const bindChatOperations = (checkInstallation?: InstallationCheck): Creat
 
   return {
     async openCard(signal, complete) {
-      if (cardFailure || !pending || !steps) return cardFailure;
+      if (ordered) {
+        ordered = false;
+        if (!complete || cardFailure || signal.aborted) return t('terminal.deliveryOrder.stopped', {}, language);
+        return finishDelivery(signal).catch(() => t('terminal.deliveryOrder.unknown', { jobs: t('terminal.deliveryOrder.group', {}, language) }, language));
+      }
+      let hint: string | undefined;
+      if (steps?.cardWindows?.deliveries) {
+        if (order) hint = !steps.deliver ? t('terminal.deliveryOrder.witness', {}, language)
+          : !complete ? t('terminal.deliveryOrder.stopped', {}, language) : t('terminal.deliveryOrder.notRequested', {}, language);
+        else {
+          const reason = deliveryOrderHint(steps.words);
+          if (reason) hint = reason === 'keyboard' ? t('terminal.deliveryOrder.keyboard', {}, language) : t('terminal.deliveryOrder.phrase', {}, language);
+        }
+      }
+      if (cardFailure || !pending || !steps) return hint ?? cardFailure;
       if (!complete) return t('terminal.step.cardIncomplete', {}, language);
       const { operation, callId, ref, targets } = pending; pending = undefined;
       try {
@@ -253,7 +340,7 @@ export const bindChatOperations = (checkInstallation?: InstallationCheck): Creat
         const missing = new Set(current.unavailable);
         for (const old of targets) if (!current.targets.some(row => row.id === old.id)) missing.add(old.id);
         if (!signal.aborted) steps.request(callId, true, { operation, scopeId, targets: current.targets, ...(missing.size ? { unavailable: missing.size } : {}) });
-        return added ? t('terminal.step.cardChanged', {}, language) : undefined;
+        return added ? t('terminal.step.cardChanged', {}, language) : hint;
       } catch { return t('terminal.step.cardUnverified', {}, language); }
     },
     async offered() {
@@ -262,7 +349,7 @@ export const bindChatOperations = (checkInstallation?: InstallationCheck): Creat
     },
     async authorize(args) {
       // Identical reads are deduplicated after authorization and never reach execute a second time.
-      if (pending && isDeckentStep(args?.['operation']) && args?.['mode'] !== 'describe') cardFailure = t('terminal.step.cardMultiple', {}, language);
+      if ((pending || ordered) && isDeckentStep(args?.['operation']) && args?.['mode'] !== 'describe') cardFailure = t('terminal.step.cardMultiple', {}, language);
       try {
         const context = await load(), access = accessOf(context), ids = await allowed(access), asked = args?.['operation'];
         if (steps && isDeckentStep(asked)) return { decision: supported(asked) && (await access.offeredSteps(reference)).includes(asked) ? 'allow' : 'deny', revision: context.document.revision };

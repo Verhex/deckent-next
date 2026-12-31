@@ -199,6 +199,7 @@
   "cli.task.restored": "Brought back: task {task} of run {run} is offered in /deliver again.",
   "cli.task.integration.written": "Written into your files. No commit was made; index and branches are unchanged.",
   "cli.task.deliver.keys": "y confirm · n decline · Esc close without an answer",
+  "cli.task.deliver.showDiff": "d diff",
   "cli.task.deliver.keysDiff": "y confirm · n decline · d diff · Esc close without an answer",
   "cli.task.deliver.diffBack": "↑↓ scroll · Esc back to delivery",
   "cli.task.deliver.binary": "Binary content is not shown.",

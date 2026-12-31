@@ -1,7 +1,6 @@
 import { resourcePathsIntersect } from '#domain/index.js';
 import { WorkspacePatchError, historyPathSchema } from '#engine/core/workspace-patch-contract/index.js';
-/** Directory/file replacement and either end of a rename conflict with a patch path. Textual mergeability is irrelevant. The path
- * family's one rule (R4): scheduling orders scope-conflicting tasks by the same intersection the delivery revalidation refuses. */
+/** Scheduling and delivery share the same path intersection. Only queue preparation can resolve an exact file overlap. */
 export function patchPathsIntersect(a: string, b: string): boolean { return resourcePathsIntersect(a, b); }
 /** NUL is the protocol delimiter, never LF or whitespace. A truncated listing is not an empty change set. Paths are checked for shape only:
  * an intervening commit may change a path the patch could never write; it conflicts only through `assertDisjointHistory`. */

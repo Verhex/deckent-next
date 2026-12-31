@@ -4,7 +4,7 @@ import { createElement } from 'react';
 import { render, Text } from 'ink';
 import { cells } from '#surfaces/core/terminal-render/index.js';
 import { pendingBrainFixture } from '../support/brain-proposal.js';
-import { exitTypedText, mountWorkline, settle, until, WORKLINE_TEST_LABELS } from '../support/workline-harness.js';
+import { returnToCard, mountWorkline, settle, until, WORKLINE_TEST_LABELS } from '../support/workline-harness.js';
 import { SLASH_WINDOW_TEST_LABELS } from '../support/slash-window-labels.js';
 import { workSurfaceLabels } from '#surfaces/core/work-labels/index.js';
 import type { WorklineApproval, WorklineLedgerPorts } from '#surfaces/core/terminal-ledger/index.js';
@@ -16,7 +16,7 @@ const mounted: ReturnType<typeof mountWorkline>[] = [];
 afterEach(() => { for (const view of mounted.splice(0)) view.instance.unmount(); });
 const focus = { composer: 'INPUT-FOCUS Ctrl+O', window: 'WINDOW-FOCUS Ctrl+O', decide: 'DECIDE-HERE Ctrl+O' }, SWITCH = '\u000f';
 function mount(props: Parameters<typeof mountWorkline>[0] = {}, columns = 80, rows = 24, debug = true) {
-  const view = mountWorkline({ ...props, labels: { ...WORKLINE_TEST_LABELS, windows: SLASH_WINDOW_TEST_LABELS, focus, ...props.labels } }, columns, { rows, debug });
+  const view = mountWorkline({ ...props, labels: { ...WORKLINE_TEST_LABELS, windows: SLASH_WINDOW_TEST_LABELS, focus, ...props.labels } }, columns, { rows, debug, letterMs: props.decisionArmMs ?? 10 });
   mounted.push(view); return view;
 }
 /** A real PTY turns Ink's LF into CR LF (termios ONLCR); the in-memory TTY does not, so the replay applies it. */
@@ -107,13 +107,20 @@ describe('pinned Workline terminal', () => {
     expect(view.stdout.frame).toContain('WINDOW-FOCUS'); expect(view.stdout.frame).not.toContain('DECIDE-HERE');
     view.stdin.write('ynsa'); await settle(60); expect(decisions).toEqual([]); expect(created).toBe(0);
     view.stdin.write('\r'); await settle(60); expect(decisions).toEqual([]); expect(plans).toBe(1);
-    view.stdin.write(SWITCH); await settle(60); expect(view.stdout.frame).toContain('INPUT-FOCUS'); expect(view.stdout.frame).toContain('DECIDE-HERE Ctrl+O');
+    expect(view.stdout.frame).toContain('INPUT-FOCUS'); expect(view.stdout.frame).toContain('DECIDE-HERE Ctrl+O');
     view.stdin.write('n'); await settle(60); expect(decisions).toEqual([]); expect(created).toBe(0); expect(view.stdout.frame).toContain('n');
     // Ink treats a coalesced control+letter as one ambiguous input: neither a focus switch nor a decision.
     view.stdin.write(`${SWITCH}y`); await settle(60); expect(decisions).toEqual([]); expect(view.stdout.frame).toContain('INPUT-FOCUS');
     view.stdin.write(SWITCH); await settle(60); expect(view.stdout.frame).toContain('WINDOW-FOCUS');
     view.stdin.write('y'); await settle(60); expect(decisions).toEqual([]); // back on the card it re-arms: a key at once is no decision
-    await exitTypedText(view); expect(decisions).toEqual([]); expect(created).toBe(0); view.stdin.write('y');
+    view.stdin.write('e'); await settle(70);
+    await returnToCard(view, 'nyye'); await settle(DECISION_ARM_DEFAULT);
+    for (const word of ['yarın', 'nasıl']) {
+      for (const ch of word) { view.stdin.write(ch); await settle(80); }
+      await returnToCard(view, word); await settle(DECISION_ARM_DEFAULT);
+      expect(decisions).toEqual([]); expect(created).toBe(0);
+    }
+    view.stdin.write('y');
     await until(() => decisions.length === 1, 'approve the original visible card');
     expect(decisions).toEqual(['allow']); await until(() => plans === 2, 'only then replay admission'); expect(created).toBe(1);
   });

@@ -761,7 +761,7 @@ onto the ledger catalog; Codex/Cursor output-side model evidence (none documente
   approved immutable patch may be prepared again on a descendant tip when every touched before-mode/blob identity is unchanged; candidate
   manifest / delivery plan v2 record the original `baseCommit` and the `effectiveBaseCommit` (v1 evidence stays readable; earlier v1-only
   binaries cannot read v2), and adoption CAS and the delivery commit parent use the effective base. Prepared/verified candidates stay pinned
-  (another tip movement needs a fresh candidate, reverified). Overlap, rewritten history, a stale prepared candidate or a publication race is
+  (another tip movement needs a fresh candidate, reverified). Unresolved overlap, rewritten history, a stale prepared candidate or a publication race is
   the typed `PATCH_BASE_ADVANCED` (observation and delivery) instead of `PATCH_CONFLICT`, with no new delivery-reference effect; recovery =
   historically a new Run on the current base; the source-candidate queue below adds current-base private preparation. No new legacy transition/effect flow, policy bypass or approval relaxation; ledger unchanged. K4 = A: for a
   self/dogfood target `baseRef` is the adoption target branch and the target checkout HEAD is detached; the fenced adoption advances the
@@ -1176,6 +1176,26 @@ admission parks the ticket at once with its typed code (`QUEUE_VERIFICATION_NOT_
 A refused re-preparation settles with its outcome and its typed code on the ticket, view and audit (`QUEUE_PREPARATION_REFUSED` when
 untyped); the status window shows that code's text next to the outcome.
 
+**Same-file queue delivery.** On a registered Git ref, only the queue may defer an exact path intersection to private preparation.
+The original blob must match the retained before image. Intervening versions must remain regular UTF-8 text blobs of the same mode.
+A changed path restored to the original, a path prefix conflict, a rename endpoint or a change to an applicable attributes file
+in the patch still stops preparation. Accepted starts retain their exact ordered identity checks. Direct and working-tree delivery
+retain their existing rules.
+
+The Git adapter checks the original and effective trees and intervening attribute changes, then runs Git's built-in `merge-file --object-id` on
+current, original and accepted blobs. Before claiming the integration it tests the merge in a temporary private object directory
+and checks the effective scope. A conflict, unsupported attributes (including `text=auto` and `diff`), unavailable merge tools
+or an exceeded merge budget return `PATCH_BASE_ADVANCED` without allocating a candidate. Unsafe or corrupt input keeps its own
+refusal. The winner repeats the check in the private candidate. Only a clean result qualifies. The ordered signed lines of
+the two zero-context blob diffs must match, including duplicates, whitespace and missing final newlines. The adapter disables
+external diff and text conversion. Only preparation writes merge inputs and results. Reads recompute the merge from private objects.
+The v2 manifest still binds the original patch receipt, both bases and the resulting snapshot. The candidate commit records the
+three-way merge, both base IDs and the accepted patch digest. The queue, verification source and publication reconstruct the same
+tree. Cards and permit decisions use its effective change, including scope, size and always-ask paths. Without a configured
+`execution.adoption.verification` the merge needs a person even if the original criteria pass. The queue still requires accepted
+evidence on that exact candidate. No ledger or wire format changes. Older binaries can read the records but cannot recreate
+a pending merged candidate. Finish or cancel pending tickets before switching back.
+
 The private-candidate Run uses normal create/reserve/execute/evaluate authority. Its graph retains original evaluator definitions and
 pinned evaluator implementations and conjunctively adds the current adoption bar; a verification profile must be installed. A policy
 that requires Run-create approval refuses that admission (`RUN_APPROVAL_REQUIRED`); the ticket parks with that reason (QUEUE-SMALL).
@@ -1276,6 +1296,20 @@ cannot be kept no card opens (`QUEUE_ASK_NOT_RECORDED`). List and inspect write 
 `assets/delivery-summary/permit-sensitive-paths.json` or the installation's additive `alwaysAskPaths` holds as `sensitive`, even when the plan names the path; the rule digest binds both lists. A held Run (`readRunHold`), changed text above the sealed `maxBytes`
 (`work-permit-limits.json`) and a base-advanced re-attempt whose source permit no longer covers the part also stop. The queue view marks a ticket the permit delivered (`delegation.permit`). No ledger migration and no protocol number: an older service refuses the request and the card asks.
 
+**Passing an unanswered ticket.** Under the target lock the driver checks the oldest eligible independent part for the same
+person, scope and policy. It prepares and verifies the part alone on the live base. A permit needs a live terminal request and a fresh permit check. A sealed delivery
+order can also give priority to its verified part. Up to `targetQueue.batchSize` consecutive independent parts of that order share a turn without spending a permit pass.
+Each part still needs its own verification and authority for each effect. A refusal before publication releases priority under the same lock. A service turn
+returns an interrupted promotion when the permit no longer checks out or the lease expires. Unmet patch predecessors, rollback and uncertain effects cannot pass. A recorded yes takes precedence. The usual
+terminal, permit, authority, generation and branch checks still gate publication and adoption.
+The SQLite transaction compares the prefix, records priority, invalidates superseded candidates and audits each revision.
+Ordinals, original requests and issued consent deadlines stay fixed. A typed order protects the waiting prefix through the probe
+and priority group with a bounded `deferredDeadline`. The next verification caps it at one original ticket lifetime from that check. Queue records migrate from v1 to v2 on first rescheduling, with a preparation generation,
+role and persistent permit pass count bounded by the lower of two and `targetQueue.revalidations`. New generations have distinct command and verification
+Run IDs. A passed ticket gets a fresh candidate, checks and cards on the resulting base. A changed revision rejects an old yes. Until expiry, a witnessed no still seals the original
+card's parts in `declinedParts`. The service parks pre-effect tickets under the answer lock if that write fails.
+After a successful seal it releases the lock before taking it again to remove declined tickets.
+
 **Standing start limit (owner 375; off by default).** `approvals.startPermit` `{schemaVersion: 1, enabled}`. A person at a terminal seals one limit per scope as a
 `work-permit-granted` audit event (classes with the registry digest, jobs in all / per day in a sealed time zone / open at once, tasks per job, end, optional delivery terms); it
 is never edited, only withdrawn (`work-permit-withdrawn` with `permitId`) and drawn again. Grants of a scope have deterministic, gap-free ids, so the newest is found by keyed
@@ -1305,8 +1339,8 @@ waiting ticket stale at its pre-effect revalidation (typed refusal, no queue eff
 and delegates to the existing latest-adoption rollback owner; no automatic rollback of a partially adopted batch occurs.
 
 Startup raises durable ownership in the ledger. The CAS that enters publishing or adopting also records the consented batch digest,
-so a ticket without one never started an effect: it is parked in the same single ledger transition that raises its owner/epoch, with
-no target write. A failed or interrupted recovery therefore leaves it unchanged, or (after an older two-step recovery) reconciling
+so a ticket without one never started an effect. Recovery retains verified v2 tickets and the waiting prefix during a probe. It parks other
+pre-effect tickets in the same ledger transition that raises ownership, without a target write. No card survives restart. A failed or interrupted recovery therefore leaves it unchanged, or (after an older two-step recovery) reconciling
 without a batch digest, which the next start also parks from the ledger. Work whose effect may have started (a batch digest is
 present) is physically fenced before its exact adoption/rollback fence lookup. An unattributed publication/move stays reconciling and blocks that target.
 BENIMSEME-DEPO-KIMLIGI: a failed publish/adopt keeps its typed code on the ticket (`reason`, also in its `target-queue` audit event) and is
@@ -1596,3 +1630,21 @@ call.
 identity and guard with the target's retained project and guard (same root and confirmed targets too): another project, a
 quarantined target or a positive archived guard without its project refuse; a set without the project stages a null guard (data
 recovery only), an unflagged complete legacy set stages its project's guard.
+
+## Sensitive deliveries after a terminal order (owner 381, 2026-12-30)
+
+The order under 380 still covers ordinary changes directly. Its captured attempts that require a sensitive-path or instruction
+decision form one `deliver` manifest in `TargetBatchConfirmation`. It includes the person’s order, policy revision, target binding,
+attempt identities, retained output digests, reasons and the exact displayed list. The service reads the paths from the retained
+patch and the reasons from the permit registry and installation rules. It records the question for parts with a permit.
+Only the originating witnessed terminal can take the question once through `challengeTargetQueue`. The capability stays outside
+the chat. The ordinary decision window guards focus, quiet input, paste, repeats and display through the last page.
+The details key and a local request for details in the same conversation display the same snapshot and never send an answer.
+
+`answerTargetQueue` consumes the challenge once and seals a v6 `target-batch-decision`. A no uses the same declined parts
+with an attempt-derived identifier for jobs that may have no ticket yet. A yes re-reads the captured jobs and compares each
+patch, risk and target. A changed item needs a fresh card. Later jobs cannot join. The existing per-ticket order references the
+sealed yes and binds the reason and paths. The normal queue verifies each candidate and checks that order again immediately
+before publication and adoption. No additional human answer is needed. A failed check still stops delivery.
+Unanswered cards disappear on service restart. Sealed orders follow the same recovery rules as 380.
+The terminal distinguishes queued work from completed work and groups the observed outcomes of the sensitive batch.

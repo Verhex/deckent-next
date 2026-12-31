@@ -29,11 +29,11 @@ export async function readMonitorRunResults(config: ResolvedConfig, env: Environ
     const delivery = binding ? aggregateDelivery((run.deliveryReceipts ?? []).filter(value => value.identity && sameAttemptIdentity(value.identity, binding.identity))) : null;
     const definition = source.snapshot.graph.tasks.find(value => value.id === task.taskId);
     const recorded = run.attempts.find(value => value.attemptId === binding?.identity.attemptId)?.dispatch?.patchRecorded;
-    const verificationFor = run.deliveryOutputPermitted && bound ? source.snapshot.execution.verificationFor : undefined;
+    const verificationFor = run.deliveryOutputPermitted && bound ? source.snapshot.execution.verificationFor ?? run.queueVerificationFor : undefined;
     // The queue takes each accepted part of a job with a permit by itself, whatever the rest of the job does: what it waits for is never hidden.
     const beforeEnd = projected.state !== 'accepted' && recorded === true && !!source.snapshot.proposal?.permit;
     const outlook: ResultBrief['deliveryOutlook'] = !verificationFor && (projected.state === 'accepted' || beforeEnd) && run.deliveryOutputPermitted !== false && task.phase === 'accepted'
-      ? taskDeliveryOutlook(!!definition?.workInput, delivery, recorded) : undefined;
+      ? taskDeliveryOutlook(!!definition?.workInput, delivery, recorded, content?.patch?.fileCount ?? run.evaluations?.find(row => row.identity.taskId === task.taskId)?.workspaceChange?.changedFiles) : undefined;
     return [task.taskId, projectResultBrief(task.lastAttempt?.attemptId ?? null, { verdict: task.evaluation.verdict,
       ...(task.evaluation.reason ? { reason: task.evaluation.reason } : {}) }, content?.finalReport ?? null, delivery,
       { ...(verificationFor && unchangedCommandId(verificationFor) ? { verificationFor } : {}), ...(task.lastAttempt?.failedTests ? { failedTests: task.lastAttempt.failedTests } : {}), ...(bound && outlook ? { deliveryOutlook: outlook, ...(beforeEnd && outlook === 'awaiting-delivery' ? { beforeEnd } : {}) } : {}), ...(bound && outlook === 'awaiting-delivery' && setAside(task.taskId) ? { setAside: true as const } : {}), ...(bound && unread ? { dismissalUnread: unread } : {}) })];

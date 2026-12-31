@@ -1,8 +1,7 @@
-import { isCodedError, t, type Locale } from '#platform/index.js';
+import { isCodedError, shortId, t, type Locale } from '#platform/index.js';
 import WATCH from './permit-watch.json' with { type: 'json' };
 import type { DeliveryTarget, TerminalDeliveryPort } from '#surfaces/core/delivery-port/index.js';
 import type { QueueQuery, QueueReadClient, TargetBatchExecution, WaitingDelivery } from '#engine/index.js';
-import { permitHeldText } from '#surfaces/core/effect-confirmation/index.js';
 
 export type PermitDeliveryPort = (query: QueueQuery) => Promise<TargetBatchExecution>;
 /** What the open terminal learns from the watch: a line to say (with the part it is about), or a finished beat (null). `waits`: the part's ticket that stands for the person's answer; said on every beat, the listener keeps it to once; null: a ready part that has no ticket. */
@@ -51,27 +50,45 @@ export function permitDeliveryWatch(ports: Readonly<{ scopeId: string; /** Never
 }
 /** What waits for this person whatever the setting says, and whoever made the ticket: read from the service, which names only this person's own deliveries. Each state is said once in this
  * terminal, several new ones as one line. Reading changes nothing, and a service that is away or older says nothing. */
-export function waitingDeliveriesNotice(ports: Readonly<{ /** This installation delivers through the queue. */ queued(): Promise<boolean>; read(): Promise<readonly WaitingDelivery[]>; text(part: WaitingDelivery): string; many(count: number): string }>, say: PermitListener) {
-  const said = new Set<string>(); let busy = false;
+export function waitingDeliveriesNotice(ports: Readonly<{ /** This installation delivers through the queue. */ queued(): Promise<boolean>; read(): Promise<readonly WaitingDelivery[]>; unseen?(keys: readonly string[]): Promise<readonly string[]>; summary?(count: number): string; text(part: WaitingDelivery): string; many(count: number): string }>, say: PermitListener) {
+  const said = new Set<string>(); let busy = false, initial = true;
   return async (): Promise<void> => {
     if (busy) return; busy = true;
     try {
       if (!await ports.queued()) return;
-      const fresh = (await ports.read()).filter(part => { const key = JSON.stringify([part.scopeId, part.runId, part.taskId, part.commandId ?? part.reason]); return !said.has(key) && said.add(key); });
-      if (fresh.length > WATCH.waitingLinesMax) say(ports.many(fresh.length)); else for (const part of fresh) say(ports.text(part), part, part.commandId);
+      const key = (part: WaitingDelivery) => JSON.stringify([part.scopeId, part.runId, part.taskId, part.commandId, part.reason]);
+      const fresh = (await ports.read()).filter(part => !said.has(key(part)) && said.add(key(part)));
+      const keys = fresh.filter(part => part.reason?.startsWith('order-')).map(key);
+      const unseen = keys.length && ports.unseen ? await ports.unseen(keys).catch(() => keys) : keys;
+      const orders = fresh.filter(part => unseen.includes(key(part)));
+      for (const batch of new Set(orders.map(part => part.batch).filter(Boolean))) {
+        const members = orders.filter(part => part.batch === batch);
+        say(members.map(part => ports.text(part)).join(' '));
+      }
+      const done = orders.filter(part => !part.batch && part.reason === 'order-done'), rest = fresh.filter(part => !part.reason?.startsWith('order-'));
+      if (initial && done.length && ports.summary) say(ports.summary(done.length));
+      for (const part of orders) if (!part.batch && !(initial && ports.summary && part.reason === 'order-done')) say(ports.text(part));
+      initial = false;
+      if (rest.length > WATCH.waitingLinesMax) say(ports.many(rest.length)); else for (const part of rest) say(ports.text(part), part, part.commandId);
     } catch { return; } finally { busy = false; }
   };
 }
 /** The terminal's whole side of a job permit: the watch, its beat, and the delivery port whose answer "the permit delivers this part" keeps the watch awake. */
-export function permitTerminal(context: Readonly<{ permitDeliveryQueue?: PermitDeliveryPort; waitingDeliveries?: (scopeId: string) => Promise<readonly WaitingDelivery[]>; deliveryQueue?: Pick<QueueReadClient, 'listTargetQueue'> }>, port: TerminalDeliveryPort | undefined,
+export function permitTerminal(context: Readonly<{ permitDeliveryQueue?: PermitDeliveryPort; unseenOrders?(scopeId: string, keys: readonly string[]): Promise<readonly string[]>; waitingDeliveries?: (scopeId: string) => Promise<readonly WaitingDelivery[]>; deliveryQueue?: Pick<QueueReadClient, 'listTargetQueue'> }>, port: TerminalDeliveryPort | undefined,
   input: Readonly<{ scopeId: string; pageSize: number; armed: boolean; enabled(): Promise<boolean>; queued(): Promise<boolean>; locale: Locale; errorText(error: unknown): string; /** Null: not a person's terminal. */ beatMs: number | null }>) {
   const { locale } = input, { permitDeliveryQueue: deliver, deliveryQueue: queue, waitingDeliveries } = context;
-  const unanswered = ({ scopeId, runId, taskId }: Pick<WaitingDelivery, 'scopeId' | 'runId' | 'taskId'>) => t('terminal.permit.unanswered', { task: taskId, run: runId, scope: scopeId }, locale);
+  const unanswered = ({ runId, taskId }: Pick<WaitingDelivery, 'scopeId' | 'runId' | 'taskId'>) => t('terminal.permit.notice', { title: shortId(taskId), run: shortId(runId) }, locale);
   const watch = deliver && queue ? permitDeliveryWatch({ scopeId: input.scopeId, pageSize: input.pageSize, armed: input.armed, enabled: input.enabled, list: query => queue.listTargetQueue(query), deliver,
-    delivered: row => t('terminal.permit.delivered', { task: row.identity.taskId, target: row.target.id, run: row.identity.runId, scope: row.identity.scopeId }, locale),
+    delivered: row => t('terminal.permit.delivered', { title: shortId(row.identity.taskId), run: shortId(row.identity.runId) }, locale),
     waiting: row => unanswered(row.identity), failed: error => t('terminal.permit.waiting', { error: input.errorText(error) }, locale) }) : null;
   const notice = watch && waitingDeliveries ? waitingDeliveriesNotice({ queued: input.queued, read: () => waitingDeliveries(input.scopeId), many: count => t('terminal.permit.waitingMany', { count }, locale),
-    text: part => part.commandId !== null ? unanswered(part) : t('terminal.permit.ready', { task: part.taskId, run: part.runId, scope: part.scopeId, why: permitHeldText(part.reason ?? '', locale) }, locale) }, watch.say) : null;
+    unseen: async keys => context.unseenOrders?.(input.scopeId, keys) ?? keys,
+    summary: count => t('terminal.deliveryOrder.recent', { count }, locale),
+    text: part => part.reason === 'order-done' ? t('terminal.deliveryOrder.delivered', { jobs: part.runId }, locale)
+      : part.reason === 'order-failed' ? t('terminal.deliveryOrder.failed', { jobs: part.runId }, locale)
+      : part.reason === 'order-timeout' ? t('terminal.deliveryOrder.timeout', { jobs: part.runId }, locale)
+      : part.reason === 'order-expired' ? t('terminal.deliveryOrder.expired', { jobs: part.runId }, locale)
+      : part.reason === 'order-held' ? t('terminal.deliveryOrder.blocked', { jobs: part.runId }, locale) : part.commandId !== null ? unanswered(part) : t('terminal.permit.ready', { title: shortId(part.taskId), run: shortId(part.runId) }, locale) }, watch.say) : null;
   // The delivery beat first: what the permit just delivered no longer waits.
   const beat = watch && input.beatMs !== null ? setInterval(() => { void watch.tick().then(notice); }, input.beatMs).unref() : null;
   return { arm: () => watch?.arm(), stop: () => { if (beat) clearInterval(beat); }, ...(watch ? { subscribe: watch.subscribe } : {}),

@@ -305,6 +305,26 @@ it.each(['en', 'tr'] as const)('%s completion line names what an accepted verdic
 });
 
 
+it.each(['en', 'tr'] as const)('%s /runs leaves service-owned delivery to the queue', async locale => {
+  const current = run(runId, true), ticket = { identity: { scopeId: current.scopeId, runId, taskId: 'task', attemptId: 'attempt' },
+    operation: 'delivery', state: 'queued', responsibility: 'service', nextAction: 'wait-service' };
+  const queued = { ...current, targetQueue: { truncated: false, records: [ticket] } } as RunView;
+  const view = mountWorkline({ labels: { ...WORKLINE_TEST_LABELS, work: workSurfaceLabels(locale) }, ledger: { scopeId: current.scopeId,
+    listRunIds: async () => [runId], inspectRun: async () => queued, controlRun: vi.fn() } }, 100, { rows: 32 });
+  mounted.push(view); await settle(); view.stdin.write('/runs\r');
+  await until(() => view.stdout.frame.includes('TASK-SENTINEL'), 'list');
+  expect(view.stdout.frame).not.toContain('/deliver');
+  const label = locale === 'en' ? 'Queued' : 'Sırada';
+  expect(view.stdout.frame).toContain(label);
+  const jobs = workSurfaceLabels(locale).jobs!;
+  expect(runCompletionText(queued, jobs)).toContain(label);
+  const human = { ...ticket, responsibility: 'human', state: 'awaiting-confirmation', nextAction: 'confirm-batch' };
+  const changed = { ...queued, targetQueue: { truncated: false, records: [ticket, human] } } as RunView;
+  for (const other of [changed, { ...queued, tasks: [...queued.tasks, { ...queued.tasks[0]!, id: 'other' }] },
+    { ...queued, targetQueue: { ...queued.targetQueue!, truncated: true } }]) {
+    expect(runCompletionText(other, jobs)).toContain('/deliver');
+  }
+});
 it.each(['en', 'tr'] as const)('%s /runs keeps the missing patch and its one next step at 40 columns', async locale => {
   const work = workSurfaceLabels(locale), current = run(runId, true);
   const patch = { ...current, tasks: current.tasks.map(task => ({ ...task, resultBrief: { ...task.resultBrief!, deliveryOutlook: 'patch-not-prepared' as const } })) };

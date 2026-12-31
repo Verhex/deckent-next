@@ -1,6 +1,6 @@
 import { targetQueueKey } from './queue-key.js';
 import { TargetQueueError, targetQueueRecordSchema, assertCandidateEvidence, type TargetQueueRecord, type TargetQueueOutcome, type TargetBinding } from '#domain/index.js';
-import type { TargetQueueApplication, TargetQueueStore } from './target-queue.js';
+import { queueDeadline, type OrderWindow, type TargetQueueApplication, type TargetQueueStore } from './target-queue.js';
 import { targetBatchDigest, type TargetBatch, type TargetBatchItem } from './target-batch.js';
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). `not-applied`: observed under the current generation that the move did not happen (lookup only; nothing written). `refused` with
  * evidence: the journal intent was released as not applied and the receipt names that observation. */
@@ -24,6 +24,7 @@ export interface TargetBatchEffects {
   release?(record: TargetQueueRecord, fence: string): Promise<QueueEffectResult>;
 }
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export interface TargetBatchConsents {
+  readonly order?: OrderWindow;
   /** Checks a service-issued, operation-bound capability; this is not a client boolean or a general EffectConfirmation bypass. */
   assert(batch: TargetBatch): Promise<void>;
 }
@@ -58,7 +59,7 @@ export class TargetBatchExecutor {
         || record.request.policyRevision !== adopt.policyRevision || record.candidate.effectiveVersion !== item.from || record.candidate.candidateVersion !== item.to
         || JSON.stringify(record.effectCommandIds) !== JSON.stringify(item.effectCommandIds)) throw new TargetQueueError('QUEUE_CONFLICT');
       assertCandidateEvidence(record.candidate, record.verification);
-      if (this.now() >= adopt.expiresAt || this.now() >= record.request.deadline) throw new TargetQueueError('QUEUE_EXPIRED');
+      if (this.now() >= adopt.expiresAt || this.now() >= queueDeadline(record, this.consents.order)) throw new TargetQueueError('QUEUE_EXPIRED');
       await this.effects.validate(record, item, fence ?? '');
       fence ??= await this.effects.fence(adopt.target, adopt.ownerInstance, adopt.epoch);
       await this.consents.assert(publish); await this.consents.assert(adopt);

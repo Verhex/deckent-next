@@ -1,6 +1,6 @@
-import { CURRENT_LEDGER_VERSION, openSqliteLedgerReadOnly, openLedgerSurfaceTail, waitForLedger, type LedgerSurfaceKind } from '#adapters/core/sqlite-ledger/index.js';
+import { readVerificationDelivery, readRunAcceptanceEvaluations, CURRENT_LEDGER_VERSION, openSqliteLedgerReadOnly, openLedgerSurfaceTail, waitForLedger, type LedgerSurfaceKind } from '#adapters/core/sqlite-ledger/index.js';
 import type { ResolvedConfig } from '#platform/index.js';
-import { attemptIdentitySchema, sameAttemptIdentity, type AttemptIdentity } from '#domain/index.js';
+import { loadedRunSchema, attemptIdentitySchema, sameAttemptIdentity, type AttemptIdentity } from '#domain/index.js';
 import { IDLE_PACE, runWorkspaceCustodySchema, workingTreeSource, type SurfaceFollowEvent } from '#engine/index.js';
 import type { DatabaseSync } from 'node:sqlite';
 
@@ -68,6 +68,7 @@ export function listSurfaceRunIds(read: AuthorizedSurfaceRead, select: SurfaceRu
   if (!read.kinds.includes('run')) return [];
   const db = openSqliteLedgerReadOnly(read.ledger, read.config.storage.sqlite), limit = read.config.inspection.workers.maxEntries, ids: string[] = [];
   try {
+    const hasQueue = Number(db.prepare('PRAGMA user_version').get()?.user_version) >= 57;
     const chosen = select === 'all' ? () => true : select === 'waiting' ? (run: StoredRun | null) => run?.state?.kind === 'parked' : owesWork(db, read.scopeId);
     // A malformed record is listed under every selection: its own inspection names the fault, and the other Runs keep theirs.
     const keep = (run: StoredRun | null, runId: string) => { try { return chosen(run, runId); } catch { return true; } };
@@ -75,14 +76,14 @@ export function listSurfaceRunIds(read: AuthorizedSurfaceRead, select: SurfaceRu
     let seen = 0;
     for (const row of db.prepare('SELECT run_id FROM runs WHERE scope_id=? ORDER BY rowid DESC').iterate(read.scopeId)) {
       const runId = String(row.run_id);
-      if (!visible(runId)) continue;
+      if (!visible(runId) || hasQueue && readVerificationDelivery(db, read.scopeId, runId)) continue;
       if (++seen > limit) break;
       if (keep(select === 'all' ? null : parsed<StoredRun>(snapshot.get(read.scopeId, runId)?.snapshot), runId)) ids.push(runId);
     }
     return ids;
   } finally { db.close(); }
 }
-type StoredRun = { identity?: { scopeId?: unknown; runId?: unknown }; state?: { kind?: string }; progress?: { taskId: string; phase: string }[]; bindings?: { identity?: unknown }[]; graph?: { tasks?: { id: string; workInput?: unknown }[] } };
+type StoredRun = { execution?: { verificationFor?: string }; identity?: { scopeId?: unknown; runId?: unknown }; state?: { kind?: string }; progress?: { taskId: string; phase: string }[]; bindings?: { identity?: unknown }[]; graph?: { tasks?: { id: string; workInput?: unknown }[] } };
 const parsed = <T>(value: unknown) => { try { return JSON.parse(String(value)) as T; } catch { return null; } };
 /** Whether a stored Run may still change or owe a delivery; anything unreadable or unproven does. */
 function owesWork(db: DatabaseSync, scopeId: string) {
@@ -113,6 +114,7 @@ function owesWork(db: DatabaseSync, scopeId: string) {
   return (run: StoredRun | null, runId: string) => {
     if (unnamed || run?.state?.kind !== 'terminal' || run.identity?.scopeId !== scopeId || run.identity.runId !== runId
       || !Array.isArray(run.progress) || !Array.isArray(run.bindings) || !Array.isArray(run.graph?.tasks)) return true;
+    if (run.execution?.verificationFor) return false;
     const attempts = new Map<string, string>();
     for (const binding of run.bindings) {
       const own = attemptIdentitySchema.safeParse(binding?.identity);
@@ -122,10 +124,15 @@ function owesWork(db: DatabaseSync, scopeId: string) {
       attempts.set(taskId, attemptId);
     }
     const input = new Set(run.graph.tasks.filter(task => task.workInput).map(task => task.id));
+    let evaluations: ReturnType<typeof readRunAcceptanceEvaluations> | undefined;
     return run.progress.some(({ taskId, phase }) => {
       const id = attempts.get(taskId);
       if (phase !== 'accepted') return false;
-      return id === undefined ? input.has(taskId) : (input.has(taskId) || delivered.has(id)) && !adopted.has(id) && !(working.has(runId) && delivered.has(id));
+      if (id === undefined) return input.has(taskId);
+      if (adopted.has(id) || working.has(runId) && delivered.has(id)) return false;
+      if (delivered.has(id) || !input.has(taskId)) return delivered.has(id);
+      evaluations ??= readRunAcceptanceEvaluations(db, loadedRunSchema.parse(run));
+      return evaluations.find(row => row.identity.taskId === taskId)?.workspaceChange?.changedFiles !== 0;
     });
   };
 }

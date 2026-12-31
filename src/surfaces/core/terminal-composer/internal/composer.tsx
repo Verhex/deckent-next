@@ -3,7 +3,7 @@ import { timingEnabled, startTiming, runWithTiming } from '#platform/index.js';
  * Composer view: the single input owner of the workline. Keys go through the pure reducer; this component only
  * renders the draft and turns intents into the callbacks the workline owns (submit, cancel, exit).
  */
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Box, Text, useInput, usePaste, useStdout } from 'ink';
 import { slashMenuRow, useWorklinePalette, useStreamSize } from '#surfaces/core/terminal-kit-ink/index.js';
 import { cleanText, mentionText, paletteCommand, type ComposerMentionPort, type PastePolicy } from './assist.js';
@@ -39,13 +39,15 @@ export interface ComposerProps {
   readonly active?: boolean;
   /** Immediate focus guard for keys arriving in the same chunk as a window focus switch. */
   readonly acceptsInput?: () => boolean;
+  /** Separate printable key reads handed over by a decision card, before the next read. */
+  readonly cardKeys?: { current: ((text: string) => void) | null } | undefined;
   /** Total visible rows, including the frame. The full draft remains editable behind this caret-following viewport. */
   readonly maxRows?: number | undefined;
   /** Total rows while the `/` or `@` menu or the `?` panel is open: a list the person opened may use the rows the conversation can spare. */
   readonly menuMaxRows?: number | undefined;
   /** `mentions`: the draft's `@path` tokens outside paste chips (attached by the owner through the service, never read here). */
   /** `entry`: the draft as typed (chips unexpanded), before `historyText`. */
-  readonly onSubmit: (text: string, mentions: readonly string[], entry: ComposerHistoryEntry) => void;
+  readonly onSubmit: (text: string, mentions: readonly string[], entry: ComposerHistoryEntry, typed?: boolean) => void;
   /** Owner S5: a running turn takes an added line now (Ctrl+Enter, Alt+Enter); `onSteer` gets it as `onSubmit` would. */
   readonly steer?: boolean;
   readonly onSteer?: (text: string, mentions: readonly string[], entry: ComposerHistoryEntry) => void;
@@ -128,6 +130,8 @@ export function Composer(props: ComposerProps): ReactNode {
   // The state lives in a ref as well: several keys in one input chunk must each see the previous key's result.
   const [initial] = useState(() => props.armedAt ? { ...EMPTY_COMPOSER, armedAt: props.armedAt } : EMPTY_COMPOSER);
   const current = useRef(initial);
+  // Only successive individual keystrokes, from an empty draft. A paste (even one short line), recall or restore breaks the chain.
+  const keyed = useRef('');
   const [state, setState] = useState(initial);
   const latest = useRef(props);
   latest.current = props;
@@ -153,6 +157,14 @@ export function Composer(props: ComposerProps): ReactNode {
     }
     const next = remembered.size ? { ...result.state, history: result.state.history.map(entry => remembered.get(entry) ?? entry) } : result.state;
     const before = current.current;
+    const typed = key.type === 'submit' && before.text === keyed.current && !before.pastes.length;
+    if (!next.text) keyed.current = '';
+    else if (next.text !== before.text) {
+      const inserted = key.type === 'text' && [...key.text].length === 1
+        && next.text === before.text.slice(0, before.cursor) + key.text + before.text.slice(before.cursor);
+      const erased = key.type === 'delete' && (key.span === 'back' || key.span === 'forward') && next.text.length < before.text.length;
+      keyed.current = before.text === keyed.current && !before.search && (inserted || erased) ? next.text : '';
+    }
     current.current = next;
     setState(next);
     if (next.text !== before.text || next.pastes !== before.pastes) latest.current.onDraft?.({ text: next.text, pastes: next.pastes });
@@ -172,7 +184,7 @@ export function Composer(props: ComposerProps): ReactNode {
         void (async () => history?.append(entry))().catch(ignore);
         // The owner gets the draft as typed (T3 gives it back on Alt+Up); only recall and history keep the remembered form.
         const timing = timingEnabled && intent.text.trimStart().startsWith('/') ? startTiming(intent.text.trimStart().slice(1).split(/\s/u)[0]!, enteredAt) : undefined;
-        runWithTiming(timing, () => (intent.type === 'steer' && onSteer ? onSteer : onSubmit)(intent.text, intent.mentions, intent.entry));
+        runWithTiming(timing, () => (intent.type === 'steer' && onSteer ? onSteer : onSubmit)(intent.text, intent.mentions, intent.entry, typed));
       } else if (intent.type === 'mention' && mentions) {
         lookup.current?.abort();
         if (lookupTimer.current) clearTimeout(lookupTimer.current);
@@ -207,6 +219,15 @@ export function Composer(props: ComposerProps): ReactNode {
     return () => clearTimeout(timer);
   }, [dispatch, state.armedAt]);
   const active = props.active ?? true;
+  useLayoutEffect(() => {
+    const keys = props.cardKeys;
+    if (!keys || !active) return;
+    keys.current = text => {
+      if (latest.current.acceptsInput?.() === false) return;
+      for (const character of text) dispatch({ type: 'text', text: character });
+    };
+    return () => { keys.current = null; };
+  }, [active, dispatch, props.cardKeys]);
   // Ink sets `eventType` only on a key it read in the kitty keyboard protocol: from then on Ctrl+Enter is a key of its own here.
   const [kitty, setKitty] = useState(false);
   useInput((input, key) => {

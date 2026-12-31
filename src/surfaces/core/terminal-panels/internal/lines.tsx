@@ -37,7 +37,7 @@ export function QuestionWindow({ title, lines, hints, position, onAnswer, priori
   readonly priority?: number }) {
   const known = useHumanTextSecrets(), answered = useRef(false);
   const answer = (value: boolean | null) => { if (answered.current) return; answered.current = true; onAnswer(value); };
-  return <Window title={[span(title)]} body={panelWindowLines(lines, known)} hints={hints} position={position} decision nonCommit={(input, key) => key.return || !alternative && input.toLowerCase() === 'n'} {...(priority === undefined ? {} : { priority })} onClose={() => answer(null)}
+  return <Window letterKeys="yn" title={[span(title)]} body={panelWindowLines(lines, known)} hints={hints} position={position} decision nonCommit={(input, key) => key.return || !alternative && input.toLowerCase() === 'n'} {...(priority === undefined ? {} : { priority })} onClose={() => answer(null)}
     onInput={(input, key) => {
       if (key.return || (key.ctrl && input === 'c')) { answer(null); return true; }
       if (key.escape) return false; // the window's close gives no answer

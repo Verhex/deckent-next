@@ -154,8 +154,8 @@ describe.skipIf(process.platform !== 'linux' || !process.env['DECKENT_TEST_DOCKE
     await f.command('permit', 'status', '--scope', SCOPE).shows('deckent was restored from a backup');
     stop = await f.start(); const asked = async (n: number) => { const { proposal } = await f.propose(n); expect(proposal.status).toBe('pending'); expect(await f.run(`m${n}`)).toBeNull(); };
     await asked(2); const terminal = await f.terminal(BEAT);
-    // The service makes the waiting part's ticket no more: the terminal names it with the way to its card, and its view does not say to wait for the service.
-    await terminal.shows('is ready.'); await terminal.shows('no longer works.'); expect((await f.tickets()).filter(row => row.identity.runId === held).at(-1)).toMatchObject({ state: 'parked', nextAction: 'prepare-current', responsibility: 'human' });
+    // The service makes the waiting part's ticket no more: the terminal says once that it awaits the person; the reason is on its card.
+    await terminal.shows('awaits your approval.'); expect((await f.tickets()).filter(row => row.identity.runId === held).at(-1)).toMatchObject({ state: 'parked', nextAction: 'prepare-current', responsibility: 'human' });
     const file = join(f.project, '.deckent/config.json'), turn = async (enabled: boolean) => { const config = JSON.parse(await readFile(file, 'utf8')); config.approvals.startPermit.enabled = enabled; config.execution.adoption.workPermit.enabled = enabled; await writeFile(file, JSON.stringify(config)); clearConfigCache(); };
     await turn(false); await asked(3); await turn(true); await asked(4);
     await new Promise(resolve => setTimeout(resolve, BEAT * 25)); expect(await f.head()).toBe(head); expect(await f.audit('work-permit-decision')).toHaveLength(decided);

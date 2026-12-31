@@ -18,3 +18,15 @@ export function foldDeliveries(targets: readonly DeliveryTarget[], runs: readonl
   const rest = newest.filter(target => !waits(target));
   return { shown: [...newest.filter(waits), ...rest.slice(0, WINDOW.recentRows)], older: [...rest.slice(WINDOW.recentRows), ...targets.filter(target => target.setAside !== undefined)] };
 }
+
+export async function pickWaiting(shown: readonly DeliveryTarget[], older: readonly DeliveryTarget[], signal: AbortSignal,
+  pick: (targets: readonly DeliveryTarget[], more: number) => Promise<string | null>) {
+  let picked: DeliveryTarget | undefined = shown.length === 1 && !older.length ? shown[0] : undefined;
+  while (!picked && !signal.aborted) {
+    const choice = await pick(shown, older.length);
+    if (choice === null) return undefined;
+    picked = shown[Number(choice)];
+    if (!picked) { const from = await pick(older, 0); if (from !== null) picked = older[Number(from)]; } // Esc there goes back to the first list
+  }
+  return picked;
+}

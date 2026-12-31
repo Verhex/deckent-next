@@ -2,5 +2,6 @@
   "schemaVersion": 1,
   "preparingLeases": 5,
   "declineMs": 5000,
+  "orderMaxMs": 86400000,
   "waitingMax": 64
 }

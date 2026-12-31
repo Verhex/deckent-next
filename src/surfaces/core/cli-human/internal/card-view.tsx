@@ -32,14 +32,15 @@ function CliCard({ request, hints, locale, known, finish }: { readonly request: 
   });
   const review = !diff && (request.reviewToEnd || request.explicitDecision);
   const guard = questionGuard(options, state);
-  const answers = diff ? null : request.explicitDecision ? (input: string, key: Key) => { const step = explicitDecisionStep(options, input, key); return step.kind === 'submit' && step.ids[0] !== options.find(option => option.role === 'no')?.id; } : guard.answers;
+  const answers = diff ? null : request.explicitDecision ? (input: string, key: Key) => { const step = explicitDecisionStep(options, input, key); return step.kind === 'submit' && (request.recordNo || step.ids[0] !== options.find(option => option.role === 'no')?.id); } : guard.answers;
   const choices = (atEnd?: boolean) => review && !atEnd
-    ? options.map(option => option.role === 'yes' ? { ...option, disabled: true } : option) : options;
+    ? options.map(option => option.role === 'yes' || request.recordNo && option.role === 'no' ? { ...option, disabled: true } : option) : options;
   if (closed !== null) return <Text>{closed}</Text>;
   return <Window key={diff ? 'diff' : 'card'} title={[span(humanRecordText(request.title, known))]} body={body} notice={request.notice}
+    letterKeys={diff ? '' : request.explicitDecision ? (request.diffBody ? 'ynd' : 'yn') : guard.letterKeys}
     inputRevision={diff ? 1 : 0} hints={diff ? t('cli.task.deliver.diffBack', {}, locale) : request.hints === undefined ? hints : humanRecordText(hints, known)} position="{from}-{to}/{total}" decision priority={WINDOW_PRIORITY.approval} footerRows={request.explicitDecision ? 0 : request.options.length}
     scrollHint={diff ? t('onboarding.session.scroll', {}, locale) : undefined}
-    navigationOnly={request.navigationOnly === true && !review && !options.some(option => option.role)} selection={guard.selection} answers={answers} nonCommit={(input, key) => guard.nonCommit(input, key) || Boolean(request.diffBody && input === 'd')}
+    navigationOnly={request.navigationOnly === true && !review && !options.some(option => option.role)} selection={guard.selection} answers={answers} nonCommit={(input, key) => !request.recordNo && guard.nonCommit(input, key) || Boolean(request.diffBody && input === 'd')}
     footer={owns => request.explicitDecision ? null : <QuestionRows kind="single" options={options} state={state} focused={owns} />} onClose={() => answer(null)}
     onInput={(input, key, meta) => {
       // A burst read (several key events at once) is never an answer, as on the terminal's decision cards.

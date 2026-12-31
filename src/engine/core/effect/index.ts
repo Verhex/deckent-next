@@ -8,20 +8,22 @@ export { TargetQueueApplication, decodeTargetQueueRow, assertTargetQueueBounds, 
 export type { TargetQueueStore, TargetQueueBounds, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ TargetQueueAuthority, TargetQueueAudit } from './internal/target-queue.js';
 export { targetQueueKey } from './internal/queue-key.js';
 export { prepareTargetBatch, targetBatchDigest } from './internal/target-batch.js';
-export type { TargetBatch, TargetBatchItem } from './internal/target-batch.js';
+export type { DecisionBatch, SensitiveBatch, TargetBatch, TargetBatchItem } from './internal/target-batch.js';
 export { TargetBatchConfirmation } from './internal/batch-confirmation.js';
-export type { BatchPeer, BatchTerminalWitness, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ BatchWitnessAuthority } from './internal/batch-confirmation.js';
+export type { BatchPeer, BatchTerminalWitness, BatchWitnessAuthority } from './internal/batch-confirmation.js';
 export { TargetBatchExecutor } from './internal/batch-execution.js';
 export type { TargetBatchEffects, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ TargetBatchConsents, TargetBatchExecution, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ QueueEffectResult } from './internal/batch-execution.js';
 export { projectTargetQueue, queueAdvisesRepeat, queueNeedsExitState, targetQueueViewSchema, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ queueReattemptViewSchema } from './internal/queue-view.js';
 export type { /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ QueueNextAction, TargetQueueView, QueueReattemptView, QueueExitReconciliation } from './internal/queue-view.js';
 export { TargetQueueDriver } from './internal/queue-driver.js';
 export type { TargetQueuePreparation } from './internal/queue-driver.js';
-export { queueRollbackSchema, queueEnqueueSchema, queueQuerySchema, queueListSchema, queueChallengeSchema, queueChallengeRequestSchema, queueAnswerSchema, queueExecuteSchema,
+export { sensitiveDeliveryClient, type SensitiveCard, type SensitiveDelivery, type SensitiveResult, queueRollbackSchema, queueEnqueueSchema, queueQuerySchema, queueListSchema, queueChallengeSchema, queueChallengeRequestSchema, queueAnswerSchema, queueExecuteSchema,
   queueInspectionSchema, queuePageSchema, queueConsentSchema, queueExecutionSchema } from './internal/queue-protocol.js';
 export type { /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ QueueRollback, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ QueueEnqueue, QueueQuery, QueueList, QueueChallenge, QueueAnswer, QueueExecute, QueueConsent, QueueReadClient, QueueSubmitClient } from './internal/queue-protocol.js';
 
 export { observeRunQueue, queueObservationReadLimit } from './internal/queue-run-view.js';
 export { recordTargetBatchDecision } from './internal/batch-audit.js';
-export { declineBound, deliveryAskClient, deliveryAskSchema, deliveryParts, waitingAnswer, waitingDeliveriesClient, type WaitingDelivery, type AskedDelivery, type AskPart, type CarriedRefusals, type DeliveryAsk, type DeliveryAskPort, type DeliveryDecline, type PartAhead, type PartQueue } from './internal/delivery-ask.js';
-export { askCurrent, askForPart, assertCardRows, assertShown, cardCarries, cardRows, deliverUnderPermit, dropDeclined, dropRepeated, dropSetAside, dropTicket, permitDeliveryClient, recordAsked, type QueuePermit, type ShownCard } from './internal/permit-execution.js';
+export { declineBound, deliveryAskClient, deliveryAskSchema, deliveryParts, waitingMax, waitingAnswer, waitingDeliveriesClient, type WaitingDelivery, type AskedDelivery, type AskPart, type CarriedRefusals, type DeliveryAsk, type DeliveryAskPort, type DeliveryDecline, type PartAhead, type PartQueue } from './internal/delivery-ask.js';
+export { askCurrent, askForPart, assertCardRows, assertShown, cardCarries, cardRows, deliverUnderPermit, dropDeclined, parkUnrecordedDecline, dropRepeated, dropSetAside, dropTicket, permitDeliveryClient, recordAsked, type QueuePermit, type ShownCard } from './internal/permit-execution.js';
+export { targetKeyLock } from './internal/queue-key.js';
+export { bindDeliverySentence, type SentencePart, type SentencePorts, type DeliverySentence } from './internal/delivery-sentence.js';

@@ -3,7 +3,7 @@ import { panelFixture } from './workline-panel-fixture.js';
 import { PassThrough, Writable } from 'node:stream';
 import { createElement, Fragment, StrictMode } from 'react';
 import { render } from 'ink';
-import { QuickEscapeContext } from '#surfaces/core/terminal-window/index.js';
+import { CardLetterDelay, QuickEscapeContext } from '#surfaces/core/terminal-window/index.js';
 import { WorklineApp, WorklinePaletteProvider, resolveWorklinePalette, type WorklineLabels, type WorklineProps, type WorkSurfaceLabels } from '#surfaces/core/terminal/index.js';
 import { workSurfaceLabels } from '#surfaces/core/work-labels/index.js';
 import { WORKER_LINE_EN } from './worker-line-labels.js';
@@ -66,16 +66,16 @@ export async function until(check: () => boolean, label: string, attempts = 500)
   throw new Error(`timed out waiting for ${label}`);
 }
 /** Mounts the real interactive workline on an in-memory TTY; the caller unmounts it. */
-export function mountWorkline(props: Partial<WorklineProps>, columns = 200, observation: { onFrame?: (text: string) => void; debug?: boolean; strict?: boolean; rows?: number } = {}) {
+export function mountWorkline(props: Partial<WorklineProps>, columns = 200, observation: { onFrame?: (text: string) => void; debug?: boolean; strict?: boolean; rows?: number; letterMs?: number } = {}) {
   const stdout = new Screen(columns, observation.onFrame, observation.rows);
   const stdin = Object.assign(new PassThrough(), { isTTY: true, setRawMode() { return stdin; }, ref() { return stdin; }, unref() { return stdin; } });
   const wrapper = observation.strict ? StrictMode : Fragment;
   const quick = new Set<() => boolean>();
-  const tree = (current: Partial<WorklineProps>) => createElement(wrapper, null, createElement(QuickEscapeContext.Provider, { value: allowed => { quick.add(allowed); return () => { quick.delete(allowed); }; } }, createElement(WorklinePaletteProvider, { palette: resolveWorklinePalette('none'), children: createElement(WorklineApp, {
+  const tree = (current: Partial<WorklineProps>) => createElement(wrapper, null, createElement(CardLetterDelay.Provider, { value: observation.letterMs ?? 10 }, createElement(QuickEscapeContext.Provider, { value: allowed => { quick.add(allowed); return () => { quick.delete(allowed); }; } }, createElement(WorklinePaletteProvider, { palette: resolveWorklinePalette('none'), children: createElement(WorklineApp, {
     labels: WORKLINE_TEST_LABELS, target: 'scope · model', systemPrompt: 'SYSTEM', historyMessages: 40, errorText: (error: unknown) => `ERR:${(error as Error).message}`,
     // Decision arming is off unless a test sets it (terminal-decision-race keeps the production value).
     completeTurn: async () => 'unused', decisionArmMs: 0, ...current, ...panelFixture(current),
-  }) })));
+  }) }))));
   const instance = render(tree(props), { stdout: stdout as unknown as NodeJS.WriteStream, stdin: stdin as unknown as NodeJS.ReadStream, debug: observation.debug ?? true,
     interactive: true, exitOnCtrlC: false, patchConsole: false });
   /** Whether the host input may give a lone ESC on early now (`QuickEscapeContext`): never while a decision is open. */
@@ -91,4 +91,11 @@ export async function exitTypedText(view: Pick<ReturnType<typeof mountWorkline>,
   await until(() => compact(view.stdout.frame).includes(compact(labels.typedText)), 'armed typed-text line');
   view.stdin.write('\r');
   await until(() => compact(view.stdout.frame).includes(compact(labels.unchosen)) && compact(view.stdout.frame).includes(compact(hints)), 'nothing chosen and normal key hints');
+}
+
+/** The card stays open while a stray word is edited in the real input. */
+export async function returnToCard(view: Pick<ReturnType<typeof mountWorkline>, 'stdout' | 'stdin'>, draft: string) {
+  await until(() => view.stdout.frame.includes('> ' + draft), 'complete draft: ' + draft);
+  view.stdin.write('\x15'); await settle(40);
+  view.stdin.write('\x0f'); await settle(60);
 }

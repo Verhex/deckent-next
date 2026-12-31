@@ -10,7 +10,7 @@ import type { TurnDelta } from '#surfaces/core/terminal-kit/index.js';
 import { WorklineApp, resolveWorklinePalette } from '#surfaces/core/terminal/index.js';
 import { openTerminalHost } from '#surfaces/core/terminal-host/index.js';
 import { panelFixture } from '../support/workline-panel-fixture.js';
-import { mountWorkline, settle, until, WORKLINE_TEST_LABELS } from '../support/workline-harness.js';
+import { mountWorkline, returnToCard, settle, until, WORKLINE_TEST_LABELS } from '../support/workline-harness.js';
 
 /**
  * TERMINAL-SABIT-DUZEN slice 2 security (lead note 2026-10-18, review "unintended approval (keystroke race)"): a decision card that takes the
@@ -39,7 +39,7 @@ const ledger = (calls: unknown[][]) => ({ scopeId: 'scope-a', async listWorkers(
   } });
 
 function mountCard(calls: unknown[][], gate: Promise<void>) {
-  const view = mountWorkline({ labels: { ...WORKLINE_TEST_LABELS, work: workSurfaceLabels('en'), decisionArm: decisionArmLabels('en') }, ledger: ledger(calls) as never, streamTurn: turn(gate) as never, decisionArmMs: ARM } as never, 100, { rows: 40 });
+  const view = mountWorkline({ labels: { ...WORKLINE_TEST_LABELS, work: workSurfaceLabels('en'), decisionArm: decisionArmLabels('en') }, ledger: ledger(calls) as never, streamTurn: turn(gate) as never, decisionArmMs: ARM } as never, 100, { rows: 40, letterMs: 1000 });
   mounted.push(view.instance); return view;
 }
 const cardShown = (view: ReturnType<typeof mountWorkline>) => view.stdout.frame.includes('Approval needed');
@@ -79,6 +79,7 @@ it('108: typed letters never approve once/session/always; Enter is not No; an op
           now += 1; await press('y');
         } finally { clock.mockRestore(); }
       } else await press('y');
+      await until(() => calls.length === 1, 'the single letter');
       expect(calls).toEqual([[true, undefined, word === 'hello' ? undefined : 'yes always pasted y1']]);
     } finally { instance.unmount(); }
   }
@@ -136,6 +137,7 @@ it('109: one early character only repeats itself on a real approval card and a q
           expect(stdout.frame).toContain('Enter confirm'); expect(stdout.frame).not.toContain(labels.typedText);
           await press('n');
         }
+        await until(() => calls.length === 1, `${owner}/${scenario} single letter`);
         expect(calls).toEqual(owner === 'question' ? [[['no']]] : [[false, undefined, undefined]]);
       } finally { instance.unmount(); }
     }
@@ -160,6 +162,7 @@ it('111: j and k are ordinary letters on the real approval card: k then Enter, k
       await press(second); expect(calls, `${first} then ${JSON.stringify(second)}`).toEqual([]);
       if (second !== '\r') { await press('\r'); expect(calls).toEqual([]); }
       await until(() => stdout.frame.includes(labels.unchosen), 'nothing chosen'); await press('n');
+      await until(() => calls.length === 1, 'the single letter');
       expect(calls).toEqual([[false, undefined, undefined]]);
     } finally { instance.unmount(); }
   }
@@ -180,6 +183,17 @@ it('111: j and k are ordinary letters on the real approval card: k then Enter, k
 }, 20_000);
 
 describe('decision card keystroke race (real Workline, production arming)', () => {
+  for (const word of ['yarın', 'nasıl', 'session']) it('keeps the approval unanswered for ' + word, async () => {
+    const gate = hold(), calls: unknown[][] = [], view = mountCard(calls, gate.promise);
+    try {
+      await until(() => view.stdout.frame.includes('READY'), 'ready'); view.stdin.write('go\r');
+      await until(() => cardShown(view), 'card'); await armed(() => view.stdout.frame, 'Enter confirm');
+      for (const ch of word) { view.stdin.write(ch); await settle(80); }
+      expect(view.stdout.frame).toContain(word); expect(cardShown(view)).toBe(true);
+      expect(calls).toEqual([]);
+    } finally { gate.release(); }
+  });
+
   it('keys typed for the input before the card appeared stay in the draft and decide nothing', async () => {
     const gate = hold(), calls: unknown[][] = [], view = mountCard(calls, gate.promise);
     try {
@@ -209,6 +223,8 @@ describe('decision card keystroke race (real Workline, production arming)', () =
       // Auto-repeat of y every 30 ms for longer than the arming period: never decides.
       for (let elapsed = 0; elapsed < ARM * 2.5; elapsed += 30) { view.stdin.write('y'); await settle(30); }
       expect(calls).toEqual([]);
+      // The different second letter returned the entire draft to the input. Explicit focus re-arms.
+      await returnToCard(view, '1' + 'y'.repeat(Math.ceil(ARM * 2.5 / 30)));
       // A bracketed paste after arming never answers either.
       await armed(() => view.stdout.frame, 'Enter confirm'); view.stdin.write('\u001b[200~y\r\u001b[201~'); await settle(60);
       expect(calls).toEqual([]);
@@ -510,27 +526,18 @@ describe('review 2026-10-18 (fail-open burst handling, focus return onto a decis
 });
 
 describe('CI 2026-10-18: a key during arming is never a silent swallow', () => {
-  it('109: one early key shows arming until ready, then press again; a focus round trip keeps the remembered key', async () => {
-    const gate = hold(), calls: unknown[][] = [], view = mountCard(calls, gate.promise), labels = decisionArmLabels('en');
+  it('keeps an early message in the input across Enter and returns only on Ctrl+O', async () => {
+    const gate = hold(), calls: unknown[][] = [], view = mountCard(calls, gate.promise);
     try {
       await until(() => view.stdout.frame.includes('READY'), 'ready'); view.stdin.write('go\r');
       await until(() => cardShown(view), 'card');
-      expect(view.stdout.frame).toContain(labels.arming); expect(view.stdout.frame).not.toContain('Enter confirm');
-      view.stdin.write('x'); await settle(40); expect(calls).toEqual([]);
-      expect(view.stdout.frame).toContain(labels.arming); expect(view.stdout.frame).not.toContain(labels.ignored);
-      view.stdin.write('\r'); await settle(40); expect(calls).toEqual([]); // Even Enter while unarmed is swallowed.
-      expect(view.stdout.frame).toContain(labels.arming); expect(view.stdout.frame).not.toContain(labels.typedText);
-      await until(() => view.stdout.frame.includes(labels.ignored), 'armed one early key');
-      expect(view.stdout.frame).not.toContain(labels.typedText);
-      view.stdin.write(CTRL_O); await settle(40); expect(view.stdout.frame).not.toContain(labels.ignored); view.stdin.write(CTRL_O);
-      await until(() => view.stdout.frame.includes(labels.ignored), 'the early x is still remembered after the focus round trip'); expect(calls).toEqual([]);
-      view.stdin.write('h'); await until(() => view.stdout.frame.includes(labels.typedText), 'another letter after the early x is text');
-      view.stdin.write('n'); await settle(40); expect(calls).toEqual([]);
-      view.stdin.write('\r'); await settle(40); expect(calls).toEqual([]);
-      expect(view.stdout.frame).toContain(labels.unchosen); expect(view.stdout.frame).toContain('Enter confirm');
-      view.stdin.write(CTRL_O); await settle(40); view.stdin.write(CTRL_O);
-      await until(() => view.stdout.frame.includes('Enter confirm'), 'normal keys after unchosen re-arm');
-      expect(view.stdout.frame).not.toContain(labels.unchosen);
+      expect(view.stdout.frame).toContain(decisionArmLabels('en').arming);
+      view.stdin.write('x'); await settle(80);
+      expect(view.stdout.frame).toContain('> x');
+      view.stdin.write('\r'); await settle(420);
+      for (const ch of 'yarın') { view.stdin.write(ch); await settle(80); }
+      expect(view.stdout.frame).toContain('> yarın'); expect(calls).toEqual([]);
+      view.stdin.write(CTRL_O); await until(() => view.stdout.frame.includes('Enter confirm'), 're-arm');
       view.stdin.write('n'); await until(() => calls.length === 1, 'fresh n after focus re-arm'); expect(calls[0]![1]).toBe('deny');
     } finally { gate.release(); }
   });

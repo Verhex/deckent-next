@@ -3,5 +3,7 @@
   "maxFiles": 50,
   "diffViewLines": 18,
   "countdownMs": 1000,
+  "refreshDelaysMs": [100, 200, 400, 800, 1000, 1500, 2000],
+  "maxRetryHops": 32,
   "recentRows": 5
 }

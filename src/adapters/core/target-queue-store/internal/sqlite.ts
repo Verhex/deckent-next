@@ -1,10 +1,11 @@
 import type { DatabaseSync } from 'node:sqlite';
-import { encodeCommandProjection, targetQueueRequestSchema, targetQueueRecordSchema, queueDelegationSchema, sameQueueDelivery, TargetQueueError,
+import { encodeCommandProjection, targetQueueRequestSchema, targetQueueRecordSchema, queueDelegationSchema, queueTicketDeadline, sameQueueDelivery, TargetQueueError,
   type TargetQueueRequest, type TargetQueueRecord } from '#domain/index.js';
 import { targetQueueKey, decodeTargetQueueRow, assertTargetQueueBounds, newQueueRecord, assertQueueChange, type TargetQueueStore, type TargetQueueBounds, type TargetQueueAudit } from '#engine/index.js';
 import { SqliteAuditStore } from '#adapters/core/audit-store/index.js';
-import { ledgerTransaction, EFFECT_OPEN_STATE_SQL } from '#adapters/core/sqlite-ledger/index.js';
+import { queueVerificationRow, readVerificationDelivery, ledgerTransaction, EFFECT_OPEN_STATE_SQL } from '#adapters/core/sqlite-ledger/index.js';
 const open = "state NOT IN('settled','cancelled','expired','parked')";
+const priority = "CASE WHEN json_valid(record) AND json_extract(record,'$.schedule.role')='first' THEN 0 ELSE 1 END";
 /** Short ledger transactions only; audit and queue CAS commit together. The service owns this writer, never the public client. */
 export class SqliteTargetQueue implements TargetQueueStore {
   constructor(private readonly db: DatabaseSync) {}
@@ -16,17 +17,18 @@ export class SqliteTargetQueue implements TargetQueueStore {
     return row ? decodeTargetQueueRow(row) : null;
   }
   forVerification(scopeId: string, runId: string): TargetQueueRecord | null {
-    const rows = this.db.prepare("SELECT * FROM target_queue WHERE scope_id=? AND (CASE WHEN json_valid(record) THEN json_extract(record,'$.effectCommandIds[3]') END)=? LIMIT 2").all(scopeId, runId);
-    if (rows.length > 1) throw new TargetQueueError('QUEUE_CORRUPT');
-    return rows[0] ? decodeTargetQueueRow(rows[0]) : null;
+    const row = queueVerificationRow(this.db, scopeId, runId);
+    return row ? decodeTargetQueueRow(row) : null;
   }
+  verificationFor(scopeId: string, runId: string) { return readVerificationDelivery(this.db, scopeId, runId); }
   pending(limit: number, after: Readonly<{ key: string; ordinal: number }> | null = null): readonly TargetQueueRecord[] {
-    return this.db.prepare(`SELECT * FROM target_queue WHERE ${open} AND (target_key>? OR (target_key=? AND ordinal>?)) ORDER BY target_key,ordinal LIMIT ?`)
-      .all(after?.key ?? '', after?.key ?? '', after?.ordinal ?? 0, limit).map(decodeTargetQueueRow);
+    return this.db.prepare(`SELECT * FROM target_queue WHERE ${open} AND (target_key,${priority},ordinal) > (?,coalesce(
+      (SELECT ${priority} FROM target_queue WHERE target_key=? AND ordinal=?),1),?) ORDER BY target_key,${priority},ordinal LIMIT ?`)
+      .all(after?.key ?? '', after?.key ?? '', after?.ordinal ?? 0, after?.ordinal ?? 0, limit).map(decodeTargetQueueRow);
   }
   epoch(key: string): number { return Number(this.db.prepare("SELECT coalesce(max((CASE WHEN json_valid(record) THEN json_extract(record,'$.epoch') END)),0) AS n FROM target_queue WHERE target_key=?").get(key)?.n); }
   head(key: string): TargetQueueRecord | null {
-    const row = this.db.prepare(`SELECT * FROM target_queue WHERE target_key=? AND ${open} ORDER BY ordinal LIMIT 1`).get(key);
+    const row = this.db.prepare(`SELECT * FROM target_queue WHERE target_key=? AND ${open} ORDER BY ${priority},ordinal LIMIT 1`).get(key);
     return row ? decodeTargetQueueRow(row) : null;
   }
   list(scopeId: string, after: string | null, limit: number): readonly TargetQueueRecord[] {
@@ -57,14 +59,31 @@ export class SqliteTargetQueue implements TargetQueueStore {
       .all(limit).map(row => ({ scopeId: String(row.scope_id), runId: String(row.run_id), grantedBy: queueDelegationSchema.unwrap().shape.grantedBy.parse(JSON.parse(String(row.granted))) }));
   }
   ahead(record: TargetQueueRecord, limit: number): readonly TargetQueueRecord[] {
-    return this.db.prepare(`SELECT * FROM target_queue WHERE scope_id=? AND target_key=? AND ordinal<? AND ${open} ORDER BY ordinal LIMIT ?`)
-      .all(record.request.identity.scopeId, record.key, record.ordinal, limit).map(decodeTargetQueueRow);
+    return this.db.prepare(`SELECT * FROM target_queue WHERE scope_id=? AND target_key=? AND (${priority},ordinal)<(?,?) AND ${open} ORDER BY ${priority},ordinal LIMIT ?`)
+      .all(record.request.identity.scopeId, record.key, record.schedule?.role === 'first' ? 0 : 1, record.ordinal, limit).map(decodeTargetQueueRow);
   }
   private retain(record: TargetQueueRecord, audit: TargetQueueAudit): TargetQueueRecord {
     audit(new SqliteAuditStore(this.db), record);
     this.db.prepare('INSERT INTO target_queue_events(scope_id,command_id,revision,record) VALUES(?,?,?,?)')
       .run(record.request.identity.scopeId, record.request.commandId, record.revision, JSON.stringify(record));
     return record;
+  }
+  reschedule(rows: readonly TargetQueueRecord[], replace: (row: TargetQueueRecord, epoch: number) => TargetQueueRecord, audit: TargetQueueAudit): void {
+    this.transaction(() => {
+      const key = rows[0]!.key, epoch = this.epoch(key) + 1;
+      const current = this.db.prepare(`SELECT * FROM target_queue WHERE target_key=? AND ${open} ORDER BY ${priority},ordinal LIMIT ?`).all(key, rows.length);
+      if (JSON.stringify(current.map(decodeTargetQueueRow)) !== JSON.stringify(rows)) throw new TargetQueueError('QUEUE_CONFLICT');
+      for (const row of rows) {
+        const next = replace(row, epoch);
+        if (next !== row) this.write(row, targetQueueRecordSchema.parse(next), audit);
+      }
+    });
+  }
+  private write(before: TargetQueueRecord, next: TargetQueueRecord, audit: TargetQueueAudit) {
+    if (this.db.prepare('UPDATE target_queue SET revision=?,state=?,record=? WHERE scope_id=? AND command_id=? AND record=?')
+      .run(next.revision, next.state, JSON.stringify(next), before.request.identity.scopeId, before.request.commandId, JSON.stringify(before)).changes !== 1)
+      throw new TargetQueueError('QUEUE_CONFLICT');
+    return this.retain(next, audit);
   }
   reserve(first: TargetQueueRecord, owner: string, now: number, bounds: TargetQueueBounds, audit: TargetQueueAudit): readonly TargetQueueRecord[] {
     assertTargetQueueBounds(bounds);
@@ -77,13 +96,10 @@ export class SqliteTargetQueue implements TargetQueueStore {
       for (const row of this.db.prepare(`SELECT * FROM target_queue WHERE target_key=? AND ${open} ORDER BY ordinal LIMIT ?`).all(first.key, bounds.batchSize)) {
         const before = decodeTargetQueueRow(row);
         if (before.request.operation !== first.request.operation || before.state !== 'queued' || before.request.identity.scopeId !== first.request.identity.scopeId || before.request.policyRevision !== first.request.policyRevision
-          || JSON.stringify(before.request.actor) !== JSON.stringify(first.request.actor) || before.request.deadline <= now) break;
+          || JSON.stringify(before.request.actor) !== JSON.stringify(first.request.actor) || queueTicketDeadline(before) <= now) break;
         const next = targetQueueRecordSchema.parse({ ...before, revision: before.revision + 1, state: 'revalidating', ownerInstance: owner, epoch, leaseDeadline: now + bounds.leaseMs });
         assertQueueChange(before, next);
-        if (this.db.prepare('UPDATE target_queue SET revision=?,state=?,record=? WHERE scope_id=? AND command_id=? AND record=?')
-          .run(next.revision, next.state, JSON.stringify(next), before.request.identity.scopeId, before.request.commandId, JSON.stringify(before)).changes !== 1)
-          throw new TargetQueueError('QUEUE_CONFLICT');
-        records.push(this.retain(next, audit));
+        records.push(this.write(before, next, audit));
       }
       if (!records.length) throw new TargetQueueError('QUEUE_EXPIRED');
       return records;
@@ -110,7 +126,9 @@ export class SqliteTargetQueue implements TargetQueueStore {
         || this.db.prepare(`SELECT 1 FROM effect_intents WHERE target_kind=? AND target_id=? AND ${EFFECT_OPEN_STATE_SQL} LIMIT 1`)
           .get(request.target.target.kind, request.target.target.id)) throw new TargetQueueError('QUEUE_RECOVERY_REQUIRED');
       const ordinal = Number(this.db.prepare('SELECT coalesce(max(ordinal),0)+1 AS n FROM target_queue WHERE target_key=?').get(key)?.n);
-      const record = newQueueRecord(request, ordinal);
+      const initial = newQueueRecord(request, ordinal), retry = request.delegation?.requeue;
+      const passed = retry && this.load(scopeId, retry.sourceCommandId)?.schedule?.passed;
+      const record = !passed ? initial : targetQueueRecordSchema.parse({ ...initial, schemaVersion: 2, schedule: { passed, generation: 1, role: 'normal' } });
       this.db.prepare('INSERT INTO target_queue(scope_id,command_id,target_key,ordinal,revision,state,record) VALUES(?,?,?,?,?,?,?)')
         .run(scopeId, request.commandId, key, ordinal, record.revision, record.state, JSON.stringify(record));
       return this.retain(record, audit);
@@ -121,12 +139,10 @@ export class SqliteTargetQueue implements TargetQueueStore {
     assertQueueChange(previous, next);
     return this.transaction(() => {
       const head = this.head(previous.key);
-      if (next.state === 'revalidating' && (!head || head.ordinal !== previous.ordinal)) throw new TargetQueueError('QUEUE_TARGET_BUSY');
-      if (next.state === 'revalidating' && Number(this.db.prepare(`SELECT count(DISTINCT target_key) AS n FROM target_queue WHERE ${open} AND state!='queued'`).get()?.n) >= bounds.activeTargets) throw new TargetQueueError('QUEUE_CAPACITY');
-      const changed = this.db.prepare('UPDATE target_queue SET revision=?,state=?,record=? WHERE scope_id=? AND command_id=? AND record=?')
-        .run(next.revision, next.state, JSON.stringify(next), previous.request.identity.scopeId, previous.request.commandId, JSON.stringify(previous));
-      if (changed.changes !== 1) throw new TargetQueueError('QUEUE_CONFLICT');
-      return this.retain(next, audit);
+      if (previous.state === 'queued' && next.state === 'revalidating' && (!head || head.ordinal !== previous.ordinal)) throw new TargetQueueError('QUEUE_TARGET_BUSY');
+      if (previous.state === 'queued' && next.state === 'revalidating' && Number(this.db.prepare(`SELECT count(DISTINCT target_key) AS n FROM target_queue WHERE ${open} AND state!='queued'`).get()?.n) >= bounds.activeTargets) throw new TargetQueueError('QUEUE_CAPACITY');
+      if ((next.state === 'publishing' || next.state === 'adopting') && head?.ordinal !== previous.ordinal) throw new TargetQueueError('QUEUE_TARGET_BUSY');
+      return this.write(previous, next, audit);
     });
   }
 }

@@ -2469,10 +2469,10 @@ Regenerate: `npm run report:ai-floor`. Check without writing: `npm run report:ai
 - `src/domain/core/agent-tool/internal/ai-proposals.ts`: `e6b2556f2dc3c486e20e21d1e72f03f0f71e4ddff4d848f119fb09b80b5f9827`
 - `src/domain/core/agent-tool/internal/contract.ts`: `db8926a0ed593318c401c79645cc54374b3d23e3f3ad1953db9e0d32d7b27616`
 - `src/domain/core/agent-tool/internal/text.ts`: `9ee5a731b6745d74c261e71c0f805494ca206474a632513f237e792e308192d2`
-- `src/domain/core/agent-turn/index.ts`: `d6f43cf7c5d3ee8e236a7ea3d6cf9a578acdedd7a3629725ff01b328a5d7b6cc`
+- `src/domain/core/agent-turn/index.ts`: `b1959fd5c1949bd9fcf0bfc0ba5301813f04862bc7c948cb6044fa26f97f3b26`
 - `src/domain/core/agent-turn/internal/card-facts.ts`: `e6be8440881672abcd9feade18bc73aec0bbd56d371c493945bcacff471f1979`
 - `src/domain/core/agent-turn/internal/continuation.ts`: `29d689f7e5f0f1ad5eb4baa2d15ea69c06030e0dd359f1de8d011c197d859c35`
-- `src/domain/core/agent-turn/internal/contract.ts`: `5b6e244cac599c21e8a1e4a9846f5a79937475d5379e3be52e717f511490e918`
+- `src/domain/core/agent-turn/internal/contract.ts`: `1cf5a4e70eeada70f4bc894b09600ebe65df9315697b9a36c46390f24a4197ed`
 - `src/domain/core/agent-turn/internal/file-token.ts`: `44fb747cda5851edbdbe07b1efce8ab0514beb460b0870d3280fdab8d5c61e85`
 - `src/domain/core/agent-turn/internal/scratch.ts`: `309f7e4222cedc665efdb97ae21f7dac32e26db9627635268fb231b725e33d04`
 - `src/domain/core/agent-turn/internal/session-note.ts`: `948f2acb4fadacb8ae3de808533c0b06730d44f806c6966117e014bdc434743e`
@@ -2535,10 +2535,10 @@ Regenerate: `npm run report:ai-floor`. Check without writing: `npm run report:ai
 - `src/domain/core/primitives/internal/values.ts`: `a3fac69f055866b7387f6a69f289c76a06b238e3bd45785874947ac05652a4a1`
 - `src/domain/core/principal/index.ts`: `b505227baf0bf76b4d14857f0356c81a4c18717fb246ada8f4459ac3a30e38ae`
 - `src/domain/core/principal/internal/principal.ts`: `18473c3398cdcfa73a1bb7d4492bb7b05d15b628bcb6a1772ea398ab03702344`
-- `src/domain/core/provider-catalog/index.ts`: `c1f4345a6d4a85e8d255bfaea7851866d79cfb3bda125787dbc08bb0044e44b4`
+- `src/domain/core/provider-catalog/index.ts`: `3422326350acf3436f7533264eb21036ddad34c0df173d0ad687a3a1b48a47fe`
 - `src/domain/core/provider-catalog/internal/binding.ts`: `8993ed3f60a625cd4da7b030f68a2aa520b42c722c291a00796e1afc9e15e4d9`
 - `src/domain/core/provider-catalog/internal/catalog-document.ts`: `2b2a2ef41dbb60cae02c65d07350b5dc05e22a3f83c2c0f589d1a6419a2ad6ae`
-- `src/domain/core/provider-catalog/internal/catalog-families.ts`: `56bd8cfc5ccfd3f0acf268faf6ff4366243185fcce88898a8070b596cf60c391`
+- `src/domain/core/provider-catalog/internal/catalog-families.ts`: `0d12a3b941331271832630313cdb4eb2ff5041ea1f49c44f19453217cd3d4a93`
 - `src/domain/core/provider-catalog/internal/catalog-metadata.ts`: `0fd6ec004fe800fff33c610bb024260c19a954e5f5e3d6ede5d2e70dc13e4a33`
 - `src/domain/core/provider-catalog/internal/catalog-values.ts`: `05a8df094661a9f8c98b6d5ab46a5df85e0fde93b6310ffa28372eeae50f7ce0`
 - `src/domain/core/provider-catalog/internal/catalog.ts`: `5bceae14bfe3b6fd4b878c0f453715151d7d8c19b3b206f6175d7d632ebe492d`

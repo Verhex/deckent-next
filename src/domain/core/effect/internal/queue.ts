@@ -46,16 +46,21 @@ export const sameQueueDelivery = (a: TargetQueueRequest, b: TargetQueueRequest):
 export const targetQueueStateSchema = z.enum(['queued', 'revalidating', 'verifying', 'awaiting-confirmation', 'publishing', 'adopting',
   'reconciling', 'cancelled', 'expired', 'parked', 'settled']);
 export const targetQueueOutcomeSchema = z.enum(['adopted', 're-prepared+adopted', 'conflict-needs-reattempt', 'verification-failed', 'target-protected', 'stale-refused']);
-export const targetQueueRecordSchema = z.strictObject({ schemaVersion: z.literal(1), request: targetQueueRequestSchema,
+export const targetQueueRecordSchema = z.strictObject({ schemaVersion: z.union([z.literal(1), z.literal(2)]), request: targetQueueRequestSchema,
+  /** Migrated on the first independent preparation or pass. Original tickets and immutable events retain their v1 encoding. */
+  schedule: z.strictObject({ generation: counterSchema.positive(), passed: counterSchema, role: z.enum(['normal', 'probe', 'first']) }).readonly().optional(),
   key: digest, ordinal: counterSchema.positive(), revision: counterSchema, state: targetQueueStateSchema,
   ownerInstance: identitySchema.nullable(), epoch: counterSchema, leaseDeadline: counterSchema.nullable(),
   candidate: candidateBindingSchema.nullable(), verification: candidateEvidenceSchema.nullable(), batchDigest: digest.nullable(),
   effectCommandIds: z.array(identitySchema), evidenceRefs: z.array(digest), outcome: targetQueueOutcomeSchema.nullable(),
   /** Additive (BENIMSEME-DEPO-KIMLIGI): the typed code of the failure an effect stopped on, or why a started ticket parked as not applied. */
   reason: queueReasonSchema.nullable().optional(),
+  /** A typed order displaced this ticket. Only its wait can grow, never an issued card or order. */
+  deferredDeadline: counterSchema.optional(),
   /** Additive: when this ticket's verification began (ms), written once with `verifying`; absent on a ticket from before it, whose bound counts from `submittedAt`. */
-  verifyingSince: counterSchema.optional() }).readonly();
+  verifyingSince: counterSchema.optional() }).refine(row => (row.schemaVersion === 2) === !!row.schedule).readonly();
 export type TargetQueueRecord = z.infer<typeof targetQueueRecordSchema>;
+export const queueTicketDeadline = (record: TargetQueueRecord) => record.deferredDeadline ?? record.request.deadline;
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export type TargetQueueState = z.infer<typeof targetQueueStateSchema>;
 export type TargetQueueOutcome = z.infer<typeof targetQueueOutcomeSchema>;
 export class TargetQueueError extends CodedError {

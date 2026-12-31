@@ -2,7 +2,7 @@ import { useTimingFrame } from '#surfaces/core/terminal-kit-ink/index.js';
 import { useEffect, useRef, useState } from 'react';
 import { fillTemplate, span } from '#surfaces/core/terminal-render/index.js';
 import { PICKER_INITIAL, pickerView, type PickerNode, type PickerResult, type PickerState, type PickerTree } from '#surfaces/core/terminal-picker/index.js';
-import { PickerWindow, useLoadingText, BudgetWindow, budgetEntry, WorkspaceWindow, CacheWindow, cacheEntry, type BudgetPanelView, type CachePanelView, type ModelPanelChoice, type ModelPanelLabels, type ModelPanelPort, type ModelPanelReference, type ModelPanelView, type PanelLabels, type PanelNotice } from '#surfaces/core/terminal-panels/index.js';
+import { PickerWindow, useLoadingText, BudgetWindow, budgetEntry, WorkspaceWindow, CacheWindow, cacheEntry, type BudgetPanelView, type CachePanelView, type ModelOffer, type ModelPanelChoice, type ModelPanelLabels, type ModelPanelPort, type ModelPanelReference, type ModelPanelView, type PanelLabels, type PanelNotice } from '#surfaces/core/terminal-panels/index.js';
 import { ProviderPanel } from './provider-panel.js';
 import type { ProviderWindowPort } from './context.js';
 import { subscriptionModelView } from './readiness.js';
@@ -71,7 +71,7 @@ export function ModelPanel({ port, labels, push, openApproval, onError, onClose 
   const [state, setState] = useState<PickerState>(PICKER_INITIAL);
   const [shadow, setShadow] = useState<Readonly<{ choice: ModelPanelChoice; projectModel: string; first: readonly string[] }> | null>(null);
   // Stage 1: the scope budget row (create / change) and its window; a budget read failure only hides the row.
-  const [providerOpen, setProviderOpen] = useState(false);
+  const [providerOpen, setProviderOpen] = useState<boolean | ModelOffer>(false);
   const [fix, setFix] = useState<{ choice: ModelPanelChoice; action: 'activate' | 'deactivate' | 'reconcile' } | null>(null);
   const [budget, setBudget] = useState<BudgetPanelView | null>(null), [budgetOpen, setBudgetOpen] = useState(false);
   // CACHE-SLICE1: the cache migration row (existing profiles without a cache choice) and the model-switch question over a large context.
@@ -94,7 +94,8 @@ export function ModelPanel({ port, labels, push, openApproval, onError, onClose 
   const loading = useLoadingText(labels, !view || preparing);
   if (!view) return <PickerWindow title={[span(loading)]} bodyRows={BODY_ROWS} tree={null} labels={labels.picker} listHints={words.hints} position={labels.position}
     onClose={onClose} onResult={onClose} />;
-  if (providerOpen && port.provider) return <ProviderPanel port={port.provider} model={port} labels={labels} push={push} openApproval={openApproval} onError={onError} onClose={() => { setProviderOpen(false); void inspect(setView); }} />;
+  if (providerOpen && port.provider) return <ProviderPanel port={port.provider} model={port}
+    focus={typeof providerOpen === 'boolean' ? undefined : { kind: providerOpen.kind, offer: providerOpen, largeContext: port.largeContext?.() ?? null, answered() {} }} labels={labels} push={push} openApproval={openApproval} onError={onError} onClose={() => { setProviderOpen(false); void inspect(setView); }} />;
   if (budgetOpen && budget && port.budget) return <BudgetWindow port={port.budget} view={budget} labels={labels} push={push} onDone={onClose} />;
   if (cacheOpen && cache && port.cache) return <CacheWindow port={port.cache} view={cache} labels={labels} push={push} openApproval={openApproval} onError={onError} onDone={onClose} />;
   if (workspaceOpen && port.workspace && labels.workspace) return <WorkspaceWindow port={port.workspace} profiles={workspaces} labels={labels} push={push} openApproval={openApproval} onError={onError} onDone={onClose} />;
@@ -106,11 +107,17 @@ export function ModelPanel({ port, labels, push, openApproval, onError, onClose 
   const entry = metered ? budgetEntry(budget, labels.budget) : null, cacheRow = cacheEntry(cache, labels.cache), listed = modelPanelTree(view, port.pinned(), words, view.title, Boolean(port.makeDefault), tokens !== null);
   // BeUser alpha.56.1 (3t): with nothing to pick, the first row is the way to connect a model (the same `/provider` flow), like an empty state's action.
   const connect = !view.choices.length && port.provider && words.connect ? [{ id: CONNECT, label: words.connect, unscoped: true }] : [];
-  const tree: PickerTree = { ...listed, items: [...connect, ...(entry ? [{ id: BUDGET, label: entry.label, detail: entry.detail, unscoped: true }] : []),
+  const offers = port.provider?.connectModel ? view.offers ?? [] : [];
+  const tree: PickerTree = { ...listed, items: [...offers.map(({ label, nativeId }) => ({ id: `:offer:${nativeId}`, label, unscoped: true })), ...connect, ...(entry ? [{ id: BUDGET, label: entry.label, detail: entry.detail, unscoped: true }] : []),
     ...(workspaces.length && labels.workspace ? [{ id: WORKSPACE, label: labels.workspace.entry, unscoped: true }] : []),
     ...(protocol && labels.protocol ? [{ id: PROTOCOL, label: labels.protocol.entry, detail: protocol.detail, unscoped: true }] : []),
     ...(cacheRow ? [{ id: CACHE, label: cacheRow.label, detail: cacheRow.detail, unscoped: true }] : []), ...listed.items] };
   const chosen = (result: PickerResult) => {
+    if (result.kind === 'selected' && result.id.startsWith(':offer:')) {
+      const offer = offers.find(row => result.id === `:offer:${row.nativeId}`);
+      if (offer) setProviderOpen(offer);
+      return;
+    }
     if (result.kind === 'selected' && result.id === CONNECT) { setProviderOpen(true); return; }
     if (result.kind === 'selected' && result.id === BUDGET) { setBudgetOpen(true); return; }
     if (result.kind === 'selected' && result.id === CACHE) { setCacheOpen(true); return; }

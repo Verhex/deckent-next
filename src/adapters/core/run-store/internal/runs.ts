@@ -268,8 +268,9 @@ export class SqliteRunJournal {
       }
       let host: TaskDecisionHostEvidence | undefined;
       if (parsed.action === 'accept' && binding) {
-        // ...and only while that attempt's retained patch is still the one the person was shown.
-        if (parsed.shownPatch !== undefined && readRunBoundDispatch(this.db, binding.identity).dispatch?.patch?.digest !== parsed.shownPatch) throw new RunStoreError('RUN_CONTROL_BINDING_CHANGED');
+        // Bind the retained bytes for both the preview and the person's explicit order without a preview.
+        const bound = parsed.shownPatch ?? parsed.sentencePatch;
+        if (bound !== undefined && readRunBoundDispatch(this.db, binding.identity).dispatch?.patch?.digest !== bound) throw new RunStoreError('RUN_CONTROL_BINDING_CHANGED');
         const evaluation = readTaskHandoffEvaluation(this.db, binding.identity);
         if (evaluation && bindOperationEvidenceUse(this.db, current, evaluation).criteria.some(row => row.reason === 'OPERATION_EVIDENCE_OTHER_RUN')) throw new TaskEvaluationError('OPERATION_EVIDENCE_OTHER_RUN');
         // Owner 266: the host evidence is this attempt's own retained patch, the one its evaluation recorded (logs and output never qualify).

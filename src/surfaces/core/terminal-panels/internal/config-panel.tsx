@@ -138,7 +138,7 @@ export function ConfigPanel({ port, labels, push, openApproval, onError, onClose
         .then(lines => push(lines.map(text => ({ level: apply ? 'info' as const : 'warning' as const, text }))), onError).finally(() => { busy.current = false; cancelStep(); });
     };
     // A confirmation step is a decision window (owner 108): only its own keys count as handled, so typed text never reaches `y`.
-    return <Window decision title={[span(offer.title, { bold: true })]} body={offer.lines.map(text => ({ spans: [span(text)] }))} hints={words.baselineHint} position={labels.position}
+    return <Window letterKeys="yn" decision title={[span(offer.title, { bold: true })]} body={offer.lines.map(text => ({ spans: [span(text)] }))} hints={words.baselineHint} position={labels.position}
       onClose={() => answer(false)} onInput={(input, key) => {
         if (/^y$/iu.test(input)) { answer(true); return true; }
         if (/^n$/iu.test(input) || key.escape) { answer(false); return true; }

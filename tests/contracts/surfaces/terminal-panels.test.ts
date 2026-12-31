@@ -1,3 +1,4 @@
+import { mountWorkline, returnToCard } from '../support/workline-harness.js';
 import { writeFile, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -10,10 +11,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { PermissionModeView } from '#domain/index.js';
 import { resolveWorklinePalette, WorklinePaletteProvider } from '#surfaces/core/terminal-kit-ink/index.js';
 import { cells, resolveRenderGlyphs, RenderGlyphsContext, span } from '#surfaces/core/terminal-render-ink/index.js';
-import { DECISION_ARM_DEFAULT, DECISION_DRAWN_MS, DECISION_REPEAT_MS, QueuedListOpeningContext, WindowStackProvider } from '#surfaces/core/terminal-window/index.js';
+import { CardLetterDelay, DECISION_ARM_DEFAULT, DECISION_DRAWN_MS, DECISION_REPEAT_MS, DecisionArmLabelsContext, QueuedListOpeningContext, WindowStackProvider } from '#surfaces/core/terminal-window/index.js';
 import { configPanelTree, editEntry, maskEntry, mcpPanelTree, mcpArgs, mcpPair, mcpWizardSteps, modePanelTree, type ConfigPanelPort, type ConfigPanelView, type McpPanelPort,
   type McpServerDraft, type McpTrustQuestion, type PanelNotice } from '#surfaces/core/terminal-panels/index.js';
 import { SettingsPanel } from '#surfaces/core/terminal-provider/index.js';
+import { decisionArmLabels } from '#surfaces/core/cli-human/index.js';
 import { terminalPanelLabels } from '#surfaces/core/work-labels/index.js';
 
 // T3 L4 PANELS — the `/mode`, `/config` and `/mcp` windows on the real Ink view (in-process ports): locked rows say why and cannot be chosen,
@@ -54,7 +56,7 @@ function mount(node: ReactElement, columns = 100, rows = 40, ascii = false) {
   const stdin = Object.assign(new PassThrough(), { isTTY: true, setRawMode() { return stdin; }, ref() { return stdin; }, unref() { return stdin; } });
   const tree = createElement(WorklinePaletteProvider, { palette: resolveWorklinePalette('none'),
     children: createElement(RenderGlyphsContext.Provider, { value: resolveRenderGlyphs(ascii) }, createElement(WindowStackProvider, null, node)) });
-  const instance = render(tree, { stdout: stdout as unknown as NodeJS.WriteStream, stdin: stdin as unknown as NodeJS.ReadStream, debug: true, exitOnCtrlC: false, patchConsole: false });
+  const instance = render(createElement(CardLetterDelay.Provider, { value: 10 }, tree), { stdout: stdout as unknown as NodeJS.WriteStream, stdin: stdin as unknown as NodeJS.ReadStream, debug: true, exitOnCtrlC: false, patchConsole: false });
   mounted.push(instance);
   return { frame: () => stdout.frame, stdin, flush: () => instance.waitUntilRenderFlush(), press: async (keys: string, ms?: number) => { for (const key of splitKeys(keys)) {
       // A deliberate Enter follows the rendered selection. Raw input tests keep their original timing.
@@ -91,6 +93,29 @@ it('112: an armed queued catalog still waits anew when it enters a scope decisio
   view.stdin.write(ENTER); await tick(20); expect(results).toEqual([]);
   await tick(220);
   expect(results).toEqual([{ kind: 'selected', path: ['value'], id: 'value', scope: 'project' }]);
+});
+
+it('a list filter typed over a row that acts at once is not text typed on the scope card it leads to; text typed on that card still is', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+  const results: unknown[] = [], words = decisionArmLabels('en'), labels = terminalPanelLabels('en').picker;
+  const view = mount(createElement(DecisionArmLabelsContext.Provider, { value: words }, createElement(PickerWindow, {
+    title: [span('Models')], bodyRows: 1, position: '', labels, submitFilter: true,
+    tree: { title: 'Models', items: [{ id: 'offer', label: 'New model', unscoped: true }, { id: 'codex', label: 'Codex' }], scopes: [{ id: 'session', label: 'This session' }] },
+    onResult: result => { results.push(result); } })));
+  const tick = async (ms: number) => { await new Promise(resolve => setImmediate(resolve)); await vi.advanceTimersByTimeAsync(ms); await view.flush(); };
+  await tick(20); // the row that acts at once was drawn only a moment ago, so it cannot be answered yet
+  for (const key of 'cod') { view.stdin.write(key); await tick(25); }
+  expect(view.frame()).toContain('filter: cod');
+  await tick(1500); view.stdin.write(ENTER); await tick(20);
+  expect(view.frame()).toContain('This session'); expect(view.frame()).toContain(words.arming);
+  await tick(DECISION_ARM_DEFAULT);
+  expect(view.frame()).not.toContain(words.typedText); expect(view.frame()).toContain(labels.hintScope);
+  for (const key of 'ok') { view.stdin.write(key); await tick(25); }
+  expect(view.frame()).toContain(words.typedText);
+  await tick(DECISION_REPEAT_MS); view.stdin.write(ENTER); await tick(300);
+  expect(results).toEqual([]); expect(view.frame()).toContain(words.unchosen);
+  await tick(1500); view.stdin.write(ENTER); await tick(300);
+  expect(results).toEqual([{ kind: 'selected', path: ['codex'], id: 'codex', scope: 'session' }]);
 });
 
 describe('/mode window', () => {
@@ -373,6 +398,27 @@ describe('CS-1 allowed new value preview', () => {
 });
 
 describe('owner 108: the confirmation steps of the settings panels are decision windows', () => {
+  for (const kind of ['policy', 'config'] as const) it('keeps the ' + kind + ' confirmation open while writing a message', async () => {
+    const apply = vi.fn(async () => []), labels = terminalPanelLabels('en');
+    const config: ConfigPanelPort = { ...configPort([]), inspect: async () => ({ ...CONFIG, fields: [
+      { ...CONFIG.fields[0]!, key: 'operations.demo', section: 'operations', description: 'Demo operation' }] }),
+      operationsBaseline: { offer: async () => ({ scopeId: 'scope', digest: 'digest', title: 'CARD-QUESTION', lines: ['what it grants'], later: 'LATER' }), apply } };
+    const view = mountWorkline({ panels: { labels, ports: { config, policy: {
+      scopes: async () => ['scope-a'], inspect: async () => ({ groups: [{ id: 'decision:d1', label: 'DELEGATE-ONE', detail: 'detail', note: 'note' }] }),
+      preview: async (scopeId, groupId, action) => ({ scopeId, groupId, action, digest: 'digest', lines: [{ label: '', text: 'CARD-QUESTION' }], applicable: true, delegation: true }), apply,
+    } } } }, 140, { rows: 40, letterMs: 1000 });
+    mounted.push(view.instance);
+    const frame = () => view.stdout.frame;
+    await settle(80); view.stdin.write('/' + kind + ENTER);
+    const steps = kind === 'policy' ? ['scope-a', 'DELEGATE-ONE', labels.policy!.delegateGrant!] : ['', '', '', 'choose scope'];
+    for (const step of steps) { await drawn(frame, step); await settle(180); view.stdin.write(ENTER); }
+    await drawn(frame, 'CARD-QUESTION');
+    for (const word of ['yarın', 'nasıl']) {
+      for (const ch of word) { view.stdin.write(ch); await settle(80); }
+      await returnToCard(view, word);
+      expect(frame()).toContain('CARD-QUESTION'); expect(apply).not.toHaveBeenCalled();
+    }
+  });
   it('/policy: on the preview that applies, typed text, its Enter and a y inside it apply nothing; a deliberate Enter or y applies once', async () => {
     const applied: string[] = [], group = { id: 'g1', label: 'GROUP-ONE', detail: 'detail', note: 'note' }, words = terminalPanelLabels('en').policy!;
     const port: NonNullable<Parameters<typeof SettingsPanel>[0]['ports']['policy']> = { scopes: async () => ['scope-a'], inspect: async () => ({ groups: [group] }),

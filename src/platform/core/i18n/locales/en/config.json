@@ -97,7 +97,7 @@
   "config.field.targetQueue.chainSize": "Upper bound on how many tickets are chained into one batch; the effective batch is the smaller of batchSize and chainSize.",
   "config.field.targetQueue.batchWindowMs": "How long (ms) the first queued ticket of a target waits for others to join its batch before work starts; also the service's shortest rescan interval.",
   "config.field.targetQueue.leaseMs": "How long (ms) a service instance holds a batch it took; after it passes another instance may take the batch over.",
-  "config.field.targetQueue.ttlMs": "A new ticket's deadline (ms after it is queued).",
+  "config.field.targetQueue.ttlMs": "Ticket lifetime in ms. Starts at enqueue. For a delivery order sealed while queued, starts at verification and ends no later than the order.",
   "config.field.targetQueue.verificationTimeoutMs": "How long (ms) the verification of a ticket may take, counted from when that verification starts, not from when the ticket was queued; if it still has no result then, the ticket and those behind it are taken back with a reason. A result that is there when the service looks is used, also after that time. The ticket's own deadline (ttlMs) still ends it first.",
   "config.field.targetQueue.revalidations": "0: a ticket whose target branch moved since its candidate was prepared is refused (CANDIDATE_MISMATCH); above 0 such a ticket may be prepared again on the new base. It is also how many extra re-queues a moved branch may add to requeueMax for one delivery.",
   "config.field.targetQueue.candidateSlots": "How many targets the service handles in parallel in one pass.",

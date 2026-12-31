@@ -3,6 +3,7 @@ import { t, type Locale } from '#platform/index.js';
 
 /** Owner 373: why this delivery asks although its job has a permit, in the person's words. A reason this version does not know still says that the permit did not deliver it. */
 export function permitHeldText(reason: string, locale: Locale): string {
+  if (reason === 'merge-verification') return t('terminal.permit.held.mergeVerification', {}, locale);
   const why = reason === 'sensitive' ? t('terminal.permit.held.sensitive', {}, locale) : reason === 'size' ? t('terminal.permit.held.size', {}, locale)
     : reason === 'scope' ? t('terminal.permit.held.scope', {}, locale) : reason === 'ask-each' ? t('terminal.permit.held.askEach', {}, locale)
     : reason === 'limit' ? t('terminal.permit.held.limit', {}, locale) : reason === 'task' ? t('terminal.permit.held.task', {}, locale) : reason === 'rule' ? t('terminal.permit.held.rule', {}, locale)
@@ -15,7 +16,7 @@ export function permitHeldText(reason: string, locale: Locale): string {
 /** The other part whose answer this one stands behind. `asked`: this part has its own card too; otherwise the permit delivers it after that answer. */
 export function permitBehindText({ scopeId, runId, taskId }: PartAhead, asked: boolean, locale: Locale): string {
   const params = { task: taskId, run: runId, scope: scopeId };
-  return asked ? t('terminal.permit.behind.asked', params, locale) : t('terminal.permit.behind', params, locale);
+  return asked ? t('terminal.permit.behind.asked', params, locale) : t('cli.permit.behind', params, locale);
 }
 /** A card that was left without an answer: the part waits (and others behind it), or its state could not be read, and then nothing is claimed. */
 export function permitLeftText({ scopeId, runId, taskId }: Pick<PartAhead, 'scopeId' | 'runId' | 'taskId'>, state: 'waits' | 'holds' | 'unread', locale: Locale): string {

@@ -1,5 +1,5 @@
 import { CONFIG_FIELDS, getConfigFieldDefault, persistedInteger } from '#platform/index.js';
-import { CANCELLATION_DELIVERY_LEDGER_VERSION, LEDGER_INSPECTION_LIMITS, ledgerTransaction, openLedgerDatabase, readQuotaHolds, readRunAcceptanceMetrics, readRunAcceptanceEvaluations, CURRENT_LEDGER_VERSION, POOL_CAPACITY_LEDGER_VERSION, POOL_HOLD_LEDGER_VERSION, RUN_LEDGER_VERSION, sqliteFailure, WORKER_EVENT_LOG_LEDGER_VERSION } from '#adapters/core/sqlite-ledger/index.js';
+import { verificationPage, CANCELLATION_DELIVERY_LEDGER_VERSION, LEDGER_INSPECTION_LIMITS, ledgerTransaction, openLedgerDatabase, readQuotaHolds, readRunAcceptanceMetrics, readRunAcceptanceEvaluations, CURRENT_LEDGER_VERSION, POOL_CAPACITY_LEDGER_VERSION, POOL_HOLD_LEDGER_VERSION, RUN_LEDGER_VERSION, sqliteFailure, WORKER_EVENT_LOG_LEDGER_VERSION } from '#adapters/core/sqlite-ledger/index.js';
 import type { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
 import { approvalRecordSchema, approvalSubject, attemptIdentitySchema, sameAttemptIdentity, parseModelCatalogModelRecord, parseModelCatalogChannelRecord, readWorkerModelPin, RUN_OPEN_PHASES, loadedRunSchema, taskEvaluationModelSchema, type AttemptIdentity, type WorkerModelView, type RunSnapshot } from '#domain/index.js';
@@ -85,6 +85,7 @@ function read(db: DatabaseSync, version: number, options: z.output<typeof option
       page.push({ row, current, snapshot: pinned ?? current });
     } catch (error) { recordOnly(error); diagnostics.push(`run-corrupt:${row.scope_id}/${row.run_id}`); }
   }
+  const verification = version >= 57 ? verificationPage(db, page.map(item => item.snapshot.identity)) : undefined;
   const batch = status ? statusEvidence(db, version, page.map(item => item.snapshot)) : undefined;
   // One pass over run receipts (command text only; snapshots are not loaded): creation time per Run and reservation time per attempt.
   // MONITOR v1.1: the evaluation receipt also carries the worker model record (requested → init → usage → verdict) of pinned tasks.
@@ -120,6 +121,7 @@ function read(db: DatabaseSync, version: number, options: z.output<typeof option
     evaluationRows = batch ? batch.evaluations : evaluated ? new Map([[monitorRunKey(selected.scopeId, selected.runId), evaluated.map(row => ({ commandId: String(row.command_id), command: String(row.command) }))]]) : groupEvaluationRows(db, scope?.scopeIds);
   for (const { row, current, snapshot } of page) {
     try {
+      const queueVerificationFor = verification?.(snapshot.identity);
       const short = status && !row.open && snapshot.state.kind === 'terminal';
       const key = monitorRunKey(snapshot.identity.scopeId, snapshot.identity.runId);
       const receipts = snapshot.revision === current.revision ? deliveries.get(key) ?? [] : [];
@@ -143,7 +145,7 @@ function read(db: DatabaseSync, version: number, options: z.output<typeof option
       let costMetrics: MonitorLedgerRun['costMetrics'];
       try { if (!short) costMetrics = readRunAcceptanceMetrics(db, snapshot); }
       catch (error) { recordOnly(error); diagnostics.push(`run-cost-unavailable:${row.scope_id}/${row.run_id}`); }
-      runs.push(Object.freeze({ snapshot, quotaHolds: short ? [] : readQuotaHolds(db, snapshot, 0), ...(costMetrics ? { costMetrics } : {}), evaluations: readRunAcceptanceEvaluations(db, snapshot, evaluationRows.get(key) ?? []), ...(policy?.success ? { capacity: policy.data.capacity } : {}), poolId: typeof row.pool_id === 'string' ? row.pool_id : null, admitted: version >= INTENT_LEDGER_VERSION ? !!intent : null,
+      runs.push(Object.freeze({ snapshot, ...(queueVerificationFor ? { queueVerificationFor } : {}), quotaHolds: short ? [] : readQuotaHolds(db, snapshot, 0), ...(costMetrics ? { costMetrics } : {}), evaluations: readRunAcceptanceEvaluations(db, snapshot, evaluationRows.get(key) ?? []), ...(policy?.success ? { capacity: policy.data.capacity } : {}), poolId: typeof row.pool_id === 'string' ? row.pool_id : null, admitted: version >= INTENT_LEDGER_VERSION ? !!intent : null,
         ...(observationUnavailable ? { observationUnavailable: true as const } : {}), ...(previousAttempts ? { previousAttempts } : {}), createdAtMs: created.get(key) ?? num(intent?.admitted_at), attempts: Object.freeze(attempts),
         deliveryReceipts: Object.freeze(receipts), delivery: aggregateDelivery(receipts) }));
       files.push(...found);

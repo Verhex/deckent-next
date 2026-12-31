@@ -253,10 +253,11 @@ describe.skipIf(process.platform !== 'linux' || !process.env['DECKENT_TEST_DOCKE
     const lateRead = await cliInPty(f.project, late, ['task', 'integration-queue-inspect', '--scope', SCOPE, '--command-id', 'q1', '--json'], []);
     expect([lateAnswer.status !== 0, lateAnswer.output.includes('Write this reference? y/N'), await written(), ...await Promise.all(tickets.map(async ticket => (await view(ticket))?.state)),
       lateRead.status, lateRead.output.includes('"awaiting-confirmation"')]).toEqual([true, true, quiet, 'awaiting-confirmation', 'awaiting-confirmation', 'awaiting-confirmation', 0, true]);
-    // The human declines the publication card on the real terminal: no consent, no write, the tickets keep waiting for a fresh card.
-    const declined = await cliInPty(f.project, f.options.env, ['task', 'integration-queue-confirm', '--scope', SCOPE, '--command-id', 'q1'],
-      [['y/N: ', 'n\r'], ['Your No was recorded. Nothing was delivered.', '']]);
-    expect(declined.status).toBe(1);
+    // The person leaves the publication card without an answer: no consent, no write, the tickets keep waiting for a fresh batch card. A no would
+    // be permanent and give each declined part a card of its own (owner 380, delivery-sentence.test.ts).
+    const unanswered = await cliInPty(f.project, f.options.env, ['task', 'integration-queue-confirm', '--scope', SCOPE, '--command-id', 'q1'],
+      [['y/N: ', '\r']]);
+    expect(unanswered.status).toBe(1); expect(unanswered.output).not.toContain('Your No was recorded');
     expect(await written()).toEqual(quiet);
     for (const ticket of tickets) expect((await view(ticket))?.state).toBe('awaiting-confirmation');
 

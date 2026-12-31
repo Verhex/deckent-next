@@ -373,15 +373,24 @@ function fakePort(log: string[], options: { queue?: { state?: string; outcome?: 
 
 it('deliver: a no to a part of a job with a permit takes its ticket out and says so; behind an unanswered part it names that part', async () => {
   const target = { key: 'k', scopeId: 's', runId: LONG, taskId: 't', title: 'Add the file' }, after = { scopeId: 's', runId: LONG, taskId: 'first' };
-  const run = async (answers: (string | null)[], reply: (ask: string) => object, options: Parameters<typeof fakePort>[1] = { queue: {} }) => {
-    const printed: string[] = [], asked: string[] = [], ask = deliveryAskClient({ carriesPermit: async () => true, interactive: async () => {}, direct: async () => null, call: async (_operation, input) => { const how = (input as { ask: string }).ask; asked.push(how); return reply(how); } });
-    const status = await deliverTask({ ...fakePort([], options), ask, decline: ask.decline } as never, target as never, { locale: 'en', ask: scripted(answers).ask, print: text => { printed.push(text); } });
+  const run = async (answers: (string | null)[], reply: (ask: string) => object, options: Parameters<typeof fakePort>[1] = { queue: {} }, locale: 'en' | 'tr' = 'en') => {
+    const printed: string[] = [], asked: string[] = [], ask = deliveryAskClient({ carriesPermit: async () => true, queued: async () => true, interactive: async () => {}, direct: async () => null, call: async (_operation, input) => { const how = (input as { ask: string }).ask; asked.push(how); return reply(how); } });
+    const decline = (_part: unknown, card: Awaited<ReturnType<ReturnType<typeof fakePort>['preview']>> | { commandId: string }) =>
+      ask.decline(target, 'commandId' in card ? { commandId: card.commandId } : { identity: card.identity, target: card.queueTarget!, targetKey: 'a'.repeat(64), outputDigest: 'b'.repeat(64) });
+    const status = await deliverTask({ ...fakePort([], options), ask, decline } as never, target as never, { locale, ask: scripted(answers).ask, print: text => { printed.push(text); } });
     return { status, asked, text: printed.join('\n') };
   };
   const question = { state: 'asked', reason: 'sensitive', commandId: null, after }, no = (state: object) => (how: string) => how === 'no' ? state : question;
   for (const [dropped, said] of [[true, 'It left the delivery queue'], [false, 'No ticket of it was waiting']] as const) expect(await run(['yes', 'no'], no({ state: 'declined', dropped }))).toMatchObject({ status: 1, asked: ['person', 'no'], text: expect.stringContaining(`Not delivered: Add the file. ${said}`) });
   expect((await run(['yes', 'no'], no({ state: 'delivering' }))).text).toContain('had already started, so it was not stopped');
-  expect((await run(['no'], no({ state: 'declined', dropped: false }))).text).toContain('Delivery left waiting.');
+  expect((await run(['no'], no({ state: 'declined', dropped: false }))).text).toContain('Your No was recorded.');
+  for (const locale of ['tr', 'en'] as const) {
+    const { text } = await run(['no'], no({ state: 'delivered' }), undefined, locale);
+    expect(text).toContain(locale === 'en' ? 'Delivered: Add the file' : 'Teslim edildi: Add the file');
+    const published = await run(['no'], no({ state: 'published' }), undefined, locale);
+    expect(published.text).toContain(locale === 'en' ? 'Add the file was published' : 'Add the file yayımlandı');
+    expect(text).not.toMatch(/No was recorded|Hayır kaydedildi|Nothing was delivered|Hiçbir şey teslim edilmedi/iu);
+  }
   // Owner decision 12: what the part carries stands on every card of it, first in the body.
   const carries = [{ taskId: 'first', how: 'declined' }], cards = scripted(['yes', 'no']), note = 'This part also contains the change of first, which you said No to';
   await deliverTask({ ...fakePort([], { queue: {} }), ask: async () => ({ state: 'asked', asked: { scopeId: 's', runId: LONG, taskId: 't', reason: null, commandId: null, permit: true, carries } }), decline: async () => 'none' } as never, target as never, { locale: 'en', ask: cards.ask, print: () => {} });
@@ -418,7 +427,7 @@ it('deliver: a no to a part of a job with a permit takes its ticket out and says
   // Owner decision 2026-12-27: silence, Esc and Enter (null) are no No: on the preview, the publication and the adoption card nothing is declined, and the line says how the part stands.
   const ticket = targetQueueViewSchema.parse({ schemaVersion: 1, commandId: 'c', identity: { scopeId: 's', runId: LONG, taskId: 't', attemptId: 'a', generation: 1, layoutRevision: 'l' }, operation: 'delivery', target: { kind: 'git-ref', id: 'refs/heads/x' }, display: { schemaVersion: 1, labelKey: 'queue.git.target', basisKey: 'queue.git.basis', versionKey: 'queue.git.version', prepareActionKey: 'queue.git.prepare' },
     state: 'awaiting-confirmation', outcome: null, revision: 0, observedAt: 0, freshness: 'last-known', position: 1, nextAction: 'confirm-batch', responsibility: 'service', basis: null, verification: null, evidenceRefs: [] });
-  for (const [answers, stands, text] of [[[null], 'waits', 'waits for your answer'], [['yes', null], 'holds', 'the parts behind it wait with it'], [['yes', null], 'unread', 'could not be read now'], [['no'], 'waits', 'It left the delivery queue']] as const) {
+  for (const [answers, stands, text] of [[[null], 'waits', 'waits for your answer'], [['yes', null], 'holds', 'Independent parts covered by your permit may go ahead'], [['yes', null], 'unread', 'could not be read now'], [['no'], 'waits', 'It left the delivery queue']] as const) {
     const said: string[] = [], given: string[] = [], sent: string[] = []; let reads = 0; const cards = scripted([...answers]);
     const queue = { behind: async () => stands === 'holds', inspect: async () => { if (reads++ && stands === 'unread') throw new Error('away'); return ticket; }, confirm: async (_scope: string, _id: string, ask: (card: unknown, summaries: unknown[]) => Promise<string>) => {
       for (const operation of ['publish', 'adopt']) { given.push(await ask({ schemaVersion: 1, digest: 'd', operation, expiresAt: 0, target: ticket.target, display: { labelKey: 'queue.git.target' }, items: [] }, [])); if (given.at(-1) !== 'yes') throw ErrorRegistry.createError('DELIVERY_CONFIRMATION_UNANSWERED'); } } };
@@ -430,6 +439,22 @@ it('deliver: a no to a part of a job with a permit takes its ticket out and says
   for (const permit of [true, false]) { const said: string[] = [];
     await deliverTask({ ...fakePort([], { queue: {} }), ask: async () => ({ state: 'asked', asked: { scopeId: 's', runId: LONG, taskId: 't', reason: null, commandId: null, permit } }), decline: async () => 'none' } as never, target as never,
       { locale: 'en', decisionTtlMs: 20, ask: () => new Promise(resolve => { setTimeout(resolve, 25, null); }), print: text => { said.push(text); } }); expect(said.join('\n').includes('No answer in')).toBe(permit); }
+});
+
+it('task deliver without a permit records a fresh preview No only, and never claims a failed write', async () => {
+  const target = { key: 'k', scopeId: 's', runId: LONG, taskId: 't', title: 'Add the file' };
+  const decline = vi.fn(async () => 'none'), port = { ...fakePort([], { queue: {} }), decline,
+    ask: async () => ({ state: 'asked', asked: { ...target, reason: null, commandId: null, permit: false } }) };
+  const reply = async (choice: string | null, decisionTtlMs = 60_000) => {
+    const said: string[] = [], cards = scripted([choice]);
+    expect(await deliverTask(port as never, target as never, { locale: 'tr', decisionTtlMs, ask: cards.ask, print: line => { said.push(line); } })).toBe(1);
+    return said.join(' ');
+  };
+  await reply(null); await reply('no', 0); expect(decline).not.toHaveBeenCalled();
+  expect(await reply('no')).toContain('Hayır kaydedildi');
+  expect(decline).toHaveBeenCalledWith(target, expect.objectContaining({ queueTarget: 'refs/heads/main' }));
+  decline.mockRejectedValueOnce(new Error('disk full'));
+  const failure = await reply('no'); expect(failure).toContain('Hayır kaydı doğrulanamadı'); expect(failure).not.toContain('Hayır kaydedildi');
 });
 
 it('deliver: the same /deliver port; every write waits for its own exact card; a declined delivery or adoption writes nothing', async () => {

@@ -43,7 +43,7 @@ const decisionReserve = (terminalRows: number) => Math.max(0, terminalRows - abo
 export function FullscreenWorkline({ viewport, above, bar, info }: { readonly viewport: ReactNode; readonly above: ReactNode; readonly bar: ReactNode; readonly info: ReactNode }) {
   const size = useTerminalSize(), rows = fullscreenFrameRows(size.rows || 24), columns = size.columns || 80;
   // `reservedRows` is what Window subtracts from the terminal rows.
-  return <WindowStackProvider composerDefault reservedRows={Math.max(0, (size.rows || 24) - aboveRows(size.rows || 24, false))} decisionReserve={decisionReserve}><MainScreenContext.Provider value={false}>
+  return <WindowStackProvider messages composerDefault reservedRows={Math.max(0, (size.rows || 24) - aboveRows(size.rows || 24, false))} decisionReserve={decisionReserve}><MainScreenContext.Provider value={false}>
     <Box flexDirection="column" height={rows} width={columns} overflow="hidden">
       {viewport}
       <AboveSlot>{above}</AboveSlot>

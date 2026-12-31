@@ -16,3 +16,4 @@ export * from './internal/mouse.js';
 export * from './internal/selection.js';
 export * from './internal/focus.js';
 export * from './internal/color-reports.js';
+export { CardLetterDelay } from './internal/card-letter.js';
