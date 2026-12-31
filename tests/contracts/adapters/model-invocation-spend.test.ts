@@ -425,6 +425,20 @@ it.each([[6, 'granted'], [7, 'refused']] as const)('an earlier call billed at %i
   expect(snapshot(base.path)).toEqual(after); store.close();
 });
 
+it.each(['a job below its limit', 'no job'] as const)('an account frozen while a paid call of %s waits for its send permission: nothing is sent and its money returns', async kind => {
+  const base = await fixture(), jobs = kind === 'no job' ? null : await job(base, 'job', 20), store = await openSqliteModelInvocationStore(base.path, options, 'forbid');
+  const call = (id: string, amount: number, source?: Awaited<ReturnType<typeof job>>['first']) => { const { run, ...rest } = jobCall(base, id, amount, source!); return (source ? { ...rest, run } : rest) as ReturnType<typeof jobCall>; };
+  const earlier = call('earlier', 6, jobs?.first), a = (await store.claim(earlier)).record.receipt.claim; await store.permitSend(a, 'owner', 11);
+  const next = call('next', 4, jobs?.second), b = (await store.claim(next)).record.receipt.claim, response = { schemaVersion: 1 as const, native: { id: 'earlier' }, usage: null };
+  await store.recordResponse(a, response, 12, billed(earlier, response, 7));
+  await expect(store.permitSend(b, 'owner', 13)).rejects.toMatchObject({ code: 'PROVIDER_SPEND_FROZEN' });
+  const after = snapshot(base.path);
+  expect(after.account).toMatchObject({ frozen: true, reservedMinorUnits: 6 });
+  expect(after.reservations.find(row => row.invocationId === 'next')!.record.disposition.state).toBe('released-no-charge');
+  expect((await store.permitSend(b, 'owner', 14)).granted).toBe(false);
+  expect(snapshot(base.path)).toEqual(after); store.close();
+});
+
 it('a zero tariff and a local model pass a job whose limit is used up', async () => {
   const base = await fixture(), { first, second } = await job(base, 'job', 5), store = await openSqliteModelInvocationStore(base.path, options, 'forbid');
   await store.claim(jobCall(base, 'full', 5, first, 10, { limitMinorUnits: 10 }));

@@ -3,7 +3,7 @@ import { waitForResource, assertInvocationResourceCapacity, invocationResourceKe
 import { recordInvocationPlanUsage } from './plan-usage.js';
 import { readModelAllocationCheckpoint, writeModelAllocation } from './allocation.js';
 import { invocationControl, writeInvocationControl } from './control.js';
-import { invocationRunSpendRefusal, reserveInvocationSpend, settleInvocationSpend, verifyInvocationSpendReplay,
+import { invocationSendSpendRefusal, reserveInvocationSpend, settleInvocationSpend, verifyInvocationSpendReplay,
   verifyInvocationSpendSettlementReplay } from './spend.js';
 import { purgeInvocationContent } from './purge.js';
 import type { DatabaseSync } from 'node:sqlite';
@@ -153,7 +153,7 @@ export class SqliteModelInvocationStore implements ModelInvocationStore, ModelAl
         if (!allocation) throw new ModelInvocationStoreError('MODEL_INVOCATION_CORRUPT');
         const proposal = proposeModelInvocationSendPermission(current, ownerId, now);
         if (proposal.granted) writeInvocationControl(this.db, current, proposal.record);
-        const refusal = proposal.granted ? invocationRunSpendRefusal(this.db, record) : null;
+        const refusal = proposal.granted ? invocationSendSpendRefusal(this.db, record) : null;
         if (refusal) {
           // The permission never leaves this transaction: the call is closed as the send path closes a call it never posted, and its money returns.
           this.persistOutcome(record, createModelInvocationEvidenceRecord(record.receipt,

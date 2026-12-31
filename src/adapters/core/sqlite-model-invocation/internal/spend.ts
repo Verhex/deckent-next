@@ -35,18 +35,20 @@ export function reserveInvocationSpend(db: DatabaseSync, admission: ModelInvocat
   db.prepare('INSERT INTO model_invocation_spend_reservations(scope_id,invocation_id,record,digest) VALUES(?,?,?,?)')
     .run(budget.scopeId, admission.invocationId, JSON.stringify(next.reservation), providerSpendReservationDigest(next.reservation));
 }
-/** Just before a send: an earlier call of the job may have cost more than it reserved since this one was admitted. The call's own reservation is
- * left out of the sums and asked for again as the new amount. Returns the refusal, so that the caller can close the call in the same transaction. */
-export function invocationRunSpendRefusal(db: DatabaseSync, record: ModelInvocationRecord): ProviderSpendError | null {
+/** Just before a send: since this call was admitted an earlier one may have cost more than it reserved, which can pass the job's ceiling and freezes
+ * the account for every paid call. The call's own reservation is left out of the job's sums and asked for again as the new amount.
+ * Returns the refusal, so that the caller can close the call in the same transaction. */
+export function invocationSendSpendRefusal(db: DatabaseSync, record: ModelInvocationRecord): ProviderSpendError | null {
   requiredTransaction(db);
   const row = reservationRow(db, record);
   if (!row) return null;
   const checkpoint = readSpendCheckpoint(db, record.receipt.claim.scopeId);
   if (!checkpoint) throw new ProviderSpendError('PROVIDER_SPEND_INVALID');
   const { descriptor } = decodeSpendReservation(row, record.receipt, checkpoint, db);
-  if (!('source' in descriptor)) return null;
+  const frozen = checkpoint.account.frozen ? new ProviderSpendError('PROVIDER_SPEND_FROZEN') : null;
+  if (!('source' in descriptor)) return frozen;
   const others = readRunReservations(db, descriptor.scopeId, descriptor.source.runId).filter(item => item.descriptor.invocationId !== descriptor.invocationId);
-  try { assertRunSpendCapacity(spendingRun(db, descriptor.source).run, others, descriptor.quote); return null; }
+  try { assertRunSpendCapacity(spendingRun(db, descriptor.source).run, others, descriptor.quote); return frozen; }
   catch (error) { if (error instanceof ProviderSpendError && error.code === 'PROVIDER_SPEND_RUN_CEILING') return error; throw error; }
 }
 /** Replay validates its exact reservation and checkpoint without scanning unrelated history. */
