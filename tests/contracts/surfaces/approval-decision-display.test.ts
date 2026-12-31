@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import { afterAll, afterEach, describe, expect, it } from 'vitest';
-import { redactForDecision, snapshotKnownSecrets } from '#platform/index.js';
+import { decisionText, redactForDecision, redactForRecord, snapshotKnownSecrets } from '#platform/index.js';
 import type { RunView } from '#engine/index.js';
 import { ApprovalError } from '#domain/index.js';
 import { plainText } from '#surfaces/core/terminal-render/index.js';
@@ -121,6 +121,20 @@ describe('A1 complete-field decision projection and private custody', () => {
     expect(view.stdout.frame).not.toContain('fictitious-record-value');
     await pickFirst(view, '/approvals', '> A-ITEM 1', 'decision card'); await until(() => view.stdout.frame.includes(DENY), 'decision card');
     expect(view.stdout.frame).toContain(raw);
+  });
+
+  it('masked_command_keeps_cr: a saved secret in the command is masked and hides nothing else', () => {
+    const command = `echo ${SECRET} \\\r\ntouch x`, seen = 'echo ‹secret:FIXTURE_ONLY› \\<U+000D>\ntouch x';
+    expect(plainText(projectApprovalDecisionText(command, known, true).spans)).toBe(seen);
+    for (const redact of [(text: string) => redactForDecision(text, known).text, (text: string) => redactForRecord(text, known)]) {
+      expect(decisionText(command, redact, { known })).toBe(seen);
+      expect(decisionText(`${SECRET.slice(0, 9)}\u0000${SECRET.slice(9)}`, redact, { known })).toBe('‹secret:FIXTURE_ONLY›');
+    }
+  });
+
+  it('approvals_list_command_cr: a row marks the CR a command carries before its line feed', async () => {
+    const view = mount({ ledger: ledger([approval('cr-fixture', 'run_shell · one \\\r\ntwo · 0123456789ab')]) }); await type(view, '/approvals\r');
+    await until(() => view.stdout.frame.includes('> A-ITEM 1'), 'picker'); expect(view.stdout.frame).toContain('one \\<U+000D> two');
   });
 
   it('no_snapshot_and_changed_snapshot: the same mounted actual Provider child reprojects only its current snapshot', async () => {

@@ -46,7 +46,7 @@ export const approvalRowPresentation = (item: WorklineApproval, rowNumber: numbe
   what: rowWhat(item, work), requester: item.requester === '-' ? work.approvalWindow.onBehalfSelf : item.requester,
   ageText: item.createdAt === undefined ? work.approvalWindow.ageUnknown : formatDuration(now - item.createdAt, work.workerLine) });
 function projectRow(raw: Omit<ApprovalRowPresentation, 'kind'>, known?: KnownSecretSnapshot): ApprovalDecisionLine {
-  const p = (text: string) => projectApprovalDecisionText(text, known);
+  const p = (text: string) => projectApprovalDecisionText(text, known, true);
   const summary = p(raw.summary), id = p(shortId(raw.displayId)), run = p(shortId(raw.displayRun)), task = p(shortId(raw.displayTask)), what = p(raw.what), requester = p(raw.requester);
   return { spans: approvalTemplateSpans(raw.itemTemplate, { n: raw.rowNumber, id: id.spans, run: run.spans, task: task.spans, summary: approvalSummarySpans(summary), duration: raw.durationText,
     what: approvalSummarySpans(what), requester: requester.spans, age: raw.ageText }), fields: [id, run, task, summary, what, requester] };

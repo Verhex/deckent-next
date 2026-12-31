@@ -528,12 +528,22 @@ it('a card about a finished result or an uncertain operation never reads like pe
 it('list and inspect write out the hidden characters of a call to come: command, target and preview; no raw control reaches the terminal', async () => {
   const root = await project(), hidden = 'a\u001b]0;c\u0007\u202eb', seen = 'a<U+001B>]0;c<U+0007><U+202E>b', base = approval('call-1', { cell: 'shell-modify', summary: `run_shell · ${hidden}` });
   const record = { ...base, request: { ...base.request, subject: { kind: 'agent-tool-call', turnId: 't', round: 1, index: 0, tool: 'run_shell', toolVersion: 1, resource: hidden, argsDigest: digest },
-    preview: { schemaVersion: 1, argsDigest: digest, text: `$ ${hidden}\r\nrisk: low`, cut: null } } } as unknown as ApprovalRecord;
+    preview: { schemaVersion: 1, argsDigest: digest, text: `$ ${hidden}\nrisk: low`, cut: null } } } as unknown as ApprovalRecord;
   for (const args of [['inspect', 'call-1'], ['list']]) {
     const shown = await run(['approval', ...args, '--lang', 'en'], { listApprovals: async () => [record], inspectApproval: async () => record }, root);
     expect(shown.code, shown.err).toBe(0); expect(shown.text).toContain(seen); for (const raw of ['\u001b', '\u0007', '\u202e', '\r', 'U+000D']) expect(shown.text).not.toContain(raw);
     if (args[0] === 'inspect') expect(lines(shown.text)).toEqual(expect.arrayContaining([`$ ${seen}`, 'risk: low', expect.stringContaining(`run_shell · ${seen}`)]));
   }
+});
+
+it('list and inspect mark the CR of a CRLF in a command, not in a file change', async () => {
+  const root = await project(), command = 'echo one \\\r\ntouch x', base = approval('call-2', { cell: 'shell-modify', summary: `run_shell · ${command}` });
+  const record = (tool: string, text: string) => ({ ...base, request: { ...base.request, subject: { kind: 'agent-tool-call', turnId: 't', round: 1, index: 0, tool, toolVersion: 1, resource: tool === 'run_shell' ? command : 'a.txt', argsDigest: digest },
+    ...(tool === 'run_shell' ? {} : { summary: 'write_file · a.txt' }), preview: { schemaVersion: 1, argsDigest: digest, text, cut: null } } }) as unknown as ApprovalRecord;
+  const show = async (verb: string, item: ApprovalRecord) => (await run(['approval', ...(verb === 'list' ? ['list'] : ['inspect', 'call-2']), '--lang', 'en'], { listApprovals: async () => [item], inspectApproval: async () => item }, root)).text;
+  const shell = await show('inspect', record('run_shell', `$ ${command}`)); expect(shell.split('echo one \\<U+000D>')).toHaveLength(4); expect(shell).not.toContain('\r');
+  expect(await show('list', record('run_shell', `$ ${command}`))).toContain('echo one \\<U+000D>');
+  expect(await show('inspect', record('write_file', '+a\r\n+b\r\n'))).not.toContain('U+000D');
 });
 
 it('an expired result approval says that the model did not see the result, never that nothing ran (list and inspect, EN and TR)', async () => {

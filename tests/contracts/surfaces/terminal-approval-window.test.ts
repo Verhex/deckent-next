@@ -127,6 +127,14 @@ describe('approval window fields per tool kind (catalog EN and TR)', () => {
     expect(shell.unavailable).toBeUndefined(); expect(JSON.stringify(shell.lines)).toContain(seen);
   });
 
+  it('a command card marks the CR of a CRLF in every field, from a live event and from a stored card', () => {
+    const work = workSurfaceLabels('en'), command = 'echo one \\\r\ntouch second.txt', seen = 'echo one \\<U+000D>';
+    for (const patch of [{ call: { kind: 'shell', command } as never }, {}]) {
+      const lines = approvalDecisionCardLines(approvalCardPresentation(base({ tool: 'run_shell', target: command, ...patch })), work, `$ ${command}`, null, undefined, {}, NOW).lines.map(line => line.spans.map(part => part.text).join(''));
+      expect(lines).toContain(seen); expect(lines).toContain(`$ ${seen}`);
+    }
+  });
+
   // L1 MCP-CORE item 6 (Astra 2435 P2): a hyphenated server's wire name (`docs-search` → `mcp__docs_search__…`) is an MCP tool, titled with its
   // real server name; the separator is the first `__` after the server, so a tool name with `_` stays whole.
   it('titles a hyphenated server\'s MCP tool as MCP with the server name restored (EN and TR)', () => {

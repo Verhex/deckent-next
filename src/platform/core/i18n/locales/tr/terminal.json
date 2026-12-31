@@ -167,6 +167,7 @@
   "terminal.turn.disconnected": "Yanıt sırasında servis bağlantısı kesildi.",
   "terminal.turn.title": "Kaldığı yerden sürdürülsün mü?",
   "terminal.turn.detail": "Bu konuşma, araçlarınız ve geçerli izinlerinizle sürer.",
+  "terminal.turn.resultSecret": "{tool} çalıştı, ancak sonucunda kayıtlı bir gizli bilgi var. Bu yüzden sonuç modele gösterilmedi. Aracın yaptığı iş geri alınmadı. Modelin geri kalanını görmesi gerekiyorsa gizli bilginin bulunmadığı bir bölümü ya da kopyayı isteyin.",
   "terminal.turn.unknown": "Önceki işlem gerçekleşmiş olabilir. Tekrarına onay vermeden önce sonucu kontrol edin.",
   "terminal.turn.prompt": "y sürdür · n/Enter/Esc dur",
   "terminal.turn.connected": "Servise bağlanıldı ({instance}).",

@@ -208,7 +208,7 @@ export function approvalWindowTitle(input: ApprovalWindowInput, labels: Approval
 
 /** The labelled rows of the approval window at `now`: what the decision rests on first (what, where, risk, undo, the change itself), then the rest. */
 export function approvalWindowLines(input: ApprovalWindowInput, labels: ApprovalWindowLabels, now: number, known?: KnownSecretSnapshot): readonly ApprovalDecisionLine[] {
-  const p = (text: string) => projectApprovalDecisionText(text, known), f = labels.field, call = approvalCallOf(input);
+  const p = (text: string) => projectApprovalDecisionText(text, known, !input.plan && !input.packagePreview), f = labels.field, call = approvalCallOf(input);
   const kind = approvalToolKind(call?.tool), parts = approvalToolParts(call?.tool);
   // Astra 2431 (L1 D4 for good): every field below is the producer's data; the preview text is never parsed, only shown — whole.
   const card = input.call ?? null, cut = input.previewCut ?? null, preview = input.preview ?? '';
@@ -260,7 +260,7 @@ export function approvalWindowLines(input: ApprovalWindowInput, labels: Approval
     if (cut) change.push(lineOf([span(fillTemplate(labels.previewCut, { shown: cut.shown, total: cut.total, bytes: cut.bytes, totalBytes: cut.totalBytes }), { role: 'warning' })]));
     if (preview) {
       // A chat proposal can carry a combined plan and package review as one preview.
-      const shown = projectedRows(p(preview)).map(row => ({ ...row, exact: !!ran || !call && input.runId === '-' && !input.plan }));
+      const quiet = ran || kind === 'edit' || kind === 'write', shown = projectedRows(quiet ? projectApprovalDecisionText(preview, known) : p(preview)).map(row => ({ ...row, exact: !!ran || !call && input.runId === '-' && !input.plan }));
       change.push(...(!ran && (kind === 'edit' || kind === 'write') ? diffRows(shown) : shown));
     }
     if (input.packagePreview) change.push(...projectedRows(input.packagePreview));

@@ -6,14 +6,15 @@ import type { ApprovalDecisionProjection } from './types.js';
 // Existing picker-summary bound relocated with its exact admission identity; no new product limit.
 const SUMMARY_MAX = 160;
 
-export function projectApprovalDecisionText(raw: string, known?: KnownSecretSnapshot): ApprovalDecisionProjection & Readonly<{ contentHidden: boolean }> {
+/** `command`: the text is or names something that will run, so the CR of a CRLF is marked too; otherwise a CRLF is one line end. */
+export function projectApprovalDecisionText(raw: string, known?: KnownSecretSnapshot, command = false): ApprovalDecisionProjection & Readonly<{ contentHidden: boolean }> {
   const received = redactForDecision(raw, known);
   // Scrubbing can reconstruct a known value; preserve the canonical decision mode on both sides of that boundary.
   const safe = terminalSafeText(received.text);
   const display = redactForDecision(safe, known);
   // Masked text stays as scrubbed; otherwise nothing is dropped: what the terminal would swallow is written out beside the counted hidden marks.
-  const whole = display.knownMatches > 0 ? display.text : received.text.replaceAll('\r\n', '\n'), exact = projectHiddenText(whole, 'exact');
-  const spans = Object.freeze(exact.spans.map(part => part.hiddenCodePoint === undefined ? span(writeOutHiddenText(part.text)) : part));
+  const whole = display.knownMatches > 0 ? display.text : command ? received.text : received.text.replaceAll('\r\n', '\n'), exact = projectHiddenText(whole, 'exact');
+  const spans = Object.freeze(exact.spans.map(part => part.hiddenCodePoint === undefined ? span(writeOutHiddenText(part.text, !command)) : part));
   const contentHidden = received.knownMatches > 0 || display.knownMatches > 0 || safe !== received.text.replace(/\r\n?/gu, '\n');
   return Object.freeze({ ...exact, spans, patternMatches: received.patternMatches, contentHidden });
 }

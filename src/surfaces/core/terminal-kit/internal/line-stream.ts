@@ -77,7 +77,7 @@ export async function streamLineTurn(stream: AsyncIterable<TurnDelta>, io: LineT
       if (shown) io.err.write(`${shown}\n`);
     } else if (delta.kind === 'approval' && delta.phase === 'requested' && !approvalRefused) {
       approvalRefused = true;
-      note(io.approvalLine(decisionText(delta.summary, text => redactForRecord(text, io.knownSecrets)), delta.purpose === 'show-result'));
+      note(io.approvalLine(decisionText(delta.summary, text => redactForRecord(text, io.knownSecrets), { known: io.knownSecrets }), delta.purpose === 'show-result'));
       io.cancel();
     } else if (delta.kind === 'done') {
       finish = delta.finish;

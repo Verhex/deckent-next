@@ -1,10 +1,10 @@
 import { failEffectRecordWrite, observeToolOutcomes } from '../support/tool-producer.js';
 import { largeMcpTools } from '../../fixtures/mcp-large-tools.js';
-import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mcpStartNoticeSchema, type AgentTurnStreamEvent } from '#domain/index.js';
 import { attestLocalInteractiveTerminal, runMcpCommand, turnLocalRuntime, type McpLiveTool } from '#adapters/index.js';
 import { ErrorRegistry, productResourcePath, readGlobalFolder, resolveProductLayout, t, type Locale } from '#platform/index.js';
@@ -162,6 +162,34 @@ describe.skipIf(process.platform !== 'linux')('MCP tools through the runtime ser
     expect(previews[4]).toContain('a\\u001b[8mb\\b<U+200D>c'); // JSON already spells the controls
     expect(readFileSync(join(f.project, 'new.txt'), 'utf8')).toBe(`${hidden}\n`); expect(readFileSync(join(f.project, 'crlf.txt'), 'utf8')).toBe(`one\r\n${hidden}\r\n`);
     expect(readFileSync(join(f.project, 'out.txt'), 'utf8')).toBe(hidden); expect(mcp.calls()[0]!.arguments).toEqual({ text: hidden });
+  }, 60_000);
+
+  it('a shell card writes out the CR of a CRLF: after a backslash it is no continued line but a second command', async () => {
+    const f = await runtime({ shell: { schemaVersion: 1, realm: 'host' }, extraGrants: [...mcpGrants(), { id: 'ask-shell', effect: 'require-approval', actions: ['invoke'], scopes: ['scope'], principals: me, resource: { kind: 'agent-tool', ids: ['run_shell'] } },
+      { id: 'shell-op', effect: 'allow', actions: ['execute'], scopes: ['scope'], principals: me, resource: { kind: 'operation', ids: ['host.shell.run'] } }] }); await f.start();
+    f.state.script = [call('run_shell', { command: 'echo one \\\r\ntouch second.txt' }), { content: 'Done.' }];
+    const events: AgentTurnStreamEvent[] = [], client = f.client(), running = client.chatTurn(turn('crlf'), event => { events.push(event); }), card = await cardAt(events, 0);
+    expect(card.preview).toContain('echo one \\<U+000D>\ntouch second.txt'); await client.decideApproval(answer(card, 'deny')); await running;
+  }, 60_000);
+
+  it('a hidden result that holds a saved secret anywhere is never offered or kept, and a kept file change masks it', async () => {
+    const platform = await import('#platform/index.js'), secret = 'synthetic-late-secret-value', known = platform.snapshotKnownSecrets([{ name: 'LATE', value: secret }]);
+    const spy = vi.spyOn(platform, 'getConfigKnownSecrets').mockReturnValue(known);
+    try {
+      const f = await runtime({ extraGrants: [...mcpGrants(), { id: 'ask-write', effect: 'require-approval', actions: ['invoke'], scopes: ['scope'], principals: me, resource: { kind: 'agent-tool', ids: ['write_file'] } },
+        { id: 'write-op', effect: 'allow', actions: ['execute'], scopes: ['scope'], principals: me, resource: { kind: 'operation', ids: ['workspace.file.write'] } }] }); await f.start();
+      const dir = productResourcePath(resolveProductLayout({ projectRoot: f.project, root: f.data }), 'approvalPreviews');
+      const client = f.client(), long = 'line\n'.repeat(3500);
+      for (const [id, tail] of [['late', secret], ['split', `${secret.slice(0, 9)}\u001b[0m${secret.slice(9)}`]] as const) {
+        writeFileSync(join(f.project, `${id}.txt`), `${HIDDEN}\n${long}${tail}\n`); f.state.script = [...Array<object>(f.state.requests.length).fill({}), call('read_file', { path: `${id}.txt` }), { content: 'Done.' }];
+        const events: AgentTurnStreamEvent[] = [], result = await client.chatTurn(turn(id, id), event => { events.push(event); if (event.kind === 'approval.requested') void client.decideApproval(answer(event as Card, 'allow')); });
+        expect(requested(events)).toEqual([]); expect(toolTexts(events)[0]).toContain('result withheld'); expect(JSON.stringify(f.state.requests)).not.toContain(tail.slice(-9)); expect(existsSync(dir)).toBe(false); // keeping a text makes this folder, and nothing removes it
+        expect(JSON.stringify(result)).toContain('saved secret');
+      }
+      f.state.script = [...Array<object>(f.state.requests.length).fill({}), call('write_file', { path: 'big.txt', content: `${long}${secret}\n` }), { content: 'Done.' }];
+      const events: AgentTurnStreamEvent[] = [], running = client.chatTurn(turn('big', 'big'), event => { events.push(event); }), card = await cardAt(events, 0), full = readFileSync(card.previewCut!.kept!, 'utf8');
+      expect(full).toContain('‹secret:LATE›'); expect(full).not.toContain(secret); await client.decideApproval(answer(card, 'deny')); await running;
+    } finally { spy.mockRestore(); }
   }, 60_000);
 
   it('a result whose full text cannot be kept opens no card and stays back at once', async () => {

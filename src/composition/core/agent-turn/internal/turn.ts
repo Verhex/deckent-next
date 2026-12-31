@@ -12,7 +12,7 @@ import { SessionStanding, SessionApprovalAnswers, agentCallPermissionMode, agent
   agentCompactionTranscript, agentToolApprovalFacts, agentToolUndo, agentTurnAdmission, settleAgentToolApproval, configuredInvocationProfiles, boundApprovalPreview, prepareApprovalPreview, createTurnDecisionCapabilities, parseAgentCompactionSummary,
   renderAgentTurnSystemPrompt, directWorkToolSpecs, SESSION_STATE_TOOL_SPEC, DECKENT_TOOL_NAME, deckentToolSpec, deckentStepMessages, typedWords, terminalDeliveryOrder, AI_PROPOSAL_TOOL_SPECS, agentSessionSnapshot, agentSessionStateText, requestAgentToolApproval, requestToolResultApproval, replayMayHaveEffects, runDurableAgentTurn, withAgentTurnSystemPrompt, projectModelIngressField, type AgentRoundOutcome, type AgentTurnPorts, type TurnDecisionCapabilities,
   ModelInvocationPolicyAuthorization, type ModelCapacityNotice, type ModelInvocationDelivery, type RunPlanningResult } from '#engine/index.js';
-import { liveEnvironment, DeckentError, headlessDiagnosticIdentifier, isHeadlessDiagnosticCode, t, messageText, workTurnNote, turnCauseText, getConfigKnownSecrets, ErrorRegistry, LOCALES, prepareProductDirectory, resolveLocale, sha256, SystemTrustedClock, type ConfigLoadOptions, type Locale, type ResolvedConfig } from '#platform/index.js';
+import { liveEnvironment, DeckentError, headlessDiagnosticIdentifier, isHeadlessDiagnosticCode, t, messageText, workTurnNote, turnCauseText, getConfigKnownSecrets, redactForDecision, terminalSafeText, ErrorRegistry, LOCALES, prepareProductDirectory, resolveLocale, sha256, SystemTrustedClock, type ConfigLoadOptions, type Locale, type ResolvedConfig } from '#platform/index.js';
 import { agentMcpToolScope, agentGlobalStateRoots, terminalTextChatFamilies, agentTurnWriteFloor, isSelfSourceProject, agentAuthorityPaths, agentProductStateDeny, agentShellSandboxLayout, sealedRootEntryRefused, agentWorkspaceDeny, createWorkspaceReadTools, WORKSPACE_READ_TOOL_SPECS, CHAT_EDIT_TOOL_SPECS, withWorkspaceFileToken, openLocalIntegrityAuthority, openSqliteApprovalStore, openSqliteAgentTurnStore, OPENAI_CHAT_COMPLETIONS_FAMILY, ANTHROPIC_MESSAGES_FAMILY,
   OPENAI_CHAT_ENABLE_THINKING_CAPABILITY, OPENAI_CHAT_TOOL_CALLS_CAPABILITY, openScratchSession, projectEditArea, readTerminalChatConfig, readTerminalDirectWork, readTerminalResponseStyle, effectiveTerminalOutputCap, readTerminalScratchConfig,
   readTerminalFetchConfig, FETCH_URL_TOOL_SPEC, HOST_SHELL_RUN_OPERATION, NETWORK_FETCH_OPERATION, PROPOSE_MCP_SERVER_TOOL_SPEC, SYSTEM_FETCH_TRANSPORT, readTerminalShellConfig, installationShellCapabilities, RUN_SHELL_TOOL_SPEC, SCRATCH_TOOL_SPECS, scratchSessionKey, createScratchActivity,
@@ -366,7 +366,7 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
       signal.throwIfAborted(); lineSignal?.throwIfAborted();
       deliveredPaidNotices.add(text);
     }, AbortSignal.any([signal, ...(lineSignal ? [lineSignal] : [])]));
-    const pluginNotices = new Set<string>(), cliNotices = new Set<string>(), keptBack = new Set<string>(), steer: TurnSteer = { pending: [], joined: [], seen: new Set(), closed: false, room: delivery.maxResultBytes - floor + steerBytes([]) };
+    const pluginNotices = new Set<string>(), cliNotices = new Set<string>(), keptBack = new Set<string>(), secretKept = new Set<string>(), steer: TurnSteer = { pending: [], joined: [], seen: new Set(), closed: false, room: delivery.maxResultBytes - floor + steerBytes([]) };
     if (registered) host.running.set(key, { principalKey: principalKeyOf(native?.witness ?? context.principal), controller: cancel, steer });
     const invocationContent = async (result: Awaited<ReturnType<typeof invokePeerConfiguredFeatureModel>>) =>
       (await withLocalPrincipalChannel(undefined, () => inspectPeerConfiguredModelInvocation(projectRoot, { schemaVersion: 2, scopeId: command.scopeId,
@@ -541,7 +541,7 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
       contextFailure: () => channel.signal.reason instanceof ServiceFrameError && channel.signal.reason.code === 'SERVICE_FRAME_LIMIT'
         ? 'RUNTIME_CHAT_EVENT_TOO_LARGE' : null, serviceStopping: () => host.signal.aborted && !cancel.signal.aborted, // BeUser M-10
       ...(agentProposals && { workCommand: agentProposals.workCommand }),
-      hostNote: () => [preflightNotice, keptBack.size ? t('desktop.chat.resultKept', { tool: [...keptBack].join(', ') }, language) : null, ...pluginNotices, ...(cliNotices.size ? [t('headless.agent.cliNotices', { events: [...cliNotices].join(', ') }, language)] : [])].filter(Boolean).join(' ') || null,
+      hostNote: () => [preflightNotice, keptBack.size ? t('desktop.chat.resultKept', { tool: [...keptBack].join(', ') }, language) : null, secretKept.size ? t('terminal.turn.resultSecret', { tool: [...secretKept].join(', ') }, language) : null, ...pluginNotices, ...(cliNotices.size ? [t('headless.agent.cliNotices', { events: [...cliNotices].join(', ') }, language)] : [])].filter(Boolean).join(' ') || null,
       // An edit is also the `workspace.file.write` operation, a shell command `host.shell.run`: the stricter of both decisions holds;
       // the write floor and the shell tiers raise allow in every mode; a permission mode lowers only a company-eligible cell (slice 4a).
       // alpha.64: the proposal tools are decided by the AI actor's v20 rules; the turn's `policy-turn` record names them like every other call.
@@ -560,7 +560,8 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
         return { ok: true };
       },
       async requestApproval({ round, index, call, tool, args, argsDigest, target, personDenied, purpose }, approvalSignal) {
-        if (channel.answersNoCard && purpose.kind === 'show-result') { keptBack.add(tool.name); return 'policy-deny'; } // Desktop cannot answer a result card: never wait for it
+        const known = getConfigKnownSecrets(context.config), held = purpose.kind !== 'show-result' ? null : [purpose.text, terminalSafeText(purpose.text)].some(text => known.spans(text).length > 0) ? secretKept : channel.answersNoCard ? keptBack : null;
+        if (held) { held.add(tool.name); return 'policy-deny'; } // A saved secret anywhere in the whole text (before any cut or copy) is never offered; Desktop cannot answer a result card: never wait for it
         // A result card answers for its result alone: no session offer, no call facts, and its allow never reaches the effect gate. Its preview is made before the card, so a failed one leaves no card open.
         const result = purpose.kind === 'show-result' ? purpose : null, journal = openSqliteApprovalStore(await context.path(), context.config.storage.sqlite);
         // Once a card was requested it is always settled: `unsettled` when the wait failed (the request may stay pending, it permits nothing).
@@ -568,13 +569,12 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
         let requested: { readonly approvalId: string } | null = null, settlement: AgentToolApprovalSettlement = 'unsettled', kept: string | null = null;
         try {
           // A producer of approvals, like Run reservation: the integrity key is created on first use (decisions only read it).
-          const integrity = await openLocalIntegrityAuthority(context.layout, context.config.approvals.keyFile, true);
-          const policy = await context.policy.load();
+          const integrity = await openLocalIntegrityAuthority(context.layout, context.config.approvals.keyFile, true), policy = await context.policy.load();
           const callSubject = approvals.subject({ round, index }, tool, target, argsDigest), resource = callSubject.resource, started = clock.sample(), now = started.wallMs;
           const { id, issuer, subject } = tool.name === PROPOSE_MCP_SERVER_TOOL_SPEC.name || agentProposals?.owns(tool.name) ? aiProposalRequester(context.principal) : context.principal, facts = agentToolApprovalFacts(policy, command.scopeId, result ? null : decisions.cell(tool, args));
           const repeat = !result && uncertain(tool.name, argsDigest), asked = { scopeId: command.scopeId, requester: { id, issuer, subject }, facts, policyRevision: policy.revision, createdAt: now, expiresAt: now + context.config.approvals.requestTtlMs }, diff = result ? result.text : editsOf(tool.name)?.preview(tool.name, args);
           const bounded = await prepareApprovalPreview((diff !== undefined ? diff : (tool.toolClass === 'shell' ? shell?.previewText(tool.name, args, false) : fetches(tool) ? fetcher?.preview(args)
-            : mcps(tool) ? mcp!.preview(tool.name, args) : undefined)) ?? chatTurnApprovalPreview(tool.name, args), diff !== undefined ? async text => kept = await keepFullPreview(context.layout, JSON.stringify([command.scopeId, command.turnId, round, index, purpose.kind]), text) : null);
+            : mcps(tool) ? mcp!.preview(tool.name, args) : undefined)) ?? chatTurnApprovalPreview(tool.name, args), diff !== undefined ? async text => kept = await keepFullPreview(context.layout, JSON.stringify([command.scopeId, command.turnId, round, index, purpose.kind]), text) : null, { redact: text => redactForDecision(text, known).text, known, crlf: diff !== undefined });
           const record = result ? requestToolResultApproval(journal.store, integrity, { ...asked, subject: { ...callSubject, purpose: 'show-result', resultDigest: result.resultDigest, shownDigest: result.shownDigest, displayRule: result.displayRule },
             summary: agentToolApprovalSummary({ tool: tool.name, resource, argsDigest, cell: null, selfSourceReason: '' }) }) : requestAgentToolApproval(journal.store, integrity, { ...asked, subject: callSubject,
             summary: (repeat ? t('terminal.turn.unknown', {}, language) + '\n' : '') + agentToolApprovalSummary({ tool: tool.name, resource, argsDigest, cell: decisions.cell(tool, args), selfSourceReason: decisions.cell(tool, args) === 'edit-self-source' ? t('terminal.approval.selfSource',

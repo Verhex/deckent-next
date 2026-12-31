@@ -2392,6 +2392,7 @@
         "src/composition/core/same-turn-planning",
         "src/engine/core/provider-spend",
         "src/engine/core/provider-catalog",
+        "src/platform/core/output",
         "src/platform/core/utils",
         "src/capabilities/core/agent-tool-result"
       ],

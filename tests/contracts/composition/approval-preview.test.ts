@@ -27,7 +27,9 @@ it('bounds an approval preview in UTF-8 bytes under a first-line marker, whole l
 });
 
 it('writes out hidden characters before the bound, so the card, the cut facts and the kept full text agree', async () => {
-  expect(await prepareApprovalPreview('a\u001b[8m\u200b\r\nb', null)).toEqual({ text: 'a<U+001B>[8m<U+200B>\r\nb', cut: null });
+  const both = 'a\u001b[8m\u200b\r\nb';
+  expect(await prepareApprovalPreview(both, null)).toEqual({ text: 'a<U+001B>[8m<U+200B><U+000D>\nb', cut: null });
+  expect(await prepareApprovalPreview(both, null, { crlf: true })).toEqual({ text: 'a<U+001B>[8m<U+200B>\nb', cut: null });
   let full = ''; const cut = await prepareApprovalPreview('\u0007'.repeat(4_000), async text => { full = text; return '/kept'; });
   expect(full).toBe('<U+0007>'.repeat(4_000)); expect(cut.cut).toMatchObject({ kept: '/kept', totalBytes: 32_000 });
 });

@@ -26,7 +26,9 @@ export function readableApprovals(page: unknown, nowMs: number): readonly Approv
 
 /** The bounded sealed summary at full breadth: secrets masked, hidden characters written out. */
 const summaryText = (record: ApprovalRecord) => decisionText(record.request.summary, redactForRecord);
-const shown = (value: string) => decisionText(value, text => text);
+const shown = (value: string, crlf = false) => decisionText(value, text => text, { crlf });
+/** A file's or a result's line ends are quiet; those of a command are not. */
+const quietEnds = (record: ApprovalRecord) => { const subject = approvalSubject(record.request); return subject.kind === 'run-create' || 'purpose' in subject || 'tool' in subject && ['edit_file', 'write_file'].includes(subject.tool); };
 const plannedRequest = (record: ApprovalRecord) => approvalSubject(record.request).kind === 'run-create' ? runCreateSummaryRequest(summaryText(record)) : null;
 
 /** What was asked, in words: the subject kind and its target (display copies only; the summary is the producer's own text). */
@@ -89,7 +91,7 @@ export function approvalLines(record: ApprovalRecord, nowMs: number, locale: Loc
     // A plan's request names the job itself; every other summary line follows in its sealed order (the first can be a warning about other work).
     ...(planned ? [t('cli.approval.line.summary', { summary: what }, locale), ...planned.rest.map(line => `  ${line}`)] : [t('cli.approval.line.what', { what }, locale),
     ...summaryText(record).split('\n').map((line, index) => index === 0 ? t('cli.approval.line.summary', { summary: line }, locale) : `  ${line}`)]),
-    ...(record.request.schemaVersion === 3 && record.request.preview ? (counts ? record.request.preview.text.replace(/\P{Default_Ignorable_Code_Point}+/gu, part => shown(part)) : shown(record.request.preview.text)).split('\n') : []),
+    ...(record.request.schemaVersion === 3 && record.request.preview ? (counts ? record.request.preview.text.replace(/\P{Default_Ignorable_Code_Point}+/gu, part => shown(part, quietEnds(record))) : shown(record.request.preview.text, quietEnds(record))).split('\n') : []),
     t('cli.approval.line.requester', { requester: actor(record), scope: terminalSafeText(record.request.scopeId), at: formatClock(record.request.createdAt, locale) }, locale),
     t('cli.approval.line.risk', { risk: terminalSafeText(risk), undo: terminalSafeText(undo) }, locale),
     ...(onHardFloor(record) ? [t('cli.approval.line.floor', {}, locale)] : []),
