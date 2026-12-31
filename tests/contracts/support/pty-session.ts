@@ -29,6 +29,8 @@ export type PtySession = Awaited<ReturnType<typeof openPtySession>>;
 /** Starts `argv` on a PTY in `cwd` (50x160, or `PTY_ROWS` x `PTY_COLUMNS` of `env`); `raw()` keeps the control sequences for a screen model; `text()` is the whole output without control sequences, `mark()`/`since()` bound a wait to new output. */
 export function openPtySession(argv: readonly string[], cwd: string, env: NodeJS.ProcessEnv) {
   const child = spawn('python3', ['-c', RELAY, ...argv], { cwd, env, stdio: ['pipe', 'pipe', 'pipe'] });
+  // A key typed while the command is ending reaches a closed pipe; `exited()` and `waitFor` report that end.
+  child.stdin.on('error', (error: NodeJS.ErrnoException) => { if (error.code !== 'EPIPE') throw error; });
   let raw = '', exit: number | null = null;
   child.stdout.on('data', chunk => { raw += String(chunk); }); child.stderr.on('data', chunk => { raw += String(chunk); });
   const closed = new Promise<number>(resolve => child.once('close', code => { exit = code ?? -1; resolve(exit); }));
