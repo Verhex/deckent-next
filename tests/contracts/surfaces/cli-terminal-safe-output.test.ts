@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import { main } from '../../../src/surfaces/index.js';
 import { unifiedDiff } from '../../../src/adapters/core/workspace-write/index.js';
-import { clearConfigCache } from '#platform/index.js';
+import { clearConfigCache, writeOutHiddenText } from '#platform/index.js';
 import { dirtyFilesText } from '#surfaces/core/cli-terminal/index.js';
 
 /**
@@ -148,4 +148,9 @@ it('F1: a CRLF line ending is a line end, not an overwrite — CRLF files diff l
   expect(text).toContain('@@ -1,2 +1,2 @@\n a\n-b\n+B\n');
   expect(text.includes('\n+\n')).toBe(false);
   expect(text.includes('\n-\n')).toBe(false);
+});
+
+it('writes out every character a reader would not see and keeps tabs, line ends and the rest', () => {
+  expect(writeOutHiddenText('a\tb\r\nc\nç😀')).toBe('a\tb\r\nc\nç😀');
+  expect(writeOutHiddenText('a\rb\u001b[31m\u0000\u007f\u009b\u2028\u2029\ud800\u200b\u202e\u200d\ufff9')).toBe('a<U+000D>b<U+001B>[31m<U+0000><U+007F><U+009B><U+2028><U+2029><U+D800><U+200B><U+202E><U+200D><U+FFF9>');
 });

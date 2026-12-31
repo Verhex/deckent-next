@@ -354,8 +354,10 @@ export async function planWorkspaceEdit(scope: WriteScope, tool: string, args: R
     : 'no change: the file already has this content. Nothing was written. Send different content, or continue if this is what you want.' }, 'ordinary');
   if (Buffer.byteLength(after, 'utf8') > maxFileBytes) return withToolErrorClass({ ok: false as const, error: 'too-large' }, 'limit');
   // NF-8: a trailing newline is not a phantom line (the delivery stat's reading), unless it is the only difference; the two header lines are not counted.
-  const trim = (before === null || before.endsWith('\n')) && after.endsWith('\n');
-  const preview = unifiedDiff(target.rel, trim ? before?.slice(0, -1) ?? null : before, trim ? after.slice(0, -1) : after), lines = preview.split('\n').slice(2);
+  const trim = (before === null || before.endsWith('\n')) && after.endsWith('\n'), ending = (text: string) => /\r?\n$|\r$/u.exec(text)?.[0];
+  const diff = unifiedDiff(target.rel, trim ? before?.slice(0, -1) ?? null : before, trim ? after.slice(0, -1) : after), lines = diff.split('\n').slice(2);
+  // The last line shown lost its LF to the split; its CR is that line's end, unless the file itself ends in a bare CR or its ending changes.
+  const preview = ending(after) !== '\r' && ending(before ?? after) === ending(after) ? diff.replace(/\r$/u, '') : diff;
   return { ok: true, rel: target.rel, beforeVersion: current.version === ABSENT_FILE_VERSION ? ABSENT_FILE_VERSION : current.version, before, after, preview,
     added: lines.filter(line => line.startsWith('+')).length, removed: lines.filter(line => line.startsWith('-')).length, ...(folders.length ? { folders } : {}) };
 }

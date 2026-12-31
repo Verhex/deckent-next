@@ -362,6 +362,7 @@
   "terminal.approval.window.result.scope": "yalnız bu sonuç; farklı bir sonuç yeniden sorulur",
   "terminal.approval.window.result.preview": "Modelin göreceği metin",
   "terminal.approval.window.result.elsewhere": "yalnız soran sohbetteki kartta görünür; burada saklanmaz",
+  "terminal.approval.window.result.unavailable": "Modelin göreceği metnin tamamı burada gösterilemiyor; bu yüzden evet kullanılamıyor. Ret, sonucu modelden saklar.",
   "terminal.approval.window.result.time": "{clock} içinde karar verilmezse model sonucu görmez",
   "terminal.approval.window.result.expired": "Süre doldu — model sonucu görmedi; araç önceden çalışmıştı",
   "terminal.approval.window.rule.unknown": "araç kuralını bildirmedi",

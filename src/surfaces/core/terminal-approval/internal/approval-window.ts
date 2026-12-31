@@ -42,8 +42,8 @@ export interface ApprovalWindowLabels {
     network: Readonly<Record<AgentShellPosture['network'], string>> }>;
   /** `{clock}` m:ss left. */
   readonly time: string; readonly expired: string;
-  /** A card about a finished call's result: `title`/`what` take `{tool}`, `time` takes `{clock}`; `elsewhere`: a list row holds no text to show. */
-  readonly result: Readonly<Record<'title' | 'what' | 'undo' | 'scope' | 'preview' | 'elsewhere' | 'time' | 'expired', string>>;
+  /** A card about a finished call's result: `title`/`what` take `{tool}`, `time` takes `{clock}`; `elsewhere`: a list row holds no text to show; `unavailable`: why no yes is offered. */
+  readonly result: Readonly<Record<'title' | 'what' | 'undo' | 'scope' | 'preview' | 'elsewhere' | 'unavailable' | 'time' | 'expired', string>>;
   /** An `/approvals` row whose request time is not known. */
   readonly ageUnknown: string;
   /** `{shown}`, `{total}`, `{bytes}`, `{totalBytes}`. */
@@ -260,7 +260,7 @@ export function approvalWindowLines(input: ApprovalWindowInput, labels: Approval
     if (cut) change.push(lineOf([span(fillTemplate(labels.previewCut, { shown: cut.shown, total: cut.total, bytes: cut.bytes, totalBytes: cut.totalBytes }), { role: 'warning' })]));
     if (preview) {
       // A chat proposal can carry a combined plan and package review as one preview.
-      const shown = projectedRows(p(preview)).map(row => ({ ...row, exact: !call && input.runId === '-' && !input.plan }));
+      const shown = projectedRows(p(preview)).map(row => ({ ...row, exact: !!ran || !call && input.runId === '-' && !input.plan }));
       change.push(...(!ran && (kind === 'edit' || kind === 'write') ? diffRows(shown) : shown));
     }
     if (input.packagePreview) change.push(...projectedRows(input.packagePreview));

@@ -93,10 +93,17 @@ describe('A1 complete-field decision projection and private custody', () => {
     const controlSecret = snapshotKnownSecrets([{ name: 'CONTROL_FIXTURE', value: 'fixture\u0000knownvalue' }]);
     expect(plainText(projectApprovalDecisionText('fixture\u0000knownvalue', controlSecret).spans)).toBe('‹secret:CONTROL_FIXTURE›');
     const unknown = 'Bearer fictitious-unknown-value\u001b[31m', result = projectApprovalDecisionText(unknown, known);
-    expect(plainText(result.spans)).toBe('Bearer fictitious-unknown-value');
+    expect(plainText(result.spans)).toBe('Bearer fictitious-unknown-value<U+001B>[31m');
     expect(result.patternMatches).toEqual(redactForDecision(unknown, known).patternMatches);
     expect(result.patternMatches.some(match => match.count > 0)).toBe(true);
     expect(redactForDecision(plainText(result.spans), known).patternMatches.some(match => match.count > 0)).toBe(true);
+  });
+
+  it('controls_written_out: what a terminal would swallow is on the card with its count of hidden characters, and a line end adds nothing', () => {
+    const result = projectApprovalDecisionText('echo a\u001b]0;unseen words\u0007\u009b8m b\rc\u200b\r\nend');
+    expect(plainText(result.spans)).toBe('echo a<U+001B>]0;unseen words<U+0007><U+009B>8m b<U+000D>c<U+200B>\nend');
+    expect(result).toMatchObject({ hiddenCount: 1, contentHidden: true });
+    expect(projectApprovalDecisionText('+a\r\n-b\r\n')).toMatchObject({ hiddenCount: 0, contentHidden: false });
   });
 
   it('public_ledger_identity_contract: append/compaction and serialized placeholder preserve the existing public shape', () => {

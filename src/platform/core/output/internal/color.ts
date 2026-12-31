@@ -46,6 +46,24 @@ const CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/gu;
 export function terminalSafeText(text: string): string {
   return text.replace(OSC, '').replace(CSI, '').replace(OTHER_ESCAPE, '').replace(/\r\n?/gu, '\n').replace(CONTROL, '');
 }
+/** What `terminalSafeText` drops, or a page or an editor may swallow or act on: controls, format and ignorable characters, line and paragraph separators, lone surrogates. */
+const UNSEEN = /^[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]$/u;
+/** The text with every character a reader would not see written out as `<U+XXXX>`, for a person who decides on all of it. Tab and a line end (LF, CRLF) stay. */
+export function writeOutHiddenText(text: string): string {
+  let out = '', offset = 0;
+  for (const char of text) {
+    offset += char.length;
+    const lineEnd = char === '\n' || char === '\r' && text[offset] === '\n';
+    out += char === '\t' || lineEnd || !UNSEEN.test(char) ? char : `<U+${char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}>`;
+  }
+  return out;
+}
+/** One text of a decision as a person reads it: secrets masked by `redact`, everything unseen written out, line ends as LF. When dropping the controls would join a
+ * secret, the masked text without them is shown instead. */
+export function decisionText(text: string, redact: (text: string) => string): string {
+  const received = redact(text), joined = terminalSafeText(received), masked = redact(joined);
+  return masked === joined ? writeOutHiddenText(received).replaceAll('\r\n', '\n') : masked;
+}
 /**
  * Where untrusted text may be cut before `terminalSafeText` without changing what it shows: just after the last newline that survives it.
  * A newline inside an OSC (including one still open at the end, which runs to BEL, ST or the next ESC) is removed with it and ends no

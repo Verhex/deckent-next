@@ -561,7 +561,7 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
       },
       async requestApproval({ round, index, call, tool, args, argsDigest, target, personDenied, purpose }, approvalSignal) {
         if (channel.answersNoCard && purpose.kind === 'show-result') { keptBack.add(tool.name); return 'policy-deny'; } // Desktop cannot answer a result card: never wait for it
-        // A result card answers for its result alone: no session offer, no call facts, and its allow never reaches the effect gate.
+        // A result card answers for its result alone: no session offer, no call facts, and its allow never reaches the effect gate. Its preview is made before the card, so a failed one leaves no card open.
         const result = purpose.kind === 'show-result' ? purpose : null, journal = openSqliteApprovalStore(await context.path(), context.config.storage.sqlite);
         // Once a card was requested it is always settled: `unsettled` when the wait failed (the request may stay pending, it permits nothing).
         let answer: { wait(): Promise<void>; close(): void } | null = null;
@@ -572,17 +572,17 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
           const policy = await context.policy.load();
           const callSubject = approvals.subject({ round, index }, tool, target, argsDigest), resource = callSubject.resource, started = clock.sample(), now = started.wallMs;
           const { id, issuer, subject } = tool.name === PROPOSE_MCP_SERVER_TOOL_SPEC.name || agentProposals?.owns(tool.name) ? aiProposalRequester(context.principal) : context.principal, facts = agentToolApprovalFacts(policy, command.scopeId, result ? null : decisions.cell(tool, args));
-          const repeat = !result && uncertain(tool.name, argsDigest), asked = { scopeId: command.scopeId, requester: { id, issuer, subject }, facts, policyRevision: policy.revision, createdAt: now, expiresAt: now + context.config.approvals.requestTtlMs };
+          const repeat = !result && uncertain(tool.name, argsDigest), asked = { scopeId: command.scopeId, requester: { id, issuer, subject }, facts, policyRevision: policy.revision, createdAt: now, expiresAt: now + context.config.approvals.requestTtlMs }, diff = result ? result.text : editsOf(tool.name)?.preview(tool.name, args);
+          const bounded = await prepareApprovalPreview((diff !== undefined ? diff : (tool.toolClass === 'shell' ? shell?.previewText(tool.name, args, false) : fetches(tool) ? fetcher?.preview(args)
+            : mcps(tool) ? mcp!.preview(tool.name, args) : undefined)) ?? chatTurnApprovalPreview(tool.name, args), diff !== undefined ? async text => kept = await keepFullPreview(context.layout, JSON.stringify([command.scopeId, command.turnId, round, index, purpose.kind]), text) : null);
           const record = result ? requestToolResultApproval(journal.store, integrity, { ...asked, subject: { ...callSubject, purpose: 'show-result', resultDigest: result.resultDigest, shownDigest: result.shownDigest, displayRule: result.displayRule },
             summary: agentToolApprovalSummary({ tool: tool.name, resource, argsDigest, cell: null, selfSourceReason: '' }) }) : requestAgentToolApproval(journal.store, integrity, { ...asked, subject: callSubject,
             summary: (repeat ? t('terminal.turn.unknown', {}, language) + '\n' : '') + agentToolApprovalSummary({ tool: tool.name, resource, argsDigest, cell: decisions.cell(tool, args), selfSourceReason: decisions.cell(tool, args) === 'edit-self-source' ? t('terminal.approval.selfSource',
               { path: resource, mode: fullAccess ? 'full-access' : agentCallPermissionMode(policy, native?.witness ?? context.principal, command.scopeId) }, language) : '' }) });
-          const diff = result ? result.text : editsOf(tool.name)?.preview(tool.name, args), offer = repeat || result ? null : await decisions.sessionOffer(tool, args);
+          const offer = repeat || result ? null : await decisions.sessionOffer(tool, args);
           if (offer) answer = host.answers.register({ record, principal: native?.witness ?? context.principal, peerPid: peer.pid,
             session: SessionStanding.sessionKey(command.scopeId, context.principal, command.sessionId ?? command.turnId), key: offer.key, signal: approvalSignal, clock, started,
             remember: (valid, refused) => decisions.remember(tool, args, { round, index }, call.id, record.request.approvalId, { valid, refused }) });
-          const bounded = await prepareApprovalPreview((diff !== undefined ? diff : (tool.toolClass === 'shell' ? shell?.previewText(tool.name, args, false) : fetches(tool) ? fetcher?.preview(args)
-            : mcps(tool) ? mcp!.preview(tool.name, args) : undefined)) ?? chatTurnApprovalPreview(tool.name, args), diff !== undefined ? async text => kept = await keepFullPreview(context.layout, record.request.approvalId, text) : null);
           emitApproval({ kind: 'approval.requested', callId: call.id, approvalId: record.request.approvalId, revision: record.revision, risk: facts.risk?.source === 'cell' ? facts.risk.cell : null,
             requiredAssurance: facts.requiredAssurance, summary: record.request.summary, preview: projectModelIngressField(bounded.text).modelText,
             expiresAt: record.request.expiresAt, ...(answer && offer ? { standing: { scopes: ['session'] as const, pattern: offer.pattern } } : {}), ...(result ? { purpose: result.kind } : { ...cardFacts(tool, args, facts), ...cardCall(tool, args) }), ...(bounded.cut ? { previewCut: bounded.cut } : {}) });

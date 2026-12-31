@@ -188,7 +188,7 @@ async function approvalCardOutcome(record: ApprovalRecord, reason: string | unde
   const guidance = canAllow ? [] : [preview?.cut?.kept ? t('terminal.approval.window.detail.kept', { path: preview.cut.kept }, locale) : t('cli.approval.tableDetails', {}, locale)];
   const options = standingCardOptions(locale, { hardFloor: onHardFloor(record) });
   const answer = await ask({ title: t('cli.approval.card.title', { what: approvalWhat(record, locale) }, locale),
-    body: [...approvalLines(record, now, locale), ...guidance, own ? t('cli.approval.card.reasonGiven', { reason: own }, locale) : t('cli.approval.card.reasonDefault', {}, locale)],
+    body: [...approvalLines(record, now, locale, false, packageReview), ...guidance, own ? t('cli.approval.card.reasonGiven', { reason: own }, locale) : t('cli.approval.card.reasonDefault', {}, locale)],
     exactBody: packageReview, markHiddenBody: packageReview,
     ...(!canAllow ? { notice: t('terminal.approval.window.reviewIncomplete', {}, locale) } : {}),
     options: canAllow ? options : options.map(option => option.role === 'yes' ? { ...option, disabled: true, label: t('terminal.approval.window.choice.unavailable', {}, locale) } : option) }, expiresAt);

@@ -118,6 +118,7 @@ export class FileBackupStorage implements BackupStoragePort {
     if (!same && await lstat(targetConfig).catch(error => { if (error.code === 'ENOENT') return null; throw error; })) {
       // An existing target may host its service in another layout. Never replace its bootstrap while checking an unrelated ledger lock.
       let current;
+      if (oneConfig) await dropInterruptedName(targetConfig, productResourcePath(layout, 'ledger') + '-lock', dirname(restoreHoldPath(target)), customResources);
       try { current = validateConfig(JSON.parse((await readPrivate(targetConfig, this.limits.maxFileBytes)).toString('utf8'))).config; }
       catch { return refuse('BACKUP_PATH_UNSAFE'); }
       const currentLayout = resolveProductLayout({ projectRoot: target, ...(current.layout.root ? { root: current.layout.root } : {}), resources: current.layout.resources });
@@ -285,13 +286,24 @@ export class FileBackupStorage implements BackupStoragePort {
 
 /** A restore that died after it published the shared config and before it removed the staged name leaves one file with two names, which every private
  * read refuses. The staged name goes, only when an interrupted restore's stage of this user holds this same file; any other second name stays refused. */
-async function dropStagedName(path: string, area: string, resources: Parameters<typeof resolveProductLayout>[0]['resources']) {
+async function dropStagedName(...from: Parameters<typeof stagedName>) {
+  const staged = await stagedName(...from); if (staged) { await rm(staged); await syncDirectory(dirname(staged)); }
+}
+/** The same for a restore into another folder, whose config is read before custody: only when such a name is there, that restore's own ledger lock is taken for the removal. */
+async function dropInterruptedName(path: string, lockPath: string, ...from: [area: string, resources: Parameters<typeof stagedName>[2]]) {
+  if (!await stagedName(path, ...from)) return;
+  const lock = await withExclusiveFileLock(lockPath, { waitMs: 0, pollMs: 0 }).catch(() => undefined);
+  if (!lock) return refuse(lock === null ? 'BACKUP_SERVICE_RUNNING' : 'BACKUP_CUSTODY_UNAVAILABLE');
+  try { await dropStagedName(path, ...from); } finally { lock.release(); }
+}
+async function stagedName(path: string, area: string, resources: Parameters<typeof resolveProductLayout>[0]['resources']): Promise<string | null> {
   const seen = (file: string) => lstat(file, { bigint: true }).catch(() => null), file = await seen(path);
-  if (!file?.isFile() || file.nlink !== 2n || file.uid !== BigInt(process.getuid?.() ?? -1)) return;
+  if (!file?.isFile() || file.nlink !== 2n || file.uid !== BigInt(process.getuid?.() ?? -1)) return null;
   for (const name of (await readdir(area)).filter(item => STAGE.test(item))) {
     const staged = productResourcePath(resolveProductLayout({ projectRoot: join(area, name), ...(resources ? { resources } : {}) }), 'config'), other = await seen(await safePath(staged));
-    if (other?.isFile() && other.dev === file.dev && other.ino === file.ino) { await rm(staged); await syncDirectory(dirname(staged)); return; }
+    if (other?.isFile() && other.dev === file.dev && other.ino === file.ino) return staged;
   }
+  return null;
 }
 /** Whether the file holds exactly this JSON document (an unreadable or malformed one does not); null when no file is there. */
 async function fileHolds(path: string, document: Record<string, unknown>, maximum: number): Promise<boolean | null> {

@@ -7,7 +7,7 @@ import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { mcpStartNoticeSchema, type AgentTurnStreamEvent } from '#domain/index.js';
 import { attestLocalInteractiveTerminal, runMcpCommand, turnLocalRuntime, type McpLiveTool } from '#adapters/index.js';
-import { ErrorRegistry, readGlobalFolder, resolveProductLayout, t, type Locale } from '#platform/index.js';
+import { ErrorRegistry, productResourcePath, readGlobalFolder, resolveProductLayout, t, type Locale } from '#platform/index.js';
 import { renderMcpStartNotice, runConfiguredMcpCommand } from '#composition/core/agent-turn/index.js';
 import { changeProjectSecretGrant } from '#composition/core/secrets/index.js';
 import { terminalRuntimePeer } from '../support/terminal-runtime-client.js';
@@ -128,6 +128,49 @@ describe.skipIf(process.platform !== 'linux')('MCP tools through the runtime ser
     // The record keeps digests only: neither the hidden characters nor the text that was shown.
     const kept = f.rows('SELECT snapshot FROM approvals ORDER BY rowid').map(row => String((row as { snapshot: string }).snapshot));
     expect(kept).toHaveLength(3); expect(kept.join()).not.toContain('private'); expect(kept[1]).toContain('"onExpiry":"result-not-shown"');
+  }, 60_000);
+
+  it('a result card writes out every control character, also in the kept full text', async () => {
+    const f = await runtime({ extraGrants: mcpGrants() }); await f.start();
+    const secretly = '\u001b]0;read me too\u0007\u001b[8mnot shown\u001b[0m ab\u0008', seen = '<U+001B>]0;read me too<U+0007><U+001B>[8mnot shown<U+001B>[0m ab<U+0008>';
+    writeFileSync(join(f.project, 'hidden.txt'), `${HIDDEN}${secretly}`); writeFileSync(join(f.project, 'long.txt'), `${HIDDEN}\n${'line\n'.repeat(5000)}${secretly}`);
+    const client = f.client(), ask = (turnId: string, path: string) => { f.state.script = [...Array<object>(f.state.requests.length).fill({}), call('read_file', { path }), { content: 'Done.' }];
+      const events: AgentTurnStreamEvent[] = []; return { events, running: client.chatTurn(turn(turnId, turnId), event => { events.push(event); }) }; };
+    const short = ask('controls', 'hidden.txt'), card = await cardAt(short.events, 0);
+    expect(card.preview).toContain(seen); await client.decideApproval(answer(card, 'allow')); await short.running;
+    expect(toolTexts(short.events)[0]).toContain(secretly); // the model gets the text itself, not the written-out form
+    const long = ask('long', 'long.txt'), shortened = await cardAt(long.events, 0); expect(shortened.preview).not.toContain('read me too');
+    expect(readFileSync(shortened.previewCut!.kept!, 'utf8')).toContain(seen); await client.decideApproval(answer(shortened, 'deny')); await long.running;
+  }, 60_000);
+
+  it('the card of a call to come writes out every hidden character of a file change, a command and MCP arguments, and what runs is unchanged', async () => {
+    const mcp = mcpFixture(), asks = (kind: string, id: string) => ({ id: `ask-${id}`, effect: kind === 'agent-tool' ? 'require-approval' : 'allow', actions: [kind === 'agent-tool' ? 'invoke' : 'execute'], scopes: ['scope'], principals: me, resource: { kind, ids: [id] } });
+    const f = await runtime({ shell: { schemaVersion: 1, realm: 'host' }, extraGrants: [...mcpGrants('require-approval'), ...['write_file', 'edit_file', 'run_shell'].map(id => asks('agent-tool', id)), ...['workspace.file.write', 'host.shell.run'].map(id => asks('operation', id))] });
+    registry(f.project, { fx: mcp.entry() }); await approve(f.project, f.env); await f.start();
+    // Bidi, tag and zero-width characters are refused in arguments before any card; controls and a joiner reach it.
+    const hidden = 'a\u001b[8mb\u0008\u200dc', seen = 'a<U+001B>[8mb<U+0008><U+200D>c', client = f.client();
+    writeFileSync(join(f.project, 'crlf.txt'), 'one\r\ntwo\r\n'); writeFileSync(join(f.project, 'ends.txt'), 'a\r\n');
+    const previews: string[] = [];
+    for (const [id, name, args] of [['write', 'write_file', { path: 'new.txt', content: `${hidden}\n` }], ['edit', 'edit_file', { path: 'crlf.txt', old_string: 'two', new_string: hidden }],
+      ['append', 'edit_file', { path: 'ends.txt', old_string: 'a\r\n', new_string: 'a\r\nb\r\n' }], ['shell', 'run_shell', { command: `printf '%s' '${hidden}' > out.txt` }], ['mcp', 'mcp__fx__echo', { text: hidden }]] as const) {
+      f.state.script = [...Array<object>(f.state.requests.length).fill({}), call(name, args), { content: 'Done.' }];
+      const events: AgentTurnStreamEvent[] = [], running = client.chatTurn(turn(id, id), event => { events.push(event); }), card = await cardAt(events, 0);
+      previews.push(card.preview!); await client.decideApproval(answer(card, 'allow')); await running;
+    }
+    expect(previews[0]).toContain(`+${seen}`); expect(previews[1]).toContain(`+${seen}`); expect(previews[1]).not.toContain('U+000D'); expect(previews[3]).toContain(`'${seen}'`);
+    expect(previews[2]!.replaceAll('\r', '')).toMatch(/^\(\+1 −0 lines\)[^]*\n a\n\+b$/u); // a line added at the end of a CRLF file is one line
+    expect(previews[4]).toContain('a\\u001b[8mb\\b<U+200D>c'); // JSON already spells the controls
+    expect(readFileSync(join(f.project, 'new.txt'), 'utf8')).toBe(`${hidden}\n`); expect(readFileSync(join(f.project, 'crlf.txt'), 'utf8')).toBe(`one\r\n${hidden}\r\n`);
+    expect(readFileSync(join(f.project, 'out.txt'), 'utf8')).toBe(hidden); expect(mcp.calls()[0]!.arguments).toEqual({ text: hidden });
+  }, 60_000);
+
+  it('a result whose full text cannot be kept opens no card and stays back at once', async () => {
+    const f = await runtime({ extraGrants: mcpGrants(), approvalTtlMs: 3000 }); await f.start(); const dir = productResourcePath(resolveProductLayout({ projectRoot: f.project, root: f.data }), 'approvalPreviews');
+    writeFileSync(join(f.project, 'long.txt'), `${HIDDEN}\n${'line\n'.repeat(5000)}`); f.state.script = [call('read_file', { path: 'long.txt' }), { content: 'Done.' }];
+    rmSync(dir, { recursive: true, force: true }); writeFileSync(dir, 'not a folder');
+    const events: AgentTurnStreamEvent[] = []; expect(await f.client().chatTurn(turn('lost'), event => { events.push(event); })).toMatchObject({ toolCalls: 1 });
+    expect(requested(events)).toEqual([]); expect(toolTexts(events)[0]).toContain('result withheld');
+    expect(f.rows('SELECT snapshot FROM approvals')).toEqual([]);
   }, 60_000);
 
   it('a Desktop turn, whose window can answer no card, keeps a hidden result back at once, goes on and says why', async () => {

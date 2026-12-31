@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { agentTurnStreamEventSchema, chatTurnCommandSchema, interruptedCalls, interruptedReply } from '#domain/index.js';
 import { agentToolArgumentsDigest, uncertainToolRepeat } from '#engine/index.js';
-import { ErrorRegistry } from '#platform/index.js';
+import { ErrorRegistry, terminalSafeText } from '#platform/index.js';
 import { describe, expect, it } from 'vitest';
 import type { AgentTurnStreamEvent, ChatTurnCancellation, ChatTurnCommand, ChatTurnResult } from '#domain/index.js';
 import { streamTerminalAgentTurn, type TerminalAgentTurnPorts } from '#surfaces/core/terminal-turn/index.js';
@@ -208,6 +208,10 @@ describe('terminal agent turn stream', () => {
     const closing = await failed(), partial = await failed('Part');
     expect.soft(closing).toEqual([{ kind: 'done', finish: 'error', note: warned }]);
     expect.soft(await failed(undefined, true)).toEqual([{ kind: 'done', finish: 'error', note: warned }]);
+    // A card line mode cannot answer still says exactly which call it refused.
+    let refused = ''; await streamLineTurn((async function* () { yield { kind: 'approval', phase: 'requested', summary: 'run_shell · a\u001b[8mb\u0007' } as TurnDelta; })(), { out: { write: () => {} }, err: { write: text => { refused += text; } },
+      cancel: () => {}, project: text => terminalSafeText(text), toolLine: () => '', approvalLine: summary => summary });
+    expect(refused).toBe('run_shell · a<U+001B>[8mb<U+0007>\n');
     const lineOf = async (deltas: readonly TurnDelta[]) => { let drawn = ''; const line = await streamLineTurn((async function* () { yield* deltas; })(), { out: { write: text => { drawn += text; } },
       err: { write: () => {} }, cancel: () => {}, project: text => text, toolLine: () => '', approvalLine: () => '' }); return { drawn, line }; };
     expect(await Promise.all([lineOf(closing), lineOf(partial)])).toMatchObject([{ drawn: `${warned}\n`, line: { finish: 'error', answer: warned } },

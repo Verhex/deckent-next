@@ -34,9 +34,6 @@ Bilinen sınırların önemli ve küçük olanları sekiz paralel kolda ele alı
 
 | Kalan iş (387, 388) | Sıra ve gerekenler |
 |---|---|
-| Belirsiz ERP yazmasını kişinin beyanla kapatması | #423'ten hemen sonra; defter yükseltmesi, `declare` yetkisi, kişi kartı |
-| Harcama tavanının koşarken yeni ücretli çağrıyı durdurması | Aynı defter yükseltmesinde |
-| Araç sonucunu gösterme onayının kendi kaydı (388) | Aynı işte; çalıştırma onayından ayrı sorulur |
 | Ret kartında "ortam yüzünden" seçeneği | Ajanlar evrilmeden önce; ret kaydına yeni alan |
 | Sohbet düzenlemesini geri alma komutu | Ajan zincirinden sonra |
 | Kilitli kasayı kartla onarma; yedeğin tam şifrelenmesi | Sırası verilmedi; makine kanıtı ve yeni yedek biçimi ister |

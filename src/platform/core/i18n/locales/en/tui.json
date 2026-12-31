@@ -362,6 +362,7 @@
   "terminal.approval.window.result.scope": "only this result; a different result is asked again",
   "terminal.approval.window.result.preview": "Text the model would see",
   "terminal.approval.window.result.elsewhere": "only on the card in the chat that asked; it is not stored here",
+  "terminal.approval.window.result.unavailable": "The whole text the model would see cannot be shown here, so a yes is unavailable. A no keeps the result from the model.",
   "terminal.approval.window.result.time": "{clock} left — if nobody decides, the model does not see the result",
   "terminal.approval.window.result.expired": "Time is up — the model did not see the result; the tool had already run",
   "terminal.approval.window.rule.unknown": "the tool did not name its rule",

@@ -6,7 +6,7 @@ import { afterEach, expect, it } from 'vitest';
 import { LocalOsSessionAuthority, openSqliteApprovalStore } from '#adapters/index.js';
 import { openSqliteLedger } from '#adapters/core/sqlite-ledger/index.js';
 import { approvalRequestSchema, effectRecordSchema, type ExecutionApprovalSubject, type EffectCommand, type EffectRecord, type OperationDescriptor } from '#domain/index.js';
-import { ApprovalApplication, EffectApplication, agentToolApprovalFacts, OperationPolicyAuthorization, agentToolCallActionDigest, agentToolResultActionDigest, sealApproval, agentToolCallApprovalGate, awaitAgentToolApproval, requestAgentToolApproval, settleAgentToolApproval,
+import { ApprovalApplication, createTurnDecisionCapabilities, EffectApplication, agentToolApprovalFacts, OperationPolicyAuthorization, agentToolCallActionDigest, agentToolResultActionDigest, sealApproval, agentToolCallApprovalGate, awaitAgentToolApproval, requestAgentToolApproval, settleAgentToolApproval,
   type AgentToolCallAdmission, type EffectApprovalContext } from '#engine/index.js';
 import { MAX_WALL_SKEW_MS, createHmacIntegrity, type IntegrityAuthority } from '#platform/index.js';
 
@@ -33,7 +33,7 @@ async function fixture() {
   const time = { wallMs: 1_000, monotonicMs: 1_000 };
   const clock = { sample: () => ({ ...time }) };
   const sessions = await LocalOsSessionAuthority.create(['scope'], 600_000, clock); const { principal } = await sessions.verifySession(undefined);
-  const decisions = new ApprovalApplication(journal.store, { verify: async () => principal }, sessions, { load: async () => policy }, integrity, clock, 'terminal', 10, undefined, undefined, { interactive: async () => true });
+  const capabilities = createTurnDecisionCapabilities(), decisions = new ApprovalApplication(journal.store, { verify: async () => principal }, sessions, { load: async () => policy }, integrity, clock, 'terminal', 10, undefined, undefined, { interactive: async () => true, producers: [capabilities], peerPid: process.pid });
   const requester = { id: principal.id, issuer: principal.issuer, subject: principal.subject };
   /** Opens the stored request of one call as the turn does, at the current time. */
   const request = (subject: ToolCallSubject, ttlMs = 60_000) => {
@@ -43,8 +43,9 @@ async function fixture() {
       createdAt: started.wallMs, expiresAt: started.wallMs + ttlMs });
     return { record, pointer: { approvalId: record.request.approvalId, actionDigest: record.request.actionDigest, started } };
   };
-  const decide = (approvalId: string, decision: 'allow' | 'deny') => decisions.decide({ schemaVersion: 1, scopeId: 'scope', approvalId, commandId: `decide-${approvalId}`,
-    expectedRevision: 0, decision, reason: 'Reviewed' });
+  /** `turnKey`: with the one-time key of the turn's own card, which showing a result always takes. */
+  const decide = (approvalId: string, decision: 'allow' | 'deny', turnKey = false) => decisions.decide({ schemaVersion: 1, scopeId: 'scope', approvalId, commandId: `decide-${approvalId}`,
+    expectedRevision: 0, decision, reason: 'Reviewed', ...(turnKey ? { decisionCapability: capabilities.mint({ scopeId: 'scope', approvalId, principal, peerPid: process.pid, expiresAt: 61_000 }, time.wallMs) } : {}) });
   let opened = 0;
   const gate = (call: Partial<AgentToolCallAdmission> = {}, consumed = new Map<string, string>(), key: IntegrityAuthority = integrity) =>
     agentToolCallApprovalGate(async () => { opened++; return { store: journal.store, integrity: key }; }, clock,
@@ -219,7 +220,7 @@ it.skipIf(process.platform !== 'linux')('[requires Linux live OS session /proc i
     const actionDigest = agentToolResultActionDigest('scope', subject);
     const card = f.journal.store.create(sealApproval({ request: approvalRequestSchema.parse({ schemaVersion: 5, approvalId: 'result', scopeId: 'scope', subject, requester: f.requester, actionDigest, policyRevision: 'p1', summary: 'Result',
       createdAt: 1_000, expiresAt: 61_000, facts: { ...agentToolApprovalFacts(policy, 'scope', 'edit'), onExpiry: 'result-not-shown' } }), revision: 0, status: 'pending', decision: null }, integrity));
-    expect((await f.decide(card.request.approvalId, 'allow')).decision?.decision).toBe('allow');
+    expect((await f.decide(card.request.approvalId, 'allow', true)).decision?.decision).toBe('allow');
     // Under its own digest and under the digest of the call: the record's purpose refuses both.
     for (const claimed of [actionDigest, run.request.actionDigest])
       await expect(f.gate({ approval: { approvalId: 'result', actionDigest: claimed, started: f.clock.sample() } }).admit(descriptor, 'require-approval', command(), f.principal, context())).rejects.toMatchObject({ code: 'APPROVAL_CONFLICT' });

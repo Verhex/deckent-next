@@ -77,7 +77,10 @@ it('lets only a person at the terminal answer a card with a purpose, the request
       await expect(app.decide({ ...command, standing: 'session' })).rejects.toMatchObject({ code: 'APPROVAL_INVALID' });
       await expect(app.renew({ schemaVersion: 1, scopeId: 'scope', approvalId: id, commandId: `${id}-again`, expectedRevision: 0, reason: 'again' }, 1000)).rejects.toMatchObject({ code: 'APPROVAL_CONFLICT' });
       expect(journal.store.load('scope', id)).toEqual(card);
-      const decided = await app.decide(command);
+      // Showing a result takes the key of the turn's own card, whatever risk its producer wrote: another terminal of the same person may only decline.
+      if (subject === result) await expect(app.decide(command)).rejects.toMatchObject({ code: 'APPROVAL_ASSURANCE_INSUFFICIENT' });
+      const decisionCapability = capabilities.mint({ scopeId: 'scope', approvalId: id, principal: person, peerPid: process.pid, expiresAt: 5000 }, 2000);
+      const decided = await app.decide(subject === result ? { ...command, decisionCapability } : command);
       expect(engine.decidedRefusal(decided, null)).toBeNull();
       // The same allow recorded without a person's evidence admits nothing.
       const forged = engine.sealApproval({ request: decided.request, revision: decided.revision, status: 'decided', decision: { ...decided.decision!, deciderClass: 'ai-policy', assurance: 'ai-policy' } as ApprovalRecord['decision'] }, integrity);

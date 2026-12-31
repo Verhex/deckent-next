@@ -3265,6 +3265,7 @@
         "src/platform/core/common",
         "src/platform/core/validate",
         "src/platform/core/errors",
+        "src/platform/core/output",
         "src/platform/core/utils",
         "src/capabilities/core/agent-tool-result"
       ],

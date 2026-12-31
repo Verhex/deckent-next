@@ -1,4 +1,4 @@
-import { redactForDecision, terminalSafeText, type KnownSecretSnapshot } from '#platform/index.js';
+import { redactForDecision, terminalSafeText, writeOutHiddenText, type KnownSecretSnapshot } from '#platform/index.js';
 import { plainText, projectHiddenText, sliceSpans, span, type Span } from '#surfaces/core/terminal-render/index.js';
 
 import type { ApprovalDecisionProjection } from './types.js';
@@ -11,9 +11,11 @@ export function projectApprovalDecisionText(raw: string, known?: KnownSecretSnap
   // Scrubbing can reconstruct a known value; preserve the canonical decision mode on both sides of that boundary.
   const safe = terminalSafeText(received.text);
   const display = redactForDecision(safe, known);
-  const exact = projectHiddenText(display.text, 'exact');
+  // Masked text stays as scrubbed; otherwise nothing is dropped: what the terminal would swallow is written out beside the counted hidden marks.
+  const whole = display.knownMatches > 0 ? display.text : received.text.replaceAll('\r\n', '\n'), exact = projectHiddenText(whole, 'exact');
+  const spans = Object.freeze(exact.spans.map(part => part.hiddenCodePoint === undefined ? span(writeOutHiddenText(part.text)) : part));
   const contentHidden = received.knownMatches > 0 || display.knownMatches > 0 || safe !== received.text.replace(/\r\n?/gu, '\n');
-  return Object.freeze({ ...exact, patternMatches: received.patternMatches, contentHidden });
+  return Object.freeze({ ...exact, spans, patternMatches: received.patternMatches, contentHidden });
 }
 
 /** Projection is already complete before whitespace collapse and the summary's existing local UTF-16 bound. */

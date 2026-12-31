@@ -243,6 +243,16 @@ it.skipIf(process.platform !== 'linux')('one config file for both layers: a rest
   await rename(foreign, staged); clearConfigCache();
   await restore(one); expect(await present(f.hold)).toBe(false); expect((await lstat(path)).nlink).toBe(1); expect(await stagesIn(area)).toEqual([]);
 });
+it.skipIf(process.platform !== 'linux')('one config file for both layers: a restore into another folder that died before it removed the staged name can be run again; a second name elsewhere is still refused', async () => {
+  const f = await fixture(), target = join(f.base, 'elsewhere'), area = join(target, '.deckent'), path = join(area, 'config.json'), set = join(f.base, 'one'); f.env.DECKENT_GLOBAL_HOME = join(f.root, '.deckent');
+  await executeBackup(f.root, { schemaVersion: 1, scopeId: 'scope', action: 'create', set }, phrase, { env: f.env });
+  f.env.DECKENT_GLOBAL_HOME = area; await mkdir(area, { recursive: true, mode: 0o700 }); clearConfigCache();
+  const again = () => { clearConfigCache(); return executeBackup(f.root, { schemaVersion: 1, scopeId: 'scope', action: 'restore', set, target, confirmTarget: target }, phrase, { env: f.env }); };
+  gate.dieAtStagedName = true; await expect(again()).rejects.toMatchObject({ code: 'BACKUP_RESTORE_INCOMPLETE' }); gate.dieAtStagedName = false;
+  const [stage] = await stagesIn(area), staged = join(area, stage!, '.deckent/config.json'), foreign = join(f.base, 'foreign.json'); expect((await lstat(staged)).ino).toBe((await lstat(path)).ino);
+  await rename(staged, foreign); await expect(again()).rejects.toMatchObject({ code: 'BACKUP_PATH_UNSAFE' }); expect((await lstat(foreign)).nlink).toBe(2); await rename(foreign, staged);
+  await again(); expect(await present(restoreHoldPath(target))).toBe(false); expect((await lstat(path)).nlink).toBe(1); expect(await stagesIn(area)).toEqual([]);
+});
 it.skipIf(process.platform !== 'linux')('one config file for both layers: a document that passes the size limit only without indentation is restored, and the hold clears', async () => {
   const f = await fixture(), path = join(f.root, '.deckent/config.json'), one = { ...f, set: join(f.base, 'one') }; f.env.DECKENT_GLOBAL_HOME = join(f.root, '.deckent');
   const document = JSON.parse(await readFile(path, 'utf8')), maxFileBytes = 131_072;
