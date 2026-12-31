@@ -1473,7 +1473,7 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   yeni kurulum bu izni vermez. Bu durumda işin kabul edildiğini ama ilerleyemediğini ve gereken komutu okursunuz.
 - **`deckent permit status`, teslim kuralı değişen bir sınırı etkin gösterebilir.** Bir güncelleme veya ayar hangi yerlerde her zaman onay
   istendiğini değiştirirse, daha önce `--delivery` ile çizdiğiniz sınır iş başlatmayı sürdürür ama bu işlerin teslimi size sorulur. Durum
-  komutu bunu göstermez. Yeni işlerin yeniden sorulmadan teslim edilmesi için sınırı geri çekip yenisini çizin. Geri çekmek, `--keep` ile
+  komutu bunu göstermez. Yeni işlerin yeniden sorulmadan teslim edilmesi için sınırı geri çekip `--delivery` ile yenisini çizin. Geri çekmek, `--keep` ile
   adını verdiğiniz bir iş dışında sınırın açık işlerinin de durmasını ister; eski sınırla başlamış işlerin teslimi sorulmaya devam eder.
 - **Çizdiğiniz sınırın içinde iş başlatma varsayılan olarak kapalı ve dardır.** `approvals.startPermit` açıkken terminalinizde `deckent permit draw`
   her kapsam için tek bir sınır mühürler: iş sınıfları, klasörler, toplam, günlük ve aynı anda açık iş sayısı, iş başına parça ve adı yazılı bir saat diliminde son gün. Bir yapay zekâ

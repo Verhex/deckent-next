@@ -1480,7 +1480,7 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   has permission to run work, which a new installation does not give. You then read that the job was accepted but cannot progress, and the command for it.
 - **`deckent permit status` can show a limit as active after its delivery rule changed.** If an update or setting changes which places
   always require approval, a limit you drew earlier with `--delivery` still starts jobs, but their deliveries ask you. The status command
-  does not show this. To deliver new jobs without asking again, withdraw the limit and draw a new one. Withdrawing also asks the limit's
+  does not show this. To deliver new jobs without asking again, withdraw the limit and draw a new one with `--delivery`. Withdrawing also asks the limit's
   open jobs to stop, except one you name with `--keep`; deliveries of jobs started under the old limit keep asking.
 - **Starting jobs inside a limit you drew is off by default and narrow.** With `approvals.startPermit` on, `deckent permit draw` at your terminal
   seals one limit per scope: work classes, folders, jobs in all, per day and open at once, parts per job, and a last day in a named time zone. A job that an AI
