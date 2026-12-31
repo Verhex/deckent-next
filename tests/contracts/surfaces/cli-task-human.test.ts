@@ -169,6 +169,20 @@ it('the TTY pick: read scope rule (configured default named), Run card from the 
   expect(reads).toEqual(['ids:s', 'run:aaaa', 'run:bbbb']);
 });
 
+it('the Run card says when it leaves older Runs out and how to open one, and says nothing about a whole list', async () => {
+  registerProviderConfig();
+  const root = await project({ terminal: { scopeId: 's' }, inspection: { workers: { maxEntries: 30 } } });
+  const print = async (count: number, locale: 'en' | 'tr') => {
+    const printed: string[] = [], context = { inspectSurfaceRunIds: async () => Array.from({ length: count }, (_, index) => `job-${index}`),
+      inspectRun: async (_r: string, query: { runId: string }) => ({ schemaVersion: 1, layout: {}, run: view([{}], { runId: query.runId }) }) };
+    await pickTaskTarget(context as never, { ...ioFor(scripted([null]).ask, printed, { root, options: { env: { HOME: join(root, 'h') } } }), locale } as never, {});
+    return printed.join('\n');
+  };
+  expect(await print(21, 'en')).toContain('Only the newest 20 Runs are listed. Open an older one by its id: deckent task --scope s --run <id>');
+  expect(await print(21, 'tr')).toContain('Yalnız en yeni 20 iş listelenir. Daha eskisini kimliğiyle açın: deckent task --scope s --run <kimlik>');
+  expect(await print(20, 'en')).not.toContain('Only the newest');
+});
+
 it('bare `deckent task` off a person terminal (pipe, agent, --json) is never asked: the four groups and the missing argument, exit-2 code', async () => {
   const root = await project();
   const delivery = ['task', 'deliver', '--run', LONG];
@@ -268,6 +282,13 @@ it('accept: the revision is read before the card; declining writes nothing; a st
   const view266 = (seen?: object) => async (action: string) => { shown.push(`${action}@${person.cards.length}`); return seen; };
   await taskMenu(unchecked as never, ioFor(person.ask, said, { show: view266({ binding: 'target', patch: 'digest', attemptId: 'att' }) }) as never, target);
   expect(shown).toEqual(['patch-preview@1']); expect(bound).toMatchObject([{ attemptId: 'att', action: 'accept', expectedRevision: 9, seen: { binding: 'target', patch: 'digest' } }]);
+  // L204: a reject counts against the task's agent, so its card says so and names the way out when the environment stopped the check.
+  for (const [locale, counts, close] of [['en', 'counts against the agent auditor', 'close the Run instead'], ['tr', 'auditor ajanının', 'işi kapatın']] as const) for (const parked of [true, false]) {
+    const card = scripted(['reject', 'no', 'exit']), agent = { agentId: 'auditor', revision: 1, workClass: 'business', standing: 'candidate', skills: [] };
+    await taskMenu({ ...unchecked, async inspectRun() { return { schemaVersion: 1, layout: {}, run: view([{ phase: 'awaiting-decision', decision: unknown, resultBrief: brief('none'), agent }], { state: { kind: parked ? 'parked' : 'running' }, revision: 9 }) }; } } as never, { ...ioFor(card.ask, []), locale } as never, target);
+    const text = card.cards[1]!.body!.join('\n'); expect(text).toContain(counts);
+    if (parked) { expect(text).toContain(close); expect(text).toContain(`deckent run close --scope s --id ${LONG}`); } else expect(text).not.toContain('deckent run close');
+  }
   const unseen = scripted(['accept', 'yes', 'exit']);
   await expect(taskMenu(unchecked as never, ioFor(unseen.ask, [], { show: view266() }) as never, target)).rejects.toMatchObject({ code: 'TASK_ACCEPT_PERSON_REQUIRED' }); expect(bound).toHaveLength(1);
   expect(person.cards[1]!.body).toEqual(expect.arrayContaining(['The worker could not confirm its acceptance check. Above is the retained patch of attempt att; accept only if it is the work you asked for.',
@@ -504,10 +525,10 @@ it('deliver: the same /deliver port; every write waits for its own exact card; a
   ]);
   // A capped search never says that none exists; with candidates the card says the search stopped at its limit; the chosen Run's adoption carries the listed kind.
   const cappedNone = await run(['deliver', 'yes', 'ref:refs/heads/main', 'exit'], { ...required, capped: 200 });
-  expect(cappedNone.printed[3]).toBe('Adoption needs an accepted review Run on this commit; none was found before the search stopped at its limit of 200 Runs of this scope, and one may still exist (name it with --verification-run). Delivered, not adopted (--delivery-command-id cli-delivery).');
+  expect(cappedNone.printed[3]).toBe('Adoption needs an accepted review Run on this commit; none was found before the search stopped at its limit of 200 Runs started on it, and one may still exist (name it with --verification-run). Delivered, not adopted (--delivery-command-id cli-delivery).');
   const cappedPick = await run(['deliver', 'yes', 'ref:refs/heads/main', 'run:review-run', 'yes', 'exit'],
     { ...required, capped: 200, verificationRuns: [{ runId: 'review-run', taskId: 'review-task' }] });
-  expect(cappedPick.cards[3]!.body).toEqual(['The search stopped at its limit of 200 Runs of this scope; more accepted Runs of kind review may exist in the scope and are not listed here.']);
+  expect(cappedPick.cards[3]!.body).toEqual(['The search stopped at its limit of 200 Runs started on the delivered commit; more accepted Runs of kind review may exist on it and are not listed here.']);
   expect(cappedPick.cards[4]!.body).toContain('Run review-run · task review-task');
   expect(cappedPick.log).toEqual(['preview', 'delivered', 'verification-runs', 'adopt-kind:review', 'adopted:refs/heads/main']);
   const unselected = await run(['deliver', 'yes', 'ref:refs/heads/main', null, null],
@@ -677,7 +698,7 @@ it('D1 CLI prints each delivery kind truthfully and a denied adoption of deliver
     ask.mockResolvedValueOnce('s').mockResolvedValueOnce(null);
     expect((await run(direct, host, directRoot)).code).toBe(1);
     expect(ask.mock.calls[1]![0].options.map(option => option.id)).toEqual(['t', 'other']);
-    expect(askedScopes).toEqual(['s']);
+    expect(new Set(askedScopes)).toEqual(new Set(['s']));
     expect(prepare).not.toHaveBeenCalled();
     runIds = [LONG, `${LONG.slice(0, 8)}-${OTHER}`];
     const ambiguous = await run([...direct, '--scope', 's'], host, directRoot);

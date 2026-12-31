@@ -24,7 +24,7 @@ export class SqlitePoolCapacityJournal {
         return record.receipt;
       }
       const pools = new SqliteExecutionPools(this.db), pool = pools.require(poolId);
-      const receipt = decidePoolCapacity(pool.capacity, pools.occupancy(poolId), write);
+      const receipt = decidePoolCapacity(pool.capacity, pools.occupancyBound(poolId), write);
       if (receipt.changed) this.db.prepare('INSERT INTO execution_pool_capacities(pool_id,record) VALUES(?,?) ON CONFLICT(pool_id) DO UPDATE SET record=excluded.record').run(poolId, JSON.stringify(receipt));
       this.db.prepare('INSERT INTO execution_pool_capacity_receipts(scope_id,command_id,record) VALUES(?,?,?)').run(scopeId, commandId, JSON.stringify({ fingerprint, receipt }));
       audit(new SqliteAuditStore(this.db), receipt);

@@ -198,13 +198,17 @@ it('backup restore on a terminal: a running service is refused before the passph
   card.interactive = true; card.answers = ['live', '/srv/r/manual-set'];
   const running = io(f, { ...handlers(true), stdin: piped(`${CANARY}\n`) });
   expect(await main(['backup', 'restore'], running.context)).toBe(78);
-  expect(running.err.text()).toContain('BACKUP_SERVICE_RUNNING'); expect(executed).toEqual([]);
+  expect(running.err.text()).toContain('BACKUP_SERVICE_RUNNING'); expect(running.err.text()).toContain('deckent runtime shutdown'); expect(executed).toEqual([]);
   card.answers = ['live', '/srv/r/manual-set', 'apply']; card.asked = [];
   const stopped = io(f, { ...handlers(false), stdin: piped(`${CANARY}\n`) });
   expect(await main(['backup', 'restore'], stopped.context)).toBe(0);
   expect(card.asked[2]!.body).toEqual(['Set: /srv/r/manual-set', `Target project: ${resolve(f.root)}`, expect.stringContaining('stopped'), expect.stringContaining('.damaged-')]);
   expect(executed).toEqual([{ command: expect.objectContaining({ action: 'restore', set: '/srv/r/manual-set', target: resolve(f.root), confirmTarget: resolve(f.root), scopeId: 'live' }), passphrase: CANARY }]);
   expect(stopped.out.text()).toContain('Replaced files kept next to them: /p/.deckent/policy.json.damaged-1');
+  const made = io(f, { ...handlers(false), stdin: piped(`${CANARY}\n`), executeBackup: async () => ({ schemaVersion: 1, action: 'create', set: '/srv/new', ledgerDigest: 'd', files: 3,
+    createdAt: '2026-10-15T10:00:00.000Z', relocation: null, globalConfig: null, preserved: [] }) });
+  card.answers = ['live']; expect(await main(['backup', 'create', '--set', '/srv/new'], made.context)).toBe(0); expect(made.out.text()).toContain('The set is not fully encrypted');
+  expect(stopped.out.text()).toContain('Scheduled backups are off after a restore');
   expect(stopped.out.text()).toContain('Restored from a backup: earlier automatic start and delivery permits are closed'); expect(t('cli.backup.done.permits', {}, 'tr')).toContain('Yeniden izin vermeniz gerekiyor');
   expect(stopped.out.text() + stopped.err.text()).not.toContain(CANARY);
 
@@ -324,7 +328,7 @@ it('audit rebaseline asks only a person on a terminal card; any other caller is 
 
 // ---- runtime ----------------------------------------------------------------------------------------------------------------------------
 const descriptor = { schemaVersion: 1 as const, instanceId: '9d934110-0000-4000-8000-000000000000', shutdownAvailable: true as const, identity: { scopeId: 'live', serviceId: 'local' },
-  build: { sourceTreeSha256: 'b'.repeat(64), sourceCommit: 'c'.repeat(40) }, processId: 4242, autoStarted: true, idleStopMs: 600_000 };
+  build: { sourceTreeSha256: 'b'.repeat(64), sourceCommit: 'c'.repeat(40) }, processId: 4242, autoStarted: true, idleStopMs: 600_000, startedAt: Date.now() - 50 * 3_600_000 };
 const runtimeHandlers = (calls: unknown[]) => ({ describeRuntimeService: async () => descriptor, inspectPoolHold: async () => poolView(),
   inspectAdminPaths: async () => ({ schemaVersion: 1 as const, runtimeSocket: '/tmp/dk-1000-x/s', mcp: null, secretStore: { store: 'core.secret-store.env@1', files: [] } }),
   stopRuntimeService: async (_root: string, _options: unknown, reason?: string) => { calls.push(reason);
@@ -346,7 +350,7 @@ it('runtime shutdown and restart name the instance they described; an unread ser
   expect(await main(['runtime', ...explicit, '--force'], failing('LOCAL_RUNTIME_TRANSPORT'))).toBe(0); expect(named.slice(3)).toEqual([null, 'explicit']);
 });
 
-it('bare runtime: build, configuration, running work and socket from what v29 carries (A48-D8: no start time, no uptime, no new field)', async () => {
+it('bare runtime: build, start time, configuration, running work and socket from the descriptor (A48-D8)', async () => {
   const f = await project(), calls: unknown[] = [];
   const bare = io(f, runtimeHandlers(calls));
   expect(await main(['runtime'], bare.context)).toBe(0);
@@ -354,7 +358,9 @@ it('bare runtime: build, configuration, running work and socket from what v29 ca
   expect(text).toContain('Runtime service: running · build cccccccccccc'); expect(text).toContain('Configuration: cannot tell');
   expect(text).toContain('Now: 1 running, 2 being evaluated (scope live)'); expect(text).toContain('Socket: /tmp/dk-1000-x/s');
   expect(text).toContain('Service local · instance 9d934110 · started automatically by deckent'); expect(text).toMatch(/Stops by itself after/u);
-  expect(text).not.toMatch(/startedAt|uptime|Uptime|\{/u);
+  expect(text).toMatch(/Running since \d{4}-\d\d-\d\d \d\d:\d\d \(2 d 2 h\)/u); expect(text).not.toMatch(/startedAt|\{/u);
+  const { startedAt: ignored, ...older } = descriptor; void ignored; // a service from before v33 names no start
+  const unnamed = io(f, { ...runtimeHandlers(calls), describeRuntimeService: async () => older }); expect(await main(['runtime'], unnamed.context)).toBe(0); expect(unnamed.out.text()).not.toContain('Running since');
   const json = io(f, runtimeHandlers(calls));
   expect(await main(['runtime', 'describe', '--json'], json.context)).toBe(0);
   expect(JSON.parse(json.out.text())).toEqual(descriptor);

@@ -4,7 +4,7 @@ import { executionPermissionCoverage, requesterExecutionGap, verifiedPrincipal, 
   type PersistentStandingDependencies, type StandingReview, type StandingGrantView } from '#engine/index.js';
 import { attestLocalInteractiveTerminal, localPrincipalChannel, localPrincipalPeer, withLocalPrincipalChannel, LocalOsSessionAuthority, openLocalIntegrityAuthority, openReadOnlyAuditStore, openSqliteApprovalStore, openSqliteAuditStore, readLocalOsIdentity, type LocalPeerIdentity } from '#adapters/index.js';
 import { contextPolicySource } from '#composition/core/policy/index.js';
-import { openConfiguredLedger, loadConfiguredScopeAuthority, loadConfiguredScopeContext, personWitness, unmarkedCaller } from '#composition/core/scoped-request/index.js';
+import { openConfiguredLedger, loadConfiguredScopeAuthority, loadConfiguredScopeContext, observeConfiguredScopeContext, personWitness, unmarkedCaller } from '#composition/core/scoped-request/index.js';
 import { loadComposedConfig } from '#composition/core/root/index.js';
 import { queryFailure } from '#composition/core/query-errors/index.js';
 type ScopeContext = Awaited<ReturnType<typeof loadConfiguredScopeContext>>;
@@ -22,7 +22,7 @@ async function administer<T>(root: string, scopeId: string, options: ConfigLoadO
     const mcp = localPrincipalChannel() === 'mcp', peer = gate.peer ?? localPrincipalPeer(), write = access === 'write' && !mcp;
     if (write && !gate.ownRevoke) await assertAuthorityWitness('policyAdministration', undefined, unmarkedCaller(root, options, peer));
     if (write && !gate.ownRevoke && !await attestLocalInteractiveTerminal(peer?.pid, peer?.uid)) throw ErrorRegistry.createError('APPROVAL_INTERACTIVE_REQUIRED'); // a person's own standing-allow revoke keeps its declined result
-    const { config, layout, principal, path, document } = await (gate.preview ? loadConfiguredScopeAuthority(root, scopeId, options) : loadConfiguredScopeContext(root, scopeId, options, write ? 'write' : 'read'));
+    const { config, layout, principal, path, document } = await (gate.preview ? loadConfiguredScopeAuthority(root, scopeId, options) : write ? loadConfiguredScopeContext(root, scopeId, options, 'write') : observeConfiguredScopeContext(root, scopeId, options));
     const source = contextPolicySource({ layout, config }), denied = () => Promise.reject(new Error('read-only'));
     if (!write) return await use({ policy: source, knownSecrets: getConfigKnownSecrets(config), administration: { submit: denied }, approve: denied, serviceIdentity: config.service.identity }, principal, document);
     const clock = new SystemTrustedClock(), sessions = await LocalOsSessionAuthority.create(principal.scopeIds, config.approvals.sessionTtlMs, clock, peer);

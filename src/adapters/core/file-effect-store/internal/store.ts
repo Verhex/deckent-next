@@ -86,7 +86,7 @@ export class FileEffectStore implements EffectStore {
     return this.transaction(async body => {
       const { scopeId, commandId, target } = intent.command, targetRecords = body.records.filter(record => same(record.intent.command.target, target));
       const existing = body.records.find(record => record.intent.command.scopeId === scopeId && record.intent.command.commandId === commandId) ?? null;
-      const record = claimEffectRecord(intent, existing, { open: () => targetRecords.some(entry => isEffectOpen(entry.state)), lastSequence: () => Math.max(0, ...targetRecords.map(entry => entry.sequence)),
+      const record = claimEffectRecord(intent, existing, { open: () => targetRecords.find(entry => isEffectOpen(entry.state))?.intent.command ?? null, lastSequence: () => Math.max(0, ...targetRecords.map(entry => entry.sequence)),
         keyTaken: () => body.records.some(entry => entry.intent.command.scopeId === scopeId && entry.intent.idempotencyKeyHash === intent.idempotencyKeyHash) });
       if (record !== existing) await this.write({ ...body, revision: body.revision + 1, records: [...body.records, record] });
       return record;

@@ -28,7 +28,7 @@ export default function SiwcWindow({ port, onClose, onError, onApi }: { readonly
   const close = () => { controller.current?.abort(); onClose(); };
   const options = stage === 'background' ? [{ id: 'no', label: t('siwc.card.onlyTyping', {}, port.locale), role: 'no' as const }, { id: 'yes', label: t('siwc.card.backgroundYes', {}, port.locale), role: 'yes' as const }, { id: 'ai', label: t('siwc.card.workersOnly', {}, port.locale) }, { id: 'system', label: t('siwc.card.brainOnly', {}, port.locale) }]
     : stage === 'api' ? [{ id: 'no', label: t('siwc.card.apiOff', {}, port.locale) }, ...targets.map((row, index) => ({ id: String(index), label: terminalSafeText(row.id) })), ...(onApi ? [{ id: 'api-key', label: t('siwc.card.apiKey', {}, port.locale) }] : [])]
-      : stage === 'result' ? [...(result?.state === 'disconnected' ? [{ id: 'new-account', label: t('siwc.card.otherAccount', {}, port.locale) }] : []), { id: 'close', label: t('siwc.card.close', {}, port.locale) }, ...(result?.connectionId && result.state !== 'disconnected' ? [{ id: 'usage', label: t('siwc.usage.title', {}, port.locale) }, { id: 'revoke', label: t('siwc.card.revokeConsent', {}, port.locale) }, { id: 'logout', label: t('siwc.revoke.title', {}, port.locale) }] : [])] : [];
+      : stage === 'result' ? [...(result?.state === 'disconnected' ? [{ id: 'new-account', label: t('siwc.card.otherAccount', {}, port.locale) }] : []), { id: 'close', label: t('siwc.card.close', {}, port.locale) }, ...(result?.connectionId && result.state !== 'disconnected' && result.models?.status !== 'approval-pending' ? [{ id: 'usage', label: t('siwc.usage.title', {}, port.locale) }, { id: 'revoke', label: t('siwc.card.revokeConsent', {}, port.locale) }, { id: 'logout', label: t('siwc.revoke.title', {}, port.locale) }] : [])] : [];
   const lines = stage === 'background' ? [t('siwc.card.body', {}, port.locale), t('siwc.card.uses', {}, port.locale), t('siwc.privacy.body', {}, port.locale), t('siwc.card.connectedAppOnly', {}, port.locale), t('siwc.card.background', {}, port.locale)]
     : stage === 'api' ? [t('siwc.card.apiQuestion', {}, port.locale), t('siwc.card.apiCost', {}, port.locale)]
       : stage === 'browser' ? [t('siwc.browser.waiting', { seconds }, port.locale), ...(url ? [t('siwc.browser.fallback', {}, port.locale), url] : [])]
@@ -36,7 +36,7 @@ export default function SiwcWindow({ port, onClose, onError, onApi }: { readonly
           ...(usageUrl ? [t('siwc.usage.manage', { url: usageUrl }, port.locale)] : []),
           ...(result?.usage ? [result.usage.state === 'complete' ? t('siwc.usage.summary', { days: result.usage.days, total: result.usage.completedRequests!, busiest: result.usage.busiestDayRequests!, active: result.usage.activeDays! }, port.locale) : t('siwc.usage.unknown', {}, port.locale)] : []),
           ...(result?.remoteRevocation === 'unconfirmed' ? [t('siwc.revoke.unconfirmed', {}, port.locale)] : []),
-          ...(result?.models?.status === 'approval-pending' ? [t('siwc.card.approvalPending', {}, port.locale)] : [t('siwc.welcome.ready', {}, port.locale)])];
+          ...(result?.models?.status === 'approval-pending' ? [t('siwc.card.approvalPending', {}, port.locale), t('siwc.card.approvalAgain', {}, port.locale)] : [t('siwc.welcome.ready', {}, port.locale)])];
   const choose = async (id: string) => {
     if (stage === 'result') {
       if (id === 'close') { close(); return; }

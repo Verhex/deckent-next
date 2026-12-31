@@ -113,26 +113,26 @@ export async function createAgentMcp(input: { readonly pool: McpClientPool; read
   } };
 }
 /** `deckent mcp import` (L1 item 2): the servers another MCP client declares, each added untrusted through the registry's own `add` (its audited
- * `reset` included), so an import never carries trust; a name or entry Deckent cannot take is listed with its reason, never renamed. */
-type McpConfiguredRequest = McpCommandRequest | { readonly verb: 'import'; readonly from: McpImportFrom; readonly scope?: 'local' | 'user' };
+ * `reset` included), so an import never carries trust; a name or entry Deckent cannot take is listed with its reason, never renamed. `preview` only lists (`found`). */
+type McpConfiguredRequest = McpCommandRequest | { readonly verb: 'import'; readonly from: McpImportFrom; readonly scope?: 'local' | 'user'; readonly names?: readonly string[]; readonly preview?: boolean };
 async function importMcpServers(request: Extract<McpConfiguredRequest, { verb: 'import' }>, context: McpCommandContext) {
   const projectKey = await realpath(context.projectRoot).catch(() => context.projectRoot);
-  const read = await readMcpImportSources({ projectRoot: projectKey, projectKeys: [context.projectRoot, projectKey], from: request.from, environment: context.environment,
-    ...(request.scope ? { scope: request.scope } : {}) });
-  const imported: { name: string; scope: string; file: string }[] = [], skipped: { name: string | null; file: string; reason: string }[] = read.problems.map(problem => ({ name: null, ...problem }));
+  const read = await readMcpImportSources({ ...request, projectRoot: projectKey, projectKeys: [context.projectRoot, projectKey], environment: context.environment });
+  const imported: { name: string; scope: string; file: string }[] = [], found: { name: string; scope: string }[] = [], skipped: { name: string | null; file: string; reason: string }[] = read.problems.map(problem => ({ name: null, ...problem }));
   for (const source of read.sources) for (const [name, value] of Object.entries(source.servers)) {
     const converted = MCP_SERVER_NAME.test(name) ? mcpImportEntry(value) : { ok: false as const, reason: 'invalid-name' };
     if (!converted.ok) { skipped.push({ name, file: source.file, reason: converted.reason }); continue; }
+    if (request.preview) { found.push({ name, scope: source.scope }); continue; }
     try { await runMcpCommand({ verb: 'add', scope: source.scope, name, entry: converted.entry, approve: false }, context); imported.push({ name, scope: source.scope, file: source.file }); }
     catch (error) { skipped.push({ name, file: source.file, reason: String((error as { code?: unknown })?.code ?? 'failed') }); }
   }
-  return { schemaVersion: 1, imported, skipped };
+  return { schemaVersion: 1, imported, skipped, ...(request.preview ? { found } : {}) };
 }
 /** `deckent mcp …` and `/mcp`: the scoped registry files, the trust records (audited, over this project's ledger) and, for `list`/trust decisions, the
  * server started in its realm. `ask` shows a trust card and answers the owner's decision; `locale` is the calling surface's (default: this
  * process's environment, then the configured language). */
 export async function runConfiguredMcpCommand(projectRoot: string, request: McpConfiguredRequest, options: ConfigLoadOptions, ask: McpCommandContext['ask'], locale?: Locale, signal?: AbortSignal) {
-  options = await (['list', 'get'].includes(request.verb) ? globalConfigOptions : globalWriterOptions)(options); // the personal registry and its trust belong to the folder selected before any card
+  options = await (['list', 'get'].includes(request.verb) || 'preview' in request && request.preview ? globalConfigOptions : globalWriterOptions)(options); // the personal registry and its trust belong to the folder selected before any card
   const config = await loadComposedConfig(projectRoot, { ...options, heal: false }), environment = options.env ?? process.env, principal = readLocalOsIdentity();
   const workspace = await createWorkspaceReadTools(projectRoot, { deny: agentWorkspaceDeny(projectRoot, config.productLayout, false, environment) }),
     scopeId = (config as unknown as { terminal?: { scopeId?: string } }).terminal?.scopeId ?? 'installation';

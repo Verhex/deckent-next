@@ -202,7 +202,8 @@ it('small work takes the active listed model; the Run freezes the pin and its se
   await f.catalog({ action: 'register', catalog: { ...doc, revision: 'raised-minimum' } });
   await f.activate('claude-opus-5-6');
   expect(await inspectConfiguredWorkerReadiness(f.project, 's', f.options, 'coding')).toMatchObject({ ready: true,
-    cliGap: { model: 'claude-opus-5-6', minimum: '2.1.354', update: 'claude update' } });
+    cliGap: { model: 'claude-opus-5-6', minimum: '2.1.354', update: 'claude update',
+    check: 'claude --version' } }); // L161: only a recorded version is known here, so the person is told how to check, not that the CLI is old
   for (const [id, minimum] of [['fallback', '2.1.354'], ['later', '2.1.399']] as const) {
     const result = await createRun(f.project, run(id, 'small'), f.options);
     const brief = result.admission.run.tasks[0]!.taskBrief;

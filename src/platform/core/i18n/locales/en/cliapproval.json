@@ -91,6 +91,8 @@
   "cli.approval.column.summary": "Request",
   "cli.approval.column.requester": "Asked by",
   "cli.approval.notDeclared": "not declared",
+  "cli.approval.plan.risk": "set by the tasks of this plan; read them and their checks",
+  "cli.approval.plan.undo": "stopping the Run (`deckent run cancel`) does not take back what its tasks already did",
   "cli.approval.line.head": "Approval {id} · {state}",
   "cli.approval.line.what": "What: {what}",
   "cli.approval.line.summary": "Request: {summary}",

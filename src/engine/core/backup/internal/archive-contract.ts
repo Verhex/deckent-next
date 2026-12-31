@@ -1,4 +1,4 @@
-import { configSections, deepMerge, persistedString, persistedDateTime, isRecord, ErrorRegistry } from '#platform/index.js';
+import { assertProjectLayerSecretReferences, configSections, deepMerge, persistedString, persistedDateTime, isRecord, ErrorRegistry } from '#platform/index.js';
 import { z } from 'zod';
 import { gzipSync, gunzipSync } from 'node:zlib';
 const refuse = (code: 'BACKUP_LIMIT' | 'BACKUP_SET_INVALID' | 'BACKUP_STATE_MISSING'): never => { throw ErrorRegistry.createError(code); };
@@ -60,16 +60,23 @@ export function packBackupState(input: Omit<BackupState, 'schemaVersion' | 'entr
   return gzipSync(JSON.stringify(backupStateSchema.parse({ ...input, schemaVersion: sharedRegistrationId ? 3 : 2, entries, globalConfig, ...(sharedRegistrationId ? { sharedRegistrationId } : {}) })));
 }
 type Layer = Record<string, unknown>;
+/** A v2 set of one shared file (project folder = global folder) holds the same document twice; so does one of two separate files with the same content. Nothing tells whose a section is. */
+export const archivedAsOneConfig = (state: BackupState): boolean => state.schemaVersion === 2 && state.globalConfig !== null
+  && state.globalConfig === state.entries.find(entry => entry.resource === 'config' && entry.path === '')?.content;
 /**
  * S1 D1: the archived configuration as its two authored layers. A v2 set carries them apart. A v1 set carries one merged document: every
  * section a project layer may not hold (a registered `validateLayers` refuses it there, e.g. the installation's `secrets` selection) moves
- * to the global layer; other global settings stay in the project layer, as v1 restored them. Registry-driven, so an Enterprise section
+ * to the global layer; other global settings stay in the project layer, as v1 restored them; so does a v2 set whose layers are the same document,
+ * where a setting that names an installation secret also moves (the project layer would be refused at the next load). Registry-driven, so an Enterprise section
  * with the same rule is handled without editing this code.
  */
 export function splitArchivedConfig(state: BackupState): { project: Layer; global: Layer } {
   const item = state.entries.find(entry => entry.resource === 'config' && entry.path === '');
-  const project = layer(Buffer.from(item!.content, 'base64')), archived = state.schemaVersion === 2 && state.globalConfig ? layer(Buffer.from(state.globalConfig, 'base64')) : {};
+  const project = layer(Buffer.from(item!.content, 'base64')), archived = state.schemaVersion === 2 && state.globalConfig && !archivedAsOneConfig(state) ? layer(Buffer.from(state.globalConfig, 'base64')) : {};
   const moved: Layer = {};
+  if (archivedAsOneConfig(state)) for (const name of Object.keys(project)) {
+    try { assertProjectLayerSecretReferences({ [name]: project[name] }); } catch { moved[name] = project[name]; delete project[name]; }
+  }
   for (const [name, section] of configSections()) {
     if (!Object.hasOwn(project, name) || !section.options.validateLayers) continue;
     try { section.options.validateLayers(undefined, project[name]); } catch { moved[name] = project[name]; delete project[name]; }

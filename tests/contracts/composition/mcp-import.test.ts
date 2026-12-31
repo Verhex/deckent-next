@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -62,6 +62,19 @@ describe.skipIf(process.platform !== 'linux')('mcp import (Claude Code and Claud
     expect(await w.run({ verb: 'import', from: 'claude-code' })).toEqual({ schemaVersion: 1, imported: [], skipped: [] });
     expect(existsSync(join(w.project, '.deckent', 'mcp.json'))).toBe(false);
   }, 60_000);
+
+  it('L186: named servers are imported alone, a name nobody declares is listed, and a preview writes nothing', async () => {
+    const w = workspace(), file = join(w.base, 'desktop.json');
+    writeFileSync(file, JSON.stringify({ mcpServers: { fs: { command: 'npx' }, docs: { command: 'npx' }, old: { type: 'sse', url: 'https://x/sse' } } }));
+    const names = async () => (await w.run({ verb: 'list', health: false }) as { servers: { name: string }[] }).servers.map(server => server.name);
+    expect(await w.run({ verb: 'import', from: { file }, preview: true })).toMatchObject({ found: [{ name: 'fs', scope: 'local' }, { name: 'docs', scope: 'local' }], imported: [],
+      skipped: [{ name: 'old', reason: 'transport-unsupported' }] });
+    expect(readdirSync(w.home)).toEqual([]); // the personal folder is not created either
+    expect(await names()).toEqual([]);
+    expect(await w.run({ verb: 'import', from: { file }, names: ['docs', 'typo'] })).toEqual({ schemaVersion: 1, imported: [{ name: 'docs', scope: 'local', file }],
+      skipped: [{ name: 'typo', file, reason: 'not-declared' }] });
+    expect(await names()).toEqual(['docs']);
+  }, 60_000);
 });
 
 describe('Claude Desktop sources and the entry conversion (pure over a temp tree)', () => {
@@ -97,6 +110,8 @@ describe('Claude Desktop sources and the entry conversion (pure over a temp tree
     expect(seen).toEqual([{ verb: 'import', from: 'claude-code' }, { verb: 'import', from: 'claude-desktop', scope: 'user' }, { verb: 'import', from: { file: '/tmp/x.json' } }]);
     await expect(mcpCommand(['mcp', 'import', '--from', 'claude-desktop', '--scope', 'project'], context)).rejects.toMatchObject({ code: 'CLI_USAGE' });
     await expect(mcpCommand(['mcp', 'import', '--scope', 'user'], context)).rejects.toMatchObject({ code: 'CLI_USAGE' });
-    await expect(mcpCommand(['mcp', 'import', 'extra'], context)).rejects.toMatchObject({ code: 'CLI_USAGE' });
+    // L186: names after `import` take only those servers.
+    await mcpCommand(['mcp', 'import', 'docs', '--from', 'claude-desktop', 'files'], context);
+    expect(seen.at(-1)).toEqual({ verb: 'import', from: 'claude-desktop', names: ['docs', 'files'] });
   });
 });

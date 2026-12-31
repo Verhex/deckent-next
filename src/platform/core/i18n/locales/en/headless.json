@@ -190,6 +190,7 @@
   "headless.connect.kindsLackConsent": "Work kinds {kinds} run on this login, and these of its models still do not let AI actors (ai) use it: {models}. A connect without --model gives every model on this connection the same consent: {command}",
   "headless.connect.workerConsent": "Workers also need AI actors (ai) in this login's consent: {command} (from your own terminal).",
   "headless.connect.workerConsentUnverified": "Workers also need AI actors (ai) in this login's consent, but the exact step cannot be named: {missing}. Connect that model again with deckent models connect and a --delegate that includes ai.",
+  "headless.connect.workerConsentUnconfirmed": "Whether the connected model's saved consent includes AI actors (ai), which workers need, is not confirmed: {missing}. Connect that model alone with deckent models connect --model to check.",
   "headless.connect.consentMissing.config": "the configuration could not be read",
   "headless.connect.consentMissing.profile": "the connected model's profile and login could not be verified",
   "headless.connect.consentMissing.catalog": "the model's exact id could not be read from the catalog",

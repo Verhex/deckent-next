@@ -333,6 +333,28 @@ describe('/provider port: connect a model (T4-B)', () => {
     expect(seen).toEqual(Array(2).fill({ scope: 'scope', kind: 'openai-compatible', endpoint: 'http://localhost:9000/v1' }));
   });
 
+  it('a connect with another consent does not drop the command id of the one waiting for approval', async () => {
+    const { root, options } = await project({});
+    const { connect, extra, commands } = host([result('approval-pending'), result('connected'), result('connected'), result('connected')]);
+    connect.kinds = [{ ...connect.kinds[0]!, headlessLogin: true, billing: 'subscription' } as never];
+    const port = providerPanelPort(root, 'scope', { ...secrets([]).host, ...extra, providerConnect: { ...connect, login: async () => null, loginDir: () => null } as never }, options, 'en', errorText).subscription!;
+    for (const classes of [['ai'], [], ['ai'], ['ai']] as const) await port.connect('openai-api', null, [...classes]);
+    const ids = commands.map(command => command.commandId);
+    expect(commands.map(command => command.delegate)).toEqual([['ai'], [], ['ai'], ['ai']]);
+    expect(ids[2]).toBe(ids[0]); expect(new Set(ids).size).toBe(3); // resumed once; a finished request starts a new one
+  });
+
+  it('a ChatGPT connect waiting for approval continues under its command id and account; other consent or a new account starts over', async () => {
+    const { root, options } = await project({}), { connect, extra } = host([]), seen: Record<string, unknown>[] = [];
+    const port = providerPanelPort(root, 'scope', { ...secrets([]).host, ...extra, providerConnect: connect, siwc: { connection: 'chatgpt-login', execute: async (_root: string, request: Record<string, unknown>) => {
+      seen.push(request); return { state: 'approval-pending', connectionId: 'account-2', models: { status: 'approval-pending', commandId: request['commandId'] ?? `c-${seen.length}` } }; } } } as never, options, 'en', errorText).siwc!;
+    await port.execute({ operation: 'connect', newAccount: true, delegate: ['ai'], apiContinuation: null });
+    await port.execute({ operation: 'connect', delegate: [], apiContinuation: null });
+    await port.execute({ operation: 'connect', delegate: ['ai'], apiContinuation: null });
+    await port.execute({ operation: 'connect', newAccount: true, delegate: ['ai'], apiContinuation: null });
+    expect(seen.map(request => [request['commandId'], request['connectionId']])).toEqual([[undefined, undefined], [undefined, undefined], ['c-1', 'account-2'], [undefined, undefined]]);
+  });
+
   it('connects through models.connect: rows and one summary; a pending approval keeps its command id for the retry; never a key value', async () => {
     const { root, options } = await project({});
     const { connect, extra, commands } = host([result('approval-pending'), result('connected')]);
@@ -367,14 +389,14 @@ describe('/provider port: connect a model (T4-B)', () => {
       .connectModel!({ kind: 'openai-api', endpoint: null, model: 'seed:gpt-6-luna' });
     const named = stale.lines.findIndex(line => line.label === 'Needs activation');
     expect(stale.lines.slice(named, named + 2).map(line => line.text)).toEqual(['gpt-6-astra: Activation is for an older catalog revision. Activate again in this scope.',
-      `deckent models activate --scope scope --provider openai-api --provider-version 1 --model gpt-6-astra --model-version 1 --command-id <new id> --expected-revision 3 --binding-digest ${'b'.repeat(64)} --catalog-revision connect-new`]);
+      `deckent models activate --scope=scope --provider=openai-api --provider-version 1 --model=gpt-6-astra --model-version 1 --command-id <new id> --expected-revision 3 --binding-digest ${'b'.repeat(64)} --catalog-revision=connect-new`]);
     expect(stale.summary).toBe('gpt-6-luna is connected; 1 other model(s) need activation again (see the window).');
     // K4: when the readiness read fails after the connect, the named model and its step stay beside the warning; a scope with a space stays one shell word.
     const { connect: c4, extra: e4 } = host([{ ...result('connected'), scopeId: 'ops team', staleActivations: [{ reference: astra, activationRevision: 3, bindingDigest: 'b'.repeat(64), catalogRevision: 'connect-new' }] }]);
     const unread = await providerPanelPort(root, 'scope', { ...secrets(['DECKENT_OPENAI_KEY']).host, ...e4, providerConnect: c4,
       inspectInvocableModels: async () => { throw ErrorRegistry.createError('POLICY_DENIED'); } }, options, 'en', errorText).connectModel!({ kind: 'openai-api', endpoint: null, model: 'seed:gpt-6-luna' });
     expect(unread.lines.map(line => line.text)).toEqual(['gpt-6-astra: Activation is for an older catalog revision. Activate again in this scope.',
-      `deckent models activate --scope 'ops team' --provider openai-api --provider-version 1 --model gpt-6-astra --model-version 1 --command-id <new id> --expected-revision 3 --binding-digest ${'b'.repeat(64)} --catalog-revision connect-new`,
+      `deckent models activate --scope='ops team' --provider=openai-api --provider-version 1 --model=gpt-6-astra --model-version 1 --command-id <new id> --expected-revision 3 --binding-digest ${'b'.repeat(64)} --catalog-revision=connect-new`,
       t('tui.provider.login.appliedUnverified', {}, 'en'), 'ERR:POLICY_DENIED']);
     // A typed refusal stays in the window as its reason.
     const refused = await providerPanelPort(root, 'scope', { ...secrets([]).host, connectModel: async () => { throw Object.assign(new Error('x'), { code: 'MODEL_CONNECT_MODEL_UNKNOWN' }); },
@@ -416,8 +438,8 @@ describe('/model source', () => {
     // U2: each row leads with its chat on/off state, then the same shared invocability words.
     expect(view.choices.map(choice => choice.detail)).toEqual(states.models.map(entry => `${active.has(entry.reference.modelId) ? 'On' : 'Off'} · ${modelInvocabilityText(entry.availability, 'en')} · tool support unknown`));
     expect(view.choices[0]!.exact).toBe('local-openai@1/chat@1 · native native-chat');
-    expect(view.choices[1]!.command).toBe('deckent models activate --scope scope --provider local-openai --provider-version 1 --model coder --model-version 1 --command-id <new id> '
-      + `--expected-revision 3 --binding-digest ${'d'.repeat(64)} --catalog-revision catalog-1`);
+    expect(view.choices[1]!.command).toBe('deckent models activate --scope=scope --provider=local-openai --provider-version 1 --model=coder --model-version 1 --command-id <new id> '
+      + `--expected-revision 3 --binding-digest ${'d'.repeat(64)} --catalog-revision=catalog-1`);
     expect(view.choices[0]!.command).toBeNull();
     expect(view.defaultBlocked).toBe('Not offered here: this terminal has no settings writer.');
   });

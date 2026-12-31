@@ -197,7 +197,7 @@ async function startUnderCustody(projectRoot: string, observer: ConfiguredRuntim
       if (request.operation === 'shutdownService') {
         if (!shutdown) throw new ServiceShutdownError('SERVICE_SHUTDOWN_INVALID');
         const result = await lifecycle.admitBounded(() => shutdown.admit(request.input, peer));
-        return { response: { schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION, requestId: request.requestId, ok: true, result: turns.size ? { ...result, waiting: turnWait() } : result },
+        return { response: { schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION, requestId: request.requestId, ok: true, result: { ...result, waiting: turnWait() } },
           afterResponseOrDisconnect: () => finishRemoteShutdown(result.admission) };
       }
       /* SEC-1 (A48-D5): an authority write needs the service-held witness of the peer process (its terminal and an unmarked launch environment under the fresh K3 floor), and the MCP actor never grants authority; refused before any store, audit record or secret is touched. */ const person = personWitness(projectRoot, options, peer);

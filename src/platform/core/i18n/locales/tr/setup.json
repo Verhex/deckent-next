@@ -1,5 +1,6 @@
 {
   "setup.work.cliGap": "Varsayılan {model} modeli en az CLI {minimum} gerektiriyor. Kayıtlı sürüm {version}. Güncellemek için `{update}` çalıştırın.",
+  "setup.work.cliGapUnchecked": "Varsayılan {model} modeli en az CLI {minimum} gerektiriyor. Kayıtlı sürüm {version}; kurulu CLI burada denetlenmedi. `{check}` çalıştırın: {minimum} ya da üstünü gösteriyorsa güncelleme gerekmez, yeni işler onu kullanır. Değilse `{update}` ile güncelleyin.",
   "cli.identity.keep": "Aynı kurulum (taşıma/geri yükleme): kimlik korundu, bağ güncellendi",
   "cli.identity.new": "Yeni kurulum: yeni installationId üretildi, projeler korundu",
   "cli.identity.permits": "Kimlik belirlendi: önceki otomatik başlatma ve teslim izinleri burada kapalı. Yeniden izin vermeniz gerekiyor: başlatma için `deckent permit draw`; bekleyen teslimler /deliver ile size sorulur.",
@@ -468,7 +469,7 @@
   "setup.attachment.unregister": "Bütün projeler ayrıldıktan sonra kaynağın kaydını kaldır",
   "setup.attachment.relocate": "Proje veya kaynağın kayıtlı konumunu güncelle; kimliğini koru",
   "setup.attachment.restore": "Bu projeye model iznini yeniden ver; bağı geri alındıysa onu da yeniden aç",
-  "setup.attachment.dropsProjects": "Kayıt yeni bir proje listesi başlatır. Kaldırılan kaynağın şu projeleri bundan sonra deckent ile yedeklenemez veya kaldırılamaz: {folders}. Önce onları yedekleyin veya kaldırın.",
+  "setup.attachment.dropsProjects": "Kayıt yeni bir proje listesi başlatır. Kaldırılan kaynağın şu projeleri bundan sonra deckent ile yedeklenemez veya kaldırılamaz: {folders}. Önce onları yedekleyin veya kaldırın. Klasörü şu an bulunamayan proje de sayılır; o klasörü siz sildiyseniz yapacak bir şey yoktur.",
   "setup.attachment.body": "İşlem: {action}\nKlasör: {path}\nKapsam / proje: {scope}\nİşlem güncel politikayı ve gereken yerde tam önizlemeyi kullanır.",
   "setup.attachment.help": "terminal attach --scope <id> --preview [--register] [--json]\nterminal attach --scope <id> --apply --expect <özet> --command-id <uuid>\nterminal attach --register --scope <id> --apply [--expect <özet>]\nDoğrulanmış kaynağı kendi klasöründe kaydedin, sonra yeni projeyi önizleyip bağlayın. --lease-revoke <projeKimliği> --apply yalnız model kullanımını geri alır. --detach <projeKimliği> --apply veri silmeden bağı ve kullanımı geri alır. Kaynakta --unregister --apply bağlı projelerin ayrılmasını gerektirir. --relocate --scope <id> --apply gerçek taşımayı uzlaştırır. Şifreli yedekten dönüşten sonra eski kapsam için önizleme alın; --restore <projeKimliği> --expect <özet> --apply yeni kullanım izni verir. Her uygulama gerçek terminalde kişi ister.",
   "setup.session.registerHint": "Başka klasörde kuruluysa kurulu klasörünüzde `deckent terminal attach --register --apply` çalıştırın, kaynağı onaylayıp buraya dönün.",

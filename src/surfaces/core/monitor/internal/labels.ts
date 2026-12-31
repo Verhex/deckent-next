@@ -97,6 +97,9 @@ export function installStatusLabel(status: MonitorInstallStatus, locale: Locale)
     unavailable: t('monitor.install.unavailable', {}, locale), denied: t('monitor.install.denied', {}, locale) };
   return labels[status];
 }
+/** Why a finished worker's result shows no report: its CLI has no report channel (the task is judged without one), or the record is missing or unreadable. */
+export const reportAbsentText = (report: WorkerFinalReportResult | null | undefined, locale: Locale): string =>
+  report?.status === 'unavailable' && report.reason === 'unsupported' ? t('monitor.human.reportUnsupported', {}, locale) : t('monitor.human.reportMissing', {}, locale);
 /** The typed cause of a failed Task (R5/R3); one map so every surface names the same cause. Walk B8 F1: with the worker's report at hand,
  * `declared-check-not-passed` says "did not pass" only for a failed check and "could not confirm" for an unknown one; without it, both. */
 export function notAcceptedLabel(reason: NonNullable<MonitorTask['evaluation']['reason']>, locale: Locale, report?: WorkerFinalReportResult | null): string {

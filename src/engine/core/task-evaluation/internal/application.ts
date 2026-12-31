@@ -39,7 +39,7 @@ type TaskCriterionResult = 'pass' | 'fail' | 'unknown' | Omit<TaskEvaluation['cr
   evaluate(evaluator: EvaluatorDefinition, criterion: CriterionDefinition, terminal: DispatchTerminal,
     context: Readonly<{ identity: AttemptIdentity; binding?: OperationEvidenceBinding; beuserEvidence?: BeuserEvidence | null }>): Promise<TaskCriterionResult>;
 }
-type Store = TaskEvaluationStore & RunBoundDispatchStore & Pick<AttemptStore, 'load'> & Pick<RunStore, 'loadRun' | 'loadRunReceipt'>
+type Store = TaskEvaluationStore & RunBoundDispatchStore & Pick<AttemptStore, 'load' | 'receipt'> & Pick<RunStore, 'loadRun' | 'loadRunReceipt'>
   & Pick<WorkerEventLogStore, 'loadWorkerEventLog'> & Partial<Pick<RunLifecycleStore, 'commitRunLifecycle'>>;
 
 /** Public result of an evaluation receipt: the Run view and, for a pinned worker attempt, the recorded model evidence (WORKER-CURRENCY-2). */
@@ -231,7 +231,7 @@ export class TaskEvaluationApplication {
     const report = readWorkerFinalReport(output.stdout);
     const notes = report.status === 'reported' ? report.report.sharedNotes : undefined;
     const sharedNotes = notes?.length ? { count: notes.length, digest: createHash('sha256').update(JSON.stringify(notes)).digest('hex') } : undefined;
-    const workspaceChange = workerExit ? undefined : await readWorkspaceChange(task.workInput, identity, dispatch, this.artifacts, this.limits.maxTotalBytes);
+    const workspaceChange = workerExit ? undefined : await readWorkspaceChange(task.workInput, identity, dispatch, this.store, this.artifacts, this.limits.maxTotalBytes);
     // R5 (owner D5a): a work task's clean exit records its report status; the domain fails a missing/invalid report, typed.
     const reportEvidence = task.workInput && !workerExit && dispatch.terminal.exitCode === 0 ? { report: workerReportEvidence(report) } : {};
     // D5a: a missing/invalid report shares the bounded R3 retry (a substituted model fails as before).

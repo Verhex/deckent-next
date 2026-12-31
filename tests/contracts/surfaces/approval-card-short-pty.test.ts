@@ -96,7 +96,7 @@ it.skipIf(process.platform === 'win32').concurrent.each([18, 12])('%i rows: a wa
 it.skipIf(process.platform === 'win32').concurrent.each([[18, 'declined'], [12, 'declined'], [12, 'set-aside'], [12, 'unknown']] as const)('%i rows (%s): the first page says what refused change the part carries', async (rows, carries) => {
   const card = await openDelivery(rows, false, false, 'ended', false, carries);
   try { expect(card.screen().replace(/[│\s]+/gu, ' '), card.screen()).toContain(carries === 'declined' ? 'Bu parça, Hayır dediğiniz ilk değişikliğini de içerir: evetiniz onu da teslim eder.'
-    : carries === 'set-aside' ? 'Bu parça, kenara koyduğunuz ilk değişikliğini de içerir: evetiniz onu da teslim eder.' : 'Bilinmiyor: bu parça, Hayır dediğiniz ya da kenara koyduğunuz bir değişikliği de içeriyor olabilir. Kayıt okunamadı.'); } finally { await card.close(); }
+    : carries === 'set-aside' ? 'Bu parça, kenara koyduğunuz ilk değişikliğini de içerir: evetiniz onu da teslim eder.' : 'Bilinmiyor: bu parça, Hayır dediğiniz ya da kenara koyduğunuz bir değişikliği içeriyor veya sonraki bir parçanın geri aldığını yeniden getiriyor olabilir. Kayıt okunamadı.'); } finally { await card.close(); }
 }, 60_000);
 
 // BeUser walk R2, RED 1b: 18 rows showed one of the delivery card's 40 lines at a time; 39 presses outlived the 60 s the preview may be answered in.

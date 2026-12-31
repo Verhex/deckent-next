@@ -34,6 +34,9 @@ export const loadConfiguredPeerScopeContext = async (projectRoot: string, scopeI
  * from the older schema and nothing written. Only the person's encrypted-store decision and the held change below take it. */
 export const loadScopeContextBeforeUpgrade = (projectRoot: string, scopeId: string, options: ConfigLoadOptions) => timedScopeContext(projectRoot, scopeId, options,
   readLocalOsIdentity, 'read', undefined, undefined, undefined, 'require', olderInventory);
+/** `loadConfiguredScopeContext` for a view that only looks (a policy preview): the same checks and refusals, no SQLite sidecar file beside a closed ledger. */
+export const observeConfiguredScopeContext = (projectRoot: string, scopeId: string, options: ConfigLoadOptions) => timedScopeContext(projectRoot, scopeId, options,
+  readLocalOsIdentity, 'read', undefined, undefined, undefined, 'create', sidecarFreeInventory(false));
 /** The checks of a peer's own request, attachment and source membership included, for a question that repeats by itself: nothing is pinned, repaired or created, no SQLite sidecar file either. */
 export const observeConfiguredPeerScope = async (projectRoot: string, scopeId: string, options: ConfigLoadOptions, peer: LocalPeerIdentity) => {
   const verified = verifyLocalPeerIdentity(peer);
@@ -43,11 +46,13 @@ export const observeConfiguredPeerScope = async (projectRoot: string, scopeId: s
  * one is only read, so a move together with an upgrade meets the same scope, company and policy checks. */
 export const loadRelocationContext = (projectRoot: string, scopeId: string, options: ConfigLoadOptions, access: ScopeAccess) => timedScopeContext(projectRoot, scopeId, options,
   readLocalOsIdentity, access, undefined, undefined, undefined, 'create', olderInventory);
-const olderInventory: InventoryLookup = async config => {
+/** Pins read without leaving an SQLite sidecar file beside the ledger; `beforeUpgrade` also accepts the schema a service start still has to upgrade. */
+const sidecarFreeInventory = (beforeUpgrade: boolean): InventoryLookup => async config => {
   const path = await inspectProductFile(config.productLayout, 'ledger', ['-wal', '-shm', '-journal'])
     .catch(error => { if (isCodedError(error, 'MANAGED_FILE_MISSING')) return null; throw error; });
-  return { pinnedCompanies: scopes => path ? readScopeCompanies(path, config.storage.sqlite.busyTimeoutMs, scopes, true, true) : new Map() };
+  return { pinnedCompanies: scopes => path ? readScopeCompanies(path, config.storage.sqlite.busyTimeoutMs, scopes, true, beforeUpgrade) : new Map() };
 };
+const olderInventory = sidecarFreeInventory(true);
 /** Where the identity record places the installation, as a person knows the folder, and whether that was this computer, where it names one. */
 const formerInstallation = (binding: InstallationBinding | null | undefined, captured: InstallationBindingCapability | undefined) => binding ? {
   folder: basename(binding.canonicalRoot) === '.deckent' ? dirname(binding.canonicalRoot) : binding.canonicalRoot,
@@ -82,10 +87,10 @@ export async function configuredLedgerIsCurrent(config: ResolvedConfig) {
   try { return ledgerIsCurrent(await inspectProductFile(config.productLayout, 'ledger', ['-wal', '-shm', '-journal']), config.storage.sqlite.busyTimeoutMs); }
   catch (error) { if (isCodedError(error, 'MANAGED_FILE_MISSING')) return null; throw error; }
 }
-/** Whether an older ledger still waits for the backup its upgrade requires: until then no service can start. */
+/** Whether an older ledger still waits for the backup its upgrade requires: until then no service can start (on the daily schedule: unless a verified set of the last day stands in). */
 export async function heldByRequiredBackup(projectRoot: string, options: ConfigLoadOptions) {
   const config = await loadComposedConfig(projectRoot, { ...options, force: true, heal: false, secretResolver: async () => undefined });
-  return (options.platform ?? process.platform) === 'linux' && config.backup.schedule === 'before-upgrade' && await configuredLedgerIsCurrent(config) === false;
+  return (options.platform ?? process.platform) === 'linux' && (config.backup.schedule === 'before-upgrade' || config.backup.schedule === 'daily') && await configuredLedgerIsCurrent(config) === false;
 }
 /** Set only while a required pre-upgrade backup holds the older ledger back, so no service can run: the person's changes that backup needs (its
  * passphrase, the encrypted store that keeps it) then take the read context, and their audit events wait in the signed machine record. */
@@ -95,7 +100,8 @@ export async function loadScopeContextHeldByBackup(projectRoot: string, scopeId:
   if (!context.installationId) return null;
   return { context, record: (event: Parameters<typeof retainStoreAudit>[2]) => retainStoreAudit(context.config, options, event) };
 }
-export type FirstUse = 'create' | 'require';
+/** `existing`: as `create`, for an identity that is there already; a missing one refuses typed and is never made again. */
+export type FirstUse = 'create' | 'existing' | 'require';
 /** A scope's config, policy and principal without a context's installation, attachment or identity reads: no repair, publication, pin, scope record, journal-mode change, ledger row or SQLite sidecar file. */
 export const loadConfiguredScopeAuthority = async (projectRoot: string, scopeId: string, options: ConfigLoadOptions, peer?: LocalPeerIdentity) => {
   const verified = peer && verifyLocalPeerIdentity(peer);
@@ -130,13 +136,13 @@ async function loadScopeContext(projectRoot: string, scopeId: string, options: C
   };
   const inspectSource = inventory ? inspectSourceWith(inventory) : reading?.inspectSource;
   const installationContext = await readBootstrapIdentity(() => configuredInstallationProjectContext(config, options, scopeId,
-    { issuer: identity.issuer, subject: identity.subject }, inspectSource, access === 'write' && firstUse === 'create' ? admitWrite : undefined, onSourceRepair, writeMembership));
+    { issuer: identity.issuer, subject: identity.subject }, inspectSource, access === 'write' && firstUse !== 'require' ? admitWrite : undefined, onSourceRepair, writeMembership));
   const sourceRepaired = writeAdmitted;
   const installationStore = installationContext.kind === 'legacy'
     ? new FileInstallationIdentityStore(layout, config.configFile.writeLockTimeoutMs, undefined, config.installation, undefined, configuredRebindAudit(config, identity, options)) : null;
   const projectStore = new FileProjectIdentityStore(config.projectRoot, config.configFile.writeLockTimeoutMs, undefined, installationStore ? { installationLayout: layout, provenance: 'incidental' } : undefined);
   const accessIdentities = async (mode: ScopeAccess) => {
-    const observed = installationStore ? await accessIdentity(installationStore, mode, firstUse === 'require' ? 'INSTALLATION_IDENTITY_UNAVAILABLE' : undefined) : installationContext.identity;
+    const observed = installationStore ? await accessIdentity(installationStore, mode, firstUse, 'INSTALLATION_IDENTITY_UNAVAILABLE') : installationContext.identity;
     let installation = observed;
     const source = installationStore ? await readBootstrapIdentity(() => registeredSourceDisk(configuredAttachmentStore(config, options), observed)) : null;
     if (mode === 'write') {
@@ -145,14 +151,14 @@ async function loadScopeContext(projectRoot: string, scopeId: string, options: C
       // A device number of a registered source belongs to its registration too, which only the source repair above records with it. Until a write in
       // its scope does, the identity stays in force as it is; so it does for a caller that may change no identity (`require`).
       if (!sourceRepaired && installationStore && observed.status === 'available' && (observed.pendingUpgrade
-        || (observed.pendingDevice && firstUse === 'create' && source === 'none'))) {
+        || (observed.pendingDevice && firstUse !== 'require' && source === 'none'))) {
         installation = await readBootstrapIdentity(async () => {
           await installationStore.upgradeAdmittedBinding(observed.value.installationId);
           return installationStore.read();
         });
       }
     }
-    return { installation, project: await accessIdentity(projectStore, mode, firstUse === 'require' ? 'PROJECT_IDENTITY_UNAVAILABLE' : undefined) };
+    return { installation, project: await accessIdentity(projectStore, mode, firstUse, 'PROJECT_IDENTITY_UNAVAILABLE') };
   };
   const { installation, project } = await accessIdentities(access);
   const installationId = installation.status === 'available' ? installation.value.installationId : null; const projectId = project.status === 'available' ? project.value.projectId : null;
@@ -193,14 +199,15 @@ export async function withScopeAudit<T>(context: { path(): Promise<string>; read
   const path = await context.path(), store = access === 'read' ? await openReadOnlyAuditStore(path, context.config.storage.sqlite) : await openSqliteAuditStore(path, context.config.storage.sqlite, 'forbid');
   try { return await work(new AuditApplication(store, await openLocalIntegrityAuthority(context.layout, context.config.approvals.keyFile, access === 'write' && createKey))); } finally { store.close(); }
 }
-async function accessIdentity<T extends { readonly status: string; readonly reason?: string; readonly pendingWrite?: true }>(store: { read(): Promise<T>; loadOrCreate(): Promise<unknown> }, access: ScopeAccess,
-  required?: 'INSTALLATION_IDENTITY_UNAVAILABLE' | 'PROJECT_IDENTITY_UNAVAILABLE') {
+async function accessIdentity<T extends { readonly status: string; readonly reason?: string; readonly pendingWrite?: true }>(store: { read(): Promise<T>; loadOrCreate(): Promise<unknown>; loadExisting?(): Promise<unknown> }, access: ScopeAccess,
+  firstUse: FirstUse = 'create', refusal: 'INSTALLATION_IDENTITY_UNAVAILABLE' | 'PROJECT_IDENTITY_UNAVAILABLE' = 'INSTALLATION_IDENTITY_UNAVAILABLE') {
   return readBootstrapIdentity(async () => {
     const current = await store.read();
     // Write admission takes the store's write path for first use and for a pending binding transition (weak bind, strengthen, required machine binding).
     if (access === 'write' && ((current.status === 'unavailable' && current.reason === 'not-created') || current.pendingWrite)) {
-      if (required) throw ErrorRegistry.createError(required); // the caller may create nothing: a missing or pending identity is its refusal
-      await store.loadOrCreate(); return store.read();
+      // The caller may create nothing: a missing identity is its refusal, and under `require` a pending one too.
+      if (firstUse === 'require' || firstUse === 'existing' && (current.status === 'unavailable' || !store.loadExisting)) throw ErrorRegistry.createError(refusal);
+      await (firstUse === 'existing' ? store.loadExisting!() : store.loadOrCreate()); return store.read();
     }
     return current;
   });
@@ -297,7 +304,7 @@ export async function resolveConfiguredInstallationIdentity(projectRoot: string,
     const store = new FileInstallationIdentityStore(config.productLayout, config.configFile.writeLockTimeoutMs, undefined, config.installation, undefined, audit);
     const registry = new FileProjectAttachmentStore(config.productLayout, options, config.installation.profileMaxBytes, config.installation.writeLockTimeoutMs);
     const attached = config.installation.sharedRegistrationId || await registry.attachment();
-    if (choice === 'new') return attached ? store.resolveRelocation({ choice }, principal) : store.resolvePlainRelocation({ choice }, principal, lifecycle.assert);
+    if (choice === 'new') return attached ? store.resolveRelocation({ choice }, principal) : store.resolvePlainRelocation({ choice }, principal, lifecycle.assertNewIdentity);
     const decision = await admitInstallationRebinding(config, options, store, principal);
     const keep = async () => {
       const registration = await registry.registration();

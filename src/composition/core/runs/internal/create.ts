@@ -20,7 +20,7 @@ import { nativeWorkerAdmission, workerVersions } from './native-worker.js';
 import { nativeInputAdmission } from './native-inputs.js';
 type ScopeContext = Awaited<ReturnType<typeof loadConfiguredScopeContext>>;
 export async function withConfiguredRunAdmission<T>(projectRoot: string, context: ScopeContext, options: ConfigLoadOptions,
-  work: (app: RunAdmissionApplication, authority: import('#engine/index.js').RunCreationAuthority, warnings: (run: import('#engine/index.js').RunView) => readonly WorkerAdmissionWarning[], agents: ReturnType<typeof configuredAgentSelection>, versions: ReturnType<typeof workerVersions>) => Promise<T>,
+  work: (app: RunAdmissionApplication, authority: import('#engine/index.js').RunCreationAuthority, warnings: (run: Pick<import('#engine/index.js').RunView, 'tasks'>) => readonly WorkerAdmissionWarning[], agents: ReturnType<typeof configuredAgentSelection>, versions: ReturnType<typeof workerVersions>) => Promise<T>,
   validateProfile?: (profile: import('#domain/index.js').ExecutionProfileDefinition) => undefined,
   agentUses: readonly TaskAgentUse[] = [], verificationFor?: string) {
   const session = runProgressionSession(), versions = workerVersions(projectRoot, options); let sessionPin: RunSessionPin | undefined;

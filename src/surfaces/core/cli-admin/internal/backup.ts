@@ -24,7 +24,7 @@ export function renderBackupSets(view: BackupSetsView, locale: Locale, style: Cl
   const lines = [t('cli.backup.list.title', { directory: terminalSafeText(view.directory) }, locale), t('cli.backup.list.schedule', { schedule, retention: view.retention }, locale)];
   if (view.passphraseStored) lines.push(t('cli.backup.list.passphraseHere', {}, locale));
   else if (view.passphraseStored === null) lines.push(t('cli.backup.list.passphraseUnknown', {}, locale));
-  if (!view.sets.length) return [...lines, t('cli.backup.list.empty', {}, locale)].join('\n');
+  if (!view.sets.length) return [...lines, t('cli.backup.list.empty', {}, locale), t('cli.backup.list.elsewhere', {}, locale)].join('\n');
   const columns = [t('cli.backup.list.column.date', {}, locale), t('cli.backup.list.column.size', {}, locale), t('cli.backup.list.column.kind', {}, locale),
     t('cli.backup.list.column.verified', {}, locale), t('cli.backup.list.column.name', {}, locale)].map((header, index) => ({ header, ...(index === 1 ? { align: 'right' as const } : {}) }));
   return [...lines, '', renderCliTable(columns, view.sets.map(set => setRow(set, locale, now)), style), '', t('cli.backup.list.elsewhere', {}, locale)].join('\n');
@@ -33,7 +33,8 @@ function renderResult(data: BackupResult, locale: Locale): string {
   const set = terminalSafeText(data.set), made = formatClock(Date.parse(data.createdAt), locale);
   const lines = [data.action === 'create' ? t('cli.backup.done.create', { set, files: data.files, made }, locale)
     : data.action === 'verify' ? t('cli.backup.done.verify', { set, files: data.files, made }, locale) : t('cli.backup.done.restore', { set, made }, locale)];
-  if (data.action === 'restore') lines.push(t('cli.backup.done.permits', {}, locale), t('cli.backup.done.catalog', {}, locale)); // KC-R4: every restore, same root too
+  if (data.action === 'create') lines.push(t('cli.backup.done.readable', {}, locale));
+  if (data.action === 'restore') lines.push(t('cli.backup.done.notInSet', {}, locale), t('cli.backup.done.permits', {}, locale), t('cli.backup.done.catalog', {}, locale)); // KC-R4: every restore, same root too
   if (data.relocation?.required) lines.push(t('cli.backup.relocated', { target: terminalSafeText(data.relocation.target) }, locale));
   if (data.globalConfig?.added.length) lines.push(t('cli.backup.globalAdded', { path: terminalSafeText(data.globalConfig.path), sections: data.globalConfig.added.join(', ') }, locale));
   if (data.globalConfig?.kept.length) lines.push(t('cli.backup.globalKept', { path: terminalSafeText(data.globalConfig.path), sections: data.globalConfig.kept.join(', ') }, locale));
@@ -46,7 +47,7 @@ function renderResult(data: BackupResult, locale: Locale): string {
 function fromWorkingFolder(path: string): string {
   if (isAbsolute(path)) return path;
   const parts = path.split(sep).filter(part => part !== '' && part !== '.');
-  if (parts.some((part, index) => part === '..' && index > 0 && parts[index - 1] !== '..')) throw ErrorRegistry.createError('BACKUP_PATH_UNSAFE');
+  if (parts.some((part, index) => part === '..' && index > 0 && parts[index - 1] !== '..')) throw ErrorRegistry.createError('BACKUP_PATH_UNSAFE', { params: { reason: 'parent-step', path: terminalSafeText(path) } });
   return resolve(process.cwd(), path);
 }
 

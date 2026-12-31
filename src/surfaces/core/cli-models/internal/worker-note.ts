@@ -1,4 +1,4 @@
-import { shellCommand, t, type Locale } from '#platform/index.js';
+import { flagWords, shellCommand, t, type Locale } from '#platform/index.js';
 import { executionRegistrySchema, nativeCliWorkerWrapperSchema, NATIVE_CLI_WORKER_ADAPTER_ID, type ModelConnectResult } from '#domain/index.js';
 import { isDeepStrictEqual } from 'node:util';
 import { ModelBindingApplication, affectedToolchainProfiles, configuredInvocationProfiles, modelInvocationProfileDigest, templateConnectionScope } from '#engine/index.js';
@@ -89,7 +89,7 @@ export function connectBindingNotes(facts: ConnectWorkerFacts | null, locale: Lo
   // `--model` rewrites every model's consent on the connection, so one command covers them all.
   const source = facts?.consent && 'model' in facts.consent ? facts.consent : null, lacking = facts?.lacking;
   const others = source && lacking && source.classes.includes('ai') ? [t('headless.connect.kindsLackConsent', { kinds: lacking.kinds.join(', '), models: lacking.models.join(', '),
-    command: shellCommand(['deckent', 'models', 'connect', '--scope', lacking.scope, '--connection', lacking.connection, '--executable', source.executable,
+    command: shellCommand(['deckent', 'models', 'connect', ...flagWords('--scope', lacking.scope), '--connection', lacking.connection, '--executable', source.executable,
       ...(source.owned ? [] : ['--config-dir', source.configDir]), '--delegate', source.classes.join(',')]) }, locale)] : [];
   return [...others, ...(facts?.stale ?? []).flatMap(({ kind, targets, scope, elsewhere }) => elsewhere ? [t('headless.connect.bindingNotMovedOtherScope', { kind, scope: scope ?? '-' }, locale)]
     : targets.length === 1 ? [t('headless.connect.bindingNotMoved', { kind, command: repair(kind, targets[0]!), condition }, locale)]
@@ -104,12 +104,16 @@ export function connectWorkerNote(result: ModelConnectResult, facts: ConnectWork
   // Unverified (unreadable configuration or catalog, no profile), no exact command is printed, only what is missing.
   const source = facts?.consent && 'model' in facts.consent ? facts.consent : null, missing = facts ? facts.consent && 'missing' in facts.consent ? facts.consent.missing : null : 'config';
   const withoutAi = source ? !source.classes.includes('ai') : result.cli ? !result.cli.delegate.includes('ai') : false;
-  const consent = !withoutAi ? null : source ? t('headless.connect.workerConsent', { command: shellCommand(['deckent', 'models', 'connect', '--scope', result.scopeId, '--connection', result.connection,
-    '--model', source.model, '--executable', source.executable, ...(source.owned ? [] : ['--config-dir', source.configDir]), '--delegate', [...new Set(['ai', ...source.classes])].join(',')]) }, locale) : t('headless.connect.workerConsentUnverified', { missing: missing === 'config' ? t('headless.connect.consentMissing.config', {}, locale)
-      : missing === 'catalog' ? t('headless.connect.consentMissing.catalog', {}, locale) : t('headless.connect.consentMissing.profile', {}, locale) }, locale);
+  const why = missing === 'config' ? t('headless.connect.consentMissing.config', {}, locale)
+    : missing === 'catalog' ? t('headless.connect.consentMissing.catalog', {}, locale) : t('headless.connect.consentMissing.profile', {}, locale);
+  const consent = !withoutAi ? null : source ? t('headless.connect.workerConsent', { command: shellCommand(['deckent', 'models', 'connect', ...flagWords('--scope', result.scopeId), '--connection', result.connection,
+    '--model', source.model, '--executable', source.executable, ...(source.owned ? [] : ['--config-dir', source.configDir]), '--delegate', [...new Set(['ai', ...source.classes])].join(',')]) }, locale)
+    : t('headless.connect.workerConsentUnverified', { missing: why }, locale);
+  // The connect gave `ai`, but the saved profile could not be verified: said as unconfirmed, never as refused.
+  const unconfirmed = !withoutAi && facts && missing ? t('headless.connect.workerConsentUnconfirmed', { missing: why }, locale) : null;
   // An unreadable configuration (null) makes no claim about work kinds: neither the one-shot steps nor the bound-kind warning.
   // Walk A6 5: inside onboarding the next card chooses the work kind, so "open /setup and choose this subscription" is not said there.
   if (result.worker === 'image-required') return [!facts ? t('headless.connect.workerUnknown', {}, locale) : facts.bound || facts.pinned ? t('models.connect.workerImageRequired', {}, locale)
-    : onboarding ? null : t('headless.connect.workerKindRequired', {}, locale), consent].filter(Boolean).join(' ') || null;
-  return facts?.bound && consent ? `${t('headless.connect.workerRefused', {}, locale)} ${consent}` : null;
+    : onboarding ? null : t('headless.connect.workerKindRequired', {}, locale), consent, unconfirmed].filter(Boolean).join(' ') || null;
+  return !facts?.bound ? null : consent ? `${t('headless.connect.workerRefused', {}, locale)} ${consent}` : unconfirmed;
 }

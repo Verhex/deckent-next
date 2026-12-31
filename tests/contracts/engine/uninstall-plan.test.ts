@@ -80,6 +80,9 @@ it('binds D0 to every member, location, version and owner evidence; guards the r
   // M1: a new member, another version or owner evidence, a new recovery location or an unknown item of another scope is never covered by D0.
   for (const changed of [{ ...data, members: [...data.members!, '/fixture/data/new-session.json'] }, { ...data, version: 'v2' }, { ...data, ownershipEvidence: 'b'.repeat(64) }])
     expect(uninstallPlanDrift(approved, createUninstallPlan(query('keep-work'), { ...base, resources: [changed, base.resources[1]!] }))).toContain('resources');
+  // A kept item's version is no part of the consent (a stopping service writes the kept ledger); one that would now be removed still is.
+  const ledger = resource('ledger', 'durable', '/fixture/data/ledger.db'), keeps = (item: UninstallResource, tier: 'keep-data' | 'all' = 'keep-data') => createUninstallPlan(query(tier), { ...base, resources: [item, base.resources[1]!] });
+  expect(uninstallPlanDrift(keeps(ledger), keeps({ ...ledger, version: 'v2' }))).toEqual([]); expect(uninstallPlanDrift(keeps(ledger, 'all'), keeps({ ...ledger, version: 'v2' }, 'all'))).toContain('resources');
   expect(uninstallPlanDrift(approved, createUninstallPlan(query('keep-work'), { ...base, backupDestination: '/fixture/elsewhere/set' }))).toContain('backup-location');
   const effect = { kind: 'effect' as const, scopeId: 's', id: 'erp-1', target: 'erp/invoice-1' }, named = createUninstallPlan(query('all', { force: true }), { ...base, work: { ...idle, uncertain: [effect] } });
   expect(uninstallPlanDrift(named, createUninstallPlan(query('all', { force: true }), { ...base, work: { ...idle, uncertain: [{ ...effect, scopeId: 'other' }] } }))).toContain('uncertain:effect:erp-1');

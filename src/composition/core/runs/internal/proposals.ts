@@ -4,7 +4,7 @@ import type { ApprovalRecord, RunProposal } from '#domain/index.js';
 import { SystemTrustedClock, getConfigKnownSecrets, type ConfigLoadOptions } from '#platform/index.js';
 import { localPermitEpoch, openSqliteRunProposalStore, openSqliteRunProposalReader, openSqliteModelCatalogReader, extractOpenAiChatTextFromInvocation, withLocalPrincipalChannel, localPrincipalPeer, localPrincipalSurface } from '#adapters/index.js';
 import { composeRunWorkPermit, verifiedPrincipal, agentSelectionSummary, approvedRunProposal, assertRunProposalSource, configuredProposalRegistry, RunProposalApplication, RunProposalInspectionApplication, RunPolicyAuthorization, parseRunProposal,
-  runProposalQuerySchema, type RunProposalQuery, type RunPackageCardCheck } from '#engine/index.js';
+  runProposalQuerySchema, type RunProposalQuery, type RunProposalResult, type RunPackageCardCheck } from '#engine/index.js';
 import { listsSealedPackages, workPermitSetting, workPermitTargetRef } from './work-permit.js';
 import { loadConfiguredScopeContext, personMarkerFloor, personWitness } from '#composition/core/scoped-request/index.js';
 import { readConfiguredRunBudget, classifyConfiguredRunSpending } from './budget.js';
@@ -27,10 +27,14 @@ async function propose(projectRoot: string, input: RunProposal, options: ConfigL
   try {
     const proposal = parseRunProposal(input), context = await loadConfiguredScopeContext(projectRoot, proposal.scopeId, options, 'write');
     const spending = checkPackageCard ? await observePlanningSpending(projectRoot, proposal, options, turnSource?.inspect) : undefined;
-    const result = await withConfiguredRunAdmission(projectRoot, context, options, async (runs, authority, _warnings, agents, versions) => {
+    const result = await withConfiguredRunAdmission(projectRoot, context, options, async (runs, authority, warnings, agents, versions) => {
+      const withInstructions = (value: RunProposalResult): RunProposalResult => {
+        const withheld = warnings({ tasks: [] }).find(row => row.code === 'WORKER_INSTRUCTIONS_WITHHELD');
+        return withheld ? Object.freeze({ ...value, instructionsWithheld: withheld }) : value;
+      };
       const store = await openSqliteRunProposalStore(await context.path(), context.config.storage.sqlite);
       try {
-        return await new RunProposalApplication(store, verifiedPrincipal(context.principal), authority, runs, {
+        return withInstructions(await new RunProposalApplication(store, verifiedPrincipal(context.principal), authority, runs, {
           registry: configuredProposalRegistry(context.config.admission), clock: new SystemTrustedClock(),
           loadBudget: scopeId => readConfiguredRunBudget(projectRoot, scopeId, options), selectAgents: async value => agentSelectionSummary(await agents(value.graph, context.config.admission?.registry, value.scopeId)),
           classifySpending: (value, pending) => classifyConfiguredRunSpending(projectRoot, value, options,
@@ -68,7 +72,7 @@ async function propose(projectRoot: string, input: RunProposal, options: ConfigL
             assertRunProposalSource(value, inspected.invocation, text, getConfigKnownSecrets(context.config));
           },
         }).propose(proposal, undefined, checkPackageCard && ((draft, card) =>
-          checkPackageCard(spending ? { ...draft, planningSpending: spending } : draft, card)));
+          checkPackageCard(withInstructions(spending ? { ...draft, planningSpending: spending } : draft), card))));
       } finally { store.close(); }
     });
     if (checkPackageCard) return spending ? Object.freeze({ ...result, planningSpending: spending }) : result;

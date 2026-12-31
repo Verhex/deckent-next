@@ -177,7 +177,7 @@ export async function executeConfiguredTask(projectRoot: string, input: AttemptI
       const known = scannedPackages?.known ?? getConfigKnownSecrets(config);
       await enforceAdmittedWorkerTreeGate({ views: workerTreeViews(lease.workspace, readOnlyMounts, start, profile.argv).concat(sealedViews), settings: gate,
         fingerprint: [config, git.sourceRoot, scannedPackages?.registered], lockfile, sharesTree: pathsShareTree,
-        refusals: jsonRecordDirectory(join(await prepareProductDirectory(layout, 'crashes'), 'secret-gate-time')), scan: async views => scanWorkerTree(views, { ...gate, cacheDirectory: await prepareProductDirectory(layout, 'treeScanCache'), checkoutRoot: git.sourceRoot }, known) }, { identity, principal, policyRevision: document.revision, now: Date.now, journal: store }, audit, release);
+        refusals: jsonRecordDirectory(join(await prepareProductDirectory(layout, 'crashes'), 'secret-gate-time')), scan: async views => scanWorkerTree(views, { ...gate, cacheDirectory: await prepareProductDirectory(layout, 'treeScanCache'), checkoutRoot: git.sourceRoot, gitExecutable: git.gitExecutable }, known) }, { identity, principal, policyRevision: document.revision, now: Date.now, journal: store }, audit, release);
       // PRE-7: Deckent's own preflight of the declared environment on the worker's floor, without its connection (no credential, no model); an unmet
       // requirement refuses the launch typed below (the Run parks naming it) and releases the checkout, as the secret gate does.
       const request = { protocolVersion: 1 as const, identity, workspace: lease.workspace, argv: profile.argv };

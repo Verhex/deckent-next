@@ -849,7 +849,6 @@
         "src/adapters/core/file-artifacts",
         "src/adapters/core/git-patch",
         "src/adapters/core/target-queue-store",
-        "src/engine/core/workspace-patch-contract",
         "src/engine/core/workspace-patch",
         "src/adapters/core/autonomy-shadow",
         "src/capabilities/core/native-agent-execution",
@@ -3612,6 +3611,8 @@
     },
     "src/composition/core/monitor": {
       "dependencies": [
+        "src/platform/core/common",
+        "src/platform/core/host",
         "src/adapters/core/monitor-ledger",
         "src/composition/core/query-errors",
         "src/composition/core/runtime-service",
@@ -4109,6 +4110,7 @@
         "src/adapters/core/local-keyring",
         "src/adapters/core/installation-files",
         "src/platform/core/errors",
+        "src/platform/core/i18n",
         "src/platform/core/host",
         "src/platform/core/config",
         "src/composition/core/root",
@@ -4825,7 +4827,8 @@
         "src/engine/core/audit",
         "src/engine/core/delivery-summary",
         "src/engine/core/approval",
-        "src/engine/core/runs"
+        "src/engine/core/runs",
+        "src/engine/core/handoff-observation"
       ],
       "plan": "CONTRACT"
     },
@@ -6423,6 +6426,10 @@
       "docs/secret-helpers.md",
       "docs/known-limits.md",
       "docs/known-limits.tr.md",
+      "docs/upgrade-notes.md",
+      "docs/upgrade-notes.tr.md",
+      "docs/usage-notes.md",
+      "docs/usage-notes.tr.md",
       "docs/architecture-overview.tr.md",
       "CODE_OF_CONDUCT.md",
       "SECURITY.md",

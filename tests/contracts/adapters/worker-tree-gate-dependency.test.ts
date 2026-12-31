@@ -215,6 +215,12 @@ describe('parser parity for a native-claimed file in the class (polyglot: native
   });
 });
 
+it('lists an archive embedded in a native binary read whole: still an exception, no longer silent', async () => {
+  const small = Buffer.concat([elf(4096), zip('settings.txt', 'fixture'), Buffer.alloc(64)]);
+  expect(await scanWorkerTree(declared(await tree({ '.package-lock.json': '{}', 'pkg/tool.node': small, 'pkg/plain.node': elf(4096) })), options()))
+    .toMatchObject({ status: 'clean', excluded: [{ path: 'node_modules/pkg/tool.node', rule: 'embedded-archive:zip', by }] });
+});
+
 describe('only an owner-declared bind outside the workspace and the checkout takes the class', () => {
   const views = (workspace: string, source: string, checkoutRoot?: string) => ({ views: workerTreeViews(workspace, [{ source, target: '/node_modules', dependencyTree: { lockfile: '.package-lock.json' } }],
     { inputs: [], handoffInputs: [] }), options: { ...options(), ...(checkoutRoot ? { checkoutRoot } : {}) } });

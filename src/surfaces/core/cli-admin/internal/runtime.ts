@@ -4,7 +4,7 @@ import { configServiceState, shutdownCommandSchema, type CancellationRecoveryCom
   type RuntimeTurnWait, type RuntimeServiceDrainResult, type RunView, type ProgressionCursor, type ReconciliationRecoveryCommand, type ReconciliationRecoveryPage,
   inspectedServiceInstance, type ServiceShutdownAdmissionResult, type ShutdownCommand, type BackupScheduleObserver } from '#engine/index.js';
 import { commandLocale } from '#surfaces/core/cli-kit/index.js';
-import { formatDuration as humanDuration } from '#surfaces/core/cli-human/index.js';
+import { formatClock, formatDuration as humanDuration } from '#surfaces/core/cli-human/index.js';
 import type { AdminCommandContext } from './context.js';
 import type { ENVIRONMENT_NOT_READY_CODE, ENVIRONMENT_TIMED_OUT_CODE, ENVIRONMENT_UNCERTAIN_CODE } from '#domain/index.js';
 import { adminInteractive, adminSinks, askAdminCard, confirmOptions, reportCancelled } from './io.js';
@@ -95,8 +95,8 @@ function workText(work: Awaited<ReturnType<typeof runningWork>>, locale: Locale,
   return t('cli.runtime.status.workFailed', { reason: ErrorRegistry.get(work.unread, locale)?.message ?? terminalSafeText(work.unread) }, locale);
 }
 /**
- * Owner CLI review 2026-10-19 (`runtime`), A48-D8: the status from what protocol v29 already carries — build (and whether it is this CLI's),
- * configuration freshness, running work, socket. No start time or uptime: the descriptor has no such field until a v30 bump.
+ * Owner CLI review 2026-10-19 (`runtime`), A48-D8: the status from what the descriptor carries — build (and whether it is this CLI's), start time
+ * (a service since v33), configuration freshness, running work, socket.
  */
 async function renderDescriptor(descriptor: RuntimeServiceDescriptor, context: AdminCommandContext, root: string, options: ConfigLoadOptions, locale: Locale): Promise<string> {
   const own = readBuildIdentity(), build = descriptor.build;
@@ -109,6 +109,7 @@ async function renderDescriptor(descriptor: RuntimeServiceDescriptor, context: A
   const started = manager ? t('cli.runtime.status.managed', { manager: manager.manager, unit: terminalSafeText(manager.unit) }, locale)
     : descriptor.autoStarted ? t('cli.runtime.status.auto', {}, locale) : t('cli.runtime.status.manual', {}, locale);
   return [t('cli.runtime.status.running', { build: buildText }, locale),
+    ...(descriptor.startedAt === undefined ? [] : [t('cli.runtime.status.since', { at: formatClock(descriptor.startedAt, locale), duration: humanDuration(Math.max(0, Date.now() - descriptor.startedAt), locale) }, locale)]),
     freshness === 'current' ? t('cli.runtime.status.config.current', {}, locale) : freshness === 'stale' ? t('cli.runtime.status.config.stale', {}, locale) : t('cli.runtime.status.config.unknown', {}, locale),
     workText(work, locale),
     ...(paths?.runtimeSocket ? [t('cli.runtime.status.socket', { path: terminalSafeText(paths.runtimeSocket) }, locale)] : []),
@@ -247,13 +248,13 @@ export async function runtimeCommand(argv: readonly string[], context: AdminComm
         () => t('cli.runtime.recovery', { count: outcomes.length }, locale)); },
     onError: async (_command, error) => { output({ schemaVersion: 1, event: 'recovery-failed', code: error.code },
       () => t('cli.runtime.recoveryFailed', { code: error.code }, locale), 'error'); },
-    onBackup: async event => {
+    onBackup: async event => { const code = event.code === 'SECRET_STORE_TRUST_REQUIRED'
+        ? ErrorRegistry.createError(event.code, { locale, params: { reason: event.reason ?? '', scope: event.scope ?? '', path: '-' } }).message : event.code ?? '-';
       const trigger = event.trigger === 'daily' ? t('cli.backup.trigger.daily', {}, locale) : t('cli.backup.trigger.before-upgrade', {}, locale);
       output({ schemaVersion: 1, event: 'backup-schedule', ...event },
         () => event.status === 'created' ? t('cli.backup.scheduled', { trigger }, locale)
           : event.status === 'skipped' ? t('cli.backup.scheduleSkipped', { trigger, set: event.set ?? '-', code: event.code ?? '-' }, locale)
-          : t('cli.backup.scheduleFailed', { trigger, code: event.code === 'SECRET_STORE_TRUST_REQUIRED'
-            ? ErrorRegistry.createError(event.code, { locale, params: { reason: event.reason ?? '', scope: event.scope ?? '', path: '-' } }).message : event.code ?? '-' }, locale), event.status === 'created' ? 'info' : 'error'); },
+          : event.status === 'retained' ? t('cli.backup.scheduleRetained', { code }, locale) : event.trigger === 'daily' ? t('cli.backup.scheduleFailed', { trigger, code }, locale) : t('cli.backup.upgradeUnbacked', { code, set: event.set ?? '-', age: formatDuration(event.ageMs ?? 0) }, locale), event.status === 'created' ? 'info' : 'error'); },
     onRuntimeSocketHealed: async event => { output({ schemaVersion: 1, event: 'runtime-socket-healed', ...event }, () => t('cli.runtime.socketHealed', {}, locale)); },
     onTurnWait: event => { output({ schemaVersion: 1, event: 'waiting-replies', ...event }, () => waitText(event)); },
     onIdleShutdown: async event => { output({ schemaVersion: 1, event: 'idle-shutdown', ...event },

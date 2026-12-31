@@ -4,7 +4,7 @@ import type { ShutdownAdmission, ShutdownOutcome } from './shutdown-contract.js'
 export interface ServiceShutdownKey { readonly scopeId: string; readonly serviceId: string; readonly commandId: string }
 export interface ServiceShutdownReceipt { readonly admission: ShutdownAdmission; readonly outcome: ShutdownOutcome | null }
 export type RuntimeTurnWait = Readonly<{ count: number; graceMs: number }>;
-export interface ServiceShutdownAdmissionResult { readonly admission: ShutdownAdmission; readonly replayed: boolean; readonly waiting?: RuntimeTurnWait }
+export interface ServiceShutdownAdmissionResult { readonly admission: ShutdownAdmission; readonly replayed: boolean; readonly waiting?: RuntimeTurnWait; /** The stopping service's own grace, whatever it still runs. */ readonly graceMs?: number }
 
 /** Atomic canonical admission is both command receipt and admission audit; external forwarding is downstream. */
 export interface ServiceShutdownStore {

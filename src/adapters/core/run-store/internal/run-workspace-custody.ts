@@ -40,6 +40,14 @@ export class SqliteRunWorkspaceCustody implements RunWorkspaceCustodyStore {
     try { this.requireRun(scopeId, runId); return this.read(scopeId, runId); }
     catch (error) { throw sqliteFailure(error); }
   }
+  /** The scope's Runs whose work started on exactly this commit, newest first. A record that does not parse names no commit and is left out. */
+  /** `readable`: the Runs the caller's person may inspect; the others take no place under the limit. */
+  runsStartedAt(scopeId: string, commit: string, limit: number, readable: Readonly<{ allowByDefault: boolean; exceptions: readonly string[] }> = { allowByDefault: true, exceptions: [] }): readonly string[] {
+    try { return this.db.prepare(`SELECT run_id FROM run_workspace_custody WHERE scope_id=?
+      AND CASE WHEN json_valid(record) THEN json_extract(record,'$.baseRevision') END=? AND (run_id IN (SELECT value FROM json_each(?)))<>?
+      ORDER BY rowid DESC LIMIT ?`).all(scopeId, commit, JSON.stringify(readable.exceptions), Number(readable.allowByDefault), limit).map(row => String(row.run_id)); }
+    catch (error) { throw sqliteFailure(error); }
+  }
   async resolveRunWorkspaceCustody(input: RunWorkspaceCustody) {
     const candidate = runWorkspaceCustodySchema.parse(input);
     return ledgerTransaction(this.db, () => {

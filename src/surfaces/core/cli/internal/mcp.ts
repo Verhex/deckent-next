@@ -17,7 +17,8 @@ export type McpCommandRequest = { readonly verb: 'list'; readonly health?: boole
   | { readonly verb: 'approve'; readonly name: string; readonly alwaysAsk?: readonly string[] | undefined; readonly unattended?: boolean }
   | { readonly verb: 'reset' | 'reconnect'; readonly name: string }
   | { readonly verb: 'revoke'; readonly name: string; readonly selected?: McpSelection }
-  | { readonly verb: 'import'; readonly from: 'claude-code' | 'claude-desktop' | { readonly file: string }; readonly scope?: 'local' | 'user' };
+  | { readonly verb: 'import'; readonly from: 'claude-code' | 'claude-desktop' | { readonly file: string }; readonly scope?: 'local' | 'user';
+    readonly names?: readonly string[]; readonly preview?: boolean };
 /** The host's MCP registry command; `ask` shows one trust card (phase `launch`, then `tools`) and answers the owner's decision; `locale` is this
  * surface's (the host renders `lastStart.text` in it). */
 export type McpCommandHandler = (root: string, request: McpCommandRequest, options: ConfigLoadOptions, ask: (card: unknown) => Promise<boolean | null>,
@@ -29,13 +30,13 @@ const SCOPES: readonly string[] = ['local', 'project', 'user'];
  * `deckent mcp add [--scope local|project|user] [--transport stdio] [--env KEY=VALUE]… [--realm …] [--timeout-ms n] [--no-approve] <name> -- <command> [args…]`
  * or `add [--transport http] [--header 'Key: value']… <name> <url>` (Streamable HTTP; a URL second argument implies http),
  * `add-json [--scope …] [--no-approve] <name> '<json>'`, `list [--check]`, `get <name>`, `remove <name> [--scope …]`, `approve <name> [--always-ask <tool>]…
- * [--no-always-ask]`, `revoke <name>`, `import [--from claude-code|claude-desktop|<file>] [--scope local|user]` (servers other clients declare, added
- * untrusted). Adding a local/user server is its trust decision; a project entry is asked on first use. Registry files hold servers; trust and pins are
+ * [--no-always-ask]`, `revoke <name>`, `import [<name>…] [--from claude-code|claude-desktop|<file>] [--scope local|user]` (the named servers, or
+ * every server, another client declares, added untrusted). Adding a local/user server is its trust decision; a project entry is asked on first use. Registry files hold servers; trust and pins are
  * product state.
  * C-MODELS (owner CLI review 2026-10-19; owner A48-D5/D6): every trust decision is a person's card on a real terminal — off a terminal (pipe,
  * agent, CI) it is refused before anything is asked, started or written, and `--yes` never skips the card. Listing starts nothing; `--check`
  * starts trusted servers only. A person on a terminal picks the server (approve/revoke/remove without a name), fills the `add` form (command and
- * URL typed: the owner's exception, with a preview card) and picks the `import` source; bare `deckent mcp` there also offers the actions.
+ * URL typed: the owner's exception, with a preview card) and picks the `import` source and one or all of its servers; bare `deckent mcp` there also offers the actions.
  */
 export async function mcpCommand(argv: readonly string[], context: CommandContext): Promise<void | ExitCode> {
   const bare = argv[1] === undefined || argv[1].startsWith('-'), verb = bare ? 'list' : argv[1];
@@ -92,17 +93,25 @@ export async function mcpCommand(argv: readonly string[], context: CommandContex
   else if (verb === 'add' && positionals.length === 1 && command.length > 0 && transport !== 'http' && !Object.keys(headers).length) request = { verb, scope: scope ?? 'local', name: name!, approve: !noApprove,
     entry: { type: 'stdio', command: command[0], ...(command.length > 1 ? { args: command.slice(1) } : {}), ...(Object.keys(env).length ? { env } : {}),
       ...(realm ? { realm } : {}), ...(timeoutMs ? { timeoutMs } : {}) } };
-  else if (verb === 'import' && !positionals.length && !command.length && scope !== 'project' && (scope === undefined || (from !== undefined && from !== 'claude-code'))) {
+  else if (verb === 'import' && !command.length && scope !== 'project' && (scope === undefined || (from !== undefined && from !== 'claude-code'))) {
     let source = from;
-    if (source === undefined && person) {
-      // The source by selection; each server it declares lands untrusted (per-server selection needs the import port: C-MODELS known limit).
+    const pick = source === undefined && person;
+    if (pick) {
+      // The source by selection, then one of its servers or all of them; each lands untrusted.
       const picked = await askMcpCard(context, locale, { title: t('climodels.mcp.import.title', {}, locale), body: [t('climodels.mcp.import.body', {}, locale)],
         options: [{ id: 'claude-code', label: t('climodels.mcp.import.claudeCode', {}, locale) }, { id: 'claude-desktop', label: t('climodels.mcp.import.claudeDesktop', {}, locale) },
           { id: 'cancel', label: t('climodels.card.cancel', {}, locale), key: 'n' }] });
       if (picked === null || picked === 'cancel') { mcpCancelled(context, locale); return EXIT_CODES.error; }
       source = picked;
     }
-    request = { verb, from: source === undefined || source === 'claude-code' ? 'claude-code' : source === 'claude-desktop' ? source : { file: source }, ...(scope ? { scope } : {}) } as McpCommandRequest;
+    request = { verb, from: source === undefined || source === 'claude-code' ? 'claude-code' : source === 'claude-desktop' ? source : { file: source }, ...(scope ? { scope } : {}),
+      ...(positionals.length ? { names: positionals } : {}) } as McpCommandRequest;
+    if (pick && !positionals.length) {
+      const { found = [] } = (await context.runMcpCommand(root, { ...request, preview: true } as McpCommandRequest, options, async () => null, locale) ?? {}) as { found?: { name: string; scope: string }[] };
+      const names = await pickImport(context, locale, found);
+      if (names === null) { mcpCancelled(context, locale); return EXIT_CODES.error; }
+      if (names.length) request = { ...request, names } as McpCommandRequest;
+    }
   } else if (verb === 'add-json' && positionals.length === 2 && !command.length) {
     let entry: unknown;
     try { entry = JSON.parse(positionals[1]!); } catch { throw usage(); }
@@ -125,7 +134,9 @@ function requestsMcpTrust(request: McpCommandRequest): boolean {
 }
 
 function mcpActionExit(request: McpCommandRequest, value: unknown): ExitCode | void {
-  const result = value as { approved?: boolean; trust?: string; grant?: { status: string } } | null | undefined;
+  const result = value as { approved?: boolean; trust?: string; grant?: { status: string }; imported?: { name: string }[]; skipped?: { name: string | null }[] } | null | undefined;
+  // A server named on the command line that was skipped is a failed request, although the others were imported.
+  if (request.verb === 'import') return request.names?.some(name => result?.skipped?.some(row => row.name === name) && !result.imported?.some(row => row.name === name)) ? EXIT_CODES.error : undefined;
   const grantRefused = result?.grant?.status === 'refused';
   if (request.verb === 'approve' && result?.approved === false) return EXIT_CODES.error;
   if (request.verb === 'add' && requestsMcpTrust(request)
@@ -150,6 +161,17 @@ async function pickServer(context: CommandContext, locale: Locale, servers: read
   const chosen = await askMcpCard(context, locale, { title: pickTitle(verb, locale),
     options: fits.map(server => ({ id: `${server.scope}:${server.name}`, label: `${mcpSafe(server.name)} · ${mcpScopeWord(server.scope, locale)} · ${mcpStateWord(server, locale)}` })) });
   return fits.find(server => `${server.scope}:${server.name}` === chosen) ?? null;
+}
+
+/** The servers to import of those the picked client declares: one of them, or an empty list for all; null when the person cancels. */
+async function pickImport(context: CommandContext, locale: Locale, found: readonly { readonly name: string; readonly scope: string }[]): Promise<readonly string[] | null> {
+  const names = [...new Set(found.map(server => server.name))];
+  if (names.length < 2) return [];
+  const scopes = (name: string) => found.filter(server => server.name === name).map(server => mcpScopeWord(server.scope, locale)).join(', ');
+  const chosen = await askMcpCard(context, locale, { title: t('climodels.mcp.import.serverTitle', {}, locale), body: [t('climodels.mcp.import.body', {}, locale)],
+    options: [{ id: 'all', label: t('climodels.mcp.import.all', { count: names.length }, locale) }, ...names.map(name => ({ id: `server:${name}`, label: `${mcpSafe(name)} · ${scopes(name)}` })),
+      { id: 'cancel', label: t('climodels.card.cancel', {}, locale), key: 'n' }] });
+  return chosen === 'all' ? [] : names.some(name => `server:${name}` === chosen) ? names.filter(name => `server:${name}` === chosen) : null;
 }
 
 /** One action on a picked server: approve shows the trust cards; revoke and remove first show what goes (command, realm, tools) and ask. */
@@ -229,7 +251,7 @@ function mcpResultText(value: unknown, verb: McpCommandRequest['verb'], locale: 
   else if (result.imported) {
     lines.push(result.imported.length ? t('climodels.mcp.result.imported', { names: result.imported.map(item => `${mcpSafe(item.name)} (${mcpScopeWord(item.scope, locale)})`).join(', ') }, locale)
       : t('climodels.mcp.result.importedNone', {}, locale));
-    for (const skipped of result.skipped ?? []) lines.push(`  ${t('climodels.mcp.result.skipped', { name: mcpSafe(skipped.name ?? '-'), reason: mcpSafe(skipped.reason) }, locale)}`);
+    for (const skipped of result.skipped ?? []) lines.push(`  ${t('climodels.mcp.result.skipped', { name: mcpSafe(skipped.name ?? '-'), reason: skipped.reason === 'not-declared' ? t('climodels.mcp.result.notDeclared', {}, locale) : mcpSafe(skipped.reason) }, locale)}`);
   } else return formatValue(value);
   const withdrawal = result.approved === false || result.trust === 'declined' || result.trust === 'unanswered';
   const grant = mcpGrantLine(result.grant, locale, withdrawal ? 'withdrawal' : 'write');

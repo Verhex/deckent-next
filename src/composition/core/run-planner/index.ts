@@ -68,8 +68,12 @@ async function plan(root: string, input: BrainPlanCommand, options: ConfigLoadOp
     return await new BrainPlanApplication(verifiedPrincipal(context.principal), {
       subscriptionAdapterIds: new Set([NATIVE_CLI_HEADLESS_ADAPTER_ID, SIWC_INFERENCE.adapter.id]),
       knownSecrets: getConfigKnownSecrets(context.config), remainingBudget: scopeId => readBudget(scopeId).catch(() => null),
-      continueBilling: (command, result, notice, signal) => prepareConfiguredFeatureContinuation(root, command, result, options, notice,
-        async next => gateConfiguredBrainModel(await loadConfiguredScopeContext(root, next.scopeId, options, 'read'), next), signal),
+      async continueBilling(command, result, notice, signal) {
+        let belowRecommended = false;
+        const next = await prepareConfiguredFeatureContinuation(root, command, result, options, notice, async next => {
+          ({ belowRecommended } = await gateConfiguredBrainModel(await loadConfiguredScopeContext(root, next.scopeId, options, 'read'), next)); }, signal);
+        return next && { command: next, belowRecommended };
+      },
       admitCorrection: async (from, to) => { carryContinuationPin(from, to); const config = (await loadConfiguredScopeContext(root, to.scopeId, options, 'read')).config, brain = config['brain_planner']; assertBrainContextFits(to, brain, null, null); // Astra R2/R4
         assertBrainContextFits(to, brain, configuredInvocationProfiles(config).find(value => value.scopeId === to.scopeId && JSON.stringify(value.reference) === JSON.stringify(to.reference))?.contextWindowTokens ?? null, await measureConfiguredModel(root, to, options, signal, 'feature')); },
       inspect: query => inspectConfiguredRunProposal(root, query, options), invoke,

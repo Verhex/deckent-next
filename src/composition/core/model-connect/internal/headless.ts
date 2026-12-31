@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { lstat, realpath } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import { DEFAULT_DELEGATED_CLASSES, executionRegistrySchema, type ExecutionRegistry, type ModelConnectCommand, type ModelInvocationProfile } from '#domain/index.js';
-import { ModelConnectError, assertAuthorityWitness, configuredInvocationProfiles, modelInvocationProfileDigest, prepareSubscriptionConsent, type AuthorityWitness, type ConnectedAdapter } from '#engine/index.js';
+import { ModelConnectError, assertAuthorityWitness, configuredInvocationProfiles, modelInvocationProfileDigest, prepareSubscriptionConsent, timedSubscriptionConsent, type AuthorityWitness, type ConnectedAdapter } from '#engine/index.js';
 import { PROVIDER_CONNECT_REGISTRY, attestLocalInteractiveTerminal, headlessConnectionAdapter, headlessOwnedLoginDir, localPrincipalChannel, localPrincipalPeer,
   auditLogin, workerLogin, bindCapacityResource, headlessCapacityBinding, invocationCapacityResource, nativeCliAgent, openSqliteLedger, openSqliteLedgerReadOnly, readHeadlessSealedVersion,
   headlessExecutable, nativeCliHeadless, prepareHeadlessConnection, readHeadlessLogins, readProviderConnectSeed, runHeadlessLogin, isNativeCodingTemplate, rebindNativeCodingTemplate, type HeadlessLoginResult,
@@ -33,7 +33,7 @@ export async function headlessIsolationRefusal(options: ConfigLoadOptions = {}):
 }
 // Preparation runs after the person check, once per model. Consent remains specific to each authored layer.
 export function headlessConnectPorts(command: ModelConnectCommand, options: ConfigLoadOptions,
-  ledger: (access: 'read' | 'write') => ReturnType<typeof loadConfiguredScopeContext>) {
+  ledger: (access: 'read' | 'write') => ReturnType<typeof loadConfiguredScopeContext>, consentAt: () => Promise<number>) {
   const env = options.env ?? process.env;
   let seed: ReturnType<typeof readProviderConnectSeed> | undefined;
   const seedTarget = async (kind: ProviderConnectKind, nativeId: string) => {
@@ -122,8 +122,8 @@ export function headlessConnectPorts(command: ModelConnectCommand, options: Conf
       }
       let preparation = prepared.get(value.nativeId);
       if (!preparation) { preparation = prepare(target); prepared.set(value.nativeId, preparation); }
-      const { base, protocol, owned } = await preparation, consent = prepareSubscriptionConsent(value.existing as never,
-        command.delegate ?? (existing.some(Boolean) ? undefined : DEFAULT_DELEGATED_CLASSES), context.principal, Date.now()); // a first connect takes the owner default
+      const { base, protocol, owned } = await preparation, consent = await timedSubscriptionConsent(value.existing as never,
+        command.delegate ?? (existing.some(Boolean) ? undefined : DEFAULT_DELEGATED_CLASSES), context.principal, consentAt); // a first connect takes the owner default
       const definition = { ...base, delegatedUse: consent, sourceBinding }, adapter = await shape(definition, protocol, owned);
       bindings.set(value.nativeId, { binding: headlessCapacityBinding(definition), slots: adapter.maxInFlight, family: protocol.family, definition });
       return adapter;

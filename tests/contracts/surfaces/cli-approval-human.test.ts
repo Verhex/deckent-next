@@ -82,6 +82,17 @@ it('a Run-create approval names the plan and a short id in the list, the picker 
   for (const kept of ['a second job will start', 'Plan · tasks: 1', '--id old-job']) expect(body.join('\n')).toContain(kept);
   expect(body.join('\n')).not.toContain(runId);
 });
+it.each([['en', 'set by the tasks of this plan', 'does not take back', 'not declared'], ['tr', 'bu planın görevleri belirler', 'geri almaz', 'belirtilmemiş']] as const)('L232: a plan card says what sets its risk and what stopping it leaves; another request still says when nothing was declared (%s)', async (lang, risk, undo, unset) => {
+  const root = await project(), base = approval('plan-1'), subject = { kind: 'run-create', runId: 'run-1', commandId: 'create', inputDigest: digest, admissionDigest: digest, decisionRecordId: 'd' };
+  const facts = { risk: null, reversibility: null, onExpiry: 'nothing-runs', requiredAssurance: 'peer-session' };
+  const inspect = async (request: object) => { const record = { ...base, request: { ...base.request, facts, ...request } }; return (await run(['approval', 'inspect', 'plan-1', '--lang', lang], { listApprovals: async () => [record], inspectApproval: async () => record }, root)).text; };
+  const plan = await inspect({ subject });
+  expect(plan).toContain(risk); expect(plan).toContain(undo); expect(plan).not.toContain(unset);
+  // A plan that carries the person's input keeps its declared risk; only the undo it never had is worded.
+  const person = await inspect({ subject, facts: { ...facts, risk: { source: 'effect-class', effectClass: 'read', authority: true } } });
+  expect(person).toContain('read · authority'); expect(person).toContain(undo); expect(person).not.toContain(unset);
+  expect(await inspect({})).toContain(unset);
+});
 it('AI path: a wrong approval input names the field (not INVENTORY_QUERY_INVALID) and sends nothing; --schema prints the contract', async () => {
   const root = await project(), seen: unknown[] = [];
   const handlers = { listApprovals: async (input: unknown) => { seen.push(input); return []; }, decideApproval: async (input: unknown) => { seen.push(input); return null; },

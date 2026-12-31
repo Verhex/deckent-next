@@ -90,7 +90,7 @@ An AI-approved start card grants no missing execution permission. A person uses 
 then applies it with `--apply` in place of `--preview`. An AI-marked terminal is refused.
 Use `/runs`, Run details or `deckent run inspect` for the real missing cell and recovery command. A proposal approved
 but not started before a service restart is proposed again; cancel its recorded Run first under the person's permissions.
-[Recovery and upgrade details](known-limits.md#ai-work-after-the-beta21-upgrade).
+[Recovery and upgrade details](upgrade-notes.md#ai-work-after-the-beta21-upgrade).
 
 ## Uninstall
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { type RunSnapshot } from '#domain/index.js';
+import { bindTaskAcceptance, type RunSnapshot } from '#domain/index.js';
 import { dispatchTerminalSchema, extractFailedTests, projectMonitorRun, projectRunWithDismissals, resultBriefSchema, projectResultBrief, type MonitorLedgerAttempt, type MonitorRunEvidence } from '#engine/index.js';
 import { accepted, done, evidence, identity } from '../support/accepted-run.js';
 
@@ -34,6 +34,10 @@ describe('delivery outlook of an accepted Run (M2)', () => {
     const work = accepted([{ id: 'w', work: true }]);
     expect(project(evidence(work, [done('w', {}, { patchRecorded: false })])).deliveryOutlook).toBe('patch-not-prepared');
     expect(project(evidence(work, [done('w', {}, { patchRecorded: true })])).deliveryOutlook).toBe('awaiting-delivery');
+    // An empty patch whose worker put a start's change back is a change to deliver: the accepted measure decides, not the patch's own file count.
+    const empty = evidence(work, [done('w', { content: { patch: { state: 'recorded', files: [], fileCount: 0, truncated: false, baseCommit: null } } } as never, { patchRecorded: true })]);
+    const measured = (changedFiles: number) => project({ ...empty, run: { ...empty.run, evaluations: [bindTaskAcceptance(work, { schemaVersion: 1, evaluationId: 'e', identity: identity('w'), graphRevision: 1, attemptRevision: 3, criteria: [{ criterionId: 'ok', verdict: 'pass', evidenceIds: ['o'] }], workspaceChange: { schemaVersion: 1, patchDigest: 'a'.repeat(64), changedFiles } })] } }).deliveryOutlook;
+    expect([measured(1), measured(0)]).toEqual(['awaiting-delivery', 'none']);
     expect(project(evidence(accepted([{ id: 'v', work: false }]), [done('v', {}, { patchRecorded: false })])).deliveryOutlook).toBe('none');
   });
   it('BeUser M-33: the Run says set aside only when every retained patch was; the wire outlook keeps its value', () => {

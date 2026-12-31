@@ -1,5 +1,5 @@
 import { tmpdir } from 'node:os';
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { DeckentError } from '#platform/index.js';
@@ -54,6 +54,9 @@ it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket] a
     mocked.busy = 2; mocked.calls = 0;
     await expect(createConfiguredRuntimeClient(f.project, { env: f.env }).describeService()).resolves.toMatchObject({ schemaVersion: 1 });
     expect(mocked.calls).toBe(3);
+    // Every reader is strict, the installed Desktop's included: a member it does not list makes it refuse the whole answer.
+    const members = /DESCRIPTOR_MEMBERS: \[&str; \d+\] = \[([^\]]+)\]/u.exec(await readFile('apps/desktop/src-tauri/src/service.rs', 'utf8'))![1]!.match(/\w+/gu)!;
+    expect(members).toEqual(expect.arrayContaining(Object.keys(await createConfiguredRuntimeClient(f.project, { env: f.env }).describeService())));
     const client = createConfiguredRuntimeClient(f.project, { env: f.env });
     for (const [skew, descriptor, versions] of [
       [35, { schemaVersion: 1, limits: expect.any(Object), startedAt: expect.any(Number) }, [36, 35, 36, 36]]] as const) {

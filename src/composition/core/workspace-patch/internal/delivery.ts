@@ -1,10 +1,11 @@
 import { resolve } from 'node:path';
 import { SystemTrustedClock, ErrorRegistry, getConfigKnownSecrets, inspectProductDirectory, loadConfig, isCodedError, type ConfigLoadOptions } from '#platform/index.js';
-import { GitIntegrationTarget, GitIntegrationDelivery, GitWorkingTreeDelivery, removeRunBase, GitQueueTarget, GitWorkspaceBroker, LocalOsSessionAuthority, openSqliteInventoryReader, resolveGitWorkTarget, validateExecutionSupervisorProfile, attestLocalInteractiveTerminal, localPrincipalChannel } from '#adapters/index.js';
-import { assertAuthorityWitness, permitPatchStarts, workingTreeDeliveryAuthorization, workingTreeSource, deliveryDismissalEvent, refuseWorkPermitPart, declineWorkPermitPart, carriedRefusals, type CarriedRefusals, deliveryRollbackEvent, workingTreeRollbackCommandSchema, WorkingTreeRollbackApplication, WorkspacePatchError, type WorkingTreeRollbackCommand, dismissedDeliveries, WorkspacePatchApplication, WorkspaceIntegrationInspection, WorkspaceDeliveryApplication, integrationDeliveryCommandSchema, type IntegrationDeliveryCommand, type EffectConfirmation } from '#engine/index.js';
+import { FileArtifactStore, GitIntegrationTarget, GitIntegrationDelivery, GitWorkingTreeDelivery, removeRunBase, GitQueueTarget, GitWorkspaceBroker, LocalOsSessionAuthority, openSqliteInventoryReader, resolveGitWorkTarget, validateExecutionSupervisorProfile, attestLocalInteractiveTerminal, localPrincipalChannel } from '#adapters/index.js';
+import { assertAuthorityWitness, permitPatchStarts, workingTreeDeliveryAuthorization, workingTreeSource, deliveryDismissalEvent, refuseWorkPermitPart, declineWorkPermitPart, carriedParts, undoneByDelivered, type CarriedRefusals, deliveryRollbackEvent, workingTreeRollbackCommandSchema, WorkingTreeRollbackApplication, WorkspacePatchError, type WorkingTreeRollbackCommand, dismissedDeliveries, WorkspacePatchApplication, WorkspaceIntegrationInspection, WorkspaceDeliveryApplication, integrationDeliveryCommandSchema, type IntegrationDeliveryCommand, type EffectConfirmation } from '#engine/index.js';
 import { queryFailure } from '#composition/core/query-errors/index.js';
 import { openConfiguredLedger, loadConfiguredScopeContext, withScopeAudit } from '#composition/core/scoped-request/index.js';
 import type { AttemptIdentity } from '#domain/index.js';
+import { contextDispatchAuthorization } from '#composition/core/policy/index.js';
 import { runBoundPatchFailure, workspacePatchContext } from './configured.js';
 /**
  * BeUser D-03: a candidate `execution.workTargets` gets the work path's own typed refusal before `/config` writes it.
@@ -44,15 +45,27 @@ type AskedPart = Readonly<{ scopeId: string; runId: string; taskId: string }>;
 export async function configuredRunCarriesPermit(root: string, run: AskedPart, options: ConfigLoadOptions): Promise<boolean> {
   try { return await carriesWorkPermit(await loadConfiguredScopeContext(root, run.scopeId, options, 'read'), run); } catch (error) { throw queryFailure(error); }
 }
+type Undone = Awaited<ReturnType<typeof undoneByDelivered>>;
+async function undoneParts(c: Awaited<ReturnType<typeof loadConfiguredScopeContext>>, store: Parameters<typeof undoneByDelivered>[0], part: AskedPart): Promise<Undone> {
+  const { maxBytes } = c.config.artifacts; return undoneByDelivered(store, new FileArtifactStore({ root: await inspectProductDirectory(c.layout, 'artifacts'), maxBytes }), maxBytes, part,
+    identity => contextDispatchAuthorization(c).authorizeIdentity('read-output', identity, c.principal));
+}
+/** Owner 387: what the card of a part of a job without a permit says; read-only, with no record. */
+export async function configuredDeliveryCarries(root: string, part: AskedPart, options: ConfigLoadOptions): Promise<CarriedRefusals | null> {
+  const c = await loadConfiguredScopeContext(root, part.scopeId, options, 'read'), store = await openSqliteInventoryReader(await c.path(), { busyTimeoutMs: c.config.storage.sqlite.busyTimeoutMs });
+  try { const found = await undoneParts(c, store, part); return found.length ? found : null; } finally { store.close(); }
+}
 /** The same record where no queue exists (an installation without a work target): no permit can deliver there, so nothing races it. Returns what the part's card must say it carries. */
 export async function recordDirectDeliveryAsked(root: string, part: AskedPart, options: ConfigLoadOptions, ask: 'person' | 'no' = 'person'): Promise<CarriedRefusals | null> {
   try {
     const c = await loadConfiguredScopeContext(root, part.scopeId, options, 'write');
-    const store = await openSqliteInventoryReader(await c.path(), { busyTimeoutMs: c.config.storage.sqlite.busyTimeoutMs }), run = await store.loadRun(part.scopeId, part.runId).finally(() => store.close());
-    return await withScopeAudit(c, audit => {
+    const store = await openSqliteInventoryReader(await c.path(), { busyTimeoutMs: c.config.storage.sqlite.busyTimeoutMs });
+    const read = async () => ({ run: await store.loadRun(part.scopeId, part.runId), undone: ask === 'no' ? [] : await undoneParts(c, store, part).catch(() => null) });
+    const { run, undone } = await read().finally(() => store.close());
+    return await withScopeAudit(c, async audit => {
       const by = { ...part, principal: c.principal, policyRevision: c.document.revision, atMs: Date.now() };
       if (ask === 'no') { declineWorkPermitPart(audit, by); return null; }
-      refuseWorkPermitPart(audit, { ...by, cause: 'asked' }); return run ? carriedRefusals(audit, run, part.taskId, () => []) : 'unknown';
+      refuseWorkPermitPart(audit, { ...by, cause: 'asked' }); return run ? await carriedParts(() => audit, run, part.taskId, () => [], async () => { if (!undone) throw new WorkspacePatchError('PATCH_CORRUPT'); return undone; }) : 'unknown';
     });
   } catch (cause) { throw ErrorRegistry.createError('QUEUE_ASK_NOT_RECORDED', { cause }); }
 }

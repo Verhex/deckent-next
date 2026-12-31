@@ -10,7 +10,7 @@ import { deliverUnderPermit, dropDeclined, parkUnrecordedDecline, type QueuePerm
 import { targetQueueKey } from './queue-key.js';
 
 const sha256 = (text: string) => createHash('sha256').update(text).digest('hex');
-type SentenceResult = 'delivered' | 'queued' | 'checking' | 'pending' | 'ready' | 'work-class' | 'waiting' | 'sensitive' | 'declined' | 'refused' | 'blocked' | 'unknown' | 'unconfigured';
+type SentenceResult = 'delivered' | 'queued' | 'checking' | 'pending' | 'ready' | 'work-class' | 'waiting' | 'sensitive' | 'declined' | 'refused' | 'returns' | 'blocked' | 'unknown' | 'unconfigured';
 export type DeliverySentence = (ids: readonly string[], signal: AbortSignal, waiting?: (runId: string) => void) => Promise<readonly (readonly SentenceResult[])[]>;
 export type SentencePart = Readonly<{ identity: AttemptIdentity; unknown: boolean; revision: number; outputDigest: string; sensitive?: boolean; previous?: boolean; details?: Pick<SensitiveCard['items'][number], 'title' | 'report' | 'added' | 'removed'>; paths: readonly string[] }>;
 type Ticket = Parameters<typeof deliverUnderPermit>[1];
@@ -146,7 +146,7 @@ export function bindDeliverySentence<C extends Context, Peer extends { pid: numb
           }), 'request');
         } catch (error) {
           const reason = isCodedError(error, 'WORK_PERMIT_HOLD') && error.params?.['reason'];
-          status = begun ? 'unknown' : reason === 'sensitive' || reason === 'work-class' || reason === 'declined' || reason === 'refused' ? reason : isCodedError(error, 'ADOPTION_VERIFICATION_NOT_CONFIGURED') ? 'unconfigured' : 'blocked';
+          status = begun ? 'unknown' : reason === 'sensitive' || reason === 'work-class' || reason === 'declined' || reason === 'refused' || reason === 'returns' ? reason : isCodedError(error, 'ADOPTION_VERIFICATION_NOT_CONFIGURED') ? 'unconfigured' : 'blocked';
         }
         const done = results.get(runId) ?? [];
         done.push(status); results.set(runId, done);

@@ -17,12 +17,10 @@ vi.mock('node:fs/promises', async importOriginal => {
       }
       return handle;
     },
-    mkdir: async (...args: Parameters<typeof fs.mkdir>) => {
-      try { return await fs.mkdir(...args); }
-      catch (error) {
-        if (String(args[0]) === gate.path + '.write-lock' && (error as NodeJS.ErrnoException).code === 'EEXIST') gate.waiter();
-        throw error;
-      }
+    lstat: async (...args: Parameters<typeof fs.lstat>) => {
+      const seen = await fs.lstat(...args);
+      if (String(args[0]) === gate.path + '.write-lock') gate.waiter();
+      return seen;
     },
   };
 });
@@ -35,12 +33,13 @@ it.skipIf(process.platform === 'win32')('POSIX first key creation: another write
   gate.hold = new Promise<void>(resolve => { release = resolve; });
   const created = new Promise<void>(resolve => { opened = resolve; });
   const waiting = new Promise<void>(resolve => { waiter = resolve; });
-  gate.opened = opened; gate.waiter = waiter;
+  gate.opened = opened;
   const first = openLocalIntegrityAuthority(layout, 'first.key', true);
   let second: Promise<{ value: Awaited<ReturnType<typeof openLocalIntegrityAuthority>> | null; error: unknown }> | undefined;
   let outcome = 'pending';
   try {
     await created;
+    gate.waiter = waiter; // from here on only the second writer looks at the held lock
     expect((await lstat(gate.path)).size).toBe(0); // Real exclusive create, paused before the real write; no sleep or scheduler guess.
     second = openLocalIntegrityAuthority(layout, 'first.key', true).then(value => {
       outcome = 'fulfilled'; waiter(); return { value, error: null };

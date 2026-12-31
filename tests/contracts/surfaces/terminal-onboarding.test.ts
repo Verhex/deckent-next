@@ -218,12 +218,14 @@ it('U4C: a relaunched ready card skips settled owners, refuses a refused write a
   const real = (pool: boolean, code = 'WORKER_CHANNEL_NOT_ACTIVE', cli = gapCli) => planSetup({ ...observation, families: { work: { execution: true, registry: true, pool, poolMissing: !pool,
     workerReadiness: { ready: false, code, cli } } } }, undefined, new SetupStageRegistry([WORK_SETUP_FAMILY]), { phase: 'onboarding' }).stages;
   const cliGap = { model: 'preferred', version: '1.0.0', minimum: '2.0.0', update: 'fixture update' };
-  const cliStage = (ready: boolean) => planSetup({ ...observation, families: { work: { execution: true, registry: true, pool: true,
-    workerReadiness: { ready, code: 'WORKER_MODEL_CLI_TOO_OLD', cli: ['fixture', 'update'], cliGap } } } },
+  const cliStage = (ready: boolean, gap: Record<string, string> = cliGap) => planSetup({ ...observation, families: { work: { execution: true, registry: true, pool: true,
+    workerReadiness: { ready, code: 'WORKER_MODEL_CLI_TOO_OLD', cli: ['fixture', 'update'], cliGap: gap } } } },
     undefined, new SetupStageRegistry([WORK_SETUP_FAMILY]), { phase: 'onboarding' }).stages.find(row => row.id === 'work:kind')!;
   expect(onboardingSteps({ ...snapshot, plan: { ...snapshot.plan, stages: [cliStage(false)] } }).filter(row => row.kind === 'ready' || row.id === 'work:kind'))
     .toMatchObject([{ kind: 'stage', stages: [{ state: 'blocked', reason: { code: 'setup.work.cliGap' }, cli: ['fixture', 'update'] }] }]);
   expect(cliStage(true)).toMatchObject({ state: 'done', reason: { code: 'setup.work.cliGap', params: cliGap } });
+  expect(onboardingSteps({ ...snapshot, plan: { ...snapshot.plan, stages: [cliStage(false, { ...cliGap, check: 'fixture --version' })] } }).filter(row => row.id === 'work:kind'))
+    .toMatchObject([{ kind: 'stage', stages: [{ state: 'blocked', reason: { code: 'setup.work.cliGapUnchecked' } }] }]);
   const mismatch = real(true, 'WORKER_CHANNEL_MISMATCH').find(row => row.id === 'work:kind')!;
   expect(onboardingSteps({ ...snapshot, plan: { ...snapshot.plan, stages: [stage('execution:worker', true), mismatch] } })
     .filter(row => row.kind === 'ready' || row.id === 'work:kind')).toMatchObject([{ kind: 'stage', stages: [{ state: 'blocked', cli: gapCli }] }]);

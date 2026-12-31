@@ -29,7 +29,7 @@ export type { WorkspacePatchLimitDetail } from '#engine/core/workspace-patch-con
 export { pinRunToDelivery } from './internal/delivery-run.js';
 export type { DeliveryRunPinRequest } from './internal/delivery-run.js';
 /** @deprecated Import from workspace-adoption; retained for one release. */
-export { WorkspaceAdoptionApplication, WorkspaceAdoptionError, requireDelivered, integrationAdoptionCommandSchema, integrationRollbackCommandSchema, integrationAdoptionIntentSchema, adoptionTargetRefSchema, adoptionNotApplied } from '#engine/core/workspace-adoption/index.js';
+export { WorkspaceAdoptionApplication, WorkspaceAdoptionError, requireDelivered, verificationRunsOf, integrationAdoptionCommandSchema, integrationRollbackCommandSchema, integrationAdoptionIntentSchema, adoptionTargetRefSchema, adoptionNotApplied } from '#engine/core/workspace-adoption/index.js';
 /** @deprecated Import from workspace-adoption; retained for one release. */
 export type { IntegrationAdoptionCommand, IntegrationRollbackCommand, IntegrationAdoptionIntent, IntegrationAdoptionRecord, IntegrationAdoptionStore, IntegrationAdoptionTarget, AdoptionTargetObservation, AdoptionFence, AdoptionClaimObservation, WorkspaceAdoptionErrorCode } from '#engine/core/workspace-adoption/index.js';
 /** @deprecated Import from workspace-adoption; retained for one release. */
@@ -60,7 +60,7 @@ export { capturedWorkspacePatch } from './internal/snapshot.js';
 export { prepareIntegrationSnapshot } from './internal/snapshot.js';
 
 export { createWorkspaceQueuePreparation } from './internal/queue-preparation.js';
-export { workspaceQueueShadow, workspaceQueueChange } from './internal/queue-shadow.js';
+export { workspaceQueueShadow, workspaceQueueChange, runPatchChange } from './internal/queue-shadow.js';
 export type { /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ WorkspaceQueueShadowPorts } from './internal/queue-shadow.js';
 export type { EffectivePatch, PatchStarts } from '#engine/core/workspace-patch-contract/index.js';
 export { assertIntegrationBase } from './internal/git-integration-base.js';

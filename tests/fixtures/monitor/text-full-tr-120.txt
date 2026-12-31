@@ -180,33 +180,33 @@ Süresi dolmuş onaylar: 1 (geçmiş; karar verilemez).
 
 ── Kurulumlar ──────────────────────────────────────────────────────────────────────────────────────────────────────────
   ● deckent-next (current)   ÇALIŞIYOR   ! 1 uyarı
-  ┌─────────┬──────────────────────────────────────────────────────────────────────────────────┐
-  │ Durum   │ ✓ Servis açık · ✓ Defter v44                                                     │
-  │ ! Uyarı │ 1 kapsam okunamadı (LEDGER_LOCKED); adları gösterilmez                           │
-  ├─────────┼──────────────────────────────────────────────────────────────────────────────────┤
-  │ İş yükü │ 18 iş · 4 işçi · 2 onay bekliyor · 3 havuz                                       │
-  │ Kapsam  │ scope-a                                                                          │
-  │ Klasör  │ /srv/owner/projects/deckent-next                                                 │
-  ├─────────┼──────────────────────────────────────────────────────────────────────────────────┤
-  │ Sürüm   │ derleme b0e66d92c0ff · kaynak ağacı ffffffffffff · 2026-10-02 08:00:00Z derlendi │
-  │ Servis  │ pid 31337 · örnek svc-01                                                         │
-  └─────────┴──────────────────────────────────────────────────────────────────────────────────┘
+  ┌─────────┬─────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+  │ Durum   │ ✓ Servis açık · ✓ Defter v44                                                                            │
+  │ ! Uyarı │ 1 kapsam okunamadı (LEDGER_LOCKED); adları gösterilmez                                                  │
+  ├─────────┼─────────────────────────────────────────────────────────────────────────────────────────────────────────┤
+  │ İş yükü │ 18 iş · 4 işçi · 2 onay bekliyor · 3 havuz                                                              │
+  │ Kapsam  │ scope-a                                                                                                 │
+  │ Klasör  │ /srv/owner/projects/deckent-next                                                                        │
+  ├─────────┼─────────────────────────────────────────────────────────────────────────────────────────────────────────┤
+  │ Sürüm   │ sürüm 1.0.0-beta.2.3 · derleme b0e66d92c0ff · kaynak ağacı ffffffffffff · 2026-10-02 08:00:00Z derlendi │
+  │ Servis  │ pid 31337 · örnek svc-01                                                                                │
+  └─────────┴─────────────────────────────────────────────────────────────────────────────────────────────────────────┘
 
   ● dogfood   ÇALIŞIYOR   ! 3 uyarı
-  ┌─────────┬──────────────────────────────────────────────────────────────────────────────────┐
-  │ Durum   │ ✓ Servis açık · ! Defter v43 (bu derlemeden eski)                                │
-  │ ! Uyarı │ defter sürüm 43, bu derlemeden eski: yeni alanlar boş görünebilir                │
-  │ ! Uyarı │ future-code:abc                                                                  │
-  │ ! Uyarı │ scope-dog kapsamının onayları gizli: görme izniniz yok                           │
-  │ ○ Not   │ biten işçilerin yalnız en yenileri gösteriliyor; 5 eskisi gizli                  │
-  ├─────────┼──────────────────────────────────────────────────────────────────────────────────┤
-  │ İş yükü │ 1 iş · 0 işçi · 1 onay bekliyor · 1 havuz                                        │
-  │ Kapsam  │ scope-dog                                                                        │
-  │ Klasör  │ /srv/owner/deckent-dogfood                                                       │
-  ├─────────┼──────────────────────────────────────────────────────────────────────────────────┤
-  │ Sürüm   │ derleme 76582f9f0000 · kaynak ağacı ffffffffffff · 2026-10-01 22:15:00Z derlendi │
-  │ Servis  │ pid 2001 · örnek svc-02                                                          │
-  └─────────┴──────────────────────────────────────────────────────────────────────────────────┘
+  ┌─────────┬─────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+  │ Durum   │ ✓ Servis açık · ! Defter v43 (bu derlemeden eski)                                                       │
+  │ ! Uyarı │ defter sürüm 43, bu derlemeden eski: yeni alanlar boş görünebilir                                       │
+  │ ! Uyarı │ future-code:abc                                                                                         │
+  │ ! Uyarı │ scope-dog kapsamının onayları gizli: görme izniniz yok                                                  │
+  │ ○ Not   │ biten işçilerin yalnız en yenileri gösteriliyor; 5 eskisi gizli                                         │
+  ├─────────┼─────────────────────────────────────────────────────────────────────────────────────────────────────────┤
+  │ İş yükü │ 1 iş · 0 işçi · 1 onay bekliyor · 1 havuz                                                               │
+  │ Kapsam  │ scope-dog                                                                                               │
+  │ Klasör  │ /srv/owner/deckent-dogfood                                                                              │
+  ├─────────┼─────────────────────────────────────────────────────────────────────────────────────────────────────────┤
+  │ Sürüm   │ sürüm 1.0.0-beta.2.3 · derleme 76582f9f0000 · kaynak ağacı ffffffffffff · 2026-10-01 22:15:00Z derlendi │
+  │ Servis  │ pid 2001 · örnek svc-02                                                                                 │
+  └─────────┴─────────────────────────────────────────────────────────────────────────────────────────────────────────┘
 
   ○ remote-lab   ERİŞİLEMİYOR   ! 2 uyarı
   ┌─────────┬────────────────────────────────────────────────┐

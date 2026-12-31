@@ -12,6 +12,7 @@ export function terminalRenderLabels(locale: Locale): AssistantRenderLabels {
     credentialLikeCount: t('terminal.safety.credentialLikeCount', {}, locale),
     assistant: t('terminal.workline.roleAssistant', {}, locale), thinking: t('terminal.render.thinking', {}, locale),
     toolCleanup: { 'group-ended': t('terminal.render.toolCleanup.groupEnded', {}, locale), unverified: t('terminal.render.toolCleanup.unverified', {}, locale) },
+    toolEffectUnknown: t('terminal.render.toolEffectUnknown', {}, locale),
     waiting: { model: t('terminal.render.waiting.model', {}, locale), compaction: t('terminal.render.waiting.compaction', {}, locale) },
     cancelledDuring: { compaction: t('terminal.render.cancelledDuring.compaction', {}, locale), model: t('terminal.render.cancelledDuring.model', {}, locale),
       tool: t('terminal.render.cancelledDuring.tool', {}, locale) },

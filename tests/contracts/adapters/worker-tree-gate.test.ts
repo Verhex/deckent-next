@@ -54,12 +54,41 @@ describe('scanWorkerTree', () => {
     expect(scan).toEqual({ status: 'refused', count: 1, findings: [{ path: 'node_modules/.git/index', rule: 'pattern:provider-token' }] });
   });
 
-  it('passes a clean tree unchanged; the clone metadata is scanned, only its object store (history, owner-deferred) and index are not read', async () => {
+  it('passes a clean tree unchanged; the clone metadata is scanned, only its object store and index are not read as files', async () => {
     const root = await tree({ 'src/index.ts': 'export const answer = 42;\n', 'README.md': '# project\n', '.git/HEAD': 'ref: refs/heads/main\n',
       '.git/objects/ab/cdef': `${PROVIDER_TOKEN}`, '.git/index': `${PROVIDER_TOKEN}` });
     await expect(scanWorkerTree(root, options)).resolves.toEqual({ status: 'clean' });
     await writeFile(join(root, '.git/config'), `[remote "x"]\n url = https://u:${PROVIDER_TOKEN}@example.invalid\n`);
     await expect(scanWorkerTree(root, options)).resolves.toEqual({ status: 'refused', count: 1, findings: [{ path: '.git/config', rule: 'pattern:provider-token' }] });
+  });
+  it('refuses a configured value that only Git history still holds, reachable or not, in one read or across two, and names the object', async () => {
+    const root = await tree({ 'a.txt': 'one\n' }), value = `history-${'q'.repeat(20)}-value`, known = snapshotKnownSecrets([{ name: 'ERP_PASSWORD', value }]);
+    const git = async (...args: string[]) => (await exec('git', ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args])).stdout.trim();
+    const commit = async (content: string | Buffer) => { await writeFile(join(root, 'b.txt'), content); await git('add', '-A'); await git('commit', '-qm', 'c'); return git('rev-parse', 'HEAD:b.txt'); };
+    await git('init', '-q'); const scan = (values = known) => scanWorkerTree(root, { ...options, gitExecutable: '/usr/bin/git' }, values);
+    const plain = await commit(`password=${value}\n`), wide = await commit(Buffer.from(value, 'utf16le')), edge = await commit(Buffer.concat([Buffer.alloc(65_536 - 12, 0x41), Buffer.from(value), Buffer.alloc(200_000, 0x42)]));
+    await git('rm', '-q', 'b.txt'); await git('commit', '-qm', value);
+    const message = await git('rev-parse', 'HEAD'); await git('reset', '-q', '--hard', 'HEAD~1'); await git('rm', '-q', 'b.txt'); await git('commit', '-qm', 'gone'); await git('reflog', 'expire', '--expire=now', '--all');
+    for (const name of ['ORIG_HEAD', 'COMMIT_EDITMSG']) await rm(join(root, '.git', name), { force: true });
+    expect(await git('show', 'HEAD~2:b.txt')).toContain('\0'); // what a worker's own Git reads
+    const refused = await scan();
+    expect(refused).toEqual({ status: 'refused', count: 4, findings: [plain, wide, edge, message].sort().map(id => ({ path: `.git/objects/${id}`, rule: 'known-secret' })) });
+    expect(JSON.stringify(refused)).not.toContain(value);
+    await expect(scan(snapshotKnownSecrets([{ name: 'ERP_PASSWORD', value: 'rotated-fixture-value' }]))).resolves.toEqual({ status: 'clean' });
+    // A Git that never answers ends with the scan's own time bound, never as a pass.
+    const stuck = join(await tree({ git: '#!/bin/sh\nexec sleep 30\n' }), 'git'); await chmod(stuck, 0o755);
+    await expect(scanWorkerTree(root, { ...options, timeoutMs: 700, gitExecutable: stuck }, known)).resolves.toMatchObject({ status: 'incomplete', limit: 'time' });
+    await writeFile(join(root, '.git/objects', plain.slice(0, 2), 'f'.repeat(38)), 'not an object');
+    await expect(scan()).rejects.toThrow('WORKER_TREE_HISTORY_UNREADABLE');
+  });
+  it('refuses a configured value with non-ASCII letters that Git history holds as UTF-16, in either byte order and alignment and across two reads', async () => {
+    const root = await tree({ 'a.txt': 'one\n' }), value = 'geçmiş-şğıİ-değeri', known = snapshotKnownSecrets([{ name: 'ERP_PASSWORD', value }]), wide = Buffer.from(value, 'utf16le');
+    await exec('git', ['-C', root, 'init', '-q']); const ids: string[] = [], fill = (size: number) => Buffer.from('a'.repeat(size / 2), 'utf16le');
+    for (const content of [wide, Buffer.from(wide).swap16(), Buffer.concat([Buffer.from([0x41]), wide]), Buffer.concat([fill(65_536 - 20), wide, fill(200_000)])]) {
+      await writeFile(join(root, 'b.txt'), content); ids.push((await exec('git', ['-C', root, 'hash-object', '-w', 'b.txt'])).stdout.trim());
+    }
+    await rm(join(root, 'b.txt'));
+    expect(await scanWorkerTree(root, { ...options, gitExecutable: '/usr/bin/git' }, known)).toEqual({ status: 'refused', count: 4, findings: ids.sort().map(id => ({ path: `.git/objects/${id}`, rule: 'known-secret' })) });
   });
   it('refuses deny-listed paths, configured secret values and gated patterns, naming paths and rules but never a value', async () => {
     const known = snapshotKnownSecrets([{ name: 'ERP_PASSWORD', value: 'erp-hunter2-value' }]);

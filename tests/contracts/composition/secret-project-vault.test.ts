@@ -505,7 +505,7 @@ describe.skipIf(process.platform !== 'linux')('REVISE 2702 P1-B: a vault whose o
       await changeProjectSecretGrant(root, 'scope', 'DECKENT_ANTHROPIC_KEY', 'grant', 'admin', { env }, human);
       await setProjectSecret(root, 'scope', 'OWN_KEY', OWN_VALUE, { env }, human);
       await writeFile(join(root, '.deck'), 'DECK_FORMAT=1\nOWN_KEY=project\n');
-      const directory = await vaultOf(root, env);
+      const directory = await vaultOf(root, env), intact = await readFile(join(directory, PROJECT_VAULT.projectFile));
       await damage(join(directory, PROJECT_VAULT.projectFile));
       expect(await code((await resolverOf(root, env)).check('DECKENT_ANTHROPIC_KEY'))).toBe('SECRET_PROJECT_VAULT_OWNERSHIP_LOST');
       expect(await code((await resolverOf(root, env)).resolve('OWN_KEY'))).toBe('SECRET_PROJECT_VAULT_OWNERSHIP_LOST');
@@ -515,11 +515,16 @@ describe.skipIf(process.platform !== 'linux')('REVISE 2702 P1-B: a vault whose o
       // Never re-claimed silently: still no ownership record.
       await expect(readFile(join(directory, PROJECT_VAULT.projectFile), 'utf8').then(text => JSON.parse(text)?.anchor ?? null).catch(() => null)).resolves.toBeNull();
       expect(await code(handOverProjectSecrets(root, 'scope', { env }, noTerminal))).toBe('AUTHORITY_WITNESS_REQUIRED');
-      // Astra REVISE 2704 A: a lost ownership record is never recovered by a handover (governed recovery is beta); the next step is a fresh identity.
+      // Astra REVISE 2704 A: a lost ownership record is never recovered by a handover (governed recovery is beta); the next step keeps the folder and names its own record file.
       const refused = await handOverProjectSecrets(root, 'scope', { env }, human).catch((error: { code?: string; suggestion?: string }) => error);
       expect(refused).toMatchObject({ code: 'SECRET_PROJECT_VAULT_OWNERSHIP_LOST' });
-      expect((refused as { suggestion?: string }).suggestion).toContain('deckent init identity --new');
+      const { suggestion } = refused as { suggestion?: string }; expect(suggestion).toContain(join(directory, PROJECT_VAULT.projectFile));
+      expect(suggestion).toContain('deckent init identity --new does not repair it'); // refused here: the identity is at its recorded place
+      clearConfigCache(); expect(await code(resolveConfiguredInstallationIdentity(root, 'new', { env }))).toBe('INSTALLATION_IDENTITY_RESOLUTION_INVALID');
       expect(await code((await resolverOf(root, env)).check('DECKENT_ANTHROPIC_KEY'))).toBe('SECRET_PROJECT_VAULT_OWNERSHIP_LOST');
+      // The way the message names: the person's own copy of the record, put back unchanged, opens the vault again.
+      await writeFile(join(directory, PROJECT_VAULT.projectFile), intact, { mode: 0o600 });
+      expect(await (await resolverOf(root, env)).resolve('OWN_KEY')).toBe(OWN_VALUE);
     });
   }
   it('a truly new empty vault is claimed by its first write; a reader of a never-written project creates nothing', async () => {

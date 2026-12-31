@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { main } from '#surfaces/core/cli/index.js';
-import { permitHeldText } from '#surfaces/core/effect-confirmation/index.js';
+import { permitCarriesText, permitHeldText } from '#surfaces/core/effect-confirmation/index.js';
 import { permitTerminal, permitDeliveryWatch, waitingDeliveriesNotice } from '#surfaces/core/cli-terminal/index.js';
 import { workPermitTargetRef } from '#composition/core/runs/index.js';
 import { deliveryAskClient, queueExecuteSchema, runtimeTargetQueueTerminal, targetQueueViewSchema, WORK_PERMIT_HOLD_REASONS } from '#engine/index.js';
@@ -116,13 +116,19 @@ it('what waits for the person is said once per state, several new ones as one li
   queued = false; read.mockClear(); await tick(); expect(read).not.toHaveBeenCalled();
 });
 it('a job without a permit asks the service only for its open ticket and only where a queue is used; without an answer the card opens as before', async () => {
-  const part = { scopeId: 's', runId: 'r', taskId: 't' }, never = async () => { throw new Error('must not run'); }, client = (queued: boolean, call: () => Promise<unknown>) => deliveryAskClient({ carriesPermit: async () => false, queued: async () => queued, interactive: async () => {}, direct: never, call });
+  const part = { scopeId: 's', runId: 'r', taskId: 't' }, never = async () => { throw new Error('must not run'); }, client = (queued: boolean, call: () => Promise<unknown>, carries: () => Promise<unknown> = async () => null) => deliveryAskClient({ carriesPermit: async () => false, queued: async () => queued, interactive: async () => {}, direct: never, carries: carries as never, call });
   const askDelivery = client(true, async () => ({ state: 'asked', reason: null, commandId: null }));
   expect(await changeDismissal({ askDelivery, changeDeliveryDismissal: async () => {} }, '.', { ...part, attemptId: 'a' }, 'dismiss', {})).toBe('none');
   expect(await client(true, async () => ({ state: 'delivering' })).decline(part)).toBe('started');
   const plain = { state: 'asked', asked: { ...part, reason: null, commandId: null, permit: false } };
   expect(await client(true, async () => ({ state: 'asked', reason: null, commandId: 'open-ticket' }))(part, 'person')).toMatchObject({ asked: { commandId: 'open-ticket', permit: false } });
   expect(await client(true, async () => { throw ErrorRegistry.createError('LOCAL_RUNTIME_UNAVAILABLE'); })(part, 'offer')).toMatchObject(plain); expect(await client(false, never)(part, 'person')).toMatchObject(plain);
+  // Owner 387: also without a permit, a queue or an answering service the card says that an old change comes back, or that this could not be read.
+  const back = [{ taskId: 'later', how: 'undone' }], offline = async () => { throw ErrorRegistry.createError('LOCAL_RUNTIME_UNAVAILABLE'); };
+  for (const asking of [client(false, never, async () => back), client(true, offline, async () => back), client(true, async () => ({ state: 'asked', reason: null, commandId: null }), async () => back)])
+    expect(await asking(part, 'person')).toMatchObject({ asked: { carries: back } });
+  expect(await client(false, never, offline)(part, 'person')).toMatchObject({ asked: { carries: 'unknown' } });
+  expect((['en', 'tr'] as const).map(locale => permitCarriesText(back as never, locale).join())).toEqual([expect.stringContaining('old change comes back: later'), expect.stringContaining('Eski değişiklik geri gelir: bu parçaya dayanan later')]);
 });
 it.each([['en', 'every further delivery of job run-1 asks you'], ['tr', 'run-1 işinin bundan sonraki her teslimi size sorulur']] as const)('deckent permit withdraw takes one job\'s permit back at a terminal only (%s)', async (lang, text) => {
   const root = mkdtempSync(join(tmpdir(), 'deckent-permit-cli-')); roots.push(root); mkdirSync(join(root, '.deckent')); writeFileSync(join(root, '.deckent', 'config.json'), '{}');
@@ -182,8 +188,13 @@ it.each([['en', 'Used: 2 of 9 in all, 1 of 4 today, 1 of 3 open now', 'active, d
   for (const argv of [draw.slice(0, -2), draw.filter(word => !['--path', 'src/ui', 'tests/ui'].includes(word)), [...draw.slice(0, 4), '0', ...draw.slice(5)], [...draw, '--json'], ['withdraw', '--keep', 'other']]) expect(await run(true, ...argv)).not.toBe(0);
   expect(await run(true, ...draw.filter(word => !['--path', 'src/ui', 'tests/ui'].includes(word)))).toBe(2); expect(err).toMatch(/(Example|Örnek): deckent permit draw --path src\/ui --class /u); // no folder named: the refusal shows how
   expect([startPermit.preview, startPermit.draw, startPermit.withdraw].map(port => port.mock.calls.length)).toEqual([0, 0, 0]);
-  expect(await run(false, 'status')).toBe(0); expect(out).toContain(used); expect(out).toContain(active); expect(out).toContain('- src/ui\n- tests/ui\n'); expect(await run(false, 'status', '--json')).toBe(0); expect(JSON.parse(out)).toMatchObject({ scopeId: 's', enabled: true, status: { started: 2, open: ['run-7'] } });
+  expect(await run(false, 'status')).toBe(0); expect(out).toContain(used); expect(out).toContain(active); expect(out).toContain('- src/ui\n- tests/ui\n'); expect(out).not.toMatch(/Changed since|Çizildikten sonra/u); expect(await run(false, 'status', '--json')).toBe(0); expect(JSON.parse(out)).toMatchObject({ scopeId: 's', enabled: true, status: { started: 2, open: ['run-7'] } });
   for (const [state, text] of [['restored', /restored from a backup|Yedekten dönüldü/u], ['no-folders', /older version|Eski bir sürümle/u]] as const) { view = { enabled: true, status: { permit, state, started: 0, today: 0, open: [] } }; expect(await run(false, 'status')).toBe(0); expect(out).toMatch(text); expect(out).not.toContain(active); }
+  // An active limit the installation has moved away from says what asks now; an unchanged one says nothing of it.
+  view = { enabled: true, status: { permit, state: 'active', changed: ['delivery'], started: 0, today: 0, open: [] } };
+  expect(await run(false, 'status')).toBe(0); expect(out).toContain(active); expect(out).toMatch(/every delivery asks you|her teslim size sorulur/u); expect(out).not.toMatch(/list of work classes|iş sınıfları listesi/u);
+  view = { enabled: true, status: { permit, state: 'active', asking: ['feature'], started: 0, today: 0, open: [] } };
+  expect(await run(false, 'status')).toBe(0); expect(out).toMatch(/no longer covers these work classes: feature|artık kapsamıyor: feature/u); expect(out).not.toMatch(/every delivery asks you|her teslim size sorulur/u);
   view = { enabled: false, status: null }; expect(await run(false)).toBe(0); expect(out).toContain('approvals.startPermit');
   // Another build runs, or it cannot be told which: what is written here does not bind it. A stopped service and this build's own say nothing.
   for (const [state, may] of [['other', true], ['unknown', true], ['same', false], ['stopped', false]] as const) { build = state;

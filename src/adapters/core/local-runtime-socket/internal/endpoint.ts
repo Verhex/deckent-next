@@ -22,7 +22,8 @@ export function socketFileRefusal(stat: Readonly<{ isSocket(): boolean; isSymbol
 }
 export type LocalRuntimeSocketOptions = Readonly<{ endpoint: string; maxConnections: number; inputMaxBytes: number;
   responseMaxBytes: number; headerTimeoutMs: number; responseTimeoutMs: number; acceptRetryDelayMs: number; acceptRetryLimit: number }>;
-/** `custodyId`: the digest naming this endpoint's custody (the guard socket is `\0deckent-<custodyId>`). */
+/** `custodyId`: the digest naming this endpoint's custody, recorded by the work it owns. `guardEndpoint`: the kernel name held for it; that name space is shared by
+ * WSL distributions and host-network containers, so it also names the filesystem of the socket directory (the same path elsewhere is another place). */
 export type ResolvedLocalRuntimeSocketOptions = LocalRuntimeSocketOptions & Readonly<{ custodyId: string; guardEndpoint: string }>;
 function positive(value: number): boolean { return Number.isSafeInteger(value) && value > 0; }
 export function assertSocketPublicationBudget(endpoint: string): void {
@@ -59,7 +60,7 @@ export async function resolveSocketOptions(options: LocalRuntimeSocketOptions): 
   const refused = socketParentRefusal(stat) ?? (await resolveSocketParent(parent) !== resolve(parent) ? 'parent-realpath' : null);
   if (refused) throw unsafeEndpoint(refused);
   const digest = createHash('sha256').update(`${options.endpoint}\0${process.getuid()}`).digest('hex');
-  return Object.freeze({ ...options, custodyId: digest, guardEndpoint: `\0deckent-${digest}` });
+  return Object.freeze({ ...options, custodyId: digest, guardEndpoint: `\0deckent-${digest}-${stat.dev}` });
 }
 export async function assertOwnedSocket(endpoint: string): Promise<void> {
   let stat;

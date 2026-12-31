@@ -77,6 +77,15 @@ describe.skipIf(process.platform === 'win32')('uncertain operation outcome on th
     const tr = await run(f, ['operation', 'execute', '--input', f.input, '--lang', 'tr'], { executeOperation });
     expect(tr.stderr).toContain('erp-record/po-1'); expect(tr.stderr).toContain('önce');
   });
+  it('L248: a busy record names the command that holds it, in a ready inspect command (EN/TR)', async () => {
+    const f = await project();
+    const executeOperation = vi.fn(async () => { throw ErrorRegistry.createError('EFFECT_TARGET_BUSY', { params: { earlier: 'pay 7' } }); });
+    for (const lang of ['en', 'tr']) {
+      const { code, stderr } = await run(f, ['operation', 'execute', '--input', f.input, '--lang', lang], { executeOperation });
+      expect(code).toBe(1); expect(stderr).toContain("deckent operation inspect --scope erp-company --command-id 'pay 7'"); expect(stderr).toContain('erp-record/po-1');
+      expect(stderr).toContain(lang === 'en' ? 'whoever gave that command' : 'o komutu veren'); // anyone else gets EFFECT_CONFLICT
+    }
+  });
   it('NEGATIVE: other refusals keep their own text and gain no uncertain-outcome step', async () => {
     const f = await project();
     const executeOperation = vi.fn(async () => { throw ErrorRegistry.createError('EFFECT_PRECONDITION_CHANGED'); });

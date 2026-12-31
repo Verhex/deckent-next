@@ -1,5 +1,5 @@
 import { unpermittedAsk } from '../support/delivery-ask.js';
-import { configuredRunCarriesPermit, interactiveDeliveryHandlers, recordDirectDeliveryAsked } from '#composition/core/workspace-patch/index.js';
+import { configuredDeliveryCarries, configuredRunCarriesPermit, interactiveDeliveryHandlers, recordDirectDeliveryAsked } from '#composition/core/workspace-patch/index.js';
 import { confirmedDelivery, confirmedAdoption, confirmedRollback } from '../support/delivery-terminal.js';
 import { readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -81,7 +81,7 @@ describe.skipIf(process.platform !== 'linux' || !process.env.DECKENT_TEST_DOCKER
     const sql = <T>(use: (db: ReturnType<typeof openSqliteLedger>) => T) => { const db = openSqliteLedger(productResourcePath(f.runtime.layout, 'ledger'), { busyTimeoutMs: 5000, journalMode: 'wal', durability: 'full' }, 'forbid'); try { return use(db); } finally { db.close(); } };
     const kept = () => sql(db => db.prepare("SELECT record FROM audit_events WHERE kind='work-permit-refused'").all().map(row => (JSON.parse(String(row.record)).event as { subject: object }).subject));
     // Without a work target the service has no queue to ask, so this side keeps the record itself.
-    const ask = deliveryAskClient({ carriesPermit: part => configuredRunCarriesPermit(f.project, part, f.options), interactive: async () => {}, direct: (part, ask) => recordDirectDeliveryAsked(f.project, part, f.options, ask),
+    const ask = deliveryAskClient({ carriesPermit: part => configuredRunCarriesPermit(f.project, part, f.options), carries: part => configuredDeliveryCarries(f.project, part, f.options), queued: async () => false, interactive: async () => {}, direct: (part, ask) => recordDirectDeliveryAsked(f.project, part, f.options, ask),
       call: async () => { throw ErrorRegistry.createError('QUEUE_WORK_TARGET_REQUIRED'); } });
     let said: EffectAnswer = 'no'; const seen: object[][] = [], terminal = interactiveDeliveryHandlers(async () => { seen.push(kept()); return said; }, { attest: async () => true }, ask);
     await expect(terminal.adopt(f.project, input('plain'), f.options)).rejects.toMatchObject({ code: 'DELIVERY_CONFIRMATION_DECLINED' }); expect(seen).toEqual([[]]); // no permit: no record

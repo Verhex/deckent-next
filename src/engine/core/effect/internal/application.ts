@@ -271,8 +271,16 @@ export class EffectApplication {
       idempotencyKeyHash: scopedKeyHash(command), inputDigest, wireKey, targetBinding: current,
       ...(approval ? { approval } : {}), producer: this.producer });
     // The claim rule returns an existing exact intent: only a fresh claim applies; a stored winner takes the stored-state path.
-    const claimed = await this.store.claimEffect(intent);
+    const claimed = await this.store.claimEffect(intent).catch(error => this.busy(error, command.scopeId, verified.principal));
     return claimed.state === 'claimed' ? this.apply(claimed, target, settle) : this.resume(claimed, target, settle, current);
+  }
+
+  /** A busy refusal names the earlier command only to someone who may inspect that operation; everyone else gets the refusal alone. */
+  private async busy(error: unknown, scopeId: string, principal: VerifiedPrincipal): Promise<never> {
+    if (!(error instanceof EffectError) || error.code !== 'EFFECT_TARGET_BUSY' || typeof error.params?.['earlier'] !== 'string') throw error;
+    const earlier = await this.store.loadEffect(scopeId, error.params['earlier']).catch(() => null);
+    const shown = earlier && await this.authorization.authorize('inspect', scopeId, earlier.intent.command.operation, principal).then(decision => decision === 'allow', () => false);
+    throw shown ? error : new EffectError('EFFECT_TARGET_BUSY');
   }
 
   /** Crash/replay settlement from target evidence: applied → settle; absent → the idempotent write is (re)sent; the target cannot tell →

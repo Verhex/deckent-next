@@ -197,7 +197,7 @@ describe.skipIf(process.platform === 'win32')('Brain through the public SDK and 
         const message = error.localize(locale).message;
         expect(message).toContain(`${f.reference.providerId}@1/${f.reference.modelId}@1`);
         expect(message).toContain(locale === 'tr' ? 'kapsamında etkin değil' : 'not active in scope');
-        expect(message).toContain('deckent models activate --scope s'); expect(message).toContain('/model');
+        expect(message).toContain('deckent models activate --scope=s'); expect(message).toContain('/model');
       }
       await expect(completeTerminalChatTurn({ projectRoot: f.project, scopeId: 's', messages: [{ role: 'user', content: 'hello' }], options: f.options },
         { invoke: invokeConfiguredModel, cancel: async () => { throw new Error('MUST_NOT_CANCEL'); } })).rejects.toMatchObject({ code, params: error.params });

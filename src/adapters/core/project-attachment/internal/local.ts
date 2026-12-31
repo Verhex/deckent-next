@@ -6,7 +6,7 @@ import { FileProjectIdentityStore, FileInstallationIdentityStore, readInstallati
 import { readLocalOsIdentity, localPrincipalChannel, localPrincipalPeer, attestLocalInteractiveTerminal } from '#adapters/core/local-principal/index.js';
 import { automationMarker, productResourcePath, type ResolvedConfig, type ConfigLoadOptions } from '#platform/index.js';
 import { readAttachmentBootstrapConfig } from './bootstrap.js';
-import { FileProjectAttachmentStore, captureAttachmentLocation, observeAttachmentFilesystemIdentity } from './store.js';
+import { FileProjectAttachmentStore, captureAttachmentLocation, observeAttachmentFilesystemIdentity, standsWhereRecorded } from './store.js';
 /** Only metadata/bootstrap ports. Provider, policy and config mutation stay with their existing applications. */
 export function localProjectAttachmentPorts(config: ResolvedConfig, options: ConfigLoadOptions, store: FileProjectAttachmentStore): Pick<ProjectAttachmentPorts, 'actor' | 'authorize' | 'target' | 'ensureProject' | 'retainsAttachment' | 'observeFilesystemIdentity'> {
   const root = config.projectRoot, { issuer, subject } = readLocalOsIdentity();
@@ -39,10 +39,10 @@ export function localProjectAttachmentPorts(config: ResolvedConfig, options: Con
       return { location, projectId: project.status === 'available' ? project.value.projectId : null, companyId: fresh.company.id, writeRoot: fresh.productLayout.root,
         configDigest: createHash('sha256').update(JSON.stringify([fresh.productLayout.revision, bytes])).digest('hex') };
     },
-    async retainsAttachment(projectRoot) {
+    async retainsAttachment(location) {
       const present = (path: string) => lstat(path).then(() => true, (error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return false; throw error; });
-      // A folder that cannot be read counts as one that still has its record: the person is told rather than not.
-      try { return await present(projectRoot) && await present(productResourcePath((await readAttachmentBootstrapConfig(projectRoot, options)).productLayout, 'projectAttachment')); }
+      // A folder that is not the recorded one (missing, or the empty mount point of a disk that is not connected) or cannot be read counts as one that still has its record: the person is told rather than not.
+      try { return !await standsWhereRecorded(location) || await present(productResourcePath((await readAttachmentBootstrapConfig(location.canonicalRoot, options)).productLayout, 'projectAttachment')); }
       catch { return true; }
     },
     async ensureProject(projectId) {

@@ -179,33 +179,33 @@ Expired approvals: 1 (history; no decision available).
 
 ── Installs ────────────────────────────────────────────────────────────────────────────────────────────────────────────
   ● deckent-next (current)   RUNNING   ! 1 warning(s)
-  ┌───────────┬────────────────────────────────────────────────────────────────────────────┐
-  │ Status    │ ✓ Service running · ✓ Ledger v44                                           │
-  │ ! Warning │ 1 scope(s) could not be read (LEDGER_LOCKED); their names are not shown    │
-  ├───────────┼────────────────────────────────────────────────────────────────────────────┤
-  │ Workload  │ 18 run(s) · 4 worker(s) · 2 approval(s) waiting · 3 pool(s)                │
-  │ Scope     │ scope-a                                                                    │
-  │ Folder    │ /srv/owner/projects/deckent-next                                           │
-  ├───────────┼────────────────────────────────────────────────────────────────────────────┤
-  │ Build     │ build b0e66d92c0ff · source tree ffffffffffff · built 2026-10-02 08:00:00Z │
-  │ Service   │ pid 31337 · instance svc-01                                                │
-  └───────────┴────────────────────────────────────────────────────────────────────────────┘
+  ┌───────────┬─────────────────────────────────────────────────────────────────────────────────────────────────────┐
+  │ Status    │ ✓ Service running · ✓ Ledger v44                                                                    │
+  │ ! Warning │ 1 scope(s) could not be read (LEDGER_LOCKED); their names are not shown                             │
+  ├───────────┼─────────────────────────────────────────────────────────────────────────────────────────────────────┤
+  │ Workload  │ 18 run(s) · 4 worker(s) · 2 approval(s) waiting · 3 pool(s)                                         │
+  │ Scope     │ scope-a                                                                                             │
+  │ Folder    │ /srv/owner/projects/deckent-next                                                                    │
+  ├───────────┼─────────────────────────────────────────────────────────────────────────────────────────────────────┤
+  │ Build     │ release 1.0.0-beta.2.3 · build b0e66d92c0ff · source tree ffffffffffff · built 2026-10-02 08:00:00Z │
+  │ Service   │ pid 31337 · instance svc-01                                                                         │
+  └───────────┴─────────────────────────────────────────────────────────────────────────────────────────────────────┘
 
   ● dogfood   RUNNING   ! 3 warning(s)
-  ┌───────────┬────────────────────────────────────────────────────────────────────────────┐
-  │ Status    │ ✓ Service running · ! Ledger v43 (older than this build)                   │
-  │ ! Warning │ the ledger is version 43, older than this build: newer fields may be empty │
-  │ ! Warning │ future-code:abc                                                            │
-  │ ! Warning │ approvals of scope scope-dog are hidden: you may not see them              │
-  │ ○ Note    │ only the most recent finished workers are shown; 5 older ones are hidden   │
-  ├───────────┼────────────────────────────────────────────────────────────────────────────┤
-  │ Workload  │ 1 run(s) · 0 worker(s) · 1 approval(s) waiting · 1 pool(s)                 │
-  │ Scope     │ scope-dog                                                                  │
-  │ Folder    │ /srv/owner/deckent-dogfood                                                 │
-  ├───────────┼────────────────────────────────────────────────────────────────────────────┤
-  │ Build     │ build 76582f9f0000 · source tree ffffffffffff · built 2026-10-01 22:15:00Z │
-  │ Service   │ pid 2001 · instance svc-02                                                 │
-  └───────────┴────────────────────────────────────────────────────────────────────────────┘
+  ┌───────────┬─────────────────────────────────────────────────────────────────────────────────────────────────────┐
+  │ Status    │ ✓ Service running · ! Ledger v43 (older than this build)                                            │
+  │ ! Warning │ the ledger is version 43, older than this build: newer fields may be empty                          │
+  │ ! Warning │ future-code:abc                                                                                     │
+  │ ! Warning │ approvals of scope scope-dog are hidden: you may not see them                                       │
+  │ ○ Note    │ only the most recent finished workers are shown; 5 older ones are hidden                            │
+  ├───────────┼─────────────────────────────────────────────────────────────────────────────────────────────────────┤
+  │ Workload  │ 1 run(s) · 0 worker(s) · 1 approval(s) waiting · 1 pool(s)                                          │
+  │ Scope     │ scope-dog                                                                                           │
+  │ Folder    │ /srv/owner/deckent-dogfood                                                                          │
+  ├───────────┼─────────────────────────────────────────────────────────────────────────────────────────────────────┤
+  │ Build     │ release 1.0.0-beta.2.3 · build 76582f9f0000 · source tree ffffffffffff · built 2026-10-01 22:15:00Z │
+  │ Service   │ pid 2001 · instance svc-02                                                                          │
+  └───────────┴─────────────────────────────────────────────────────────────────────────────────────────────────────┘
 
   ○ remote-lab   UNREACHABLE   ! 2 warning(s)
   ┌───────────┬────────────────────────────────────────────────────────────┐

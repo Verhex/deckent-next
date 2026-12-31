@@ -1,6 +1,6 @@
 import { loadComposedConfig } from '#composition/core/root/index.js';
 import { resolve } from 'node:path';
-import { ErrorRegistry, SystemTrustedClock, inspectProductDirectory, ManagedFileError, isAuthorizationRefusal, PERSON_AUTHORIZATION_REFUSALS, type ConfigLoadOptions } from '#platform/index.js';
+import { ErrorRegistry, SystemTrustedClock, inspectProductDirectory, ManagedFileError, isAuthorizationRefusal, PERSON_AUTHORIZATION_REFUSALS, PACKAGE_VERSION, matchRuntimeBuild, readRunningBuild, type ConfigLoadOptions } from '#platform/index.js';
 import { FileBrainQuotaWaitStore, readMonitorStatus, indexMonitorInstall, readRunChanges, listSurfaceRunIds, prepareMonitorInstall, stampMonitorInstall, followLedgerSurface as readLedgerSurface } from '#adapters/index.js';
 import { MonitorApplication, DispatchInventoryPolicyAuthorization, type MonitorLedgerReading, monitorQuerySchema, authorizeApproval, runtimeConfigFreshness, PoolControlPolicyAuthorization, RunPolicyAuthorization, assertPoolControlAllowed, MonitorSourceMemo, monitorScopeDiagnosticsAllowed, type SurfaceNotInitialized, type MonitorQuery, type MonitorSnapshot, type MonitorRecall } from '#engine/index.js';
 import { inspectWorkerLoginWaits, inspectConfiguredWorkers } from '#composition/core/worker-observation/index.js';
@@ -51,6 +51,7 @@ async function inspectMonitor(root: string, options: ConfigLoadOptions, query: M
   const scope = async (path: string, scopeId: string) => (await recall(path))(`context\0${scopeId}\0${path}`, () => loadConfiguredScopeContext(path, scopeId, options, 'read'));
   return new MonitorApplication({ now: () => new SystemTrustedClock().sample().wallMs,
     readConfigFreshness: async (target, descriptor) => runtimeConfigFreshness(descriptor.configDigest, await loadComposedConfig(target.path, { ...options, heal: false }) as unknown as Record<string, unknown>),
+    releaseOf: build => matchRuntimeBuild(readRunningBuild(), build) === 'same' ? PACKAGE_VERSION : null,
     readImageRefresh: target => inspectToolchainRefresh(target.path, options),
     // BeUser M-33: a scope's set-aside results (the person's delivery-dismissed records).
     readDismissed: (target, scopeId, limit) => inspectConfiguredDismissedDeliveries(target.path, scopeId, limit, options),

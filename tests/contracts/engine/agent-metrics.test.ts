@@ -45,6 +45,12 @@ describe('agent and skill set from the frozen task', () => {
     expect(human).toMatchObject({ agent: { agentId: 'auditor', revision: 2 }, skillSetDigest: d('c'), outcome: { decision: 'human', status: 'failed' }, failureCause: 'human-rejected' });
     expect(deckentMetricsSchema.parse(human)).toEqual(human);
   });
+  it('L204: closing the Run instead of rejecting writes no failed task row, so nothing counts against the agent', () => {
+    const { run } = evaluating(), before = withAgent(run), failed = ended(before, 'failed');
+    const closed = { ...failed, state: { kind: 'terminal', outcome: 'failed', reason: 'operator-close' } } as RunSnapshot;
+    expect(deriveAcceptanceMetrics(JSON.stringify({ operation: 'run-lifecycle', schemaVersion: 1, commandId: 'close', scopeId: identity.scopeId, runId: identity.runId, expectedRevision: before.revision,
+      action: 'close', actor: { ...actor, assurance: 'os-user' }, now: 200, timeoutMs: 1000 }), closed, null)).toEqual([]);
+  });
 });
 
 describe('failureCause (fixed precedence; only attributable causes can ever count against an agent)', () => {

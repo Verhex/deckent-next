@@ -2,6 +2,25 @@
 
 Bu belge main’e inen işleri, yayımlanan sürümleri ve kapanan işleri kaydeder: her sürüm için paket, sürüm kanıtı (tam test, bağımsız inceleme, hosted CI), canlı geçiş ve açık kalan takipler. Kod inmesi kabul değildir; kabul kanıtı ayrıca yazılır. Beta sürümlerinin özellikleri [CHANGELOG.md](CHANGELOG.md), eski alpha sürümlerinin özellikleri [CHANGELOG-alpha.md](CHANGELOG-alpha.md) dosyasındadır. Yeni sürümler en üste eklenir; 2026-10-14 ve öncesinden taşınan bölümler taşındıkları sırayla durur, bu yüzden aralarında tarih sırası karışıktır.
 
+## beta.2.3 sonrası — ana dalda, henüz yayımlanmadı (2026-12-25…31, PR #313–#422)
+
+Kod inmesidir, kabul değildir. Gerçek işçiyle cümleyle teslim henüz kanıtlanmadı; ayrıntı PR'lardadır.
+
+- **Teslim:** tek cümleyle teslim ve hassas işler için tek soru (380, 381: #411–#417); aynı dosyadaki ayrı değişikliklerin birleşmesi (#407); duran biletten devam (#360, #362).
+- **İzin:** iş izni ve başlatma sınırı, ikisi de kapalı gelir (373, 375: #322, #335, #349, #350).
+- **Sohbet:** model iş, onay ve kurulum durumunu kendisi okur; küçük işi kendisi yapar, büyüğü işçiye verir (379: #375, #376, #386, #389, #396).
+- **Model:** yeni iş ailenin kullanılabilir en yeni modelini alır (#400, #405); servisin yeni üyeyi açması kapalı gelir (#403).
+- **Terminal ve servis:** pencereler hemen açılır, boşta servis daha az yoklar (#374, #378, #379); bekletilen iş biten işçisinin yerini bırakır (#391).
+- **Masaüstü:** dosya ekleme, yönlendirme, model değiştirme ve işi yerinde izleme (#315); yürüyüşü yapılmadı.
+- **Derleme:** kaldırılan Alpine musl paketinin yerine yeni sabitler (#421).
+
+## beta.2.3 — 2026-12-25 (PR #311 ve #312, merge `583b46374`; defter v75 → v81, runtime protokol v32 → v35)
+
+- **Durum:** yayımlandı (371). İçerik [CHANGELOG](CHANGELOG.md) satırındadır.
+- **Kanıt (PR #311 gövdesi):** tek kullanımlık kurulumlarda ilk kurulum, yarım kalan kurulum, beta.2.2'den yükseltme ve dönüş, taşıma, tam kaldırma ve yeniden kurma yürüyüşleri; bağımsız inceleme geçti.
+- **Doğrulanmadı:** macOS ve Windows gece koşuları 2026-10-18'den beri kırmızı (359); gerçek ikinci bilgisayar, gerçek kapsayıcı sunucusu, yükseltme sırasında abonelik girişi ve iş önerisinden teslime yol yürünmedi.
+- **Açık kalan:** sekiz beta kabul koşulu; kalan kartlar PLAN'dadır.
+
 ## beta.2.2 — 2026-12-11 (PR #235, merge `af2883ec2`; defter v75 değişmedi, runtime protokol v31 → v32)
 
 - **Durum:** yayımlandı. PLAN kaydına göre canlı ve N1 bu sürüme geçti; bu belge turunda canlı/N1 yeniden incelenmedi. Bu kayıt kabul iddiası değildir.

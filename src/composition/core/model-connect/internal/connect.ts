@@ -4,7 +4,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { configuredInvocationProfiles, OAuthConnectionError, ModelConnectApplication, ModelConnectError, workerConnectionModelIds, assessModelInvocationProfileDeliveries, configServiceState, planProfileCache, type DescribeService, type ProfileCachePlan, planProfileChanges, type ProfileChangePlan, ModelActivationStoreError, refuseRetiredModelActivation } from '#engine/index.js';
 import { SIWC_INFERENCE, providerSpendingConfiguredBudget, PROVIDER_CONNECT_REGISTRY, ProviderConnectError, connectionAdapter, providerConnectSecretName, providerConnectModelPriced, discoveredProviderCatalog, probeLocalToolCalls, providerEndpoint, providerProfileCacheOffer, readProviderConnectSeed, type ProviderConnectRegistry, providerProfileProtocolOffer, type ProviderProfileProtocolDetail } from '#adapters/index.js';
 import { globalConfigOptions, DeckentError, ErrorRegistry, t, type ConfigLoadOptions, type Locale } from '#platform/index.js';
-import { configuredLayersShareFile, createConfiguredConfigApplication, snapshotConfiguredConfig } from '#composition/core/config/index.js';
+import { configuredLayersShareFile, createConfiguredConfigApplication, ownConfigChangeCommand, snapshotConfiguredConfig } from '#composition/core/config/index.js';
 import { inspectModelBinding } from '#composition/core/provider-catalog/index.js';
 import { loadConfiguredScopeContext, withScopeAudit } from '#composition/core/scoped-request/index.js';
 import { queryFailure } from '#composition/core/query-errors/index.js';
@@ -38,8 +38,21 @@ export async function connectConfiguredModel(projectRoot: string, input: unknown
     const scope = (access: 'read' | 'write') => loadConfiguredScopeContext(projectRoot, scopeId, options, access);
     const principal = async () => (await authority!.current()).principal;
     let withdrawing = false;
+    // L098: a consent holds the time it was given, and an approval binds the exact value. The profile write of a new consent carries its time in the
+    // command id, so the same command after an approval (or before the answer) asks for the same change instead of opening another request.
+    let consentTime: Promise<number> | undefined;
+    const consentAt = () => consentTime ??= (async () => {
+      const prefix = `${command!.commandId}.profile.`, stored = await ownConfigChangeCommand(await scope('read'), scopeId, 'provider_invocation_profiles', prefix);
+      const at = Number(/^(?:global|project)\.at-(\d{1,16})$/u.exec(stored?.slice(prefix.length) ?? '')?.[1]);
+      return Number.isSafeInteger(at) ? at : Date.now();
+    })();
+    const consentWriteId = async (commandId: string, value: unknown) => {
+      const at = await consentTime;
+      return at !== undefined && configuredInvocationProfiles({ provider_invocation_profiles: value } as never).some(row => (row.adapter.definition['delegatedUse'] as { atMs?: unknown } | null | undefined)?.atMs === at)
+        ? `${commandId}.at-${at}` : commandId;
+    };
     const cli = command && kind?.connect?.chatPath === null && kind.connect.adapter !== SIWC_INFERENCE.adapter.id
-      && (!kind.connect.catalogOnly || kind.connect.headless) ? headlessConnectPorts(command, options, access => access === 'read' ? authority!.current() : scope(access)) : null;
+      && (!kind.connect.catalogOnly || kind.connect.headless) ? headlessConnectPorts(command, options, access => access === 'read' ? authority!.current() : scope(access), consentAt) : null;
     // As at the base, only a person-only CLI connection reads the activation without its model use (a legacy profile is repaired there);
     // every other kind keeps the model-use check of the existing profile (R6). The person-only observer uses the snapshot's scope context.
     const facts = kind?.connect?.personOnly && kind.connect.chatPath === null ? { modelUse: false } as const : {};
@@ -50,7 +63,7 @@ export async function connectConfiguredModel(projectRoot: string, input: unknown
     const listed = (channelId: string) => listings.get(channelId) ?? listings.set(channelId, inspectConfiguredModelCatalog(projectRoot,
       { schemaVersion: 1, scopeId, channelId }, options, facts).then(result => result.channels[0]).finally(() => listings.delete(channelId))).get(channelId)!;
     const activationContext = { context: async () => authority!.initial() } as Parameters<typeof inspectConfiguredModelActivation>[4];
-    if (command && kind?.connect?.adapter === SIWC_INFERENCE.adapter.id) siwc = configuredSiwcConnect(projectRoot, command, options, host.siwcPresentation);
+    if (command && kind?.connect?.adapter === SIWC_INFERENCE.adapter.id) siwc = configuredSiwcConnect(projectRoot, command, options, host.siwcPresentation, consentAt);
     const siwcModels = async () => (await siwc!.models()).map(row => row.slug);
     let pulled: readonly string[] | null = null;
     const checkLayers = async () => sameLayers(await snapshotConfiguredConfig(projectRoot, options));
@@ -136,7 +149,7 @@ export async function connectConfiguredModel(projectRoot: string, input: unknown
         return snapshot;
       },
       async write({ capabilityProfile: profile, ...change }) {
-        const input = { ...change, expect: change.layer === 'global' ? globalDigest : observed!.digest, principal: authority!.initial().principal, scopeId: scopeId };
+        const input = { ...change, ...(change.keyPath === 'provider_invocation_profiles' ? { commandId: await consentWriteId(change.commandId, change.value) } : {}), expect: change.layer === 'global' ? globalDigest : observed!.digest, principal: authority!.initial().principal, scopeId: scopeId };
         const base = command!.endpoint ?? kind!.endpoint.default;
         const target = profile ? connectionAdapter(kind!, { endpoint: `${base}${kind!.connect!.chatPath}`, credentialRef: providerConnectSecretName(kind!, base),
           nativeId: 'nativeId' in command!.model ? command!.model.nativeId : profile.reference.modelId, maxOutputTokens: registry.profileDefaults.maxOutputTokens,

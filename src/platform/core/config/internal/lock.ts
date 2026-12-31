@@ -1,5 +1,5 @@
 import { open, mkdir, unlink, lstat, rename, rmdir, readdir } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { hostname } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -142,44 +142,66 @@ export async function assertLockOwner(path: string, nonce: string, pid: number) 
 export async function lockAt<T>(path: string, display: string, fn: (nonce: string) => Promise<T>, timeoutMs: number, options: ConfigLockOptions, keepAlive = true): Promise<T> {
   const clock = new SystemTrustedClock(), started = clock.sample();
   const lock = `${path}.write-lock`, deadline = started.monotonicMs + timeoutMs;
-  while (true) {
-    options.signal?.throwIfAborted();
-    try { await mkdir(lock, { mode: 0o700 }); break; }
-    catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw ErrorRegistry.createError('CONFIG_READ_IO_HOLD', { cause: error });
-      try {
-        const owner = await observe(lock, clock, started);
-        if (owner?.stale && await reclaim(lock, owner, options, clock, started, display)) continue;
-        if (clock.sample().monotonicMs >= deadline) throw ErrorRegistry.createError('CONFIG_WRITE_LOCKED', { params: {
-          path: display + '.write-lock', pid: owner?.owner.pid ?? 'unknown', ageSeconds: Math.floor(owner?.ageSeconds ?? 0),
-        } });
-      } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
-      if (clock.sample().monotonicMs >= deadline) throw ErrorRegistry.createError('CONFIG_WRITE_LOCKED', { params: { path: display + '.write-lock', pid: 'unknown', ageSeconds: 0 } });
-      // A one-shot config command may have no other live handles while it waits.
-      await sleep(Math.min(25, deadline - clock.sample().monotonicMs), undefined, { signal: options.signal, ref: keepAlive });
-    }
-  }
-  const nonce = randomUUID(), identity = await lstat(lock), ownerPath = join(lock, 'owner.json');
-  let published = false, released = false;
-  let result: T;
-  try {
-    const handle = await open(ownerPath, 'wx', 0o600);
-    published = true;
+  const nonce = randomUUID(), own = join(dirname(path), `.${basename(path)}.${nonce}.write-lock`), ownerOf = (directory: string) => join(directory, 'owner.json');
+  const locked = (owner: Awaited<ReturnType<typeof observe>>) => ErrorRegistry.createError('CONFIG_WRITE_LOCKED', { params: {
+    path: display + '.write-lock', pid: owner?.owner.pid ?? 'unknown', ageSeconds: Math.floor(owner?.ageSeconds ?? 0) } });
+  const hold = (cause: unknown): never => { throw ErrorRegistry.createError('CONFIG_READ_IO_HOLD', { cause }); };
+  const discard = async (directory: string) => {
+    await unlink(ownerOf(directory)).catch(error => { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; });
+    await rmdir(directory);
+  };
+  // The lock appears with its owner already written, in one rename: a process killed at any instant leaves either no lock or one that names it.
+  let identity: Awaited<ReturnType<typeof lstat>> | undefined, taken = false;
+  const prepare = async () => {
+    await mkdir(own, { mode: 0o700 }).catch(hold);
+    identity = await lstat(own);
+    const handle = await open(ownerOf(own), 'wx', 0o600);
     try {
       await handle.writeFile(JSON.stringify({ pid: process.pid, nonce, hostname: hostname(), createdAt: new Date(clock.sample().wallMs).toISOString() }));
       await handle.sync();
     } finally { await handle.close(); }
+  };
+  /** Only for a name seen free: a populated lock refuses the rename. */
+  const take = async () => {
+    if (!identity) await prepare();
+    try { await rename(own, lock); return true; }
+    catch (error) {
+      if (['EEXIST', 'ENOTEMPTY', 'ENOTDIR', 'EPERM', 'EACCES'].includes((error as NodeJS.ErrnoException).code ?? '')) return false; // Windows reports an existing directory as EPERM/EACCES.
+      return hold(error);
+    }
+  };
+  let released = false;
+  let result: T;
+  try {
+    while (true) {
+      options.signal?.throwIfAborted();
+      let owner: Awaited<ReturnType<typeof observe>> = null, free = false;
+      try {
+        owner = await observe(lock, clock, started).catch((error: NodeJS.ErrnoException) => ['ENOTDIR', 'EACCES', 'EPERM', 'ELOOP', 'ENAMETOOLONG'].includes(error.code ?? '') ? hold(error) : Promise.reject(error));
+        if (owner?.stale && await reclaim(lock, owner, options, clock, started, display)) continue;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+        free = true;
+      }
+      if (free && (taken = await take())) break;
+      if (clock.sample().monotonicMs >= deadline) throw locked(owner);
+      // A one-shot config command may have no other live handles while it waits.
+      await sleep(Math.min(25, deadline - clock.sample().monotonicMs), undefined, { signal: options.signal, ref: keepAlive });
+    }
     const named = await lstat(lock);
-    if (named.ino !== identity.ino || named.dev !== identity.dev || named.birthtimeMs !== identity.birthtimeMs) throw ErrorRegistry.createError('CONFIG_CONCURRENT_REVISION_HOLD');
+    if (named.ino !== identity!.ino || named.dev !== identity!.dev || named.birthtimeMs !== identity!.birthtimeMs) throw ErrorRegistry.createError('CONFIG_CONCURRENT_REVISION_HOLD');
     options.signal?.throwIfAborted();
     result = await fn(nonce);
   } finally {
-    const named = await lstat(lock).catch(() => undefined);
-    if (named?.ino === identity.ino && named.dev === identity.dev && named.birthtimeMs === identity.birthtimeMs) {
-      if (published) await unlink(ownerPath).catch(error => { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; });
-      await rmdir(lock);
+    const mine = (seen: Awaited<ReturnType<typeof lstat>> | undefined) => seen?.ino === identity!.ino && seen?.dev === identity!.dev && seen?.birthtimeMs === identity!.birthtimeMs;
+    const look = () => lstat(lock).catch(() => undefined);
+    if (taken && mine(await look())) {
+      // Freed as it was taken, in one step. Where the rename is refused (Windows, while a waiter reads the owner) or moves nothing, it is emptied in
+      // place; once it moved, the shared name may already be the next writer's and only the private one is touched.
+      const moved = await rename(lock, own).then(() => true, () => false);
+      await discard(moved && !mine(await look()) ? own : lock);
       released = true;
-    }
+    } else if (!taken && identity) await discard(own).catch(() => undefined);
   }
   if (!released) throw ErrorRegistry.createError('CONFIG_READ_IO_HOLD');
   return result;

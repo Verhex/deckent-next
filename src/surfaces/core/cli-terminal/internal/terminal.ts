@@ -191,8 +191,8 @@ async function runSession(locale: Locale, context: TerminalLaunchContext, turn: 
           try {
             const turn = await streamLineTurn(stream(messages, signal), { out: context.stdout ?? process.stdout, err: context.stderr ?? process.stderr,
               sameScreen: [context.stdout ?? process.stdout, context.stderr ?? process.stderr].every(sink => (sink as { isTTY?: boolean }).isTTY === true), cancel: () => stop.abort(), ...(known ? { knownSecrets: known } : {}), project,
-              toolLine: call => t('terminal.line.tool', { name: call.name, target: call.target ?? '-', status: call.status ?? '-', ms: call.ms ?? 0 }, locale),
-              approvalLine: summary => t('terminal.line.approvalRefused', { summary }, locale) });
+              toolLine: call => t('terminal.line.tool', { name: call.name, target: call.target ?? '-', status: call.status ?? '-', ms: call.ms ?? 0 }, locale) + (call.effect ? ` · ${t('terminal.render.toolEffectUnknown', {}, locale)}` : ''),
+              approvalLine: (summary, ran) => ran ? t('terminal.line.resultRefused', { summary }, locale) : t('terminal.line.approvalRefused', { summary }, locale) });
             turnFailed ||= turn.approvalRefused || turn.finish !== 'stop';
             // Only a finished turn continues the conversation; a cancelled or failed one leaves the question without an answer.
             agentHistory = turn.finish === 'stop' || turn.finish === 'length'
@@ -234,7 +234,7 @@ export async function terminalCommand(argv: readonly string[], context: Terminal
   if (parsed.help) { emit(t('cli.help.terminal', {}, locale), sinks); return; }
   const tty = ttyState(context);
   const options: ConfigLoadOptions = { env };
-  const config = await loadConfig(root, options) as Record<string, unknown> & { cli: { invocationInputMaxBytes: number }; language?: string; inspection: { workers: { heartbeatMs: number } };
+  const config = await loadConfig(root, options) as Record<string, unknown> & { cli: { invocationInputMaxBytes: number }; language?: string; inspection: { workers: { heartbeatMs: number; maxEntries: number } };
     approvals: { pageSize: number; sessionTtlMs: number } } & Pick<ResolvedConfig, 'targetQueue' | 'execution'>;
   locale = resolveLocale(parsed.language, env, config.language);
   context.onLocale?.(locale);
@@ -460,7 +460,7 @@ export async function terminalCommand(argv: readonly string[], context: Terminal
     fullAccess = true; accessNotices.push({ level: 'warning', text: t('terminal.fullAccess.banner', {}, locale) });
   }
   const ledger = createWorklineLedgerPorts({ root, scopeId, options, locale, workerHeartbeatMs: config.inspection.workers.heartbeatMs, renderRunCancellation: ports.renderRunCancellation,
-    approvalPageSize: config.approvals.pageSize,
+    approvalPageSize: config.approvals.pageSize, runListLimit: config.inspection.workers.maxEntries,
     ...(context.inspectWorkers ? { inspectWorkers: context.inspectWorkers } : {}),
     ...(context.inspectRun ? { inspectRun: context.inspectRun } : {}), ...(context.readDeliveryRuns ? { readDeliveryRuns: context.readDeliveryRuns } : {}),
     ...(context.inspectRunControl ? { inspectRunControl: context.inspectRunControl } : {}),

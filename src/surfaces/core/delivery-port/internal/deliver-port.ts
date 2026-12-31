@@ -22,6 +22,8 @@ export interface DeliveryPortHost extends TargetPermissionHost, Pick<CliBaseCont
   interactiveDelivery?: (answer: DeliveryAnswer) => Readonly<{ assertAvailable(): Promise<void>;
     reconcileDelivery?(root: string, request: DeliveryRecoveryRequest, options: ConfigLoadOptions): ReturnType<NonNullable<TerminalDeliveryPort['reconcile']>>;
     readDelivery?(root: string, identity: AttemptIdentity, options: ConfigLoadOptions, binding: string, command?: LocalCommand): Promise<CommandStatus | undefined>;
+    /** The newest Runs that started on the delivered commit, at most `limit`: the only ones an adoption can take as its verification. */
+    verificationRunIds?(root: string, identity: AttemptIdentity, deliveryCommandId: string, limit: number, options: ConfigLoadOptions, binding?: string): Promise<readonly string[]>;
     deliver(root: string, command: IntegrationDeliveryCommand, options: ConfigLoadOptions, binding?: string): ReturnType<WorkspaceDeliveryApplication['deliver']>;
     adopt(root: string, command: IntegrationAdoptionCommand, options: ConfigLoadOptions, binding?: string): ReturnType<WorkspaceAdoptionApplication['adopt']> }>;
   /** The service's record before a delivery question (owner 373); without it there is no delivery surface. */
@@ -284,30 +286,28 @@ export function terminalDeliveryPort(root: string, context: DeliveryPortHost, op
         verifiedBy: adopted.status === 'adopted' && adopted.verification.status === 'verified' ? adopted.verification.runId : null });
     },
     async verificationRuns(preview, deliveryCommandId) {
-      // Read-only: the scope's Runs seen in the inventory (in the inventory's page order, by attempt id, not by age), bounded by `scanRuns`; a Run
-      // qualifies when it has one task of the configured kind and that task is accepted. Commit, profile and criteria are the adoption's checks.
+      // Read-only: the Runs that started on the delivered commit, newest first and at most `scanRuns`; a Run qualifies when it has one task of the
+      // configured kind and that task is accepted. Profile and criteria are the adoption's checks.
       const config = await loadConfig(root, { ...options, force: true }), plan = deliveryVerificationPlan(config);
       const kind = config.execution?.adoption.verification?.kind ?? plan?.entry.kind;
       if (plan?.needsApproval) return { kind: plan.entry.kind, templateInput: 'missing', runs: [] };
       // Without a configured kind or a Run reader there is nothing to choose from: say why, never "none exists".
       if (kind === undefined) throw ErrorRegistry.createError('ADOPTION_VERIFICATION_NOT_CONFIGURED');
-      if (!inspectRun) throw ErrorRegistry.createError('INVENTORY_UNAVAILABLE');
-      const runIds = new Set<string>(), matching: VerificationCandidate[] = [], found: VerificationCandidate[] = [];
-      let after: string | null = null;
-      do {
-        const { page } = await inspectInventory(root, { schemaVersion: 1, scopeId: preview.identity.scopeId, after }, options);
-        for (const { identity } of page.entries) if (identity.runId !== preview.identity.runId && runIds.size < PORT.scanRuns) runIds.add(identity.runId);
-        after = runIds.size < PORT.scanRuns ? page.nextAfter : null;
-      } while (after !== null);
+      const started = interactiveDelivery(async () => 'closed').verificationRunIds;
+      if (!inspectRun || !started) throw ErrorRegistry.createError('INVENTORY_UNAVAILABLE');
+      const runIds = await started(root, preview.identity, deliveryCommandId, PORT.scanRuns, options, preview.binding), matching: VerificationCandidate[] = [], found: VerificationCandidate[] = [];
       for (const runId of runIds) {
-        const run = (await inspectRun(root, { schemaVersion: 1, scopeId: preview.identity.scopeId, runId }, options)).run;
+        if (runId === preview.identity.runId) continue;
+        // Each Run is read under its own grants; one this person may not read is left out, like in the inventory.
+        const run = (await inspectRun(root, { schemaVersion: 1, scopeId: preview.identity.scopeId, runId }, options).catch((error: unknown) => {
+          if (isCodedError(error, 'POLICY_DENIED') || isCodedError(error, 'POLICY_APPROVAL_UNSUPPORTED')) return { run: null }; throw error; })).run;
         const task = run?.tasks.length === 1 ? run.tasks[0] : undefined;
         if (!task || task.kind !== kind || task.phase !== 'accepted') continue;
         const link = task.resultBrief?.verificationFor;
         if (link && link !== deliveryCommandId) continue;
         (link ? matching : found).push(Object.freeze({ runId, taskId: task.id }));
       }
-      return Object.freeze({ kind, runs: Object.freeze([...matching, ...found]), ...(matching.length ? { preferred: matching[0]!.runId } : {}), ...(plan?.entry.verificationInput ? { templateInput: 'approved' as const } : {}), ...(runIds.size >= PORT.scanRuns ? { capped: PORT.scanRuns } : {}) });
+      return Object.freeze({ kind, runs: Object.freeze([...matching, ...found]), ...(matching.length ? { preferred: matching[0]!.runId } : {}), ...(plan?.entry.verificationInput ? { templateInput: 'approved' as const } : {}), ...(runIds.length >= PORT.scanRuns ? { capped: PORT.scanRuns } : {}) });
     },
   };
 }

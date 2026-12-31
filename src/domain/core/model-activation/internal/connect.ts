@@ -79,6 +79,7 @@ export type ModelConnectResult = Readonly<{
 
 /** Personal subscription lifecycle, composed by the connection adapter; never an authentication credential. */
 export type SubscriptionConnectionRequest = Readonly<{ scopeId: string; operation: 'prepare' | 'connect' | 'login' | 'logout' | 'usage';
+  /** Continues a connect that waited for approval: the approval names this command. */ commandId?: string;
   newAccount?: boolean; connectionId?: string; delegate?: readonly ('ai' | 'system')[]; apiContinuation?: z.infer<typeof modelReferenceSchema> | null }>;
 export type SubscriptionConnectionResult = Readonly<{ connectionId?: string; state?: string; planUse?: boolean; remoteRevocation?: string;
   usageUrl?: string;

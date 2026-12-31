@@ -7,7 +7,7 @@ import { fillTemplate, openTaskQuestion, runControlActions, runNeedsClose, type 
 import { projectHumanPickerText, span, type Span, useHumanTextSecrets } from '#surfaces/core/terminal-render-ink/index.js';
 import { Window, type WindowLine } from '#surfaces/core/terminal-window/index.js';
 import { runExitLines, isDamagedRun, runReadError, type ObservedRun, restartWaitText, runProgressionLines } from '#surfaces/core/recovery-text/index.js';
-import { runHoldText, runStateText, runTitle, runDetailLines, queueRowSummaries, readingRow } from './job-windows.js';
+import { runHoldText, runStateText, runTitle, runDetailLines, queueRowSummaries, readingRow, olderRunsNote } from './job-windows.js';
 import { pickRunRow, useFeedReady, useRowFeed, type RowFeed } from './run-rows.js';
 import RUN_CONTROL from './run-control.json' with { type: 'json' };
 import type { LocalExecution, WorklinePanel } from './workline-panel.js';
@@ -246,7 +246,7 @@ export async function runRunsControl(panel: WorklinePanel, execution: LocalExecu
       return !row ? { runId, actions: [], spans: readingRow(runId, reading) } : !again.has(runId) ? row : stale(row);
     }, stale, row: rowOf, differs: (run, row) => !isDeepStrictEqual(paint(run, row.patchless), row), read: (runId, run, row) => {
       shown = true; drawn.set(runId, row); if (run?.state.kind === 'terminal' && !unfinished.has(runId)) final.add(runId); else final.delete(runId);
-    } }, feed => ({ kind: 'runs-window', title, feed, status, empty: work.live!.empty, selected, detailHint: t('run.progression.openDetail', {}, jobs.locale), locale: jobs.locale }), choices);
+    } }, feed => ({ kind: 'runs-window', title, feed, status, empty: work.live!.empty, selected, detailHint: [t('run.progression.openDetail', {}, jobs.locale), olderRunsNote(ledger, ids.length, jobs.locale)].filter(Boolean).join(' · '), locale: jobs.locale }), choices);
     if (choice === null || choice === 'close' || execution.signal.aborted) break;
     if (choice === 'refresh') continue;
     const [action, index] = choice.split(':') as [RunRowAction | 'inspect', string];

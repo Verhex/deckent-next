@@ -259,3 +259,24 @@ it('reports an unfinished requested trust step while retaining the registration 
     expect.soft(out.join('').trimEnd()).toBe(expected);
   }
 });
+
+it('an import that skips a server named on the command line fails and says why in the person\'s language', async () => {
+  for (const [locale, word, names, imported, exit] of [['en', 'typo: No such server in the configuration that was read.', ['typo'], [], 1], ['tr', 'typo: Okunan yapılandırmada böyle bir sunucu yok.', ['docs', 'typo'], ['docs'], 1],
+    ['en', 'typo', [], [], 0], ['en', 'typo', ['typo'], ['typo'], 0]] as const) {
+    const out: string[] = [];
+    expect(await main(['mcp', 'import', ...names, '--lang', locale], { root: '/p', env: { HOME: '/nonexistent', NO_COLOR: '1' }, stdout: { write: (text: string) => { out.push(text); return true; } }, stderr: { write: () => true },
+      runMcpCommand: async () => ({ imported: imported.map(name => ({ name, scope: 'local' })), skipped: [{ name: 'typo', reason: 'not-declared' }] }) } as never) ?? 0).toBe(exit);
+    expect(out.join('')).toContain(word);
+  }
+});
+
+it('L186: on a terminal, import lets a person take one server of the picked client, all of them, or none', async () => {
+  for (const [answer, sent, exit] of [['server:docs', { names: ['docs'] }, 0], ['all', {}, 0], ['cancel', null, 1]] as const) {
+    const seen: { preview?: boolean }[] = []; cardAnswers.push(() => 'claude-desktop', () => answer);
+    const code = await main(['mcp', 'import', '--lang', 'en'], { root: '/p', env: { HOME: '/nonexistent', NO_COLOR: '1' }, stdout: { write: () => true }, stderr: { write: () => true },
+      runMcpCommand: async (_root: string, request: { preview?: boolean }) => { seen.push(request);
+        return request.preview ? { found: [{ name: 'docs', scope: 'local' }, { name: 'files', scope: 'local' }], imported: [], skipped: [] } : { imported: [], skipped: [] }; } } as never);
+    expect(code ?? 0).toBe(exit);
+    expect(seen).toEqual([{ verb: 'import', from: 'claude-desktop', preview: true }, ...(sent ? [{ verb: 'import', from: 'claude-desktop', ...sent }] : [])]);
+  }
+});

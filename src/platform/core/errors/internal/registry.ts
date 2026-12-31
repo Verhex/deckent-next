@@ -149,11 +149,11 @@ function workerInstructionsUnavailable(p: Params, l: Locale): string {
   }
 }
 /** BETA-RAKIP-3: the next safe step after an uncertain or blocked operation. A surface that knows the command (`deckent operation`) passes
- * scope, command, kind and id and gets the exact inspect command; any other producer keeps the generic sentence. */
+ * scope, command, kind and id and gets the exact inspect command (a busy record's own when the refusal names it); any other producer keeps the generic sentence. */
 function effectNextStep(kind: 'unknown' | 'busy', p: Params, l: Locale): string {
   const named = typeof p['scope'] === 'string' && typeof p['command'] === 'string' && typeof p['kind'] === 'string' && typeof p['id'] === 'string';
   if (kind === 'unknown') return named ? t('remedy.EFFECT_OUTCOME_UNKNOWN.command', p, l) : t('remedy.EFFECT_OUTCOME_UNKNOWN', p, l);
-  return named ? t('remedy.EFFECT_TARGET_BUSY.command', p, l) : t('remedy.EFFECT_TARGET_BUSY', p, l);
+  return !named ? t('remedy.EFFECT_TARGET_BUSY', p, l) : typeof p['earlier'] === 'string' ? t('remedy.EFFECT_TARGET_BUSY.earlier', p, l) : t('remedy.EFFECT_TARGET_BUSY.command', p, l);
 }
 /** TASK_GRAPH_LIMIT (PARALLEL-S3) names the exceeded admission bound; an unknown detail keeps the generic sentence. */
 function taskGraphLimit(p: Params, l: Locale): string {
@@ -224,11 +224,11 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
   OAUTH_CONNECTION_TIMEOUT: 'error', OAUTH_CONNECTION_IDENTITY_INVALID: 'error', OAUTH_CONNECTION_STORE_REQUIRED: 'error', OAUTH_CONNECTION_CHANGED: 'error',
   OAUTH_CONNECTION_REFRESH_TOO_EARLY: 'error', OAUTH_CONNECTION_REAUTHORIZE: 'error', BACKUP_STATE_CHANGED: 'config', BACKUP_TARGET_IDENTITY_MISMATCH: 'config', BACKUP_RESTORE_INCOMPLETE: 'config',
   BACKUP_RESTORE_HOLD: 'config', BACKUP_COVERAGE_INCOMPLETE: 'config', BACKUP_INPUT_INVALID: 'usage', BACKUP_POLICY_DENIED: 'config', BACKUP_PASSPHRASE_INVALID: 'config',
-  BACKUP_PATH_UNSAFE: 'config', BACKUP_POLICY_UNREADABLE: 'config', BACKUP_TARGET_CONFIG_CONFLICT: 'config', BACKUP_DIRECTORY_UNSAFE: 'config', BACKUP_LIMIT: 'config',
+  BACKUP_TARGET_ONE_CONFIG: 'config', BACKUP_TARGET_CONFIG_PRESENT: 'config', BACKUP_POLICY_UNREADABLE: 'config', BACKUP_TARGET_CONFIG_CONFLICT: 'config', BACKUP_DIRECTORY_UNSAFE: 'config', BACKUP_LIMIT: 'config',
   BACKUP_KEY_INVALID: 'config', BACKUP_SET_INVALID: 'config', BACKUP_MANIFEST_INVALID: 'config', BACKUP_FINGERPRINT_INVALID: 'config', BACKUP_LEDGER_INVALID: 'config',
   RESTORED_LEDGER_INCOMPLETE: 'config', BACKUP_STATE_MISSING: 'config', BACKUP_SET_EXISTS: 'config', BACKUP_TIMEOUT: 'config', BACKUP_TARGET_NOT_EMPTY: 'config', BACKUP_SERVICE_RUNNING: 'config',
   BACKUP_CUSTODY_UNAVAILABLE: 'config', BACKUP_IO: 'config', BACKUP_AUDIT_UNAVAILABLE: 'config', BACKUP_SCHEDULE_IDENTITY_REQUIRED: 'config',
-}), {
+}), { BACKUP_PATH_UNSAFE: { category: 'config', render: (p, l) => ({ message: p['reason'] === 'parent-step' ? t('error.BACKUP_PATH_UNSAFE.parentStep', p, l) : t('error.BACKUP_PATH_UNSAFE', p, l) }) },
   // The exact next commands (params scope; target: the selected store cannot take the passphrase before the upgrade, so the move comes first).
   BACKUP_SCHEDULE_SECRET_REQUIRED: { category: 'config', render: (p, l) => ({ message: p['target'] ? t('error.BACKUP_SCHEDULE_SECRET_REQUIRED.switch', { scope: p['scope'] || t('store.trust.scope', {}, l), target: p['target'] }, l)
     : t('error.BACKUP_SCHEDULE_SECRET_REQUIRED', { scope: p['scope'] || t('store.trust.scope', {}, l) }, l) }) },

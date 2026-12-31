@@ -54,4 +54,4 @@ export function terminalSafeText(text: string): string {
 export function terminalLineEnd(text: string): number {
   return text.replace(OSC, match => ' '.repeat(match.length)).lastIndexOf('\n') + 1;
 }
-export { shellCommand, shellWord } from '#platform/core/i18n/index.js';
+export { flagWords, shellCommand, shellWord } from '#platform/core/i18n/index.js';

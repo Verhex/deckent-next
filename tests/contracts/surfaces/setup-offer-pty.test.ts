@@ -228,6 +228,24 @@ describe.skipIf(process.platform !== 'linux')('I-S5 bare `deckent` in a folder w
     expect(await f.empty()).toEqual({ root: [], home: [] });
   }, 120_000);
 
+  it.each([
+    { label: 'full-access', argv: ['--full-access'] }, { label: 'terminal', argv: ['terminal'] }, { label: 'terminal-full-access', argv: ['terminal', '--full-access', '--lang', 'en'] },
+  ])('`deckent $label` offers the same setup; No or an unfinished setup opens no terminal and no full access, and writes nothing in the folder', async ({ label, argv }) => {
+    await access(cli);
+    const f = await fixture(true);
+    const no = await f.pty(`${label}-no`, [[CARD, 'n']], {}, argv);
+    expect(no.timeout, no.output.slice(-2000)).toBeUndefined();
+    expect(no.output).toContain(MISSING); expect(no.status, no.output.slice(-2000)).toBe(1);
+    expect(await readdir(f.home)).toEqual([]);
+    const closed = await f.pty(`${label}-yes-close`, [[CARD, 'y'], ['Continue in English?', '\u001b']], {}, argv);
+    expect(closed.timeout, closed.output.slice(-2000)).toBeUndefined();
+    expect(closed.output).toContain('Nothing was applied.'); expect(closed.status, closed.output.slice(-2000)).toBe(1);
+    for (const run of [no, closed]) expect(run.output).not.toMatch(/TERMINAL_SCOPE_REQUIRED|deckent workline|full access/iu);
+    expect(await readdir(f.root)).toEqual(['.git']);
+    const agent = await f.pty(`${label}-agent`, [], { CLAUDECODE: '1' }, argv);
+    expect(agent.output).not.toContain(CARD); expect(agent.output).toContain(SCOPE_REQUIRED); expect(agent.status, agent.output).toBe(2);
+  }, 180_000);
+
   it('Yes opens guided setup (also for `deckent --lang en`, which the setup keeps). Leaving it unfinished, also with Not now on the one Apply card, keeps the setup explanation and exits 1', async () => {
     await access(cli);
     const f = await fixture(true);
@@ -253,6 +271,20 @@ describe.skipIf(process.platform !== 'linux')('I-S5 bare `deckent` in a folder w
     expect(unfinished.output).not.toMatch(/deckent workline|Step 1\/|TERMINAL_SCOPE_REQUIRED/u);
     expect(unfinished.status, unfinished.output.slice(-2000)).toBe(1);
     expect(run.status, run.output.slice(-2000)).toBe(1);
+  }, 180_000);
+
+  it('`deckent --full-access`, Yes and a completed setup: full access still asks its own card; No there opens no terminal and grants nothing', async () => {
+    await access(cli);
+    const f = await fixture(true);
+    const run = await f.pty('full-access-setup', [[CARD, 'y'], ['Continue in English?', '1\r'], ['> 3. Folder', '1\r'], ['> 5. Who uses', '1\r'],
+      ['> 6. Permissions', '1\r'], ['Apply these choices', '1\r'], ['Let AI carry out work?', 'n'], ['Nothing more to answer here', '\u001b'], ['Open full access', 'n']], {}, ['--full-access']);
+    // The launch started its service before the card; No ends before the line that names its pid.
+    for (const name of await readdir('/proc')) if (/^\d+$/u.test(name) && (await procRead(Number(name), 'cmdline')).includes('runtime\0serve') && (await procRead(Number(name), 'environ')).includes(f.home)) services.push({ pid: Number(name), root: f.home });
+    expect(services).toHaveLength(1);
+    expect(run.timeout, run.output.slice(-3000)).toBeUndefined();
+    expect(run.output.indexOf('Open full access')).toBeGreaterThan(run.output.indexOf('Installation complete.'));
+    expect(run.output).not.toContain('deckent workline');
+    expect(await readFile(join(f.root, '.deckent/policy.json'), 'utf8')).not.toContain('full-access');
   }, 180_000);
 
   it('Yes, then completed setup: the terminal opens once on the selected root and /exit leaves with 0; in another folder the offered session exits 1 with its explanation when declined or unfinished and opens the attached root once on yes', async () => {
@@ -359,6 +391,8 @@ describe.skipIf(process.platform !== 'linux')('I-S5 bare `deckent` in a folder w
     expect(piped.stdout).toContain('Exit codes:');
     expect(piped.code).toBe(0);
     // The terminal itself from a pipe keeps its typed answer (no card): `deckent terminal session` with no scope.
+    const plain = await f.deckent(['terminal'], { TERM: 'xterm-256color' });
+    expect(plain.stderr).toContain('[TERMINAL_SCOPE_REQUIRED]'); expect(plain.code).toBe(2);
     const session = await f.deckent(['terminal', 'session'], { TERM: 'xterm-256color' });
     expect(session.stdout + session.stderr).not.toContain(CARD);
     expect(session.stderr).toContain('[TERMINAL_SCOPE_REQUIRED]');

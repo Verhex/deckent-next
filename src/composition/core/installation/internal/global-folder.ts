@@ -94,10 +94,14 @@ async function approve(projectRoot: string, expect: string, hold: Hold, options:
   await admitInstallationWrite(new FileInstallationIdentityStore(config.productLayout, config.configFile.writeLockTimeoutMs, undefined, config.installation), store);
   // A committed setup published both identities before its commit: one that is gone is restored, never made again by an approval. A setup cut
   // before that has a pending record and is completed by the setup command itself.
-  const { installation, project } = await heldIdentities(projectRoot, options);
-  if (installation.status !== 'available') throw ErrorRegistry.createError('INSTALLATION_IDENTITY_UNAVAILABLE',
-    installation.reason === 'not-created' ? { params: { state: 'missing', root: config.projectRoot, data: config.productLayout.root } } : {});
-  if (project.status !== 'available') throw ErrorRegistry.createError('PROJECT_IDENTITY_UNAVAILABLE', { params: { binding: 'install', reason: 'unproven' } });
+  const assertIdentities = async (shown?: Readonly<{ installationId: string | null; projectId: string | null }>) => {
+    const { installation, project } = await heldIdentities(projectRoot, options);
+    if (installation.status !== 'available') throw ErrorRegistry.createError('INSTALLATION_IDENTITY_UNAVAILABLE',
+      installation.reason === 'not-created' ? { params: { state: 'missing', root: config.projectRoot, data: config.productLayout.root } } : {});
+    if (project.status !== 'available') throw ErrorRegistry.createError('PROJECT_IDENTITY_UNAVAILABLE', { params: { binding: 'install', reason: 'unproven' } });
+    if (shown && (installation.value.installationId !== shown.installationId || project.value.projectId !== shown.projectId)) throw ErrorRegistry.createError('PROJECT_ATTACHMENT_CHANGED');
+  };
+  await assertIdentities();
   await readRegistration(hold.registry); // an unreadable shared record refuses before the first write
   const scopeId = hold.scopeId;
   // An answer for another card writes nothing, not even the lock's own folder.
@@ -124,7 +128,8 @@ async function approve(projectRoot: string, expect: string, hold: Hold, options:
   // checked against the directory the card showed: another one at the same path gets neither, and the hold shows a new card.
   const shown = () => hold.registry.assertRegistrationTarget(preview.target);
   await shown();
-  const selection = writes.secretStore ? await defaultSecretStore(projectRoot, scopeId, bound) : undefined, secretStore = selection?.status ?? 'kept';
+  const selection = writes.secretStore ? await defaultSecretStore(projectRoot, scopeId, bound, undefined, 'existing') : undefined, secretStore = selection?.status ?? 'kept';
+  await assertIdentities(preview.identity); // lost or another one since the answer: the approval stays open and is given again once the identity is restored
   let registration: 'registered' | 'kept' | 'other' | 'unverified' | 'preserved' = here ? 'kept' : preview.globalFolder.keptRecord ? 'preserved' : hold.registration ? 'other' : preview.globalFolder.originVerified ? 'kept' : 'unverified';
   if (writes.registration) {
     const application = await configuredProjectAttachment(projectRoot, options), source = await application.registrationPreview(projectRoot, scopeId);
@@ -137,10 +142,10 @@ async function approve(projectRoot: string, expect: string, hold: Hold, options:
   }
   if (writes.language) {
     const snapshot = await snapshotConfiguredConfig(projectRoot, bound, 'global');
-    await createConfiguredConfigApplication(projectRoot, bound).set({ keyPath: 'language', value: writes.language, layer: 'global', expect: snapshot.digest,
+    await createConfiguredConfigApplication(projectRoot, bound, undefined, undefined, undefined, 'existing').set({ keyPath: 'language', value: writes.language, layer: 'global', expect: snapshot.digest,
       principal: await resolveConfiguredConfigPrincipal(projectRoot, scopeId, bound), scopeId, commandId: randomUUID() });
   }
-  await shown();
+  await shown(); await assertIdentities(preview.identity);
   // The record ends as an uninterrupted setup in this folder would: each held step gets its outcome. A store that could not be selected is an
   // outcome too (owner 355): it is recorded with its reason and never retried; keys stay in the environment until a person opens the store.
   await amendPolicyTemplateRecovery(projectRoot, hold.record, recovery => {

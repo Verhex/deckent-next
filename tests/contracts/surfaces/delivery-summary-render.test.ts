@@ -208,9 +208,9 @@ describe('delivery card summaries in the window and its port (alpha.53 A3)', () 
     const listed = verifying({ runs: [], selected: 0, status: '', kind: 'listed-kind', capped: 200 });
     expect(listed).toContain('Verification for refs/heads/main: choose an accepted Run of kind listed-kind'); expect(listed.join('\n')).not.toContain('drawn-kind');
     // A capped search says only that it reached its limit (the inventory order is not by age): no "newest" claim, more may exist.
-    expect(listed).toContain('No accepted Run of kind listed-kind was found before the search stopped at its limit of 200 Runs of this scope; one may still exist in the scope.');
+    expect(listed).toContain('No accepted Run of kind listed-kind was found before the search stopped at its limit of 200 Runs started on the delivered commit; one may still exist on it.');
     const cappedSome = verifying({ runs: [{ runId: 'v1', taskId: 't' }], selected: 0, status: '', kind: 'listed-kind', capped: 200 }).join('\n');
-    expect(cappedSome).toContain('The search stopped at its limit of 200 Runs of this scope; more accepted Runs of kind listed-kind may exist in the scope and are not listed here.');
+    expect(cappedSome).toContain('The search stopped at its limit of 200 Runs started on the delivered commit; more accepted Runs of kind listed-kind may exist on it and are not listed here.');
     for (const locale of ['en', 'tr'] as const) expect(JSON.stringify(deliveryWindowLabels(locale))).not.toMatch(/newest|en yeni/u);
     expect(verifying({ runs: [], selected: 0, status: 'RUNS-READ-FAILED', kind: 'listed-kind', unread: true }).join('\n')).not.toMatch(/No accepted Run/u);
     expect(texts({ ...base, stage: { kind: 'ready' }, preview })).toEqual(texts({ ...base, stage: { kind: 'ready' }, preview: { ...preview } }));

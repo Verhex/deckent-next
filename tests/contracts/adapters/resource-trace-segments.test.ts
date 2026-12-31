@@ -29,7 +29,8 @@ function trackWrites() {
       const write = file.writeFile.bind(file), sync = file.sync.bind(file);
       vi.spyOn(file, 'writeFile').mockImplementation(async (...values: Parameters<typeof file.writeFile>) => {
         const bytes = Buffer.byteLength(values[0] as string);
-        if (trace) writes.push({ path, bytes }); else lockWrites.push(bytes);
+        if (!trace) { lockWrites.push(bytes); return write(...values); } // a waiting writer prepares its own lock meanwhile
+        writes.push({ path, bytes });
         peak = Math.max(peak, ++active);
         try { await write(...values); } finally { active--; }
       });

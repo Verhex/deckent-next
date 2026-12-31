@@ -5,7 +5,7 @@ import { nativeCliHeadlessDefinitionSchema, nativeCliWorkerBindingSchema } from 
 import { NATIVE_CLI_HEADLESS_ADAPTER_ID } from '#domain/index.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { connectConfiguredModel } from '#composition/core/model-connect/index.js';
-import { isCodedError, ErrorRegistry, globalConfigOptions, loadConfig, type Locale, type ConfigLoadOptions } from '#platform/index.js';
+import { flagWords, isCodedError, ErrorRegistry, globalConfigOptions, loadConfig, type Locale, type ConfigLoadOptions } from '#platform/index.js';
 import { configPersonWitness, createConfiguredConfigApplication, resolveConfiguredConfigPrincipal, snapshotConfiguredConfig } from '#composition/core/config/index.js';
 import { modelUseReadPorts } from '#composition/core/model-use/index.js';
 type Dependencies = { readonly beforeWrite?: () => void | Promise<void>; readonly detect?: NativeTemplatePorts['detect']; readonly witness?: { attest(): Promise<boolean> };
@@ -81,7 +81,7 @@ async function activateBoundWorker<T extends CodingTemplateResult>(root: string,
       const connected = await connectConfiguredModel(root, { schemaVersion: 1, commandId, scopeId, connection: providerId,
         endpoint: null, model: { reference: profile.reference }, cli: { executable: binding.definition.executable, configDir: binding.definition.configDir } }, options);
       results.push(connected.status === 'approval-pending' ? { reference, status: 'approval-pending', ...(connected.approval ? { approvalId: connected.approval.approvalId } : {}),
-        continuation: ['deckent', 'models', 'connect', '--scope', scopeId, '--connection', providerId, '--reference', reference,
+        continuation: ['deckent', 'models', 'connect', ...flagWords('--scope', scopeId), '--connection', providerId, '--reference', reference,
           '--executable', binding.definition.executable, '--config-dir', binding.definition.configDir, '--command-id', commandId] }
         : connected.worker === 'image-required' ? { reference, status: 'blocked', code: 'image-required' }
         : { reference, status: connected.worker === 'written' ? 'written' : 'present' });
@@ -92,7 +92,7 @@ async function activateBoundWorker<T extends CodingTemplateResult>(root: string,
     if (!source) return { ...result, workerActivation: outcome('PROJECT_ATTACHMENT_UNAVAILABLE') };
     const classes = (leasedOff[0]!.adapter.definition as { delegatedUse?: { classes?: readonly string[] } }).delegatedUse?.classes ?? [];
     results.push({ reference: leasedOff.map(profile => profile.reference.modelId).join(', '), status: 'source', source: source.projectRoot,
-      continuation: ['deckent', 'models', 'connect', '--scope', source.scopeId, '--connection', leasedOff[0]!.reference.providerId,
+      continuation: ['deckent', 'models', 'connect', ...flagWords('--scope', source.scopeId), '--connection', leasedOff[0]!.reference.providerId,
         '--delegate', [...new Set(['ai', ...classes])].join(',')] });
   }
   return { ...result, workerActivation: outcome() };

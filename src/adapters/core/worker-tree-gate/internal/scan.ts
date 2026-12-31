@@ -2,8 +2,9 @@ import { constants } from 'node:fs';
 import { lstat, open, readdir, readlink } from 'node:fs/promises';
 import { join, posix } from 'node:path';
 import { CodedError, DECKENT_VERSION, digestText, EMPTY_KNOWN_SECRETS, pathsShareTree, readJsonFile, redactForRecord, REDACTION_CONFIG_SECRET, writeTextAtomic } from '#platform/index.js';
-import { classifyDependencyBinary, dependencyNativeRefusal, DependencyTreePatternCache, type DependencyHit, workerTreeDenyForms, type DependencyTreeStatistics, type WorkerTreeExclusion, type WorkerTreeFinding, type WorkerTreeLimit, type WorkerTreeScan, type PackageKnownSecrets } from '#engine/index.js';
+import { classifyDependencyBinary, dependencyNativeArchive, dependencyNativeRefusal, DependencyTreePatternCache, type DependencyHit, workerTreeDenyForms, type DependencyTreeStatistics, type WorkerTreeExclusion, type WorkerTreeFinding, type WorkerTreeLimit, type WorkerTreeScan, type PackageKnownSecrets } from '#engine/index.js';
 import { archiveKind, configSecretHit, contentRule, decodedTexts, matchingContentRules, withoutNul, WORKER_TREE_PATTERN_RULES } from './content.js';
+import { historyKnownSecrets } from './history.js';
 import { createHash } from 'node:crypto';
 import { createGlobMatcher, createRegexRunner, CREDENTIAL_WORKSPACE_DENY, RegexCancelled } from '#adapters/core/workspace-read/index.js';
 
@@ -11,6 +12,7 @@ import { createGlobMatcher, createRegexRunner, CREDENTIAL_WORKSPACE_DENY, RegexC
 export interface WorkerTreeGateOptions {
   readonly allowPatternPaths: readonly string[]; readonly acknowledgedDenyPaths: readonly string[];
   readonly maxFiles: number; readonly maxFileBytes: number; readonly maxTotalBytes: number; readonly timeoutMs: number; readonly cacheDirectory?: string; readonly checkoutRoot?: string;
+  /** The Git executable that reads the checkout's object store for configured secret values; absent: the history is not read. */ readonly gitExecutable?: string;
 }
 export type WorkerTreeKnownSecrets = PackageKnownSecrets;
 /** S6: the deny paths the gate refuses are the terminal's credential floor (`CREDENTIAL_WORKSPACE_DENY`) — the same list, never a copy. */
@@ -23,7 +25,7 @@ export function workerTreeDenied(path: string): string | null {
 }
 const DENIED = WORKER_TREE_DENY.map(pattern => ({ pattern, match: createGlobMatcher(pattern.toLowerCase()) }));
 const FILE_FLAGS = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
-/** The clone's object store (history) and its index (the tree's own paths again) are the only entries not read; see the S6 report. */
+/** The clone's object store (history: `historyKnownSecrets` reads its objects) and its index (the tree's own paths again) are the only entries not read as files. */
 const UNREAD_GIT_ENTRIES: ReadonlySet<string> = new Set(['.git/objects', '.git/index']);
 
 /**
@@ -47,7 +49,8 @@ class Incomplete extends CodedError { constructor(readonly limit: WorkerTreeLimi
 
 /**
  * The pre-dispatch scan of exactly what the worker receives (every `WorkerTreeView`): the prepared checkout with its `.git` metadata (config,
- * refs, logs) except `.git/objects` — history, a later card by owner decision — and `.git/index`. Fail closed throughout:
+ * refs, logs) except `.git/index`. `.git/objects` (history) is read for configured secret values only, within the scan's time bound; pattern
+ * rows are not run over it (measured 2026-12-31: over 110 s for 2.9 GB, the values about 10 s). Fail closed throughout:
  * - a deny-listed path, matched relative to its view's root (as the terminal floor does), as the container path and, for a single mounted
  *   file, by basename, in every normalized form; a symlink's target path too. Never read or descended, unless an exact `acknowledgedDenyPaths`
  *   entry lifts it (audited as an exclusion), after which it is read and scanned like any file;
@@ -103,6 +106,7 @@ export async function scanWorkerTree(input: string | readonly WorkerTreeView[], 
     const refused = tree && bytes ? await dependencyNativeRefusal(bytes, texts, checks(rel)) : null; if (refused !== null) { findings.push({ path: shown(rel), rule: refused }); return; }
     // An archive is a finding only an operator glob lifts, decided before (never by) a pattern result or the dependency cache (Astra 2626 F1).
     const archive = bytes ? archiveKind(bytes) : null; if (archive !== null) { liftable(rel, `unscannable:archive-${archive}`, null); return; }
+    const embedded = tree && bytes ? await dependencyNativeArchive(bytes, time) : null; if (embedded !== null) liftable(rel, `embedded-archive:${embedded}`);
     if (row && patterns) {
       const rules = (await matchingContentRules(runner, rel, texts)).map(rule => `pattern:${rule}`);
       if (patterns.collect) patterns.collect(row.path, rules);
@@ -177,7 +181,14 @@ export async function scanWorkerTree(input: string | readonly WorkerTreeView[], 
         if ((total += bytes) > options.maxTotalBytes) throw new Incomplete('total-bytes', total, options.maxTotalBytes);
         await inspect(label, decodedTexts(Buffer.from(view.text)));
       }
-      else if (label === '') await visit(view.source, '');
+      else if (label === '') {
+        await visit(view.source, '');
+        if (options.gitExecutable) {
+          const objects = await historyKnownSecrets(options.gitExecutable, view.source, known, time, deadlineSignal)
+            .catch((error: unknown) => { if (deadlineSignal.aborted) throw new Incomplete('time', now() - started, options.timeoutMs); throw error; });
+          for (const id of objects) findings.push({ path: `.git/objects/${id}`, rule: 'known-secret' });
+        }
+      }
       else await entry(view.source, label, '');
       if (sealed?.size && !findings.length) throw new CodedError('NATIVE_WORKER_DEPENDENCIES_REFUSED');
       if (tree) trees.push(await tree.save());

@@ -27,6 +27,8 @@ export interface WorklineLedgerPorts {
   readonly queueSummaryLines?: (views: NonNullable<RunView['targetQueue']>['records']) => Promise<readonly (readonly string[])[]>;
   /** Newest first. `unfinished`: only Runs that may still change or owe a delivery; a port without the selection answers with every id. */
   readonly listRunIds?: (select?: 'unfinished') => Promise<readonly string[]>;
+  /** The most ids `listRunIds` returns: a list this long may leave older Runs out. */
+  readonly runListLimit?: number;
   readonly workerHeartbeatMs?: number;
   /** When set, replaces polling for that watch. The runtime owns the event source. */
   readonly followWorkers?: (signal: AbortSignal) => AsyncIterable<readonly WorkLedgerEntry[]>;

@@ -36,7 +36,9 @@ export interface RunProposalResult { readonly schemaVersion: 1; readonly proposa
    * person may not read; `reason`: why no memory was read at all. Absent when memory is off. */
   readonly planningMemory?: PlanningMemoryNote;
   /** Owner 2026-11-06: the planning model is below the built-in recommended Brain class (response-only, never stored; a replay carries none). */
-  readonly brainBelowRecommended?: true }
+  readonly brainBelowRecommended?: true;
+  /** The project's worker instruction file was left out of the prompts this proposal compiled (response-only, never stored; a replay carries none). */
+  readonly instructionsWithheld?: Extract<WorkerAdmissionWarning, { code: 'WORKER_INSTRUCTIONS_WITHHELD' }> }
 export type PlanningMemoryNote = Readonly<{ mode: 'shadow' | 'on'; selected: number; omitted: number; withheld: number; reason: 'policy' | 'contests' | 'template' | null }>;
 /** Trusted chat presentation checks a complete package card before Run admission writes. */
 export type RunPackageCardCheck = (result: RunProposalResult, card: Readonly<{ summary: string; review: string }>) => void | Promise<void>;

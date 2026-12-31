@@ -20,7 +20,7 @@ import { service as named } from './service-build.js';
 const roots: string[] = [], cleanup: (() => Promise<unknown>)[] = [];
 /** After each test: a service or terminal that outlives its test slows every later one. */
 export async function closeJobs() {
-  named.build = undefined; for (const close of cleanup.splice(0).reverse()) await close();
+  named.build = undefined; worker.removes = ''; for (const close of cleanup.splice(0).reverse()) await close();
   clearConfigCache(); await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true })));
 }
 export const CTRL_O = '\u000f', BEAT = 400, CARD = 'Delivery · ', /** The open list's title; the words alone also stand in the command palette while `/deliver` is typed. */ LIST = '/deliver · tasks awaiting delivery';
@@ -45,7 +45,7 @@ export async function job(paths: readonly string[], leaseMs = 2000, /** These pa
   const { id, issuer, subject } = readLocalOsIdentity(), env = f.options.env;
   const proposal = { schemaVersion: 1, commandId: 'propose', proposalId: 'plan', scopeId: SCOPE, runId: 'r1', proposer: { id, issuer, subject }, source: { kind: 'human' }, budgetCeiling: { currency: 'USD', limitMinorUnits: 200 }, requiredPermissions: [],
     graph: { schemaVersion: 4, revision: 1, criterionDefinitions: [criterion], tasks: paths.map((path, n) => ({ id: PARTS[n]!, kind: 'coding', workClass: 'small', dependencies: PARTS.slice(Math.max(0, n - 1), n).map(taskId => chained.includes(PARTS[n]!) ? { taskId, startFrom: 'accepted-patch' } : taskId), acceptanceCriteria: ['exit'],
-      workInput: { schemaVersion: 1, title: titled(paths, n), task: `Write ${path}`, scope: { paths: [path] }, acceptance: 'written', model: { channelId: 'fixture', modelId: 'fixture-1', auxiliaryModelIds: [] } } })) } } as unknown as RunProposal;
+      workInput: { schemaVersion: 1, title: titled(paths, n), task: `Write ${path}`, scope: { paths: worker.removes && worker.removes !== path ? [path, worker.removes] : [path] }, acceptance: 'written', model: { channelId: 'fixture', modelId: 'fixture-1', auxiliaryModelIds: [] } } })) } } as unknown as RunProposal;
   const pending = await proposeRun(f.project, proposal, f.options);
   expect(pending.proposal.binding.permit).toMatchObject({ target: { id: TARGET }, tasks: PARTS.slice(0, paths.length) });
   await terminalApplication({ project: f.project, env }, 'decide', SCOPE, { schemaVersion: 1, scopeId: SCOPE, approvalId: pending.proposal.approval!.approvalId, commandId: 'allow', expectedRevision: 0, decision: 'allow', reason: 'within these limits' });

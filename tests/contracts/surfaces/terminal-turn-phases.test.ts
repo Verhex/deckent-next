@@ -60,6 +60,10 @@ describe('phase-aware cancel (D5)', () => {
     expect(footer([[{ kind: 'reasoning', text: 'x' }, 1_300]]).cancelledDuring).toBe('model');
     expect(footer([[{ kind: 'text', text: 'partial' }, 1_300]]).cancelledDuring).toBe('model');
     expect(footer([[{ kind: 'tool', phase: 'started', callId: 'c', name: 'grep', target: 'x', status: null, ms: null }, 1_300]]).cancelledDuring).toBe('tool');
+    // The cancel's own finish of the call does not turn the stopped part into the model; a next round does.
+    const stopped: TurnDelta = { kind: 'tool', phase: 'finished', callId: 'c', name: 'write_file', target: 'x', status: 'cancelled', ms: null, effect: 'unknown' };
+    expect(footer([[stopped, 1_300]]).cancelledDuring).toBe('tool');
+    for (const next of [context(false), { kind: 'text', text: 'on' }, { kind: 'reasoning', text: 'x' }] as const) expect(footer([[stopped, 1_300], [next, 1_400]]).cancelledDuring).toBe('model');
     // A finished summary is no longer the stopped part.
     expect(footer([[context(true), 1_200], [{ kind: 'compacted', replacedMessages: 2, messages: [{ role: 'user', content: 'S' }] }, 2_000]]).cancelledDuring).toBe('model');
     // Only a cancel carries it.

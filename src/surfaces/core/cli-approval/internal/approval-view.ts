@@ -73,10 +73,10 @@ export function approvalTable(records: readonly ApprovalRecord[], nowMs: number,
 
 /** One record as readable lines (inspect, decide and renew results, and the TTY card body): never a hash or a raw id beyond the approval's own. */
 export function approvalLines(record: ApprovalRecord, nowMs: number, locale: Locale, verbose = false): readonly string[] {
-  const facts = approvalFacts(record.request), unset = t('cli.approval.notDeclared', {}, locale);
-  const risk = facts?.risk ? (facts.risk.source === 'cell' ? facts.risk.cell : `${facts.risk.effectClass}${facts.risk.authority ? ' · authority' : ''}`) : unset;
+  const facts = approvalFacts(record.request), unset = t('cli.approval.notDeclared', {}, locale), plan = approvalSubject(record.request).kind === 'run-create';
+  const risk = facts?.risk ? (facts.risk.source === 'cell' ? facts.risk.cell : `${facts.risk.effectClass}${facts.risk.authority ? ' · authority' : ''}`) : plan ? t('cli.approval.plan.risk', {}, locale) : unset;
   const undo = facts?.reversibility ? (facts.reversibility.kind === 'compensation' ? `${facts.reversibility.operation.id}@${facts.reversibility.operation.version}`
-    : facts.reversibility.kind === 'none' ? t('terminal.approval.window.undo.none', {}, locale) : facts.reversibility.kind) : unset;
+    : facts.reversibility.kind === 'none' ? t('terminal.approval.window.undo.none', {}, locale) : facts.reversibility.kind) : plan ? t('cli.approval.plan.undo', {}, locale) : unset;
   const planned = plannedRequest(record), what = approvalWhat(record, locale);
   const decision = record.decision, decider = decision ? approvalDecisionClass(decision) : null;
   return Object.freeze([

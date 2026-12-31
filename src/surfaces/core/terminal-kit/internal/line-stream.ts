@@ -1,5 +1,6 @@
 import { toolGuidance } from './tool-line.js';
 import { terminalLineEnd, terminalSafeText, EMPTY_KNOWN_SECRETS, recordTextField, type KnownSecretSnapshot } from '#platform/index.js';
+import { AGENT_TOOL_RESULT_RULE } from '#domain/index.js';
 import type { AgentChatMessage, TurnDelta } from './turn-stream.js';
 
 type Sink = { write(text: string): unknown };
@@ -11,7 +12,7 @@ export type LineTurnOutcome = Readonly<{
   compacted: readonly AgentChatMessage[] | null;
   finish: Finish | null;
   answer: string;
-  /** An approval card was raised: line mode has nobody to decide it, so the turn was cancelled and nothing ran. */
+  /** An approval card was raised: line mode has nobody to decide it, so the turn was cancelled. */
   approvalRefused: boolean;
 }>;
 
@@ -32,8 +33,9 @@ export type LineTurnIo = Readonly<{ out: Sink; err: Sink; cancel: () => void;
    * `prose` for the answer, `exact` for tool targets and approval summaries. */
   project: (text: string, context: 'exact' | 'prose') => string;
   /** The caller's catalog lines for a finished tool call and for a refused approval card. */
-  toolLine: (call: Readonly<{ name: string; target: string | null; status: string | null; ms: number | null }>) => string;
-  approvalLine: (summary: string) => string }>;
+  toolLine: (call: Readonly<{ name: string; target: string | null; status: string | null; ms: number | null; effect?: 'unknown' }>) => string;
+  /** `ran`: the card asked only to show the result of a call that already ran. */
+  approvalLine: (summary: string, ran: boolean) => string }>;
 export async function streamLineTurn(stream: AsyncIterable<TurnDelta>, io: LineTurnIo): Promise<LineTurnOutcome> {
   const appended: AgentChatMessage[] = [];
   let change: { readonly callId: string; text: string } | null = null; // owner 379: the finished edit's change, held until its line is written
@@ -76,7 +78,7 @@ export async function streamLineTurn(stream: AsyncIterable<TurnDelta>, io: LineT
       if (shown) io.err.write(`${shown}\n`);
     } else if (delta.kind === 'approval' && delta.phase === 'requested' && !approvalRefused) {
       approvalRefused = true;
-      note(io.approvalLine(delta.summary));
+      note(io.approvalLine(delta.summary, delta.rule === AGENT_TOOL_RESULT_RULE));
       io.cancel();
     } else if (delta.kind === 'done') {
       finish = delta.finish;

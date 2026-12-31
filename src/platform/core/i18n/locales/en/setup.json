@@ -1,5 +1,6 @@
 {
   "setup.work.cliGap": "The default model {model} needs CLI {minimum} or later. The recorded version is {version}. Update with `{update}`.",
+  "setup.work.cliGapUnchecked": "The default model {model} needs CLI {minimum} or later. The recorded version is {version}; the installed CLI was not checked here. Run `{check}`: if it shows {minimum} or later, no update is needed and new jobs use it. Otherwise update with `{update}`.",
   "cli.identity.keep": "Same installation (move/restore): identity kept, binding updated",
   "cli.identity.new": "New installation: new installationId, projects preserved",
   "cli.identity.permits": "Identity settled: earlier automatic start and delivery permits are closed here. You need to give permission again: `deckent permit draw` for starts; waiting deliveries ask you in /deliver.",
@@ -468,7 +469,7 @@
   "setup.attachment.unregister": "Unregister the source after all projects are detached",
   "setup.attachment.relocate": "Update the project or source's recorded location; keep its identity",
   "setup.attachment.restore": "Give this project its model permission again; reopen its attachment if that was withdrawn",
-  "setup.attachment.dropsProjects": "Registering starts a new project list. These projects of the removed source can then no longer be backed up or uninstalled with deckent: {folders}. Back them up or uninstall them first.",
+  "setup.attachment.dropsProjects": "Registering starts a new project list. These projects of the removed source can then no longer be backed up or uninstalled with deckent: {folders}. Back them up or uninstall them first. A project whose folder is missing now is named too; if you deleted that folder yourself, it needs nothing.",
   "setup.attachment.body": "Action: {action}\nFolder: {path}\nScope / project: {scope}\nThe operation uses current policy and the exact preview where required.",
   "setup.attachment.help": "terminal attach --scope <id> --preview [--register] [--json]\nterminal attach --scope <id> --apply --expect <digest> --command-id <uuid>\nterminal attach --register --scope <id> --apply [--expect <digest>]\nRegister a verified source in its folder, then preview and attach a new project. --lease-revoke <projectId> --apply withdraws only model use. --detach <projectId> --apply withdraws both attachment and use without deleting data. --unregister --apply on the source requires detached dependencies. --relocate --scope <id> --apply reconciles a real move. After encrypted restore, preview the retained scope and use --restore <projectId> --expect <digest> --apply to grant new use. Every apply needs a person at a terminal.",
   "setup.session.registerHint": "Already installed elsewhere? In your installed folder, run `deckent terminal attach --register --apply`, confirm the source, then return here.",

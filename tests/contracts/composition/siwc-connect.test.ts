@@ -14,7 +14,7 @@ vi.mock('../../../src/composition/core/siwc/internal/connection.js', () => ({
   withConfiguredSiwc: async (_root: string, _scope: string, _options: unknown, _operation: string,
     work: (app: unknown, caller: unknown) => Promise<unknown>, ...rest: unknown[]) => {
     state.custody(_operation); state.audits.push([_operation, rest[3] ?? 'write']);
-    return work({ list: async () => state.oauth ? state.oauth.list() : state.records, connect: state.connect, disconnect: state.disconnect },
+    return work({ list: async () => state.oauth ? state.oauth.list() : state.records, connect: state.connect, disconnect: state.disconnect, inspect: (id: string) => state.oauth!.inspect(id) },
       { principal: { id: 'person', ...(state.owner ?? { issuer: 'host', subject: '1000' }), assurance: 'os-user', scopeIds: ['scope'] } });
   },
 }));
@@ -37,6 +37,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { configuredSiwcConnect } from '#composition/core/siwc/index.js';
 import { personMarkersUnset } from '../support/person-env.js';
+import { terminalApproval } from '../support/terminal-runtime-client.js';
 import { me, runtime } from '../support/chat-turn-harness.js';
 import { connectConfiguredModel, executeConfiguredSiwc } from '#composition/core/model-connect/index.js';
 import { assertAuthorityWitness, modelActivationTargetId, ModelConnectApplication, type ModelConnectPorts, OAuthConnectionApplication, personalCustodyEvidenceSchema, OAuthConnectionError } from '#engine/index.js';
@@ -262,6 +263,20 @@ it('requires an explicit disconnected old account for new authorization and writ
     expect.soft(lapsed.params).not.toHaveProperty('connectionState');
     expect.soft(formatHumanError(lapsed, { locale: 'en' })).not.toContain('Your subscription is connected');
     expect(await readFile(f.ledger)).toEqual(beforeFresh);
+
+    // A change that waits for approval names its command id and account: the repeat asks for the same change, so the approval applies to it.
+    await writeFile(policyPath, JSON.stringify({ ...policy, revision: 'ask-profiles', grants: [...policy.grants, { id: 'ask-profiles', effect: 'require-approval', scopes: 'all',
+      principals: me, actions: ['write'], resource: { kind: 'config', ids: ['project:provider_invocation_profiles'] } },
+      { id: 'decide', effect: 'allow', scopes: ['scope'], principals: me, actions: ['inspect', 'decide'], resource: { kind: 'approval', ids: 'all' } }] }));
+    const consent = { operation: 'connect', scopeId: 'scope', delegate: ['ai', 'system'], apiContinuation: null } as const;
+    const first = await executeConfiguredSiwc(f.project, { ...consent, newAccount: true }, { env: f.env });
+    const active = (await oauth.list()).filter(row => row.state === 'connected');
+    expect(first).toMatchObject({ state: 'approval-pending', connectionId: active[0]!.connectionId }); expect(active).toHaveLength(1);
+    const again = await executeConfiguredSiwc(f.project, { ...consent, connectionId: first.connectionId!, commandId: first.models!.commandId }, { env: f.env });
+    expect(again.models!.approval).toMatchObject({ approvalId: first.models!.approval!.approvalId });
+    await terminalApproval(f.project, 'decide', { schemaVersion: 1, scopeId: 'scope', approvalId: first.models!.approval!.approvalId, commandId: 'decide-siwc', expectedRevision: 0,
+      decision: 'allow', reason: 'Allowed in the terminal', channel: 'local-terminal-card' }, { env: f.env });
+    expect(await executeConfiguredSiwc(f.project, { ...consent, connectionId: first.connectionId!, commandId: first.models!.commandId }, { env: f.env })).toMatchObject({ state: 'connected', connectionId: first.connectionId });
   } finally { host.witness = true; state.oauth = null; state.owner = null; }
 
 });

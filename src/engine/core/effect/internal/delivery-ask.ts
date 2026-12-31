@@ -22,8 +22,8 @@ export type DeliveryAskCommand = z.infer<typeof deliveryAskSchema>;
 /** Another part whose ticket is first on the branch and waits for a person: nothing behind it moves before that answer. */
 const aheadSchema = z.strictObject({ scopeId: identitySchema, runId: identitySchema, taskId: identitySchema }).readonly();
 export type PartAhead = z.infer<typeof aheadSchema>;
-/** The parts whose accepted patch this one carries although their person said no to them or set them aside and they are not on the branch; `unknown` = the sealed records could not be read. */
-export const carriedRefusalsSchema = z.union([z.literal('unknown'), z.array(z.strictObject({ taskId: identitySchema, how: z.enum(['declined', 'set-aside']) }).readonly()).min(1).readonly()]);
+/** The parts whose accepted patch this one carries although their person said no to them or set them aside and they are not on the branch, and (`undone`) the parts delivered before this one that had put its change back, so that it comes back; `unknown` = the sealed records could not be read. */
+export const carriedRefusalsSchema = z.union([z.literal('unknown'), z.array(z.strictObject({ taskId: identitySchema, how: z.enum(['declined', 'set-aside', 'undone']) }).readonly()).min(1).readonly()]);
 export type CarriedRefusals = z.infer<typeof carriedRefusalsSchema>;
 /** `asked`: the question is recorded and its card may open, on the part's own ticket when it has one. `delivering`: the job's permit carries the part and nothing
  * is asked (after a `no`: its delivery had already started). `declined`: whether the part's ticket left the queue, by this no or by the same no on its card. */
@@ -49,19 +49,20 @@ export const waitingDeliveriesClient = (call: (operation: 'challengeTargetQueue'
   await interactive(); return waitingAnswerSchema.parse(await call('challengeTargetQueue', deliveryWaitingSchema.parse({ schemaVersion: 1, scopeId, ask: 'waiting' }))).waiting; };
 /** The service owns the record; this side only knows from the sealed Run whether the job carries a permit at all. Without the record there is no token, so no card. */
 export function deliveryAskClient(ports: Readonly<{ carriesPermit(part: Part): Promise<boolean>; /** This installation delivers through the queue. */ queued(): Promise<boolean>; interactive(): Promise<void>;
-  /** An installation without a work target has no queue, so no permit can deliver there: the record is written, and what the part carries read, here instead. */ direct(part: Part, ask: 'person' | 'no'): Promise<CarriedRefusals | null>; call(operation: 'challengeTargetQueue', input: unknown, delivery?: undefined, signal?: AbortSignal): Promise<unknown> }>): DeliveryAskPort {
+  /** An installation without a work target has no queue, so no permit can deliver there: the record is written, and what the part carries read, here instead. */ direct(part: Part, ask: 'person' | 'no'): Promise<CarriedRefusals | null>; /** The same read for a job without a permit, which needs no record. */ carries(part: Part): Promise<CarriedRefusals | null>; call(operation: 'challengeTargetQueue', input: unknown, delivery?: undefined, signal?: AbortSignal): Promise<unknown> }>): DeliveryAskPort {
   const send = async (part: Part, ask: DeliveryAskCommand['ask'], signal?: AbortSignal, shown?: DeliveryAskCommand['shown']) => deliveryAskAnswerSchema.parse(await ports.call('challengeTargetQueue', deliveryAskSchema.parse({ schemaVersion: 1, ...part, ask, ...(shown ? { shown } : {}) }), undefined, signal));
   const question = async ({ scopeId, runId, taskId }: Part, ask: 'person' | 'offer'): Promise<DeliveryAsk> => {
     const asked = (permit: boolean, reason: string | null, commandId: string | null, after?: PartAhead, carries?: CarriedRefusals | null, targetKey?: string): DeliveryAsk => Object.freeze({ state: 'asked', asked: Object.freeze({ scopeId, runId, taskId, reason, commandId, permit, ...(targetKey ? { targetKey } : {}), ...(after ? { after } : {}), ...(carries ? { carries } : {}) }) as AskedDelivery });
     if (!await ports.carriesPermit({ scopeId, runId, taskId })) {
+      const carries = await ports.carries({ scopeId, runId, taskId }).catch(() => 'unknown' as const);
       // Keep the preview available during an outage. A refusal still requires a witnessed, bound service reply.
       try {
-        if (!await ports.queued()) return asked(false, null, null);
+        if (!await ports.queued()) return asked(false, null, null, undefined, carries);
         await ports.interactive();
         const answer = await send({ scopeId, runId, taskId }, ask, declineBound());
-        if (answer.state === 'asked') return asked(!!answer.ordered, null, answer.commandId, undefined, undefined, answer.targetKey);
-        return answer.state === 'delivering' ? answer : asked(false, null, null);
-      } catch { return asked(false, null, null); }
+        if (answer.state === 'asked') return asked(!!answer.ordered, null, answer.commandId, undefined, carries, answer.targetKey);
+        return answer.state === 'delivering' ? answer : asked(false, null, null, undefined, carries);
+      } catch { return asked(false, null, null, undefined, carries); }
     }
     await ports.interactive();
     try {

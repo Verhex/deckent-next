@@ -33,7 +33,7 @@ export async function readMonitorRunResults(config: ResolvedConfig, env: Environ
     // The queue takes each accepted part of a job with a permit by itself, whatever the rest of the job does: what it waits for is never hidden.
     const beforeEnd = projected.state !== 'accepted' && recorded === true && !!source.snapshot.proposal?.permit;
     const outlook: ResultBrief['deliveryOutlook'] = !verificationFor && (projected.state === 'accepted' || beforeEnd) && run.deliveryOutputPermitted !== false && task.phase === 'accepted'
-      ? taskDeliveryOutlook(!!definition?.workInput, delivery, recorded, content?.patch?.fileCount ?? run.evaluations?.find(row => row.identity.taskId === task.taskId)?.workspaceChange?.changedFiles) : undefined;
+      ? taskDeliveryOutlook(!!definition?.workInput, delivery, recorded, run.evaluations?.find(row => row.identity.taskId === task.taskId)?.workspaceChange?.changedFiles ?? content?.patch?.fileCount ?? undefined) : undefined;
     return [task.taskId, projectResultBrief(task.lastAttempt?.attemptId ?? null, { verdict: task.evaluation.verdict,
       ...(task.evaluation.reason ? { reason: task.evaluation.reason } : {}) }, content?.finalReport ?? null, delivery,
       { ...(verificationFor && unchangedCommandId(verificationFor) ? { verificationFor } : {}), ...(task.lastAttempt?.failedTests ? { failedTests: task.lastAttempt.failedTests } : {}), ...(bound && outlook ? { deliveryOutlook: outlook, ...(beforeEnd && outlook === 'awaiting-delivery' ? { beforeEnd } : {}) } : {}), ...(bound && outlook === 'awaiting-delivery' && setAside(task.taskId) ? { setAside: true as const } : {}), ...(bound && unread ? { dismissalUnread: unread } : {}) })];

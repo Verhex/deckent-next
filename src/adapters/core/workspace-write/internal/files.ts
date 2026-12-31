@@ -72,10 +72,13 @@ async function currentUnder(dir: FileHandle, name: string, maxBytes = WORKSPACE_
   const handle = await open(proc(dir, name), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const before = await handle.stat();
-    if (before.ino !== info.ino || !before.isFile()) return withToolErrorClass({ ok: false as const, error: 'changed' }, 'ordinary');
-    const bytes = await handle.readFile();
-    const after = await handle.stat();
-    if (after.size !== bytes.length || after.mtimeMs !== before.mtimeMs) return withToolErrorClass({ ok: false as const, error: 'changed' }, 'ordinary');
+    if (before.ino !== info.ino || !before.isFile() || before.size > maxBytes) return withToolErrorClass({ ok: false as const, error: 'changed' }, 'ordinary');
+    // At most one byte past the checked size: a file growing meanwhile is a changed file, never an unbounded read.
+    const buffer = Buffer.alloc(before.size + 1);
+    let used = 0;
+    for (let count = -1; count !== 0 && used < buffer.length; used += count) count = (await handle.read(buffer, used, buffer.length - used, null)).bytesRead;
+    const bytes = buffer.subarray(0, used), after = await handle.stat();
+    if (used !== before.size || after.size !== used || after.mtimeMs !== before.mtimeMs) return withToolErrorClass({ ok: false as const, error: 'changed' }, 'ordinary');
     return { ok: true, version: fileContentVersion(bytes), bytes, mode: before.mode & 0o777 };
   } finally { await handle.close(); }
 }
@@ -111,8 +114,9 @@ export const writeAttemptTemporary = (name: string) => `.${name}.deckent-${rando
  * before the rename journals `aborted`, and only once that is durable is the temporary file removed (a temporary file that could not
  * be journaled away stays as evidence). After the rename the parent is verified again: a
  * directory moved out of the workspace meanwhile is journaled `escaped` and reported as `changed` (the write happened outside; it is
- * never reported as done, and nothing is written again to undo it). Not excluded: another writer between the last check and the
- * rename, or a same-user process moving the directory during the write (no advisory locks; Node has no openat2/renameat).
+ * never reported as done, and nothing is written again to undo it). The version is read once more
+ * as the last step before the rename. Not excluded: another writer in the instant between that read and the rename, or a same-user process
+ * moving the directory during the write (no advisory locks; Node has no openat2/renameat). Nothing is written back after the rename.
  */
 export async function writeWorkspaceFile(scope: WriteScope, target: Extract<WritablePath, { ok: true }>, expectedVersion: string, content: Buffer,
   attempt: WriteAttempt = { temporary: writeAttemptTemporary(target.name), phase: async () => undefined }): Promise<string> {
@@ -137,6 +141,8 @@ export async function writeWorkspaceFile(scope: WriteScope, target: Extract<Writ
     const again = await currentUnder(dir, target.name, maxBytes);
     if (!again.ok || again.version !== expectedVersion) throw new WorkspaceWriteError('precondition', 'file changed during the write');
     if (await scope.editDenied?.(scope.root, target.rel)) throw new WorkspaceWriteError('rejected', 'protected-state');
+    const last = await currentUnder(dir, target.name, maxBytes);
+    if (!last.ok || last.version !== expectedVersion) throw new WorkspaceWriteError('precondition', 'changed-before-rename');
     await rename(proc(dir, temporary), proc(dir, target.name));
     pending = false;
     await dir.sync();

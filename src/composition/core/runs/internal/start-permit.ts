@@ -44,7 +44,8 @@ export async function loadConfiguredStandingStart(root: string, run: Pick<RunSna
 async function status(c: Context, scopeId: string): Promise<StartPermitStatus | null> {
   authorizeApproval(c.document, 'inspect', scopeId, 'standing-permit', c.principal);
   const approvals = openReadOnlyApprovalStore(await c.path(), c.config.storage.sqlite);
-  try { return await withScopeAudit(c, async audit => startPermitStatus(audit, (scope, permitId) => approvals.store.standingStarts(scope, permitId), scopeId, Date.now(), await localPermitEpoch(c.layout)), false, 'read'); } finally { approvals.close(); }
+  try { return await withScopeAudit(c, async audit => startPermitStatus(audit, (scope, permitId) => approvals.store.standingStarts(scope, permitId), scopeId, Date.now(), await localPermitEpoch(c.layout),
+    { registry: workPermitRegistry(c.config), setting: workPermitSetting(c.config.execution) }), false, 'read'); } finally { approvals.close(); }
 }
 /** The newest limit of the scope and its counts now; whoever may read the scope's approvals may read it. */
 export async function inspectConfiguredStartPermit(root: string, scopeId: string, options: ConfigLoadOptions): Promise<Readonly<{ enabled: boolean; status: StartPermitStatus | null }>> {

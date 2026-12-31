@@ -118,6 +118,24 @@ it('stops on cancel with a closure and never starts another round; a steered lin
   expect(events.some(event => event.kind === 'message' && (event.steerId !== undefined || event.message.content === 'also b'))).toBe(false);
 });
 
+it('L338: a call that finished before the cancel is told as done; one the cancel stopped stays cancelled and says its target may have changed', async () => {
+  const write: AgentToolSpec = { name: 'write_file', version: 1, toolClass: 'write', description: 'Write a file.', inputSchema: { type: 'object', required: ['path'], properties: { path: { type: 'string' } } } };
+  const cancelledDuring = async (outcome: Awaited<ReturnType<AgentTurnPorts['execute']>>) => {
+    const controller = new AbortController(), events: AgentTurnEvent[] = [], settled: unknown[] = [], p = ports([answer('', [call('c1', 'write_file', { path: 'a' }), call('c2', 'write_file', { path: 'b' })])]);
+    let executions = 0;
+    p.value.execute = async () => { executions++; controller.abort(); return outcome; }; p.value.settled = async record => { settled.push(record.status); };
+    const result = await runAgentTurn({ messages: user, tools: [write], signal: controller.signal, emit: event => events.push(event) }, p.value);
+    expect(result.finish).toBe('cancelled'); expect(executions).toBe(1);
+    return { settled, effects: events.flatMap(event => event.kind === 'tool.finished' ? [event.effect] : []), shown: events.flatMap(event => event.kind === 'tool.finished' ? [event.status] : []), texts: events.flatMap(event => event.kind === 'message' && event.message.role === 'tool' ? [event.message.content] : []) };
+  };
+  const done = await cancelledDuring({ status: 'ok', text: 'wrote a' });
+  expect(done).toMatchObject({ settled: ['ok', 'cancelled'], shown: ['ok', 'cancelled'], effects: [undefined, undefined], texts: ['wrote a', '[deckent] write_file: error=cancelled'] });
+  const stopped = await cancelledDuring({ status: 'error', text: 'wrote 1 of 2' });
+  expect(stopped).toMatchObject({ settled: ['cancelled', 'cancelled'], shown: ['cancelled', 'cancelled'], effects: ['unknown', undefined] });
+  expect(stopped.texts[0]).toMatch(/^wrote 1 of 2\n\[deckent\] write_file: .*may already have changed/u);
+  expect((await cancelledDuring(agentToolResult({ status: 'error', text: 'refused before the write' }, 'ordinary', true))).texts[0]).toBe('refused before the write');
+});
+
 it('runs 25 policy-allowed reads without a single approval prompt (legacy owner case: 25 approvals)', async () => {
   const calls = Array.from({ length: 25 }, (_, i) => call(`c${i}`, 'read_file', { path: `f${i}.ts` }));
   const p = ports([answer('', calls), answer('read them all')]);

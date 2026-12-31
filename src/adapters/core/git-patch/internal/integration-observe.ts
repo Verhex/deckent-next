@@ -54,6 +54,12 @@ export async function observeIntegration(options: GitWorkspaceOptions, limits: P
   }
   const root = await open(source, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
   try {
+    // The Run's own base never moves here, so the files say whether a start's change this part undid still stands: refused, never left there in silence.
+    for (const [path, { first, written }] of files ? starts?.undone ?? [] : []) {
+      const read = await readTreeFile(root, path, budget), digest = read && patchDigest(read.bytes);
+      const holds = (file: typeof first) => file ? file.digest === digest && file.mode === read?.mode : !read;
+      if (!holds(first) && written.some(holds)) throw new WorkspacePatchError('PATCH_CONFLICT');
+    }
     for (const change of patch.changes) {
       const expected = change.before ? change.before.mode + ' ' + createHash(head.length === 40 ? 'sha1' : 'sha256')
         .update(`blob ${Buffer.byteLength(change.before.text)}\0`).update(change.before.text).digest('hex') : undefined;

@@ -1,20 +1,25 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { mkdtemp, mkdir, writeFile, readFile, rm, rename, readdir } from 'node:fs/promises';
+import { existsSync, readdirSync } from 'node:fs';
+import { mkdtemp, mkdir, writeFile, readFile, rm, rename, readdir, utimes } from 'node:fs/promises';
 import { tmpdir, hostname } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 
-const race = vi.hoisted(() => ({ renameNoOp: false, renames: 0, path: '', calls: 0, at: 0, denied: '', openPath: '', directoryPath: '', directoryDenial: '', release: undefined as (() => Promise<void>) | undefined,
+const race = vi.hoisted(() => ({ step: undefined as (() => void) | undefined, renameNoOp: false, renames: 0, path: '', calls: 0, at: 0, denied: '', openPath: '', directoryPath: '', directoryDenial: '', release: undefined as (() => Promise<void>) | undefined,
+  moved: undefined as ((source: string, destination: string) => Promise<void>) | undefined, unreadable: '',
   rename: undefined as ((source: string, destination: string) => Promise<void>) | undefined,
   replace: undefined as (() => Promise<void>) | undefined }));
 vi.mock('node:fs/promises', async () => {
   const actual = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
-  return { ...actual, rename: async (...args: Parameters<typeof actual.rename>) => {
+  const stepped = <A extends unknown[], R>(work: (...args: A) => Promise<R>) => async (...args: A) => { race.step?.(); return work(...args); };
+  return { ...actual, mkdir: stepped(actual.mkdir), rmdir: stepped(actual.rmdir), unlink: stepped(actual.unlink), rename: async (...args: Parameters<typeof actual.rename>) => {
+    race.step?.();
     if (race.renameNoOp && String(args[0]) === race.path && String(args[1]).includes('.stale-')) { race.renames++; return; }
-    if (race.rename && String(args[0]) === race.path) return race.rename(String(args[0]), String(args[1]));
-    return actual.rename(...args);
+    if (race.rename && String(args[0]) === race.path && String(args[1]).includes('.stale-')) return race.rename(String(args[0]), String(args[1]));
+    await actual.rename(...args); await race.moved?.(String(args[0]), String(args[1])); return;
   }, open: async (...args: Parameters<typeof actual.open>) => {
+    race.step?.();
     if (String(args[0]) === race.openPath && race.denied) {
       const code = race.denied;
       if (race.release) { const release = race.release; race.release = undefined; race.denied = ''; await release(); }
@@ -25,6 +30,7 @@ vi.mock('node:fs/promises', async () => {
     if (String(args[0]) === race.directoryPath && race.directoryDenial) throw Object.assign(new Error(race.directoryDenial), { code: race.directoryDenial });
     return actual.readdir(...args);
   }, lstat: async (...args: Parameters<typeof actual.lstat>) => {
+    if (String(args[0]) === race.unreadable) throw Object.assign(new Error('EIO'), { code: 'EIO' });
     const observed = await actual.lstat(...args);
     if (String(args[0]) === race.path && ++race.calls === race.at && race.replace) {
       const replace = race.replace; race.replace = undefined; await replace();
@@ -36,7 +42,7 @@ import { withConfigWriteLock } from '../../../src/platform/index.js';
 
 const roots: string[] = [];
 afterEach(async () => {
-  race.renameNoOp = false; race.renames = 0;
+  race.renameNoOp = false; race.renames = 0; race.step = undefined; race.moved = undefined; race.unreadable = '';
   race.rename = undefined;
   race.directoryPath = ''; race.directoryDenial = '';
   race.replace = undefined; race.release = undefined; race.path = ''; race.openPath = ''; race.denied = '';
@@ -169,4 +175,34 @@ it('leaves a moved generation recoverable when its exclusive receipt cannot be w
   expect(await readFile(join(root, tombstone), 'utf8')).toBe(original);
   await withConfigWriteLock(path, async () => { entered = true; }, 1000, { onWarning: warning });
   expect(entered).toBe(true); expect(warning).not.toHaveBeenCalled();
+});
+
+it('a process killed at any step of taking or freeing the lock never leaves one without its owner', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'deckent-config-lock-killed-')); roots.push(root);
+  const path = join(root, 'config.json'), lock = `${path}.write-lock`;
+  // What a kill before each file step would leave behind is what the disk holds then.
+  const left: string[][] = [], look = () => { if (existsSync(lock)) left.push(readdirSync(lock)); };
+  race.step = look;
+  await withConfigWriteLock(path, async () => {
+    expect(readdirSync(lock)).toEqual(['owner.json']);
+    // A live owner is never displaced: neither by its age nor by a waiter that runs out of time.
+    await utimes(lock, 1, 1);
+    await expect(withConfigWriteLock(path, async () => { throw new Error('STOLEN'); }, 30)).rejects.toMatchObject({ code: 'CONFIG_WRITE_LOCKED', params: { pid: process.pid } });
+  }, 1000);
+  race.step = undefined;
+  expect(left.length).toBeGreaterThan(0); expect(left.filter(names => names.join() !== 'owner.json')).toEqual([]);
+  expect(await readdir(root)).toEqual([]);
+});
+
+it('a lock already moved to its private name is freed there: the next writer that took the shared name meanwhile keeps its owner record', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'deckent-config-lock-next-')); roots.push(root);
+  const path = join(root, 'config.json'), lock = `${path}.write-lock`, next = JSON.stringify({ pid: process.pid, hostname: hostname(), nonce: 'next-writer' });
+  await withConfigWriteLock(path, async () => {
+    race.moved = async (source, destination) => {
+      if (source !== lock) return;
+      race.moved = undefined; race.unreadable = destination; // the private name cannot be read just then
+      await mkdir(lock, { mode: 0o700 }); await writeFile(join(lock, 'owner.json'), next, { mode: 0o600 });
+    };
+  }, 1000).catch(() => undefined);
+  expect(await readFile(join(lock, 'owner.json'), 'utf8')).toBe(next);
 });

@@ -119,10 +119,10 @@ export async function reconnectConfiguredChat(projectRoot: string, options: Conf
 export async function restartConfiguredRuntimeService(projectRoot: string, options: ConfigLoadOptions = {},
   launch = launchDetachedRuntimeService, entry = ENTRY, managerOf: (pid: number | undefined) => Promise<ServiceManagerUnit | null> = managerRunning, inspected?: string | null, onTurnWait?: (event: RuntimeTurnWait) => void): Promise<RuntimeServiceReadiness> {
   const deadline = await lifecycleDeadline(projectRoot, options), client = createConfiguredRuntimeClient(projectRoot, options), startable = startableFor(projectRoot, options), first = await describeWithin(client, deadline, startable);
-  const config = await loadComposedConfig(projectRoot, { ...options, heal: false }), startMs = readTerminalConfig(config as Record<string, unknown>).serviceStartTimeoutMs, waitMs = 2 * config.service.shutdownGraceMs + startMs;
+  const config = await loadComposedConfig(projectRoot, { ...options, heal: false }), startMs = readTerminalConfig(config as Record<string, unknown>).serviceStartTimeoutMs, waitMs = (graceMs: number) => 2 * graceMs + startMs;
   const start = (autoStarted: boolean) => ensureConfiguredRuntimeService(projectRoot, options, launch, entry, undefined, autoStarted, 'named');
   const released = () => ledgerReleased(config);
-  const startOnceEnded = (stopped: string | null, autoStarted: boolean, budget = monotonicDeadline(waitMs)) => awaitRuntimeServiceRestart(budget, stopped, {
+  const startOnceEnded = (stopped: string | null, autoStarted: boolean, graceMs = config.service.shutdownGraceMs, budget = monotonicDeadline(waitMs(graceMs))) => awaitRuntimeServiceRestart(budget, stopped, {
     // Each question gets the time left, at most one lifecycle budget (a long grace would exceed a timer's range).
     describe: () => client.describeService(AbortSignal.timeout(Math.max(1, Math.ceil(Math.min(startMs, budget.remaining()))))), released, start: () => start(autoStarted), startable, wait: delay, pollMs: POLL_MS,
     pending: () => ErrorRegistry.createError('RUNTIME_RESTART_STILL_STOPPING', { params: { log: productResourcePath(config.productLayout, 'runtimeLog') } }) });
@@ -132,7 +132,8 @@ export async function restartConfiguredRuntimeService(projectRoot: string, optio
   if (managed) throw ErrorRegistry.createError('RUNTIME_SERVICE_EXTERNALLY_MANAGED', { params: { command: serviceManagerRestartCommand(managed) } });
   const stopped = await stopConfiguredRuntimeService(projectRoot, options, 'managed restart onto the current build and configuration', deadline, first.descriptor.instanceId);
   if (stopped.result.waiting) onTurnWait?.(stopped.result.waiting);
-  return startOnceEnded(first.descriptor.instanceId, stopped.autoStarted);
+  // The old service keeps the grace it started with: a shorter one configured since then must not end the wait for it.
+  return startOnceEnded(first.descriptor.instanceId, stopped.autoStarted, Math.max(config.service.shutdownGraceMs, stopped.result.graceMs ?? 0));
 }
 /** The interactive terminal's composer history for this project, or null when disabled in `terminal.persistHistory`.
  * Entries that carried pasted content are not stored (only the visible line would survive, as a chip label). */

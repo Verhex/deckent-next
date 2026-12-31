@@ -91,6 +91,8 @@
   "cli.approval.column.summary": "İstek",
   "cli.approval.column.requester": "İsteyen",
   "cli.approval.notDeclared": "belirtilmemiş",
+  "cli.approval.plan.risk": "bu planın görevleri belirler; görevleri ve denetimlerini okuyun",
+  "cli.approval.plan.undo": "işi durdurmak (`deckent run cancel`) görevlerin o ana dek yaptığını geri almaz",
   "cli.approval.line.head": "Onay {id} · {state}",
   "cli.approval.line.what": "Ne: {what}",
   "cli.approval.line.summary": "İstek: {summary}",

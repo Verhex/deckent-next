@@ -241,7 +241,7 @@ describe('monitor application over ports', () => {
       { snapshot: { ...snapshot([{ id: 'a' }]), identity: { runId: 'r', scopeId: 'hidden', layoutRevision: 'l' } } as RunSnapshot, poolId: 'p', admitted: true, createdAtMs: 60, attempts: [] }] });
   const failure = (code: string) => Object.assign(new Error(code), { code });
   it('maps service, scope access, workers and diagnostics without throwing', async () => {
-    const app = new MonitorApplication({ now: () => NOW,
+    const app = new MonitorApplication({ now: () => NOW, releaseOf: build => build.sourceCommit === 'd'.repeat(40) ? '1.0.0-test' : null,
       async describeService(target) {
         if (target.id === 'current') return { schemaVersion: 1, instanceId: 'i-1', shutdownAvailable: false, identity: null, processId: 42, build: { sourceTreeSha256: 'c'.repeat(64), sourceCommit: 'd'.repeat(40) } };
         throw failure(target.id === 'stopped' ? 'LOCAL_RUNTIME_UNAVAILABLE' : 'RUNTIME_SERVICE_TRANSPORT');
@@ -260,7 +260,7 @@ describe('monitor application over ports', () => {
     const [current, stopped, broken, flaky, empty, quiet] = snapshotValue.installs;
     expect(snapshotValue).toMatchObject({ schemaVersion: 1, observedAt: NOW, control: 'observe-only' });
     expect(current).toMatchObject({ status: 'available', scopeIds: ['s'], ledgerVersion: 44, service: { state: 'running', instanceId: 'i-1', processId: 42,
-      build: { sourceCommit: 'd'.repeat(40), sourceTreeSha256: 'c'.repeat(64), builtAt: null } },
+      build: { sourceCommit: 'd'.repeat(40), sourceTreeSha256: 'c'.repeat(64), builtAt: null, release: '1.0.0-test' } },
       approvals: [{ scopeId: 's', approvalId: 'ap-a', summary: 'x', requiredAssurance: null, createdAtMs: 300 }], pools: [{ poolId: 'p', capacity: 2, inFlight: 1, held: true, heldBy: 'ops', executing: 1 }] });
     // MON-SCOPE-NAMES: the refused scope is a count, never its name.
     expect(current!.diagnostics).toEqual(['info:ledger-version-older:43', 'scopes-denied:1', 'info:workers-truncated:s']);

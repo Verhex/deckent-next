@@ -112,7 +112,7 @@ export class EffectError extends CodedError {
   constructor(override readonly code: 'EFFECT_INVALID' | 'EFFECT_OPERATION_UNKNOWN' | 'EFFECT_APPROVAL_REQUIRED' | 'EFFECT_PRECONDITION_CHANGED'
     | 'EFFECT_TARGET_BUSY' | 'EFFECT_CONFLICT' | 'EFFECT_OUTCOME_UNKNOWN' | 'EFFECT_NOT_COMPENSABLE' | 'EFFECT_REJECTED' | 'EFFECT_CORRUPT' | 'EFFECT_TARGET_UNAVAILABLE'
     | 'EFFECT_TARGET_CHANGED' | 'OPERATION_SURFACE_RESTRICTED',
-    options?: ErrorOptions) { super(code, options); this.name = 'EffectError'; }
+    options?: ErrorOptions & { readonly params?: Readonly<{ earlier: string }> }) { super(code, options); this.name = 'EffectError'; }
 }
 
 type TransitionSide = Pick<EffectRecord, 'intent' | 'sequence' | 'state'>;
@@ -123,12 +123,14 @@ export function assertEffectTransition(previous: TransitionSide, next: Transitio
     || (previous.intent !== next.intent && JSON.stringify(previous.intent) !== JSON.stringify(next.intent))) throw new EffectError('EFFECT_CONFLICT');
 }
 /** The one claim rule for every `EffectStore.claimEffect`, inside the store's writer: an exact replay returns the stored record; S6R-1 a new
- * intent names its producer (only older rows read without one); the scoped idempotency key maps to one command; an open intent keeps its target busy. */
-export function claimEffectRecord(intent: EffectIntent, existing: EffectRecord | null, target: Readonly<{ keyTaken(): boolean; open(): boolean; lastSequence(): number }>): EffectRecord {
+ * intent names its producer (only older rows read without one); the scoped idempotency key maps to one command; an open intent keeps its target busy.
+ * The refusal carries that intent's command (`earlier`) inside the same scope only: a target is shared across scopes, its commands are not. */
+export function claimEffectRecord(intent: EffectIntent, existing: EffectRecord | null, target: Readonly<{ keyTaken(): boolean; open(): Readonly<{ scopeId: string; commandId: string }> | null; lastSequence(): number }>): EffectRecord {
   if (existing) { if (JSON.stringify(existing.intent) !== JSON.stringify(intent)) throw new EffectError('EFFECT_CONFLICT'); return existing; }
   if (!intent.producer) throw new EffectError('EFFECT_INVALID');
   if (target.keyTaken()) throw new EffectError('EFFECT_CONFLICT');
-  if (target.open()) throw new EffectError('EFFECT_TARGET_BUSY');
+  const open = target.open();
+  if (open) throw new EffectError('EFFECT_TARGET_BUSY', open.scopeId === intent.command.scopeId ? { params: { earlier: open.commandId } } : undefined);
   const sequence = target.lastSequence() + 1;
   if (!Number.isSafeInteger(sequence)) throw new EffectError('EFFECT_CORRUPT');
   return effectRecordSchema.parse({ intent, sequence, state: 'claimed', evidence: null, refusal: null });

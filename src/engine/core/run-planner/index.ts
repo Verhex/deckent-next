@@ -73,7 +73,8 @@ export interface BrainPlanPorts {
   propose(proposal: RunProposal, brainBelowRecommended?: boolean): Promise<RunProposalResult>;
   /** S3-4: a rejected call's retained adapter body (base64) read under the caller's content right; null when not retained or not readable. */
   readonly subscriptionAdapterIds?: ReadonlySet<string>;
-  continueBilling?(command: ModelInvocationCommand, result: ModelInvocationResult, notice: (reference: ModelReference) => void, signal?: AbortSignal): Promise<ModelInvocationCommand | null>;
+  /** The next command and its own model's Brain gate result: the note on the plan describes the model that planned. */
+  continueBilling?(command: ModelInvocationCommand, result: ModelInvocationResult, notice: (reference: ModelReference) => void, signal?: AbortSignal): Promise<Readonly<{ command: ModelInvocationCommand; belowRecommended: boolean }> | null>;
   /** Astra R2/R4: the trusted host admits a corrective re-plan derived from `from` (keeps a continuation's custody pin; applies the same Brain context bound). */
   admitCorrection?(from: ModelInvocationCommand, to: ModelInvocationCommand): Promise<void>;
   rejectionBody?(result: ModelInvocationResult): Promise<string | null>;
@@ -231,6 +232,7 @@ export class BrainPlanApplication {
       return this.ports.propose(kept.proposal.proposal);
     }
     const prepared = await this.ports.prepare(command, principal);
+    let brainBelowRecommended = prepared.brainBelowRecommended === true;
     assertActive(signal);
     let invocation = { ...prepared.invocation, commandId: brainInvocationCommandId(command) }, result: ModelInvocationResult;
     const now = () => this.ports.now?.() ?? Date.now();
@@ -244,10 +246,10 @@ export class BrainPlanApplication {
       if (receipt.outcome?.state !== 'rejected') break;
       const continuation = observe ? await this.ports.continueBilling?.(invocation, result, reference => observe({ kind: 'billing-switch', reference }), signal) : null;
       if (continuation) {
-        const next = parseModelInvocationCommand(continuation);
+        const next = parseModelInvocationCommand(continuation.command);
         if (next.scopeId !== command.scopeId || next.commandId === invocation.commandId) throw ErrorRegistry.createError('RUN_PROPOSAL_SOURCE_INVALID');
         // Validation must not replace the trusted port's command object: host-only admission capabilities are not wire fields.
-        invocation = continuation; continue;
+        invocation = continuation.command; brainBelowRecommended = continuation.belowRecommended; continue;
       }
       const data = await this.ports.rejectionBody?.(result).catch(() => null) ?? null;
       const body = data === null ? null : readHeadlessRejection({ adapter: receipt.outcome.evidence.adapter, body: { data } }, this.ports.subscriptionAdapterIds);
@@ -263,7 +265,7 @@ export class BrainPlanApplication {
         await waitUntil(untilMs, now, signal);
       } finally { await waits?.end(command.scopeId, command.commandId).catch(() => undefined); }
       assertActive(signal);
-      invocation = { ...prepared.invocation, commandId: brainQuotaAttemptCommandId(command, attempt + 1, after) };
+      invocation = { ...prepared.invocation, commandId: brainQuotaAttemptCommandId(command, attempt + 1, after) }; brainBelowRecommended = prepared.brainBelowRecommended === true;
       observe!({ kind: 'planning', attempt: attempt + 1 });
     }
     // D-02 (lead GO 2026-10-28, Jev c97aa511; amends "one model step"): a correctable refusal (an unregistered task kind, unparsable or
@@ -280,7 +282,7 @@ export class BrainPlanApplication {
         receipt = result.receipt;
       }
     }
-    return this.complete(command, proposer, prepared, invocation, result, draft, signal);
+    return this.complete(command, proposer, { ...prepared, brainBelowRecommended }, invocation, result, draft, signal);
   }
   /** Same-turn custody has already proved completion/drain and retained-body equality. No invoke, correction or quota loop. */
   async #completeSameTurn(command: BrainPlanCommand, prepared: BrainPreparation, invocation: ModelInvocationCommand, result: ModelInvocationResult,

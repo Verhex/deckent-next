@@ -37,7 +37,7 @@ export function displayId(id: string, ids: readonly string[], length: number = r
 }
 
 type RunIdSources = Readonly<{
-  inspectSurfaceRunIds?: (root: string, scopeId: string, options: ConfigLoadOptions) => Promise<readonly string[]>;
+  inspectSurfaceRunIds?: (root: string, scopeId: string, options: ConfigLoadOptions, binding?: string, select?: 'all', narrow?: (id: string) => boolean) => Promise<readonly string[]>;
   inspectInventory?: (root: string, input: { schemaVersion: 1; scopeId: string; after: string | null; limit: number }, options: ConfigLoadOptions)
     => Promise<{ readonly page: { readonly entries: readonly { readonly identity: { readonly runId: string } }[] } }>;
 }>;
@@ -51,4 +51,18 @@ export async function listRunIds(context: RunIdSources, root: string, scopeId: s
   if (!context.inspectInventory) return [];
   const page = await context.inspectInventory(root, { schemaVersion: 1, scopeId, after: null, limit: pageLimit }, options);
   return Object.freeze([...new Set(page.page.entries.map(entry => entry.identity.runId))]);
+}
+
+/**
+ * The ids a typed run id may mean, from every Run of the scope the person may inspect: the exact id alone, else the Runs it is a prefix of. Each
+ * read is bounded, down to one id, so a single match counts as the only one after a read without it found no other.
+ */
+export async function runIdsLike(context: RunIdSources, root: string, scopeId: string, options: ConfigLoadOptions, typed: string, binding?: string): Promise<readonly string[]> {
+  const inspect = context.inspectSurfaceRunIds;
+  if (!inspect) return listRunIds(context, root, scopeId, options);
+  const read = (narrow: (id: string) => boolean) => inspect(root, scopeId, options, binding, 'all', narrow);
+  const like = await read(id => id.startsWith(typed));
+  if (!like.length) return like;
+  if (like.includes(typed) || (await read(id => id === typed)).includes(typed)) return [typed];
+  return like.length === 1 ? [...like, ...await read(id => id !== like[0] && id.startsWith(typed))] : like;
 }

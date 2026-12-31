@@ -38,7 +38,7 @@ async function execute(id) {
 }
 const witness = personWitness(root, options);
 const interactive = async () => { if (!await witness.attest()) throw new Error('A witnessed terminal is required'); };
-const askDelivery = deliveryAskClient({ carriesPermit: async () => false, queued: async () => true, call, interactive });
+const askDelivery = deliveryAskClient({ carriesPermit: async () => false, carries: async () => null, queued: async () => true, call, interactive });
 const sensitiveDelivery = sensitiveDeliveryClient(call, interactive);
 const port = terminalDeliveryPort(root, { askDelivery, inspectInventory: inspectConfiguredInventory, previewWorkspacePatch: previewConfiguredWorkspacePatch,
   checkWorkspaceIntegration: checkConfiguredWorkspaceIntegration, prepareWorkspaceIntegration: prepareConfiguredWorkspaceIntegration, renderUnifiedDiff: unifiedDiff,

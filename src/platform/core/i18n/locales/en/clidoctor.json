@@ -160,7 +160,7 @@
   "doctor.check.pool.unconfigured": "No worker pool is set up yet: Runs cannot start workers",
   "doctor.check.pool.drift": "Worker pool capacity differs from the configuration",
   "doctor.check.pool.unavailable": "Worker pool could not be read",
-  "doctor.check.pool.damaged": "Free slots of the worker pool cannot be counted because a record in the ledger is damaged; new work may be refused",
+  "doctor.check.pool.damaged": "Slots in use in the worker pool cannot be counted exactly because a record in the ledger is damaged; new work may be refused",
   "doctor.check.image.current": "Worker image is current ({version})",
   "doctor.check.image.currentUnnamed": "Worker image is current",
   "doctor.check.image.updating": "Worker image is updating in the background; Runs use the current image",

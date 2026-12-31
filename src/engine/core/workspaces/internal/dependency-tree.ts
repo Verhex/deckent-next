@@ -107,6 +107,12 @@ export async function dependencyNativeRefusal(bytes: Uint8Array, texts: readonly
   return rule === null ? null : `pattern:${rule}`;
 }
 
+/** The archive kind embedded anywhere in a native-claimed file read whole, or null: listed as an exception, since common dependency binaries carry one. */
+export async function dependencyNativeArchive(bytes: Buffer, tick: () => void): Promise<string | null> {
+  return nativeBinaryKind(bytes) === null ? null
+    : embeddedArchive(bytes, 0, 0, bytes.length, async (offset, length) => bytes.subarray(offset, offset + length), tick);
+}
+
 /**
  * A dependency-tree file above the text scan bound, never allocated whole: the header (`headerBytes`) is read first; anything but a native
  * format, or a native header that is also an archive signature, returns null (unclassifiable: the caller fails closed). A native file is read in `windowBytes` windows, each hashed and given every

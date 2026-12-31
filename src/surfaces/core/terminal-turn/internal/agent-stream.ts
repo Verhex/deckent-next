@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { interruptedReply, CHAT_STOP_NOTE, type AgentToolClass, type AgentTurnMessage, type AgentTurnStreamEvent, type ChatTurnCancellation, type ChatTurnCommand, type ChatTurnNotice, type ChatTurnResult, type ChatTurnSteer, type ChatTurnSteerResult, type ModelReference } from '#domain/index.js';
+import { AGENT_TOOL_RESULT_RULE, interruptedReply, CHAT_STOP_NOTE, type AgentToolClass, type AgentTurnMessage, type AgentTurnStreamEvent, type ChatTurnCancellation, type ChatTurnCommand, type ChatTurnNotice, type ChatTurnResult, type ChatTurnSteer, type ChatTurnSteerResult, type ModelReference } from '#domain/index.js';
 import { agentToolArgumentsDigest, turnReasonText, createAgentCompactionGuard, type AgentTurnAdmission } from '#engine/index.js';
 import { t, resolveLocale, headlessDiagnosticIdentifier, isCodedError, DeckentError, optionalField, ErrorRegistry, type ConfigLoadOptions } from '#platform/index.js';
 import type { PanelTurnBinding, TurnDelta, TurnSteer } from '#surfaces/core/terminal-kit/index.js';
@@ -107,7 +107,8 @@ export async function* streamTerminalAgentTurn(input: TerminalAgentTurnInput, po
         if (!running.has(message.toolCallId)) calls.delete(message.toolCallId);
       }
     }
-    if (event.kind === 'approval.requested') blocked.add(event.callId);
+    // A card for showing the result comes after the call ran: that call is not blocked.
+    if (event.kind === 'approval.requested') { if (event.rule === AGENT_TOOL_RESULT_RULE) blocked.delete(event.callId); else blocked.add(event.callId); }
     if (event.kind === 'approval.settled' && event.outcome === 'allow') blocked.delete(event.callId);
     if (event.kind === 'tool.finished') {
       const started = running.delete(event.callId);
@@ -168,6 +169,11 @@ export async function* streamTerminalAgentTurn(input: TerminalAgentTurnInput, po
         return;
       }
     }
+    // The cancel closed the stream before these calls' own finish: the person still learns that a running call may have changed its target.
+    if (signal.aborted) for (const id of running) {
+      const name = names.get(id)!, toolClass = ports.toolClass?.(name) ?? null;
+      if (toolClass !== 'read' && !blocked.has(id)) yield { kind: 'tool', phase: 'finished', callId: id, name, target: targets.get(id) ?? null, status: 'cancelled', ms: null, effect: 'unknown', ...(toolClass ? { toolClass } : {}) };
+    }
     if ('error' in settled) {
       if (!signal.aborted) throw settled.error;
       yield { kind: 'done', finish: 'cancelled', note: null }; return;
@@ -222,6 +228,6 @@ function toDelta(event: AgentTurnStreamEvent, targets: ReadonlyMap<string, strin
       ...(event.attempt === undefined ? {} : { attempt: event.attempt }), ...(event.maxAttempts === undefined ? {} : { maxAttempts: event.maxAttempts }) };
     case 'tool.started': return { kind: 'tool', phase: 'started', callId: event.callId, name: event.name, target: event.target, status: null, ms: null };
     case 'tool.finished': return { kind: 'tool', phase: 'finished', callId: event.callId, name: event.name, target: targets.get(event.callId) ?? null,
-      status: event.status, ms: event.ms, ...(event.cleanup !== undefined ? { cleanup: event.cleanup } : {}) };
+      status: event.status, ms: event.ms, ...(event.cleanup !== undefined ? { cleanup: event.cleanup } : {}), ...(event.effect ? { effect: event.effect } : {}) };
   }
 }

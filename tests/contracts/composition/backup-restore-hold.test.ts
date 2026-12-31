@@ -18,12 +18,14 @@ import { inspectConfiguredRecoveryFiles } from '#composition/core/backup/index.j
 import { runKernelCommand } from '#surfaces/core/cli/index.js';
 
 /** Astra 2471 R1: every publication rename of a restore can fail (or the process can die); the installation then stays held. */
-const gate = vi.hoisted(() => ({ failAt: 0, seen: 0, failOn: '', under: [] as string[], mkdirs: [] as string[] }));
+const gate = vi.hoisted(() => ({ failAt: 0, seen: 0, failOn: '', under: [] as string[], mkdirs: [] as string[], onHold: null as (() => Promise<void>) | null, onLink: null as (() => Promise<void>) | null }));
 vi.mock('node:fs/promises', async importOriginal => {
   const real = await importOriginal<typeof import('node:fs/promises')>();
-  return { ...real, mkdir: (async (path: Parameters<typeof real.mkdir>[0], options?: Parameters<typeof real.mkdir>[1]) => { gate.mkdirs.push(String(path)); return real.mkdir(path, options); }) as typeof real.mkdir,
+  return { ...real, link: async (from: string, to: string) => { if (to.endsWith('/.deckent/config.json')) await gate.onLink?.(); return real.link(from, to); }, mkdir: (async (path: Parameters<typeof real.mkdir>[0], options?: Parameters<typeof real.mkdir>[1]) => { gate.mkdirs.push(String(path)); return real.mkdir(path, options); }) as typeof real.mkdir,
     rename: async (from: Parameters<typeof real.rename>[0], to: Parameters<typeof real.rename>[1]) => {
     const path = String(to);
+    if (path.endsWith('restore-hold.json')) await gate.onHold?.();
+    if (path.endsWith('/.deckent/config.json')) await gate.onLink?.();
     if (gate.failOn && path.endsWith(gate.failOn)) throw Object.assign(new Error('injected epoch failure'), { code: 'EIO' });
     if (gate.failAt && gate.under.some(root => path.startsWith(root + '/')) && !path.endsWith('restore-hold.json') && ++gate.seen === gate.failAt)
       throw Object.assign(new Error('injected publication failure'), { code: 'EIO' });
@@ -31,7 +33,7 @@ vi.mock('node:fs/promises', async importOriginal => {
   } };
 });
 const roots: string[] = [], phrase = 'CANARY-restore-hold-passphrase';
-afterEach(async () => { gate.failAt = 0; gate.failOn = ''; clearConfigCache(); for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true }); });
+afterEach(async () => { gate.failAt = 0; gate.failOn = ''; gate.onHold = null; gate.onLink = null; clearConfigCache(); for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true }); });
 async function fixture(keyFile = 'authority.key') {
   const base = await mkdtemp(join(tmpdir(), 'deckent-restore-hold-')); roots.push(base);
   const root = join(base, 'project'), data = join(base, 'data'), env = { HOME: join(base, 'home'), DECKENT_GLOBAL_HOME: join(base, 'global'), NO_COLOR: '1' };
@@ -208,4 +210,30 @@ it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket: b
   const f = await fixture('permit-epoch.key'), path = join(f.data, 'approvals/permit-epoch.key'), key = await readFile(path), layout = resolveProductLayout({ projectRoot: f.root, root: f.data }), old = await localPermitEpoch(layout, true);
   await rm(path); await restore(f); clearConfigCache(); expect(await readFile(path)).toEqual(key);
   const next = await localPermitEpoch(layout); expect(next).toMatch(/^[a-f0-9]{64}$/u); expect(next).not.toBe(old); await startsAndStops(f); expect(await readFile(path)).toEqual(key);
+});
+it.skipIf(process.platform !== 'linux')('one config file for both layers: after an interrupted restore only the set that published it may write it again', async () => {
+  const f = await fixture(), path = join(f.root, '.deckent/config.json'), other = join(f.base, 'other'), one = { ...f, set: join(f.base, 'one') }; f.env.DECKENT_GLOBAL_HOME = join(f.root, '.deckent');
+  const document = JSON.parse(await readFile(path, 'utf8'));
+  for (const [set, language] of [[one.set, 'tr'], [other, 'en']] as const) { await writeFile(path, JSON.stringify({ ...document, language })); clearConfigCache();
+    await executeBackup(f.root, { schemaVersion: 1, scopeId: 'scope', action: 'create', set }, phrase, { env: f.env }); }
+  await rm(path); clearConfigCache(); gate.under = [f.root, f.data]; gate.seen = 0; gate.failAt = 3;
+  await expect(restore(one)).rejects.toMatchObject({ code: 'BACKUP_RESTORE_INCOMPLETE' }); gate.failAt = 0;
+  const published = await readFile(path, 'utf8'); expect(JSON.parse(published)).toMatchObject({ language: 'tr' }); expect(await present(f.hold)).toBe(true); clearConfigCache();
+  await expect(restore({ ...f, set: other })).rejects.toMatchObject({ code: 'BACKUP_TARGET_CONFIG_PRESENT' });
+  expect(await readFile(path, 'utf8')).toBe(published); clearConfigCache();
+  await restore(one); expect(await present(f.hold)).toBe(false); expect(JSON.parse(await readFile(path, 'utf8'))).toMatchObject({ language: 'tr' });
+  // The file that already holds the set's document is left alone. A change made to it meanwhile stays, and the installation stays held: the set's key was checked for the old document.
+  const changed = JSON.stringify({ ...JSON.parse(await readFile(path, 'utf8')), approvals: { keyFile: 'another.key' } }); clearConfigCache();
+  gate.onHold = () => writeFile(path, changed); await expect(restore(one)).rejects.toMatchObject({ code: 'BACKUP_RESTORE_INCOMPLETE' }); gate.onHold = null;
+  expect(await readFile(path, 'utf8')).toBe(changed); expect(await present(f.hold)).toBe(true); clearConfigCache();
+  await expect(restore(one)).rejects.toMatchObject({ code: 'BACKUP_TARGET_CONFIG_PRESENT' });
+  await rename(path, `${path}.before-restore`); clearConfigCache(); await restore(one); expect(await present(f.hold)).toBe(false);
+});
+it.skipIf(process.platform !== 'linux')('one config file for both layers: a file made there after the check is not replaced; nothing is published and no hold is left', async () => {
+  const f = await fixture(), path = join(f.root, '.deckent/config.json'), one = { ...f, set: join(f.base, 'one') }; f.env.DECKENT_GLOBAL_HOME = join(f.root, '.deckent');
+  await executeBackup(f.root, { schemaVersion: 1, scopeId: 'scope', action: 'create', set: one.set }, phrase, { env: f.env });
+  await rm(path); clearConfigCache(); gate.onLink = () => writeFile(path, '{"language":"en"}', { mode: 0o600 });
+  await expect(restore(one)).rejects.toMatchObject({ code: 'BACKUP_TARGET_CONFIG_PRESENT' }); gate.onLink = null;
+  expect(await readFile(path, 'utf8')).toBe('{"language":"en"}'); expect(await present(f.hold)).toBe(false);
+  expect((await readdir(join(f.root, '.deckent'))).filter(name => name.includes('damaged'))).toEqual([]);
 });

@@ -22,6 +22,7 @@ export class SqliteInventoryReader implements DispatchInventoryStore {
   async loadEffect(scopeId: string, commandId: string) { return new SqliteEffectJournal(this.db).loadEffect(scopeId, commandId); }
   /** BeUser DR2-05: where a Run's work was made (its recorded source), read without a writer. */
   async loadRunWorkspaceCustody(scopeId: string, runId: string) { return new SqliteRunWorkspaceCustody(this.db).loadRunWorkspaceCustody(scopeId, runId); }
+  runsStartedAt(...query: Parameters<SqliteRunWorkspaceCustody['runsStartedAt']>) { return new SqliteRunWorkspaceCustody(this.db).runsStartedAt(...query); }
   constructor(path: string, options: SqliteInventoryOptions) {
     const parsed = sqliteLedgerOptionsSchema.unwrap().pick({ busyTimeoutMs: true }).strict().safeParse(options);
     if (!parsed.success) throw new AttemptStoreError('ATTEMPT_STORE_OPTIONS');
@@ -34,6 +35,7 @@ export class SqliteInventoryReader implements DispatchInventoryStore {
   assertUndelivered(identity: import('#domain/index.js').AttemptIdentity) { new SqliteDeliveryJournal(this.db).assertAvailable(identity, true); }
   loadDelivery(command: import('#engine/index.js').IntegrationDeliveryCommand) { return new SqliteDeliveryJournal(this.db).loadDelivery(command); }
   findDelivery(scope: string, id: string) { return new SqliteDeliveryJournal(this.db).findDelivery(scope, id); }
+  deliveredAttempts(scope: string, run: string) { return new SqliteDeliveryJournal(this.db).deliveredAttempts(scope, run); }
   loadAdoption(scope: string, id: string) { return new SqliteAdoptionJournal(this.db).loadAdoption(scope, id); }
   async loadIntegration(query: import('#engine/index.js').IntegrationQuery) {
     requireLedgerVersion(this.db, INTEGRATION_LEDGER_VERSION);

@@ -99,7 +99,7 @@ describe('monitor text snapshot', () => {
     expect(text).not.toMatch(/! [^\n]*most recent finished workers/);
     expect(text).toMatch(/\* dogfood [^\n]*! 3 warning\(s\)/);
     // PB-MON-UX: the build lives on the Installs card (commit · source tree · build time when reported), never in empty parentheses.
-    expect(text).toContain('build b0e66d92c0ff | source tree ffffffffffff | built 2026-10-02 08:00:00Z'); expect(text).toContain('build 76582f9f0000 | source tree ffffffffffff | built 2026-10-01 22:15:00Z');
+    expect(text).toContain('release 1.0.0-beta.2.3 | build b0e66d92c0ff | source tree ffffffffffff | built 2026-10-02 08:00:00Z'); expect(text).toContain('build 76582f9f0000 | source tree ffffffffffff | built 2026-10-01 22:15:00Z');
     expect(text).toContain('Expired approvals: 1 (history; no decision available).'); expect(text).not.toContain('expired 2 min 0 s ago'); expect(text).toContain('expires in 45 min');
     expect(text).toContain('! 1 min 35 s (stale)');
     expect(text).not.toContain('\u001b[');

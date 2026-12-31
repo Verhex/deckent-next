@@ -150,11 +150,19 @@ export function withdrawStartPermit(audit: AuditApplication, input: PersonAct & 
   catch (error) { if (!(error instanceof AuditError) || error.code !== 'AUDIT_CONFLICT' || !startPermitWithdrawn(audit, permit)) throw error; }
   return permit;
 }
-export type StartPermitStatus = Readonly<{ permit: StartPermit; state: 'active' | 'withdrawn' | 'expired' | 'restored' | 'no-folders'; started: number; today: number; open: readonly string[] }>;
-export function startPermitStatus(audit: Pick<AuditApplication, 'load'>, starts: (scopeId: string, permitId: string) => readonly StandingStart[], scopeId: string, now: number, epoch: string | null): StartPermitStatus | null {
+export type StartPermitStatus = Readonly<{ permit: StartPermit; state: 'active' | 'withdrawn' | 'expired' | 'restored' | 'no-folders'; started: number; today: number; open: readonly string[];
+  /** What this installation changed since the drawing while the limit is still active: `registry` = its jobs ask before they start, `delivery` = every delivery asks. */ changed?: readonly ('registry' | 'delivery')[];
+  /** The work classes whose deliveries ask by now while the others still go without. */ asking?: readonly string[] }>;
+export function startPermitStatus(audit: Pick<AuditApplication, 'load'>, starts: (scopeId: string, permitId: string) => readonly StandingStart[], scopeId: string, now: number, epoch: string | null,
+  installation?: Readonly<{ registry: WorkClassRegistry | undefined; setting: WorkPermitSetting | undefined }>): StartPermitStatus | null {
   const { permit } = newest(audit, scopeId); if (!permit) return null;
   const rows = starts(scopeId, permit.permitId), day = permitDay(now, permit.timeZone);
-  return { permit, state: startPermitWithdrawn(audit, permit) ? 'withdrawn' : now >= permit.endsAt ? 'expired' : ended(permit, epoch) ?? 'active', started: rows.length,
+  const state = startPermitWithdrawn(audit, permit) ? 'withdrawn' : now >= permit.endsAt ? 'expired' : ended(permit, epoch) ?? 'active', { delivery } = permit;
+  const asking = !installation || state !== 'active' || !delivery ? [] : delivery.ruleDigest !== standingRuleDigest(delivery.workClasses, installation.setting?.alwaysAskPaths ?? []) ? delivery.workClasses
+    : delivery.workClasses.filter(id => !permitWorkClasses(installation.setting).includes(id)), all = asking.length > 0 && asking.length === delivery?.workClasses.length;
+  const changed = !installation || state !== 'active' ? [] : [...(permit.registryDigest !== workClassRegistryDigest(installation.registry) ? ['registry' as const] : []),
+    ...(all ? ['delivery' as const] : [])];
+  return { permit, state, ...(changed.length ? { changed } : {}), ...(asking.length && !all ? { asking } : {}), started: rows.length,
     today: rows.filter(row => permitDay(row.admittedAt, permit.timeZone) === day).length, open: rows.filter(row => row.open).map(row => row.runId) };
 }
 

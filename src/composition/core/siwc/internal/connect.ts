@@ -1,5 +1,5 @@
 import { type ModelConnectCommand, type JsonObject } from '#domain/index.js';
-import { configuredInvocationProfiles, OAuthConnectionError, prepareSubscriptionConsent, modelInvocationProfileDigest, modelInvocationBillingAxis, type ConnectedAdapter } from '#engine/index.js';
+import { configuredInvocationProfiles, OAuthConnectionError, timedSubscriptionConsent, modelInvocationProfileDigest, modelInvocationBillingAxis, type ConnectedAdapter } from '#engine/index.js';
 import { SIWC_INFERENCE, listSiwcModels, siwcResponsesDefinitionSchema,
   OPENAI_CHAT_COMPLETIONS_FAMILY, OPENAI_CHAT_COMPLETIONS_VERSION } from '#adapters/index.js';
 import { loadComposedConfig } from '#composition/core/root/index.js';
@@ -7,7 +7,8 @@ import type { ConfigLoadOptions } from '#platform/index.js';
 import { withConfiguredSiwc, type SiwcBrowserPresentation } from './connection.js';
 
 /** One witnessed connect, followed by the existing governed catalog/profile/activation owners. */
-export function configuredSiwcConnect(root: string, command: ModelConnectCommand, options: ConfigLoadOptions, presentation: SiwcBrowserPresentation = {}) {
+export function configuredSiwcConnect(root: string, command: ModelConnectCommand, options: ConfigLoadOptions, presentation: SiwcBrowserPresentation = {},
+  consentAt: () => Promise<number> = async () => Date.now()) {
   let session: { connectionId: string; owner: { issuer: string; subject: string } } | null = null;
   const ensure = async () => {
     if (session) return session;
@@ -31,7 +32,7 @@ export function configuredSiwcConnect(root: string, command: ModelConnectCommand
       return withConfiguredSiwc(root, command.scopeId, options, 'lease', (app, caller) => listSiwcModels(signal => app.lease(selected.connectionId, caller, signal)));
     },
     async adapter(existing?: JsonObject | null): Promise<ConnectedAdapter> {
-      const selected = await ensure(), delegatedUse = prepareSubscriptionConsent(existing, command.delegate ?? [], selected.owner, Date.now());
+      const selected = await ensure(), delegatedUse = await timedSubscriptionConsent(existing, command.delegate ?? [], selected.owner, consentAt);
       let apiContinuation: unknown = existing?.['apiContinuation'] ?? null;
       if (command.subscription?.apiContinuation !== undefined) {
         const reference = command.subscription.apiContinuation;

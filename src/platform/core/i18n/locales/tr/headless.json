@@ -190,6 +190,7 @@
   "headless.connect.kindsLackConsent": "{kinds} iş türleri bu girişte çalışıyor ve şu modelleri hâlâ AI aktörlerinin (ai) kullanımına izin vermiyor: {models}. --model olmadan yapılan bağlantı bu bağlantıdaki her modele aynı onayı verir: {command}",
   "headless.connect.workerConsent": "İşçiler bu girişin onayında yapay zekâ aktörlerini (ai) de ister: {command} (kendi terminalinizden).",
   "headless.connect.workerConsentUnverified": "İşçiler bu girişin onayında yapay zekâ aktörlerini (ai) de ister, ancak tam adım adlandırılamıyor: {missing}. O modeli deckent models connect ile ai içeren bir --delegate vererek yeniden bağlayın.",
+  "headless.connect.workerConsentUnconfirmed": "Bağlanan modelin kayıtlı onayının, işçilerin istediği yapay zekâ aktörlerini (ai) içerdiği doğrulanamadı: {missing}. Kontrol etmek için o modeli deckent models connect --model ile tek başına bağlayın.",
   "headless.connect.consentMissing.config": "yapılandırma okunamadı",
   "headless.connect.consentMissing.profile": "bağlanan modelin profili ve girişi doğrulanamadı",
   "headless.connect.consentMissing.catalog": "modelin tam kimliği katalogdan okunamadı",

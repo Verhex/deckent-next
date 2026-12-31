@@ -3,7 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { LocalOsSessionAuthority, openSqliteAttemptStore, type SqliteAttemptStore } from '#adapters/index.js';
 import { effectIntentSchema, operationDescriptorSchema, settleEffect, type EffectCommand, type EffectIntent, type OperationDescriptor } from '#domain/index.js';
 import { EffectApplication, OperationPolicyAuthorization, refuseRequiredApproval } from '#engine/index.js';
@@ -123,7 +123,15 @@ it('claims nothing for an unobservable target or an oversized input; a session l
   observable = true; lapseAt = calls + 2;
   await expect(app().execute(command('op-1'))).rejects.toMatchObject({ code: 'SESSION_INACTIVE' });
   expect((await store.loadEffect('s', 'op-1'))!.state).toBe('claimed');
-  await expect(app().execute({ ...command('op-2'), target: command('op-1').target })).rejects.toMatchObject({ code: 'EFFECT_TARGET_BUSY' });
+  // L248: the refusal names the earlier command, only to a person who may inspect it and only inside its scope.
+  const blocked = { ...command('op-2'), target: command('op-1').target };
+  await expect(app().execute(blocked)).rejects.toMatchObject({ code: 'EFFECT_TARGET_BUSY', params: { earlier: 'op-1' } });
+  for (const inspect of [async () => { throw new Error('denied'); }, async () => 'require-approval' as const]) {
+    const load = vi.spyOn(allow, 'authorize').mockImplementation(async action => action === 'inspect' ? inspect() : 'allow');
+    expect(await app().execute(blocked).catch(error => [error.code, error.params])).toEqual(['EFFECT_TARGET_BUSY', undefined]); load.mockRestore();
+  }
+  const base = intent('op-3', { producer: { kind: 'principal' } }), other = { ...base, command: { ...base.command, scopeId: 'other', target: blocked.target } };
+  expect(await store.claimEffect(other).catch(error => [error.code, error.params])).toEqual(['EFFECT_TARGET_BUSY', undefined]);
   expect(applied).toBe(0);
   expect(await app().execute(command('op-1'))).toMatchObject({ status: 'settled' });
   expect(applied).toBe(1);

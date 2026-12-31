@@ -1,7 +1,7 @@
 import { siwcCliCommand } from '#surfaces/core/siwc/index.js';
 import { ErrorRegistry, emit, loadConfig, t, terminalSafeText, type ConfigLoadOptions, type ExitCode, type Locale } from '#platform/index.js';
 import { parseModelReference } from '#domain/index.js';
-import { commandLocale, hasCliAction } from '#surfaces/core/cli-kit/index.js';
+import { commandLocale, hasCliAction, readFlagWord } from '#surfaces/core/cli-kit/index.js';
 import { cliTableStyle, renderCliTable, resolveCommandScope, scopeLister, scopeNotice } from '#surfaces/core/cli-human/index.js';
 import type { ModelCommandContext } from './context.js';
 import { modelInvocationCommand } from './model-invocation.js';
@@ -85,13 +85,18 @@ function renderBinding(result: import('#engine/index.js').ModelBindingInspection
   t('models.availabilityNotObserved', {}, locale)].join('\n');
 }
 
+/** Whether `--connection` names `id`, as two words or as `--connection=id`: both forms reach the same consent cards. */
+const namesConnection = (argv: readonly string[], id: string) => argv.some((word, at) => {
+  const { flag, inline } = readFlagWord(word, ['--connection']); return flag === '--connection' && (inline ?? argv[at + 1]) === id;
+});
+
 export async function modelsCommand(argv: readonly string[], context: ModelCommandContext): Promise<void | ExitCode> {
   if (argv[1] === 'spending' || argv[1] === 'audit-spending' || argv[1] === 'reconcile-spending' || argv[1] === 'revise-budget' || argv[1] === 'create-budget') return modelSpendingCommand(argv, context);
   if (argv[1] === 'invoke' || argv[1] === 'invocation' || argv[1] === 'purge-content' || argv[1] === 'cancel') return modelInvocationCommand(argv, context);
   if (argv[1] === 'activation' || argv[1] === 'activate' || argv[1] === 'deactivate') return modelActivationCommand(argv, context);
   // WORKER-CURRENCY-2: the ledger model catalog; `models catalog activate` never reaches the chat activation command above.
   if (argv[1] === 'catalog') return modelCatalogCommand(argv, context);
-  if (context.siwc && ['connect', 'login', 'logout'].includes(argv[1] ?? '') && argv[argv.indexOf('--connection') + 1] === context.siwc.connection) return siwcCliCommand(argv, context, context.siwc.execute);
+  if (context.siwc && ['connect', 'login', 'logout'].includes(argv[1] ?? '') && namesConnection(argv, context.siwc.connection)) return siwcCliCommand(argv, context, context.siwc.execute);
   if (argv[1] === 'connect') return modelConnectCommand(argv, context);
   if (argv[1] === 'login') return modelLoginCommand(argv, context);
   // M2: which exact catalog model serves which role; `set` is a person's card.

@@ -86,7 +86,12 @@ const referenceKey = (reference: ModelReference) => `${reference.providerId}@${r
  * models to the key stays the governed catalog/profile path (open owner decision): the result names the next step instead.
  */
 /** Model connections of this terminal waiting for an approval: the same choice continues under its command id (display state, never authority). */
-const pendingConnections = new Map<string, string>(), PENDING_CONNECTIONS_KEPT = 32, answered = new Set<string>(); // AYSE-R2-05: providers whose server answered this session
+const pendingConnections = new Map<string, Readonly<{ commandId: string; connectionId?: string }>>(), PENDING_CONNECTIONS_KEPT = 32, answered = new Set<string>(); // AYSE-R2-05: providers whose server answered this session
+/** The request's own entry only: a connect with another consent, account or workspace neither uses nor drops it. */
+const keepPending = (key: string, waits: Readonly<{ commandId: string; connectionId?: string }> | null) => {
+  if (waits) pendingConnections.set(key, waits); else pendingConnections.delete(key);
+  while (pendingConnections.size > PENDING_CONNECTIONS_KEPT) pendingConnections.delete(pendingConnections.keys().next().value!);
+};
 type DeclaredConnectionModel = Readonly<{ id: string; label: string; detail: string; family: readonly string[] }>;
 async function connectionModelRows(kind: ProviderConnectKindView, connect: NonNullable<Host['providerConnect']>, enabled: boolean,
   declared: readonly DeclaredConnectionModel[], locale: Locale): Promise<ProviderPanelKind['models']> {
@@ -170,18 +175,17 @@ export function providerPanelPort(root: string, scopeId: string, host: Host & { 
       summary: t('tui.provider.model.refused', { model: shown }, locale), approvalId: null } });
     if (!choice) return refused(t('tui.provider.unavailable', {}, locale), 'before-profile-write');
     // A connection waiting for approval continues under the same command id (its config approval names it); anything else is a new command.
-    const pendingKey = JSON.stringify([request.kind, request.endpoint, request.model]);
-    const command: ModelConnectCommand = { schemaVersion: 1, commandId: pendingConnections.get(pendingKey) ?? randomUUID(), scopeId, connection: request.kind,
+    const pendingKey = JSON.stringify([scopeId, request, extra]);
+    const command: ModelConnectCommand = { schemaVersion: 1, commandId: pendingConnections.get(pendingKey)?.commandId ?? randomUUID(), scopeId, connection: request.kind,
       endpoint: request.endpoint, ...(request.workspaceId ? { workspaceId: request.workspaceId } : {}), model: choice as ModelConnectCommand['model'], ...extra };
     let result: ModelConnectResult;
     try { result = await host.connectModel!(root, command, options); } catch (error) {
-      pendingConnections.delete(pendingKey);
+      keepPending(pendingKey, null);
       // PRE-8 v2: a main-vault key without a grant goes back to the window, which offers the first-use card.
       if (isCodedError(error, 'SECRET_GRANT_REQUIRED')) throw error;
       return refused(request.model === PULL && ['MODEL_CONNECT_MODEL_UNKNOWN', 'MODEL_CONNECT_NO_AVAILABLE'].includes(String((error as { code?: unknown } | null)?.code)) ? `${t('tui.provider.pull.none', { kind: label }, locale)} ${connectErrorText(error)}` : connectErrorText(error), error instanceof DeckentError ? error.params?.['connectPhase'] : undefined); // BeUser M-01: nothing to connect, then the typed cause; never an internal id
     }
-    if (result.status === 'approval-pending') pendingConnections.set(pendingKey, command.commandId); else pendingConnections.delete(pendingKey);
-    while (pendingConnections.size > PENDING_CONNECTIONS_KEPT) pendingConnections.delete(pendingConnections.keys().next().value!);
+    keepPending(pendingKey, result.status === 'approval-pending' ? { commandId: command.commandId } : null);
     // Walk A5 #7: a pull is named by its connection and what it connected, never by the menu action that started it.
     const named = request.model === PULL && result.status === 'connected' ? t('tui.provider.pull.connectedName', { kind: label, count: result.models?.filter(model => model.state === 'connected').length ?? 0 }, locale) : shown;
     const partial = result.models?.some(row => row.state !== 'connected') ? t('models.connect.pull.names',
@@ -239,7 +243,15 @@ export function providerPanelPort(root: string, scopeId: string, host: Host & { 
         return { id: host.siwc!.connection, reason: ErrorRegistry.createError(status === 'store' ? 'OAUTH_CONNECTION_STORE_REQUIRED' : 'SIWC_STORE_NOT_PERSONAL', { locale, params }).message };
       } catch { return null; } finally { clearTimeout(timer); }
     } } : {}),
-    ...(host.siwc ? { siwc: { connection: host.siwc.connection, locale, execute: (request, presentation) => host.siwc!.execute(root, { ...request, scopeId }, options, presentation) } } : {}),
+    ...(host.siwc ? { siwc: { connection: host.siwc.connection, locale, async execute(request, presentation) {
+      const key = JSON.stringify([scopeId, host.siwc!.connection, request.delegate ?? [], request.apiContinuation ?? null]), kept = request.newAccount ? undefined : pendingConnections.get(key);
+      const waits = request.operation === 'connect' && kept && (!request.connectionId || request.connectionId === kept.connectionId) ? kept : {};
+      const run = () => host.siwc!.execute(root, { ...request, ...waits, scopeId }, options, presentation);
+      if (request.operation !== 'connect') return run();
+      const result = await run().catch((error: unknown) => { keepPending(key, null); throw error; });
+      keepPending(key, result.models?.status === 'approval-pending' ? { commandId: result.models.commandId, ...(result.connectionId ? { connectionId: result.connectionId } : {}) } : null);
+      return result;
+    } } } : {}),
     ...(secretGrant ? { secretGrant } : {}),
     ...(host.prepareMainSecret ? { async prepareKey(kind: string, endpoint: string | null) {
       consentTarget = undefined;

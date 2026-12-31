@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { chatTurnCommandSchema, interruptedCalls, interruptedReply } from '#domain/index.js';
+import { AGENT_TOOL_RESULT_RULE, agentTurnStreamEventSchema, chatTurnCommandSchema, interruptedCalls, interruptedReply } from '#domain/index.js';
 import { agentToolArgumentsDigest, uncertainToolRepeat } from '#engine/index.js';
 import { ErrorRegistry } from '#platform/index.js';
 import { describe, expect, it } from 'vitest';
@@ -221,6 +221,52 @@ describe('terminal agent turn stream', () => {
     await streamLineTurn((async function* (): AsyncIterable<TurnDelta> { yield* [...call('c1', 'edit_file', 'edit', 'ok'), ...call('c2', 'edit_file', 'edit', 'denied'), ...call('c3', 'run_shell', 'shell', 'ok')]; yield { kind: 'text', text: 'Done.' }; yield { kind: 'done', finish: 'stop', note: null }; })(),
       { out: { write: text => { out += text; } }, err: { write: text => { err += text; } }, cancel: () => {}, project: text => text.replaceAll('line-secret-1', '[hidden]'), toolLine: tool => `${tool.name} ${tool.status}`, approvalLine: () => '' });
     expect(out).toBe('Done.\n'); expect(err).toBe('edit_file ok\n-teh c1\n+  the [hidden]\nedit_file denied\nrun_shell ok\n');
+  });
+
+  it('L338: a stopped call\'s unknown effect reaches the tool line from the service event', async () => {
+    const p = ports(async (command, emit) => {
+      emit({ kind: 'tool.started', callId: command.turnId, name: 'write_file', target: 'a.ts' });
+      emit(agentTurnStreamEventSchema.parse({ kind: 'tool.finished', callId: command.turnId, name: 'write_file', status: 'cancelled', ms: 1, bytes: 0, effect: 'unknown' }));
+      return result({ turnId: command.turnId, answer: 'x' });
+    });
+    let err = '';
+    await streamLineTurn(streamTerminalAgentTurn(input, p.value), { out: { write: () => {} }, err: { write: text => { err += text; } }, cancel: () => {}, project: text => text,
+      toolLine: call => `${call.name} ${call.status} ${call.effect}`, approvalLine: () => '' });
+    expect(err).toBe('write_file cancelled unknown\n');
+  });
+
+  it('L338: a cancel that closes the stream before the call finished still warns the person about a running write, never about a read or a call that waits for its card', async () => {
+    const cancelledDuring = async (name: string, card?: 'waiting' | 'allowed' | 'result') => {
+      const abort = new AbortController(), p = ports(async (_command, emit) => {
+        emit({ kind: 'message', message: { role: 'assistant', content: '', toolCalls: [{ id: 'c1', name, argumentsJson: '{}' }] } });
+        emit({ kind: 'tool.started', callId: 'c1', name, target: 'a.ts' });
+        if (card) emit({ kind: 'approval.requested', callId: 'c1', approvalId: 'ap', revision: 1, summary: 's', preview: 'p', expiresAt: 9, ...(card === 'result' ? { rule: AGENT_TOOL_RESULT_RULE } : {}) } as never);
+        if (card === 'allowed') emit({ kind: 'approval.settled', callId: 'c1', approvalId: 'ap', outcome: 'allow' });
+        abort.abort(); throw ErrorRegistry.createError('LOCAL_RUNTIME_TRANSPORT');
+      });
+      const deltas = await collect(streamTerminalAgentTurn({ ...input, signal: abort.signal }, { ...p.value, toolClass: builtinAgentToolClass }));
+      expect(deltas.at(-1)).toEqual({ kind: 'done', finish: 'cancelled', note: null });
+      return deltas.filter(delta => delta.kind === 'tool' && delta.phase === 'finished');
+    };
+    for (const name of ['write_file', 'edit_file', 'run_shell']) expect(await cancelledDuring(name)).toMatchObject([{ name, target: 'a.ts', status: 'cancelled', effect: 'unknown' }]);
+    expect(await cancelledDuring('write_file', 'allowed')).toHaveLength(1);
+    // The card for showing the result comes after the write ran, also when the policy allowed that write without a card.
+    expect(await cancelledDuring('write_file', 'result')).toHaveLength(1);
+    expect(await cancelledDuring('write_file', 'waiting')).toEqual([]); expect(await cancelledDuring('read_file')).toEqual([]);
+  });
+
+  it('L338: line mode is told whether the refused card came before the call or only for its result', async () => {
+    const cards: unknown[] = [];
+    for (const rule of [undefined, AGENT_TOOL_RESULT_RULE]) {
+      const p = ports(async (command, emit) => {
+        emit({ kind: 'tool.started', callId: 'c1', name: 'write_file', target: 'a.ts' });
+        emit({ kind: 'approval.requested', callId: 'c1', approvalId: 'ap', revision: 1, summary: 's', preview: 'p', expiresAt: 9, ...(rule ? { rule } : {}) });
+        return result({ turnId: command.turnId, finish: 'cancelled', answer: null });
+      });
+      await streamLineTurn(streamTerminalAgentTurn(input, p.value), { out: { write: () => {} }, err: { write: () => {} }, cancel: () => {}, project: text => text,
+        toolLine: () => '', approvalLine: (summary, ran) => { cards.push([summary, ran]); return summary; } });
+    }
+    expect(cards).toEqual([['s', false], ['s', true]]);
   });
 
   it('keeps the wait on stderr and out of the answer and recovery history, even on disconnect', async () => {

@@ -3,12 +3,12 @@ import { createHash } from 'node:crypto';
 import { promisify } from 'node:util';
 import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterEach, expect, it, vi, type TestContext } from 'vitest';
 import { DockerSupervisor, GitWorkspaceBroker, openSqliteAuditStore, readLocalOsIdentity } from '#adapters/index.js';
 import { AuditApplication } from '#engine/index.js';
 import { AuditError } from '#domain/index.js';
-import { clearConfigCache, productResourcePath } from '#platform/index.js';
+import { clearConfigCache, productResourcePath, resolveGlobalConfigPaths } from '#platform/index.js';
 import { openConfiguredAttemptStore } from '../support/configured-open.js';
 import { createConfiguredRun, inspectConfiguredRun, reserveConfiguredRunTasks } from '#composition/core/runs/index.js';
 import { inspectMonitor } from '#composition/core/monitor/index.js';
@@ -94,6 +94,20 @@ it('refuses a committed .env, *.pem and a key-shaped string before any dispatch:
     // Permanent: the closed attempt is never started again and nothing is rewritten.
     await expect(executeConfiguredTask(f.project, f.identity, f.options)).rejects.toMatchObject({ code: 'RUN_STORE_CONFLICT' });
     expect(capture).not.toHaveBeenCalled(); expect(await f.auditPage()).toHaveLength(1);
+  } finally { f.store.close(); }
+});
+
+it('refuses a value configured in deckent that only the Git history still holds, before any dispatch', async context => {
+  const value = `history-${'q'.repeat(20)}-value`, f = await fixture(context, { 'README.md': '# project\n', 'old.txt': `${value}\n` });
+  try {
+    await exec('/usr/bin/git', ['-C', f.project, 'rm', '-q', '--', 'old.txt']); await exec('/usr/bin/git', ['-C', f.project, 'commit', '-q', '-m', 'removed']);
+    const installation = resolveGlobalConfigPaths(f.options.env).platformPath; await mkdir(dirname(installation), { recursive: true, mode: 0o700 });
+    await writeFile(installation, JSON.stringify({ service: { identity: { scopeId: 's', serviceId: '$DECK:HISTORY_FIXTURE' } } }), { mode: 0o600 }); clearConfigCache();
+    const capture = vi.spyOn(DockerSupervisor.prototype, 'captureProfile'), id = (await exec('/usr/bin/git', ['-C', f.project, 'rev-parse', 'HEAD~1:old.txt'])).stdout.trim();
+    const failure = await executeConfiguredTask(f.project, f.identity, { ...f.options, secretResolver: async () => value }).catch((error: unknown) => error);
+    expect(failure).toMatchObject({ code: 'WORKER_TREE_SECRET_REFUSED', params: { count: 1, paths: `.git/objects/${id} (known-secret)` } });
+    expect(JSON.stringify([failure, await f.auditPage()])).not.toContain(value);
+    expect(capture).not.toHaveBeenCalled(); expect(await readdir(f.workspaces)).toEqual([]);
   } finally { f.store.close(); }
 });
 

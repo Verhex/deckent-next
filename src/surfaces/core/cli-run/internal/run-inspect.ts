@@ -1,12 +1,12 @@
 import { readFailureReasonText, readHeadlessDiagnosticIdentifier } from '#platform/index.js';
 import { t, terminalSafeText, type Locale } from '#platform/index.js';
-import { acceptanceEvidenceText } from '#surfaces/core/cli-human/index.js';
+import { acceptanceEvidenceText, runTitle } from '#surfaces/core/cli-human/index.js';
 import { poolDriftLine, poolWaitLine } from '#surfaces/core/cli-admin/index.js';
 import type { RunView } from '#engine/index.js';
 import { hasLiveWork } from '#domain/index.js';
 import { renderRunObservation, exitEvidenceText, acceptedLabel, briefQualifiesAcceptance, notAcceptedLabel, notAcceptedNextStep, quotaWaitText, quotaAskLines, renderAcceptanceLine, renderBriefLines, renderCostSummary, renderGraphSummaryLines, renderTaskAgentLines, renderWorkerModelLine, workerEndLines } from '#surfaces/core/monitor/index.js';
 import { runExitLines, workerCheckGuidance, restartWaitText, runProgressionLines, runHoldNextText, runHoldReasonText } from '#surfaces/core/recovery-text/index.js';
-import { runStateWord, runTitle, shownId } from './run-human.js';
+import { runStateWord, shownId } from './run-human.js';
 import { runHoldsUnknownAttempt, runNeedsClose } from '#surfaces/core/terminal-ledger/index.js';
 import type { RunCommandContext } from './context.js';
 import REGISTRY from './run.json' with { type: 'json' };
