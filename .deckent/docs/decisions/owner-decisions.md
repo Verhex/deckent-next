@@ -2250,6 +2250,9 @@ Source: the K05 review rounds (Astra 4202–4204, 4213), the Desktop S1a BeUser 
   terminal turns it on. The terminal stays open for the delivery. Anything unmet, unreadable, expired, withdrawn or denied brings the existing card.
   `main`, protected and checked-out branches, publication, rollback, secrets, money, policy changes, external writes and worker cards keep asking.
   Merging the code switches it on nowhere.
+- **374: the lead carries routine approvals (2026-12-25, “sürekli bana onay sormasın sen ilerlet bana sonucu bildir”)**
+  Ordinary development steps and N1 job cards proceed without a question, and the lead reports the result. Secrets, money, policy or
+  permission changes, publication and the live installation still need the owner's word. A card the product reserves for a person is never bypassed.
 - **375, second point: feature parts on N1 (2026-12-25)**
   On N1 only, parts of class `feature` may also be delivered to `dogfood/adopted` without asking, under the same limits as 373: at most 10 files and
   300 lines, in folders named in the plan. The installation must choose this in its own configuration; the default stays small parts only, and no
@@ -2259,6 +2262,11 @@ Source: the K05 review rounds (Astra 4202–4204, 4213), the Desktop S1a BeUser 
   this changes S4/S6 (an AI proposal always needs the start card), 160 (low-risk classes only) and 159 (verified chat proposals only). Accepted risk:
   another program running under the same account can start jobs inside the limit. High-risk classes cannot be named, policy denials stand, and secrets,
   money, policy, `main`, publication and the live installation stay the person's. The product default is off; merging the code switches it on nowhere.
+- **376: more time for the `required verify` check (2026-12-25)**
+  Its limit rises from 3 to 10 minutes. No test is removed and no paid runner is added.
+- **Merge without another question (2026-12-27, “onaylıyorum, sormana gerek yok, tam onay ve yetki verdim zaten”)**
+  A pull request with a clean independent review and green CI merges without asking, permission code and CI settings included; the lead reports it.
+  Lead's reading: this does not cover secrets, data migration or installation changes (351), loosening a policy, money, publication, an N1 switch or the live installation.
 - **379: the chat does small work itself beside a worker registry (2026-12-28; amends 245 and 245a)**
   With the worker registry configured, the chat model edits project files, runs commands and uses connected MCP tools directly, inside the chosen
   permission mode and policy. Large or parallel work, or work the person wants workers to do, goes through `propose_work`. No permission, card or
@@ -2277,3 +2285,22 @@ Source: the K05 review rounds (Astra 4202–4204, 4213), the Desktop S1a BeUser 
   of the exact changes shown for that target. A change of patch, target or reason needs a new question.
   A typed n declines them all under 380. Esc leaves them unanswered. The d key and “detaylandır” show the files, line counts,
   worker report and verification status without deciding. Use `/deliver` to choose jobs individually.
+- **382: fixed agents for fixed jobs (2026-12-30, “Sabit agentlara sabit işler gitsin”)**
+  Every kind of work has its agent, its results are tracked, and agents and skills evolve. This is a core product feature and is also used in this repository.
+- **383: fixed agent scope (2026-12-31, “onaylandı”)**
+  - An author, a reviewer and a walker are fixed agents of the product; what they find goes to the scorecard of the responsible agent.
+  - Target for 2027-01-31: the foundation, the agent chain, resource management, memory, the trial stage of evolution, and a Windows application running through WSL.
+    Later: Windows without WSL, a multi-machine cloud (only its contract is in the January scope) and automatic promotion.
+  - The agents arrive in a ready, signed package.
+- **384: the fixed agent plan is approved (2026-12-31, “Ajan mimarisi okeydir onu onayladım”)**
+  - Chain length: a small job has an author and a reviewer. The walker joins when something a person sees changes. Security, permission and business
+    operations (for example ERP) always use all three. Accepted cost: a usability defect in a small job can be found later. Small work the chat does itself under 379 stays outside the chain.
+  - The Windows application does not wait for the ERP journey: S1a, D1b, S2, S3, then the ERP journey with D5 and D6. This amends the order in 256 and 325.
+    The walk without a terminal that gates S2 is split: code and document work now, ERP work with D6. S1 and S2 are fully closed only when both pass.
+    Approval opens in the application only after it is proven that another program of the same account cannot answer for the person. D6 follows the agent core and P2.
+    Accepted cost: the first application does not show ERP results.
+  - Fewer cards at first setup: skill and agent definitions share one package card, and scorecard settings share a second one with the signing permission on its own line.
+    Trusting the publisher, permission for AI to execute, starting a job and retiring an agent stay separate.
+    The first package ships inside the product release. Its publisher key is asked separately, as are the cost of Windows signing and any device.
+- **385: known limits first (2026-12-31, “356 maddelik sınır mı olur”)**
+  Before the other steps of the working-system review, `docs/known-limits.md` is cleaned up and brought up to date.
