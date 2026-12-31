@@ -89,7 +89,7 @@ Yapay zekânın başlangıç kartını onaylamak eksik yürütme izni vermez. Ki
 inceler ve `--preview` yerine `--apply` kullanarak uygular. Yapay zekâ işaretli
 terminal reddedilir. Gerçek eksik hücreyi ve kurtarma komutunu `/runs`, iş ayrıntısı veya `deckent run inspect` ile okuyun.
 Servis yeniden başlamadan önce onaylanmış ama başlamamış öneri yeniden önerilir; kayıtlı iş varsa önce kişinin kendi
-izinleriyle iptal edilir. [Kurtarma ve yükseltme ayrıntıları](known-limits.tr.md#beta21-yükseltmesinden-sonra-yapay-zekâ-işi).
+izinleriyle iptal edilir. [Kurtarma ve yükseltme ayrıntıları](upgrade-notes.tr.md#beta21-yükseltmesinden-sonra-yapay-zekâ-işi).
 
 ## Kaldırma
 
