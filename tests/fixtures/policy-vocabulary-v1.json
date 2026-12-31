@@ -180,6 +180,7 @@
     {
       "kind": "model-activation",
       "actions": [
+        "follow-family",
         "activate",
         "deactivate",
         "inspect"

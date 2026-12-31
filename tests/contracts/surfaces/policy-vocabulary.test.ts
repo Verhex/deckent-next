@@ -31,7 +31,7 @@ it('publishes the versioned policy action/resource matrix through the SDK', () =
   expect(getPolicyVocabulary().resources.find(r => r.kind === 'attempt')!.actions).toContain('recover-output');
   expect(getPolicyVocabulary().resources.find(r => r.kind === 'service')!.actions).toEqual(['shutdown']);
   expect(getPolicyVocabulary().resources.find(r => r.kind === 'operation')!.actions).toEqual(['execute', 'compensate', 'inspect']);
-  expect(getPolicyVocabulary().resources.find(r => r.kind === 'model-activation')!.actions).toEqual(['activate', 'deactivate', 'inspect']);
+  expect(getPolicyVocabulary().resources.find(r => r.kind === 'model-activation')!.actions).toEqual(['follow-family', 'activate', 'deactivate', 'inspect']);
   expect(getPolicyVocabulary().resources.find(r => r.kind === 'provider-spend-account')!.actions).toEqual(['inspect', 'audit', 'reconcile', 'budget-revision']);
   // Terminal agent tools (T-L3): the tool name is the resource id; every loop call is authorized with invoke.
   expect(getPolicyVocabulary().resources.find(r => r.kind === 'agent-tool')!.actions).toEqual(['invoke']);

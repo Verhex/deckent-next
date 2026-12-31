@@ -322,6 +322,7 @@
             "TMPDIR"
           ],
           "configDir": "CODEX_HOME",
+          "accountRunDir": "CODEX_SQLITE_HOME",
           "deny": [
             "CODEX_API_KEY",
             "OPENAI_API_KEY"

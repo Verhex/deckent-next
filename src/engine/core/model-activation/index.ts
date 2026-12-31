@@ -22,3 +22,4 @@ export type { ModelRoleAdmissionPorts, ModelRoleAssignCommand, ModelRoleAssignRe
   /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ ModelRoleRow } from './internal/model-role-admission.js';
 export { assignTaskWorker, workerCandidatePool, type WorkerAssignmentContext, type PendingWorkerAssignment } from './internal/worker-assignment.js';
 export { observeWorkerVersions, workerLaunchDiagnostic } from './internal/worker-versions.js';
+export { familyPermission, familyOwner, familyConsent, familyCandidates, assessFamilyWorker, followedWorker, type FamilyFollowStatus, type FamilyCreditReader, type FamilyConnection } from './internal/follow-family.js';

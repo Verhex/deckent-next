@@ -1,4 +1,4 @@
-import { isBeuserEvaluatorPrincipal, isAiPrincipal, isAuditorPrincipal, isCatalogAggregatorPrincipal, isMemoryDistillerPrincipal, isMemoryEvaluatorPrincipal, isNervousPrincipal, isRecoveryPrincipal } from '#domain/core/principal/index.js'; import { AI_NON_DELEGABLE_CARD_CELLS } from '#domain/core/approval/index.js';
+import { isFamilyFollower, isBeuserEvaluatorPrincipal, isAiPrincipal, isAuditorPrincipal, isCatalogAggregatorPrincipal, isMemoryDistillerPrincipal, isMemoryEvaluatorPrincipal, isNervousPrincipal, isRecoveryPrincipal } from '#domain/core/principal/index.js'; import { AI_NON_DELEGABLE_CARD_CELLS } from '#domain/core/approval/index.js';
 /** S5 (AUDITOR-MODEL Q4): the only actions the auditor principal may ever be granted. A security invariant, never policy data. */
 export const AUDITOR_READ_ACTIONS = Object.freeze(['inspect', 'list', 'verify'] as const);
 /** S6 Nervous (K-B): the only actions the Nervous principal may ever be granted; it writes no state (the broker applies proposals). */
@@ -36,6 +36,8 @@ const AUTHORITY_APPROVAL_IDS = Object.freeze(['identity-profile', 'policy-mcp-ca
  * purge and contest too; the memory distiller is held to its exact allow-list; S4B-3: the evaluator to its own, and only it may verify/contest).
  */
 export function aiAuthorityFloor(actor: { readonly issuer: string; readonly assurance?: string }, resource: { readonly kind: string; readonly id: string }, action: string): boolean {
+  if (isFamilyFollower(actor)) return actor.assurance !== 'workload-verified' || resource.kind !== 'model-activation' || action !== 'follow-family';
+  if (resource.kind === 'model-activation' && action === 'follow-family') return true;
   if (!isAiPrincipal(actor)) return false;
   if (isBeuserEvaluatorPrincipal(actor) && !pairIn(BEUSER_EVALUATOR_ALLOWED_PAIRS, resource.kind, action)) return true;
   // The auditor reads and writes nothing else: every other action (any resource, any extension's future action) is refused whatever is granted.

@@ -1,6 +1,6 @@
 import { ConfigApplicationError, configFieldView, type ConfigLayer, type ConfigSnapshot, type ConfigDocumentPort } from '#engine/index.js';
 import { assertGlobalConfigEnvironment, globalConfigEnvironment, assertConfigTarget, configNamesMatch, readConfigDocuments, versionedConfig, withConfigTargetLock, serializeJsonDocument, type ConfigLoadOptions } from '#platform/index.js';
-import { AGENT_ENVIRONMENT_KEY, isRecord, digestText, ErrorRegistry } from '#platform/index.js';
+import { AGENT_ENVIRONMENT_KEY, FAMILY_FOLLOW_KEY, familyFollowBlocked, isRecord, digestText, ErrorRegistry } from '#platform/index.js';
 
 /** Filesystem adapter: fixed bootstrap paths, guarded preimages, durable backups and atomic publication. */
 export function createConfigFileDocuments(projectRoot: string, options: ConfigLoadOptions = {}): ConfigDocumentPort {
@@ -35,7 +35,8 @@ export function createConfigFileDocuments(projectRoot: string, options: ConfigLo
         const after = { ...before, document: plan.document, ...(layer === 'project' ? { project: plan.document } : { global: plan.document }) };
         return { keyPath: input.keyPath, layer, beforeDigest: before.digest, afterDigest: digestText(serializeJsonDocument(plan.document)), backupPath,
           // A project only adds to the floored marker list, so it never overrides an installation write of it.
-          overridden: configFieldView(after, input.keyPath).source === 'env' || layer === 'global' && !`${input.keyPath}.`.startsWith(`${AGENT_ENVIRONMENT_KEY}.`)
+          overridden: layer === 'project' && input.keyPath === FAMILY_FOLLOW_KEY && familyFollowBlocked(after.global, after.project)
+            || configFieldView(after, input.keyPath).source === 'env' || layer === 'global' && !`${input.keyPath}.`.startsWith(`${AGENT_ENVIRONMENT_KEY}.`)
             && configFieldView(after, input.keyPath).source === 'project' };
       }, waitingPolicy.writeLockTimeoutMs, { ...options, checkTarget });
     },

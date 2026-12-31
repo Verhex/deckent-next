@@ -10,12 +10,13 @@ import { loadConfiguredScopeContext } from '#composition/core/scoped-request/ind
 import { inspectConfiguredModelActivation } from './inspect.js';
 import { queryFailure } from '#composition/core/query-errors/index.js';
 import { activationAuthority, assertConfiguredActivationWitness, type ActivationAuthority } from './activation-authority.js';
+import { familyStatuses } from './follow-family.js';
 import { catalogEvidence, activationReceiptOptions } from './catalog-evidence.js';
 
 type Context = Awaited<ReturnType<typeof loadConfiguredScopeContext>>;
 type Channel = Extract<ModelCatalogChannelView, { access: 'allowed' }>;
 /** `register`: the register path's person witness (the switch-on witness), asked only when a retired model with an active row turns current. */
-function catalogApplication(context: Context, authority?: ActivationAuthority, register?: (operation: string) => Promise<void>) {
+export function catalogApplication(context: Context, authority?: ActivationAuthority, register?: (operation: string) => Promise<void>) {
   const decide = new ModelCatalogPolicyAuthorization({ async load() { return context.document; } });
   const authorize: ModelCatalogAuthorizer['authorize'] = authority ? (...args) => authority.authorize(({ document }) =>
     new ModelCatalogPolicyAuthorization({ async load() { return document; } }).authorize(...args)) : decide.authorize.bind(decide);
@@ -49,7 +50,7 @@ export async function inspectConfiguredModelCatalog(projectRoot: string, query: 
     return { ...result, channels: await Promise.all(result.channels.map(async channel => {
       if (channel.access !== 'allowed') return channel;
       const provider = declared.providers.find(provider => provider.id === channel.channelId && provider.version === channel.providerVersion);
-      return { ...channel, models: await Promise.all(channel.models.map(async entry => {
+      const models = await Promise.all(channel.models.map(async entry => {
         const model = provider?.models.find(model => model.nativeId === entry.modelId);
         if (!model) return entry;
         const chat = await inspectConfiguredModelActivation(projectRoot, { schemaVersion: 1, scopeId: query.scopeId,
@@ -57,7 +58,12 @@ export async function inspectConfiguredModelCatalog(projectRoot: string, query: 
         const chatState = chat.activation?.state ?? null;
         return { ...entry, chatState, activationConflict: !(chatState === 'active' && (!channel.activation || !entry.activation)) && (chatState === 'active') !== (channel.activation?.state === 'active' && entry.activation?.state === 'active'),
           ...(chat.governedUse ? { governedUse: chat.governedUse } : {}) }; // workers never activated = /setup, not reconcile
-      })) };
+      }));
+      const statuses = await familyStatuses(context, query.scopeId, options, { ...channel, models }).catch(() => null);
+      return { ...channel, models: models.map(entry => {
+        const familyFollow = statuses?.get(entry.modelId);
+        return familyFollow ? { ...entry, familyFollow } : entry;
+      }) };
     })) };
   } catch (error) { throw queryFailure(error); }
 }

@@ -209,6 +209,7 @@
   },
   "models": {
     "headless": {
+      "autoActivateFamilyUpdates": false,
       "paidExtraUsage": "continue",
       "preview": false
     },

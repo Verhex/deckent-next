@@ -130,6 +130,17 @@ it('unset removes the authored key and reports the remaining effective value and
   await writeFile(path, JSON.stringify({ language: 'en' })); clearConfigCache(); output.length = 0;
   await configCommand(['config', 'unset', 'language', '--scope', 'scope-a', '--lang', 'en'], { ...ctx, env: { ...env, DECKENT_LANGUAGE: 'tr' } });
   expect(output.join('')).toContain('Effective value: tr (source: env)');
+  // An explicit installation refusal survives a project write. The notice identifies the layer in force.
+  const follow = 'models.headless.autoActivateFamilyUpdates';
+  await writeFile(join(global, 'config.json'), JSON.stringify({ models: { headless: { autoActivateFamilyUpdates: false } } }));
+  clearConfigCache(); output.length = 0;
+  await configCommand(['config', 'set', follow, 'true', '--scope', 'scope-a', '--lang', 'tr'], ctx);
+  expect(output.join('')).toContain('Bu kurulumda');
+  expect(JSON.parse(await readFile(path, 'utf8')).models.headless.autoActivateFamilyUpdates).toBe(true);
+  output.length = 0;
+  await configCommand(['config', 'explain', follow, '--lang', 'en'], ctx);
+  expect(output.join('')).toContain('Source: global');
+  expect(output.join('')).toContain('disabled for this installation');
   // K3: the floored marker list shows unindexed; an index a person reads is the written layer's index they edit; a project never overrides it.
   await writeFile(join(global, 'config.json'), JSON.stringify({ cli: { agentEnvironment: ['AI_AGENT'] } }));
   await writeFile(path, JSON.stringify({ cli: { agentEnvironment: ['MY_AGENT'] } })); clearConfigCache(); output.length = 0;

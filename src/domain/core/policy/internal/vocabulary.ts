@@ -33,7 +33,7 @@ export const policyResources = Object.freeze({
   taskDecision: Object.freeze({ kind: 'task-decision' as const, actions: Object.freeze(['accept', 'reject', 'answer'] as const) }),
   runDecision: Object.freeze({ kind: 'run-decision' as const, actions: Object.freeze(['resume', 'close'] as const) }),
   service: Object.freeze({ kind: 'service' as const, actions: Object.freeze(['shutdown'] as const) }),
-  modelActivation: Object.freeze({ kind: 'model-activation' as const, actions: Object.freeze(['activate', 'deactivate', 'inspect'] as const) }),
+  modelActivation: Object.freeze({ kind: 'model-activation' as const, actions: Object.freeze(['follow-family', 'activate', 'deactivate', 'inspect'] as const) }),
   modelInvocation: Object.freeze({ kind: 'model-invocation' as const, actions: Object.freeze(['invoke', 'inspect', 'inspect-content', 'purge-content', 'cancel-invocation'] as const) }),
   providerSpendAccount: Object.freeze({ kind: 'provider-spend-account' as const, actions: Object.freeze(['inspect', 'audit', 'reconcile', 'budget-revision'] as const) }),
   // Terminal agent tools (T-L3): the resource id is the tool name; every call of the loop is authorized with action invoke.

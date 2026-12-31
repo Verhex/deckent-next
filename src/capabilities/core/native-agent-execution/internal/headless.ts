@@ -42,7 +42,7 @@ export const nativeCliHeadlessSchema = z.strictObject({ schemaVersion: z.literal
     hiddenFlags: z.array(z.strictObject({ flag, probe: z.union([z.literal('max-turns-capability'), z.strictObject({ args: argumentsSchema, refusal: z.array(argument).min(1).readonly() }).readonly()]) }).readonly()).max(8).readonly() }).readonly(),
   auth: authSchema,
   env: z.strictObject({ fixed: z.record(envName, z.string().refine(value => !value.includes('\0'))).readonly(), runDir: names,
-    configDir: envName, deny: names.refine(value => value.length > 0) }).readonly(),
+    configDir: envName, accountRunDir: envName.optional(), deny: names.refine(value => value.length > 0) }).readonly(),
   guards: guardsSchema,
   /** `stderrSummaryBytes`: the redacted stderr tail kept when the CLI ends before a complete turn (an unknown outcome's evidence, inside the profile's response bound). */
   limits: z.strictObject({ stdinMaxBytes: positive, maxLineBytes: positive, stderrMaxBytes: positive, stderrSummaryBytes: positive, preflightTimeoutMs: positive, preflightOutputBytes: positive,
@@ -66,6 +66,7 @@ export const nativeCliHeadlessSchema = z.strictObject({ schemaVersion: z.literal
       boundsSource: argument, limiter: z.string().startsWith('/'), limiterSource: argument }).readonly() }).readonly(),
 }).refine(value => {
   const built = [...Object.keys(value.env.fixed), ...value.env.runDir, value.env.configDir, ...value.isolation.proxy.env, ...value.isolation.proxy.clear];
+  if (value.env.accountRunDir) built.push(value.env.accountRunDir);
   const login = [...value.login.env.inherit, ...Object.keys(value.login.env.fixed), value.env.configDir];
   return new Set(built).size === built.length && !built.some(name => value.env.deny.includes(name)) && value.isolation.refreshLock.names.every(name => value.isolation.configVisible.includes(name))
     && (value.isolation.configEphemeral?.files.every(name => value.isolation.configVisible.includes(name) && !value.isolation.refreshLock.names.includes(name)
