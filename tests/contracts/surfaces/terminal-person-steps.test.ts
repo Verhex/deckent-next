@@ -1,6 +1,8 @@
 import { pendingBrainFixture } from '../support/brain-proposal.js';
 import { awaiting, run, RUNNING } from '../support/delivery-window-runs.js';
-import { recordingPort } from '../support/recording-delivery-port.js';
+import { deliverySummaryFixture } from '../support/delivery-summary-fixture.js';
+import { targetQueueViewSchema, type RunView } from '#engine/index.js';
+import { COMMIT, recordingPort } from '../support/recording-delivery-port.js';
 import type { WorklineLedgerPorts } from '#surfaces/core/terminal-ledger/index.js';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { AgentTurnStreamEvent } from '#domain/index.js';
@@ -295,44 +297,58 @@ it('shows one guarded delivery card, reads the same details by key and chat, and
   await until(() => view.stdout.text.includes('Delivered job.') && view.stdout.text.includes('other'), 'mixed result');
 });
 
-it('replaces the passive preview with one order card and requires the last page before a fresh yes', async () => {
-  const { port } = recordingPort(), pending = pendingBrainFixture(), answer = vi.fn(async () => ({ delivered: ['r'], stopped: [], queued: [], unknown: [], changed: false }));
-  port.sensitiveDelivery = async () => ({ answer, view: { expiresAt: Date.now() + 60_000, digest: 'b'.repeat(64), target: 'test',
-    items: Array.from({ length: 36 }, (_, i) => ({ runId: i ? 'job-' + i : 'r', taskId: 'task', title: 'Patch-' + i, paths: ['package.json'],
-      reasons: ['packages'], added: 1, removed: 0, report: null, verification: 'pending' as const })) } });
-  let current = run(RUNNING, 'active');
-  const work = workSurfaceLabels('en'), windowTitle = 'Delivery · ORDER-TASK';
-  const view = mountWorkline({ labels: { ...WORKLINE_TEST_LABELS, windows: SLASH_WINDOW_TEST_LABELS, work, delivery: deliveryWindowLabels('en'),
-    focus: { composer: 'INPUT-FOCUS', window: 'WINDOW-FOCUS', decide: 'DECIDE-HINT' } },
-    ledger: { scopeId: 's', workerHeartbeatMs: 60_000, listRunIds: async () => ['r'], inspectRun: async () => current,
-      listWorkers: async () => ({ schemaVersion: 1, scopeId: 's', sources: [] }), listApprovalPage: async () => ({ items: [], nextAfter: null }) } as unknown as WorklineLedgerPorts,
-    pollMs: 25, maxTrackedRuns: 4, delivery: { port, confirmTimeoutMs: 60_000 },
-    async *streamTurn() { yield { kind: 'text', text: 'ANSWER' }; yield { kind: 'done', finish: 'stop' }; },
-    doPlan: { planning: 'PLANNING', cancelHint: 'CANCEL', requestHint: 'REQUEST', lines: () => ['WORK-STARTED', 'PLAN-RESULT'],
-      plan: async () => ({ ...pending, run: current, proposal: { ...pending.proposal, status: 'accepted', approval: null } }) },
-  }, 160, { rows: 36 });
-  open.push(view);
-  const press = async (keys: string, ms = 70) => { view.stdin.write(keys); await settle(ms); };
-  await settle(80); await press('/do process order\r');
-  for (const label of ['PLAN-RESULT', work.live!.tasksTitle]) {
-    await until(() => view.stdout.frame.includes(label), label); await press('\u000f'); await press('\x1b');
-  }
-  await until(() => view.stdout.frame.includes(work.jobs!.runStates['running']), 'running');
-  current = awaiting();
-  await until(() => view.stdout.frame.includes(windowTitle) && view.stdout.frame.includes('DECIDE-HINT'), 'passive preview');
-  for (const letter of 'işleri teslim al') await press(letter, 12);
-  await press('\r'); await until(() => view.stdout.frame.includes('Sensitive changes'), 'one order card');
-  expect(view.stdout.frame).not.toContain('Patch-35');
-  await settle(100); await press('y', 200);
-  for (let page = 0; page < 10 && !view.stdout.frame.includes('Patch-35'); page++) await press('y', 200);
-  expect(view.stdout.frame).toContain('Patch-35');
-  expect(answer).not.toHaveBeenCalled();
-  await press('y', 200);
-  expect(answer).toHaveBeenCalledOnce();
-  expect(view.stdout.frame).not.toContain(windowTitle);
-});
+for (const locale of ['tr', 'en'] as const) for (const columns of [80, 120]) {
+  it(`covers automatic live work and a passive offer, then restores unanswered work in ${locale} at ${columns}`, async () => {
+    const tr = locale === 'tr', title = tr ? 'Hassas değişiklikler' : 'Sensitive changes';
+    const { port } = recordingPort(), pending = pendingBrainFixture(), answer = vi.fn(async () => ({ delivered: [tr ? 'job-0' : 'r'], stopped: [], queued: [], unknown: [], changed: false }));
+    port.sensitiveDelivery = async () => ({ answer, view: { expiresAt: Date.now() + 60_000, digest: 'b'.repeat(64), target: 'test',
+      items: Array.from({ length: 36 }, (_, i) => ({ runId: i || tr ? 'job-' + i : 'r', taskId: 'task', title: 'Patch-' + i, paths: ['package.json'],
+        reasons: ['packages'], added: 1, removed: 0, report: null, verification: 'pending' as const })) } });
+    let current = run(RUNNING, 'active');
+    const work = workSurfaceLabels(locale), windowTitle = (tr ? 'Teslim' : 'Delivery') + ' · ORDER-TASK';
+    const view = mountWorkline({ labels: { ...WORKLINE_TEST_LABELS, windows: SLASH_WINDOW_TEST_LABELS, work, delivery: deliveryWindowLabels(locale),
+      focus: { composer: 'INPUT-FOCUS', window: 'WINDOW-FOCUS', decide: 'DECIDE-HINT' } },
+      ledger: { scopeId: 's', workerHeartbeatMs: 60_000, listRunIds: async () => ['r'], inspectRun: async () => current,
+        listWorkers: async () => ({ schemaVersion: 1, scopeId: 's', sources: [] }), listApprovalPage: async () => ({ items: [], nextAfter: null }) } as unknown as WorklineLedgerPorts,
+      pollMs: 25, maxTrackedRuns: 4, delivery: { port, confirmTimeoutMs: 60_000 },
+      async *streamTurn() { yield { kind: 'text', text: 'ANSWER' }; yield { kind: 'done', finish: 'stop' }; },
+      doPlan: { planning: 'PLANNING', cancelHint: 'CANCEL', requestHint: 'REQUEST', lines: () => ['WORK-STARTED', 'PLAN-RESULT'],
+        plan: async () => ({ ...pending, run: current, proposal: { ...pending.proposal, status: 'accepted', approval: null } }) },
+    }, columns, { rows: 36 });
+    open.push(view);
+    const press = async (keys: string, ms = 70) => { view.stdin.write(keys); await settle(ms); };
+    await settle(80); await press('/do process order\r');
+    await until(() => view.stdout.frame.includes('PLAN-RESULT'), 'plan'); await press('\u000f'); await press('\x1b');
+    await until(() => view.stdout.frame.includes(work.live!.tasksTitle), 'automatic live window');
+    current = awaiting();
+    await until(() => view.stdout.frame.includes(windowTitle) && view.stdout.frame.includes('DECIDE-HINT'), 'passive preview');
+    const type = async (text: string) => { for (const letter of text) await press(letter, 12); await press('\r'); };
+    await type(tr ? 'işleri teslim al' : 'deliver the jobs');
+    await until(() => view.stdout.frame.includes(title), 'one order card');
+    expect(view.stdout.frame).not.toContain(windowTitle);
+    expect(view.stdout.frame).not.toContain(work.live!.tasksTitle);
+    await press('\x1b', 250);
+    expect(view.stdout.frame).toContain(windowTitle);
+    expect(answer).not.toHaveBeenCalled();
+    await type(tr ? 'detaylandır' : 'details');
+    await until(() => view.stdout.frame.includes('package.json'), 'details over automatic windows');
+    await press('\x1b');
+    expect(view.stdout.frame).not.toContain('Patch-35');
+    await settle(100); await press('y', 200);
+    for (let page = 0; page < 10 && !view.stdout.frame.includes('Patch-35'); page++) await press('y', 200);
+    expect(view.stdout.frame).toContain('Patch-35');
+    expect(answer).not.toHaveBeenCalled();
+    await press('y', 200);
+    expect(answer).toHaveBeenCalledOnce();
+    if (tr) {
+      expect(view.stdout.frame).toContain(windowTitle);
+      await press('\x0f'); await press('\x1b');
+    }
+    await until(() => view.stdout.frame.includes(work.live!.tasksTitle), 'restored automatic live window');
+  });
+}
 
-function batchTerminal(locale: 'tr' | 'en' = 'tr', timeout = 60_000) {
+function batchTerminal(locale: 'tr' | 'en' = 'tr', timeout = 60_000, columns = 150) {
   const { port } = recordingPort(), sent: string[] = [];
   const result = { delivered: ['job'], stopped: [], queued: [], unknown: [], changed: false };
   const answer = vi.fn(async () => result);
@@ -342,8 +358,8 @@ function batchTerminal(locale: 'tr' | 'en' = 'tr', timeout = 60_000) {
   port.sensitiveDelivery = read;
   const view = mountWorkline({ labels: { ...WORKLINE_TEST_LABELS, windows: SLASH_WINDOW_TEST_LABELS, work: workSurfaceLabels(locale), delivery: deliveryWindowLabels(locale) },
     decisionArmMs: 300, delivery: { port, confirmTimeoutMs: timeout },
-    ledger: { scopeId: 's', listRunIds: async () => [], listWorkers: async () => ({ schemaVersion: 1, scopeId: 's', sources: [] }) } as unknown as WorklineLedgerPorts,
-    async *streamTurn(messages) { sent.push(String(messages.at(-1)?.content)); yield { kind: 'text', text: 'ANSWER' }; yield { kind: 'done', finish: 'stop' }; } }, 150, { rows: 42 });
+    ledger: { scopeId: 's', workerHeartbeatMs: 60_000, listRunIds: async () => [], listWorkers: async () => ({ schemaVersion: 1, scopeId: 's', sources: [] }) } as unknown as WorklineLedgerPorts,
+    async *streamTurn(messages) { sent.push(String(messages.at(-1)?.content)); yield { kind: 'text', text: 'ANSWER' }; yield { kind: 'done', finish: 'stop' }; } }, columns, { rows: 42 });
   open.push(view);
   const press = async (key: string, ms = 80) => { view.stdin.write(key); await settle(ms); };
   const type = async (line = 'işleri teslim al') => { await settle(80); for (const key of line) await press(key, 12); await press('\r'); };
@@ -482,3 +498,121 @@ for (const locale of ['tr', 'en'] as const) {
     expect(card.stdout.text).not.toMatch(/Güncel kart açılıyor|Opening the current card/u);
   });
 }
+
+for (const locale of ['tr', 'en'] as const) {
+  const tr = locale === 'tr';
+  it('waits for a person-opened tasks window, shows details and resumes once in ' + locale, async () => {
+    const card = batchTerminal(locale, 60_000, tr ? 120 : 80);
+    await card.type('/tasks'); await card.press('\x0f'); await card.type();
+    await until(() => card.stdout.text.includes(tr ? 'Pencereyi kapatınca' : 'Close this window'), 'why it waits');
+    expect(card.stdout.frame).not.toContain('Patch-1');
+    await card.type(tr ? 'detaylandır' : 'details');
+    await until(() => card.stdout.text.includes('package.json'), 'inline details');
+    await card.press('\x0f'); await card.press('\x1b');
+    await until(() => card.stdout.frame.includes(tr ? 'Teslim ayrıntıları' : 'Delivery details'), 'automatic details');
+    await card.press('\x1b'); await card.press('\x1b', 350);
+    expect(card.stdout.frame).not.toContain(tr ? 'Hassas değişiklikler' : 'Sensitive changes');
+    expect(card.read).toHaveBeenCalledOnce(); expect(card.answer).not.toHaveBeenCalled();
+    expect(card.sent).toHaveLength(1);
+  });
+
+  it('preserves an intervening draft until cleared and never reopens on Esc in ' + locale, async () => {
+    const card = batchTerminal(locale, 60_000, tr ? 80 : 120);
+    const gate = Promise.withResolvers<void>(), read = card.read.getMockImplementation()!;
+    card.read.mockImplementationOnce(async () => { await gate.promise; return read(); });
+    await card.type(); await card.press('my draft'); gate.resolve();
+    await until(() => card.stdout.text.includes(tr ? 'Taslağı' : 'clear your draft'), 'draft reason');
+    expect(card.stdout.frame).toContain('my draft'); expect(card.stdout.frame).not.toContain('Patch-1');
+    await card.press('\x15'); await until(() => card.stdout.frame.includes('Patch-1'), 'after clear');
+    await settle(420); await card.press('\x1b', 350);
+    expect(card.stdout.frame).not.toContain('Patch-1');
+    expect(card.read).toHaveBeenCalledOnce(); expect(card.answer).not.toHaveBeenCalled();
+  });
+}
+
+for (const locale of ['tr', 'en'] as const) for (const columns of [80, 120]) {
+  it(`keeps the verification result, explains the queue and closes an adopted card once in ${locale} at ${columns}`, async () => {
+    const tr = locale === 'tr', { port } = recordingPort(), original = port.preview;
+    const summary = deliverySummaryFixture(), runId = '12345678'.repeat(8), branch = 'refs/heads/integration';
+    const verification = { state: 'available' as const, runId: 'queue-verify-' + runId, phase: 'accepted' as const, evidence: summary.acceptance.evidence };
+    port.preview = async target => ({ ...await original(target), queueTarget: branch, summary: { ...summary, tests: { ...summary.tests, verification } } });
+    port.queue = { reattempt: async () => false, prepareCurrent: async (target, id) => targetQueueViewSchema.parse({
+      schemaVersion: 1, commandId: id, identity: { scopeId: 's', runId: target.runId, taskId: 'task', attemptId: 'a', generation: 1, layoutRevision: 'l' },
+      operation: 'delivery', target: { kind: 'git-ref', id: branch }, display: { schemaVersion: 1, labelKey: 'queue.git.target', basisKey: 'queue.git.basis',
+        versionKey: 'queue.git.version', prepareActionKey: 'queue.git.prepare' }, state: 'queued', outcome: null, revision: 0, observedAt: Date.now(),
+      freshness: 'last-known', position: 2, nextAction: 'wait-service', responsibility: 'service', basis: null, verification: null, evidenceRefs: [],
+      ...(target.runId === 'first' ? { position: 1, state: 'awaiting-confirmation', nextAction: 'confirm-batch' } : {}) }),
+      inspect: async () => null, confirm: async () => { throw new Error('unexpected confirmation'); } };
+    const base = awaiting(runId, 'Manifest');
+    const known = columns === 80;
+    let current = known ? awaiting('first', 'Earlier') : base, notify!: (text: string) => void;
+    const shown = mountWorkline({ labels: { ...WORKLINE_TEST_LABELS, windows: SLASH_WINDOW_TEST_LABELS, work: workSurfaceLabels(locale), delivery: deliveryWindowLabels(locale) },
+      delivery: { port, confirmTimeoutMs: 60_000 }, ledger: { scopeId: 's', workerHeartbeatMs: 60_000, listRunIds: async () => [current.runId], inspectRun: async () => current,
+        listWorkers: async () => ({ schemaVersion: 1, scopeId: 's', sources: [] }) } as unknown as WorklineLedgerPorts,
+      permitDelivered(listener) { notify = listener; return () => {}; } }, columns, { rows: 48 });
+    open.push(shown);
+    if (known) {
+      await settle(90); shown.stdin.write('/deliver\r');
+      await until(() => shown.stdout.frame.includes('note.txt'), 'first preview');
+      await settle(120); shown.stdin.write('y');
+      await until(() => shown.stdout.frame.includes(tr ? 'Tam partiyi onayla' : 'Confirm exact batch'), 'earlier card');
+      shown.stdin.write('\x1b'); await settle(120);
+      current = base;
+    }
+    await settle(90); shown.stdin.write('/deliver\r');
+    await until(() => shown.stdout.frame.includes(tr ? 'teslim kuyruğu' : 'delivery queue'), 'system check');
+    expect(shown.stdout.frame).not.toContain('queue-verify-');
+    await settle(120); shown.stdin.write('y');
+    const squeeze = (text: string) => text.replace(/[│┃\s]+/gu, '');
+    await until(() => squeeze(shown.stdout.text).includes(squeeze(tr ? 'işleri teslim al' : 'deliver the jobs')), 'queue guidance');
+    if (known) expect(squeeze(shown.stdout.text)).toContain(squeeze(tr ? 'önceki kartın yanıtını bekliyor' : 'is waiting for an earlier card'));
+    await settle(100); shown.stdin.write('/deliver\r');
+    await until(() => shown.stdout.frame.includes(tr ? 'Teslim · Manifest' : 'Delivery · Manifest'), 'reopened');
+    current = { ...base, tasks: [{ ...base.tasks[0]!, resultBrief: { ...base.tasks[0]!.resultBrief,
+      runDelivery: { state: 'adopted', commandId: 'receipt', commit: COMMIT } } }] } as unknown as RunView;
+    notify(tr ? 'Teslim edildi: ' + runId + '.' : 'Delivered ' + runId + '.');
+    await settle(200);
+    expect(shown.stdout.frame).not.toMatch(/(?:Teslim|Delivery) · Manifest/u);
+    expect(shown.stdout.frame).not.toContain(runId);
+    expect(shown.stdout.frame.match(/(?:Teslim edildi|Delivered): Manifest/gu)).toHaveLength(1);
+  });
+}
+
+it('keeps a chosen delivery in front and does not renew the deadline while waiting', async () => {
+  const { port } = recordingPort(), answer = vi.fn(), read = vi.fn(async () => ({ answer, view: {
+    expiresAt: Date.now() + 900, digest: 'e'.repeat(64), target: 'test', items: [{ runId: 'r', taskId: 'task', title: 'Expired patch',
+      reasons: ['packages'], paths: ['package.json'], added: 1, removed: 0, report: null, verification: 'pending' as const }] } }));
+  port.sensitiveDelivery = read;
+  const view = mountWorkline({ labels: { ...WORKLINE_TEST_LABELS, windows: SLASH_WINDOW_TEST_LABELS, work: workSurfaceLabels('en'), delivery: deliveryWindowLabels('en') },
+    ledger: { scopeId: 's', workerHeartbeatMs: 60_000, listRunIds: async () => ['r'], inspectRun: async () => awaiting(),
+      listWorkers: async () => ({ schemaVersion: 1, scopeId: 's', sources: [] }) } as unknown as WorklineLedgerPorts,
+    delivery: { port, confirmTimeoutMs: 60_000 }, async *streamTurn() { yield { kind: 'text', text: 'ANSWER' }; yield { kind: 'done', finish: 'stop' }; } }, 120, { rows: 40 });
+  open.push(view);
+  const press = async (line: string) => { view.stdin.write(line); await settle(75); };
+  await settle(90); await press('/deliver\r'); await until(() => view.stdout.frame.includes('note.txt'), 'chosen preview');
+  await press('\x0f');
+  for (const key of 'deliver the jobs') { view.stdin.write(key); await settle(15); }
+  await press('\r'); await until(() => view.stdout.text.includes('Close this window'), 'held for /deliver');
+  expect(view.stdout.frame).toContain('note.txt');
+  await settle(950); await press('\x0f'); await press('\x1b');
+  await until(() => view.stdout.text.includes('Time ran out'), 'original deadline');
+  expect(view.stdout.text).not.toContain('Expired patch');
+  expect(answer).not.toHaveBeenCalled(); expect(read).toHaveBeenCalledOnce();
+});
+
+it('checks a conflicting selection against the fresh receipt before dropping a stale preview', async () => {
+  const { port } = recordingPort(), controls = Promise.withResolvers<void>(), base = awaiting();
+  let current = base;
+  port.preview = async () => { await controls.promise; throw Object.assign(new Error('SELECTION-CONFLICT'), { code: 'RUN_STORE_CONFLICT' }); };
+  const view = mountWorkline({ labels: { ...WORKLINE_TEST_LABELS, windows: SLASH_WINDOW_TEST_LABELS, work: workSurfaceLabels('en'), delivery: deliveryWindowLabels('en') },
+    ledger: { scopeId: 's', workerHeartbeatMs: 60_000, listRunIds: async () => ['r'], inspectRun: async () => current,
+      listWorkers: async () => ({ schemaVersion: 1, scopeId: 's', sources: [] }) } as unknown as WorklineLedgerPorts,
+    delivery: { port, confirmTimeoutMs: 60_000 } }, 80, { rows: 42 });
+  open.push(view);
+  await settle(80); view.stdin.write('/deliver\r'); await until(() => view.stdout.frame.includes('Delivery · ORDER-TASK'), 'loading');
+  current = { ...base, tasks: [{ ...base.tasks[0]!, resultBrief: { ...base.tasks[0]!.resultBrief,
+    runDelivery: { state: 'adopted', commandId: 'receipt', commit: COMMIT } } }] } as unknown as RunView;
+  controls.resolve();
+  await until(() => view.stdout.frame.includes('Delivered: ORDER-TASK'), 'confirmed delivery');
+  expect(view.stdout.text).not.toContain('SELECTION-CONFLICT');
+});
