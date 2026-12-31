@@ -56,10 +56,10 @@ it.skipIf(process.platform !== 'linux')('a non-TTY `mcp approve --yes` is refuse
   const cards = [{ when: 'to read its tools?', ready: 'Esc cancel', send: 'y', review: true }, { when: 'and pin these tools?', ready: 'Esc cancel', send: 'y', review: true }];
   const approve = (cwd: string, ...flags: string[]) => runInTerminal([process.execPath, CLI, 'mcp', 'approve', 'fx', '--yes', ...flags], cwd, env, cards);
   const trustReceipt = { schemaVersion: 1, approved: true, name: 'fx', scope: 'project', pinnedTools: 1 };
-  // The early y neither launches the server nor records trust. The separate n records a deliberate refusal.
+  // The early y only turns the page, after its one-second hold: it neither launches the server nor records trust. The separate n records a deliberate refusal.
   const trustFile = join(await mcpProjectTrustDirectory(project, join(home, '.deckent'), false), 'mcp-trust.json');
   const early = await runInTerminal([process.execPath, CLI, 'mcp', 'approve', 'fx', '--yes'], project, env,
-    [{ when: 'Esc cancel', send: 'y' }, { when: '', send: 'n', unchanged: trustFile }]);
+    [{ when: 'Esc cancel', send: 'y' }, { when: 'Yes available at the end', send: 'n', unchanged: trustFile }]);
   expect(early.output).toContain('Yes available at the end');
   expect(early.code, early.output).toBe(1);
   expect(started()).toBe(0);

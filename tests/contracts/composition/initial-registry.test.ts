@@ -398,7 +398,8 @@ it.runIf(process.platform === 'linux')('the verification card saves only what a 
   const marked = await cliInPty(fresh.root, { ...env, AI_AGENT: '1' }, approve, []);
   expect(marked.status).not.toBe(0); expect(marked.output).toContain('AUTHORITY_WITNESS_REQUIRED');
   const no = await cliInPty(fresh.root, env, [...approve, '--lang', 'tr'], [
-    ['y onayla', 'y'], ['PageUp/PageDown', '\u001b[6~'], ['PageUp/PageDown', '\u001b[6~'], ['PageUp/PageDown', '\u001b[6~', 'fresh'], ['verificationInput', 'n'],
+    // The early y turns one page after its one-second hold; a key before that would drop it.
+    ['y onayla', 'y'], ['PageUp/PageDown', '\u001b[6~', 'fresh'], ['PageUp/PageDown', '\u001b[6~'], ['PageUp/PageDown', '\u001b[6~', 'fresh'], ['verificationInput', 'n'],
   ], [24, 80]);
   expect(no.output).toContain('PageUp/PageDown');
   expect(no.output).toContain('verificationInput'); expect(no.status).toBe(1);
