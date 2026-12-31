@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import type { ToolErrorClass } from '#capabilities/index.js';
-import { AI_PROPOSAL_REGISTRY, agentTurnStreamEventSchema, type AgentToolOutcome, type AgentToolSpec, type AgentTurnStreamEvent, type BrainPlanCommand, type BrainPlanObserver, type BrainPlanProgress } from '#domain/index.js';
+import { AGENT_TOOL_RESULT_RULE, AI_PROPOSAL_REGISTRY, agentTurnStreamEventSchema, type AgentToolOutcome, type AgentToolSpec, type AgentTurnStreamEvent, type BrainPlanCommand, type BrainPlanObserver, type BrainPlanProgress } from '#domain/index.js';
 import { agentTurnWorkCommand, AI_PROPOSAL_TOOL_SPECS, aiProposalToolSpecs, agentToolResult, aiProposalToolDecision, AuditApplication, awaitAgentToolApproval, isDefiniteRefusal, isRunIntentResult, planAiProposal, verifyApproval, type AgentTurnStore, type RunPackageCardCheck, type RunPlanningResult } from '#engine/index.js';
 import { openLocalIntegrityAuthority, openReadOnlyAuditStore, openSqliteApprovalStore, withMcpPrincipal, type LocalPeerIdentity } from '#adapters/index.js';
 import { globalConfigOptions, CodedError, ErrorRegistry, workTurnNote, sha256, SystemTrustedClock, t, type ConfigLoadOptions, type Locale } from '#platform/index.js';
@@ -134,12 +134,13 @@ export function createAgentProposals(input: { readonly projectRoot: string; read
       const record = verifyApproval(loaded, integrity);
       const { request } = record;
       const packages = request.schemaVersion === 3 && request.subject.kind === 'run-create' ? request.preview : undefined;
+      // The id reserved for "the call already ran" is never sent here, also when a company rule carries it.
       // The card names the rule that asked: a setting's own rule, or a plan's sealed run-create decision record (read only, by the verified subject's id).
       const subject = request.schemaVersion === 1 ? null : request.subject;
       const rule = subject?.kind === 'config-change' ? subject.ruleId
         : subject?.kind === 'run-create' ? await decidingRule(ledger, context.config.storage.sqlite, integrity, scopeId, subject.decisionRecordId) : undefined;
       const event = { kind: 'approval.requested' as const, callId, approvalId, revision: record.revision, summary: request.summary,
-        preview: packages ? `${preview}\n${packages.text}` : preview, expiresAt: request.expiresAt, ...(rule ? { rule } : {}) };
+        preview: packages ? `${preview}\n${packages.text}` : preview, expiresAt: request.expiresAt, ...(rule && rule !== AGENT_TOOL_RESULT_RULE ? { rule } : {}) };
       // A previously stored record still needs verification before the person's decision capability is minted.
       if (packages?.cut) throw refusal('NATIVE_WORKER_DEPENDENCIES_REFUSED');
       if (packages) assertPackageCard(event);
