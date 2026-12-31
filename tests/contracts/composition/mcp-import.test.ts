@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -69,6 +69,7 @@ describe.skipIf(process.platform !== 'linux')('mcp import (Claude Code and Claud
     const names = async () => (await w.run({ verb: 'list', health: false }) as { servers: { name: string }[] }).servers.map(server => server.name);
     expect(await w.run({ verb: 'import', from: { file }, preview: true })).toMatchObject({ found: [{ name: 'fs', scope: 'local' }, { name: 'docs', scope: 'local' }], imported: [],
       skipped: [{ name: 'old', reason: 'transport-unsupported' }] });
+    expect(readdirSync(w.home)).toEqual([]); // the personal folder is not created either
     expect(await names()).toEqual([]);
     expect(await w.run({ verb: 'import', from: { file }, names: ['docs', 'typo'] })).toEqual({ schemaVersion: 1, imported: [{ name: 'docs', scope: 'local', file }],
       skipped: [{ name: 'typo', file, reason: 'not-declared' }] });

@@ -257,7 +257,7 @@ function createAgentToolCoordinator(input: AgentTurnInput, ports: AgentTurnPorts
         await ports.recordIngress(notice);
       } catch (error) { auditMissing = true; throw error; }
     } };
-    const result = async (status: AgentToolCallStatus, content: string, cleanup?: AgentToolCleanup, diagnostic?: AgentToolDiagnostic, kind: ToolErrorClass = 'uncertain') => {
+    const result = async (status: AgentToolCallStatus, content: string, cleanup?: AgentToolCleanup, diagnostic?: AgentToolDiagnostic, kind: ToolErrorClass = 'uncertain', effect?: 'unknown') => {
       const shown = tool && digestOf !== null ? await presentModelIngress(content, { call, tool, index, args: pauseArgs, argsDigest: digestOf,
         target: targetOf, matchesDenial, blocked: kind => { approvalBlock = kind; } }, { ...input, signal }, presentationPorts, round) : content;
       if ((auditMissing || approvalBlock) && (status === 'ok' || status === 'duplicate')) status = 'error';
@@ -273,7 +273,7 @@ function createAgentToolCoordinator(input: AgentTurnInput, ports: AgentTurnPorts
       const message = push({ role: 'tool', toolCallId: call.id, name: call.name, content: privateResult?.publicText ?? shown });
       carry.observed(message, call, round, index, invoked, status, cleanup);
       emit({ kind: 'tool.finished', callId: call.id, name: call.name, status, ms: Math.max(0, ports.now() - started), bytes: Buffer.byteLength(shown, 'utf8'),
-        ...optionalField('cleanup', cleanup) });
+        ...optionalField('cleanup', cleanup), ...optionalField('effect', effect) });
       if (!privateResult) await ports.settled?.(settled);
       const receipt = storedToolCalls.get(settled);
       return { message, progressed, proof: receipt ? { receipt, kind: auditMissing ? 'uncertain' as const : approvalBlock ?? kind, personDecision } : undefined, outcome: { status: status === 'ok' || status === 'duplicate' ? 'ok' : 'error', text: shown,
@@ -327,11 +327,11 @@ function createAgentToolCoordinator(input: AgentTurnInput, ports: AgentTurnPorts
     if ((tool.toolClass !== 'read' && outcomeText.status !== 'ok' && !toolEffectSettled(outcomeText)) || outcomeText.cleanup === 'unverified') effectsUnknown = true;
     // An executed non-read call may have changed files even when it ended in error (e.g. a non-zero exit after `sed -i`): earlier reads run again.
     if (tool.toolClass !== 'read') seenReads.clear();
-    // Finished before the cancel: told as done. Stopped by it: cancelled, and an unproven effect is named (a shell call's own text says so). APPROVER-NOTE: an allowed call's note follows its result.
+    // Finished before the cancel: told as done. Stopped by it: cancelled, and an unproven effect is named (for the person as `effect`; a shell call's own text says so). APPROVER-NOTE: an allowed call's note follows its result.
     const stopped = signal.aborted && outcomeText.status !== 'ok', unsettled = stopped && tool.toolClass !== 'read' && tool.toolClass !== 'shell' && !toolEffectSettled(outcomeText)
       ? `\n[deckent] ${call.name}: stopped by the cancel; it may already have changed its target. Check the target before running it again.` : '';
     const completed = await result(stopped ? 'cancelled' : outcomeText.status, `${outcomeText.text}${unsettled}${await approverNoteLine(noteOf, input, presentationPorts)}`,
-      tool.toolClass === 'shell' ? outcomeText.cleanup : undefined, outcomeText.diagnostic, stopped ? 'cancelled' : toolErrorClass(outcomeText));
+      tool.toolClass === 'shell' ? outcomeText.cleanup : undefined, outcomeText.diagnostic, stopped ? 'cancelled' : toolErrorClass(outcomeText), unsettled ? 'unknown' : undefined);
     if (tool.toolClass === 'read' && completed.outcome.status === 'ok' && !signal.aborted) seenReads.set(digest, { callId: call.id, message: completed.message });
     // Preserve the completed handler outcome on cancellation once its presentation has cleared the evidence checks.
     return signal.aborted && !auditMissing && !approvalBlock ? { ...completed, outcome: { ...completed.outcome, status: outcomeText.status } } : completed;

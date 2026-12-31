@@ -38,6 +38,12 @@ export async function observeAttachmentFilesystemIdentity(location: AttachmentLo
   const observed = await inspectFilesystemIdentity(location.canonicalRoot, { device: location.device, inode: location.inode });
   return observed.status === 'available' ? observed.identity : null;
 }
+/** Whether the folder at a recorded place is the recorded one: the same directory on the same disk. */
+export async function standsWhereRecorded(location: ProjectAttachment['location']) {
+  const now = await captureAttachmentLocation(location.canonicalRoot).catch(() => null);
+  return !!now && now.canonicalRoot === location.canonicalRoot && now.inode === location.inode
+    && ('filesystemIdentity' in location ? await sameRecordedDisk(location, now.canonicalRoot) : now.device === location.device);
+}
 /** The one rule for every use of an identity that awaits a new device number: a source registration that knows the disk's own identity must find it here,
  * as an older identity record cannot tell two disks apart. One that cannot be read refuses with its own reason, as the evidence may be in it. Returns whether a registration holds the number too. */
 export async function registeredSourceDisk(store: FileProjectAttachmentStore, observed: InstallationIdentityRead): Promise<'held' | 'none'> {

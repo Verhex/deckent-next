@@ -27,6 +27,11 @@ export class SqliteDeliveryJournal {
     if (intent.command.identity.scopeId !== scopeId || intent.command.commandId !== commandId) throw new WorkspacePatchError('PATCH_CORRUPT');
     return this.loadDelivery(intent.command);
   }
+  /** The Run's delivered Attempts, in the order their deliveries were claimed. */
+  deliveredAttempts(scopeId: string, runId: string): readonly AttemptIdentity[] {
+    return this.db.prepare(`SELECT intent FROM workspace_deliveries WHERE scope_id=? AND delivered=1 AND json_extract(intent,'$.command.identity.runId')=? ORDER BY rowid`).all(scopeId, runId)
+      .map(row => integrationDeliveryIntentSchema.parse(JSON.parse(String(row.intent))).command.identity);
+  }
   private bound(intent: IntegrationDeliveryIntent) {
     const original = readIntegration(this.db, { schemaVersion: 1, identity: intent.command.identity, commandId: intent.command.integrationCommandId });
     if (!original?.manifest || JSON.stringify(original.manifest) !== JSON.stringify(intent.manifest)

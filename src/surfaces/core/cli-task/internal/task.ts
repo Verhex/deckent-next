@@ -153,7 +153,6 @@ async function resolveRun(context: TaskCommandContext, scopeId: string, typed: s
     if (complete) throw error;
     return typed;
   }
-  if (complete && context.inspectSurfaceRunIds && !ids.includes(typed) && ids.length >= (await loadConfig(root, { ...options, heal: false })).inspection.workers.maxEntries) return typed;
   const match = matchIdPrefix(typed, ids);
   if (match.kind === 'ambiguous') requireIdPrefix(typed, ids);
   return match.kind === 'unique' ? match.id : typed;

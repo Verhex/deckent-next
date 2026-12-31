@@ -32,13 +32,13 @@ Sıra yukarıdan aşağıdır; 4, 5 ve 6 ayrı kollarda yürüyebilir.
 
 Bilinen sınırların önemli ve küçük olanları sekiz paralel kolda ele alındı: her kusur önce güncel kodda denendi, dar düzeltmesi olan kapandı. Kalanlar kalıcı kayıt, izin ya da yeni yüzey ister:
 
-| Kalan iş | Neden ayrı |
+| Kalan iş (387) | Sıra ve gerekenler |
 |---|---|
-| Belirsiz ERP yazmasını kişinin beyanla kapatması | Defter göçü, `declare` yetkisi, kişi kartı |
-| İşin harcama tavanının koşarken uygulanması | Ücretli çağrı kaydına iş kimliği, defter göçü |
-| Sohbet düzenlemesini geri alma komutu | Yeni yüzey ve saklama |
-| Kilitli proje kasasını kişi kartıyla onarma | Makine, yol ve klasör kanıtı |
-| Yedeğin tam şifrelenmesi | Yeni yedek biçimi |
+| Belirsiz ERP yazmasını kişinin beyanla kapatması | #423'ten hemen sonra; defter yükseltmesi, `declare` yetkisi, kişi kartı |
+| Harcama tavanının koşarken yeni ücretli çağrıyı durdurması | Aynı defter yükseltmesinde |
+| Ret kartında "ortam yüzünden" seçeneği | Ajanlar evrilmeden önce; ret kaydına yeni alan |
+| Sohbet düzenlemesini geri alma komutu | Ajan zincirinden sonra |
+| Kilitli kasayı kartla onarma; yedeğin tam şifrelenmesi | Sırası verilmedi; makine kanıtı ve yeni yedek biçimi ister |
 
 Sonraki tur: işçi doğrulama kaydının süresi dolunca bekleyip yer tutan iş; eski sürümden kalan teslim biletlerinin cümleyle hazırlanamaması; macOS'ta açılmayan şifreli anahtar deposu.
 
@@ -94,7 +94,7 @@ Hiçbiri kanıtla kapanmadı: (1) sahibin terminal kabulü; (2) işten önce ça
 
 ## Sahibin kararını bekleyen
 
-- Güven düzeltmelerinden (386) çıkan seçimler: önceki sıradan sapan teslimde uyarı, kartta Esc'in anlamı, ortam yüzünden ret nedeni, yeniden başlatmada bekleme, araç güncellemesinin onayı, Docker işçisi uyarısı.
+- Güven düzeltmelerinden (386) kalan seçimler: yeniden başlatmada bekleme, araç güncellemesinin onayı, Docker işçisi uyarısı.
 - N1'de yerel Muse modeline işçi rolü için tek politika izni.
 - Yayıncı anahtarının üretimi ve saklanması; Windows imzası ve test cihazı.
 - F2: BeUser systemd yoklaması üretimden çağrılmıyor. F5: Linux dışında kaldırma önizlemesi de reddediliyor.

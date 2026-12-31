@@ -1,9 +1,9 @@
-import { cp, rename, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, rename, mkdir, mkdtemp, readFile, rm, rmdir, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
-import { localProjectAttachmentPorts, readAttachmentBootstrapConfig } from '#adapters/index.js';
+import { FileInstallationIdentityStore, localProjectAttachmentPorts, readAttachmentBootstrapConfig } from '#adapters/index.js';
 import { applyPolicyTemplateInstallation } from '#composition/core/installation/index.js';
 import { configuredAttachmentStore, inspectConfiguredInstallationSource, loadConfiguredScopeContext, resolveConfiguredInstallationIdentity } from '#composition/core/scoped-request/index.js';
 import { applyConfiguredUninstall, previewConfiguredUninstall } from '#composition/core/installation/index.js';
@@ -61,6 +61,9 @@ it.skipIf(process.platform !== 'linux').each([2, 3] as const)('another installat
   expect(plan.dropsProjects).toEqual([f.b]); // named on the card: it still has its own attachment record
   // A project folder that is not there now is named too: it may be on a disk that comes back.
   await rename(f.b, `${f.b}-away`); expect((await other.registrationPreview(c, 'other').finally(() => rename(`${f.b}-away`, f.b))).dropsProjects).toEqual([f.b]);
+  // An empty folder that stands there instead (the mount point of a disk that is not connected) is not the project either.
+  await rename(f.b, `${f.b}-away`); await mkdir(f.b, { mode: 0o700 });
+  expect((await other.registrationPreview(c, 'other').finally(async () => { await rmdir(f.b); await rename(`${f.b}-away`, f.b); })).dropsProjects).toEqual([f.b]);
   // A project record that comes back while the card is open was not in the answer: nothing is written without a new card.
   const reference = productResourcePath(target.store.layout, 'projectAttachment');
   await rename(reference, `${reference}-away`); const without = await other.registrationPreview(c, 'other').finally(() => rename(`${reference}-away`, reference)); expect(without).not.toHaveProperty('dropsProjects');
@@ -126,4 +129,24 @@ it.skipIf(process.platform !== 'linux')('a new identity is refused in a moved so
   const source = (await f.make(moved)).app; await source.detach(attached.attachment.projectId); await refused(); // a detached project can still be restored
   await source.unregister(); clearConfigCache();
   expect(await resolveConfiguredInstallationIdentity(moved, 'new', f.options)).toMatchObject({ choice: 'new', previousInstallationId: original });
+});
+
+it.skipIf(process.platform !== 'linux')('a copy takes no new identity while the place of the registered original holds another disk', async () => {
+  const f = await fixture(), path = productResourcePath(f.selected.store.global, 'installationRegistration'), copy = join(f.root, 'copy'), file = '.deckent/installation-identity/identity.json';
+  const target = await f.make(f.b); await target.app.apply('target', (await target.app.preview('target')).planDigest, randomUUID());
+  await cp(f.a, copy, { recursive: true, preserveTimestamps: true });
+  // The original has another device number and an identity record from before the disk's own identity was kept: only the registration knows that disk.
+  const { binding, ...identity } = JSON.parse(await readFile(join(f.a, file), 'utf8'));
+  await writeFile(join(f.a, file), JSON.stringify({ ...identity, binding: { ...binding, schemaVersion: 2, device: `${binding.device}1`, filesystemIdentity: undefined } }));
+  const record = JSON.parse(await readFile(path, 'utf8')), before = await readFile(join(copy, file)), disk = (value: string) => ({ kind: 'linux.ext4.statfs-fsid.v1' as const, value });
+  const registeredOn = async (value: string) => { await writeFile(path, JSON.stringify({ ...record, schemaVersion: 3, source: { ...record.source, location: { ...record.source.location, filesystemIdentity: disk(value) } } })); clearConfigCache(); };
+  const filesystem = await import('#adapters/core/installation-files/internal/filesystem-identity.js');
+  const spy = vi.spyOn(filesystem, 'inspectFilesystemIdentity').mockResolvedValue({ status: 'available', identity: disk('a'.repeat(16)) });
+  try {
+    await registeredOn('f'.repeat(16)); const config = await readAttachmentBootstrapConfig(f.a, f.options);
+    expect(await new FileInstallationIdentityStore(config.productLayout, undefined, undefined, config.installation).read()).toMatchObject({ status: 'available', pendingDevice: true });
+    await expect(resolveConfiguredInstallationIdentity(copy, 'new', f.options)).rejects.toMatchObject({ code: 'PROJECT_ATTACHMENT_SOURCE_REGISTERED' });
+    expect(await readFile(join(copy, file))).toEqual(before);
+    await registeredOn('a'.repeat(16)); expect(await resolveConfiguredInstallationIdentity(copy, 'new', f.options)).toMatchObject({ choice: 'new' }); // the same disk after a restart
+  } finally { spy.mockRestore(); }
 });

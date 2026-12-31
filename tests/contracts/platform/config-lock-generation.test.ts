@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 
 const race = vi.hoisted(() => ({ step: undefined as (() => void) | undefined, renameNoOp: false, renames: 0, path: '', calls: 0, at: 0, denied: '', openPath: '', directoryPath: '', directoryDenial: '', release: undefined as (() => Promise<void>) | undefined,
+  moved: undefined as ((source: string, destination: string) => Promise<void>) | undefined, unreadable: '',
   rename: undefined as ((source: string, destination: string) => Promise<void>) | undefined,
   replace: undefined as (() => Promise<void>) | undefined }));
 vi.mock('node:fs/promises', async () => {
@@ -16,7 +17,7 @@ vi.mock('node:fs/promises', async () => {
     race.step?.();
     if (race.renameNoOp && String(args[0]) === race.path && String(args[1]).includes('.stale-')) { race.renames++; return; }
     if (race.rename && String(args[0]) === race.path && String(args[1]).includes('.stale-')) return race.rename(String(args[0]), String(args[1]));
-    return actual.rename(...args);
+    await actual.rename(...args); await race.moved?.(String(args[0]), String(args[1])); return;
   }, open: async (...args: Parameters<typeof actual.open>) => {
     race.step?.();
     if (String(args[0]) === race.openPath && race.denied) {
@@ -29,6 +30,7 @@ vi.mock('node:fs/promises', async () => {
     if (String(args[0]) === race.directoryPath && race.directoryDenial) throw Object.assign(new Error(race.directoryDenial), { code: race.directoryDenial });
     return actual.readdir(...args);
   }, lstat: async (...args: Parameters<typeof actual.lstat>) => {
+    if (String(args[0]) === race.unreadable) throw Object.assign(new Error('EIO'), { code: 'EIO' });
     const observed = await actual.lstat(...args);
     if (String(args[0]) === race.path && ++race.calls === race.at && race.replace) {
       const replace = race.replace; race.replace = undefined; await replace();
@@ -40,7 +42,7 @@ import { withConfigWriteLock } from '../../../src/platform/index.js';
 
 const roots: string[] = [];
 afterEach(async () => {
-  race.renameNoOp = false; race.renames = 0; race.step = undefined;
+  race.renameNoOp = false; race.renames = 0; race.step = undefined; race.moved = undefined; race.unreadable = '';
   race.rename = undefined;
   race.directoryPath = ''; race.directoryDenial = '';
   race.replace = undefined; race.release = undefined; race.path = ''; race.openPath = ''; race.denied = '';
@@ -190,4 +192,17 @@ it('a process killed at any step of taking or freeing the lock never leaves one 
   race.step = undefined;
   expect(left.length).toBeGreaterThan(0); expect(left.filter(names => names.join() !== 'owner.json')).toEqual([]);
   expect(await readdir(root)).toEqual([]);
+});
+
+it('a lock already moved to its private name is freed there: the next writer that took the shared name meanwhile keeps its owner record', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'deckent-config-lock-next-')); roots.push(root);
+  const path = join(root, 'config.json'), lock = `${path}.write-lock`, next = JSON.stringify({ pid: process.pid, hostname: hostname(), nonce: 'next-writer' });
+  await withConfigWriteLock(path, async () => {
+    race.moved = async (source, destination) => {
+      if (source !== lock) return;
+      race.moved = undefined; race.unreadable = destination; // the private name cannot be read just then
+      await mkdir(lock, { mode: 0o700 }); await writeFile(join(lock, 'owner.json'), next, { mode: 0o600 });
+    };
+  }, 1000).catch(() => undefined);
+  expect(await readFile(join(lock, 'owner.json'), 'utf8')).toBe(next);
 });

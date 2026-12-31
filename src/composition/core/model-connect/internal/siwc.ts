@@ -77,10 +77,16 @@ async function siwcOperation(root: string, request: SubscriptionConnectionReques
         : await app.connect({ ...(connectionId ? { connectionId, enablePlanUse: true } : {}), planUse: true }, presentation.signal);
       return result;
     }, presentation);
-  const models = await connectConfiguredModel(root, { schemaVersion: 1, commandId: randomUUID(), scopeId: request.scopeId, connection,
+  const models = await connectConfiguredModel(root, { schemaVersion: 1, commandId: request.commandId ?? randomUUID(), scopeId: request.scopeId, connection,
     model: { pull: 'available' }, delegate: request.delegate ?? [], subscription: { ...(request.newAccount ? { newAccount: true } : {}), ...(request.connectionId ? { connectionId: request.connectionId } : {}),
       apiContinuation: request.apiContinuation ?? null } }, options, { siwcPresentation: presentation });
-  if (models.status !== 'connected') return { models, state: models.status };
+  if (models.status !== 'connected') {
+    // The repeat after the approval names this account: a new account is authorized once, and its connection is part of the approved value.
+    const active = request.connectionId ? [] : await withConfiguredSiwc(root, request.scopeId, options, 'inspect', app => app.list(), {}, undefined, undefined, 'read')
+      .then(rows => rows.filter(row => row.state === 'connected'), () => []);
+    const connectionId = request.connectionId ?? (active.length === 1 ? active[0]!.connectionId : undefined);
+    return { models, state: models.status, ...(connectionId ? { connectionId } : {}) };
+  }
   const latest = await loadConfiguredScopeContext(root, request.scopeId, options, 'read');
   const profiles = configuredInvocationProfiles(latest.config);
   const profile = profiles.find(row => row.scopeId === request.scopeId && JSON.stringify(row.reference) === JSON.stringify(models.reference));

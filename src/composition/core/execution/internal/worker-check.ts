@@ -46,7 +46,7 @@ export async function openUnattendedWork(root: string, request: SandboxRequest, 
           signal.throwIfAborted();
           // The worker may have changed the script that runs, and what it prints reaches the model: this tree passes the same scan as the worker's own.
           const gate = execution.secretGate, views = workerTreeViews(copy.workspace, readOnlyMounts, { inputs: [], handoffInputs: [] }, profile.argv), cacheDirectory = await prepareProductDirectory(layout, 'treeScanCache');
-          const scan = await WORKER_TREE_SCAN_ADMISSION.admit(gate, () => scanWorkerTree(views, { ...gate, cacheDirectory, checkoutRoot: git.sourceRoot }, known, () => { signal.throwIfAborted(); return Date.now(); })); // its clock is read at every step
+          const scan = await WORKER_TREE_SCAN_ADMISSION.admit(gate, () => scanWorkerTree(views, { ...gate, cacheDirectory, checkoutRoot: git.sourceRoot, gitExecutable: git.gitExecutable }, known, () => { signal.throwIfAborted(); return Date.now(); })); // its clock is read at every step
           if (scan.status !== 'clean') return notRun('the copy holds a protected file or a secret, or could not be scanned');
           // The bridge stops waiting at `until`; the container and its removal end before that.
           const left = Math.min(profile.options.deadlineMs, until - Date.now() - 2 * profile.options.controlTimeoutMs);

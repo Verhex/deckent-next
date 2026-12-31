@@ -120,12 +120,13 @@ async function delivery(options: Parameters<typeof job>[0] & { manual?: boolean;
   const done = (run: RunSnapshot) => ({ ...run, progress: run.graph.tasks.map(row => ({ taskId: row.id, phase: 'accepted', unresolvedEffects: false, eligibility: { kind: 'immediate' } })),
     bindings: run.graph.tasks.map(row => ({ identity: { scopeId: 's', runId: run.identity.runId, taskId: row.id, attemptId: `${run.identity.runId}-${row.id}`, generation: 1, layoutRevision: 'l' }, observedKind: 'exited' })) }) as unknown as RunSnapshot;
   const runs = new Map([['r', done(j.started.run)]]);
-  const state = { output: 'c'.repeat(64), binding, now: 100, worker: null as 'failed' | 'not-run' | null, policy: 'p1', configured: true, merged: false, principal: person as VerifiedPrincipal, terminal: 'tty', mcp: false, size: options.summary, proven: true, failAudit: false, on: true, epoch: EPOCH as string | null, feature: options.feature === true, allowed: true, rules: [] as unknown[], bytes: 40, ask: options.ask ?? [] as readonly string[], paths: null as readonly string[] | null, outOfScope: [] as readonly string[], unverified: false, tickets: (rows: readonly TargetQueueRecord[]) => rows, restrictions: [] as unknown[], registry: undefined as WorkPermitConditions['registry'], limits: { maxFiles: 10, maxLines: 300, maxBytes: 65_536 }, loaded: null as ApprovalRecord | null };
+  const state = { undone: {} as Record<string, { taskId: string; how: 'undone' }[]>, output: 'c'.repeat(64), binding, now: 100, worker: null as 'failed' | 'not-run' | null, policy: 'p1', configured: true, merged: false, principal: person as VerifiedPrincipal, terminal: 'tty', mcp: false, size: options.summary, proven: true, failAudit: false, on: true, epoch: EPOCH as string | null, feature: options.feature === true, allowed: true, rules: [] as unknown[], bytes: 40, ask: options.ask ?? [] as readonly string[], paths: null as readonly string[] | null, outOfScope: [] as readonly string[], unverified: false, tickets: (rows: readonly TargetQueueRecord[]) => rows, restrictions: [] as unknown[], registry: undefined as WorkPermitConditions['registry'], limits: { maxFiles: 10, maxLines: 300, maxBytes: 65_536 }, loaded: null as ApprovalRecord | null };
   const conditions = async (): Promise<WorkPermitConditions> => ({ verificationConfigured: state.configured, workClasses: !state.on ? [] : state.feature ? ['small', 'feature'] : ['small'], alwaysAskPaths: state.ask, registry: state.registry, limits: state.limits, permitEpoch: state.epoch, targetAllowed: value => state.allowed && value === ref, policy: { schemaVersion: 1, revision: state.policy, grants: state.rules, restrictions: state.restrictions } as never });
   const audit = { load: (scope: string, id: string) => j.audit.load(scope, id), listKind: j.audit.listKind.bind(j.audit), listRecentKind: j.audit.listRecentKind.bind(j.audit), record: (event: Parameters<typeof j.audit.record>[0]) => { if (state.failAudit) throw new Error('disk full'); return j.audit.record(event); } } as typeof j.audit;
   const permit = new WorkPermitApplication({ visible: async () => true, requeueMax: options.requeueMax ?? 0, integrity: j.integrity, audit, now: () => state.now, conditions, loadRun: async (_scope, runId) => runs.get(runId) ?? null,
     tickets: (scopeId: string, runId: string) => state.tickets(queue.forRun(scopeId, runId, 16)),
     loadApproval: (scopeId, id) => state.loaded ?? j.approvals.load(scopeId, id),
+    async undone({ taskId }) { return state.undone[taskId] ?? []; },
     async summarize(record) {
       if (state.size === 'throws') throw new Error('unreadable'); if (state.size === 'null') return null;
       const run = runs.get(record.request.identity.runId)!, taskId = record.request.identity.taskId, accepted = { ...run, graph: { ...run.graph, tasks: run.graph.tasks.map(row => ({ ...row, acceptanceCriteria: ['exit'] })) } } as RunSnapshot;
@@ -636,6 +637,16 @@ describe('owner 373: one yes covers the delivery of a job\'s small parts', () =>
     await said('unknown'); broken.mockRestore();
     f.state.tickets = rows => rows.map(row => row.request.identity.taskId === 'a' ? { ...row, state: 'settled', outcome: 'adopted' } as TargetQueueRecord : row); await said(undefined);
     f.state.tickets = rows => rows; const { permit: _permit, ...proposal } = f.runs.get('r')!.proposal!; void _permit; f.runs.set('r', { ...f.runs.get('r')!, proposal } as RunSnapshot); await said(undefined); // a job without a permit: today's card
+  });
+  it('owner 387: a part whose change a part delivered before it had put back never moves by itself; its question and exact card say so, with and without a permit', async () => {
+    const back = [{ taskId: 'b', how: 'undone' as const }], f = await delivery({ tasks: [task('a'), task('b', 'small', 'small', [after('a')])] }); f.state.undone = { a: back };
+    await expect(f.move('a')).rejects.toMatchObject({ code: 'WORK_PERMIT_HOLD', params: { reason: 'returns' } }); expect(f.moves).toEqual([]); expect(f.decisions()).toHaveLength(0);
+    await expect(f.permit.checkOrder({ ...f.ticket('a').request.identity }, person, ref, 'p1')).rejects.toMatchObject({ params: { reason: 'returns' } });
+    expect(await ask(f, 'a', 'person')).toMatchObject({ state: 'asked', reason: 'returns', carries: back });
+    const card = () => f.call<{ items: { carries?: unknown }[] }>('challengeTargetQueue', { schemaVersion: 1, scopeId: 's', commandId: waiting(f).request.commandId, operation: 'publish' });
+    expect((await card()).items.map(row => row.carries)).toEqual([back]);
+    const { permit: _permit, ...plain } = f.runs.get('r')!.proposal!; void _permit; f.runs.set('r', { ...f.runs.get('r')!, proposal: plain } as RunSnapshot); expect((await card()).items.map(row => row.carries)).toEqual([back, undefined]); // one card for both parts
+    f.state.undone = {}; expect((await card()).items.map(row => row.carries)).toEqual([undefined, undefined]);
   });
   // Owner decision 2026-12-27: only an explicit no is a No; a card that ran out or was closed sends nothing.
   it.each((['publish', 'adopt'] as const).flatMap(step => (['expired', 'closed', 'no'] as const).map(how => [step, how] as const)))('the %s card answered with "%s": only a no reaches the service, and what nobody answered is asked afresh and delivered', async (step, how) => {
@@ -1401,7 +1412,7 @@ describe('one delivery sentence at the witnessed queue', () => {
     ] as const)('%s → %s, %i refusals, next delivery %s', async (scenario, result, refusals, delivered) => {
       const f = await delivery({ on, tasks: [task('a')], manual: true }), binding = f.state.binding;
       recordDeliveryCard(f);
-      const client = deliveryAskClient({ carriesPermit: async () => on, queued: async () => true, interactive: async () => {},
+      const client = deliveryAskClient({ carriesPermit: async () => on, carries: async () => null, queued: async () => true, interactive: async () => {},
         direct: async () => null, call: (op, input) => f.call(op, input) });
       const part = { scopeId: 's', runId: 'r', taskId: 'a' }, run = f.runs.get('r')!, actor = { id: person.id, issuer: person.issuer, subject: person.subject };
       const request = { schemaVersion: 1, commandId: 'original', identity: run.bindings[0]!.identity, target: binding, actor, policyRevision: 'p1',

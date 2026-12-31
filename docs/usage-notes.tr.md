@@ -20,7 +20,8 @@ Günlük kullanımda karşılaşabileceğiniz durumlar için kısa yanıtlar. Bu
 ## Veri, yedek ve anahtar deposu
 
 - **Yükseltilen defteri eski deckent açamaz.** Geri dönmek, yükseltmeden önceki yedeği geri yüklemektir. Günlük takvim hemen önce
-  yeni yedek alır; alamazsa yükseltme bunu yazarak sürer. Bunun yerine durmasını istiyorsanız `before-upgrade` seçin.
+  yeni yedek alır; alamazsa yükseltme yalnız kurtarma klasöründe son 24 saatten doğrulanmış bir set varsa sürer, yoksa durur. Her
+  durumda durmasını istiyorsanız `before-upgrade` seçin.
 - **Depo taşındıktan ya da yükseltme beklerken.** Ardından ChatGPT'ye yeniden giriş yapın. Defter yükseltmesi beklerken sınırlı
   sayıda anahtar kararı kaydedilebilir; yer açmak için servisi başlatın.
 - **Sır başvuruları.** Sır başvuruları (`$DECK:`) yalnız kurulum ayarında çalışır.
@@ -58,8 +59,8 @@ Günlük kullanımda karşılaşabileceğiniz durumlar için kısa yanıtlar. Bu
 ## Platformlar ve kurulum
 
 - **Değişiklik ne zaman geçerli olur.** Servis ortam değişkenlerini ve kimliğini yalnız başlarken okur: değişkeni değiştirince
-  `deckent runtime restart` çalıştırın; systemd dışındaki servisi kendi yöneticisinden yeniden başlatın; açık terminaller ve MCP
-  istemcileri yeniden açılana dek eski sürümde kalır.
+  yeniden başlatın: deckent'in kendi başlattığı servis için `deckent runtime restart`, değilse kendi yöneticisi (örneğin systemd);
+  açık terminaller ve MCP istemcileri yeniden açılana dek eski sürümde kalır.
 - **Anahtar deposunu seçmek.** Kurulum anahtarları ortamdan okuyorsa depoyu `deckent secret store` ile seçin.
 
 ## Hafıza, ajanlar ve kurtarma

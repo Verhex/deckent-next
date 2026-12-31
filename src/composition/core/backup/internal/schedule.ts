@@ -4,15 +4,17 @@ import { lstat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
-import { ENCRYPTED_FILE_SECRET_STORE_ID, openConfiguredSecretStore, inspectScheduledSets, pruneScheduledSets } from '#adapters/index.js';
+import { ENCRYPTED_FILE_SECRET_STORE_ID, openConfiguredSecretStore, inspectScheduledSets, pruneScheduledSets, setMatchesManifest } from '#adapters/index.js';
 import { loadComposedConfig } from '#composition/core/root/index.js';
-import { DeckentError, ErrorRegistry, makePrivateDirectory, productResourcePath, prepareProductDirectory, withBackgroundWrites, type ConfigLoadOptions } from '#platform/index.js';
+import { DeckentError, ErrorRegistry, formatDuration, makePrivateDirectory, resolveLocale, t, type Locale, type ResolvedConfig, productResourcePath, prepareProductDirectory, withBackgroundWrites, type ConfigLoadOptions } from '#platform/index.js';
 import { requireConfiguredProjectIdentity } from '#composition/core/scoped-request/index.js';
 import { executeConfiguredBackup } from './application.js';
+import { listRecoverySets } from './inspect.js';
 import { BACKUP_PASSPHRASE_SECRET, type BackupScheduleObserver, type BackupScheduleEvent } from '#engine/index.js';
 export type { BackupScheduleObserver } from '#engine/index.js';
 /** The fixed secret name is provisioned through `secret set` (masked/stdin); config selects only frequency and retention. */
 export const BACKUP_SCHEDULE_SECRET = BACKUP_PASSPHRASE_SECRET;
+const DAY_MS = 86400000;
 async function report(observer: BackupScheduleObserver, event: BackupScheduleEvent) {
   try { await observer.onBackup?.(event); } catch { /* A rendering failure cannot change or stop an already audited backup. */ }
 }
@@ -43,7 +45,7 @@ async function runScheduledBackup(root: string, options: ConfigLoadOptions, trig
   await makePrivateDirectory(directory);
   // g2-yedek-dakika: the minute loop decides from the names this schedule writes (below), with no decryption or ledger scan;
   // full verification runs only when a new set is due (a 'daily' schedule: one day after the newest).
-  if (trigger === 'daily' && (await readdir(directory)).some(name => Date.now() - namedAt(name) < 86400000)) return;
+  if (trigger === 'daily' && (await readdir(directory)).some(name => Date.now() - namedAt(name) < DAY_MS)) return;
   // Daily schedule only (owner 2026-10-18): an older set that no longer verifies is reported and kept and never blocks the new set; on the before-upgrade schedule it still stops the migration.
   const unverified: BackupScheduleEvent[] = [];
   const ordered = await inspectScheduledSets(directory, passphrase, config.installation.packageMeasurement,
@@ -52,13 +54,39 @@ async function runScheduledBackup(root: string, options: ConfigLoadOptions, trig
   const name = `recovery-${new Date().toISOString().replaceAll(':', '-').replace(/\.\d{3}/, '')}-${randomUUID()}`;
   await executeConfiguredBackup(root, { schemaVersion: 1, action: 'create', scopeId, set: join(directory, name) }, passphrase, options);
   // Keep only authenticated scheduled sets after a new complete set exists; foreign names are untouched.
-  await pruneScheduledSets(directory, ordered, config.backup.retention, passphrase, config.installation.packageMeasurement);
+  const prune = () => pruneScheduledSets(directory, ordered, config.backup.retention, passphrase, config.installation.packageMeasurement);
+  if (!daily) await prune();
   await report(observer, { trigger, status: 'created', code: null });
+  if (daily) await prune().catch(error => report(observer, { ...failed(error, trigger), status: 'retained' }));
 }
 /** node:sqlite loads only when a ledger is actually opened, so importing the SDK never loads the native module (sqlite-ledger-lazy). */
 const nativeSqlite = () => createRequire(import.meta.url)('node:sqlite') as typeof import('node:sqlite');
-/** Called under service ledger custody before schema migration. On the before-upgrade schedule a failure prevents the upgrade; on the daily one
- * it is reported and the upgrade goes on (the person asked for no such hold, and the ways out of it exist only for before-upgrade). Fresh installs have nothing to back up. */
+type StandIn = { readonly set: string; readonly ageMs: number } | { readonly reason: 'none' | 'old' | 'clock'; readonly directory: string; readonly ageMs?: number };
+/** Owner 387: the newest set that this installation's sealed records show as verified since it was written and that still matches its manifest.
+ * It stands in for a missing pre-upgrade backup for one day. A set, a record or the ledger from the future means the clock moved: no age holds then. */
+async function standInSet(config: ResolvedConfig, ledger: string): Promise<StandIn> {
+  const { directory, sets } = await listRecoverySets(config), now = Date.now();
+  if ((await lstat(ledger)).mtimeMs > now || sets.some(set => set.createdAtMs > now || (set.lastVerifiedAtMs ?? 0) > now)) return { reason: 'clock', directory };
+  for (const set of sets) {
+    if (set.lastVerifiedAtMs === null || set.lastVerifiedAtMs < Math.floor(set.createdAtMs) || !await setMatchesManifest(set.path, config.installation.packageMeasurement)) continue;
+    const named = namedAt(set.name), ageMs = Math.ceil(now - (Number.isNaN(named) ? set.createdAtMs : Math.min(named, set.createdAtMs)));
+    return ageMs <= DAY_MS ? { set: set.name, ageMs } : { reason: 'old', directory, ageMs };
+  }
+  return { reason: 'none', directory };
+}
+/** The cause keeps its code, params and own way out; what the last set is and how to make one follow it in the reader's language. */
+function upgradeHeld(error: unknown, found: Extract<StandIn, { reason: string }>, config: ResolvedConfig): DeckentError {
+  const cause = error instanceof DeckentError ? error : ErrorRegistry.createError('BACKUP_IO', { cause: error });
+  const say = (locale: Locale) => {
+    const entry = ErrorRegistry.describe(cause, locale) ?? { message: cause.message }, age = formatDuration(found.ageMs ?? 0), { directory } = found;
+    const last = found.reason === 'old' ? t('backup.upgradeHeld.old', { age }, locale) : found.reason === 'clock' ? t('backup.upgradeHeld.clock', {}, locale) : t('backup.upgradeHeld.none', { directory }, locale);
+    return { ...entry, message: `${entry.message} ${last} ${t('backup.upgradeHeld.next', { directory, scope: config.service.identity?.scopeId ?? '<id>' }, locale)}` };
+  };
+  const now = say(resolveLocale(undefined, undefined, config.language));
+  return new DeckentError(cause.code, now.message, cause.suggestion, cause.docLink, cause.whatHappened, cause.why, cause.howToFix, cause.category, { cause }, say, cause.params);
+}
+/** Called under service ledger custody before schema migration. A failure prevents the upgrade; only on the daily schedule a verified set of the
+ * last day stands in for the missing one, and the failure is reported (owner 387). Fresh installs have nothing to back up. */
 export async function prepareScheduledBackup(root: string, options: ConfigLoadOptions, observer: BackupScheduleObserver = {}) {
   const config = await loadComposedConfig(root, { ...options, heal: false });
   if (config.backup.schedule !== 'before-upgrade' && config.backup.schedule !== 'daily') return;
@@ -69,7 +97,12 @@ export async function prepareScheduledBackup(root: string, options: ConfigLoadOp
   try { version = Number(db.prepare('PRAGMA user_version').get()?.['user_version']); } finally { db.close(); }
   if (version >= CURRENT_LEDGER_VERSION) return;
   try { await runScheduledBackup(root, options, 'before-upgrade', observer); }
-  catch (error) { if (config.backup.schedule !== 'daily') throw error; await report(observer, failed(error, 'before-upgrade')); }
+  catch (error) {
+    if (config.backup.schedule !== 'daily') throw error;
+    const found = await standInSet(config, ledger);
+    if ('reason' in found) throw upgradeHeld(error, found, config);
+    await report(observer, { ...failed(error, 'before-upgrade'), ...found });
+  }
 }
 /** The service waits in-flight backup work on shutdown before releasing ledger custody; timers stop on its AbortSignal. */
 export function startBackupSchedule(root: string, options: ConfigLoadOptions, signal: AbortSignal, observer: BackupScheduleObserver = {}) {

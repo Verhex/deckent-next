@@ -1,5 +1,6 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { worker } from '../support/container-coding-worker.js';
 import { BEAT, closeJobs, job, LIST, SCOPE, stateModelEvidence, until } from '../support/work-permit-job.js';
 
 // What one part's card says and does about the other parts of its job. Same fixture and stand-ins as work-permit-terminal-e2e.
@@ -39,5 +40,15 @@ describe.skipIf(process.platform !== 'linux' || !process.env['DECKENT_TEST_DOCKE
     const later = f.command('task', 'deliver', '--scope', SCOPE, '--run', 'r1', '--task', 'u'); await later.shows('Write refs/heads/dogfood/adopted?'); expect(later.output()).toContain('This part also contains the change of t, which you set aside');
     await later.close(); await f.ready('u'); const tty = await f.terminal(BEAT); await tty.type('/deliver\r'); await tty.shows(LIST); await tty.type('\r'); await tty.shows('Awaiting human confirmation'); await tty.type('y'); await tty.shows('This part also contains');
     expect(await f.head()).toBe(f.base);
+  });
+  it('owner 387: the later part took the file away and is delivered first; the first part\'s card says before the yes that its old change comes back', async () => {
+    worker.removes = 'package.json'; const f = await job(['package.json', 'next.txt'], 2000, ['u']); await f.start(); await f.ready('t'); const said = 'Its old change comes back: u, built on this part, put it back and was delivered first.';
+    const deliver = (taskId: string) => f.command('task', 'deliver', '--scope', SCOPE, '--run', 'r1', '--task', taskId);
+    const before = deliver('t'); await before.shows('Write refs/heads/dogfood/adopted?'); expect(before.output()).not.toContain(said); await before.type('n'); await before.shows('It left the delivery queue');
+    await f.standing('u'); const later = deliver('u'); await later.shows('Write refs/heads/dogfood/adopted?'); await later.type('y'); await later.shows('Move refs/heads/dogfood/adopted'); await later.type('y'); await f.arrive('next.txt');
+    expect(await f.files()).not.toContain('package.json');
+    const card = deliver('t'); await card.shows('y prepare a queue ticket'); expect(card.output()).toContain(said); expect(await f.files()).not.toContain('package.json');
+    await card.type('y'); await card.shows('Queue ticket'); await f.ready('t'); const exact = deliver('t'); await exact.shows('Write refs/heads/dogfood/adopted?'); expect(exact.output()).toContain(said);
+    await exact.type('y'); await exact.shows('Move refs/heads/dogfood/adopted'); await exact.type('y'); await f.arrive('package.json'); // the person decided
   });
 });

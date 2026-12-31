@@ -96,8 +96,8 @@ export function createRuntimeServiceClient<Operations>(ports: RuntimeClientPorts
       if (!value || typeof value.replayed !== 'boolean') throw ErrorRegistry.createError('RUNTIME_SERVICE_TRANSPORT');
       const parsed = shutdownAdmissionSchema.safeParse(value.admission);
       if (!parsed.success || JSON.stringify(parsed.data.command) !== JSON.stringify(expected)) throw ErrorRegistry.createError('RUNTIME_SERVICE_TRANSPORT');
-      const waiting = value.waiting, show = waiting && [waiting.count, waiting.graceMs].every(n => Number.isSafeInteger(n) && n > 0);
-      return Object.freeze({ replayed: value.replayed, admission: parsed.data, ...(show ? { waiting: { count: waiting.count, graceMs: waiting.graceMs } } : {}) });
+      const waiting = value.waiting, positive = (n: unknown) => Number.isSafeInteger(n) && Number(n) > 0;
+      return Object.freeze({ replayed: value.replayed, admission: parsed.data, ...(waiting && positive(waiting.graceMs) ? { graceMs: waiting.graceMs, ...(positive(waiting.count) ? { waiting: { count: waiting.count, graceMs: waiting.graceMs } } : {}) } : {}) });
     },
   });
 }

@@ -113,6 +113,13 @@ describe("finished tool call line's cleanup suffix", () => {
     expect(await row(undefined)).not.toContain('cleanup');
   });
 
+  it('L338: a call the cancel stopped tells the person, in their language, that its target may have changed', async () => {
+    for (const [locale, words] of [['en', 'may have changed its target'], ['tr', 'hedefini değiştirmiş olabilir']] as const) {
+      const view = mountElement(createElement(AssistantUnitRow, { unit: { kind: 'tool', name: 'write_file', target: 'a.ts', status: 'cancelled', ms: 5, effect: 'unknown' }, labels: terminalRenderLabels(locale) }), 'none', 160);
+      await until(() => view.stdout.last.includes(words), 'unknown effect suffix');
+    }
+  });
+
   it('shows the catalog word instead of the neutral fallback once labels.toolCleanup is supplied', async () => {
     const catalogued: AssistantRenderLabels = { ...toolLabels, toolCleanup: { 'group-ended': 'GRUP-SONLANDI', unverified: 'DOGRULANAMADI' } };
     const view = mountElement(createElement(AssistantUnitRow, { unit: unit('unverified'), labels: catalogued }));

@@ -299,12 +299,14 @@ describe('deliveries of a job the limit started', () => {
     const shown = (setting_: typeof setting | undefined, registry?: Parameters<typeof startableClass>[1]) => startPermitStatus(f.audit, (scope, id) => f.approvals.standingStarts(scope, id), 's', f.state.now, f.state.on.epoch, { registry, setting: setting_ })!;
     expect(shown(setting)).toMatchObject({ state: 'active' }); expect(shown(setting)).not.toHaveProperty('changed');
     expect(shown({ ...setting, alwaysAskPaths: ['secret/**'] })).toMatchObject({ state: 'active', changed: ['delivery'] });
+    // Narrowed to the small classes only: the others keep going without a card, so it never says that every delivery asks.
+    expect(shown({ ...setting, coveredClasses: 'small' })).toMatchObject({ asking: ['feature'] }); expect(shown({ ...setting, coveredClasses: 'small' })).not.toHaveProperty('changed');
     expect(shown({ ...setting, enabled: false })).toMatchObject({ changed: ['delivery'] });
     f.withdraw(); expect(await active()).toBe('withdrawn'); expect(shown({ ...setting, alwaysAskPaths: ['secret/**'] })).not.toHaveProperty('changed');
   });
   it('hold a real patch to the folders as well: every changed file, both ends of a rename', async () => {
     const f = await installation({ delivery: true }); await f.draw({ delivery: true, paths: ['src/a'] }); expect((await f.propose(1)).status).toBe('accepted'); const run = (await f.store.loadRun('s', 'r1'))!, base = conditions();
-    const reason = async (...changedPaths: string[]) => { const app = new WorkPermitApplication({ visible: async () => true, requeueMax: 0, integrity: f.integrity, audit: f.audit, now: () => f.state.now, conditions: base, loadRun: async () => run, tickets: () => [], loadApproval: (scope, id) => f.approvals.load(scope, id),
+    const reason = async (...changedPaths: string[]) => { const app = new WorkPermitApplication({ visible: async () => true, requeueMax: 0, integrity: f.integrity, audit: f.audit, now: () => f.state.now, conditions: base, undone: async () => [], loadRun: async () => run, tickets: () => [], loadApproval: (scope, id) => f.approvals.load(scope, id),
       // The summary itself says that everything stayed in the plan: only the folders are left to refuse.
       summarize: async () => ({ summary: null as never, changedPaths, changedBytes: 1, startsProven: true }) });
       return app.assert({ revision: 1, candidate: {}, verification: {}, request: { commandId: 'c', operation: 'delivery', identity: { scopeId: 's', runId: 'r1', taskId: 'a' }, target: { target: { kind: 'git-ref', id: ref } }, delegation: { intentRef: { runId: 'r1', digest: run.proposal!.digest } } } } as never, person).then(() => null, (error: { params?: { reason?: string } }) => error.params?.reason); };

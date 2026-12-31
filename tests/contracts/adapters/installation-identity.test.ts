@@ -339,6 +339,20 @@ describe.skipIf(process.platform === 'win32')('first-publication boundary', () =
     }, null, 2) + '\n');
   });
 
+  it('a write for an existing identity strengthens it, and one lost since the look is refused, never made again', async () => {
+    const f = await fixture(), machine = machineCapture(f.layout.root), installationId = '00000000-0000-4000-8000-000000000002';
+    await mkdir(f.directory, { recursive: true, mode: 0o700 });
+    await writeFile(f.path, JSON.stringify({ schemaVersion: 2, installationId, lastResolution: null,
+      binding: { schemaVersion: 2, strength: 'weak', source: 'location', canonicalRoot: machine.canonicalRoot, device: machine.device, inode: machine.inode } }), { mode: 0o600 });
+    const store = new FileInstallationIdentityStore(f.layout, undefined, { capture: async () => ({ ...machine, filesystemIdentity: undefined }) });
+    expect(await store.read()).toMatchObject({ pendingWrite: true });
+    await rename(f.directory, `${f.directory}-lost`);
+    await expect(store.loadExisting()).rejects.toMatchObject({ code: 'INSTALLATION_IDENTITY_UNAVAILABLE' });
+    await expect(lstat(f.directory)).rejects.toMatchObject({ code: 'ENOENT' });
+    await rename(`${f.directory}-lost`, f.directory);
+    expect(await store.loadExisting()).toEqual({ schemaVersion: 1, installationId }); expect(await store.read()).not.toHaveProperty('pendingWrite');
+  });
+
   it('strengthens and resolves retained records with the legacy bytes and ID semantics', async () => {
     const f = await fixture();
     const machine = machineCapture(f.layout.root);

@@ -52,7 +52,8 @@ export type AgentTurnEvent =
   | { readonly kind: 'tool.started'; readonly callId: string; readonly name: string; readonly target: string | null }
   /** `cleanup` (Astra 2124, protocol v15 addition, no version bump): only the host shell tool's finish ever carries it. */
   | { readonly kind: 'tool.finished'; readonly callId: string; readonly name: string; readonly status: AgentToolCallStatus; readonly ms: number; readonly bytes: number;
-    readonly cleanup?: AgentToolCleanup }
+    readonly cleanup?: AgentToolCleanup;
+    /** v36: the cancel stopped this non-shell call and nothing proves its target unchanged. */ readonly effect?: 'unknown' }
   | { readonly kind: 'usage'; readonly round: number; readonly promptTokens: number; readonly completionTokens: number }
   /** Each message the turn appends (assistant, tool, or the engine's `[deckent]` user note), in order, in order: the client's history continues from exactly these.
    * v30: `steerId` marks the person's steered line (`steerChatTurn`) at the one moment it joined the turn. */
@@ -106,7 +107,7 @@ export const agentTurnStreamEventSchema = z.discriminatedUnion('kind', [
   z.strictObject({ get kind() { return z.literal('reasoning'); }, get text() { return persistedString(z.string().min(1)); } }),
   z.strictObject({ get kind() { return z.literal('tool.started'); }, get callId() { return persistedString(z.string().min(1).max(256)); }, get name() { return persistedString(z.string().min(1).max(64)); }, get target() { return persistedString(z.string().max(4096)).nullable(); } }),
   z.strictObject({ get kind() { return z.literal('tool.finished'); }, get callId() { return persistedString(z.string().min(1).max(256)); }, get name() { return persistedString(z.string().min(1).max(64)); }, status: callStatusSchema, ms: count, bytes: count,
-    get cleanup() { return agentToolCleanupSchema.optional(); } }),
+    get cleanup() { return agentToolCleanupSchema.optional(); }, get effect() { return z.literal('unknown').optional(); } }),
   z.strictObject({ get kind() { return z.literal('usage'); }, get round() { return persistedInteger().positive().min(Number.MIN_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER); }, promptTokens: count, completionTokens: count }),
   z.strictObject({ get kind() { return z.literal('message'); }, message: agentTurnMessageSchema, get steerId() { return chatTurnSteerIdSchema.optional(); } }),
   z.strictObject({ get kind() { return z.literal('context'); }, get round() { return persistedInteger().positive().min(Number.MIN_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER); }, promptTokens: count, get windowTokens() { return persistedInteger().positive().min(Number.MIN_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER).nullable(); },

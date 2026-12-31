@@ -22,7 +22,7 @@ import { unifiedDiff } from '#adapters/core/workspace-write/index.js';
 import { personWitness } from '#composition/core/scoped-request/index.js';
 
 // This Run is a fixture without a permit: its cards need no record.
-const never = async () => { throw new Error('no permit here'); }, askDelivery = deliveryAskClient({ carriesPermit: async () => false, interactive: never, direct: never, call: never });
+const never = async () => { throw new Error('no permit here'); }, askDelivery = deliveryAskClient({ carriesPermit: async () => false, interactive: never, direct: never, carries: async () => null, call: never });
 const mode = process.argv[2] ?? 'window', root = process.cwd(), options = { env: process.env };
 const target = { key: 's:r:t', scopeId: 's', runId: 'r', taskId: 't', title: 'Ship useful change' };
 

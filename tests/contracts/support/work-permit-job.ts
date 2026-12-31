@@ -20,7 +20,7 @@ import { service as named } from './service-build.js';
 const roots: string[] = [], cleanup: (() => Promise<unknown>)[] = [];
 /** After each test: a service or terminal that outlives its test slows every later one. */
 export async function closeJobs() {
-  named.build = undefined; for (const close of cleanup.splice(0).reverse()) await close();
+  named.build = undefined; worker.removes = ''; for (const close of cleanup.splice(0).reverse()) await close();
   clearConfigCache(); await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true })));
 }
 export const CTRL_O = '\u000f', BEAT = 400, CARD = 'Delivery · ', /** The open list's title; the words alone also stand in the command palette while `/deliver` is typed. */ LIST = '/deliver · tasks awaiting delivery';

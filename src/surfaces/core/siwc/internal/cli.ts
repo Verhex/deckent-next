@@ -1,4 +1,4 @@
-import { ErrorRegistry, EXIT_CODES, emit, globalConfigOptions, getConfigFieldDefault, loadConfig, t, type ExitCode } from '#platform/index.js';
+import { ErrorRegistry, EXIT_CODES, emit, flagWords, globalConfigOptions, getConfigFieldDefault, loadConfig, shellCommand, t, type ExitCode } from '#platform/index.js';
 import { cliMode, askCliCard, resolveCommandScope, scopeLister, type CliCardRequest } from '#surfaces/core/cli-human/index.js';
 import { commandLocale, readFlagWord, storeReviewText, type CliBaseContext } from '#surfaces/core/cli-kit/index.js';
 import type { SiwcHandler, SiwcRequest } from './port.js';
@@ -15,6 +15,7 @@ async function cancellable<T>(stdin: KeyInput, signal: AbortSignal, run: (signal
   catch (error) { if (stop.signal.aborted) return null; throw error; }
   finally { process.off('SIGINT', onSigint); if (raw) { stdin.off('data', onData); stdin.setRawMode!(wasRaw); stdin.pause(); } }
 }
+const VALUED = ['--connection', '--scope', '--connection-id', '--delegate', '--command-id', '--lang'];
 /** Person TTY only. JSON/MCP/AI never receives an authorization URL or account label. */
 export async function siwcCliCommand(argv: readonly string[], context: CliBaseContext & Parameters<typeof scopeLister>[0], handler: SiwcHandler): Promise<void | ExitCode> {
   const locale = commandLocale(context);
@@ -24,14 +25,14 @@ export async function siwcCliCommand(argv: readonly string[], context: CliBaseCo
   if (cliMode(context, argv.includes('--json')).mode !== 'interactive') throw ErrorRegistry.createError('AUTHORITY_WITNESS_REQUIRED', { params: { operation: 'models.login' } });
   const flags = new Map<string, string>();
   for (let i = 2; i < argv.length; i++) {
-    const { flag: key, inline } = readFlagWord(argv[i]!, ['--scope']);
+    const { flag: key, inline } = readFlagWord(argv[i]!, VALUED);
     if (key === '--new-account' && !flags.has(key)) { flags.set(key, 'true'); continue; }
     const value = inline ?? argv[++i];
-    if (!['--connection', '--scope', '--connection-id', '--delegate', '--lang'].includes(key) || !value || inline === undefined && value.startsWith('--') || flags.has(key)) throw ErrorRegistry.createError('CLI_USAGE');
+    if (!VALUED.includes(key) || !value || inline === undefined && value.startsWith('--') || flags.has(key)) throw ErrorRegistry.createError('CLI_USAGE');
     flags.set(key, value);
   }
-  const newAccount = flags.has('--new-account');
-  if (newAccount && flags.has('--connection-id')) throw ErrorRegistry.createError('CLI_USAGE');
+  const newAccount = flags.has('--new-account'), commandId = flags.get('--command-id');
+  if (newAccount && (flags.has('--connection-id') || commandId) || commandId && argv[1] !== 'connect') throw ErrorRegistry.createError('CLI_USAGE');
   // Selected before anything is shown: every card below answers for this folder, and the application refuses another one that took its path.
   const root = context.root ?? process.cwd(), { env } = await globalConfigOptions({ env: context.env ?? process.env }), config = await loadConfig(root, { env, heal: false, secretResolver: async () => undefined });
   const deadline = AbortSignal.timeout(config.approvals.sessionTtlMs ?? getConfigFieldDefault('approvals').sessionTtlMs);
@@ -71,8 +72,12 @@ export async function siwcCliCommand(argv: readonly string[], context: CliBaseCo
   const target = api === 'no' ? null : prepared.apiTargets?.[Number(api)];
   if (api !== 'no' && !target) throw ErrorRegistry.createError('CLI_USAGE');
   emit(t('siwc.browser.waiting', { seconds: 0 }, locale), sinks);
-  const result = await cancellable(keys, signal, waiting => handler(root, { operation: 'connect', scopeId, ...(newAccount ? { newAccount: true } : {}), ...(connectionId ? { connectionId } : {}), delegate: background === 'yes' ? (explicitClasses ?? ['ai', 'system']) as ('ai' | 'system')[] : [], apiContinuation: target?.reference ?? null },
+  const delegate = background === 'yes' ? (explicitClasses ?? ['ai', 'system']) as ('ai' | 'system')[] : [];
+  const result = await cancellable(keys, signal, waiting => handler(root, { operation: 'connect', scopeId, ...(newAccount ? { newAccount: true } : {}), ...(connectionId ? { connectionId } : {}), ...(commandId ? { commandId } : {}), delegate, apiContinuation: target?.reference ?? null },
     { env }, { signal: waiting, fallback: url => emit(`${t('siwc.browser.fallback', {}, locale)}\n${url}`, sinks) }));
   if (!result) return cancelled();
-  emit(result.models?.status === 'approval-pending' ? t('siwc.card.approvalPending', {}, locale) : t('siwc.welcome.ready', {}, locale), sinks);
+  if (result.models?.status !== 'approval-pending') { emit(t('siwc.welcome.ready', {}, locale), sinks); return; }
+  const account = connectionId ?? result.connectionId;
+  emit(`${t('siwc.card.approvalPending', {}, locale)}\n${t('siwc.card.approvalResume', { command: shellCommand(['deckent', 'models', 'connect', ...flagWords('--scope', scopeId), '--connection', flags.get('--connection')!,
+    ...(account ? ['--connection-id', account] : []), ...(delegate.length ? ['--delegate', delegate.join(',')] : []), ...flagWords('--command-id', result.models.commandId)]) }, locale)}`, sinks);
 }

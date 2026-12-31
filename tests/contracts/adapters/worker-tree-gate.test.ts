@@ -81,6 +81,15 @@ describe('scanWorkerTree', () => {
     await writeFile(join(root, '.git/objects', plain.slice(0, 2), 'f'.repeat(38)), 'not an object');
     await expect(scan()).rejects.toThrow('WORKER_TREE_HISTORY_UNREADABLE');
   });
+  it('refuses a configured value with non-ASCII letters that Git history holds as UTF-16, in either byte order and alignment and across two reads', async () => {
+    const root = await tree({ 'a.txt': 'one\n' }), value = 'geçmiş-şğıİ-değeri', known = snapshotKnownSecrets([{ name: 'ERP_PASSWORD', value }]), wide = Buffer.from(value, 'utf16le');
+    await exec('git', ['-C', root, 'init', '-q']); const ids: string[] = [], fill = (size: number) => Buffer.from('a'.repeat(size / 2), 'utf16le');
+    for (const content of [wide, Buffer.from(wide).swap16(), Buffer.concat([Buffer.from([0x41]), wide]), Buffer.concat([fill(65_536 - 20), wide, fill(200_000)])]) {
+      await writeFile(join(root, 'b.txt'), content); ids.push((await exec('git', ['-C', root, 'hash-object', '-w', 'b.txt'])).stdout.trim());
+    }
+    await rm(join(root, 'b.txt'));
+    expect(await scanWorkerTree(root, { ...options, gitExecutable: '/usr/bin/git' }, known)).toEqual({ status: 'refused', count: 4, findings: ids.sort().map(id => ({ path: `.git/objects/${id}`, rule: 'known-secret' })) });
+  });
   it('refuses deny-listed paths, configured secret values and gated patterns, naming paths and rules but never a value', async () => {
     const known = snapshotKnownSecrets([{ name: 'ERP_PASSWORD', value: 'erp-hunter2-value' }]);
     const root = await tree({ '.env': 'PASSWORD=whatever\n', 'certs/server.pem': '-----BEGIN PRIVATE KEY-----\n', 'src/client.ts': `const key = '${PROVIDER_TOKEN}';\n`,

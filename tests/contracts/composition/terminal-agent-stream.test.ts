@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { chatTurnCommandSchema, interruptedCalls, interruptedReply } from '#domain/index.js';
+import { agentTurnStreamEventSchema, chatTurnCommandSchema, interruptedCalls, interruptedReply } from '#domain/index.js';
 import { agentToolArgumentsDigest, uncertainToolRepeat } from '#engine/index.js';
 import { ErrorRegistry } from '#platform/index.js';
 import { describe, expect, it } from 'vitest';
@@ -221,6 +221,18 @@ describe('terminal agent turn stream', () => {
     await streamLineTurn((async function* (): AsyncIterable<TurnDelta> { yield* [...call('c1', 'edit_file', 'edit', 'ok'), ...call('c2', 'edit_file', 'edit', 'denied'), ...call('c3', 'run_shell', 'shell', 'ok')]; yield { kind: 'text', text: 'Done.' }; yield { kind: 'done', finish: 'stop', note: null }; })(),
       { out: { write: text => { out += text; } }, err: { write: text => { err += text; } }, cancel: () => {}, project: text => text.replaceAll('line-secret-1', '[hidden]'), toolLine: tool => `${tool.name} ${tool.status}`, approvalLine: () => '' });
     expect(out).toBe('Done.\n'); expect(err).toBe('edit_file ok\n-teh c1\n+  the [hidden]\nedit_file denied\nrun_shell ok\n');
+  });
+
+  it('L338: a stopped call\'s unknown effect reaches the tool line from the service event', async () => {
+    const p = ports(async (command, emit) => {
+      emit({ kind: 'tool.started', callId: command.turnId, name: 'write_file', target: 'a.ts' });
+      emit(agentTurnStreamEventSchema.parse({ kind: 'tool.finished', callId: command.turnId, name: 'write_file', status: 'cancelled', ms: 1, bytes: 0, effect: 'unknown' }));
+      return result({ turnId: command.turnId, answer: 'x' });
+    });
+    let err = '';
+    await streamLineTurn(streamTerminalAgentTurn(input, p.value), { out: { write: () => {} }, err: { write: text => { err += text; } }, cancel: () => {}, project: text => text,
+      toolLine: call => `${call.name} ${call.status} ${call.effect}`, approvalLine: () => '' });
+    expect(err).toBe('write_file cancelled unknown\n');
   });
 
   it('keeps the wait on stderr and out of the answer and recovery history, even on disconnect', async () => {

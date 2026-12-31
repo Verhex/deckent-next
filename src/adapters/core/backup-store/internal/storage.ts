@@ -110,9 +110,12 @@ export class FileBackupStorage implements BackupStoragePort {
     const archivedLayout = resolveProductLayout({ projectRoot: state.projectRoot, root: state.layoutRoot, resources: customResources });
     if (target === state.projectRoot && productResourcePath(layout, 'ledger') !== productResourcePath(archivedLayout, 'ledger')) return refuse('BACKUP_PATH_UNSAFE');
     const targetConfig = join(target, '.deckent/config.json');
-    // One file for both layers there: only a set of such a file is its whole document. Any other set would replace installation settings with project ones.
+    // One file for both layers there: only a set whose layers are one document can fill it, and only while no file is there (two separate files with the
+    // same content make the same set). A held restore passed this check before it published.
     const oneConfig = !!this.source.globalConfigPath && await namesOneFile(productResourcePath(layout, 'config'), this.source.globalConfigPath);
     if (oneConfig && !archivedAsOneConfig(state)) return refuse('BACKUP_TARGET_ONE_CONFIG', { path: productResourcePath(layout, 'config') });
+    const present = (path: string) => lstat(path).then(() => true, error => { if (error.code === 'ENOENT') return false; throw error; });
+    if (oneConfig && await present(productResourcePath(layout, 'config')) && !await present(restoreHoldPath(target))) return refuse('BACKUP_TARGET_CONFIG_PRESENT', { path: productResourcePath(layout, 'config') });
     if (!same && await lstat(targetConfig).catch(error => { if (error.code === 'ENOENT') return null; throw error; })) {
       // An existing target may host its service in another layout. Never replace its bootstrap while checking an unrelated ledger lock.
       let current;

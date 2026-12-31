@@ -8,9 +8,9 @@ import { insideFolders, loadStartPermit, standingRuleDigest, startPermitWithdraw
 import { neededClasses, patchPredecessors, permitClassesCovered, permitRiskData, readWorkPermitGrant, type WorkPermitGrant, type WorkPermitLimits } from './permit.js';
 
 /** Why a delivery asks its person instead of moving under the permit. `refused` = the person was asked about this part or set it aside; `predecessor` = a part whose change it
- * carries is not on the target; `ended` = its ticket stopped, or never came, and the service will not try again by itself; `sensitive` = the patch touches a place that always asks; `scope` = it changes a file outside the places the plan named;
+ * carries is not on the target; `returns` = a part delivered before it had put its change back; `ended` = its ticket stopped, or never came, and the service will not try again by itself; `sensitive` = the patch touches a place that always asks; `scope` = it changes a file outside the places the plan named;
  * `restored` = the permit is from before a restore from a backup, or from a version that did not tie it to this installation's epoch; `limit` = the standing limit the job started under does not include this delivery; `ask-each` = on the plan card the person chose to be asked at each delivery; `rule` = another unmet `autonomy@1` condition; `unreadable` = a fact could not be read. */
-export const WORK_PERMIT_HOLD_REASONS = ['no-permit', 'grant-invalid', 'limit', 'restored', 'off', 'target', 'withdrawn', 'ask-each', 'expired', 'policy', 'job-stopped', 'task', 'refused', 'ended', 'predecessor', 'rule-changed', 'rule', 'merge-verification', 'size', 'scope', 'sensitive', 'unreadable'] as const;
+export const WORK_PERMIT_HOLD_REASONS = ['no-permit', 'grant-invalid', 'limit', 'restored', 'off', 'target', 'withdrawn', 'ask-each', 'expired', 'policy', 'job-stopped', 'task', 'refused', 'ended', 'predecessor', 'returns', 'rule-changed', 'rule', 'merge-verification', 'size', 'scope', 'sensitive', 'unreadable'] as const;
 export type WorkPermitHoldReason = typeof WORK_PERMIT_HOLD_REASONS[number];
 type Withdrawal = Extract<AuditEvent['subject'], { kind: 'work-permit-withdrawn' }>;
 type Refusal = Extract<AuditEvent['subject'], { kind: 'work-permit-refused' }>;
@@ -30,6 +30,8 @@ export interface WorkPermitPorts {
   /** How often the service itself submits a stopped ticket again (`queueRequeueBound`). */ readonly requeueMax: number; readonly revalidations?: number;
   /** Every ticket of this Run; it throws when it cannot return all of them. */
   tickets(scopeId: string, runId: string): readonly TargetQueueRecord[];
+  /** `undoneByDelivered` of this part; it throws when that cannot be read. */
+  undone(part: Ahead): Promise<Exclude<CarriedRefusals, 'unknown'>>;
   /** The delivery summary under the grantor's own read authority (never the shadow's system read), with every path the patch changes on its candidate's base, the size of that
    * changed text, and whether what it was built on is really there. */
   summarize(record: TargetQueueRecord): Promise<Readonly<{ summary: DeliverySummary; changedPaths: readonly string[]; changedBytes: number; startsProven: boolean; merge?: { readonly verificationConfigured: boolean } }> | null>;
@@ -37,7 +39,7 @@ export interface WorkPermitPorts {
 type Ahead = Readonly<{ scopeId: string; runId: string; taskId: string }>;
 type PartAnswer = Readonly<{ state: 'published' }> | Readonly<{ state: 'asked'; reason: WorkPermitHoldReason | null; commandId: string | null; after?: Ahead; carries?: CarriedRefusals }> | Readonly<{ state: 'delivering' | 'delivered'; after?: Ahead }> | Readonly<{ state: 'declined'; dropped: boolean }>;
 /** The same shape the delivery protocol carries (`carriedRefusalsSchema`). */
-type CarriedRefusals = 'unknown' | readonly Readonly<{ taskId: string; how: 'declined' | 'set-aside' }>[];
+type CarriedRefusals = 'unknown' | readonly Readonly<{ taskId: string; how: 'declined' | 'set-aside' | 'undone' }>[];
 /** One delivery that stands still until its person answers. `commandId` null: the part is ready and the service makes no ticket for it, and `reason` says why. */
 type WaitingPart = Ahead & Readonly<{ batch?: string; commandId: string | null; reason: WorkPermitHoldReason | 'order-done' | 'order-failed' | 'order-timeout' | 'order-expired' | 'order-held' | null }>;
 type Person = Readonly<{ id: string; issuer: string; subject: string }>;
@@ -87,7 +89,7 @@ export function declineWorkPermitPart(audit: AuditApplication, input: PersonAct 
   if (partSetAside(audit, input) === null) refuseWorkPermitPart(audit, { ...input, cause: 'declined' });
 }
 /** Owner decision 12: the refused parts whose change this part's patch carries, unless they were delivered after all. A record that cannot be read is said, never passed over. */
-export function carriedRefusals(audit: AuditApplication, run: RunSnapshot, taskId: string, tickets: () => readonly TargetQueueRecord[]): CarriedRefusals | null {
+function carriedRefusals(audit: AuditApplication, run: RunSnapshot, taskId: string, tickets: () => readonly TargetQueueRecord[]): CarriedRefusals | null {
   const wanted = patchPredecessors(run.graph, taskId), { scopeId, runId } = run.identity; if (!wanted.length) return null;
   try {
     const rows = tickets(), found = wanted.flatMap((part): Exclude<CarriedRefusals, 'unknown'> => {
@@ -98,6 +100,11 @@ export function carriedRefusals(audit: AuditApplication, run: RunSnapshot, taskI
     });
     return found.length ? found : null;
   } catch { return 'unknown'; }
+}
+/** What the card of a part says before its yes: the refused parts it carries (a job with a permit) and the parts delivered before it that had put its change back (any job). */
+export async function carriedParts(audit: () => AuditApplication, run: RunSnapshot, taskId: string, tickets: () => readonly TargetQueueRecord[], undone: WorkPermitPorts['undone']): Promise<CarriedRefusals | null> {
+  const refused = run.proposal?.permit ? carriedRefusals(audit(), run, taskId, tickets) : null; if (refused === 'unknown') return refused;
+  try { const found = [...refused ?? [], ...await undone({ scopeId: run.identity.scopeId, runId: run.identity.runId, taskId })]; return found.length ? found : null; } catch { return 'unknown'; }
 }
 /** SEC-008: whether the system delivered this ticket under the permit: its decision is sealed and its person was never asked about this ticket. After the first
  * question about a part no decision is sealed for it, so only the first asked ticket can hold both: a move that stopped before its effect, then the person's yes.
@@ -167,10 +174,11 @@ export class WorkPermitApplication {
   partRefused(part: Ahead): number | null {
     return partSetAside(this.ports.audit, part) ?? this.ports.audit.load(part.scopeId, refusalId(part.scopeId, part.runId, part.taskId, 'declined'))?.event.atMs ?? null;
   }
-  /** What a ticket's card says about the refused parts it carries; a job without a permit has no such record. */
+  private said(run: RunSnapshot, taskId: string) { const { scopeId, runId } = run.identity; return carriedParts(() => this.ports.audit, run, taskId, () => this.ports.tickets(scopeId, runId), part => this.ports.undone(part)); }
+  /** What a ticket's card says about the other parts of its job (`carriedParts`). */
   async carried(record: TargetQueueRecord): Promise<CarriedRefusals | null> {
     const { scopeId, runId, taskId } = record.request.identity;
-    try { const run = await this.ports.loadRun(scopeId, runId); return !run ? 'unknown' : run.proposal?.permit ? carriedRefusals(this.ports.audit, run, taskId, () => this.ports.tickets(scopeId, runId)) : null; } catch { return 'unknown'; }
+    try { const run = await this.ports.loadRun(scopeId, runId); return run ? await this.said(run, taskId) : 'unknown'; } catch { return 'unknown'; }
   }
   /** A ticket the person made after setting the part aside, or after their no, is their own newer wish; one the service made is not. */
   setAside(record: TargetQueueRecord): boolean {
@@ -288,7 +296,7 @@ export class WorkPermitApplication {
     const accepted = acceptedAttempt(run, taskId), theirs = last && samePerson(queueApprover(last.request), principal) && (last !== first || !accepted || sameAttemptIdentity(last.request.identity, accepted)); // never another person's or Attempt's ticket
     const commandId = last && theirs && forward && BEFORE_EFFECT.includes(last.state) ? last.request.commandId : null;
     refuseWorkPermitPart(this.ports.audit, { scopeId, runId, taskId, cause: 'asked', ...(commandId ? { commandId } : {}), principal, policyRevision, atMs: this.ports.now() });
-    const carries = carriedRefusals(this.ports.audit, run, taskId, () => this.ports.tickets(scopeId, runId));
+    const carries = await this.said(run, taskId);
     return { state: 'asked', reason, commandId, ...after, ...(carries ? { carries } : {}) };
   }
   /** What stands still until this person answers: their ticket that is first on its target with others behind it, whoever made it, and their ready parts without a ticket. It only reads:
@@ -380,6 +388,7 @@ export class WorkPermitApplication {
     if (run.execution.verificationFor || !attempt || !sameAttemptIdentity(identity, attempt) || !part || part.phase !== 'accepted' && part.decision?.reason !== 'worker-check-unknown') return holdSentence('task');
     if (!now.targetAllowed(target) || now.policy.revision !== policyRevision) return holdSentence('policy');
     if (this.partRefused(identity) !== null || partDismissal(audit, identity) !== null) return holdSentence('refused');
+    if ((await this.ports.undone({ scopeId, runId, taskId })).length) return holdSentence('returns');
     const risk = this.risk(paths, now.alwaysAskPaths, instruction);
     if (approved ? risk.digest !== approved : risk.reasons.length) return holdSentence('sensitive');
     if (!neededClasses(task, now.registry)?.every(id => DELIVERY_RISK_DATA.smallWorkClasses.includes(id) || id === 'feature')) return holdSentence('work-class');
@@ -463,6 +472,7 @@ export class WorkPermitApplication {
     if (operation === 'rollback' || !delegation || !candidate || !verification || delegation.intentRef.runId !== identity.runId || delegation.intentRef.digest !== run.proposal!.digest) return 'task';
     if (permit.target.kind !== target.target.kind || permit.target.id !== target.target.id) return 'target';
     if (!this.predecessorsDelivered(record, run, permit.tasks)) return 'predecessor';
+    if ((await this.ports.undone(identity)).length) return 'returns';
     const { alwaysAskPaths } = await this.ports.conditions(), risk = permitRiskData(permit.workClasses, alwaysAskPaths);
     const read = await this.ports.summarize(record);
     if (!read) return 'unreadable';

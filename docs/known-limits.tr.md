@@ -32,12 +32,12 @@ son hâliyle okunabilir ([Türkçe](https://github.com/Verhex/deckent-next/blob/
   Bu depoyu kullanan mevcut Mac kurulumunu yükseltmeyin. Her anahtarın güvenli kopyasını saklayın. Yeni kurulumda anahtarları
   ortam değişkeniyle verin.
 - **Sohbet düzenlemelerinin geri alması yoktur.** Sohbet, betik ve araç ayarları dâhil dosyaları doğrudan değiştirir; başka bir
-  programın aynı anda yazdığı seyrek de olsa, örneğin dosyayı bütünüyle değiştirirse, kaybolabilir. Sürüm denetimi kullanıp farkı
+  programın aynı anda yazdığı, deckent'in kaydetmesinden hemen önceki ana denk gelirse kaybolabilir. Sürüm denetimi kullanıp farkı
   inceleyin. `terminal.directWork` ayarını `false` yapmak bunu yalnız işçi kaydı ayarlanmış projede önler.
 - **Sonucu belirsiz ERP yazması kaydını kilitler.** Hedef doğrulayamazsa (HTTP 202 doğrulanmamış sayılır) kayıt elle kapatılamaz;
-  ret iletisi önceki komutu yazar. Hedefte `idempotencyLookup` açın ve hedef yanıt verebildiğinde aynı komutu aynı kimlikle
-  yeniden gönderin. Hedef yalnız anahtarı kesinlikle almadıysa 404 dönmelidir; bekleyen yazma için dönen 404, deckent'in onu
-  yeniden göndermesine yol açar. 202 dönen hedefleri yalnız deneme ortamında kullanın.
+  ret iletisi, inceleme izniniz varsa önceki komutu yazar. Hedefte `idempotencyLookup` açın ve hedef yanıt verebildiğinde aynı
+  komutu aynı kimlikle yeniden gönderin. Hedef yalnız anahtarı kesinlikle almadıysa 404 dönmelidir; bekleyen yazma için dönen 404,
+  deckent'in onu yeniden göndermesine yol açar. 202 dönen hedefleri yalnız deneme ortamında kullanın.
 
 ## Güvenlik ve sırlar
 
@@ -101,8 +101,9 @@ son hâliyle okunabilir ([Türkçe](https://github.com/Verhex/deckent-next/blob/
 - **Anahtar deposunu taşıma ya da geri yükleme.** Depo yalnız dosyaları imzalı kayıtla eşleşirse taşınır; anahtarlar değiştikten
   sonra eski yoluna dönemez. Dosyalarını geri yüklemeden önce bütün deckent süreçlerini durdurun.
 - **Ayar klasörlerini ayrı ve yerinde tutun.** Proje ve kurulum ayarları tek dosyadaysa yalnız projeye yazma reddedilir ve oraya
-  yalnız aynı düzenin yedeği geri yüklenir. Böyle bir set ayrı klasörlere yüklenirse kurulum ayarları proje dosyasına yazılabilir.
-  Genel klasör sembolik bağlantı olmamalı; kurulum, giriş ya da yazma sırasında taşınmamalıdır.
+  yalnız aynı düzenin yedeği geri yüklenir. Böyle bir set ayrı klasörlere yüklenirse kurulum ayarları proje dosyasına yazılabilir;
+  proje dosyası saklı bir sırra (`$DECK:`) başvuran set de geri yüklenip açılışta reddedilebilir. Genel klasör sembolik bağlantı
+  olmamalı; kurulum, giriş ya da yazma sırasında taşınmamalıdır.
 - **Hafızadan silmek her kopyayı silmez.** `deckent memory purge` işçi çıktılarındaki, işlerin dondurulmuş bağlamındaki, eski
   yedeklerdeki ve ikinci model sağlayıcısındaki kopyaları bırakır. Başka süreçler okurken eski metin veritabanının yazma
   günlüğünde de kalabilir.
@@ -172,8 +173,9 @@ son hâliyle okunabilir ([Türkçe](https://github.com/Verhex/deckent-next/blob/
   da inceleyin.
 - **Teslim çakışması ikinci bir işçi çalıştırabilir.** `/deliver` ya da öneri JSON'undaki `delivery` alanı sonrası uygun görev
   varsayılan olarak bir kez daha denenir ve ek kota ya da para harcar. Önlemek için `targetQueue.reattempts` değerini `0` yapın.
-- **Zincirli teslimlerde sıra önemlidir.** Önce sonraki görevi, ardından öncekini teslim ederseniz önceki değişiklik uyarısız geri
-  gelir. Sırayla teslim edin. Çalışma klasörünüze doğrudan teslim, eski hâline döndürülmüş dosyayı geri almak yerine reddeder.
+- **Zincirli teslimlerde sıra önemlidir.** Önce sonraki görevi teslim ederseniz, öncekinin teslimi eski değişikliği geri getirir.
+  deckent bundan önce uyarıp size sorar; başka terminalde zaten açık olan kart yenilenmez. Sırayla teslim edin. Çalışma
+  klasörünüze doğrudan teslim, eski hâline döndürülmüş dosyayı geri almak yerine reddeder.
 
 ## ERP ve işlemler
 
@@ -190,8 +192,8 @@ son hâliyle okunabilir ([Türkçe](https://github.com/Verhex/deckent-next/blob/
 - **Teslim kuyruğunun kapasitesi ölçülmedi.** Kendi iş hacminizi önce deneme kurulumunda deneyin.
 - **Araç güncellemesi durabilir**: `WORKER_IMAGE_CONSENT_MISSING`. `/setup` içindeki işçi kartında izin verin.
 - **Servis ve bilgisayar değişiklikleri.** İzinler bilgisayarın adına bağlıdır; ad değişince eskisini geri getirin, kapsayıcılara
-  sabit `--hostname` verin. `service.identity` ayarından sonra servisi bir kez elle durdurun. Yeniden başlatma süreyi aşarsa
-  servis kapalı kalır: komutu yineleyin.
+  sabit `--hostname` verin. `service.identity` ayarından sonra servisi bir kez elle durdurun. Yeniden başlatma süreyi aşarsa yeni
+  servis başlatılmamıştır, eskisi hâlâ kapanıyor olabilir: `deckent runtime` ile bakıp komutu yineleyin.
 - **Yarıda kalan kurulum.** İlk kurulum kimliğini yazarken durursa o klasöre dokunmayın, yenisini kullanın. Bozuk ortak kayıt
   kendiliğinden onarılmaz ve genel klasörü engeller; yedekten geri getirin. Eski bir sürümün öldürülen komutundan kalan ayar
   kilidi on dakikada kalkar; onu silmeyin.

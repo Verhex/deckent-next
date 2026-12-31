@@ -279,7 +279,7 @@ export class EffectApplication {
   private async busy(error: unknown, scopeId: string, principal: VerifiedPrincipal): Promise<never> {
     if (!(error instanceof EffectError) || error.code !== 'EFFECT_TARGET_BUSY' || typeof error.params?.['earlier'] !== 'string') throw error;
     const earlier = await this.store.loadEffect(scopeId, error.params['earlier']).catch(() => null);
-    const shown = earlier && await this.authorization.authorize('inspect', scopeId, earlier.intent.command.operation, principal).then(() => true, () => false);
+    const shown = earlier && await this.authorization.authorize('inspect', scopeId, earlier.intent.command.operation, principal).then(decision => decision === 'allow', () => false);
     throw shown ? error : new EffectError('EFFECT_TARGET_BUSY');
   }
 

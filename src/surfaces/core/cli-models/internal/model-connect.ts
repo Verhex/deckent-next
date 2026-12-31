@@ -73,7 +73,7 @@ export function renderModelConnect(result: ModelConnectResult, locale: Locale, r
  * F4: argv from fixed tokens; the catalog's `climodels.budget.command` is in-sentence prose ("… komutu" in Turkish), never a runnable command. */
 function resumeCommand(command: ModelConnectCommand): string {
   const model = 'nativeId' in command.model ? ['--model', command.model.nativeId] : 'reference' in command.model
-    ? ['--reference', `${command.model.reference.providerId}@${command.model.reference.providerVersion}/${command.model.reference.modelId}@${command.model.reference.modelVersion}`] : [];
+    ? flagWords('--reference', `${command.model.reference.providerId}@${command.model.reference.providerVersion}/${command.model.reference.modelId}@${command.model.reference.modelVersion}`) : [];
   return shellCommand(['deckent', 'models', 'connect', ...flagWords('--scope', command.scopeId), '--connection', command.connection, ...(command.endpoint ? ['--endpoint', command.endpoint] : []), ...model,
     ...(command.cli?.executable ? ['--executable', command.cli.executable] : []), ...(command.cli?.configDir ? ['--config-dir', command.cli.configDir] : []),
     ...(command.delegate ? ['--delegate', command.delegate.length ? command.delegate.join(',') : 'none'] : []), ...flagWords('--command-id', command.commandId)]);

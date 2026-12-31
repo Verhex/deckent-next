@@ -31,8 +31,7 @@ export async function assertIntegrationBase(git: Git, patch: WorkspacePatch, hea
   // Compare every intervening commit, including merge parents: a changed-then-restored path is still stale input.
   const identify = (file: PatchFile | null) => file ? `${file.mode} blob ${gitBlobOid(Buffer.from(file.text), hashAlgorithmOf(head))}` : undefined;
   const entry = async (commit: string, path: string) => { const row = await git(['--literal-pathspecs', 'ls-tree', '-z', '--full-tree', commit, '--', path]); return row ? row.slice(0, row.indexOf('\t')) : undefined; };
-  const undone = starts?.undone ?? new Map() as NonNullable<PatchStarts['undone']>, came = new Set<string>();
-  const startContent = (path: string, now: string | undefined) => undone.get(path)?.written.find(file => identify(file) === now);
+  const undone = starts?.undone ?? new Map() as NonNullable<PatchStarts['undone']>, came = new Set<string>(), next = new Map<string, number>();
   const own = new Set(patch.changes.map(change => change.path)), arrived = new Map<string, number>();
   const overlaps = new Map<string, Set<string>>(), attributeChanges = new Set<string>();
   const commits = (await git(['rev-list', ...(starts ? ['--reverse', '--topo-order'] : []), `${patch.baseCommit}..${head}`])).trim().split('\n').filter(Boolean);
@@ -56,7 +55,13 @@ export async function assertIntegrationBase(git: Git, patch: WorkspacePatch, hea
       }
       if (!written) {
         foreign.push(path);
-        if (undone.has(path) && !came.has(path) && startContent(path, await entry(commit, path)) !== undefined) came.add(path);
+        const step = undone.get(path); if (!step) continue;
+        // In the starts' own order: anything else after one arrived is somebody's change; anything else before that means no start arrived here.
+        const now = await entry(commit, path), from = next.get(path) ?? 0, at = step.written.findIndex((file, index) => index >= from && identify(file) === now);
+        if (at >= 0) { came.add(path); next.set(path, at); }
+        else if (now === identify(step.first)) next.set(path, came.has(path) ? from + 1 : from);
+        else if (came.has(path)) throw advanced();
+        else next.set(path, step.written.length);
         continue;
       }
       const now = await entry(commit, path), at = written.findIndex((file, index) => index >= (arrived.get(path) ?? 0) && identify(file) === now);
@@ -66,13 +71,13 @@ export async function assertIntegrationBase(git: Git, patch: WorkspacePatch, hea
     assertDisjointHistory(foreign, [...own]);
   }
   const changes = patch.changes.map(change => { const at = arrived.get(change.path); return at === undefined ? change : { ...change, before: starts!.written.get(change.path)![at]! }; });
-  // Still as a start left it: undone here. Changed again after a start arrived: nobody can say which content is meant. A start that never arrived left nothing.
+  // Still as a start left it: undone here. A start that never arrived left nothing.
   let back = 0;
-  for (const [path, { first }] of undone) {
+  for (const [path, { first, written }] of undone) {
     budget.entry(); budget.path(path);
-    const now = await entry(head, path); if (now === identify(first)) continue;
-    const before = startContent(path, now);
-    if (before !== undefined) { changes.push({ path, before, after: first }); back++; } else if (came.has(path)) throw advanced();
+    const now = came.has(path) ? await entry(head, path) : identify(first); if (now === identify(first)) continue;
+    const before = written.find(file => identify(file) === now); if (before === undefined) throw advanced();
+    changes.push({ path, before, after: first }); back++;
   }
   if (back) changes.sort((a, b) => a.path < b.path ? -1 : 1);
   for (const [index, change] of changes.entries()) {

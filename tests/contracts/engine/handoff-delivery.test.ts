@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FileArtifactStore, openSqliteAttemptStore } from '#adapters/index.js';
 import { prepareTaskStart, prepareOpenedTaskStart, TaskStartApplication, TaskEvaluationApplication, TaskHandoffApplication, TaskPatchStartApplication, recordAttemptHandoffStart, readAttemptHandoffEvents,
-  HandoffError, recordHandoffRefusal, RunInspectionApplication } from '#engine/index.js';
+  HandoffError, recordHandoffRefusal, RunInspectionApplication, patchDigest, patchExclusions } from '#engine/index.js';
 import { fixtureExecution } from '../support/execution-registry.js';
 import { custodyProfiles, dispatchAdmission, grantTestLaunch } from '../support/custody.js';
 import type { SqliteAttemptStore } from '#adapters/index.js';
@@ -180,4 +180,42 @@ it.for(['win32'] as const)('real artifact adapter refuses %s before creating a s
   try { expect(() => new FileArtifactStore({ root: join(root, 'never-created'), maxBytes: 65536 })).toThrow(new ArtifactError('ARTIFACT_UNSUPPORTED')); }
   finally { Object.defineProperty(process, 'platform', original); }
   expect(await readdir(root)).toEqual([]);
+});
+
+it('a part whose only change puts its start\'s change back is accepted; one that starts from nothing changed produced nothing', async () => {
+  const evaluated = async (startChanges: boolean) => {
+    const root = await mkdtemp(join(tmpdir(), 'handoff-put-back-')); roots.push(root);
+    const store = await openSqliteAttemptStore(join(root, 'ledger.db'), { busyTimeoutMs: 100, journalMode: 'wal', durability: 'full' }, { now: () => 100, timeoutMs: 1000 }, 'allow', custodyProfiles); stores.push(store);
+    const actor = { id: principal.id, issuer: principal.issuer, subject: principal.subject }, artifacts = portableArtifacts();
+    const workInput = { schemaVersion: 1 as const, task: 'Edit', scope: { paths: ['a.txt'] }, acceptance: 'Done', model: { channelId: 'c', modelId: 'm', auxiliaryModelIds: [] }, noChangeAllowed: false };
+    const plain = { schemaVersion: 4 as const, revision: 1, tasks: [{ id: 'a', kind: 'fixture', dependencies: [], acceptanceCriteria: ['verified'] }, { id: 'b', kind: 'fixture', dependencies: [{ taskId: 'a', startFrom: 'accepted-patch' as const }], acceptanceCriteria: ['verified'] }],
+      criterionDefinitions: [{ id: 'verified', version: 1, description: 'fixture', evaluator: { id: 'test-evaluator', version: 1 }, parameters: {} }] };
+    const graph = { ...plain, tasks: plain.tasks.map(task => task.id === 'a' && !startChanges ? { ...task, workInput: { ...workInput, noChangeAllowed: true } } : { ...task, workInput }) };
+    const policy = { schemaVersion: 2 as const, poolId: 'p', capacity: { executionSlots: 2, inFlightSlots: 2 }, ordering: ['a', 'b'] };
+    await store.createExecutionPool({ schemaVersion: 1, poolId: 'p', capacity: policy.capacity });
+    await store.createRun({ commandId: 'create', actor, identity: { runId: 'r', scopeId: 's', layoutRevision: 'l' }, now: 0, graph, execution: fixtureExecution(plain), policy });
+    const app = new TaskEvaluationApplication(store, verifier, { async authorize() {} }, { async evaluate() { return 'pass' as const; } }, artifacts, { maxEvidenceItems: 1, maxTotalBytes: 65536 }, { now: () => 100, timeoutMs: 1000 });
+    const file = (text: string) => ({ mode: '100644' as const, text, digest: patchDigest(text) });
+    const run = async (identity: typeof source, changes: readonly object[], started?: { digest: string }) => {
+      const revision = (await store.loadRun('s', 'r'))!.revision;
+      await store.reserveRunTasks({ commandId: 'reserve-' + identity.taskId, actor, scopeId: 's', runId: 'r', expectedRevision: revision, now: 0, identities: [identity] });
+      if (started) await recordAttemptHandoffStart(store, identity, [{ kind: 'workspace-started-from-patch', source, digest: started.digest }]);
+      const claim = { owner: 'worker', request: { protocolVersion: 1 as const, identity, workspace: join(root, 'workspace'), argv: ['fixture'] } };
+      await store.claimDispatch(dispatchAdmission(claim)); await grantTestLaunch(store, claim);
+      const report = { schemaVersion: 1, kind: 'native-worker-report', status: 'reported', report: { schemaVersion: 1, summary: 'done', changedFiles: [], checks: [], openIssues: [] } };
+      await store.retainDispatchOutput(claim, await artifacts.put('s', Buffer.from(JSON.stringify({ schemaVersion: 1, identity, completeness: 'complete', stdout: JSON.stringify(report), stderr: '' }))));
+      await store.finishDispatch(claim, { handle: 'fixture', exitCode: 0, interrupted: false });
+      const patch = await artifacts.put('s', Buffer.from(JSON.stringify({ schemaVersion: 1, kind: 'workspace-patch', identity, source: { schemaVersion: 1, adapter: { id: 'git', version: 1 }, sourceFingerprint: 'c'.repeat(64) },
+        baseCommit: 'a'.repeat(40), snapshotDigest: 'b'.repeat(64), exclusions: patchExclusions, changes })));
+      await store.retainDispatchPatch(claim, patch);
+      const done = await app.execute({ schemaVersion: 1, commandId: 'evaluate-' + identity.taskId, identity, expectedRevision: (await store.loadRun('s', 'r'))!.revision });
+      return { patch, evaluation: JSON.parse(done.command).evaluation, phase: done.snapshot.progress.find(row => row.taskId === identity.taskId)!.phase };
+    };
+    const first = await run(source, startChanges ? [{ path: 'a.txt', before: file('base'), after: file('changed') }] : []);
+    expect(first.phase).toBe('accepted');
+    const second = await run(target, [], first.patch);
+    return [second.phase, second.evaluation.workspaceChange.changedFiles];
+  };
+  expect(await evaluated(true)).toEqual(['accepted', 1]);
+  expect(await evaluated(false)).toEqual(['failed', 0]);
 });

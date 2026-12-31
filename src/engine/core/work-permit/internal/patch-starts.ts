@@ -27,6 +27,14 @@ export function patchStartsOf(graph: Pick<TaskGraph, 'tasks'>, taskId: string, p
   return { written, left: above.every(id => patches.has(id)) ? left : null };
 }
 
+async function readPatch(artifacts: ArtifactStore, identity: AttemptIdentity, receipt: Parameters<ArtifactStore['read']>[1]): Promise<WorkspacePatch> {
+  const bytes = await artifacts.read(identity.scopeId, receipt);
+  if (receipt.scopeId !== identity.scopeId || bytes.byteLength !== receipt.byteLength || patchDigest(bytes) !== receipt.digest) throw new WorkspacePatchError('PATCH_CORRUPT');
+  const patch = workspacePatchSchema.safeParse(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)));
+  if (!patch.success || !sameAttemptIdentity(patch.data.identity, identity)) throw new WorkspacePatchError('PATCH_CORRUPT');
+  return patch.data;
+}
+
 /** Who reads the starts: a person's operation, or the service's own check of a sealed candidate (nothing is shown or decided from it). A person needs the right to read
  * the part itself and every part it was built on, the same as when its worker got them, and to use the target the read then observes. */
 export type PatchStartAccess = 'service' | ((identity: AttemptIdentity) => Promise<void>);
@@ -50,15 +58,29 @@ export function permitPatchStarts(store: Pick<RunStore, 'loadRun'> & Parameters<
       await allowed(identity);
       const receipt = (await store.loadBoundDispatch(identity))?.patch; if (!receipt) continue;
       if ((left -= receipt.byteLength) < 0) throw new WorkspacePatchError('PATCH_LIMIT', 'bytes');
-      const bytes = await artifacts.read(scopeId, receipt);
-      if (receipt.scopeId !== scopeId || bytes.byteLength !== receipt.byteLength || patchDigest(bytes) !== receipt.digest) throw new WorkspacePatchError('PATCH_CORRUPT');
-      const start = workspacePatchSchema.safeParse(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)));
-      if (!start.success || !sameAttemptIdentity(start.data.identity, identity) || start.data.baseCommit !== patch.baseCommit) throw new WorkspacePatchError('PATCH_CORRUPT');
-      found.set(id, start.data);
-      if (started.has(identity.attemptId)) for (const { path, before, after } of start.data.changes) if (!patch.changes.some(change => change.path === path))
+      const start = await readPatch(artifacts, identity, receipt);
+      if (start.baseCommit !== patch.baseCommit) throw new WorkspacePatchError('PATCH_CORRUPT');
+      found.set(id, start);
+      if (started.has(identity.attemptId)) for (const { path, before, after } of start.changes) if (!patch.changes.some(change => change.path === path))
         undone.set(path, { first: before, written: [...undone.get(path)?.written ?? [], after] });
     }
     if (permit) return { ...patchStartsOf(run.graph, taskId, found)!, undone };
     return undone.size ? { written: new Map(), left: new Map(), undone } : null;
   };
+}
+
+type StartStore = Parameters<typeof permitPatchStarts>[0];
+/** Owner 387: the parts built on this one that put a change of it back and were delivered before it: delivering it now brings that change back. Only their names leave here. */
+export async function undoneByDelivered(store: StartStore & { deliveredAttempts(scopeId: string, runId: string): readonly AttemptIdentity[] }, artifacts: ArtifactStore, maxBytes: number,
+  { scopeId, runId, taskId }: Pick<AttemptIdentity, 'scopeId' | 'runId' | 'taskId'>): Promise<readonly Readonly<{ taskId: string; how: 'undone' }>[]> {
+  const run = await store.loadRun(scopeId, runId), delivered = run ? store.deliveredAttempts(scopeId, runId) : [], own = delivered.findIndex(row => row.taskId === taskId);
+  const later = delivered.slice(0, own < 0 ? undefined : own).filter(row => patchPredecessors(run!.graph, row.taskId).includes(taskId));
+  if (!later.length) return [];
+  const read = async (identity: AttemptIdentity | undefined) => { const receipt = identity && (await store.loadBoundDispatch(identity))?.patch; if (!receipt) throw new WorkspacePatchError('PATCH_CORRUPT'); return readPatch(artifacts, identity, receipt); };
+  const patch = await read(run!.bindings.filter(row => row.identity.taskId === taskId && row.observedKind === 'exited').at(-1)?.identity), found = new Set<string>();
+  for (const identity of later) {
+    const undone = (await permitPatchStarts(store, artifacts, maxBytes, 'service')(await read(identity)))?.undone;
+    if (patch.changes.some(({ path, after }) => undone?.get(path)?.written.some(file => JSON.stringify(file) === JSON.stringify(after)))) found.add(identity.taskId);
+  }
+  return [...found].map(id => ({ taskId: id, how: 'undone' }));
 }

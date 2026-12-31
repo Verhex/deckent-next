@@ -193,10 +193,13 @@ export async function lockAt<T>(path: string, display: string, fn: (nonce: strin
     options.signal?.throwIfAborted();
     result = await fn(nonce);
   } finally {
-    const named = taken ? await lstat(lock).catch(() => undefined) : undefined;
-    if (named && named.ino === identity!.ino && named.dev === identity!.dev && named.birthtimeMs === identity!.birthtimeMs) {
-      // Freed as it was taken, in one step. Where the rename is refused (Windows, while a waiter reads the owner) or moves nothing, it is emptied in place.
-      await discard(await rename(lock, own).then(() => lstat(own)).then(() => own, () => lock));
+    const mine = (seen: Awaited<ReturnType<typeof lstat>> | undefined) => seen?.ino === identity!.ino && seen?.dev === identity!.dev && seen?.birthtimeMs === identity!.birthtimeMs;
+    const look = () => lstat(lock).catch(() => undefined);
+    if (taken && mine(await look())) {
+      // Freed as it was taken, in one step. Where the rename is refused (Windows, while a waiter reads the owner) or moves nothing, it is emptied in
+      // place; once it moved, the shared name may already be the next writer's and only the private one is touched.
+      const moved = await rename(lock, own).then(() => true, () => false);
+      await discard(moved && !mine(await look()) ? own : lock);
       released = true;
     } else if (!taken && identity) await discard(own).catch(() => undefined);
   }

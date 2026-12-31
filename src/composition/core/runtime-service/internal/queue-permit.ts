@@ -1,5 +1,5 @@
 import { resolve } from 'node:path';
-import { AuditApplication, waitingMax, deliveredUnderPermit, DeliverySummaryApplication, RunPolicyAuthorization, WorkPermitApplication, permitLimits, permitWorkClasses, workspaceQueueChange } from '#engine/index.js';
+import { AuditApplication, waitingMax, deliveredUnderPermit, DeliverySummaryApplication, RunPolicyAuthorization, WorkPermitApplication, permitLimits, permitWorkClasses, undoneByDelivered, workspaceQueueChange } from '#engine/index.js';
 import { localPermitEpoch, openLocalIntegrityAuthority, openSqliteInventoryReader, openSqliteLedgerReadOnly, readScopeCompanies, resolveGitWorkTarget, selectWorkTarget, sidecarFreeLedgerPath, SqliteApprovalStore, SqliteAuditStore, SqliteTargetQueue, type LocalPeerIdentity } from '#adapters/index.js';
 import { TargetQueueError, type RunSnapshot, type TargetQueueRecord, type VerifiedPrincipal } from '#domain/index.js';
 import { DeckentError, getConfigKnownSecrets, isCodedError, loadConfig, type ConfigLoadOptions } from '#platform/index.js';
@@ -12,7 +12,7 @@ import { assertQueueWorkTarget, queueCandidateTarget, type QueueContext } from '
 type PermitContext = Pick<QueueContext, 'config' | 'layout' | 'principal' | 'db' | 'queue' | 'integrity' | 'artifacts' | 'authorization' | 'scopeMode' | 'openAttempts' | 'path' | 'git' | 'limits' | 'readStart'>;
 type PermitPorts = ConstructorParameters<typeof WorkPermitApplication>[0];
 /** What a permit decision reads of the installation. Setting, target and policy come from disk at every check, not from the request's snapshot. */
-function permitReads(root: string, c: Pick<PermitContext, 'config' | 'layout' | 'db' | 'queue'> & { readonly integrity: PermitPorts['integrity'] }, options: ConfigLoadOptions): Omit<PermitPorts, 'loadRun' | 'summarize'> & { current(): Promise<{ config: PermitContext['config']; policy: Awaited<ReturnType<ReturnType<typeof contextPolicySource>['load']>> }> } {
+function permitReads(root: string, c: Pick<PermitContext, 'config' | 'layout' | 'db' | 'queue'> & { readonly integrity: PermitPorts['integrity'] }, options: ConfigLoadOptions): Omit<PermitPorts, 'loadRun' | 'summarize' | 'undone'> & { current(): Promise<{ config: PermitContext['config']; policy: Awaited<ReturnType<ReturnType<typeof contextPolicySource>['load']>> }> } {
   const approvals = new SqliteApprovalStore(c.db);
   const current = async () => { const config = await loadConfig(root, { ...options, force: true, heal: false });
     return { config, policy: await contextPolicySource({ layout: c.layout, config }).load() }; };
@@ -33,6 +33,7 @@ export function queueWorkPermit(root: string, c: PermitContext, options: ConfigL
   if (!c.integrity) throw new TargetQueueError('QUEUE_AUTHORITY_REQUIRED');
   const { current, ...reads } = permitReads(root, { ...c, integrity: c.integrity }, options);
   return new WorkPermitApplication({ ...reads, async loadRun(scopeId, runId) { return (await c.openAttempts()).loadRun(scopeId, runId); },
+    async undone(part) { return undoneByDelivered(await c.openAttempts(), c.artifacts, c.config.artifacts.maxBytes, part); },
     async summarize(record) {
       const store = await c.openAttempts(), { policy, config } = await current(), identity = record.request.identity;
       // The candidate may stand on a branch that was put back since: what the part was built on must be there now as well, or its person decides.
@@ -67,8 +68,8 @@ export async function queueWaiting(root: string, scopeId: string, options: Confi
     const queue = new SqliteTargetQueue(db), runs = await openSqliteInventoryReader(path, { busyTimeoutMs: sqlite.busyTimeoutMs });
     try {
       const { current: _current, ...reads } = permitReads(root, { config, layout, db, queue, integrity }, options); void _current;
-      // The question is about the permit, not about a ticket's change, so no summary is made for it.
-      return await new WorkPermitApplication({ ...reads, loadRun: (scope, runId) => runs.loadRun(scope, runId), summarize: async () => null })
+      // The question is about the permit, not about a ticket's change, so nothing about that change is read for it.
+      return await new WorkPermitApplication({ ...reads, loadRun: (scope, runId) => runs.loadRun(scope, runId), summarize: async () => null, undone: async () => [] })
         .waiting(scopeId, principal, { pending: pendingTickets(queue, capacity), runs: queue.intentRuns(capacity) });
     } finally { runs.close(); }
   } finally { db.close(); }
@@ -78,7 +79,7 @@ export async function queuePermitEnded(root: string, c: PermitContext, options: 
   try {
     const integrity = c.integrity ?? await openLocalIntegrityAuthority(c.layout, c.config.approvals.keyFile), { current: _current, ...reads } = permitReads(root, { ...c, integrity }, options); void _current;
     const runs = await openSqliteInventoryReader(await c.path(), { busyTimeoutMs: c.config.storage.sqlite.busyTimeoutMs });
-    try { return await new WorkPermitApplication({ ...reads, loadRun: (scope, runId) => runs.loadRun(scope, runId), summarize: async () => null }).ended(record, c.principal); } finally { runs.close(); }
+    try { return await new WorkPermitApplication({ ...reads, loadRun: (scope, runId) => runs.loadRun(scope, runId), summarize: async () => null, undone: async () => [] }).ended(record, c.principal); } finally { runs.close(); }
   } catch { return false; }
 }
 /** The Run's grant while it may be used by this person, for the service's own enqueue; anything else leaves the ticket to the person. */

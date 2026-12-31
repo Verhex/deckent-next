@@ -25,7 +25,7 @@ type ToolDelta = Extract<TurnDelta, { kind: 'tool' }>;
  * arrives on a host shell call; the row shows a suffix for `group-ended`/`unverified` and nothing for `clean` or absent.
  * `summary` (TL-B D2) is set only for a finished read-class call whose own result text matched a known shape. */
 export type ToolUnit = Readonly<{ kind: 'tool'; name: string; target: string | null; status: NonNullable<ToolDelta['status']>; ms: number;
-  cleanup?: ToolDelta['cleanup']; summary?: ToolResultSummary;
+  cleanup?: ToolDelta['cleanup']; effect?: ToolDelta['effect']; summary?: ToolResultSummary;
   /** FA-TRACKED-WARN: a full-access shell call deleted or overwrote git-tracked files (counts from its result's trusted leading metadata;
    * the result text names them). */
   trackedChanges?: ToolTrackedChanges;
@@ -262,7 +262,7 @@ export function renderAssistantStream(state: AssistantStreamState, delta: TurnDe
       ? `${active.output}${finishRecordStream(state.outputRecord.stdout, state.known, terminalSafeText)}`.trimEnd() : '';
     const unit: ToolUnit = Object.freeze({ kind: 'tool', name: delta.name, target, status: delta.status ?? 'error',
       ms: delta.ms ?? Math.max(0, nowMs - (state.activeTool?.startedAtMs ?? nowMs)),
-      ...(delta.cleanup !== undefined ? { cleanup: delta.cleanup } : {}), ...(summary !== null ? { summary } : {}),
+      ...(delta.cleanup !== undefined ? { cleanup: delta.cleanup } : {}), ...(delta.effect ? { effect: delta.effect } : {}), ...(summary !== null ? { summary } : {}),
       ...(change ? { diff: change } : {}), ...(tracked ? { trackedChanges: tracked } : {}), ...(delta.status === 'denied' && state.toolLineDeclined.has(delta.callId) ? { declined: true as const } : {}) });
     const targets = new Map(state.toolLineTargets), summaries = new Map(state.toolLineSummaries), trackedLines = new Map(state.toolLineTracked), declined = new Set(state.toolLineDeclined);
     const approvals = new Set(state.toolLineApproval);

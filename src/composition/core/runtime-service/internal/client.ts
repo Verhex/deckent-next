@@ -8,7 +8,7 @@ import { waitingMax, workRunsAgain, sensitiveDeliveryClient, runtimeTargetQueueT
 import type { EffectCommand, EffectRecord } from '#domain/index.js';
 import { loadComposedConfig } from '#composition/core/root/index.js';
 import { queryFailure } from '#composition/core/query-errors/index.js';
-import { configuredRunCarriesPermit, recordDirectDeliveryAsked } from '#composition/core/workspace-patch/index.js';
+import { configuredDeliveryCarries, configuredRunCarriesPermit, recordDirectDeliveryAsked } from '#composition/core/workspace-patch/index.js';
 import { loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
 import { socketOptions } from './socket-options.js';
 import type { ConfiguredRuntimeOperations } from './operations.js';
@@ -107,7 +107,7 @@ export function configuredTargetQueueTerminal(projectRoot: string, options: Conf
       }
       return fresh;
     },
-    askDelivery: deliveryAskClient({ carriesPermit: part => configuredRunCarriesPermit(projectRoot, part, options), queued: async () => Boolean((await loadComposedConfig(projectRoot, { ...options, heal: false })).execution?.workTargets?.targets[0]), interactive, direct: (part, ask) => recordDirectDeliveryAsked(projectRoot, part, options, ask), call: patient }),
+    askDelivery: deliveryAskClient({ carriesPermit: part => configuredRunCarriesPermit(projectRoot, part, options), carries: part => configuredDeliveryCarries(projectRoot, part, options), queued: async () => Boolean((await loadComposedConfig(projectRoot, { ...options, heal: false })).execution?.workTargets?.targets[0]), interactive, direct: (part, ask) => recordDirectDeliveryAsked(projectRoot, part, options, ask), call: patient }),
     confirmDeliveryQueue: (query: Parameters<typeof confirm>[0], ask: Parameters<typeof confirm>[1]) => confirm(query, async view => {
       await interactive(); const said = await ask(view); if (said === 'yes' || said === 'no') await interactive(); return said;
     }) };

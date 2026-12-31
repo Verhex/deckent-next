@@ -126,8 +126,10 @@ it('claims nothing for an unobservable target or an oversized input; a session l
   // L248: the refusal names the earlier command, only to a person who may inspect it and only inside its scope.
   const blocked = { ...command('op-2'), target: command('op-1').target };
   await expect(app().execute(blocked)).rejects.toMatchObject({ code: 'EFFECT_TARGET_BUSY', params: { earlier: 'op-1' } });
-  const load = vi.spyOn(allow, 'authorize').mockImplementation(async action => { if (action === 'inspect') throw new Error('denied'); return 'allow'; });
-  expect(await app().execute(blocked).catch(error => [error.code, error.params])).toEqual(['EFFECT_TARGET_BUSY', undefined]); load.mockRestore();
+  for (const inspect of [async () => { throw new Error('denied'); }, async () => 'require-approval' as const]) {
+    const load = vi.spyOn(allow, 'authorize').mockImplementation(async action => action === 'inspect' ? inspect() : 'allow');
+    expect(await app().execute(blocked).catch(error => [error.code, error.params])).toEqual(['EFFECT_TARGET_BUSY', undefined]); load.mockRestore();
+  }
   const base = intent('op-3', { producer: { kind: 'principal' } }), other = { ...base, command: { ...base.command, scopeId: 'other', target: blocked.target } };
   expect(await store.claimEffect(other).catch(error => [error.code, error.params])).toEqual(['EFFECT_TARGET_BUSY', undefined]);
   expect(applied).toBe(0);

@@ -298,7 +298,9 @@ export function terminalDeliveryPort(root: string, context: DeliveryPortHost, op
       const runIds = await started(root, preview.identity, deliveryCommandId, PORT.scanRuns, options, preview.binding), matching: VerificationCandidate[] = [], found: VerificationCandidate[] = [];
       for (const runId of runIds) {
         if (runId === preview.identity.runId) continue;
-        const run = (await inspectRun(root, { schemaVersion: 1, scopeId: preview.identity.scopeId, runId }, options)).run;
+        // Each Run is read under its own grants; one this person may not read is left out, like in the inventory.
+        const run = (await inspectRun(root, { schemaVersion: 1, scopeId: preview.identity.scopeId, runId }, options).catch((error: unknown) => {
+          if (isCodedError(error, 'POLICY_DENIED') || isCodedError(error, 'POLICY_APPROVAL_UNSUPPORTED')) return { run: null }; throw error; })).run;
         const task = run?.tasks.length === 1 ? run.tasks[0] : undefined;
         if (!task || task.kind !== kind || task.phase !== 'accepted') continue;
         const link = task.resultBrief?.verificationFor;

@@ -132,7 +132,7 @@ async function importMcpServers(request: Extract<McpConfiguredRequest, { verb: '
  * server started in its realm. `ask` shows a trust card and answers the owner's decision; `locale` is the calling surface's (default: this
  * process's environment, then the configured language). */
 export async function runConfiguredMcpCommand(projectRoot: string, request: McpConfiguredRequest, options: ConfigLoadOptions, ask: McpCommandContext['ask'], locale?: Locale, signal?: AbortSignal) {
-  options = await (['list', 'get'].includes(request.verb) ? globalConfigOptions : globalWriterOptions)(options); // the personal registry and its trust belong to the folder selected before any card
+  options = await (['list', 'get'].includes(request.verb) || 'preview' in request && request.preview ? globalConfigOptions : globalWriterOptions)(options); // the personal registry and its trust belong to the folder selected before any card
   const config = await loadComposedConfig(projectRoot, { ...options, heal: false }), environment = options.env ?? process.env, principal = readLocalOsIdentity();
   const workspace = await createWorkspaceReadTools(projectRoot, { deny: agentWorkspaceDeny(projectRoot, config.productLayout, false, environment) }),
     scopeId = (config as unknown as { terminal?: { scopeId?: string } }).terminal?.scopeId ?? 'installation';

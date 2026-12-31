@@ -53,7 +53,7 @@ export type TurnDelta =
    * target and result summary (TL-B D2) are derived by the renderer from the `message` deltas, not carried here. `toolClass` (alpha.59 L6):
    * the called tool's declared class from the client's registered tool metadata (never a wire field); absent for a tool it does not know. */
   | { readonly kind: 'tool'; readonly phase: 'started' | 'finished'; readonly callId: string; readonly name: string; readonly target: string | null;
-    readonly status: AgentToolCallStatus | null; readonly ms: number | null; readonly cleanup?: FinishedToolCleanup; readonly toolClass?: AgentToolClass }
+    readonly status: AgentToolCallStatus | null; readonly ms: number | null; readonly cleanup?: FinishedToolCleanup; /** The cancel stopped it; its target may have changed. */ readonly effect?: 'unknown'; readonly toolClass?: AgentToolClass }
   /** A message the turn appended: the caller's history continues from exactly these (not rendered). `steerId` (v30): the person's line
    * added with `TurnSteer` joined the turn here, at a model-call boundary. */
   | { readonly kind: 'message'; readonly message: AgentChatMessage; readonly steerId?: string }

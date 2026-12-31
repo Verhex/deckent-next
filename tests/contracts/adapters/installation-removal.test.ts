@@ -74,6 +74,25 @@ it.skipIf(process.platform !== 'linux')('a writer that records itself after the 
   expect(late).toBeDefined(); await expect(lstat(cache)).rejects.toMatchObject({ code: 'ENOENT' });
 });
 
+it.skipIf(process.platform !== 'linux')('only the ended writer record that was checked is removed: another file under its name stays [verify-not-run: platform custody unavailable]', async () => {
+  const platform = await import('#platform/index.js'), root = await mkdtemp(join(tmpdir(), 'deckent-uninstall-record-')); roots.push(root);
+  const cache = join(root, 'compile'), version = join(cache, 'v26.13.0-x64-0123abcd-1000'), name = '4194304-1-a'; // above the kernel's largest pid
+  for (const dir of [version, join(cache, 'writers')]) await mkdir(dir, { mode: 0o700, recursive: true }); await writeFile(join(version, 'code'), 'CODE', { mode: 0o600 });
+  await writeFile(join(cache, 'writers', name), JSON.stringify({ schemaVersion: 1, pid: 4194304, startedAtMs: 1 }), { mode: 0o600 });
+  const target = new InstallationCacheRemovalTarget('fixture', [{ resourceId: 'compileCache', path: cache, ownershipDigest: 'b'.repeat(64),
+    members: ['^(?:v\\d+\\.\\d+\\.\\d+-[a-z0-9_]+-[0-9a-f]{8}-\\d+|writers(?:\\.[0-9a-f]{16})?)$'] }], [], { maxEntries: 20, maxDepth: 3 }, async work => work(), undefined,
+  { resourceId: 'compileCache', directory: 'writers', fence: 'removing', budgetMs: 200, pollMs: 20 }), ref = { kind: target.kind, id: 'compileCache' };
+  // The first read is the wait for the writers, the second the check right before the removal; the file is replaced once that check has read it.
+  let reads = 0, replaced = '';
+  const original = platform.readPinnedFile, spy = vi.spyOn(platform, 'readPinnedFile').mockImplementation(async (path, ...rest) => {
+    const read = await original(path, ...rest);
+    if (path.endsWith(name) && ++reads === 2) { replaced = path; await rm(path); await writeFile(path, 'KEEP', { mode: 0o600 }); }
+    return read; });
+  try { await expect(target.apply({ target: ref, operation: { id: 'installation.remove-cache', version: 1 }, idempotencyKey: 'key', expectedVersion: (await target.observe(ref)).version, input: null }))
+    .rejects.toMatchObject({ code: 'EFFECT_TARGET_UNKNOWN' }); } finally { spy.mockRestore(); }
+  expect(await readFile(replaced, 'utf8')).toBe('KEEP');
+});
+
 it.skipIf(process.platform !== 'linux')('removes cache members only through their pinned parent: a link planted after the scan touches nothing outside [verify-not-run: platform custody unavailable]', async () => {
   const platform = await import('#platform/index.js'), root = await mkdtemp(join(tmpdir(), 'deckent-uninstall-pinned-cache-')); roots.push(root);
   const cache = join(root, 'cache'), area = join(cache, 'b'.repeat(32)), outside = join(root, 'outside'), entry = join(area, 'entry');

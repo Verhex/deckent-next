@@ -281,8 +281,8 @@ it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket] a
   const old = { schemaVersion: 1, instanceId: 'instance-a', processId: 1, shutdownAvailable: true, identity: { scopeId: 'scope', serviceId: 'runtime' } };
   await stubbornPeer(f.data, false, frame => {
     if (frame.operation === 'describeService') return { ok: true, result: old };
-    peers.at(-1)!.close(); setTimeout(() => custody.release(), 2_500); // configured now: 100 ms grace + 1 s; it started with 3 s and still runs a turn
-    return { ok: true, result: { replayed: false, waiting: { count: 1, graceMs: 3_000 }, admission: { schemaVersion: 1, scopeId: 'scope', command: (frame as unknown as { input: object }).input, authorization: { revision: 'p', ruleId: 'r' }, admittedAtMs: 1,
+    peers.at(-1)!.close(); setTimeout(() => custody.release(), 2_500); // configured now: 100 ms grace + 1 s; it started with 3 s and still runs work (no chat turn)
+    return { ok: true, result: { replayed: false, waiting: { count: 0, graceMs: 3_000 }, admission: { schemaVersion: 1, scopeId: 'scope', command: (frame as unknown as { input: object }).input, authorization: { revision: 'p', ruleId: 'r' }, admittedAtMs: 1,
       actor: { principal: { id: 'os:1000', issuer: 'host', subject: '1000', assurance: 'os-user', scopeIds: ['scope'] }, evidence: { method: 'os-peer', pid: 1, uid: 1000, gid: 1000 } } } } };
   });
   let launched = 0;

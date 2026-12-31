@@ -105,20 +105,21 @@ export class InstallationCacheRemovalTarget implements EffectTarget {
     const { budgetMs, pollMs } = this.writers!;
     for (const until = performance.now() + budgetMs;;) {
       for (const name of await readdir(directory).catch((error: NodeJS.ErrnoException) => error.code === 'ENOENT' ? [] : rejected())) {
-        const file = join(directory, name); if (await this.writerAlive(file).catch(() => true)) continue;
-        const read = await readPinnedFile(file); if (read) await removePinnedFile(file, read.identity);
+        const file = join(directory, name), record = await this.writerRecord(file).catch(() => null);
+        if (record && !record.alive) await removePinnedFile(file, record.identity); // exactly the record that was checked
       }
       try { return await removeEmptyPinnedDirectory(directory, true); } catch (error) { if (performance.now() >= until) throw error; }
       await new Promise(resolve => setTimeout(resolve, pollMs));
     }
   }
-  private async writerAlive(file: string) {
+  /** The record as it was read and whether its process still runs; null when there is none any more. */
+  private async writerRecord(file: string) {
     // Withdrawn by its writer after the listing, also while it is being read (proven: link count 0 on the open handle, name gone from the same
     // pinned folder): not a writer. Every other read or identity failure refuses.
     const read = await readPinnedFile(file, { removedAsAbsent: true }).catch(() => rejected());
-    if (!read) return false;
+    if (!read) return null;
     const record = (() => { try { return JSON.parse(read.bytes.toString('utf8')) as { pid?: unknown; startedAtMs?: unknown } | null; } catch { return null; } })(), pid = record?.pid, started = record?.startedAtMs;
-    return typeof pid === 'number' && Number.isSafeInteger(pid) && pid > 0 && typeof started === 'number' && Number.isFinite(started) && basename(file).startsWith(`${pid}-`) ? recordedProcessState(pid, started) === 'alive' : rejected();
+    return typeof pid === 'number' && Number.isSafeInteger(pid) && pid > 0 && typeof started === 'number' && Number.isFinite(started) && basename(file).startsWith(`${pid}-`) ? { alive: recordedProcessState(pid, started) === 'alive', identity: read.identity } : rejected();
   }
   private async writersEnded(resource: CacheRemovalResource) {
     const witness = this.writers; if (witness?.resourceId !== resource.resourceId) return;
@@ -131,7 +132,7 @@ export class InstallationCacheRemovalTarget implements EffectTarget {
     const listing = (directory: string) => readdir(directory).catch((error: NodeJS.ErrnoException) => error.code === 'ENOENT' ? [] : rejected());
     const recorded = async () => (await Promise.all((await listing(resource.path)).filter(name => recordsDirectory(witness, name))
       .map(async name => (await listing(join(resource.path, name))).map(record => join(resource.path, name, record))))).flat();
-    while ((await Promise.all((await recorded()).map(file => this.writerAlive(file)))).some(Boolean)) {
+    while ((await Promise.all((await recorded()).map(file => this.writerRecord(file)))).some(record => record?.alive)) {
       if (performance.now() >= until) rejected(); await new Promise(resolve => setTimeout(resolve, witness.pollMs)); }
   }
   async lookup(target: { kind: string; id: string }, idempotencyKey: string) {

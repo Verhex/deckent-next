@@ -20,8 +20,8 @@ Short answers for situations you can meet in daily use. These are not faults: de
 ## Data, backup and key store
 
 - **An upgraded ledger cannot be opened by an older deckent.** Going back means restoring the backup taken before the upgrade. The
-  daily schedule takes a fresh one just before it; if that fails the upgrade still goes on and says so. Choose `before-upgrade` to
-  stop instead.
+  daily schedule takes a fresh one just before it; if that fails the upgrade goes on only when a verified set from the last 24
+  hours is in the recovery folder, and stops otherwise. Choose `before-upgrade` to always stop.
 - **After a key store move or a waiting upgrade.** Sign in to ChatGPT again afterwards. While a ledger upgrade waits, only a
   limited number of key decisions can be recorded; start the service to make room.
 - **Secret references.** Secret references (`$DECK:`) work only in the installation configuration.
@@ -58,8 +58,8 @@ Short answers for situations you can meet in daily use. These are not faults: de
 
 ## Platforms and setup
 
-- **When a change takes effect.** The service reads environment variables and identity only at start, so run
-  `deckent runtime restart` after changing a variable. Services not run by systemd are restarted through their own manager, and
+- **When a change takes effect.** The service reads environment variables and identity only at start, so restart it after changing
+  a variable: `deckent runtime restart` for a service deckent started itself, its own manager (for example systemd) otherwise;
   open terminals and MCP clients keep the old build until reopened.
 - **Choosing the key store.** If setup reads keys from the environment, select the store with `deckent secret store`.
 

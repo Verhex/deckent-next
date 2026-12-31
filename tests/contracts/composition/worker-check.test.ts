@@ -1,4 +1,4 @@
-import { chmod, readFile, readdir, unlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readFile, readdir, unlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { proposeRun } from '../../../src/index.js';
@@ -6,7 +6,7 @@ import * as adapters from '#adapters/index.js';
 import * as runs from '#composition/core/runs/index.js';
 import { createConfiguredNativeCliWorkerPorts, createConfiguredNativeCliWorkerRuntime } from '#composition/core/execution/index.js';
 import { mcpPrincipalRef, type RunProposal } from '#domain/index.js';
-import { clearConfigCache, productResourcePath } from '#platform/index.js';
+import { clearConfigCache, productResourcePath, resolveGlobalConfigPaths } from '#platform/index.js';
 import { openConfiguredAttemptStore } from '../support/configured-open.js';
 import { criterion, exec, git, principals, TARGET } from '../support/delivery-queue-fixture.js';
 import { closeJobs, job, SCOPE } from '../support/work-permit-job.js';
@@ -91,6 +91,16 @@ it.skipIf(process.platform !== 'linux')('a worker of a job nobody watches finds 
   // Both refusals (ask for every tool, deny of this one) are in the turn's sealed record.
   const sealed = await vi.waitFor(async () => { const rows = await f.audit('policy-turn'); expect(rows).toHaveLength(1); return rows; }, 10_000);
   expect((sealed[0] as { refused: { calls: { tool: { name: string } }[] } }).refused.calls.filter(row => row.tool.name === 'run_check')).toMatchObject([{ decision: 'deny', stage: 'policy' }, { decision: 'deny', stage: 'policy' }]);
+}, 120_000);
+
+it.skipIf(process.platform !== 'linux')('a configured secret the source repository gained in its Git history after the start keeps the check from running', async () => {
+  const f = await limitedJob(); await f.draw(); await f.start(); const { call, port, copies } = await f.worker(), value = `history-${'q'.repeat(20)}-value`, options = f.options as { env: Record<string, string>; secretResolver?: () => Promise<string> };
+  await call('write_file', { path: 'jobs/note-1.txt', content: 'good\n' });
+  const installation = resolveGlobalConfigPaths(options.env).platformPath, layer = JSON.parse(await readFile(installation, 'utf8').catch(() => '{}')); await mkdir(dirname(installation), { recursive: true, mode: 0o700 });
+  await writeFile(installation, JSON.stringify({ ...layer, service: { ...layer.service, identity: { scopeId: SCOPE, serviceId: '$DECK:HISTORY_FIXTURE' } } }), { mode: 0o600 }); options.secretResolver = async () => value; clearConfigCache();
+  expect((await call('run_check', { check: 'quick' })).text).toMatch(/run_check: passed/u); // configured, and nowhere in the repository
+  const file = join(f.root, 'old.txt'); await writeFile(file, value); await git(f.target, 'hash-object', '-w', file);
+  expect((await call('run_check', { check: 'quick' })).text).toMatch(/not run \(the copy holds a protected file or a secret/u); expect(await copies()).toEqual([]); await port.cancel();
 }, 120_000);
 
 it.skipIf(process.platform !== 'linux')('without Docker the check says that it did not run, and nothing runs on the host', async () => {

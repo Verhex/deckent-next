@@ -238,7 +238,7 @@ function deliveryOf(e: MonitorRunEvidence, state: MonitorRunState): Pick<Monitor
     const identity = snapshot.bindings.find(binding => binding.identity.taskId === task.id)?.identity;
     const receipt = deliveryReceipts ? aggregateDelivery(deliveryReceipts.filter(value => identity && value.identity && sameAttemptIdentity(value.identity, identity))) : delivery ?? null;
     const attempt = attemptOf(e.run, task.id);
-    const changedFiles = attempt?.content?.patch?.fileCount ?? e.run.evaluations?.find(row => row.identity.taskId === task.id)?.workspaceChange?.changedFiles;
+    const changedFiles = e.run.evaluations?.find(row => row.identity.taskId === task.id)?.workspaceChange?.changedFiles ?? attempt?.content?.patch?.fileCount ?? undefined; // the accepted measure: an empty patch may put a start's change back
     const deliveryOutlook = taskDeliveryOutlook(!!task.workInput, receipt, attempt?.dispatch?.patchRecorded, changedFiles);
     const aside = deliveryOutlook === 'awaiting-delivery' && e.dismissed?.has(`${scopeId}\0${runId}\0${task.id}`);
     return [{ runDelivery: receipt, deliveryOutlook, ...(aside ? { setAside: true as const } : {}) }];

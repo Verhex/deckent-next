@@ -2315,3 +2315,12 @@ Source: the K05 review rounds (Astra 4202–4204, 4213), the Desktop S1a BeUser 
   - Features that do not exist yet are not known limits: they belong to the plan and leave the page.
   - Each fault is shown again on current code before it is fixed, because some may already be solved. The work runs in parallel lanes and lands as one pull request.
   - Jev was advisory: context sufficiency stayed below 0.67 in all ten questions, so no answer counts as evidence.
+- **387: what follows from the limit fixes (2026-12-31, seven multiple-choice answers with Jev advice)**
+  - Next job after pull request 423: a person can close an ERP record that an uncertain write blocks, by a declaration kept apart from target proof.
+    It needs a ledger upgrade, a new `declare` permission and a person card.
+  - In the same ledger upgrade, a job's approved spending limit stops new paid calls while it runs. Subscription work is outside. Accepted cost: a job can stop half-way.
+  - The refuse card gets a "because of the environment" reason that only a person can pick; it does not count against the agent. It comes before agents evolve.
+  - Delivering an earlier task after a later one of the same chain warns first; the person decides. In pull request 423.
+  - Daily schedule: if the backup just before a ledger upgrade fails, the upgrade goes on only when a verified set from the last 24 hours exists; otherwise it stops.
+    In pull request 423. This replaces the open point of the 2026-10-18 backup schedule record.
+  - Esc on an approval card stays a refusal. An undo for chat edits comes after the agent chain; Jev leaned towards doing it earlier.

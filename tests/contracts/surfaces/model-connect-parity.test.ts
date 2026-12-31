@@ -83,6 +83,11 @@ describe('models.connect surface parity', () => {
     await modelsCommand(['models', 'connect', '--scope', 'scope', '--connection', 'openai-api', '--model', 'gpt-6-luna'], context);
     const printed = /(deckent models connect .*--command-id \S+)/u.exec(out.join(''))?.[1];
     expect(printed).toContain(`--command-id ${seen[0]!.commandId}`); expect(out.join('')).toContain('ap-1');
+    // A provider id may start with `-`: only the inline form is read back.
+    out.length = 0; const dashed: ModelConnectCommand[] = [], dashedContext = { ...context, connectModel: async (_root: string, input: ModelConnectCommand) => { dashed.push(input); return pending; } };
+    await modelsCommand(['models', 'connect', '--scope', 'scope', '--connection', 'openai-api', '--reference=-p@1/m@1'], dashedContext);
+    await modelsCommand(/(deckent models connect .*--command-id \S+)/u.exec(out.join(''))![1]!.split(' ').slice(1), dashedContext);
+    expect(dashed[1]).toEqual(dashed[0]); out.length = 0;
     const textExit = await cliMain(printed!.split(' ').slice(1), context);
     expect(seen).toHaveLength(2); expect(seen[1]).toEqual(seen[0]);
     out.length = 0;

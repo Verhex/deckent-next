@@ -176,7 +176,16 @@ export class FileInstallationIdentityStore implements InstallationIdentityStore 
       if (!await lstat(productResourcePath(this.layout, 'installationIdentity')).catch(error => { if (error.code === 'ENOENT') return null; throw error; })) await this.closePermits();
       return prepared;
     }, reservedId);
-    const record = await file.loadOrCreate(); await this.checkSeal(record);
+    return this.bindInForce(file, source, await file.loadOrCreate(), () => prepared);
+  }
+  /** The write path of an identity that is there already: the same strengthening under the same lock; a missing one is refused, never made. */
+  async loadExisting() {
+    const source = this.source(), file = this.file(() => source.capture()), record = await file.load();
+    if (!record) throw new InstallationIdentityError('INSTALLATION_IDENTITY_UNAVAILABLE');
+    return this.bindInForce(file, source, record);
+  }
+  private async bindInForce(file: ReturnType<FileInstallationIdentityStore['file']>, source: InstallationBindingSource, record: IdentityRecord, created?: () => InstallationBindingCapability | undefined) {
+    const prepared = created?.(); await this.checkSeal(record);
     // Relocation first, as on the read path, so the operator sees the `--keep` / `--new` choice before the required-binding refusal.
     const captured = prepared ?? await source.capture(), outcome = assessInForce(record, captured);
     if (!prepared) this.requireMachine(captured);

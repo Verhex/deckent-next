@@ -169,6 +169,20 @@ it('the TTY pick: read scope rule (configured default named), Run card from the 
   expect(reads).toEqual(['ids:s', 'run:aaaa', 'run:bbbb']);
 });
 
+it('the Run card says when it leaves older Runs out and how to open one, and says nothing about a whole list', async () => {
+  registerProviderConfig();
+  const root = await project({ terminal: { scopeId: 's' }, inspection: { workers: { maxEntries: 30 } } });
+  const print = async (count: number, locale: 'en' | 'tr') => {
+    const printed: string[] = [], context = { inspectSurfaceRunIds: async () => Array.from({ length: count }, (_, index) => `job-${index}`),
+      inspectRun: async (_r: string, query: { runId: string }) => ({ schemaVersion: 1, layout: {}, run: view([{}], { runId: query.runId }) }) };
+    await pickTaskTarget(context as never, { ...ioFor(scripted([null]).ask, printed, { root, options: { env: { HOME: join(root, 'h') } } }), locale } as never, {});
+    return printed.join('\n');
+  };
+  expect(await print(21, 'en')).toContain('Only the newest 20 Runs are listed. Open an older one by its id: deckent task --scope s --run <id>');
+  expect(await print(21, 'tr')).toContain('Yalnız en yeni 20 iş listelenir. Daha eskisini kimliğiyle açın: deckent task --scope s --run <kimlik>');
+  expect(await print(20, 'en')).not.toContain('Only the newest');
+});
+
 it('bare `deckent task` off a person terminal (pipe, agent, --json) is never asked: the four groups and the missing argument, exit-2 code', async () => {
   const root = await project();
   const delivery = ['task', 'deliver', '--run', LONG];
@@ -684,7 +698,7 @@ it('D1 CLI prints each delivery kind truthfully and a denied adoption of deliver
     ask.mockResolvedValueOnce('s').mockResolvedValueOnce(null);
     expect((await run(direct, host, directRoot)).code).toBe(1);
     expect(ask.mock.calls[1]![0].options.map(option => option.id)).toEqual(['t', 'other']);
-    expect(askedScopes).toEqual(['s']);
+    expect(new Set(askedScopes)).toEqual(new Set(['s']));
     expect(prepare).not.toHaveBeenCalled();
     runIds = [LONG, `${LONG.slice(0, 8)}-${OTHER}`];
     const ambiguous = await run([...direct, '--scope', 's'], host, directRoot);

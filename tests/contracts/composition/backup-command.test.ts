@@ -22,8 +22,8 @@ import { inspectRestoredInstallation } from '#composition/core/installation/inde
 import { composeCore } from '#composition/core/root/index.js';
 import { openConfiguredArtifactStore } from '../support/configured-open.js';
 import { loadConfiguredProjectIdentity } from '#composition/core/scoped-request/index.js';
-import { restoreHoldPath } from '#platform/index.js';
-import { inspectConfiguredBackupSets, startBackupSchedule } from '#composition/core/backup/index.js';
+import { restoreHoldPath, type DeckentError } from '#platform/index.js';
+import { inspectConfiguredBackupSets, prepareScheduledBackup, startBackupSchedule } from '#composition/core/backup/index.js';
 import type { BackupScheduleEvent } from '#engine/index.js';
 import { conditionalRecordServer } from '../support/conditional-record-server.js';
 const filesystem = await import('#adapters/core/installation-files/internal/filesystem-identity.js');
@@ -635,6 +635,10 @@ it.skipIf(process.platform !== 'linux')('one file for both config layers: its se
   const original=JSON.parse(await readFile(path,'utf8'));await call(f,'create');
   await expect(call(f,'restore',phrase,{set:join(f.base,'two-files'),target:f.root,confirmTarget:f.root})).rejects.toMatchObject({code:'BACKUP_TARGET_ONE_CONFIG',params:{path}});
   expect(JSON.parse(await readFile(path,'utf8'))).toEqual(original);await expect(stat(restoreHoldPath(f.root))).rejects.toMatchObject({code:'ENOENT'});
+  // Two separate files with the same content make the same set, so a file that is there is never replaced: the person moves it aside first.
+  const refused=await call(f,'restore',phrase,{target:f.root,confirmTarget:f.root}).then(()=>null,(error:{code?:string;message?:string})=>error);
+  expect(refused).toMatchObject({code:'BACKUP_TARGET_CONFIG_PRESENT'});expect(refused?.message).toContain(`mv ${path} ${path}.before-restore`);
+  expect(JSON.parse(await readFile(path,'utf8'))).toEqual(original);
   await rm(path);clearConfigCache();
   const result=await call(f,'restore',phrase,{target:f.root,confirmTarget:f.root});
   expect(JSON.parse(await readFile(path,'utf8'))).toMatchObject({language:'tr',secrets:{store:SELECTED_STORE},service:original.service,layout:{root:f.layout.root},backup:{schedule:'off'}});
@@ -645,8 +649,15 @@ it.skipIf(process.platform !== 'linux')('one file for both config layers: its se
   const global=JSON.parse(await readFile(join(apart,'config.json'),'utf8'));expect(Object.keys(global).filter(key=>key!=='schema_version')).toEqual(['secrets']);
   const project=JSON.parse(await readFile(join(f.target,'.deckent/config.json'),'utf8'));expect(project).toMatchObject({language:'tr',service:original.service});expect(project.secrets).toBeUndefined();
 });
-// L347: the daily schedule also takes a set right before a ledger upgrade; without its passphrase the upgrade is reported and goes on, as before.
-it.skipIf(process.platform !== 'linux')('daily schedule: a fresh set is made before the ledger upgrade; a failed one is reported and never holds the upgrade',async()=>{
+it.skipIf(process.platform !== 'linux')('one file for both config layers: into two files a setting that names an installation secret goes to the global file, so the next start admits the project',async()=>{
+  const f=await fixture(),path=join(f.root,'.deckent/config.json'),apart=f.env.DECKENT_GLOBAL_HOME;f.env.DECKENT_GLOBAL_HOME=join(f.root,'.deckent');
+  await writeFile(path,JSON.stringify({...JSON.parse(await readFile(path,'utf8')),language:'tr',projectName:'$DECK:INSTALLATION_NAME'}));clearConfigCache();await call(f,'create');
+  f.env.DECKENT_GLOBAL_HOME=apart;clearConfigCache();const result=await call(f,'restore');clearConfigCache();
+  expect(await loadConfig(f.target,{env:{...f.env,INSTALLATION_NAME:'named'}})).toMatchObject({language:'tr',projectName:'named'});
+  expect(result.globalConfig?.added).toEqual(['projectName']);
+});
+// L347, owner 387: the daily schedule also takes a set right before a ledger upgrade; without it only a verified set of the last 24 hours lets the upgrade go on.
+it.skipIf(process.platform !== 'linux')('daily schedule: a fresh set is made before the ledger upgrade; a failed one is reported and a verified set of the last day stands in',async()=>{
   const f=await fixture(),path=join(f.root,'.deckent/config.json'),config=JSON.parse(await readFile(path,'utf8'));
   config.backup={schedule:'daily',retention:3};await writeFile(path,JSON.stringify(config));clearConfigCache();
   const directory=join(f.layout.root,'state/backups/recovery');
@@ -654,13 +665,42 @@ it.skipIf(process.platform !== 'linux')('daily schedule: a fresh set is made bef
     const events:BackupScheduleEvent[]=[],service=await startConfiguredRuntimeService(f.root,{async onPage(){},async onError(){},onBackup:event=>{events.push(event);}},{env:{...f.env,...env}});
     await service.stop();await service.done;const now=new DatabaseSync(f.ledger,{readOnly:true});expect(now.prepare('PRAGMA user_version').get()?.user_version).toBe(CURRENT_LEDGER_VERSION);now.close();
     return events.filter(event=>event.trigger==='before-upgrade');};
-  for(const count of [1,2]) { // the second one although the newest set is younger than a day
+  for(const count of [1,2,3]) { // the second one although the newest set is younger than a day
     expect(await upgrade({BACKUP_PASSPHRASE:phrase})).toEqual([{trigger:'before-upgrade',status:'created',code:null}]);
     const sets=(await readdir(directory)).sort();expect(sets).toHaveLength(count);
     for(const name of sets){const saved=new DatabaseSync(join(directory,name,'ledger.db'),{readOnly:true});expect(saved.prepare('PRAGMA user_version').get()?.user_version).toBe(PREVIOUS_LEDGER_VERSION);saved.close();}
   }
-  expect(await upgrade({})).toEqual([{trigger:'before-upgrade',status:'failed',code:'BACKUP_SCHEDULE_SECRET_REQUIRED'}]);
-  expect(await readdir(directory)).toHaveLength(2);
+  // The new set is there, only the old one could not be removed: said as that, never as a missing backup.
+  if(process.getuid?.()!==0){
+    const old=(await readdir(directory)).map(name=>join(directory,name));for(const set of old) await chmod(set,0o500);
+    try { expect(await upgrade({BACKUP_PASSPHRASE:phrase})).toEqual([{trigger:'before-upgrade',status:'created',code:null},{trigger:'before-upgrade',status:'retained',code:'BACKUP_IO'}]); }
+    finally { for(const set of old) await chmod(set,0o700); }
+    expect(await readdir(directory)).toHaveLength(4);for(const set of (await readdir(directory)).map(name=>join(directory,name)).filter(set=>!old.includes(set))) await rm(set,{recursive:true});
+  }
+  expect(await upgrade({})).toEqual([{trigger:'before-upgrade',status:'failed',code:'BACKUP_SCHEDULE_SECRET_REQUIRED',set:expect.stringMatching(/^recovery-/u),ageMs:expect.any(Number)}]);
+  expect(await readdir(directory)).toHaveLength(3);
+});
+it.skipIf(process.platform !== 'linux')('daily schedule without a fresh set: no set, an unverified, changed or older one, or a moved clock stops the ledger upgrade with the cause, the age and the way out',async()=>{
+  const f=await fixture(),path=join(f.root,'.deckent/config.json'),config=JSON.parse(await readFile(path,'utf8'));
+  config.backup={schedule:'daily',retention:3};await writeFile(path,JSON.stringify(config));clearConfigCache();
+  const db=new DatabaseSync(f.ledger);db.exec(DOWNGRADE_TO_PREVIOUS_LEDGER_SQL);db.close();
+  const directory=join(f.layout.root,'state/backups/recovery'),set=join(directory,'by-hand'),events:BackupScheduleEvent[]=[];
+  const stopped=async(work:Promise<unknown>,en:string,tr:string)=>{const error=await work.then(()=>null,(reason:DeckentError)=>reason);
+    expect(error,en).toMatchObject({code:'BACKUP_SCHEDULE_SECRET_REQUIRED'});const [english,turkish]=(['en','tr'] as const).map(locale=>error!.localize!(locale).message);
+    expect(english).toContain('deckent secret set BACKUP_PASSPHRASE --main --scope scope');expect(english).toContain(en);expect(turkish).toContain(tr);
+    for(const text of [error!.message,english!,turkish!]) expect(text).toContain(`deckent backup create --scope scope --set ${directory}/`);};
+  await stopped(startConfiguredRuntimeService(f.root,{async onPage(){},async onError(){}},{env:f.env}),'no verified recovery set','doğrulanmış kurtarma seti yok');
+  const version=()=>{const now=new DatabaseSync(f.ledger,{readOnly:true});try{return now.prepare('PRAGMA user_version').get()?.user_version;}finally{now.close();}};expect(version()).toBe(PREVIOUS_LEDGER_VERSION);
+  await call(f,'create',phrase,{set}); // the way out the message names works on the older ledger
+  const taken=(await stat(join(set,'MANIFEST.sha256'))).mtimeMs,day=86400000;
+  const at=async(now:number)=>{vi.useFakeTimers({toFake:['Date'],now});try{await prepareScheduledBackup(f.root,{env:f.env},{onBackup:event=>{events.push(event);}});}finally{vi.useRealTimers();}};
+  await at(Math.floor(taken+day));expect(events).toEqual([{trigger:'before-upgrade',status:'failed',code:'BACKUP_SCHEDULE_SECRET_REQUIRED',set:'by-hand',ageMs:expect.any(Number)}]);
+  await stopped(at(Math.floor(taken+day)+1),'24:00:00','24:00:00');
+  await stopped(at(Math.floor(taken)-3600000),'clock','saat');
+  const now=Math.floor(taken)+3600000,ledger=join(set,'ledger.db'),bytes=await readFile(ledger);await at(now);
+  await writeFile(ledger,Buffer.concat([bytes,Buffer.from('x')]));await stopped(at(now),'no verified recovery set','doğrulanmış kurtarma seti yok');await writeFile(ledger,bytes);await at(now);
+  await rm(join(f.layout.root,'audit/backup-operations'),{recursive:true});await stopped(at(now),'no verified recovery set','doğrulanmış kurtarma seti yok');
+  expect(events).toHaveLength(3);
 });
 // L343: the store reads the resolved path, so the audit names that one and "last verified" is the same under any spelling.
 it.skipIf(process.platform === 'win32')('a set verified under another spelling of its path is on record in the list',async()=>{

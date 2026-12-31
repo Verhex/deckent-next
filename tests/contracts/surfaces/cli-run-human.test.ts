@@ -155,6 +155,16 @@ it('a list at its bound says older Runs are not in it (EN/TR); an older Run stil
   for (const argv of [['run', 'list'], ['report']]) expect((await run([...argv, '--scope', 's', '--lang', 'en'], context(100), whole)).text).not.toContain('Only the newest');
 });
 
+it('at a bound of one, an older exact id names its own Run and not the newer one it is a prefix of, and a prefix two Runs share refuses', async () => {
+  const s = store([{ ...view(), runId: 'job-1-newer' }, { ...view(), runId: 'job-1' }]), root = await project({ inspection: { workers: { maxEntries: 1 } } });
+  const context = { ...s.context, inspectSurfaceRunIds: async (_root: string, _scope: string, _options: unknown, _binding?: string, _select?: string, narrow: (id: string) => boolean = () => true) =>
+    [...s.byId.keys()].filter(narrow).slice(0, 1) };
+  const cancel = (id: string) => run(['run', 'cancel', '--scope', 's', '--id', id, '--command-id', 'c-1', '--expected-revision', '7', '--json'], context, root);
+  await cancel('job-1'); expect(s.calls.filter(call => call.startsWith('cancel:'))).toEqual([expect.stringContaining('"runId":"job-1"')]);
+  s.calls.length = 0; const shared = await cancel('job-');
+  expect(shared.code).toBe(2); expect(JSON.parse(shared.err).code).toBe('CLI_ID_AMBIGUOUS'); expect(s.calls).toEqual([]);
+});
+
 it('a short id resolves on inspect and on the AI control path; an ambiguous prefix refuses before any read; an unknown one reads as typed (RUN_NOT_FOUND, TR, exit 1)', async () => {
   const root = await project();
   const s = store([view(), { ...view(), runId: OTHER }]);

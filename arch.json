@@ -820,7 +820,6 @@
         "src/engine/core/provider-spend",
         "src/engine/core/runtime",
         "src/engine/core/secret-store",
-        "src/platform/core/common",
         "src/platform/core/config",
         "src/platform/core/errors",
         "src/platform/core/host",
@@ -3613,6 +3612,8 @@
     },
     "src/composition/core/monitor": {
       "dependencies": [
+        "src/platform/core/common",
+        "src/platform/core/host",
         "src/adapters/core/monitor-ledger",
         "src/composition/core/query-errors",
         "src/composition/core/runtime-service",
@@ -4110,6 +4111,7 @@
         "src/adapters/core/local-keyring",
         "src/adapters/core/installation-files",
         "src/platform/core/errors",
+        "src/platform/core/i18n",
         "src/platform/core/host",
         "src/platform/core/config",
         "src/composition/core/root",

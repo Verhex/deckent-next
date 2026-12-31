@@ -282,7 +282,7 @@ it.skipIf(process.platform !== 'linux').each(['two rounds', 'legacy checks', 'se
         await execute(queueTicketCommandIds(scopeId, commandId).verificationRun); await host.tick();
       };
       if (scenario === 'preview') {
-        const askDelivery = deliveryAskClient({ queued: async () => true, carriesPermit: async () => false, direct: async () => null, interactive: async () => {}, call });
+        const askDelivery = deliveryAskClient({ queued: async () => true, carriesPermit: async () => false, carries: async () => null, direct: async () => null, interactive: async () => {}, call });
         const port = terminalDeliveryPort(project, { askDelivery, previewWorkspacePatch: previewConfiguredWorkspacePatch,
           inspectInventory: async () => ({ page: { entries: ids.map(runId => ({ identity: { scopeId, runId, taskId: 't', attemptId: 'worker-' + runId, generation: 1, layoutRevision: layout.revision } })), nextAfter: null } }),
           checkWorkspaceIntegration: async () => ({ observation: { source: 'src', head: base }, proposal: 'p', scope: { status: 'in-scope' } }),
@@ -359,7 +359,7 @@ it.skipIf(process.platform !== 'linux').each(['two rounds', 'legacy checks', 'se
       }
       if (behind) {
         const { port } = recordingPort();
-        port.ask = deliveryAskClient({ queued: async () => true, carriesPermit: async () => false, direct: async () => null, interactive: async () => {}, call });
+        port.ask = deliveryAskClient({ queued: async () => true, carriesPermit: async () => false, carries: async () => null, direct: async () => null, interactive: async () => {}, call });
         port.queue = {
           reattempt: async () => false, prepareCurrent: async () => { throw new Error('unexpected preparation'); },
           inspect: async (scopeId, commandId) => (await call('inspectTargetQueue', { schemaVersion: 1, scopeId, commandId }) as { record: TargetQueueView }).record,

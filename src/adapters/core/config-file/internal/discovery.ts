@@ -58,8 +58,9 @@ export async function discoverConfigFiles(directory: string, limits: ConfigDisco
   }
   return { values: paths, partial };
 }
-export function discoverConfigPools(path: string, busyTimeoutMs: number, maxEntries: number): ConfigDiscovery {
+/** One page of pool ids after `after`: which of them count is the caller's policy, so the page says nothing of the rest. */
+export function discoverConfigPools(path: string, busyTimeoutMs: number, maxEntries: number, after = ''): readonly string[] {
   const db = new (createRequire(import.meta.url)('node:sqlite') as typeof import('node:sqlite')).DatabaseSync(path, { readOnly: true }); // lazy: SDK import never loads it
-  try { db.exec(`PRAGMA busy_timeout=${busyTimeoutMs}`); return sized(db.prepare('SELECT pool_id FROM execution_pools ORDER BY pool_id LIMIT ?').all(maxEntries + 1).map(row => String(row['pool_id'])), maxEntries); }
+  try { db.exec(`PRAGMA busy_timeout=${busyTimeoutMs}`); return db.prepare('SELECT pool_id FROM execution_pools WHERE pool_id > ? ORDER BY pool_id LIMIT ?').all(after, maxEntries).map(row => String(row['pool_id'])); }
   finally { db.close(); }
 }

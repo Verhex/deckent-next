@@ -74,6 +74,8 @@ export async function verifyBackupSet(set: string, passphrase: string, limits: B
     return verified();
   } catch (error) { key.fill(0); throw error; }
 }
+/** Without the passphrase: whether every member is there with the bytes its manifest names (not whether the set is authentic). */
+export const setMatchesManifest = (set: string, limits: BackupLimits) => readManifest(set, limits).then(() => true, () => false);
 async function readManifest(set: string, limits: BackupLimits) {
   const raw = await readPrivate(join(set, 'MANIFEST.sha256'), 4096), text = raw.toString('utf8');
   const expected = new Map<string, string>();

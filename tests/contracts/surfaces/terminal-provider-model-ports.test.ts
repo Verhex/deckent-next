@@ -333,6 +333,28 @@ describe('/provider port: connect a model (T4-B)', () => {
     expect(seen).toEqual(Array(2).fill({ scope: 'scope', kind: 'openai-compatible', endpoint: 'http://localhost:9000/v1' }));
   });
 
+  it('a connect with another consent does not drop the command id of the one waiting for approval', async () => {
+    const { root, options } = await project({});
+    const { connect, extra, commands } = host([result('approval-pending'), result('connected'), result('connected'), result('connected')]);
+    connect.kinds = [{ ...connect.kinds[0]!, headlessLogin: true, billing: 'subscription' } as never];
+    const port = providerPanelPort(root, 'scope', { ...secrets([]).host, ...extra, providerConnect: { ...connect, login: async () => null, loginDir: () => null } as never }, options, 'en', errorText).subscription!;
+    for (const classes of [['ai'], [], ['ai'], ['ai']] as const) await port.connect('openai-api', null, [...classes]);
+    const ids = commands.map(command => command.commandId);
+    expect(commands.map(command => command.delegate)).toEqual([['ai'], [], ['ai'], ['ai']]);
+    expect(ids[2]).toBe(ids[0]); expect(new Set(ids).size).toBe(3); // resumed once; a finished request starts a new one
+  });
+
+  it('a ChatGPT connect waiting for approval continues under its command id and account; other consent or a new account starts over', async () => {
+    const { root, options } = await project({}), { connect, extra } = host([]), seen: Record<string, unknown>[] = [];
+    const port = providerPanelPort(root, 'scope', { ...secrets([]).host, ...extra, providerConnect: connect, siwc: { connection: 'chatgpt-login', execute: async (_root: string, request: Record<string, unknown>) => {
+      seen.push(request); return { state: 'approval-pending', connectionId: 'account-2', models: { status: 'approval-pending', commandId: request['commandId'] ?? `c-${seen.length}` } }; } } } as never, options, 'en', errorText).siwc!;
+    await port.execute({ operation: 'connect', newAccount: true, delegate: ['ai'], apiContinuation: null });
+    await port.execute({ operation: 'connect', delegate: [], apiContinuation: null });
+    await port.execute({ operation: 'connect', delegate: ['ai'], apiContinuation: null });
+    await port.execute({ operation: 'connect', newAccount: true, delegate: ['ai'], apiContinuation: null });
+    expect(seen.map(request => [request['commandId'], request['connectionId']])).toEqual([[undefined, undefined], [undefined, undefined], ['c-1', 'account-2'], [undefined, undefined]]);
+  });
+
   it('connects through models.connect: rows and one summary; a pending approval keeps its command id for the retry; never a key value', async () => {
     const { root, options } = await project({});
     const { connect, extra, commands } = host([result('approval-pending'), result('connected')]);

@@ -338,6 +338,19 @@ it('Esc or Ctrl+C while the ChatGPT browser sign-in waits cancels it: the wait i
   }
 });
 
+it('a ChatGPT connection named as --connection=value reaches the same consent cards as the two-word form', async () => {
+  for (const [action, argv] of [['connect', ['--connection=chatgpt-login', '--scope=scope', '--delegate=ai']], ['login', ['--scope', 'scope', '--connection=chatgpt-login']],
+    ['logout', ['--connection=chatgpt-login', '--connection-id=00000000-0000-4000-8000-000000000001', '--scope', 'scope']]] as const) {
+    const f = await project(), out = capture(), seen: { operation: string }[] = [], generic = vi.fn(); card.interactive = true; card.answers = ['yes', 'no'];
+    expect(await modelsCommand(['models', action, ...argv], { root: f.root, env: f.env, locale: 'en', stdin: tty(), stdout: out.sink, stderr: out.sink, connectModel: generic, loginHeadless: generic,
+      siwc: { connection: 'chatgpt-login', execute: async (_root: string, request: { operation: string }) => { seen.push(request);
+        return request.operation === 'connect' ? { state: 'approval-pending', connectionId: 'account-2', models: { status: 'approval-pending', commandId: 'c-9' } } : {}; } } } as never) ?? 0).toBe(0);
+    expect(generic).not.toHaveBeenCalled(); expect(seen.at(-1)).toMatchObject({ operation: action, scopeId: 'scope' });
+    // A pending approval prints the command that uses it: the same command id, account and background consent.
+    if (action === 'connect') expect(out.text().replace(/\s+/gu, ' ')).toContain('deckent models connect --scope scope --connection chatgpt-login --connection-id account-2 --delegate ai --command-id c-9');
+  }
+});
+
 it('F1-MSG: the subscription CLI explains the failed store check and reserves reconnect advice for a connection record mismatch', async () => {
   const f = await project(); card.interactive = true;
   for (const [locale, unverified, reconnect] of [

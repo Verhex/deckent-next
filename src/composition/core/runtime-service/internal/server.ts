@@ -13,7 +13,7 @@ import { randomUUID } from 'node:crypto';
 import { queryDelegatedUserServiceMainPid, prepareNativeWorkerObservation } from '#adapters/index.js';
 import { detectServiceManager, SERVICE_MANAGER_QUERY_BOUNDS } from '#platform/index.js';
 import { setTimeout as wait } from 'node:timers/promises';
-import { PACKAGE_VERSION, turnWaitText, ErrorRegistry, setupInitStep, reportQueryError, getConfigKnownSecrets, resolveLocale, type DeckentError, inspectProductFile, ManagedFileError, readRunningBuild, productResourcePath, prepareProductCompanionPath, prepareProductDirectory, type ConfigLoadOptions, type TrustedClock, assertNoUninstallHold, assertNotRetired } from '#platform/index.js';
+import { turnWaitText, ErrorRegistry, setupInitStep, reportQueryError, getConfigKnownSecrets, resolveLocale, type DeckentError, inspectProductFile, ManagedFileError, readRunningBuild, productResourcePath, prepareProductCompanionPath, prepareProductDirectory, type ConfigLoadOptions, type TrustedClock, assertNoUninstallHold, assertNotRetired } from '#platform/index.js';
 import { prepareConfiguredCancellationRuntime, prepareConfiguredReconciliationRuntime, prepareConfiguredModelCancellationRuntime, type ConfiguredReconciliationRuntimeObserver, type ConfiguredCancellationRuntimeObserver, type ConfiguredModelCancellationRuntimeObserver } from '#composition/core/runtime/index.js';
 import { errorCauseCodes, queryFailure } from '#composition/core/query-errors/index.js';
 import { releaseSettledModelSlots } from '#composition/core/model-invocation/index.js';
@@ -151,7 +151,7 @@ async function startUnderCustody(projectRoot: string, observer: ConfiguredRuntim
   /* K6 = A: only a service the terminal started itself (launch marker) ever stops by idleness; a hand- or config-started one never does. */ const autoStarted = options.env?.[RUNTIME_SERVICE_AUTOSTART_ENV] === '1';
   const idle = new RuntimeServiceIdlePolicy({ autoStarted, afterMs: config.service.idleShutdown.afterMs, now: ports.idleClock?.now ?? (() => performance.now()),
     wait: ports.idleClock?.wait ?? (async (milliseconds, signal) => { try { await wait(milliseconds, undefined, { signal }); } catch (error) { if (!signal.aborted) throw error; } }) });
-  const descriptor = runtimeServiceDescriptorSchema.parse({ schemaVersion: 1, instanceId, startedAt: Date.now(), release: PACKAGE_VERSION, limits: { responseMaxBytes: config.service.responseMaxBytes, headerTimeoutMs: config.service.headerTimeoutMs, responseTimeoutMs: config.service.responseTimeoutMs }, configDigest: restartConfigDigest(config as unknown as Record<string, unknown>),
+  const descriptor = runtimeServiceDescriptorSchema.parse({ schemaVersion: 1, instanceId, startedAt: Date.now(), limits: { responseMaxBytes: config.service.responseMaxBytes, headerTimeoutMs: config.service.headerTimeoutMs, responseTimeoutMs: config.service.responseTimeoutMs }, configDigest: restartConfigDigest(config as unknown as Record<string, unknown>),
     autoStarted, idleStopMs: idle.enabled ? config.service.idleShutdown.afterMs : null,
     shutdownAvailable: config.service.identity !== null, identity: config.service.identity, processId: process.pid,
     ...(build ? { build: { sourceTreeSha256: build.sourceTreeSha256, sourceCommit: build.sourceCommit } } : {}) });
@@ -197,7 +197,7 @@ async function startUnderCustody(projectRoot: string, observer: ConfiguredRuntim
       if (request.operation === 'shutdownService') {
         if (!shutdown) throw new ServiceShutdownError('SERVICE_SHUTDOWN_INVALID');
         const result = await lifecycle.admitBounded(() => shutdown.admit(request.input, peer));
-        return { response: { schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION, requestId: request.requestId, ok: true, result: turns.size ? { ...result, waiting: turnWait() } : result },
+        return { response: { schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION, requestId: request.requestId, ok: true, result: { ...result, waiting: turnWait() } },
           afterResponseOrDisconnect: () => finishRemoteShutdown(result.admission) };
       }
       /* SEC-1 (A48-D5): an authority write needs the service-held witness of the peer process (its terminal and an unmarked launch environment under the fresh K3 floor), and the MCP actor never grants authority; refused before any store, audit record or secret is touched. */ const person = personWitness(projectRoot, options, peer);

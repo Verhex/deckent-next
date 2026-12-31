@@ -163,19 +163,21 @@ describe.skipIf(process.platform !== 'linux')('workspace write (T-L4 slice 2)', 
     expect(resolves).toBe(1);
   });
 
-  it('never loses what another program wrote into the file between the last check and the rename', async () => {
-    const { root, scope, journal } = await workspace(); roots.push(journal);
-    const path = join(root, 'src', 'a.ts'), before = fileContentVersion(await readFile(path));
-    for (const [at, key, disturb] of [['before the rename', 'a', (text: string) => writeFile(path, text)], ['by a rename of its own', 'b', async (text: string) => { await writeFile(`${path}.new`, text); await rename(`${path}.new`, path); }]] as const) {
+  it('never writes to a file another program changed during the last checks: in place, by a rename of its own or while it moved the folder away', async () => {
+    const { root, scope, journal } = await workspace(), away = await mkdtemp(join(tmpdir(), 'dn-write-away-')); roots.push(journal, away);
+    const path = join(root, 'src', 'a.ts'), before = fileContentVersion(await readFile(path)), moved = join(away, 'src');
+    for (const [at, key, left, disturb] of [['in place', 'a', path, (text: string) => writeFile(path, text)],
+      ['by a rename', 'b', path, async (text: string) => { await writeFile(`${path}.new`, text); await rename(`${path}.new`, path); }],
+      ['moved away', 'c', join(moved, 'a.ts'), async (text: string) => { await writeFile(path, text); await rename(join(root, 'src'), moved); }]] as const) {
       await writeFile(path, 'export const a = 1;\nexport const b = 2;\n');
-      let checks = 0;
-      const target = new WorkspaceFileTarget({ ...scope, editDenied: async () => { if (++checks === 3) await disturb(`theirs ${at}\n`); return false; } }, journal);
+      let checks = 0, theirs = 0;
+      const target = new WorkspaceFileTarget({ ...scope, editDenied: async () => { if (++checks === 3) { await disturb(`theirs ${at}\n`); theirs = (await stat(left)).ino; } return false; } }, journal);
       await expect(target.apply({ target: ref('src/a.ts'), operation: { id: 'workspace.file.write', version: 1 }, idempotencyKey: key.repeat(64), expectedVersion: before, input: { content: 'ours\n' } }), at)
         .rejects.toMatchObject({ code: 'EFFECT_TARGET_PRECONDITION' });
       expect(checks, at).toBe(3);
-      expect(await readFile(path, 'utf8'), at).toBe(`theirs ${at}\n`);
-      expect(await target.lookup(ref('src/a.ts'), key.repeat(64)), at).toEqual({ status: 'absent' });
-      expect((await readdir(join(root, 'src'))).filter(name => name.endsWith('.tmp')), at).toEqual([]);
+      expect([await readFile(left, 'utf8'), (await stat(left)).ino], at).toEqual([`theirs ${at}\n`, theirs]); // their own file, not a copy put back
+      expect((await readdir(join(left, '..'))).filter(name => name.endsWith('.tmp')), at).toEqual([]);
+      if (left === path) expect(await target.lookup(ref('src/a.ts'), key.repeat(64)), at).toEqual({ status: 'absent' });
     }
   });
 

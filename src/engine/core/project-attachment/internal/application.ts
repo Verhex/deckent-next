@@ -32,8 +32,8 @@ export interface ProjectAttachmentPorts {
   target(registration: InstallationRegistration): Promise<{ readonly location: AttachmentLocation; readonly projectId: string | null; readonly companyId: string; readonly configDigest: string; readonly writeRoot?: string }>;
   preparation?(source: InstallationSource): Promise<AttachmentPreparation>;
   ensureProject(projectId: string): Promise<void>;
-  /** Whether the project folder still holds its own attachment record, or cannot be asked now. */
-  retainsAttachment?(projectRoot: string): Promise<boolean>;
+  /** Whether the recorded project folder still holds its own attachment record, or cannot be asked now. */
+  retainsAttachment?(location: InstallationRegistration['entries'][number]['attachment']['location']): Promise<boolean>;
   verify?(attachment: Pick<ProjectAttachment, 'scopeId'>): Promise<unknown>;
   /** The ordinary scoped read of the project here: its proven connection, or null where it is not an attached project. */
   attached?(scopeId: string): Promise<InstallationProjectContext | null>;
@@ -105,8 +105,8 @@ export class ProjectAttachmentApplication {
     const replaces = !!current && await this.replaces(current, observed.source), dropsProjects: string[] = [];
     if (current && !replaces && !await matchesObservedAttachmentSource(this.ports, current.source, observed.source)) return attachmentFailure('PROJECT_ATTACHMENT_CHANGED');
     // The person sees which folders lose their registration: a project removed by deckent before has nothing left to lose.
-    if (replaces) for (const { attachment: { location: { canonicalRoot } } } of current!.entries)
-      if (await this.ports.retainsAttachment?.(canonicalRoot) ?? true) dropsProjects.push(canonicalRoot);
+    if (replaces) for (const { attachment: { location } } of current!.entries)
+      if (await this.ports.retainsAttachment?.(location) ?? true) dropsProjects.push(location.canonicalRoot);
     return Object.freeze({ schemaVersion: 1 as const, status: 'preview' as const, source: observed.source, ...(dropsProjects.length ? { dropsProjects } : {}),
       planDigest: digest({ operation: 'installation.register.v1', source: observed.source, current, folder: this.ports.folder, ...(dropsProjects.length ? { dropsProjects } : {}) }) });
   }

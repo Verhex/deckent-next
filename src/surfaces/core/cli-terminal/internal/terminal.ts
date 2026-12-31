@@ -191,7 +191,7 @@ async function runSession(locale: Locale, context: TerminalLaunchContext, turn: 
           try {
             const turn = await streamLineTurn(stream(messages, signal), { out: context.stdout ?? process.stdout, err: context.stderr ?? process.stderr,
               sameScreen: [context.stdout ?? process.stdout, context.stderr ?? process.stderr].every(sink => (sink as { isTTY?: boolean }).isTTY === true), cancel: () => stop.abort(), ...(known ? { knownSecrets: known } : {}), project,
-              toolLine: call => t('terminal.line.tool', { name: call.name, target: call.target ?? '-', status: call.status ?? '-', ms: call.ms ?? 0 }, locale),
+              toolLine: call => t('terminal.line.tool', { name: call.name, target: call.target ?? '-', status: call.status ?? '-', ms: call.ms ?? 0 }, locale) + (call.effect ? ` · ${t('terminal.render.toolEffectUnknown', {}, locale)}` : ''),
               approvalLine: summary => t('terminal.line.approvalRefused', { summary }, locale) });
             turnFailed ||= turn.approvalRefused || turn.finish !== 'stop';
             // Only a finished turn continues the conversation; a cancelled or failed one leaves the question without an answer.

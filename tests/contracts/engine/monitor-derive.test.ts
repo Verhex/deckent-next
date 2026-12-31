@@ -241,9 +241,9 @@ describe('monitor application over ports', () => {
       { snapshot: { ...snapshot([{ id: 'a' }]), identity: { runId: 'r', scopeId: 'hidden', layoutRevision: 'l' } } as RunSnapshot, poolId: 'p', admitted: true, createdAtMs: 60, attempts: [] }] });
   const failure = (code: string) => Object.assign(new Error(code), { code });
   it('maps service, scope access, workers and diagnostics without throwing', async () => {
-    const app = new MonitorApplication({ now: () => NOW,
+    const app = new MonitorApplication({ now: () => NOW, releaseOf: build => build.sourceCommit === 'd'.repeat(40) ? '1.0.0-test' : null,
       async describeService(target) {
-        if (target.id === 'current') return { schemaVersion: 1, instanceId: 'i-1', shutdownAvailable: false, identity: null, release: '1.0.0-test', processId: 42, build: { sourceTreeSha256: 'c'.repeat(64), sourceCommit: 'd'.repeat(40) } };
+        if (target.id === 'current') return { schemaVersion: 1, instanceId: 'i-1', shutdownAvailable: false, identity: null, processId: 42, build: { sourceTreeSha256: 'c'.repeat(64), sourceCommit: 'd'.repeat(40) } };
         throw failure(target.id === 'stopped' ? 'LOCAL_RUNTIME_UNAVAILABLE' : 'RUNTIME_SERVICE_TRANSPORT');
       },
       async indexLedger(target) { return indexOf(await this.readLedger(target, { scopeIds: [], poolIds: [] })); },

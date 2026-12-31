@@ -87,10 +87,10 @@ export async function configuredLedgerIsCurrent(config: ResolvedConfig) {
   try { return ledgerIsCurrent(await inspectProductFile(config.productLayout, 'ledger', ['-wal', '-shm', '-journal']), config.storage.sqlite.busyTimeoutMs); }
   catch (error) { if (isCodedError(error, 'MANAGED_FILE_MISSING')) return null; throw error; }
 }
-/** Whether an older ledger still waits for the backup its upgrade requires: until then no service can start. */
+/** Whether an older ledger still waits for the backup its upgrade requires: until then no service can start (on the daily schedule: unless a verified set of the last day stands in). */
 export async function heldByRequiredBackup(projectRoot: string, options: ConfigLoadOptions) {
   const config = await loadComposedConfig(projectRoot, { ...options, force: true, heal: false, secretResolver: async () => undefined });
-  return (options.platform ?? process.platform) === 'linux' && config.backup.schedule === 'before-upgrade' && await configuredLedgerIsCurrent(config) === false;
+  return (options.platform ?? process.platform) === 'linux' && (config.backup.schedule === 'before-upgrade' || config.backup.schedule === 'daily') && await configuredLedgerIsCurrent(config) === false;
 }
 /** Set only while a required pre-upgrade backup holds the older ledger back, so no service can run: the person's changes that backup needs (its
  * passphrase, the encrypted store that keeps it) then take the read context, and their audit events wait in the signed machine record. */
@@ -199,15 +199,15 @@ export async function withScopeAudit<T>(context: { path(): Promise<string>; read
   const path = await context.path(), store = access === 'read' ? await openReadOnlyAuditStore(path, context.config.storage.sqlite) : await openSqliteAuditStore(path, context.config.storage.sqlite, 'forbid');
   try { return await work(new AuditApplication(store, await openLocalIntegrityAuthority(context.layout, context.config.approvals.keyFile, access === 'write' && createKey))); } finally { store.close(); }
 }
-async function accessIdentity<T extends { readonly status: string; readonly reason?: string; readonly pendingWrite?: true }>(store: { read(): Promise<T>; loadOrCreate(): Promise<unknown> }, access: ScopeAccess,
+async function accessIdentity<T extends { readonly status: string; readonly reason?: string; readonly pendingWrite?: true }>(store: { read(): Promise<T>; loadOrCreate(): Promise<unknown>; loadExisting?(): Promise<unknown> }, access: ScopeAccess,
   firstUse: FirstUse = 'create', refusal: 'INSTALLATION_IDENTITY_UNAVAILABLE' | 'PROJECT_IDENTITY_UNAVAILABLE' = 'INSTALLATION_IDENTITY_UNAVAILABLE') {
   return readBootstrapIdentity(async () => {
     const current = await store.read();
     // Write admission takes the store's write path for first use and for a pending binding transition (weak bind, strengthen, required machine binding).
     if (access === 'write' && ((current.status === 'unavailable' && current.reason === 'not-created') || current.pendingWrite)) {
       // The caller may create nothing: a missing identity is its refusal, and under `require` a pending one too.
-      if (firstUse === 'require' || firstUse === 'existing' && current.status === 'unavailable') throw ErrorRegistry.createError(refusal);
-      await store.loadOrCreate(); return store.read();
+      if (firstUse === 'require' || firstUse === 'existing' && (current.status === 'unavailable' || !store.loadExisting)) throw ErrorRegistry.createError(refusal);
+      await (firstUse === 'existing' ? store.loadExisting!() : store.loadOrCreate()); return store.read();
     }
     return current;
   });

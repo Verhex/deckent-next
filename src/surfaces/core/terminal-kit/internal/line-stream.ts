@@ -32,7 +32,7 @@ export type LineTurnIo = Readonly<{ out: Sink; err: Sink; cancel: () => void;
    * `prose` for the answer, `exact` for tool targets and approval summaries. */
   project: (text: string, context: 'exact' | 'prose') => string;
   /** The caller's catalog lines for a finished tool call and for a refused approval card. */
-  toolLine: (call: Readonly<{ name: string; target: string | null; status: string | null; ms: number | null }>) => string;
+  toolLine: (call: Readonly<{ name: string; target: string | null; status: string | null; ms: number | null; effect?: 'unknown' }>) => string;
   approvalLine: (summary: string) => string }>;
 export async function streamLineTurn(stream: AsyncIterable<TurnDelta>, io: LineTurnIo): Promise<LineTurnOutcome> {
   const appended: AgentChatMessage[] = [];

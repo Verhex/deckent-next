@@ -38,7 +38,9 @@ export function attachmentLifecycle(config: ResolvedConfig, options: ConfigLoadO
     const { installationId, projectRoot, layoutRoot, bootstrapConfigPath, scopeId } = registration.source;
     const identities = (layout: ResolvedConfig['productLayout']) => new FileInstallationIdentityStore(layout, undefined, undefined, config.installation);
     if ((await identities(config.productLayout).inspectPlainRebinding()).installationId !== installationId) return;
-    const original = await identities(resolveProductLayout({ projectRoot, root: layoutRoot, bootstrapConfigPath, resources: { installationIdentity: config.productLayout.resources.installationIdentity } })).read().catch(() => null);
+    const layout = resolveProductLayout({ projectRoot, root: layoutRoot, bootstrapConfigPath, resources: { installationIdentity: config.productLayout.resources.installationIdentity } });
+    const there = new FileProjectAttachmentStore(layout, options, config.installation.profileMaxBytes, config.installation.writeLockTimeoutMs);
+    const original = await identities(layout).read().then(observed => identityInForce(there, observed)).catch(() => null);
     if (original?.status !== 'available' || original.value.installationId !== installationId) return attachmentFailure('PROJECT_ATTACHMENT_SOURCE_REGISTERED', undefined, scopeId);
   };
   const assertWritable = () => store.hold(async () => {

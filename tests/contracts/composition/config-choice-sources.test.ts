@@ -1,7 +1,7 @@
 import { openSqliteLedger } from '#adapters/core/sqlite-ledger/index.js';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { mkdtemp, mkdir, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -31,6 +31,23 @@ describe('CS-1 production choice discovery', () => {
     expect(JSON.stringify(names)).not.toContain('never-show-this-value'); expect(JSON.stringify(await source.list('key-files', 'approvals.keyFile'))).not.toContain('secret key content');
     expect((await source.list('paths', 'layout.root')).some(choice => choice.value === root)).toBe(true);
   });
+  it.skipIf(process.platform === 'win32')('[unsupported on Windows: installation policy template needs POSIX layout and OS-user identity] the pool list is full and cut by the pools the person may inspect only: a hidden pool shows neither itself nor that there are more', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'cs1-pools-')); roots.push(root);
+    await applyPolicyTemplateInstallation(root, 'installation');
+    const options = { env: { ...process.env, DECKENT_GLOBAL_HOME: join(root, 'global') } }, layout = resolveProductLayout({ projectRoot: root });
+    await writeFile(join(root, '.deckent/config.json'), JSON.stringify({ schema_version: 4, terminal: { scopeId: 'installation' }, inspection: { maxPageSize: 1 } }));
+    const ledger = await prepareProductFile(layout, 'ledger', ['-wal', '-shm', '-journal']); openSqliteLedger(ledger, getConfigFieldDefault('storage').sqlite).close();
+    const db = new DatabaseSync(ledger); for (const id of ['a-pool', 'b-pool', 'c-pool']) db.prepare('INSERT INTO execution_pools(pool_id,policy) VALUES(?,?)').run(id, '{}'); db.close();
+    const path = join(root, '.deckent/policy.json'), policy = JSON.parse(await readFile(path, 'utf8')) as { grants: object[]; restrictions: object[] };
+    const listed = async (...hidden: string[]) => {
+      await writeFile(path, JSON.stringify({ ...policy, grants: [...policy.grants, { id: 'pools', effect: 'allow', actions: ['inspect'], scopes: ['installation'], principals: 'all', resource: { kind: 'pool', ids: ['a-pool', 'b-pool', 'c-pool'] } }],
+        restrictions: [...policy.restrictions, ...hidden.length ? [{ id: 'hidden-pools', actions: ['inspect'], scopes: ['installation'], principals: 'all', resource: { kind: 'pool', ids: hidden } }] : []] }), { mode: 0o600 }); clearConfigCache();
+      const list = await configuredConfigChoiceSources(root, options).list('pools', 'execution.pool'); return [list.map(choice => choice.value), list.partial];
+    };
+    expect(await listed()).toEqual([['a-pool'], 'size']);
+    expect(await listed('b-pool', 'c-pool')).toEqual([['a-pool'], false]);
+    expect(await listed('a-pool', 'b-pool')).toEqual([['c-pool'], false]);
+  });
   it.skipIf(process.platform === 'win32')('[unsupported on Windows: policy file guards need POSIX ownership] J2c/J2d: a folder with no installation refuses the scope list with the typed setup answer (`deckent init`, no raw file error) and writes nothing', async () => {
     const root = await mkdtemp(join(tmpdir(), 'cs1-empty-')), home = await mkdtemp(join(tmpdir(), 'cs1-empty-home-')); roots.push(root, home);
     const source = configuredConfigChoiceSources(root, { env: { ...process.env, DECKENT_GLOBAL_HOME: join(home, 'global') } });
@@ -55,9 +72,8 @@ describe('CS-1 production choice discovery', () => {
     const layout = resolveProductLayout({ projectRoot: root }), path = await prepareProductFile(layout, 'ledger', ['-wal', '-shm', '-journal']);
     openSqliteLedger(path, getConfigFieldDefault('storage').sqlite).close();
     const db = new DatabaseSync(path); db.prepare('INSERT INTO execution_pools(pool_id,policy) VALUES(?,?)').run('known-pool', '{}');
-    expect(discoverConfigPools(path, 100, 1)).toEqual({ values: ['known-pool'], partial: false });
     db.prepare('INSERT INTO execution_pools(pool_id,policy) VALUES(?,?)').run('later-pool', '{}'); db.close();
-    expect(discoverConfigPools(path, 100, 1)).toEqual({ values: ['known-pool'], partial: 'size' });
+    expect(discoverConfigPools(path, 100, 1)).toEqual(['known-pool']); expect(discoverConfigPools(path, 100, 2, 'known-pool')).toEqual(['later-pool']);
     const files = join(root, 'files'); await mkdir(files); await writeFile(join(files, 'file.key'), 'secret');
     expect(await discoverConfigFiles(files, limits)).toEqual({ values: [join(files, 'file.key')], partial: false });
     await expect(discoverConfigBranches(git, root, process.env, { ...limits, outputBytes: 1 })).rejects.toThrow();

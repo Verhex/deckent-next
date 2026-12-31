@@ -133,7 +133,7 @@ export async function restartConfiguredRuntimeService(projectRoot: string, optio
   const stopped = await stopConfiguredRuntimeService(projectRoot, options, 'managed restart onto the current build and configuration', deadline, first.descriptor.instanceId);
   if (stopped.result.waiting) onTurnWait?.(stopped.result.waiting);
   // The old service keeps the grace it started with: a shorter one configured since then must not end the wait for it.
-  return startOnceEnded(first.descriptor.instanceId, stopped.autoStarted, Math.max(config.service.shutdownGraceMs, stopped.result.waiting?.graceMs ?? 0));
+  return startOnceEnded(first.descriptor.instanceId, stopped.autoStarted, Math.max(config.service.shutdownGraceMs, stopped.result.graceMs ?? 0));
 }
 /** The interactive terminal's composer history for this project, or null when disabled in `terminal.persistHistory`.
  * Entries that carried pasted content are not stored (only the visible line would survive, as a chip label). */

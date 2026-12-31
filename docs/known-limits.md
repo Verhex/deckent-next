@@ -32,12 +32,12 @@ between versions are in the [upgrade notes](upgrade-notes.md); the longer text t
   afterwards. Do not upgrade an existing Mac installation that uses that store. Keep a safe copy of every key. In a new
   installation supply keys through environment variables.
 - **Chat edits have no undo.** The chat changes files directly, scripts and tool settings included, and a simultaneous write by
-  another program can be lost in rare cases, for example when it replaces the whole file. Use version control and review the diff.
+  another program can be lost if it lands in the last moment before deckent saves. Use version control and review the diff.
   Setting `terminal.directWork` to `false` prevents this only in a project with a configured worker registry.
 - **An uncertain ERP write blocks its record.** If the target cannot confirm it (HTTP 202 counts as unconfirmed), nobody can close
-  it by hand; the refusal names the earlier command. Enable `idempotencyLookup` on the target and resend the same command with the
-  same id once it can answer. The target must answer 404 only when it surely never received the key; a 404 for a pending write
-  makes deckent send it again. Use targets that answer 202 only in a trial environment.
+  it by hand; the refusal names the earlier command if you may inspect it. Enable `idempotencyLookup` on the target and resend the
+  same command with the same id once it can answer. The target must answer 404 only when it surely never received the key; a 404
+  for a pending write makes deckent send it again. Use targets that answer 202 only in a trial environment.
 
 ## Security and secrets
 
@@ -100,8 +100,8 @@ between versions are in the [upgrade notes](upgrade-notes.md); the longer text t
   after keys change. Stop all deckent processes before you restore its files.
 - **Keep configuration folders separate and in place.** If project and installation settings share one file, project-only writes
   are refused and only a backup set of the same layout can be restored there. Restoring such a set into separate folders can write
-  installation settings into the project file. The global folder must not be a symbolic link or move during setup, sign-in or a
-  write.
+  installation settings into the project file, and a set whose project file refers to a stored secret (`$DECK:`) can restore and
+  then be refused when deckent opens. The global folder must not be a symbolic link or move during setup, sign-in or a write.
 - **Deleting a memory does not delete every copy.** `deckent memory purge` leaves copies in worker output, the frozen context of
   Runs, existing backups and at the second model provider. Old text can also remain in the database's write log while other
   processes read it.
@@ -170,9 +170,9 @@ between versions are in the [upgrade notes](upgrade-notes.md); the longer text t
   there is no total for the job, and a change you refused can arrive with a later part built on it; review dependent patches too.
 - **A delivery conflict can run a second worker.** After `/deliver` or a `delivery` field in proposal JSON, a suitable task is
   tried once more by default and uses extra quota or money. Set `targetQueue.reattempts` to `0` to prevent it.
-- **The order of chained deliveries matters.** If you deliver the later task first and the earlier one after it, the earlier
-  change comes back without a warning. Deliver in order. A direct delivery into your working folder refuses a restored file
-  instead of undoing it.
+- **The order of chained deliveries matters.** If you deliver the later task first, delivering the earlier one brings its old
+  change back. deckent warns before that and asks you; a card already open in another terminal is not refreshed. Deliver in order.
+  A direct delivery into your working folder refuses a restored file instead of undoing it.
 
 ## ERP and operations
 
@@ -189,8 +189,8 @@ between versions are in the [upgrade notes](upgrade-notes.md); the longer text t
 - **The delivery queue has no measured capacity.** Try your own volume on a test installation first.
 - **A toolchain update can stop** with `WORKER_IMAGE_CONSENT_MISSING`. Give consent on the worker card in `/setup`.
 - **Service and computer changes.** Permissions are tied to the computer's name; after a rename restore the old name, and give
-  containers a fixed `--hostname`. After setting `service.identity` stop the service once by hand. If a restart times out, the
-  service stays stopped: run the restart again.
+  containers a fixed `--hostname`. After setting `service.identity` stop the service once by hand. If a restart times out, no new
+  service was started and the old one may still be closing: check `deckent runtime`, then run the restart again.
 - **Interrupted setup.** If the first setup stops while writing its identity, leave that folder untouched and use a new one. A
   damaged shared registration is not repaired automatically and blocks the global folder; restore it from backup. A settings lock
   left by a killed command of an older version clears after ten minutes; do not delete it.

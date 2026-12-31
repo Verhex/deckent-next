@@ -32,7 +32,7 @@ export function assertConfiguredConfigWitness(action: 'set' | 'unset', keyPath: 
  * something outside the written layer changed what the write was derived from. `locale`: the calling session's language for the approval's stored
  * summary (default: this process's environment, then the configured language). */
 export function createConfiguredConfigApplication(projectRoot: string, options: ConfigLoadOptions = {}, guard?: (snapshot: ConfigSnapshot) => void,
-  witness?: AuthorityWitness, locale?: Locale) {
+  witness?: AuthorityWitness, locale?: Locale, firstUse?: 'existing') {
   composeCore();
   // A direct application caller can reach policy before publication. Share one selection, including concurrent checks.
   let global: ReturnType<typeof globalConfigOptions<ConfigLoadOptions>> | undefined;
@@ -48,7 +48,7 @@ export function createConfiguredConfigApplication(projectRoot: string, options: 
     publish: async (input, planner) => (await documents(input.layer)).publish(input, async (snapshot, assertHeld) => { guard?.(snapshot); return planner(snapshot, assertHeld); }),
   };
   const load = async (scopeId: string, layer?: ConfigSnapshot['layer']) =>
-    loadConfiguredScopeContext(projectRoot, scopeId, { ...await selected(layer), force: true, heal: false }, 'write');
+    loadConfiguredScopeContext(projectRoot, scopeId, { ...await selected(layer), force: true, heal: false }, 'write', undefined, undefined, firstUse);
   // S4B-7: the protected memory live switches are written only when their measured rollout criteria hold (every write path builds this app).
   return new ConfigApplication(guarded, { ...createConfigFileAuthority(load), approvals: configuredConfigApprovals(load, selected, locale),
     async audit(event) { await withScopeAudit(await load(event.scopeId, event.subject.kind === 'config-change' ? event.subject.layer : undefined), audit => { audit.record(event); }); },

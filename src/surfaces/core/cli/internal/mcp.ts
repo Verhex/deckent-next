@@ -134,7 +134,9 @@ function requestsMcpTrust(request: McpCommandRequest): boolean {
 }
 
 function mcpActionExit(request: McpCommandRequest, value: unknown): ExitCode | void {
-  const result = value as { approved?: boolean; trust?: string; grant?: { status: string } } | null | undefined;
+  const result = value as { approved?: boolean; trust?: string; grant?: { status: string }; imported?: { name: string }[]; skipped?: { name: string | null }[] } | null | undefined;
+  // A server named on the command line that was skipped is a failed request, although the others were imported.
+  if (request.verb === 'import') return request.names?.some(name => result?.skipped?.some(row => row.name === name) && !result.imported?.some(row => row.name === name)) ? EXIT_CODES.error : undefined;
   const grantRefused = result?.grant?.status === 'refused';
   if (request.verb === 'approve' && result?.approved === false) return EXIT_CODES.error;
   if (request.verb === 'add' && requestsMcpTrust(request)
@@ -249,7 +251,7 @@ function mcpResultText(value: unknown, verb: McpCommandRequest['verb'], locale: 
   else if (result.imported) {
     lines.push(result.imported.length ? t('climodels.mcp.result.imported', { names: result.imported.map(item => `${mcpSafe(item.name)} (${mcpScopeWord(item.scope, locale)})`).join(', ') }, locale)
       : t('climodels.mcp.result.importedNone', {}, locale));
-    for (const skipped of result.skipped ?? []) lines.push(`  ${t('climodels.mcp.result.skipped', { name: mcpSafe(skipped.name ?? '-'), reason: mcpSafe(skipped.reason) }, locale)}`);
+    for (const skipped of result.skipped ?? []) lines.push(`  ${t('climodels.mcp.result.skipped', { name: mcpSafe(skipped.name ?? '-'), reason: skipped.reason === 'not-declared' ? t('climodels.mcp.result.notDeclared', {}, locale) : mcpSafe(skipped.reason) }, locale)}`);
   } else return formatValue(value);
   const withdrawal = result.approved === false || result.trust === 'declined' || result.trust === 'unanswered';
   const grant = mcpGrantLine(result.grant, locale, withdrawal ? 'withdrawal' : 'write');

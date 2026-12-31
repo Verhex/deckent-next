@@ -1,8 +1,8 @@
 import { tmpdir } from 'node:os';
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
-import { PACKAGE_VERSION, type DeckentError } from '#platform/index.js';
+import type { DeckentError } from '#platform/index.js';
 import { proposalFixture } from '../support/run-proposal.js';
 
 const mocked = vi.hoisted(() => ({ busy: 0, calls: 0, retryAfterMs: 5, versions: [] as number[], skew: 0, sent: [] as string[], /** undefined: the real one of a run from source; null: a program that names no build. */ build: undefined as string | null | undefined }));
@@ -52,15 +52,17 @@ it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket] a
   const f = await fixture(2), service = await startConfiguredRuntimeService(f.project, observer, { env: f.env });
   try {
     mocked.busy = 2; mocked.calls = 0;
-    await expect(createConfiguredRuntimeClient(f.project, { env: f.env }).describeService()).resolves.toMatchObject({ schemaVersion: 1, release: PACKAGE_VERSION });
+    await expect(createConfiguredRuntimeClient(f.project, { env: f.env }).describeService()).resolves.toMatchObject({ schemaVersion: 1 });
     expect(mocked.calls).toBe(3);
+    // Every reader is strict, the installed Desktop's included: a member it does not list makes it refuse the whole answer.
+    const members = /DESCRIPTOR_MEMBERS: \[&str; \d+\] = \[([^\]]+)\]/u.exec(await readFile('apps/desktop/src-tauri/src/service.rs', 'utf8'))![1]!.match(/\w+/gu)!;
+    expect(members).toEqual(expect.arrayContaining(Object.keys(await createConfiguredRuntimeClient(f.project, { env: f.env }).describeService())));
     const client = createConfiguredRuntimeClient(f.project, { env: f.env });
     for (const [skew, descriptor, versions] of [
       [35, { schemaVersion: 1, limits: expect.any(Object), startedAt: expect.any(Number) }, [36, 35, 36, 36]]] as const) {
       mocked.skew = skew; mocked.versions = [];
       const described = await client.describeService();
       expect({ schemaVersion: described.schemaVersion, limits: described.limits ?? null, startedAt: described.startedAt ?? null }).toEqual(descriptor);
-      expect(described).not.toHaveProperty('release'); // strict in the published v35: a client of that release would refuse the whole answer
       const older = { code: 'RUNTIME_SERVICE_VERSION_UNSUPPORTED', params: { service: skew, client: 36 } };
       const refused = await client.inspectRun({ schemaVersion: 1, scopeId: 's', runId: 'r' }).catch((error: unknown) => error as DeckentError);
       expect(refused).toMatchObject(older);

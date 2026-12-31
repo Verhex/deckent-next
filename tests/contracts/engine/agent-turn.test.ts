@@ -126,12 +126,12 @@ it('L338: a call that finished before the cancel is told as done; one the cancel
     p.value.execute = async () => { executions++; controller.abort(); return outcome; }; p.value.settled = async record => { settled.push(record.status); };
     const result = await runAgentTurn({ messages: user, tools: [write], signal: controller.signal, emit: event => events.push(event) }, p.value);
     expect(result.finish).toBe('cancelled'); expect(executions).toBe(1);
-    return { settled, shown: events.flatMap(event => event.kind === 'tool.finished' ? [event.status] : []), texts: events.flatMap(event => event.kind === 'message' && event.message.role === 'tool' ? [event.message.content] : []) };
+    return { settled, effects: events.flatMap(event => event.kind === 'tool.finished' ? [event.effect] : []), shown: events.flatMap(event => event.kind === 'tool.finished' ? [event.status] : []), texts: events.flatMap(event => event.kind === 'message' && event.message.role === 'tool' ? [event.message.content] : []) };
   };
   const done = await cancelledDuring({ status: 'ok', text: 'wrote a' });
-  expect(done).toMatchObject({ settled: ['ok', 'cancelled'], shown: ['ok', 'cancelled'], texts: ['wrote a', '[deckent] write_file: error=cancelled'] });
+  expect(done).toMatchObject({ settled: ['ok', 'cancelled'], shown: ['ok', 'cancelled'], effects: [undefined, undefined], texts: ['wrote a', '[deckent] write_file: error=cancelled'] });
   const stopped = await cancelledDuring({ status: 'error', text: 'wrote 1 of 2' });
-  expect(stopped).toMatchObject({ settled: ['cancelled', 'cancelled'], shown: ['cancelled', 'cancelled'] });
+  expect(stopped).toMatchObject({ settled: ['cancelled', 'cancelled'], shown: ['cancelled', 'cancelled'], effects: ['unknown', undefined] });
   expect(stopped.texts[0]).toMatch(/^wrote 1 of 2\n\[deckent\] write_file: .*may already have changed/u);
   expect((await cancelledDuring(agentToolResult({ status: 'error', text: 'refused before the write' }, 'ordinary', true))).texts[0]).toBe('refused before the write');
 });

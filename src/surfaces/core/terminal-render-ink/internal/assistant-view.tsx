@@ -42,6 +42,8 @@ export type AssistantRenderLabels = Readonly<{
   toolSandboxNone?: string;
   toolSandboxDegraded?: string;
   toolCleanup?: Readonly<Record<Exclude<NonNullable<ToolUnit['cleanup']>, 'clean'>, string>>;
+  /** Suffix of a call the cancel stopped whose target may have changed (`terminal.render.toolEffectUnknown`). */
+  toolEffectUnknown?: string;
   /** FA-TRACKED-WARN: suffix of a full-access shell call that deleted or overwrote git-tracked files, `{deleted}`/`{overwritten}` placeholders,
    * shown in the warning tone (`terminal.render.toolTracked`; a label set without it falls back to the neutral en text). */
   toolTracked?: string;
@@ -191,7 +193,7 @@ function UnitBody({ unit, labels, groupView, width }: { readonly unit: Assistant
     const cleanupWord = unit.cleanup && unit.cleanup !== 'clean' ? (labels.toolCleanup ?? NEUTRAL_TOOL_CLEANUP)[unit.cleanup] : null;
     // TL-B D2: the result summary ("12 matches", "243/269 lines") sits right after the elapsed time, before any status word.
     const tail = [fillTemplate(labels.elapsed, { seconds: seconds(unit.ms) }), ...(unit.summary ? [toolSummaryText(unit.summary, labels)] : []),
-      ...(unit.status === 'ok' ? [] : [unit.declined ? labels.toolDeclined ?? labels.toolStatus.denied : labels.toolStatus[unit.status]]), ...(cleanupWord ? [cleanupWord] : [])].join(` ${glyphs.separator} `);
+      ...(unit.status === 'ok' ? [] : [unit.declined ? labels.toolDeclined ?? labels.toolStatus.denied : labels.toolStatus[unit.status]]), ...(cleanupWord ? [cleanupWord] : []), ...(unit.effect ? [labels.toolEffectUnknown ?? 'effect: unknown'] : [])].join(` ${glyphs.separator} `);
     // Astra 2139 R3: the tail (elapsed, status, cleanup) keeps its place; a long command is shortened instead. When not even the tool
     // name fits beside the tail, the tail takes its own wrapped line under the (truncated) command.
     const tone = failed ? palette.error : palette.muted;

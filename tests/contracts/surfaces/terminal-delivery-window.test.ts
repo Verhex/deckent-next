@@ -111,7 +111,7 @@ describe('verification candidates (cli-terminal port, read-only)', () => {
       return { schemaVersion: 1, layout: {}, page: { entries: (pages[index] ?? []).map(runId => ({ identity: { ...identity, runId } })), nextAfter: index + 1 < pages.length ? String(index + 1) : null } };
     }, previewWorkspacePatch: async () => ({}), checkWorkspaceIntegration: async () => ({}), prepareWorkspaceIntegration: async () => ({}), renderUnifiedDiff: () => '',
       interactiveDelivery: () => ({ verificationRunIds: async (_root: string, _identity: unknown, _delivery: string, limit: number) => [...new Set(started)].slice(0, limit) }), ...(reader ? { inspectRun: async (_root: string, query: { runId: string }) => {
-        inspected.push(query.runId); return { schemaVersion: 1, layout: {}, run: views[query.runId] ? { runId: query.runId, tasks: views[query.runId] } : null };
+        inspected.push(query.runId); if (query.runId.startsWith('no-')) throw ErrorRegistry.createError(query.runId.slice(3) as never); return { schemaVersion: 1, layout: {}, run: views[query.runId] ? { runId: query.runId, tasks: views[query.runId] } : null };
       } } : {}) };
     return { port: terminalDeliveryPort(root, { askDelivery: unpermittedAsk, ...handlers } as never, { env: homeEnv(join(root, 'home')) })!, inventoryCalls, inspected };
   }
@@ -125,7 +125,8 @@ describe('verification candidates (cli-terminal port, read-only)', () => {
   });
   it('L225/L229: any number of Runs on other commits neither hides the Run on the delivered commit nor is offered beside it', async () => {
     const ids = [...Array.from({ length: 250 }, (_, index) => `other-${index}`), 'mine'], { port: subject, inspected } = port(project(bar), [ids], Object.fromEntries(ids.map(id => [id, [task('verify', 'accepted')]])), true, ['mine']);
-    expect(await subject.verificationRuns(preview, 'D2')).toEqual({ kind: 'verify', runs: [{ runId: 'mine', taskId: 'check' }] }); expect(inspected).toEqual(['mine']);
+    expect(await subject.verificationRuns(preview, 'D2')).toEqual({ kind: 'verify', runs: [{ runId: 'mine', taskId: 'check' }] }); expect(inspected).toEqual(['mine']); const list = (first: string) => port(project(bar), [[first, 'mine']], { mine: [task('verify', 'accepted')] }).port.verificationRuns(preview, 'D2'); // a Run this person may not read is left out; another failure is never hidden
+    expect((await list('no-POLICY_DENIED')).runs.map(run => run.runId)).toEqual(['mine']); await expect(list('no-LEDGER_UNAVAILABLE')).rejects.toMatchObject({ code: 'LEDGER_UNAVAILABLE' });
   });
   it('stops at the scan bound also among the Runs of the delivered commit', async () => {
     const ids = Array.from({ length: 450 }, (_, index) => `v-${index}`), pages = [ids.slice(0, 150), ids.slice(150, 300), ids.slice(300)];
@@ -291,8 +292,7 @@ describe('delivery window on the real Workline', () => {
     // Keys on screen only while they count (TERMINAL-SABIT-DUZEN): behind the composer the window says how to reach it instead.
     expect(frame(h)).not.toContain(WORDS.hints); expect(h.calls).toEqual(['preview:r']);
     expect(frame(h)).toContain('DECIDE-HINT'); // the waiting decision window says how to reach it
-    // A composer keystroke is typing, never a confirmation.
-    await press(h, 'y'); await press(h, 'es-draft'); expect(frame(h)).toContain('yes-draft'); expect(h.calls).toEqual(['preview:r']); await press(h, CTRL_U);
+    await press(h, 'y'); await press(h, 'es-draft'); expect(frame(h)).toContain('yes-draft'); expect(h.calls).toEqual(['preview:r']); await press(h, CTRL_U); // A composer keystroke is typing, never a confirmation.
     await press(h, CTRL_O); expect(frame(h)).toContain('WINDOW-FOCUS'); expect(frame(h)).not.toContain('DECIDE-HINT'); expect(frame(h)).toContain(WORDS.hints);
     await press(h, 'y', 120);
     await until(() => frame(h).includes(`Delivered: commit ${COMMIT}`), 'delivered result line');
