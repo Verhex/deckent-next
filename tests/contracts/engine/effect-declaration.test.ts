@@ -102,6 +102,23 @@ it('a declaration is neither acceptance evidence nor a reason to repeat a lost A
   expect(gate).toMatchObject({ result: 'open', intents: [{ state: 'declared' }], facts: [] }); expect(recoveryGateRefusal(gate)).toBe('RECOVERY_EFFECTS_OPEN');
 });
 
+it('sends nothing again when the session or the permission ends while the resend is being counted', async () => {
+  for (const [name, store] of await backends()) for (const ends of ['session', 'permission'] as const) {
+    let active = true, allowed = true, counting = false, writes = 0; const id = `lost-${ends}`;
+    const target = { kind: 'erp', identity: () => 'erp', observe: async () => ({ version: null }), apply: async () => { writes++; throw new EffectTargetError('EFFECT_TARGET_UNKNOWN'); },
+      lookup: async () => counting ? { status: 'absent' as const } : null };
+    const slow = Object.assign(Object.create(store) as EffectStore, { saveEffect: async (previous: EffectRecord, next: EffectRecord) => {
+      const saved = await store.saveEffect(previous, next); if (next.resends) { if (ends === 'session') active = false; else allowed = false; } return saved; } });
+    const app = new EffectApplication({ resolve: async () => descriptor }, { resolve: () => target }, slow, { admit: async () => {} }, { ...sessions, isSessionActive: async () => active } as never,
+      new OperationPolicyAuthorization({ load: async () => ({ schemaVersion: 1, revision: 'p', restrictions: [], grants: allowed ? [{ id: 'all', effect: 'allow', principals: 'all', scopes: ['s'], actions: 'all', resource: { kind: 'operation', ids: 'all' } }] : [] }) }),
+      { sample: () => ({ wallMs: 100, monotonicMs: 100 }) }, { producer: { kind: 'principal' } });
+    const own = command(id, { target: { kind: 'erp', id } });
+    await expect(app.execute(own), name).rejects.toMatchObject({ code: 'EFFECT_OUTCOME_UNKNOWN' }); expect(writes).toBe(1); counting = true;
+    await expect(app.execute(own), name).rejects.toMatchObject({ code: ends === 'session' ? 'SESSION_INACTIVE' : 'POLICY_DENIED' });
+    expect(writes, `${name} ${ends}`).toBe(1); expect(await store.loadEffect('s', id)).toMatchObject({ state: 'unknown', resends: 1 });
+  }
+});
+
 it('never sends a write after a person closed it: a resend and a close on one target exclude each other, and the unknown time is kept once', async () => {
   for (const [name, store] of await backends()) {
     let wall = 100, lost = true, applied = false, held: Promise<void> | null = null, asked = () => {}; const events: string[] = [];

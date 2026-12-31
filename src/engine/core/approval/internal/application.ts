@@ -73,7 +73,7 @@ export class ApprovalApplication {
   constructor(private readonly store: ApprovalStore, private readonly verifier: PrincipalVerifier,
     private readonly sessions: SessionVerifier & SessionAuthority, private readonly policy: PolicySource,
     private readonly integrity: IntegrityAuthority, private readonly clock: TrustedClock,
-    private readonly channel: string, private readonly pageLimit: number, private readonly beforeCommit: (record: ApprovalRecord) => void = () => undefined,
+    private readonly channel: string, private readonly pageLimit: number, private readonly beforeCommit: (record: ApprovalRecord, policy: Policy) => void = () => undefined,
     private readonly restriction?: ApprovalDecisionRestriction, private readonly assurance: ApprovalAssuranceOptions = {}) {
     identitySchema.parse(channel); counterSchema.positive().parse(pageLimit);
   }
@@ -160,7 +160,7 @@ export class ApprovalApplication {
       renewal: { previousApprovalId: previous.request.approvalId, commandId: command.commandId, commandDigest: fingerprint, actor, reason: command.reason } },
       revision: 0, status: 'pending', decision: null }, this.integrity), refused = approvalRenewalRefusal(previous, next);
     if (refused) throw new ApprovalError(refused);
-    this.beforeCommit(next);
+    this.beforeCommit(next, policy);
     return this.store.renew(previous, next, { operation: 'renew', scopeId: command.scopeId, commandId: command.commandId, fingerprint, record: next });
   }
   async decide(input: unknown, credential?: unknown) { return (await this.decideWithSettlement(input, credential)).record; }
@@ -246,7 +246,7 @@ export class ApprovalApplication {
     // D0 v4 carries the producer class; dual readers retain old seals. An authored note keeps its existing mark.
     const decision = { schemaVersion: 4 as const, ...decided, ...(command.approverNote ? { approverNote: true as const } : {}) };
     const next = sealApproval({ request: record.request, revision: 1, status: 'decided', decision }, this.integrity);
-    this.beforeCommit(next);
+    this.beforeCommit(next, policy);
     if ('standing' in command) {
       if (approvalSubject(record.request).kind !== 'agent-tool-call' || !sessionGuard) throw new ApprovalError('APPROVAL_INVALID');
       sessionGuard(record, verified.principal);

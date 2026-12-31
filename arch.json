@@ -270,6 +270,7 @@
     "src/adapters/core/file-lock": {
       "dependencies": [
         "src/adapters/core/local-runtime-socket",
+        "src/adapters/core/sqlite-ledger",
         "src/platform/core/errors"
       ],
       "plan": "EXECUTION"

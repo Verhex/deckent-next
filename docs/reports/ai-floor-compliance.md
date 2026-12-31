@@ -2534,7 +2534,7 @@ Regenerate: `npm run report:ai-floor`. Check without writing: `npm run report:ai
 - `src/domain/core/policy/internal/mcp-capabilities.ts`: `786b00828728799abfa6543043ab9dcdded8866f5c1b17a097a9ee63d5b3b20c`
 - `src/domain/core/policy/internal/mcp-grant.ts`: `a05b34671f9dd88b6c0b6ebbb9d7b05d81b9fc0a6c49675ff25946fdc29f6d23`
 - `src/domain/core/policy/internal/mode.ts`: `c3e88a117c928df28ba8305b7f766f59c91f158cd01d2e051ad491967048d9dc`
-- `src/domain/core/policy/internal/owner-baseline.ts`: `673efbc315ddaf70b90b1245dadb1a6922b1f209c3d1172da8a4a24e2b582f80`
+- `src/domain/core/policy/internal/owner-baseline.ts`: `075b68912b956afbeeb34aee194aeb3d56275e79f1909f786df0b87e35c2437f`
 - `src/domain/core/policy/internal/people.ts`: `f83fd64af0eda7701190c581c2934be7645e6367a4b9b181135d116275ffe158`
 - `src/domain/core/policy/internal/permission-mode-grant.ts`: `f1d1d090fdebcd82c58a3d08c75f93d81f18375a08b796e6b9987b5f4bb28ae8`
 - `src/domain/core/policy/internal/rebind.ts`: `200cef0ce5f081959963c04fc04fc09aebb3dadf8e14308908ac2cc72335020c`

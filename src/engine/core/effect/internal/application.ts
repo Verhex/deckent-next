@@ -380,7 +380,8 @@ export class EffectApplication {
       throw error;
     }
     // Stored before the send: whatever a person was shown or answered about the earlier uncertainty no longer closes this record.
-    if (record.state === 'unknown') record = await this.save(record, resendEffect(record));
+    // Storing it can wait for the ledger, so the permission and the session are read again: they are the last thing before the write.
+    if (record.state === 'unknown') { record = await this.save(record, resendEffect(record)); await settle(record); }
     try {
       const applied = await target.apply({ target: command.target, operation: command.operation, idempotencyKey: record.intent.wireKey!,
         expectedVersion: command.expectedVersion, input: command.input ?? null });

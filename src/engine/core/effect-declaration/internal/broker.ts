@@ -5,7 +5,7 @@ import { sha256, t, type IntegrityAuthority, type Locale, type TrustedClock } fr
 import { AuditApplication, AuthorityDecisionRecords } from '#engine/core/audit/index.js';
 import type { PolicySource } from '#engine/core/policy/index.js';
 import type { EffectDeclarationAsk, EffectDeclarationGate } from '#engine/core/effect/index.js';
-import { approvalActorRef, decidedRefusal, effectDeclarationActionDigest, expireDue, operationApprovalFacts, requiredApprovalAssurance, sealApproval, verifyApproval, type approvalAssuranceRegistry, type ApprovalStore } from '#engine/core/approval/index.js';
+import { approvalActorRef, decidedRefusal, effectDeclarationActionDigest, expireApproval, expireDue, operationApprovalFacts, requiredApprovalAssurance, sealApproval, verifyApproval, type approvalAssuranceRegistry, type ApprovalStore } from '#engine/core/approval/index.js';
 
 const hash = (tag: string, value: unknown) => sha256(encodeCommandProjection(tag, value));
 
@@ -50,7 +50,7 @@ export class EffectDeclarationBroker implements EffectDeclarationGate {
     for (let next = following(null); next; next = following(next.card.request.approvalId)) newest = next;
     if (newest) {
       const card = expireDue(this.store, this.integrity, verifyApproval(newest.card, this.integrity), now), { approvalId, actionDigest } = card.request, answered = approvalId === this.options.answered, same = newest.answer === ask.answer;
-      if (card.status === 'pending') { if (same || answered) return { pending: this.pending(card) }; }
+      if (card.status === 'pending') { if (same || answered) return { pending: this.pending(card) }; expireApproval(this.store, this.integrity, card); } // replaced below: nobody is asked to answer it any more
       else {
         const refusal = decidedRefusal(card, { now, window: this.options.admitWithinMs });
         if (refusal && (answered || refusal !== 'APPROVAL_DENIED' && refusal !== 'APPROVAL_EXPIRED')) throw new ApprovalError(refusal);

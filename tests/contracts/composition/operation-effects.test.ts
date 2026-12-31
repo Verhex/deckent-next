@@ -7,6 +7,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { declareConfiguredOperation, inspectMaskedPeerOperation, submitPeerOperation } from '#composition/core/operations/index.js';
 import { mkdtemp, mkdir, rm, writeFile, lstat, readdir, readFile, rename, unlink } from 'node:fs/promises';
+import { writeFileSync } from 'node:fs';
 import { tmpdir, hostname, userInfo } from 'node:os';
 import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -911,6 +912,8 @@ it.skipIf(process.platform !== 'linux')('[requires Linux live OS session /proc i
   f.server.faults.lookupDown = 1; const unread = await card('again'); expect(unread.approvalId).not.toBe(after.approvalId);
   // Only the newest card counts: the target answering again must not bring the earlier yes back, least of all past a person's no.
   const newest = await card('again'); expect([after.approvalId, unread.approvalId]).not.toContain(newest.approvalId);
+  // The card it replaces is over: it is not offered any more, and answering it is refused instead of being quietly ignored.
+  await expect(allow(unread.approvalId)).rejects.toMatchObject({ code: 'APPROVAL_EXPIRED' });
   await terminalApproval(f.project, 'decide', { schemaVersion: 1, scopeId: 's', approvalId: newest.approvalId, commandId: 'no', expectedRevision: 0, decision: 'deny', reason: 'Not yet' }, f.options);
   f.server.faults.lookupDown = 1; await expect(declareConfiguredOperation(f.project, statement('again'), f.options, newest.approvalId)).rejects.toMatchObject({ code: 'APPROVAL_DENIED' });
   f.server.faults.lookupDown = 1; const silent = await card('again', 'tr');
@@ -935,8 +938,14 @@ it.skipIf(process.platform !== 'linux')('[requires Linux live OS session /proc i
     await writeFile(policyPath, JSON.stringify({ ...v2, separationOfDuties: [], ...rule }), { mode: 0o600 });
     const next = await card('eyes'); expect(next.approvalId, rule.revision).not.toBe(latest); expect(f.state('eyes')).toMatchObject({ state: 'unknown' }); latest = next.approvalId;
   }
-  // Under the original rules the newest yes does close.
-  await writeFile(policyPath, written, { mode: 0o600 }); await allow(latest); expect((await declare('eyes'))!.status).toBe('declared');
+  // Under the original rules the newest yes does close. The decision's record names the policy its last check read, not an earlier one.
+  await writeFile(policyPath, written, { mode: 0o600 });
+  const hook = adapterNs.SqliteApprovalStore.prototype.onDecision, hooked = vi.spyOn(adapterNs.SqliteApprovalStore.prototype, 'onDecision').mockImplementation(function (this: adapterNs.SqliteApprovalStore, action) {
+    writeFileSync(policyPath, JSON.stringify({ ...JSON.parse(written), revision: 'changed-meanwhile' }), { mode: 0o600 }); hook.call(this, action); });
+  await allow(latest); hooked.mockRestore();
+  const audited = new DatabaseSync(f.ledger, { readOnly: true });
+  try { expect(audited.prepare("SELECT json_extract(record,'$.event.subject.verdict.revision') r FROM audit_events WHERE json_extract(record,'$.event.subject.action')='operation-declare-allowed' ORDER BY rowid DESC LIMIT 1").get()?.r).toBe('changed-meanwhile'); } finally { audited.close(); }
+  expect((await declare('eyes'))!.status).toBe('declared');
 }, 60_000);
 it.skipIf(process.platform !== 'linux')('[requires Linux live OS session /proc identity] a host without the native file lock still writes, and a target that cannot be asked is not said to have been asked', async () => {
   const f = await fixture(); vi.spyOn(adapterNs, 'withExclusiveFileLock').mockRejectedValue(Object.assign(new Error('missing'), { code: 'LOCAL_RUNTIME_NATIVE_UNAVAILABLE' }));

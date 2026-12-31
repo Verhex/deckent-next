@@ -1,7 +1,7 @@
 import { isCodedError } from '#platform/index.js';
-import { DatabaseSync } from 'node:sqlite';
 import { closeSync, lstatSync, openSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
+import { openLedgerDatabase } from '#adapters/core/sqlite-ledger/index.js';
 import { LocalRuntimeSocketError, acquireSharedFileLock, acquireLedgerLock, type LedgerLock } from '#adapters/core/local-runtime-socket/index.js';
 
 export type ExclusiveFileLock = LedgerLock;
@@ -19,7 +19,7 @@ function acquireDatabaseLock(path: string) {
   try { closeSync(openSync(path, 'wx', 0o600)); } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
   const file = lstatSync(path); // the same refusal as the native lock: a link, another owner, a wider mode or a second name could be swapped under a holder
   if (!file.isFile() || file.nlink !== 1 || process.getuid && (file.uid !== process.getuid() || (file.mode & 0o777) !== 0o600)) throw new LocalRuntimeSocketError('LOCAL_RUNTIME_ENDPOINT_UNSAFE', undefined, undefined, 'ledger-lock');
-  const db = new DatabaseSync(path);
+  const db = openLedgerDatabase(path);
   try { db.exec('PRAGMA busy_timeout=0; PRAGMA journal_mode=MEMORY; BEGIN EXCLUSIVE'); }
   catch (error) { db.close(); throw (error as { errcode?: unknown }).errcode === 5 ? new LocalRuntimeSocketError('LOCAL_RUNTIME_ALREADY_RUNNING', { cause: error }) : error; }
   return { release: () => { if (db.isOpen) db.close(); } };

@@ -43,6 +43,14 @@ it('plans only missing person cells, excludes AI floors, preserves custom rules,
   const completed = planOwnerBaseline(wide, files.bindings, { ...input, explicit: true, families: ['operation-declare'] });
   expect(completed).toMatchObject({ status: 'plan', cells: [{ before: 'deny', after: 'allow' }] }); expect(verdict(completed.policy, 'declare')).toBe('allow');
   expect(planOwnerBaseline(completed.policy, files.bindings, { ...input, explicit: true, families: ['operation-declare'] })).toMatchObject({ status: 'current', added: [] });
+  // A company that asks before every operation keeps asking: the person gains the right to declare under that rule; a refusal still refuses.
+  const rule = (id: string, effect: string, actions: unknown) => ({ id, effect, principals: 'all', scopes: 'all', actions, resource: { kind: 'operation', ids: 'all' } });
+  const under = (extra: unknown, families: string[]) => planOwnerBaseline({ ...wide, grants: [...wide.grants, extra] }, files.bindings, { ...input, explicit: true, families });
+  const asked = under(rule('ask', 'require-approval', 'all'), ['operation-declare']);
+  expect(asked).toMatchObject({ status: 'plan', cells: [{ before: 'deny', after: 'require-approval' }] }); expect(verdict(asked.policy, 'declare')).toBe('require-approval');
+  for (const no of [rule('no', 'deny', 'all'), rule('no', 'deny', ['declare'])]) expect(under(no, ['operation-declare'])).toMatchObject({ status: 'refused', reason: 'policy-refused' });
+  const stop = { ...files.policy, grants: [...files.policy.grants, rule('ask', 'require-approval', ['execute', 'inspect'])] };
+  expect(planOwnerBaseline(stop, files.bindings, { ...input, explicit: true })).toMatchObject({ status: 'refused', reason: 'policy-refused' });
   expect(planned.added.some(rule => ['agent-tool', 'agent-tool-call', 'mcp-server'].includes(rule.resource.kind))).toBe(false);
   expect(planOwnerBaseline(planned.policy, files.bindings, input)).toMatchObject({ status: 'current', added: [] });
   const custom = { id: 'custom', effect: 'allow', principals: [person], scopes: ['s'], actions: ['inspect'], resource: { kind: 'run', ids: 'all' } };

@@ -106,6 +106,8 @@ export function planOwnerBaseline(policyDocument: unknown, bindings: unknown, in
     return { id: rule.id, kind: rule.resource.kind, actions: rule.actions === 'all' ? [] : rule.actions, ids: rule.resource.ids, scopes: rule.scopes,
       before: effect(decisions(current)), after: effect(decisions(after)) };
   });
-  if (conflicts.length || cells.some(cell => added.some(rule => rule.id === cell.id) && cell.after !== 'allow')) return result('refused', { basis, reason: conflicts.length ? 'rule-conflict' : 'policy-refused', conflicts, cells });
+  // A declaration always asks a person, so an ask rule in force keeps its meaning over the new grant; every other family must end in a plain allow.
+  const granted = (cell: OwnerBaselineState) => cell.after === 'allow' || cell.after === 'require-approval' && cell.actions.every(action => namedActionOnly(cell.kind, action));
+  if (conflicts.length || cells.some(cell => added.some(rule => rule.id === cell.id) && !granted(cell))) return result('refused', { basis, reason: conflicts.length ? 'rule-conflict' : 'policy-refused', conflicts, cells });
   return result(added.length || removed.length ? 'plan' : 'current', { basis, cells, added, removed, conflicts, remaining: Math.max(0, missing.length - added.length) + Math.max(0, owned.length - removed.length), policy: next });
 }
