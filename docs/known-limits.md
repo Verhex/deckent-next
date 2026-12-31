@@ -191,8 +191,8 @@ between versions are in the [upgrade notes](upgrade-notes.md); the longer text t
   also deliver its small parts. A delivery order typed in the terminal can last after the terminal closes, until it expires or is
   withdrawn, and with a configured system check it accepts work whose own check was unconfirmed without showing the patch. Before
   a delivery starts you can withdraw it by holding, setting aside, closing or refusing the job. A `delivery` field in proposal
-  JSON queues the accepted parts, queues them again and can start one more worker after a conflict: only a person can send it and
-  each delivery still asks.
+  JSON queues the accepted parts, can queue a delivery that stopped before any effect again within a limit, and can start one more
+  worker after a conflict: only a person can send it and each delivery still asks.
 - **The sensitive-file check reads names, not content.** Add your own places to `alwaysAskPaths`. Size limits apply to each part,
   there is no total for the job, and a change you refused can arrive with a later part built on it; review dependent patches too.
 - **A delivery conflict can run a second worker.** After `/deliver` or a `delivery` field in proposal JSON, a suitable task is

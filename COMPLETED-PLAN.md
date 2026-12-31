@@ -11,7 +11,7 @@ Kod inmesidir, kabul değildir. Gerçek işçiyle cümleyle teslim henüz kanıt
 - **Sohbet:** model iş, onay ve kurulum durumunu kendisi okur; küçük işi kendisi yapar, büyüğü işçiye verir (379: #375, #376, #386, #389, #396).
 - **Model:** yeni iş ailenin kullanılabilir en yeni modelini alır (#400, #405); servisin yeni üyeyi açması kapalı gelir (#403).
 - **Terminal ve servis:** pencereler hemen açılır, boşta servis daha az yoklar (#374, #378, #379); bekletilen iş biten işçisinin yerini bırakır (#391).
-- **Masaüstü:** işe bağlanma, yönlendirme, model değiştirme ve işi yerinde izleme (#315).
+- **Masaüstü:** dosya ekleme, yönlendirme, model değiştirme ve işi yerinde izleme (#315); yürüyüşü yapılmadı.
 - **Derleme:** kaldırılan Alpine musl paketinin yerine yeni sabitler (#421).
 
 ## beta.2.3 — 2026-12-25 (PR #311 ve #312, merge `583b46374`; defter v75 → v81, runtime protokol v32 → v35)

@@ -195,8 +195,8 @@ son hâliyle okunabilir ([Türkçe](https://github.com/Verhex/deckent-next/blob/
   küçük parçaları da teslim etmesini sağlar. Terminale yazılan teslim emri terminal kapandıktan sonra da, süresi dolana ya da geri
   çekilene dek geçerli kalabilir; sistem denetimi ayarlıysa kendi denetimi doğrulanmamış işi yamayı göstermeden kabul eder. Teslim
   başlamadan önce işi bekleterek, kenara ayırarak, kapatarak ya da reddederek emri geri çekebilirsiniz. Öneri JSON'undaki
-  `delivery` alanı kabul edilen parçaları kuyruğa alır, yeniden kuyruğa koyar ve çakışmada bir işçi daha başlatabilir: onu yalnız
-  kişi gönderebilir ve her teslim yine sorar.
+  `delivery` alanı kabul edilen parçaları kuyruğa alır, etkisi başlamadan duran teslimi bir sınır içinde yeniden kuyruğa koyabilir
+  ve çakışmada bir işçi daha başlatabilir: onu yalnız kişi gönderebilir ve her teslim yine sorar.
 - **Hassas dosya denetimi içeriğe değil ada bakar.** Kendi yerlerinizi `alwaysAskPaths` içine ekleyin. Boyut sınırları parça
   başınadır, işin toplamı için sınır yoktur; reddettiğiniz değişiklik, üstüne kurulan sonraki parçayla gelebilir. Bağımlı yamaları
   da inceleyin.

@@ -23,10 +23,10 @@ Sıra yukarıdan aşağıdır; 4, 5 ve 6 ayrı kollarda yürüyebilir.
 |---|---|---|---|
 | 1 | Güven düzeltmeleri (aşağıda) | Ajan zinciri bunların üstüne kurulur; hata zincirde çoğalır | Her kusur önce denemeyle gösterilir, düzeltmeden sonra aynı deneme geçer |
 | 2 | Gerçek işçiyle cümleyle teslim | Bugünkü kanıtta sohbet gerçek, işçi betikli | N1'de yeni bir iş gerçek modelle biter ve tek cümleyle teslim edilir |
-| 3 | Sabit ajan zinciri: SA1 → SA3 → SA4 → SA5; SA3 → SA7; sonra SA8 | Yazar, inceleyici ve yürüyüşçü ürünün ajanları olur (382–384) | Kişi düz cümleyle iş verir; başka ajan inceler; karne sonucu gösterir |
+| 3 | Sabit ajan zinciri: SA1 → SA3 → SA4 → SA5; SA3 → SA7; sonra SA8 | Yazar, inceleyici ve yürüyüşçü ürünün ajanları olur (382–384) | Kişi düz cümleyle iş verir, zincir aşağıdaki kurala göre işler, karne sonucu gösterir |
 | 4 | Ajan görünümü ve ölçek: SA2 → SA9 | Kim hangi işi neden aldı, tek ekranda | "Koştu", "doğrulandı" ve "teslim edildi" ayrı sayılır; 1000 ajanda liste hızlı |
 | 5 | Güç yönetimi: P2 ölçek yürüyüşü (240) → SA6 → SA10 | İş belleğe, kotaya ve paraya göre başlasın | 6, 8, 10 ve 15 işçiyle ve iki kişiyle yürünür (240, 243) |
-| 6 | Masaüstü: S1a kabulü → D1b → S2 → S3 (384, Ö4) | Windows uygulaması ERP yolculuğunu beklemez | Aynı hesaptaki başka program kişi yerine onay veremez; kanıtlanmadan onay masaüstüne açılmaz |
+| 6 | Masaüstü: S1a kabulü → D1b → S2 → S3 (384, Ö4) | Windows uygulaması ERP yolculuğunu beklemez | Aşağıdaki masaüstü koşulları |
 
 ### 1. Güven düzeltmeleri
 
@@ -42,7 +42,9 @@ Sıra yukarıdan aşağıdır; 4, 5 ve 6 ayrı kollarda yürüyebilir.
 
 ### 3–5. Sabit ajanların adımları
 
-Onay: 384 (Ö1, Ö4 ve Ö6 dâhil). SA0 (temiz makinede derleme) #421 ile bitti.
+Onay: 384 (Ö1, Ö4 ve Ö6 dâhil). SA0 (derleme sabitleri) #421 ile birleşti; kanıtı temiz çalışma ağacındadır.
+
+**Zincir kuralı (384):** küçük işte yazar ve inceleyici çalışır; kişinin gördüğü bir şey değişince yürüyüşçü katılır. Güvenlik, izin ve iş işlemlerinde (ERP gibi) üçü her zaman zorunludur. Sohbetin 379 ile kendi yaptığı küçük iş zincire girmez.
 
 | Adım | Sonuç | Önce |
 |---|---|---|
@@ -61,11 +63,18 @@ Onay: 384 (Ö1, Ö4 ve Ö6 dâhil). SA0 (temiz makinede derleme) #421 ile bitti.
 - Paketi imzalayacak yayıncı anahtarı ve Windows imza masrafı sahibe ayrıca sorulur.
 - Hiçbir yapay zekâ kendi sürümünü terfi ettirmez. Kendiliğinden terfi, WSL'siz Windows ve çok makineli bulut Ocak kapsamında değildir.
 
+### 6. Masaüstü koşulları
+
+- S1a kabulünden önce: iş listesi satırının iş ayrıntısına yetişmesi (299) ve 302'nin gerçek yürüyüşü; #315 bu yürüyüşü yapmadı.
+- S2 onayı, aynı hesaptaki başka programın kişi yerine yanıt veremediği kanıtlanmadan açılmaz.
+- Terminalsiz yürüyüş ikiye ayrılır: şimdi kod ve belge işi, D6 ile ERP işi. İkisi de geçmeden S1 ve S2 tam kapanmış sayılmaz.
+- S3'ten sonra: S4 ortak kurulum, S5 yerel web kapısı, S6 ücretli paketler; katman ayrımı 268–279'dadır.
+
 ## Sıradaki (karar verildi)
 
 1. **ERP yolculuğu:** işçinin işlem aracı D6 (325), iş sonucu özeti D5, masaüstünde S1b. Ajan çekirdeği ve P2'den sonraki ilk iş (384, Ö4).
-2. **beta.2.4 yazarları:** kişisel sır deposunun ikinci dalgası, kopyayla taşınmayan yetki devri, `init identity --new` denetimi; ortak kurulum (247, 255).
-3. **beta.2.3'ten kalan kartlar:** 244 öğrenme haritası, 299, 314, 322 ve 323'ün kalanı, 326. Birleştiklerine dair kayıt yok; başlamadan önce kodda denetlenir. 244, SA5–SA8 ile birlikte ele alınır.
+2. **beta.2.4 okuyucuları ve yazarları:** önce kişisel sır deposu ile `init identity --new` kayıtlarının eksik iki okuyucusu çıkar; eski sürüme güvenli dönüş buna bağlıdır. Sonra yazarlar: kişisel sır deposunun ikinci dalgası, kopyayla taşınmayan yetki devri, `init identity --new` denetimi; ortak kurulum (247, 255).
+3. **beta.2.3'ten kalan kartlar:** 244 öğrenme haritası, 314, 322 ve 323'ün kalanı, 326. Birleştiklerine dair kayıt yok; başlamadan önce kodda denetlenir. 244, SA5–SA8 ile birlikte ele alınır.
 4. **Yeni aile üyesini servisin açması (403):** kapalı gelir. Açmak için rehberli izin adımı yapılır.
 5. **Teslim hızı:** belge gibi küçük teslimde sistem denetimi iş başına yaklaşık 13 dakika sürüyor.
 6. **Beta kabulü:** aşağıdaki sekiz koşul beta içinde kapanır ve ayrıca duyurulur.
@@ -73,6 +82,9 @@ Onay: 384 (Ö1, Ö4 ve Ö6 dâhil). SA0 (temiz makinede derleme) #421 ile bitti.
 8. **Native macOS ve Windows** ([plan](.deckent/docs/plan/native-platforms-2026-10-21.md)); test makineleri gelince. Gece macOS ve Windows koşuları 2026-10-18'den beri kırmızı (359).
 9. **Bedrock üzerinden Claude** ([karar](.deckent/docs/decisions/owner-decisions.md#bedrock-claude-2026-11-02)) ve "agentı devral" (masaüstünden sonra).
 10. **Güvenlik taraması:** yaklaşık her 10 sürümde ve büyük paketlerden önce; beta.1 sonrası tam tarama borçlu.
+
+11. **Açık kabul işleri:** Codex profillerinin yeniden bağlanması ve Cursor C7; Claude'un gerçek hesapla kabulü; dört BeUser yolculuğu; temiz bağlamlı yapay zekânın yalnız rehberle kurulumu; beta.2.1 hedef onarımı ve iki N1 işçi denemesi (151). Ayrıntı [arşivde](.deckent/docs/plan/archive-2026-12-31.md).
+12. **Sırası daha önce verilmiş işlerin kalanı** ([arşiv](.deckent/docs/plan/archive-2026-12-31.md)): HEADLESS-BRAIN, TEST-AZALTMA ve OTONOM-TESLIM, eşzamanlılık, POLITIKA-MODULU, ABONELIK-LIMIT, K1–K8, YUZEY-UYUM ve MUSTERI-YOLCULUK, DOSYA-BOYUT-OLCU, HARNESS-FARK, BETA-GOZLEM, IPTAL-ETKI-DOGRULUGU, Claude ve Codex CLI alt ajanlarının deckent'in izin ve kotasına alınması.
 
 ### Beta kabulünün sekiz koşulu
 
@@ -88,13 +100,13 @@ Hiçbiri kanıtla kapanmadı: (1) sahibin terminal kabulü; (2) işten önce ça
 
 ## Bekleyen konular
 
-Karar ya da sıra verilmemiş, kapandığına dair kanıtı da olmayan eski işler. Ayrıntı [arşivde](.deckent/docs/plan/archive-2026-12-31.md); buradan bir iş ancak kodda denetlenip yukarıya alınınca başlar.
+Kapandığına dair kanıtı olmayan, 11 ve 12. maddelerde anılmayan eski işler. Ayrıntı [arşivde](.deckent/docs/plan/archive-2026-12-31.md); buradan bir iş ancak kodda denetlenip yukarıya alınınca başlar.
 
-- **Terminal ve komut:** K1–K8 sadeleştirme, CIKTI-OKUNUR-2, HARNESS-FARK, BETA-CLI-DO-DEVAM, monitor etkileşimi, TERM-KOPYA-2.
-- **Yürütme:** IPTAL-ETKI-DOGRULUGU, RESTART-RECOVERY (P1), REALM-NET, Docker'da yarım kalan kapsayıcı, ORTAM-HAZIR-2, iş içinden öneri.
-- **Onay ve otonomi:** Y3, Y4, D3, OTONOM-TESLIM D4, POLITIKA-MODULU P1–P5, S10/S11, telemetri.
-- **Model ve para:** ABONELIK-LIMIT, SIWC işçi etkinleştirmesi, sağlayıcı denetimi P1 kalanları, OPENROUTER-GATE, MODEL-INGRESS-P3, sağlayıcıdan model keşfi.
-- **Kod sağlığı:** DOSYA-BOYUT-OLCU (dal `d2/size-lock`), test tip denetimi (FIX10), zamanlamaya duyarlı testler, arşivdeki kod borçları.
+- **Terminal ve komut:** CIKTI-OKUNUR-2, BETA-CLI-DO-DEVAM, monitor etkileşimi, TERM-KOPYA-2.
+- **Yürütme:** RESTART-RECOVERY (P1), `patch-prepare` ret makbuzu ve `LayoutError` insan metni (P1 takipleri), REALM-NET, Docker'da yarım kalan kapsayıcı, ORTAM-HAZIR-2, iş içinden öneri.
+- **Onay ve otonomi:** Y3, Y4, D3, S10/S11, telemetri.
+- **Model ve para:** SIWC işçi etkinleştirmesi, sağlayıcı denetimi P1 kalanları, OPENROUTER-GATE, MODEL-INGRESS-P3, sağlayıcıdan model keşfi.
+- **Kod sağlığı:** test tip denetimi (FIX10), zamanlamaya duyarlı testler, arşivdeki kod borçları.
 - **Dağıtım ve fikirler:** Hub'ın halka açılması, EKOSISTEM-OPS, SUPERAGENT-FIKIRLER, rakip karşılaştırması ([örnek fikirler](docs/reference-ideas.tr.md)).
 
 Belgelenmiş açık P0 yoktur.
