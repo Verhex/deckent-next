@@ -11,7 +11,7 @@ import { admitRunAttempts } from '../support/admission.js';
 import { custodyProfiles } from '../support/custody.js';
 import { LOST_TIMING } from '../support/lost-task.js';
 import { encodeModelBindingDefinition, parseProviderCatalog, resolveModelBindingDefinition } from '#domain/index.js';
-import { createModelInvocationResponseEvidence, createProviderSpendCheckpoint, providerSpendEvidenceDigest, modelInvocationProfileDigest, modelInvocationRequestDigest } from '#engine/index.js';
+import { createModelInvocationResponseEvidence, createProviderSpendCheckpoint, modelInvocationResponseContentDescriptor, providerSpendQuoteDigest, type ProviderSpendReportedMeasurement, providerSpendEvidenceDigest, modelInvocationProfileDigest, modelInvocationRequestDigest } from '#engine/index.js';
 
 const roots: string[] = [];
 afterEach(async () => Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))));
@@ -395,6 +395,34 @@ it('a refund gives the job its room back, an unknown outcome does not, and a new
   await store.recordUnknown(unknown.record.receipt.claim, 'transport-error', january + 5);
   await expect(store.claim(jobCall(base, 'spring', 3, second, march, monthly))).rejects.toMatchObject({ code: 'PROVIDER_SPEND_RUN_CEILING', amounts: { held: 8, requested: 3 } });
   await store.claim(jobCall(base, 'fits', 2, second, march, monthly)); store.close();
+});
+
+/** The provider's own bill for a call, here above what was reserved for it. */
+function billed(call: ReturnType<typeof jobCall>, response: { schemaVersion: 1; native: object; usage: null }, minorUnits: number): ProviderSpendReportedMeasurement {
+  const { quote } = call.spending, digest = 'b'.repeat(64);
+  return { schemaVersion: 1, basis: 'provider-reported', currency: 'USD', exactMinorUnits: String(minorUnits), roundedMinorUnits: minorUnits, quoteDigest: providerSpendQuoteDigest(quote),
+    requestDigest: call.requestDigest, profileDigest: call.profileDigest, responseContentDigest: modelInvocationResponseContentDescriptor(response).digest,
+    source: { id: 'fixture', version: 1, field: 'usage.cost', generationId: 'generation', modelId: 'native/model', numericSource: String(minorUnits / 100), minorUnitsPerCurrencyUnit: 100,
+      bodyDigest: digest, responseDigest: digest, requestBodyDigest: digest, tariffDigest: quote.pricing.digest, selectedEndpointTag: 'fixture' } };
+}
+
+it.each([[6, 'granted'], [7, 'refused']] as const)('an earlier call billed at %i while the next one waits for its send permission: the next is %s', async (charge, expected) => {
+  const base = await fixture(), { first, second } = await job(base, 'job', 10), store = await openSqliteModelInvocationStore(base.path, options, 'forbid');
+  const earlier = jobCall(base, 'earlier', 6, first), a = (await store.claim(earlier)).record.receipt.claim; await store.permitSend(a, 'owner', 11);
+  const b = (await store.claim(jobCall(base, 'next', 4, second))).record.receipt.claim, response = { schemaVersion: 1 as const, native: { id: 'earlier' }, usage: null };
+  await store.recordResponse(a, response, 12, billed(earlier, response, charge));
+  // Its own reservation is not counted twice: at exactly the limit it is sent.
+  if (expected === 'granted') { expect((await store.permitSend(b, 'owner', 13)).granted).toBe(true); store.close(); return; }
+  await expect(store.permitSend(b, 'owner', 13)).rejects.toMatchObject({ code: 'PROVIDER_SPEND_RUN_CEILING', amounts: { settled: '0', held: 7, requested: 4, limit: 10, currency: 'USD' } });
+  // Closed as proven not sent: its money and slot are back, and neither a second permission nor a replay can send it.
+  const after = snapshot(base.path);
+  expect(after.account.reservedMinorUnits).toBe(6);
+  expect(after.reservations.find(row => row.invocationId === 'next')!.record.disposition.state).toBe('released-no-charge');
+  expect(after.allocations.find(row => row.allocation_id === 'allocation-next')).toMatchObject({ in_flight: 0 });
+  expect((await store.permitSend(b, 'owner', 14)).granted).toBe(false);
+  const replay = await store.claim(jobCall(base, 'next', 4, second));
+  expect(replay).toMatchObject({ replayed: true, record: { receipt: { outcome: { state: 'rejected', evidence: { reason: 'not-sent', httpStatus: null } } } } });
+  expect(snapshot(base.path)).toEqual(after); store.close();
 });
 
 it('a zero tariff and a local model pass a job whose limit is used up', async () => {

@@ -1065,6 +1065,9 @@ describe('owner 373: one yes covers the delivery of a job\'s small parts', () =>
       policy: 'src/policy.ts', politika: 'src/policy.ts', approval: 'src/approval.ts', onay: 'src/approval.ts', permission: 'src/permission.ts', izin: 'src/permission.ts', identity: 'src/identity.ts', kimlik: 'src/identity.ts', delivery: 'src/delivery.ts', teslim: 'src/delivery.ts',
       sandbox: 'src/sandbox.ts', 'kum havuzu': 'src/sandbox.ts', audit: 'src/audit.ts', denetim: 'src/audit.ts' };
     const card = { graph: { tasks: [task('a')] } as never, runId: 'r', permit: { schemaVersion: 1, kind: 'target-queue', target: { kind: 'git-ref', id: 'refs/heads/x' }, tasks: ['a'], workClasses: ['small'], requiredClasses: ['small'], maxFiles: 1, maxLines: 1, maxBytes: 1, rule: { id: 'r', version: 1, digest: 'd' }, expiresAt: 1 } as never };
+    // The promise is about the workers; the recovery decision deckent makes for a lost one may still be a paid call.
+    expect(permitLines(card, false, locale)).toContain(locale === 'en' ? 'No worker is pay-per-use; a recovery decision may be paid from the scope budget. Subscription extras excluded.'
+      : 'Ücretli API işçisi yok; kurtarma kararı kapsam bütçesinden ödenebilir. Abonelik aşımı hariç.');
     const whole = /^(?:These still ask|Şunlar yine sorulur): (.+?)\. (?:File|Dosya)/u.exec(permitLines(card, false, locale)[2]!)![1]!, brief = /\. ([^.]+?) (?:files still ask|dosyaları yine sorulur)/u.exec(permitLines(card, true, locale)[0]!)![1]!;
     for (const list of [whole, brief]) { const nouns = list.toLocaleLowerCase('en').split(/, | and | ve /u); expect(nouns.length).toBeGreaterThan(5);
       for (const noun of nouns) { expect(proof[noun], noun).toBeDefined(); expect(sensitivePaths([proof[noun]!]), noun).toHaveLength(1); } }

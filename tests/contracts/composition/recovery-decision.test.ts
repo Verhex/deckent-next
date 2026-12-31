@@ -1,13 +1,13 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { RECOVERY_POLICY_SEED, freezeRecoveryPolicy, loadRecoveryPolicy, type AttemptIdentity } from '#domain/index.js';
 import { Client } from '@modelcontextprotocol/client';
 import { InMemoryTransport } from '@modelcontextprotocol/server';
-import { executeRuntimeApplicationOperation, modelInvocationTargetId, parseRuntimeServiceResponse, runProposalDigest, RUNTIME_SERVICE_SCHEMA_VERSION } from '#engine/index.js';
+import { executeRuntimeApplicationOperation, modelInvocationRequestDigest, modelInvocationResponseContentDescriptor, modelInvocationTargetId, providerSpendQuoteDigest, parseRuntimeServiceResponse, runProposalDigest, RUNTIME_SERVICE_SCHEMA_VERSION } from '#engine/index.js';
 import { createMcpServer } from '#surfaces/core/mcp/index.js';
-import { openLocalIntegrityAuthority, openSqliteInventoryReader, openSqliteAttemptStore, readLocalOsIdentity, type SqliteAttemptStore } from '#adapters/index.js';
+import { openLocalIntegrityAuthority, openSqliteInventoryReader, openSqliteAttemptStore, openSqliteModelInvocationStore, readLocalOsIdentity, type SqliteAttemptStore } from '#adapters/index.js';
 import { SqliteRunProposals } from '#adapters/core/run-proposal-store/index.js';
 import { openSqliteLedger } from '#adapters/core/sqlite-ledger/index.js';
 import { clearConfigCache, loadConfig } from '#platform/index.js';
@@ -200,6 +200,31 @@ it('a paid call for a job stops at the limit its card approved: exactly at it th
   expect((await short.store.loadRun('s', 'r'))!.proposal).toEqual(held.proposal);
   await prepareConfiguredRecovery(short.f.project, short.f.options, 'live')!.run('s');
   expect(short.f.posts).toBe(0); expect(spend(short)).toEqual(before);
+});
+
+it('a paid call whose job passed its limit after the reservation is not sent: its money returns and the job waits with the same reason', async () => {
+  const probe = await setup({ mode: 'live', ceiling: 200 }); await prepareConfiguredRecovery(probe.f.project, probe.f.options, 'live')!.run('s');
+  const maximum = spend(probe).reservations[0].descriptor.quote.maxChargeMinorUnits as number, h = await setup({ mode: 'live', ceiling: maximum + 1 });
+  const opened = await openSqliteModelInvocationStore(h.f.path, LEDGER_OPTIONS, 'forbid'), store = Object.getPrototypeOf(opened) as typeof opened; opened.close();
+  const { claim, permitSend } = store; let settleEarlier: (() => Promise<unknown>) | undefined;
+  // Another call of the same job, reserved at 1 first, is billed at 2 between this call's reservation and its permission to send.
+  const claiming = vi.spyOn(store, 'claim').mockImplementationOnce(async function (this: typeof opened, input) {
+    const command = { ...input.command, commandId: 'earlier' }, requestDigest = modelInvocationRequestDigest(command), quote = { ...input.spending!.quote, requestDigest, maxChargeMinorUnits: 1 };
+    const earlier = (await claim.call(this, { ...input, command, requestDigest, invocationId: 'earlier', spending: { ...input.spending!, quote } })).record.receipt.claim;
+    await permitSend.call(this, earlier, 'other', input.claimedAtMs);
+    const response = { schemaVersion: 1 as const, native: { id: 'earlier' }, usage: null }, digest = 'b'.repeat(64);
+    settleEarlier = () => this.recordResponse(earlier, response, input.claimedAtMs, { schemaVersion: 1, basis: 'provider-reported', currency: 'USD', exactMinorUnits: '2', roundedMinorUnits: 2,
+      quoteDigest: providerSpendQuoteDigest(quote), requestDigest, profileDigest: input.profileDigest, responseContentDigest: modelInvocationResponseContentDescriptor(response).digest,
+      source: { id: 'fixture', version: 1, field: 'usage.cost', generationId: 'g', modelId, numericSource: '0.02', minorUnitsPerCurrencyUnit: 100, bodyDigest: digest, responseDigest: digest,
+        requestBodyDigest: digest, tariffDigest: quote.pricing.digest, selectedEndpointTag: 'fixture' } });
+    return claim.call(this, input);
+  }), permitting = vi.spyOn(store, 'permitSend').mockImplementationOnce(async function (this: typeof opened, ...args) { await settleEarlier!(); return permitSend.apply(this, args); });
+  try {
+    expect(await prepareConfiguredRecovery(h.f.project, h.f.options, 'live')!.run('s')).toEqual([expect.objectContaining({ kind: 'escalated',
+      case: expect.objectContaining({ decision: { action: 'escalate-human', code: 'spending-limit' } }) })]);
+  } finally { claiming.mockRestore(); permitting.mockRestore(); }
+  expect(h.f.posts).toBe(0); expect((await h.store.loadRun('s', 'r'))!.state).toMatchObject({ kind: 'parked', holdSource: 'nervous' });
+  expect((await view(h)).spending).toMatchObject({ settledMinorUnits: 0, heldMinorUnits: 2, remainingMinorUnits: maximum - 1 });
 });
 
 it('a job admitted before the limit was enforced keeps its old meaning: the call carries its source, is not stopped, and no surface claims a limit', async () => {

@@ -3,7 +3,7 @@ import { waitForResource, assertInvocationResourceCapacity, invocationResourceKe
 import { recordInvocationPlanUsage } from './plan-usage.js';
 import { readModelAllocationCheckpoint, writeModelAllocation } from './allocation.js';
 import { invocationControl, writeInvocationControl } from './control.js';
-import { reserveInvocationSpend, settleInvocationSpend, verifyInvocationSpendReplay,
+import { invocationRunSpendRefusal, reserveInvocationSpend, settleInvocationSpend, verifyInvocationSpendReplay,
   verifyInvocationSpendSettlementReplay } from './spend.js';
 import { purgeInvocationContent } from './purge.js';
 import type { DatabaseSync } from 'node:sqlite';
@@ -13,7 +13,7 @@ import { counterSchema, modelInvocationClaimSchema, parseModelInvocationControlR
   type ModelInvocationResponseEvidence, type ModelInvocationUnknownReason, type NativeCallObservation } from '#domain/index.js';
 import { parseModelAllocation, type ModelAllocationCheckpoint, ProviderSpendError, parseModelInvocationCancellationAdmission, createModelInvocationPreventedRecord, type ModelInvocationCancellationAdmission, ModelInvocationStoreError, parseModelInvocationAdmission, sameModelInvocationRequest,
   verifyModelInvocationRecord, createModelInvocationClaimReceipt,
-  createModelInvocationResponseRecord, createModelInvocationEvidenceRecord, createModelInvocationUnknownRecord, type ModelInvocationRecord, parseModelInvocationPurgeAdmission, type ModelInvocationPurgeAdmission, type ModelInvocationAdmission, type ModelInvocationClaimResult,
+  createModelInvocationResponseRecord, createModelInvocationEvidenceRecord, createModelInvocationResponseEvidence, createModelInvocationUnknownRecord, type ModelInvocationRecord, parseModelInvocationPurgeAdmission, type ModelInvocationPurgeAdmission, type ModelInvocationAdmission, type ModelInvocationClaimResult,
   type ModelInvocationStore, type ProviderSpendMeasurement, verifyModelActivationRecord,
   planModelAllocationSlotRelease, type ModelAllocationSlotRelease, type ModelAllocationSlotReleaseStore, type ModelAllocationStartCustody } from '#engine/index.js';
 import { ledgerTransaction, sqliteFailure } from '#adapters/core/sqlite-ledger/index.js';
@@ -145,15 +145,25 @@ export class SqliteModelInvocationStore implements ModelInvocationStore, ModelAl
   async permitSend(claimInput: ModelInvocationClaim, ownerId: string, now: number) {
     try {
       const claim = modelInvocationClaimSchema.parse(claimInput);
-      return this.transaction(() => {
+      const permission = this.transaction(() => {
         const record = loadInvocationRecord(this.db, claim.scopeId, claim.invocationId);
         if (!record || !same(record.receipt.claim, claim)) throw new ModelInvocationStoreError('MODEL_INVOCATION_COMMAND_CONFLICT');
         const current = invocationControl(this.db, record);
-        if (!readModelAllocationCheckpoint(this.db, claim.scopeId, record.receipt.profile.allocation.id)) throw new ModelInvocationStoreError('MODEL_INVOCATION_CORRUPT');
+        const allocation = readModelAllocationCheckpoint(this.db, claim.scopeId, record.receipt.profile.allocation.id);
+        if (!allocation) throw new ModelInvocationStoreError('MODEL_INVOCATION_CORRUPT');
         const proposal = proposeModelInvocationSendPermission(current, ownerId, now);
         if (proposal.granted) writeInvocationControl(this.db, current, proposal.record);
+        const refusal = proposal.granted ? invocationRunSpendRefusal(this.db, record) : null;
+        if (refusal) {
+          // The permission never leaves this transaction: the call is closed as the send path closes a call it never posted, and its money returns.
+          this.persistOutcome(record, createModelInvocationEvidenceRecord(record.receipt,
+            createModelInvocationResponseEvidence(record.receipt.profile.adapter, 'not-sent', null, Buffer.alloc(0), true), now), allocation);
+          return refusal;
+        }
         return Object.freeze({ granted: proposal.granted, control: proposal.record, record });
       });
+      if (permission instanceof ProviderSpendError) throw permission;
+      return permission;
     } catch (error) { return this.fail(error); }
   }
   async cancelInvocation(input: ModelInvocationCancellationAdmission) {
