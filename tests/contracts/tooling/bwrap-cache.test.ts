@@ -132,7 +132,7 @@ it.skipIf(process.platform === 'win32')('cache miss errors distinguish Docker an
     expect(argv.includes('OUT_OWNER=')).toBe(mode === 'rootful');
     expect(argv).not.toContain('HOST_RESOLVED_PACKAGES=');
     expect(argv).toContain('SYSROOT_X86_64_RESOLVED_PACKAGES=');
-    expect(argv).toContain('musl=1.2.6-r3');
+    expect(argv).toContain(`musl=${f.lock.linked.find((part: { apk: string }) => part.apk === 'musl').version}`);
   }
 });
 it('committed license texts match the lock, and a missing or altered text refuses the build before any download or Docker run', () => {
