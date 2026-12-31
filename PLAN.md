@@ -17,7 +17,7 @@ Kurallar: kodun birleşmesi kabul değildir; iş, kişinin yolculuğu birleşik 
 
 ## Şimdi (en çok 7)
 
-Sıra yukarıdan aşağıdır; 4, 5 ve 6 ayrı kollarda yürüyebilir.
+Sıra 388 ile kesindir ve yukarıdan aşağıdır; 6 ajan zinciriyle aynı anda ayrı kolda yürür.
 
 | # | İş | Neden | Bitti sayılması için |
 |---|---|---|---|
@@ -32,10 +32,11 @@ Sıra yukarıdan aşağıdır; 4, 5 ve 6 ayrı kollarda yürüyebilir.
 
 Bilinen sınırların önemli ve küçük olanları sekiz paralel kolda ele alındı: her kusur önce güncel kodda denendi, dar düzeltmesi olan kapandı. Kalanlar kalıcı kayıt, izin ya da yeni yüzey ister:
 
-| Kalan iş (387) | Sıra ve gerekenler |
+| Kalan iş (387, 388) | Sıra ve gerekenler |
 |---|---|
 | Belirsiz ERP yazmasını kişinin beyanla kapatması | #423'ten hemen sonra; defter yükseltmesi, `declare` yetkisi, kişi kartı |
 | Harcama tavanının koşarken yeni ücretli çağrıyı durdurması | Aynı defter yükseltmesinde |
+| Araç sonucunu gösterme onayının kendi kaydı (388) | Aynı işte; çalıştırma onayından ayrı sorulur |
 | Ret kartında "ortam yüzünden" seçeneği | Ajanlar evrilmeden önce; ret kaydına yeni alan |
 | Sohbet düzenlemesini geri alma komutu | Ajan zincirinden sonra |
 | Kilitli kasayı kartla onarma; yedeğin tam şifrelenmesi | Sırası verilmedi; makine kanıtı ve yeni yedek biçimi ister |

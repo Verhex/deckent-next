@@ -1,4 +1,4 @@
-import { lstat, mkdir, readdir, rename, rm } from 'node:fs/promises';
+import { link, lstat, mkdir, readdir, rename, rm } from 'node:fs/promises';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
@@ -148,7 +148,7 @@ export class FileBackupStorage implements BackupStoragePort {
     await ensurePrivateDirectory(dirname(productResourcePath(layout, 'ledger')));
     const lock = await withExclusiveFileLock(productResourcePath(layout, 'ledger') + '-lock', { waitMs: 0, pollMs: 0 }).catch(() => undefined);
     if (!lock) return refuse(lock === null ? 'BACKUP_SERVICE_RUNNING' : 'BACKUP_CUSTODY_UNAVAILABLE');
-    let published = false, holdCreated = false, keepConfig = false;
+    let published = false, holdCreated = false, keepConfig = false, sharedDocument: Record<string, unknown> | null = null; // the one file for both layers, as this set publishes it
     let restoredConfig: ReturnType<typeof validateConfig>['config'] | undefined, globalPlan: Awaited<ReturnType<typeof planGlobalLayer>> | null = null, globalConfig: BackupResult['globalConfig'] = null;
     const token = randomUUID(), preserved: string[] = [], changed = new Set<string>();
     try {
@@ -196,7 +196,7 @@ export class FileBackupStorage implements BackupStoragePort {
           // exactly this document passes, the one an interrupted restore of this set published. A hold does not name its set, so it excuses nothing.
           // It is then left alone (never published over), so a change another process makes to it meanwhile stays.
           const there = oneConfig ? await fileHolds(productResourcePath(layout, 'config'), config, this.limits.maxFileBytes) : null;
-          keepConfig = there === true;
+          keepConfig = there === true; if (oneConfig) sharedDocument = config;
           if (there === false) return refuse('BACKUP_TARGET_CONFIG_PRESENT', { path: productResourcePath(layout, 'config') });
           changed.add('/backup/schedule'); content = Buffer.from(JSON.stringify(config, null, 2) + '\n');
         }
@@ -235,7 +235,10 @@ export class FileBackupStorage implements BackupStoragePort {
           if (resource === 'projectIdentity' || resource === 'projectAttachment' && state.schemaVersion !== 3 || resource === 'installationIdentity' && state.schemaVersion === 3) continue;
           if (directoryResources.has(resource)) await ensurePrivateDirectory(from); else return refuse('BACKUP_SET_INVALID');
         }
-        await publish(from, productResourcePath(layout, resource));
+        if (resource !== 'config' || !sharedDocument) { await publish(from, productResourcePath(layout, resource)); continue; }
+        const to = productResourcePath(layout, resource); await ensurePrivateDirectory(dirname(to)); // absent above: named only while that holds, so a file made meanwhile is not replaced
+        try { await link(from, to); } catch (error) { if ((error as { code?: string }).code === 'EEXIST') return refuse('BACKUP_TARGET_CONFIG_PRESENT', { path: to }); throw error; }
+        published = true; await rm(from); await syncDirectory(dirname(to));
       }
       // The authority key is decrypted only now, next to its final name in the approvals directory, and renamed into place.
       const approvals = productResourcePath(layout, 'approvals'), keyTemp = join(approvals, `.${state.keyFile}${KEY_TEMP_INFIX}${token}`);
@@ -260,6 +263,8 @@ export class FileBackupStorage implements BackupStoragePort {
       await rm(stage, { recursive: true, force: true });
       // S1 D4: an earlier interrupted attempt's stage (also alpha.18's project-root location) and pending key/hold files go with this success.
       for (const leftover of await restoreLeftovers(target, productResourcePath(layout, 'approvals'), state.keyFile)) await rm(leftover, { recursive: true, force: true });
+      // The key and the layout were checked for this document: another one in its place keeps the hold.
+      if (sharedDocument && await fileHolds(productResourcePath(layout, 'config'), sharedDocument, this.limits.maxFileBytes) !== true) return refuse('BACKUP_RESTORE_INCOMPLETE');
       await rm(hold); await syncDirectory(dirname(hold));
       return { ...verified.result('restore'), relocation: { required, target, changedPaths: [...changed].sort() }, globalConfig, preserved };
     } catch (error) {

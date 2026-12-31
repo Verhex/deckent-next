@@ -2324,3 +2324,8 @@ Source: the K05 review rounds (Astra 4202–4204, 4213), the Desktop S1a BeUser 
   - Daily schedule: if the backup just before a ledger upgrade fails, the upgrade goes on only when a verified set from the last 24 hours exists; otherwise it stops.
     In pull request 423. This replaces the open point of the 2026-10-18 backup schedule record.
   - Esc on an approval card stays a refusal. An undo for chat edits comes after the agent chain; Jev leaned towards doing it earlier.
+- **388: the work order is fixed (2026-12-31, “iş planını bu sırayla kesinleştirelim”)**
+  - First: closing an uncertain ERP record by a person's declaration, the spending limit while a job runs, and a separate approval record
+    for showing a tool result that needs its own question.
+  - Then: delivery by one sentence with a real worker; the fixed agent chain (author, reviewer, walker); the agent view and power management.
+  - Desktop runs in its own lane beside the agent chain.
