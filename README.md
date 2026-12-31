@@ -617,6 +617,7 @@ Every layer acts only through the same policy and approvals as everything else.
 - [Policy and AI](docs/policy-and-ai.md): human and AI authority, delegation, administration commands and compliance evidence
 - [Glossary](docs/glossary.md): scope, execution environments, work lifecycle, approvals and spending
 - [Known limits](docs/known-limits.md): what is not tried, not built or still open, with the impact and a workaround
+- [Usage notes](docs/usage-notes.md): short answers for daily use
 - [Upgrade notes](docs/upgrade-notes.md): moving between versions and going back
 - [Operator reference](.deckent/docs/architecture/operator-reference.md): setup values, sandbox views, key stores,
   spending, worker images, patch custody and recovery sets in detail

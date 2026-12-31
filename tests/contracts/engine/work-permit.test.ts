@@ -11,7 +11,7 @@ import { SqliteAuditStore, fingerprintGitSource, GitIntegrationAdoption, GitInte
 import { SqliteTargetQueue } from '#adapters/core/target-queue-store/index.js';
 import { drawStartPermit, workClassRegistryDigest } from '#engine/core/work-permit/index.js';
 import { deliveryAskClient, recordTargetBatchDecision, type BatchWitnessAuthority, bindIntegrationCandidate, patchDigest, patchExclusions, patchFile, queueCommandIds, workspacePatchSchema, type TargetQueuePreparation, ApprovalApplication, RunAdmissionApplication, RunProposalApplication, RUNTIME_SERVICE_SCHEMA_VERSION, TargetQueueApplication, WorkPermitApplication, WORK_PERMIT_HOLD_REASONS,
-  assertRunDeliveryIntent, autonomyRuleDigest, composeRunWorkPermit, permitGaps, permitGapLines, permitKinds, createTargetQueueService, deliveredUnderPermit, deliverUnderPermit, permitLines, permitOmittedLine, projectDeliverySummary, approvalRequestDigest, sealApproval, sensitivePaths, stepRunDelivery, targetQueueKey, workspacePatchChangeFacts, verifyWorkPermitGrant, patchStartsOf, permitPatchStarts, withdrawWorkPermit, refuseWorkPermitPart, declineWorkPermitPart, deliveryDismissalEvent, runtimeTargetQueueTerminal, createWorkspaceQueueEffects, queueTicketCommandIds, WorkspaceAdoptionApplication, type EffectConfirmation,
+  assertRunDeliveryIntent, handoffEventCommandId, autonomyRuleDigest, composeRunWorkPermit, permitGaps, permitGapLines, permitKinds, createTargetQueueService, deliveredUnderPermit, deliverUnderPermit, permitLines, permitOmittedLine, projectDeliverySummary, approvalRequestDigest, sealApproval, sensitivePaths, stepRunDelivery, targetQueueKey, workspacePatchChangeFacts, verifyWorkPermitGrant, patchStartsOf, permitPatchStarts, withdrawWorkPermit, refuseWorkPermitPart, declineWorkPermitPart, deliveryDismissalEvent, runtimeTargetQueueTerminal, createWorkspaceQueueEffects, queueTicketCommandIds, WorkspaceAdoptionApplication, type EffectConfirmation,
   type QueueServiceContext, type TargetBatchEffects, type TargetQueueView, type WorkPermitConditions } from '#engine/index.js';
 import { queueServiceActor, deliveryOrder, CORE_WORK_CLASSES, mcpPrincipalRef, queueRequeueBound, type ApprovalRecord, type RunProposal, type RunSnapshot, type TargetQueueRecord, type VerifiedPrincipal } from '#domain/index.js';
 import { renderQueueStatus } from '#surfaces/core/effect-confirmation/index.js';
@@ -218,25 +218,30 @@ describe('owner 373: one yes covers the delivery of a job\'s small parts', () =>
     // One path written by both, a deletion taken over, a mode put back to the first base (its patch then does not name the path).
     const b = patch(['x', file('0'), file('2')], ['gone', file('g'), null]), c = patch(['x', file('0'), file('1')], ['gone', file('g'), file('back')]);
     const starts = patchStartsOf(chained, 'd', new Map([['c', c], ['a', a], ['b', b]]))!;
-    expect(Object.fromEntries(starts.written)).toEqual({ x: [file('1'), file('2'), file('1')], gone: [null, file('back')], mode: [file('m', '100755')] });
+    expect(Object.fromEntries(starts.written)).toEqual({ x: [file('1'), file('2'), file('1')], gone: [null, file('back')], mode: [file('m', '100755'), file('m')] });
+    // A part after `b` finds the mode as `b`'s own delivery put it back, so that content is one of its starts' writes too.
     expect(Object.fromEntries(starts.left!)).toEqual({ x: file('1'), gone: file('back'), mode: file('m') });
     expect(patchStartsOf(chained, 'd', new Map([['c', c], ['b', b]]))!.left).toBeNull(); expect(patchStartsOf(chained, 'a', new Map())).toBeNull(); expect(patchStartsOf({ tasks: [{ id: 'a', dependencies: [] }, { id: 'b', dependencies: ['a'] }] } as never, 'b', new Map([['a', a]]))).toBeNull();
     // Two starts side by side, each repeating the part both were built on: its content is not written twice.
     const side = graph(['a'], ['b', 'a'], ['c', 'a'], ['d', 'b', 'c']), one = patch(['x', file('0'), file('1')]);
-    expect(Object.fromEntries(patchStartsOf(side, 'd', new Map([['a', one], ['b', patch(['x', file('0'), file('1')], ['y', null, file('y')])], ['c', patch(['z', null, file('z')])]]))!.written)).toEqual({ x: [file('1')], y: [file('y')], z: [file('z')] });
+    expect(Object.fromEntries(patchStartsOf(side, 'd', new Map([['a', one], ['b', patch(['x', file('0'), file('1')], ['y', null, file('y')])], ['c', patch(['x', file('0'), file('1')], ['z', null, file('z')])]]))!.written)).toEqual({ x: [file('1')], y: [file('y')], z: [file('z')] });
   });
-  it('a job without a permit, or a Run that is not known, has no starts: nothing else is read for its cards', async () => {
+  it('a Run that is not known, or that does not hold the part, has no starts: nothing else is read for its cards', async () => {
     const read = vi.fn(async () => { throw new Error('read'); }), patch = { identity: { scopeId: 's', runId: 'r', taskId: 'b', attemptId: 'x', layoutRevision: 'l', generation: 1 } } as never;
-    for (const run of [null, { proposal: null }, { proposal: { digest: 'd' }, graph: { tasks: [task('a'), task('b', 'small', 'small', [after('a')])] } }])
+    for (const run of [null, { proposal: null, bindings: [] }, { proposal: { digest: 'd' }, bindings: [], graph: { tasks: [task('a'), task('b', 'small', 'small', [after('a')])] } }])
       expect(await permitPatchStarts({ loadRun: async () => run, loadBoundDispatch: read } as never, { read } as never, 1000, read)(patch)).toBeNull();
     expect(read).not.toHaveBeenCalled();
   });
   it('a part with a permit asks for no more rights when it was built on no other part, and otherwise for its own and each start\'s before that start is read', async () => {
     const id = (taskId: string) => ({ scopeId: 's', runId: 'r', taskId, attemptId: `x-${taskId}`, layoutRevision: 'l', generation: 1 }), read = vi.fn(async () => { throw new Error('read'); }), asked: string[] = [];
     const run = { proposal: { permit: {} }, graph: { tasks: [task('a'), task('b', 'small', 'small', [after('a')])] }, bindings: ['a', 'b'].map(taskId => ({ identity: id(taskId), observedKind: 'exited' })), progress: [{ taskId: 'a', phase: 'accepted' }] };
-    const starts = (denied: string) => permitPatchStarts({ loadRun: async () => run, loadBoundDispatch: read } as never, { read } as never, 1000, async ({ taskId }) => { asked.push(taskId); if (taskId === denied) throw Object.assign(new Error('denied'), { code: 'POLICY_DENIED' }); });
+    const starts = (denied: string) => permitPatchStarts({ loadRun: async () => run, loadBoundDispatch: read, receipt: async () => null } as never, { read } as never, 1000, async ({ taskId }) => { asked.push(taskId); if (taskId === denied) throw Object.assign(new Error('denied'), { code: 'POLICY_DENIED' }); });
     expect(await starts('')({ identity: id('a') } as never)).toBeNull(); expect(asked).toEqual([]);
     for (const denied of ['b', 'a']) await expect(starts(denied)({ identity: id('b') } as never)).rejects.toMatchObject({ code: 'POLICY_DENIED' }); expect(asked).toEqual(['b', 'b', 'a']); expect(read).not.toHaveBeenCalled();
+    // L429: a recorded start is asked for before its own record is read, in a job without a permit too.
+    const receipt = vi.fn(async (_scope: string, command: string) => command === handoffEventCommandId(id('b')) ? { snapshot: { identity: id('b') }, command: JSON.stringify({ schemaVersion: 1, identity: id('b'), events: [{ kind: 'workspace-started-from-patch', source: id('a'), digest: 'a'.repeat(64) }] }) } : null);
+    await expect(permitPatchStarts({ loadRun: async () => ({ ...run, proposal: null }), loadBoundDispatch: read, receipt } as never, { read } as never, 1000, async ({ taskId }) => { if (taskId === 'a') throw Object.assign(new Error('denied'), { code: 'POLICY_DENIED' }); })({ identity: id('b') } as never)).rejects.toMatchObject({ code: 'POLICY_DENIED' });
+    expect(receipt).toHaveBeenCalledTimes(1);
   });
   it('the branch commit a decision was made for is the one its delivery needs: moved since, the delivery refuses before anything is written', async () => {
     const f = await delivery({ tasks: [task('a')] }), record = f.ticket('a'), item = { from: record.candidate!.effectiveVersion } as never; let tip = record.candidate!.effectiveVersion;

@@ -42,3 +42,5 @@ export function fillTemplate(template: string, values: Params): string {
 /** A single POSIX argument, with the same bare characters as the Desktop shell tag. */
 export const shellWord = (value: string) => /^[A-Za-z0-9._:/@=-]+$/u.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
 export const shellCommand = (argv: readonly string[]) => argv.map(shellWord).join(' ');
+/** A flag and its value for a shown command: a value that starts with `-` is joined (`--scope=-ops`), because a separate one reads as a flag. */
+export const flagWords = (flag: string, value: string): string[] => value.startsWith('-') ? [`${flag}=${value}`] : [flag, value];

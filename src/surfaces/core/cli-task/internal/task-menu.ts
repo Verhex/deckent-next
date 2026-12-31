@@ -100,6 +100,11 @@ export function taskDecisionStatus(taskId: string, locale: Locale, task?: TaskVi
 export const acceptsUncheckedTask = (kind: string, task: TaskView | undefined) => kind === 'accept' && task?.decision?.reason === 'worker-check-unknown';
 export const uncheckedAcceptLines = (attempt: string, locale: Locale) => [t('cli.task.accept.checkUnknown', { attempt }, locale), t('cli.task.accept.personOnly', {}, locale)];
 
+/** A reject of an unconfirmed check counts against the task's agent, whatever stopped the check; closing the parked Run records no agent failure. */
+const rejectCountsLines = (run: RunView, task: TaskView, locale: Locale) => task.decision?.reason !== 'worker-check-unknown' || !task.agent ? []
+  : [t('cli.task.menu.decide.rejectCounts', { agent: task.agent.agentId }, locale),
+    ...(run.state.kind === 'parked' ? [t('cli.task.menu.decide.rejectClose', { scope: run.scopeId, run: run.runId }, locale)] : [])];
+
 /** Owner 266: an unconfirmed worker check is accepted only after its attempt's retained patch is shown. The menu asks the same authorized patch read
  * the accept uses; when that read fails (no patch, an unreadable patch, no output-read grant) only accept is withheld, and this line says why. */
 async function patchRefusal(context: TaskCommandContext, io: TaskMenuIo, target: TaskTarget, task: TaskView): Promise<string | null> {
@@ -124,7 +129,7 @@ async function decide(kind: 'accept' | 'reject', target: TaskTarget, context: Ta
     const attemptId = shown ? shown.attemptId : task.resultBrief?.attemptId ?? '-';
     const answer = await ask({ title: kind === 'accept' ? t('cli.task.menu.decide.acceptTitle', { task: task.id }, locale) : t('cli.task.menu.decide.rejectTitle', { task: task.id }, locale), body: [
       t('cli.task.menu.decide.body', { run: target.runId.slice(0, 12), revision: run.revision, title: title(task) }, locale),
-      ...(round ? [t('cli.task.menu.decide.reread', {}, locale)] : []), ...(unchecked ? uncheckedAcceptLines(attemptId, locale) : kind === 'accept' ? [t('cli.task.menu.decide.acceptNote', {}, locale)] : []),
+      ...(round ? [t('cli.task.menu.decide.reread', {}, locale)] : []), ...(unchecked ? uncheckedAcceptLines(attemptId, locale) : kind === 'accept' ? [t('cli.task.menu.decide.acceptNote', {}, locale)] : rejectCountsLines(run, task, locale)),
     ], options: [{ id: 'yes', label: t('cli.task.menu.yes', {}, locale), role: 'yes' }, { id: 'no', label: t('cli.task.menu.no', {}, locale), role: 'no' }] });
     if (answer !== 'yes') { print(t('cli.task.menu.left', {}, locale)); return 1; }
     try {

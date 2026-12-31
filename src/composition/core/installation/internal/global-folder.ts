@@ -94,10 +94,13 @@ async function approve(projectRoot: string, expect: string, hold: Hold, options:
   await admitInstallationWrite(new FileInstallationIdentityStore(config.productLayout, config.configFile.writeLockTimeoutMs, undefined, config.installation), store);
   // A committed setup published both identities before its commit: one that is gone is restored, never made again by an approval. A setup cut
   // before that has a pending record and is completed by the setup command itself.
-  const { installation, project } = await heldIdentities(projectRoot, options);
-  if (installation.status !== 'available') throw ErrorRegistry.createError('INSTALLATION_IDENTITY_UNAVAILABLE',
-    installation.reason === 'not-created' ? { params: { state: 'missing', root: config.projectRoot, data: config.productLayout.root } } : {});
-  if (project.status !== 'available') throw ErrorRegistry.createError('PROJECT_IDENTITY_UNAVAILABLE', { params: { binding: 'install', reason: 'unproven' } });
+  const assertIdentities = async () => {
+    const { installation, project } = await heldIdentities(projectRoot, options);
+    if (installation.status !== 'available') throw ErrorRegistry.createError('INSTALLATION_IDENTITY_UNAVAILABLE',
+      installation.reason === 'not-created' ? { params: { state: 'missing', root: config.projectRoot, data: config.productLayout.root } } : {});
+    if (project.status !== 'available') throw ErrorRegistry.createError('PROJECT_IDENTITY_UNAVAILABLE', { params: { binding: 'install', reason: 'unproven' } });
+  };
+  await assertIdentities();
   await readRegistration(hold.registry); // an unreadable shared record refuses before the first write
   const scopeId = hold.scopeId;
   // An answer for another card writes nothing, not even the lock's own folder.
@@ -124,7 +127,8 @@ async function approve(projectRoot: string, expect: string, hold: Hold, options:
   // checked against the directory the card showed: another one at the same path gets neither, and the hold shows a new card.
   const shown = () => hold.registry.assertRegistrationTarget(preview.target);
   await shown();
-  const selection = writes.secretStore ? await defaultSecretStore(projectRoot, scopeId, bound) : undefined, secretStore = selection?.status ?? 'kept';
+  const selection = writes.secretStore ? await defaultSecretStore(projectRoot, scopeId, bound, undefined, 'existing') : undefined, secretStore = selection?.status ?? 'kept';
+  await assertIdentities(); // lost since the answer: the approval stays open and is given again once the identity is restored
   let registration: 'registered' | 'kept' | 'other' | 'unverified' | 'preserved' = here ? 'kept' : preview.globalFolder.keptRecord ? 'preserved' : hold.registration ? 'other' : preview.globalFolder.originVerified ? 'kept' : 'unverified';
   if (writes.registration) {
     const application = await configuredProjectAttachment(projectRoot, options), source = await application.registrationPreview(projectRoot, scopeId);

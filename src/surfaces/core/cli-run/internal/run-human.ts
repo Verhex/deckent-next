@@ -1,8 +1,8 @@
 import { runResultText } from '#surfaces/core/run-result/index.js';
 import { isDamagedRun, restartWaitText } from '#surfaces/core/recovery-text/index.js';
 import { ErrorRegistry, HOST_LIMITS_REGISTRY, isCodedError, getConfigKnownSecrets, loadConfig, type KnownSecretSnapshot, mapBounded, shellWord, t, type ConfigLoadOptions, type Locale } from '#platform/index.js';
-import { askCliCard, displayId, listRunIds, matchIdPrefix, orderPendingFirst, requireIdPrefix, resolveCommandScope, scopeLister, scopeNotice, untitledWorkName,
-  heldPoolId, runStatusKey, type CliCardRequest, type ScopeResolution } from '#surfaces/core/cli-human/index.js';
+import { askCliCard, displayId, listRunIds, matchIdPrefix, orderPendingFirst, requireIdPrefix, runIdsLike, resolveCommandScope, scopeLister, scopeNotice,
+  heldPoolId, runTitle, runStatusKey, type CliCardRequest, type ScopeResolution } from '#surfaces/core/cli-human/index.js';
 import { runQuerySchema, type RunView } from '#engine/index.js';
 import type { RunCommandContext } from './context.js';
 
@@ -22,17 +22,6 @@ export async function runHumanIo(context: RunCommandContext, locale: Locale): Pr
     ask: request => askCliCard(request, { known, locale, env: options.env, signal: AbortSignal.any([AbortSignal.timeout(ttlMs), ...(context.signal ? [context.signal] : [])]),
       ...(context.stdin ? { stdin: context.stdin } : {}), ...(context.stdout ? { stdout: context.stdout } : {}),
       agentEnvironment: context.agentEnvironment }) };
-}
-
-/** The Run as a person names it: its first titled task, else the first line of a task request, else (PRE-5: a delivery-queue verify Run records
- * no brief) its first task and kind; the terminal's untitled word only for a Run without tasks. */
-export function runTitle(run: RunView, locale: Locale): string {
-  const titled = run.tasks.find(task => task.taskBrief?.title)?.taskBrief?.title;
-  if (titled) return titled;
-  const task = run.tasks.find(item => item.taskBrief?.task?.trim())?.taskBrief?.task;
-  if (task) return task.trim().split(/\r?\n/u)[0]!.replace(/\s+/gu, ' ').trim();
-  const first = run.tasks[0];
-  return first ? untitledWorkName(first.id, first.kind, locale) : t('terminal.jobs.runFallback', {}, locale);
 }
 
 /** The Run state in the `/runs` window's words (one catalog: `terminal.jobs.state.*`), with the park reason when parked. */
@@ -64,19 +53,19 @@ export function runStateWord(run: RunView, locale: Locale, short = false): strin
 const runWaits = (run: RunView): boolean => run.state.kind === 'parked';
 
 /**
- * A typed Run id as the person meant it (git-like, over the same id query as `/runs`): a unique prefix becomes the full id; several candidates
- * refuse (CLI_ID_AMBIGUOUS, exit 2, nothing read). Anything else goes on as typed, so the AI path's full ids and an older Run outside the listed
- * ids reach the application unchanged (RUN_NOT_FOUND keeps its meaning). A list that cannot be read resolves nothing.
+ * A typed Run id as the person meant it (git-like, over every Run of the scope the person may inspect): a unique prefix becomes the full id; several candidates
+ * refuse (CLI_ID_AMBIGUOUS, exit 2, nothing read). Anything else goes on as typed, so the AI path's full ids reach the application
+ * unchanged (RUN_NOT_FOUND keeps its meaning). A list that cannot be read resolves nothing.
  */
 export async function resolveRunId(context: RunCommandContext, scopeId: string, typed: string): Promise<string> {
   let ids: readonly string[];
   const repaired = context.repairedRunControlBinding;
   // After an entry repair the list is read only under the repaired binding (owner 2026-11-27); a changed binding stops the call.
   if (repaired !== undefined) {
-    try { ids = await context.inspectSurfaceRunIds?.(context.root ?? process.cwd(), scopeId, { env: context.env ?? process.env }, repaired) ?? []; }
+    try { ids = context.inspectSurfaceRunIds ? await runIdsLike(context, context.root ?? process.cwd(), scopeId, { env: context.env ?? process.env }, typed, repaired) : []; }
     catch (error) { if (isCodedError(error, 'RUN_CONTROL_BINDING_CHANGED')) throw error; return typed; }
   } else {
-    try { ids = await listRunIds(context, context.root ?? process.cwd(), scopeId, { env: context.env ?? process.env }); } catch { return typed; }
+    try { ids = await runIdsLike(context, context.root ?? process.cwd(), scopeId, { env: context.env ?? process.env }, typed); } catch { return typed; }
   }
   const match = matchIdPrefix(typed, ids);
   if (match.kind === 'ambiguous') requireIdPrefix(typed, ids);
@@ -117,7 +106,7 @@ export function wholeRunReads(context: RunCommandContext, json: boolean): RunCom
 }
 /** The first `limit` Runs of that order. Only these are inspected (each inspection is a full authorized read); `ids` names every Run of the scope found. */
 export async function readScopeRunPage(context: RunCommandContext, scopeId: string, limit: number, observed?: RunObserver,
-  answerTaskId?: string): Promise<Readonly<{ runs: readonly RunView[]; ids: readonly string[]; /** Runs met on the way whose own record cannot be read; the others are listed. */ damaged: readonly string[] }>> {
+  answerTaskId?: string): Promise<Readonly<{ runs: readonly RunView[]; ids: readonly string[]; /** Runs met on the way whose own record cannot be read; the others are listed. */ damaged: readonly string[]; /** How many ids the query returned. */ listed: number }>> {
   if (!context.inspectRun) throw ErrorRegistry.createError('INVENTORY_UNAVAILABLE');
   const root = context.root ?? process.cwd(), options = { env: context.env ?? process.env }, repaired = context.repairedRunControlBinding, bound = context.inspectRunControl;
   // After an entry repair the list and each Run are read only under the repaired binding (owner decision on the picker), each Run checked
@@ -153,8 +142,18 @@ export async function readScopeRunPage(context: RunCommandContext, scopeId: stri
     });
     read.forEach((view, index) => { if (view) views.push(view); else gone.add(part[index]!); });
   }
-  return { runs: orderPendingFirst(views, { pending: runWaits, time: view => -(order.get(view.runId) ?? 0) }).slice(0, limit), ids: ids.filter(id => !gone.has(id) || damaged.has(id)), damaged: ids.filter(id => damaged.has(id)) };
+  return { runs: orderPendingFirst(views, { pending: runWaits, time: view => -(order.get(view.runId) ?? 0) }).slice(0, limit), ids: ids.filter(id => !gone.has(id) || damaged.has(id)), damaged: ids.filter(id => damaged.has(id)), listed: ids.length };
 }
+
+/** What a list says when the id query stopped at its bound (`inspection.workers.maxEntries`): older Runs are not in it, their ids still open them. */
+export async function olderRunsLine(context: RunCommandContext, listed: number, locale: Locale): Promise<string[]> {
+  // The ids came from a query that read this configuration itself; one that cannot be read here leaves out the note, never the list.
+  const bound = await loadConfig(context.root ?? process.cwd(), { env: context.env ?? process.env, heal: false }).then(config => config.inspection.workers.maxEntries, () => Infinity);
+  return listed >= bound ? [t('terminal.jobs.olderRuns', { count: listed }, locale)] : [];
+}
+/** The same for a list or picker of a page's first Runs, which also names how many of the found ones it shows. */
+export const pickedFromLines = async (context: RunCommandContext, page: Awaited<ReturnType<typeof readScopeRunPage>>, locale: Locale): Promise<string[]> => [
+  ...(page.runs.length && page.runs.length < page.ids.length ? [t('cli.run.list.footer', { shown: page.runs.length, total: page.ids.length }, locale)] : []), ...await olderRunsLine(context, page.listed, locale)];
 
 /** The id a person sees: git-like short form of an opaque id, long enough to tell it from the others listed; any other id unchanged. */
 export const shownId = (id: string, among: readonly string[] = []): string => displayId(id, among);

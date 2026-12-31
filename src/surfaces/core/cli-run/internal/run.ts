@@ -13,17 +13,12 @@ import type { RunCommandContext } from './context.js';
 import { renderRunCancellation, runCancellationExitCode } from './cancellation.js';
 import { renderRunInspect } from './run-inspect.js';
 import { waitingPlanCard, workerApprovalsLeft } from '#surfaces/core/cli-approval/index.js';
+import { workerInstructionsWarning } from '#surfaces/core/run-planning/index.js';
 import { runList } from './run-list.js';
 import { runControlFlow } from './run-control.js';
-import { familyScope, pickRun, readScopeRunPage, resolveRunId, runHumanIo, scopeLine } from './run-human.js';
+import { familyScope, pickedFromLines, pickRun, readScopeRunPage, resolveRunId, runHumanIo, scopeLine } from './run-human.js';
 import REGISTRY from './run.json' with { type: 'json' };
 export { renderRunCancellation } from './cancellation.js';
-function withheldWarning(warning: Extract<WorkerAdmissionWarning, { code: 'WORKER_INSTRUCTIONS_WITHHELD' }>, locale: Locale) {
-  const params = { source: warning.source, digest: warning.digest?.slice(0, 12) ?? '-' };
-  if (warning.reason === 'absent') return t('run.warning.WORKER_INSTRUCTIONS_WITHHELD.absent', params, locale);
-  if (warning.reason === 'untrusted') return t('run.warning.WORKER_INSTRUCTIONS_WITHHELD.untrusted', params, locale);
-  return warning.reason === 'unsafe' ? t('run.warning.WORKER_INSTRUCTIONS_WITHHELD.unsafe', params, locale) : t('run.warning.WORKER_INSTRUCTIONS_WITHHELD.unreadable', params, locale);
-}
 /** S4B-5: memory left out of a worker prompt names the task and a count only (never which entries). */
 function memoryWithheldWarning(warning: Extract<WorkerAdmissionWarning, { code: 'MEMORY_CONTEXT_WITHHELD' }>, locale: Locale) {
   const params = { taskId: warning.taskId ?? '-', count: warning.count };
@@ -33,7 +28,7 @@ function memoryWithheldWarning(warning: Extract<WorkerAdmissionWarning, { code: 
 }
 function admissionWarning(warning: WorkerAdmissionWarning, locale: Locale) {
   if (warning.code === 'WORKER_CLI_VERSION_RECORDED') return t('run.warning.WORKER_CLI_VERSION_RECORDED', { taskId: warning.taskId, cliVersion: warning.cliVersion ?? '-' }, locale);
-  if (warning.code === 'WORKER_INSTRUCTIONS_WITHHELD') return withheldWarning(warning, locale);
+  if (warning.code === 'WORKER_INSTRUCTIONS_WITHHELD') return workerInstructionsWarning(warning, locale);
   if (warning.code === 'MEMORY_CONTEXT_WITHHELD') return memoryWithheldWarning(warning, locale);
   return t('run.warning.WORKER_IMAGE_REFRESHING', { taskId: warning.taskId, modelId: warning.modelId, minCliVersion: warning.minCliVersion, cliVersion: warning.cliVersion ?? '-' }, locale);
 }
@@ -215,6 +210,7 @@ async function inspectRunAction(values: ReadonlyMap<string, string>, json: boole
   if (!runId) {
     if (!io) throw usage('--id');
     const page = await readScopeRunPage(context, scope.scopeId, REGISTRY.list.runsShown);
+    for (const line of await pickedFromLines(context, page, locale)) io.print(line);
     const picked = await pickRun(io, scope.scopeId, page.runs, t('cli.run.inspect.pick', { scope: scope.scopeId }, locale), page.damaged);
     if (!picked) return;
     runId = picked.runId;

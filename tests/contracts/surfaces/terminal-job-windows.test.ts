@@ -497,6 +497,13 @@ it('/runs shows the fresh cancelled state without a close card or control write'
   expect(view.stdout.frame).toContain(notice);
   expect(controlRun).not.toHaveBeenCalled();
 });
+it.each([['/run', {}], ['/runs', {}], ['/runs', { controlRun: vi.fn() }], ['/cancel', {}]] as const)('%s says that older Runs are not listed when the id list is at its bound, and nothing below it (%#)', async (command, extra) => {
+  const cut = 'Only the newest 1 Runs are listed', shown = () => view.stdout.frame.replace(/[│\s]+/gu, ' ');
+  let view = await open(command, ports({ ...extra, runListLimit: 1 }));
+  await until(() => shown().includes(cut) && view.stdout.frame.includes('Fix checkout'), 'cut list says so');
+  view = await open(command, ports({ ...extra, runListLimit: 2 }));
+  await until(() => view.stdout.frame.includes('Fix checkout'), 'whole list'); expect(shown()).not.toContain('Only the newest');
+});
 it.each([['/run', {}], ['/runs', {}], ['/runs', { controlRun: vi.fn() }]] as const)('%s draws its window from the ids of 300 Runs before any Run is read, and leaving it ends the reads (%#)', async (command, extra) => {
   const listed = Array.from({ length: 300 }, (_, index) => `${String(index).padStart(8, '0')}-run`), asked: string[][] = [], inspectRun = vi.fn(async () => run);
   let gate = Promise.withResolvers<void>();

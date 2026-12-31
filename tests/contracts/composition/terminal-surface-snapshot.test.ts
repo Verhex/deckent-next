@@ -4,7 +4,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { clearConfigCache } from '#platform/index.js';
 import { inspectSurfaceRunIds } from '#composition/core/monitor/index.js';
 import { inspectConfiguredRun } from '#composition/core/runs/index.js';
-import { readScopeRunPage } from '#surfaces/core/cli-run/index.js';
+import { readScopeRunPage, resolveRunId } from '#surfaces/core/cli-run/index.js';
+import { join } from 'node:path';
 import { createSurfaceFollowSession, type SurfaceFollowEvent, type SurfacePushStep } from '#surfaces/core/terminal-kit/index.js';
 import { mountWorkline, settle, until, WORKLINE_TEST_LABELS } from '../support/workline-harness.js';
 import { surfaceSnapshotFixture } from '../support/surface-snapshot-fixture.js';
@@ -288,6 +289,17 @@ it('stops watched cards without stopping approval observation and refreshes when
   expect(view.stdout.text).not.toContain('rev 3');
   await type(view.stdin, '/tasks\r'); await until(() => view.stdout.text.includes('rev 3'), 'fresh watch activation');
   expect(view.stdout.text).toContain('A-NOTIFY');
+});
+
+it('a short id opens a Run beyond the bound of the listed ids, never one the person may not inspect', async () => {
+  const f = await fixture(false), config = join(f.folder, '.deckent/config.json'), document = JSON.parse(await readFile(config, 'utf8')) as { inspection: { workers: object } };
+  await writeFile(config, JSON.stringify({ ...document, inspection: { workers: { ...document.inspection.workers, maxEntries: 1 } } })); clearConfigCache();
+  const context = { root: f.folder, env: f.options.env, inspectSurfaceRunIds } as unknown as Parameters<typeof resolveRunId>[0], both = ['never-dispatched-run', 'snapshot-run'];
+  const [listed, ...rest] = await inspectSurfaceRunIds(f.folder, 's', f.options), older = both.find(id => id !== listed)!; expect(rest).toEqual([]);
+  expect(await resolveRunId(context, 's', older.slice(0, 5))).toBe(older); expect(await resolveRunId(context, 's', listed!.slice(0, 5))).toBe(listed);
+  const policy = JSON.parse(await readFile(f.policy, 'utf8')) as object;
+  await writeFile(f.policy, JSON.stringify({ ...policy, restrictions: [{ id: 'no-older', actions: ['inspect'], scopes: ['s'], principals: 'all', resource: { kind: 'run', ids: [older] } }] }), { mode: 0o600 });
+  expect(await resolveRunId(context, 's', older.slice(0, 5))).toBe(older.slice(0, 5));
 });
 
 it('lists and counts only the Runs the person may inspect, before any of them is read', async () => {

@@ -72,8 +72,9 @@ export function configuredConfigChoiceSources(root: string, options: ConfigLoadO
     if (source === 'companies') return values([context.config.company.id]); // Policy/membership pins this installation to one company; no foreign enumeration.
     if (source === 'pools') {
       const authorizer = new PoolControlPolicyAuthorization(contextPolicySource(context, context.document)), admitted: string[] = [];
-      for (const id of discoverConfigPools(await context.path(), config.storage.sqlite.busyTimeoutMs, limits.maxEntries)) if ((await authorizer.decide('inspect', id, scopeId, context.principal)).effect === 'allow') admitted.push(id);
-      return values(admitted);
+      const found = discoverConfigPools(await context.path(), config.storage.sqlite.busyTimeoutMs, limits.maxEntries);
+      for (const id of found.values) if ((await authorizer.decide('inspect', id, scopeId, context.principal)).effect === 'allow') admitted.push(id);
+      return values({ values: admitted, partial: found.partial });
     }
     return [];
   } };

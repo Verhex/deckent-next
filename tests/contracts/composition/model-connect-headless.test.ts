@@ -50,6 +50,7 @@ import { textOnlyModelInvocationRequest, roleModelInvocationReference, planSetup
 import { connectBindingNotes, connectWorkerFacts } from '#surfaces/core/cli-models/index.js';
 import { CODEX_FAMILY, fakeCodexNpm, writeFakeCodexCli } from '../../fixtures/native-headless/codex.js';
 import { initLine, assistantLine, resultLine, rateLimitLine, writeFakeCli } from '../../fixtures/native-headless/stream.js';
+import { terminalApproval } from '../support/terminal-runtime-client.js';
 import { me, runtime } from '../support/chat-turn-harness.js';
 import { measureTestShellHost } from '../../fixtures/shell-host.js';
 import { settleOnboarding } from '../../fixtures/onboarding-settled.js';
@@ -807,6 +808,26 @@ describe.skipIf(process.platform !== 'linux' || !sandbox)('S3-3 models connect c
       } finally { prune.mockReset(); layers.mockRestore(); binding.mockRestore(); }
     }
   }, 120_000);
+  it('L098: a consent change held for approval finishes when the same command runs again after the allow, with the time it was asked', async () => {
+    const h = await harness(null), decide = async (approvalId: string) => terminalApproval(h.f.project, 'decide', { schemaVersion: 1, scopeId: 'scope', approvalId, commandId: `decide-${approvalId}`, expectedRevision: 0,
+      decision: 'allow', reason: 'Allowed in the terminal', channel: 'local-terminal-card' }, { env: h.f.env });
+    await h.connect('l098-first');
+    await h.f.writePolicy([...h.f.grants, { id: 'ask-profiles', effect: 'require-approval', actions: ['write'], scopes: 'all', principals: me, resource: { kind: 'config', ids: ['project:provider_invocation_profiles'] } },
+      { id: 'decide', effect: 'allow', actions: ['inspect', 'decide'], scopes: 'all', principals: me, resource: { kind: 'approval', ids: 'all' } }]); platform.clearConfigCache();
+    const change = () => h.connect('l098-consent', { delegate: ['ai', 'system'] }), before = Date.now(), pending = await change(), asked = Date.now();
+    expect(pending).toMatchObject({ status: 'approval-pending', approval: { keyPath: 'provider_invocation_profiles' } });
+    await new Promise(resolve => setTimeout(resolve, 5));
+    expect((await change()).approval).toEqual(pending.approval);
+    expect((await h.profile())!.adapter.definition['delegatedUse']).toMatchObject({ classes: ['ai'] });
+    await decide(pending.approval!.approvalId);
+    expect(await change()).toMatchObject({ status: 'connected', steps: { profile: 'written' } });
+    const consent = (await h.profile())!.adapter.definition['delegatedUse'] as { atMs: number };
+    expect(consent).toMatchObject({ consentedBy: me[0], classes: ['ai', 'system'] });
+    expect(consent.atMs).toBeGreaterThanOrEqual(before); expect(consent.atMs).toBeLessThanOrEqual(asked);
+    // Another command asks for itself: an earlier allow never carries a new consent change.
+    const other = await h.connect('l098-other', { delegate: ['ai'] });
+    expect(other).toMatchObject({ status: 'approval-pending' }); expect(other.approval!.approvalId).not.toBe(pending.approval!.approvalId);
+  }, 60_000);
   it('without flags: the first CLI of the registry name in PATH (S7: that path, not its realpath) and s3c the Brain\'s own login dir (never ~/.claude); none in PATH is refused typed', async () => {
     const h = await harness(true), bin = join(h.f.data, 'path-bin'), home = h.f.env.HOME;
     await mkdir(bin); await symlink(h.executable, join(bin, 'claude')); await mkdir(join(home, '.claude'), { mode: 0o700 });

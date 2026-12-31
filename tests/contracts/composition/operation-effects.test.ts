@@ -633,7 +633,7 @@ it.skipIf(process.platform !== 'linux')('[requires Linux live OS session /proc i
   await expect(f.execute(f.command('uncertain'))).rejects.toMatchObject({ code: 'EFFECT_OUTCOME_UNKNOWN' });
   expect(f.state('uncertain')).toEqual({ state: 'unknown', sequence: 3 });
   expect(await unchanged(f.root, () => inspect(f, 'uncertain'))).toMatchObject({ record: { state: 'unknown', evidence: null } });
-  await expect(f.execute(f.command('blocked', { expectedVersion: '"v4"' }))).rejects.toMatchObject({ code: 'EFFECT_TARGET_BUSY' });
+  await expect(f.execute(f.command('blocked', { expectedVersion: '"v4"' }))).rejects.toMatchObject({ code: 'EFFECT_TARGET_BUSY', params: { earlier: 'uncertain' } }); // L248
   expect(await f.execute(f.command('uncertain', { expectedVersion: '"v3"' }))).toMatchObject({ status: 'settled', sequence: 3, version: '"v4"' });
   expect(f.server.operations).toHaveLength(3);
 

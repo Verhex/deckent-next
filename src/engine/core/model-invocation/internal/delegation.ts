@@ -1,6 +1,6 @@
 import { delegatedUseOf, delegationOwner, delegationPrincipalClass, subscriptionDelegationRefusal, subscriptionRawUseRefusal, subscriptionConsent, readHeadlessRejection, verifiedPrincipalSchema, type JsonObject, type ModelInvocationProfile, type VerifiedPrincipal } from '#domain/index.js';
 import { modelInvocationBillingAxis } from '#engine/core/provider-spend/index.js';
-import { ErrorRegistry, shellCommand } from '#platform/index.js';
+import { ErrorRegistry, flagWords, shellCommand } from '#platform/index.js';
 
 /**
  * Owner Q-H3 (2026-10-23), one rule for every caller of the invocation application: an AI/MCP actor or a system workload spends a subscription
@@ -22,7 +22,7 @@ export function subscriptionDelegationError(needed: string, profile: ModelInvoca
   const consent = delegatedUseOf(profile.adapter.definition);
   const classes: readonly string[] = ((consent as { classes?: unknown } | null)?.classes as readonly string[] | undefined)?.filter(value => value === 'ai' || value === 'system') ?? [];
   if (classes.includes(needed)) return ErrorRegistry.createError('HEADLESS_DELEGATION_REFUSED');
-  const command = shellCommand(['deckent', 'models', 'connect', '--scope', profile.scopeId, '--connection', profile.reference.providerId, '--model', profile.reference.modelId,
+  const command = shellCommand(['deckent', 'models', 'connect', ...flagWords('--scope', profile.scopeId), '--connection', profile.reference.providerId, '--model', profile.reference.modelId,
     '--delegate', ['ai', 'system'].filter(value => value === needed || classes.includes(value)).join(',')]);
   return ErrorRegistry.createError('HEADLESS_DELEGATION_REFUSED', { params: { needed, classes: classes.join(','), command } });
 }
@@ -40,6 +40,12 @@ export function subscriptionActor(input: VerifiedPrincipal) {
 export function prepareSubscriptionConsent(existing: JsonObject | null | undefined, classes: readonly ('ai' | 'system')[] | undefined,
   by: Readonly<{ issuer: string; subject: string }>, atMs: number) {
   return subscriptionConsent(existing, classes, by, atMs);
+}
+/** As above for a connect that writes: the time is asked only when a new consent is given; an unchanged one keeps its own. */
+export async function timedSubscriptionConsent(existing: JsonObject | null | undefined, classes: readonly ('ai' | 'system')[] | undefined,
+  by: Readonly<{ issuer: string; subject: string }>, at: () => Promise<number>) {
+  const consent = subscriptionConsent(existing, classes, by, -1);
+  return consent?.atMs === -1 ? subscriptionConsent(existing, classes, by, await at()) : consent;
 }
 export function readSubscriptionRejection(evidence: Parameters<typeof readHeadlessRejection>[0], adapterIds: ReadonlySet<string>) {
   return readHeadlessRejection(evidence, adapterIds);

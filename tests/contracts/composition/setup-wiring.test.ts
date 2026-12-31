@@ -14,6 +14,7 @@ import { loadConfigLanguage, observeBootstrapState, encodeBootstrapJournal, prod
 import { firstRunExecutionRules, OWNER_BASELINE_DEFAULT_FAMILIES, policyFileSchema } from '#domain/index.js';
 import { PROJECT_INSTRUCTION_SETUP_FAMILY } from '#surfaces/core/project-instructions/index.js';
 import { createSetupController, setupInitCommand, type SetupApplyResult, type SetupCommandContext } from '#surfaces/core/setup/index.js';
+import { closedLedgers } from '../support/ledger-sides.js';
 import { unsetRunnerMarkers } from '../support/person-env.js';
 
 /**
@@ -292,11 +293,12 @@ describe.skipIf(process.platform !== 'linux')('119-C2 setup execution permission
     const upgradePolicyTemplate = vi.fn<NonNullable<SetupCommandContext['upgradePolicyTemplate']>>();
     const en = 'Execution permissions are already covered: first-run-mcp-progress-run-reserve, first-run-mcp-progress-run-cancel, first-run-mcp-progress-attempts. Managed rollback leaves custom or role permissions in place.';
     const tr = 'Yürütme izinleri zaten karşılanıyor: first-run-mcp-progress-run-reserve, first-run-mcp-progress-run-cancel, first-run-mcp-progress-attempts. Yönetilen izinleri geri almak, özel veya rol üzerinden verilen izinleri kaldırmaz.';
+    const noSideFiles = await closedLedgers(join(f.root, '.deckent/state/ledger.db'));
     for (const [locale, notice] of [['en', en], ['tr', tr]] as const) {
       const run = surface(() => 'refused');
       const context = { ...run.context, env: f.env, upgradePolicyTemplate, previewSetupExecutionPermission };
       const controller = createSetupController({ context, root: f.root, locale, observed: { observation: base, registry }, flags: { json: false, yes: false } });
-      expect(await controller.offerExecution()).toBe(true);
+      expect(await controller.offerExecution()).toBe(true); await noSideFiles();
       expect(run.out()).toBe(`${notice}\n`);
       expect(controller.model()).toMatchObject({ rows: expect.arrayContaining([notice]), wrapNotice: true });
     }

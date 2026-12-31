@@ -1,6 +1,6 @@
 import { constants } from 'node:fs';
-import { chmod, lstat, mkdir, open, realpath } from 'node:fs/promises';
-import { dirname, isAbsolute, join, parse, resolve, sep } from 'node:path';
+import { chmod, lstat, mkdir, open, realpath, stat } from 'node:fs/promises';
+import { basename, dirname, isAbsolute, join, parse, resolve, sep } from 'node:path';
 import { backgroundWouldRecreate, digestPrivateFile, ErrorRegistry, PrivateFileError, readPrivateFile } from '#platform/index.js';
 export const refuse = (code: string, params?: Record<string, string>): never => { throw ErrorRegistry.createError(code, params ? { params } : undefined); };
 /** Reject a link or special file at every existing ancestor (owners are checked by each caller). Same-uid path swapping is outside the trusted host boundary. */
@@ -40,6 +40,13 @@ export async function ownerOnlyWritable(path: string): Promise<void> {
 async function privateDirectoryParent(path: string) {
   const parent = dirname(path);
   if (!await lstat(parent).catch(() => null)) await ensurePrivateDirectory(parent);
+}
+/** Whether two paths name one file, also through a bind mount or another spelling of its folder (the file itself may not exist yet). */
+export async function namesOneFile(left: string, right: string): Promise<boolean> {
+  const folder = (path: string) => stat(dirname(path), { bigint: true }).catch(error => { if (error.code === 'ENOENT') return null; throw error; });
+  if (left === right) return true;
+  const [a, b] = [await folder(left), await folder(right)];
+  return !!a && !!b && a.dev === b.dev && a.ino === b.ino && basename(left) === basename(right);
 }
 const PRIVATE_REFUSAL = { unsafe: 'BACKUP_PATH_UNSAFE', 'too-large': 'BACKUP_LIMIT', changed: 'BACKUP_STATE_CHANGED' } as const;
 /** The platform private-file read (KG12 F1). An absent file keeps its ENOENT (a vanished set member is a modified set). */

@@ -165,6 +165,17 @@ export function untitledWorkName(taskId: string, kind: string, locale: Locale): 
   return t('cli.human.untitledWork', { task: taskId, kind }, locale);
 }
 
+/** A Run as a person names it on every surface: its first titled task, else the first line of a task request, else its first task and kind; the
+ * untitled word only for a Run without tasks. */
+export function runTitle(run: Readonly<{ tasks: readonly Readonly<{ id: string; kind: string; taskBrief?: Readonly<{ title?: string | null | undefined; task?: string | null | undefined }> | undefined }>[] }>, locale: Locale): string {
+  const titled = run.tasks.find(task => task.taskBrief?.title)?.taskBrief?.title;
+  if (titled) return titled;
+  const task = run.tasks.find(item => item.taskBrief?.task?.trim())?.taskBrief?.task;
+  if (task) return task.trim().split(/\r?\n/u)[0]!.replace(/\s+/gu, ' ').trim();
+  const first = run.tasks[0];
+  return first ? untitledWorkName(first.id, first.kind, locale) : t('terminal.jobs.runFallback', {}, locale);
+}
+
 /** Lists a person reads: items that wait for someone first, then newest to oldest; stable for equal keys. */
 export function orderPendingFirst<T>(items: readonly T[], key: { readonly pending: (item: T) => boolean; readonly time: (item: T) => number | null | undefined }): T[] {
   const time = (item: T) => { const value = key.time(item); return value === null || value === undefined || !Number.isFinite(value) ? -Infinity : value; };

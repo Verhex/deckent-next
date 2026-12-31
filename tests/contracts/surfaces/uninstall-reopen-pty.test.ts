@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { lstat, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -39,8 +39,11 @@ describe.skipIf(process.platform !== 'linux' || !existsSync(cli))('uninstall kee
     // One owned cache entry, so keep-data has something to remove (otherwise it asks nothing and changes nothing).
     const area = join(project, '.deckent/state/scratch', 'a'.repeat(32), 'b'.repeat(32)), marker = join(project, '.deckent/installation/retired.json');
     await mkdir(area, { recursive: true, mode: 0o700 }); await writeFile(join(area, 'entry'), 'cache', { mode: 0o600 });
+    // The service runs when the person confirms: its own last writes while it stops are no change of what they confirmed.
+    const serving = spawn(process.execPath, [cli, 'runtime', 'serve'], { cwd: project, env, stdio: 'ignore' }), ended = new Promise(done => serving.once('exit', done));
+    for (const until = Date.now() + 60_000; Date.now() < until && !await run(['runtime', 'describe', '--json']).then(() => true, () => false);) await new Promise(done => setTimeout(done, 100));
     const removed = await pty(['uninstall', '--lang', 'en'], [['Remove, keep my data', '\r'], ['Will be removed', '\r', 'fresh']], true);
-    expect(removed.status, removed.output).toBe(0); expect(removed.output).toContain('Removal completed.');
+    expect(removed.status, removed.output).toBe(0); expect(removed.output).toContain('Removal completed.'); await ended;
     expect(await lstat(marker)).toBeTruthy(); await expect(lstat(area)).rejects.toMatchObject({ code: 'ENOENT' });
     // The service does not start in a retired folder.
     const serve = await run(['runtime', 'serve'], { NODE_ENV: 'test' }).then(() => null, (error: { stderr?: string; code?: number }) => error);

@@ -163,7 +163,8 @@ export function assertUninstallPlanCurrent(approved: UninstallPlan, current: Uni
 export function uninstallPlanDrift(approved: UninstallPlan, current: UninstallPlan): readonly string[] {
   // A resource the confirmation removes may already be gone (a replay, or removed meanwhile); any other change of the resource list is drift.
   // M1: every item binds its action, location, version, owner evidence and exact members; the uncertain items their scope and target.
-  const bound = (item: UninstallItem) => JSON.stringify([item.action, item.locator, item.version, item.owner, item.ownership, item.ownershipEvidence, [...item.members ?? []].sort()]);
+  // A kept item is never touched, so its version is no part of the consent: a stopping service writes its last records into the kept ledger.
+  const bound = (item: UninstallItem) => JSON.stringify([item.action, item.locator, item.action === 'keep' ? null : item.version, item.owner, item.ownership, item.ownershipEvidence, [...item.members ?? []].sort()]);
   const key = (item: UninstallWork['uncertain'][number]) => `${item.kind}:${item.scopeId}:${item.id}:${item.target ?? ''}`, named = new Set(approved.work.uncertain.map(key));
   const same = current.items.length === approved.items.length && current.items.every(item => {
     const was = approved.items.find(other => other.resourceId === item.resourceId); return !!was && (bound(was) === bound(item) || was.action === 'remove' && item.present === false); });

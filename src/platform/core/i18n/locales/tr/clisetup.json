@@ -34,6 +34,7 @@
   "remedy.EFFECT_OUTCOME_UNKNOWN.command": "{kind}/{id} üzerindeki operasyon otomatik olarak yeniden gönderilmez. Bu kaydı hedef sistemde kontrol edin; hedef yeniden yanıt verebildiğinde aynı komutu (aynı girdiyle) bir kez daha gönderin, deckent sonucu hedefin idempotency kaydından ikinci bir etki olmadan kapatır. Kayıtlı durum: deckent operation inspect --scope {sh_scope} --command-id {sh_command}",
   "remedy.EFFECT_TARGET_BUSY": "Bu kayıttaki önceki operasyon önce sonuçlanmalı: hedef yanıt verebildiğinde o önceki komutu (aynı girdiyle) yeniden gönderin. Durumu: `deckent operation inspect --scope <kapsam> --command-id <kimlik>`.",
   "remedy.EFFECT_TARGET_BUSY.command": "{kind}/{id} üzerindeki önceki operasyon önce sonuçlanmalı: hedef yanıt verebildiğinde o önceki komutu (aynı girdiyle) yeniden gönderin; ardından bu komut çalışabilir. Durumu: deckent operation inspect --scope {sh_scope} --command-id <önceki komut kimliği>",
+  "remedy.EFFECT_TARGET_BUSY.earlier": "{kind}/{id} üzerindeki {earlier} operasyonu önce sonuçlanmalı: hedef yanıt verebildiğinde o komutu (aynı girdiyle) yeniden gönderin; ardından bu komut çalışabilir. Durumu: deckent operation inspect --scope {sh_scope} --command-id {sh_earlier}",
   "inference.plan.header": "Profil {profile} · backend {backend}",
   "inference.plan.capacity": "Replika {replicas} · token bütçesi {tokenBudget} · max-num-seqs {maxSeqs} · KV havuzu {kvPoolGb} GiB (tahmin)",
   "inference.plan.launcher": "Başlatıcı {kind}: {argv}",

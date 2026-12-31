@@ -37,7 +37,7 @@ async function runSession(port: OnboardingPort, ui: OnboardingUi, io: CliCardIo,
     const steps = onboardingSteps(prepared.snapshot, true), locale = io.locale, file = port.uncommittedInstructions ? await port.uncommittedInstructions().catch(() => null) : null;
     const answer = await askOnboardingQuestion({ title: t('onboarding.done.title', {}, locale), step: 0, total: 0,
       body: [t('onboarding.done.body', { scope: prepared.snapshot.observation.folder.configuredScope ?? '-' }, locale),
-        ...prepared.snapshot.plan.stages.filter(row => row.id === 'work:kind' && row.reason.code === 'setup.work.cliGap').map(row => onboardingMessage(row.reason.code, row.reason.params, locale)),
+        ...prepared.snapshot.plan.stages.filter(row => row.id === 'work:kind' && ['setup.work.cliGap', 'setup.work.cliGapUnchecked'].includes(row.reason.code)).map(row => onboardingMessage(row.reason.code, row.reason.params, locale)),
         // Walk A5 #10: the instruction file setup wrote is not committed (workers read committed files only): the screen keeps the commit line.
         ...file ? [t('onboarding.instructions.uncommitted', { file }, locale), `${shellCommand(['git', 'add', file])} && ${shellCommand(['git', 'commit', '-m', t('onboarding.instructions.commitMessage', { file }, locale)])}`] : [],
         // A connection outside deckent's state keeps its limit and next step on this screen too (CARD-156).

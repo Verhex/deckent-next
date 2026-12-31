@@ -2,6 +2,7 @@ import type { ArtifactStore } from '#capabilities/index.js';
 import { sameAttemptIdentity } from '#domain/index.js';
 import type { AttemptIdentity, TaskGraph } from '#domain/index.js';
 import type { RunBoundDispatchStore } from '#engine/core/dispatch/index.js';
+import { readAttemptHandoffEvents } from '#engine/core/handoff-observation/index.js';
 import type { RunStore } from '#engine/core/runs/index.js';
 import { patchDigest, WorkspacePatchError, workspacePatchSchema, type PatchFile, type PatchStarts, type WorkspacePatch } from '#engine/core/workspace-patch-contract/index.js';
 import { directPatchPredecessors, patchPredecessors } from './permit.js';
@@ -12,10 +13,13 @@ export function patchStartsOf(graph: Pick<TaskGraph, 'tasks'>, taskId: string, p
   const depth = (id: string) => patchPredecessors(graph, id).length, above = [...patchPredecessors(graph, taskId)].sort((a, b) => depth(a) - depth(b));
   if (!above.length) return null;
   const startOf = (id: string) => new Map(directPatchPredecessors(graph, id).flatMap(start => (patches.get(start)?.changes ?? []).map(row => [row.path, row.after] as const)));
-  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b), written = new Map<string, (PatchFile | null)[]>(), left = startOf(taskId);
+  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b), written = new Map<string, (PatchFile | null)[]>(), left = startOf(taskId), first = new Map<string, PatchFile | null>();
   for (const id of above) {
     const start = startOf(id);
+    // A path this part put back to the Run's first content: its delivery writes that content too.
+    if (patches.has(id)) for (const path of start.keys()) if (!patches.get(id)!.changes.some(row => row.path === path)) written.set(path, [...written.get(path) ?? [], first.get(path) ?? null]);
     for (const { path, before, after } of patches.get(id)?.changes ?? []) {
+      if (!first.has(path)) first.set(path, before);
       if (!start.has(path) || !same(start.get(path), after)) written.set(path, [...written.get(path) ?? [], after]);
       if (!left.has(path)) left.set(path, before); // a part in between put it back as it was at the Run's first base
     }
@@ -26,17 +30,23 @@ export function patchStartsOf(graph: Pick<TaskGraph, 'tasks'>, taskId: string, p
 /** Who reads the starts: a person's operation, or the service's own check of a sealed candidate (nothing is shown or decided from it). A person needs the right to read
  * the part itself and every part it was built on, the same as when its worker got them, and to use the target the read then observes. */
 export type PatchStartAccess = 'service' | ((identity: AttemptIdentity) => Promise<void>);
-/** The starts of a part of a job with a permit; null = none (also every job without a permit). A start whose patch was not kept proves nothing; one that does not match its receipt is an error. */
-export function permitPatchStarts(store: Pick<RunStore, 'loadRun'> & RunBoundDispatchStore, artifacts: ArtifactStore, maxBytes: number, access: PatchStartAccess) {
+/** The starts of a part of a job with a permit; null = none. A job without a permit has them only for the paths this part put back (`undone`): its other overlaps with
+ * a delivered start stay an advanced base. A start whose patch was not kept proves nothing; one that does not match its receipt is an error. */
+export function permitPatchStarts(store: Pick<RunStore, 'loadRun'> & Parameters<typeof readAttemptHandoffEvents>[0] & RunBoundDispatchStore, artifacts: ArtifactStore, maxBytes: number, access: PatchStartAccess) {
   return async (patch: WorkspacePatch): Promise<PatchStarts | null> => {
     const { scopeId, runId, taskId } = patch.identity, run = await store.loadRun(scopeId, runId);
-    if (!run?.proposal?.permit || !run.bindings.some(row => sameAttemptIdentity(row.identity, patch.identity))) return null;
+    if (!run?.bindings.some(row => sameAttemptIdentity(row.identity, patch.identity))) return null;
     const above = patchPredecessors(run.graph, taskId); if (!above.length) return null;
     const allowed = async (identity: AttemptIdentity) => { if (access !== 'service') await access(identity); }; await allowed(patch.identity);
+    // The recorded starts, not the graph, say which patches this worker's copy held: a part accepted only later was never in it.
+    const started = new Set<string>(), permit = !!run.proposal?.permit, undone = new Map<string, { first: PatchFile | null; written: (PatchFile | null)[] }>();
+    const visit = async (identity: AttemptIdentity) => { for (const { kind, source } of (await readAttemptHandoffEvents(store, identity))?.events ?? [])
+      if (kind === 'workspace-started-from-patch' && !started.has(source.attemptId)) { started.add(source.attemptId); await allowed(source); await visit(source); } };
+    await visit(patch.identity);
     const found = new Map<string, WorkspacePatch>(); let left = maxBytes;
     for (const id of above) {
       const identity = run.bindings.filter(row => row.identity.taskId === id && row.observedKind === 'exited').at(-1)?.identity;
-      if (!identity || run.progress.find(row => row.taskId === id)?.phase !== 'accepted') continue;
+      if (!identity || run.progress.find(row => row.taskId === id)?.phase !== 'accepted' || !permit && !started.has(identity.attemptId)) continue;
       await allowed(identity);
       const receipt = (await store.loadBoundDispatch(identity))?.patch; if (!receipt) continue;
       if ((left -= receipt.byteLength) < 0) throw new WorkspacePatchError('PATCH_LIMIT', 'bytes');
@@ -45,7 +55,10 @@ export function permitPatchStarts(store: Pick<RunStore, 'loadRun'> & RunBoundDis
       const start = workspacePatchSchema.safeParse(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)));
       if (!start.success || !sameAttemptIdentity(start.data.identity, identity) || start.data.baseCommit !== patch.baseCommit) throw new WorkspacePatchError('PATCH_CORRUPT');
       found.set(id, start.data);
+      if (started.has(identity.attemptId)) for (const { path, before, after } of start.data.changes) if (!patch.changes.some(change => change.path === path))
+        undone.set(path, { first: before, written: [...undone.get(path)?.written ?? [], after] });
     }
-    return patchStartsOf(run.graph, taskId, found);
+    if (permit) return { ...patchStartsOf(run.graph, taskId, found)!, undone };
+    return undone.size ? { written: new Map(), left: new Map(), undone } : null;
   };
 }

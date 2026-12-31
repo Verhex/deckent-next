@@ -20,16 +20,17 @@ async function report(observer: BackupScheduleObserver, event: BackupScheduleEve
 const namedAt = (name: string) => Date.parse(/^recovery-(\d{4}-\d\d-\d\dT\d\d)-(\d\d)-(\d\dZ)-[0-9a-f-]{36}$/u.exec(name)?.slice(1).join(':') ?? '');
 const failureCode = (error: unknown) => error && typeof error === 'object' && 'code' in error && typeof error.code === 'string'
   && (error.code.startsWith('BACKUP_') || error.code === 'PROJECT_IDENTITY_UNAVAILABLE' || error.code === 'MANAGED_FILE_MISSING') ? error.code : 'BACKUP_IO';
-function dailyFailure(error: unknown): BackupScheduleEvent {
+function failed(error: unknown, trigger: BackupScheduleEvent['trigger'] = 'daily'): BackupScheduleEvent {
   if (error instanceof DeckentError && error.code === 'SECRET_STORE_TRUST_REQUIRED') {
     const reason = error.params?.['reason'], scope = error.params?.['scope'];
-    return { trigger: 'daily', status: 'failed', code: error.code, ...(typeof reason === 'string' ? { reason } : {}), ...(typeof scope === 'string' ? { scope } : {}) };
+    return { trigger, status: 'failed', code: error.code, ...(typeof reason === 'string' ? { reason } : {}), ...(typeof scope === 'string' ? { scope } : {}) };
   }
-  return { trigger: 'daily', status: 'failed', code: failureCode(error) };
+  return { trigger, status: 'failed', code: failureCode(error) };
 }
 async function runScheduledBackup(root: string, options: ConfigLoadOptions, trigger: 'daily' | 'before-upgrade', observer: BackupScheduleObserver) {
   const config = await loadComposedConfig(root, { ...options, heal: false });
-  if (config.backup.schedule !== trigger) return;
+  const daily = config.backup.schedule === 'daily'; // it also makes the set right before a ledger upgrade
+  if (config.backup.schedule !== trigger && !(daily && trigger === 'before-upgrade')) return;
   // The daily pass creates nothing for a project that is no longer at this path (moved away while the service runs).
   if (trigger === 'daily') await requireConfiguredProjectIdentity(root, options);
   const scopeId = config.service.identity?.scopeId;
@@ -43,10 +44,10 @@ async function runScheduledBackup(root: string, options: ConfigLoadOptions, trig
   // g2-yedek-dakika: the minute loop decides from the names this schedule writes (below), with no decryption or ledger scan;
   // full verification runs only when a new set is due (a 'daily' schedule: one day after the newest).
   if (trigger === 'daily' && (await readdir(directory)).some(name => Date.now() - namedAt(name) < 86400000)) return;
-  // Daily only (owner 2026-10-18): an older set that no longer verifies is reported and kept and never blocks the new set; before an upgrade it still stops the migration.
+  // Daily schedule only (owner 2026-10-18): an older set that no longer verifies is reported and kept and never blocks the new set; on the before-upgrade schedule it still stops the migration.
   const unverified: BackupScheduleEvent[] = [];
   const ordered = await inspectScheduledSets(directory, passphrase, config.installation.packageMeasurement,
-    trigger === 'daily' ? (set, error) => { unverified.push({ trigger, status: 'skipped', code: failureCode(error), set }); } : undefined);
+    daily ? (set, error) => { unverified.push({ trigger, status: 'skipped', code: failureCode(error), set }); } : undefined);
   for (const event of unverified) await report(observer, event);
   const name = `recovery-${new Date().toISOString().replaceAll(':', '-').replace(/\.\d{3}/, '')}-${randomUUID()}`;
   await executeConfiguredBackup(root, { schemaVersion: 1, action: 'create', scopeId, set: join(directory, name) }, passphrase, options);
@@ -56,17 +57,19 @@ async function runScheduledBackup(root: string, options: ConfigLoadOptions, trig
 }
 /** node:sqlite loads only when a ledger is actually opened, so importing the SDK never loads the native module (sqlite-ledger-lazy). */
 const nativeSqlite = () => createRequire(import.meta.url)('node:sqlite') as typeof import('node:sqlite');
-/** Called under service ledger custody before schema migration; failure prevents the upgrade. Fresh installs have nothing to back up. */
+/** Called under service ledger custody before schema migration. On the before-upgrade schedule a failure prevents the upgrade; on the daily one
+ * it is reported and the upgrade goes on (the person asked for no such hold, and the ways out of it exist only for before-upgrade). Fresh installs have nothing to back up. */
 export async function prepareScheduledBackup(root: string, options: ConfigLoadOptions, observer: BackupScheduleObserver = {}) {
   const config = await loadComposedConfig(root, { ...options, heal: false });
-  if (config.backup.schedule !== 'before-upgrade') return;
+  if (config.backup.schedule !== 'before-upgrade' && config.backup.schedule !== 'daily') return;
   const ledger = productResourcePath(config.productLayout, 'ledger');
   if (!await lstat(ledger).catch(error => { if (error.code === 'ENOENT') return null; throw error; })) return;
   const db = new (nativeSqlite().DatabaseSync)(ledger, { readOnly: true });
   let version;
   try { version = Number(db.prepare('PRAGMA user_version').get()?.['user_version']); } finally { db.close(); }
   if (version >= CURRENT_LEDGER_VERSION) return;
-  await runScheduledBackup(root, options, 'before-upgrade', observer);
+  try { await runScheduledBackup(root, options, 'before-upgrade', observer); }
+  catch (error) { if (config.backup.schedule !== 'daily') throw error; await report(observer, failed(error, 'before-upgrade')); }
 }
 /** The service waits in-flight backup work on shutdown before releasing ledger custody; timers stop on its AbortSignal. */
 export function startBackupSchedule(root: string, options: ConfigLoadOptions, signal: AbortSignal, observer: BackupScheduleObserver = {}) {
@@ -75,8 +78,8 @@ export function startBackupSchedule(root: string, options: ConfigLoadOptions, si
     if (config.backup.schedule !== 'daily') return;
     while (!signal.aborted) {
       try { await withBackgroundWrites(root, () => runScheduledBackup(root, options, 'daily', observer)); }
-      catch (error) { await report(observer, dailyFailure(error)); }
+      catch (error) { await report(observer, failed(error)); }
       try { await wait(60000, undefined, { signal }); } catch { if (signal.aborted) return; }
     }
-  })().catch(error => report(observer, dailyFailure(error)));
+  })().catch(error => report(observer, failed(error)));
 }

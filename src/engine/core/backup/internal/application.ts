@@ -1,5 +1,6 @@
 import { BeuserTransferError, assertUnsealedInstallation } from '#engine/core/beuser-realm/index.js';
 import { randomUUID } from 'node:crypto';
+import { resolve } from 'node:path';
 import { asPolicy, AUDIT_EVENT_SCHEMA_VERSION, evaluatePolicy, resolvePolicyBindings, type AuditEvent } from '#domain/index.js';
 import { ErrorRegistry, DeckentError, sha256 } from '#platform/index.js';
 import { policyVerdictRefusal } from '#engine/core/policy/index.js';
@@ -17,7 +18,7 @@ export class BackupApplication {
       schemaVersion: AUDIT_EVENT_SCHEMA_VERSION, eventId: randomUUID(), scopeId: command.scopeId,
       principal: { issuer: this.authority.principal.issuer, subject: this.authority.principal.subject },
       policyRevision: decision.policyRevision, atMs: this.now(), subject: { kind: 'backup-operation' as const, operationId,
-        action: command.action, installationId: this.authority.installationId, setPathDigest: sha256(command.set), targetPathDigest: command.action === 'restore' ? sha256(command.target) : null, ledgerDigest, phase, code,
+        action: command.action, installationId: this.authority.installationId, setPathDigest: sha256(resolve(command.set)), targetPathDigest: command.action === 'restore' ? sha256(command.target) : null, ledgerDigest, phase, code,
         decision: { effect: decision.effect, ruleId: decision.ruleId } },
     });
     if (decision.effect !== 'allow') {

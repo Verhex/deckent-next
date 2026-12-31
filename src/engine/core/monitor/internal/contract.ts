@@ -18,7 +18,7 @@ export type MonitorQuery = z.infer<typeof monitorQuerySchema>;
  * render this same value; the blocker is derived once (engine) and never re-derived by a surface.
  */
 export type MonitorInstallStatus = 'available' | 'unavailable' | 'denied';
-/** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export interface MonitorBuild { readonly sourceCommit: string | null; readonly sourceTreeSha256: string | null; readonly builtAt: string | null }
+/** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export interface MonitorBuild { readonly sourceCommit: string | null; readonly sourceTreeSha256: string | null; readonly builtAt: string | null; /** The release the service runs; absent or null from one that does not report it. */ readonly release?: string | null }
 export interface MonitorService {
   readonly state: 'running' | 'stopped' | 'unknown'; readonly instanceId: string | null; readonly processId: number | null;
   readonly build: MonitorBuild | null;

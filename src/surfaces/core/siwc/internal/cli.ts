@@ -1,6 +1,6 @@
 import { ErrorRegistry, EXIT_CODES, emit, globalConfigOptions, getConfigFieldDefault, loadConfig, t, type ExitCode } from '#platform/index.js';
 import { cliMode, askCliCard, resolveCommandScope, scopeLister, type CliCardRequest } from '#surfaces/core/cli-human/index.js';
-import { commandLocale, storeReviewText, type CliBaseContext } from '#surfaces/core/cli-kit/index.js';
+import { commandLocale, readFlagWord, storeReviewText, type CliBaseContext } from '#surfaces/core/cli-kit/index.js';
 import type { SiwcHandler, SiwcRequest } from './port.js';
 type KeyInput = NodeJS.ReadableStream & { isTTY?: boolean; isRaw?: boolean; setRawMode?: (on: boolean) => unknown };
 /** The browser wait, like the terminal window: Esc or Ctrl+C aborts it (the adapter closes its loopback listener before any write); the person's
@@ -24,10 +24,10 @@ export async function siwcCliCommand(argv: readonly string[], context: CliBaseCo
   if (cliMode(context, argv.includes('--json')).mode !== 'interactive') throw ErrorRegistry.createError('AUTHORITY_WITNESS_REQUIRED', { params: { operation: 'models.login' } });
   const flags = new Map<string, string>();
   for (let i = 2; i < argv.length; i++) {
-    const key = argv[i]!;
+    const { flag: key, inline } = readFlagWord(argv[i]!, ['--scope']);
     if (key === '--new-account' && !flags.has(key)) { flags.set(key, 'true'); continue; }
-    const value = argv[++i];
-    if (!['--connection', '--scope', '--connection-id', '--delegate', '--lang'].includes(key) || !value || value.startsWith('--') || flags.has(key)) throw ErrorRegistry.createError('CLI_USAGE');
+    const value = inline ?? argv[++i];
+    if (!['--connection', '--scope', '--connection-id', '--delegate', '--lang'].includes(key) || !value || inline === undefined && value.startsWith('--') || flags.has(key)) throw ErrorRegistry.createError('CLI_USAGE');
     flags.set(key, value);
   }
   const newAccount = flags.has('--new-account');

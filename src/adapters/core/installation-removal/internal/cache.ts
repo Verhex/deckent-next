@@ -71,7 +71,7 @@ export class InstallationCacheRemovalTarget implements EffectTarget {
     await level(path, 0);
     entries.sort((a, b) => a.path.localeCompare(b.path, 'en')); members.sort(); unlisted.sort();
     const content = entries.filter(entry => !records.has(entry.path));
-    return { entries, members, unlisted, parents: [...parents, path], version: content.length ? createHash('sha256').update(JSON.stringify(content)).digest('hex') : null };
+    return { entries, records, members, unlisted, parents: [...parents, path], version: content.length ? createHash('sha256').update(JSON.stringify(content)).digest('hex') : null };
   }
   /** Owner-named members, the unlisted entries a removal keeps, and the members' exact version (null when no member remains). */
   async inspect(target: { kind: string; id: string }) { const { members, unlisted, version } = await this.scan(this.resource(target)); return { members, unlisted, version }; }
@@ -87,6 +87,7 @@ export class InstallationCacheRemovalTarget implements EffectTarget {
       try {
         for (const entry of scan.entries.sort((a, b) => b.path.length - a.path.length)) {
           // Review follow-up: removal goes through the pinned parent (no link followed); a file must still be the scanned one, a member folder empty.
+          if (scan.records.has(entry.path)) { if (entry.directory) { started = true; await this.removeRecords(entry.path); } continue; }
           const now = entry.directory ? null : (await readPinnedFile(entry.path).catch(() => null))?.identity, same = now && now.dev === entry.dev && now.ino === entry.ino;
           if (!entry.directory && (!same || now.size !== entry.size || now.mtimeMs !== entry.mtime)) rejected();
           started = true; if (entry.directory) await removeEmptyPinnedDirectory(entry.path, true); else await removePinnedFile(entry.path, now!);
@@ -98,15 +99,30 @@ export class InstallationCacheRemovalTarget implements EffectTarget {
       } catch (cause) { if (started) throw new EffectTargetError('EFFECT_TARGET_UNKNOWN', { cause }); throw cause; }
     });
   }
+  /** The records folder a removal renamed. A writer whose record was being made at the rename adds it here afterwards; it then sees the fence, does not
+   * fill and withdraws the record itself, so the removal waits for that. A record its ended process left is removed. */
+  private async removeRecords(directory: string) {
+    const { budgetMs, pollMs } = this.writers!;
+    for (const until = performance.now() + budgetMs;;) {
+      for (const name of await readdir(directory).catch((error: NodeJS.ErrnoException) => error.code === 'ENOENT' ? [] : rejected())) {
+        const file = join(directory, name); if (await this.writerAlive(file).catch(() => true)) continue;
+        const read = await readPinnedFile(file); if (read) await removePinnedFile(file, read.identity);
+      }
+      try { return await removeEmptyPinnedDirectory(directory, true); } catch (error) { if (performance.now() >= until) throw error; }
+      await new Promise(resolve => setTimeout(resolve, pollMs));
+    }
+  }
+  private async writerAlive(file: string) {
+    // Withdrawn by its writer after the listing, also while it is being read (proven: link count 0 on the open handle, name gone from the same
+    // pinned folder): not a writer. Every other read or identity failure refuses.
+    const read = await readPinnedFile(file, { removedAsAbsent: true }).catch(() => rejected());
+    if (!read) return false;
+    const record = (() => { try { return JSON.parse(read.bytes.toString('utf8')) as { pid?: unknown; startedAtMs?: unknown } | null; } catch { return null; } })(), pid = record?.pid, started = record?.startedAtMs;
+    return typeof pid === 'number' && Number.isSafeInteger(pid) && pid > 0 && typeof started === 'number' && Number.isFinite(started) && basename(file).startsWith(`${pid}-`) ? recordedProcessState(pid, started) === 'alive' : rejected();
+  }
   private async writersEnded(resource: CacheRemovalResource) {
     const witness = this.writers; if (witness?.resourceId !== resource.resourceId) return;
-    const fence = join(resource.path, witness.fence), until = performance.now() + witness.budgetMs, alive = async (file: string) => {
-      // Withdrawn by its writer after the listing, also while it is being read (proven: link count 0 on the open handle, name gone from the same
-      // pinned folder): not a writer. Every other read or identity failure refuses.
-      const read = await readPinnedFile(file, { removedAsAbsent: true }).catch(() => rejected());
-      if (!read) return false;
-      const record = (() => { try { return JSON.parse(read.bytes.toString('utf8')) as { pid?: unknown; startedAtMs?: unknown } | null; } catch { return null; } })(), pid = record?.pid, started = record?.startedAtMs;
-      return typeof pid === 'number' && Number.isSafeInteger(pid) && pid > 0 && typeof started === 'number' && Number.isFinite(started) && basename(file).startsWith(`${pid}-`) ? recordedProcessState(pid, started) === 'alive' : rejected(); };
+    const fence = join(resource.path, witness.fence), until = performance.now() + witness.budgetMs;
     // The fence first (an existing one of a refused removal must be this user's plain single-link file, mode & 077 == 0); then no new writer fills.
     if (await open(fence, 'wx', 0o600).then(handle => handle.close(), async (error: NodeJS.ErrnoException) => error.code === 'ENOENT' ? 'absent'
       : error.code !== 'EEXIST' || ((await readPinnedFile(fence).catch(() => null))?.mode ?? 0o777) & PRIVATE_PERMISSION_MASK ? rejected() : undefined) === 'absent') return;
@@ -115,7 +131,7 @@ export class InstallationCacheRemovalTarget implements EffectTarget {
     const listing = (directory: string) => readdir(directory).catch((error: NodeJS.ErrnoException) => error.code === 'ENOENT' ? [] : rejected());
     const recorded = async () => (await Promise.all((await listing(resource.path)).filter(name => recordsDirectory(witness, name))
       .map(async name => (await listing(join(resource.path, name))).map(record => join(resource.path, name, record))))).flat();
-    while ((await Promise.all((await recorded()).map(alive))).some(Boolean)) {
+    while ((await Promise.all((await recorded()).map(file => this.writerAlive(file)))).some(Boolean)) {
       if (performance.now() >= until) rejected(); await new Promise(resolve => setTimeout(resolve, witness.pollMs)); }
   }
   async lookup(target: { kind: string; id: string }, idempotencyKey: string) {

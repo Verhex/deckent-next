@@ -6,6 +6,6 @@ Son güncelleme: 2026-12-31.
 
 | İş | Kimde | Durum | Sonraki adım |
 |---|---|---|---|
-| Bilinen sınırlar, plan ve takip sadeleştirmesi (tek PR) | Ana oturum | İncelemede | Temiz inceleme ve yeşil CI ile birleştir |
-| Güven düzeltmeleri 1–3 | Ana oturum | Başlamadı | Üç kusuru önce denemeyle göster |
+| Bilinen sınırlar, plan ve takip sadeleştirmesi (#423) | Ana oturum | İncelemede | Güven düzeltmeleriyle aynı PR'da birleşir |
+| Güven düzeltmeleri (386) | Ana oturum ve sekiz paralel kol | Sekiz kol birleşti, incelemede | Bulguları kapat, sahibin onayıyla birleştir |
 | Sabit ajanlar SA1 | Ana oturum | Plan onaylı (384); kod yok | Güven düzeltmelerinden sonra başla |

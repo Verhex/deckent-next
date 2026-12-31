@@ -67,6 +67,7 @@
   "cli.runtime.toolchainRefreshUpdated",
   "cli.skill.create.profile_required",
   "cli.task.deliver.checkAgain",
+  "cli.task.menu.decide.rejectClose",
   "cli.toolchains.auto.on",
   "cliContract.start.long",
   "coding.dependencies.allowance.withdrawEffect",

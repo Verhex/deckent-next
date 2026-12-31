@@ -53,7 +53,7 @@ const approval = (approvalId: string, createdAgoMs: number, expiresInMs: number 
   createdAtMs: ago(createdAgoMs), expiresAtMs: expiresInMs === null ? null : OBSERVED_AT + expiresInMs, ...overrides });
 const pool = (poolId: string, capacity: number | null, inFlight: number, heldBy: string | null = null): MonitorPool => ({ poolId, capacity, inFlight, held: heldBy !== null, heldBy });
 const SERVICE = { state: 'running' as const, instanceId: 'svc-01', processId: 31337,
-  build: { sourceCommit: 'b0e66d92c0ffee1234567890abcdef0123456789', sourceTreeSha256: 'f'.repeat(64), builtAt: '2026-10-02T08:00:00.000Z' } };
+  build: { sourceCommit: 'b0e66d92c0ffee1234567890abcdef0123456789', sourceTreeSha256: 'f'.repeat(64), builtAt: '2026-10-02T08:00:00.000Z', release: '1.0.0-beta.2.3' } };
 
 /** Every blocker code once (open Runs), plus terminal Runs: one accepted, one failed (first failure), one cancelled. */
 export const BLOCKER_CODES: readonly MonitorBlockerCode[] = ['none', 'waiting-pool-slot', 'pool-held', 'waiting-dependency', 'awaiting-approval', 'worker-running',

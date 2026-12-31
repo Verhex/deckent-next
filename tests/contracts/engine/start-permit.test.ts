@@ -295,7 +295,12 @@ describe('deliveries of a job the limit started', () => {
     expect(await active(deliveries(f, { policy: { schemaVersion: 1, revision: 'p2', restrictions: [], grants: [{ id: 'no', effect: 'deny', actions: ['use'], scopes: ['s'], principals: 'all', resource: { kind: 'work-permit', ids: [f.status().permit.permitId] } }] } as never }))).toBe('policy');
     expect(new SqliteTargetQueue(f.db).intentRuns(5)).toEqual([{ scopeId: 's', runId: 'r1', grantedBy: { id: 'owner', issuer: person.issuer, subject: person.subject } }]); // the pass acts as the person, never as the system
     expect(await active(deliveries(f, { permitEpoch: 'a'.repeat(64) }))).toBe('restored'); expect(await active(deliveries(f, { permitEpoch: null }))).toBe('restored');
-    f.withdraw(); expect(await active()).toBe('withdrawn');
+    // The status says so while the limit is still active: an unchanged installation reports nothing.
+    const shown = (setting_: typeof setting | undefined, registry?: Parameters<typeof startableClass>[1]) => startPermitStatus(f.audit, (scope, id) => f.approvals.standingStarts(scope, id), 's', f.state.now, f.state.on.epoch, { registry, setting: setting_ })!;
+    expect(shown(setting)).toMatchObject({ state: 'active' }); expect(shown(setting)).not.toHaveProperty('changed');
+    expect(shown({ ...setting, alwaysAskPaths: ['secret/**'] })).toMatchObject({ state: 'active', changed: ['delivery'] });
+    expect(shown({ ...setting, enabled: false })).toMatchObject({ changed: ['delivery'] });
+    f.withdraw(); expect(await active()).toBe('withdrawn'); expect(shown({ ...setting, alwaysAskPaths: ['secret/**'] })).not.toHaveProperty('changed');
   });
   it('hold a real patch to the folders as well: every changed file, both ends of a rename', async () => {
     const f = await installation({ delivery: true }); await f.draw({ delivery: true, paths: ['src/a'] }); expect((await f.propose(1)).status).toBe('accepted'); const run = (await f.store.loadRun('s', 'r1'))!, base = conditions();

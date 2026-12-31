@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { globalConfigEnvironment, shellCommand, ErrorRegistry, EXIT_CODES, messageText, emit, headlessGovernedUseText, loadConfig, t, terminalSafeText, type ConfigLoadOptions, type ExitCode, type Locale } from '#platform/index.js';
-import { commandLocale } from '#surfaces/core/cli-kit/index.js';
+import { globalConfigEnvironment, flagWords, shellCommand, ErrorRegistry, EXIT_CODES, messageText, emit, headlessGovernedUseText, loadConfig, t, terminalSafeText, type ConfigLoadOptions, type ExitCode, type Locale } from '#platform/index.js';
+import { commandLocale, readFlagWord } from '#surfaces/core/cli-kit/index.js';
 import { modelConnectRows, modelActivateCommand, resolveCommandScope, scopeLister, scopeNotice } from '#surfaces/core/cli-human/index.js';
 import { askModelsCard, modelsConfirmOptions, modelsInteractive, modelsSinks, reportModelsCancelled } from './io.js';
 import { modelConnectCommandSchema, type ModelConnectCommand, type ModelConnectResult } from '#domain/index.js';
@@ -17,12 +17,12 @@ const usage = (flag: string) => ErrorRegistry.createError('CLI_USAGE', { params:
 function parse(argv: readonly string[]) {
   const values = new Map<string, string>(); let json = false, help = false;
   for (let index = 2; index < argv.length; index++) {
-    const flag = argv[index]!;
+    const { flag, inline } = readFlagWord(argv[index]!, FLAGS);
     if ((flag === '--json' && !json)) { json = true; continue; }
     if (flag === '--no-color') continue;
     if ((flag === '--help' || flag === '-h') && !help) { help = true; continue; }
     if (!(FLAGS as readonly string[]).includes(flag) || values.has(flag)) throw usage(flag); // BeUser M-26: the refusal names the argument
-    const value = argv[++index]; if (!value || value.startsWith('-')) throw usage(flag);
+    const value = inline ?? argv[++index]; if (!value || inline === undefined && value.startsWith('-')) throw usage(flag);
     values.set(flag, value);
   }
   if (help) return { help, json, values };
@@ -74,9 +74,9 @@ export function renderModelConnect(result: ModelConnectResult, locale: Locale, r
 function resumeCommand(command: ModelConnectCommand): string {
   const model = 'nativeId' in command.model ? ['--model', command.model.nativeId] : 'reference' in command.model
     ? ['--reference', `${command.model.reference.providerId}@${command.model.reference.providerVersion}/${command.model.reference.modelId}@${command.model.reference.modelVersion}`] : [];
-  return shellCommand(['deckent', 'models', 'connect', '--scope', command.scopeId, '--connection', command.connection, ...(command.endpoint ? ['--endpoint', command.endpoint] : []), ...model,
+  return shellCommand(['deckent', 'models', 'connect', ...flagWords('--scope', command.scopeId), '--connection', command.connection, ...(command.endpoint ? ['--endpoint', command.endpoint] : []), ...model,
     ...(command.cli?.executable ? ['--executable', command.cli.executable] : []), ...(command.cli?.configDir ? ['--config-dir', command.cli.configDir] : []),
-    ...(command.delegate ? ['--delegate', command.delegate.length ? command.delegate.join(',') : 'none'] : []), '--command-id', command.commandId]);
+    ...(command.delegate ? ['--delegate', command.delegate.length ? command.delegate.join(',') : 'none'] : []), ...flagWords('--command-id', command.commandId)]);
 }
 /** `deckent models connect` (T4-B D2): the same `models.connect` application as SDK `connectModel`, MCP `connect_model` and the terminal. */
 export async function modelConnectCommand(argv: readonly string[], context: ModelCommandContext): Promise<void | ExitCode> {
@@ -114,9 +114,9 @@ const workerFacts = (root: string, options: ConfigLoadOptions, result: ModelConn
 const billingOf = (context: ModelCommandContext, connection: string) => (context as { providerConnect?: ConnectKinds }).providerConnect?.kinds.find(kind => kind.id === connection)?.billing;
 function connectPickOnly(argv: readonly string[]): { scope?: string; language?: string } | null {
   const picked: { scope?: string; language?: string } = {};
-  for (let index = 2; index < argv.length; index += 2) {
-    const flag = argv[index], value = argv[index + 1], key = flag === '--scope' ? 'scope' : flag === '--lang' ? 'language' : null;
-    if (!key || !value || value.startsWith('-') || picked[key] !== undefined) return null;
+  for (let index = 2; index < argv.length; index++) {
+    const { flag, inline } = readFlagWord(argv[index]!, FLAGS), value = inline ?? argv[++index], key = flag === '--scope' ? 'scope' : flag === '--lang' ? 'language' : null;
+    if (!key || !value || inline === undefined && value.startsWith('-') || picked[key] !== undefined) return null;
     picked[key] = value;
   }
   return picked;

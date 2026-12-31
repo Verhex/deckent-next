@@ -11,7 +11,7 @@ import { inspectToolchainRefresh, isToolchainRefreshInProgress, readToolchainRef
 import { createConfiguredConfigApplication, resolveConfiguredConfigPrincipal } from '#composition/core/config/index.js';
 import { openSqliteLedger } from '#adapters/core/sqlite-ledger/index.js';
 import { workerConsentBinding, configServiceState, restartConfigDigest } from '#engine/index.js';
-import { clearConfigCache, getConfigFieldDefault, loadConfig, prepareProductFile, productResourcePath, resolveProductLayout } from '#platform/index.js';
+import { clearConfigCache, getConfigFieldDefault, loadConfig, prepareProductFile, productResourcePath, resolveProductLayout, type DeckentError } from '#platform/index.js';
 import { createNativeCodingTemplate, readWorkerImageSources, type WorkerImageBuildRunner } from '#adapters/index.js';
 
 beforeEach(context => { if (process.platform !== 'linux') context.skip('configured policy/integrity flows need a verified POSIX UID'); });
@@ -152,7 +152,9 @@ describe('autonomous worker image refresh (WORKER-AUTO-REFRESH)', () => {
     const once = await updateConfiguredToolchains(f.root, { apply: true }, f.options, after);
     expect(late).toBe(true); expect(once.decision).toBe('no-change');
     expect(once.plan!.report.providers.find(entry => entry.provider === 'codex')!.admitted.map(pin => pin.profile.id)).toEqual([bound.id]);
-    await expect(updateConfiguredToolchains(f.root, { apply: true }, f.options, f.deps)).rejects.toMatchObject({ code: 'WORKER_IMAGE_CONSENT_MISSING' });
+    const unconsented = await updateConfiguredToolchains(f.root, { apply: true }, f.options, f.deps).catch((error: unknown) => error) as DeckentError;
+    expect(unconsented).toMatchObject({ code: 'WORKER_IMAGE_CONSENT_MISSING' });
+    for (const locale of ['en', 'tr'] as const) expect(unconsented.localize!(locale).message).toContain('/setup'); // where the card is that records the consent
     expect(f.state.builds).toBe(4);
   });
 

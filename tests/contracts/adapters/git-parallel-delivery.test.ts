@@ -634,6 +634,13 @@ const objects = async (root: string) => (await exec('find', [join(root, '.git', 
 const planned = async (f: Awaited<ReturnType<typeof fixture>>, p: WorkspacePatch) => { const { manifest } = await f.prepare(p);
   return { manifest, plan: await f.files.plan({ schemaVersion: 1, commandId: p.identity.runId, identity: p.identity, integrationCommandId: manifest.command.commandId }, manifest, p, metadata) }; };
 describe.skipIf(process.platform !== 'linux')('working-tree delivery (owner 2026-11-05 R9p)', () => {
+  it('L429: a start\'s change this part undid still stands in the files: refused before anything is written, and delivered once it is gone', async () => {
+    const f = await fixture(false, 'sha1', true), p = f.patch('wt', 'b.txt', 'b before\n', 'b after\n'), file = (text: string) => patchFile(Buffer.from(text), '100644');
+    const target = new GitIntegrationTarget(f.options, limits, undefined, async () => ({ written: new Map(), left: new Map(), undone: new Map([['a.txt', { first: file('a before\n'), written: [file('a pred\n')] }]]) }));
+    await writeFile(join(f.sourceRoot, 'a.txt'), 'a pred\n');
+    await expect(target.observe(p)).rejects.toMatchObject({ code: 'PATCH_CONFLICT' }); expect(await readFile(join(f.sourceRoot, 'b.txt'), 'utf8')).toBe('b before\n');
+    await writeFile(join(f.sourceRoot, 'a.txt'), 'a before\n'); await expect(target.observe(p)).resolves.toBeDefined();
+  });
   it('writes the accepted change into the files only; other WIP, index, HEAD, refs and the object store stay; originals and permissions are kept', async () => {
     const f = await fixture(false, 'sha1', true);
     await exec('chmod', ['600', join(f.sourceRoot, 'a.txt')]); await writeFile(join(f.sourceRoot, 'b.txt'), 'b person WIP\n'); await writeFile(join(f.sourceRoot, 'notes.txt'), 'untracked\n');

@@ -1,5 +1,5 @@
 import { BACKUP_RESOURCES, packBackupState, type BackupState, type BackupLimits } from '#engine/index.js';
-export { splitArchivedConfig, archivedConfigDocument, BACKUP_RESOURCES, packBackupState, unpackBackupState as unpackState } from '#engine/index.js';
+export { archivedAsOneConfig, splitArchivedConfig, archivedConfigDocument, BACKUP_RESOURCES, packBackupState, unpackBackupState as unpackState } from '#engine/index.js';
 export type { BackupState, BackupLimits } from '#engine/index.js';
 import { productResourcePath, type ProductLayout, type ProductResource } from '#platform/index.js';
 import { lstat, opendir } from 'node:fs/promises';

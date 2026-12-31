@@ -32,7 +32,7 @@ export interface ProjectAttachmentPorts {
   target(registration: InstallationRegistration): Promise<{ readonly location: AttachmentLocation; readonly projectId: string | null; readonly companyId: string; readonly configDigest: string; readonly writeRoot?: string }>;
   preparation?(source: InstallationSource): Promise<AttachmentPreparation>;
   ensureProject(projectId: string): Promise<void>;
-  /** Whether the project folder still holds its own attachment record. */
+  /** Whether the project folder still holds its own attachment record, or cannot be asked now. */
   retainsAttachment?(projectRoot: string): Promise<boolean>;
   verify?(attachment: Pick<ProjectAttachment, 'scopeId'>): Promise<unknown>;
   /** The ordinary scoped read of the project here: its proven connection, or null where it is not an attached project. */

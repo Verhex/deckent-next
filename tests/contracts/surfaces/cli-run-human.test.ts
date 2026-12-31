@@ -140,6 +140,21 @@ it('run list off a terminal without a scope or a configured default refuses with
   expect(s.calls).toEqual([]);
 });
 
+it('a list at its bound says older Runs are not in it (EN/TR); an older Run still opens by its short id, and one whose exact id is a prefix of newer ones by that id', async () => {
+  const older = `c3d4${'0'.repeat(60)}`, views = [{ ...view(), runId: 'job-3' }, { ...view(), runId: 'job-2' }, { ...view(), runId: LONG }, { ...view(), runId: older }, { ...view(), runId: 'job-' }], s = store(views);
+  // The host's id query: newest first, `narrow` before the bound (`inspection.workers.maxEntries`).
+  const context = (bound: number) => ({ ...s.context, inspectSurfaceRunIds: async (_root: string, _scope: string, _options: unknown, _binding?: string, _select?: string, narrow: (id: string) => boolean = () => true) =>
+    views.map(item => item.runId).filter(narrow).slice(0, bound) });
+  const root = await project({ inspection: { workers: { maxEntries: 2 } } });
+  for (const [locale, line] of [['en', 'Only the newest 2 Runs are listed. An older one opens by its id'], ['tr', 'Yalnız en yeni 2 iş listelenir. Daha eskisi kimliğiyle açılır']] as const)
+    for (const argv of [['run', 'list'], ['report']]) expect((await run([...argv, '--scope', 's', '--lang', locale], context(2), root)).text).toContain(line);
+  const inspected = await run(['run', 'inspect', '--scope', 's', '--id', 'c3d40000', '--lang', 'en'], context(2), root);
+  expect(inspected.code, inspected.err).toBe(0); expect(inspected.text).toContain('Run c3d40000 |');
+  s.calls.length = 0; expect((await run(['run', 'inspect', '--scope', 's', '--id', 'job-', '--lang', 'en'], context(2), root)).code).toBe(0); expect(s.calls).toEqual(['inspect:job-']);
+  const whole = await project();
+  for (const argv of [['run', 'list'], ['report']]) expect((await run([...argv, '--scope', 's', '--lang', 'en'], context(100), whole)).text).not.toContain('Only the newest');
+});
+
 it('a short id resolves on inspect and on the AI control path; an ambiguous prefix refuses before any read; an unknown one reads as typed (RUN_NOT_FOUND, TR, exit 1)', async () => {
   const root = await project();
   const s = store([view(), { ...view(), runId: OTHER }]);
@@ -149,7 +164,7 @@ it('a short id resolves on inspect and on the AI control path; an ambiguous pref
   expect((await run(['run', 'inspect', '--scope', 's', 'a1b2c3', '--id', 'a1b2c3'], s.context, root)).code).toBe(2);
   s.calls.length = 0;
   const ambiguous = await run(['run', 'inspect', '--scope', 's', '--id', 'a1b2', '--json'], s.context, root);
-  expect(ambiguous.code).toBe(2); expect(JSON.parse(ambiguous.err).code).toBe('CLI_ID_AMBIGUOUS'); expect(s.calls).toEqual(['ids:s']);
+  expect(ambiguous.code).toBe(2); expect(JSON.parse(ambiguous.err).code).toBe('CLI_ID_AMBIGUOUS'); expect(s.calls).toEqual(['ids:s', 'ids:s']); // the prefix, then the exact id
   const missing = await run(['run', 'inspect', '--scope', 's', '--id', 'ffff0000', '--lang', 'tr'], s.context, root);
   expect(missing.code).toBe(1); expect(missing.err).toContain('Kayıtlı iş bulunamadı: ffff0000.');
   s.calls.length = 0;

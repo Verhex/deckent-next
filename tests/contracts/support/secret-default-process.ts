@@ -28,7 +28,7 @@ export const SEALED = 'core.secret-store.encrypted-file@1';
 // global installation directory `<at>`, which the automatic registration makes (its "already registered" check) after the reservation check
 // and before its preview. `made:<suffix>` kills right after that directory is created, `linked:<suffix>` right after that name is linked,
 // `unrenamed:<suffix>` right before the rename onto it. KC_R11_REPLACE=`<folder>` with `replace:<text>` (journal record) or
-// `replace-after:<suffix>` (rename) puts another, empty directory at the same path instead of killing. KC_R11_FOREIGN=`<folder>`: somebody else
+// `replace-after:<suffix>` (rename) puts another, empty directory at the same path instead of killing; `lose:<text>` leaves nothing there. KC_R11_FOREIGN=`<folder>`: somebody else
 // creates that folder, with their own settings (none with KC_R11_FOREIGN_EMPTY), right before this process would.
 export const KILL_AT = `data:text/javascript,${encodeURIComponent(`import fs from 'node:fs'; import { syncBuiltinESMExports } from 'node:module';
 const at = process.env.KC_R11_KILL_AT ?? '', [when, text] = at.includes(':') ? [at.slice(0, at.indexOf(':')), at.slice(at.indexOf(':') + 1)] : [at ? 'mkdir' : 'none', at];
@@ -40,7 +40,7 @@ const swapAt = path => { if (swap?.length && String(path) === swap[3]) { fs.rena
 const remounted = path => { const at = process.env.KC_R11_DEVICE; if (!at) return false; try { return String(path) === at || String(path) === fs.realpathSync(at); } catch { return false; } };
 const moved = async (path, look) => { const info = await look; if (remounted(path)) info.dev += typeof info.dev === 'bigint' ? 1n : 1; return info; };
 let replaced = false;
-const replace = () => { const folder = process.env.KC_R11_REPLACE; if (replaced) return; replaced = true; fs.renameSync(folder, folder + '-replaced'); fs.mkdirSync(folder, { mode: 0o700 }); };
+const replace = () => { const folder = process.env.KC_R11_REPLACE; if (replaced) return; replaced = true; fs.renameSync(folder, folder + '-replaced'); if (when !== 'lose') fs.mkdirSync(folder, { mode: 0o700 }); };
 // Folders and records are written inside an opened parent (/proc/self/fd/<n>/<name>): every hook compares the place it names.
 const placed = path => String(path).replace(/^\\/proc\\/self\\/fd\\/\\d+/u, parent => fs.readlinkSync(parent));
 fs.promises.mkdir = async function (path, ...rest) { if (placed(path) === process.env.KC_R11_FOREIGN && !fs.existsSync(path)) {
@@ -51,7 +51,7 @@ fs.promises.link = async function (from, to) { const place = placed(to); await l
 fs.promises.rename = async function (from, to) { const place = placed(to); if (when === 'before' && journal(from, place)) kill(); if (when === 'unrenamed' && place.endsWith(text)) kill();
   await rename.call(this, from, to); if (when === 'after' && journal(to, place)) kill();
   if (when === 'swap' && journal(to, place)) swapAt(swap?.[3]);
-  if (when === 'replace' && journal(to, place)) replace(); if (when === 'replace-after' && place.endsWith(text)) replace();
+  if ((when === 'replace' || when === 'lose') && journal(to, place)) replace(); if (when === 'replace-after' && place.endsWith(text)) replace();
   if (when === 'renamed' && place.endsWith(text)) kill();
   if (when === 'store' && place.endsWith('/config.json') && fs.existsSync(to + '.secret-custody.write-lock/owner.json')) kill(); };
 fs.promises.open = async function (path, ...rest) { swapAt(path); return open.call(this, path, ...rest); };

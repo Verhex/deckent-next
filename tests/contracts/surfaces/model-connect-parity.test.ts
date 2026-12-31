@@ -104,6 +104,22 @@ describe('models.connect surface parity', () => {
     } finally { vi.unstubAllEnvs(); }
   });
 
+  it('L181: ids that start with "-" survive the printed connect and activate commands; a separate dash value is still a flag', async () => {
+    const seen: ModelConnectCommand[] = [], activated: unknown[] = [], out: string[] = [], dash = { ...stale, reference: { ...stale.reference, modelId: '-astra' } };
+    const pending = { ...result, scopeId: '-ops', status: 'approval-pending', approval: { approvalId: 'ap-1', keyPath: 'provider_catalog', layer: 'project' }, staleActivations: [dash] } as unknown as ModelConnectResult;
+    const context = { root: '/project', env: {}, stdout: { write: (text: string) => { out.push(text); return true; } } as never,
+      connectModel: async (_root: string, input: ModelConnectCommand) => { seen.push(input); return pending; },
+      admitModelActivation: async (_root: string, input: unknown) => { activated.push(input); throw new Error('stop after parse'); } };
+    await modelsCommand(['models', 'connect', '--scope=-ops', '--connection', 'openai-api', '--model', 'gpt-6-luna'], context);
+    expect(seen[0]).toMatchObject({ scopeId: '-ops' });
+    await cliMain(/(deckent models connect .*--command-id \S+)/u.exec(out.join(''))![1]!.split(' ').slice(1), context);
+    expect(seen[1]).toEqual(seen[0]);
+    const activate = /(deckent models activate .*)/u.exec(out.join(''))![1]!.replace('<new id>', 'a-1');
+    await modelsCommand([...activate.split(' ').slice(1), '--json'], context as never).catch(() => undefined);
+    expect(activated).toMatchObject([{ scopeId: '-ops', reference: { modelId: '-astra' } }]);
+    await expect(modelsCommand(['models', 'connect', '--scope', '-ops', '--connection', 'openai-api'], context)).rejects.toMatchObject({ code: 'CLI_USAGE' });
+  });
+
   it('BeUser alpha.56.1 (Ayşe): the person\'s text leads with the model and its state; the reference, key and bookkeeping steps follow', async () => {
     const out: string[] = [];
     await modelsCommand(['models', 'connect', '--scope', 'scope', '--connection', 'local-openai', '--command-id', 'c-3', '--lang', 'tr'], { root: '/project', env: {},
@@ -114,7 +130,7 @@ describe('models.connect surface parity', () => {
     // K4: the model left at an older catalog revision is named with the exact step (the connect itself succeeded).
     const named = lines.findIndex(line => line.startsWith('openai-api@1/gpt-6-astra@1:'));
     expect(lines.slice(named, named + 2)).toEqual(['openai-api@1/gpt-6-astra@1: Etkinlik eski katalog revizyonuna ait. Bu kapsamda yeniden etkinleştirin.',
-      `deckent models activate --scope scope --provider openai-api --provider-version 1 --model gpt-6-astra --model-version 1 --command-id <yeni kimlik> --expected-revision 3 --binding-digest ${'b'.repeat(64)} --catalog-revision connect-new`]);
+      `deckent models activate --scope=scope --provider=openai-api --provider-version 1 --model=gpt-6-astra --model-version 1 --command-id <yeni kimlik> --expected-revision 3 --binding-digest ${'b'.repeat(64)} --catalog-revision=connect-new`]);
   });
 
   it('S3-3: the CLI kind takes the executable, the login dir and the consent choice into the same command; the result names the login and the consent', async () => {
@@ -160,6 +176,12 @@ describe('models.connect surface parity', () => {
     expect(connectWorkerNote(systemOnly, { bound: false, pinned: false, consent: { missing: 'catalog' } }, 'en'))
       .toContain(t('headless.connect.workerConsentUnverified', { missing: t('headless.connect.consentMissing.catalog', {}, 'en') }, 'en'));
     expect(connectWorkerNote(systemOnly, null, 'en')).not.toContain('deckent models connect --scope');
+    // L100: this connect gave `ai`, but the saved profile could not be verified: the consent is unconfirmed, never silently taken as given.
+    for (const locale of ['en', 'tr'] as const) for (const missing of ['profile', 'catalog'] as const) {
+      const unconfirmed = t('headless.connect.workerConsentUnconfirmed', { missing: missing === 'catalog' ? t('headless.connect.consentMissing.catalog', {}, locale) : t('headless.connect.consentMissing.profile', {}, locale) }, locale);
+      expect(connectWorkerNote(cli, { bound: false, pinned: false, consent: { missing } }, locale)).toContain(unconfirmed);
+      expect(connectWorkerNote({ ...cli, worker: 'written' }, { bound: true, pinned: true, consent: { missing } }, locale)).toBe(unconfirmed);
+    }
     expect(connectWorkerNote({ ...systemOnly, worker: 'written' }, null, 'en')).toBeNull();
     // A stale binding with several provable targets offers the choice; with none, no command is guessed.
     const notes = connectBindingNotes({ bound: true, pinned: true, stale: [{ kind: 'coding', targets: ['p-a', 'p-b'] }, { kind: 'review', targets: [] },

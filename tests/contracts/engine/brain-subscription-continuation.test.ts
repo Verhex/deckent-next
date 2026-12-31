@@ -4,7 +4,8 @@ import type { ModelInvocationCommand, RunProposal } from '#domain/index.js';
 import { sha256 } from '#platform/index.js';
 import { proposalFixture } from '../support/run-proposal.js';
 
-it('keeps the trusted continuation command identity and attributes the proposal to the paid receipt', async () => {
+// L166: the below-recommended note follows the model that planned, whichever side of the class each model is on.
+it.each([[true, false], [false, true]])('keeps the trusted continuation command identity and attributes the proposal and its Brain note to the paid receipt (first below: %s, paid below: %s)', async (firstBelow, paidBelow) => {
   const principal = { id: 'owner', issuer: 'test', subject: 'owner', assurance: 'os-user' as const, scopeIds: ['s'] };
   const reference = { providerId: 'p', providerVersion: 1, modelId: 'plan', modelVersion: 1 };
   const paid = { ...reference, modelId: 'chosen-api' };
@@ -12,13 +13,13 @@ it('keeps the trusted continuation command identity and attributes the proposal 
     expectedBinding: { encodingVersion: 1, algorithm: 'sha256', digest: 'b'.repeat(64) }, nativeRequest: {} };
   const next = { ...invocation, commandId: 'paid-continuation', reference: paid }, capability = new WeakSet([next]);
   const { graph, requiredPermissions, budgetCeiling } = proposalFixture('business');
-  let calls = 0, proposed: RunProposal | undefined;
+  let calls = 0, proposed: RunProposal | undefined, note: boolean | undefined;
   const seen: string[] = [];
   const ports: BrainPlanPorts = {
     inspect: async () => null,
-    prepare: async () => ({ invocation, prompt: { template: { id: 't', version: 1, digest: 'd'.repeat(64) }, summaryChars: 64,
+    prepare: async () => ({ invocation, brainBelowRecommended: firstBelow, prompt: { template: { id: 't', version: 1, digest: 'd'.repeat(64) }, summaryChars: 64,
       inputDigest: 'i'.padEnd(64, '0'), contextDigest: 'c'.padEnd(64, '0'), intent: 'plan', messages: [], invocationSettings: {} } as never }),
-    continueBilling: async (_command, _result, notice) => { notice(paid); return next; },
+    continueBilling: async (_command, _result, notice) => { notice(paid); return { command: next, belowRecommended: paidBelow }; },
     invoke: async command => {
       calls++;
       if (calls === 2) expect(capability.has(command)).toBe(true);
@@ -29,10 +30,11 @@ it('keeps the trusted continuation command identity and attributes the proposal 
         outcome: calls === 1 ? { state: 'rejected', evidence: {} } : { state: 'responded', content: { digest: sha256('reply') } } } } as never;
     },
     text: () => JSON.stringify({ graph, budgetCeiling, requiredPermissions }), stoppedAtLength: () => false,
-    propose: async proposal => { proposed = proposal; return {} as never; },
+    propose: async (proposal, below) => { proposed = proposal; note = below; return {} as never; },
   };
-  await new BrainPlanApplication({ verify: async () => principal }, ports).plan({ schemaVersion: 1, scopeId: 's', commandId: 'plan', intent: 'plan a purchase' },
+  const outcome = await new BrainPlanApplication({ verify: async () => principal }, ports).plan({ schemaVersion: 1, scopeId: 's', commandId: 'plan', intent: 'plan a purchase' },
     undefined, undefined, progress => { seen.push(progress.kind); });
+  expect([note === true, 'brainBelowRecommended' in outcome]).toEqual([paidBelow, paidBelow]);
   expect(calls).toBe(2); expect(seen).toEqual(['billing-switch']);
   expect(proposed?.source).toMatchObject({ kind: 'model', receipt: { commandId: next.commandId, invocationId: 'inv-2', reference: paid }, contribution: { billingAxis: 'metered' } });
 });
@@ -50,7 +52,7 @@ it('Astra R2/R4: a correction after a paid continuation is admitted by the host 
       inspect: async () => null,
       prepare: async () => ({ invocation, kinds: ['purchase'], correctionRetries: 1, prompt: { template: { id: 't', version: 1, digest: 'd'.repeat(64) }, summaryChars: 64,
         inputDigest: 'i'.padEnd(64, '0'), contextDigest: 'c'.padEnd(64, '0'), intent: 'plan', messages: [], invocationSettings: {} } as never }),
-      continueBilling: async (_command, _result, notice) => { notice(paid); return next; },
+      continueBilling: async (_command, _result, notice) => { notice(paid); return { command: next, belowRecommended: false }; },
       admitCorrection: async (from, to) => { admitted.push([from.commandId, to.reference.modelId]); if (admit === 'drift') throw Object.assign(new Error('drift'), { code: 'MODEL_INVOCATION_PROFILE_CONFLICT' }); },
       invoke: async command => { calls++;
         return { receipt: { request: { requestDigest: modelInvocationRequestDigest(command), commandId: command.commandId, reference: command.reference, expectedBinding: command.expectedBinding, scopeId: 's' },

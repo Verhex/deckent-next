@@ -343,11 +343,11 @@ describe('work surface: approvals', () => {
 });
 
 describe('work surface: /cancel', () => {
-  const run = { runId: 'run-7', scopeId: 'scope-a', revision: 3, cancellationRequested: false, tasks: [{ phase: 'active' }] } as unknown as RunView;
+  const run = { runId: 'run-7', scopeId: 'scope-a', revision: 3, cancellationRequested: false, tasks: [{ id: 'readme-clone-note', kind: 'verify', phase: 'active' }] } as unknown as RunView;
   it('keeps the cancellation question open for a sentence', async () => {
     const cancelRun = vi.fn(async () => 'CANCELLED');
     const view = mount({ ledger: { ...baseLedger, async listRunIds() { return ['run-7']; }, async inspectRun() { return run; }, cancelRun } }, 1000);
-    await view.type('/cancel\r'); await view.card('> Untitled run', 'cancel picker'); await view.type('\r');
+    await view.type('/cancel\r'); await view.card('> readme-clone-note (verify task)', 'cancel picker'); await view.type('\r');
     await view.card('C-PROMPT', 'cancel question');
     for (const word of ['yarın', 'nasıl']) {
       for (const ch of word) { view.stdin.write(ch); await settle(80); }
@@ -359,7 +359,7 @@ describe('work surface: /cancel', () => {
     const cancelled: Array<[string, number]> = [];
     const view = mount({ ledger: { ...baseLedger, async listRunIds() { return ['run-7']; }, async inspectRun(runId: string) { return runId === 'run-7' ? run : null; },
       async cancelRun(runId: string, revision: number) { cancelled.push([runId, revision]); return 'CANCEL-OUTCOME rendered'; } } });
-    await view.type('/cancel\r'); await view.card('> Untitled run', 'cancel picker'); await view.type('\r');
+    await view.type('/cancel\r'); await view.card('> readme-clone-note (verify task)', 'cancel picker'); await view.type('\r');
     await view.card('C-PROMPT', 'confirm card');
     expect(view.frame()).toContain('C-TITLE run-7'); expect(view.frame()).toContain('C-DETAIL 3 active:1');
     await view.type('n');
@@ -367,12 +367,12 @@ describe('work surface: /cancel', () => {
     expect(cancelled).toEqual([]);
     // Ctrl+C on an open card is the safe answer (keep running) and never exits the terminal.
     let exited = false; void view.instance.waitUntilExit().then(() => { exited = true; });
-    await view.type('/cancel\r'); await view.card('> Untitled run', 'cancel picker'); await view.type('\r');
+    await view.type('/cancel\r'); await view.card('> readme-clone-note (verify task)', 'cancel picker'); await view.type('\r');
     await view.card('C-PROMPT', 'ctrl+c card');
     view.stdin.write('\u0003');
     await until(() => view.frame().includes('C-KEPT run-7') && !view.frame().includes('C-PROMPT'), 'ctrl+c keeps the run');
     expect(exited).toBe(false); expect(cancelled).toEqual([]);
-    await view.type('/cancel\r'); await view.card('> Untitled run', 'cancel picker'); await view.type('\r');
+    await view.type('/cancel\r'); await view.card('> readme-clone-note (verify task)', 'cancel picker'); await view.type('\r');
     await view.card('C-PROMPT', 'second card');
     await view.type('y');
     await until(() => view.stdout.text.includes('CANCEL-OUTCOME rendered'), 'typed outcome');
@@ -382,14 +382,14 @@ describe('work surface: /cancel', () => {
 
 describe('work surface: /cancel window in human words (T2 integration: L1 window x L3 card words)', () => {
   const runId = '3f2a9c1e-8b4d-4e7a-9c55-1d2e3f4a5b6c';
-  const run = { runId, scopeId: 'scope-a', revision: 4, cancellationRequested: false, tasks: [{ phase: 'pending' }, { phase: 'pending' }, { phase: 'active' }] } as unknown as RunView;
+  const run = { runId, scopeId: 'scope-a', revision: 4, cancellationRequested: false, tasks: [{ id: 'readme-clone-note', kind: 'verify', phase: 'pending' }, { phase: 'pending' }, { phase: 'active' }] } as unknown as RunView;
   it.each([
     ['en', 'Cancel run 3f2a9c1e?', '2 waiting, 1 running', `Run identity: ${runId}`, 'Run 3f2a9c1e was not cancelled.'],
     ['tr', '3f2a9c1e işi iptal edilsin mi?', '2 bekliyor, 1 çalışıyor', `İş kimliği: ${runId}`, '3f2a9c1e işi iptal edilmedi.'],
   ] as const)('%s: short run id in the title, phases as counts in words, the full id only on its detail line', async (locale, title, phases, identityLine, kept) => {
     const view = mount({ labels: { ...labels, work: workSurfaceLabels(locale) }, ledger: { ...baseLedger, async listRunIds() { return [runId]; }, async inspectRun(id: string) { return id === runId ? run : null; },
       async cancelRun() { return 'unused'; } } });
-    await view.type('/cancel\r'); await view.card(locale === 'en' ? '> Untitled run' : '> Başlıksız iş', 'cancel picker'); await view.type('\r');
+    await view.type('/cancel\r'); await view.card(locale === 'en' ? '> readme-clone-note (verify task)' : '> readme-clone-note (verify işi)', 'cancel picker'); await view.type('\r');
     await view.card(title, 'cancel window');
     const frame = view.frame();
     expect(frame).toContain(phases); expect(frame).toContain(identityLine);

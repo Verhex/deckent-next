@@ -6,7 +6,7 @@ import type { RunView } from '#engine/index.js';
 import { renderCostReport } from '#surfaces/core/monitor/index.js';
 import type { RunCommandContext } from './context.js';
 import { refusedLines, refusedRequests } from './run-list.js';
-import { damagedRunLines, familyScope, pickRun, readScopeRunPage, wholeRunReads, resolveRunId, runHumanIo, runRowLabel, scopeLine, shownId } from './run-human.js';
+import { damagedRunLines, familyScope, pickedFromLines, pickRun, readScopeRunPage, wholeRunReads, resolveRunId, runHumanIo, runRowLabel, scopeLine, shownId } from './run-human.js';
 import REGISTRY from './run.json' with { type: 'json' };
 
 type Attempt = WorkCostReport['attempts'][number];
@@ -115,14 +115,15 @@ export async function reportCommand(argv: readonly string[], context: RunCommand
   if (!context.inspectRun) throw ErrorRegistry.createError('INVENTORY_UNAVAILABLE');
   let runId = values.get('--run') ? await resolveRunId(context, scope.scopeId, values.get('--run')!) : undefined;
   if (!runId) {
-    const { runs, ids: known, damaged } = await readScopeRunPage(wholeRunReads(context, json), scope.scopeId, io ? REGISTRY.list.runsShown : REGISTRY.report.recentShown);
+    const page = await readScopeRunPage(wholeRunReads(context, json), scope.scopeId, io ? REGISTRY.list.runsShown : REGISTRY.report.recentShown), { runs, ids: known, damaged } = page;
     if (!io) {
-      const shown = runs, ids = shown.map(run => run.runId), refused = await refusedRequests(context, scope.scopeId);
+      const shown = runs, ids = shown.map(run => run.runId), refused = await refusedRequests(context, scope.scopeId), left = json ? [] : await pickedFromLines(context, page, locale);
       emit({ schemaVersion: 1 as const, scopeId: scope.scopeId, runs: shown, refused, ...(damaged.length ? { damaged } : {}) }, { json, ...(context.stdout ? { stdout: context.stdout } : {}), render: data => terminalSafeText([
-        ...scopeLine(scope, locale), ...(data.runs.length ? [...data.runs.map(run => runRowLabel(run, ids, locale)), t('cli.run.report.hint', {}, locale)]
+        ...scopeLine(scope, locale), ...(data.runs.length ? [...data.runs.map(run => runRowLabel(run, ids, locale)), ...left, t('cli.run.report.hint', {}, locale)]
           : damaged.length ? [] : [t('cli.run.list.empty', { scope: data.scopeId }, locale)]), ...damagedRunLines(damaged, known, scope.scopeId, locale), ...refusedLines(data.refused, locale)].join('\n')) });
       return;
     }
+    for (const line of await pickedFromLines(context, page, locale)) io.print(line);
     const picked = await pickRun(io, scope.scopeId, runs, t('cli.run.report.pick', { scope: scope.scopeId }, locale), damaged);
     if (!picked) return;
     runId = picked.runId;

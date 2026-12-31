@@ -19,6 +19,8 @@ type ConfigDiscovery = Readonly<{ values: readonly string[]; partial: false | 't
  */
 export const CONFIG_DISCOVERY_BOUNDS = Object.freeze({ pathDirectories: bounds.pathDirectories, scanFactor: bounds.scanFactor,
   imageProcesses: bounds.imageProcesses, imageChunk: bounds.imageChunk, imageAfterCheckMs: bounds.imageAfterCheckMs });
+/** At most `maxEntries` of the values found; one more says the size bound cut them. */
+const sized = (found: readonly string[], maxEntries: number): ConfigDiscovery => ({ values: found.slice(0, maxEntries), partial: found.length > maxEntries && 'size' });
 /** Discovery never starts a shell, mutates Git, pulls an image or opens a ledger writer. */
 export async function discoverConfigExecutables(name: 'docker' | 'git', env: NodeJS.ProcessEnv, limits: Pick<ConfigDiscoveryLimits, 'timeoutMs'>): Promise<ConfigDiscovery> {
   const deadline = AbortSignal.timeout(limits.timeoutMs);
@@ -30,9 +32,9 @@ export async function discoverConfigExecutables(name: 'docker' | 'git', env: Nod
   const observed = await Promise.race([probes, expired]);
   return { values: (observed ?? []).filter((path): path is string => path !== null), partial: observed === null ? 'time' : listed.length > paths.length && 'size' };
 }
-export async function discoverConfigBranches(executable: string, root: string, env: NodeJS.ProcessEnv, limits: ConfigDiscoveryLimits): Promise<readonly string[]> {
+export async function discoverConfigBranches(executable: string, root: string, env: NodeJS.ProcessEnv, limits: ConfigDiscoveryLimits): Promise<ConfigDiscovery> {
   const result = await exec(executable, ['for-each-ref', '--format=%(refname)', 'refs/heads/'], { cwd: root, env: inheritedEnvironment(env, CHILD_BASE_ENVIRONMENT), encoding: 'utf8', timeout: limits.timeoutMs, maxBuffer: limits.outputBytes });
-  return result.stdout.trim().split('\n').filter(value => /^refs\/heads\/[A-Za-z0-9._/-]{1,200}$/u.test(value)).slice(0, limits.maxEntries);
+  return sized(result.stdout.trim().split('\n').filter(value => /^refs\/heads\/[A-Za-z0-9._/-]{1,200}$/u.test(value)), limits.maxEntries);
 }
 export async function discoverConfigImages(executable: string, limits: ConfigDiscoveryLimits, runner: DockerCommandRunner = runNodeDockerCommand): Promise<ConfigDiscovery> {
   const started = performance.now(), deadline = AbortSignal.timeout(limits.timeoutMs);
@@ -56,8 +58,8 @@ export async function discoverConfigFiles(directory: string, limits: ConfigDisco
   }
   return { values: paths, partial };
 }
-export function discoverConfigPools(path: string, busyTimeoutMs: number, maxEntries: number): readonly string[] {
+export function discoverConfigPools(path: string, busyTimeoutMs: number, maxEntries: number): ConfigDiscovery {
   const db = new (createRequire(import.meta.url)('node:sqlite') as typeof import('node:sqlite')).DatabaseSync(path, { readOnly: true }); // lazy: SDK import never loads it
-  try { db.exec(`PRAGMA busy_timeout=${busyTimeoutMs}`); return db.prepare('SELECT pool_id FROM execution_pools ORDER BY pool_id LIMIT ?').all(maxEntries).map(row => String(row['pool_id'])); }
+  try { db.exec(`PRAGMA busy_timeout=${busyTimeoutMs}`); return sized(db.prepare('SELECT pool_id FROM execution_pools ORDER BY pool_id LIMIT ?').all(maxEntries + 1).map(row => String(row['pool_id'])), maxEntries); }
   finally { db.close(); }
 }

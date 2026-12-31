@@ -17,7 +17,7 @@ async function service(ports: MonitorPorts, target: MonitorTarget, diagnostics: 
     // Typed diagnostic `config-restart-required`: a restart-apply section changed since this service started (a failed read adds nothing).
     if (await ports.readConfigFreshness?.(target, value).catch(() => 'unknown') === 'stale') diagnostics.push('config-restart-required');
     return Object.freeze({ state: 'running', instanceId: value.instanceId, processId: value.processId ?? null,
-      build: value.build ? Object.freeze({ sourceCommit: value.build.sourceCommit, sourceTreeSha256: value.build.sourceTreeSha256, builtAt: null }) : null });
+      build: value.build ? Object.freeze({ sourceCommit: value.build.sourceCommit, sourceTreeSha256: value.build.sourceTreeSha256, builtAt: null, release: value.release ?? null }) : null });
   } catch (error) {
     const failure = code(error); if (failure !== 'LOCAL_RUNTIME_UNAVAILABLE') diagnostics.push('service-unavailable:' + failure);
     return Object.freeze({ state: failure === 'LOCAL_RUNTIME_UNAVAILABLE' ? 'stopped' : 'unknown', instanceId: null, processId: null, build: null });

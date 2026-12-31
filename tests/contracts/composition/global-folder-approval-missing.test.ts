@@ -4,7 +4,7 @@ import { lstat, symlink, mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
-import { observeBootstrapState } from '#platform/index.js';
+import { observeBootstrapState, productResourcePath, resolveProductLayout } from '#platform/index.js';
 import { openPtySession } from '../support/pty-session.js';
 import { cli, SEALED, KILL_AT, removeProcessFixtures, tree, answerYes, ATTACH_TEXT, ATTACH, held } from '../support/secret-default-process.js';
 
@@ -120,4 +120,18 @@ it.skipIf(process.platform !== 'linux')('a held folder behind a link is refused 
   const approved = await h.approve({ DECKENT_GLOBAL_HOME: aside });
   expect(approved.code, approved.text).toBe(0);
   expect((await observeBootstrapState(h.r.project)).record?.recovery['globalFolderApproval']).toMatchObject({ done: true });
+}, 180_000);
+
+it.skipIf(process.platform !== 'linux')('an installation identity lost while the approval completes is never made again: the approval stays open and is given once it is back', async () => {
+  const h = await held(), identity = productResourcePath(resolveProductLayout({ projectRoot: h.r.project }), 'installationIdentity'), before = await tree(identity);
+  expect(Object.keys(before ?? {}).length).toBeGreaterThan(0);
+  // Gone right after the approval was recorded, before the key store step.
+  const lost = await h.approve({ KC_R11_KILL_AT: 'lose:"globalFolderApproval"', KC_R11_REPLACE: identity });
+  expect.soft(lost.code, lost.text).not.toBe(0);
+  expect.soft(lost.text).toContain('INSTALLATION_IDENTITY_UNAVAILABLE');
+  await expect(lstat(identity), lost.text).rejects.toMatchObject({ code: 'ENOENT' });
+  await rename(`${identity}-replaced`, identity);
+  const again = await h.approve();
+  expect.soft(again.code, again.text).toBe(0); expect.soft(await tree(identity)).toEqual(before);
+  expect.soft((await observeBootstrapState(h.r.project)).record?.recovery).toMatchObject({ globalFolderApproval: { done: true } });
 }, 180_000);

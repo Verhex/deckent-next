@@ -202,8 +202,8 @@ Expired approvals: 1 (history; no decision available).
   │ Scope     │ scope-a                                                        │
   │ Folder    │ /srv/owner/projects/deckent-next                               │
   ├───────────┼────────────────────────────────────────────────────────────────┤
-  │ Build     │ build b0e66d92c0ff · source tree ffffffffffff · built          │
-  │           │ 2026-10-02 08:00:00Z                                           │
+  │ Build     │ release 1.0.0-beta.2.3 · build b0e66d92c0ff · source tree      │
+  │           │ ffffffffffff · built 2026-10-02 08:00:00Z                      │
   │ Service   │ pid 31337 · instance svc-01                                    │
   └───────────┴────────────────────────────────────────────────────────────────┘
 
@@ -221,8 +221,8 @@ Expired approvals: 1 (history; no decision available).
   │ Scope     │ scope-dog                                                      │
   │ Folder    │ /srv/owner/deckent-dogfood                                     │
   ├───────────┼────────────────────────────────────────────────────────────────┤
-  │ Build     │ build 76582f9f0000 · source tree ffffffffffff · built          │
-  │           │ 2026-10-01 22:15:00Z                                           │
+  │ Build     │ release 1.0.0-beta.2.3 · build 76582f9f0000 · source tree      │
+  │           │ ffffffffffff · built 2026-10-01 22:15:00Z                      │
   │ Service   │ pid 2001 · instance svc-02                                     │
   └───────────┴────────────────────────────────────────────────────────────────┘
 

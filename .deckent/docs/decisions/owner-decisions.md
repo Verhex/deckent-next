@@ -2306,3 +2306,12 @@ Source: the K05 review rounds (Astra 4202–4204, 4213), the Desktop S1a BeUser 
     The first package ships inside the product release. Its publisher key is asked separately, as are the cost of Windows signing and any device.
 - **385: known limits first (2026-12-31, “356 maddelik sınır mı olur”)**
   Before the other steps of the working-system review, `docs/known-limits.md` is cleaned up and brought up to date.
+- **386: what is fixed and what stays among the known limits (2026-12-31, ten multiple-choice answers with Jev advice)**
+  - Usage notes leave the limits page and get their own page.
+  - Fixed now, before the agent chain: the important and small ones in job reliability, delivery, models and spending, secrets and isolation,
+    key store, backup and move, and the small terminal ones. The rest comes with planned work.
+  - Other programs under the same account become one entry with one recommendation; a separate service account is not built now.
+  - ERP: a person must be able to close a record that an uncertain write blocks, now; the rest stays with D6. This was his choice against the recommendation.
+  - Features that do not exist yet are not known limits: they belong to the plan and leave the page.
+  - Each fault is shown again on current code before it is fixed, because some may already be solved. The work runs in parallel lanes and lands as one pull request.
+  - Jev was advisory: context sufficiency stayed below 0.67 in all ten questions, so no answer counts as evidence.

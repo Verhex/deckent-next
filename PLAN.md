@@ -28,17 +28,19 @@ Sıra yukarıdan aşağıdır; 4, 5 ve 6 ayrı kollarda yürüyebilir.
 | 5 | Güç yönetimi: P2 ölçek yürüyüşü (240) → SA6 → SA10 | İş belleğe, kotaya ve paraya göre başlasın | 6, 8, 10 ve 15 işçiyle ve iki kişiyle yürünür (240, 243) |
 | 6 | Masaüstü: S1a kabulü → D1b → S2 → S3 (384, Ö4) | Windows uygulaması ERP yolculuğunu beklemez | Aşağıdaki masaüstü koşulları |
 
-### 1. Güven düzeltmeleri
+### 1. Güven düzeltmeleri (386)
 
-İlk üçü 3. satırdan önce biter. Kaynak kod okumasıdır; hiçbiri henüz denemeyle gösterilmedi.
+Bilinen sınırların önemli ve küçük olanları sekiz paralel kolda ele alındı: her kusur önce güncel kodda denendi, dar düzeltmesi olan kapandı. Kalanlar kalıcı kayıt, izin ya da yeni yüzey ister:
 
-1. Zincirli iş bir dosyayı eski hâline döndürünce teslim önceki değişikliği geri almıyor.
-2. Bozuk tek iş kaydı havuzunda yeni işi durduruyor ve tek başına onarılamıyor.
-3. İş bütçesi yalnız başlarken denetleniyor; iş çalışırken durdurulmuyor.
-4. İşçi doğrulama kaydının süresi iki okuma arasında dolarsa iş bekliyor, kendiliğinden sürmüyor ve havuz yerini tutuyor.
-5. Eski sürümden kalan kapanmamış teslim biletleri cümleyle yeniden hazırlanamıyor.
-6. `deckent init identity --new` taşınmış ve bağlı projesi olan kaynakta reddedilmiyor.
-7. macOS'ta şifreli anahtar deposu açılmıyor.
+| Kalan iş | Neden ayrı |
+|---|---|
+| Belirsiz ERP yazmasını kişinin beyanla kapatması | Defter göçü, `declare` yetkisi, kişi kartı |
+| İşin harcama tavanının koşarken uygulanması | Ücretli çağrı kaydına iş kimliği, defter göçü |
+| Sohbet düzenlemesini geri alma komutu | Yeni yüzey ve saklama |
+| Kilitli proje kasasını kişi kartıyla onarma | Makine, yol ve klasör kanıtı |
+| Yedeğin tam şifrelenmesi | Yeni yedek biçimi |
+
+Sonraki tur: işçi doğrulama kaydının süresi dolunca bekleyip yer tutan iş; eski sürümden kalan teslim biletlerinin cümleyle hazırlanamaması; macOS'ta açılmayan şifreli anahtar deposu.
 
 ### 3–5. Sabit ajanların adımları
 
@@ -92,6 +94,7 @@ Hiçbiri kanıtla kapanmadı: (1) sahibin terminal kabulü; (2) işten önce ça
 
 ## Sahibin kararını bekleyen
 
+- Güven düzeltmelerinden (386) çıkan seçimler: önceki sıradan sapan teslimde uyarı, kartta Esc'in anlamı, ortam yüzünden ret nedeni, yeniden başlatmada bekleme, araç güncellemesinin onayı, Docker işçisi uyarısı.
 - N1'de yerel Muse modeline işçi rolü için tek politika izni.
 - Yayıncı anahtarının üretimi ve saklanması; Windows imzası ve test cihazı.
 - F2: BeUser systemd yoklaması üretimden çağrılmıyor. F5: Linux dışında kaldırma önizlemesi de reddediliyor.

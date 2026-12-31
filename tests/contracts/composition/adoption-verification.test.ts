@@ -20,6 +20,8 @@ import { readLocalOsIdentity, DockerSupervisor } from '#adapters/index.js';
 import { deliveryTerminalCli } from '../support/delivery-cli-terminal.js';
 import type { AttemptIdentity } from '#domain/index.js';
 import { clearConfigCache, productResourcePath } from '#platform/index.js';
+import { interactiveDeliveryHandlers } from '#composition/core/workspace-patch/index.js';
+import { unpermittedAsk } from '../support/delivery-ask.js';
 import { readyDeliveryFixture, type FixtureTracker } from '../support/workspace-patch-fixture.js';
 
 const track: FixtureTracker = { roots: [], cleanup: [] };
@@ -165,6 +167,10 @@ describe.skipIf(process.platform !== 'linux' || !process.env.DECKENT_TEST_DOCKER
     const f = await delivered();
     expect(await f.verified('v')).toBe('accepted');
     const run = (await f.runtime.store.loadRun('s', 'v'))!;
+    // L225/L229: the adoption step is offered the Run on the delivered commit only; the delivering Run started on another one.
+    const { verificationRunIds } = interactiveDeliveryHandlers(async () => 'closed', { attest: async () => false }, unpermittedAsk);
+    expect(await verificationRunIds(f.project, f.identity, 'delivery', 200, f.options)).toEqual(['v']);
+    await expect(verificationRunIds(f.project, f.identity, 'nope', 200, f.options)).rejects.toMatchObject({ code: 'ADOPTION_NOT_DELIVERED' });
     const adopted = await f.adopt('adopt', 'v');
     expect(adopted).toMatchObject({ schemaVersion: 2, status: 'adopted', targetRef: target, fromCommit: f.base, toCommit: f.plan.commit, sequence: 1,
       basis: 'task-acceptance', application: 'branch-reference',

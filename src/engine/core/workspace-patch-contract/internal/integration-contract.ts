@@ -6,8 +6,10 @@ export const integrationCommandSchema = z.strictObject({ schemaVersion: z.litera
   identity: attemptIdentitySchema, replacesCommandId: identitySchema.optional(), proposal: z.string().regex(/^[0-9A-HJKMNP-TV-Z]{20}$/) }).readonly();
 export type IntegrationCommand = z.infer<typeof integrationCommandSchema>;
 /** The accepted patches a part was built on: every content they wrote to a path, in their order (null = deleted), and what each path they touched held when this part's
- * worker started. `left` null = one of those patches cannot be read, so nothing proves that they are on a branch. */
-export interface PatchStarts { readonly written: ReadonlyMap<string, readonly (PatchFile | null)[]>; readonly left: ReadonlyMap<string, PatchFile | null> | null }
+ * worker started. `left` null = one of those patches cannot be read, so nothing proves that they are on a branch. `undone`: the paths they changed that stand in this
+ * part's result as at the Run's first base (`first`), so its patch does not name them; `written` = what the starts put there. */
+export interface PatchStarts { readonly written: ReadonlyMap<string, readonly (PatchFile | null)[]>; readonly left: ReadonlyMap<string, PatchFile | null> | null;
+  readonly undone?: ReadonlyMap<string, Readonly<{ first: PatchFile | null; written: readonly (PatchFile | null)[] }>> }
 /** A patch as it applies on one base commit: what a card shows, a permit measures and the delivery writes. `startsProven`: its starts are really on that commit. */
 export interface EffectivePatch { readonly patch: WorkspacePatch; readonly startsProven: boolean; readonly merged?: true }
 export interface IntegrationObservation { readonly digest: string; readonly source: string; readonly head: string; /** For a patch with starts, account for those already on `head`. */ readonly effective?: EffectivePatch }

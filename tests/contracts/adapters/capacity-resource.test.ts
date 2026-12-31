@@ -92,3 +92,17 @@ it('joins its caller transaction without committing a new legacy resource on rol
     expect(db.prepare("SELECT count(*) AS n FROM capacity_resources WHERE binding_id='legacy-login'").get()?.n).toBe(0);
   } finally { db.close(); }
 });
+it('L015: a damaged Run keeps the login slot of its bound task: others start in the rest, a login it fills alone names the damage, and an ended one holds none', async () => {
+  const f = await fixture();
+  // Bytes damaged in the file: no writer ran, so the list class of the last readable record stays.
+  const damage = (scope: string) => { const db = openSqliteLedger(f.path, options, 'forbid'); try { db.exec('DROP TRIGGER IF EXISTS runs_list_guard'); db.prepare("UPDATE runs SET snapshot='{broken' WHERE scope_id=?").run(scope); } finally { db.close(); } };
+  for (const scope of ['ended', 'bad', 'two']) await f.store.createRun(create(scope), undefined, undefined, f.bindings);
+  await f.store.reserveRunTasks(claim('ended')); await f.store.cancelRun({ commandId: 'cancel', actor, scopeId: 'ended', runId: 'run', expectedRevision: 1 });
+  const held = async () => (await f.store.loadRunResourceCapacity((await f.store.loadRun('two', 'run'))!)).resources[0]?.occupancy;
+  damage('ended'); expect(await held()).toEqual({ execution: 0, inFlight: 0 });
+  await f.store.reserveRunTasks(claim('bad')); damage('bad');
+  await expect(f.store.reserveRunTasks(claim('two'))).rejects.toMatchObject({ code: 'RUN_STORE_CORRUPT' });
+  const db = openSqliteLedger(f.path, options, 'forbid'); try { db.exec('DROP TRIGGER capacity_resources_no_update'); db.prepare('UPDATE capacity_resources SET execution_slots=2,in_flight_slots=2').run(); } finally { db.close(); }
+  expect(await held()).toEqual({ execution: 1, inFlight: 1 });
+  expect((await f.store.reserveRunTasks(claim('two'))).snapshot.revision).toBe(1);
+});

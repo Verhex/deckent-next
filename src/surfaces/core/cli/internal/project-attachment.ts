@@ -33,6 +33,8 @@ export async function projectAttachmentCommand(argv: readonly string[], context:
   // An approval already completed, keeping a removed record: nothing to ask; the command itself still needs the person.
   const drops = (value: { dropsProjects?: readonly string[] } | null) => value?.dropsProjects?.length
     ? [t('setup.attachment.dropsProjects', { folders: value.dropsProjects.map(path => terminalSafeText(path)).join(', ') }, locale)] : [];
+  // The card is about this preview, so an `--expect` given for another one is refused before it asks.
+  if (registration && registration.status !== 'approved' && values.has('--expect') && values.get('--expect') !== registration.planDigest) throw ErrorRegistry.createError('PROJECT_ATTACHMENT_CHANGED');
   const completed = registration?.status === 'approved', approval = completed ? undefined : registration?.globalFolder;
   const parsed = projectAttachmentCommandSchema.safeParse(switches.has('--unregister') ? { action: 'unregister' } : switches.has('--relocate') ? { action: 'relocate', scopeId } : revoke ? { action: values.has('--restore') ? 'restore' : values.has('--detach') ? 'detach' : values.has('--lease-revoke') ? 'lease-revoke' : 'revoke', projectId: revoke, ...(values.has('--restore') ? { expect: values.get('--expect') } : {}) }
     : { action: switches.has('--register') ? apply ? 'register' : 'register-preview' : apply ? 'apply' : 'preview', scopeId,

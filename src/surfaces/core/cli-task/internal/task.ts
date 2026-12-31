@@ -4,7 +4,7 @@ import { queueCommand } from '#surfaces/core/delivery-queue/index.js';
 import { inspectTask, phaseWord } from './task-inspect.js';
 import { acceptsUncheckedTask, deliverRunTask, groupedTaskActions, pickTaskTarget, taskDecisionStatus, taskFromDecisionReceipt, taskMenu, uncheckedAcceptLines, type TaskMenuIo } from './task-menu.js';
 import { cliUsage, commandLocale, hasCliAction } from '#surfaces/core/cli-kit/index.js';
-import { askCliCard, cliMode, cliRecordText, listRunIds, matchIdPrefix, requireIdPrefix, resolveCommandScope, scopeLister, scopeNotice } from '#surfaces/core/cli-human/index.js';
+import { askCliCard, cliMode, cliRecordText, matchIdPrefix, requireIdPrefix, runIdsLike, resolveCommandScope, scopeLister, scopeNotice } from '#surfaces/core/cli-human/index.js';
 import { isCodedError, ErrorRegistry, EXIT_CODES, emit, getConfigKnownSecrets, loadConfig, patchBody, readFailureReasonText, t, terminalSafeText, type ConfigLoadOptions, type ExitCode, type Locale, type ProductLayout } from '#platform/index.js';
 import { attemptIdentitySchema, type AttemptIdentity } from '#domain/index.js';
 import { verificationStep } from './task-deliver.js';
@@ -132,9 +132,9 @@ async function evaluateTask(values: ReadonlyMap<string, string>, context: TaskCo
 }
 
 /**
- * Short run ids (CLI review "Kimlik", git-like): an exact id or the unique prefix of a Run the terminal's `/runs` lists resolves to that Run;
- * several candidates refuse (CLI_ID_AMBIGUOUS, exit 2). Anything else goes on as typed, so the AI path's full ids and an older Run outside
- * the listed page reach the application unchanged (RUN_NOT_FOUND keeps its meaning). A list that cannot be read resolves nothing.
+ * Short run ids (CLI review "Kimlik", git-like): an exact id or the unique prefix of a Run of the scope the person may inspect resolves to that Run;
+ * several candidates refuse (CLI_ID_AMBIGUOUS, exit 2). Anything else goes on as typed, so the AI path's full ids
+ * reach the application unchanged (RUN_NOT_FOUND keeps its meaning). A list that cannot be read resolves nothing.
  */
 async function resolveRun(context: TaskCommandContext, scopeId: string, typed: string, complete = false): Promise<string> {
   let ids: readonly string[];
@@ -148,7 +148,7 @@ async function resolveRun(context: TaskCommandContext, scopeId: string, typed: s
         after = result.page.nextAfter;
       } while (after !== null);
       ids = [...all];
-    } else ids = await listRunIds(context, root, scopeId, options);
+    } else ids = await runIdsLike(context, root, scopeId, options, typed);
   } catch (error) {
     if (complete) throw error;
     return typed;

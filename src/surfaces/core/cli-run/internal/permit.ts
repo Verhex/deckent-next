@@ -1,5 +1,5 @@
 import { cliUsage, commandLocale } from '#surfaces/core/cli-kit/index.js';
-import { answerRanOut, cliMode, formatDuration, listRunIds, requireIdPrefix } from '#surfaces/core/cli-human/index.js';
+import { answerRanOut, cliMode, formatDuration, requireIdPrefix, runIdsLike } from '#surfaces/core/cli-human/index.js';
 import { ErrorRegistry, emit, shortId, t, type ExitCode } from '#platform/index.js';
 import type { RunCommandContext } from './context.js';
 import { startPermitCommand } from './start-permit.js';
@@ -29,7 +29,7 @@ export async function permitCommand(argv: readonly string[], context: RunCommand
   if (!scope) { (context.stdout ?? process.stdout).write(`${[...(expired && io ? [t('cli.permit.expired', { duration: formatDuration(io.answerMs, locale) }, locale)] : []), t('cli.permit.kept', { run: typed }, locale)].join(' ')}\n`); return 1; }
   let runId = await resolveRunId(context, scope.scopeId, typed);
   // A shortened id that names no job here is refused: its permit would stay while this says "withdrawn".
-  if (runId === typed && shortId(typed) === typed && /^[0-9a-f-]+$/iu.test(typed)) runId = requireIdPrefix(typed, await listRunIds(context, context.root ?? process.cwd(), scope.scopeId, { env: context.env ?? process.env }));
+  if (runId === typed && shortId(typed) === typed && /^[0-9a-f-]+$/iu.test(typed)) runId = requireIdPrefix(typed, await runIdsLike(context, context.root ?? process.cwd(), scope.scopeId, { env: context.env ?? process.env }, typed));
   await context.withdrawWorkPermit(context.root ?? process.cwd(), { scopeId: scope.scopeId, runId }, { env: context.env ?? process.env });
   emit({ schemaVersion: 1, scopeId: scope.scopeId, runId, permit: 'withdrawn' }, { json, ...(context.stdout ? { stdout: context.stdout } : {}), render: () => t('cli.permit.withdrawn', { run: runId }, locale) });
 }

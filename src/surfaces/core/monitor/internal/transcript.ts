@@ -1,6 +1,6 @@
 import { workerDiagnosticText, t, terminalSafeText, type ConfigLoadOptions, type Locale } from '#platform/index.js';
 import type { AttemptIdentity, WorkerEvent, WorkerEventSummary, WorkerPhase, WorkerFinalReportResult, WorkerModelView, WorkerToolClass } from '#domain/index.js';
-import { quotaWaitText } from './labels.js';
+import { quotaWaitText, reportAbsentText } from './labels.js';
 import { reportClaimLines } from './brief.js';
 import { renderWorkerModelLine, workerEndLines } from './worker-model.js';
 export type WorkerTranscriptHandler = (root: string, identity: AttemptIdentity, options: ConfigLoadOptions) => Promise<Readonly<{
@@ -26,7 +26,7 @@ function toolClassLabel(toolClass: WorkerToolClass, locale: Locale): string {
 }
 /** The worker's final report in words; its JSON stays behind `deckent task transcript --json` (F2-6). */
 function reportLines(report: WorkerFinalReportResult, locale: Locale): string[] {
-  return report.status === 'reported' ? reportClaimLines(report.report, report.report.openIssues, locale) : [t('monitor.human.reportMissing', {}, locale)];
+  return report.status === 'reported' ? reportClaimLines(report.report, report.report.openIssues, locale) : [reportAbsentText(report, locale)];
 }
 /** A worker's text message that is its JSON final report (the last message) is named, not printed raw (F2-7). */
 const JSON_MESSAGE = /^\s*(?:```(?:json)?\s*)?[{[]/u;

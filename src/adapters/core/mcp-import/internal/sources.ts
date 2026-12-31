@@ -11,7 +11,7 @@ import { MCP_REGISTRY_MAX_BYTES, mcpServerEntrySchema, type McpServerEntry } fro
  */
 export type McpImportFrom = 'claude-code' | 'claude-desktop' | { readonly file: string };
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export interface McpImportSource { readonly file: string; readonly scope: 'local' | 'project' | 'user'; readonly servers: Readonly<Record<string, unknown>> }
-/** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export interface McpImportSourceProblem { readonly file: string; readonly reason: string }
+/** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export interface McpImportSourceProblem { readonly name?: string; readonly file: string; readonly reason: string }
 const DESKTOP_FILE = 'claude_desktop_config.json';
 const WINDOWS_SYSTEM_PROFILES = new Set(['All Users', 'Default', 'Default User', 'Public']);
 
@@ -47,11 +47,12 @@ async function desktopConfig(environment: Readonly<Record<string, string | undef
 
 /**
  * The import sources of one request: Claude Code's three places (each to its own scope), Claude Desktop's file, or an explicit file with
- * `mcpServers` (both to `scope`, local by default — never the shared project file, which another person's commit would carry).
+ * `mcpServers` (both to `scope`, local by default — never the shared project file, which another person's commit would carry). `names` keeps only
+ * those servers; a name no source declares is a problem.
  */
 export async function readMcpImportSources(input: { readonly projectRoot: string; readonly projectKeys: readonly string[]; readonly from: McpImportFrom;
   readonly scope?: 'local' | 'user'; readonly environment: Readonly<Record<string, string | undefined>>; readonly platform?: NodeJS.Platform; readonly windowsProfiles?: string;
-  readonly wsl?: boolean }): Promise<{ readonly sources: readonly McpImportSource[]; readonly problems: readonly McpImportSourceProblem[] }> {
+  readonly wsl?: boolean; readonly names?: readonly string[] }): Promise<{ readonly sources: readonly McpImportSource[]; readonly problems: readonly McpImportSourceProblem[] }> {
   const sources: McpImportSource[] = [], problems: McpImportSourceProblem[] = [];
   const take = async (file: string, pick: (value: Record<string, unknown>) => readonly { readonly scope: McpImportSource['scope']; readonly servers: unknown }[]) => {
     const read = await readJson(file);
@@ -70,7 +71,10 @@ export async function readMcpImportSources(input: { readonly projectRoot: string
     if (typeof file !== 'string') problems.push({ file: DESKTOP_FILE, reason: file.reason });
     else await take(file, value => [{ scope, servers: value['mcpServers'] }]);
   } else await take(input.from.file, value => [{ scope, servers: value['mcpServers'] }]);
-  return { sources, problems };
+  if (!input.names) return { sources, problems };
+  const wanted = new Set(input.names), file = [...new Set(sources.map(source => source.file))].join(', ');
+  for (const name of wanted) if (!sources.some(source => Object.hasOwn(source.servers, name))) problems.push({ name, file, reason: 'not-declared' });
+  return { sources: sources.map(source => ({ ...source, servers: Object.fromEntries(Object.entries(source.servers).filter(([name]) => wanted.has(name))) })), problems };
 }
 
 /** One imported server in Deckent's registry shape: stdio as is, `http`/`streamable-http` as `type: http`; other client-specific keys are not

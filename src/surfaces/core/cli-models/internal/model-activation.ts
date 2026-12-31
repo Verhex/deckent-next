@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { ErrorRegistry, EXIT_CODES, emit, headlessGovernedUseText, loadConfig, t, terminalSafeText, type ConfigLoadOptions, type ExitCode, type Locale } from '#platform/index.js';
-import { commandLocale } from '#surfaces/core/cli-kit/index.js';
+import { commandLocale, readFlagWord } from '#surfaces/core/cli-kit/index.js';
 import { resolveCommandScope, scopeLister, scopeNotice } from '#surfaces/core/cli-human/index.js';
 import { modelActivationCommandSchema, modelActivationQuerySchema, parseModelReference,
   type ModelActivationCommand, type ModelActivationQuery } from '#domain/index.js';
@@ -21,6 +21,7 @@ interface Parsed {
 }
 const referenceFlags = ['--provider', '--provider-version', '--model', '--model-version'] as const;
 const commonFlags = ['--scope', ...referenceFlags] as const;
+const VALUE_FLAGS = [...commonFlags, '--lang', '--command-id', '--expected-revision', '--binding-digest', '--catalog-revision'] as const;
 function value(argv: readonly string[], index: number): string {
   const supplied = argv[index];
   if (!supplied || supplied.startsWith('-')) throw ErrorRegistry.createError('CLI_USAGE');
@@ -47,14 +48,15 @@ function parse(argv: readonly string[]): Parsed {
     ...(mutation ? ['--command-id', '--expected-revision', '--binding-digest'] : []),
     ...(action === 'activate' ? ['--catalog-revision'] : [])]);
   for (let index = 2; index < argv.length; index++) {
-    const flag = argv[index]!;
+    const { flag, inline } = readFlagWord(argv[index]!, VALUE_FLAGS);
     if (!allowed.has(flag)) throw ErrorRegistry.createError('CLI_USAGE');
     const key = flag === '-h' ? '--help' : flag;
     if (seen.has(key)) throw ErrorRegistry.createError('CLI_USAGE'); seen.add(key);
     if (key === '--json') { result.json = true; continue; }
     if (key === '--no-color') { result.noColor = true; continue; }
     if (key === '--help') { result.help = true; continue; }
-    const supplied = value(argv, ++index);
+    if (inline === '') throw ErrorRegistry.createError('CLI_USAGE');
+    const supplied = inline ?? value(argv, ++index);
     if (key === '--lang') result.language = supplied;
     else if (key === '--scope') result.scopeId = supplied;
     else if (key === '--provider') result.providerId = supplied;
@@ -136,9 +138,9 @@ export async function modelActivationCommand(argv: readonly string[], context: M
 /** `models activate|deactivate` with at most `--scope`/`--lang`: the values a person picks on a terminal (owner CLI review 2026-10-19). */
 function pickOnly(argv: readonly string[]): { scope?: string; language?: string } | null {
   const picked: { scope?: string; language?: string } = {};
-  for (let index = 2; index < argv.length; index += 2) {
-    const flag = argv[index], value = argv[index + 1];
-    if ((flag !== '--scope' && flag !== '--lang') || !value || value.startsWith('-') || (flag === '--scope' ? picked.scope : picked.language) !== undefined) return null;
+  for (let index = 2; index < argv.length; index++) {
+    const { flag, inline } = readFlagWord(argv[index]!, VALUE_FLAGS), value = inline ?? argv[++index];
+    if ((flag !== '--scope' && flag !== '--lang') || !value || inline === undefined && value.startsWith('-') || (flag === '--scope' ? picked.scope : picked.language) !== undefined) return null;
     if (flag === '--scope') picked.scope = value; else picked.language = value;
   }
   return picked;

@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import { spawn } from 'node:child_process';
 import { resolve } from 'node:path';
-import { openSqliteAttemptStore, type SqliteAttemptStore } from '#adapters/index.js';
+import { openSqliteAttemptStore, openSqliteInventoryReader, type SqliteAttemptStore } from '#adapters/index.js';
 import { admitRunAttempts } from '../support/admission.js';
 
 const roots: string[] = []; const stores: SqliteAttemptStore[] = [];
@@ -32,6 +32,8 @@ it('records one immutable custody value, returns it after reopen and never mutat
   f.store.close(); stores.splice(stores.indexOf(f.store), 1);
   const reopened = await openSqliteAttemptStore(f.path, options, { now: Date.now, timeoutMs: 86400000 }, 'forbid'); stores.push(reopened);
   expect(await reopened.loadRunWorkspaceCustody('s', 'r')).toEqual(candidate());
+  const reader = await openSqliteInventoryReader(f.path, { busyTimeoutMs: 1000 }), commit = candidate().baseRevision;
+  try { expect([reader.runsStartedAt('s', commit, 5), reader.runsStartedAt('s', '2'.repeat(40), 5), reader.runsStartedAt('other', commit, 5)]).toEqual([['r'], [], []]); } finally { reader.close(); }
 });
 
 it('converges two connections and different base candidates on one same-source first writer', async () => {

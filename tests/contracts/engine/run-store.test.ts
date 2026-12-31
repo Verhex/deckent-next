@@ -1,4 +1,4 @@
-import { CURRENT_LEDGER_VERSION } from '#adapters/core/sqlite-ledger/index.js';
+import { CURRENT_LEDGER_VERSION, openSqliteLedger } from '#adapters/core/sqlite-ledger/index.js';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { DatabaseSync } from 'node:sqlite';
@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import { openSqliteAttemptStore, openSqliteInventoryReader, type SqliteAttemptStore } from '#adapters/index.js';
 import { createAttempt, applyAttemptObservation } from '#domain/index.js';
+import { SqliteExecutionPools } from '#adapters/core/run-store/index.js';
 import { fixtureExecution } from '../support/execution-registry.js';
 const roots: string[] = []; const stores: SqliteAttemptStore[] = [];
 afterEach(async () => { for (const store of stores.splice(0)) store.close(); await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
@@ -144,4 +145,36 @@ it('rejects caller-supplied observations and unrelated stored attempts without c
   await store.commit({ commandId: 'foreign-exit', command: 'foreign-exit', expectedRevision: 0, snapshot });
   await expect(store.projectRunAttempt({ ...project, attemptId: foreign.attemptId })).rejects.toThrow('RUN_ATTEMPT_CONFLICT');
   expect((await store.loadRun('s', 'r'))!.revision).toBe(1);
+});
+it('L015: a damaged Run record keeps only the slots it could hold; other Runs of its pool still start, and a finished one holds none', async () => {
+  const { path, store } = await fixture(), one = { ...graph, tasks: graph.tasks.slice(0, 1) }, pool = { poolId: 'wide', capacity: { executionSlots: 3, inFlightSlots: 3 } };
+  await store.createExecutionPool({ schemaVersion: 1, ...pool });
+  const add = (runId: string, over: typeof graph = one) => store.createRun({ ...create, commandId: 'create-' + runId, identity: { ...identity, runId }, graph: over, execution: fixtureExecution(over),
+    policy: { ...create.policy, ...pool, ordering: over.tasks.map(task => task.id) } });
+  const reserve = (runId: string) => store.reserveRunTasks({ ...reservation(['a'], 'claim-' + runId), runId, identities: [{ ...attempt('a'), runId, attemptId: 'attempt-' + runId }] });
+  // Bytes damaged in the file: no writer ran, so the list class of the last readable record stays.
+  const damage = (runId: string) => { const db = openSqliteLedger(path, options, 'forbid'); try { db.exec('DROP TRIGGER IF EXISTS runs_list_guard'); db.prepare("UPDATE runs SET snapshot='{broken' WHERE run_id=?").run(runId); } finally { db.close(); } };
+  for (const id of ['done', 'bad', 'r1', 'r2', 'r3', 'r4']) await add(id);
+  await reserve('done'); await store.cancelRun({ commandId: 'cancel', actor, scopeId: 's', runId: 'done', expectedRevision: 1 });
+  expect((await store.loadRun('s', 'done'))!.state.kind).toBe('terminal');
+  await reserve('bad'); damage('done'); damage('bad');
+  await expect(store.loadRun('s', 'bad')).rejects.toMatchObject({ code: 'RUN_STORE_CORRUPT' });
+  // Three slots, one kept for the damaged Run: two others start and the third waits its turn.
+  await reserve('r1'); await reserve('r2');
+  await expect(reserve('r3')).rejects.toMatchObject({ code: 'RUN_POOL_FULL' });
+  // What only shows numbers never presents that upper bound as a count.
+  await expect(store.readPoolCapacity('wide')).rejects.toMatchObject({ code: 'RUN_STORE_CORRUPT' });
+  // Damage that alone fills the pool is named as the cause, not as a queue that will move on. More slots are then a way out.
+  damage('r1'); damage('r2');
+  await expect(reserve('r3')).rejects.toMatchObject({ code: 'RUN_STORE_CORRUPT' });
+  const resize = (slots: number) => store.applyPoolCapacity({ command: { schemaVersion: 1, scopeId: 's', commandId: 'resize-' + slots, poolId: 'wide', capacity: { executionSlots: slots, inFlightSlots: slots } }, actor: { issuer: 'host', subject: '1000' }, atMs: 1 }, () => undefined);
+  await expect(resize(2)).rejects.toMatchObject({ code: 'RUN_POOL_CAPACITY_OCCUPIED' });
+  await resize(4); await reserve('r3');
+  // The upper bound of a damaged Run (three tasks) may exceed what it held: it admits nothing new and never stops an attempt that already has its slot.
+  await add('many', graph); damage('many');
+  const read = openSqliteLedger(path, options, 'forbid'); try { const pools = new SqliteExecutionPools(read); expect(() => pools.available('wide')).toThrow('RUN_STORE_CORRUPT');
+    expect(() => pools.assertAvailable('wide', 0)).not.toThrow(); expect(() => pools.assertAvailable('wide', 1)).toThrow('RUN_POOL_FULL'); } finally { read.close(); }
+  // A Run whose pool cannot be read either may hold a slot in any pool: nothing starts.
+  const db = openSqliteLedger(path, options, 'forbid'); try { db.prepare("UPDATE runs SET policy='{broken' WHERE run_id='bad'").run(); } finally { db.close(); }
+  await expect(reserve('r4')).rejects.toMatchObject({ code: 'RUN_STORE_CORRUPT' });
 });

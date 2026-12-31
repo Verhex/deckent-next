@@ -367,14 +367,14 @@ describe('/provider port: connect a model (T4-B)', () => {
       .connectModel!({ kind: 'openai-api', endpoint: null, model: 'seed:gpt-6-luna' });
     const named = stale.lines.findIndex(line => line.label === 'Needs activation');
     expect(stale.lines.slice(named, named + 2).map(line => line.text)).toEqual(['gpt-6-astra: Activation is for an older catalog revision. Activate again in this scope.',
-      `deckent models activate --scope scope --provider openai-api --provider-version 1 --model gpt-6-astra --model-version 1 --command-id <new id> --expected-revision 3 --binding-digest ${'b'.repeat(64)} --catalog-revision connect-new`]);
+      `deckent models activate --scope=scope --provider=openai-api --provider-version 1 --model=gpt-6-astra --model-version 1 --command-id <new id> --expected-revision 3 --binding-digest ${'b'.repeat(64)} --catalog-revision=connect-new`]);
     expect(stale.summary).toBe('gpt-6-luna is connected; 1 other model(s) need activation again (see the window).');
     // K4: when the readiness read fails after the connect, the named model and its step stay beside the warning; a scope with a space stays one shell word.
     const { connect: c4, extra: e4 } = host([{ ...result('connected'), scopeId: 'ops team', staleActivations: [{ reference: astra, activationRevision: 3, bindingDigest: 'b'.repeat(64), catalogRevision: 'connect-new' }] }]);
     const unread = await providerPanelPort(root, 'scope', { ...secrets(['DECKENT_OPENAI_KEY']).host, ...e4, providerConnect: c4,
       inspectInvocableModels: async () => { throw ErrorRegistry.createError('POLICY_DENIED'); } }, options, 'en', errorText).connectModel!({ kind: 'openai-api', endpoint: null, model: 'seed:gpt-6-luna' });
     expect(unread.lines.map(line => line.text)).toEqual(['gpt-6-astra: Activation is for an older catalog revision. Activate again in this scope.',
-      `deckent models activate --scope 'ops team' --provider openai-api --provider-version 1 --model gpt-6-astra --model-version 1 --command-id <new id> --expected-revision 3 --binding-digest ${'b'.repeat(64)} --catalog-revision connect-new`,
+      `deckent models activate --scope='ops team' --provider=openai-api --provider-version 1 --model=gpt-6-astra --model-version 1 --command-id <new id> --expected-revision 3 --binding-digest ${'b'.repeat(64)} --catalog-revision=connect-new`,
       t('tui.provider.login.appliedUnverified', {}, 'en'), 'ERR:POLICY_DENIED']);
     // A typed refusal stays in the window as its reason.
     const refused = await providerPanelPort(root, 'scope', { ...secrets([]).host, connectModel: async () => { throw Object.assign(new Error('x'), { code: 'MODEL_CONNECT_MODEL_UNKNOWN' }); },
@@ -416,8 +416,8 @@ describe('/model source', () => {
     // U2: each row leads with its chat on/off state, then the same shared invocability words.
     expect(view.choices.map(choice => choice.detail)).toEqual(states.models.map(entry => `${active.has(entry.reference.modelId) ? 'On' : 'Off'} · ${modelInvocabilityText(entry.availability, 'en')} · tool support unknown`));
     expect(view.choices[0]!.exact).toBe('local-openai@1/chat@1 · native native-chat');
-    expect(view.choices[1]!.command).toBe('deckent models activate --scope scope --provider local-openai --provider-version 1 --model coder --model-version 1 --command-id <new id> '
-      + `--expected-revision 3 --binding-digest ${'d'.repeat(64)} --catalog-revision catalog-1`);
+    expect(view.choices[1]!.command).toBe('deckent models activate --scope=scope --provider=local-openai --provider-version 1 --model=coder --model-version 1 --command-id <new id> '
+      + `--expected-revision 3 --binding-digest ${'d'.repeat(64)} --catalog-revision=catalog-1`);
     expect(view.choices[0]!.command).toBeNull();
     expect(view.defaultBlocked).toBe('Not offered here: this terminal has no settings writer.');
   });

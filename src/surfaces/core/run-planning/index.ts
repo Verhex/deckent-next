@@ -52,7 +52,7 @@ export function brainProposalCardLines(result: RunPlanningResult, locale: Locale
     t('brain.sameTurn.checks', {}, locale),
     source.contribution.usage ? t('brain.sameTurn.usage', { tokens: source.contribution.usage.totalTokens }, locale) : t('brain.sameTurn.usageUnknown', {}, locale),
   ] : [];
-  return [...attribution, ...(held ? [t('brain.poolHeld', held, locale)] : []), ...proposal.graph.tasks.flatMap(task => task.acceptanceCriteria.map(id => t('brain.criterion', { text: proposal.graph.criterionDefinitions.find(row => row.id === id)?.description ?? id }, locale))),
+  return [...attribution, ...instructionLines(result, locale), ...(held ? [t('brain.poolHeld', held, locale)] : []), ...proposal.graph.tasks.flatMap(task => task.acceptanceCriteria.map(id => t('brain.criterion', { text: proposal.graph.criterionDefinitions.find(row => row.id === id)?.description ?? id }, locale))),
     ...(!chat ? planningSpendingLines(result, locale) : []), ...brainModelLines(result, locale)];
 }
 /** Owner 2026-11-06: one information line when a model below the recommended Brain class made the plan (never a refusal). */
@@ -69,9 +69,18 @@ export function planningMemoryLines(result: RunProposalResult, locale: Locale): 
     ...(memory.withheld ? [t('brain.memory.withheld.sources', { count: memory.withheld }, locale)] : [])];
 }
 
+/** Why the project's worker instruction file was left out of the worker prompts: one wording for `run create` and every plan card. */
+export function workerInstructionsWarning(warning: NonNullable<RunProposalResult['instructionsWithheld']>, locale: Locale) {
+  const params = { source: warning.source, digest: warning.digest?.slice(0, 12) ?? '-' };
+  if (warning.reason === 'absent') return t('run.warning.WORKER_INSTRUCTIONS_WITHHELD.absent', params, locale);
+  if (warning.reason === 'untrusted') return t('run.warning.WORKER_INSTRUCTIONS_WITHHELD.untrusted', params, locale);
+  return warning.reason === 'unsafe' ? t('run.warning.WORKER_INSTRUCTIONS_WITHHELD.unsafe', params, locale) : t('run.warning.WORKER_INSTRUCTIONS_WITHHELD.unreadable', params, locale);
+}
+const instructionLines = (result: RunProposalResult, locale: Locale) => result.instructionsWithheld ? [workerInstructionsWarning(result.instructionsWithheld, locale)] : [];
+
 /** Shared optional Brain-call observation for every proposal summary; worker spend stays separate. */
-export const workerVersionWarnings = (result: RunProposalResult, locale: Locale) => (result.recorded ?? []).map(row =>
-  t('run.warning.WORKER_CLI_VERSION_RECORDED', { taskId: row.taskId, cliVersion: row.cliVersion ?? '-' }, locale));
+export const workerVersionWarnings = (result: RunProposalResult, locale: Locale) => [...(result.recorded ?? []).map(row =>
+  t('run.warning.WORKER_CLI_VERSION_RECORDED', { taskId: row.taskId, cliVersion: row.cliVersion ?? '-' }, locale)), ...instructionLines(result, locale)];
 export function planningSpendingLines(result: RunProposalResult, locale: Locale): readonly string[] {
   const source = result.proposal.proposal.source;
   if (source.kind !== 'model') return [];

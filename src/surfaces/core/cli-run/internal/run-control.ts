@@ -4,8 +4,8 @@ import { sameAttemptIdentity, type AttemptIdentity } from '#domain/index.js';
 import { ErrorRegistry, EXIT_CODES, cancellationRecovery, unconfirmedWrite, t, terminalSafeText, type ExitCode, type Locale } from '#platform/index.js';
 import { runLifecycleCommandSchema, runQuerySchema, type RunView } from '#engine/index.js';
 import type { RunCommandContext } from './context.js';
-import { cliRecordText } from '#surfaces/core/cli-human/index.js';
-import { damagedRunLines, familyScope, pickRun, readScopeRuns, resolveRunId, runStateWord, runTitle, shownId, type RunHumanIo } from './run-human.js';
+import { cliRecordText, runTitle } from '#surfaces/core/cli-human/index.js';
+import { damagedRunLines, familyScope, olderRunsLine, pickRun, readScopeRuns, resolveRunId, runStateWord, shownId, type RunHumanIo } from './run-human.js';
 import { runExitLines, runHoldReasonText } from '#surfaces/core/recovery-text/index.js';
 import { renderRunCancellation, runCancellationExitCode } from './cancellation.js';
 import REGISTRY from './run.json' with { type: 'json' };
@@ -65,13 +65,14 @@ export async function runControlFlow(action: RunControl, context: RunCommandCont
   let runId = input.runId ? await resolveRunId(context, scopeId, input.runId) : undefined;
   if (!runId) {
     const sources = new Map<string, AttemptIdentity>();
-    const { runs, damaged } = await readScopeRuns(context, scopeId, ({ run, answerSource }) => {
+    const { runs, damaged, listed } = await readScopeRuns(context, scopeId, ({ run, answerSource }) => {
       if (run && answerSource) sources.set(run.runId, answerSource);
     }, answerTaskId);
     const choices = runs.flatMap(run => {
       const question = readTaskQuestion(run, answerTaskId, sources.get(run.runId));
       return eligible(run, question) ? [{ run, question }] : [];
     });
+    for (const line of await olderRunsLine(context, listed, locale)) print(line);
     if (!choices.length) { for (const line of damagedRunLines(damaged, damaged, scopeId, locale)) print(line); print(t('cli.run.control.none', { scope: scopeId, action }, locale)); return EXIT_CODES.error; }
     const picked = await pickRun(io, scopeId, choices.map(choice => choice.run), t('cli.run.control.pick', { scope: scopeId, action }, locale), damaged);
     if (!picked) { print(t('cli.run.control.nothing', {}, locale)); return EXIT_CODES.error; }

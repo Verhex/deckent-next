@@ -58,6 +58,7 @@ export function createWorklineLedgerPorts(input: {
   readonly root: string; readonly scopeId: string; readonly options: ConfigLoadOptions; readonly locale?: Locale; readonly workerHeartbeatMs?: number;
   /** Page limit for approval listing (`approvals.pageSize`); the runtime rejects larger pages. */
   readonly approvalPageSize?: number;
+  readonly runListLimit?: number;
   readonly inspectWorkers?: WorkerObservationHandler;
   readonly inspectRun?: RunQueryHandler;
   readonly readDeliveryRuns?: DeliveryRunsHandler;
@@ -115,7 +116,7 @@ export function createWorklineLedgerPorts(input: {
       const read = await input.describeQueueSummaries!(root, views.map(view => queueSummaryRequest(view, DELIVERY_RENDER_LIMITS.cardTopPaths)), options).catch(() => null);
       return views.map((_, index) => ticketSummaryBlock(read?.[index] ?? null, undefined, locale));
     } } : {}),
-    ...(input.inspectSurfaceRunIds ? { listRunIds: input.inspectSurfaceRunIds } : inspectInventory ? {
+    ...(input.inspectSurfaceRunIds ? { listRunIds: input.inspectSurfaceRunIds, ...optionalField('runListLimit', input.runListLimit) } : inspectInventory ? {
       async listRunIds() {
         const page = await inspectInventory(root, { schemaVersion: 1, scopeId, after: null, limit: 50 }, options);
         const ids = new Set<string>();

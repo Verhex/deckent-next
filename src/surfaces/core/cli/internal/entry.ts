@@ -126,12 +126,15 @@ export async function main(argv: readonly string[] = process.argv.slice(2), cont
     }
     // `deckent` alone opens the interactive terminal on a real terminal; piped or dumb terminals get help (owner 2026-09-23).
     // `deckent --full-access` (MODES-3) opens it in full access; without a terminal it is refused by the terminal itself (never silent).
-    if (interactive) {
+    // `deckent terminal` (its default action, options only) is that same launch.
+    const opensTerminal = interactive || (argv[0] === 'terminal' && (terminalAction === undefined || terminalAction.startsWith('-') || terminalAction === 'workline'));
+    if (opensTerminal) {
       const launch = async (selected = context) => (await import('./terminal.js'))
-        .terminalCommand(['terminal', ...argv], { ...selected, onLocale: value => { locale = value; context.onLocale?.(value); } });
-      // I-S5 (owner D8): bare `deckent` with no scope in a folder with no installation offers the guided setup to a person on a terminal.
+        .terminalCommand(interactive ? ['terminal', ...argv] : argv, { ...selected, onLocale: value => { locale = value; context.onLocale?.(value); } });
+      // I-S5 (owner D8): a launch with no scope in a folder with no installation offers the guided setup to a person on a terminal. The terminal,
+      // full access with its own card included, opens only on the installation that setup leaves.
       const result = await launch().catch(async (error: unknown) => {
-        if (words.length !== 0 || !isCodedError(error, 'TERMINAL_SCOPE_REQUIRED')) throw error;
+        if (!isCodedError(error, 'TERMINAL_SCOPE_REQUIRED')) throw error;
         return (await import('./setup-offer.js')).offerSetup(error, context, locale, launch, language);
       });
       await shell?.host.close(); // the Workline did not take the shell (it closed or the launch returned early)

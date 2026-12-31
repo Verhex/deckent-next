@@ -27,6 +27,6 @@ export { migrateCapacityResources, revertCapacityResources } from '#adapters/cor
 
 export { withRunCapacityBindings, readRunCapacityBindings, readRunResourceCapacity } from './internal/run-capacity-bindings.js';
 
-export { decodeLedgerRunSnapshot } from './internal/run-snapshot.js';
+export { decodeLedgerRunSnapshot, damagedRunSlots } from './internal/run-snapshot.js';
 export { EFFECT_OPEN_STATE_SQL } from './internal/schema.js';
 export { readAttemptResourceReceipt, readAgentResourceReceipts, writeAttemptResourceReceipt } from './internal/attempt-resources.js';

@@ -1,7 +1,7 @@
 import { simulateDevices } from '../../fixtures/attachment-devices.js';
 import { cliIn, checkCurrentTarget, checkWitnessedTarget, checkReconciled, checkPartial, prepareRebindHistory, snapshotBytes } from '../support/rebind-history.js';
 import { personAtTerminal, sourceModel } from '../support/attachment-model.js'; import { exerciseAttachedLease } from '../support/attached-lease.js'; import { orderedSteps } from '../support/ordered-steps.js';
-import { witnessedModelActivation } from '../support/witnessed-model-activation.js';
+import { witnessedModelActivation } from '../support/witnessed-model-activation.js'; import { closedLedgers } from '../support/ledger-sides.js'; import { configuredPolicyTemplateUpgrade } from '#composition/core/approvals/index.js';
 import { configuredGitDeliveryPermission } from '#composition/core/workspace-patch/index.js';
 import { execFileSync } from 'node:child_process';
 import * as platform from '#platform/index.js';
@@ -452,7 +452,7 @@ describe.skipIf(process.platform !== 'linux')('shared installation / isolated pr
     expect(attached.status).toBe('attached');
     expect(await loadConfiguredInstallationIdentity(f.b, f.options)).toEqual(original);
     const context = await loadConfiguredScopeContext(f.b, 'target', f.options, 'write');
-    const source = await loadConfiguredScopeContext(f.a, 'source', f.options, 'read');
+    const source = await loadConfiguredScopeContext(f.a, 'source', f.options, 'read'), noSideFiles = await closedLedgers(...[context, source].map(item => productResourcePath(item.layout, 'ledger'))); await configuredPolicyTemplateUpgrade(f.b, 'target', f.options, { mode: 'preview', only: 'ai-execution', reason: 'observe' }); await noSideFiles(); // the setup wizard's preview reads both ledgers
     // listProjects from the source lists the attached project (scope read at its own root); with no grant in its policy it is only counted.
     const listed = () => listConfiguredProjects(f.a, { requestId: 'p', input: {}, delivery: { maxResultBytes: 65536 } } as never, 1 << 20, f.options), policyPath = join(f.b, '.deckent/policy.json'), policyBytes = await readFile(policyPath, 'utf8');
     expect(await listed()).toMatchObject({ hidden: 0, projects: [{ scopeId: 'source', current: true }, { root: f.b, scopeId: 'target', current: false, projectId: attached.attachment.projectId }] });

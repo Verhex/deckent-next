@@ -77,16 +77,17 @@ const autoStartedSchema = z.boolean().optional();
 const idleStopMsSchema = persistedInteger().positive().min(Number.MIN_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER).nullable().optional();
 /** v33: when this instance started (epoch ms), so a client can tell a restarted service from the one it saw. */
 const startedAtSchema = persistedInteger().nonnegative().min(Number.MIN_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER).optional();
+const releaseSchema = z.string().regex(/^[0-9A-Za-z][0-9A-Za-z.+-]{0,63}$/).optional(); // v36: the running program's package version
 /** v33: the configured socket limits (`service.*`), so a client sizes its reads and timeouts from the service instead of literals. */
 const limitSchema = persistedInteger().positive().min(Number.MIN_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER); // the config fields bound each value
 const limitsSchema = z.strictObject({ responseMaxBytes: limitSchema, headerTimeoutMs: limitSchema, responseTimeoutMs: limitSchema }).optional();
 export const runtimeServiceDescriptorSchema = z.discriminatedUnion('shutdownAvailable', [
   z.strictObject({ schemaVersion: z.literal(1), instanceId: identitySchema,
     shutdownAvailable: z.literal(false), identity: z.null(), build: serviceBuildSchema.optional(), processId: processIdSchema,
-    configDigest: configDigestSchema, autoStarted: autoStartedSchema, idleStopMs: idleStopMsSchema, startedAt: startedAtSchema, limits: limitsSchema }),
+    configDigest: configDigestSchema, autoStarted: autoStartedSchema, idleStopMs: idleStopMsSchema, startedAt: startedAtSchema, release: releaseSchema, limits: limitsSchema }),
   z.strictObject({ schemaVersion: z.literal(1), instanceId: identitySchema,
     shutdownAvailable: z.literal(true), identity: serviceIdentitySchema, build: serviceBuildSchema.optional(), processId: processIdSchema,
-    configDigest: configDigestSchema, autoStarted: autoStartedSchema, idleStopMs: idleStopMsSchema, startedAt: startedAtSchema, limits: limitsSchema }),
+    configDigest: configDigestSchema, autoStarted: autoStartedSchema, idleStopMs: idleStopMsSchema, startedAt: startedAtSchema, release: releaseSchema, limits: limitsSchema }),
 ]).readonly();
 
 export type ServiceIdentity = z.infer<typeof serviceIdentitySchema>;

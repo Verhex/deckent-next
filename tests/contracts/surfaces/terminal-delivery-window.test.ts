@@ -104,13 +104,13 @@ describe('verification candidates (cli-terminal port, read-only)', () => {
     return root;
   }
   const bar = { kind: 'verify', required: true, criteria: [{ evaluator: { id: 'process-exit', version: 1 }, parameters: { acceptedExitCodes: [0] } }] };
-  function port(root: string, pages: readonly (readonly string[])[], views: Readonly<Record<string, readonly ReturnType<typeof task>[]>>, reader = true) {
+  function port(root: string, pages: readonly (readonly string[])[], views: Readonly<Record<string, readonly ReturnType<typeof task>[]>>, reader = true, started = pages.flat()) {
     const inventoryCalls: (string | null)[] = [], inspected: string[] = [];
     const handlers = { inspectInventory: async (_root: string, query: { after: string | null }) => {
       inventoryCalls.push(query.after); const index = query.after === null ? 0 : Number(query.after);
       return { schemaVersion: 1, layout: {}, page: { entries: (pages[index] ?? []).map(runId => ({ identity: { ...identity, runId } })), nextAfter: index + 1 < pages.length ? String(index + 1) : null } };
     }, previewWorkspacePatch: async () => ({}), checkWorkspaceIntegration: async () => ({}), prepareWorkspaceIntegration: async () => ({}), renderUnifiedDiff: () => '',
-      interactiveDelivery: () => ({}), ...(reader ? { inspectRun: async (_root: string, query: { runId: string }) => {
+      interactiveDelivery: () => ({ verificationRunIds: async (_root: string, _identity: unknown, _delivery: string, limit: number) => [...new Set(started)].slice(0, limit) }), ...(reader ? { inspectRun: async (_root: string, query: { runId: string }) => {
         inspected.push(query.runId); return { schemaVersion: 1, layout: {}, run: views[query.runId] ? { runId: query.runId, tasks: views[query.runId] } : null };
       } } : {}) };
     return { port: terminalDeliveryPort(root, { askDelivery: unpermittedAsk, ...handlers } as never, { env: homeEnv(join(root, 'home')) })!, inventoryCalls, inspected };
@@ -123,14 +123,15 @@ describe('verification candidates (cli-terminal port, read-only)', () => {
     expect(await subject.verificationRuns(preview, 'D2')).toEqual({ kind: 'verify', preferred: 'custom', runs: [{ runId: 'custom', taskId: 'verify' }, { runId: 'v-ok', taskId: 'check' }] }); // B22-8 (j): the kind it read
     expect(inspected).not.toContain('r'); expect(inspected.filter(id => id === 'v-ok')).toHaveLength(1); // the delivering Run is never read; each Run once
   });
-
-  it('stops reading the inventory at the scan bound', async () => {
+  it('L225/L229: any number of Runs on other commits neither hides the Run on the delivered commit nor is offered beside it', async () => {
+    const ids = [...Array.from({ length: 250 }, (_, index) => `other-${index}`), 'mine'], { port: subject, inspected } = port(project(bar), [ids], Object.fromEntries(ids.map(id => [id, [task('verify', 'accepted')]])), true, ['mine']);
+    expect(await subject.verificationRuns(preview, 'D2')).toEqual({ kind: 'verify', runs: [{ runId: 'mine', taskId: 'check' }] }); expect(inspected).toEqual(['mine']);
+  });
+  it('stops at the scan bound also among the Runs of the delivered commit', async () => {
     const ids = Array.from({ length: 450 }, (_, index) => `v-${index}`), pages = [ids.slice(0, 150), ids.slice(150, 300), ids.slice(300)];
     const { port: subject, inventoryCalls, inspected } = port(project(bar), pages, Object.fromEntries(ids.map(id => [id, [task('verify', 'accepted')]])));
-    const capped = await subject.verificationRuns(preview, 'D2'); expect(capped.runs).toHaveLength(200); expect(capped.capped).toBe(200); // B22-8 (k): the bound it hit
-    expect(inventoryCalls).toEqual([null, '1']); expect(inspected).toHaveLength(200);
+    const capped = await subject.verificationRuns(preview, 'D2'); expect(capped.runs).toHaveLength(200); expect(capped.capped).toBe(200); expect(inventoryCalls).toEqual([]); expect(inspected).toHaveLength(200); // B22-8 (k): the bound it hit
   });
-
   it('says why instead of "none exists": no configured kind, or no Run reader in this terminal', async () => {
     await expect(port(project(null), [['v-ok']], { 'v-ok': [task('verify', 'accepted')] }).port.verificationRuns(preview, 'D2')).rejects.toMatchObject({ code: 'ADOPTION_VERIFICATION_NOT_CONFIGURED' });
     await expect(port(project(bar), [['v-ok']], {}, false).port.verificationRuns(preview, 'D2')).rejects.toMatchObject({ code: 'INVENTORY_UNAVAILABLE' });

@@ -79,6 +79,9 @@ describe('M2 delivery outlook of an accepted Run', () => {
     const working = { ...result, deliveryOutlook: undefined, failedTests: undefined, evaluation: { verdict: 'pending' as const } };
     expect(renderBriefLines(undefined, working, 'en')).toContain('No final report yet (the Run is still working).'); expect(renderBriefLines(undefined, working, 'tr')).toContain('Henüz son rapor yok (iş hâlâ çalışıyor).');
     expect(renderBriefLines(undefined, working, 'en').join('\n')).not.toContain('missing / unreadable'); expect(en).toContain('Final report claim missing / unreadable');
+    // L206: a worker CLI without a report channel is accepted without a report; the person is told so, not "missing / unreadable".
+    const silent = { ...result, report: { schemaVersion: 1 as const, kind: 'native-worker-report' as const, status: 'unavailable' as const, reason: 'unsupported' as const } };
+    expect(renderBriefLines(undefined, silent, 'en').join('\n')).toContain('offers no report channel, so its result was judged without one'); expect(renderBriefLines(undefined, silent, 'tr').join('\n')).toContain('raporsuz değerlendirildi');
     // A5 #16, B4 F5: a delivered task shows its settled receipt once, without the candidate step or the "not proven" caveat (EN + TR).
     const candidate = { state: 'integrated' as const, commandId: 'cand', targetRef: null, commit: null }, delivered = { state: 'delivered' as const, commandId: 'dlv', targetRef: 'refs/deckent/deliveries/x', commit: 'c'.repeat(40) };
     const landed = { ...result, deliveryOutlook: undefined, failedTests: undefined, runDelivery: { ...delivered, receipts: [candidate, delivered] } } as never;

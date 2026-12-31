@@ -3,7 +3,7 @@ import { executionRegistrySchema } from '#domain/index.js';
 import { nativeWorkerEvidenceKey, NativeWorkerVerificationError, readNativeWorkerEvidence } from '#capabilities/index.js';
 import { inspectWorkerReadiness, configuredInvocationProfiles, modelInvocationProfileDigest, composeModelRolePolicy, connectedModelProfile, nativeWorkerModels } from '#engine/index.js';
 import { workerCliVersion, withWorkerCliVersion, nativeCliAgent, PROVIDER_CONNECT_KINDS, nativeWorkerEvidenceFile, readWorkerExecutionForDisplay, compileNativeCodingWorkInput, isNativeCodingTemplate, nativeCodingTemplateWorker, nativeCliWorkerBindingSchema, openSqliteModelCatalogReader } from '#adapters/index.js';
-import { inspectNativeStateCustody, type ConfigLoadOptions } from '#platform/index.js';
+import { flagWords, inspectNativeStateCustody, type ConfigLoadOptions } from '#platform/index.js';
 import { loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
 import { nativeCliUpdateCommand, isToolchainRefreshInProgress } from '#composition/core/toolchains/index.js';
 
@@ -22,7 +22,8 @@ export async function inspectConfiguredWorkerReadiness(root: string, scopeId: st
       const binding = nativeCliWorkerBindingSchema.safeParse(profile.parameters['worker']).data;
       const version = binding && configuredInvocationProfiles(config).some(row => row.scopeId === scopeId && modelInvocationProfileDigest(row) === binding.profileDigest && isDeepStrictEqual(row.adapter.definition, binding.definition))
         ? await workerCliVersion(binding).catch(() => null) : null;
-      return { profile: version ? withWorkerCliVersion(profile, version) : profile, provider, connectionId: connection?.id, update: binding && nativeCliUpdateCommand(provider) };
+      const update = binding && nativeCliUpdateCommand(provider);
+      return { profile: version ? withWorkerCliVersion(profile, version) : profile, provider, connectionId: connection?.id, update, ...(update && !version ? { versionCheck: `${update[0]} --version` } : {}) };
     }));
     const assignment = { scopeId, nowMs: Date.now(), imageRefreshInProgress: await isToolchainRefreshInProgress(root, options), roles: composeModelRolePolicy(config['model_roles']) };
     return await inspectWorkerReadiness(registry.data, templates, reader, assignment,
@@ -38,7 +39,7 @@ export async function inspectConfiguredWorkerReadiness(root: string, scopeId: st
           const found = examined.modelId === model.modelId ? connection : await connectedModelProfile(config, scopeId, binding.data, examined);
           const classes: readonly string[] = (found?.definition.delegatedUse as { classes?: readonly string[] } | null)?.classes ?? [];
           if (found && !classes.includes('ai')) return { ready: false, code: 'HEADLESS_DELEGATION_REFUSED',
-            cli: ['deckent', 'models', 'connect', '--scope', scopeId, '--connection', examined.channelId, '--model', examined.modelId, '--executable', found.definition.executable,
+            cli: ['deckent', 'models', 'connect', ...flagWords('--scope', scopeId), '--connection', examined.channelId, '--model', examined.modelId, '--executable', found.definition.executable,
               '--config-dir', found.definition.configDir, '--delegate', ['ai', 'system'].filter(value => value === 'ai' || classes.includes(value)).join(',')] };
         }
         const custody = await inspectNativeStateCustody(connection.definition, options.env);

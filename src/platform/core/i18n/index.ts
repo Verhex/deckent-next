@@ -1,4 +1,4 @@
-export { fillTemplate, shellCommand, shellWord } from './internal/catalog.js';
+export { fillTemplate, flagWords, shellCommand, shellWord } from './internal/catalog.js';
 export { t } from './internal/t.js';
 export { withKnownValues } from './internal/known-values.js';
 export { headlessReplayNote, turnCauseText, workTurnNote, workReplayNote } from './internal/replay.js';

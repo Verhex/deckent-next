@@ -1,11 +1,11 @@
-import { rename, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, rename, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { localProjectAttachmentPorts, readAttachmentBootstrapConfig } from '#adapters/index.js';
 import { applyPolicyTemplateInstallation } from '#composition/core/installation/index.js';
-import { configuredAttachmentStore, inspectConfiguredInstallationSource, loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
+import { configuredAttachmentStore, inspectConfiguredInstallationSource, loadConfiguredScopeContext, resolveConfiguredInstallationIdentity } from '#composition/core/scoped-request/index.js';
 import { applyConfiguredUninstall, previewConfiguredUninstall } from '#composition/core/installation/index.js';
 import { loadComposedConfig } from '#composition/core/root/index.js';
 import { ProjectAttachmentApplication } from '#engine/index.js';
@@ -59,8 +59,11 @@ it.skipIf(process.platform !== 'linux').each([2, 3] as const)('another installat
   // The plan is for the record it was shown over, also when that changes under the lock.
   const plan = await other.registrationPreview(c, 'other');
   expect(plan.dropsProjects).toEqual([f.b]); // named on the card: it still has its own attachment record
-  // A project folder that comes back while the card is open was not in the answer: nothing is written without a new card.
-  await rename(f.b, `${f.b}-away`); const without = await other.registrationPreview(c, 'other').finally(() => rename(`${f.b}-away`, f.b)); expect(without).not.toHaveProperty('dropsProjects');
+  // A project folder that is not there now is named too: it may be on a disk that comes back.
+  await rename(f.b, `${f.b}-away`); expect((await other.registrationPreview(c, 'other').finally(() => rename(`${f.b}-away`, f.b))).dropsProjects).toEqual([f.b]);
+  // A project record that comes back while the card is open was not in the answer: nothing is written without a new card.
+  const reference = productResourcePath(target.store.layout, 'projectAttachment');
+  await rename(reference, `${reference}-away`); const without = await other.registrationPreview(c, 'other').finally(() => rename(`${reference}-away`, reference)); expect(without).not.toHaveProperty('dropsProjects');
   await expect(other.register(c, 'other', without.planDigest)).rejects.toMatchObject({ code: 'PROJECT_ATTACHMENT_CHANGED' }); expect(await readFile(path)).toEqual(removed);
   await writeFile(path, JSON.stringify({ ...record, registrationId: randomUUID(), entries: [] })); await expect(other.register(c, 'other', plan.planDigest)).rejects.toMatchObject({ code: 'PROJECT_ATTACHMENT_CHANGED' });
   await writeFile(path, removed);
@@ -106,3 +109,21 @@ it.skipIf(process.platform !== 'linux')('a project uninstalled with deckent is n
   const again = (await f.make(f.b)).app;
   expect(await again.apply('target', (await again.preview('target')).planDigest, randomUUID())).toMatchObject({ status: 'attached', attachment: { registrationId: next!.registrationId } });
 }, 60_000);
+
+it.skipIf(process.platform !== 'linux')('a new identity is refused in a moved source that lists projects, until it is unregistered; a copy beside the registered original takes one', async () => {
+  const f = await fixture(), path = productResourcePath(f.selected.store.global, 'installationRegistration'), copy = join(f.root, 'copy'), moved = join(f.root, 'moved');
+  const identity = (root: string) => join(root, '.deckent/installation-identity/identity.json'), idOf = async (root: string) => (JSON.parse(await readFile(identity(root), 'utf8')) as { installationId: string }).installationId;
+  const target = await f.make(f.b), attached = await target.app.apply('target', (await target.app.preview('target')).planDigest, randomUUID());
+  const original = await idOf(f.a), registered = await readFile(path);
+  await cp(f.a, copy, { recursive: true, preserveTimestamps: true }); clearConfigCache();
+  expect(await resolveConfiguredInstallationIdentity(copy, 'new', f.options)).toMatchObject({ choice: 'new', previousInstallationId: original });
+  expect(await idOf(copy)).not.toBe(original); expect(await idOf(f.a)).toBe(original); expect(await readFile(path)).toEqual(registered);
+  await rename(f.a, moved); clearConfigCache();
+  const refused = async () => { const bytes = await readFile(identity(moved)); clearConfigCache();
+    await expect(resolveConfiguredInstallationIdentity(moved, 'new', f.options)).rejects.toMatchObject({ code: 'PROJECT_ATTACHMENT_SOURCE_REGISTERED', params: { identityChoice: 'new', sourceScope: 'source' } });
+    expect(await readFile(identity(moved))).toEqual(bytes); };
+  await refused(); await mkdir(f.a, { mode: 0o700 }); await refused(); // another folder at the old path is not the original
+  const source = (await f.make(moved)).app; await source.detach(attached.attachment.projectId); await refused(); // a detached project can still be restored
+  await source.unregister(); clearConfigCache();
+  expect(await resolveConfiguredInstallationIdentity(moved, 'new', f.options)).toMatchObject({ choice: 'new', previousInstallationId: original });
+});

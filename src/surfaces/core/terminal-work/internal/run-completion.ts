@@ -64,7 +64,7 @@ export function runCompletionText(run: ObservedRun, labels: JobWindowLabels, den
   const details = run.tasks.some(task => !task.resultBrief);
   // One plain line: the work's title, how it ended and what its acceptance rests on. Its id and its other counts are in /runs and /run; the counts
   // are said here only when they add something: several tasks, a task that was not accepted, or a verdict this person cannot read.
-  const title = details ? labels.runFallback : runTitle(run, labels), name = title === labels.runFallback ? fillTemplate(labels.unnamed, { run: shortId(run.runId) }) : title;
+  const name = details || !run.tasks.length ? fillTemplate(labels.unnamed, { run: shortId(run.runId) }) : runTitle(run, labels);
   const told = details || run.tasks.length > 1 || counts.accepted < run.tasks.length ? (['accepted', 'rejected', 'failed', 'cancelled'] as const)
     .flatMap(part => part === 'rejected' && details ? [fillTemplate(labels.countParts[part], { count: labels.unknown })] : counts[part] > 0 ? [fillTemplate(labels.countParts[part], { count: counts[part] })] : []) : [];
   const parts = (['none', 'patch', 'awaiting', 'unknown'] as const).filter(part => counts[part] > 0);

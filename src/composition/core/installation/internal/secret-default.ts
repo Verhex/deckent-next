@@ -119,7 +119,7 @@ const skippedForFolder = (projectRoot: string, result: Parameters<typeof amendPo
   amendPolicyTemplateRecovery(projectRoot, result, recovery => ({ ...recovery, globalFolderSkipped: [...new Set([...(policyTemplateGlobalFolder(recovery)?.skipped ?? []), step])] }));
 const SKIPPED_STORE: InstallationSecretStoreDefault = Object.freeze({ status: 'not-set', backend: null, reason: 'global-folder' });
 class KeptSelection { constructor(readonly store: string) {} }
-export async function defaultSecretStore(projectRoot: string, scopeId: string, options: ConfigLoadOptions, audit?: SecretChangeAudit): Promise<InstallationSecretStoreDefault> {
+export async function defaultSecretStore(projectRoot: string, scopeId: string, options: ConfigLoadOptions, audit?: SecretChangeAudit, firstUse?: 'existing'): Promise<InstallationSecretStoreDefault> {
   try {
     options = await globalConfigOptions(options);
     const env = options.env ?? process.env, platform = options.platform ?? process.platform;
@@ -130,7 +130,7 @@ export async function defaultSecretStore(projectRoot: string, scopeId: string, o
     if ((await readGlobalFolder(env, platform))?.path === await canonicalLocation(dirname(resolveProductLayout({ projectRoot }).bootstrapConfigPath))) {
       return Object.freeze({ status: 'not-set', backend: null, code: 'SECRETS_PROJECT_LAYER_FORBIDDEN' });
     }
-    const context = await loadConfiguredScopeContext(projectRoot, scopeId, options, 'write'), clock = new SystemTrustedClock();
+    const context = await loadConfiguredScopeContext(projectRoot, scopeId, options, 'write', undefined, undefined, firstUse), clock = new SystemTrustedClock();
     const records: AuditEvent[] = []; // Re-read under custody: a concurrently chosen store is kept.
     const selection = { publish: installation.publish, read: async () => { const current = await installation.read(); if (current.store !== null) throw new KeptSelection(current.store); return current; } };
     await new SecretStoreSwitch({ has: isRegisteredSecretStore, open: id => openRegisteredSecretStore(id, secretHostEnvironment(env, projectRoot, scopeId), platform), selection,

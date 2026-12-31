@@ -21,7 +21,7 @@ async function assertPlainAttributes(git: Git, commit: string, path: string) {
 /** Only queue observations may defer an exact overlap until authorized preparation. No such exception for an accepted start.
  * With `starts` a commit on the way may also write a path of this patch, but only with exactly the content one of them left there and never back to an
  * earlier one's: anything else, a rollback or a foreign change, is still an advanced base. Returns the patch as it applies on `head`: what the branch
- * already has of its starts is its `before`, and a change that is there already is dropped. The one answer for the delivery, the cards and the permit. */
+ * already has of its starts is its `before`, a change that is there already is dropped, and a start's change this part undid is taken back. The one answer for the delivery, the cards and the permit. */
 export async function assertIntegrationBase(git: Git, patch: WorkspacePatch, head: string, budget: SnapshotBudget, starts: PatchStarts | null = null, merge?: 'preflight' | Merge): Promise<EffectivePatch> {
   // The patch's own write rule comes first: a path it may never write (e.g. `.deckent/`) is PATCH_UNSAFE, whatever history touched.
   if (patch.changes.some(change => !patchPathSchema.safeParse(change.path).success)) throw new WorkspacePatchError('PATCH_UNSAFE');
@@ -31,6 +31,8 @@ export async function assertIntegrationBase(git: Git, patch: WorkspacePatch, hea
   // Compare every intervening commit, including merge parents: a changed-then-restored path is still stale input.
   const identify = (file: PatchFile | null) => file ? `${file.mode} blob ${gitBlobOid(Buffer.from(file.text), hashAlgorithmOf(head))}` : undefined;
   const entry = async (commit: string, path: string) => { const row = await git(['--literal-pathspecs', 'ls-tree', '-z', '--full-tree', commit, '--', path]); return row ? row.slice(0, row.indexOf('\t')) : undefined; };
+  const undone = starts?.undone ?? new Map() as NonNullable<PatchStarts['undone']>, came = new Set<string>();
+  const startContent = (path: string, now: string | undefined) => undone.get(path)?.written.find(file => identify(file) === now);
   const own = new Set(patch.changes.map(change => change.path)), arrived = new Map<string, number>();
   const overlaps = new Map<string, Set<string>>(), attributeChanges = new Set<string>();
   const commits = (await git(['rev-list', ...(starts ? ['--reverse', '--topo-order'] : []), `${patch.baseCommit}..${head}`])).trim().split('\n').filter(Boolean);
@@ -52,7 +54,11 @@ export async function assertIntegrationBase(git: Git, patch: WorkspacePatch, hea
         overlaps.set(path, versions);
         continue;
       }
-      if (!written) { foreign.push(path); continue; }
+      if (!written) {
+        foreign.push(path);
+        if (undone.has(path) && !came.has(path) && startContent(path, await entry(commit, path)) !== undefined) came.add(path);
+        continue;
+      }
       const now = await entry(commit, path), at = written.findIndex((file, index) => index >= (arrived.get(path) ?? 0) && identify(file) === now);
       if (at < 0) throw new WorkspacePatchError('PATCH_BASE_ADVANCED');
       arrived.set(path, at);
@@ -60,6 +66,15 @@ export async function assertIntegrationBase(git: Git, patch: WorkspacePatch, hea
     assertDisjointHistory(foreign, [...own]);
   }
   const changes = patch.changes.map(change => { const at = arrived.get(change.path); return at === undefined ? change : { ...change, before: starts!.written.get(change.path)![at]! }; });
+  // Still as a start left it: undone here. Changed again after a start arrived: nobody can say which content is meant. A start that never arrived left nothing.
+  let back = 0;
+  for (const [path, { first }] of undone) {
+    budget.entry(); budget.path(path);
+    const now = await entry(head, path); if (now === identify(first)) continue;
+    const before = startContent(path, now);
+    if (before !== undefined) { changes.push({ path, before, after: first }); back++; } else if (came.has(path)) throw advanced();
+  }
+  if (back) changes.sort((a, b) => a.path < b.path ? -1 : 1);
   for (const [index, change] of changes.entries()) {
     budget.entry(); budget.path(change.path);
     const parts = change.path.split('/');
@@ -76,7 +91,7 @@ export async function assertIntegrationBase(git: Git, patch: WorkspacePatch, hea
       if (!current?.startsWith(change.before!.mode + ' blob ') || current === identify(change.before)
         || await entry(patch.baseCommit, change.path).catch(mergeFailure) !== identify(change.before)) throw advanced();
       const attributes = paths.map(path => path.slice(0, path.lastIndexOf('/') + 1) + '.gitattributes');
-      if (attributes.some(path => own.has(path))) throw advanced();
+      if (attributes.some(path => changes.some(row => row.path === path))) throw advanced();
       for (const commit of new Set([patch.baseCommit, ...attributeChanges, head])) await assertPlainAttributes(git, commit, change.path).catch(mergeFailure);
       if (merge !== 'preflight') changes[index] = await merge(change, current.split(' ')[2]!, versions).catch(mergeFailure);
     } else if (current !== identify(change.before)) throw advanced();
@@ -86,5 +101,5 @@ export async function assertIntegrationBase(git: Git, patch: WorkspacePatch, hea
   let startsProven = starts?.left !== null;
   for (const [path, file] of starts?.left ?? []) { budget.entry(); budget.path(path, 'history'); if (startsProven) startsProven = await entry(head, path) === identify(file); }
   const merged = overlaps.size > 0 && typeof merge === 'function';
-  return { ...(merged ? { merged: true } : {}), patch: arrived.size || merged ? { ...patch, changes: changes.filter(change => identify(change.before) !== identify(change.after)) } : patch, startsProven };
+  return { ...(merged ? { merged: true } : {}), patch: arrived.size || back || merged ? { ...patch, changes: changes.filter(change => identify(change.before) !== identify(change.after)) } : patch, startsProven };
 }

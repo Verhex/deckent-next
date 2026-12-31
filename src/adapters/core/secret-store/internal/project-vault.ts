@@ -95,7 +95,7 @@ const unchecked: FolderCheck = async () => {};
 const writeRecord = (path: string, value: unknown, check: FolderCheck) => publishBoundText(path, `${JSON.stringify(value, null, 2)}\n`, check);
 
 const recordPath = (directory: string) => join(directory, PROJECT_VAULT.projectFile);
-const ownershipLost = (anchor: Pick<ProjectVaultAnchor, 'projectRoot'>) => ErrorRegistry.createError('SECRET_PROJECT_VAULT_OWNERSHIP_LOST', { params: { project: anchor.projectRoot } });
+const ownershipLost = (directory: string, anchor: Pick<ProjectVaultAnchor, 'projectRoot'>) => ErrorRegistry.createError('SECRET_PROJECT_VAULT_OWNERSHIP_LOST', { params: { project: anchor.projectRoot, record: recordPath(directory) } });
 /** The ownership record: `absent` (no file), the parsed record, or `lost` — present but JSON null, unparsable or no valid record (never trusted).
  * A record of a later version is refused for every caller. */
 async function loadOwnership(directory: string): Promise<ProjectVaultRecord | 'absent' | 'lost'> {
@@ -146,7 +146,7 @@ async function ownedRecord(directory: string, anchor: ProjectVaultAnchor, machin
   // Astra REVISE 2702 P1-B: only a truly new EMPTY vault is claimed automatically; a vault with content whose record is missing, null or invalid
   // (a partial restore, a hand edit) is refused for readers and writers alike until an explicit handover — never read, never re-claimed.
   const record = await loadOwnership(directory);
-  if (record === 'lost' || (record === 'absent' && await vaultHasContent(directory))) throw ownershipLost(anchor);
+  if (record === 'lost' || (record === 'absent' && await vaultHasContent(directory))) throw ownershipLost(directory, anchor);
   if (record === 'absent') return null;
   const ownership = assessProjectVaultOwnership(record, anchor);
   if (ownership === 'renumbered') {
@@ -173,7 +173,7 @@ export async function admitProjectVault(directory: string, anchor: ProjectVaultA
 export async function recordProjectVaultEvidence(directory: string, anchor: ProjectVaultAnchor, lockTimeoutMs: number, machine: ProvenMachine, check = unchecked): Promise<void> {
   const improved = async () => {
     const record = await ownedRecord(directory, anchor, machine);
-    if (!record) throw ownershipLost(anchor);
+    if (!record) throw ownershipLost(directory, anchor);
     if (projectVaultEvidence(record).machineDigest !== null || assessProjectVaultOwnership(record, anchor) !== 'match') return null;
     const evidence = await strengthened(record, anchor, machine);
     return evidence && (record.schemaVersion === 1 || evidence.machineDigest !== null) ? projectVaultRecordSchema.parse({ ...record, schemaVersion: 2, evidence }) : null;
@@ -185,7 +185,7 @@ const recordDigest = (record: ProjectVaultRecord) => sha256(JSON.stringify(recor
 /** What the handover card is about: the record it would change, and whether it reopens this very place. A vault that no card can open refuses here. */
 export async function inspectProjectVaultHandover(directory: string, anchor: ProjectVaultAnchor, machine: ProvenMachine): Promise<NonNullable<SecretProjectTarget['vault']>> {
   const record = await loadOwnership(directory);
-  if (record === 'lost' || record === 'absent') throw ownershipLost(anchor);
+  if (record === 'lost' || record === 'absent') throw ownershipLost(directory, anchor);
   const owner = assessProjectVaultOwnership(record, anchor) === 'renumbered' ? await renumberedOwner(record, anchor, machine) : 'same';
   if (owner === 'other') throw unobservable(record, 'machine');
   return { recordDigest: recordDigest(record), reopens: owner === 'unproven' ? { binding: record.anchor.binding, repository: record.anchor.repository } : null };
@@ -200,7 +200,7 @@ export async function handOverProjectVault(directory: string, anchor: ProjectVau
   authorize: (recorded: ProjectVaultRecord, reopens: boolean) => Promise<void> | void, check = unchecked, machine = noMachine, shown?: SecretProjectTarget['vault']): Promise<ProjectVaultRecord> {
   return withCheckedLock(recordPath(directory), async () => {
     const record = await loadOwnership(directory), changed = () => ErrorRegistry.createError('SECRET_PROJECT_TARGET_CHANGED');
-    if (record === 'lost' || record === 'absent') throw ownershipLost(anchor);
+    if (record === 'lost' || record === 'absent') throw ownershipLost(directory, anchor);
     const ownership = assessProjectVaultOwnership(record, anchor), renumbered = ownership === 'renumbered' && await renumberedOwner(record, anchor, machine);
     if (shown && shown.recordDigest !== recordDigest(record)) throw changed();
     if (ownership === 'match' || renumbered === 'same') { if (shown?.reopens) throw changed(); return record; }

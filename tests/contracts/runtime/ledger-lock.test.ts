@@ -4,8 +4,15 @@ import { once } from 'node:events';
 import { chmod, link, mkdir, mkdtemp, readdir, readFile, readlink, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { acquireLocalRuntimeSocketGuard, LocalRuntimeSocketError, type LocalRuntimeSocketOptions } from '../../../src/adapters/core/local-runtime-socket/index.js';
+
+// The same path on another distribution's disk: `disk.dev` is the device number this process then sees for that directory.
+const disk = vi.hoisted(() => ({ path: '', dev: 0 }));
+vi.mock('node:fs/promises', async importOriginal => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>();
+  return { ...actual, lstat: (async (...args: Parameters<typeof actual.lstat>) => { const stat = await actual.lstat(...args); if (String(args[0]) === disk.path) stat.dev = disk.dev as never; return stat; }) as typeof actual.lstat };
+});
 
 // LEDGER-SINGLETON (owner 2026-09-28): the runtime service's custody of its ledger is a kernel lock on the ledger's private
 // companion file, taken before the endpoint guard, held with it and released with it. It is independent of the endpoint path and
@@ -40,6 +47,18 @@ async function descriptors(path: string) {
 }
 
 describe.skipIf(process.platform !== 'linux')('runtime ledger custody', () => {
+  it('two distributions with one user number and one path each hold their own endpoint; on one disk the second is refused', async () => {
+    const f = await fixture(), here = await acquireLocalRuntimeSocketGuard(f.options('a'), f.lock);
+    try {
+      expect(await code(acquireLocalRuntimeSocketGuard(f.options('a'), join(f.parent, 'other.db-lock')))).toBe('LOCAL_RUNTIME_ALREADY_RUNNING');
+      disk.path = f.parent; disk.dev = 987_654;
+      const there = await acquireLocalRuntimeSocketGuard(f.options('a'), join(f.parent, 'there.db-lock'));
+      expect(there.custodyId).toBe(here.custodyId); // recorded in the ledger: unchanged by the guard's name
+      expect(await code(acquireLocalRuntimeSocketGuard(f.options('a'), join(f.parent, 'other.db-lock')))).toBe('LOCAL_RUNTIME_ALREADY_RUNNING');
+      await there.release();
+    } finally { disk.path = ''; await here.release(); }
+  });
+
   it('refuses a second custody of the same ledger through another endpoint, without taking that endpoint, until the first is released', async () => {
     const f = await fixture();
     const first = await acquireLocalRuntimeSocketGuard(f.options('a'), f.lock);

@@ -27,7 +27,7 @@ async function installationMissing(context: CommandContext, root: string, env: N
 }
 
 /**
- * I-S5 (owner D8): bare `deckent` stopped with no scope (`refusal`). In a folder with no installation, a person on a real terminal is asked once
+ * I-S5 (owner D8): a terminal launch (`deckent`, `deckent --full-access`, `deckent terminal`) stopped with no scope (`refusal`). In a folder with no installation, a person on a real terminal is asked once
  * whether to start the guided setup; anyone else (pipe, AI agent, CI, dumb terminal) and an installation without a scope get `refusal` unchanged.
  * The card writes nothing. Yes runs `deckent init` itself (the setup window owns the terminal only after the card unmounted and stdin paused), then
  * the terminal starts again on the configuration as it is now; No, Esc or a still missing scope give the human answer naming `deckent init`.

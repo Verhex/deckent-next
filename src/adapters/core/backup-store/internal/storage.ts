@@ -10,8 +10,8 @@ import { PRODUCT_LAYOUT_REGISTRY, ConfigValidationError, pathWithin, configSecti
 import type { BackupCommand, BackupResult, BackupStoragePort } from '#engine/index.js';
 import { ledgerFingerprint, openSetLedger } from './fingerprint.js';
 import { createBackupSet, locateBackupSet, verifyBackupSet, type VerifiedBackup } from './set.js';
-import { BACKUP_RESOURCES, directoryResources, splitArchivedConfig, type BackupConfigLayers, type BackupLimits } from './archive.js';
-import { ensurePrivateDirectory, ownerOnlyWritable, readPrivate, refuse, safePath, syncDirectory, writePrivate } from './files.js';
+import { BACKUP_RESOURCES, archivedAsOneConfig, directoryResources, splitArchivedConfig, type BackupConfigLayers, type BackupLimits } from './archive.js';
+import { ensurePrivateDirectory, namesOneFile, ownerOnlyWritable, readPrivate, refuse, safePath, syncDirectory, writePrivate } from './files.js';
 const FIXED = PRODUCT_LAYOUT_REGISTRY.fixedResources;
 const STAGE_PREFIX = '.backup-restore-', UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -110,6 +110,9 @@ export class FileBackupStorage implements BackupStoragePort {
     const archivedLayout = resolveProductLayout({ projectRoot: state.projectRoot, root: state.layoutRoot, resources: customResources });
     if (target === state.projectRoot && productResourcePath(layout, 'ledger') !== productResourcePath(archivedLayout, 'ledger')) return refuse('BACKUP_PATH_UNSAFE');
     const targetConfig = join(target, '.deckent/config.json');
+    // One file for both layers there: only a set of such a file is its whole document. Any other set would replace installation settings with project ones.
+    const oneConfig = !!this.source.globalConfigPath && await namesOneFile(productResourcePath(layout, 'config'), this.source.globalConfigPath);
+    if (oneConfig && !archivedAsOneConfig(state)) return refuse('BACKUP_TARGET_ONE_CONFIG', { path: productResourcePath(layout, 'config') });
     if (!same && await lstat(targetConfig).catch(error => { if (error.code === 'ENOENT') return null; throw error; })) {
       // An existing target may host its service in another layout. Never replace its bootstrap while checking an unrelated ledger lock.
       let current;
@@ -170,14 +173,16 @@ export class FileBackupStorage implements BackupStoragePort {
             return value;
           };
           // S1 D1: the project layer is published as the project config; the global layer only fills the per-user global config below.
-          const layers = splitArchivedConfig(state), config = relocate(layers.project, '') as Record<string, unknown>;
+          const layers = splitArchivedConfig(state), config = relocate(oneConfig ? { ...layers.global, ...layers.project } : layers.project, '') as Record<string, unknown>;
           config['layout'] = { ...(config['layout'] as Record<string, unknown> | undefined), root: layout.root === resolveProductLayout({ projectRoot: target }).root ? null : layout.root, resources: targetResources };
           // A restored scheduler must be re-enabled deliberately after identity keep and credential provisioning.
           config['backup'] = { ...(config['backup'] as Record<string, unknown> | undefined), schedule: getConfigFieldDefault('backup').schedule };
           // Astra 2475 R1: before any write, check the TARGET's effective config (its loaded global layer under this project layer, normalized like loading); bind the published key to the name it opens (project layer; the global stays).
-          globalPlan = this.source.globalConfigPath ? await planGlobalLayer(this.source.globalConfigPath, layers.global, this.source.checkGlobal) : null;
+          globalPlan = this.source.globalConfigPath && !oneConfig ? await planGlobalLayer(this.source.globalConfigPath, layers.global, this.source.checkGlobal) : null;
           const targetGlobal = globalPlan?.effective ?? {}, conflict = (section: string) => refuse('BACKUP_TARGET_CONFIG_CONFLICT', { path: globalPlan?.path ?? '', section });
+          if (oneConfig) await this.source.checkGlobal?.();
           for (const [name, section] of configSections()) {
+            if (oneConfig) { try { section.options.validateLayers?.(config[name], undefined); } catch { return refuse('BACKUP_SET_INVALID'); } continue; }
             try { section.options.validateLayers?.(layers.global[name], config[name]); } catch { return refuse('BACKUP_SET_INVALID'); }
             try { section.options.validateLayers?.(targetGlobal[name], config[name]); } catch { return conflict(name); }
           }
@@ -211,6 +216,7 @@ export class FileBackupStorage implements BackupStoragePort {
         await rename(from, to); published = true; await syncDirectory(dirname(to));
       };
       if (globalPlan) globalConfig = await globalPlan.apply(token, preserved, () => { published = true; });
+      else if (oneConfig) await this.source.checkGlobal?.();
       // Preserve the whole old directory, including stale files absent from the recovery set. Keep ledger-lock's inode throughout.
       for (const resource of BACKUP_RESOURCES) {
         const from = productResourcePath(staged, resource);

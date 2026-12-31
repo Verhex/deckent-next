@@ -1,5 +1,5 @@
 import { RUNTIME_SERVICE_SCHEMA_VERSION } from '#engine/index.js';
-import { createServer, type Server, type Socket } from 'node:net';
+import { connect, createServer, type Server, type Socket } from 'node:net';
 import { isRuntimeServiceStreamingOperation, isRuntimeServiceTurnOperation, runtimeServiceLifecycleAnswer, runtimeServiceLifecycleRequestSchema, runtimeServiceRequestSchema, runtimeServiceResponseSchema,
   runtimeServiceVersionRefusal, type RuntimeServiceRequest, type RuntimeServiceResponse } from '#engine/index.js';
 import { createServerStreamChannel, type RuntimeServiceStreamChannel } from './stream-channel.js';
@@ -34,6 +34,14 @@ function listen(server: Server, endpoint: string): Promise<void> {
 }
 function close(server: Server): Promise<void> {
   return new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+}
+/** Whether a process listens at this path now; a full backlog is one too. */
+function answers(endpoint: string): Promise<boolean> {
+  return new Promise(resolve => {
+    const probe = connect(endpoint);
+    probe.once('connect', () => { probe.destroy(); resolve(true); });
+    probe.once('error', error => resolve((error as NodeJS.ErrnoException).code === 'EAGAIN'));
+  });
 }
 function transportFailure(requestId: string, code = 'RUNTIME_SERVICE_TRANSPORT'): RuntimeServiceResponse {
   return { schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION, requestId, ok: false, error: { code, category: 'error' } };
@@ -163,9 +171,13 @@ export async function acquireLocalRuntimeSocketGuard(options: LocalRuntimeSocket
   assertSocketPublicationBudget(resolved.endpoint);
   const ledger = ledgerLock === undefined ? null : acquireLedgerLock(ledgerLock);
   const guard = createServer({ allowHalfOpen: true }, socket => socket.destroy());
-  try { await listen(guard, resolved.guardEndpoint); }
-  catch (error) {
+  try {
+    await listen(guard, resolved.guardEndpoint);
+    // A service of an earlier build holds another guard name: its live endpoint is never replaced.
+    if (await answers(resolved.endpoint)) throw new LocalRuntimeSocketError('LOCAL_RUNTIME_ALREADY_RUNNING');
+  } catch (error) {
     guard.close(); ledger?.release();
+    if (error instanceof LocalRuntimeSocketError) throw error;
     if ((error as NodeJS.ErrnoException).code === 'EADDRINUSE') throw new LocalRuntimeSocketError('LOCAL_RUNTIME_ALREADY_RUNNING');
     throw new LocalRuntimeSocketError('LOCAL_RUNTIME_TRANSPORT', { cause: error });
   }

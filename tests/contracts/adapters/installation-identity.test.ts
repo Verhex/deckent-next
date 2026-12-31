@@ -19,6 +19,15 @@ vi.mock('node:fs/promises', async importOriginal => {
   const actual = await importOriginal<typeof fs>();
   return { ...actual, link: vi.fn(actual.link), rename: vi.fn(actual.rename), open: vi.fn(actual.open) };
 });
+/** The next rename of a record fails; the writer lock's own renames are not records. Returns the targets that failed. */
+function failNextRename(message: string): string[] {
+  const failed: string[] = [], real = vi.mocked(fs.rename).getMockImplementation()!;
+  vi.mocked(fs.rename).mockImplementation(async (from, to) => {
+    if (failed.length || `${String(from)}\n${String(to)}`.includes('.write-lock')) return real(from, to);
+    failed.push(String(to)); throw Object.assign(new Error(message), { code: 'EIO' });
+  });
+  return failed;
+}
 afterEach(async () => { vi.restoreAllMocks(); await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
 
 it.skipIf(process.platform === 'win32')('rechecks the open class under the writer lock; human admission also accepts a device-only fresh capture', async () => {
@@ -40,7 +49,7 @@ it.skipIf(process.platform === 'win32')('rechecks the open class under the write
   captured = installationBindingCaptureSchema.parse({ ...captured, inode: '10' });
   expect(events).toEqual([]);
   const input = { choice: 'keep', admission: { class: REBIND_CLASS.moved, basis: 'human-tty' } } as const;
-  vi.mocked(fs.rename).mockRejectedValueOnce(Object.assign(new Error('interrupted'), { code: 'EIO' }));
+  failNextRename('interrupted');
   await expect(store.resolveRelocation(input, principal)).rejects.toBeInstanceOf(InstallationIdentityError);
   expect(await readFile(f.path)).toEqual(bytes);
   expect(events).toMatchObject([{ phase: 'intent' }, { phase: 'failed', failure: 'INSTALLATION_IDENTITY_UNAVAILABLE' }]);
@@ -68,15 +77,15 @@ it.skipIf(process.platform === 'win32').each(['keep', 'new'] as const)('settling
   const settle = () => store.resolveRelocation(choice === 'keep' ? { choice, admission: { class: REBIND_CLASS.moved, basis: 'human-tty' } } : { choice }, principal);
   await store.loadOrCreate(); move('11'); expect(await settle()).not.toHaveProperty('permitsClosed'); expect(await epoch()).toBeNull();
   const old = await epoch(true); await store.loadOrCreate(); expect(await epoch()).toBe(old); // an ordinary start
-  move('12'); const bytes = await readFile(f.path); vi.mocked(fs.rename).mockRejectedValueOnce(Object.assign(new Error('disk'), { code: 'EIO' }));
-  await expect(settle()).rejects.toMatchObject({ code: 'INSTALLATION_IDENTITY_UNAVAILABLE' }); expect(await readFile(f.path)).toEqual(bytes); expect(String(vi.mocked(fs.rename).mock.lastCall?.[1])).toMatch(/\/\.permit-epoch\/epoch\.key$/u);
+  move('12'); const bytes = await readFile(f.path), failed = failNextRename('disk');
+  await expect(settle()).rejects.toMatchObject({ code: 'INSTALLATION_IDENTITY_UNAVAILABLE' }); expect(await readFile(f.path)).toEqual(bytes); expect(failed.join()).toMatch(/\/\.permit-epoch\/epoch\.key$/u);
   expect(await settle()).toMatchObject({ permitsClosed: true }); expect(await epoch()).toMatch(/^[a-f0-9]{64}$/u); expect(await epoch()).not.toBe(old);
 });
 it.skipIf(process.platform === 'win32')('a first identity beside a permit epoch that is already there renews it first; while that fails no identity and no folder is made', async () => {
   const f = await fixture(), epoch = (create = false) => localPermitEpoch(f.layout, create), store = new FileInstallationIdentityStore(f.layout), folder = join(f.path, '..');
   await store.loadOrCreate(); expect(await epoch()).toBeNull(); const old = await epoch(true); await rm(folder, { recursive: true });
-  vi.mocked(fs.rename).mockRejectedValueOnce(Object.assign(new Error('disk'), { code: 'EIO' })); await expect(store.loadOrCreate()).rejects.toMatchObject({ code: 'INSTALLATION_IDENTITY_UNAVAILABLE' });
-  await expect(lstat(folder)).rejects.toMatchObject({ code: 'ENOENT' }); expect(await epoch()).toBe(old);
+  const failed = failNextRename('disk'); await expect(store.loadOrCreate()).rejects.toMatchObject({ code: 'INSTALLATION_IDENTITY_UNAVAILABLE' });
+  await expect(lstat(folder)).rejects.toMatchObject({ code: 'ENOENT' }); expect(await epoch()).toBe(old); expect(failed).toHaveLength(1);
   await store.loadOrCreate(); const next = await epoch(); expect(next).toMatch(/^[a-f0-9]{64}$/u); expect(next).not.toBe(old); await store.loadOrCreate(); expect(await epoch()).toBe(next);
 });
 it.skipIf(process.platform === 'win32').each(['permit-epoch.key', 'epoch.key'])('settling the identity leaves an authority key named %s as it is, whether or not there is an epoch', async keyFile => {

@@ -224,6 +224,9 @@ function workerKindCheck(kind: import('#engine/index.js').WorkerKindAvailability
   kind.rebind ? t('worker.kind.rebind', { kind: kind.kind }, l) : t('worker.kind.restore', { kind: kind.kind }, l));
 }
 
+/** With only a recorded version the line says how to check the installed one; the person may have updated it already. */
+const cliGapText = ({ check, ...gap }: NonNullable<import('#domain/index.js').WorkerReadiness['cliGap']>, l: Locale) =>
+  check ? t('setup.work.cliGapUnchecked', { ...gap, check }, l) : t('setup.work.cliGap', gap, l);
 function workChecks(r: DoctorRenderInput, f: DoctorCheckFacts, l: Locale): DoctorCheck[] {
   const rows: DoctorCheck[] = [];
   for (const kind of f.workerKinds ?? []) if (kind.reason || kind.notRunnable) rows.push(workerKindCheck(kind, l));
@@ -231,7 +234,7 @@ function workChecks(r: DoctorRenderInput, f: DoctorCheckFacts, l: Locale): Docto
   if (f.budgetPeriodText) rows.push(row('work', 'work.budgetPeriod', f.providerSpending?.checkpoint ? 'ok' : 'warning', f.budgetPeriodText, f.providerSpending?.checkpoint ? undefined : scoped('deckent models create-budget --usd <amount>', f)));
   const first = firstJobSteps(firstJobStages({ execution: f.firstJob?.execution ?? true, registry: f.firstJob?.registry ?? f.poolStatus !== 'unconfigured', pool: false }, f.scopeId))[0];
   rows.push(f.poolStatus === 'unconfigured' && f.codingRepository && f.codingRepository.state !== 'done' ? row('work', 'work.pool', f.codingRepository.state === 'skipped' ? 'ok' : 'untested', messageText(f.codingRepository.reason.code, l, f.codingRepository.reason.params) ?? f.codingRepository.reason.code)
-    : f.poolStatus === 'ready' && f.workerReadiness?.cliGap ? { ...row('work', 'work.pool', 'warning', t('setup.work.cliGap', f.workerReadiness.cliGap, l)), ...(!f.workerReadiness.ready && { needsAttention: true as const }) }
+    : f.poolStatus === 'ready' && f.workerReadiness?.cliGap ? { ...row('work', 'work.pool', 'warning', cliGapText(f.workerReadiness.cliGap, l)), ...(!f.workerReadiness.ready && { needsAttention: true as const }) }
     : f.poolStatus === 'ready' && f.workerReadiness?.ready === false ? { ...row('work', 'work.pool', 'warning', workerReadinessText(f.workerReadiness.code, l, f.workerReadiness.cli[0]), workerReadinessNext(f.workerReadiness, l)), needsAttention: true }
     : f.poolStatus === 'ready' && f.workerReadiness === null ? { ...row('work', 'work.pool', 'untested', t('setup.work.workerUnknown', {}, l), 'deckent doctor'), needsAttention: true }
     : f.poolStatus === 'ready' ? row('work', 'work.pool', 'ok', t('doctor.check.pool.ok', {}, l))
@@ -438,7 +441,7 @@ export function doctorReadinessChecks(f: DoctorCheckFacts, checks: readonly Doct
   const docker = f.firstWorkerImage ? checks.find(check => check.id === 'work.docker') : undefined;
   const image = f.firstWorkerImage === 'configured' ? checks.find(check => check.id === 'work.workerImage') : undefined;
   const firstRow = (state: DoctorCheckState, text: string, next?: string) => row('work', 'work.firstWorker', state, text, next);
-  const workerRow = worker?.cliGap ? firstRow('warning', t('setup.work.cliGap', worker.cliGap, locale)) : worker?.ready === false ? firstRow('warning', workerReadinessText(worker.code, locale, worker.cli[0]), workerReadinessNext(worker, locale)) : null;
+  const workerRow = worker?.cliGap ? firstRow('warning', cliGapText(worker.cliGap, locale)) : worker?.ready === false ? firstRow('warning', workerReadinessText(worker.code, locale, worker.cli[0]), workerReadinessNext(worker, locale)) : null;
   const blocked = (reason: string, next?: string) => firstRow('warning', t('doctor.firstWorker.blocked', { reason }, locale), next);
   const unknown = (next?: string) => firstRow('untested', t('doctor.firstWorker.unmeasured', {}, locale), next ?? 'deckent doctor');
   const poolStatus = scoped('deckent pool status', f);

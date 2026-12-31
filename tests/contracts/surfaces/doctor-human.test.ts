@@ -465,6 +465,10 @@ describe('first-worker health verdict', () => {
       const row = doctorReadinessChecks(fallback, doctorChecks(report, fallback, locale), locale).find(row => row.id === 'work.firstWorker')!;
       expect(row.state).toBe('warning');
       for (const value of Object.values(cliGap)) expect(row.text).toContain(value);
+      // L161: with only a recorded version, the line names the check and says when no update is needed.
+      const unchecked = facts({ workerReadiness: { ...fallback.workerReadiness!, cliGap: { ...cliGap, check: 'fixture --version' } } }), lines = doctorChecks(report, unchecked, locale);
+      for (const text of [lines.find(line => line.id === 'work.pool')!.text, doctorReadinessChecks(unchecked, lines, locale).find(line => line.id === 'work.firstWorker')!.text]) {
+        expect(text).toContain('`fixture --version`'); expect(text).toContain(locale === 'en' ? 'no update is needed' : 'güncelleme gerekmez'); }
     }
     // A4/A5: doctor reads the scope's worker approvals from the approval records (the monitor view has no origin); the count itself is K23's.
     registerProviderConfig();

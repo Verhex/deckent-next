@@ -128,6 +128,9 @@ describe('approval window fields per tool kind (catalog EN and TR)', () => {
       const plan = approvalCardLines(base({ runId: 'r', risk: null, summary: 'Tasks: 1\nDeclared budget ceiling: $2.00' }), work, '', null, { project: '/home/u/acme', mode: 'standart' }, NOW).join('\n');
       for (const field of ['why', 'risk', 'undo'] as const) expect(plan).not.toContain(w.field[field]);
       for (const field of ['what', 'where', 'onBehalf', 'scope', 'time'] as const) expect(plan).toContain(w.field[field]);
+      // L232: a plan that carries the person's input declares its risk; no tool failed to declare its undo.
+      const input = approvalCardLines(base({ runId: 'r', summary: 'Tasks: 1', risk: 'read · authority', packageReview: true, preview: 'exact input' }), work, '', null, { project: '/home/u/acme', mode: 'standart' }, NOW).join('\n');
+      expect(input).toContain('exact input'); expect(input).toContain(w.field.risk); expect(input).not.toContain(w.undo.unknown);
     }
   });
 

@@ -8,7 +8,7 @@ import { hostname, tmpdir, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { afterEach, describe, expect, it } from 'vitest';
-import { applyModelCatalog, createConfiguredRuntimeClient, createRun, inspectRun, reserveRunTasks, startConfiguredRuntimeService } from '../../../src/index.js';
+import { applyModelCatalog, createConfiguredRuntimeClient, createRun, inspectRun, proposeRun, reserveRunTasks, startConfiguredRuntimeService } from '../../../src/index.js';
 import { queryFailure } from '#composition/core/query-errors/index.js';
 import { executionProfileFingerprint, verifyAdoption } from '#engine/index.js';
 import { inspectMonitor } from '#composition/index.js';
@@ -16,11 +16,12 @@ import { runCommand } from '../../../src/surfaces/core/cli/index.js';
 import { openConfiguredAttemptStore } from '../support/configured-open.js';
 import { changeConfiguredWorkerInstructionTrust, classifyConfiguredRunSpending, inspectConfiguredWorkerInstructions } from '../../../src/composition/core/runs/index.js';
 import { admittedToolchains } from '../../../src/engine/core/toolchain-currency/index.js';
-import { assertNativeWorkerBinding, compileNativeCodingDockerProfile, FileArtifactStore, gitRefFileSource, nativeCodingTemplateBase, openHostProjectInstructionReader, openSqliteAttemptStore,
+import { assertNativeWorkerBinding, compileNativeCodingDockerProfile, FileArtifactStore, gitRefFileSource, nativeCodingTemplateBase, openHostProjectInstructionReader, openSqliteAttemptStore, readLocalOsIdentity,
   resolveNativeCliWorkerProfile } from '#adapters/index.js';
 import { bindTaskAcceptance, encodeExecutionProfileDefinition, readWorkerModelPin, validateTaskGraph, workerTaskParameters, TASK_GRAPH_SCHEMA_VERSION, type AttemptIdentity } from '#domain/index.js';
 import { ErrorRegistry, clearConfigCache, globalConfigOptions, prepareProductDirectory, readGlobalFolder } from '#platform/index.js';
 import { seedCatalog, SEED_CHANNEL } from '../support/model-catalog.js';
+import { brainProposalCardLines, brainProposalLines } from '#surfaces/core/run-planning/index.js';
 import { loadMonitorSurface } from '#surfaces/core/monitor/index.js';
 import { replaceFolder } from '../support/target-swap.js';
 import { custodyProfiles, dispatchAdmission, grantTestLaunch } from '../support/custody.js';
@@ -560,7 +561,16 @@ describe.skipIf(process.platform === 'win32')('worker instruction snapshot throu
     const untrusted = await createRun(f.project, run('untrusted', 'coding', workInput()), f.options);
     expect(untrusted.warnings).toEqual([expect.objectContaining({ code: 'WORKER_INSTRUCTIONS_WITHHELD', source: 'worker-md', reason: 'untrusted', digest: expect.stringMatching(/^[a-f0-9]{64}$/u) }), recordedCli]);
     expect(contextIds(f, 'untrusted')).toEqual(['repo-tooling']);
+    // `/do` and every other plan go through a proposal: its result and both of its card forms say the same, and once trusted say nothing.
+    const plan = graph('coding', workInput()), { id, issuer, subject } = readLocalOsIdentity(), propose = async (runId: string) => proposeRun(f.project, { schemaVersion: 1, commandId: `propose-${runId}`, proposalId: `proposal-${runId}`, scopeId: 's', runId,
+      proposer: { id, issuer, subject }, source: { kind: 'human' }, budgetCeiling: { currency: 'USD', limitMinorUnits: 0 }, requiredPermissions: [], graph: { ...plan, tasks: [{ ...plan.tasks[0], workClass: 'small' }] } } as never, f.options);
+    const planned = await propose('planned-untrusted');
+    expect(planned).toMatchObject({ proposal: { status: 'pending' }, instructionsWithheld: { reason: 'untrusted' } });
+    for (const lines of [brainProposalLines, brainProposalCardLines]) {
+      expect(lines(planned, 'en').join('\n')).toContain('not trusted on this host'); expect(lines(planned, 'tr').join('\n')).toContain('güvenilir olarak işaretlenmedi');
+    }
     const digest = await trust(f);
+    const told = await propose('planned-trusted'); expect(told.proposal).toMatchObject({ status: 'pending' }); expect(told).not.toHaveProperty('instructionsWithheld');
     expect((await createRun(f.project, run('trusted', 'coding', workInput()), f.options)).warnings).toEqual([recordedCli]);
     expect(contextIds(f, 'trusted')).toEqual(['repo-tooling', `worker-md-${digest.slice(0, 16)}`]);
     expect(promptTask(f, 'trusted')).toContain(`sha256 ${digest}`); expect(promptTask(f, 'trusted')).toContain('Run npm test before reporting.');

@@ -287,7 +287,7 @@ describe.skipIf(process.platform !== 'linux')('the proposal window in every mode
     expect(brainAsked().language).toBe('en'); const turkish = await w.call('propose_work', { request: 'add a third line to notes.txt' }, 'deny', { language: 'tr' });
     expect(turkish, w.evidence(turkish)).toMatchObject({ card: true, status: 'error' }); expect(brainAsked().language).toBe('tr');
     expect(cardOf(turkish.events)?.preview).toContain('Bu sohbetteki yapay zekâ önerdi; kararı sen verirsin.'); expect(cardOf(turkish.events)?.summary).toContain('Plan · görevler: 1');
-    const trSetting = await w.call('propose_setting', { keyPath: 'language', choice: 'tr' }, 'deny', { language: 'tr' }); expect(cardOf(trSetting.events)?.summary).toContain('Setting will change: language'); // a setting's summary keeps the installation language (declared limit)
+    const trSetting = await w.call('propose_setting', { keyPath: 'language', choice: 'tr' }, 'deny', { language: 'tr' }); expect(cardOf(trSetting.events)?.summary).toContain('ayar değişecek: language'); // L164: the stored summary uses the session's language too
     await expect(w.call('propose_work', { request: 'add a third line to notes.txt' }, 'deny', { language: 'xx' })).rejects.toMatchObject({ code: 'AGENT_TURN_INVALID' });
   }, 180_000);
 

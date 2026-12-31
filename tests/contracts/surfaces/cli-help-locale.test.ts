@@ -165,6 +165,10 @@ it('registering over a removed source names the projects that lose their registr
       expect(await run('--apply')).toBe(1); expect(confirm.mock.calls.at(-1)![0].body?.join('\n')).toContain(words);
       expect(await run('--preview')).toBe(0); expect(output).toContain(words);
       output = ''; expect(await run('--preview', '--json')).toBe(0); expect(JSON.parse(output)).toMatchObject({ dropsProjects: plan.dropsProjects });
+      // A given --expect that is not this preview's: refused before a card shows folders the answer would not be about.
+      const cards = confirm.mock.calls.length; output = ''; projectAttachment.mockClear();
+      expect(await run('--apply', '--expect', 'b'.repeat(64))).toBe(78); expect(confirm).toHaveBeenCalledTimes(cards); expect(projectAttachment).toHaveBeenCalledTimes(1);
+      expect(await run('--apply', '--expect', plan.planDigest)).toBe(1); expect(confirm).toHaveBeenCalledTimes(cards + 1);
     }
   } finally { confirm.mockRestore(); }
 });

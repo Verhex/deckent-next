@@ -240,7 +240,8 @@ export function approvalWindowLines(input: ApprovalWindowInput, labels: Approval
   const risk = card?.kind === 'shell' && card.reason === 'shell.destructive.output-truncation' && labels.risk['shell-output-truncation'] ? labels.risk['shell-output-truncation'] : riskText(cell, labels);
   if (named) rows.push(lineOf([span(risk, { role: cell === 'shell-destructive' || cell === 'edit-authority' || cell === 'mcp-floor' ? 'warning' : 'muted' })], [], f.risk));
   // A config write keeps the previous value (the approval record's before copy; the write backs the layer up first): it can be put back.
-  if (named || input.undo) rows.push(lineOf([span(setting ? setting.words.undo : undoText(input.undo, call ? kind : null, cell, labels))], [], f.undo));
+  // A plan reviewed with its whole input (R9e) is no tool that failed to declare its undo.
+  if (named && !(input.packagePreview && !call) || input.undo) rows.push(lineOf([span(setting ? setting.words.undo : undoText(input.undo, call ? kind : null, cell, labels))], [], f.undo));
   const change: ApprovalDecisionLine[] = [];
   // A long command is never cut: its whole text, character for character, under its own heading (the preview text itself may be cut).
   if (valueRows.length > VALUE_FIELD_ROWS) change.push(lineOf([span(fillTemplate(labels.fullCommand, { count: valueRows.length }), { bold: true })]), ...valueRows);

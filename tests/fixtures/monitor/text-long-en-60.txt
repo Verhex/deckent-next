@@ -94,8 +94,9 @@ Workspace
   │          │ that/never/ends/projects/deckent-next-with- │
   │          │ a-long-name                                 │
   ├──────────┼─────────────────────────────────────────────┤
-  │ Build    │ build b0e66d92c0ff · source tree            │
-  │          │ ffffffffffff · built 2026-10-02 08:00:00Z   │
+  │ Build    │ release 1.0.0-beta.2.3 · build b0e66d92c0ff │
+  │          │ · source tree ffffffffffff · built          │
+  │          │ 2026-10-02 08:00:00Z                        │
   │ Service  │ pid 31337 · instance svc-01                 │
   └──────────┴─────────────────────────────────────────────┘
 

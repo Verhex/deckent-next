@@ -138,6 +138,8 @@
   "climodels.mcp.add.untrusted": "Güvenilmeden eklenir ve ilk kullanımda sorar.",
   "climodels.mcp.import.title": "Hangi istemcinin sunucuları içe aktarılsın?",
   "climodels.mcp.import.body": "Bildirdiği her sunucu güvenilmeden eklenir; her biri ilk kullanımda sorar.",
+  "climodels.mcp.import.serverTitle": "Hangi sunucu içe aktarılsın?",
+  "climodels.mcp.import.all": "Tümü ({count})",
   "climodels.mcp.import.claudeCode": "Claude Code istemcisi",
   "climodels.mcp.import.claudeDesktop": "Claude Desktop uygulaması",
   "climodels.mcp.result.added.trusted": "{name} ({scope}) eklendi ve güvenildi; {tools} araç sabitlendi.",

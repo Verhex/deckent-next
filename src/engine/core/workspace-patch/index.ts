@@ -29,7 +29,7 @@ export type { WorkspacePatchLimitDetail } from '#engine/core/workspace-patch-con
 export { pinRunToDelivery } from './internal/delivery-run.js';
 export type { DeliveryRunPinRequest } from './internal/delivery-run.js';
 /** @deprecated Import from workspace-adoption; retained for one release. */
-export { WorkspaceAdoptionApplication, WorkspaceAdoptionError, requireDelivered, integrationAdoptionCommandSchema, integrationRollbackCommandSchema, integrationAdoptionIntentSchema, adoptionTargetRefSchema, adoptionNotApplied } from '#engine/core/workspace-adoption/index.js';
+export { WorkspaceAdoptionApplication, WorkspaceAdoptionError, requireDelivered, verificationRunsOf, integrationAdoptionCommandSchema, integrationRollbackCommandSchema, integrationAdoptionIntentSchema, adoptionTargetRefSchema, adoptionNotApplied } from '#engine/core/workspace-adoption/index.js';
 /** @deprecated Import from workspace-adoption; retained for one release. */
 export type { IntegrationAdoptionCommand, IntegrationRollbackCommand, IntegrationAdoptionIntent, IntegrationAdoptionRecord, IntegrationAdoptionStore, IntegrationAdoptionTarget, AdoptionTargetObservation, AdoptionFence, AdoptionClaimObservation, WorkspaceAdoptionErrorCode } from '#engine/core/workspace-adoption/index.js';
 /** @deprecated Import from workspace-adoption; retained for one release. */

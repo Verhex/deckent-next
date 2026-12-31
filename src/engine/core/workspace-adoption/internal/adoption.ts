@@ -1,4 +1,4 @@
-import { persistedInteger, clientCommandIdSchema, identitySchema, attemptIdentitySchema, type RunSnapshot } from '#domain/index.js';
+import { persistedInteger, clientCommandIdSchema, identitySchema, attemptIdentitySchema, sameAttemptIdentity, type AttemptIdentity, type RunSnapshot } from '#domain/index.js';
 import { EMPTY_KNOWN_SECRETS, type KnownSecretSnapshot, type TrustedClock } from '#platform/index.js';
 import type { EffectConfirmation, EffectGuard } from '#engine/core/effect/index.js';
 import { unconfirmedEffect, deliverySummary, type IntegrationDeliveryPlan, type IntegrationDeliveryRecord, type IntegrationDeliveryTarget, WorkspaceAdoptionError, type WorkspaceAdoptionErrorCode } from '#engine/core/workspace-patch-contract/index.js';
@@ -15,6 +15,13 @@ export async function requireDelivered(store: Pick<IntegrationAdoptionStore, 'fi
   const delivery = await store.findDelivery(scopeId, deliveryCommandId);
   if (!delivery?.delivered || !belongs(delivery) || !await deliveries.delivered(delivery.intent.plan)) throw new WorkspaceAdoptionError('ADOPTION_NOT_DELIVERED');
   return delivery;
+}
+/** The newest Runs that can verify this delivery: adoption accepts only one that started on the delivered commit, so no other is worth offering. */
+export async function verificationRunsOf(store: Pick<IntegrationAdoptionStore, 'findDelivery'> & { runsStartedAt(scopeId: string, commit: string, limit: number): readonly string[] },
+  identity: AttemptIdentity, deliveryCommandId: string, limit: number): Promise<readonly string[]> {
+  const delivery = await store.findDelivery(identity.scopeId, deliveryCommandId);
+  if (!delivery?.delivered || !sameAttemptIdentity(delivery.intent.command.identity, identity)) throw new WorkspaceAdoptionError('ADOPTION_NOT_DELIVERED');
+  return store.runsStartedAt(identity.scopeId, delivery.intent.plan.commit, limit);
 }
 const oid = z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/);
 export const adoptionTargetRefSchema = z.string().regex(/^refs\/heads\/[A-Za-z0-9._/-]{1,200}$/);

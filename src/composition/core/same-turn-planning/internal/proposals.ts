@@ -243,7 +243,7 @@ export function createAgentProposals(input: { readonly projectRoot: string; read
     const selected = layer === 'global' ? await globalConfigOptions(options) : options;
     const listed = await choices(keyPath, layer, selected);
     if (!listed.choices.some(value => isDeepStrictEqual(value, choice))) return tag(name, `error=choice-not-listed; choose one of ${JSON.stringify(listed.choices)}; nothing was proposed`);
-    const app = createConfiguredConfigApplication(projectRoot, selected), principal = await withMcpPrincipal(() => resolveConfiguredConfigPrincipal(projectRoot, scopeId, selected));
+    const app = createConfiguredConfigApplication(projectRoot, selected, undefined, undefined, input.locale), principal = await withMcpPrincipal(() => resolveConfiguredConfigPrincipal(projectRoot, scopeId, selected));
     const write = { keyPath, value: choice, layer, principal, scopeId, commandId: `propose-setting-${sha256(`propose-setting:1\0${scopeId}\0${input.turnId}\0${callId}`).slice(0, 40)}` };
     let outcome = await withMcpPrincipal(() => app.propose(write));
     if (outcome.status === 'approval-pending') {

@@ -111,8 +111,10 @@ export const writeAttemptTemporary = (name: string) => `.${name}.deckent-${rando
  * before the rename journals `aborted`, and only once that is durable is the temporary file removed (a temporary file that could not
  * be journaled away stays as evidence). After the rename the parent is verified again: a
  * directory moved out of the workspace meanwhile is journaled `escaped` and reported as `changed` (the write happened outside; it is
- * never reported as done, and nothing is written again to undo it). Not excluded: another writer between the last check and the
- * rename, or a same-user process moving the directory during the write (no advisory locks; Node has no openat2/renameat).
+ * never reported as done, and nothing is written again to undo it). A program that wrote into the file in place between the last check and
+ * the rename keeps its content: it is put back and the write is refused. Not excluded: a writer that replaces the file by a rename of its
+ * own, or creates a new one, in the instant before ours, one that goes on writing into the replaced file, or a same-user process moving
+ * the directory during the write (no advisory locks; Node has no openat2/renameat).
  */
 export async function writeWorkspaceFile(scope: WriteScope, target: Extract<WritablePath, { ok: true }>, expectedVersion: string, content: Buffer,
   attempt: WriteAttempt = { temporary: writeAttemptTemporary(target.name), phase: async () => undefined }): Promise<string> {
@@ -120,7 +122,7 @@ export async function writeWorkspaceFile(scope: WriteScope, target: Extract<Writ
   if (content.length > maxBytes) throw new WorkspaceWriteError('rejected', 'too-large');
   const dir = await openParent(scope, target);
   const temporary = attempt.temporary;
-  let pending = false;
+  let pending = false, held: FileHandle | null = null;
   try {
     if (attempt.stale) await unlink(proc(dir, attempt.stale)).catch(() => undefined);
     const current = await currentUnder(dir, target.name, maxBytes);
@@ -136,9 +138,19 @@ export async function writeWorkspaceFile(scope: WriteScope, target: Extract<Writ
     if (!(await scope.verify(dir, target.parentRel))) throw new WorkspaceWriteError('changed', 'directory moved during the write');
     const again = await currentUnder(dir, target.name, maxBytes);
     if (!again.ok || again.version !== expectedVersion) throw new WorkspaceWriteError('precondition', 'file changed during the write');
+    held = again.bytes === null ? null : await open(proc(dir, target.name), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+      .catch(() => { throw changedLate(); });
     if (await scope.editDenied?.(scope.root, target.rel)) throw new WorkspaceWriteError('rejected', 'protected-state');
+    if (!await stillAt(dir, target.name, held)) throw changedLate();
     await rename(proc(dir, temporary), proc(dir, target.name));
     pending = false;
+    // What another program wrote into the replaced file after the last check is still readable through its open handle: it goes back. A failure here
+    // leaves `prepared` without a temporary file, which reads as unknown.
+    const late = await held?.readFile();
+    if (late && fileContentVersion(late) !== expectedVersion && await restoreLate(dir, target.name, fileContentVersion(content), late, again.mode, maxBytes)) {
+      await attempt.phase({ state: 'aborted' });
+      throw changedLate();
+    }
     await dir.sync();
     if (!(await scope.verify(dir, target.parentRel))) {
       await attempt.phase({ state: 'escaped', where: await readlink(`/proc/self/fd/${dir.fd}`).catch(() => null) });
@@ -155,8 +167,30 @@ export async function writeWorkspaceFile(scope: WriteScope, target: Extract<Writ
       try { await attempt.phase({ state: 'aborted' }); aborted = true; } catch { /* the temporary file is the evidence */ }
       if (aborted) await unlink(proc(dir, temporary)).catch(() => undefined);
     }
+    await held?.close();
     await dir.close();
   }
+}
+
+const changedLate = () => new WorkspaceWriteError('precondition', 'changed-before-rename');
+/** Whether the name still leads to the opened file (null: to nothing) right before the rename. */
+async function stillAt(dir: FileHandle, name: string, held: FileHandle | null): Promise<boolean> {
+  const at = await lstat(proc(dir, name)).catch((error: unknown) => { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null; throw error; });
+  if (!held || !at) return !held && !at;
+  const info = await held.stat();
+  return at.dev === info.dev && at.ino === info.ino;
+}
+/** Puts `late` back over this attempt's own just-renamed content; false when a newer writer has replaced that already. Its temporary name is its own: a
+ * crash here must not leave the attempt's name as evidence that the rename did not happen. */
+async function restoreLate(dir: FileHandle, name: string, ours: string, late: Buffer, mode: number, maxBytes: number): Promise<boolean> {
+  const now = await currentUnder(dir, name, maxBytes);
+  if (!now.ok || now.version !== ours) return false;
+  const temporary = writeAttemptTemporary(name);
+  const out = await open(proc(dir, temporary), constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, mode);
+  try { await out.writeFile(late); await out.chmod(mode); await out.sync(); } finally { await out.close(); }
+  await rename(proc(dir, temporary), proc(dir, name));
+  await dir.sync();
+  return true;
 }
 
 /** Whether an attempt's temporary file is still in the target's parent: true, false, or null when the parent cannot be opened. */

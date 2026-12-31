@@ -274,6 +274,21 @@ it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket] a
     expect(performance.now() - started).toBeLessThan(4_200); expect(sockets.length).toBeGreaterThan(0); expect(launched).toBe(0);
   } finally { custody.release(); }
 });
+it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket] a restart waits as long as the service it stopped was given, not the shorter time configured since', async () => {
+  const f = await fixture({ serviceStartTimeoutMs: 1_000 }, SERVICE), layout = resolveProductLayout({ projectRoot: f.project, root: f.data });
+  await mkdir(join(f.data, 'state'), { recursive: true, mode: 0o700 });
+  const custody = acquireLedgerLock(await prepareProductCompanionPath(layout, 'ledger', '-lock'));
+  const old = { schemaVersion: 1, instanceId: 'instance-a', processId: 1, shutdownAvailable: true, identity: { scopeId: 'scope', serviceId: 'runtime' } };
+  await stubbornPeer(f.data, false, frame => {
+    if (frame.operation === 'describeService') return { ok: true, result: old };
+    peers.at(-1)!.close(); setTimeout(() => custody.release(), 2_500); // configured now: 100 ms grace + 1 s; it started with 3 s and still runs a turn
+    return { ok: true, result: { replayed: false, waiting: { count: 1, graceMs: 3_000 }, admission: { schemaVersion: 1, scopeId: 'scope', command: (frame as unknown as { input: object }).input, authorization: { revision: 'p', ruleId: 'r' }, admittedAtMs: 1,
+      actor: { principal: { id: 'os:1000', issuer: 'host', subject: '1000', assurance: 'os-user', scopeIds: ['scope'] }, evidence: { method: 'os-peer', pid: 1, uid: 1000, gid: 1000 } } } } };
+  });
+  let launched = 0;
+  const error = await restartConfiguredRuntimeService(f.project, f.options, async () => { launched++; return { pid: 1 }; }, fileURLToPath(import.meta.url), async () => null).catch((thrown: unknown) => thrown);
+  expect(launched, JSON.stringify(error)).toBe(1); expect(error).not.toMatchObject({ code: 'RUNTIME_RESTART_STILL_STOPPING' });
+});
 it('RESTART-HUNT: the restart loop launches once only for the startable refusal; any other unsafe refusal throws without a launch; a refusal the predicate no longer confirms is judged by one fresh describe', async () => {
   const unsafe = ErrorRegistry.createError('LOCAL_RUNTIME_ENDPOINT_UNSAFE', { params: { reason: 'parent-mode' } });
   const ready = { mode: 'started', instanceId: 'i', pid: 1, logPath: null, shutdownAvailable: true, build: null, configDigest: undefined, idleStopMs: null } as const;

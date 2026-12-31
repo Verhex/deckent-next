@@ -2,7 +2,7 @@ import { redactSensitive, terminalSafeText, t, type Locale } from '#platform/ind
 import type { TaskBrief, ResultBrief } from '#engine/index.js';
 import type { WorkerFinalReport } from '#domain/index.js';
 import { acceptanceEvidenceQualifier } from '#surfaces/core/cli-human/index.js';
-import { deliveryLabel, notAcceptedLabel, verdictLabel } from './labels.js';
+import { deliveryLabel, notAcceptedLabel, reportAbsentText, verdictLabel } from './labels.js';
 const safe = (text: string) => redactSensitive(terminalSafeText(text));
 const MEMORY_PART = /^memory-[a-f0-9]{16}$/u;
 /** F2-6: a generated hex id inside a human line (a profile's digest tail, a sha256, a delivery ref) shows its 8-character head; commands keep theirs whole. */
@@ -56,7 +56,7 @@ export function renderBriefLines(task: TaskBrief | undefined, result: ResultBrie
     if (report) lines.push(...reportClaimLines(report, result.openIssues, locale));
     // F-W5: no report record yet while the task is not evaluated is a Run still working, not a missing or unreadable report.
     else if (!result.report && (result.evaluation.verdict === null || result.evaluation.verdict === 'pending')) lines.push(t('monitor.human.reportPending', {}, locale));
-    else lines.push(t('monitor.human.reportMissing', {}, locale), t('monitor.brief.openIssues', { value: missing }, locale));
+    else lines.push(reportAbsentText(result.report, locale), t('monitor.brief.openIssues', { value: missing }, locale));
     // A5 #16, B4 F5: the settled delivery once: the latest receipt by stage (the aggregate), not the candidate step it came through.
     const receipts = result.runDelivery ? [result.runDelivery] : [], landed = ['delivered', 'adopted'].includes(result.runDelivery?.state ?? '');
     for (const receipt of receipts) lines.push(t('monitor.brief.runReceipt', { state: deliveryLabel(receipt.state, locale), command: receipt.commandId ? short(safe(receipt.commandId)) : missing,

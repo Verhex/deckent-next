@@ -54,7 +54,10 @@ export class SqliteEffectJournal {
     return ledgerTransaction(this.db, () => {
       const existing = this.read(scopeId, commandId), record = claimEffectRecord(intent, existing, {
         keyTaken: () => !!this.db.prepare('SELECT 1 FROM effect_intents WHERE scope_id=? AND idempotency_key_hash=?').get(scopeId, intent.idempotencyKeyHash),
-        open: () => !!this.db.prepare(`SELECT 1 FROM effect_intents WHERE target_kind=? AND target_id=? AND ${EFFECT_OPEN_STATE_SQL}`).get(target.kind, target.id),
+        open: () => {
+          const row = this.db.prepare(`SELECT scope_id,command_id FROM effect_intents WHERE target_kind=? AND target_id=? AND ${EFFECT_OPEN_STATE_SQL} ORDER BY sequence DESC LIMIT 1`).get(target.kind, target.id);
+          return row ? { scopeId: String(row.scope_id), commandId: String(row.command_id) } : null;
+        },
         lastSequence: () => Number(this.db.prepare('SELECT MAX(sequence) AS sequence FROM effect_intents WHERE target_kind=? AND target_id=?').get(target.kind, target.id)?.sequence ?? 0) });
       if (record !== existing) this.db.prepare('INSERT INTO effect_intents(scope_id,command_id,target_kind,target_id,sequence,idempotency_key_hash,state,record) VALUES(?,?,?,?,?,?,?,?)')
         .run(scopeId, commandId, target.kind, target.id, record.sequence, intent.idempotencyKeyHash, record.state, JSON.stringify(record));

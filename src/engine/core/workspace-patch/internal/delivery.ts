@@ -92,7 +92,7 @@ export class WorkspaceDeliveryApplication {
       if (!inspected.manifest || !inspected.receipt) throw new WorkspacePatchError('PATCH_INTEGRATION_PENDING');
       const preview = await this.patches.preview(command.identity, credential);
       const effective = await this.candidate.effective?.(inspected.manifest, preview.patch), applied = effective?.patch;
-      const publicationPatch = effective?.merged ? effective.patch : preview.patch;
+      const publicationPatch = applied ?? preview.patch;
       this.patches.assertScope(applied ? await this.patches.scope(command.identity, applied) : preview.scope); // K6 enforce: refused before the delivery intent or any Git reference is written
       await this.candidate.verify(inspected.manifest, preview.patch);
       if (JSON.stringify(inspected.manifest.patch) !== JSON.stringify(preview.receipt)) throw new WorkspacePatchError('PATCH_CORRUPT');

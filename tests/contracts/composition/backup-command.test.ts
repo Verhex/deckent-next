@@ -23,7 +23,7 @@ import { composeCore } from '#composition/core/root/index.js';
 import { openConfiguredArtifactStore } from '../support/configured-open.js';
 import { loadConfiguredProjectIdentity } from '#composition/core/scoped-request/index.js';
 import { restoreHoldPath } from '#platform/index.js';
-import { startBackupSchedule } from '#composition/core/backup/index.js';
+import { inspectConfiguredBackupSets, startBackupSchedule } from '#composition/core/backup/index.js';
 import type { BackupScheduleEvent } from '#engine/index.js';
 import { conditionalRecordServer } from '../support/conditional-record-server.js';
 const filesystem = await import('#adapters/core/installation-files/internal/filesystem-identity.js');
@@ -621,8 +621,50 @@ it.skipIf(process.platform === 'win32')('[unsupported on Windows: backup needs t
     for(const argument of ['linked/set','linked/../set']) {
       const refused=await create(argument);
       expect(refused.code,argument).not.toBe(0);expect(JSON.parse(refused.errors),argument).toMatchObject({code:'BACKUP_PATH_UNSAFE'});
+      expect(refused.errors.includes('.. after a folder name'),argument).toBe(argument==='linked/../set');
     }
     const absolute=`${work}/linked/../set`;await create(absolute);expect(seen.at(-1)).toBe(absolute);
     expect(seen.slice(0,2)).toEqual([set,join(work,'linked','set')]);expect(await readdir(real)).toEqual(['inner']);
   } finally { cwd.mockRestore(); }
+});
+// L129: a project folder that is also the global folder holds one config file for both layers.
+it.skipIf(process.platform !== 'linux')('one file for both config layers: its set restores the whole document in place; a set of two files is refused there before any write',async()=>{
+  const f=await fixture(),path=join(f.root,'.deckent/config.json'),apart=f.env.DECKENT_GLOBAL_HOME,shared=join(f.root,'.deckent');
+  await call(f,'create',phrase,{set:join(f.base,'two-files')});
+  f.env.DECKENT_GLOBAL_HOME=shared;await writeFile(path,JSON.stringify({...JSON.parse(await readFile(path,'utf8')),language:'tr',secrets:{store:SELECTED_STORE}}));clearConfigCache();
+  const original=JSON.parse(await readFile(path,'utf8'));await call(f,'create');
+  await expect(call(f,'restore',phrase,{set:join(f.base,'two-files'),target:f.root,confirmTarget:f.root})).rejects.toMatchObject({code:'BACKUP_TARGET_ONE_CONFIG',params:{path}});
+  expect(JSON.parse(await readFile(path,'utf8'))).toEqual(original);await expect(stat(restoreHoldPath(f.root))).rejects.toMatchObject({code:'ENOENT'});
+  await rm(path);clearConfigCache();
+  const result=await call(f,'restore',phrase,{target:f.root,confirmTarget:f.root});
+  expect(JSON.parse(await readFile(path,'utf8'))).toMatchObject({language:'tr',secrets:{store:SELECTED_STORE},service:original.service,layout:{root:f.layout.root},backup:{schedule:'off'}});
+  expect(result.globalConfig).toBeNull();
+  clearConfigCache();const service=await startConfiguredRuntimeService(f.root,{async onPage(){},async onError(){}},{env:f.env});await service.stop();await service.done;
+  // Into a folder with two files only the section a project may not hold goes to the global file, which other projects read too.
+  f.env.DECKENT_GLOBAL_HOME=apart;clearConfigCache();expect((await call(f,'restore')).globalConfig?.added).toEqual(['secrets']);
+  const global=JSON.parse(await readFile(join(apart,'config.json'),'utf8'));expect(Object.keys(global).filter(key=>key!=='schema_version')).toEqual(['secrets']);
+  const project=JSON.parse(await readFile(join(f.target,'.deckent/config.json'),'utf8'));expect(project).toMatchObject({language:'tr',service:original.service});expect(project.secrets).toBeUndefined();
+});
+// L347: the daily schedule also takes a set right before a ledger upgrade; without its passphrase the upgrade is reported and goes on, as before.
+it.skipIf(process.platform !== 'linux')('daily schedule: a fresh set is made before the ledger upgrade; a failed one is reported and never holds the upgrade',async()=>{
+  const f=await fixture(),path=join(f.root,'.deckent/config.json'),config=JSON.parse(await readFile(path,'utf8'));
+  config.backup={schedule:'daily',retention:3};await writeFile(path,JSON.stringify(config));clearConfigCache();
+  const directory=join(f.layout.root,'state/backups/recovery');
+  const upgrade=async(env:Record<string,string>)=>{const db=new DatabaseSync(f.ledger);db.exec(DOWNGRADE_TO_PREVIOUS_LEDGER_SQL);db.close();
+    const events:BackupScheduleEvent[]=[],service=await startConfiguredRuntimeService(f.root,{async onPage(){},async onError(){},onBackup:event=>{events.push(event);}},{env:{...f.env,...env}});
+    await service.stop();await service.done;const now=new DatabaseSync(f.ledger,{readOnly:true});expect(now.prepare('PRAGMA user_version').get()?.user_version).toBe(CURRENT_LEDGER_VERSION);now.close();
+    return events.filter(event=>event.trigger==='before-upgrade');};
+  for(const count of [1,2]) { // the second one although the newest set is younger than a day
+    expect(await upgrade({BACKUP_PASSPHRASE:phrase})).toEqual([{trigger:'before-upgrade',status:'created',code:null}]);
+    const sets=(await readdir(directory)).sort();expect(sets).toHaveLength(count);
+    for(const name of sets){const saved=new DatabaseSync(join(directory,name,'ledger.db'),{readOnly:true});expect(saved.prepare('PRAGMA user_version').get()?.user_version).toBe(PREVIOUS_LEDGER_VERSION);saved.close();}
+  }
+  expect(await upgrade({})).toEqual([{trigger:'before-upgrade',status:'failed',code:'BACKUP_SCHEDULE_SECRET_REQUIRED'}]);
+  expect(await readdir(directory)).toHaveLength(2);
+});
+// L343: the store reads the resolved path, so the audit names that one and "last verified" is the same under any spelling.
+it.skipIf(process.platform === 'win32')('a set verified under another spelling of its path is on record in the list',async()=>{
+  const f=await fixture(),set=join(f.layout.root,'state/backups/recovery/by-hand');
+  await call(f,'create',phrase,{set:join(f.layout.root,'state/backups/recovery')+'/./by-hand/'});
+  expect((await inspectConfiguredBackupSets(f.root,{env:f.env})).sets).toEqual([expect.objectContaining({path:set,lastVerifiedAtMs:expect.any(Number)})]);
 });

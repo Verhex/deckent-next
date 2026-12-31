@@ -134,10 +134,10 @@ function wordsFor(snapshot: MonitorSnapshot, locale: Locale, ascii: boolean, ver
     serviceText: (install: MonitorInstall) => !install.service ? t('monitor.service.none', {}, locale)
       : install.service.state === 'running' ? t('monitor.service.running', { pid: install.service.processId ?? '—' }, locale)
         : install.service.state === 'stopped' ? t('monitor.service.stopped', {}, locale) : t('monitor.service.unknown', {}, locale),
-    /** The build a service runs: commit and source tree; the build time only when the service reported one (never an empty "(— built)"). */
+    /** The build a service runs: release (absent from an older service), commit and source tree; the build time only when the service reported one (never an empty "(— built)"). */
     buildText: (install: MonitorInstall) => { const build = install.service?.build;
       if (!build) return t('monitor.build.unknown', {}, locale);
-      const parts = [t('monitor.build', { commit: short(build.sourceCommit, 12) }, locale), t('monitor.detail.tree', { tree: short(build.sourceTreeSha256, 12) }, locale)];
+      const parts = [...(build.release ? [t('monitor.build.release', { release: build.release }, locale)] : []), t('monitor.build', { commit: short(build.sourceCommit, 12) }, locale), t('monitor.detail.tree', { tree: short(build.sourceTreeSha256, 12) }, locale)];
       return [...parts, ...(build.builtAt ? [t('monitor.build.builtAt', { builtAt: builtAt(build.builtAt) }, locale)] : [])].join(sep); },
     ledgerText: (install: MonitorInstall) => install.ledgerVersion === null ? t('monitor.ledger.unknown', {}, locale) : t('monitor.ledger', { version: install.ledgerVersion }, locale),
     /** The warnings a person reads (named scope lines bounded unless `verbose`); `problemCount` is the true number. */

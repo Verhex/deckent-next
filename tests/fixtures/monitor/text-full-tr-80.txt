@@ -206,8 +206,8 @@ Süresi dolmuş onaylar: 1 (geçmiş; karar verilemez).
   │ Kapsam  │ scope-a                                                          │
   │ Klasör  │ /srv/owner/projects/deckent-next                                 │
   ├─────────┼──────────────────────────────────────────────────────────────────┤
-  │ Sürüm   │ derleme b0e66d92c0ff · kaynak ağacı ffffffffffff · 2026-10-02    │
-  │         │ 08:00:00Z derlendi                                               │
+  │ Sürüm   │ sürüm 1.0.0-beta.2.3 · derleme b0e66d92c0ff · kaynak ağacı       │
+  │         │ ffffffffffff · 2026-10-02 08:00:00Z derlendi                     │
   │ Servis  │ pid 31337 · örnek svc-01                                         │
   └─────────┴──────────────────────────────────────────────────────────────────┘
 
@@ -224,8 +224,8 @@ Süresi dolmuş onaylar: 1 (geçmiş; karar verilemez).
   │ Kapsam  │ scope-dog                                                        │
   │ Klasör  │ /srv/owner/deckent-dogfood                                       │
   ├─────────┼──────────────────────────────────────────────────────────────────┤
-  │ Sürüm   │ derleme 76582f9f0000 · kaynak ağacı ffffffffffff · 2026-10-01    │
-  │         │ 22:15:00Z derlendi                                               │
+  │ Sürüm   │ sürüm 1.0.0-beta.2.3 · derleme 76582f9f0000 · kaynak ağacı       │
+  │         │ ffffffffffff · 2026-10-01 22:15:00Z derlendi                     │
   │ Servis  │ pid 2001 · örnek svc-02                                          │
   └─────────┴──────────────────────────────────────────────────────────────────┘
 

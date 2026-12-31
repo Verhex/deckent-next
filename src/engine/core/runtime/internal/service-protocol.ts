@@ -252,12 +252,12 @@ export function runtimeServiceOlderVersions(error: { readonly code: string; read
   return error.code === 'RUNTIME_SERVICE_VERSION_UNSUPPORTED' ? older.filter(version => version === error.params?.['service'])
     : error.code === 'LOCAL_RUNTIME_TRANSPORT' ? older.filter(version => version < TYPED_REFUSAL_SINCE) : [];
 }
-/** A lifecycle answer as the requester's protocol reads it: descriptors before v33 are strict and know neither `startedAt` nor `limits`. */
+const DESCRIPTOR_FIELD_SINCE: Readonly<Record<string, number>> = { startedAt: TYPED_REFUSAL_SINCE, limits: TYPED_REFUSAL_SINCE, release: 36 };
+/** A lifecycle answer as the requester's protocol reads it: every descriptor schema is strict, so an older requester is not sent a newer field. */
 export function runtimeServiceLifecycleAnswer(version: number, operation: RuntimeServiceOperation, response: RuntimeServiceResponse): RuntimeServiceResponse {
   if (version === RUNTIME_SERVICE_SCHEMA_VERSION) return response;
-  if (version >= TYPED_REFUSAL_SINCE || operation !== 'describeService' || !response.ok || !isRecord(response.result)) return { ...response, schemaVersion: version } as unknown as RuntimeServiceResponse;
-  const result = Object.fromEntries(Object.entries(response.result).filter(([key]) => key !== 'startedAt' && key !== 'limits'));
-  return { ...response, schemaVersion: version, result } as unknown as RuntimeServiceResponse;
+  if (operation !== 'describeService' || !response.ok || !isRecord(response.result)) return { ...response, schemaVersion: version } as unknown as RuntimeServiceResponse;
+  return { ...response, schemaVersion: version, result: Object.fromEntries(Object.entries(response.result).filter(([key]) => version >= (DESCRIPTOR_FIELD_SINCE[key] ?? 0))) } as unknown as RuntimeServiceResponse;
 }
 export const runtimeServiceLifecycleRequestSchema = z.strictObject({ schemaVersion: lifecycleVersionSchema, requestId: identitySchema, get channel() { return runtimeServiceChannelSchema.optional(); },
   get operation() { return z.enum(['describeService', 'shutdownService']); }, get input() { return z.unknown().optional(); } })

@@ -138,6 +138,8 @@
   "climodels.mcp.add.untrusted": "It is added untrusted and asks on first use.",
   "climodels.mcp.import.title": "Import the servers of which client?",
   "climodels.mcp.import.body": "Every server it declares lands untrusted; each asks on first use.",
+  "climodels.mcp.import.serverTitle": "Which server should be imported?",
+  "climodels.mcp.import.all": "All of them ({count})",
   "climodels.mcp.import.claudeCode": "Claude Code",
   "climodels.mcp.import.claudeDesktop": "Claude Desktop",
   "climodels.mcp.result.added.trusted": "Added {name} ({scope}) and trusted it; {tools} tools pinned.",

@@ -615,6 +615,7 @@ politika ve onaylar üzerinden hareket eder.
 - [politika ve AI](docs/policy-and-ai.tr.md): insan ve AI yetkisi, devir, yönetim komutları ve uyum kanıtı
 - [Sözlük](docs/glossary.tr.md): kapsam, yürütme ortamı, iş yaşam döngüsü, onay ve harcama
 - [Bilinen sınırlar](docs/known-limits.tr.md): denenmemiş, yapılmamış ya da hâlâ açık olanlar; etkisi ve varsa yolu
+- [Kullanım notları](docs/usage-notes.tr.md): günlük kullanım için kısa yanıtlar
 - [Yükseltme notları](docs/upgrade-notes.tr.md): sürümler arası geçiş ve geri dönüş
 - [İşletim başvurusu](.deckent/docs/architecture/operator-reference.tr.md): kurulum değerleri, yalıtım alanı görünümleri, anahtar
   depoları, harcama, işçi imajları, yama muhafazası ve kurtarma setleri ayrıntılı

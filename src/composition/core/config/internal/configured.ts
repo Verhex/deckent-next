@@ -1,8 +1,8 @@
 import { composeCore } from '#composition/core/root/index.js';
-import { ConfigApplication, ConfigApplicationError, ConfigChangeApprovalBroker, assertAuthorityWitness, assertConfigPersonWitness, evaluateConfigWrite, type AuthorityWitness, type ConfigApprovalPort, type ConfigChangeSubject,
+import { ConfigApplication, ConfigApplicationError, ConfigChangeApprovalBroker, assertAuthorityWitness, assertConfigPersonWitness, evaluateConfigWrite, newestConfigChangeCommand, type AuthorityWitness, type ConfigApprovalPort, type ConfigChangeSubject,
   type ConfigDocumentPort, type ConfigSnapshot } from '#engine/index.js';
 import type { ModelReference, VerifiedPrincipal } from '#domain/index.js';
-import { attestLocalInteractiveTerminal, configLayersShareFile, createConfigFileDocuments, createConfigFileAuthority, localPrincipalChannel, localPrincipalPeer, openLocalIntegrityAuthority, openSqliteApprovalStore,
+import { attestLocalInteractiveTerminal, configLayersShareFile, createConfigFileDocuments, createConfigFileAuthority, localPrincipalChannel, localPrincipalPeer, localIntegrityKeyAbsent, openLocalIntegrityAuthority, openSqliteApprovalStore,
   resolveTerminalModel, type TerminalModelChoice } from '#adapters/index.js';
 import { assertGlobalConfigEnvironment, globalConfigOptions, readGlobalFolder, ErrorRegistry, isAgentEnvironmentIndex, isCodedError, resolveLocale, SystemTrustedClock, t, type ConfigLoadOptions, type GlobalFolder, type Locale } from '#platform/index.js';
 import { loadConfiguredScopeAuthority, loadConfiguredScopeContext, personWitness, withScopeAudit } from '#composition/core/scoped-request/index.js';
@@ -29,9 +29,10 @@ export function assertConfiguredConfigWitness(action: 'set' | 'unset', keyPath: 
   return assertConfigPersonWitness(action, keyPath, configPersonWitness(witness));
 }
 /** `guard` runs on the snapshot taken under the layer's write lock, immediately before the change is planned: it may refuse the write (throw) when
- * something outside the written layer changed what the write was derived from. */
+ * something outside the written layer changed what the write was derived from. `locale`: the calling session's language for the approval's stored
+ * summary (default: this process's environment, then the configured language). */
 export function createConfiguredConfigApplication(projectRoot: string, options: ConfigLoadOptions = {}, guard?: (snapshot: ConfigSnapshot) => void,
-  witness?: AuthorityWitness) {
+  witness?: AuthorityWitness, locale?: Locale) {
   composeCore();
   // A direct application caller can reach policy before publication. Share one selection, including concurrent checks.
   let global: ReturnType<typeof globalConfigOptions<ConfigLoadOptions>> | undefined;
@@ -49,7 +50,7 @@ export function createConfiguredConfigApplication(projectRoot: string, options: 
   const load = async (scopeId: string, layer?: ConfigSnapshot['layer']) =>
     loadConfiguredScopeContext(projectRoot, scopeId, { ...await selected(layer), force: true, heal: false }, 'write');
   // S4B-7: the protected memory live switches are written only when their measured rollout criteria hold (every write path builds this app).
-  return new ConfigApplication(guarded, { ...createConfigFileAuthority(load), approvals: configuredConfigApprovals(load, selected),
+  return new ConfigApplication(guarded, { ...createConfigFileAuthority(load), approvals: configuredConfigApprovals(load, selected, locale),
     async audit(event) { await withScopeAudit(await load(event.scopeId, event.subject.kind === 'config-change' ? event.subject.layer : undefined), audit => { audit.record(event); }); },
     // Answer 205: a protected key's witness is the unmarked person (fresh K3 floor) unless a composition caller supplies its own.
     precondition: async (input, before, after) => configuredMemoryRolloutPrecondition(projectRoot, await selected(input.layer))(input, before, after),
@@ -81,7 +82,7 @@ function configChangeSummary(subject: ConfigChangeSubject, locale: Locale, entry
  * `/approvals` decide it), and the request's TTL bounds both the pending request and the admission of a stored allow.
  */
 function configuredConfigApprovals(load: (scopeId: string, layer?: ConfigSnapshot['layer']) => ReturnType<typeof loadConfiguredScopeContext>,
-  selected: (layer?: ConfigSnapshot['layer']) => Promise<ConfigLoadOptions>): ConfigApprovalPort {
+  selected: (layer?: ConfigSnapshot['layer']) => Promise<ConfigLoadOptions>, shown?: Locale): ConfigApprovalPort {
   // One submission asks twice, before and under the write lock, and that lock creates a folder that did not exist yet: both ask with the identity the card has.
   // An exchange in between is refused by the pinned environment, not here.
   const cardFolders = new WeakMap<ConfigChangeSubject, GlobalFolder>();
@@ -106,7 +107,7 @@ function configuredConfigApprovals(load: (scopeId: string, layer?: ConfigSnapsho
         const options = await selected(input.layer), folder = input.layer === 'global' ? cardFolders.get(subject) ?? await readGlobalFolder(options.env, options.platform) : null;
         if (input.layer === 'global' && !folder) throw ErrorRegistry.createError('INSTALLATION_IDENTITY_UNAVAILABLE');
         if (folder) cardFolders.set(subject, folder);
-        const locale = resolveLocale(undefined, options.env ?? process.env, config.language);
+        const locale = shown ?? resolveLocale(undefined, options.env ?? process.env, config.language);
         return new ConfigChangeApprovalBroker(journal.store, integrity, new SystemTrustedClock(), { requestTtlMs: config.approvals.requestTtlMs, admitWithinMs: config.approvals.requestTtlMs })
           .admit({ scopeId: input.scopeId, ...(folder ? { globalTarget: folder } : {}),
             requester: { id: principal.id, issuer: principal.issuer, subject: principal.subject }, subject, policy: context.document,
@@ -114,6 +115,15 @@ function configuredConfigApprovals(load: (scopeId: string, layer?: ConfigSnapsho
       } finally { journal.close(); }
     },
   };
+}
+
+/** The command id of the caller's newest stored `config-change` request for `keyPath` that starts with `prefix`, or null (sealed records, read only).
+ * A writer whose value holds a time keeps that time in its command id, so the same command asks for exactly the same change again. */
+export async function ownConfigChangeCommand(context: Awaited<ReturnType<typeof loadConfiguredScopeContext>>, scopeId: string, keyPath: string, prefix: string): Promise<string | null> {
+  const { config, layout, principal } = context;
+  if (await localIntegrityKeyAbsent(layout, config.approvals.keyFile)) return null; // nothing was sealed here yet
+  const integrity = await openLocalIntegrityAuthority(layout, config.approvals.keyFile), journal = openSqliteApprovalStore(await context.path(), config.storage.sqlite);
+  try { return newestConfigChangeCommand(journal.store, integrity, { scopeId, requester: principal, keyPath, prefix }); } finally { journal.close(); }
 }
 
 /** T4-B D1: the terminal's model by the one precedence (`resolveTerminalModel`), read from the two authored layer documents, never the merged config. */

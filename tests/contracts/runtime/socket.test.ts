@@ -356,6 +356,8 @@ describe.skipIf(process.platform !== 'linux')('local runtime socket peer identit
         new Promise<never>((_resolve, reject) => setTimeout(() => reject(new Error('child readiness timeout')), 2_000)),
       ]);
       expect(ready).toContain('READY');
+      // The child holds the guard name of an earlier build: while it lives, its endpoint is not replaced.
+      await expect(acquireLocalRuntimeSocketGuard(options)).rejects.toSatisfy(error => { expectCode(error, 'LOCAL_RUNTIME_ALREADY_RUNNING'); return true; });
       await terminate(child);
       expect((await lstat(options.endpoint)).isSocket()).toBe(true);
       const restarted = await startLocalRuntimeSocketServer(options, async request => ({ schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION,
@@ -542,7 +544,7 @@ describe.skipIf(process.platform !== 'linux')('local runtime socket lifecycle ed
     const socket = await connect(options.endpoint);
     socket.write(Buffer.from([0, 0]));
     server.stopAccepting();
-    const guard = `\0deckent-${createHash('sha256').update(`${options.endpoint}\0${process.getuid!()}`).digest('hex')}`;
+    const guard = `\0deckent-${createHash('sha256').update(`${options.endpoint}\0${process.getuid!()}`).digest('hex')}-${(await lstat(dirname(options.endpoint))).dev}`;
     const intruder = await connect(guard);
     let disposed = false;
     const disposing = server.dispose().then(() => { disposed = true; });

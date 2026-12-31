@@ -163,6 +163,22 @@ describe.skipIf(process.platform !== 'linux')('workspace write (T-L4 slice 2)', 
     expect(resolves).toBe(1);
   });
 
+  it('never loses what another program wrote into the file between the last check and the rename', async () => {
+    const { root, scope, journal } = await workspace(); roots.push(journal);
+    const path = join(root, 'src', 'a.ts'), before = fileContentVersion(await readFile(path));
+    for (const [at, key, disturb] of [['before the rename', 'a', (text: string) => writeFile(path, text)], ['by a rename of its own', 'b', async (text: string) => { await writeFile(`${path}.new`, text); await rename(`${path}.new`, path); }]] as const) {
+      await writeFile(path, 'export const a = 1;\nexport const b = 2;\n');
+      let checks = 0;
+      const target = new WorkspaceFileTarget({ ...scope, editDenied: async () => { if (++checks === 3) await disturb(`theirs ${at}\n`); return false; } }, journal);
+      await expect(target.apply({ target: ref('src/a.ts'), operation: { id: 'workspace.file.write', version: 1 }, idempotencyKey: key.repeat(64), expectedVersion: before, input: { content: 'ours\n' } }), at)
+        .rejects.toMatchObject({ code: 'EFFECT_TARGET_PRECONDITION' });
+      expect(checks, at).toBe(3);
+      expect(await readFile(path, 'utf8'), at).toBe(`theirs ${at}\n`);
+      expect(await target.lookup(ref('src/a.ts'), key.repeat(64)), at).toEqual({ status: 'absent' });
+      expect((await readdir(join(root, 'src'))).filter(name => name.endsWith('.tmp')), at).toEqual([]);
+    }
+  });
+
   // Astra 2094 R1 (inverted repro): an applied write whose file an external writer restored is still applied — the journal of this
   // attempt is the evidence — and the same effect is never written again over the restore.
   it('keeps an applied write applied after an external restore and never replays it over the restore', async () => {

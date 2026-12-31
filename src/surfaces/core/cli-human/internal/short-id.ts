@@ -37,7 +37,7 @@ export function displayId(id: string, ids: readonly string[], length: number = r
 }
 
 type RunIdSources = Readonly<{
-  inspectSurfaceRunIds?: (root: string, scopeId: string, options: ConfigLoadOptions) => Promise<readonly string[]>;
+  inspectSurfaceRunIds?: (root: string, scopeId: string, options: ConfigLoadOptions, binding?: string, select?: 'all', narrow?: (id: string) => boolean) => Promise<readonly string[]>;
   inspectInventory?: (root: string, input: { schemaVersion: 1; scopeId: string; after: string | null; limit: number }, options: ConfigLoadOptions)
     => Promise<{ readonly page: { readonly entries: readonly { readonly identity: { readonly runId: string } }[] } }>;
 }>;
@@ -51,4 +51,12 @@ export async function listRunIds(context: RunIdSources, root: string, scopeId: s
   if (!context.inspectInventory) return [];
   const page = await context.inspectInventory(root, { schemaVersion: 1, scopeId, after: null, limit: pageLimit }, options);
   return Object.freeze([...new Set(page.page.entries.map(entry => entry.identity.runId))]);
+}
+
+/** The ids a typed run id may mean, from the whole scope and not only its newest Runs; an exact id counts also where its longer ids fill the bound. */
+export async function runIdsLike(context: RunIdSources, root: string, scopeId: string, options: ConfigLoadOptions, typed: string, binding?: string): Promise<readonly string[]> {
+  const read = context.inspectSurfaceRunIds;
+  if (!read) return listRunIds(context, root, scopeId, options);
+  const like = await read(root, scopeId, options, binding, 'all', id => id.startsWith(typed));
+  return like.length > 1 && !like.includes(typed) ? [...await read(root, scopeId, options, binding, 'all', id => id === typed), ...like] : like;
 }

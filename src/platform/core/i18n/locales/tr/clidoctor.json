@@ -160,7 +160,7 @@
   "doctor.check.pool.unconfigured": "Henüz işçi havuzu kurulmamış: işler işçi başlatamaz",
   "doctor.check.pool.drift": "İşçi havuzu kapasitesi yapılandırmadan farklı",
   "doctor.check.pool.unavailable": "İşçi havuzu okunamadı",
-  "doctor.check.pool.damaged": "Kayıt defterinde bozuk bir kayıt olduğu için işçi havuzundaki boş yerler sayılamıyor; yeni iş reddedilebilir",
+  "doctor.check.pool.damaged": "Kayıt defterinde bozuk bir kayıt olduğu için işçi havuzundaki dolu yerler tam sayılamıyor; yeni iş reddedilebilir",
   "doctor.check.image.current": "İşçi imajı güncel ({version})",
   "doctor.check.image.currentUnnamed": "İşçi imajı güncel",
   "doctor.check.image.updating": "İşçi imajı arka planda güncelleniyor; işler mevcut imajı kullanır",

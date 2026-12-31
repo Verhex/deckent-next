@@ -820,6 +820,7 @@
         "src/engine/core/provider-spend",
         "src/engine/core/runtime",
         "src/engine/core/secret-store",
+        "src/platform/core/common",
         "src/platform/core/config",
         "src/platform/core/errors",
         "src/platform/core/host",
@@ -4825,7 +4826,8 @@
         "src/engine/core/audit",
         "src/engine/core/delivery-summary",
         "src/engine/core/approval",
-        "src/engine/core/runs"
+        "src/engine/core/runs",
+        "src/engine/core/handoff-observation"
       ],
       "plan": "CONTRACT"
     },
@@ -6425,6 +6427,8 @@
       "docs/known-limits.tr.md",
       "docs/upgrade-notes.md",
       "docs/upgrade-notes.tr.md",
+      "docs/usage-notes.md",
+      "docs/usage-notes.tr.md",
       "docs/architecture-overview.tr.md",
       "CODE_OF_CONDUCT.md",
       "SECURITY.md",
