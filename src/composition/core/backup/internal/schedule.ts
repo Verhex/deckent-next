@@ -4,7 +4,7 @@ import { lstat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
-import { ENCRYPTED_FILE_SECRET_STORE_ID, openConfiguredSecretStore, inspectScheduledSets, pruneScheduledSets, describeBackupSet, verificationOf, attachmentLifecycle } from '#adapters/index.js';
+import { ENCRYPTED_FILE_SECRET_STORE_ID, openConfiguredSecretStore, inspectScheduledSets, pruneScheduledSets, describeBackupSet, verificationOf, attachmentLifecycle, catalogRestorePreflight, verifySharedProjectRestore, type BackupState } from '#adapters/index.js';
 import { loadComposedConfig } from '#composition/core/root/index.js';
 import { DeckentError, ErrorRegistry, formatDuration, makePrivateDirectory, resolveLocale, t, type Locale, type ResolvedConfig, productResourcePath, prepareProductDirectory, withBackgroundWrites, type ConfigLoadOptions } from '#platform/index.js';
 import { requireConfiguredProjectIdentity } from '#composition/core/scoped-request/index.js';
@@ -62,17 +62,24 @@ async function runScheduledBackup(root: string, options: ConfigLoadOptions, trig
 /** node:sqlite loads only when a ledger is actually opened, so importing the SDK never loads the native module (sqlite-ledger-lazy). */
 const nativeSqlite = () => createRequire(import.meta.url)('node:sqlite') as typeof import('node:sqlite');
 type StandIn = { readonly set: string; readonly ageMs: number } | { readonly reason: 'none' | 'old' | 'clock'; readonly directory: string; readonly ageMs?: number };
-/** Owner 387: the newest set a restore here could go back to stands in for a missing pre-upgrade backup for one day: taken from this installation (another
- * one's is refused at restore) and still holding what a sealed record here shows as verified. Its age is the time it was taken, so a copy is as old as its
+/** Whether a restore in place would take the set: the same installation, project and registration checks the restore itself makes. What cannot be read refuses. */
+async function restorableHere(config: ResolvedConfig, options: ConfigLoadOptions, state: BackupState): Promise<boolean> {
+  try {
+    if (state.installationId !== await attachmentLifecycle(config, options).identityId()) return false;
+    await verifySharedProjectRestore(config, { state }, config.projectRoot, config.service.identity?.scopeId ?? '', options);
+    await catalogRestorePreflight(state, config.projectRoot, config.productLayout); return true;
+  } catch { return false; }
+}
+/** Owner 387: the newest set a restore here could go back to stands in for a missing pre-upgrade backup for one day: one this project can restore and still holding what a sealed record here shows as verified. Its age is the time it was taken, so a copy is as old as its
  * original. A set, a record or the ledger from the future means the clock moved: no age holds then. */
 async function standInSet(config: ResolvedConfig, options: ConfigLoadOptions, ledger: string): Promise<StandIn> {
-  const { directory, sets, verified } = await listRecoverySets(config), now = Date.now(), installationId = await attachmentLifecycle(config, options).identityId().catch(() => null);
+  const { directory, sets, verified } = await listRecoverySets(config), now = Date.now();
   let newest: { readonly set: string; readonly takenAtMs: number } | null = null, latest = Math.max((await lstat(ledger)).mtimeMs, ...sets.map(set => Math.max(set.createdAtMs, set.lastVerifiedAtMs ?? 0)));
   for (const set of sets) {
     const record = verificationOf(verified, set.path), found = record && record.atMs >= Math.floor(set.createdAtMs) ? await describeBackupSet(set.path, config.installation.packageMeasurement) : null;
-    if (!found || found.installationId !== installationId || found.ledgerDigest !== record!.ledgerDigest) continue;
-    latest = Math.max(latest, found.createdAtMs);
-    if (!newest || found.createdAtMs > newest.takenAtMs) newest = { set: set.name, takenAtMs: found.createdAtMs };
+    if (!found || found.ledgerDigest !== record!.ledgerDigest || !await restorableHere(config, options, found.state)) continue;
+    const takenAtMs = Date.parse(found.state.createdAt); latest = Math.max(latest, takenAtMs);
+    if (!newest || takenAtMs > newest.takenAtMs) newest = { set: set.name, takenAtMs };
   }
   if (latest > now) return { reason: 'clock', directory };
   if (!newest) return { reason: 'none', directory };

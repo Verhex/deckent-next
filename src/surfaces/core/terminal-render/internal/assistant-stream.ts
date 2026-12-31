@@ -78,6 +78,8 @@ export type AssistantStreamState = Readonly<{
   /** Completion tokens of earlier rounds of the same turn (a tool round starts a new model round). */
   earlierCompletionTokens: number;
   activeTool: ActiveTool | null;
+  /** The last call ended as cancelled and nothing followed it yet: a cancel then still names the tool as the stopped part. */
+  toolCancelled?: boolean;
   /** The latest round's measured prompt against the window (T-L5). */
   context: ContextView | null;
   /** What a `waiting` phase waits for, and since when (TL-A D1). */
@@ -140,7 +142,7 @@ function waitingOf(state: AssistantStreamState): WaitingView | null {
 
 /** The part of the turn running now (TL-A D5): a tool call, a summary still being written, or else the model. */
 function stageOf(state: AssistantStreamState): TurnStage {
-  if (state.activeTool) return 'tool';
+  if (state.activeTool || (state.phase === 'waiting' && state.toolCancelled)) return 'tool';
   return state.phase === 'waiting' && state.waitingFor === 'compaction' ? 'compaction' : 'model';
 }
 
@@ -230,7 +232,7 @@ export function renderAssistantStream(state: AssistantStreamState, delta: TurnDe
   if (delta.kind === 'context') {
     const view = Object.freeze({ promptTokens: delta.promptTokens, windowTokens: delta.windowTokens, quality: delta.quality });
     // A measurement after which the service summarizes starts that wait; a plain one is part of preparing the round.
-    return step(Object.freeze({ ...state, context: view, ...(delta.compacting ? { waitingFor: 'compaction' as const, waitingSinceMs: nowMs } : {}) }), []);
+    return step(Object.freeze({ ...state, context: view, toolCancelled: false, ...(delta.compacting ? { waitingFor: 'compaction' as const, waitingSinceMs: nowMs } : {}) }), []);
   }
   if (delta.kind === 'usage') {
     // Each round reports its own usage: the prompt is the latest context, completions add up over the turn.
@@ -269,7 +271,7 @@ export function renderAssistantStream(state: AssistantStreamState, delta: TurnDe
     targets.delete(delta.callId); summaries.delete(delta.callId); trackedLines.delete(delta.callId); declined.delete(delta.callId); approvals.delete(delta.callId);
     // Only a clean success stays in the group: an error, a refusal or a durable mark (tracked files, cleanup) keeps its own visible line.
     const quiet = joins && unit.status === 'ok' && !unit.trackedChanges && (unit.cleanup === undefined || unit.cleanup === 'clean');
-    return step(Object.freeze({ ...base, answered, toolGroup: quiet ? [...grouped, unit] : [], activeTool: null, toolLineTargets: targets, toolLineSummaries: summaries, toolLineTracked: trackedLines,
+    return step(Object.freeze({ ...base, answered, toolGroup: quiet ? [...grouped, unit] : [], activeTool: null, toolCancelled: delta.status === 'cancelled', toolLineTargets: targets, toolLineSummaries: summaries, toolLineTracked: trackedLines,
       toolLineDeclined: declined, toolLineApproval: approvals }), quiet ? printed : [...printed, ...groupUnits(grouped), unit]);
   }
   if (delta.kind === 'reasoning') {

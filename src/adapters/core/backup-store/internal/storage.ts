@@ -42,9 +42,10 @@ export async function restoreLeftovers(projectRoot: string, approvals: string, k
  * KC-R4 (KC-R4-DESIGN Revision 2, restore matrix): the project an authenticated set may publish and the catalog guard the target keeps. Same-root
  * and confirmed targets are checked too. A set without P recovers data only (null guard); a destination holding another project, a guard for
  * another project or a quarantined (null) guard is never replaced; an archived positive guard without its project is an inconsistent set.
+ * Read-only; it also decides whether a set could be restored here at all (owner 387).
  * Returns the guard to stage into the installation identity resource, or undefined when the archive's own guard travels (or a v3 set has none).
  */
-async function catalogRestorePreflight(state: VerifiedBackup['state'], target: string, layout: ProductLayout): Promise<CatalogProjectGuard | undefined> {
+export async function catalogRestorePreflight(state: VerifiedBackup['state'], target: string, layout: ProductLayout): Promise<CatalogProjectGuard | undefined> {
   const entry = (resource: string, path: string) => state.entries.find(item => item.resource === resource && item.path === path);
   const bytes = (item: { content: string } | undefined) => item && Buffer.from(item.content, 'base64');
   let archived: string | null, pin: CatalogProjectGuard | undefined, flagged: boolean;
@@ -147,7 +148,7 @@ export class FileBackupStorage implements BackupStoragePort {
     await ensurePrivateDirectory(dirname(productResourcePath(layout, 'ledger')));
     const lock = await withExclusiveFileLock(productResourcePath(layout, 'ledger') + '-lock', { waitMs: 0, pollMs: 0 }).catch(() => undefined);
     if (!lock) return refuse(lock === null ? 'BACKUP_SERVICE_RUNNING' : 'BACKUP_CUSTODY_UNAVAILABLE');
-    let published = false, holdCreated = false;
+    let published = false, holdCreated = false, keepConfig = false;
     let restoredConfig: ReturnType<typeof validateConfig>['config'] | undefined, globalPlan: Awaited<ReturnType<typeof planGlobalLayer>> | null = null, globalConfig: BackupResult['globalConfig'] = null;
     const token = randomUUID(), preserved: string[] = [], changed = new Set<string>();
     try {
@@ -193,7 +194,10 @@ export class FileBackupStorage implements BackupStoragePort {
           restoredConfig = effective();
           // Two separate files with the same content make the same set as one shared file, so a file that is there is not replaced: only one that already holds
           // exactly this document passes, the one an interrupted restore of this set published. A hold does not name its set, so it excuses nothing.
-          if (oneConfig && await differs(productResourcePath(layout, 'config'), config, this.limits.maxFileBytes)) return refuse('BACKUP_TARGET_CONFIG_PRESENT', { path: productResourcePath(layout, 'config') });
+          // It is then left alone (never published over), so a change another process makes to it meanwhile stays.
+          const there = oneConfig ? await fileHolds(productResourcePath(layout, 'config'), config, this.limits.maxFileBytes) : null;
+          keepConfig = there === true;
+          if (there === false) return refuse('BACKUP_TARGET_CONFIG_PRESENT', { path: productResourcePath(layout, 'config') });
           changed.add('/backup/schedule'); content = Buffer.from(JSON.stringify(config, null, 2) + '\n');
         }
         await writePrivate(join(productResourcePath(staged, item.resource), ...(item.path ? item.path.split('/') : [])), content);
@@ -223,6 +227,7 @@ export class FileBackupStorage implements BackupStoragePort {
       else if (oneConfig) await this.source.checkGlobal?.();
       // Preserve the whole old directory, including stale files absent from the recovery set. Keep ledger-lock's inode throughout.
       for (const resource of BACKUP_RESOURCES) {
+        if (resource === 'config' && keepConfig) continue;
         const from = productResourcePath(staged, resource);
         if (!await lstat(from).catch(() => null)) {
           // A set taken before the project identity existed carries no record: publish nothing, so the target keeps its own identity or stays
@@ -268,10 +273,10 @@ export class FileBackupStorage implements BackupStoragePort {
   }
 }
 
-/** Whether a file is there that does not hold this JSON document; an unreadable or malformed one does not. */
-async function differs(path: string, document: Record<string, unknown>, maximum: number): Promise<boolean> {
-  try { return !isDeepStrictEqual(JSON.parse((await readPrivate(path, maximum)).toString('utf8')), JSON.parse(JSON.stringify(document))); }
-  catch (error) { return (error as { code?: string }).code !== 'ENOENT'; }
+/** Whether the file holds exactly this JSON document (an unreadable or malformed one does not); null when no file is there. */
+async function fileHolds(path: string, document: Record<string, unknown>, maximum: number): Promise<boolean | null> {
+  try { return isDeepStrictEqual(JSON.parse((await readPrivate(path, maximum)).toString('utf8')), JSON.parse(JSON.stringify(document))); }
+  catch (error) { return (error as { code?: string }).code === 'ENOENT' ? null : false; }
 }
 /** S1 D1: the per-user global config is shared by this user's installations: restore adds only archived sections it lacks, never replaces a present
  * one (`kept`), keeps an unreadable file (ignored by config loading) as `.damaged-<token>` and writes with the config writer (lock, read digest

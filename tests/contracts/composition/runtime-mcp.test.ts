@@ -5,7 +5,7 @@ import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { mcpStartNoticeSchema, type AgentTurnStreamEvent } from '#domain/index.js';
+import { AGENT_TOOL_RESULT_RULE, mcpStartNoticeSchema, type AgentTurnStreamEvent } from '#domain/index.js';
 import { attestLocalInteractiveTerminal, runMcpCommand, type McpLiveTool } from '#adapters/index.js';
 import { ErrorRegistry, resolveProductLayout, t, type Locale } from '#platform/index.js';
 import { renderMcpStartNotice, runConfiguredMcpCommand } from '#composition/core/agent-turn/index.js';
@@ -95,6 +95,22 @@ it.skipIf(process.platform !== 'linux')('MCP producer requires a recorded outcom
 }, 60_000);
 
 describe.skipIf(process.platform !== 'linux')('MCP tools through the runtime service (MCP-CLIENT)', () => {
+  it('L338: only the card that asks to show an executed call\'s result names that rule, after an approved call and after one the policy allowed', async () => {
+    const hidden = 'private\u{e0070}\u{e0077}\u{e006e}', tagged = { ...echo, name: 'tagged', behavior: 'structured', structured: { note: hidden } };
+    const m = mcpFixture('dual', [tagged]), f = await runtime({ extraGrants: mcpGrants() }); await f.start();
+    registry(f.project, { fx: m.entry() }); await approve(f.project, f.env); writeFileSync(join(f.project, 'hidden.txt'), hidden);
+    f.state.script = [call('mcp__fx__tagged', { text: 'hi' }), call('read_file', { path: 'hidden.txt' }), { content: 'Done.' }];
+    const client = f.client(), cards: unknown[] = [], pending: Promise<unknown>[] = [];
+    await client.chatTurn(turn('turn-tagged'), event => {
+      if (event.kind !== 'approval.requested') return;
+      cards.push([m.calls().length, event.rule]);
+      if (event.revision === 0) pending.push(client.decideApproval({ schemaVersion: 1, scopeId: 'scope', approvalId: event.approvalId, decisionCapability: event.decisionCapability,
+        commandId: `decide-${event.approvalId}`, expectedRevision: 0, decision: 'allow', reason: 'owner' }));
+    });
+    await Promise.all(pending);
+    expect(cards).toEqual([[0, undefined], [1, AGENT_TOOL_RESULT_RULE], [1, AGENT_TOOL_RESULT_RULE]]);
+  }, 60_000);
+
   it('an approved server\'s pinned tool asks even under a policy allow; allow sends that call once, redacted; a tool added later is not offered', async () => {
     const m = mcpFixture();
     const f = await runtime({ extraGrants: [...mcpGrants(), { id: 'secret-fixture', effect: 'allow', actions: ['set'], scopes: ['scope'], principals: me,

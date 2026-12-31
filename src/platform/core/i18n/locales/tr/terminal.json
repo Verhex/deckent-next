@@ -241,6 +241,7 @@
   "terminal.session.prompt": "deckent› ",
   "terminal.line.tool": "araç {name} {target}: {status} ({ms} ms)",
   "terminal.line.approvalRefused": "Onay gerekli: {summary}. Satır modunda karar verecek kimse yok; tur iptal edildi ve hiçbir şey çalışmadı.",
+  "terminal.line.resultRefused": "Gizli karakter içeren bir sonucu göstermek için onay gerekli: {summary}. Çağrının kendisi çalıştı. Satır modunda karar verecek kimse yok, bu yüzden tur iptal edildi. Çağrıyı yinelemeden önce hedefini denetleyin.",
   "terminal.session.closed": "Oturum kapandı.",
   "terminal.value.yes": "evet",
   "terminal.value.no": "hayır",

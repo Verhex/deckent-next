@@ -356,6 +356,7 @@
   "terminal.approval.window.rule.mcp-call": "MCP tool calls ask for approval",
   "terminal.approval.window.rule.mcp-floor": "this MCP tool is marked \"always ask\"",
   "terminal.approval.window.rule.effect-operation": "the operation's catalog entry or your policy asks before it runs",
+  "terminal.approval.window.rule.model-ingress-result": "the call already ran; its result has hidden characters, and showing it asks",
   "terminal.approval.window.rule.unknown": "the tool did not name its rule",
   "terminal.approval.window.mode.standart": "standard",
   "terminal.approval.window.mode.ask-edits": "careful (edits ask too)",

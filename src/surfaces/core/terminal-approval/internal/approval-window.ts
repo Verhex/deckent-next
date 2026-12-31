@@ -1,6 +1,6 @@
 import { approvalTemplateLine, projectApprovalDecisionText, type ApprovalDecisionLine, type ApprovalDecisionProjection } from '#surfaces/core/approval-presentation/index.js';
 import { LOCALES, t, shortId, type KnownSecretSnapshot } from '#platform/index.js';
-import { AGENT_TOOL_UNDO, type AgentShellPosture, type AgentToolCardCall, type AgentToolUndo, type ApprovalPreviewCutFacts } from '#domain/index.js';
+import { AGENT_TOOL_RESULT_RULE, AGENT_TOOL_UNDO, type AgentShellPosture, type AgentToolCardCall, type AgentToolUndo, type ApprovalPreviewCutFacts } from '#domain/index.js';
 import { agentToolUndo } from '#engine/index.js';
 import type { StandingScope } from '#surfaces/core/terminal-kit/index.js';
 import { fillTemplate, span, sliceSpans, plainText, shortenHomePath, type Span, type SpanRole } from '#surfaces/core/terminal-render/index.js';
@@ -272,7 +272,7 @@ export function approvalWindowLines(input: ApprovalWindowInput, labels: Approval
     rows.push(lineOf(approvalTemplateLine(labels.scope, { project: p(input.project ?? '') }).spans, [], f.scope));
     // BeUser D-10: a catalog operation (no tool call, an effect-class risk) asks because of its catalog entry or the policy, not a tool rule.
     // The producer's deciding rule (a proposal's decision record) is named as it is; otherwise the tool rule in words, or "not named".
-    const rule = input.rule ? p(input.rule) : (!call && cell && labels.risk[`effect-${cell.split(' · ')[0]}`] !== undefined && labels.rule['effect-operation']) || (cell && labels.rule[cell]) || labels.rule['unknown']!,
+    const rule = input.rule ? (input.rule === AGENT_TOOL_RESULT_RULE && labels.rule[input.rule]) || p(input.rule) : (!call && cell && labels.risk[`effect-${cell.split(' · ')[0]}`] !== undefined && labels.rule['effect-operation']) || (cell && labels.rule[cell]) || labels.rule['unknown']!,
       mode = (input.mode && labels.mode[input.mode]) || labels.mode['unknown']!;
     if (call || cell) { const why = approvalTemplateLine(labels.why, { rule, mode }); rows.push(lineOf(why.spans, why.fields, f.why)); }
   }

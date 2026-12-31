@@ -241,6 +241,7 @@
   "terminal.session.prompt": "deckent> ",
   "terminal.line.tool": "tool {name} {target}: {status} ({ms} ms)",
   "terminal.line.approvalRefused": "Approval required: {summary}. Line mode has nobody to decide it; the turn is cancelled and nothing ran.",
+  "terminal.line.resultRefused": "Approval required to show a result that has hidden characters: {summary}. The call itself already ran. Line mode has nobody to decide it, so the turn is cancelled. Check the call's target before running it again.",
   "terminal.session.closed": "Session closed.",
   "terminal.value.yes": "yes",
   "terminal.value.no": "no",

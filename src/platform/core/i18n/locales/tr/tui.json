@@ -356,6 +356,7 @@
   "terminal.approval.window.rule.mcp-call": "MCP araç çağrıları onay ister",
   "terminal.approval.window.rule.mcp-floor": "bu MCP aracı \"her zaman sor\" olarak işaretli",
   "terminal.approval.window.rule.effect-operation": "işlemin katalog kaydı ya da politikanız çalışmadan önce sorar",
+  "terminal.approval.window.rule.model-ingress-result": "çağrı çalıştı; sonucunda gizli karakterler var ve göstermek onay ister",
   "terminal.approval.window.rule.unknown": "araç kuralını bildirmedi",
   "terminal.approval.window.mode.standart": "standart",
   "terminal.approval.window.mode.ask-edits": "dikkatli (düzenlemeler de sorulur)",

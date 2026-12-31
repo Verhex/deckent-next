@@ -1,4 +1,4 @@
-import { ACTIVE_WORK_NOTE_MARK as SESSION_NOTE_MARK, CHAT_STOP_NOTE } from '#domain/index.js';
+import { ACTIVE_WORK_NOTE_MARK as SESSION_NOTE_MARK, AGENT_TOOL_RESULT_RULE, CHAT_STOP_NOTE } from '#domain/index.js';
 import { agentToolResult, agentToolArgumentsDigest, uncertainToolRepeat } from '#engine/index.js';
 import { aiProposalRequester, textOnlyModelInvocationRequest, canonicalTurnRequest as canonical, classifyProviderRejection, chatTurnRoundFailureState, fitChatTurnResult, freshModelInvocationCancelled, freshModelInvocationDiagnostic, modelInvocationProfileDigest, isolatesAsSubscription } from '#engine/index.js';
 export { chatTurnRoundFailureState } from '#engine/index.js';
@@ -379,11 +379,11 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
         await authorization.authorize('inspect-content', target, reader.principal);
         return true;
       }, localPrincipalPeer()).catch(() => false);
-    let toolRan = false, acted = false; // acted: a direct tool of this turn may have changed something (P2-1)
+    const executed = new Set<string>(); let acted = false; // executed: calls handed to their tool; acted: a direct tool of this turn may have changed something (P2-1)
     const diagnosisText = (failure: DeckentError | string) => {
       if (typeof failure === 'string') return failure;
       const message = failure.localize?.(language).message ?? failure.message;
-      return toolRan && failure.code === 'TERMINAL_CHAT_REJECTED' && failure.params?.['refusal'] === 'quota'
+      return executed.size > 0 && failure.code === 'TERMINAL_CHAT_REJECTED' && failure.params?.['refusal'] === 'quota'
         ? `${t('headless.chat.quotaAfterTools', {}, language)} ${message}` : message;
     };
     const diagnosticReason = (failure: DeckentError | string | null): ChatTurnResult['reason'] => {
@@ -585,7 +585,7 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
           emitApproval({ kind: 'approval.requested', callId: call.id, approvalId: record.request.approvalId, revision: record.revision, risk: facts.risk?.source === 'cell' ? facts.risk.cell : null,
             requiredAssurance: facts.requiredAssurance, summary: record.request.summary, preview: projectModelIngressField(bounded.text).modelText,
             expiresAt: record.request.expiresAt, ...(answer && offer ? { standing: { scopes: ['session'] as const, pattern: offer.pattern } } : {}), ...cardFacts(tool, args, facts),
-            ...cardCall(tool, args), ...(bounded.cut ? { previewCut: bounded.cut } : {}) });
+            ...cardCall(tool, args), ...(executed.has(`${round}/${index}`) ? { rule: AGENT_TOOL_RESULT_RULE } : {}), ...(bounded.cut ? { previewCut: bounded.cut } : {}) });
           requested = { approvalId: record.request.approvalId };
           // DENY-WORDING (lead 2026-10-07): policy may refuse an allow; the owner's settlement stays allow.
           // APPROVER-NOTE: the helper carries the owner's note only while that decision still holds.
@@ -641,7 +641,7 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
       },
       describe,
       async execute(tool, args, toolSignal, callId, execution) {
-        toolRan = true;
+        executed.add(`${execution.round}/${execution.index}`);
         await channel.drained();
         await recheckNative();
         if (!workspace) return agentToolResult({ status: 'error' as const, text: `[deckent] ${tool.name}: error=unknown-tool` }, 'session');

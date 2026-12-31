@@ -196,6 +196,7 @@ function approvalWindowLabels(locale: Locale): WorkSurfaceLabels['approvalWindow
       'fetch-unlisted': t('terminal.approval.window.rule.fetch-unlisted', {}, locale),
       'mcp-call': t('terminal.approval.window.rule.mcp-call', {}, locale),
       'mcp-floor': t('terminal.approval.window.rule.mcp-floor', {}, locale), 'effect-operation': t('terminal.approval.window.rule.effect-operation', {}, locale),
+      'model-ingress-result': t('terminal.approval.window.rule.model-ingress-result', {}, locale),
       unknown: t('terminal.approval.window.rule.unknown', {}, locale) },
     mode: {
       standart: t('terminal.approval.window.mode.standart', {}, locale),

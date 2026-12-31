@@ -9,6 +9,9 @@ import { agentShellPostureSchema, agentToolCardCallSchema, agentToolUndoSchema, 
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). v30 steer line id: identifier-shaped and short (a UUID fits), so every accepted id fits the turn's bounded result whole (Astra 2882). */
 export const chatTurnSteerIdSchema = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
 
+/** The `rule` of an approval card that asks to show an executed call's result (its hidden characters): the call itself already ran. */
+export const AGENT_TOOL_RESULT_RULE = 'model-ingress-result';
+
 export const AGENT_CONTEXT_HEADERS = Object.freeze({
   render: '[Deckent context render v', summary: '[Deckent context summary:', excerpt: '[Deckent context excerpt:',
 });

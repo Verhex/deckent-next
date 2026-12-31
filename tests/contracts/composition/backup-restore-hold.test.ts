@@ -18,12 +18,13 @@ import { inspectConfiguredRecoveryFiles } from '#composition/core/backup/index.j
 import { runKernelCommand } from '#surfaces/core/cli/index.js';
 
 /** Astra 2471 R1: every publication rename of a restore can fail (or the process can die); the installation then stays held. */
-const gate = vi.hoisted(() => ({ failAt: 0, seen: 0, failOn: '', under: [] as string[], mkdirs: [] as string[] }));
+const gate = vi.hoisted(() => ({ failAt: 0, seen: 0, failOn: '', under: [] as string[], mkdirs: [] as string[], onHold: null as (() => Promise<void>) | null }));
 vi.mock('node:fs/promises', async importOriginal => {
   const real = await importOriginal<typeof import('node:fs/promises')>();
   return { ...real, mkdir: (async (path: Parameters<typeof real.mkdir>[0], options?: Parameters<typeof real.mkdir>[1]) => { gate.mkdirs.push(String(path)); return real.mkdir(path, options); }) as typeof real.mkdir,
     rename: async (from: Parameters<typeof real.rename>[0], to: Parameters<typeof real.rename>[1]) => {
     const path = String(to);
+    if (path.endsWith('restore-hold.json')) await gate.onHold?.();
     if (gate.failOn && path.endsWith(gate.failOn)) throw Object.assign(new Error('injected epoch failure'), { code: 'EIO' });
     if (gate.failAt && gate.under.some(root => path.startsWith(root + '/')) && !path.endsWith('restore-hold.json') && ++gate.seen === gate.failAt)
       throw Object.assign(new Error('injected publication failure'), { code: 'EIO' });
@@ -31,7 +32,7 @@ vi.mock('node:fs/promises', async importOriginal => {
   } };
 });
 const roots: string[] = [], phrase = 'CANARY-restore-hold-passphrase';
-afterEach(async () => { gate.failAt = 0; gate.failOn = ''; clearConfigCache(); for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true }); });
+afterEach(async () => { gate.failAt = 0; gate.failOn = ''; gate.onHold = null; clearConfigCache(); for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true }); });
 async function fixture(keyFile = 'authority.key') {
   const base = await mkdtemp(join(tmpdir(), 'deckent-restore-hold-')); roots.push(base);
   const root = join(base, 'project'), data = join(base, 'data'), env = { HOME: join(base, 'home'), DECKENT_GLOBAL_HOME: join(base, 'global'), NO_COLOR: '1' };
@@ -220,4 +221,8 @@ it.skipIf(process.platform !== 'linux')('one config file for both layers: after 
   await expect(restore({ ...f, set: other })).rejects.toMatchObject({ code: 'BACKUP_TARGET_CONFIG_PRESENT' });
   expect(await readFile(path, 'utf8')).toBe(published); clearConfigCache();
   await restore(one); expect(await present(f.hold)).toBe(false); expect(JSON.parse(await readFile(path, 'utf8'))).toMatchObject({ language: 'tr' });
+  // The file that already holds the set's document is left alone, so a change made to it meanwhile stays.
+  const changed = JSON.stringify({ ...JSON.parse(await readFile(path, 'utf8')), language: 'en' }); clearConfigCache();
+  gate.onHold = () => writeFile(path, changed); const { preserved } = await restore(one); gate.onHold = null;
+  expect(await readFile(path, 'utf8')).toBe(changed); expect(preserved.filter(item => item.includes('config.json'))).toEqual([]);
 });
