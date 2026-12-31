@@ -317,7 +317,7 @@ export function WorklineApp(props: WorklineProps) {
   // A permitted part can be ready before its Run ends. On reopen it belongs in the count, without a new offer or preview.
   const deliveryRuns = useMemo(() => completion.tracked.filter(item => !item.restored || item.run.state.kind === 'terminal').map(item => item.run), [completion.tracked]);
   const drafting = useRef(Boolean(props.initialDraft?.text)), freeForCard = useRef<OrderCardReady>(() => false);
-  const deliveries = useDeliveryWindows({ port: props.delivery?.port, labels: labels.delivery, runs: deliveryRuns, ledger, freeForCard: () => freeForCard.current(), summary: (text, level) => push([systemSummaryEntry(text, level)]),
+  const deliveries = useDeliveryWindows({ port: props.delivery?.port, labels: labels.delivery, runs: deliveryRuns, ledger, freeForCard: () => freeForCard.current(), subscribe: props.permitDelivered, notice: text => push([notice('info', text)]), summary: (text, level) => push([systemSummaryEntry(text, level)]),
     errorText, position: labels.work?.window.position ?? '{from}-{to}/{total}', known: props.knownSecrets, confirmTimeoutMs: props.delivery?.confirmTimeoutMs ?? 0, followMs: ledger?.workerHeartbeatMs ?? pollMs, redo: text => setDraft(last => ({ seq: (last?.seq ?? 0) + 1, entry: { text, pastes: [] } })) });
   // Restoring the strip does not add another session's work to a model prompt.
   const localRuns = useMemo(() => completion.tracked.filter(item => !item.restored), [completion.tracked]);
@@ -462,8 +462,7 @@ export function WorklineApp(props: WorklineProps) {
     if (tools.current === 'none' && labels.toolsNone) push([systemSummaryEntry(labels.toolsNone, 'warning')]);
     else if (tools.current === 'unverified' && labels.toolsUnverified) push([systemSummaryEntry(labels.toolsUnverified)]);
     return showNewer(opened, props.panels?.ports.model, said);
-  }, [push]); useEffect(() => props.serviceLost?.(text => push([notice('error', text)])), [props.serviceLost, push]); const { permitBeat, permitDelivered, permitWaits } = deliveries;
-  useEffect(() => props.permitDelivered?.((text, part, waits) => { if (text === null) permitBeat(); else if (!part || (waits !== undefined ? permitWaits(part, waits, text) : permitDelivered(part, text))) push([notice('info', text)]); }), [props.permitDelivered, push, permitBeat, permitDelivered, permitWaits]);
+  }, [push]); useEffect(() => props.serviceLost?.(text => push([notice('error', text)])), [props.serviceLost, push]);
   useWorklineWatch(watch.workers && Boolean(ledger) && !pushLive && !ledger?.readSurfaceSnapshot, followWorkers, pollMs, () => ledgerEntriesForWorkers(ledger!, 'watch'), batch => {
     const workers = batch.filter(entry => entry.kind === 'worker').map(entry => ({ ...entry, observedAtMs: Date.now() }));
     work.observeWorkers(workers);
@@ -496,7 +495,8 @@ export function WorklineApp(props: WorklineProps) {
     ...(labels.work && ledger.listApprovalPage && ledger.decideApproval ? { approvals: true as const } : {}),
     ...(deliveries.available && ledger.listRunIds ? { deliveries: true as const } : {}) } : undefined;
   const orderCard = useOrderCard({ read: props.delivery?.port.sensitiveDelivery, scopeId: ledger?.scopeId, locale: labels.delivery?.locale, slot,
-    session: sessionId, ready: view => freeForCard.current(view), say: text => push([systemSummaryEntry(text)]), known: props.knownSecrets,
+    resume: () => { const now = panel.controller.snapshot(); if (!now.active) panel.controller.send({ kind: 'submit', context: now.context, inputId: `resume-delivery-${++inputSequence.current}`, text: '/deliver', mentions: [] }); },
+    session: sessionId, ready: () => freeForCard.current(true), drafting: () => drafting.current, delivered: deliveries.orderDelivered, say: text => push([systemSummaryEntry(text)]), known: props.knownSecrets,
     timeoutMs: props.delivery?.confirmTimeoutMs ?? 0, position: labels.work?.window.position ?? '{from}-{to}/{total}' });
   const pickDelivery = async (execution: LocalExecution, shown: readonly DeliveryTarget[], older: readonly DeliveryTarget[]) => {
     const words = labels.delivery!;
@@ -760,6 +760,7 @@ export function WorklineApp(props: WorklineProps) {
       push([systemSummaryEntry(line)]); await runTurn('', [], execution, { follow: { ...next, facts: [...next.facts, ...(running ? [running] : [])] } }); return true; }
     const chatIntent = onboarding.intent(execution.input.inputId)?.destination === 'chat', slash = chatIntent ? null : parseSlashLine(line);
     if (chatIntent) onboarding.settled(execution.input.inputId);
+    if (execution.input.inputId.startsWith('resume-delivery-')) { await orderCard.open(execution.signal, false, true); return true; }
     if (!slash && orderCard.details(line)) { push([chat('user', line)]); await orderCard.open(execution.signal, true); return true; }
     if (!slash) { await runTurn(line, mentioned, execution); return true; }
     deliveries.closeResult(); // F-W4: a typed slash command is never hidden behind a delivery's read-only result pane
@@ -1127,9 +1128,9 @@ export function WorklineApp(props: WorklineProps) {
   freeForCard.current = order => {
     const now = panel.controller.snapshot();
     return !drafting.current && !stripFocus.current && !searchFocus.current && !now.approval && !now.picker && !now.queued.length
-      && !planning && !resumePicker && !settings.openKind && !slot.open && !instructions.open && !liveWin.isOpen() && (order ? deliveries.orderReady(order) : !deliveries.visible);
+      && !planning && !resumePicker && !settings.openKind && !slot.open && !instructions.open && (order ? !liveWin.personOpened() && deliveries.orderReady() : !liveWin.isOpen() && !deliveries.visible);
   };
-  const deliveryShown = !othersOpen && deliveries.visible && !(deliveries.deferred && liveWin.isOpen());
+  const deliveryShown = !othersOpen && deliveries.visible && !(deliveries.deferred && liveWin.isOpen() || liveWin.personOpened() && deliveries.passive);
   // TERMINAL-SABIT slice 2: the strip is a view over this session's /do and completion records; its clock ticks at the inspection cadence.
   const activeLabels = labels.work?.activeWork, jobLabels = labels.work?.jobs;
   const stripTicking = activeDo !== null || deliveries.pending.length > 0 || completion.tracked.some(item => item.run.state.kind !== 'terminal');

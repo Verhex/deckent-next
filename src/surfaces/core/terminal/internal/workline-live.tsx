@@ -18,33 +18,31 @@ export function useLiveWindows({ work, workers, watch, watchRef, setWatch, push,
   readonly monitorWindow?: MonitorWindowLoader | undefined; readonly positionLabel: string;
   readonly onTaskAction?: (action: TaskWindowAction) => void;
 }) {
-  const [kind, setKind] = useState<LiveWindowKind | null>(null);
-  const [opening, setOpening] = useState<'foreground' | 'background'>('foreground');
+  const [{ kind, opening }, setWindow] = useState<{ kind: LiveWindowKind | null; opening: 'foreground' | 'background' }>({ kind: null, opening: 'foreground' });
   const [runs, setRuns] = useState<readonly WorkLedgerRunEntry[]>([]);
   const [monitor, setMonitor] = useState<MonitorWindowRender | null>(null);
   const [monitorRevision, setMonitorRevision] = useState(0);
   const [failure, setFailure] = useState<string | null>(null);
-  const latest = useRef({ kind, workers, runs, work });
-  latest.current = { kind, workers, runs, work };
+  const latest = useRef(kind); latest.current = kind;
   // The observed runs live only while the run watch does.
   useEffect(() => { if (!watch.runs) setRuns([]); }, [watch.runs]);
   const openMonitor = useCallback(async () => {
-    setOpening('foreground');
-    try { const render = await monitorWindow!(); setFailure(null); setMonitor(() => render); setKind('monitor'); }
-    catch (error) { setFailure(errorText(error)); setKind('monitor'); }
+    try { const render = await monitorWindow!(); setFailure(null); setMonitor(() => render); setWindow({ kind: 'monitor', opening: 'foreground' }); }
+    catch (error) { setFailure(errorText(error)); setWindow({ kind: 'monitor', opening: 'foreground' }); }
   }, [errorText, monitorWindow]);
   const close = useCallback((reason?: string) => {
     const current = latest.current;
-    if (!current.kind) return;
-    latest.current = { ...current, kind: null }; setKind(null);
-    if (current.kind === 'monitor') return;
+    if (!current) return;
+    latest.current = null; setWindow({ kind: null, opening: 'foreground' });
+    if (current === 'monitor') return;
     const off: WatchState = { workers: false, runs: false };
     watchRef.current = off; setWatch(off);
     if (reason) push([systemSummaryEntry(reason)]); // closing a window says nothing; a reason the feed gave does
   }, [push, setWatch, watchRef]);
   /** Opens the `/tasks` window; the watch flags are the caller's (`immediateSlashAction`). */
   const show = useCallback((next: Exclude<LiveWindowKind, 'monitor'>, cause: 'foreground' | 'background' = 'foreground') => {
-    setOpening(cause); setFailure(null); latest.current = { ...latest.current, kind: next }; setKind(next);
+    if (cause === 'background' && latest.current) return;
+    setFailure(null); latest.current = next; setWindow({ kind: next, opening: cause });
   }, []);
   const live = work?.live;
   const renderWindow = (covered: boolean) => {
@@ -55,7 +53,7 @@ export function useLiveWindows({ work, workers, watch, watchRef, setWatch, push,
         : monitor ? <MonitorWindow render={view => monitor({ ...view, revision: monitorRevision })} labels={live} onClose={close} covered={covered} /> : null;
     return <WindowOpeningContext.Provider value={opening}>{element}</WindowOpeningContext.Provider>;
   };
-  const isOpen = useCallback(() => latest.current.kind !== null, []);
-  const refreshMonitor = () => { if (latest.current.kind === 'monitor') setMonitorRevision(value => value + 1); };
-  return { show, openMonitor, close, isOpen, setRuns, refreshMonitor, renderWindow, canOpenMonitor: Boolean(monitorWindow && live) };
+  const isOpen = useCallback(() => latest.current !== null, []);
+  const refreshMonitor = () => { if (latest.current === 'monitor') setMonitorRevision(value => value + 1); };
+  return { show, openMonitor, close, isOpen, personOpened: () => isOpen() && opening === 'foreground', setRuns, refreshMonitor, renderWindow, canOpenMonitor: Boolean(monitorWindow && live) };
 }
