@@ -35,6 +35,7 @@
   "desktop.chat.title": "This chat",
   "desktop.chat.tool": "Tool call",
   "desktop.chat.unavailable": "The project scope could not be read. Retry the service check.",
+  "desktop.chat.resultKept": "{tool} ran, but its result has hidden characters. This window cannot take the approval for it, so the result was not shown to the model. What the tool did was not undone. If the model should see it, send the request again in this project’s deckent terminal. The tool runs again there, and you are asked before the result is shown.",
   "desktop.chat.unknown": "Turn outcome unknown. Check the recorded work and its effects in the terminal.",
   "desktop.chat.unsettled": "Decision unknown",
   "desktop.chat.usage": "Usage",

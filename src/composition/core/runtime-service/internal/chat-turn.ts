@@ -27,7 +27,7 @@ export function executeConfiguredRuntimeChatTurnOperation(projectRoot: string, r
   if (request.operation === 'chatTurn' && turn) {
     const { scopeId, language } = request.input as import('#domain/index.js').ChatTurnCommand;
     const cards = new Set<string>();
-    const running = runPeerConfiguredChatTurn(projectRoot, request.input, peer, options, delivery, host, { ...turn, emit(event) {
+    const running = runPeerConfiguredChatTurn(projectRoot, request.input, peer, options, delivery, host, { ...turn, answersNoCard: request.channel === 'desktop', emit(event) {
       if (event.kind === 'approval.requested') cards.add(event.approvalId);
       if (event.kind === 'approval.settled') cards.delete(event.approvalId);
       turn.emit(event);

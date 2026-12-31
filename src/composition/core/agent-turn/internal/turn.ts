@@ -114,7 +114,7 @@ type ChatTurnStart = { readonly deliver?: import('#engine/index.js').DeliverySen
 /** One governed terminal turn: authenticated peer, fresh policy and tools; the engine owns execution.
  * Required events drain before further work; disconnect, own-principal cancellation and stop abort the turn. */
 export async function runPeerConfiguredChatTurn(projectRoot: string, input: unknown, peer: LocalPeerIdentity, options: ConfigLoadOptions,
-  delivery: ModelInvocationDelivery, host: RuntimeChatTurnHost, channel: RuntimeServiceTurnChannel): Promise<ChatTurnResult> {
+  delivery: ModelInvocationDelivery, host: RuntimeChatTurnHost, channel: RuntimeServiceTurnChannel & { readonly answersNoCard?: boolean }): Promise<ChatTurnResult> {
   const parsed = chatTurnCommandSchema.safeParse(input);
   // v32: the session language is honoured only as a supported locale of the catalog (the contract checks its shape).
   if (!parsed.success || parsed.data.language !== undefined && !(LOCALES as readonly string[]).includes(parsed.data.language)) throw new AgentTurnStoreError('AGENT_TURN_INVALID');
@@ -176,7 +176,7 @@ export async function runPeerConfiguredChatTurn(projectRoot: string, input: unkn
 }
 
 async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: LocalPeerIdentity, options: ConfigLoadOptions,
-  delivery: ModelInvocationDelivery, host: RuntimeChatTurnHost, channel: RuntimeServiceTurnChannel,
+  delivery: ModelInvocationDelivery, host: RuntimeChatTurnHost, channel: RuntimeServiceTurnChannel & { readonly answersNoCard?: boolean },
   native?: { readonly profile: import('#domain/index.js').ModelInvocationProfile; readonly execution: NativeAgentExecution; readonly witness: Awaited<ReturnType<typeof loadPeerInvocationContext>>['principal'] }, controller?: AbortController,
   preflightNotice?: string): Promise<ChatTurnResult> {
   const { command, config, reference, profile, capacity } = loaded;
@@ -366,7 +366,7 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
       signal.throwIfAborted(); lineSignal?.throwIfAborted();
       deliveredPaidNotices.add(text);
     }, AbortSignal.any([signal, ...(lineSignal ? [lineSignal] : [])]));
-    const pluginNotices = new Set<string>(), cliNotices = new Set<string>(), steer: TurnSteer = { pending: [], joined: [], seen: new Set(), closed: false, room: delivery.maxResultBytes - floor + steerBytes([]) };
+    const pluginNotices = new Set<string>(), cliNotices = new Set<string>(), keptBack = new Set<string>(), steer: TurnSteer = { pending: [], joined: [], seen: new Set(), closed: false, room: delivery.maxResultBytes - floor + steerBytes([]) };
     if (registered) host.running.set(key, { principalKey: principalKeyOf(native?.witness ?? context.principal), controller: cancel, steer });
     const invocationContent = async (result: Awaited<ReturnType<typeof invokePeerConfiguredFeatureModel>>) =>
       (await withLocalPrincipalChannel(undefined, () => inspectPeerConfiguredModelInvocation(projectRoot, { schemaVersion: 2, scopeId: command.scopeId,
@@ -541,7 +541,7 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
       contextFailure: () => channel.signal.reason instanceof ServiceFrameError && channel.signal.reason.code === 'SERVICE_FRAME_LIMIT'
         ? 'RUNTIME_CHAT_EVENT_TOO_LARGE' : null, serviceStopping: () => host.signal.aborted && !cancel.signal.aborted, // BeUser M-10
       ...(agentProposals && { workCommand: agentProposals.workCommand }),
-      hostNote: () => [preflightNotice, ...pluginNotices, ...(cliNotices.size ? [t('headless.agent.cliNotices', { events: [...cliNotices].join(', ') }, language)] : [])].filter(Boolean).join(' ') || null,
+      hostNote: () => [preflightNotice, keptBack.size ? t('desktop.chat.resultKept', { tool: [...keptBack].join(', ') }, language) : null, ...pluginNotices, ...(cliNotices.size ? [t('headless.agent.cliNotices', { events: [...cliNotices].join(', ') }, language)] : [])].filter(Boolean).join(' ') || null,
       // An edit is also the `workspace.file.write` operation, a shell command `host.shell.run`: the stricter of both decisions holds;
       // the write floor and the shell tiers raise allow in every mode; a permission mode lowers only a company-eligible cell (slice 4a).
       // alpha.64: the proposal tools are decided by the AI actor's v20 rules; the turn's `policy-turn` record names them like every other call.
@@ -560,6 +560,7 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
         return { ok: true };
       },
       async requestApproval({ round, index, call, tool, args, argsDigest, target, personDenied, purpose }, approvalSignal) {
+        if (channel.answersNoCard && purpose.kind === 'show-result') { keptBack.add(tool.name); return 'policy-deny'; } // Desktop cannot answer a result card: never wait for it
         // A result card answers for its result alone: no session offer, no call facts, and its allow never reaches the effect gate.
         const result = purpose.kind === 'show-result' ? purpose : null, journal = openSqliteApprovalStore(await context.path(), context.config.storage.sqlite);
         // Once a card was requested it is always settled: `unsettled` when the wait failed (the request may stay pending, it permits nothing).

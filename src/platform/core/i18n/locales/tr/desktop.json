@@ -35,6 +35,7 @@
   "desktop.chat.title": "Bu sohbet",
   "desktop.chat.tool": "Araç çağrısı",
   "desktop.chat.unavailable": "Proje kapsamı okunamadı. Servis denetimini tekrarlayın.",
+  "desktop.chat.resultKept": "{tool} çalıştı, ancak sonucunda gizli karakterler var. Bu pencere bunun onayını alamadığı için sonuç modele gösterilmedi. Aracın yaptığı iş geri alınmadı. Modelin görmesini istiyorsanız isteği bu projenin deckent terminalinde yeniden gönderin. Araç orada yeniden çalışır ve sonuç gösterilmeden önce size sorulur.",
   "desktop.chat.unknown": "Tur sonucu bilinmiyor. Kayıtlı işi ve sonuçlarını terminalde kontrol edin.",
   "desktop.chat.unsettled": "Karar bilinmiyor",
   "desktop.chat.usage": "Kullanım",

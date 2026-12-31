@@ -6,8 +6,8 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { mcpStartNoticeSchema, type AgentTurnStreamEvent } from '#domain/index.js';
-import { attestLocalInteractiveTerminal, runMcpCommand, type McpLiveTool } from '#adapters/index.js';
-import { ErrorRegistry, resolveProductLayout, t, type Locale } from '#platform/index.js';
+import { attestLocalInteractiveTerminal, runMcpCommand, turnLocalRuntime, type McpLiveTool } from '#adapters/index.js';
+import { ErrorRegistry, readGlobalFolder, resolveProductLayout, t, type Locale } from '#platform/index.js';
 import { renderMcpStartNotice, runConfiguredMcpCommand } from '#composition/core/agent-turn/index.js';
 import { changeProjectSecretGrant } from '#composition/core/secrets/index.js';
 import { terminalRuntimePeer } from '../support/terminal-runtime-client.js';
@@ -129,6 +129,19 @@ describe.skipIf(process.platform !== 'linux')('MCP tools through the runtime ser
     const kept = f.rows('SELECT snapshot FROM approvals ORDER BY rowid').map(row => String((row as { snapshot: string }).snapshot));
     expect(kept).toHaveLength(3); expect(kept.join()).not.toContain('private'); expect(kept[1]).toContain('"onExpiry":"result-not-shown"');
   }, 60_000);
+
+  it('a Desktop turn, whose window can answer no card, keeps a hidden result back at once, goes on and says why', async () => {
+    const f = await runtime({ approvalTtlMs: 1500 }), { endpoint } = await f.start(), globalFolder = await readGlobalFolder(f.env); writeFileSync(join(f.project, 'hidden.txt'), HIDDEN);
+    for (const [language, words] of [['en', /^read_file ran, .*hidden characters.*was not shown to the model.*deckent terminal/u], ['tr', /^read_file çalıştı, .*gizli karakterler.*modele gösterilmedi.*deckent terminalinde/u]] as const) {
+      f.state.script = [...Array<object>(f.state.requests.length).fill({}), call('read_file', { path: 'hidden.txt' }), { content: 'Done.' }];
+      const events: AgentTurnStreamEvent[] = [];
+      expect(await turnLocalRuntime({ endpoint, inputMaxBytes: 65_536, responseMaxBytes: 65_536, headerTimeoutMs: 1000, responseTimeoutMs: 10_000, maxConnections: 4, acceptRetryDelayMs: 25, acceptRetryLimit: 3 },
+        { schemaVersion: 37, requestId: `desktop-${language}`, channel: 'desktop', operation: 'chatTurn', input: { ...turn(`desktop-${language}`, `desktop-${language}`), language, globalFolder }, delivery: { maxResultBytes: 32_768 } }, batch => { events.push(...batch); }).then(reply => reply.ok ? reply : Promise.reject(new Error(JSON.stringify(reply.error)))))
+        .toMatchObject({ ok: true, result: { finish: 'stop', toolCalls: 1, answer: 'Done.', note: expect.stringMatching(words) } });
+      expect(requested(events)).toEqual([]); expect(finished(events)).toEqual([['read_file', 'error']]); expect(toolTexts(events)[0]).toContain('result withheld'); expect(f.state.raw.join()).not.toContain('private');
+    }
+    expect(f.rows('SELECT snapshot FROM approvals')).toEqual([]);
+  }, 30_000);
 
   it('a refused, stopped or unanswered result card keeps the result back, sends the call once and leaves its effect recorded', async () => {
     const m = mcpFixture('dual', [tagged]), f = await runtime({ extraGrants: mcpGrants(), approvalTtlMs: 4000 }); await f.start();
