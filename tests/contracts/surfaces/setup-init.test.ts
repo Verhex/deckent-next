@@ -650,7 +650,7 @@ it('walk16: every yes/no stage of the guided window shows and takes (y)/(n), "No
     try {
       expect(view.text()).toContain('1. Yes (y)'); expect(view.text()).toContain('2. No (n)');
       expect(view.text()).toContain('3. Not now'); expect(view.text()).not.toContain('Not now (');
-      await view.press(typed); expect(view.sent).toEqual([answer]);
+      await view.press(typed); await view.wait(() => view.sent.length === 1); expect(view.sent).toEqual([answer]);
     } finally { await view.close(); }
   }
   // The one Apply card that follows (owner 250) asks yes or not now: Apply takes y, "Not now" (its only no) takes n.
@@ -658,7 +658,7 @@ it('walk16: every yes/no stage of the guided window shows and takes (y)/(n), "No
   const view = await setupWindowAt(apply);
   try {
     expect(view.text()).toContain('1. Apply these choices (y)'); expect(view.text()).toContain('2. Not now (n)');
-    await view.press('n'); expect(view.sent).toEqual(['later']);
+    await view.press('n'); await view.wait(() => view.sent.length === 1); expect(view.sent).toEqual(['later']);
   } finally { await view.close(); }
 });
 
@@ -670,7 +670,7 @@ it('holding Enter on the setup profile leaves the permission choice unanswered',
     await view.press('\r'); await view.armed(); expect(view.text()).toContain('Permissions · needs your answer');
     for (let i = 0; i < 5; i++) await view.press('\r');
     await new Promise(resolve => setTimeout(resolve, 300)); expect(view.sent).toEqual(['core:solo']);
-    await view.press('y'); expect(view.sent).toEqual(['core:solo', 'yes']);
+    await view.press('y'); await view.wait(() => view.sent.length === 2); expect(view.sent).toEqual(['core:solo', 'yes']);
   } finally { await view.close(); }
 });
 
@@ -695,6 +695,21 @@ it('107: individually typed text, a rejected burst or a paste (armed or early) e
     } finally { await view.close(); }
   }
 }, 30_000);
+
+it('discards whole lines on the guided setup card without taking the highlighted answer', async () => {
+  const controller = createSetupController({ context: harness().context, root: '/x', locale: 'en', observed: { observation: base, registry }, flags: { json: false, yes: false } });
+  await controller.step('en');
+  const model = controller.model(), view = await setupWindowAt(model);
+  try {
+    for (const line of ['yarın', 'banan', 'bay', 'nasıl', 'nope wait']) {
+      for (const ch of line) await view.press(ch);
+      expect(view.text()).toContain(model.decisionArm.typedText);
+      await view.press('\r'); expect(view.sent).toEqual([]);
+    }
+    await view.press('y'); expect(view.sent).toEqual([]);
+    await view.press('\r'); expect(view.sent).toEqual(['yes']);
+  } finally { await view.close(); }
+});
 
 it('108 probe 1: /task typed in separate reads then Enter never answers the highlighted setup row', async () => {
   const controller = createSetupController({ context: harness().context, root: '/x', locale: 'en', observed: { observation: base, registry }, flags: { json: false, yes: false } });
@@ -722,7 +737,7 @@ it('109: slow-apply text follows the next setup question; a lone early y repeats
   let release!: () => void;
   const view = await setupWindowAt(model, { step: async id => id === 'close' ? null : new Promise(resolve => { release = () => resolve({ ...model, title: 'Next setup card' }); }) });
   try {
-    await view.press('y'); expect(view.sent).toEqual(['yes']);
+    await view.press('y'); await view.wait(() => view.sent.length === 1); expect(view.sent).toEqual(['yes']);
     await view.press('e'); await view.press('s');
     expect(view.text()).toContain(model.decisionArm.typedText);
     release(); await view.wait(() => view.text().includes('Next setup card')); await view.armed();
@@ -736,7 +751,7 @@ it('109: slow-apply text follows the next setup question; a lone early y repeats
     await early.press('y'); await early.wait(() => early.sent.length === 1); expect(early.sent).toEqual(['yes']);
     await early.wait(() => early.text().includes('Second question') && early.text().includes(model.hints));
     expect(early.text()).not.toContain(model.decisionArm.ignored);
-    await early.press('n'); expect(early.sent).toEqual(['yes', 'later']);
+    await early.press('n'); await early.wait(() => early.sent.length === 2); expect(early.sent).toEqual(['yes', 'later']);
   } finally { await early.close(); }
 });
 
@@ -755,7 +770,7 @@ it('108/111: only arrows clear typed text; first-key y, n and digits and early E
   }
   for (const [key, answer] of [['y', 'yes'], ['n', 'later'], ['1', 'yes']] as const) {
     const view = await setupWindowAt(model);
-    try { await view.press(key); expect(view.sent).toEqual([answer]); } finally { await view.close(); }
+    try { await view.press(key); await view.wait(() => view.sent.length === 1); expect(view.sent).toEqual([answer]); } finally { await view.close(); }
   }
   // Owner 111 (2026-11-15): j and k are ordinary letters on a card. As a first key they move nothing and start typed text, so the Enter
   // after them chooses nothing (before, j + Enter answered "Not now" and k + Enter the row above); the next Enter takes the highlighted row.

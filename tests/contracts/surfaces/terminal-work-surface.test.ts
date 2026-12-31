@@ -481,7 +481,7 @@ describe('work surface: approval of a running turn\'s tool call (T-L4)', () => {
           return { approvalId: approval.approvalId, runId: '-', taskId: '-', summary: '', requester: '-', revision: 1, status: 'decided' as const, decision, expiresAt: 0 };
         } };
       // Production arming (slice 2): a new card takes the keyboard by itself but swallows keys until a quiet period has passed.
-      const view = mount({ streamTurn, ledger: ledger as never, decisionArmMs: DECISION_ARM_DEFAULT });
+      const view = mount({ streamTurn, ledger: ledger as never, decisionArmMs: DECISION_ARM_DEFAULT }, 1000);
       await settle(20); await view.type('go\r');
       await view.card('FIRST-CARD', 'first card'); await until(() => view.frame().includes(W.deny), 'first card armed'); await settle(DECISION_REPEAT_MS); await view.type('y');
       await view.card('SECOND-CARD', 'second card'); finishDecision();

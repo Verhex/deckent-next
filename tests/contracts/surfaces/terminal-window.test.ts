@@ -1,12 +1,13 @@
+import { EntryWindow } from '#surfaces/core/terminal-panels/index.js';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { PassThrough, Writable } from 'node:stream';
 import { createElement, Fragment, useState, type ReactElement } from 'react';
-import { Box, render, Text, useInput } from 'ink';
+import { Box, render, Text, useInput, usePaste } from 'ink';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { resolveWorklinePalette, WorklinePaletteProvider } from '#surfaces/core/terminal-kit-ink/index.js';
 import { cells, plainText, resolveRenderGlyphs, span, HumanTextContext, RenderGlyphsContext } from '#surfaces/core/terminal-render-ink/index.js';
-import { CardLetterDelay, createWindowDrawing, DecisionArmContext, WindowDrawingContext, CardCopyContext, DECISION_ARM_DEFAULT, DECISION_CARRIED_MS, DECISION_REPEAT_MS, DecisionArmLabelsContext, QuestionRows, questionGuard, cardCopyText, Window, WindowStackProvider, WINDOW_PRIORITY, layoutWindowLines, scrollBy, topWindowLayer, useFocusOwner, type WindowLine } from '#surfaces/core/terminal-window/index.js';
+import { CardLetterDelay, WindowFocusHint, createWindowDrawing, DecisionArmContext, WindowDrawingContext, CardCopyContext, DECISION_ARM_DEFAULT, DECISION_CARRIED_MS, DECISION_REPEAT_MS, DecisionArmLabelsContext, QuestionRows, questionGuard, cardCopyText, Window, WindowStackProvider, WINDOW_PRIORITY, layoutWindowLines, scrollBy, topWindowLayer, useFocusOwner, type WindowLine } from '#surfaces/core/terminal-window/index.js';
 
 import { ArrowPicker, ListPicker } from '#surfaces/core/terminal-picker/index.js';
 import { useOrderCard } from '#surfaces/core/terminal-delivery/index.js';
@@ -33,7 +34,7 @@ function mount(node: ReactElement, columns = 100, rows = 40, ascii = false) {
   const stdout = new Screen(columns, rows), stdin = keyboard();
   const tree = createElement(WorklinePaletteProvider, { palette: resolveWorklinePalette('none'),
     children: createElement(RenderGlyphsContext.Provider, { value: resolveRenderGlyphs(ascii) }, createElement(WindowStackProvider, null, node)) });
-  const instance = render(tree, { stdout: stdout as unknown as NodeJS.WriteStream, stdin: stdin as unknown as NodeJS.ReadStream, debug: true, exitOnCtrlC: false, patchConsole: false });
+  const instance = render(createElement(CardLetterDelay.Provider, { value: 10 }, tree), { stdout: stdout as unknown as NodeJS.WriteStream, stdin: stdin as unknown as NodeJS.ReadStream, debug: true, exitOnCtrlC: false, patchConsole: false });
   mounted.push(instance);
   const press = async (keys: string) => { stdin.write(keys); await settle(); };
   return { stdin, stdout, press, frame: () => stdout.frame };
@@ -206,12 +207,12 @@ describe('terminal window frame', () => {
     expect(exceptions.sort()).toEqual([
       'approval-presentation-ink/card.tsx: 2', 'cli-beuser/command.ts: 3', 'cli-human/card-view.tsx: 4', 'cli-human/card.ts: 1', 'monitor/app.tsx: 1', 'monitor/command.ts: 1', 'project-instructions/setup-window.tsx: 3', 'setup/controller.ts: 1', 'terminal-admin/spend-recovery.ts: 5',
       'terminal-approval/approval-decision-view.tsx: 1', 'terminal-beuser/panel.tsx: 2',
-      'terminal-composer/composer.tsx: 1', 'terminal-delivery/order-card.tsx: 1', 'terminal-delivery/window.tsx: 2', 'terminal-onboarding/handoff.ts: 1', 'terminal-onboarding/question.tsx: 1',
+      'terminal-composer/composer.tsx: 1', 'terminal-delivery/order-card.tsx: 1', 'terminal-delivery/window.tsx: 2', 'terminal-kit-ink/card-text.ts: 3', 'terminal-onboarding/handoff.ts: 1', 'terminal-onboarding/question.tsx: 1',
       'terminal-panels/config-records.tsx: 1', 'terminal-panels/config-stepper.tsx: 1', 'terminal-panels/entry.tsx: 2', 'terminal-panels/lines.tsx: 2', 'terminal-panels/picker-window.tsx: 5', 'terminal-panels/policy-panel.tsx: 3',
       'terminal-picker/arrow-picker.tsx: 1', 'terminal-picker/list-picker.tsx: 1',
       'terminal-provider/model-panel.tsx: 1', 'terminal-provider/provider-panel.tsx: 1', 'terminal-provider/subscription-window.tsx: 1', 'terminal-session/workline-windows.tsx: 2',
       'terminal-window/fullscreen-workline.tsx: 2', 'terminal-window/info-model.ts: 1', 'terminal-window/info-window.tsx: 4', 'terminal-window/question.tsx: 1', 'terminal-window/window-stack.tsx: 2',
-      'terminal-window/window.tsx: 21', 'terminal-work/active-work.tsx: 2', 'terminal-work/live-windows.tsx: 2', 'terminal-work/run-control.tsx: 1',
+      'terminal-window/window.tsx: 17', 'terminal-work/active-work.tsx: 2', 'terminal-work/live-windows.tsx: 2', 'terminal-work/run-control.tsx: 1',
       'terminal/workline-mode.ts: 1', 'terminal/workline.tsx: 2',
     ]);
   });
@@ -406,4 +407,55 @@ it('binds pending letters to the shown question, session and lifetime', async ()
     change(revision); await settle(200);
     expect(answer).not.toHaveBeenCalled();
   }
+});
+
+it('never hands typing above a masked entry to an unmasked composer', async () => {
+  const plain: string[] = [], answer = vi.fn();
+  function Input() {
+    const owner = useFocusOwner();
+    usePaste(text => { if (owner.composing) plain.push(text); });
+    useInput(text => { if (owner.composing) plain.push(text); });
+    return null;
+  }
+  let close!: () => void;
+  function Overlay() {
+    const [open, show] = useState(true);
+    close = () => show(false);
+    return open ? createElement(Window, { priority: WINDOW_PRIORITY.approval, letterKeys: 'yn', title: [span('Allow?')], hints: 'Choose', position: '', onInput: answer }) : null;
+  }
+  const view = mount(createElement(CardLetterDelay.Provider, { value: 1000 }, createElement(DecisionArmContext.Provider, { value: 0 },
+    createElement(WindowStackProvider, { messages: true, composerDefault: true },
+      createElement(EntryWindow, { masked: true, title: 'Key', hints: 'Enter', position: '', onSubmit: async () => null, onCancel: vi.fn() }),
+      createElement(Overlay), createElement(Input)))));
+  await settle(80);
+  expect(view.frame()).toContain('Allow?');
+  for (const key of 'yfixture') await view.press(key);
+  close(); await settle(80);
+  await view.press('tail');
+  expect(view.frame()).toContain('Key'); expect(view.frame()).not.toContain('tail');
+  expect(plain).toEqual([]); expect(answer).not.toHaveBeenCalled();
+});
+
+it('offers y/n only while both apply and forgets expired keys without losing a quick sentence', async () => {
+  const messages: string[] = [], keys: string[] = [];
+  const labels = { arming: 'Wait', ignored: 'Ignored', typedText: 'Text', unchosen: 'None', cardInput: 'Type or y/n' };
+  let expire!: () => void;
+  function Card() {
+    const [live, setLive] = useState(true);
+    expire = () => setLive(false);
+    usePaste(text => { messages.push(text); });
+    return createElement(Fragment, null, createElement(Window, {
+      letterKeys: 'ynpr', title: [span('Ticket')], hints: 'Keys', position: '', answers: live ? text => text === 'y' : null,
+      nonCommit: text => text === 'r' || text === 'p', onInput: text => { keys.push(text); return true; },
+    }), createElement(WindowFocusHint, { fallback: 'Input' }));
+  }
+  const view = mount(createElement(CardLetterDelay.Provider, { value: 120 },
+    createElement(DecisionArmContext.Provider, { value: 0 }, createElement(DecisionArmLabelsContext.Provider, { value: labels },
+      createElement(WindowStackProvider, { messages: true }, createElement(Card))))));
+  await settle(80); expect(view.frame()).toContain(labels.cardInput);
+  expire(); await settle(50); expect(view.frame()).not.toContain(labels.cardInput);
+  for (const key of 'ynpr') { await view.press(key); await settle(150); }
+  expect(messages).toEqual([]); expect(keys).toEqual(['p', 'r']);
+  await view.press('y'); await view.press('arın');
+  expect(messages).toEqual(['yarın']);
 });

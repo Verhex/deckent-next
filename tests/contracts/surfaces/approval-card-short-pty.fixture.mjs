@@ -2,6 +2,7 @@
 // until the parent test writes it, so that the person can queue messages first; they stay queued after the answer, and the program ends only once the parent wrote `<HOLD>.seen`.
 // DELIVERY=1: no approval; one finished Run whose 25 changed files await delivery (/deliver opens its card, answered within the default 60 s); DELIVERY=done: the delivery succeeds and its result stays on screen; HELD names why the job's permit left the part to the person; TICKET=1: its own queue ticket waits, behind another part; CARRIES=declined, set-aside or unknown: the part starts from a refused part's patch. The parent test is the person.
 import { existsSync } from 'node:fs';
+import { stat, writeSync } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { deliveryAskClient } from '#engine/index.js';
 import { runTerminalWorkline, resolveWorklinePalette } from '#surfaces/core/terminal/index.js';
@@ -20,6 +21,21 @@ const ticket = { commandId: 'bilet-1', state: 'awaiting-confirmation', target: {
 const queue = { inspect: async () => ticket, async confirm() { decided = 'ticket'; abort.abort(); return new Promise(() => {}); } };
 const port = { ...base, ...(heldAsk ? { ask: heldAsk } : {}), ...(process.env.TICKET ? { queue } : {}), async preview(target) { return { ...await base.preview(target), workingTree: true, permissionTarget: 'refs/heads/review' }; }, // the walk's card: its hint line is the longest
   async deliver(_preview, ids) { if (process.env.DELIVERY === 'done') return { ref: REF, commit: COMMIT, commandId: ids.delivery }; decided = 'deliver'; abort.abort(); return new Promise(() => {}); } };
+// Block a real event-loop phase while the rest of the sentence waits on the PTY.
+if (process.env.STALL) {
+  const stall = () => {
+    writeSync(2, 'STALL');
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1400);
+  };
+  process.stdin.on('data', chunk => {
+    if (String(chunk) !== 'y') return;
+    setTimeout(() => {
+      if (process.env.STALL === 'poll') stat(import.meta.filename, stall);
+      else if (process.env.STALL === 'immediate') setImmediate(stall);
+      else stall();
+    }, 200);
+  });
+}
 await runTerminalWorkline({ labels: { ...worklineLabels('tr', '-'), work: workSurfaceLabels('tr'), delivery: deliveryWindowLabels('tr') }, palette: resolveWorklinePalette('none'), signal: abort.signal, context, target: 'HAZIR-HEDEF',
   systemPrompt: 'S', historyMessages: 10, errorText: error => String(error), completeTurn: async () => 'x', fullscreen: !process.env.INLINE,
   ...(runs.length ? { delivery: { port, confirmTimeoutMs: 60_000 } } : {}),

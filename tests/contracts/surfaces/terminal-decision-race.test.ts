@@ -79,6 +79,7 @@ it('108: typed letters never approve once/session/always; Enter is not No; an op
           now += 1; await press('y');
         } finally { clock.mockRestore(); }
       } else await press('y');
+      await until(() => calls.length === 1, 'the single letter');
       expect(calls).toEqual([[true, undefined, word === 'hello' ? undefined : 'yes always pasted y1']]);
     } finally { instance.unmount(); }
   }
@@ -136,6 +137,7 @@ it('109: one early character only repeats itself on a real approval card and a q
           expect(stdout.frame).toContain('Enter confirm'); expect(stdout.frame).not.toContain(labels.typedText);
           await press('n');
         }
+        await until(() => calls.length === 1, `${owner}/${scenario} single letter`);
         expect(calls).toEqual(owner === 'question' ? [[['no']]] : [[false, undefined, undefined]]);
       } finally { instance.unmount(); }
     }
@@ -160,6 +162,7 @@ it('111: j and k are ordinary letters on the real approval card: k then Enter, k
       await press(second); expect(calls, `${first} then ${JSON.stringify(second)}`).toEqual([]);
       if (second !== '\r') { await press('\r'); expect(calls).toEqual([]); }
       await until(() => stdout.frame.includes(labels.unchosen), 'nothing chosen'); await press('n');
+      await until(() => calls.length === 1, 'the single letter');
       expect(calls).toEqual([[false, undefined, undefined]]);
     } finally { instance.unmount(); }
   }

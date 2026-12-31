@@ -273,7 +273,7 @@ describe.skipIf(process.platform === 'win32')('deckent terminal in a real pseudo
     await startRuntime(f.projectRoot, f.env);
     // The card names its keys once they count; a key pressed before that is refused as too quick.
     const args = ['terminal', 'workline', '--scope', 'scope'];
-    const cut = await inPty(f.projectRoot, f.env, args, [['deckent workline', 'hello\r'], ['y continue', 'n'], ['deckent workline', '/exit\r']]);
+    const cut = await inPty(f.projectRoot, f.env, args, [['deckent workline', 'hello\r'], ['y continue', 'n'], ['deckent workline', '/exit\r', 'fresh']]);
     expect(cut.status, cut.output).toBe(0);
     expect(f.requests()).toBe(1);
     await startRuntime(f.projectRoot, f.env);

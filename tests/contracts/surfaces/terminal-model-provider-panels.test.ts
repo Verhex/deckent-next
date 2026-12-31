@@ -321,7 +321,7 @@ describe('/provider window', () => {
   it('disconnect asks first; y removes through the port, n keeps', async () => {
     const { port, removed } = providerPort();
     const { element, calls } = panel('provider', { provider: port });
-    const view = mount(element, 100, 40);
+    const view = mount(element, 100, 40, false, false, 1000);
     await settle(80);
     await view.press(`${DOWN}${ENTER}${DOWN}${ENTER}`, 60);
     expect(view.frame()).toContain('Disconnect Local server and remove its stored key?');
@@ -330,7 +330,7 @@ describe('/provider window', () => {
     await armed(view.frame, 'press it again');
     await view.press('n', 60); expect(view.frame()).toContain('Text typed here'); expect(view.frame()).toContain('Disconnect Local server'); // Still text, not a decline.
     await view.press(ENTER, 60); expect(view.frame()).toContain('Disconnect Local server');
-    await view.press('n', 60);
+    await view.press('n', 1100);
     expect(removed).toEqual([]);
     await view.press(`${ENTER}${DOWN}${ENTER}`, 60); // back on the same kind
     await armed(view.frame, 'y remove');
@@ -339,7 +339,7 @@ describe('/provider window', () => {
     expect(view.frame()).toContain('Disconnect Local server and remove its stored key?');
     await settle(DECISION_ARM_DEFAULT + 80); await view.press('y', 60); expect(removed).toEqual([]);
     await view.press(DOWN, 60);
-    await armed(view.frame, 'y remove'); await view.press('y', 100);
+    await armed(view.frame, 'y remove'); await view.press('y', 1100);
     expect(removed).toEqual(['local-openai']);
     // The answer is shown in the window, not in scrollback.
     expect(view.frame()).toContain('removed local-openai'); expect(calls.notices).toEqual([]);
@@ -349,8 +349,8 @@ describe('/provider window', () => {
 // TERMINAL-UX: every QuestionWindow caller (MCP trust on add and re-approve, MCP remove, workspace profile apply, provider disconnect and
 // address preview) shares this key rule; only a single typed y/n answers, and only after the decision arming period (G2-3).
 describe('QuestionWindow keys', () => {
-  const question = (answers: (boolean | null)[], copy = false) => mount(createElement(QuestionWindow, { title: 'Trust files and pin these tools?', lines: [], hints: 'y/n',
-    position: '', onAnswer: (answer: boolean | null) => { answers.push(answer); } }), 80, 20, false, copy);
+  const question = (answers: (boolean | null)[], copy = false, letterMs = 10) => mount(createElement(QuestionWindow, { title: 'Trust files and pin these tools?', lines: [], hints: 'y/n',
+    position: '', onAnswer: (answer: boolean | null) => { answers.push(answer); } }), 80, 20, false, copy, letterMs);
   it('Ctrl+Y, Ctrl+N, Alt+y, a coalesced Ctrl+O y and pasted text answer nothing; one typed y answers yes once', async () => {
     const answers: (boolean | null)[] = [], view = question(answers, true); await armed(view.frame, 'y/n');
     // alpha.59 L3: Ctrl+Y copies the card, answers nothing and keeps it armed (its keys still show); with a y in the same read it does neither.
@@ -366,24 +366,24 @@ describe('QuestionWindow keys', () => {
     expect(answers).toEqual([true]);
   });
   it('a typed n says no; Enter and Ctrl+C give no answer (null)', async () => {
-    const no: (boolean | null)[] = []; await settle(10); const first = question(no); await armed(first.frame, 'y/n'); await first.press('n', 40); expect(no).toEqual([false]);
+    const no: (boolean | null)[] = []; await settle(10); const first = question(no); await armed(first.frame, 'y/n'); await first.press('n', 40); await until(() => no.length === 1, 'the single n'); expect(no).toEqual([false]);
     const enter: (boolean | null)[] = []; const second = question(enter); await armed(second.frame, 'y/n'); await second.press(ENTER, 40); expect(enter).toEqual([null]);
     const cancel: (boolean | null)[] = []; const third = question(cancel); await armed(third.frame, 'y/n'); await third.raw('\u0003', 40); expect(cancel).toEqual([null]);
   });
   // G2-3 (analysis 2026-10-18): the MCP trust, provider disconnect and profile apply questions were outside the approval cards' key-race guard,
   // so a y typed for the input just before the question appeared granted trust. Now it is swallowed, and a held key keeps the question unarmed.
   it('a y pressed as the question appears, or held through its arming, is swallowed; a deliberate y after the quiet period answers', async () => {
-    const once: (boolean | null)[] = [], lone = question(once);
+    const once: (boolean | null)[] = [], lone = question(once, false, 1000);
     await lone.press('y', 20); expect(once).toEqual([]);
     await armed(lone.frame, 'press it again'); await lone.press('y', 40); expect(once).toEqual([]);
     await until(() => once.length === 1, 'a separate y'); expect(once).toEqual([true]);
-    const answers: (boolean | null)[] = [], view = question(answers);
+    const answers: (boolean | null)[] = [], view = question(answers, false, 1000);
     await view.press('y', 20); expect(answers).toEqual([]);
     expect(view.frame()).toContain('Trust files and pin these tools?'); expect(view.frame()).not.toContain('y/n'); // its keys are not shown until they count
     for (let elapsed = 0; elapsed < DECISION_ARM_DEFAULT * 2; elapsed += 30) { await view.raw('y', 30); expect(answers).toEqual([]); }
     await settle(DECISION_ARM_DEFAULT + 80); expect(view.frame()).toContain('Text typed here');
     await view.press('y', 40); expect(answers).toEqual([]);
-    await view.press(DOWN, 40); await armed(view.frame, 'y/n'); await view.press('y', 40);
+    await view.press(DOWN, 40); await armed(view.frame, 'y/n'); await view.press('y', 1100);
     expect(answers).toEqual([true]);
   });
 });

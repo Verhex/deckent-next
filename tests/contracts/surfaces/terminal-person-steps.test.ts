@@ -697,3 +697,18 @@ it('checks a conflicting selection against the fresh receipt before dropping a s
   await until(() => view.stdout.frame.includes('Delivered: ORDER-TASK'), 'confirmed delivery');
   expect(view.stdout.text).not.toContain('SELECTION-CONFLICT');
 });
+
+it('preserves order during a zero or one millisecond handoff to the composer', async () => {
+  const card = batchTerminal('tr', 60_000, 150, 1000);
+  await card.start();
+  for (const delay of [0, 1]) {
+    for (const ch of 'yarın nasıl') {
+      card.stdin.write(ch);
+      if (delay) await settle(delay); else await new Promise<void>(resolve => setImmediate(resolve));
+    }
+    await settle(150);
+    expect(card.answer).not.toHaveBeenCalled();
+    expect(card.stdout.frame).toContain('yarın nasıl');
+    await card.press('\x15'); await card.press('\x0f', 400);
+  }
+});

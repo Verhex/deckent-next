@@ -11,7 +11,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { PermissionModeView } from '#domain/index.js';
 import { resolveWorklinePalette, WorklinePaletteProvider } from '#surfaces/core/terminal-kit-ink/index.js';
 import { cells, resolveRenderGlyphs, RenderGlyphsContext, span } from '#surfaces/core/terminal-render-ink/index.js';
-import { DECISION_ARM_DEFAULT, DECISION_DRAWN_MS, DECISION_REPEAT_MS, DecisionArmLabelsContext, QueuedListOpeningContext, WindowStackProvider } from '#surfaces/core/terminal-window/index.js';
+import { CardLetterDelay, DECISION_ARM_DEFAULT, DECISION_DRAWN_MS, DECISION_REPEAT_MS, DecisionArmLabelsContext, QueuedListOpeningContext, WindowStackProvider } from '#surfaces/core/terminal-window/index.js';
 import { configPanelTree, editEntry, maskEntry, mcpPanelTree, mcpArgs, mcpPair, mcpWizardSteps, modePanelTree, type ConfigPanelPort, type ConfigPanelView, type McpPanelPort,
   type McpServerDraft, type McpTrustQuestion, type PanelNotice } from '#surfaces/core/terminal-panels/index.js';
 import { SettingsPanel } from '#surfaces/core/terminal-provider/index.js';
@@ -56,7 +56,7 @@ function mount(node: ReactElement, columns = 100, rows = 40, ascii = false) {
   const stdin = Object.assign(new PassThrough(), { isTTY: true, setRawMode() { return stdin; }, ref() { return stdin; }, unref() { return stdin; } });
   const tree = createElement(WorklinePaletteProvider, { palette: resolveWorklinePalette('none'),
     children: createElement(RenderGlyphsContext.Provider, { value: resolveRenderGlyphs(ascii) }, createElement(WindowStackProvider, null, node)) });
-  const instance = render(tree, { stdout: stdout as unknown as NodeJS.WriteStream, stdin: stdin as unknown as NodeJS.ReadStream, debug: true, exitOnCtrlC: false, patchConsole: false });
+  const instance = render(createElement(CardLetterDelay.Provider, { value: 10 }, tree), { stdout: stdout as unknown as NodeJS.WriteStream, stdin: stdin as unknown as NodeJS.ReadStream, debug: true, exitOnCtrlC: false, patchConsole: false });
   mounted.push(instance);
   return { frame: () => stdout.frame, stdin, flush: () => instance.waitUntilRenderFlush(), press: async (keys: string, ms?: number) => { for (const key of splitKeys(keys)) {
       // A deliberate Enter follows the rendered selection. Raw input tests keep their original timing.

@@ -3,15 +3,15 @@ import { createContext, useContext, useEffect, useId, useMemo, useRef, useState,
 import { Box, Text, Transform, useInput, useIsScreenReaderEnabled, usePaste, useStdout, type DOMElement, type Key } from 'ink';
 import { personAsked } from '#platform/index.js';
 import { decisionKey } from '#surfaces/core/terminal-kit/index.js';
-import { useWorklinePalette } from '#surfaces/core/terminal-kit-ink/index.js';
+import { loneKey, printable, useCardText, useWorklinePalette } from '#surfaces/core/terminal-kit-ink/index.js';
 import { cells, fillTemplate, graphemes, humanRecordText, padSpans, plainText, sliceSpans, span, spanCells, truncateEnd, wrapCells, wrapSpans, type Span, SpanText, useHumanTextSecrets, useRenderGlyphs, useTerminalSize } from '#surfaces/core/terminal-render-ink/index.js';
-import { useDecisionQueue, useFocusOwner, useWindowLayer, useWindowLayerGuard, WindowDecideHintContext, WindowReadHintContext, WindowInputContext, useAnsweringWindow, useDecisionReserve, useWindowReserve, WINDOW_PRIORITY } from './window-stack.js';
+import { useDecisionQueue, useFocusOwner, useWindowLayer, useLetterHint, useWindowLayerGuard, WindowDecideHintContext, WindowReadHintContext, WindowInputContext, useAnsweringWindow, useDecisionReserve, useWindowReserve, WINDOW_PRIORITY } from './window-stack.js';
 import { useWindowNote } from './window-note.js';
 import { AnswerLockContext, DECISION_DRAWN_MS, DecisionArmContext, DecisionArmLabelsContext, QueuedListOpeningContext, useQuietArming, useRepeatGuard } from './arming.js';
 import { clampScroll, scrollBy, scrollKeyOf } from './scroll.js';
 import { CardCopyContext, CardCopyOptionsContext, cardCopyText, cardRowRange, cardSelectionText, hyperlinkEnds, isCardCopyKey, type CardSelection } from './card-copy.js';
 import { PointerContext } from './fullscreen-workline.js';
-import { CardMessageContext, useCardLetter } from './card-letter.js';
+import { CardLetterDelay, CardMessageContext, useCardLetter } from './card-letter.js';
 import { highlightCells } from './selection.js';
 
 /** A host may identify a specific Window so a person can focus it from its matching work row. */
@@ -109,28 +109,6 @@ function navigationKey(key: Key): boolean {
   return !key.ctrl && !key.meta && !key.shift && (key.pageUp || key.pageDown || key.home || key.end || key.upArrow || key.downArrow);
 }
 
-/** Printable text, including spaces; control chords and terminal key sequences are never text. */
-function printable(input: string, key: Key): boolean {
-  return !key.ctrl && !key.meta && !key.escape && !key.tab && /[^\p{C}]/u.test(input);
-}
-
-/** Owner 109: a read that is exactly one printable character (never a paste, a multi-key or an ambiguous read). */
-function loneKey(events: ReadonlyArray<readonly [string, Key]>): string | null {
-  const [input, key] = events[0]!;
-  return events.length === 1 && printable(input, key) && [...input].length === 1 ? input : null;
-}
-
-// Choice-only windows retain ambiguous text until Enter or navigation. A lone early
-// key can be retried after arming, but never identifies a new answer on its own.
-function useCardText(burstText: boolean) {
-  const typed = useRef(false), early = useRef<string | null>(null), [hint, setHint] = useState<'early' | 'text' | 'unchosen' | null>(null);
-  const set = (value: boolean, unchosen = false) => { early.current = null; typed.current = value; setHint(value ? 'text' : unchosen ? 'unchosen' : null); };
-  useEffect(() => { if (burstText) set(false); }, [burstText]);
-  return { typed, early, hint, set, remember: (input: string) => { early.current = input; setHint('early'); },
-    /** Drops the "nothing was chosen" note once it is stale; text and a remembered key stay. */
-    settle: () => { if (!typed.current && early.current === null) setHint(null); } };
-}
-
 /** Frame rows around the body: two border rows, the title row and the key-hint row. */
 const FRAME_ROWS = 4;
 /** Border and inner padding columns on each side together. */
@@ -220,6 +198,9 @@ interface WindowProps {
   readonly inputRevision?: number;
   /** Printable shortcuts offered by this card. Other text belongs to the Workline. */
   readonly letterKeys?: string;
+  readonly yesNoAvailable?: boolean;
+  /** Never forward typing over this entry to the unmasked composer. */
+  readonly masked?: boolean;
   /** A cramped delivery can be closed without recording a No. */
   readonly onUnseenDismiss?: () => void;
   /** A decision window that takes plain text from a multi-event read right now (an open reason field); without it such a read is dropped
@@ -245,7 +226,7 @@ interface WindowProps {
  * that scrolls by keyboard, a key-hint row, widths measured in display cells. It owns input only while it is the top layer.
  */
 export function Window({ title, status = [], body = [], footer, footerRows = 0, hints, notice, consent, selection, navigationOnly, nonCommit, answers = (input, key) => !nonCommit?.(input, key) && (key.return || decisionKey(input, key) === 'yes'), scrollHint: suppliedHint, position, priority = WINDOW_PRIORITY.window, onInput, onClose, reveal, interactive: listens = true, loading = false, maxColumns, readOnly: readOnlyGiven, decision = !!onInput && !readOnlyGiven, cramped, briefHints,
-  onFocusChange, onPaste, inputRevision, letterKeys, onUnseenDismiss, burstText = false, copyOptions = [], resizeText, tall = false }: WindowProps) {
+  onFocusChange, onPaste, inputRevision, letterKeys, yesNoAvailable = true, masked, onUnseenDismiss, burstText = false, copyOptions = [], resizeText, tall = false }: WindowProps) {
   const interactive = listens && !loading;
   personAsked(); // every terminal card and list is this Window: whatever was selected for it is closed before these rows are visible
   const palette = useWorklinePalette(), glyphs = useRenderGlyphs(), size = useTerminalSize();
@@ -255,7 +236,7 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
   const readOnly = readOnlyGiven ?? (!footer && !decision && priority < WINDOW_PRIORITY.approval && !onInput);
   // A window that says how tall the terminal must be is a card: it takes a decision's room, whatever its priority.
   const card = tall || cramped !== undefined && decision && !readOnly;
-  const focused = useWindowLayer(id, interactive, priority, readOnly, decision && !readOnly, card, decision && !!letterKeys && !burstText), reserve = useWindowReserve(), decisionReserve = useDecisionReserve(), answering = useAnsweringWindow();
+  const focused = useWindowLayer(id, interactive, priority, readOnly, decision && !readOnly, card, masked), reserve = useWindowReserve(), decisionReserve = useDecisionReserve(), answering = useAnsweringWindow();
   /** Rows left free around this window on a terminal `at` rows tall, while it holds the keyboard (a decision may take more) or not. */
   const reservedAt = (at: number, held: boolean) => held && (card || priority >= WINDOW_PRIORITY.approval) && decisionReserve ? decisionReserve(at) : reserve ?? WINDOW_RESERVED_ROWS;
   const acceptsInput = useWindowLayerGuard(id);
@@ -275,7 +256,7 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
     return true;
   };
   // Keep the legacy text guard for ambiguous reads and windows without a composer.
-  const typing = useCardText(burstText);
+  const typing = useCardText(burstText, useContext(CardLetterDelay));
   useEffect(typing.settle, [arming.shown, focused, inputRevision]);
   // A window that stops being a decision (a list leaving its confirm stage) forgets typed text: its next confirm stage starts clean and arms anew.
   useEffect(() => { if (!guarded) typing.set(false); }, [guarded]);
@@ -355,8 +336,10 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
     size, first, visible, start: decisionStart, end: decisionEnd, hidden: queue.hidden || resize, focused, armed: arming.shown });
   const repeats = useRepeatGuard(arming.shown && guarded ? `question:${inputRevision}` : null, proof);
   const message = useContext(CardMessageContext);
-  const writing = message && guarded && letterKeys && !burstText && !typing.typed.current ? message : null;
-  const letter = useCardLetter(proof, Boolean(writing));
+  const shortcuts = guarded && !burstText && !typing.typed.current && letterKeys;
+  useLetterHint(id, Boolean(message && shortcuts && shortcuts.includes('y') && shortcuts.includes('n')
+    && yesNoAvailable && answers && arming.shown && !unread && !tooShort && !resize));
+  const letter = useCardLetter(proof, Boolean(shortcuts && answers));
   const selectedHint = unread || tooShort || resize ? hintText : letter.selected.toLowerCase() === 'y' ? armLabels.selectedYes : letter.selected.toLowerCase() === 'n' ? armLabels.selectedNo
     : fillTemplate(armLabels.selectedKey ?? '{key}', { key: letter.selected });
   const lastRequired = (decisionStart === undefined ? rows.length : decisionEnd) - 1;
@@ -454,33 +437,44 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
     // A read of copy keys only copies and leaves the arming as it was; mixed with other keys it is one more event of a burst (never decides).
     if (read.events.every(([input, key]) => copyKey(input, key))) { if (read.owned && acceptsInput()) copyCard(); return; }
     if (read.revision !== latest.current.inputRevision) { ignoredText(true); arming.restart(); return; }
-    if (writing && read.owned && acceptsInput() && read.events.length) {
+    if (shortcuts && read.owned && acceptsInput() && read.events.length) {
       const [, key] = read.events[0]!, one = read.events.length === 1;
       const prior = read.choice;
       if (prior && one && key.return) { if (!read.repeated) prior.accept(); return; }
       if (prior && one && key.escape) return;
       if (read.events.every(([text, pressed]) => printable(text, pressed) && !/\p{Cc}/u.test(text))) {
         const text = read.events.map(([value]) => value).join('');
-        const shortcut = text.length === 1 && letterKeys?.includes(text.toLowerCase());
+        const shortcut = text.length === 1 && shortcuts.includes(text.toLowerCase());
+        const write = (value: string) => {
+          typing.set(!message);
+          message?.(value);
+        };
         if (/^([yn])\1+$/iu.test(text)) { ignoredText(); arming.restart(); return; }
         const early = typing.early.current;
-        if (early && early !== text) { typing.set(false); writing(early + text); return; }
-        if (!arming.armed() && shortcut) { ignoredText(true); arming.touch(); return; }
-        if (early) typing.set(false);
-        if (prior?.text.toLowerCase() === text.toLowerCase() || key.eventType === 'repeat' || read.repeated && shortcut) {
+        const inactive = latest.current.answers === null;
+        if (inactive && shortcut && /^[yn]$/iu.test(text) && !prior) { typing.remember(text, true); return; }
+        if (early && early !== text && !(inactive && shortcut)) { write(early + text); return; }
+        // Once identified, a held key stays a repeat while the card re-arms, never a line of text.
+        if (prior?.text.toLowerCase() === text.toLowerCase() || key.eventType === 'repeat' || read.repeated && shortcut && (quick || arming.armed())) {
           repeats.held(); arming.restart(); setQuick(true); return;
         }
-        if (prior || !shortcut) { typing.set(false); writing((prior?.text ?? '') + text); return; }
+        if (!arming.armed() && shortcut) { ignoredText(true); arming.touch(); return; }
+        if (early) typing.set(false);
+        if (prior || !shortcut) {
+          if (!prior && !message && !arming.armed()) { ignoredText(true); arming.touch(); return; }
+          if (!prior && !message && !one) arming.restart();
+          write((prior?.text ?? '') + text); return;
+        }
         if (arming.armed()) {
           const page = latest.current.unread && approving(text, key);
-          const refresh = text === 'r' && latest.current.nonCommit?.(text, key);
-          if (!read.proof && !latest.current.unread && !refresh && !latest.current.unreadable) { typing.remember(text); setQuick(true); return; }
+          const nonCommitting = (!message || text === 'r' || text === 'p') && !approving(text, key) && latest.current.nonCommit?.(text, key);
+          if (!read.proof && latest.current.protectedInput && !latest.current.unread && !nonCommitting && !latest.current.unreadable) { typing.remember(text); setQuick(true); return; }
           const atPress = proof;
           letter.select(text, repeats.carriedWait(), () => {
             const now = latest.current;
             if (!acceptsInput() || !arming.armed() || atPress !== now.proof) return;
             if (now.unreadable) { if (text.toLowerCase() === 'n') now.onUnseenDismiss?.(); return; }
-            if (page ? now.unread : refresh || read.proof !== null && read.proof === now.currentProof()) deliver(text, key, read.proof);
+            if (page ? now.unread : !now.protectedInput || nonCommitting || read.proof !== null && read.proof === now.currentProof()) deliver(text, key, read.proof);
           });
           return;
         }

@@ -146,7 +146,7 @@ export function DecisionCard({ title, projectedLines, decisionLabels = {}, promp
   };
   const reasonRow = reasonLabels && (editing || reason) ? 1 : 0, rows = reasonRow + options.length;
   return <Window {...(options.length ? questionGuard(options, { at, ticked: [] }) : { letterKeys: 'yn' + scopes.map(scope => scope[0]).join(''), nonCommit: (input, key) => key.return || input.toLowerCase() === 'n', answers: (input, key) => scopedDecisionKey(input, key, scopes)?.yes === true })} title={title.spans} {...(status ? { status } : {})} body={[...decisionWarningLines(title.fields, decisionLabels), ...decisionWindowLines(projectedLines, decisionLabels)]}
-    selection={JSON.stringify([options, at, reason])}
+    yesNoAvailable={!unavailable && !(controlledPending ?? pending)} selection={JSON.stringify([options, at, reason])}
     hints={(controlledPending ?? pending) ? pendingText : editing && reasonLabels ? reasonLabels.hint : prompt}
     {...(briefPrompt === undefined || (controlledPending ?? pending) || editing ? {} : { briefHints: briefPrompt })}
     notice={unavailable?.reason} position={position} cramped={cramped} resizeText={hidden} priority={priority} onInput={onInput} footerRows={rows} decision burstText={editing}

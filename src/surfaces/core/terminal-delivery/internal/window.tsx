@@ -1141,6 +1141,8 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
       ? fillTemplate(labels.heldTitle, { title: visible.target.title }) : visible.target.title, input.known) }))]}
       body={deliveryLines(visible, labels, input.known, Boolean(port?.queue)).map((row, index) => index === 0 && ticking ? { ...row, onDrawn: ticking.start } : row)} hints={withDismiss(visible, labels, hintsOf(visible, labels, Boolean(port?.queue)), Boolean(port?.dismiss))} position={input.position}
       // B5 F10: once the card's own pane is the delivery result (stage `done`), it is read-only: input stays in the composer, Ctrl+O reads it.
+      yesNoAvailable={!visible.settingAside && (question?.kind !== 'queue' || visible.queue?.state === 'awaiting-confirmation')
+        && (question?.kind !== 'verify' || Boolean(preview && verification && verifyOptions(preview, verification)[verification.selected] !== undefined))}
       decision={visible.stage.kind !== 'done'} readOnly={visible.stage.kind === 'done'}
       nonCommit={(text, key) => key.return || text.toLowerCase() === 'n' || text === 'p' || text === 'r' && (reprepare || visible.stage.kind === 'verify' || visible.stage.kind === 'expired')}
       // The steps where y acts; the diff page and a delivery that still needs its permission take none.

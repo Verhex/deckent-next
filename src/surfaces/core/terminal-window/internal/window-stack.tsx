@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useInput, useStdin } from 'ink';
 import { CardMessageContext } from './card-letter.js';
 import { notePress } from './arming.js';
@@ -8,8 +8,8 @@ import type { QuickEscape } from './color-reports.js';
 // which belong to the card or the reason field.
 export const WINDOW_PRIORITY = Object.freeze({ window: 0, approval: 100 } as const);
 
-type Layer = Readonly<{ id: string; priority: number; sequence: number; decision?: boolean; card?: boolean }>;
-type Stack = Readonly<{ register: (id: string, priority: number, foreground: boolean, readOnly?: boolean, decision?: boolean, card?: boolean) => () => void; top: string | null; open: number; reservedRows: number | undefined;
+type Layer = Readonly<{ id: string; priority: number; sequence: number; decision?: boolean; card?: boolean; masked?: boolean }>;
+type Stack = Readonly<{ register: (id: string, priority: number, foreground: boolean, readOnly?: boolean, decision?: boolean, card?: boolean, masked?: boolean) => () => void; top: string | null; open: number; reservedRows: number | undefined;
   composing: boolean; composerWindows: boolean; accepts: (id: string | null) => boolean; focusTop: () => boolean; focusInput: () => void;
   /** The top layer's priority (null: no window); approval-priority layers in opening order (one shown at a time, "1/3"). */
   letters: boolean; setLetters(id: string | null): void; topPriority: number | null; decisions: readonly string[]; decisionReserve: DecisionReserve | undefined;
@@ -45,8 +45,8 @@ export function WindowStackProvider({ children, reservedRows, decisionReserve, m
   // B5 F10 (lead, option a): set when a decision closes, cleared by the person's next key: a read-only window (body, scroll and Esc only) that
   // opens in between (a result or error after a card) never takes the keyboard on its own; the composer keeps typing, Ctrl+O reads it.
   const afterDecision = useRef(false);
-  const register = useCallback((id: string, priority: number, foreground: boolean, readOnly = false, decision = false, card = false) => {
-    const layer: Layer = Object.freeze({ id, priority, sequence: ++sequence.current, decision, card });
+  const register = useCallback((id: string, priority: number, foreground: boolean, readOnly = false, decision = false, card = false, masked = false) => {
+    const layer: Layer = Object.freeze({ id, priority, sequence: ++sequence.current, decision, card, masked });
     if (readOnly && afterDecision.current) foreground = false;
     currentLayers.current = [...currentLayers.current.filter(item => item.id !== id), layer];
     // A new automatic card never inherits the previous window's focus. A foreground picker/card takes it immediately, and so does a decision
@@ -58,8 +58,8 @@ export function WindowStackProvider({ children, reservedRows, decisionReserve, m
       const wasTop = topWindowLayer(currentLayers.current) === layer;
       if (priority >= WINDOW_PRIORITY.approval || decision) afterDecision.current = true;
       currentLayers.current = currentLayers.current.filter(item => item !== layer);
-      // The next queued decision takes the keyboard (it arms afresh, arming.ts); anything else returns it to the composer.
-      if (composerDefault && wasTop) { const next = topWindowLayer(currentLayers.current), takes = next !== null && next.priority >= WINDOW_PRIORITY.approval; focus.current = takes; setWindowFocused(takes); }
+      // Restore a covered masked entry or the next queued decision before returning to the composer.
+      if (composerDefault && wasTop) { const next = topWindowLayer(currentLayers.current), takes = next !== null && (next.masked === true || next.priority >= WINDOW_PRIORITY.approval); focus.current = takes; setWindowFocused(takes); }
       setLayers(currentLayers.current);
     };
   }, [composerDefault]);
@@ -92,38 +92,37 @@ export function WindowStackProvider({ children, reservedRows, decisionReserve, m
   const value = useMemo<Stack>(() => ({ register, top, letters: !!top && top === letters, setLetters, open: layers.length, reservedRows, composing, composerWindows: composerDefault, accepts, focusTop, focusInput, topPriority, decisions, decisionReserve, answering, deciding }),
     [register, top, letters, layers.length, reservedRows, composing, composerDefault, accepts, focusTop, focusInput, topPriority, decisions, decisionReserve, answering, deciding]);
   const { stdin } = useStdin();
-  const transfer = useRef('');
+  // The composer listens continuously and checks focus synchronously. Queue the
+  // prefix before the next read, without waiting for a focus render.
   const message = useCallback((text: string) => {
-    transfer.current += text;
+    if (currentLayers.current.some(layer => layer.masked) || stdin.destroyed || stdin.readableEnded || /\p{Cc}/u.test(text)) return;
     focusInput();
-  }, [focusInput]);
-  // Deliver only printable text, through the composer's paste handler after its focus
-  // change has committed. Never replay a control sequence or a card shortcut.
-  useEffect(() => {
-    const text = transfer.current;
-    transfer.current = '';
-    if (text && composing && accepts(null) && !stdin.destroyed && !stdin.readableEnded && !/\p{Cc}/u.test(text))
-      stdin.unshift('\x1b[200~' + text + '\x1b[201~');
-  }, [composing, accepts, stdin, top]);
-  return <WindowStackContext.Provider value={value}><CardMessageContext.Provider value={messages ? message : null}>{children}</CardMessageContext.Provider></WindowStackContext.Provider>;
+    stdin.unshift('\x1b[200~' + text + '\x1b[201~');
+  }, [focusInput, stdin]);
+  const canWrite = messages && !layers.some(layer => layer.masked);
+  return <WindowStackContext.Provider value={value}><CardMessageContext.Provider value={canWrite ? message : null}>{children}</CardMessageContext.Provider></WindowStackContext.Provider>;
 }
 
 /**
  * Registers an open window and answers whether it owns the keyboard now. Outside a provider (a card rendered on its own) an open window
  * owns its input, as every card did before the stack existed.
  */
-export function useWindowLayer(id: string, open = true, priority: number = WINDOW_PRIORITY.window, readOnly = false, decision = false, card = false, letters = false): boolean {
+export function useWindowLayer(id: string, open = true, priority: number = WINDOW_PRIORITY.window, readOnly = false, decision = false, card = false, masked = false): boolean {
   const stack = useContext(WindowStackContext);
   const opening = useContext(WindowOpeningContext), foreground = useRef(opening === 'foreground');
   foreground.current = opening === 'foreground';
   const register = stack?.register;
   // Sample the opening cause only when registering, so a turn ending or a refreshed snapshot cannot steal focus.
   // A decision window that turns into its own read-only result (the delivery card after y) registers anew: the result does not keep the keyboard.
-  useLayoutEffect(() => (open && register ? register(id, priority, foreground.current, readOnly, decision, card) : undefined), [id, open, priority, register, readOnly, decision, card]);
-  const setLetters = stack?.setLetters, active = open && stack?.top === id;
-  useLayoutEffect(() => { if (active) setLetters?.(letters ? id : null); }, [active, letters, id, setLetters]);
+  useLayoutEffect(() => (open && register ? register(id, priority, foreground.current, readOnly, decision, card, masked) : undefined), [id, open, priority, register, readOnly, decision, card, masked]);
   if (!stack) return open;
   return open && stack.top === id && !stack.composing;
+}
+
+export function useLetterHint(id: string, letters: boolean) {
+  const stack = useContext(WindowStackContext);
+  const setLetters = stack?.setLetters, active = stack?.top === id;
+  useLayoutEffect(() => { if (active) setLetters?.(letters ? id : null); }, [active, letters, id, setLetters]);
 }
 
 /** Synchronous guard as well as isActive: a focus-switch and an answer may arrive in the same input chunk. */

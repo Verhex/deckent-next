@@ -157,3 +157,17 @@ it.skipIf(process.platform === 'win32').concurrent('12 rows: once the files are 
     await card.type('\u001b'); await pause(400); expect(card.screen()).not.toContain('Teslim ·');
   } finally { await card.close(); }
 }, 90_000);
+
+it.skipIf(process.platform === 'win32').each(['poll', 'immediate', 'timer'])('reads the rest of a sentence after a stall in %s before accepting y', async phase => {
+  const session = openPtySession([process.execPath, FIXTURE], process.cwd(), {
+    ...process.env, ...personMarkersUnset(), TERM: 'xterm-256color', PTY_ROWS: '60', PTY_COLUMNS: '120', STALL: phase,
+  });
+  try {
+    await session.waitFor('HAZIR-HEDEF'); await session.type('git\r');
+    await session.waitFor('Hayır (n)'); await pause(500);
+    await session.type('y'); await session.waitFor('STALL', 0, 3000);
+    await session.type('arın'); await pause(1400);
+    expect(session.text()).not.toContain('CLOSED');
+    expect(terminalBuffers(session.raw(), 120, 60).text).toContain('yarın');
+  } finally { await session.close(); }
+});

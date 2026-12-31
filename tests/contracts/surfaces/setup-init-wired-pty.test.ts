@@ -195,7 +195,7 @@ describe.skipIf(process.platform !== 'linux')('I-S3 deckent init on a real PTY (
     const f = await fixture();
     // BeUser walk16: the yes/no cards of the same flow take the letter they show, (y) on the question and (n) on the Apply card.
     const run = await f.pty('not-applied', [process.execPath, cli, 'init'], [['> 1. Language', '1\r'], ['> 3. Folder', '1\r'], ['> 5. Who uses', '1\r'],
-      ['No (n)', 'y'], ['Apply these choices (y)', 'n'], ['deckent setup', '\u001b']]);
+      ['No (n)', 'y'], ['Apply these choices (y)', 'n'], ['1. Run (y)', '\u001b']]);
     expect(run.timeout, run.output?.slice(-3000)).toBeUndefined();
     expect(run.output).toContain('Yes (y)'); expect(run.output).toContain('Not now (n)');
     expect(run.status).toBe(1);
