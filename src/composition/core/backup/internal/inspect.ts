@@ -1,4 +1,4 @@
-import { restoreLeftovers, listBackupSets, lastBackupVerifications, openLocalIntegrityAuthority, BACKUP_AUDIT_LOCATIONS, type BackupSetEntry } from '#adapters/index.js';
+import { restoreLeftovers, listBackupSets, lastBackupVerifications, openLocalIntegrityAuthority, BACKUP_AUDIT_LOCATIONS, type BackupSetEntry, type BackupVerification } from '#adapters/index.js';
 import { listConfiguredSecretNames } from '#composition/core/secrets/index.js';
 import { lstat } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
@@ -20,8 +20,8 @@ export async function inspectConfiguredRecoveryFiles(projectRoot: string, option
 export async function listRecoverySets(config: ResolvedConfig) {
   const layout = config.productLayout, limits = config.installation.packageMeasurement, directory = join(productResourcePath(layout, 'ledgerBackups'), 'recovery');
   const authority = await openLocalIntegrityAuthority(layout, config.approvals.keyFile).catch(() => null);
-  const verified = authority ? await lastBackupVerifications(join(productResourcePath(layout, 'audit'), BACKUP_AUDIT_LOCATIONS.installation), limits, authority) : new Map<string, number>();
-  return { directory, sets: await listBackupSets(directory, limits, verified) as readonly BackupSetEntry[] };
+  const verified = authority ? await lastBackupVerifications(join(productResourcePath(layout, 'audit'), BACKUP_AUDIT_LOCATIONS.installation), limits, authority) : new Map<string, BackupVerification>();
+  return { directory, verified, sets: await listBackupSets(directory, limits, verified) as readonly BackupSetEntry[] };
 }
 /** C-ADMIN `deckent backup`: the default recovery folder's sets (no passphrase, nothing decrypted), the schedule, and whether the scheduled
  * backup passphrase is kept in this installation's own store (lost with the machine; read through the assurance-gated name reader, unknown when refused). Last verification comes only from sealed records. */

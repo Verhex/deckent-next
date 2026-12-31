@@ -60,7 +60,7 @@ export { capturedWorkspacePatch } from './internal/snapshot.js';
 export { prepareIntegrationSnapshot } from './internal/snapshot.js';
 
 export { createWorkspaceQueuePreparation } from './internal/queue-preparation.js';
-export { workspaceQueueShadow, workspaceQueueChange } from './internal/queue-shadow.js';
+export { workspaceQueueShadow, workspaceQueueChange, runPatchChange } from './internal/queue-shadow.js';
 export type { /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ WorkspaceQueueShadowPorts } from './internal/queue-shadow.js';
 export type { EffectivePatch, PatchStarts } from '#engine/core/workspace-patch-contract/index.js';
 export { assertIntegrationBase } from './internal/git-integration-base.js';

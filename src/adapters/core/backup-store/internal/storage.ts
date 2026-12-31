@@ -1,6 +1,7 @@
 import { lstat, mkdir, readdir, rename, rm } from 'node:fs/promises';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { CATALOG_PROJECT_GUARD, CATALOG_UNPROVEN_FLAG, FileInstallationIdentityStore, FileProjectIdentityStore, catalogProjectGuardBytes, parseCatalogProjectGuard, parseCatalogUnprovenFlag,
   parseProjectIdentityRecord, readCatalogProjectGuard, type CatalogProjectGuard } from '#adapters/core/installation-files/index.js';
 import { runtimeSocketLocation } from '#adapters/core/local-runtime-socket/index.js';
@@ -110,12 +111,9 @@ export class FileBackupStorage implements BackupStoragePort {
     const archivedLayout = resolveProductLayout({ projectRoot: state.projectRoot, root: state.layoutRoot, resources: customResources });
     if (target === state.projectRoot && productResourcePath(layout, 'ledger') !== productResourcePath(archivedLayout, 'ledger')) return refuse('BACKUP_PATH_UNSAFE');
     const targetConfig = join(target, '.deckent/config.json');
-    // One file for both layers there: only a set whose layers are one document can fill it, and only while no file is there (two separate files with the
-    // same content make the same set). A held restore passed this check before it published.
+    // One file for both layers there: only a set whose layers are one document can fill it; the file itself is compared once its restored content is known.
     const oneConfig = !!this.source.globalConfigPath && await namesOneFile(productResourcePath(layout, 'config'), this.source.globalConfigPath);
     if (oneConfig && !archivedAsOneConfig(state)) return refuse('BACKUP_TARGET_ONE_CONFIG', { path: productResourcePath(layout, 'config') });
-    const present = (path: string) => lstat(path).then(() => true, error => { if (error.code === 'ENOENT') return false; throw error; });
-    if (oneConfig && await present(productResourcePath(layout, 'config')) && !await present(restoreHoldPath(target))) return refuse('BACKUP_TARGET_CONFIG_PRESENT', { path: productResourcePath(layout, 'config') });
     if (!same && await lstat(targetConfig).catch(error => { if (error.code === 'ENOENT') return null; throw error; })) {
       // An existing target may host its service in another layout. Never replace its bootstrap while checking an unrelated ledger lock.
       let current;
@@ -193,6 +191,9 @@ export class FileBackupStorage implements BackupStoragePort {
             catch (error) { return conflict(error instanceof ConfigValidationError ? String(error.issues[0]?.path ?? '').split('.')[0] || 'config' : 'config'); } };
           if (effective().approvals.keyFile !== state.keyFile) { config['approvals'] = { ...(config['approvals'] as Record<string, unknown> | undefined), keyFile: state.keyFile }; changed.add('/approvals/keyFile'); }
           restoredConfig = effective();
+          // Two separate files with the same content make the same set as one shared file, so a file that is there is not replaced: only one that already holds
+          // exactly this document passes, the one an interrupted restore of this set published. A hold does not name its set, so it excuses nothing.
+          if (oneConfig && await differs(productResourcePath(layout, 'config'), config, this.limits.maxFileBytes)) return refuse('BACKUP_TARGET_CONFIG_PRESENT', { path: productResourcePath(layout, 'config') });
           changed.add('/backup/schedule'); content = Buffer.from(JSON.stringify(config, null, 2) + '\n');
         }
         await writePrivate(join(productResourcePath(staged, item.resource), ...(item.path ? item.path.split('/') : [])), content);
@@ -267,6 +268,11 @@ export class FileBackupStorage implements BackupStoragePort {
   }
 }
 
+/** Whether a file is there that does not hold this JSON document; an unreadable or malformed one does not. */
+async function differs(path: string, document: Record<string, unknown>, maximum: number): Promise<boolean> {
+  try { return !isDeepStrictEqual(JSON.parse((await readPrivate(path, maximum)).toString('utf8')), JSON.parse(JSON.stringify(document))); }
+  catch (error) { return (error as { code?: string }).code !== 'ENOENT'; }
+}
 /** S1 D1: the per-user global config is shared by this user's installations: restore adds only archived sections it lacks, never replaces a present
  * one (`kept`), keeps an unreadable file (ignored by config loading) as `.damaged-<token>` and writes with the config writer (lock, read digest
  * precondition, atomic 0600). Astra 2475 R1: read before any write; `effective` is the layer loaded after restore; no archived layer, no write. */

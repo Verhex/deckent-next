@@ -1,7 +1,7 @@
 import { REBIND_CLASS } from '#domain/index.js';
 import { PREVIOUS_LEDGER_VERSION } from '../../fixtures/ledger-previous.js';
 import { Worker } from 'node:worker_threads';
-import { chmod, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, cp, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { Readable } from 'node:stream';
@@ -691,16 +691,34 @@ it.skipIf(process.platform !== 'linux')('daily schedule without a fresh set: no 
     for(const text of [error!.message,english!,turkish!]) expect(text).toContain(`deckent backup create --scope scope --set ${directory}/`);};
   await stopped(startConfiguredRuntimeService(f.root,{async onPage(){},async onError(){}},{env:f.env}),'no verified recovery set','doğrulanmış kurtarma seti yok');
   const version=()=>{const now=new DatabaseSync(f.ledger,{readOnly:true});try{return now.prepare('PRAGMA user_version').get()?.user_version;}finally{now.close();}};expect(version()).toBe(PREVIOUS_LEDGER_VERSION);
-  await call(f,'create',phrase,{set}); // the way out the message names works on the older ledger
-  const taken=(await stat(join(set,'MANIFEST.sha256'))).mtimeMs,day=86400000;
+  const taken=Date.parse((await call(f,'create',phrase,{set})).createdAt),day=86400000; // the way out the message names works on the older ledger
   const at=async(now:number)=>{vi.useFakeTimers({toFake:['Date'],now});try{await prepareScheduledBackup(f.root,{env:f.env},{onBackup:event=>{events.push(event);}});}finally{vi.useRealTimers();}};
-  await at(Math.floor(taken+day));expect(events).toEqual([{trigger:'before-upgrade',status:'failed',code:'BACKUP_SCHEDULE_SECRET_REQUIRED',set:'by-hand',ageMs:expect.any(Number)}]);
-  await stopped(at(Math.floor(taken+day)+1),'24:00:00','24:00:00');
-  await stopped(at(Math.floor(taken)-3600000),'clock','saat');
-  const now=Math.floor(taken)+3600000,ledger=join(set,'ledger.db'),bytes=await readFile(ledger);await at(now);
+  await at(taken+day);expect(events).toEqual([{trigger:'before-upgrade',status:'failed',code:'BACKUP_SCHEDULE_SECRET_REQUIRED',set:'by-hand',ageMs:expect.any(Number)}]);
+  await stopped(at(taken+day+1),'24:00:00','24:00:00');
+  await stopped(at(taken-3600000),'clock','saat');
+  const now=taken+3600000,ledger=join(set,'ledger.db'),bytes=await readFile(ledger);await at(now);
   await writeFile(ledger,Buffer.concat([bytes,Buffer.from('x')]));await stopped(at(now),'no verified recovery set','doğrulanmış kurtarma seti yok');await writeFile(ledger,bytes);await at(now);
   await rm(join(f.layout.root,'audit/backup-operations'),{recursive:true});await stopped(at(now),'no verified recovery set','doğrulanmış kurtarma seti yok');
   expect(events).toHaveLength(3);
+});
+it.skipIf(process.platform !== 'linux')('daily schedule: a set stands in only by the time it was taken, for its own installation and with the content its verification recorded',async()=>{
+  const f=await fixture(),other=await fixture(),path=join(f.root,'.deckent/config.json'),config=JSON.parse(await readFile(path,'utf8'));
+  config.backup={schedule:'daily',retention:3};await writeFile(path,JSON.stringify(config));clearConfigCache();
+  const old=join(f.base,'old'),recovery=join(f.layout.root,'state/backups/recovery'),day=86400000;
+  const upgrade=()=>prepareScheduledBackup(f.root,{env:f.env},{onBackup:event=>{events.push(event);}}).then(()=>null,(error:DeckentError)=>error.localize!('en').message),events:BackupScheduleEvent[]=[];
+  vi.useFakeTimers({toFake:['Date'],now:Date.now()-7*day});try{await call(f,'create',phrase,{set:old});}finally{vi.useRealTimers();}
+  const db=new DatabaseSync(f.ledger);db.exec(DOWNGRADE_TO_PREVIOUS_LEDGER_SQL);db.close();
+  await mkdir(recovery,{recursive:true,mode:0o700});await cp(old,join(recovery,'copied'),{recursive:true});await call(f,'verify',phrase,{set:join(recovery,'copied')});
+  expect(await upgrade()).toContain('older than 24 hours (age 168:00:'); // a week old, though its files and its verification are from today
+  await rm(join(recovery,'copied'),{recursive:true});
+  await call(other,'create');await cp(other.set,join(recovery,'foreign'),{recursive:true});await call(f,'verify',phrase,{set:join(recovery,'foreign')});
+  expect(await upgrade()).toContain('no verified recovery set'); // a restore here would refuse it
+  const own=join(recovery,'own');await call(f,'create',phrase,{set:own});const verified=await stat(join(own,'MANIFEST.sha256'));
+  await cp(old,join(recovery,'copied'),{recursive:true});await call(f,'verify',phrase,{set:join(recovery,'copied')});
+  expect(await upgrade()).toBeNull();expect(events).toEqual([expect.objectContaining({status:'failed',set:'own'})]); // the older set listed first does not hide it
+  const write=new DatabaseSync(f.ledger);write.exec('UPDATE backup_count SET n=1');write.close();
+  await call(f,'create',phrase,{set:join(f.base,'later')});await rm(own,{recursive:true});await cp(join(f.base,'later'),own,{recursive:true});await utimes(join(own,'MANIFEST.sha256'),verified.atime,verified.mtime);
+  expect(await upgrade()).toContain('older than 24 hours');expect(events).toHaveLength(1); // another set under a verified name
 });
 // L343: the store reads the resolved path, so the audit names that one and "last verified" is the same under any spelling.
 it.skipIf(process.platform === 'win32')('a set verified under another spelling of its path is on record in the list',async()=>{

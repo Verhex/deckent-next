@@ -22,7 +22,7 @@ export class SqliteInventoryReader implements DispatchInventoryStore {
   async loadEffect(scopeId: string, commandId: string) { return new SqliteEffectJournal(this.db).loadEffect(scopeId, commandId); }
   /** BeUser DR2-05: where a Run's work was made (its recorded source), read without a writer. */
   async loadRunWorkspaceCustody(scopeId: string, runId: string) { return new SqliteRunWorkspaceCustody(this.db).loadRunWorkspaceCustody(scopeId, runId); }
-  runsStartedAt(scopeId: string, commit: string, limit: number) { return new SqliteRunWorkspaceCustody(this.db).runsStartedAt(scopeId, commit, limit); }
+  runsStartedAt(...query: Parameters<SqliteRunWorkspaceCustody['runsStartedAt']>) { return new SqliteRunWorkspaceCustody(this.db).runsStartedAt(...query); }
   constructor(path: string, options: SqliteInventoryOptions) {
     const parsed = sqliteLedgerOptionsSchema.unwrap().pick({ busyTimeoutMs: true }).strict().safeParse(options);
     if (!parsed.success) throw new AttemptStoreError('ATTEMPT_STORE_OPTIONS');

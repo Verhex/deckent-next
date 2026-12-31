@@ -33,7 +33,7 @@ export function queueWorkPermit(root: string, c: PermitContext, options: ConfigL
   if (!c.integrity) throw new TargetQueueError('QUEUE_AUTHORITY_REQUIRED');
   const { current, ...reads } = permitReads(root, { ...c, integrity: c.integrity }, options);
   return new WorkPermitApplication({ ...reads, async loadRun(scopeId, runId) { return (await c.openAttempts()).loadRun(scopeId, runId); },
-    async undone(part) { return undoneByDelivered(await c.openAttempts(), c.artifacts, c.config.artifacts.maxBytes, part); },
+    async undone(part) { return undoneByDelivered(await c.openAttempts(), c.artifacts, c.config.artifacts.maxBytes, part, c.readStart); },
     async summarize(record) {
       const store = await c.openAttempts(), { policy, config } = await current(), identity = record.request.identity;
       // The candidate may stand on a branch that was put back since: what the part was built on must be there now as well, or its person decides.

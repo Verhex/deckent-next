@@ -1,7 +1,7 @@
-import { chmod, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { appendFile, chmod, mkdir, mkdtemp, open, readdir, readFile, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { toolErrorClass } from '#capabilities/index.js';
 import { ABSENT_FILE_VERSION, WorkspaceFileTarget, createWorkspaceReadTools, createWorkspaceScope, DEFAULT_WORKSPACE_READ_DENY, fileContentVersion, planWorkspaceEdit,
   isWriteApprovalFloored, readWritableFile, resolveWritable } from '#adapters/index.js';
@@ -161,6 +161,23 @@ describe.skipIf(process.platform !== 'linux')('workspace write (T-L4 slice 2)', 
     resolves = 0;
     await once.apply({ target: ref('src/a.ts'), operation: { id: 'workspace.file.write', version: 1 }, idempotencyKey: '1'.repeat(64), expectedVersion: current, input: { content: 'once\n' } });
     expect(resolves).toBe(1);
+  });
+
+  it('reads at most one byte past the limit of a file that grows after its size was checked, and calls it changed', async () => {
+    const { root, scope } = await workspace(), path = join(root, 'src', 'a.ts'), target = { ok: true, rel: 'src/a.ts', parentRel: 'src', name: 'a.ts' } as const, limit = 64;
+    const handle = await open(path), proto = Object.getPrototypeOf(handle) as typeof handle; await handle.close();
+    for (const when of ['before', 'after'] as const) {
+      await writeFile(path, 'small\n');
+      const inode = (await stat(path)).ino, realStat = proto.stat, realRead = proto.read, realReadFile = proto.readFile; let grown = false, taken = 0;
+      const grow = async (ino: number | bigint) => { if (!grown && ino === inode) { grown = true; await appendFile(path, 'x'.repeat(10_000)); } };
+      vi.spyOn(proto, 'stat').mockImplementation(async function (this: typeof handle) {
+        const seen = await realStat.call(this); await grow(seen.ino); return when === 'before' ? realStat.call(this) : seen;
+      } as never);
+      vi.spyOn(proto, 'read').mockImplementation(async function (this: typeof handle, ...args: unknown[]) { const got = await (realRead as (...rest: unknown[]) => Promise<{ bytesRead: number }>).apply(this, args); taken += got.bytesRead; return got; } as never);
+      vi.spyOn(proto, 'readFile').mockImplementation(async function (this: typeof handle) { const got = await realReadFile.call(this); taken += got.length; return got; } as never);
+      try { expect(await readWritableFile(scope, target, limit), when).toEqual({ ok: false, error: 'changed' }); } finally { vi.restoreAllMocks(); }
+      expect(grown, when).toBe(true); expect(taken, when).toBeLessThanOrEqual(limit + 1);
+    }
   });
 
   it('never writes to a file another program changed during the last checks: in place, by a rename of its own or while it moved the folder away', async () => {

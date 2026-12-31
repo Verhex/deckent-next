@@ -3,7 +3,7 @@ import type { TargetQueueRecord } from '#domain/index.js';
 import { SqliteTargetQueue, captureLocalInteractiveTerminal, localPrincipalChannel, withLocalPrincipalChannel, readLocalOsIdentity, type LocalPeerIdentity, SqliteAuditStore, openSqliteLedgerReadOnly } from '#adapters/index.js';
 import { readConfiguredDeliveryRuns, acceptConfiguredSentencePatch } from '#composition/core/runs/index.js';
 import { previewConfiguredWorkspacePatch } from '#composition/core/workspace-patch/index.js';
-import { workspacePatchChangeFacts, awaitingDeliveryTask, type SentencePart, createTargetQueueService, selectQueueActor, recordTargetBatchDecision, type BatchPeer, type DecisionBatch } from '#engine/index.js';
+import { patchAfterStarts, permitPatchStarts, runPatchChange, awaitingDeliveryTask, type SentencePart, createTargetQueueService, selectQueueActor, recordTargetBatchDecision, type BatchPeer, type DecisionBatch } from '#engine/index.js';
 import { loadComposedConfig } from '#composition/core/root/index.js';
 import { pendingTickets, queueDeliveredUnderPermit, queuePermitEnded, queueWaiting, queueWorkPermit } from './queue-permit.js';
 import { queueEffects, queuePreparation, queueReattempt, queueRunDelivery } from './queue-prepare.js';
@@ -44,12 +44,14 @@ export async function createTargetQueueHost(root: string, instanceId: string, op
           const identity = run.bindings.find(row => row.identity.taskId === task.id && row.identity.attemptId === brief.attemptId)?.identity;
           if (!identity || parts.length >= c.bounds.capacity) continue;
           const patch = await previewConfiguredWorkspacePatch(root, identity, options, c.runControlBinding()).catch(() => null);
-          if (patch?.patch.changes.length && patch.scope.status === 'in-scope') {
+          // Everything the delivery will write, also a start's change that this part put back. What cannot be read names no path: the order leaves that part to its own card.
+          const change = patch?.patch.changes.length ? await permitPatchStarts(store, c.artifacts, c.limits.maxBytes, c.readStart)(patch.patch).then(starts => runPatchChange(run, identity, patchAfterStarts(patch.patch, starts), c.scopeMode), () => null) : null;
+          if (patch?.patch.changes.length && (!change || change.scope === 'in-scope')) {
             const claim = brief.report?.status === 'reported' ? brief.report.report : null;
-            const { added, removed, paths } = workspacePatchChangeFacts(patch.patch, patch.scope);
+            const { added, removed, paths, instructionSurface } = change ?? { added: 0, removed: 0, paths: [] };
             parts.push({ identity, details: { title: task.taskBrief?.title ?? task.taskBrief?.task?.split('\n')[0] ?? task.id,
                 report: claim ? [claim.summary, ...claim.openIssues].join(' · ') : null, added, removed },
-              previous: !!previous, sensitive: !!patch.scope.instructionSurface?.length, revision: run.revision, unknown, outputDigest: patch.receipt.digest, paths });
+              previous: !!previous, sensitive: !!instructionSurface?.length, revision: run.revision, unknown, outputDigest: patch.receipt.digest, paths });
           }
         }
       }

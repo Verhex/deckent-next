@@ -209,3 +209,15 @@ it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket: b
   await rm(path); await restore(f); clearConfigCache(); expect(await readFile(path)).toEqual(key);
   const next = await localPermitEpoch(layout); expect(next).toMatch(/^[a-f0-9]{64}$/u); expect(next).not.toBe(old); await startsAndStops(f); expect(await readFile(path)).toEqual(key);
 });
+it.skipIf(process.platform !== 'linux')('one config file for both layers: after an interrupted restore only the set that published it may write it again', async () => {
+  const f = await fixture(), path = join(f.root, '.deckent/config.json'), other = join(f.base, 'other'), one = { ...f, set: join(f.base, 'one') }; f.env.DECKENT_GLOBAL_HOME = join(f.root, '.deckent');
+  const document = JSON.parse(await readFile(path, 'utf8'));
+  for (const [set, language] of [[one.set, 'tr'], [other, 'en']] as const) { await writeFile(path, JSON.stringify({ ...document, language })); clearConfigCache();
+    await executeBackup(f.root, { schemaVersion: 1, scopeId: 'scope', action: 'create', set }, phrase, { env: f.env }); }
+  await rm(path); clearConfigCache(); gate.under = [f.root, f.data]; gate.seen = 0; gate.failAt = 3;
+  await expect(restore(one)).rejects.toMatchObject({ code: 'BACKUP_RESTORE_INCOMPLETE' }); gate.failAt = 0;
+  const published = await readFile(path, 'utf8'); expect(JSON.parse(published)).toMatchObject({ language: 'tr' }); expect(await present(f.hold)).toBe(true); clearConfigCache();
+  await expect(restore({ ...f, set: other })).rejects.toMatchObject({ code: 'BACKUP_TARGET_CONFIG_PRESENT' });
+  expect(await readFile(path, 'utf8')).toBe(published); clearConfigCache();
+  await restore(one); expect(await present(f.hold)).toBe(false); expect(JSON.parse(await readFile(path, 'utf8'))).toMatchObject({ language: 'tr' });
+});

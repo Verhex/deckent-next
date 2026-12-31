@@ -125,7 +125,8 @@ describe.skipIf(process.platform !== 'linux')('local runtime socket request admi
         .toMatchObject({ schemaVersion: 24, ok: false, error: { code: 'RUNTIME_SERVICE_VERSION_UNSUPPORTED', params: { client: 24 } } });
       expect(await reply({ schemaVersion: 35, requestId: 'shutdown', operation: 'shutdownService', input: {} }))
         .toMatchObject({ ok: true, schemaVersion: 35 });
-      for (const operation of ['listProjects', 'listRuns', 'followSurfaceEvents', 'inspectOperation', 'steerChatTurn', 'requestRunCancellation', 'cancelChatTurn', 'invokeModel'])
+      // Also a delivery's question and card (`challengeTargetQueue`): what they carry since v36, a part that was `undone` among it, never reaches a published v35 client.
+      for (const operation of ['challengeTargetQueue', 'listProjects', 'listRuns', 'followSurfaceEvents', 'inspectOperation', 'steerChatTurn', 'requestRunCancellation', 'cancelChatTurn', 'invokeModel'])
         expect(await reply({ schemaVersion: 35, requestId: 'old', operation, channel: 'desktop', input: {},
           ...(operation === 'requestRunCancellation' ? {} : { delivery: { maxResultBytes: 4096 } }) }))
           .toMatchObject({ schemaVersion: 35, ok: false, error: { code: 'RUNTIME_SERVICE_VERSION_UNSUPPORTED' } });

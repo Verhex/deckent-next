@@ -47,11 +47,11 @@ export function permitPatchStarts(store: Pick<RunStore, 'loadRun'> & Parameters<
     const above = patchPredecessors(run.graph, taskId); if (!above.length) return null;
     const allowed = async (identity: AttemptIdentity) => { if (access !== 'service') await access(identity); }; await allowed(patch.identity);
     // The recorded starts, not the graph, say which patches this worker's copy held: a part accepted only later was never in it.
-    const started = new Set<string>(), permit = !!run.proposal?.permit, undone = new Map<string, { first: PatchFile | null; written: (PatchFile | null)[] }>();
+    const started = new Set<string>(), permit = !!run.proposal?.permit;
     const visit = async (identity: AttemptIdentity) => { for (const { kind, source } of (await readAttemptHandoffEvents(store, identity))?.events ?? [])
       if (kind === 'workspace-started-from-patch' && !started.has(source.attemptId)) { started.add(source.attemptId); await allowed(source); await visit(source); } };
     await visit(patch.identity);
-    const found = new Map<string, WorkspacePatch>(); let left = maxBytes;
+    const found = new Map<string, WorkspacePatch>(), held = new Map<string, WorkspacePatch>(); let left = maxBytes;
     for (const id of above) {
       const identity = run.bindings.filter(row => row.identity.taskId === id && row.observedKind === 'exited').at(-1)?.identity;
       if (!identity || run.progress.find(row => row.taskId === id)?.phase !== 'accepted' || !permit && !started.has(identity.attemptId)) continue;
@@ -61,25 +61,36 @@ export function permitPatchStarts(store: Pick<RunStore, 'loadRun'> & Parameters<
       const start = await readPatch(artifacts, identity, receipt);
       if (start.baseCommit !== patch.baseCommit) throw new WorkspacePatchError('PATCH_CORRUPT');
       found.set(id, start);
-      if (started.has(identity.attemptId)) for (const { path, before, after } of start.changes) if (!patch.changes.some(change => change.path === path))
-        undone.set(path, { first: before, written: [...undone.get(path)?.written ?? [], after] });
+      if (started.has(identity.attemptId)) held.set(id, start);
     }
+    const own = new Set(patch.changes.map(change => change.path)), written = patchStartsOf(run.graph, taskId, held)!.written;
+    const undone = new Map([...held.values()].flatMap(start => start.changes.filter(({ path }) => !own.has(path)).map(({ path, before }) => [path, { first: before, written: written.get(path)! }] as const)));
     if (permit) return { ...patchStartsOf(run.graph, taskId, found)!, undone };
     return undone.size ? { written: new Map(), left: new Map(), undone } : null;
   };
 }
 
+/** The patch as it applies once every start of it is delivered, which an order and a permit both wait for: what `assertIntegrationBase` then finds on the branch, told before. */
+export function patchAfterStarts(patch: WorkspacePatch, starts: PatchStarts | null): WorkspacePatch {
+  if (!starts) return patch;
+  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+  const changes = patch.changes.map(change => { const written = starts.written.get(change.path); return written?.length ? { ...change, before: written.at(-1)! } : change; });
+  for (const [path, { first, written }] of starts.undone ?? []) changes.push({ path, before: written.at(-1)!, after: first });
+  return { ...patch, changes: changes.filter(change => !same(change.before, change.after)).sort((a, b) => a.path < b.path ? -1 : 1) };
+}
+
 type StartStore = Parameters<typeof permitPatchStarts>[0];
-/** Owner 387: the parts built on this one that put a change of it back and were delivered before it: delivering it now brings that change back. Only their names leave here. */
+/** Owner 387: the parts built on this one that put a change of it back and were delivered before it: delivering it now brings that change back. Only their names leave here,
+ * and only to who may read those parts (`access`): a refused read throws, and the card then says that it is not known. */
 export async function undoneByDelivered(store: StartStore & { deliveredAttempts(scopeId: string, runId: string): readonly AttemptIdentity[] }, artifacts: ArtifactStore, maxBytes: number,
-  { scopeId, runId, taskId }: Pick<AttemptIdentity, 'scopeId' | 'runId' | 'taskId'>): Promise<readonly Readonly<{ taskId: string; how: 'undone' }>[]> {
+  { scopeId, runId, taskId }: Pick<AttemptIdentity, 'scopeId' | 'runId' | 'taskId'>, access: PatchStartAccess): Promise<readonly Readonly<{ taskId: string; how: 'undone' }>[]> {
   const run = await store.loadRun(scopeId, runId), delivered = run ? store.deliveredAttempts(scopeId, runId) : [], own = delivered.findIndex(row => row.taskId === taskId);
   const later = delivered.slice(0, own < 0 ? undefined : own).filter(row => patchPredecessors(run!.graph, row.taskId).includes(taskId));
   if (!later.length) return [];
-  const read = async (identity: AttemptIdentity | undefined) => { const receipt = identity && (await store.loadBoundDispatch(identity))?.patch; if (!receipt) throw new WorkspacePatchError('PATCH_CORRUPT'); return readPatch(artifacts, identity, receipt); };
+  const read = async (identity: AttemptIdentity | undefined) => { const receipt = identity && (await store.loadBoundDispatch(identity))?.patch; if (!receipt) throw new WorkspacePatchError('PATCH_CORRUPT'); if (access !== 'service') await access(identity); return readPatch(artifacts, identity, receipt); };
   const patch = await read(run!.bindings.filter(row => row.identity.taskId === taskId && row.observedKind === 'exited').at(-1)?.identity), found = new Set<string>();
   for (const identity of later) {
-    const undone = (await permitPatchStarts(store, artifacts, maxBytes, 'service')(await read(identity)))?.undone;
+    const undone = (await permitPatchStarts(store, artifacts, maxBytes, access)(await read(identity)))?.undone;
     if (patch.changes.some(({ path, after }) => undone?.get(path)?.written.some(file => JSON.stringify(file) === JSON.stringify(after)))) found.add(identity.taskId);
   }
   return [...found].map(id => ({ taskId: id, how: 'undone' }));

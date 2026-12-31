@@ -209,7 +209,8 @@ export class WorkPermitApplication {
         && tickets.some(row => row.request.commandId === part.commandId));
     });
   }
-  /** The tickets one card may name: a part of a job with a permit stands alone, and a set-aside part of any job is never carried along. What cannot be read stands alone too. */
+  /** The tickets one card may name: a part of a job with a permit stands alone, and a set-aside part of any job is never carried along. A part is not on
+   * one card with a later one queued before it either: that delivery can change what this part's card must say (owner 387). What cannot be read stands alone too. */
   async cardRows(rows: readonly TargetQueueRecord[]): Promise<readonly TargetQueueRecord[]> {
     const [first, ...rest] = rows;
     const alone = async (record: TargetQueueRecord) => {
@@ -218,7 +219,9 @@ export class WorkPermitApplication {
     };
     if (!first || !rest.length || await alone(first)) return rows.slice(0, 1);
     const kept = [first], aside = (part: Ahead) => { try { return partDismissal(this.ports.audit, part) !== null; } catch { return true; } };
-    for (const record of rest) { if (aside(record.request.identity) || await alone(record)) break; kept.push(record); }
+    const undone = async ({ request: { identity: own } }: TargetQueueRecord) => { const run = await this.ports.loadRun(own.scopeId, own.runId).catch(() => null);
+      return !run || kept.some(({ request: { identity } }) => identity.scopeId === own.scopeId && identity.runId === own.runId && patchPredecessors(run.graph, identity.taskId).includes(own.taskId)); };
+    for (const record of rest) { if (aside(record.request.identity) || await alone(record) || await undone(record)) break; kept.push(record); }
     return kept;
   }
   /** Before a delivery card is shown. A job without a permit gets no record. */

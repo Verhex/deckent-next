@@ -1,12 +1,20 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { worker } from '../support/container-coding-worker.js';
+import { FileArtifactStore, readLocalOsIdentity } from '#adapters/index.js';
+import { RUNTIME_SERVICE_SCHEMA_VERSION } from '#engine/index.js';
+// eslint-disable-next-line no-restricted-imports -- the service's own queue host, without a listening service
+import { createTargetQueueHost } from '#composition/core/runtime-service/internal/queue-host.js';
 import { BEAT, closeJobs, job, LIST, SCOPE, stateModelEvidence, until } from '../support/work-permit-job.js';
 
 // What one part's card says and does about the other parts of its job. Same fixture and stand-ins as work-permit-terminal-e2e.
 vi.mock('#platform/index.js', async original => (await import('../support/service-build.js')).withServiceBuild(original as () => Promise<object>));
 vi.mock('#adapters/index.js', async original => (await import('../support/container-coding-worker.js')).withContainerCodingWorker(original as () => Promise<object>));
-beforeAll(stateModelEvidence); afterEach(closeJobs, 60_000);
+// Only the test that gives an order itself stands in for its terminal.
+const order = vi.hoisted(() => ({ here: false }));
+vi.mock('#adapters/core/local-principal/internal/interactive.js', async original => { const real = await original<{ captureLocalInteractiveTerminal(...args: unknown[]): Promise<unknown> }>();
+  return { ...real, captureLocalInteractiveTerminal: async (...args: unknown[]) => order.here ? { processStart: 'start', terminal: '/dev/pts/1' } : real.captureLocalInteractiveTerminal(...args) }; });
+beforeAll(stateModelEvidence); afterEach(async () => { order.here = false; await closeJobs(); }, 60_000);
 
 describe.skipIf(process.platform !== 'linux' || !process.env['DECKENT_TEST_DOCKER_IMAGE'])('one part of a job with a permit and the others', { timeout: 240_000 }, () => {
   it('a part set aside does not go with the yes on another part\'s card', async () => {
@@ -50,5 +58,24 @@ describe.skipIf(process.platform !== 'linux' || !process.env['DECKENT_TEST_DOCKE
     const card = deliver('t'); await card.shows('y prepare a queue ticket'); expect(card.output()).toContain(said); expect(await f.files()).not.toContain('package.json');
     await card.type('y'); await card.shows('Queue ticket'); await f.ready('t'); const exact = deliver('t'); await exact.shows('Write refs/heads/dogfood/adopted?'); expect(exact.output()).toContain(said);
     await exact.type('y'); await exact.shows('Move refs/heads/dogfood/adopted'); await exact.type('y'); await f.arrive('package.json'); // the person decided
+  });
+  it('an order asks about a sensitive file that a part only put back, and the yes delivers it', async () => {
+    worker.removes = 'package.json'; const f = await job(['package.json', 'next.txt'], 2000, ['u']), stop = await f.start(); await f.ready('t');
+    const first = f.command('task', 'deliver', '--scope', SCOPE, '--run', 'r1', '--task', 't'); await first.shows('Write refs/heads/dogfood/adopted?'); await first.type('y'); await first.shows('Move refs/heads/dogfood/adopted'); await first.type('y');
+    await f.arrive('package.json'); await f.standing('u'); await stop(); order.here = true;
+    const host = await createTargetQueueHost(f.project, 'order', f.options, async () => ['r1']), { id, issuer, subject, assurance } = readLocalOsIdentity();
+    const peer = { pid: process.pid, uid: process.getuid!(), gid: process.getgid!(), assurance: 'linux-so-peercred' as const }, signal = new AbortController().signal;
+    const call = (operation: string, input: object) => host.execute({ schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION, requestId: operation, operation, input: { schemaVersion: 1, scopeId: SCOPE, ...input }, delivery: { maxResultBytes: 1 << 16 } } as never, peer, 1 << 17);
+    const say = (turn: string) => host.deliverySentence(SCOPE, peer, { id, issuer, subject, assurance, scopeIds: [SCOPE] }, 'işleri teslim al', turn);
+    // What the part was built on cannot be read: nothing is said to be harmless, the part keeps its own card.
+    const real = FileArtifactStore.prototype.read, lost = vi.spyOn(FileArtifactStore.prototype, 'read').mockImplementation(async function (this: FileArtifactStore, ...args) { const bytes = await real.apply(this, args);
+      if (String(bytes).startsWith('{"schemaVersion":1,"kind":"workspace-patch"') && JSON.parse(String(bytes)).identity.taskId === 't') throw new Error('gone'); return bytes; });
+    expect(await (await say('unread'))!(['r1'], signal)).toEqual([['blocked']]); expect(await call('challengeTargetQueue', { ask: 'sensitive' })).toBeNull(); expect(lost).toHaveBeenCalled(); lost.mockRestore();
+    const deliver = await say('turn');
+    expect(await deliver!(['r1'], signal)).toEqual([['sensitive']]); expect(await f.files()).toContain('package.json');
+    const card = await call('challengeTargetQueue', { ask: 'sensitive' }) as { digest: string; capability: string };
+    expect(card).toMatchObject({ items: [{ taskId: 'u', reasons: ['packages'], paths: ['next.txt', 'package.json'], added: 1, removed: 1 }] });
+    await call('answerTargetQueue', { digest: card.digest, capability: card.capability, answer: 'allow' });
+    expect(await f.files()).toContain('next.txt'); expect(await f.files()).not.toContain('package.json');
   });
 });

@@ -50,7 +50,7 @@
   "cli.task.menu.runLine": "Run {run} · scope {scope}",
   "cli.task.menu.noRuns": "No Runs in scope {scope}. Start one with: deckent do --request <text>",
   "cli.task.menu.pickRun": "Choose a Run (scope {scope})",
-  "cli.task.menu.olderRuns": "Only the newest {count} Runs are listed. Open an older one by its id: deckent task --scope {scope} --run <id>",
+  "cli.task.menu.olderRuns": "Only the newest {count} Runs are listed. Open an older one by its id: deckent task --scope {sh_scope} --run <id>",
   "cli.task.menu.runRow": "{id} · {done}/{total} tasks accepted · {title}",
   "cli.task.menu.pickTask": "Choose a task of Run {run}",
   "cli.task.menu.taskRow": "{task} · {phase} · {title}",

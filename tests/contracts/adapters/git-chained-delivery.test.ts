@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { GitIntegrationTarget, GitIntegrationDelivery, GitIntegrationAdoption, GitWorkspaceBroker, GitRunWorkspaceProvider, LocalOsSessionAuthority,
   applyAcceptedPredecessorPatches, cardReadGit, resolveGitWorkTarget, listBase, readBaseBlobs, readWorkspace, diffAgainstBase, hashAlgorithmOf, type GitWorkspaceOptions } from '#adapters/index.js';
 import { integrationManifestSchema, patchDigest, patchFile, patchExclusions, workspacePatchSchema, capturedWorkspacePatch, WorkspaceAdoptionApplication,
-  WorkspaceDeliveryApplication, assertIntegrationBase, patchStartsOf, permitPatchStarts, undoneByDelivered, handoffEventCommandId, workspacePatchChangeFacts, SnapshotBudget, type WorkspacePatch, type IntegrationDeliveryRecord, type IntegrationAdoptionRecord,
+  WorkspaceDeliveryApplication, assertIntegrationBase, carriedParts, patchAfterStarts, patchStartsOf, permitPatchStarts, undoneByDelivered, type PatchStartAccess, handoffEventCommandId, workspacePatchChangeFacts, SnapshotBudget, type WorkspacePatch, type IntegrationDeliveryRecord, type IntegrationAdoptionRecord,
   type IntegrationAdoptionStore, type IntegrationDeliveryStore } from '#engine/index.js';
 import { reattemptEligibility, reattemptGraph } from '#engine/index.js';
 import { queueServiceActor, targetQueueRequestSchema, type RunSnapshot, type TargetQueueRecord } from '#domain/index.js';
@@ -51,7 +51,7 @@ async function chain(/** The dependent's job has a permit: its accepted starts m
     snapshotDigest: patchDigest('p'), exclusions: patchExclusions, changes: Object.entries(first).map(([path, [before, after, mode]]) => ({ path, before: file(before), after: file(after, mode) })) });
   patches.set('p', predecessor);
   /** What the predecessor's card would say after these deliveries, in this order. */
-  const undone = (...delivered: string[]) => undoneByDelivered({ ...ledger, deliveredAttempts: () => delivered.map(identity) } as never, artifacts, limits.maxBytes, identity('p'));
+  const undoneAs = (access: PatchStartAccess, ...delivered: string[]) => undoneByDelivered({ ...ledger, deliveredAttempts: () => delivered.map(identity) } as never, artifacts, limits.maxBytes, identity('p'), access), undone = (...delivered: string[]) => undoneAs('service', ...delivered);
   const shown: { files: readonly string[]; added: number; removed: number }[] = [];
   const candidate = async (p: WorkspacePatch, commandId = 'candidate-' + p.identity.taskId) => {
     const receipt = receiptOf(p), command = { schemaVersion: 1 as const, commandId, identity: p.identity, proposal: '0'.repeat(20) };
@@ -102,7 +102,7 @@ async function chain(/** The dependent's job has a permit: its accepted starts m
     const before = await readBaseBlobs(lease, startOptions, budget(), changed.flatMap(path => { const entry = listing.get(path); return entry ? [[path, entry] as const] : []; }));
     return capturedWorkspacePatch(id, currentSource, at, changed, before, after);
   };
-  return { undone, git, base, targetRef, sourceRoot, target, predecessor, shown, candidate, deliver, adopt, dependent, rerun, raw: (args: string[]) => exec('/usr/bin/git', ['-C', sourceRoot, ...args]).then(out => out.stdout) };
+  return { undone, undoneAs, git, base, targetRef, sourceRoot, target, predecessor, shown, candidate, deliver, adopt, dependent, rerun, raw: (args: string[]) => exec('/usr/bin/git', ['-C', sourceRoot, ...args]).then(out => out.stdout) };
 }
 
 describe.skipIf(process.platform !== 'linux')('chained delivery (accepted-patch edge)', () => {
@@ -231,6 +231,30 @@ describe.skipIf(process.platform !== 'linux')('chained delivery (accepted-patch 
     const f = await chain(true), d = await f.dependent({ 'a.txt': 'a base\n', 'b.txt': 'b dep\n' }); await f.git('checkout', '-q', 'adopted');
     for (const text of ['a other\n', 'a pred\n']) { await writeFile(join(f.sourceRoot, 'a.txt'), text); await f.git('-c', 'gc.auto=0', 'commit', '-qam', 'later'); }
     expect((await f.target.observe(d)).effective!.patch.changes.map(row => row.path)).toEqual(['b.txt']);
+  });
+
+  it('L429: a path two starts wrote one after the other is undone, whatever order the graph names them in', async () => {
+    const f = await chain(), names = ['d', 'm', 'p'], graph = { tasks: names.map((id, at) => ({ id, dependencies: names.slice(at + 1, at + 2).map(taskId => ({ taskId, startFrom: 'accepted-patch' })) })) };
+    const middle = { ...f.predecessor, identity: identity('m'), changes: [{ ...f.predecessor.changes[0]!, after: patchFile(Buffer.from('a mid\n'), '100644') }] };
+    const last = { ...f.predecessor, identity: identity('d'), changes: [{ path: 'b.txt', before: patchFile(Buffer.from('b base\n'), '100644'), after: patchFile(Buffer.from('b dep\n'), '100644') }] }, all = [f.predecessor, middle, last];
+    await f.git('checkout', '-q', 'adopted'); for (const text of ['a pred\n', 'a mid\n']) { await writeFile(join(f.sourceRoot, 'a.txt'), text); await f.git('-c', 'gc.auto=0', 'commit', '-qam', 'start'); }
+    for (const permit of [true, false]) {
+      const starts = await permitPatchStarts({ async loadRun() { return { proposal: permit ? { permit: {} } : null, graph, bindings: names.map(id => ({ identity: identity(id), observedKind: 'exited' })), progress: names.map(taskId => ({ taskId, phase: 'accepted' })) }; },
+        async loadBoundDispatch({ taskId }: { taskId: string }) { return { patch: receiptOf(all.find(row => row.identity.taskId === taskId)!) }; },
+        async receipt(_scope: string, id: string) { const at = names.findIndex(name => id === handoffEventCommandId(identity(name))), from = all.find(row => row.identity.taskId === names[at + 1]); return from ? { snapshot: { identity: identity(names[at]!) }, command: JSON.stringify({ schemaVersion: 1, identity: identity(names[at]!), events: [{ kind: 'workspace-started-from-patch', source: from.identity, digest: receiptOf(from).digest }] }) } : null; } } as never,
+      { async read(_scope: string, { digest }: { digest: string }) { return Buffer.from(JSON.stringify(all.find(row => receiptOf(row).digest === digest))); } } as never, limits.maxBytes, 'service')(last);
+      const effective = await assertIntegrationBase(f.raw, last, await f.git('rev-parse', 'adopted'), new SnapshotBudget(limits, Date.now() + 10000), starts);
+      expect(effective.patch.changes.map(row => [row.path, row.before?.text, row.after?.text])).toEqual([['a.txt', 'a mid\n', 'a base\n'], ['b.txt', 'b base\n', 'b dep\n']]);
+      expect(patchAfterStarts(last, starts).changes).toEqual(effective.patch.changes); // what an order says before the starts arrive
+    }
+  });
+
+  it('owner 387: who may not read the later part is not told what it put back, only that it is not known', async () => {
+    const f = await chain(); await f.dependent({ 'a.txt': 'a base\n', 'b.txt': 'b dep\n' });
+    const refused = async ({ taskId }: { taskId: string }) => { if (taskId === 'd') throw new Error('POLICY_DENIED'); };
+    await expect(f.undoneAs(refused, 'd')).rejects.toThrow('POLICY_DENIED'); expect(await f.undoneAs(refused)).toEqual([]); expect(await f.undoneAs(async () => {}, 'd')).toHaveLength(1);
+    const run = { graph: CHAIN, identity: { scopeId: 's', runId: 'chain' } } as RunSnapshot;
+    expect(await carriedParts(() => null as never, run, 'p', () => [], () => f.undoneAs(refused, 'd'))).toBe('unknown');
   });
 
   it('owner 387: the dependent that undid its start is delivered first; delivering the start then brings the change back, and is said to', async () => {

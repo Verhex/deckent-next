@@ -4,7 +4,7 @@ import { lstat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
-import { ENCRYPTED_FILE_SECRET_STORE_ID, openConfiguredSecretStore, inspectScheduledSets, pruneScheduledSets, setMatchesManifest } from '#adapters/index.js';
+import { ENCRYPTED_FILE_SECRET_STORE_ID, openConfiguredSecretStore, inspectScheduledSets, pruneScheduledSets, describeBackupSet, verificationOf, attachmentLifecycle } from '#adapters/index.js';
 import { loadComposedConfig } from '#composition/core/root/index.js';
 import { DeckentError, ErrorRegistry, formatDuration, makePrivateDirectory, resolveLocale, t, type Locale, type ResolvedConfig, productResourcePath, prepareProductDirectory, withBackgroundWrites, type ConfigLoadOptions } from '#platform/index.js';
 import { requireConfiguredProjectIdentity } from '#composition/core/scoped-request/index.js';
@@ -62,17 +62,22 @@ async function runScheduledBackup(root: string, options: ConfigLoadOptions, trig
 /** node:sqlite loads only when a ledger is actually opened, so importing the SDK never loads the native module (sqlite-ledger-lazy). */
 const nativeSqlite = () => createRequire(import.meta.url)('node:sqlite') as typeof import('node:sqlite');
 type StandIn = { readonly set: string; readonly ageMs: number } | { readonly reason: 'none' | 'old' | 'clock'; readonly directory: string; readonly ageMs?: number };
-/** Owner 387: the newest set that this installation's sealed records show as verified since it was written and that still matches its manifest.
- * It stands in for a missing pre-upgrade backup for one day. A set, a record or the ledger from the future means the clock moved: no age holds then. */
-async function standInSet(config: ResolvedConfig, ledger: string): Promise<StandIn> {
-  const { directory, sets } = await listRecoverySets(config), now = Date.now();
-  if ((await lstat(ledger)).mtimeMs > now || sets.some(set => set.createdAtMs > now || (set.lastVerifiedAtMs ?? 0) > now)) return { reason: 'clock', directory };
+/** Owner 387: the newest set a restore here could go back to stands in for a missing pre-upgrade backup for one day: taken from this installation (another
+ * one's is refused at restore) and still holding what a sealed record here shows as verified. Its age is the time it was taken, so a copy is as old as its
+ * original. A set, a record or the ledger from the future means the clock moved: no age holds then. */
+async function standInSet(config: ResolvedConfig, options: ConfigLoadOptions, ledger: string): Promise<StandIn> {
+  const { directory, sets, verified } = await listRecoverySets(config), now = Date.now(), installationId = await attachmentLifecycle(config, options).identityId().catch(() => null);
+  let newest: { readonly set: string; readonly takenAtMs: number } | null = null, latest = Math.max((await lstat(ledger)).mtimeMs, ...sets.map(set => Math.max(set.createdAtMs, set.lastVerifiedAtMs ?? 0)));
   for (const set of sets) {
-    if (set.lastVerifiedAtMs === null || set.lastVerifiedAtMs < Math.floor(set.createdAtMs) || !await setMatchesManifest(set.path, config.installation.packageMeasurement)) continue;
-    const named = namedAt(set.name), ageMs = Math.ceil(now - (Number.isNaN(named) ? set.createdAtMs : Math.min(named, set.createdAtMs)));
-    return ageMs <= DAY_MS ? { set: set.name, ageMs } : { reason: 'old', directory, ageMs };
+    const record = verificationOf(verified, set.path), found = record && record.atMs >= Math.floor(set.createdAtMs) ? await describeBackupSet(set.path, config.installation.packageMeasurement) : null;
+    if (!found || found.installationId !== installationId || found.ledgerDigest !== record!.ledgerDigest) continue;
+    latest = Math.max(latest, found.createdAtMs);
+    if (!newest || found.createdAtMs > newest.takenAtMs) newest = { set: set.name, takenAtMs: found.createdAtMs };
   }
-  return { reason: 'none', directory };
+  if (latest > now) return { reason: 'clock', directory };
+  if (!newest) return { reason: 'none', directory };
+  const ageMs = now - newest.takenAtMs;
+  return ageMs <= DAY_MS ? { set: newest.set, ageMs } : { reason: 'old', directory, ageMs };
 }
 /** The cause keeps its code, params and own way out; what the last set is and how to make one follow it in the reader's language. */
 function upgradeHeld(error: unknown, found: Extract<StandIn, { reason: string }>, config: ResolvedConfig): DeckentError {
@@ -99,7 +104,7 @@ export async function prepareScheduledBackup(root: string, options: ConfigLoadOp
   try { await runScheduledBackup(root, options, 'before-upgrade', observer); }
   catch (error) {
     if (config.backup.schedule !== 'daily') throw error;
-    const found = await standInSet(config, ledger);
+    const found = await standInSet(config, options, ledger);
     if ('reason' in found) throw upgradeHeld(error, found, config);
     await report(observer, { ...failed(error, 'before-upgrade'), ...found });
   }

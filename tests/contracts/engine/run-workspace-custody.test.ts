@@ -33,7 +33,9 @@ it('records one immutable custody value, returns it after reopen and never mutat
   const reopened = await openSqliteAttemptStore(f.path, options, { now: Date.now, timeoutMs: 86400000 }, 'forbid'); stores.push(reopened);
   expect(await reopened.loadRunWorkspaceCustody('s', 'r')).toEqual(candidate());
   const reader = await openSqliteInventoryReader(f.path, { busyTimeoutMs: 1000 }), commit = candidate().baseRevision;
-  try { expect([reader.runsStartedAt('s', commit, 5), reader.runsStartedAt('s', '2'.repeat(40), 5), reader.runsStartedAt('other', commit, 5)]).toEqual([['r'], [], []]); } finally { reader.close(); }
+  try { expect([reader.runsStartedAt('s', commit, 5), reader.runsStartedAt('s', '2'.repeat(40), 5), reader.runsStartedAt('other', commit, 5)]).toEqual([['r'], [], []]);
+    // A Run its reader may not see takes no place of one they may.
+    expect([{ allowByDefault: true, exceptions: ['r'] }, { allowByDefault: false, exceptions: ['r'] }, { allowByDefault: false, exceptions: [] }, { allowByDefault: true, exceptions: [] }].map(readable => reader.runsStartedAt('s', commit, 5, readable))).toEqual([[], ['r'], [], ['r']]); } finally { reader.close(); }
 });
 
 it('converges two connections and different base candidates on one same-source first writer', async () => {

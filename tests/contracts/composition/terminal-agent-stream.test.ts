@@ -235,6 +235,24 @@ describe('terminal agent turn stream', () => {
     expect(err).toBe('write_file cancelled unknown\n');
   });
 
+  it('L338: a cancel that closes the stream before the call finished still warns the person about a running write, never about a read or a call that waits for its card', async () => {
+    const cancelledDuring = async (name: string, card?: 'waiting' | 'allowed') => {
+      const abort = new AbortController(), p = ports(async (_command, emit) => {
+        emit({ kind: 'message', message: { role: 'assistant', content: '', toolCalls: [{ id: 'c1', name, argumentsJson: '{}' }] } });
+        emit({ kind: 'tool.started', callId: 'c1', name, target: 'a.ts' });
+        if (card) emit({ kind: 'approval.requested', callId: 'c1', approvalId: 'ap', revision: 1, summary: 's', preview: 'p', expiresAt: 9 } as never);
+        if (card === 'allowed') emit({ kind: 'approval.settled', callId: 'c1', approvalId: 'ap', outcome: 'allow' });
+        abort.abort(); throw ErrorRegistry.createError('LOCAL_RUNTIME_TRANSPORT');
+      });
+      const deltas = await collect(streamTerminalAgentTurn({ ...input, signal: abort.signal }, { ...p.value, toolClass: builtinAgentToolClass }));
+      expect(deltas.at(-1)).toEqual({ kind: 'done', finish: 'cancelled', note: null });
+      return deltas.filter(delta => delta.kind === 'tool' && delta.phase === 'finished');
+    };
+    for (const name of ['write_file', 'edit_file', 'run_shell']) expect(await cancelledDuring(name)).toMatchObject([{ name, target: 'a.ts', status: 'cancelled', effect: 'unknown' }]);
+    expect(await cancelledDuring('write_file', 'allowed')).toHaveLength(1);
+    expect(await cancelledDuring('write_file', 'waiting')).toEqual([]); expect(await cancelledDuring('read_file')).toEqual([]);
+  });
+
   it('keeps the wait on stderr and out of the answer and recovery history, even on disconnect', async () => {
     for (const lost of [false, true]) {
       let out = '', err = '';

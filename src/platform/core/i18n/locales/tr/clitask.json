@@ -50,7 +50,7 @@
   "cli.task.menu.runLine": "Koşum {run} · kapsam {scope}",
   "cli.task.menu.noRuns": "{scope} kapsamında koşum yok. Başlatmak için: deckent do --request <metin>",
   "cli.task.menu.pickRun": "Bir koşum seçin (kapsam {scope})",
-  "cli.task.menu.olderRuns": "Yalnız en yeni {count} iş listelenir. Daha eskisini kimliğiyle açın: deckent task --scope {scope} --run <kimlik>",
+  "cli.task.menu.olderRuns": "Yalnız en yeni {count} iş listelenir. Daha eskisini kimliğiyle açın: deckent task --scope {sh_scope} --run <kimlik>",
   "cli.task.menu.runRow": "{id} · {done}/{total} görev kabul edildi · {title}",
   "cli.task.menu.pickTask": "{run} koşumunun bir görevini seçin",
   "cli.task.menu.taskRow": "{task} · {phase} — {title}",

@@ -1,7 +1,7 @@
 import { resolve } from 'node:path';
 import { isCodedError, ErrorRegistry, inspectProductDirectory, type ConfigLoadOptions } from '#platform/index.js';
 import type { AttemptIdentity } from '#domain/index.js';
-import { askCurrent, verificationRunsOf, type DeliveryRecoveryRequest, resolveDeliveryRecovery, inspectDeliveryCommand, queueDeliveryCommandId } from '#engine/index.js';
+import { askCurrent, RunPolicyAuthorization, verificationRunsOf, type DeliveryRecoveryRequest, resolveDeliveryRecovery, inspectDeliveryCommand, queueDeliveryCommandId } from '#engine/index.js';
 import { openSqliteInventoryReader, GitIntegrationDelivery, resolveGitWorkTarget, localPrincipalChannel, localPrincipalPeer } from '#adapters/index.js';
 import type { AskedDelivery, AuthorityWitness, DeliveryAskPort, EffectAnswer, EffectConfirmation, EffectConfirmationView, IntegrationDeliveryCommand, IntegrationAdoptionCommand, IntegrationRollbackCommand, WorkingTreeRollbackCommand } from '#engine/index.js';
 import { type ReferenceTarget, deliverWorkspaceIntegrationWithConfirmation, rollbackWorkingTreeDeliveryWithConfirmation } from './delivery.js';
@@ -41,7 +41,11 @@ async function verificationRunIds(root: string, identity: AttemptIdentity, deliv
   const c = await workspacePatchContext(root, identity, { ...options, force: true, heal: false }, false, 'read', true, 'require', binding);
   await c.authorization.authorizeIdentity('adopt-integration', identity, c.principal);
   const store = await openSqliteInventoryReader(await c.path(), { busyTimeoutMs: c.config.storage.sqlite.busyTimeoutMs });
-  try { return await verificationRunsOf(store, identity, deliveryCommandId, limit); } finally { store.close(); }
+  try {
+    const readable = await new RunPolicyAuthorization(c.policy).inspectionSet(identity.scopeId, c.principal).catch((error: unknown) => {
+      if (isCodedError(error, 'POLICY_DENIED') || isCodedError(error, 'POLICY_APPROVAL_UNSUPPORTED')) return { allowByDefault: false, exceptions: [] }; throw error; });
+    return await verificationRunsOf(store, identity, deliveryCommandId, limit, readable);
+  } finally { store.close(); }
 }
 /** `ask`: the service's record that this person is asked about the part. `card` cannot be drawn for a delivery or adoption without what it returned; a rollback asks about no delivery. */
 export function interactiveDeliveryHandlers(answer: (view: EffectConfirmationView) => Promise<EffectAnswer>, person: AuthorityWitness, ask: DeliveryAskPort) {

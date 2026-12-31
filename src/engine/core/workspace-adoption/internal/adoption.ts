@@ -16,12 +16,14 @@ export async function requireDelivered(store: Pick<IntegrationAdoptionStore, 'fi
   if (!delivery?.delivered || !belongs(delivery) || !await deliveries.delivered(delivery.intent.plan)) throw new WorkspaceAdoptionError('ADOPTION_NOT_DELIVERED');
   return delivery;
 }
+/** The Runs a person may inspect: all but, or none but, the named ones (`RunPolicyAuthorization.inspectionSet`). */
+type RunInspectionSet = Readonly<{ allowByDefault: boolean; exceptions: readonly string[] }>;
 /** The newest Runs that can verify this delivery: adoption accepts only one that started on the delivered commit, so no other is worth offering. */
-export async function verificationRunsOf(store: Pick<IntegrationAdoptionStore, 'findDelivery'> & { runsStartedAt(scopeId: string, commit: string, limit: number): readonly string[] },
-  identity: AttemptIdentity, deliveryCommandId: string, limit: number): Promise<readonly string[]> {
+export async function verificationRunsOf(store: Pick<IntegrationAdoptionStore, 'findDelivery'> & { runsStartedAt(scopeId: string, commit: string, limit: number, readable: RunInspectionSet): readonly string[] },
+  identity: AttemptIdentity, deliveryCommandId: string, limit: number, readable: RunInspectionSet): Promise<readonly string[]> {
   const delivery = await store.findDelivery(identity.scopeId, deliveryCommandId);
   if (!delivery?.delivered || !sameAttemptIdentity(delivery.intent.command.identity, identity)) throw new WorkspaceAdoptionError('ADOPTION_NOT_DELIVERED');
-  return store.runsStartedAt(identity.scopeId, delivery.intent.plan.commit, limit);
+  return store.runsStartedAt(identity.scopeId, delivery.intent.plan.commit, limit, readable);
 }
 const oid = z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/);
 export const adoptionTargetRefSchema = z.string().regex(/^refs\/heads\/[A-Za-z0-9._/-]{1,200}$/);

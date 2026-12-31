@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { DeckentError, ErrorRegistry, loadConfig, shellWord, t, type ConfigLoadOptions, type ExitCode, type Locale } from '#platform/index.js';
+import { DeckentError, ErrorRegistry, loadConfig, t, type ConfigLoadOptions, type ExitCode, type Locale } from '#platform/index.js';
 import { displayId, listRunIds, resolveCommandScope, scopeLister, scopeNotice } from '#surfaces/core/cli-human/index.js';
 import { acceptedLabel } from '#surfaces/core/monitor/index.js';
 import { runLifecycleCommandSchema, runQuerySchema, type RunView } from '#engine/index.js';
@@ -73,7 +73,7 @@ export async function pickTaskTarget(context: TaskCommandContext, io: TaskMenuIo
     if (!ids.length) { io.print(t('cli.task.menu.noRuns', { scope: scopeId }, locale)); return null; }
     // More were found than the card shows, or the id query stopped at its own bound.
     if (listed.length > ids.length || listed.length >= (await loadConfig(root, { ...options, heal: false })).inspection.workers.maxEntries)
-      io.print(t('cli.task.menu.olderRuns', { count: ids.length, scope: shellWord(scopeId) }, locale));
+      io.print(t('cli.task.menu.olderRuns', { count: ids.length, scope: scopeId }, locale));
     const runs = new Map<string, RunView | null>();
     for (const id of ids) runs.set(id, await readRun(context, io, scopeId, id));
     runId = await ask({ title: t('cli.task.menu.pickRun', { scope: scopeId }, locale), options: ids.map(id => {

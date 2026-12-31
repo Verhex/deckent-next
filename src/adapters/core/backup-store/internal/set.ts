@@ -74,8 +74,14 @@ export async function verifyBackupSet(set: string, passphrase: string, limits: B
     return verified();
   } catch (error) { key.fill(0); throw error; }
 }
-/** Without the passphrase: whether every member is there with the bytes its manifest names (not whether the set is authentic). */
-export const setMatchesManifest = (set: string, limits: BackupLimits) => readManifest(set, limits).then(() => true, () => false);
+/** Without the passphrase: what a set says about itself while every member has the bytes its manifest names; null for any other. It does not show
+ * that the set is authentic: only a sealed verification record of the same ledger digest does. */
+export async function describeBackupSet(set: string, limits: BackupLimits): Promise<{ readonly installationId: string; readonly createdAtMs: number; readonly ledgerDigest: string } | null> {
+  try {
+    const { expected } = await readManifest(set, limits), { installationId, createdAt } = unpackState(await readPrivate(join(set, 'state.archive.json.gz'), limits.maxTotalBytes * 2), limits);
+    return { installationId, createdAtMs: Date.parse(createdAt), ledgerDigest: expected.get('ledger.db')! };
+  } catch { return null; }
+}
 async function readManifest(set: string, limits: BackupLimits) {
   const raw = await readPrivate(join(set, 'MANIFEST.sha256'), 4096), text = raw.toString('utf8');
   const expected = new Map<string, string>();

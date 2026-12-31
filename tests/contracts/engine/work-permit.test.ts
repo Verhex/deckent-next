@@ -648,6 +648,14 @@ describe('owner 373: one yes covers the delivery of a job\'s small parts', () =>
     const { permit: _permit, ...plain } = f.runs.get('r')!.proposal!; void _permit; f.runs.set('r', { ...f.runs.get('r')!, proposal: plain } as RunSnapshot); expect((await card()).items.map(row => row.carries)).toEqual([back, undefined]); // one card for both parts
     f.state.undone = {}; expect((await card()).items.map(row => row.carries)).toEqual([undefined, undefined]);
   });
+  it('owner 387: one card never holds a part together with a later one that was queued before it: delivering that one changes what this card must say', async () => {
+    const f = await delivery({ on: false, tasks: [task('a'), task('b', 'small', 'small', [after('a')])] }); for (const n of [1, 0]) await f.call('enqueueTargetQueue', { schemaVersion: 1, commandId: `mine-${n}`, identity: f.runs.get('r')!.bindings[n]!.identity, target }); await f.wait();
+    expect(f.front()).toBe('b'); const shown: number[] = [];
+    f.state.tickets = rows => { f.state.undone = rows.some(row => row.request.identity.taskId === 'b' && row.state === 'settled') || f.moves.includes('publish:b') ? { a: [{ taskId: 'b', how: 'undone' }] } : {}; return rows; };
+    const confirm = runtimeTargetQueueTerminal(f.call as never, async () => {});
+    expect(await confirm({ schemaVersion: 1, scopeId: 's', commandId: waiting(f).request.commandId }, async view => { shown.push(view.items.length); return 'yes'; })).toMatchObject({ items: [{ state: 'settled' }] });
+    expect(shown).toEqual([1, 1]); expect(f.moves).toEqual(['publish:b', 'adopt:b']);
+  });
   // Owner decision 2026-12-27: only an explicit no is a No; a card that ran out or was closed sends nothing.
   it.each((['publish', 'adopt'] as const).flatMap(step => (['expired', 'closed', 'no'] as const).map(how => [step, how] as const)))('the %s card answered with "%s": only a no reaches the service, and what nobody answered is asked afresh and delivered', async (step, how) => {
     const f = await delivery({ tasks: [task('a'), task('b')], requeueMax: 3 }), { commandId } = waiting(f).request, sent: string[] = [], shown: string[] = [];

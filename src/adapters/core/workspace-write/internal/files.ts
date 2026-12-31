@@ -72,10 +72,13 @@ async function currentUnder(dir: FileHandle, name: string, maxBytes = WORKSPACE_
   const handle = await open(proc(dir, name), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const before = await handle.stat();
-    if (before.ino !== info.ino || !before.isFile()) return withToolErrorClass({ ok: false as const, error: 'changed' }, 'ordinary');
-    const bytes = await handle.readFile();
-    const after = await handle.stat();
-    if (after.size !== bytes.length || after.mtimeMs !== before.mtimeMs) return withToolErrorClass({ ok: false as const, error: 'changed' }, 'ordinary');
+    if (before.ino !== info.ino || !before.isFile() || before.size > maxBytes) return withToolErrorClass({ ok: false as const, error: 'changed' }, 'ordinary');
+    // At most one byte past the checked size: a file growing meanwhile is a changed file, never an unbounded read.
+    const buffer = Buffer.alloc(before.size + 1);
+    let used = 0;
+    for (let count = -1; count !== 0 && used < buffer.length; used += count) count = (await handle.read(buffer, used, buffer.length - used, null)).bytesRead;
+    const bytes = buffer.subarray(0, used), after = await handle.stat();
+    if (used !== before.size || after.size !== used || after.mtimeMs !== before.mtimeMs) return withToolErrorClass({ ok: false as const, error: 'changed' }, 'ordinary');
     return { ok: true, version: fileContentVersion(bytes), bytes, mode: before.mode & 0o777 };
   } finally { await handle.close(); }
 }

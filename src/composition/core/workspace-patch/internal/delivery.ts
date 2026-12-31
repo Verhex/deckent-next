@@ -5,6 +5,7 @@ import { assertAuthorityWitness, permitPatchStarts, workingTreeDeliveryAuthoriza
 import { queryFailure } from '#composition/core/query-errors/index.js';
 import { openConfiguredLedger, loadConfiguredScopeContext, withScopeAudit } from '#composition/core/scoped-request/index.js';
 import type { AttemptIdentity } from '#domain/index.js';
+import { contextDispatchAuthorization } from '#composition/core/policy/index.js';
 import { runBoundPatchFailure, workspacePatchContext } from './configured.js';
 /**
  * BeUser D-03: a candidate `execution.workTargets` gets the work path's own typed refusal before `/config` writes it.
@@ -46,7 +47,8 @@ export async function configuredRunCarriesPermit(root: string, run: AskedPart, o
 }
 type Undone = Awaited<ReturnType<typeof undoneByDelivered>>;
 async function undoneParts(c: Awaited<ReturnType<typeof loadConfiguredScopeContext>>, store: Parameters<typeof undoneByDelivered>[0], part: AskedPart): Promise<Undone> {
-  const { maxBytes } = c.config.artifacts; return undoneByDelivered(store, new FileArtifactStore({ root: await inspectProductDirectory(c.layout, 'artifacts'), maxBytes }), maxBytes, part);
+  const { maxBytes } = c.config.artifacts; return undoneByDelivered(store, new FileArtifactStore({ root: await inspectProductDirectory(c.layout, 'artifacts'), maxBytes }), maxBytes, part,
+    identity => contextDispatchAuthorization(c).authorizeIdentity('read-output', identity, c.principal));
 }
 /** Owner 387: what the card of a part of a job without a permit says; read-only, with no record. */
 export async function configuredDeliveryCarries(root: string, part: AskedPart, options: ConfigLoadOptions): Promise<CarriedRefusals | null> {

@@ -168,6 +168,11 @@ export async function* streamTerminalAgentTurn(input: TerminalAgentTurnInput, po
         return;
       }
     }
+    // The cancel closed the stream before these calls' own finish: the person still learns that a running call may have changed its target.
+    if (signal.aborted) for (const id of running) {
+      const name = names.get(id)!, toolClass = ports.toolClass?.(name) ?? null;
+      if (toolClass !== 'read' && !blocked.has(id)) yield { kind: 'tool', phase: 'finished', callId: id, name, target: targets.get(id) ?? null, status: 'cancelled', ms: null, effect: 'unknown', ...(toolClass ? { toolClass } : {}) };
+    }
     if ('error' in settled) {
       if (!signal.aborted) throw settled.error;
       yield { kind: 'done', finish: 'cancelled', note: null }; return;
