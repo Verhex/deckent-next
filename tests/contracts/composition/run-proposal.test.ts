@@ -51,7 +51,7 @@ async function fixture(standing: boolean, withBudget = true) {
 }
 it.skipIf(process.platform === 'win32')('public SDK produces durable proposal → sealed decision → one existing Run admission and inspect surfaces', async () => {
   const f = await fixture(true), first = await proposeRun(f.project, f.proposal, f.options);
-  expect(first.proposal.status).toBe('accepted'); expect(first.runtimeTotalSpendEnforced).toBe(false);
+  expect(first.proposal.status).toBe('accepted'); expect(first.runtimeTotalSpendEnforced).toBe(true);
   expect((await inspectRunProposal(f.project, { schemaVersion: 1, scopeId: 's', runId: 'r', commandId: 'propose' }, f.options))!.proposal).toEqual(first.proposal);
   expect((await inspectRun(f.project, { schemaVersion: 1, scopeId: 's', runId: 'r' }, f.options)).run!.proposal).toEqual(first.proposal.binding);
   expect(await proposeRun(f.project, f.proposal, f.options)).toEqual(first);

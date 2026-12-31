@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { AUDIT_EVENT_SCHEMA_VERSION, RECOVERY_DECISION_ACTIONS, RECOVERY_RUN_MODES, RECOVERY_CAUSE_CLASSES, RecoveryError, encodeCommandProjection, identitySchema, isFinalRecoveryCase, isRecoveryPrincipal,
-  loadRecoveryDecisionRegistry, readRecoveryDecisionAnswer, recoveryDecisionAnswerShape, recoveryDecisionTemplate, subscriptionDelegationRefusal, type AuditEvent, type AuditRecord,
+  loadRecoveryDecisionRegistry, readRecoveryDecisionAnswer, recoveryDecisionAnswerShape, recoveryDecisionTemplate, subscriptionDelegationRefusal, type AuditEvent, type AuditRecord, type AttemptIdentity,
   type RecoveryCase, type RecoveryDecisionRegistry, type RecoveryEscalationCode, type RunSnapshot } from '#domain/index.js';
 import { sha256 } from '#platform/index.js';
 import { authenticate, type PrincipalVerifier } from '#engine/core/authentication/index.js';
@@ -13,7 +13,8 @@ import type { RecoveryStore } from './port.js';
  * billing axis (catalog data) and the delegated-use consent its profile carries (S3-3 writes it; null: none). */
 export type RecoveryModelRow = Readonly<{ channelId: string; modelId: string; invocable: boolean; billing: 'subscription' | 'metered' | 'local' | null; consent: unknown }>;
 export type RecoveryModelRequest = Readonly<{ scopeId: string; commandId: string; row: RecoveryModelRow; messages: readonly Readonly<{ role: 'system' | 'user'; content: string }>[];
-  maxCompletionTokens: number }>;
+  maxCompletionTokens: number;
+  /** The attempt whose job pays for the call; null: a shadow call, which is the installation's own spending and never a job's. */ run: Omit<AttemptIdentity, 'layoutRevision'> | null }>;
 /** The one call's result; `invocationId` null: nothing was claimed. A thrown error is a failed call too (its `code`). */
 export type RecoveryModelResult = Readonly<{ status: 'responded'; text: string; invocationId: string | null }> | Readonly<{ status: 'failed'; code: string; invocationId: string | null }>;
 /** The existing model-invocation path under the recovery principal (composition): the role's rows, and one call (retries 0, the command id replays). */
@@ -137,7 +138,7 @@ export class RecoveryDecisionApplication {
   }
   /** The decision for a case whose gate passed: deterministic escalations first, then the one call and its strict answer. */
   private async choose(current: RecoveryCase, run: RunSnapshot, mode: Mode): Promise<Omit<Sealed, 'kind' | 'caseId' | 'mode' | 'evidenceDigest' | 'target' | 'gate' | 'terminationReceiptId'>> {
-    const { scopeId } = current.identity, registry = this.registry, now = this.ports.now();
+    const { scopeId, runId, taskId, attemptId, generation } = current.identity, registry = this.registry, now = this.ports.now();
     // alpha.56 G1 (owner Q-A6): shadow is the owner's permission to spend inside the breaker — the model is asked without the continuation grant,
     // and the shadow seal names no grant. Live still needs it.
     const standingRef = mode === 'live' ? await this.standingRef(scopeId) : null;
@@ -152,8 +153,10 @@ export class RecoveryDecisionApplication {
     let result: RecoveryModelResult;
     try {
       result = await this.ports.models.invoke({ scopeId, commandId: recoveryDecisionCommandId(current.caseId, current.evidenceDigest, mode), row, messages,
-        maxCompletionTokens: registry.call.maxCompletionTokens });
+        maxCompletionTokens: registry.call.maxCompletionTokens, run: mode === 'live' ? { scopeId, runId, taskId, attemptId, generation } : null });
     } catch (error) { result = { status: 'failed', code: failureCode(error), invocationId: null }; }
+    // The job's approved limit refused the call before any model was asked: no model block, so other jobs' circuit breaker does not count it.
+    if (result.status === 'failed' && result.code === 'PROVIDER_SPEND_RUN_CEILING') return this.escalation('spending-limit', result.code);
     const model = { channelId: row.channelId, modelId: row.modelId, template: { id: template.id, version: template.version }, registryRevision: registry.revision,
       inputDigest: sha256(encodeCommandProjection('recovery-decision-input:1', messages)),
       outputDigest: result.status === 'responded' ? sha256(encodeCommandProjection('recovery-decision-output:1', result.text)) : null, invocationId: result.invocationId };

@@ -34,20 +34,15 @@ async function v81() {
   return { path, backups, db };
 }
 
-it('a new ledger starts at v82 with the declared state, both effect indexes and the per-run spending record', async () => {
+it('a new ledger starts at v82 with the declared state, both effect indexes and the run index of reservations', async () => {
   const root = await mkdtemp(join(tmpdir(), 'dn-effect-declaration-v82-')); roots.push(root);
   const db = openSqliteLedger(join(root, 'ledger.db'), options);
   try {
     expect([version(db), EFFECT_DECLARATION_LEDGER_VERSION, CURRENT_LEDGER_VERSION]).toEqual([82, 82, 82]);
     expect(indexes(db)).toEqual([COMPENSATES, PRODUCER]);
+    expect(db.prepare("SELECT tbl_name FROM sqlite_schema WHERE name='model_invocation_spend_run'").get()).toEqual({ tbl_name: 'model_invocation_spend_reservations' });
     insert(db, 1, 'answered', 'declared');
     expect(() => insert(db, 2, 'other', 'guessed')).toThrow(/CHECK/);
-    // A total belongs to a run that exists and to its scope's account.
-    expect(() => db.prepare('INSERT INTO run_spend_totals VALUES(?,?,?,?,?)').run('s', 'absent', 1, 'd', '{}')).toThrow(/FOREIGN KEY/);
-    db.exec('PRAGMA foreign_keys=OFF');
-    expect(() => db.prepare('INSERT INTO run_spend_totals VALUES(?,?,?,?,?)').run('s', 'run', 0, 'd', '{}')).toThrow(/CHECK/);
-    db.prepare('INSERT INTO run_spend_totals VALUES(?,?,?,?,?)').run('s', 'run', 1, 'd', '{}');
-    expect(() => db.prepare('INSERT INTO run_spend_totals VALUES(?,?,?,?,?)').run('s', 'run', 2, 'd', '{}')).toThrow(/UNIQUE/);
   } finally { db.close(); }
 });
 
@@ -63,7 +58,6 @@ it('upgrades v81 with every effect row, rowid and reservation byte unchanged, an
   try {
     expect({ effects: effects(db), reservations: reservations(db) }).toEqual(before);
     expect(indexes(db)).toEqual([COMPENSATES, PRODUCER]);
-    expect(db.prepare('SELECT * FROM run_spend_totals').all()).toEqual([]);
     expect(db.prepare('PRAGMA integrity_check').get()?.integrity_check).toBe('ok');
     const byRun = "SELECT invocation_id FROM model_invocation_spend_reservations WHERE scope_id=? AND (CASE WHEN json_valid(record) THEN json_extract(record,'$.descriptor.source.runId') END)=? ORDER BY invocation_id";
     db.prepare('INSERT INTO model_invocation_spend_reservations(scope_id,invocation_id,digest,record) VALUES(?,?,?,?)')
@@ -80,8 +74,7 @@ it('upgrades v81 with every effect row, rowid and reservation byte unchanged, an
 it.each([
   ['before the rebuild: an unknown trigger would be lost with the table', "CREATE TRIGGER foreign_guard BEFORE UPDATE ON effect_intents BEGIN SELECT RAISE(ABORT,'x'); END"],
   ['before the rebuild: an unknown column would be lost with the table', 'ALTER TABLE effect_intents ADD COLUMN foreign_note TEXT'],
-  ['after the rebuild: the per-run table already exists', 'CREATE TABLE run_spend_totals(wrong TEXT)'],
-  ['at the last statement: the run index already exists', 'CREATE INDEX model_invocation_spend_run ON model_invocation_spend_reservations(digest)'],
+  ['after the rebuild, at the last statement: the run index already exists', 'CREATE INDEX model_invocation_spend_run ON model_invocation_spend_reservations(digest)'],
 ])('leaves a v81 ledger as it was when the step stops %s', async (_when, sql) => {
   const f = await v81(); f.db.exec(sql);
   const before = { schema: schema(f.db), effects: effects(f.db), reservations: reservations(f.db) }; f.db.close();

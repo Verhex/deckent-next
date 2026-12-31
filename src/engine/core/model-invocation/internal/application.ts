@@ -6,7 +6,7 @@ import { authorizeModelInvocationSpending, type ModelInvocationSpendingAuthority
 import { identitySchema, ModelInvocationError, modelActivationActorSchema, modelActivationAuthorizationSchema, parseModelInvocationCommand,
   parseModelInvocationNativeResult, parseModelInvocationPurgeCommand, parseModelInvocationControlRecord, type JsonObject, type ModelBindingDefinition, type ModelInvocationAuthorization,
   type ModelInvocationClaim, type ModelInvocationNativeResponse, type ModelInvocationNativeResult, type ModelInvocationProfile, type ModelInvocationReceipt,
-  type ModelInvocationPurgeReceipt, type ModelActivationCommand, type ModelReference, type VerifiedPrincipal, type ModelInvocationDeltaSink, type NativeCallObservation } from '#domain/index.js';
+  type ModelInvocationPurgeReceipt, type ModelActivationCommand, type ModelReference, type VerifiedPrincipal, type ModelInvocationDeltaSink, type NativeCallObservation, type ProviderSpendRunAttempt } from '#domain/index.js';
 import { authenticate, type PrincipalVerifier } from '#engine/core/authentication/index.js';
 import type { ModelActivationReader } from '#engine/core/model-activation/index.js';
 import type { ModelBindingApplication } from '#engine/core/provider-catalog/index.js';
@@ -146,7 +146,7 @@ export class ModelInvocationApplication {
     private readonly openStore: () => Promise<ModelInvocationStore>, private readonly runtime: ModelInvocationRuntime,
     private readonly spending?: ModelInvocationSpendingAuthority,
     private readonly refreshActivation?: (command: ModelActivationCommand) => Promise<unknown>,
-    private readonly entry: 'raw' | 'feature' = 'raw') {}
+    private readonly entry: 'raw' | 'feature' = 'raw', private readonly run?: ProviderSpendRunAttempt) {}
 
   /** Binding, activation and profile of a command as `invoke` admits them, and the native port that serves the profile. */
   private async admittedTarget(command: ReturnType<typeof parseModelInvocationCommand>, preview: boolean | 'invocable-now' = false, preparedNative?: ModelInvocationNativePort) {
@@ -282,7 +282,7 @@ export class ModelInvocationApplication {
       }
       const admission = parseModelInvocationAdmission({ command, requestDigest, actor, authorization,
         definition: currentBinding.definition, activation, profile: currentProfile, profileDigest: modelInvocationProfileDigest(currentProfile),
-        invocationId: identitySchema.parse(this.runtime.invocationId()), claimedAtMs: this.runtime.now(), ...(spending.budget ? { spending: { budget: spending.budget, quote: spending.quote } } : {}) });
+        invocationId: identitySchema.parse(this.runtime.invocationId()), claimedAtMs: this.runtime.now(), ...(spending.budget ? { spending: { budget: spending.budget, quote: spending.quote } } : {}), ...(this.run ? { run: this.run } : {}) });
       const responseBound = delivery ? native.responseBytesUpperBound?.(prepared) : undefined;
       const prospectiveReceipt = createModelInvocationClaimReceipt(admission);
       assertInvocationEvidenceStorageFit(prospectiveReceipt);

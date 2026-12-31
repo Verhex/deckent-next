@@ -36,10 +36,11 @@ export const providerSpendQuoteSchema = z.strictObject({ schemaVersion: z.litera
     evidence: immutableJsonObjectSchema }).readonly(),
   currency: currencySchema, maxChargeMinorUnits: counterSchema }).readonly();
 
-/** The job a paid call belongs to: the exact attempt and the approved proposal whose ceiling binds it. Written by the trusted execution
- * composition only, never by a client or a model. */
-const providerSpendRunSourceSchema = z.strictObject({ scopeId: identitySchema, runId: identitySchema, taskId: identitySchema, attemptId: identitySchema,
-  generation: counterSchema, proposalDigest: digestSchema }).readonly();
+/** The attempt a paid call is made for, named by the trusted execution composition only, never by a client or a model. */
+export const providerSpendRunAttemptSchema = z.strictObject({ scopeId: identitySchema, runId: identitySchema, taskId: identitySchema, attemptId: identitySchema,
+  generation: counterSchema }).readonly();
+/** The job a paid call belongs to. The ledger adds the approved proposal whose ceiling binds it; null: that Run was created without one. */
+const providerSpendRunSourceSchema = z.strictObject({ ...providerSpendRunAttemptSchema.unwrap().shape, proposalDigest: digestSchema.nullable() }).readonly();
 const reservationDescriptorShape = { scopeId: identitySchema,
   invocationId: identitySchema, budgetId: identitySchema, budgetRevision: counterSchema.positive(), currency: currencySchema,
   quoteDigest: digestSchema, quote: providerSpendQuoteSchema };
@@ -68,6 +69,7 @@ export function parseProviderSpendReservationDescriptor(input: unknown): Provide
 export type ProviderSpendBudget = z.infer<typeof providerSpendBudgetSchema>;
 export type ProviderSpendAccountQuery = z.infer<typeof providerSpendAccountQuerySchema>;
 export type ProviderSpendExactAccountQuery = Extract<ProviderSpendAccountQuery, { budgetId: string }>;
+export type ProviderSpendRunAttempt = z.infer<typeof providerSpendRunAttemptSchema>;
 export type ProviderSpendRunSource = z.infer<typeof providerSpendRunSourceSchema>;
 export type ProviderSpendQuote = z.infer<typeof providerSpendQuoteSchema>;
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export type ProviderSpendReservationDescriptor = z.infer<typeof providerSpendReservationDescriptorSchema>;

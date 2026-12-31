@@ -365,6 +365,8 @@ it('pins the exact client-visible code of every existing mapper class and arm sh
     [new InstallationFileError('INSTALLATION_FILE_CONFLICT', { resource: 'fixture' }), 'INSTALLATION_FILE_CONFLICT', { resource: 'fixture' }],
     [new ProviderSpendError('PROVIDER_SPEND_EXHAUSTED', { settled: 'private', held: 3, requested: 2, limit: 10, currency: 'USD' }),
       'PROVIDER_SPEND_EXHAUSTED', { requested: 2, currency: 'USD', nextAction: 'models.revise-budget' }],
+    [new ProviderSpendError('PROVIDER_SPEND_RUN_CEILING', { settled: '1.5', held: 3, requested: 2, limit: 6, currency: 'USD' }),
+      'PROVIDER_SPEND_RUN_CEILING', { settled: '1.5', held: 3, requested: 2, limit: 6, currency: 'USD' }],
     [new ModelInvocationStoreError('MODEL_NOT_ACTIVATED', { scope: 'scope' }), 'MODEL_NOT_ACTIVATED', { scope: 'scope' }],
     [new ModelInvocationStoreError('MODEL_INVOCATION_UNAVAILABLE', { private: 'withheld' }), 'MODEL_INVOCATION_UNAVAILABLE', {}],
     [new ModelActivationStoreError('MODEL_ACTIVATION_DELIVERY_UNFIT', { profileId: 'profile', surface: 'wire', requiredBytes: 2, availableBytes: 1 }),

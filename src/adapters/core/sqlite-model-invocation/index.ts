@@ -27,6 +27,11 @@ export async function openSqliteProviderSpendAccountReader(path: string, options
   const implementation = await import('./internal/spend-account-reader.js');
   return implementation.openSqliteProviderSpendAccountReader(path, options);
 }
+/** Every spending reservation made for one job; read-only. */
+export async function readSqliteRunSpendReservations(path: string, options: { readonly busyTimeoutMs: number }, scopeId: string, runId: string) {
+  const implementation = await import('./internal/spend-account-reader.js');
+  return implementation.readSqliteRunSpendReservations(path, options, scopeId, runId);
+}
 export async function openSqliteModelAllocationIntegrityReader(path: string,
   options: { readonly busyTimeoutMs: number }): Promise<ModelAllocationIntegrityReader> {
   const implementation = await import('./internal/allocation-integrity.js');

@@ -1,11 +1,20 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { isDeepStrictEqual } from 'node:util';
-import { createProviderSpendAccount, initializeProviderSpendPeriod, reserveProviderSpend, settleProviderSpend, providerSpendQuoteDigest, operatorTariffLocalSettlement,
+import { parseRun, type ProviderSpendRunAttempt, type ProviderSpendRunSource } from '#domain/index.js';
+import { assertRunSpendCapacity, createProviderSpendAccount, initializeProviderSpendPeriod, reserveProviderSpend, settleProviderSpend, providerSpendQuoteDigest, operatorTariffLocalSettlement,
   providerSpendReservationDigest, parseProviderSpendMeasurement, ProviderSpendError, certifyProviderSpendNoCharge,
   type ModelInvocationAdmission, type ModelInvocationRecord, type ProviderSpendMeasurement } from '#engine/index.js';
-import { readSpendCheckpoint, writeSpendCheckpoint, decodeSpendReservation, spendOutcomeDigest } from './spend-checkpoint.js';
+import { readRunReservations, readSpendCheckpoint, writeSpendCheckpoint, decodeSpendReservation, spendOutcomeDigest } from './spend-checkpoint.js';
 function requiredTransaction(db: DatabaseSync) {
   if (!db.isTransaction) throw new ProviderSpendError('PROVIDER_SPEND_CONFLICT');
+}
+/** The job of a paid call, read from its own ledger row under the caller's writer lock: the attempt must be one this Run opened, and the approved
+ * proposal and ceiling are the ledger's, never the caller's. */
+function spendingRun(db: DatabaseSync, attempt: ProviderSpendRunAttempt) {
+  const row = db.prepare('SELECT snapshot FROM runs WHERE scope_id=? AND run_id=?').get(attempt.scopeId, attempt.runId), run = typeof row?.snapshot === 'string' ? parseRun(JSON.parse(row.snapshot)) : null;
+  if (!run || ![...run.bindings, ...run.previousBindings ?? []].some(({ identity }) => identity.scopeId === attempt.scopeId && identity.runId === attempt.runId
+    && identity.taskId === attempt.taskId && identity.attemptId === attempt.attemptId && identity.generation === attempt.generation)) throw new ProviderSpendError('PROVIDER_SPEND_CONFLICT');
+  return { run, source: { ...attempt, proposalDigest: run.proposal?.digest ?? null } satisfies ProviderSpendRunSource };
 }
 export function reserveInvocationSpend(db: DatabaseSync, admission: ModelInvocationAdmission): void {
   requiredTransaction(db);
@@ -17,9 +26,11 @@ export function reserveInvocationSpend(db: DatabaseSync, admission: ModelInvocat
   if (!admission.spending) { if (readSpendCheckpoint(db, admission.command.scopeId)?.account.frozen) throw new ProviderSpendError('PROVIDER_SPEND_FROZEN'); return; }
   const { budget, quote } = admission.spending;
   const current = readSpendCheckpoint(db, admission.command.scopeId), account = current?.account ?? initializeProviderSpendPeriod(createProviderSpendAccount(budget), admission.claimedAtMs, budget.schemaVersion === 1);
-  const next = reserveProviderSpend(account, budget, { schemaVersion: 1, scopeId: admission.command.scopeId,
+  const job = admission.run && spendingRun(db, admission.run);
+  const next = reserveProviderSpend(account, budget, { ...(job ? { schemaVersion: 2, source: job.source } : { schemaVersion: 1 }), scopeId: admission.command.scopeId,
     invocationId: admission.invocationId, budgetId: budget.budgetId, budgetRevision: budget.revision, currency: budget.currency,
     quoteDigest: providerSpendQuoteDigest(quote), quote }, admission.claimedAtMs);
+  if (job) assertRunSpendCapacity(job.run, readRunReservations(db, budget.scopeId, job.source.runId), quote);
   writeSpendCheckpoint(db, current, next.account, true);
   db.prepare('INSERT INTO model_invocation_spend_reservations(scope_id,invocation_id,record,digest) VALUES(?,?,?,?)')
     .run(budget.scopeId, admission.invocationId, JSON.stringify(next.reservation), providerSpendReservationDigest(next.reservation));
@@ -33,7 +44,9 @@ export function verifyInvocationSpendReplay(db: DatabaseSync, admission: ModelIn
   const checkpoint = readSpendCheckpoint(db, record.receipt.claim.scopeId);
   if (!checkpoint) throw new ProviderSpendError('PROVIDER_SPEND_INVALID');
   const reservation = decodeSpendReservation(row, record.receipt, checkpoint, db);
-  if (admission.spending && (!isDeepStrictEqual(reservation.descriptor.quote, admission.spending.quote)
+  const source = 'source' in reservation.descriptor ? reservation.descriptor.source : undefined;
+  if (admission.spending && (!isDeepStrictEqual(source && { ...source, proposalDigest: undefined }, admission.run && { ...admission.run, proposalDigest: undefined })
+    || !isDeepStrictEqual(reservation.descriptor.quote, admission.spending.quote)
     || !isDeepStrictEqual(checkpoint.account.budget, admission.spending.budget))) throw new ProviderSpendError('PROVIDER_SPEND_CONFLICT');
 }
 const reservationRow = (db: DatabaseSync, next: ModelInvocationRecord) => db.prepare(

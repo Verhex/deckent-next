@@ -44,4 +44,5 @@ export { workerBillingAxis } from './internal/work-spending.js';
 export { initializeProviderSpendPeriod, advanceProviderSpendPeriod, providerSpendPeriodUsedExact } from './internal/period.js';
 
 export { ProviderSpendPeriodRegistry, providerSpendPeriodRegistry, registerProviderSpendPeriod } from './internal/period.js';
+export { assertRunSpendCapacity, runSpending, type RunSpending } from './internal/run-ceiling.js';
 export { applyProviderSpendTemplate } from './internal/template.js';

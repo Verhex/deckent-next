@@ -82,7 +82,7 @@ export function renderRunCreateApprovalSummary(command: BoundRunAdmission, creat
     t('approval.plan.authorityNotice', {}, locale), t('approval.plan.details', {}, locale), ...taskDetailRows, ...(taskDetailRows.length < taskRows.length ? [t('approval.plan.moreTasks', { count: taskRows.length - taskDetailRows.length }, locale)] : []), ...checked,
     t('approval.plan.permissions', { count: permissions?.length ?? unknown }, locale), ...permissionRows,
     ...(permissions && permissions.length > permissionRows.length ? [t('approval.plan.morePermissions', { count: permissions.length - permissionRows.length }, locale)] : [])]),
-    ...(metered ? [t('approval.plan.budgetNotice', {}, locale)] : [t('proposal.budget.notMetered', {}, locale)]) /* R9d: no API ceiling to name */,
+    ...(metered ? [command.proposal?.admission?.budgetSemantics === 'run-ceiling' ? t('approval.plan.budgetEnforced', {}, locale) : t('approval.plan.budgetNotice', {}, locale)] : [t('proposal.budget.notMetered', {}, locale)]) /* R9d: no API ceiling to name */,
     ...(startPermit ? [t('approval.plan.startPermit', { reason: startPermit }, locale)] : []), decision, t('approval.plan.run', { run: field(shortId(command.runId), limits.runChars, known) }, locale)].join('\n');
   // Preserve the budget/decision and explicit omitted counts even with unusually long catalog text. Task titles are
   // proposer-authored, so they are dropped before declared permissions: long titles cannot push permissions off the card.

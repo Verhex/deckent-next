@@ -6,8 +6,8 @@ const columns = 'scope_id,command_id,target_kind,target_id,sequence,idempotency_
 const known = ['effect_intents_compensates', 'effect_intents_producer_attempt'];
 
 /** v81 → v82. The caller owns the transaction. `effect_intents` admits `declared` (a person's answer about an effect whose result stays
- * unknown); every row keeps its rowid and sealed bytes. Spending gains a per-run total and the index from a run to its reservations:
- * an older reservation names no run, so it is never attributed to one. Downgrade = restore the pre-switch backup. */
+ * unknown); every row keeps its rowid and sealed bytes. Spending gains the index from a run to its reservations: an older
+ * reservation names no run, so it is never attributed to one. Downgrade = restore the pre-switch backup. */
 export function migrateEffectDeclaration(db: DatabaseSync): void {
   try {
     if (db.prepare('PRAGMA table_xinfo(effect_intents)').all().map(column => column.name).join() !== columns) throw new AttemptStoreError('ATTEMPT_STORE_VERSION');
@@ -22,9 +22,7 @@ export function migrateEffectDeclaration(db: DatabaseSync): void {
     if (differs('effect_intents', 'effect_intents_v82') || differs('effect_intents_v82', 'effect_intents')) throw new AttemptStoreError('ATTEMPT_STORE_VERSION');
     db.exec('DROP TABLE effect_intents; ALTER TABLE effect_intents_v82 RENAME TO effect_intents;');
     for (const item of dependents) db.exec(String(item.sql));
-    db.exec(`CREATE TABLE run_spend_totals(scope_id TEXT NOT NULL,run_id TEXT NOT NULL,revision INTEGER NOT NULL CHECK(revision>0),digest TEXT NOT NULL,record TEXT NOT NULL,
-        PRIMARY KEY(scope_id,run_id),FOREIGN KEY(scope_id) REFERENCES provider_spend_accounts(scope_id),FOREIGN KEY(scope_id,run_id) REFERENCES runs(scope_id,run_id)) STRICT;
-      CREATE INDEX model_invocation_spend_run ON model_invocation_spend_reservations(scope_id,(CASE WHEN json_valid(record) THEN json_extract(record,'$.descriptor.source.runId') END),invocation_id)
+    db.exec(`CREATE INDEX model_invocation_spend_run ON model_invocation_spend_reservations(scope_id,(CASE WHEN json_valid(record) THEN json_extract(record,'$.descriptor.source.runId') END),invocation_id)
         WHERE (CASE WHEN json_valid(record) THEN json_extract(record,'$.descriptor.source.runId') END) IS NOT NULL;`);
   } catch { throw new AttemptStoreError('ATTEMPT_STORE_VERSION'); }
 }

@@ -17,7 +17,9 @@ export const RECOVERY_ESCALATION_CODES = Object.freeze(['effects-open', 'settled
   // alpha.56 G6 (owner Q-R2/Q-A3): the task's WorkClass is not low-risk (registry `proposalAdmission.risk`, frozen at admission).
   'work-class-not-low-risk',
   // alpha.56 D2: the lost Attempt's dispatch record does not prove its worker had no route to a customer system (no block, unreadable or wider).
-  'isolation-unproven'] as const);
+  'isolation-unproven',
+  // Owner 387: the recovery call did not fit the spending limit approved for the job, so it was not made.
+  'spending-limit'] as const);
 /** A note code: the only thing of a decision that may reach the next Attempt, as its registry text (v1 never forwards free model text). */
 export const recoveryNoteCodeSchema = z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/u);
 export type RecoveryEscalationCode = typeof RECOVERY_ESCALATION_CODES[number];

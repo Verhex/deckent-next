@@ -740,7 +740,7 @@
   "error.PROVIDER_SPEND_INVALID": "The local spending record is invalid. No new spending was admitted. Next: /usage; /model → Change budget.",
   "error.PROVIDER_SPEND_CONFLICT": "The budget or quote conflicts with its recorded identity. Existing reservations were preserved. Next: /usage; /model → Change budget.",
   "error.PROVIDER_SPEND_EXHAUSTED": "Scope spending budget exhausted. Next: /usage → Reconcile held reservations or Change budget; CLI: models reconcile-spending / models revise-budget.",
-  "error.PROVIDER_SPEND_RUN_CEILING": "The spending limit approved for this job leaves no room for its next paid step, so that step did not start. Settled: {settled} minor units ({currency}); reserved: {held}; this step: {requested}; approved limit: {limit}. Changing the scope budget does not change this limit.",
+  "error.PROVIDER_SPEND_RUN_CEILING": "The spending limit approved for this job leaves no room for its next paid step, so that step did not start. Settled: {settled} minor units ({currency}); reserved: {held}; this step: {requested}; approved limit: {limit}. Changing the scope budget or resuming the job does not change this limit. Next: look at the job (deckent run inspect), then resume or close it.",
   "error.PROVIDER_SPEND_BUDGET_EXISTS": "This scope already has a spending budget (in the ledger or in provider_spending). Change it with deckent models revise-budget (or /model → Change budget).",
   "error.PROVIDER_SPEND_FROZEN": "Spending account frozen. Next: /usage → Reconcile held reservations; CLI: models reconcile-spending. Changing budget does not settle unknown charges.",
   "error.PROVIDER_SPEND_RESULT_LIMIT": "The complete provider-spending audit receipt exceeds this surface's configured capacity. No audit receipt was recorded.",

@@ -56,6 +56,8 @@ export function queryFailure(error: unknown, inspectedAccount?: ProviderSpendAcc
     const { providerId, providerVersion, modelId, modelVersion } = error.tariffReference;
     return registeredFailure(error.code, { params: { reference: terminalSafeText(`${providerId}@${providerVersion}/${modelId}@${modelVersion}`) } });
   }
+  // The job's own figures, not the scope account's: they go only to the code that made the call for that job.
+  if (error instanceof ProviderSpendError && error.code === 'PROVIDER_SPEND_RUN_CEILING' && error.amounts) return registeredFailure(error.code, { params: error.amounts });
   if (error instanceof ProviderSpendError) return registeredFailure(error.code === 'PROVIDER_SPEND_DATA_POLICY_REFUSED' ? 'OPENROUTER_PRIVACY_UNAVAILABLE' : error.code, { params: {
     ...(error.amounts ? { requested: error.amounts.requested, currency: error.amounts.currency } : {}),
     ...(error.amounts && inspectedAccount?.budget.currency === error.amounts.currency ? { settled: inspectedAccount.settledExactMinorUnits,

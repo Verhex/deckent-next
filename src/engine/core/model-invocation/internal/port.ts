@@ -2,7 +2,7 @@ import { CodedError } from '#platform/index.js';
 import type { ModelActivationRecord, ModelBindingDefinition, ModelInvocationActor, ModelInvocationAuthorization,
   ModelInvocationClaim, ModelInvocationCommand, ModelInvocationCancellationCommand, ModelInvocationCancellationReceipt, ModelInvocationControlRecord, ModelInvocationNativeResponse, ModelInvocationProfile,
   ModelInvocationPurgeCommand, ModelInvocationPurgeReceipt, ModelInvocationReceipt, ModelInvocationResponseContent,
-  ModelInvocationResponseEvidence, ModelInvocationUnknownReason, NativeCallObservation, ProviderSpendBudget, ProviderSpendQuote } from '#domain/index.js';
+  ModelInvocationResponseEvidence, ModelInvocationUnknownReason, NativeCallObservation, ProviderSpendBudget, ProviderSpendQuote, ProviderSpendRunAttempt } from '#domain/index.js';
 import type { ProviderSpendMeasurement } from '#engine/core/provider-spend/index.js';
 
 export interface ModelInvocationAdmission {
@@ -18,6 +18,8 @@ export interface ModelInvocationAdmission {
   readonly claimedAtMs: number;
   /** Required by the application for new calls; historical store records may predate monetary admission. */
   readonly spending?: { readonly budget: ProviderSpendBudget; readonly quote: ProviderSpendQuote };
+  /** The attempt this call is made for, from the trusted composition (never the command). The store checks it and applies its job's ceiling. */
+  readonly run?: ProviderSpendRunAttempt;
 }
 export interface ModelInvocationRecord { readonly receipt: ModelInvocationReceipt; readonly content: ModelInvocationResponseContent | null;
   readonly purge: ModelInvocationPurgeReceipt | null }
