@@ -233,7 +233,8 @@ describe.skipIf(process.platform !== 'linux' || !process.env['DECKENT_TEST_DOCKE
     expect(await git(f.target, 'rev-parse', TARGET)).toBe(f.base); expect(await written()).toEqual(quiet);
     // OTONOM-TESLIM shadow (alpha.53 B1): one system advice record per ticket that reached awaiting-confirmation, read from the real stores, outside
     // the audit chain; the target is untouched by it (checked just above).
-    const shadows = await Promise.all(tickets.map(ticket => readAutonomyShadow(f.layout, SCOPE, ticket)));
+    // The service writes the record after the state it advises on, so the last ticket's record may still be on its way.
+    const shadows = await Promise.all(tickets.map(ticket => until(() => readAutonomyShadow(f.layout, SCOPE, ticket), row => row !== null, `${ticket} autonomy shadow`)));
     expect(shadows.map(row => row && [row.commandId, row.actor, row.rule.id, /^would-(deliver|hold)$/u.test(row.verdict)])).toEqual(tickets.map(ticket => [ticket, 'system', 'autonomy', true]));
     expect((await readFile(join(productResourcePath(f.layout, 'autonomyShadow'), 'autonomy-shadow.jsonl'), 'utf8')).trim().split('\n')).toHaveLength(3);
     console.log('autonomy-shadow e2e', JSON.stringify(shadows.map(row => [row?.verdict, row?.reasons])));
