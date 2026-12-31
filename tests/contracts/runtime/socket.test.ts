@@ -126,16 +126,17 @@ describe.skipIf(process.platform !== 'linux')('local runtime socket request admi
       expect(await reply({ schemaVersion: 35, requestId: 'shutdown', operation: 'shutdownService', input: {} }))
         .toMatchObject({ ok: true, schemaVersion: 35 });
       // Also a delivery's question and card (`challengeTargetQueue`): what they carry since v36, a part that was `undone` among it, never reaches a published v35 client.
-      for (const operation of ['challengeTargetQueue', 'listProjects', 'listRuns', 'followSurfaceEvents', 'inspectOperation', 'steerChatTurn', 'requestRunCancellation', 'cancelChatTurn', 'invokeModel'])
-        expect(await reply({ schemaVersion: 35, requestId: 'old', operation, channel: 'desktop', input: {},
+      // v37: a v36 build, which cannot read a card with a purpose, cannot list or answer one either, nor receive a declared outcome.
+      for (const schemaVersion of [35, 36]) for (const operation of ['decideApproval', 'listApprovals', 'inspectApproval', 'executeOperation', 'challengeTargetQueue', 'listProjects', 'listRuns', 'followSurfaceEvents', 'inspectOperation', 'steerChatTurn', 'requestRunCancellation', 'cancelChatTurn', 'invokeModel'])
+        expect(await reply({ schemaVersion, requestId: 'old', operation, channel: 'desktop', input: {},
           ...(operation === 'requestRunCancellation' ? {} : { delivery: { maxResultBytes: 4096 } }) }))
-          .toMatchObject({ schemaVersion: 35, ok: false, error: { code: 'RUNTIME_SERVICE_VERSION_UNSUPPORTED' } });
-      for (const schemaVersion of [35, 36]) {
+          .toMatchObject({ schemaVersion, ok: false, error: { code: 'RUNTIME_SERVICE_VERSION_UNSUPPORTED' } });
+      for (const schemaVersion of [35, 36, 37]) {
         const socket = await connect(options.endpoint), chunks: Buffer[] = []; socket.on('data', chunk => chunks.push(chunk));
         socket.end(encodeServiceFrame({ schemaVersion, requestId: 'bad', operation: 'describeService', actor: 'injected', input: {} }, options.inputMaxBytes));
         await once(socket, 'close'); expect(chunks).toEqual([]);
       }
-      for (const schemaVersion of [34, 35, 36]) for (const fields of [
+      for (const schemaVersion of [34, 35, 36, 37]) for (const fields of [
         { operation: 'describeService', input: {}, delivery: { maxResultBytes: 5 } }, { operation: 'inspectOperation', input: {} },
         { operation: 'describeService' }, { operation: 'shutdownService', input: {}, channel: 'owner' }]) {
         const socket = await connect(options.endpoint), chunks: Buffer[] = []; socket.on('data', chunk => chunks.push(chunk));
@@ -144,7 +145,7 @@ describe.skipIf(process.platform !== 'linux')('local runtime socket request admi
       }
       // The client's proof request: this service refuses the protocol before the published v35 by name, and v35 answers it.
       await expect(requestLocalRuntime(options, { schemaVersion: 34, requestId: 'proof', operation: 'describeService', input: {} }))
-        .resolves.toMatchObject({ ok: false, error: { code: 'RUNTIME_SERVICE_VERSION_UNSUPPORTED', params: { service: 36, client: 34 } } });
+        .resolves.toMatchObject({ ok: false, error: { code: 'RUNTIME_SERVICE_VERSION_UNSUPPORTED', params: { service: 37, client: 34 } } });
       const runRead = await reply({ schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION - 1, requestId: 'request-v34-run', operation: 'inspectRun', input: { schemaVersion: 1, scopeId: 'scope', runId: 'run' } });
       expect(runRead).toMatchObject({ ok: false, error: { code: 'RUNTIME_SERVICE_VERSION_UNSUPPORTED' } }); expect(runRead).not.toHaveProperty('result');
       const oldQueue = await reply({ schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION - 1, requestId: 'request-old-queue', operation: 'enqueueTargetQueue', delivery: { maxResultBytes: 4096 },
@@ -176,7 +177,7 @@ describe.skipIf(process.platform !== 'linux')('local runtime socket request admi
           delivery: { maxResultBytes: 4096 }, input: { schemaVersion: 1, scopeId: 'scope', turnId: 'turn', messages: [{ role: 'user', content: 'hi' }] } }, () => undefined))
           .rejects.toSatisfy(error => { expectCode(error, 'LOCAL_RUNTIME_TRANSPORT'); return true; });
       } finally { older.close(); }
-      expect(seen).toEqual(['36:describeService', '36:shutdownService']);
+      expect(seen).toEqual(['37:describeService', '37:shutdownService']);
     } finally { await server.dispose(); }
   });
 

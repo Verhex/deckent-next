@@ -36,9 +36,19 @@ export const providerSpendQuoteSchema = z.strictObject({ schemaVersion: z.litera
     evidence: immutableJsonObjectSchema }).readonly(),
   currency: currencySchema, maxChargeMinorUnits: counterSchema }).readonly();
 
-export const providerSpendReservationDescriptorSchema = z.strictObject({ schemaVersion: z.literal(1), scopeId: identitySchema,
+/** The job a paid call belongs to: the exact attempt and the approved proposal whose ceiling binds it. Written by the trusted execution
+ * composition only, never by a client or a model. */
+const providerSpendRunSourceSchema = z.strictObject({ scopeId: identitySchema, runId: identitySchema, taskId: identitySchema, attemptId: identitySchema,
+  generation: counterSchema, proposalDigest: digestSchema }).readonly();
+const reservationDescriptorShape = { scopeId: identitySchema,
   invocationId: identitySchema, budgetId: identitySchema, budgetRevision: counterSchema.positive(), currency: currencySchema,
-  quoteDigest: digestSchema, quote: providerSpendQuoteSchema }).superRefine((value, context) => {
+  quoteDigest: digestSchema, quote: providerSpendQuoteSchema };
+/** v1: a call outside a job, and every reservation sealed before v2 (read as written; no job is ever guessed for it). v2: a call of a job. */
+export const providerSpendReservationDescriptorSchema = z.discriminatedUnion('schemaVersion', [
+  z.strictObject({ schemaVersion: z.literal(1), ...reservationDescriptorShape }),
+  z.strictObject({ schemaVersion: z.literal(2), ...reservationDescriptorShape, source: providerSpendRunSourceSchema }),
+]).superRefine((value, context) => {
+  if (value.schemaVersion === 2 && value.source.scopeId !== value.scopeId) context.addIssue({ code: z.ZodIssueCode.custom, path: ['source', 'scopeId'], message: 'PROVIDER_SPEND_SCOPE_MISMATCH' });
   if (value.scopeId !== value.quote.scopeId) context.addIssue({ code: z.ZodIssueCode.custom, path: ['quote', 'scopeId'], message: 'PROVIDER_SPEND_SCOPE_MISMATCH' });
   if (value.currency !== value.quote.currency) context.addIssue({ code: z.ZodIssueCode.custom, path: ['quote', 'currency'], message: 'PROVIDER_SPEND_CURRENCY_MISMATCH' });
 }).readonly();
@@ -58,5 +68,6 @@ export function parseProviderSpendReservationDescriptor(input: unknown): Provide
 export type ProviderSpendBudget = z.infer<typeof providerSpendBudgetSchema>;
 export type ProviderSpendAccountQuery = z.infer<typeof providerSpendAccountQuerySchema>;
 export type ProviderSpendExactAccountQuery = Extract<ProviderSpendAccountQuery, { budgetId: string }>;
+export type ProviderSpendRunSource = z.infer<typeof providerSpendRunSourceSchema>;
 export type ProviderSpendQuote = z.infer<typeof providerSpendQuoteSchema>;
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export type ProviderSpendReservationDescriptor = z.infer<typeof providerSpendReservationDescriptorSchema>;

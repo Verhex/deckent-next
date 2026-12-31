@@ -75,6 +75,7 @@ export function readFailure(code){
 export function cardFailure(code){
   if(responseLimit(code)) return 'desktop.plan.limit';
   if(code==='DESKTOP_APPROVAL_CHANGED'||code==='APPROVAL_STALE') return 'desktop.plan.changed';
+  if(code==='DESKTOP_APPROVAL_TERMINAL') return 'desktop.plan.terminal';
   if(code==='APPROVAL_MISSING') return 'desktop.plan.missing';
   if(code==='RUNTIME_SERVICE_BUSY') return 'desktop.plan.busy';
   return readFailure(code)??'desktop.plan.unreadable';

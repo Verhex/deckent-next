@@ -3,7 +3,7 @@ export { parseProviderSpendBudget, parseProviderSpendQuote, parseProviderSpendRe
   parseProviderSpendAccountQuery, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ providerSpendAccountQuerySchema, providerSpendExactAccountQuerySchema, providerSpendBudgetSchema, PROVIDER_SPEND_SCOPE_BUDGET_ID, PROVIDER_SPEND_HOLD_PAGE_MAX,
   providerSpendQuoteSchema, providerSpendReservationDescriptorSchema } from './internal/contract.js';
 export type { ProviderSpendAccountQuery, ProviderSpendExactAccountQuery, ProviderSpendBudget, ProviderSpendQuote,
-  /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ ProviderSpendReservationDescriptor } from './internal/contract.js';
+  /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ ProviderSpendReservationDescriptor, ProviderSpendRunSource } from './internal/contract.js';
 export { parseProviderSpendAuditCommand, providerSpendAuditCommandInputSchema,
   providerSpendAuditCommandSchema } from './internal/audit.js';
 export type { ProviderSpendAuditCommand } from './internal/audit.js';

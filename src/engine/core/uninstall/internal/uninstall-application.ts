@@ -4,7 +4,7 @@ import { sha256 as hash, ErrorRegistry } from '#platform/index.js';
 import { assertAuthorityWitness, describeRuntimeServiceWithin, runtimeMonotonicDeadline, type AuthorityWitness, type RuntimeServiceDescriptor } from '#engine/core/runtime/index.js';
 import { authorizeApproval, authorizeOwnApproval, type ApprovalApplication } from '#engine/core/approval/index.js';
 import { OperationPolicyAuthorization, type EffectApplication } from '#engine/core/effect/index.js';
-import { uninstallApplySchema, UninstallError, UNINSTALL_TIERS, type UninstallItem, type UninstallPlan, type UninstallResult } from './uninstall-contract.js';
+import { uninstallApplySchema, UninstallError, uninstallItemState, UNINSTALL_TIERS, type UninstallItem, type UninstallPlan, type UninstallResult } from './uninstall-contract.js';
 import { createUninstallPlan, uninstallRegistry, uninstallBlockerError, uninstallPlanDrift, uninstallOperationDescriptors, type UninstallInventory } from './uninstall-plan.js';
 import { PolicyAuthorizationError, policyVerdictRefusal, RunPolicyAuthorization } from '#engine/core/policy/index.js';
 
@@ -210,7 +210,7 @@ export class UninstallApplication {
             operation: item.operation, target: { kind: entry.targetKind, id: item.resourceId }, expectedVersion: item.version,
             input: { planDigest: plan.planDigest, resourceId: item.resourceId } });
           const record = await admission.effects.inspect(admission.scopeId, key);
-          states.find(state => state.resourceId === item.resourceId)!.state = record?.state ?? null;
+          states.find(state => state.resourceId === item.resourceId)!.state = uninstallItemState(record?.state);
         }
         if (pending.every(item => states.find(state => state.resourceId === item.resourceId)!.state === 'settled') && !steps.stopService && !forced) {
           const noop = result('noop', admission.recoveryLocation); await admission.finish(noop); return noop;
@@ -239,7 +239,7 @@ export class UninstallApplication {
             catch (error) {
               // Never fabricate failure/settlement after a lost result: the generic store remains the only truth. A store that can no longer
               // be read (the final tail already removed its policy or key) leaves the outcome unknown, never a policy error.
-              state.state = (await admission.effects.inspect(admission.scopeId, commands.get(item.resourceId)!.commandId).catch(() => ({ state: 'unknown' as const })))?.state ?? null;
+              state.state = uninstallItemState((await admission.effects.inspect(admission.scopeId, commands.get(item.resourceId)!.commandId).catch(() => ({ state: 'unknown' as const })))?.state);
               if (isEffectOpen(state.state)) {
                 const unknown = result('unknown', admission.recoveryLocation, 'EFFECT_OUTCOME_UNKNOWN'); await admission.finish(unknown); return unknown;
               }

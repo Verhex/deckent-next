@@ -28,6 +28,9 @@ it('plans only missing person cells, excludes AI floors, preserves custom rules,
     expect(ask({ ...person, assurance: 'os-user' }, action)).toBe('allow');
     expect(ask({ ...mcpPrincipalRef(person), assurance: 'workload-verified' }, action)).not.toBe('allow');
   }
+  // Neither the first-run template nor the founder baseline gives `declare`, not even on the operation they let this person run.
+  const operate = (action: string) => evaluatePolicy(resolvePolicyBindings(planned.policy, files.bindings), { principal: { id: 'p', scopeIds: ['s'], ...person, assurance: 'os-user' } as never, scopeId: 's', action, resource: { kind: 'operation', id: 'erp.order.post' } });
+  expect(operate('execute').decision).toBe('allow'); expect(operate('declare')).toMatchObject({ decision: 'deny', reason: 'NO_GRANT' });
   expect(planned.added.some(rule => ['agent-tool', 'agent-tool-call', 'mcp-server'].includes(rule.resource.kind))).toBe(false);
   expect(planOwnerBaseline(planned.policy, files.bindings, input)).toMatchObject({ status: 'current', added: [] });
   const custom = { id: 'custom', effect: 'allow', principals: [person], scopes: ['s'], actions: ['inspect'], resource: { kind: 'run', ids: 'all' } };

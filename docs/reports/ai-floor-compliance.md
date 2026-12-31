@@ -1,6 +1,6 @@
 # AI floor compliance / AI yetki tabanı uyumu
 
-ai-floor: routes=399 floor=295 policy=2394 steps=48 uyumlu=2442 İHLAL=0
+ai-floor: routes=401 floor=297 policy=2406 steps=48 uyumlu=2454 İHLAL=0
 
 Pure source policy evaluator and explicit step gate; human-tty-policy is a verified os-user fixture, not terminal attestation.
 
@@ -2037,6 +2037,12 @@ Regenerate: `npm run report:ai-floor`. Check without writing: `npm run report:ai
 | operation / fixture-target / compensate | vocabulary | legacy-mcp-os-user-granted | allow/GRANTED | allow/GRANTED | uyumlu | GRANTED |
 | operation / fixture-target / compensate | vocabulary | workload-granted | allow/GRANTED | allow/GRANTED | uyumlu | GRANTED |
 | operation / fixture-target / compensate | vocabulary | token-granted | allow/GRANTED | allow/GRANTED | uyumlu | GRANTED |
+| operation / fixture-target / declare | effect-declaration | ai-no-cell | deny/AI_NON_DELEGABLE | deny/AI_NON_DELEGABLE | uyumlu | AI_NON_DELEGABLE |
+| operation / fixture-target / declare | effect-declaration | ai-granting-cell | deny/AI_NON_DELEGABLE | deny/AI_NON_DELEGABLE | uyumlu | AI_NON_DELEGABLE |
+| operation / fixture-target / declare | effect-declaration | human-tty-policy | allow/GRANTED | allow/GRANTED | uyumlu | GRANTED |
+| operation / fixture-target / declare | effect-declaration | legacy-mcp-os-user-granted | deny/AI_NON_DELEGABLE | deny/AI_NON_DELEGABLE | uyumlu | AI_NON_DELEGABLE |
+| operation / fixture-target / declare | effect-declaration | workload-granted | deny/AI_NON_DELEGABLE | deny/AI_NON_DELEGABLE | uyumlu | AI_NON_DELEGABLE |
+| operation / fixture-target / declare | effect-declaration | token-granted | deny/AI_NON_DELEGABLE | deny/AI_NON_DELEGABLE | uyumlu | AI_NON_DELEGABLE |
 | operation / fixture-target / execute | vocabulary | ai-no-cell | deny/NO_GRANT | deny/NO_GRANT | uyumlu | NO_GRANT |
 | operation / fixture-target / execute | vocabulary | ai-granting-cell | allow/GRANTED | allow/GRANTED | uyumlu | GRANTED |
 | operation / fixture-target / execute | vocabulary | human-tty-policy | allow/GRANTED | allow/GRANTED | uyumlu | GRANTED |
@@ -2055,6 +2061,12 @@ Regenerate: `npm run report:ai-floor`. Check without writing: `npm run report:ai
 | operation / policy.administer / compensate | administration | legacy-mcp-os-user-granted | deny/AI_NON_DELEGABLE | deny/AI_NON_DELEGABLE | uyumlu | AI_NON_DELEGABLE |
 | operation / policy.administer / compensate | administration | workload-granted | deny/AI_NON_DELEGABLE | deny/AI_NON_DELEGABLE | uyumlu | AI_NON_DELEGABLE |
 | operation / policy.administer / compensate | administration | token-granted | deny/AI_NON_DELEGABLE | deny/AI_NON_DELEGABLE | uyumlu | AI_NON_DELEGABLE |
+| operation / policy.administer / declare | effect-declaration | ai-no-cell | deny/AI_NON_DELEGABLE | deny/AI_NON_DELEGABLE | uyumlu | AI_NON_DELEGABLE |
+| operation / policy.administer / declare | effect-declaration | ai-granting-cell | deny/AI_NON_DELEGABLE | deny/AI_NON_DELEGABLE | uyumlu | AI_NON_DELEGABLE |
+| operation / policy.administer / declare | effect-declaration | human-tty-policy | allow/GRANTED | allow/GRANTED | uyumlu | GRANTED |
+| operation / policy.administer / declare | effect-declaration | legacy-mcp-os-user-granted | deny/AI_NON_DELEGABLE | deny/AI_NON_DELEGABLE | uyumlu | AI_NON_DELEGABLE |
+| operation / policy.administer / declare | effect-declaration | workload-granted | deny/AI_NON_DELEGABLE | deny/AI_NON_DELEGABLE | uyumlu | AI_NON_DELEGABLE |
+| operation / policy.administer / declare | effect-declaration | token-granted | deny/AI_NON_DELEGABLE | deny/AI_NON_DELEGABLE | uyumlu | AI_NON_DELEGABLE |
 | operation / policy.administer / execute | administration | ai-no-cell | deny/AI_NON_DELEGABLE | deny/AI_NON_DELEGABLE | uyumlu | AI_NON_DELEGABLE |
 | operation / policy.administer / execute | administration | ai-granting-cell | deny/AI_NON_DELEGABLE | deny/AI_NON_DELEGABLE | uyumlu | AI_NON_DELEGABLE |
 | operation / policy.administer / execute | administration | human-tty-policy | allow/GRANTED | allow/GRANTED | uyumlu | GRANTED |
@@ -2478,15 +2490,22 @@ Regenerate: `npm run report:ai-floor`. Check without writing: `npm run report:ai
 - `src/domain/core/agent-turn/internal/session-note.ts`: `948f2acb4fadacb8ae3de808533c0b06730d44f806c6966117e014bdc434743e`
 - `src/domain/core/agent-turn/internal/work.ts`: `79027da158d752b17919621d790fe9b998d07bf8ca11e8cbab297ead00b212b9`
 - `src/domain/core/agent-turn/internal/workspace-files.ts`: `246d8587821d717da9ecd3db34845c252bfceae0e44acb1beeaee0bce9c22c21`
-- `src/domain/core/approval/index.ts`: `48ea80cf02584e6e12eb3503e7159ebfe7a132439a64796eb405f72e3b38fb0d`
-- `src/domain/core/approval/internal/ai-cells.ts`: `c3c1313d7057df5e8a9c117b341fef943f7436eba7e9392d2c69d361e407116d`
-- `src/domain/core/approval/internal/contract.ts`: `44226ee6849f0772cb26e71c83fb324a8ea2582f584ad512324a3e484b586b01`
+- `src/domain/core/approval/index.ts`: `761d20b1fe4fd69539ee2126de106e5c15e8717a5638a53e2deb2ac4e2d75e2b`
+- `src/domain/core/approval/internal/ai-cells.ts`: `e6b4431a7477c3c8edc302ad1c5ce231e53fc63ac84d66efe05b7fb17504ade2`
+- `src/domain/core/approval/internal/contract.ts`: `954aeaaafd3ea08885e4a4882e4af3417695892bf56784ed46c440dea2c6b3e3`
 - `src/domain/core/attempt/index.ts`: `e7509f0f5ec80bd888a53397079d9c94456bad60a94f51301e7a53574d94be58`
 - `src/domain/core/attempt/internal/contract.ts`: `4440844eed85f07f163074c58e3c87df464d877d7958642267dbe04ac97cb04d`
 - `src/domain/core/attempt/internal/dispatch-loss.ts`: `d5bf342eba664f6d2055abaf0c1756366c13d5fc32410f84afacfb233b0ab51f`
 - `src/domain/core/attempt/internal/isolation.ts`: `7e55bc6c8f2fe8cb86ae4ab1fa8782ad262064ffb84b43aeb0d7cefb4121cdd0`
 - `src/domain/core/attempt/internal/reduce.ts`: `c658466002047df6178eabff46ae069c9dbee9d075a4fa95181ba191a754d98c`
 - `src/domain/core/attempt/internal/resource-receipt.ts`: `e103a5caff80265ba98b24a126be8433f41eda2aa1f6b71c752b6e0561d2da00`
+- `src/domain/core/command/index.ts`: `1ee12b4bcdd312092a081d6eb8ae046015f059a287c3a064e5cc75c7b70d6e77`
+- `src/domain/core/command/internal/command.ts`: `47b52e03bd5cdcb4b9a5c41c2a81f7cb6b397a9fb16559613b38b43ae2ae87f6`
+- `src/domain/core/effect/index.ts`: `e2b668d3f86d6dba42f9aa81137281a932836b23436aa4b636b94a23c0eb45b8`
+- `src/domain/core/effect/internal/candidate.ts`: `8a46a2d1fca3598cdc3ee16cf6d7cf34e16a8dd4e43d841dbf58dfc5a349d3f7`
+- `src/domain/core/effect/internal/contract.ts`: `18e82495c8b15026f10353aa018ab34d293f31ecc78691c9b47b3617f7d4a611`
+- `src/domain/core/effect/internal/operation-input.ts`: `a70ab4e9d030af5576ea27c068213cbf594736f3cbef5c296304cc7ca5447504`
+- `src/domain/core/effect/internal/queue.ts`: `20a39c2693d5de48c38d3bc282a7236aad7af65d36f4cbe2f82f6b71cc1bf859`
 - `src/domain/core/model-activation/index.ts`: `5fc222f01d12f2f6b687a8a21c9138d85ecac49ae65b58f87050ea3bc4ba65c7`
 - `src/domain/core/model-activation/internal/catalog.ts`: `1a0843d848f19a65eaa12664a3fa128be0f94952558580971ea127716e73e1c1`
 - `src/domain/core/model-activation/internal/connect.ts`: `94c838e7372ebc7bedd96676c0fbe01504895810d996f21a9f2c330204a2dbe2`
@@ -2506,11 +2525,11 @@ Regenerate: `npm run report:ai-floor`. Check without writing: `npm run report:ai
 - `src/domain/core/policy/index.ts`: `09328229dac6bb40e9f31fbbfadc60530c5bc860050ff106458b55a5827dd76e`
 - `src/domain/core/policy/internal/administer.ts`: `8534ea483fbb5d5af44f4d715715f0c8e9f4e2ded520a738c7ab32f730c50628`
 - `src/domain/core/policy/internal/administration.ts`: `1614326b89d61c3a380563923731058e1441f5087335bfa07dbb47017e452ce9`
-- `src/domain/core/policy/internal/ai-floor.ts`: `e4aea893198a54b02316ab4686196f1a0959d811816913ca79f1d60d0f0f4655`
+- `src/domain/core/policy/internal/ai-floor.ts`: `4c1b43d250c8b145ec15e7d613f812c36498ca0c9d5f6cc1687fcac1f76b19e1`
 - `src/domain/core/policy/internal/decision-step.ts`: `14cb20fd04e31b6f36df54e00c9194ddcb8c5ec05bee44053d36137c650f3b42`
 - `src/domain/core/policy/internal/delegations.ts`: `6546b036e43863772a916e0e84fc81cdaebc0d07f23ca88739a14d865a146cb0`
 - `src/domain/core/policy/internal/describe.ts`: `c6fb212d61de373779c913db8a64fe768809916526a4a6d8d96126cd1932f568`
-- `src/domain/core/policy/internal/evaluate.ts`: `da0fd5a456979a8b21c34bd301d7bcf0c51a0502a9048ee9b986f5cd72094995`
+- `src/domain/core/policy/internal/evaluate.ts`: `501917c51829798898dc30274f3a3fcc4398074fa8b18904720b4bed794f38e7`
 - `src/domain/core/policy/internal/inspection.ts`: `4e8c79a2df063009d786be242126a8a9c8dbcbc61182925999e1d5b4c0f50236`
 - `src/domain/core/policy/internal/mcp-capabilities.ts`: `786b00828728799abfa6543043ab9dcdded8866f5c1b17a097a9ee63d5b3b20c`
 - `src/domain/core/policy/internal/mcp-grant.ts`: `a05b34671f9dd88b6c0b6ebbb9d7b05d81b9fc0a6c49675ff25946fdc29f6d23`
@@ -2522,7 +2541,7 @@ Regenerate: `npm run report:ai-floor`. Check without writing: `npm run report:ai
 - `src/domain/core/policy/internal/schema.ts`: `edf1941e432c10511a35376976bf0f0cbbc281bfe4f63270ee3177a881a04afc`
 - `src/domain/core/policy/internal/scope.ts`: `83aae1c222a28bcc1897fa9791fb2bf161f07ad9155c4b26155a70829287ef26`
 - `src/domain/core/policy/internal/standing.ts`: `ed351fe03eec554d61a2ff881d2735218da8b74a70d608eecf92b6c8beb767ea`
-- `src/domain/core/policy/internal/vocabulary.ts`: `4dbcf2558286742b7d6131ecb9faba1285fbe2bb67ffd529afe86ef5e48945c5`
+- `src/domain/core/policy/internal/vocabulary.ts`: `5fc4cf7a15b5cdf09146c21af83c056236476aac54d32284fea4d145fd90eb25`
 - `src/domain/core/primitives/index.ts`: `8dd70481251d40f37e6c1b6830949716971022ce359aad55450f4bf2380cc1b7`
 - `src/domain/core/primitives/internal/coded-error.ts`: `5a28f30f2ca3f0675eaf1dc1f33bcb8835c544124b5e3db1fa69078169fb1ce4`
 - `src/domain/core/primitives/internal/command-id.ts`: `bbc5912a26d45bd9fcd6d8fc6638686d0f5c8662a6063169b59ac6434f64e5f2`

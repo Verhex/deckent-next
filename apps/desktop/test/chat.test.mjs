@@ -287,7 +287,7 @@ test('activity ties run guidance, announcements and counts to current, authorize
       delivery:'claimed queued terminal prevented exhausted unknown count last until next none patchMissing decideInTerminal setAside patchUnknown claim preview receiptActive receiptDone receiptRolledBack',
       outcome:'terminal prevented unresolved unavailable denied',
       signal:'fresh stale future unknown',slot:'held released unknown',
-      operation:'claimed settled unknown refused idempotency-record fence refusedRead pending allowed access missing corrupt',
+      operation:'claimed settled unknown refused declared idempotency-record fence refusedRead pending allowed access missing corrupt',
     })) for(const value of values.split(' ')) assert.ok(catalog['desktop.'+family+'.'+value],locale+' '+family+' '+value);
     for(const [code,suffix] of Object.entries(reasons)){
       const key='desktop.reason.'+suffix;
@@ -735,7 +735,7 @@ async function checkRunPages(){
     assert.match(catalog['desktop.project.changed'],/same project folder|aynı proje klasöründe/u);
     assert.match(catalog['desktop.list.range'],/\{count\}.*\{total\}/u);
     for(const [code,key] of Object.entries({POLICY_DENIED:'list.denied',APPROVAL_DENIED:'list.denied',RUNTIME_SERVICE_BUSY:'plan.busy',
-      DESKTOP_APPROVAL_CHANGED:'plan.changed',RUNTIME_SERVICE_RESPONSE_LIMIT:'plan.limit',APPROVAL_INTEGRITY:'list.integrity'})){
+      DESKTOP_APPROVAL_CHANGED:'plan.changed',DESKTOP_APPROVAL_TERMINAL:'plan.terminal',RUNTIME_SERVICE_RESPONSE_LIMIT:'plan.limit',APPROVAL_INTEGRITY:'list.integrity'})){
       assert.equal(cardFailure(code),'desktop.'+key);
       const line=catalog[cardFailure(code)];
       assert.doesNotMatch(line,/\/run/u);

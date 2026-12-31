@@ -31,6 +31,9 @@ const plannedRequest = (record: ApprovalRecord) => approvalSubject(record.reques
 /** What was asked, in words: the subject kind and its target (display copies only; the summary is the producer's own text). */
 export function approvalWhat(record: ApprovalRecord, locale: Locale): string {
   const subject = approvalSubject(record.request), safe = (value: string) => terminalSafeText(value);
+  if ('purpose' in subject) return subject.purpose === 'declare'
+    ? t('cli.approval.what.declare', { operation: `${safe(subject.operation.id)}@${subject.operation.version}`, target: safe(subject.target.id) }, locale)
+    : t('cli.approval.what.showResult', { tool: safe(subject.tool), target: safe(subject.resource) }, locale);
   switch (subject.kind) {
     case 'worker-restart': return safe(record.request.summary);
     case 'task': return t('cli.approval.what.task', { run: safe(subject.runId), task: safe(subject.taskId) }, locale);

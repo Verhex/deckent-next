@@ -127,7 +127,8 @@
       "actions": [
         "execute",
         "compensate",
-        "inspect"
+        "inspect",
+        "declare"
       ]
     },
     {

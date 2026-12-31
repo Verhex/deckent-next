@@ -74,7 +74,7 @@ fn masked(result: &Value, scope: &str, command: &str) -> Option<Value> {
             }
             count(&evidence["observedAt"])?;
         }
-        "refused" | "unknown" | "claimed" if evidence.is_null() => {}
+        "refused" | "unknown" | "claimed" | "declared" if evidence.is_null() => {}
         _ => return None,
     }
     Some(r.clone())
@@ -109,7 +109,7 @@ pub(super) fn check_projection() {
         bad.pointer_mut(pointer).unwrap()["input"] = json!("private");
         assert!(masked(&bad, "s", "c").is_none());
     }
-    for state in ["unknown", "claimed", "refused"] {
+    for state in ["unknown", "claimed", "refused", "declared"] {
         let mut item = result.clone();
         item["record"]["state"] = json!(state);
         assert!(masked(&item, "s", "c").is_none());

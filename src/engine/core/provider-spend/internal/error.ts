@@ -4,7 +4,7 @@ import type { ModelReference } from '#domain/index.js';
   | 'PROVIDER_SPEND_DATA_POLICY_REFUSED' | 'PROVIDER_SPEND_TARIFF_UNCACHED'
   | 'PROVIDER_SPEND_TARIFF_UNAVAILABLE' | 'PROVIDER_SPEND_TARIFF_INVALID'
   | 'PROVIDER_SPEND_EXHAUSTED' | 'PROVIDER_SPEND_FROZEN' | 'PROVIDER_SPEND_TARIFF_UNVERIFIED' | 'PROVIDER_SPEND_UNAVAILABLE' | 'PROVIDER_SPEND_RESULT_LIMIT'
-  | 'PROVIDER_SPEND_BUDGET_EXISTS';
+  | 'PROVIDER_SPEND_BUDGET_EXISTS' | 'PROVIDER_SPEND_RUN_CEILING';
 
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export type ProviderSpendNextAction = 'models.revise-budget' | 'models.reconcile-spending' | 'config.write-tariff';
 export class ProviderSpendError extends CodedError {

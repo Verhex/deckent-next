@@ -2,7 +2,7 @@ import { readWorkerToolCard, workerToolPreviewComplete } from '#capabilities/ind
 import { persistedString, clientCommandIdSchema } from '#domain/index.js';
 import { z } from 'zod';
 import { randomUUID } from 'node:crypto';
-import { aiAuthorityFloor, aiMayNotAllow, requiresPersonProposalDecision, requiresPersonPackageConsent, requiresPersonRunInputDecision, approvalFacts, approvalRenewalRefusal, isAiPrincipal, explicitDecisionGrant, identitySchema, counterSchema, approvalRequestSchema, approvalSubject, ApprovalError, commandEnvelopeSchema,
+import { aiAuthorityFloor, aiMayNotAllow, requiresPersonProposalDecision, requiresPersonPurposeDecision, requiresPersonPackageConsent, requiresPersonRunInputDecision, approvalFacts, approvalRenewalRefusal, isAiPrincipal, explicitDecisionGrant, identitySchema, counterSchema, approvalRequestSchema, approvalSubject, ApprovalError, commandEnvelopeSchema,
   encodeCommandProjection, evaluatePolicy, samePrincipalRef, separationOfDutiesViolation, principalGrants, APPROVAL_ASSURANCE, type ApprovalRequest, type ApprovalRecord, type AuditEvent, type OperationDescriptor,
   type Policy, type VerifiedPrincipal } from '#domain/index.js';
 import { sha256, ErrorRegistry, type TrustedClock, type IntegrityAuthority } from '#platform/index.js';
@@ -82,7 +82,7 @@ export class ApprovalApplication {
   private async assertDecisionAuthority(record: ApprovalRecord, principal: VerifiedPrincipal, policy: Policy, decision: 'allow' | 'deny'): Promise<boolean> {
     const interactive = !isAiPrincipal(principal) && await this.assurance.interactive?.() === true, worker = readWorkerToolCard(record.request);
     const subject = approvalSubject(record.request), proposal = requiresPersonProposalDecision(record.request);
-    if ((subject.kind === 'worker-restart' || worker || proposal || requiresPersonPackageConsent(record.request) || requiresPersonRunInputDecision(record.request) || subject.kind === 'run-create' && this.store.hasRunProposal(record.request.scopeId, subject.commandId, subject.runId)) && !interactive) throw new ApprovalError(isAiPrincipal(principal) ? 'AI_AUTHORITY_NON_DELEGABLE' : 'APPROVAL_DENIED');
+    if ((subject.kind === 'worker-restart' || worker || proposal || requiresPersonPurposeDecision(record.request) || requiresPersonPackageConsent(record.request) || requiresPersonRunInputDecision(record.request) || subject.kind === 'run-create' && this.store.hasRunProposal(record.request.scopeId, subject.commandId, subject.runId)) && !interactive) throw new ApprovalError(isAiPrincipal(principal) ? 'AI_AUTHORITY_NON_DELEGABLE' : 'APPROVAL_DENIED');
     if (proposal && samePrincipalRef(approvalActorRef(principal), proposalProposer(record.request))) throw new ApprovalError('APPROVAL_DENIED');
     if (decision === 'allow') {
       const preview = record.request.schemaVersion === 3 ? record.request.preview : undefined;
@@ -155,7 +155,7 @@ export class ApprovalApplication {
     const now = this.clock.sample().wallMs;
     const previous = this.expired(verifyApproval(current, this.integrity), now);
     if (previous.request.policyRevision !== policy.revision) throw new ApprovalError('APPROVAL_STALE');
-    if (previous.request.schemaVersion === 4 || previous.revision !== command.expectedRevision) throw new ApprovalError('APPROVAL_CONFLICT');
+    if (previous.request.schemaVersion === 4 || previous.request.schemaVersion === 5 || previous.revision !== command.expectedRevision) throw new ApprovalError('APPROVAL_CONFLICT');
     const next = sealApproval({ request: { ...previous.request, approvalId: randomUUID(), createdAt: now, expiresAt: now + ttlMs,
       renewal: { previousApprovalId: previous.request.approvalId, commandId: command.commandId, commandDigest: fingerprint, actor, reason: command.reason } },
       revision: 0, status: 'pending', decision: null }, this.integrity), refused = approvalRenewalRefusal(previous, next);
@@ -186,7 +186,7 @@ export class ApprovalApplication {
     await this.authorize('decide', command.scopeId, command.approvalId, principal, source);
     const loaded = this.store.load(command.scopeId, command.approvalId); if (!loaded) throw new ApprovalError('APPROVAL_MISSING');
     const record = verifyApproval(loaded, this.integrity);
-    if ('standing' in command && approvalSubject(record.request).kind !== 'agent-tool-call') throw new ApprovalError('APPROVAL_INVALID');
+    if ('standing' in command && (approvalSubject(record.request).kind !== 'agent-tool-call' || requiresPersonPurposeDecision(record.request))) throw new ApprovalError('APPROVAL_INVALID');
     const actor = { id: principal.id, issuer: principal.issuer, subject: principal.subject };
     // AI never answers "this session" (a standing approval widens its own authority).
     if (isAiPrincipal(principal) && ('standing' in command || command.decision === 'allow' && aiMayNotAllow(approvalFacts(record.request), approvalSubject(record.request))))

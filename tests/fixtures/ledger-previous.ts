@@ -1,5 +1,15 @@
 /** Fixture only. Production downgrade restores the pre-upgrade backup. */
-export const DOWNGRADE_TO_V80_LEDGER_SQL = `DROP TRIGGER work_turn_insert; DROP TRIGGER work_turn_update;
+export const DOWNGRADE_TO_V81_LEDGER_SQL = `DROP INDEX model_invocation_spend_run; DROP TABLE run_spend_totals;
+  CREATE TABLE effect_intents_v81(scope_id TEXT NOT NULL,command_id TEXT NOT NULL,target_kind TEXT NOT NULL,target_id TEXT NOT NULL,
+    sequence INTEGER NOT NULL CHECK(sequence>0),idempotency_key_hash TEXT NOT NULL,state TEXT NOT NULL CHECK(state IN('claimed','settled','unknown','refused')),
+    record TEXT NOT NULL,PRIMARY KEY(scope_id,command_id),UNIQUE(scope_id,idempotency_key_hash),UNIQUE(target_kind,target_id,sequence));
+  INSERT INTO effect_intents_v81(rowid,scope_id,command_id,target_kind,target_id,sequence,idempotency_key_hash,state,record)
+    SELECT rowid,scope_id,command_id,target_kind,target_id,sequence,idempotency_key_hash,state,record FROM effect_intents;
+  DROP TABLE effect_intents; ALTER TABLE effect_intents_v81 RENAME TO effect_intents;
+  CREATE INDEX effect_intents_producer_attempt ON effect_intents(scope_id,json_extract(record,'$.intent.producer.identity.attemptId'));
+  CREATE INDEX effect_intents_compensates ON effect_intents(scope_id,(CASE WHEN json_valid(record) THEN json_extract(record,'$.intent.command.compensates') END),CASE state WHEN 'settled' THEN 0 ELSE 1 END,sequence DESC) WHERE state!='refused';
+  PRAGMA user_version=81;`;
+export const DOWNGRADE_TO_V80_LEDGER_SQL = DOWNGRADE_TO_V81_LEDGER_SQL + `DROP TRIGGER work_turn_insert; DROP TRIGGER work_turn_update;
   DROP TRIGGER work_turn_delete; DROP TRIGGER work_proposal_insert; DROP TRIGGER work_proposal_update; DROP TRIGGER work_allow;
   DROP INDEX work_status; DROP INDEX work_summary; DROP INDEX work_active; DROP INDEX work_create;
   DROP TABLE work_turns; DROP TABLE work_pending; DROP TABLE work_revision; DROP TABLE work_sets; DROP TABLE work_shown; PRAGMA user_version=80;`;

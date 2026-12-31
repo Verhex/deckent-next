@@ -115,10 +115,19 @@ pub(super) fn inspect(
     Ok(view)
 }
 
+/// Approval request v5: a card about a finished result or an uncertain operation, not about running something. This window has no words
+/// for it yet, so it never offers an answer that reads like permission to run.
+fn other_purpose(card: &Value) -> bool {
+    !card["request"]["subject"]["purpose"].is_null()
+}
+
 fn checked_card(card: &Value, scope: &str, id: &str, revision: Option<u64>, preview: Option<&Value>) -> Result<Value, String> {
     let mut view = project_card(card, scope).ok_or_else(invalid)?;
     if view["id"] != id {
         return Err(invalid());
+    }
+    if other_purpose(card) {
+        return Err("DESKTOP_APPROVAL_TERMINAL".into());
     }
     if revision.is_some_and(|v| view["revision"] != v) {
         return Err("DESKTOP_APPROVAL_CHANGED".into());
@@ -183,6 +192,9 @@ fn card_page(result: &Value, scope: &str, after: Option<&str>, limit: usize) -> 
         }
         cursor = Some(id);
         let view = project_card(row, scope)?;
+        if other_purpose(row) {
+            continue;
+        }
         if view["pending"] == true || !view["command"].is_null() {
             cards.push(view);
         }
@@ -246,6 +258,14 @@ mod tests {
         let mut tool = card.clone();
         tool["request"]["subject"] = json!({"kind":"agent-tool-call"});
         assert_eq!(chat(&tool).unwrap()["preview"], preview);
+        for kind in ["agent-tool-call", "operation"] {
+            let mut other = operation.clone();
+            other["request"]["subject"]["kind"] = json!(kind);
+            other["request"]["subject"]["purpose"] = json!("any");
+            assert_eq!(chat(&other), Err("DESKTOP_APPROVAL_TERMINAL".into()));
+            let page = card_page(&json!([other]), "s", None, 1).unwrap();
+            assert_eq!(page, json!({"rows":[],"after":"a"}));
+        }
         assert_eq!(checked_card(&tool, "other", "a", Some(0), Some(&preview)), Err(invalid()));
         assert_eq!(checked_card(&tool, "s", "other", Some(0), Some(&preview)), Err(invalid()));
         assert_eq!(checked_card(&tool, "s", "a", Some(1), Some(&preview)), Err("DESKTOP_APPROVAL_CHANGED".into()));

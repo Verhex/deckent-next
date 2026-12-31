@@ -15,7 +15,7 @@ export class RecoveryError extends CodedError {
 /**
  * S6R-DESIGN §7 step 4/4b: what the mandatory effect gate saw. `intents`: the gate set — every intent the lost Attempt produced, plus (fail-closed
  * window rule) every intent written before S6R-1 (no producer) that is still open in the Run's scope. `result`: `clear` (none), `reconciled` (all
- * settled or refused) or `open` (any claimed/unknown, or more than the registry lets one gate weigh). `settled`: `none`, `task-idempotent` (every
+ * settled or refused) or `open` (any claimed/unknown, any a person declared — an answer is not evidence that a repeat is safe — or more than the registry lets one gate weigh). `settled`: `none`, `task-idempotent` (every
  * settled intent's operation declares `idempotencyScope: 'task'`), `not-declared` (one does not: a person decides) or `over-bound` (the fact list
  * would exceed the registry bound). `facts`: what a new Attempt may learn of the settled work; it is never re-executed.
  */
@@ -34,7 +34,7 @@ export function assessRecoveryEffectGate(identity: AttemptIdentity, input: reado
   const members = records.filter(record => record.intent.producer ? record.intent.producer.kind === 'attempt' && sameAttemptIdentity(record.intent.producer.identity, identity)
     : isEffectOpen(record.state));
   const complete = members.length <= policy.maxGateIntents, kept = members.slice(0, policy.maxGateIntents);
-  const result = !complete || kept.some(record => isEffectOpen(record.state)) ? 'open' : kept.length ? 'reconciled' : 'clear';
+  const result = !complete || kept.some(record => isEffectOpen(record.state) || record.state === 'declared') ? 'open' : kept.length ? 'reconciled' : 'clear';
   const settledRows = kept.filter(record => record.state === 'settled');
   const facts = settledRows.map(record => ({ commandId: record.intent.command.commandId, operation: record.intent.command.operation, target: record.intent.command.target,
     version: record.evidence?.version ?? null, observedAt: record.evidence?.observedAt ?? 0 }));

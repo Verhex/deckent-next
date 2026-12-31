@@ -49,6 +49,7 @@ export function aiAuthorityFloor(actor: { readonly issuer: string; readonly assu
   if (isCatalogAggregatorPrincipal(actor) && !pairIn(CATALOG_AGGREGATOR_ALLOWED_PAIRS, resource.kind, action)) return true;
   // S8-3: only the aggregator suggests and narrows; every other AI catalog write needs its own active key's signature (verified at commit) and a grant.
   if (resource.kind === 'agent-catalog' && ['suggest', 'narrow'].includes(action) && !isCatalogAggregatorPrincipal(actor)) return true;
+  if (resource.kind === 'operation' && action === 'declare') return true;
   if (resource.kind === 'operation' && resource.id === 'policy.administer' && ['execute', 'compensate'].includes(action)) return true;
   if (['authority-document', 'authenticator', 'approval-assurance'].includes(resource.kind) && !['inspect', 'list'].includes(action)) return true;
   if (resource.kind === 'provider-spend-account' && action === 'reconcile') return true;

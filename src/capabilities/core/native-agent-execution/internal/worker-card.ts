@@ -25,6 +25,7 @@ export function readWorkerToolCard(input: string | ApprovalRequest): WorkerToolC
     const subject = approvalSubject(input);
     return { schemaVersion: 1, ...input.origin, tool: subject.kind === 'agent-tool-call' ? subject.tool : '', resource: subject.kind === 'agent-tool-call' ? subject.resource : '' };
   }
+  if (typeof input !== 'string' && input.schemaVersion === 5) return null; // A decision about a result or an effect is never a worker's call to run.
   try { const parsed = workerCardSchema.safeParse(JSON.parse(typeof input === 'string' ? input : input.summary)); return parsed.success ? parsed.data : null; } catch { return null; }
 }
 

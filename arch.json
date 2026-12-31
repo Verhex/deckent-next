@@ -2989,7 +2989,8 @@
         "src/domain/core/agent-tool",
         "src/domain/core/primitives",
         "src/domain/core/agent-turn",
-        "src/domain/core/attempt"
+        "src/domain/core/attempt",
+        "src/domain/core/effect"
       ],
       "plan": "SECURITY"
     },

@@ -31,12 +31,12 @@ function expectProtocolError(call: () => void, code: RuntimeServiceProtocolError
 
 describe('runtime service protocol', () => {
   it('carries only the separate MCP channel at v27; old lifecycle cannot erase the actor and old mutations are refused', () => {
-    const request = { schemaVersion: 36, requestId: 'r', operation: 'inspectProviderSpendAccount', channel: 'mcp',
+    const request = { schemaVersion: 37, requestId: 'r', operation: 'inspectProviderSpendAccount', channel: 'mcp',
       input: { schemaVersion: 1, scopeId: 'scope-1', current: true }, delivery: { maxResultBytes: 4096 } };
     expect(runtimeServiceRequestSchema.parse(request)).toEqual(request);
     for (const channel of ['terminal', 'owner', { issuer: 'forged' }]) expect(runtimeServiceRequestSchema.safeParse({ ...request, channel }).success).toBe(false);
     expect(runtimeServiceRequestSchema.safeParse({ ...request, schemaVersion: 34 }).success).toBe(false);
-    const lifecycle = { schemaVersion: 36, requestId: 'r', operation: 'describeService', input: {}, channel: 'mcp' };
+    const lifecycle = { schemaVersion: 37, requestId: 'r', operation: 'describeService', input: {}, channel: 'mcp' };
     expect(runtimeServiceLifecycleRequestSchema.safeParse(lifecycle).success).toBe(true);
     expect(runtimeServiceLifecycleRequestSchema.parse({ ...lifecycle, schemaVersion: 35 }).channel).toBe('mcp');
     expect(runtimeServiceLifecycleRequestSchema.safeParse({ ...lifecycle, schemaVersion: 25 }).success).toBe(false);
@@ -49,7 +49,7 @@ describe('runtime service protocol', () => {
     expect(runtimeServiceRequestSchema.safeParse({ ...request, schemaVersion: 30 }).success).toBe(false);
     expect(runtimeServiceRequestSchema.safeParse({ ...request, delivery: undefined }).success).toBe(false);
   });
-  it('accepts exactly the current v36 operation allowlist', async () => {
+  it('accepts exactly the current v37 operation allowlist', async () => {
     for (const operation of operations) expect(runtimeServiceOperationSchema.parse(operation)).toBe(operation);
     expect(() => runtimeServiceOperationSchema.parse('shutdown')).toThrow();
     expect(classifyRuntimeServiceOperation('invokeModel')).toBe('execution');
@@ -65,7 +65,7 @@ describe('runtime service protocol', () => {
     expect(classifyRuntimeServiceOperation('auditProviderSpendAccount')).toBe('control');
     expect(runtimeServiceOperationSchema.options).toEqual(operations);
     const input = { schemaVersion: 1, scopeId: 's', filter: 'attention', limit: 1, after: null };
-    const request = { schemaVersion: 36, requestId: 'r', channel: 'desktop', operation: 'listRuns', input, delivery: { maxResultBytes: 1024 } };
+    const request = { schemaVersion: 37, requestId: 'r', channel: 'desktop', operation: 'listRuns', input, delivery: { maxResultBytes: 1024 } };
     expect(runtimeServiceRequestSchema.parse(request)).toEqual(request);
     expect(classifyRuntimeServiceOperation('listRuns')).toBe('control');
     const cursor = { scopeId: 's', filter: 'attention', section: 'open', runId: 'r', openSet: 'a'.repeat(64), tag: 'b'.repeat(64) };
@@ -358,8 +358,8 @@ describe('runtime protocol v15 composer @file operations', () => {
     for (const input of [{ scopeId: 'scope-1', commandId: 'c1' }, { ...inspect.input, principal: 'x' }, { ...inspect.input, commandId: '' }]) {
       expect(runtimeServiceRequestSchema.safeParse({ ...inspect, input }).success).toBe(false);
     }
-    expect(RUNTIME_SERVICE_SCHEMA_VERSION).toBe(36);
-    expect(RUNTIME_SERVICE_LIFECYCLE_VERSIONS).toEqual([36, 35]);
+    expect(RUNTIME_SERVICE_SCHEMA_VERSION).toBe(37);
+    expect(RUNTIME_SERVICE_LIFECYCLE_VERSIONS).toEqual([37, 36, 35]);
     expect(runtimeServiceLifecycleRequestSchema.safeParse({ schemaVersion: 17, requestId: 'request-9', operation: 'describeService', input: {} }).success).toBe(false);
   });
 
@@ -380,7 +380,7 @@ describe('runtime protocol v15 composer @file operations', () => {
       expect(runtimeServiceRequestSchema.safeParse({ ...set, input }).success).toBe(false);
     }
     expect(runtimeServiceRequestSchema.safeParse({ ...inspect, input: { ...inspect.input, subject: '2' } }).success).toBe(false);
-    expect(RUNTIME_SERVICE_SCHEMA_VERSION).toBe(36);
+    expect(RUNTIME_SERVICE_SCHEMA_VERSION).toBe(37);
   });
 
   it('carries the view field fullAuto only from v21 on: a v20 client (strict view) cannot reach a v21 service, only describe and stop it (T2 T-MODE-CYCLE)', () => {
@@ -447,7 +447,7 @@ describe('runtime protocol v16: a chat turn may ask for model thinking off (OPEN
     // v32: the session language rides on the turn as a two-letter shape; the service accepts only a catalog locale.
     expect(runtimeServiceRequestSchema.safeParse({ ...turn, input: { ...turn.input, language: 'tr' } }).success).toBe(true);
     for (const language of ['TR', 'tr-TR', '', 7]) expect(runtimeServiceRequestSchema.safeParse({ ...turn, input: { ...turn.input, language } }).success).toBe(false);
-    expect(RUNTIME_SERVICE_LIFECYCLE_VERSIONS).toEqual([36, 35]);
+    expect(RUNTIME_SERVICE_LIFECYCLE_VERSIONS).toEqual([37, 36, 35]);
   });
 });
 
@@ -489,8 +489,8 @@ describe('runtime protocol v18: the secret write operations (SECRET-WRITE; v17 w
   it('keeps every v17 operation in v18 through v27 and keeps the lifecycle reach; v22 and v17 are outside the window', () => {
     const v17Operations = runtimeServiceOperationSchema.options.filter(operation => operation !== 'setSecret' && operation !== 'deleteSecret');
     expect(runtimeServiceOperationSchema.options.length - v17Operations.length).toBe(2);
-    expect(RUNTIME_SERVICE_SCHEMA_VERSION).toBe(36);
-    expect(RUNTIME_SERVICE_LIFECYCLE_VERSIONS).toEqual([36, 35]);
+    expect(RUNTIME_SERVICE_SCHEMA_VERSION).toBe(37);
+    expect(RUNTIME_SERVICE_LIFECYCLE_VERSIONS).toEqual([37, 36, 35]);
     for (const operation of ['describeService', 'shutdownService'] as const) {
       expect(runtimeServiceLifecycleRequestSchema.safeParse({ schemaVersion: 35, requestId: 'r', operation, input: {} }).success).toBe(true);
       expect(runtimeServiceLifecycleRequestSchema.safeParse({ schemaVersion: 22, requestId: 'r', operation, input: {} }).success).toBe(false);

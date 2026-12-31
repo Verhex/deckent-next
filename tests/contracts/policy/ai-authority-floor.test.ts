@@ -9,6 +9,7 @@ const workload: VerifiedPrincipal = { ...human, id: 'script', issuer: 'ci', assu
 const FLOORED: readonly (readonly [string, string, string, string])[] = [
   ['grants, role bindings, delegation cells, restrictions, SoD, standing grants', 'operation', 'policy.administer', 'execute'],
   ['policy administration compensation', 'operation', 'policy.administer', 'compensate'],
+  ['closing an uncertain external write', 'operation', 'invoice.post', 'declare'],
   ['authority document write', 'authority-document', 'policy', 'write'],
   ['authenticator record', 'authenticator', 'local-os', 'register'],
   ['assurance level record', 'approval-assurance', 'core.turn-bound@1', 'activate'],
@@ -79,7 +80,8 @@ const FLOORED: readonly (readonly [string, string, string, string])[] = [
 const grantAll = (kind: string, principal: VerifiedPrincipal) => ({ id: `all-${kind}`, effect: 'allow' as const, actions: 'all' as const, scopes: 'all' as const,
   principals: [{ issuer: principal.issuer, subject: principal.subject }], resource: { kind, ids: 'all' as const } });
 const policyFor = (principal: VerifiedPrincipal) => ({ schemaVersion: 1, revision: 'p', restrictions: [],
-  grants: [...new Set(FLOORED.map(row => row[1]))].map(kind => grantAll(kind, principal)) });
+  // `declare` is granted by name only (no wildcard gives it to anyone), so the cell that names it stands beside the wildcards.
+  grants: [...[...new Set(FLOORED.map(row => row[1]))].map(kind => grantAll(kind, principal)), { ...grantAll('operation', principal), id: 'declare', actions: ['declare'] as const }] });
 
 it.each(FLOORED)('%s is refused for every AI actor even when a policy cell grants it (%s %s %s)', (_label, kind, id, action) => {
   for (const ai of [mcp, legacyMcp, workload]) {

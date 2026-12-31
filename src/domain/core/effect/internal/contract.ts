@@ -63,8 +63,9 @@ export type EffectProducer = z.infer<typeof effectProducerSchema>;
 /** The producer of every direct command (no Attempt): CLI/SDK/runtime-peer operations, chat-turn tools, policy and instruction writers. */
 export const PRINCIPAL_EFFECT_PRODUCER: EffectProducer = Object.freeze({ kind: 'principal' as const });
 /** claimed: intent recorded, effect may be pending; settled: target evidence of the effect; unknown: outcome cannot be
- * established from the target (never retried blindly); refused: the target refused before any effect (terminal, no effect). */
-export const effectStateSchema = z.enum(['claimed', 'settled', 'unknown', 'refused']);
+ * established from the target (never retried blindly); refused: the target refused before any effect (terminal, no effect); declared: a person
+ * closed an unknown effect with their own answer (terminal; frees the target, never evidence of the effect). */
+export const effectStateSchema = z.enum(['claimed', 'settled', 'unknown', 'refused', 'declared']);
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). The one open-state set: an effect that may still exist or happen. Stores and every `effect_intents` reader take it from here (KG10 F1). */
 export const EFFECT_OPEN_STATES = Object.freeze(['claimed', 'unknown'] as const);
 export const isEffectOpen = (state: string | null | undefined) => (EFFECT_OPEN_STATES as readonly unknown[]).includes(state);
@@ -92,9 +93,23 @@ export type EffectIntentApproval = NonNullable<EffectIntent['approval']>;
 export const effectEvidenceSchema = z.strictObject({ get kind() { return z.enum(['idempotency-record', 'fence']); }, get version() { return persistedString(z.string().min(1).max(256)).nullable(); },
   observedAt: counterSchema }).readonly();
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export type EffectEvidence = z.infer<typeof effectEvidenceSchema>;
+/** What a person says happened to an effect whose result the target cannot tell. */
+export const effectDeclarationOutcomeSchema = z.enum(['applied', 'not-applied', 'undetermined']);
+/** A person's answer about an unknown effect, bound to the approval that carried it. It closes the record; it proves nothing about the target. */
+export const effectDeclarationSchema = z.strictObject({ get schemaVersion() { return z.literal(1); }, outcome: effectDeclarationOutcomeSchema,
+  get reason() { return persistedString(z.string().trim().min(1).max(1024)); },
+  /** The checked supporting file: its name as the person gave it and the digest of the bytes that were read. */
+  get artifact() { return z.strictObject({ reference: persistedString(z.string().min(1).max(512)), digest }).readonly(); },
+  principal: actorSchema, approvalId: identitySchema, declaredAt: counterSchema }).readonly();
+export type EffectDeclaration = z.infer<typeof effectDeclarationSchema>;
 export const effectRecordSchema = z.strictObject({ intent: effectIntentSchema, get sequence() { return persistedInteger().positive().min(Number.MIN_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER); }, state: effectStateSchema,
-  get evidence() { return effectEvidenceSchema.nullable(); }, get refusal() { return effectRefusalSchema.nullable(); } }).readonly()
-  .refine(record => (record.state === 'settled') === (record.evidence !== null) && (record.state === 'refused') === (record.refusal !== null));
+  get evidence() { return effectEvidenceSchema.nullable(); }, get refusal() { return effectRefusalSchema.nullable(); },
+  /** When the result first became unknown. Absent on a record that never was unknown and on one written before it was kept. */
+  get unknownAt() { return counterSchema.optional(); },
+  get declaration() { return effectDeclarationSchema.optional(); } }).readonly()
+  .refine(record => (record.state === 'settled') === (record.evidence !== null) && (record.state === 'refused') === (record.refusal !== null)
+    && (record.state === 'declared') === (record.declaration !== undefined)
+    && (record.unknownAt === undefined || (record.state !== 'claimed' && record.state !== 'refused')));
 export type EffectRecord = z.infer<typeof effectRecordSchema>;
 
 export type OperationInspection = Readonly<{
@@ -110,16 +125,17 @@ export type OperationInspection = Readonly<{
 
 export class EffectError extends CodedError {
   constructor(override readonly code: 'EFFECT_INVALID' | 'EFFECT_OPERATION_UNKNOWN' | 'EFFECT_APPROVAL_REQUIRED' | 'EFFECT_PRECONDITION_CHANGED'
-    | 'EFFECT_TARGET_BUSY' | 'EFFECT_CONFLICT' | 'EFFECT_OUTCOME_UNKNOWN' | 'EFFECT_NOT_COMPENSABLE' | 'EFFECT_REJECTED' | 'EFFECT_CORRUPT' | 'EFFECT_TARGET_UNAVAILABLE'
+    | 'EFFECT_TARGET_BUSY' | 'EFFECT_CONFLICT' | 'EFFECT_OUTCOME_UNKNOWN' | 'EFFECT_NOT_COMPENSABLE' | 'EFFECT_NOT_DECLARABLE' | 'EFFECT_REJECTED' | 'EFFECT_CORRUPT' | 'EFFECT_TARGET_UNAVAILABLE'
     | 'EFFECT_TARGET_CHANGED' | 'OPERATION_SURFACE_RESTRICTED',
     options?: ErrorOptions & { readonly params?: Readonly<{ earlier: string }> }) { super(code, options); this.name = 'EffectError'; }
 }
 
 type TransitionSide = Pick<EffectRecord, 'intent' | 'sequence' | 'state'>;
 /** The one effect transition rule, for the pure transitions and every `EffectStore.saveEffect`: same intent and sequence, terminal records never
- * change, nothing returns to claimed, and an unknown effect is never refused (it might already exist). */
+ * change, nothing returns to claimed, an unknown effect is never refused (it might already exist), and only an unknown one is declared. */
 export function assertEffectTransition(previous: TransitionSide, next: TransitionSide) {
-  if (!isEffectOpen(previous.state) || next.state === 'claimed' || (previous.state === 'unknown' && next.state === 'refused') || previous.sequence !== next.sequence
+  if (!isEffectOpen(previous.state) || next.state === 'claimed' || (previous.state === 'unknown' && next.state === 'refused')
+    || (next.state === 'declared' && previous.state !== 'unknown') || previous.sequence !== next.sequence
     || (previous.intent !== next.intent && JSON.stringify(previous.intent) !== JSON.stringify(next.intent))) throw new EffectError('EFFECT_CONFLICT');
 }
 /** The one claim rule for every `EffectStore.claimEffect`, inside the store's writer: an exact replay returns the stored record; S6R-1 a new
@@ -146,6 +162,10 @@ export function markEffectUnknown(record: EffectRecord): EffectRecord {
 /** Pure terminal refusal: the target refused before any effect (changed precondition or rejected request). */
 export function refuseEffect(record: EffectRecord, refusal: z.infer<typeof effectRefusalSchema>): EffectRecord {
   assertEffectTransition(record, { ...record, state: 'refused' }); return effectRecordSchema.parse({ ...record, state: 'refused', evidence: null, refusal });
+}
+/** Pure close of an unknown record by a person's answer. No target evidence is recorded: the effect may or may not exist. */
+export function declareEffect(record: EffectRecord, declaration: EffectDeclaration): EffectRecord {
+  assertEffectTransition(record, { ...record, state: 'declared' }); return effectRecordSchema.parse({ ...record, state: 'declared', evidence: null, refusal: null, declaration });
 }
 /** A compensation command must name a settled, compensable original on the same target with the catalog's compensation operation. */
 export function assertCompensation(original: EffectRecord, command: EffectCommand) {

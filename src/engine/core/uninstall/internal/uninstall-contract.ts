@@ -76,6 +76,9 @@ export const UNINSTALL_BLOCKERS = [{ id: 'authority-relocated', code: 'UNINSTALL
   { id: 'archive-limit', code: 'UNINSTALL_BACKUP_COVERAGE' }, { id: 'backup-destination', code: 'UNINSTALL_RECOVERY_LOCATION' }, { id: 'delivery-queued', code: 'UNINSTALL_DELIVERY_QUEUED', lists: 'deliveries', resolve: 'force' }, { id: 'service-managed', code: 'UNINSTALL_SERVICE_RUNNING', resolve: 'disable-unit' },
   { id: 'uncertain-effects', resolve: 'force', code: 'UNINSTALL_UNCERTAIN_EFFECTS' }, { id: 'uncertain-managed', code: 'UNINSTALL_UNCERTAIN_MANAGED' }, { id: 'work-active', resolve: 'force', code: 'UNINSTALL_WORK_ACTIVE' }, { id: 'work-pending', resolve: 'force', code: 'UNINSTALL_WORK_ACTIVE' }, { id: 'work-unverified', code: 'UNINSTALL_SCOPE_UNVERIFIED' }] as const;
 export type UninstallBlocker = Exclude<typeof UNINSTALL_BLOCKERS[number], { path: true }>['id'] | `${Extract<typeof UNINSTALL_BLOCKERS[number], { path: true }>['id']}:${string}`;
+type UninstallItemState = UninstallResult['items'][number]['state'];
+/** Only a configured external operation is ever declared: an uninstall item in that state is reported as unknown, never as removed. */
+export const uninstallItemState = (state: UninstallItemState | 'declared' | undefined): UninstallItemState => state === 'declared' ? 'unknown' : state ?? null;
 export interface UninstallResult {
   readonly schemaVersion: 2; readonly planDigest: string;
   readonly status: 'completed' | 'partial' | 'cancelled' | 'unknown' | 'noop';

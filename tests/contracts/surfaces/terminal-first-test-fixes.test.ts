@@ -315,13 +315,13 @@ it('/resume offers the selected interruption and reports protocol mismatch witho
   const sessions = { async save() {}, async list() { return [{ sessionId, updatedAtMs: 1, messages: 2, preview: 'saved' }]; },
     async load() { return [{ role: 'user' as const, content: 'saved' }, interrupted]; } };
   const view = mountWorkline({ labels: { ...WORKLINE_TEST_LABELS, continuation }, sessions,
-    reconnectChat: async () => { throw ErrorRegistry.createError('RUNTIME_SERVICE_VERSION_UNSUPPORTED', { params: { service: 36, client: 35 } }); },
+    reconnectChat: async () => { throw ErrorRegistry.createError('RUNTIME_SERVICE_VERSION_UNSUPPORTED', { params: { service: 37, client: 35 } }); },
     errorText: error => ErrorRegistry.describe(error, 'en')?.message ?? 'error', streamTurn });
   views.push(view);
   await settle(60); view.stdin.write('/resume\r');
   await until(() => view.stdout.text.includes('SESSION 1'), 'picker');
   await settle(100); view.stdin.write('\r');
-  await until(() => view.stdout.text.includes('CONTINUE?') && view.stdout.text.includes('protocol 36'), 'version refusal');
+  await until(() => view.stdout.text.includes('CONTINUE?') && view.stdout.text.includes('protocol 37'), 'version refusal');
   await settle(200); view.stdin.write('y'); await settle(200);
   expect(streamTurn).not.toHaveBeenCalled();
   view.instance.unmount(); views.pop();

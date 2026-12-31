@@ -1,6 +1,6 @@
 import { resolve } from 'node:path';
 import { DeckentError, ErrorRegistry, emit, loadConfig, t, type ConfigLoadOptions, type Locale } from '#platform/index.js';
-import { effectCommandSchema, type EffectCommand, type EffectRecord } from '#domain/index.js';
+import { effectCommandSchema, type EffectCommand, type EffectDeclaration, type EffectRecord } from '#domain/index.js';
 import { projectInputSchema, type EffectOutcome } from '#engine/index.js';
 import { commandLocale, readJsonInput } from '#surfaces/core/cli-kit/index.js';
 import { cliTableStyle, renderCliTable, renderInputSchema, schemaRequested } from '#surfaces/core/cli-human/index.js';
@@ -92,10 +92,16 @@ export async function operationCommand(argv: readonly string[], context: AdminCo
   emit(result, { ...sinks, json, render: data => data.status === 'approval-pending'
     ? t('cli.operation.pending', { operation: data.operation.id, version: data.operation.version, kind: data.target.kind, id: data.target.id,
       approvalId: data.approval.approvalId, expiresAt: new Date(data.approval.expiresAt).toISOString() }, locale)
+    : data.status === 'declared'
+    ? t('cli.operation.declared', { operation: data.operation.id, version: data.operation.version, kind: data.target.kind, id: data.target.id,
+      outcome: declaredOutcome(data.declaration.outcome, locale), at: new Date(data.declaration.declaredAt).toISOString() }, locale)
     : t('cli.operation.settled', { operation: data.operation.id, version: data.operation.version,
       kind: data.target.kind, id: data.target.id, sequence: data.sequence, recordVersion: data.version ?? t('cli.value.none', {}, locale) }, locale) });
 }
 
+/** What the person stated about an uncertain operation, in the session's language. */
+const declaredOutcome = (outcome: EffectDeclaration['outcome'], locale: Locale | undefined) => outcome === 'applied' ? t('cli.operation.declared.applied', {}, locale)
+  : outcome === 'not-applied' ? t('cli.operation.declared.not-applied', {}, locale) : t('cli.operation.declared.undetermined', {}, locale);
 /** BETA-RAKIP-3: an uncertain or blocked outcome names this command's scope, id and record, so the suggestion is the exact next step. The typed
  * code and category stay the engine's; nothing is retried here. */
 function withNextStep(error: unknown, command: EffectCommand, action: 'execute' | 'compensate', locale: Locale): unknown {

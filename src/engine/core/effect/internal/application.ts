@@ -1,7 +1,7 @@
 import { CodedError, ErrorRegistry } from '#platform/index.js';
 import { createHash } from 'node:crypto';
 import { encodeEffectBinding, describeOperationInput, effectCommandSchema, effectIntentSchema, effectProducerSchema, encodeCommandProjection, EffectError, settleEffect, markEffectUnknown, refuseEffect, assertCompensation,
-  evaluatePolicy, policyResources, isEffectOpen, installationIdSchema, projectIdSchema, type EffectCommand, type EffectIntentApproval, type EffectRecord, type EffectTargetRef, type OperationDescriptor, type OperationRef,
+  evaluatePolicy, policyResources, isEffectOpen, installationIdSchema, projectIdSchema, type EffectCommand, type EffectDeclaration, type EffectIntentApproval, type EffectRecord, type EffectTargetRef, type OperationDescriptor, type OperationRef,
   type OperationInspection, type EffectProducer, type VerifiedPrincipal } from '#domain/index.js';
 import type { TrustedClock } from '#platform/index.js';
 import { authenticateSession, assertSessionActive, type SessionVerifier, type SessionAuthority } from '#engine/core/authentication/index.js';
@@ -102,7 +102,10 @@ export type EffectResult = Readonly<{ schemaVersion: 1; status: 'settled'; comma
  * same command (same `commandId`, same input) is resubmitted after an `allow`; a deny or an unused allow is a typed refusal. */
 export type EffectApprovalPending = Readonly<{ schemaVersion: 2; status: 'approval-pending'; commandId: string; scopeId: string; operation: OperationRef;
   target: EffectTargetRef; approval: EffectApprovalPendingRequest }>;
-export type EffectOutcome = EffectResult | EffectApprovalPending;
+/** Declared outcome (contract v3): a person closed this command's unknown effect. Not a success: whether the effect exists is their answer, not evidence. */
+export type EffectDeclared = Readonly<{ schemaVersion: 3; status: 'declared'; commandId: string; scopeId: string; operation: OperationRef; target: EffectTargetRef;
+  sequence: number; declaration: Readonly<Pick<EffectDeclaration, 'outcome' | 'declaredAt'>> }>;
+export type EffectOutcome = EffectResult | EffectApprovalPending | EffectDeclared;
 const digest = (value: string) => createHash('sha256').update(value).digest('hex');
 const scopedKeyHash = (command: EffectCommand) => digest(`${command.scopeId}\0${command.idempotencyKey}`);
 /** The digest an effect intent pins for its canonical input (`submit` below): a reader can match an audited change to the input that made it. */
@@ -196,11 +199,12 @@ export class EffectApplication {
       scopeId, commandId, credential))?.record ?? null;
   }
   private settledOnly(outcome: EffectOutcome): EffectResult {
+    if (outcome.status === 'declared') throw new EffectError('EFFECT_OUTCOME_UNKNOWN');
     if (outcome.status !== 'settled') throw new EffectError('EFFECT_APPROVAL_REQUIRED');
     return outcome;
   }
 
-  private async run(command: EffectCommand, action: 'execute' | 'compensate', credential?: unknown): Promise<EffectResult> {
+  private async run(command: EffectCommand, action: 'execute' | 'compensate', credential?: unknown): Promise<EffectResult | EffectDeclared> {
     const verified = await authenticateSession(this.sessions, this.sessions, this.clock, credential, command.scopeId);
     const descriptor = await this.catalog.resolve(command.operation);
     // Before the target, policy, approval or ledger is touched: a generic producer never runs an authority operation, even if some
@@ -285,8 +289,9 @@ export class EffectApplication {
 
   /** Crash/replay settlement from target evidence: applied → settle; absent → the idempotent write is (re)sent; the target cannot tell →
    * unknown, never a blind retry. Terminal records replay their outcome. */
-  private async resume(record: EffectRecord, target: EffectTarget, settle: (record: EffectRecord) => Promise<void>, current: string): Promise<EffectResult> {
+  private async resume(record: EffectRecord, target: EffectTarget, settle: (record: EffectRecord) => Promise<void>, current: string): Promise<EffectResult | EffectDeclared> {
     if (record.state === 'settled') return this.result(record);
+    if (record.state === 'declared') return this.declared(record);
     if (record.state === 'refused') throw new EffectError(record.refusal!);
     // Never redirect an unsettled effect: a changed descriptor/endpoint (or an older intent without a pinned binding and
     // namespaced key) stops before any send or lookup and is left for operator recovery.
@@ -346,6 +351,11 @@ export class EffectApplication {
   private pending(command: EffectCommand, approval: EffectApprovalPendingRequest): EffectApprovalPending {
     return Object.freeze({ schemaVersion: 2, status: 'approval-pending', commandId: command.commandId, scopeId: command.scopeId, operation: command.operation,
       target: command.target, approval: Object.freeze({ ...approval }) });
+  }
+  private declared(record: EffectRecord): EffectDeclared {
+    const { command } = record.intent, { outcome, declaredAt } = record.declaration!;
+    return Object.freeze({ schemaVersion: 3, status: 'declared', commandId: command.commandId, scopeId: command.scopeId, operation: command.operation,
+      target: command.target, sequence: record.sequence, declaration: Object.freeze({ outcome, declaredAt }) });
   }
   private result(record: EffectRecord): EffectResult {
     const { command } = record.intent;

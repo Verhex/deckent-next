@@ -49,6 +49,17 @@ describe.skipIf(process.platform === 'win32')('uncertain operation outcome on th
     // One call per invocation: the CLI itself never retries an unknown outcome.
     expect(executeOperation).toHaveBeenCalledTimes(2);
   });
+  it('an operation a person closed reads as their answer, never as settled (EN/TR)', async () => {
+    const f = await project();
+    const outcome = { schemaVersion: 3, status: 'declared', commandId: command.commandId, scopeId: command.scopeId, operation: command.operation, target: command.target, sequence: 3,
+      declaration: { outcome: 'undetermined', declaredAt: Date.UTC(2026, 11, 31) } };
+    const executeOperation = vi.fn(async () => outcome);
+    const en = await run(f, ['operation', 'execute', '--input', f.input, '--lang', 'en'], { executeOperation });
+    expect(en.stdout).toContain('Closed by a person, not confirmed by the target'); expect(en.stdout).toContain('it could not be determined'); expect(en.stdout).not.toContain('Settled');
+    const tr = await run(f, ['operation', 'execute', '--input', f.input, '--lang', 'tr'], { executeOperation });
+    expect(tr.stdout).toContain('Bir kişi kapattı, hedef doğrulamadı'); expect(tr.stdout).toContain('belirlenemedi'); expect(tr.stdout).not.toContain('Sonuçlandı');
+    expect(JSON.parse((await run(f, ['operation', 'execute', '--input', f.input, '--json'], { executeOperation })).stdout)).toEqual(outcome);
+  });
   it('a policy refusal names the missing operation cell and the founder-baseline command; --json keeps POLICY_DENIED (BeUser ZEY-02)', async () => {
     const f = await project();
     const executeOperation = vi.fn(async () => { throw ErrorRegistry.createError('POLICY_DENIED'); });

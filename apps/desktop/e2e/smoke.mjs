@@ -105,7 +105,7 @@ try {
     && Number.isSafeInteger(described.result.startedAt) && described.result.limits.responseMaxBytes>0;
   const refused=await previousClient('listProjects');
   results.previousRead=refused.ok===false && refused.error.code==='RUNTIME_SERVICE_VERSION_UNSUPPORTED'
-    && refused.error.params.service===36 && refused.error.params.client===35;
+    && refused.error.params.service===37 && refused.error.params.client===35;
   const running = await walk('running-en', { state: 'running' });
   results.running = { headless: running.headless, insideTauri: running.page.tauri === 'object', instanceShown: running.text.includes(instance.slice(0, 8)),
     socketNeverReachesRenderer: !running.page.body.includes(endpoint),

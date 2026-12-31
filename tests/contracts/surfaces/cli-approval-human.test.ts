@@ -517,3 +517,10 @@ it('MCP-NO-DECIDE kept: the MCP surface has no approval or decision decide tool'
     expect(names.filter(name => /decide|record_decision|outcome_decision/u.test(name))).toEqual([]);
   } finally { await client.close(); }
 });
+it('a card about a finished result or an uncertain operation never reads like permission to run it', () => {
+  const pick = (subject: object, locale: 'en' | 'tr') => approvalPickLabel({ request: { schemaVersion: 5, approvalId: 'a', scopeId: 's', subject, summary: 'summary' } } as unknown as ApprovalRecord, locale);
+  const shown = { kind: 'agent-tool-call', purpose: 'show-result', tool: 'read', resource: '/work/a' };
+  const declared = { kind: 'operation', purpose: 'declare', operation: { id: 'invoice.post', version: 1 }, target: { kind: 'erp', id: 'INV-1' } };
+  expect(pick(shown, 'en')).toContain('Show the model the result of tool read, which has already run: /work/a'); expect(pick(shown, 'tr')).toContain('sonucunu modele gösterme');
+  expect(pick(declared, 'en')).toContain('Your statement on how invoice.post@1 on INV-1 ended'); expect(pick(declared, 'tr')).toContain('beyanınız');
+});
