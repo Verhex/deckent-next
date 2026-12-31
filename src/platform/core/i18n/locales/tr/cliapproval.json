@@ -85,6 +85,7 @@
   "cli.approval.what.tool": "{tool} aracı: {target}",
   "cli.approval.state.pending": "bekliyor · {left} kaldı",
   "cli.approval.state.expired": "süresi doldu (hiçbir şey çalışmadı)",
+  "cli.approval.state.expiredResult": "süresi doldu (model sonucu görmedi)",
   "cli.approval.state.allowed": "{ago} izin verildi",
   "cli.approval.state.denied": "{ago} reddedildi",
   "cli.approval.column.id": "Kimlik",

@@ -50,14 +50,18 @@ export function requestAgentToolApproval(store: ApprovalStore, integrity: Integr
   readonly subject: ToolCallSubject; readonly requester: ApprovalActor; readonly policyRevision: string; readonly summary: string;
   readonly createdAt: number; readonly expiresAt: number; readonly facts?: ApprovalFacts;
   readonly origin?: Extract<ApprovalRecord['request'], { schemaVersion: 3 }>['origin']; readonly preview?: Extract<ApprovalRecord['request'], { schemaVersion: 3 }>['preview'] }): ApprovalRecord {
-  const actionDigest = agentToolCallActionDigest(input.scopeId, input.subject);
-  const existing = store.findToolCall(input.scopeId, actionDigest);
-  if (existing) return verifyApproval(existing, integrity);
-  const request = approvalRequestSchema.parse({ schemaVersion: 3, approvalId: randomUUID(), scopeId: input.scopeId, subject: input.subject,
-    requester: input.requester, actionDigest, policyRevision: input.policyRevision, summary: input.summary.slice(0, 2048),
-    createdAt: input.createdAt, expiresAt: input.expiresAt, facts: input.facts ?? undeclaredAgentToolApprovalFacts(input.scopeId), ...(input.preview ? { preview: input.preview } : {}), ...(input.origin ? { origin: input.origin } : {}) });
+  return openToolCard(store, integrity, input, agentToolCallActionDigest(input.scopeId, input.subject), { schemaVersion: 3, subject: input.subject,
+    facts: input.facts ?? undeclaredAgentToolApprovalFacts(input.scopeId), ...(input.preview ? { preview: input.preview } : {}), ...(input.origin ? { origin: input.origin } : {}) });
+}
+type ToolCard = Omit<Parameters<typeof requestAgentToolApproval>[2], 'subject' | 'facts' | 'preview' | 'origin'>;
+function openToolCard(store: ApprovalStore, integrity: IntegrityAuthority, card: ToolCard, actionDigest: string, rest: object): ApprovalRecord {
+  const existing = store.findToolCall(card.scopeId, actionDigest); if (existing) return verifyApproval(existing, integrity);
+  const request = approvalRequestSchema.parse({ approvalId: randomUUID(), scopeId: card.scopeId, requester: card.requester, actionDigest, policyRevision: card.policyRevision, summary: card.summary.slice(0, 2048), createdAt: card.createdAt, expiresAt: card.expiresAt, ...rest });
   return verifyApproval(store.create(sealApproval({ request, revision: 0, status: 'pending', decision: null }, integrity)), integrity);
 }
+/** Opens (or returns) the approval to show one finished result. The record holds no text; the caller passes undeclared facts, so only the turn's own card, which shows the text, can be allowed. */
+export const requestToolResultApproval = (store: ApprovalStore, integrity: IntegrityAuthority, input: ToolCard & { readonly subject: ToolResultApprovalSubject; readonly facts: ApprovalFacts }) =>
+  openToolCard(store, integrity, input, agentToolResultActionDigest(input.scopeId, input.subject), { schemaVersion: 5, subject: input.subject, facts: { ...input.facts, onExpiry: 'result-not-shown' } });
 
 export type AgentToolApprovalOutcome = 'allow' | 'deny' | 'expired' | 'cancelled';
 /** Tolerance for a transient store failure while closing (attempts with a short backoff), not a policy or turn budget. */
@@ -132,8 +136,8 @@ export async function settleAgentToolApproval(store: ApprovalStore, integrity: I
     const decided = await awaitAgentToolApproval(store, integrity, record, clock, signal, 250, started, current => {
       const subject = approvalSubject(current.request);
       if (steps.personDenied && current.request.approvalId === record.request.approvalId
-        && current.request.scopeId === record.request.scopeId && subject.kind === 'agent-tool-call' && !('purpose' in subject)
-        && current.request.actionDigest === agentToolCallActionDigest(record.request.scopeId, subject)
+        && current.request.scopeId === record.request.scopeId && subject.kind === 'agent-tool-call'
+        && current.request.actionDigest === ('purpose' in subject ? agentToolResultActionDigest(record.request.scopeId, subject) : agentToolCallActionDigest(record.request.scopeId, subject))
         && current.request.actionDigest === record.request.actionDigest && isDeepStrictEqual(subject, approvalSubject(record.request)))
         steps.personDenied({ approvalId: current.request.approvalId, actionDigest: current.request.actionDigest, subject });
     }, steps.decided);

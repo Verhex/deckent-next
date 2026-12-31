@@ -1,4 +1,4 @@
-import { HARD_FLOOR_CARD_CELLS, approvalDecisionClass, approvalFacts, approvalRecordSchema, approvalSubject, standingDecision, type ApprovalRecord } from '#domain/index.js';
+import { HARD_FLOOR_CARD_CELLS, approvalDecisionClass, approvalFacts, approvalPurpose, approvalRecordSchema, approvalSubject, standingDecision, type ApprovalRecord } from '#domain/index.js';
 import { runCreateSummaryRequest } from '#engine/index.js';
 import { shortId, t, terminalSafeText, redactForRecord, type Locale } from '#platform/index.js';
 import { formatAgo, formatClock, formatDuration, orderPendingFirst, renderCliTable, safeCell, type CliTableStyle } from '#surfaces/core/cli-human/index.js';
@@ -51,6 +51,7 @@ const actor = (record: ApprovalRecord) => terminalSafeText(`${record.request.req
 /** The state column: time left while waiting, the decision and how long ago, or expired. */
 function approvalState(record: ApprovalRecord, nowMs: number, locale: Locale): string {
   if (isPending(record, nowMs)) return t('cli.approval.state.pending', { left: formatDuration(record.request.expiresAt - nowMs, locale) }, locale);
+  if ((record.status === 'pending' || record.status === 'expired') && approvalPurpose(approvalSubject(record.request)) === 'show-result') return t('cli.approval.state.expiredResult', {}, locale);
   if (record.status === 'pending' || record.status === 'expired') return t('cli.approval.state.expired', {}, locale);
   const decision = record.decision!;
   const ago = formatAgo(decision.decidedAt, nowMs, locale);

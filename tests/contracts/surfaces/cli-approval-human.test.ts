@@ -524,3 +524,13 @@ it('a card about a finished result or an uncertain operation never reads like pe
   expect(pick(shown, 'en')).toContain('Show the model the result of tool read, which has already run: /work/a'); expect(pick(shown, 'tr')).toContain('sonucunu modele gösterme');
   expect(pick(declared, 'en')).toContain('Your statement on how invoice.post@1 on INV-1 ended'); expect(pick(declared, 'tr')).toContain('beyanınız');
 });
+
+it('an expired result approval says that the model did not see the result, never that nothing ran (list and inspect, EN and TR)', async () => {
+  const root = await project(), base = approval('result-1', { status: 'expired', created: now - 900_000 });
+  const record = { ...base, request: { ...base.request, schemaVersion: 5, facts: { risk: null, reversibility: null, onExpiry: 'result-not-shown', requiredAssurance: 'turn-bound' },
+    subject: { kind: 'agent-tool-call', purpose: 'show-result', turnId: 't', round: 1, index: 0, tool: 'write_file', toolVersion: 1, resource: 'a.ts', argsDigest: digest, resultDigest: digest, shownDigest: digest, displayRule: 1 } } } as unknown as ApprovalRecord;
+  for (const [lang, said, wrong] of [['en', 'expired (the model did not see the result)', 'nothing ran'], ['tr', 'süresi doldu (model sonucu görmedi)', 'hiçbir şey çalışmadı']] as const) for (const args of [['inspect', 'result-1'], ['list']]) {
+    const shown = await run(['approval', ...args, '--lang', lang], { listApprovals: async () => [record], inspectApproval: async () => record }, root);
+    expect(shown.code, shown.err).toBe(0); expect(shown.text.replace(/\s+/gu, ' ')).toContain(args[0] === 'list' ? said.split(' ')[0] : said); expect(shown.text.replace(/\s+/gu, ' ')).not.toContain(wrong);
+  }
+});

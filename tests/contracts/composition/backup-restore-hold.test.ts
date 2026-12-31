@@ -18,10 +18,13 @@ import { inspectConfiguredRecoveryFiles } from '#composition/core/backup/index.j
 import { runKernelCommand } from '#surfaces/core/cli/index.js';
 
 /** Astra 2471 R1: every publication rename of a restore can fail (or the process can die); the installation then stays held. */
-const gate = vi.hoisted(() => ({ failAt: 0, seen: 0, failOn: '', under: [] as string[], mkdirs: [] as string[], onHold: null as (() => Promise<void>) | null, onLink: null as (() => Promise<void>) | null }));
+const gate = vi.hoisted(() => ({ dieAtStagedName: false, failAt: 0, seen: 0, failOn: '', under: [] as string[], mkdirs: [] as string[], onHold: null as (() => Promise<void>) | null, onLink: null as (() => Promise<void>) | null }));
 vi.mock('node:fs/promises', async importOriginal => {
   const real = await importOriginal<typeof import('node:fs/promises')>();
-  return { ...real, link: async (from: string, to: string) => { if (to.endsWith('/.deckent/config.json')) await gate.onLink?.(); return real.link(from, to); }, mkdir: (async (path: Parameters<typeof real.mkdir>[0], options?: Parameters<typeof real.mkdir>[1]) => { gate.mkdirs.push(String(path)); return real.mkdir(path, options); }) as typeof real.mkdir,
+  return { ...real, rm: async (path: Parameters<typeof real.rm>[0], options?: Parameters<typeof real.rm>[1]) => {
+    if (gate.dieAtStagedName && /\.backup-restore-[^/]+\/\.deckent\/config\.json$/u.test(String(path))) throw Object.assign(new Error('injected stop'), { code: 'EIO' });
+    return real.rm(path, options);
+  }, link: async (from: string, to: string) => { if (to.endsWith('/.deckent/config.json')) await gate.onLink?.(); return real.link(from, to); }, mkdir: (async (path: Parameters<typeof real.mkdir>[0], options?: Parameters<typeof real.mkdir>[1]) => { gate.mkdirs.push(String(path)); return real.mkdir(path, options); }) as typeof real.mkdir,
     rename: async (from: Parameters<typeof real.rename>[0], to: Parameters<typeof real.rename>[1]) => {
     const path = String(to);
     if (path.endsWith('restore-hold.json')) await gate.onHold?.();
@@ -33,7 +36,7 @@ vi.mock('node:fs/promises', async importOriginal => {
   } };
 });
 const roots: string[] = [], phrase = 'CANARY-restore-hold-passphrase';
-afterEach(async () => { gate.failAt = 0; gate.failOn = ''; gate.onHold = null; gate.onLink = null; clearConfigCache(); for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true }); });
+afterEach(async () => { gate.dieAtStagedName = false; gate.failAt = 0; gate.failOn = ''; gate.onHold = null; gate.onLink = null; clearConfigCache(); for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true }); });
 async function fixture(keyFile = 'authority.key') {
   const base = await mkdtemp(join(tmpdir(), 'deckent-restore-hold-')); roots.push(base);
   const root = join(base, 'project'), data = join(base, 'data'), env = { HOME: join(base, 'home'), DECKENT_GLOBAL_HOME: join(base, 'global'), NO_COLOR: '1' };
@@ -228,6 +231,27 @@ it.skipIf(process.platform !== 'linux')('one config file for both layers: after 
   expect(await readFile(path, 'utf8')).toBe(changed); expect(await present(f.hold)).toBe(true); clearConfigCache();
   await expect(restore(one)).rejects.toMatchObject({ code: 'BACKUP_TARGET_CONFIG_PRESENT' });
   await rename(path, `${path}.before-restore`); clearConfigCache(); await restore(one); expect(await present(f.hold)).toBe(false);
+});
+it.skipIf(process.platform !== 'linux')('one config file for both layers: a restore that died before it removed the staged name can be run again; a second name elsewhere is still refused', async () => {
+  const f = await fixture(), area = join(f.root, '.deckent'), path = join(area, 'config.json'), one = { ...f, set: join(f.base, 'one') }; f.env.DECKENT_GLOBAL_HOME = area;
+  await executeBackup(f.root, { schemaVersion: 1, scopeId: 'scope', action: 'create', set: one.set }, phrase, { env: f.env });
+  await rm(path); clearConfigCache(); gate.dieAtStagedName = true;
+  await expect(restore(one)).rejects.toMatchObject({ code: 'BACKUP_RESTORE_INCOMPLETE' }); gate.dieAtStagedName = false; clearConfigCache();
+  // The real restore stopped between the two steps: the published file and its staged name are one file.
+  const [stage] = await stagesIn(area), staged = join(area, stage!, '.deckent/config.json'), foreign = join(f.base, 'foreign.json'); expect((await lstat(staged)).ino).toBe((await lstat(path)).ino);
+  await rename(staged, foreign); await expect(restore(one)).rejects.toMatchObject({ code: 'BACKUP_TARGET_CONFIG_PRESENT' }); expect((await lstat(foreign)).nlink).toBe(2);
+  await rename(foreign, staged); clearConfigCache();
+  await restore(one); expect(await present(f.hold)).toBe(false); expect((await lstat(path)).nlink).toBe(1); expect(await stagesIn(area)).toEqual([]);
+});
+it.skipIf(process.platform !== 'linux')('one config file for both layers: a document that passes the size limit only without indentation is restored, and the hold clears', async () => {
+  const f = await fixture(), path = join(f.root, '.deckent/config.json'), one = { ...f, set: join(f.base, 'one') }; f.env.DECKENT_GLOBAL_HOME = join(f.root, '.deckent');
+  const document = JSON.parse(await readFile(path, 'utf8')), maxFileBytes = 131_072;
+  document.installation = { packageMeasurement: { maxFileBytes } }; document.cancellationRuntime.scopeIds = Array.from({ length: 9_990 }, (_, index) => `s${index}`);
+  expect(JSON.stringify(document).length).toBeLessThan(maxFileBytes); expect(JSON.stringify(document, null, 2).length).toBeGreaterThan(maxFileBytes);
+  await writeFile(path, JSON.stringify(document)); clearConfigCache();
+  await executeBackup(f.root, { schemaVersion: 1, scopeId: 'scope', action: 'create', set: one.set }, phrase, { env: f.env });
+  await rm(path); clearConfigCache(); await restore(one); expect(await present(f.hold)).toBe(false);
+  expect(JSON.parse(await readFile(path, 'utf8')).cancellationRuntime.scopeIds).toHaveLength(9_990);
 });
 it.skipIf(process.platform !== 'linux')('one config file for both layers: a file made there after the check is not replaced; nothing is published and no hold is left', async () => {
   const f = await fixture(), path = join(f.root, '.deckent/config.json'), one = { ...f, set: join(f.base, 'one') }; f.env.DECKENT_GLOBAL_HOME = join(f.root, '.deckent');

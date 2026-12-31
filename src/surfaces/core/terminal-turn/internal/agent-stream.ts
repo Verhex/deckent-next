@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { AGENT_TOOL_RESULT_RULE, interruptedReply, CHAT_STOP_NOTE, type AgentToolClass, type AgentTurnMessage, type AgentTurnStreamEvent, type ChatTurnCancellation, type ChatTurnCommand, type ChatTurnNotice, type ChatTurnResult, type ChatTurnSteer, type ChatTurnSteerResult, type ModelReference } from '#domain/index.js';
+import { interruptedReply, CHAT_STOP_NOTE, type AgentToolClass, type AgentTurnMessage, type AgentTurnStreamEvent, type ChatTurnCancellation, type ChatTurnCommand, type ChatTurnNotice, type ChatTurnResult, type ChatTurnSteer, type ChatTurnSteerResult, type ModelReference } from '#domain/index.js';
 import { agentToolArgumentsDigest, turnReasonText, createAgentCompactionGuard, type AgentTurnAdmission } from '#engine/index.js';
 import { t, resolveLocale, headlessDiagnosticIdentifier, isCodedError, DeckentError, optionalField, ErrorRegistry, type ConfigLoadOptions } from '#platform/index.js';
 import type { PanelTurnBinding, TurnDelta, TurnSteer } from '#surfaces/core/terminal-kit/index.js';
@@ -108,7 +108,7 @@ export async function* streamTerminalAgentTurn(input: TerminalAgentTurnInput, po
       }
     }
     // A card for showing the result comes after the call ran: that call is not blocked.
-    if (event.kind === 'approval.requested') { if (event.rule === AGENT_TOOL_RESULT_RULE) blocked.delete(event.callId); else blocked.add(event.callId); }
+    if (event.kind === 'approval.requested') { if (event.purpose) blocked.delete(event.callId); else blocked.add(event.callId); }
     if (event.kind === 'approval.settled' && event.outcome === 'allow') blocked.delete(event.callId);
     if (event.kind === 'tool.finished') {
       const started = running.delete(event.callId);
@@ -218,7 +218,7 @@ function toDelta(event: AgentTurnStreamEvent, targets: ReadonlyMap<string, strin
     case 'approval.requested': return { kind: 'approval', phase: 'requested', callId: event.callId, approvalId: event.approvalId, revision: event.revision, summary: event.summary, preview: event.preview,
       expiresAt: event.expiresAt, ...(event.standing ? { standing: event.standing } : {}), ...(event.decisionCapability ? { decisionCapability: event.decisionCapability } : {}), ...(event.risk !== undefined ? { risk: event.risk } : {}), ...(event.requiredAssurance ? { requiredAssurance: event.requiredAssurance } : {}),
       ...(event.undo ? { undo: event.undo } : {}), ...(event.posture ? { posture: event.posture } : {}), ...(event.call ? { call: event.call } : {}),
-      ...(event.previewCut ? { previewCut: event.previewCut } : {}), ...(event.rule ? { rule: event.rule } : {}),
+      ...(event.previewCut ? { previewCut: event.previewCut } : {}), ...(event.rule ? { rule: event.rule } : {}), ...(event.purpose ? { purpose: event.purpose } : {}),
       // T-APPROVAL-WINDOW: the same call's `tool.started` came first; its name and target name the window (presentation only).
       ...(names.has(event.callId) ? { tool: names.get(event.callId)!, target: targets.get(event.callId) ?? null } : {}) };
     case 'approval.settled': return { kind: 'approval', phase: 'settled', callId: event.callId, approvalId: event.approvalId, outcome: event.outcome };

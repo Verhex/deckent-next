@@ -1,8 +1,8 @@
 export { ACTIVE_WORK_NOTE_MARK, interruptedReply, interruptedCalls } from './internal/session-note.js';
-export { AGENT_TOOL_RESULT_RULE, CHAT_STOP_NOTE, AGENT_CONTEXT_HEADERS, isAgentContextSummary, agentTurnMessageSchema, agentTurnStreamEventSchema, deliveryOrder, chatTurnCommandSchema, chatTurnResultSchema, parseChatTurnCommand,
+export { CHAT_STOP_NOTE, AGENT_CONTEXT_HEADERS, isAgentContextSummary, agentTurnMessageSchema, agentTurnStreamEventSchema, deliveryOrder, chatTurnCommandSchema, chatTurnResultSchema, parseChatTurnCommand,
   chatTurnCancellationSchema, chatTurnCancellationResultSchema, parseChatTurnCancellation, CHAT_TURN_RESULT_NOTICES, PERSON_STEP_MODELS, CHAT_TURN_STEER_LINES, mcpStartNoticeSchema,
   chatTurnSteerSchema, chatTurnSteerResultSchema, parseChatTurnSteer, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ chatTurnSteerIdSchema, chatTurnSteerOutcomeSchema } from './internal/contract.js';
-export type { AgentContextQuality, AgentToolApprovalSettlement, AgentTurnMessage, AgentTurnEvent, AgentTurnStreamEvent, AgentToolCallStatus, AgentTurnFinish, ChatTurnCommand, ChatTurnResult,
+export type { AgentContextQuality, AgentToolApprovalPurpose, AgentToolApprovalSettlement, AgentTurnMessage, AgentTurnEvent, AgentTurnStreamEvent, AgentToolCallStatus, AgentTurnFinish, ChatTurnCommand, ChatTurnResult,
   ChatTurnCancellation, ChatTurnCancellationResult, ChatTurnNotice, ChatTurnSteer, ChatTurnSteerResult, ChatTurnSteerOutcome, PersonStep } from './internal/contract.js';
 export { AGENT_TOOL_UNDO, agentShellPostureSchema, agentToolCardCallSchema, agentToolUndoSchema, approvalPreviewCutSchema } from './internal/card-facts.js';
 export type { AgentShellPosture, AgentToolCardCall, AgentToolUndo, ApprovalPreviewCutFacts, AgentToolUndoKind, McpToolChangeHints } from './internal/card-facts.js';

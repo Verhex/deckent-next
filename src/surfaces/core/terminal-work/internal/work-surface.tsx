@@ -175,7 +175,7 @@ export function useWorkSurface({ panel, state, ledger, known, labels, push, erro
   // Known secrets are hidden in the whole text before it is cut: a cut one is no longer recognised.
   const decided = useCallback((template: string, approval: WorklineApproval) => {
     const call = approvalCallOf(approval),
-      said = [...humanRecordText(call ? [call.tool, call.target ?? ''].filter(Boolean).join(' ') : approval.plan && work?.decidedPlan || approval.summary, known).split('\n')[0]!];
+      said = [...humanRecordText(approval.purpose && work ? fillTemplate(work.approvalWindow.result.title, { tool: [call?.tool, call?.target].filter(Boolean).join(' ') }) : call ? [call.tool, call.target ?? ''].filter(Boolean).join(' ') : approval.plan && work?.decidedPlan || approval.summary, known).split('\n')[0]!];
     return fillTemplate(template, { id: shortId(approval.approvalId), what: said.length > DECIDED_TEXT ? `${said.slice(0, DECIDED_TEXT - 1).join('')}…` : said.join('') });
   }, [work, known]);
   const decideApproval = useCallback(async (approval: WorklineApproval, remaining: number, yes: boolean, standing?: StandingScope, reason?: string) => {

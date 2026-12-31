@@ -85,6 +85,7 @@
   "cli.approval.what.tool": "Tool {tool}: {target}",
   "cli.approval.state.pending": "waiting · {left} left",
   "cli.approval.state.expired": "expired (nothing ran)",
+  "cli.approval.state.expiredResult": "expired (the model did not see the result)",
   "cli.approval.state.allowed": "allowed {ago}",
   "cli.approval.state.denied": "denied {ago}",
   "cli.approval.column.id": "Id",

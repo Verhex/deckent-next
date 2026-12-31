@@ -22,7 +22,7 @@ import { userInfo } from 'node:os';
 import { requestLocalRuntime, runtimeSocketLocation, planMcpProposal, DockerSupervisor, identifyDockerRequest, readLocalOsIdentity, type DockerCommandRunner } from '#adapters/index.js';
 import { describeMcpProposal, runConfiguredMcpCommand } from '#composition/core/agent-turn/index.js';
 import { closeModeRuntimes, me, modeRuntime, rule } from '../support/agent-turn-modes.js';
-import { AGENT_TOOL_RESULT_RULE, approvalRecordSchema, FIRST_RUN_CURRENT_UPGRADE_RULE_IDS, firstRunPolicyTemplate, aiSettingResourceIds, firstRunProposalRules, proposalCoverageGrants, mcpPrincipalRef, type AgentTurnStreamEvent } from '#domain/index.js';
+import { approvalRecordSchema, FIRST_RUN_CURRENT_UPGRADE_RULE_IDS, firstRunPolicyTemplate, aiSettingResourceIds, firstRunProposalRules, proposalCoverageGrants, mcpPrincipalRef, type AgentTurnStreamEvent } from '#domain/index.js';
 import { openLocalIntegrityAuthority, openSqliteApprovalStore, withMcpPrincipal, withLocalPrincipalChannel } from '#adapters/index.js';
 import { inspectConfiguredModelInvocation } from '#composition/core/model-invocation/index.js';
 import { clearConfigCache, loadConfig, ErrorRegistry } from '#platform/index.js';
@@ -225,10 +225,10 @@ describe.skipIf(process.platform !== 'linux')('the proposal window in every mode
     const no = await s.call('propose_setting', { keyPath: 'language', choice: 'tr' }, 'deny');
     expect(no, s.evidence(no)).toMatchObject({ card: true, status: 'error' }); expect(no.text).toContain('the person declined'); expect(config(s)['language']).toBeUndefined();
     expect(cardOf(no.events)).toMatchObject({ summary: expect.stringContaining('language'), preview: 'Proposed by the AI in this conversation; you decide.', rule: 'ai-setting' });
-    // A company rule may carry the id reserved for "the call already ran": this card's call did not run, so it names no rule.
-    const reserved = await modeRuntime({ grants: [AI_SCOPE, { ...AI_SETTING, id: AGENT_TOOL_RESULT_RULE }, PERSON_CONFIG], mode: null });
-    const waiting = await reserved.call('propose_setting', { keyPath: 'language', choice: 'tr' }, 'deny');
-    expect(waiting, reserved.evidence(waiting)).toMatchObject({ card: true, status: 'error' }); expect(cardOf(waiting.events)).not.toHaveProperty('rule');
+    // The id that once meant "the call already ran" is an ordinary company rule id: the card names it and does not speak of a result.
+    const once = await modeRuntime({ grants: [AI_SCOPE, { ...AI_SETTING, id: 'model-ingress-result' }, PERSON_CONFIG], mode: null });
+    const waiting = await once.call('propose_setting', { keyPath: 'language', choice: 'tr' }, 'deny');
+    expect(waiting, once.evidence(waiting)).toMatchObject({ card: true, status: 'error' }); expect(cardOf(waiting.events)).toMatchObject({ rule: 'model-ingress-result' }); expect(cardOf(waiting.events)).not.toHaveProperty('purpose');
     const yes = await s.call('propose_setting', { keyPath: 'language', choice: 'tr' }, 'allow');
     expect(yes, s.evidence(yes)).toMatchObject({ card: true, status: 'ok' }); expect(config(s)['language']).toBe('tr');
     expect(s.audit().filter(entry => entry.event.subject['kind'] === 'config-change').map(entry => [entry.event.principal, typeof entry.event.subject['approvalId']])).toEqual([[AI, 'string']]);

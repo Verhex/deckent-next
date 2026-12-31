@@ -1,6 +1,5 @@
 import { toolGuidance } from './tool-line.js';
 import { terminalLineEnd, terminalSafeText, EMPTY_KNOWN_SECRETS, recordTextField, type KnownSecretSnapshot } from '#platform/index.js';
-import { AGENT_TOOL_RESULT_RULE } from '#domain/index.js';
 import type { AgentChatMessage, TurnDelta } from './turn-stream.js';
 
 type Sink = { write(text: string): unknown };
@@ -78,7 +77,7 @@ export async function streamLineTurn(stream: AsyncIterable<TurnDelta>, io: LineT
       if (shown) io.err.write(`${shown}\n`);
     } else if (delta.kind === 'approval' && delta.phase === 'requested' && !approvalRefused) {
       approvalRefused = true;
-      note(io.approvalLine(delta.summary, delta.rule === AGENT_TOOL_RESULT_RULE));
+      note(io.approvalLine(delta.summary, delta.purpose === 'show-result'));
       io.cancel();
     } else if (delta.kind === 'done') {
       finish = delta.finish;

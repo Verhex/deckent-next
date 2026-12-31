@@ -5,12 +5,12 @@ import type { AgentTurnAdmission } from './admission.js';
 import { renderAgentCompaction, type AgentCompactionPlan, type AgentCompactionSummary } from './compaction.js';
 import { createAgentContextCarry } from './carry.js';
 import { agentPressure, agentSpendFailureNote, agentContextFailureNote, agentHistoryBytes, createAgentCompactionGuard, type AgentContextFailure } from './pressure.js';
-import { projectModelIngressField, type ModelIngressProjection } from './model-ingress-project.js';
+import { projectModelIngressField, shownModelIngress, type ModelIngressProjection } from './model-ingress-project.js';
 import { checkModelIngressArguments, projectModelIngressSchema } from './model-ingress-json.js';
 import { agentTurnApproverNote, type AgentToolOwnerAnswer } from './approver-note.js';
 import { createInlineReasoningRouter, splitInlineReasoning } from '#engine/core/inline-reasoning/index.js';
 import { optionalField, resolveLocale, LOCALES, t, turnCauseText, workTurnNote, ErrorRegistry, type Locale } from '#platform/index.js';
-import { chatTurnResultSchema, agentToolCallSchema, type AgentContextQuality, type AgentToolCall, type AgentToolCleanup, type AgentToolDiagnostic, type AgentToolOutcome, type AgentToolSpec, type AgentToolCallStatus, type ApprovalSubject, type AgentTurnEvent, type AgentTurnFinish,
+import { chatTurnResultSchema, agentToolCallSchema, type AgentContextQuality, type AgentToolCall, type AgentToolCleanup, type AgentToolDiagnostic, type AgentToolOutcome, type AgentToolSpec, type AgentToolCallStatus, type ApprovalSubject, type AgentToolApprovalPurpose, type AgentTurnEvent, type AgentTurnFinish,
   agentCompactionTail, withoutFileTokens, type AgentTurnMessage, type AgentMessageContinuation, type AgentProviderStop, type ChatTurnResult, type ChatTurnSteerOutcome } from '#domain/index.js';
 
 const providerStopWords = (language: Locale | undefined) => ({ 'content-filter': t('agent.turn.outcome.contentFilter', {}, language), 'context-window': t('agent.turn.outcome.providerContext', {}, language),
@@ -67,7 +67,7 @@ export interface AgentTurnPorts {
   /** A single-use approval requires fresh authorization. A policy denial after approval is distinct
    * from the person's refusal. An optional owner note accompanies the result or refusal. */
   requestApproval?(input: { readonly round: number; readonly index: number; readonly call: AgentToolCall; readonly tool: AgentToolSpec;
-    readonly args: Record<string, unknown>; readonly argsDigest: string; readonly target: string | null; readonly personDenied?: (proof: PersonDenial) => void }, signal: AbortSignal):
+    readonly args: Record<string, unknown>; readonly argsDigest: string; readonly target: string | null; readonly purpose: AgentToolApprovalPurpose; readonly personDenied?: (proof: PersonDenial) => void }, signal: AbortSignal):
     Promise<'allow' | 'deny' | 'expired' | 'cancelled' | 'policy-deny' | AgentToolOwnerAnswer>;
   /** Why nobody can be asked in this turn: with it and no `requestApproval`, a call that would ask is refused at once with these words and the work goes on. */
   readonly unattended?: string;
@@ -201,24 +201,23 @@ async function checkArguments(tool: AgentToolSpec, raw: string, ports: AgentTurn
 
 type IngressPause = { readonly call: AgentToolCall; readonly tool: AgentToolSpec; readonly index: number;
   readonly args: Record<string, unknown>; readonly argsDigest: string; readonly target: string | null;
-  readonly matchesDenial: (proof: PersonDenial) => boolean;
+  readonly matchesDenial: (proof: PersonDenial, shown: ReturnType<typeof shownModelIngress>) => boolean;
   readonly blocked: (kind: 'uncertain' | 'cancelled') => void };
 /** The model and the approval card share this text. Decode stays on the projection and is not returned here. */
 async function presentModelIngress(content: string, pause: IngressPause | null, input: AgentTurnInput, ports: AgentTurnPorts, round: number): Promise<string> {
   const projected = projectModelIngressField(content);
   if (projected.disposition === 'unchanged') return content;
   try { await ports.recordIngress?.(projected); } catch { return projected.withheld; }
-  if (projected.disposition === 'note') return withoutFileTokens(projected.modelText); // the model does not get the file as it is
+  const text = withoutFileTokens(projected.modelText); // the model does not get the file as it is
+  if (projected.disposition === 'note') return text;
   if (!pause || input.fullAccess) return projected.withheld;
   if (!ports.requestApproval) { if (!ports.unattended) pause.blocked('uncertain'); return projected.withheld; }
-  let answer: 'allow' | 'deny' | 'expired' | 'cancelled' | 'policy-deny' | null;
-  let personDenied = false;
-  try { answer = ownerOutcome(await ports.requestApproval({ round, index: pause.index, call: pause.call, tool: pause.tool, args: pause.args,
-    argsDigest: pause.argsDigest, target: pause.target, personDenied: proof => { personDenied = pause.matchesDenial(proof); } }, input.signal)).outcome; }
-  catch { answer = null; }
-  if (answer === 'allow') return withoutFileTokens(projected.modelText);
-  if (answer !== 'deny' || !personDenied) pause.blocked(answer === 'cancelled' ? 'cancelled' : 'uncertain');
-  return projected.withheld;
+  // The answer that ran the call says nothing about its result: this one names the result and the exact text the model would get.
+  const shown = shownModelIngress(projected, text); let answer: ReturnType<typeof ownerOutcome> | null, personDenied = false;
+  try { answer = ownerOutcome(await ports.requestApproval({ round, index: pause.index, call: pause.call, tool: pause.tool, args: pause.args, argsDigest: pause.argsDigest, target: pause.target,
+    purpose: { kind: 'show-result', text, ...shown }, personDenied: proof => { personDenied = pause.matchesDenial(proof, shown); } }, input.signal)); } catch { answer = null; }
+  if (answer?.outcome !== 'allow' && !(answer?.outcome === 'deny' && personDenied)) pause.blocked(answer?.outcome === 'cancelled' ? 'cancelled' : 'uncertain');
+  return `${answer?.outcome === 'allow' ? text : projected.withheld}${await approverNoteLine(answer?.note ?? null, input, ports)}`;
 }
 
 type ApprovalAnswer = Awaited<ReturnType<NonNullable<AgentTurnPorts['requestApproval']>>>;
@@ -246,7 +245,8 @@ function createAgentToolCoordinator(input: AgentTurnInput, ports: AgentTurnPorts
     let digestOf: string | null = null, targetOf: string | null = null, invoked = false, pauseArgs: Record<string, unknown> = {}, noteOf: string | null = null;
     // `cleanup` (Astra 2124): only the host shell tool's outcome ever carries it; the event omits the field otherwise.
     let personDecision: PersonDenial | undefined;
-    const matchesDenial = ({ subject }: PersonDenial) => subject.kind === 'agent-tool-call'
+    const matchesDenial = ({ subject }: PersonDenial, shown?: ReturnType<typeof shownModelIngress>) => subject.kind === 'agent-tool-call'
+      && ('purpose' in subject ? !!shown && subject.resultDigest === shown.resultDigest && subject.shownDigest === shown.shownDigest && subject.displayRule === shown.displayRule : !shown)
       && (!input.nativeSession || subject.turnId === input.nativeSession.turnId)
       && subject.round === round && subject.index === index && subject.argsDigest === digestOf && subject.tool === call.name
       && subject.toolVersion === tool?.version && subject.resource === (targetOf ?? '(no target)');
@@ -310,14 +310,13 @@ function createAgentToolCoordinator(input: AgentTurnInput, ports: AgentTurnPorts
       // No bypass: without an approval port the call stays blocked; with one it runs only on an explicit, call-exact allow.
       if (!ports.requestApproval) { observe('AGENT_TOOL_APPROVAL_UNAVAILABLE'); return result('approval-required', `[deckent] ${call.name}: error=approval-required (${ports.unattended ?? 'tool approvals are not available here'})`, undefined, undefined, 'ordinary'); }
       let answer: 'allow' | 'deny' | 'expired' | 'cancelled' | 'policy-deny' | null;
-      try { const owner = ownerOutcome(await ports.requestApproval({ round, index, call, tool, args: checked.args, argsDigest: digest, target: targetOf,
+      try { const owner = ownerOutcome(await ports.requestApproval({ round, index, call, tool, args: checked.args, argsDigest: digest, target: targetOf, purpose: { kind: 'execute' },
           personDenied: proof => { if (matchesDenial(proof)) personDecision = proof; } }, signal));
         answer = owner.outcome; noteOf = owner.note; } catch { answer = null; }
       if (answer === null && !signal.aborted) { observe('AGENT_TOOL_APPROVAL_UNAVAILABLE'); return result('approval-required', `[deckent] ${call.name}: error=approval-unavailable (nothing ran)`); }
       if (signal.aborted || answer === 'cancelled') { return result('cancelled', `[deckent] ${call.name}: error=cancelled`, undefined, undefined, 'cancelled'); }
       if (answer === 'deny') { if (personDecision) observe('AGENT_TOOL_APPROVAL_DECLINED'); return result('denied', `[deckent] ${call.name}: error=denied-by-owner${await approverNoteLine(noteOf, input, presentationPorts)}`, undefined, undefined, personDecision ? 'ordinary' : 'uncertain'); }
-      if (answer === 'policy-deny') { return result('denied', `[deckent] ${call.name}: error=denied-by-policy (approved, but policy denies it now; nothing ran)`); }
-      if (answer === 'expired') { observe('AGENT_TOOL_APPROVAL_EXPIRED'); return result('approval-expired', `[deckent] ${call.name}: error=approval-expired (nothing ran)`); }
+      if (answer === 'policy-deny') { return result('denied', `[deckent] ${call.name}: error=denied-by-policy (approved, but policy denies it now; nothing ran)`); } if (answer === 'expired') { observe('AGENT_TOOL_APPROVAL_EXPIRED'); return result('approval-expired', `[deckent] ${call.name}: error=approval-expired (nothing ran)`); }
     }
     if (signal.aborted) return result('cancelled', `[deckent] ${call.name}: error=cancelled`, undefined, undefined, 'cancelled');
     toolCalls++; invoked = true;

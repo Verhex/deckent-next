@@ -83,6 +83,15 @@ it('lets only a person at the terminal answer a card with a purpose, the request
       const forged = engine.sealApproval({ request: decided.request, revision: decided.revision, status: 'decided', decision: { ...decided.decision!, deciderClass: 'ai-policy', assurance: 'ai-policy' } as ApprovalRecord['decision'] }, integrity);
       expect(engine.decidedRefusal(approvalRecordSchema.parse(forged), null)).toBe('APPROVAL_DENIED');
     }
+    // The same result finds its own answer again; other content, or the same content shown differently, asks anew. The undeclared risk keeps the allow to the turn's card.
+    const again = (subject: typeof result | Omit<typeof result, 'shownDigest'> & { shownDigest: string }) => engine.requestToolResultApproval(journal.store, integrity, { scopeId: 'scope', requester, policyRevision: 'policy', summary: 'asked',
+      createdAt: 1000, expiresAt: 5000, subject, facts: engine.undeclaredAgentToolApprovalFacts('scope') });
+    expect(again(result)).toMatchObject({ status: 'decided', request: { approvalId: 'show-result' } });
+    const other = again({ ...result, shownDigest: hash });
+    expect(other).toMatchObject({ status: 'pending', revision: 0, request: { schemaVersion: 5, facts: { risk: null, onExpiry: 'result-not-shown', requiredAssurance: 'turn-bound' } } });
+    expect(again({ ...result, shownDigest: hash })).toEqual(other);
+    // A service start closes a result card whose turn is gone, like a call's own card.
+    expect(engine.expireOrphanedToolCallApprovals(journal.store, integrity, 10)).toEqual({ expired: 1, failed: 0 }); expect(again({ ...result, shownDigest: hash })).toMatchObject({ status: 'expired', request: { approvalId: other.request.approvalId } });
     // An answer about the result is not found as an answer to run the call, and the reverse.
     expect(journal.store.findToolCall('scope', engine.agentToolCallActionDigest('scope', call))).toBeNull();
     expect(journal.store.findOperation('scope', engine.operationApprovalActionDigest('scope', operation, requester))).toBeNull();

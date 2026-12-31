@@ -78,6 +78,8 @@ export type TurnDelta =
     readonly call?: AgentToolCardCall; readonly previewCut?: ApprovalPreviewCutFacts;
     /** v32: the policy rule that asked (absent: the producer did not hold it). */
     readonly rule?: string;
+    /** v37: the call already ran; the card asks only whether the model may see its result. */
+    readonly purpose?: 'show-result';
     /** T-APPROVAL-WINDOW: the call's tool name and engine target, taken by the client from the same call's `tool.started` (never a wire field). */
     readonly tool?: string; readonly target?: string | null }
   | { readonly kind: 'approval'; readonly phase: 'settled'; readonly callId: string; readonly approvalId: string;

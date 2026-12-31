@@ -32,6 +32,7 @@ export interface WorklineApproval {
   readonly config?: Readonly<{ action: 'set' | 'unset'; layer: 'project' | 'global'; keyPath: string; ruleId: string }>;
   /** v32: the policy rule that asked for a running turn's card (absent: not known here). */
   readonly rule?: string;
+  /** The call already ran; the answer only decides whether the model sees its result. */ readonly purpose?: 'show-result';
 }
 
 /** One page of the scope's approval records (every status; the store orders by id, not by time or state). */

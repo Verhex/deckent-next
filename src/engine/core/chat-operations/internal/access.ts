@@ -81,5 +81,5 @@ export function waitingApproval({ request, decision }: ApprovalRecord, now: numb
   const subject = approvalSubject(request), source = 'origin' in request && request.origin ? request.origin.identity : 'source' in subject ? subject.source : null;
   const runId = source?.runId ?? ('runId' in subject ? subject.runId : null);
   return { runId, right: source ? output(source.attemptId) : subject.kind === 'agent-tool-call' ? 'not-granted' as const : 'allowed' as const, summary: request.summary,
-    job: { approval: shortId(request.approvalId), about: subject.kind, ...(runId ? { run: shortId(runId) } : {}), minutesLeft: Math.floor((request.expiresAt - now) / 60_000) } };
+    job: { approval: shortId(request.approvalId), about: 'purpose' in subject && subject.purpose === 'show-result' ? subject.purpose : subject.kind, ...(runId ? { run: shortId(runId) } : {}), minutesLeft: Math.floor((request.expiresAt - now) / 60_000) } };
 }

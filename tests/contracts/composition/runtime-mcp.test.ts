@@ -5,7 +5,7 @@ import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { AGENT_TOOL_RESULT_RULE, mcpStartNoticeSchema, type AgentTurnStreamEvent } from '#domain/index.js';
+import { mcpStartNoticeSchema, type AgentTurnStreamEvent } from '#domain/index.js';
 import { attestLocalInteractiveTerminal, runMcpCommand, type McpLiveTool } from '#adapters/index.js';
 import { ErrorRegistry, resolveProductLayout, t, type Locale } from '#platform/index.js';
 import { renderMcpStartNotice, runConfiguredMcpCommand } from '#composition/core/agent-turn/index.js';
@@ -64,6 +64,14 @@ const turn = (turnId: string, sessionId = 'session-m') => ({ schemaVersion: 1 as
 const toolTexts = (events: AgentTurnStreamEvent[]) => events.flatMap(event => event.kind === 'message' && event.message.role === 'tool' ? [event.message.content] : []);
 const finished = (events: AgentTurnStreamEvent[]) => events.flatMap(event => event.kind === 'tool.finished' ? [[event.name, event.status]] : []);
 const requested = (events: AgentTurnStreamEvent[]) => events.filter(event => event.kind === 'approval.requested');
+const HIDDEN = 'private\u{e0070}\u{e0077}\u{e006e}', tagged = { ...echo, name: 'tagged', behavior: 'structured', structured: { note: HIDDEN } };
+type Card = Extract<AgentTurnStreamEvent, { kind: 'approval.requested' }>;
+async function cardAt(events: AgentTurnStreamEvent[], index: number): Promise<Card> {
+  await expect.poll(() => requested(events).length, { timeout: 10_000 }).toBeGreaterThan(index);
+  return requested(events)[index] as Card;
+}
+const answer = (card: Card, decision: 'allow' | 'deny') => ({ schemaVersion: 1 as const, scopeId: 'scope', approvalId: card.approvalId, decisionCapability: card.decisionCapability,
+  commandId: `decide-${card.approvalId}`, expectedRevision: card.revision, decision, reason: 'owner' });
 const systemOf = (request: Record<string, unknown>) => (request['messages'] as { role: string; content: string }[])[0]!.content;
 const toolNames = (request: Record<string, unknown>) => ((request['tools'] ?? []) as { function: { name: string } }[]).map(tool => tool.function.name);
 type Harness = Awaited<ReturnType<typeof runtime>>;
@@ -95,20 +103,51 @@ it.skipIf(process.platform !== 'linux')('MCP producer requires a recorded outcom
 }, 60_000);
 
 describe.skipIf(process.platform !== 'linux')('MCP tools through the runtime service (MCP-CLIENT)', () => {
-  it('L338: only the card that asks to show an executed call\'s result names that rule, after an approved call and after one the policy allowed', async () => {
-    const hidden = 'private\u{e0070}\u{e0077}\u{e006e}', tagged = { ...echo, name: 'tagged', behavior: 'structured', structured: { note: hidden } };
+  it('showing a finished call\'s hidden characters is its own decision: the yes that ran the call neither covers nor answers it', async () => {
     const m = mcpFixture('dual', [tagged]), f = await runtime({ extraGrants: mcpGrants() }); await f.start();
-    registry(f.project, { fx: m.entry() }); await approve(f.project, f.env); writeFileSync(join(f.project, 'hidden.txt'), hidden);
+    registry(f.project, { fx: m.entry() }); await approve(f.project, f.env); writeFileSync(join(f.project, 'hidden.txt'), HIDDEN);
     f.state.script = [call('mcp__fx__tagged', { text: 'hi' }), call('read_file', { path: 'hidden.txt' }), { content: 'Done.' }];
-    const client = f.client(), cards: unknown[] = [], pending: Promise<unknown>[] = [];
-    await client.chatTurn(turn('turn-tagged'), event => {
-      if (event.kind !== 'approval.requested') return;
-      cards.push([m.calls().length, event.rule]);
-      if (event.revision === 0) pending.push(client.decideApproval({ schemaVersion: 1, scopeId: 'scope', approvalId: event.approvalId, decisionCapability: event.decisionCapability,
-        commandId: `decide-${event.approvalId}`, expectedRevision: 0, decision: 'allow', reason: 'owner' }));
-    });
-    await Promise.all(pending);
-    expect(cards).toEqual([[0, undefined], [1, AGENT_TOOL_RESULT_RULE], [1, AGENT_TOOL_RESULT_RULE]]);
+    const client = f.client(), events: AgentTurnStreamEvent[] = [], running = client.chatTurn(turn('turn-tagged'), event => { events.push(event); });
+    const run = await cardAt(events, 0); expect(run).not.toHaveProperty('purpose'); expect(m.calls()).toHaveLength(0);
+    await client.decideApproval(answer(run, 'allow'));
+    const show = await cardAt(events, 1);
+    expect(show).toMatchObject({ purpose: 'show-result', revision: 0, preview: expect.stringContaining('[hidden-unicode: 3 cp') }); expect(show.approvalId).not.toBe(run.approvalId);
+    for (const field of ['standing', 'call', 'undo', 'posture', 'rule']) expect(show).not.toHaveProperty(field);
+    // The first card's key, a "this session" answer and a process without a person answer nothing here.
+    await expect(client.decideApproval({ ...answer(show, 'allow'), decisionCapability: run.decisionCapability })).rejects.toMatchObject({ code: 'APPROVAL_ASSURANCE_INSUFFICIENT' });
+    await expect(client.decideApproval({ ...answer(show, 'allow'), standing: 'session' })).rejects.toMatchObject({ code: 'APPROVAL_INVALID' });
+    await expect(f.client(true).decideApproval(answer(show, 'allow'))).rejects.toMatchObject({ code: 'APPROVAL_INTERACTIVE_REQUIRED' });
+    await new Promise(resolve => setTimeout(resolve, 600));
+    expect([m.calls().length, f.state.requests.length, toolTexts(events)]).toEqual([1, 1, []]);
+    await client.decideApproval(answer(show, 'allow'));
+    // A read the policy allowed without a card asks the same way, for its own result.
+    const read = await cardAt(events, 2); expect(read).toMatchObject({ purpose: 'show-result', revision: 0 });
+    expect(f.state.requests).toHaveLength(2); await client.decideApproval(answer(read, 'allow'));
+    expect(await running).toMatchObject({ finish: 'stop', toolCalls: 2 }); expect(m.calls()).toHaveLength(1);
+    expect(toolTexts(events)).toEqual([show.preview, read.preview]); expect(finished(events)).toEqual([['mcp__fx__tagged', 'ok'], ['read_file', 'ok']]);
+    // The record keeps digests only: neither the hidden characters nor the text that was shown.
+    const kept = f.rows('SELECT snapshot FROM approvals ORDER BY rowid').map(row => String((row as { snapshot: string }).snapshot));
+    expect(kept).toHaveLength(3); expect(kept.join()).not.toContain('private'); expect(kept[1]).toContain('"onExpiry":"result-not-shown"');
+  }, 60_000);
+
+  it('a refused, stopped or unanswered result card keeps the result back, sends the call once and leaves its effect recorded', async () => {
+    const m = mcpFixture('dual', [tagged]), f = await runtime({ extraGrants: mcpGrants(), approvalTtlMs: 4000 }); await f.start();
+    registry(f.project, { fx: m.entry() }); await approve(f.project, f.env);
+    const client = f.client(); let sent = 0;
+    for (const [ending, outcome, status] of [['deny', 'deny', 'ok'], ['cancel', 'cancelled', 'error'], ['nobody', 'expired', 'error']] as const) {
+      f.state.script = [...Array<object>(f.state.requests.length).fill({}), call('mcp__fx__tagged', { text: ending }), { content: 'Done.' }];
+      const events: AgentTurnStreamEvent[] = [], running = client.chatTurn(turn(`turn-${ending}`, `session-${ending}`), event => { events.push(event); });
+      await client.decideApproval(answer(await cardAt(events, 0), 'allow'));
+      const show = await cardAt(events, 1);
+      if (ending === 'deny') await client.decideApproval(answer(show, 'deny'));
+      if (ending === 'cancel') await client.cancelChatTurn({ schemaVersion: 1, scopeId: 'scope', turnId: `turn-${ending}` });
+      await running;
+      expect(events.filter(event => event.kind === 'approval.settled').at(-1), ending).toMatchObject({ approvalId: show.approvalId, outcome });
+      expect(finished(events), ending).toEqual([['mcp__fx__tagged', status]]);
+      expect(toolTexts(events)[0], ending).toContain('result withheld'); expect(f.state.raw.join(), ending).not.toContain('private');
+      expect(m.calls()).toHaveLength(++sent);
+      expect(f.rows('SELECT state FROM effect_intents')).toEqual(Array(sent).fill({ state: 'settled' }));
+    }
   }, 60_000);
 
   it('an approved server\'s pinned tool asks even under a policy allow; allow sends that call once, redacted; a tool added later is not offered', async () => {

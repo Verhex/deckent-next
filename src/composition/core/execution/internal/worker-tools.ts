@@ -68,6 +68,8 @@ export async function openConfiguredNativeWorkerTools(root: string, request: Par
     prepare: async (tool, args) => tool.toolClass === 'shell' || tool.toolClass === 'edit' ? decisions.prepare(tool, args) : Promise.resolve({ ok: true }), describe,
     ...(unattended && !restarted ? { unattended: unattended.refusal } : { async requestApproval(input, callSignal) {
       if (callSignal.aborted) return 'cancelled';
+      // A worker's finished result has no asking chat to show its text in: it stays withheld, with no card and no "effect not entered" record.
+      if (input.purpose.kind !== 'execute') return 'policy-deny';
       const journal = openSqliteApprovalStore(await context.path(), context.config.storage.sqlite);
       let kept: string | null = null;
       try {

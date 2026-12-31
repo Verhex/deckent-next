@@ -6,7 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { withToolErrorClass } from '#capabilities/index.js';
 import { afterEach, expect, it } from 'vitest';
 import { createWorkspaceReadTools, openSqliteAgentTurnStore, openSqliteAuditStore } from '#adapters/index.js';
-import { AGENT_TURN_ANSWER_MAX_BYTES, AGENT_TURN_INTERRUPTED_NOTE, AuditApplication, agentToolCallActionDigest, agentTurnInterruptedNote, agentTurnResultDigest,
+import { AGENT_TURN_ANSWER_MAX_BYTES, AGENT_TURN_INTERRUPTED_NOTE, AuditApplication, agentToolCallActionDigest, agentToolResultActionDigest, agentTurnInterruptedNote, agentTurnResultDigest,
   runDurableAgentTurn, type AgentRoundOutcome, type AgentTurnPorts } from '#engine/index.js';
 import { ApprovalError, type AgentToolSpec, type AgentTurnEvent } from '#domain/index.js';
 import { createHmacIntegrity, t } from '#platform/index.js';
@@ -391,7 +391,7 @@ it('WER-A an unwritten presentation audit makes a successful workspace read unce
   } finally { journal.close(); store.close(); }
 });
 
-it('WER-A quarantine preserves an ordinary error only for a verified denial of this call', async () => {
+it('WER-A quarantine preserves an ordinary error only for a verified denial of this call\'s result', async () => {
   const store = await openSqliteAgentTurnStore(await file(), options);
   const p = ports([]), nativeSession = { schemaVersion: 1 as const, turnId: 't1', generation: 3, tools: [readFile], approvalTtlMs: 60_000 };
   const payload = 'visible-fixture' + String.fromCodePoint(0xe0061);
@@ -399,19 +399,22 @@ it('WER-A quarantine preserves an ordinary error only for a verified denial of t
   const observed: unknown[] = [];
   p.value.execute = async () => withToolErrorClass({ status: 'error' as const, text: payload }, 'ordinary');
   p.value.recordIngress = async () => { audited++; };
-  p.value.requestApproval = async ({ round, index, call, tool, target, argsDigest, personDenied }) => {
-    approvals++;
-    if (approvals === 1 || approvals === 5) {
+  p.value.requestApproval = async ({ round, index, call, tool, target, argsDigest, personDenied, purpose }) => {
+    approvals++; if (purpose.kind !== 'show-result') throw new Error('only the result is asked here');
+    if (approvals === 1 || approvals >= 5) {
       const subject = { kind: 'agent-tool-call' as const, turnId: nativeSession.turnId, round, index, tool: call.name, toolVersion: tool.version,
-        resource: target ?? '(no target)', argsDigest: approvals === 1 ? argsDigest : 'b'.repeat(64) };
-      personDenied?.({ approvalId: `approval-${index}`, actionDigest: agentToolCallActionDigest('scope', subject), subject });
+        resource: target ?? '(no target)', argsDigest };
+      const { resultDigest, shownDigest, displayRule } = purpose, result = { ...subject, purpose: 'show-result' as const, resultDigest, shownDigest, displayRule };
+      // A denial of running the same call (5), of another result of it (6) or of the same result of another call (7), proves nothing about showing this result.
+      const denied = approvals === 1 ? result : approvals === 5 ? subject : approvals === 6 ? { ...result, resultDigest: 'b'.repeat(64) } : { ...result, argsDigest: 'b'.repeat(64) };
+      personDenied?.({ approvalId: `approval-${index}`, actionDigest: 'purpose' in denied ? agentToolResultActionDigest('scope', denied) : agentToolCallActionDigest('scope', denied), subject: denied });
     }
     if (approvals === 1 || approvals >= 4) return 'deny';
     if (approvals === 2) throw new Error('approval store unavailable');
     throw new ApprovalError('APPROVAL_UNSETTLED');
   };
   p.value.invokeAgent = async ({ session }, _delta, signal) => {
-    for (const index of [0, 1, 2, 3, 4]) {
+    for (const index of [0, 1, 2, 3, 4, 5, 6]) {
       const call = { id: `quarantine-${index}`, name: 'read_file', argumentsJson: '{"path":"src/a.ts"}' };
       const result = await session.propose(call, { kind: 'codex-mcp', callId: `wire-${index}`, itemId: `fc-${index}`, deckentCallId: call.id }, signal);
       expect(result.outcome).toMatchObject({ status: 'error', text: expect.stringContaining('result withheld') });
@@ -422,8 +425,8 @@ it('WER-A quarantine preserves an ordinary error only for a verified denial of t
   };
   try {
     await runDurableAgentTurn({ claim: claim(), nativeSession, messages: [], tools: nativeSession.tools, signal: new AbortController().signal, emit() {} }, store, p.value);
-    expect([approvals, audited]).toEqual([5, 5]);
-    expect(observed).toEqual(['ordinary', 'uncertain', 'uncertain', 'uncertain', 'uncertain']);
+    expect([approvals, audited]).toEqual([7, 7]);
+    expect(observed).toEqual(['ordinary', 'uncertain', 'uncertain', 'uncertain', 'uncertain', 'uncertain', 'uncertain']);
   } finally { store.close(); }
 });
 

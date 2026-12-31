@@ -80,6 +80,31 @@ describe('approval window fields per tool kind (catalog EN and TR)', () => {
     }
   }
 
+  it('a result card says that the tool already ran, what the model would see and what a no does; the list and an expired card say the same (EN and TR)', async () => {
+    const { approvalRowPresentation, approvalCardPresentation } = await import('#surfaces/core/terminal-approval/index.js');
+    const { approvalRecordSchema } = await import('#domain/index.js');
+    const digest = 'a'.repeat(64), record = approvalRecordSchema.parse({ revision: 0, status: 'pending', decision: null, keyId: digest, mac: digest, request: { schemaVersion: 5, approvalId: 'result-card', scopeId: 's',
+      requester: { id: 'p', issuer: 'os', subject: '1' }, actionDigest: digest, policyRevision: 'r', summary: 'write_file · a.ts · 0123456789ab', createdAt: NOW, expiresAt: NOW + 60_000,
+      facts: { risk: null, reversibility: null, onExpiry: 'result-not-shown', requiredAssurance: 'turn-bound' },
+      subject: { kind: 'agent-tool-call', purpose: 'show-result', turnId: 't', round: 1, index: 0, tool: 'write_file', toolVersion: 1, resource: 'a.ts', argsDigest: digest, resultDigest: digest, shownDigest: digest, displayRule: 1 } } });
+    const ledger = createWorklineLedgerPorts({ root: '/', scopeId: 's', options: {}, inspectWorkers: (async () => ({})) as never, inspectRun: (async () => ({ run: null })) as never, listApprovals: async () => [record], decideApproval: async () => record })!;
+    const listed = (await ledger.listApprovalPage!(null)).items[0]!;
+    expect(listed).toMatchObject({ purpose: 'show-result', tool: 'write_file', target: 'a.ts' });
+    for (const [locale, ran, refusal, waits, over] of [
+      ['en', 'Already run: file write.', 'A no only keeps the result from the model. What the tool already did is not undone.', '1:00 left — if nobody decides, the model does not see the result', 'the model did not see the result'],
+      ['tr', 'Zaten çalıştı: dosya yazma.', 'Ret yalnız sonucu modelden saklar. Aracın yaptığı iş geri alınmaz.', '1:00 içinde karar verilmezse model sonucu görmez', 'model sonucu görmedi']] as const) {
+      const work = workSurfaceLabels(locale), w = work.approvalWindow, shown = '- old [hidden-unicode: 3 cp, 7-13 U+E0070..U+E006E, 0123456789ab]';
+      const card = approvalCardLines({ ...listed, requester: '-' }, work, shown, null, { project: '/home/u/acme', mode: 'standart' }, NOW), text = card.join('\n');
+      for (const part of [ran, refusal, waits, w.result.preview, shown, w.result.scope]) expect(text).toContain(part);
+      // Nothing about a call to come: no risk, no tool rule, no "nothing runs", no missing-fields note and no elsewhere line beside the text itself.
+      for (const part of [w.field.risk, w.field.why, w.time.replace('{clock}', '1:00'), w.noStructured, w.result.elsewhere, w.undo.unverified]) expect(text).not.toContain(part);
+      const late = approvalCardLines(listed, work, shown, null, {}, NOW + 60_000).join('\n'); expect(late).toContain(over); expect(late).not.toContain(w.expired);
+      expect(plainText(approvalWindowTitle({ ...listed, preview: shown }, w).spans)).toBe(w.result.title.replace('{tool}', w.tool.write));
+      const stored = approvalCardLines(listed, work, undefined, null, {}, NOW).join('\n'); expect(stored).toContain(w.result.elsewhere); expect(stored).toContain(ran);
+      expect(approvalRowPresentation(listed, 1, NOW, work).what).toContain(ran); expect(approvalCardPresentation(listed).purpose).toBe('show-result');
+    }
+  });
+
   // L1 MCP-CORE item 6 (Astra 2435 P2): a hyphenated server's wire name (`docs-search` → `mcp__docs_search__…`) is an MCP tool, titled with its
   // real server name; the separator is the first `__` after the server, so a tool name with `_` stays whole.
   it('titles a hyphenated server\'s MCP tool as MCP with the server name restored (EN and TR)', () => {

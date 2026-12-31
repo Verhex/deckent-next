@@ -1,4 +1,4 @@
-import { ACTIVE_WORK_NOTE_MARK as SESSION_NOTE_MARK, AGENT_TOOL_RESULT_RULE, CHAT_STOP_NOTE } from '#domain/index.js';
+import { ACTIVE_WORK_NOTE_MARK as SESSION_NOTE_MARK, CHAT_STOP_NOTE } from '#domain/index.js';
 import { agentToolResult, agentToolArgumentsDigest, uncertainToolRepeat } from '#engine/index.js';
 import { aiProposalRequester, textOnlyModelInvocationRequest, canonicalTurnRequest as canonical, classifyProviderRejection, chatTurnRoundFailureState, fitChatTurnResult, freshModelInvocationCancelled, freshModelInvocationDiagnostic, modelInvocationProfileDigest, isolatesAsSubscription } from '#engine/index.js';
 export { chatTurnRoundFailureState } from '#engine/index.js';
@@ -10,7 +10,7 @@ import { CHAT_LOCAL_OPERATIONS, executionRegistrySchema, NATIVE_CLI_HEADLESS_ADA
   agentToolCardCallSchema, AI_PROPOSAL_REGISTRY, type AgentToolCardCall, type AgentTurnStreamEvent, type ChatTurnCancellationResult, type ChatTurnResult, type JsonObject, type ModelInvocationCommand, type PersonStep } from '#domain/index.js';
 import { SessionStanding, SessionApprovalAnswers, agentCallPermissionMode, agentToolApprovalSummary, agentCompactionInstruction, AGENT_TURN_ANSWER_MAX_BYTES, AgentToolPolicyAuthorization, AgentTurnStoreError, admitFullAccessTurn,
   agentCompactionTranscript, agentToolApprovalFacts, agentToolUndo, agentTurnAdmission, settleAgentToolApproval, configuredInvocationProfiles, boundApprovalPreview, prepareApprovalPreview, createTurnDecisionCapabilities, parseAgentCompactionSummary,
-  renderAgentTurnSystemPrompt, directWorkToolSpecs, SESSION_STATE_TOOL_SPEC, DECKENT_TOOL_NAME, deckentToolSpec, deckentStepMessages, typedWords, terminalDeliveryOrder, AI_PROPOSAL_TOOL_SPECS, agentSessionSnapshot, agentSessionStateText, requestAgentToolApproval, replayMayHaveEffects, runDurableAgentTurn, withAgentTurnSystemPrompt, projectModelIngressField, type AgentRoundOutcome, type AgentTurnPorts, type TurnDecisionCapabilities,
+  renderAgentTurnSystemPrompt, directWorkToolSpecs, SESSION_STATE_TOOL_SPEC, DECKENT_TOOL_NAME, deckentToolSpec, deckentStepMessages, typedWords, terminalDeliveryOrder, AI_PROPOSAL_TOOL_SPECS, agentSessionSnapshot, agentSessionStateText, requestAgentToolApproval, requestToolResultApproval, replayMayHaveEffects, runDurableAgentTurn, withAgentTurnSystemPrompt, projectModelIngressField, type AgentRoundOutcome, type AgentTurnPorts, type TurnDecisionCapabilities,
   ModelInvocationPolicyAuthorization, type ModelCapacityNotice, type ModelInvocationDelivery, type RunPlanningResult } from '#engine/index.js';
 import { liveEnvironment, DeckentError, headlessDiagnosticIdentifier, isHeadlessDiagnosticCode, t, messageText, workTurnNote, turnCauseText, getConfigKnownSecrets, ErrorRegistry, LOCALES, prepareProductDirectory, resolveLocale, sha256, SystemTrustedClock, type ConfigLoadOptions, type Locale, type ResolvedConfig } from '#platform/index.js';
 import { agentMcpToolScope, agentGlobalStateRoots, terminalTextChatFamilies, agentTurnWriteFloor, isSelfSourceProject, agentAuthorityPaths, agentProductStateDeny, agentShellSandboxLayout, sealedRootEntryRefused, agentWorkspaceDeny, createWorkspaceReadTools, WORKSPACE_READ_TOOL_SPECS, CHAT_EDIT_TOOL_SPECS, withWorkspaceFileToken, openLocalIntegrityAuthority, openSqliteApprovalStore, openSqliteAgentTurnStore, OPENAI_CHAT_COMPLETIONS_FAMILY, ANTHROPIC_MESSAGES_FAMILY,
@@ -559,8 +559,9 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
         if ((tool.toolClass === 'shell' && shell) || (tool.toolClass === 'edit' && editsOf(tool.name)) || fetches(tool) || mcps(tool)) return decisions.prepare(tool, args);
         return { ok: true };
       },
-      async requestApproval({ round, index, call, tool, args, argsDigest, target, personDenied }, approvalSignal) {
-        const journal = openSqliteApprovalStore(await context.path(), context.config.storage.sqlite);
+      async requestApproval({ round, index, call, tool, args, argsDigest, target, personDenied, purpose }, approvalSignal) {
+        // A result card answers for its result alone: no session offer, no call facts, and its allow never reaches the effect gate.
+        const result = purpose.kind === 'show-result' ? purpose : null, journal = openSqliteApprovalStore(await context.path(), context.config.storage.sqlite);
         // Once a card was requested it is always settled: `unsettled` when the wait failed (the request may stay pending, it permits nothing).
         let answer: { wait(): Promise<void>; close(): void } | null = null;
         let requested: { readonly approvalId: string } | null = null, settlement: AgentToolApprovalSettlement = 'unsettled', kept: string | null = null;
@@ -569,14 +570,13 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
           const integrity = await openLocalIntegrityAuthority(context.layout, context.config.approvals.keyFile, true);
           const policy = await context.policy.load();
           const callSubject = approvals.subject({ round, index }, tool, target, argsDigest), resource = callSubject.resource, started = clock.sample(), now = started.wallMs;
-          const { id, issuer, subject } = tool.name === PROPOSE_MCP_SERVER_TOOL_SPEC.name || agentProposals?.owns(tool.name) ? aiProposalRequester(context.principal) : context.principal, facts = agentToolApprovalFacts(policy, command.scopeId, decisions.cell(tool, args));
-          const repeat = uncertain(tool.name, argsDigest);
-          const record = requestAgentToolApproval(journal.store, integrity, { scopeId: command.scopeId, requester: { id, issuer, subject }, subject: callSubject, facts,
-            policyRevision: policy.revision,
+          const { id, issuer, subject } = tool.name === PROPOSE_MCP_SERVER_TOOL_SPEC.name || agentProposals?.owns(tool.name) ? aiProposalRequester(context.principal) : context.principal, facts = agentToolApprovalFacts(policy, command.scopeId, result ? null : decisions.cell(tool, args));
+          const repeat = !result && uncertain(tool.name, argsDigest), asked = { scopeId: command.scopeId, requester: { id, issuer, subject }, facts, policyRevision: policy.revision, createdAt: now, expiresAt: now + context.config.approvals.requestTtlMs };
+          const record = result ? requestToolResultApproval(journal.store, integrity, { ...asked, subject: { ...callSubject, purpose: 'show-result', resultDigest: result.resultDigest, shownDigest: result.shownDigest, displayRule: result.displayRule },
+            summary: agentToolApprovalSummary({ tool: tool.name, resource, argsDigest, cell: null, selfSourceReason: '' }) }) : requestAgentToolApproval(journal.store, integrity, { ...asked, subject: callSubject,
             summary: (repeat ? t('terminal.turn.unknown', {}, language) + '\n' : '') + agentToolApprovalSummary({ tool: tool.name, resource, argsDigest, cell: decisions.cell(tool, args), selfSourceReason: decisions.cell(tool, args) === 'edit-self-source' ? t('terminal.approval.selfSource',
-              { path: resource, mode: fullAccess ? 'full-access' : agentCallPermissionMode(policy, native?.witness ?? context.principal, command.scopeId) }, language) : '' }), createdAt: now, expiresAt: now + context.config.approvals.requestTtlMs });
-          const diff = editsOf(tool.name)?.preview(tool.name, args);
-          const offer = repeat ? null : await decisions.sessionOffer(tool, args);
+              { path: resource, mode: fullAccess ? 'full-access' : agentCallPermissionMode(policy, native?.witness ?? context.principal, command.scopeId) }, language) : '' }) });
+          const diff = result ? result.text : editsOf(tool.name)?.preview(tool.name, args), offer = repeat || result ? null : await decisions.sessionOffer(tool, args);
           if (offer) answer = host.answers.register({ record, principal: native?.witness ?? context.principal, peerPid: peer.pid,
             session: SessionStanding.sessionKey(command.scopeId, context.principal, command.sessionId ?? command.turnId), key: offer.key, signal: approvalSignal, clock, started,
             remember: (valid, refused) => decisions.remember(tool, args, { round, index }, call.id, record.request.approvalId, { valid, refused }) });
@@ -584,15 +584,14 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
             : mcps(tool) ? mcp!.preview(tool.name, args) : undefined)) ?? chatTurnApprovalPreview(tool.name, args), diff !== undefined ? async text => kept = await keepFullPreview(context.layout, record.request.approvalId, text) : null);
           emitApproval({ kind: 'approval.requested', callId: call.id, approvalId: record.request.approvalId, revision: record.revision, risk: facts.risk?.source === 'cell' ? facts.risk.cell : null,
             requiredAssurance: facts.requiredAssurance, summary: record.request.summary, preview: projectModelIngressField(bounded.text).modelText,
-            expiresAt: record.request.expiresAt, ...(answer && offer ? { standing: { scopes: ['session'] as const, pattern: offer.pattern } } : {}), ...cardFacts(tool, args, facts),
-            ...cardCall(tool, args), ...(executed.has(`${round}/${index}`) ? { rule: AGENT_TOOL_RESULT_RULE } : {}), ...(bounded.cut ? { previewCut: bounded.cut } : {}) });
+            expiresAt: record.request.expiresAt, ...(answer && offer ? { standing: { scopes: ['session'] as const, pattern: offer.pattern } } : {}), ...(result ? { purpose: result.kind } : { ...cardFacts(tool, args, facts), ...cardCall(tool, args) }), ...(bounded.cut ? { previewCut: bounded.cut } : {}) });
           requested = { approvalId: record.request.approvalId };
           // DENY-WORDING (lead 2026-10-07): policy may refuse an allow; the owner's settlement stays allow.
           // APPROVER-NOTE: the helper carries the owner's note only while that decision still holds.
           return await settleAgentToolApproval(journal.store, integrity, record, clock, approvalSignal, started, { ...(personDenied ? { personDenied } : {}),
             recheck: async () => { await answer?.wait(); return await toolAuthority.decide(tool, command.scopeId, context.principal, mcps(tool) ? mcp?.server(tool.name) ?? undefined : undefined) !== 'deny'; },
-            refused: () => decisions.refusedAfterApproval(tool, args, { round, index, callId: call.id }, policy.revision),
-            allowed: approval => approvals.allowed({ round, index }, approval), settled: outcome => { settlement = outcome; },
+            refused: () => { if (!result) decisions.refusedAfterApproval(tool, args, { round, index, callId: call.id }, policy.revision); },
+            allowed: approval => { if (!result) approvals.allowed({ round, index }, approval); }, settled: outcome => { settlement = outcome; },
           });
         } finally {
           answer?.close(); journal.close();

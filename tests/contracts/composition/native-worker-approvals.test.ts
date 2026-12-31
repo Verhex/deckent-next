@@ -217,6 +217,18 @@ it('K23 witnessed worker approval writes only its Attempt; denial and unattended
   } finally { await adapters.withMcpPrincipal(() => f.port.cancel()); }
 }, 30_000);
 
+it('a worker\'s finished result with hidden characters stays withheld: no card opens, and nothing says that the call did not start', async () => {
+  const f = await workerFixture();
+  try {
+    await writeFile(join(f.attempt, 'hidden.txt'), 'private' + String.fromCodePoint(0xe0070, 0xe0077, 0xe006e));
+    const read = await adapters.withMcpPrincipal(() => f.port.propose({ id: 'hidden-read', name: 'read_file', argumentsJson: '{"path":"hidden.txt"}' },
+      { kind: 'claude-tool-use', toolUseId: 'hidden-read', deckentCallId: 'hidden-read' }, new AbortController().signal));
+    expect(read.outcome.text).toContain('result withheld'); expect(JSON.stringify(read)).not.toContain('private');
+    expect(await f.client.listApprovals({ schemaVersion: 1, scopeId: 'scope', afterId: null, limit: 100 })).toEqual([]);
+    expect(f.port.workerApprovalExpiry?.() ?? null).toBeNull(); expect(f.port.terminalFailure?.() ?? null).toBeNull();
+  } finally { await adapters.withMcpPrincipal(() => f.port.cancel()); }
+}, 30_000);
+
 it('K23 the bridge deadline before the card TTL still expires durably and overrides model success', async () => {
   const { nativeWorkerProcessResult, nativeWorkerToolGate } = await import('#capabilities/index.js');
   const f = await workerFixture(5000);

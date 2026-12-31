@@ -34,7 +34,7 @@ function approvalView(record: ApprovalRecord, locale?: Locale): WorklineApproval
     ...(worker ? { worker: { ...worker, resource: readWorkerToolCard(request.summary)?.resource ?? request.summary } } : {}), requester: request.requester.id, revision: record.revision, status: record.status, decision: record.decision?.decision ?? null, expiresAt: request.expiresAt,
     risk: riskWord(facts?.risk ?? null), undo: undoWord(facts?.reversibility ?? null), ...(facts ? { requiredAssurance: facts.requiredAssurance } : {}),
     ...(record.decision ? { deciderLabel: approvalDeciderLabel(record, locale) } : {}),
-    createdAt: request.createdAt, ...(subject.kind === 'agent-tool-call' && !('purpose' in subject) ? { tool: subject.tool, target: subject.resource } : {}),
+    createdAt: request.createdAt, ...(subject.kind === 'agent-tool-call' ? { tool: subject.tool, target: subject.resource, ...('purpose' in subject ? { purpose: subject.purpose } : {}) } : {}),
     ...(request.schemaVersion === 3 && request.preview ? { preview: request.preview.text, ...(request.preview.cut ? { previewCut: request.preview.cut } : {}) } : {}),
     ...(subject.kind === 'run-create' && (requiresPersonRunInputDecision(request) || request.schemaVersion === 3 && request.preview) ? { packageReview: true } : {}),
     ...(subject.kind === 'config-change' ? { config: { action: subject.action, layer: subject.layer, keyPath: subject.keyPath, ruleId: subject.ruleId } } : {}) });

@@ -211,7 +211,7 @@ it.skipIf(process.platform !== 'linux').each(['preview-expiry', 'policy-expiry',
       settlement = await ports.requestApproval!({ round: 1, index: 0,
         call: { id: 'call', name: 'read_file', argumentsJson: '{"path":"src/a.ts"}' },
         tool: { name: 'read_file', version: 1, toolClass: 'read', description: 'Read', inputSchema: { type: 'object', properties: {} } },
-        args: { path: 'src/a.ts' }, argsDigest: 'b'.repeat(64), target: 'src/a.ts' }, input.signal);
+        args: { path: 'src/a.ts' }, argsDigest: 'b'.repeat(64), target: 'src/a.ts', purpose: { kind: 'execute' } }, input.signal);
       recordedAt = ports.now();
       return { finish: 'stop', note: null, rounds: 1, toolCalls: 0, answer: null, appendedCount: 0,
         appendedDigest: null, replayed: false, recorded: true };

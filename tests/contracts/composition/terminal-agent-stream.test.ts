@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { AGENT_TOOL_RESULT_RULE, agentTurnStreamEventSchema, chatTurnCommandSchema, interruptedCalls, interruptedReply } from '#domain/index.js';
+import { agentTurnStreamEventSchema, chatTurnCommandSchema, interruptedCalls, interruptedReply } from '#domain/index.js';
 import { agentToolArgumentsDigest, uncertainToolRepeat } from '#engine/index.js';
 import { ErrorRegistry } from '#platform/index.js';
 import { describe, expect, it } from 'vitest';
@@ -240,7 +240,7 @@ describe('terminal agent turn stream', () => {
       const abort = new AbortController(), p = ports(async (_command, emit) => {
         emit({ kind: 'message', message: { role: 'assistant', content: '', toolCalls: [{ id: 'c1', name, argumentsJson: '{}' }] } });
         emit({ kind: 'tool.started', callId: 'c1', name, target: 'a.ts' });
-        if (card) emit({ kind: 'approval.requested', callId: 'c1', approvalId: 'ap', revision: 1, summary: 's', preview: 'p', expiresAt: 9, ...(card === 'result' ? { rule: AGENT_TOOL_RESULT_RULE } : {}) } as never);
+        if (card) emit({ kind: 'approval.requested', callId: 'c1', approvalId: 'ap', revision: 1, summary: 's', preview: 'p', expiresAt: 9, ...(card === 'result' ? { purpose: 'show-result' } : {}) } as never);
         if (card === 'allowed') emit({ kind: 'approval.settled', callId: 'c1', approvalId: 'ap', outcome: 'allow' });
         abort.abort(); throw ErrorRegistry.createError('LOCAL_RUNTIME_TRANSPORT');
       });
@@ -257,10 +257,10 @@ describe('terminal agent turn stream', () => {
 
   it('L338: line mode is told whether the refused card came before the call or only for its result', async () => {
     const cards: unknown[] = [];
-    for (const rule of [undefined, AGENT_TOOL_RESULT_RULE]) {
+    for (const purpose of [undefined, 'show-result'] as const) {
       const p = ports(async (command, emit) => {
         emit({ kind: 'tool.started', callId: 'c1', name: 'write_file', target: 'a.ts' });
-        emit({ kind: 'approval.requested', callId: 'c1', approvalId: 'ap', revision: 1, summary: 's', preview: 'p', expiresAt: 9, ...(rule ? { rule } : {}) });
+        emit({ kind: 'approval.requested', callId: 'c1', approvalId: 'ap', revision: 1, summary: 's', preview: 'p', expiresAt: 9, ...(purpose ? { purpose } : {}) });
         return result({ turnId: command.turnId, finish: 'cancelled', answer: null });
       });
       await streamLineTurn(streamTerminalAgentTurn(input, p.value), { out: { write: () => {} }, err: { write: () => {} }, cancel: () => {}, project: text => text,

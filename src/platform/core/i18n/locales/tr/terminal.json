@@ -343,7 +343,7 @@
   "terminal.approval.denied": "Reddedildi ve kaydedildi: {what}",
   "terminal.approval.identity": "Onay kimliği: {id}",
   "terminal.approval.unconfirmed": "Karar ve etkisi doğrulanamadı. Kararı {command} ile inceleyin. Tekrar denemeden önce sonucu hedefte kontrol edin.",
-  "terminal.approval.unsettled": "{id} onay isteği kapatılamadı; çağrı çalışmadı. Bekleyen istek hiçbir şeye izin vermez, süresi dolunca ya da servis yeniden başlayınca kapanır.",
+  "terminal.approval.unsettled": "{id} onay isteği kapatılamadı; istenen şey yapılmadı. Bekleyen istek hiçbir şeye izin vermez, süresi dolunca ya da servis yeniden başlayınca kapanır.",
   "terminal.approval.more": "Açtığın listede {count} onay daha bekliyordu; değişmiş olabilir — incelemek için /approvals.",
   "terminal.approval.notify": "{count} bekleyen onay — incelemek için /approvals.",
   "terminal.approval.pollFailed": "Onay denetimi başarısız",
