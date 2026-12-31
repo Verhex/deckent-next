@@ -2266,7 +2266,8 @@ Source: the K05 review rounds (Astra 4202–4204, 4213), the Desktop S1a BeUser 
   Its limit rises from 3 to 10 minutes. No test is removed and no paid runner is added.
 - **Merge without another question (2026-12-27, “onaylıyorum, sormana gerek yok, tam onay ve yetki verdim zaten”)**
   A pull request with a clean independent review and green CI merges without asking, permission code and CI settings included; the lead reports it.
-  Lead's reading: this does not cover secrets, data migration or installation changes (351), loosening a policy, money, publication, an N1 switch or the live installation.
+  Lead's reading: the exceptions of 351 stay (secrets, the approval boundary, data migration, installation and version changes), and so does 363: code that changes
+  the product's approval boundary lands only by owner decision. Loosening a policy, money, publication, an N1 switch and the live installation are not covered either.
 - **379: the chat does small work itself beside a worker registry (2026-12-28; amends 245 and 245a)**
   With the worker registry configured, the chat model edits project files, runs commands and uses connected MCP tools directly, inside the chosen
   permission mode and policy. Large or parallel work, or work the person wants workers to do, goes through `propose_work`. No permission, card or
@@ -2287,7 +2288,7 @@ Source: the K05 review rounds (Astra 4202–4204, 4213), the Desktop S1a BeUser 
   worker report and verification status without deciding. Use `/deliver` to choose jobs individually.
 - **382: fixed agents for fixed jobs (2026-12-30, “Sabit agentlara sabit işler gitsin”)**
   Every kind of work has its agent, its results are tracked, and agents and skills evolve. This is a core product feature and is also used in this repository.
-- **383: fixed agent scope (2026-12-31, “onaylandı”)**
+- **383: fixed agent scope (2026-12-31, “B iyi gibi” for the first point, “onaylandı” for the other two)**
   - An author, a reviewer and a walker are fixed agents of the product; what they find goes to the scorecard of the responsible agent.
   - Target for 2027-01-31: the foundation, the agent chain, resource management, memory, the trial stage of evolution, and a Windows application running through WSL.
     Later: Windows without WSL, a multi-machine cloud (only its contract is in the January scope) and automatic promotion.
@@ -2297,9 +2298,10 @@ Source: the K05 review rounds (Astra 4202–4204, 4213), the Desktop S1a BeUser 
     operations (for example ERP) always use all three. Accepted cost: a usability defect in a small job can be found later. Small work the chat does itself under 379 stays outside the chain.
   - The Windows application does not wait for the ERP journey: S1a, D1b, S2, S3, then the ERP journey with D5 and D6. This amends the order in 256 and 325.
     The walk without a terminal that gates S2 is split: code and document work now, ERP work with D6. S1 and S2 are fully closed only when both pass.
-    Approval opens in the application only after it is proven that another program of the same account cannot answer for the person. D6 follows the agent core and P2.
+    Approval opens in the application only after it is proven that another program of the same account cannot answer for the person. D6 is the first job after the agent core and P2.
     Accepted cost: the first application does not show ERP results.
-  - Fewer cards at first setup: skill and agent definitions share one package card, and scorecard settings share a second one with the signing permission on its own line.
+  - Fewer cards at first setup: skill and agent definitions share one package card. The scorecard key, shadow mode and the restart share a second one,
+    with the signing permission on its own line.
     Trusting the publisher, permission for AI to execute, starting a job and retiring an agent stay separate.
     The first package ships inside the product release. Its publisher key is asked separately, as are the cost of Windows signing and any device.
 - **385: known limits first (2026-12-31, “356 maddelik sınır mı olur”)**
