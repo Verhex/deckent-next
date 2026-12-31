@@ -2,7 +2,7 @@ import { isAiPrincipal } from '#domain/core/principal/index.js';
 import { identitySchema } from '#domain/core/primitives/index.js';
 import { anchorsPerson, namesPerson, policyNamedPeople } from './people.js';
 import { aiAuthorityFloor } from './ai-floor.js';
-import { evaluatePolicy } from './evaluate.js';
+import { evaluatePolicy, namedActionOnly } from './evaluate.js';
 import { POLICY_CHANGE_MAX } from './administer.js';
 import { policyResources } from './vocabulary.js';
 import { policyFileSchema, policyGrantSchema, resolvePolicyBindings, type PolicyGrant } from './schema.js';
@@ -74,7 +74,7 @@ export function planOwnerBaseline(policyDocument: unknown, bindings: unknown, in
   const request = (rule: PolicyGrant, action: string, id: string, scopeId: string) => ({ principal, scopeId, action, resource: { kind: rule.resource.kind, id } });
   const covers = (held: PolicyGrant, want: PolicyGrant) => held.effect === 'allow' && held.resource.kind === want.resource.kind
     && (held.principals === 'all' || namesPerson(held, person))
-    && (held.actions === 'all' || want.actions !== 'all' && want.actions.every(action => held.actions.includes(action)))
+    && (held.actions === 'all' ? want.actions === 'all' || !want.actions.some(action => namedActionOnly(want.resource.kind, action)) : want.actions !== 'all' && want.actions.every(action => held.actions.includes(action)))
     && (held.scopes === 'all' || want.scopes !== 'all' && want.scopes.every(scope => held.scopes.includes(scope)))
     && (held.resource.ids === 'all' || want.resource.ids !== 'all' && want.resource.ids.every(id => held.resource.ids.includes(id)));
   const wanted = input.candidates.filter(cell => input.families.includes(cell.family)).flatMap(cell => {

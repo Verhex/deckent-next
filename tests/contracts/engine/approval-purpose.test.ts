@@ -17,7 +17,7 @@ const operation = { kind: 'operation', operation: { id: 'invoice.post', version:
 const facts = { risk: { source: 'cell', cell: 'shell' }, reversibility: null, onExpiry: 'nothing-runs', requiredAssurance: 'peer-session' } as const;
 const result = { ...call, purpose: 'show-result', resultDigest: 'a'.repeat(64), shownDigest: 'b'.repeat(64), displayRule: 1 } as const;
 const declare = { kind: 'operation', purpose: 'declare', operation: operation.operation, target: operation.target, commandId: 'command', sequence: 3, recordDigest: hash,
-  location: { installationId: 'installation', projectId: 'project' }, outcome: 'applied', reasonDigest: 'a'.repeat(64), artifactDigest: 'b'.repeat(64) } as const;
+  location: { installationId: 'installation', projectId: 'project' }, answer: 'absent', outcome: 'applied', reasonDigest: 'a'.repeat(64), artifactDigest: 'b'.repeat(64) } as const;
 const declareFacts = { ...facts, risk: { source: 'effect-class', effectClass: 'write', authority: false } } as const;
 
 it('keeps the bytes and digests of every card sealed before purposes existed', () => {

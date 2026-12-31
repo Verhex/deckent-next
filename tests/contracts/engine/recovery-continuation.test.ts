@@ -128,13 +128,15 @@ it('N1/N24: an unsettled effect of the lost Attempt, or a legacy open intent in 
   expect(await h.app.assess(command(h.caseId))).toEqual(escalated); expect(h.holds).toEqual([hold, hold]); expect(h.cases()).toEqual([{ state: 'escalated', revision: 2 }]);
   await expect(h.app.continueLostTask(command(h.caseId, { evidenceDigest: escalated.evidenceDigest, causeClass: 'infra-transient' }))).rejects.toMatchObject({ code: 'RECOVERY_STALE' });
   expect((await h.store.loadRun('s', 'run'))!.progress[0]).toMatchObject({ phase: 'reconciling', unresolvedEffects: true });
-  const legacy = await harness(), db = new DatabaseSync(legacy.path);
-  try { // a row as written before S6R-1 (no producer); the store refuses such a claim now, so it is inserted raw
-    const old = effectRecordSchema.parse({ intent: effectIntent('legacy'), sequence: 1, state: 'unknown', evidence: null, refusal: null });
-    db.prepare('INSERT INTO effect_intents(scope_id,command_id,target_kind,target_id,sequence,idempotency_key_hash,state,record) VALUES(?,?,?,?,?,?,?,?)')
-      .run('s', 'legacy', 'record', 'item-legacy', 1, old.intent.idempotencyKeyHash, 'unknown', JSON.stringify(old));
-  } finally { db.close(); }
-  expect(await legacy.app.assess(command(legacy.caseId))).toMatchObject({ state: 'escalated', gate: { result: 'open', intents: [{ commandId: 'legacy', producer: 'legacy' }] } });
+  for (const state of ['unknown', 'declared'] as const) {
+    const legacy = await harness(), db = new DatabaseSync(legacy.path);
+    try { // a row as written before S6R-1 (no producer); the store refuses such a claim now, so it is inserted raw
+      const old = effectRecordSchema.parse({ intent: effectIntent('legacy'), sequence: 1, state, evidence: null, refusal: null, ...(state === 'declared' ? { declaration: { schemaVersion: 1, outcome: 'not-applied', reason: 'read in the ERP', artifact: { reference: 'screen.png', digest: 'd'.repeat(64) }, principal: { id: 'p', issuer: 'host', subject: '1000' }, approvalId: 'card', declaredAt: 9 } } : {}) });
+      db.prepare('INSERT INTO effect_intents(scope_id,command_id,target_kind,target_id,sequence,idempotency_key_hash,state,record) VALUES(?,?,?,?,?,?,?,?)')
+        .run('s', 'legacy', 'record', 'item-legacy', 1, old.intent.idempotencyKeyHash, state, JSON.stringify(old));
+    } finally { db.close(); }
+    expect(await legacy.app.assess(command(legacy.caseId))).toMatchObject({ state: 'escalated', gate: { result: 'open', intents: [{ commandId: 'legacy', producer: 'legacy' }] } });
+  }
 });
 
 it('N2: an intent that appears between assess and continue is caught by the writer re-check: no continuation, the case escalates', async () => {

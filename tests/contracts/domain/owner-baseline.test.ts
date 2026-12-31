@@ -38,6 +38,11 @@ it('plans only missing person cells, excludes AI floors, preserves custom rules,
   expect(verdict(named.policy, 'declare')).toBe('allow');
   const wildcard = { ...files.policy, grants: [{ id: 'all', effect: 'allow', principals: [person], scopes: 'all', actions: 'all', resource: { kind: 'operation', ids: 'all' } }] };
   expect(verdict(wildcard, 'execute')).toBe('allow'); expect(verdict(wildcard, 'declare')).toBe('deny');
+  // A person who already holds "every action" still lacks this one, so the same command adds it instead of calling it present.
+  const wide = { ...files.policy, grants: [...files.policy.grants, ...wildcard.grants] };
+  const completed = planOwnerBaseline(wide, files.bindings, { ...input, explicit: true, families: ['operation-declare'] });
+  expect(completed).toMatchObject({ status: 'plan', cells: [{ before: 'deny', after: 'allow' }] }); expect(verdict(completed.policy, 'declare')).toBe('allow');
+  expect(planOwnerBaseline(completed.policy, files.bindings, { ...input, explicit: true, families: ['operation-declare'] })).toMatchObject({ status: 'current', added: [] });
   expect(planned.added.some(rule => ['agent-tool', 'agent-tool-call', 'mcp-server'].includes(rule.resource.kind))).toBe(false);
   expect(planOwnerBaseline(planned.policy, files.bindings, input)).toMatchObject({ status: 'current', added: [] });
   const custom = { id: 'custom', effect: 'allow', principals: [person], scopes: ['s'], actions: ['inspect'], resource: { kind: 'run', ids: 'all' } };

@@ -28,9 +28,9 @@ export class SqliteRecoveryStore implements RecoveryStore {
     return decodeLedgerRunSnapshot(row['snapshot'], scopeId, runId, corrupt, run => run.revision === row['revision']);
   }
   private readGateEffects(identity: AttemptIdentity, limit: number): EffectRecord[] {
-    // The v63 producer index serves the Attempt's own intents; older rows (no producer) join only while open (fail-closed window rule).
+    // The v63 producer index serves the Attempt's own intents; older rows (no producer) join while open and once declared (fail-closed window rule).
     return this.db.prepare(`SELECT command_id,state,record FROM effect_intents WHERE scope_id=? AND (json_extract(record,'$.intent.producer.identity.attemptId')=?
-      OR (json_extract(record,'$.intent.producer') IS NULL AND ${EFFECT_OPEN_STATE_SQL})) ORDER BY rowid LIMIT ?`).all(identity.scopeId, identity.attemptId, limit).map(row => decodeStored(effectRecordSchema, row['record'], corrupt,
+      OR (json_extract(record,'$.intent.producer') IS NULL AND (${EFFECT_OPEN_STATE_SQL} OR state='declared'))) ORDER BY rowid LIMIT ?`).all(identity.scopeId, identity.attemptId, limit).map(row => decodeStored(effectRecordSchema, row['record'], corrupt,
       record => record.intent.command.commandId === row['command_id'] && record.state === row['state'] && record.intent.command.scopeId === identity.scopeId));
   }
   private write(previous: RecoveryCase | null, next: RecoveryCase) {

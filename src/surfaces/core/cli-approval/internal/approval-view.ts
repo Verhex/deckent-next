@@ -80,7 +80,7 @@ export function approvalLines(record: ApprovalRecord, nowMs: number, locale: Loc
   const facts = approvalFacts(record.request), unset = t('cli.approval.notDeclared', {}, locale), plan = approvalSubject(record.request).kind === 'run-create';
   const risk = facts?.risk ? (facts.risk.source === 'cell' ? facts.risk.cell : `${facts.risk.effectClass}${facts.risk.authority ? ' · authority' : ''}`) : plan ? t('cli.approval.plan.risk', {}, locale) : unset;
   const undo = facts?.reversibility ? (facts.reversibility.kind === 'compensation' ? `${facts.reversibility.operation.id}@${facts.reversibility.operation.version}`
-    : facts.reversibility.kind === 'none' ? t('terminal.approval.window.undo.none', {}, locale) : facts.reversibility.kind) : plan ? t('cli.approval.plan.undo', {}, locale) : unset;
+    : facts.reversibility.kind === 'none' ? t('terminal.approval.window.undo.none', {}, locale) : t('terminal.approval.window.undo.irreversible', {}, locale)) : plan ? t('cli.approval.plan.undo', {}, locale) : unset;
   const planned = plannedRequest(record), what = approvalWhat(record, locale);
   const decision = record.decision, decider = decision ? approvalDecisionClass(decision) : null;
   return Object.freeze([

@@ -2,7 +2,7 @@ import { CodedError, persistedString, persistedInteger, identitySchema, counterS
 import { z } from 'zod';
 import { approvalPreviewCutSchema } from '#domain/core/agent-turn/index.js';
 import { attemptIdentitySchema } from '#domain/core/attempt/index.js';
-import { effectDeclarationOutcomeSchema } from '#domain/core/effect/index.js';
+import { effectDeclarationOutcomeSchema, effectTargetAnswerSchema } from '#domain/core/effect/index.js';
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export const approvalActorSchema = z.strictObject({ id: identitySchema, issuer: identitySchema, subject: identitySchema }).readonly();
 const renewalSchema = z.strictObject({ previousApprovalId: identitySchema, commandId: identitySchema, commandDigest: digest, actor: approvalActorSchema,
@@ -66,6 +66,7 @@ const effectDeclarationSubject = z.strictObject({ kind: z.literal('operation'), 
   target: z.strictObject({ kind: identitySchema, id: persistedString(z.string().min(1).max(512)) }), commandId: identitySchema, sequence: counterSchema.positive(), recordDigest: digest,
   /** The installation and project of a configured target; null for a target without them. */
   location: z.strictObject({ installationId: identitySchema, projectId: identitySchema }).nullable(),
+  /** What the target answered when the card was made; another answer at the close needs another card. */ answer: effectTargetAnswerSchema,
   outcome: effectDeclarationOutcomeSchema, reasonDigest: digest, artifactDigest: digest }).readonly();
 export const approvalSubjectSchema = z.union([legacySubjects, restartSubject, toolResultSubject, effectDeclarationSubject]);
 export const APPROVAL_ASSURANCE = Object.freeze({ peerSession: 'peer-session', turnBound: 'turn-bound' } as const);

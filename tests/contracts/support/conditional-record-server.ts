@@ -5,7 +5,7 @@ import type { AddressInfo } from 'node:net';
  * idempotency lookup endpoint and fault knobs. It stands in for a vendor API; it is not an ERP adapter. */
 export async function conditionalRecordServer() {
   const records = new Map<string, number>(), idempotency = new Map<string, string>(), operations: { id: string; key: string; body: unknown }[] = [];
-  const faults = { dropAfterWrite: 0, bumpBeforeApply: 0, lookupDown: 0, queue: 'off' as 'off' | 'with-etag' | 'without-etag' };
+  const faults = { dropAfterWrite: 0, bumpBeforeApply: 0, lookupDown: 0, silentAfterDrop: 0, queue: 'off' as 'off' | 'with-etag' | 'without-etag' };
   const pending = new Map<string, () => void>(), rejected = new Set<string>();
   const requests = { posts: 0, observations: 0, lookups: 0 };
   const finishQueued = (outcome: 'apply' | 'reject') => {
@@ -50,7 +50,7 @@ export async function conditionalRecordServer() {
         return send(res, 202, faults.queue === 'with-etag' ? { etag: '"job-1"' } : {});
       }
       apply();
-      if (faults.dropAfterWrite > 0) { faults.dropAfterWrite--; req.socket.destroy(); return; }
+      if (faults.dropAfterWrite > 0) { faults.dropAfterWrite--; faults.lookupDown += faults.silentAfterDrop; faults.silentAfterDrop = 0; req.socket.destroy(); return; }
       return send(res, 200, { etag: etag(next) }, '{}');
     }
     send(res, 404);

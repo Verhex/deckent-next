@@ -8,7 +8,7 @@ import { assertGlobalConfigEnvironment, PRIVATE_PERMISSION_MASK, generateEd25519
 import { policyNamedScopes, resolvePolicyBindings, type VerifiedPrincipal } from '#domain/index.js';
 import { authorizeUninstall, type UninstallPlan, type UninstallResult } from '#engine/index.js';
 import { currentSetDigest, verifyBackupSet, type VerifiedBackup } from '#adapters/core/backup-store/index.js';
-import { withExclusiveFileLock, type ExclusiveFileLock } from '#adapters/core/file-lock/index.js';
+import { withDatabaseFileLock, withExclusiveFileLock, type ExclusiveFileLock } from '#adapters/core/file-lock/index.js';
 import { forgetFolderLegacyTrust, instructionTrustDirectory } from '#adapters/core/project-instructions/index.js';
 import { memberStat, type DataRemovalSnapshot } from './data.js';
 import { verifyUninstallArchive } from './archive.js';
@@ -120,8 +120,8 @@ export async function completeUninstall(config: ResolvedConfig, plan: UninstallP
     if (!plan.purge || !own || !lock) return;
     const tracked = await configuredTracking(config), kept = (file: string) => plan.items.some(item => item.locator === file) || tracked(file), base = path.slice(0, -'-lock'.length);
     // The empty per-record locks of external writes: one that is held, unsafe or not empty stays, and never fails a finished removal.
-    for (const file of (await readdir(dirname(path))).map(name => join(dirname(path), name)).filter(file => file.startsWith(base) && /^-target-(?:[0-9a-f]{2}|probe)$/.test(file.slice(base.length)) && !kept(file)))
-      await (await withExclusiveFileLock(file, { waitMs: 0, pollMs: 0 }).catch(() => null))?.remove();
+    for (const file of (await readdir(dirname(path))).map(name => join(dirname(path), name)).filter(file => file.startsWith(base) && /^-target-[0-9a-f]{2}$/.test(file.slice(base.length)) && !kept(file)))
+      await withDatabaseFileLock(file, { waitMs: 0, pollMs: 0 }).then(async writer => { try { if (writer) await (await withExclusiveFileLock(file, { waitMs: 0, pollMs: 0 }))?.remove(); } finally { writer?.release(); } }).catch(() => undefined);
     if (!kept(path)) await lock.remove();
     for (const folder of [dirname(path), root]) await removeEmptyPinnedDirectory(folder);
   } finally { if (!held) lock?.release(); }

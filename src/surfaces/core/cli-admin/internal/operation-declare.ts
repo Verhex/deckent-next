@@ -10,7 +10,7 @@ import { answerOnCard, cardIo } from '#surfaces/core/cli-approval/index.js';
 import type { AdminCommandContext } from './context.js';
 import { adminSinks } from './io.js';
 import { requirePersonTerminal } from './secret-project.js';
-export type OperationDeclareHandler = (root: string, statement: EffectStatement, options: ConfigLoadOptions, answered?: string) => Promise<EffectOutcome | null>;
+export type OperationDeclareHandler = (root: string, statement: EffectStatement, options: ConfigLoadOptions, answered?: string, language?: Locale) => Promise<EffectOutcome | null>;
 
 /** `deckent operation declare`: only the evidence file's name and digest are recorded; the file stays with the person. Exit 0 only once the command is closed. */
 export async function declareOperation(context: AdminCommandContext, root: string, options: ConfigLoadOptions, values: ReadonlyMap<string, string>, locale: Locale, closed: (outcome: EffectOutcome) => string): Promise<ExitCode | void> {
@@ -21,7 +21,7 @@ export async function declareOperation(context: AdminCommandContext, root: strin
   try { const seen = await stat(path); if (!seen.isFile() || !seen.size) throw new Error(); for await (const part of createReadStream(path)) hash.update(part as Buffer); }
   catch (cause) { throw ErrorRegistry.createError('CLI_OPERATION_EVIDENCE_INVALID', { params: { file }, locale, cause }); }
   const statement = effectStatementSchema.safeParse({ scopeId: scope, commandId: command, outcome: values.get('--outcome'), reason: values.get('--reason'), artifact: { reference: basename(path), digest: hash.digest('hex') } });
-  if (!statement.success) throw ErrorRegistry.createError('CLI_USAGE'); const say = (text: string) => { emit(text, adminSinks(context)); }, send = (answered?: string) => declare(root, statement.data, options, answered);
+  if (!statement.success) throw ErrorRegistry.createError('CLI_USAGE'); const say = (text: string) => { emit(text, adminSinks(context)); }, send = (answered?: string) => declare(root, statement.data, options, answered, locale);
   let outcome = await send().catch((error: unknown) => { throw withFounderStep(error, { cell: 'operation/declare', scope, family: 'operation-declare' }); });
   const waiting = ({ approvalId, expiresAt }: { approvalId: string; expiresAt: number }) => { say(t('cli.operation.declare.pending', { approvalId, expiresAt: new Date(expiresAt).toISOString() }, locale)); return EXIT_CODES.error; };
   const asked = outcome?.status === 'approval-pending' ? outcome.approval : null; // answered through the runtime service; without it the request stays open

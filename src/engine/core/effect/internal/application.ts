@@ -1,7 +1,7 @@
 import { CodedError, ErrorRegistry } from '#platform/index.js';
 import { createHash } from 'node:crypto';
-import { encodeEffectBinding, describeOperationInput, effectCommandSchema, effectIntentSchema, effectProducerSchema, effectStatementSchema, encodeCommandProjection, EffectError, settleEffect, markEffectUnknown, refuseEffect, declareEffect, assertCompensation,
-  evaluatePolicy, policyResources, isEffectOpen, installationIdSchema, projectIdSchema, type EffectCommand, type EffectDeclaration, type EffectStatement, type EffectIntentApproval, type EffectRecord, type EffectTargetRef, type OperationDescriptor, type OperationRef,
+import { encodeEffectBinding, describeOperationInput, effectCommandSchema, effectIntentSchema, effectProducerSchema, effectStatementSchema, encodeCommandProjection, EffectError, settleEffect, markEffectUnknown, resendEffect, refuseEffect, declareEffect, assertCompensation,
+  evaluatePolicy, policyResources, isEffectOpen, installationIdSchema, projectIdSchema, type EffectCommand, type EffectDeclaration, type EffectStatement, type EffectTargetAnswer, type EffectIntentApproval, type EffectRecord, type EffectTargetRef, type OperationDescriptor, type OperationRef,
   type OperationInspection, type EffectProducer, type VerifiedPrincipal } from '#domain/index.js';
 import type { TrustedClock } from '#platform/index.js';
 import { authenticateSession, assertSessionActive, type SessionVerifier, type SessionAuthority } from '#engine/core/authentication/index.js';
@@ -46,6 +46,8 @@ export interface EffectTarget {
   observe(target: EffectTargetRef): Promise<{ readonly version: string | null }>;
   /** Conditional, idempotent write. Resolves with the record version after the effect, or throws EffectTargetError. */
   apply(request: EffectApplyRequest): Promise<{ readonly version: string | null }>;
+  /** False: this target offers no lookup, so `lookup` answers null without asking it. Absent: it is asked. */
+  readonly answersLookup?: boolean;
   /** The target's own idempotency record for the key: applied (with version), absent, or null when the target cannot tell. */
   lookup(target: EffectTargetRef, idempotencyKey: string): Promise<{ readonly status: 'applied'; readonly version: string | null } | { readonly status: 'absent' } | null>;
 }
@@ -69,9 +71,9 @@ export interface EffectStore {
 /** Excludes every process that may write to, settle or close an effect on one target record. Waits for a bounded time, then refuses `EFFECT_TARGET_BUSY`;
  * a holder that dies frees it. Mandatory for configured targets: without it a resend could still write after a person closed the command. */
 export interface EffectTargetCustody { hold<T>(target: EffectTargetRef, work: () => Promise<T>): Promise<T> }
-/** What a person's card is asked about: their statement, the uncertain record it closes and what the target answered just now. */
+/** What a person's card is asked about: their statement, the uncertain record it closes and what the target answered (or cannot answer) just now. */
 export interface EffectDeclarationAsk { readonly statement: EffectStatement; readonly record: EffectRecord; readonly descriptor: OperationDescriptor; readonly principal: VerifiedPrincipal;
-  readonly location: Readonly<{ installationId: string; projectId: string }>; readonly absent: boolean }
+  readonly location: Readonly<{ installationId: string; projectId: string }>; readonly answer: EffectTargetAnswer }
 /** Finds or opens the card. An admitted one also names the audit record its close must be stored with. */
 export interface EffectDeclarationGate {
   admit(ask: EffectDeclarationAsk): Promise<Readonly<{ pending: EffectApprovalPendingRequest }> | Readonly<{ approvalId: string; closed(record: EffectRecord): (store: AuditStore) => void }>>;
@@ -239,7 +241,7 @@ export class EffectApplication {
       const found = await this.lookup(target, record);
       if (found?.status === 'applied') return this.result(await this.save(record, settleEffect(record, this.evidence(found.version))));
       if (record.state === 'claimed') record = await this.save(record, this.unknown(record));
-      const admission = await approvals.admit({ statement, record, descriptor, principal: verified.principal, location, absent: found?.status === 'absent' });
+      const admission = await approvals.admit({ statement, record, descriptor, principal: verified.principal, location, answer: found?.status === 'absent' ? 'absent' : target.answersLookup === false ? 'unsupported' : 'unanswered' });
       if ('pending' in admission) return this.pending(command, admission.pending);
       await policy(); await this.options.installation?.revalidate?.(); await assertSessionActive(verified.session, this.sessions, this.clock);
       const closed = declareEffect(record, { schemaVersion: 1, outcome, reason, artifact, principal: verified.session.principalRef, approvalId: admission.approvalId, declaredAt: this.clock.sample().wallMs });
@@ -368,8 +370,8 @@ export class EffectApplication {
     return this.apply(record, target, settle);
   }
 
-  private async apply(record: EffectRecord, target: EffectTarget, settle: (record: EffectRecord) => Promise<void>): Promise<EffectResult> {
-    const { command } = record.intent;
+  private async apply(claimed: EffectRecord, target: EffectTarget, settle: (record: EffectRecord) => Promise<void>): Promise<EffectResult> {
+    let record = claimed; const { command } = record.intent;
     try { await settle(record); }
     catch (error) {
       // The grant that admitted this claimed command is gone before anything was sent: a terminal refusal, so the claimed intent never
@@ -377,6 +379,8 @@ export class EffectApplication {
       if (error instanceof PolicyAuthorizationError && error.code === 'POLICY_DENIED' && record.state === 'claimed') await this.save(record, refuseEffect(record, 'EFFECT_REJECTED'));
       throw error;
     }
+    // Stored before the send: whatever a person was shown or answered about the earlier uncertainty no longer closes this record.
+    if (record.state === 'unknown') record = await this.save(record, resendEffect(record));
     try {
       const applied = await target.apply({ target: command.target, operation: command.operation, idempotencyKey: record.intent.wireKey!,
         expectedVersion: command.expectedVersion, input: command.input ?? null });

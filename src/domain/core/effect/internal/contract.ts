@@ -95,6 +95,9 @@ export const effectEvidenceSchema = z.strictObject({ get kind() { return z.enum(
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export type EffectEvidence = z.infer<typeof effectEvidenceSchema>;
 /** What a person says happened to an effect whose result the target cannot tell. */
 export const effectDeclarationOutcomeSchema = z.enum(['applied', 'not-applied', 'undetermined']);
+/** What the target said when a person's card was made: no record of the command, no usable answer, or (`unsupported`) it offers no way to be asked. */
+export const effectTargetAnswerSchema = z.enum(['absent', 'unanswered', 'unsupported']);
+export type EffectTargetAnswer = z.infer<typeof effectTargetAnswerSchema>;
 /** A person's answer about an unknown effect, bound to the approval that carried it. It closes the record; it proves nothing about the target. */
 export const effectDeclarationSchema = z.strictObject({ get schemaVersion() { return z.literal(1); }, outcome: effectDeclarationOutcomeSchema,
   get reason() { return persistedString(z.string().trim().min(1).max(1024)); },
@@ -111,10 +114,12 @@ export const effectRecordSchema = z.strictObject({ intent: effectIntentSchema, g
   get evidence() { return effectEvidenceSchema.nullable(); }, get refusal() { return effectRefusalSchema.nullable(); },
   /** When the result first became unknown. Absent on a record that never was unknown and on one written before it was kept. */
   get unknownAt() { return counterSchema.optional(); },
+  /** How often the write was sent again after its result became unknown; counted before each send, so a card shown earlier is about another record. */
+  get resends() { return counterSchema.positive().optional(); },
   get declaration() { return effectDeclarationSchema.optional(); } }).readonly()
   .refine(record => (record.state === 'settled') === (record.evidence !== null) && (record.state === 'refused') === (record.refusal !== null)
     && (record.state === 'declared') === (record.declaration !== undefined)
-    && (record.unknownAt === undefined || (record.state !== 'claimed' && record.state !== 'refused')));
+    && ((record.unknownAt === undefined && record.resends === undefined) || (record.state !== 'claimed' && record.state !== 'refused')));
 export type EffectRecord = z.infer<typeof effectRecordSchema>;
 
 export type OperationInspection = Readonly<{
@@ -163,6 +168,11 @@ export function settleEffect(record: EffectRecord, evidence: EffectEvidence): Ef
 /** Pure transition to unknown: the effect may or may not have happened and the target offers no evidence either way. `at` is kept as the first unknown time. */
 export function markEffectUnknown(record: EffectRecord, at: number): EffectRecord {
   assertEffectTransition(record, { ...record, state: 'unknown' }); return effectRecordSchema.parse({ ...record, state: 'unknown', evidence: null, refusal: null, unknownAt: record.unknownAt ?? at });
+}
+/** Pure count of one more send of an unknown effect, stored before it leaves. */
+export function resendEffect(record: EffectRecord): EffectRecord {
+  if (record.state !== 'unknown') throw new EffectError('EFFECT_CONFLICT');
+  return effectRecordSchema.parse({ ...record, resends: (record.resends ?? 0) + 1 });
 }
 /** Pure terminal refusal: the target refused before any effect (changed precondition or rejected request). */
 export function refuseEffect(record: EffectRecord, refusal: z.infer<typeof effectRefusalSchema>): EffectRecord {

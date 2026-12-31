@@ -8,6 +8,9 @@ export class SqliteApprovalStore implements ApprovalStore {
   constructor(private readonly db: DatabaseSync, private readonly committed?: (record: ApprovalRecord, kind: 'create' | 'supersede' | 'transition' | 'standing') => void) {}
   private restart?: (db: DatabaseSync, record: ApprovalRecord) => void;
   onWorkerRestart(action: (db: DatabaseSync, record: ApprovalRecord) => void) { this.restart = action; }
+  private decided?: (db: DatabaseSync, record: ApprovalRecord) => void;
+  /** Runs inside the transaction that stores a decision and its receipt: what it throws keeps the request pending. */
+  onDecision(action: (db: DatabaseSync, record: ApprovalRecord) => void) { this.decided = action; }
   private decode(input: unknown): ApprovalRecord {
     try { return approvalRecordSchema.parse(JSON.parse(String(input))); } catch { throw new ApprovalError('APPROVAL_INTEGRITY'); }
   }
@@ -201,6 +204,7 @@ export class SqliteApprovalStore implements ApprovalStore {
         if (!receipt || !this.restart) throw new ApprovalError('APPROVAL_CONFLICT');
         this.restart(this.db, next);
       }
+      if (next.status === 'decided') this.decided?.(this.db, next);
       this.event(next); fresh = true; return { record: next, commit: 'fresh' as const };
     });
     if (fresh) this.committed?.(result.record, 'transition');
