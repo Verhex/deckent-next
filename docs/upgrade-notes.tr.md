@@ -66,11 +66,12 @@ beta.2.2 şifreli depoyu değiştirdiyse beta.2.3 onu `SECRET_STORE_TRUST_REQUIR
 
 - **İşçi ataması ve geri dönüş.** Yeni abonelik görevleri ve onay bekleyen teklifler CLI sürümünün kaynağını saklar. Eski okuyucu bekleyen teklifi `RUN_PROPOSAL_CORRUPT` hatasıyla reddedebilir. İlk yeni abonelik görevinden sonra aynı havuzdaki eski işlerde bile `RUN_STORE_CORRUPT` hatası verebilir. Bu risk hiçbir model atlanmadığında da vardır. Sürüm yüzünden atlanan adayların karşılaştırması v3 atama mührüne yazılır. Yükseltmeden önce defteri yedekleyin. Geri dönmek için hizmeti durdurup geçiş öncesi yedeği yükleyin. Sonraki kayıtlar kaybolur. Devam etmeden önce dış sistemlerdeki etkileri uzlaştırın.
 - **Defter v81 geçişi.** Servis önceki işleri dizine eklemeden önce defteri yedekler. Yedek ve dizinler için zaman ve disk alanı ayırın. İstemcileri servisle birlikte güncelleyin. Eski kartlar önceki işleri görülmüş saymaz. Eski sohbetlerle bağlantı, kayıtlı araç çağrısına bağlıdır. Eski servis, bağlantı koptuğunda turu normal bitmiş olarak kaydetmiş olabilir. Yükseltme sırasında bu kayıttan yanıtın iletilip iletilmediği anlaşılamaz. Kabul bildirimini görmediğiniz siparişi yeniden istemeden önce kontrol edin. Çağrı ve niyet kaydı yoksa siparişi yinelemeden önce hedef sistemde kontrol edin. Geri dönmek için servisi durdurup geçiş öncesi yedeği yükleyin. Yeni kayıtlar kaybolacağından önce sonraki işlerin hedef sistemdeki sonuçlarını kontrol edin.
+- **Defter v79**, gönderim kaydında işçi hata koduna izin verir. Eski sürümler bu defteri `ATTEMPT_STORE_VERSION` ile reddeder.
 - **Defter v80 geçişi.** Hizmet bağlantı kabul etmeden önce eski defterin yedeğini `VACUUM INTO` ile alır. Geçiş tek işlemde her çalışmayı bir kez doğrular, okunamayanları işaretler ve kapsama göre liste dizinini oluşturur. Yedek, işlem günlüğü ve büyüyen defter için zaman ve disk alanı ayırın. Çelişen şema geçişi durdurur. Geri dönmek için hizmeti durdurun ve geçiş öncesi yedeği yükleyin. Sonraki yazmalar kaybolur. Yeniden başlatmadan önce dış etkileri uzlaştırın.
 - **Yükseltmeden önce başlatılan servis eski model listelerini kullanmayı sürdürür.** Çakışmaları giderdikten sonra
   `deckent runtime restart` ile servisi yenileyin. Yeni işe başlamadan önce çalışan sürümü `deckent runtime describe` ile doğrulayın.
-- **Özel işçi aday listeleri beta.2.3'e yükseltirken gözden geçirilmelidir.** 5.6 modelleri ilk sıraya geçtiği ve adaylar aile adıyla
-  yazıldığı için Core listelerinin sürümü değişti: `light` 2 → 3, `standard` 3 → 4, `deep` 4 → 5. Bu listelerden birinin yerine geçen kurulum katmanınız hâlâ eski
+- **Özel işçi aday listeleri beta.2.3'e yükseltirken gözden geçirilmelidir.** 5.6 modelleri ilk sıraya geçtiği
+  için Core listelerinin sürümü değişti: `light` 2 → 3, `standard` 3 → 4, `deep` 4 → 5. Bu listelerden birinin yerine geçen kurulum katmanınız hâlâ eski
   sürümü gösterir ve siz güncelleyene kadar planlama `WORK_CLASS_OVERRIDE_DENIED` ile reddedilir. Hiçbir ayarınızın üzerine yazılmaz.
   *Yol:* `admission.registry.workClasses` ayarını `deckent config get admission.registry.workClasses` ile inceleyin. Kısıtlarınızı
   yeni Core listesiyle karşılaştırın. Ayarı yazdığınız katmanda yerine geçtiği Core sürümünü belirtip kendi listenize daha yüksek
@@ -212,11 +213,12 @@ Birleşik sürüm ve gerçek hesap yolculuğunun kabulü açıktır.
 ## beta.2.3 sonrası derlemeler
 
 - **Masaüstü protokolü v36 ve geri dönüş.** Çalışan servisten farklı bir deckent sürümündeki terminal, betik veya masaüstü penceresi en çok servisin durumunu okuyabilir ya da servisi durdurabilir; diğer istekler reddedilir ve hiçbir şey yazılmaz. Güncellemeden sonra servisi yeniden başlatın. Bu sürüm en eski beta.2.3 servisine ulaşır; daha eskisini güncellemeden önce kendi sürümüyle durdurun.
-- **İşçi aday listeleri yeniden değişir.** `light` 3 → 4, `standard` 4 → 5, `deep` 5 → 6. Kendi listelerinizi beta.2.3 için anlatıldığı gibi güncelleyin; `standard` için
+- **İşçi aday listeleri yeniden değişir.** Adaylar artık model ailesi adıyla yazılabilir; beta.2.3 bunu kabul etmez. `light` 3 → 4, `standard` 4 → 5, `deep` 5 → 6. Kendi listelerinizi beta.2.3 için anlatıldığı gibi güncelleyin; `standard` için
   `"version": 6, "override": { "previousVersion": 5 }` kullanın. Yanıtınızı bekleyen plan yeniden hazırlanmalı, başlatma sınırı yeniden çizilmelidir.
-- **beta.2.3'e dönmek, defter sürümünün düşündürdüğünden fazlasını ister.** Defter iki tarafta da 81'dir, ama beta.2.3 yeni ayarları, kuyruk kayıtlarını ve denetim olaylarını reddeder.
+- **beta.2.3'e dönmek, defter sürümünün düşündürdüğünden fazlasını ister.** Defter iki tarafta da 81'dir, ama beta.2.3 yeni ayarları, kuyruk kayıtlarını, denetim olaylarını ve teslim izni ya da iznin verilmediği notunu taşıyan işleri okuyamaz.
   Dönmeden önce bekletilen işleri bitirin ya da iptal edin, teslimleri uzlaştırın, `models.headless.autoActivateFamilyUpdates` ve `execution.adoption.workPermit` anahtarlarını
   yazıldıkları her katmandan kaldırın, sonra geçişten önce alınan yedeği ayarlarıyla birlikte geri yükleyin.
+  O yedekten sonra kaydedilen her şey kaybolur; önce sonraki bütün dış etkileri uzlaştırın.
 - **Yükseltme öncesinden kalan bekletilen işler.** Operatörün beklettiği ve işçisi bu sürüme yükseltmeden önce bitmiş bir iş, sürdürülene, iptal edilene ya da bekletme süresi dolana kadar havuzdaki yerini tutabilir. Operatörün yükseltmeden sonra beklettiği iş ise işçisinin bittiği doğrulanınca ve çözülmemiş etki kalmayınca yerini kendiliğinden bırakır.
 - **İşçinin bitiş nedeni kaydedildikten sonra geri dönmek (sürüm sınırı).** Host yerel bir işçiyi bitirdiğinde veya başarısız saydığında
   mühürlü olaylara bir `worker.end` kaydı yazar (işçi olayı sürüm 6: host'un kodu, işçiyi bir akış denetimi durdurduysa o denetimin adı, süre sınırı ve durmanın doğrulanıp doğrulanmadığı).
@@ -263,8 +265,7 @@ Birleşik sürüm ve gerçek hesap yolculuğunun kabulü açıktır.
   katmanından siler; varsayılan değeri (`"continue"`) yazmak anahtarı kaldırmaz. beta.1.2 anahtarı reddeder ve onu sağlayan
   her yapılandırma katmanından silinene kadar çalışmaz. Defter v75 ve runtime protokolü v31 olarak kalsa da bu adım gereklidir.
 - **İleride beta.2.1’den beta.2’ye dönerseniz önce beta.2.1’in tüm süreçlerini durdurun** (terminaller, MCP sunucuları ve runtime
-  servisi). Yeni biçimli kayıtlar okunur; cancel/revoke, detach ve unregister çalışır. Reddedilen değişiklikler
-  “Kurulumun konumu değiştiğinde” bölümündedir; bunlar için beta.2.1’e dönmek gerekir. beta.2.1’in ortak yedekleri beta.2’de
+  servisi). Yeni biçimli kayıtlar okunur; cancel/revoke, detach ve unregister çalışır. Yeni biçimli kayıtlarda beta.2, yalnız model kullanım iznini geri çekmeyi ve `--relocate` işlemini reddeder; bunlar için beta.2.1’e dönün. beta.2.1’in ortak yedekleri beta.2’de
   geri yüklenemez; mevcut registration v3 ise daha eski ortak yedek de reddedilir. beta.2.1’de başlayıp son adımı bekleyen
   kaldırmanın engeli korunur. Registration ile kimlik yazımı arasında çöküp beta.2’ye dönülürse kurulum beta.2.1 geri gelene
   kadar kullanılamayabilir; yarım uzlaştırılmış bağlı klasör `PROJECT_ATTACHMENT_DENIED` ile durur. İlk yayını geçerli bir ortak

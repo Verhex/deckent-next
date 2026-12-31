@@ -65,11 +65,12 @@ This longer way keeps the main keys when they are API keys. **From step 2 to ste
 
 - **Worker assignment and rollback.** New subscription tasks and pending proposals record the source of the CLI version. Older readers can reject a pending proposal with `RUN_PROPOSAL_CORRUPT`. After the first new subscription task, they can report `RUN_STORE_CORRUPT` even for older Runs in the same pool. This also applies when no model was skipped. A v3 assignment seal records version comparisons for skipped candidates. Back up the ledger before upgrading. To roll back, stop the service and restore the pre-upgrade backup. Later records will be lost. Reconcile external effects before resuming work.
 - **Ledger v81 upgrade.** The service backs up the ledger before indexing earlier work. Allow time and disk space for the backup and indexes. Upgrade clients with the service. Older cards cannot acknowledge earlier work. For older chats, identification depends on a saved work tool call. An older service could record a normal finish after a disconnect. The upgrade cannot reconstruct delivery from that record. Check any order whose confirmation you missed before requesting it again. If neither the call nor an intent was recorded, check the original order in the target system before repeating it. Stop the service and restore the pre-upgrade backup to go back. Reconcile later work at the target first because restoring loses newer records.
+- **Ledger v79** allows a worker failure code in the dispatch record. Older versions refuse this ledger with `ATTEMPT_STORE_VERSION`.
 - **Ledger v80 upgrade.** Before accepting connections the service backs up an older ledger with `VACUUM INTO`. The upgrade validates every Run once, marks unreadable rows and builds a scoped list index in one transaction. Allow time and disk space for the backup, migration journal and larger ledger. A conflicting schema stops the upgrade. To downgrade, stop the service and restore the pre-upgrade backup. Later writes are lost. Reconcile external effects before restarting.
 - **A running service keeps the previous model lists after an upgrade.** After fixing any conflicts, run `deckent runtime restart`
   and check the running build with `deckent runtime describe` before starting new work.
 - **Custom worker candidate lists need a review when upgrading to beta.2.3.** The Core lists changed version because the 5.6 models now
-  come first and candidates name families: `light` 2 → 3, `standard` 3 → 4, `deep` 4 → 5. An installation overlay that replaces one of them still names the old
+  come first: `light` 2 → 3, `standard` 3 → 4, `deep` 4 → 5. An installation overlay that replaces one of them still names the old
   version, so planning is refused with `WORK_CLASS_OVERRIDE_DENIED` until you update it. Nothing is overwritten for you. *Workaround:*
   inspect `admission.registry.workClasses` with `deckent config get admission.registry.workClasses`. Compare your restrictions with
   the new Core list. In the layer where you set it, name the Core version it replaces and give your list a higher version.
@@ -213,11 +214,12 @@ Assembled-release and real-account journey acceptance remain open.
 ## Builds after beta.2.3
 
 - **Desktop protocol v36 and rollback.** A terminal, script or Desktop window of another deckent version than the running service can at most describe or stop it; every other request is refused and nothing is written. Restart the service after an update. This version reaches a service back to beta.2.3; stop an older one with its own version before the update.
-- **Worker candidate lists change again.** `light` 3 → 4, `standard` 4 → 5, `deep` 5 → 6. Update your own lists as described for beta.2.3; for `standard` use
+- **Worker candidate lists change again.** Candidates can now name a model family, which beta.2.3 does not accept. `light` 3 → 4, `standard` 4 → 5, `deep` 5 → 6. Update your own lists as described for beta.2.3; for `standard` use
   `"version": 6, "override": { "previousVersion": 5 }`. A plan that waits for your answer must be planned again, and a start limit must be drawn again.
-- **Going back to beta.2.3 needs more than the ledger version suggests.** It is 81 on both sides, but beta.2.3 refuses newer settings, queue records and audit events.
+- **Going back to beta.2.3 needs more than the ledger version suggests.** It is 81 on both sides, but beta.2.3 cannot read newer settings, queue records, audit events, or Runs that carry a delivery permit or the note that one was left out.
   Before going back, finish or cancel held jobs, reconcile deliveries, remove `models.headless.autoActivateFamilyUpdates` and `execution.adoption.workPermit`
   from every layer that sets them, then restore the backup taken before the move together with its configuration.
+  Everything recorded after that backup is lost; reconcile all later outside effects first.
 - **Held jobs from before the upgrade.** If an operator held a job and its worker finished before the upgrade to this version, the job can keep its place in the pool until it is resumed or cancelled, or the hold expires. When an operator holds a job after the upgrade, it gives its place back on its own once its worker is confirmed finished and no effect is unresolved.
 - **Rolling back after a worker's end cause was recorded (version limit).** When the host ends or fails a native worker, its sealed events
   carry a `worker.end` record (worker event version 6: the host's code, with the name of the check when a stream check stopped the worker, the time limit and whether the stop was confirmed). Every other
@@ -264,8 +266,7 @@ Assembled-release and real-account journey acceptance remain open.
   until it is removed from every config layer that supplies it. This rollback step is needed even though the ledger remains
   v75 and the runtime protocol remains v31.
 - **If you later roll back from beta.2.1 to beta.2, stop every beta.2.1 process first** (terminals, MCP servers and the runtime
-  service). New-format records stay readable, and cancel/revoke, detach and unregister still work. The refused changes are
-  listed under “Installation moved”; they need beta.2.1 again. Shared beta.2.1 backups cannot be restored on beta.2; an older
+  service). New-format records stay readable, and cancel/revoke, detach and unregister still work. On new-format records beta.2 refuses withdrawing only a model-use permission and `--relocate`; return to beta.2.1 for them. Shared beta.2.1 backups cannot be restored on beta.2; an older
   shared backup is also refused if the current registration is v3. An uninstall begun on beta.2.1 with its last step pending
   keeps its hold. A crash between the registration and identity writes can leave the installation unusable on beta.2 until
   beta.2.1 returns; a half-reconciled attached folder refuses with `PROJECT_ATTACHMENT_DENIED`. Re-running

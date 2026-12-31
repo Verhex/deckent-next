@@ -26,7 +26,7 @@ son hâliyle okunabilir ([Türkçe](https://github.com/Verhex/deckent-next/blob/
 - **Tek bozuk iş kaydı, işçi havuzunu durdurur.** O havuzda yeni iş reddedilir ve tek kayıt onarılamaz. Bozulmadan önce alınmış
   kurtarma seti havuzu geri getirir, ama sonraki kayıtlar kaybolur.
 - **macOS: kayıtlı anahtarlar beta.2.3'ten beri okunamıyor.** Şifreli anahtar deposu orada açılmaz ve sonradan çıkış yolu yoktur.
-  Var olan Mac kurulumunuz bu depoyu kullanıyorsa her anahtarın güvenli kopyasını almadan yükseltmeyin. Yeni kurulumda anahtarları
+  Bu depoyu kullanan mevcut Mac kurulumunu yükseltmeyin. Her anahtarın güvenli kopyasını saklayın. Yeni kurulumda anahtarları
   ortam değişkeniyle verin.
 - **Bağlı projeleri olan taşınmış bir kaynakta `deckent init identity --new` çalıştırmayın.** Komut reddedilmez ve o projeler
   kaynağını yitirir. `deckent terminal attach --relocate --scope <id> --apply` kullanın. `--new` komutunu hesabınızdaki her
@@ -55,14 +55,14 @@ son hâliyle okunabilir ([Türkçe](https://github.com/Verhex/deckent-next/blob/
   işçisinde her süreç, belirteci görmeden, deneme başına en çok 1.024 istekle aboneliğinizi harcayabilir. Claude aboneliğinin
   Docker işçisi yoktur.
 - **Proje dosyalarındaki sırlar.** deckent iş başlamadan bilinen anahtar biçimlerini bulur; düz parolaları, Git geçmişindeki
-  sırları ve bağımlılık klasörlerindeki sıkıştırılmış veriyi bulmaz. Tanımlı bağımlılıklardaki bilinen sır değerleri ve reddedilen
-  anahtar dosyaları işi durdurur; diğer sır benzeri eşleşmeler yalnız incelemeniz için listelenir. Onayladığınız tanınmamış bir
-  sır model sağlayıcısına gidebilir, yeniden kullanılabilir onay sonraki işçileri de kapsar ve onu geri çekmek çalışanları
-  durdurmaz. İşçi, Git geçmişindeki yönerge dosyaları dâhil bunların hepsini okuyabilir. Sırları geçmişten çıkarın, yenileyin ve
-  sır deposu kullanın. Adı `secret` ya da `token` ile biten ayar, değeri yalnız bir ad olsa da işçiyi durdurabilir. Büyük
-  klasörlerde `execution.secretGate.timeoutMs` değerini yükseltin.
+  sırları ve bağımlılık klasörlerindeki sıkıştırılmış veriyi bulmaz. Tanımlı bağımlılıklarda bilinen sır değerleri, reddedilen
+  anahtar dosyaları ve ikili dosyalardaki kimlik bilgisi desenleri işi durdurur; oradaki diğer sır benzeri metin yalnız
+  incelemeniz için listelenir. Onayladığınız tanınmamış bir sır model sağlayıcısına gidebilir, yeniden kullanılabilir onay sonraki
+  işçileri de kapsar ve onu geri çekmek çalışanları durdurmaz. İşçi, Git geçmişindeki yönerge dosyaları dâhil bunların hepsini
+  okuyabilir. Sırları geçmişten çıkarın, yenileyin ve sır deposu kullanın. Adı `secret` ya da `token` ile biten ayar, değeri
+  yalnız bir ad olsa da işçiyi durdurabilir. Büyük klasörlerde `execution.secretGate.timeoutMs` değerini yükseltin.
 - **Tam erişim yalnız bilinen kimlik dosyası yerlerini gizler.** Özel adlı anahtarlar ve ev klasörünüzdeki alışılmadık klasörler
-  okunabilir kalır. O dosyaları başka yerde tutun.
+  okunabilir kalır. Oturum dosyasının korunması, klasöründeki diğer ayarları gizlemez. Böyle dosyaları başka yerde tutun.
 - **İşçiler ana makinenin çekirdeğini paylaşır**; Docker'da da Linux yalıtımında da çekirdek düzeyindeki kaçış durdurulmaz.
   Güvenilmeyen iş için ayrı makine kullanın. Docker işçisi yalnız model sağlayıcısına ulaşır; başka servisin soketini taşıyan
   klasörü bağlamayın.
@@ -81,9 +81,9 @@ son hâliyle okunabilir ([Türkçe](https://github.com/Verhex/deckent-next/blob/
 - **Geri alınmış denetim geçmişi fark edilmeyebilir.** Hesabınızdaki bir program eski geçmişi yerel kontrol noktasıyla birlikte
   geri koyabilir. Kontrol noktalarını `deckent audit verify --export-checkpoint` ile dışarı alın, başka cihazda saklayıp
   karşılaştırın.
-- **Paket onayının boyut sınırları vardır.** 16.384 karakteri aşan inceleme tek iş için onaylanamaz; yeniden kullanılabilir onay
-  ister, o da proje ve kurulum ayarları tek dosyadayken reddedilir. Mühürlü paketler varsayılan 2 GiB ortak depoyu paylaşır
-  (`installation.sealedPackageStoreMaxBytes`).
+- **Paket onayının boyut sınırları vardır.** 16.384 UTF-16 kod birimini aşan inceleme tek iş için onaylanamaz; yeniden
+  kullanılabilir onay ister, o da proje ve kurulum ayarları tek dosyadayken reddedilir. Mühürlü paketler varsayılan 2 GiB ortak
+  depoyu paylaşır (`installation.sealedPackageStoreMaxBytes`).
 
 ## Veri, yedek ve anahtar deposu
 
@@ -190,10 +190,11 @@ son hâliyle okunabilir ([Türkçe](https://github.com/Verhex/deckent-next/blob/
   sorularında onay sayılabilir. `.deckent-*.aside` adlı dosyalar kalabilir; gerekmeyenleri silin.
 - **İşçinin içinde.** `git restore` gibi Git dizinine yazan komutlar çalışmaz. Ortamınız yüzünden reddedilen görev yine ajanın
   karnesine yazılır.
-- **Her yama için kart açmadan teslimin üç yolu vardır.** Öneri JSON'undaki `delivery` alanı işi kuyruğa alır ve onu yalnız kişi
-  gönderebilir. Kapalı gelen `execution.adoption.workPermit`, plana verilen onayın küçük parçaları da teslim etmesini sağlar.
-  Terminale yazılan teslim emri terminal kapandıktan sonra da, süresi dolana ya da geri çekilene dek geçerli kalabilir; sistem
-  denetimi ayarlıysa kendi denetimi doğrulanmamış işi yamayı göstermeden kabul eder.
+- **Her yama için kart açmadan teslimin iki yolu vardır.** Kapalı gelen `execution.adoption.workPermit`, plana verilen onayın
+  küçük parçaları da teslim etmesini sağlar. Terminale yazılan teslim emri terminal kapandıktan sonra da, süresi dolana ya da geri
+  çekilene dek geçerli kalabilir; sistem denetimi ayarlıysa kendi denetimi doğrulanmamış işi yamayı göstermeden kabul eder. Teslim
+  başlamadan önce işi bekleterek, kenara ayırarak, kapatarak ya da reddederek emri geri çekebilirsiniz. Öneri JSON'undaki
+  `delivery` alanı kabul edilen parçaları yalnız kuyruğa alır: onu yalnız kişi gönderebilir ve her teslim yine sorar.
 - **Hassas dosya denetimi içeriğe değil ada bakar.** Kendi yerlerinizi `alwaysAskPaths` içine ekleyin. Boyut sınırları parça
   başınadır, işin toplamı için sınır yoktur; reddettiğiniz değişiklik, üstüne kurulan sonraki parçayla gelebilir. Bağımlı yamaları
   da inceleyin.

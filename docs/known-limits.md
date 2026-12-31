@@ -26,8 +26,8 @@ between versions are in the [upgrade notes](upgrade-notes.md); the longer text t
 - **One damaged Run record blocks its worker pool.** New work there is refused and a single record cannot be repaired. A recovery
   set made before the damage brings the pool back, but later records are lost.
 - **macOS: saved keys cannot be read since beta.2.3.** The encrypted key store does not open there and there is no way out
-  afterwards. If an existing Mac installation uses that store, do not upgrade it before you have a safe copy of every key. In a
-  new installation supply keys through environment variables.
+  afterwards. Do not upgrade an existing Mac installation that uses that store. Keep a safe copy of every key. In a new
+  installation supply keys through environment variables.
 - **Do not run `deckent init identity --new` in a moved source with attached projects.** It is not refused, and those projects
   lose their source. Use `deckent terminal attach --relocate --scope <id> --apply`. Any program under your account can run
   `--new`.
@@ -55,14 +55,14 @@ between versions are in the [upgrade notes](upgrade-notes.md); the longer text t
   Codex Docker worker any process can spend your subscription, up to 1,024 requests per attempt, without seeing the token. Claude
   subscriptions have no Docker worker.
 - **Secrets in project files.** Before work starts deckent finds recognizable key formats, but not plain passwords, secrets in Git
-  history, or data compressed inside dependency folders; known secret values and refused key files in declared dependencies stop
-  the work, but other secret-like matches there are only listed for you to review. An unrecognized secret you approve can be sent
-  to the model provider, and a reusable approval covers later workers too; withdrawing it does not stop running ones. A worker may
-  read all of these, including instruction files kept in Git history. Remove secrets from history, rotate them and use a secret
-  store. A config key ending in `secret` or `token` can block a worker even when its value is only a name. On large trees raise
-  `execution.secretGate.timeoutMs`.
-- **Full access hides only known credential locations.** Custom-named keys and unusual folders in your home stay readable. Keep
-  those files elsewhere.
+  history, or data compressed inside dependency folders; in declared dependencies, known secret values, refused key files and
+  credential patterns inside binary files stop the work; other secret-like text there is only listed for you to review. An
+  unrecognized secret you approve can be sent to the model provider, and a reusable approval covers later workers too; withdrawing
+  it does not stop running ones. A worker may read all of these, including instruction files kept in Git history. Remove secrets
+  from history, rotate them and use a secret store. A config key ending in `secret` or `token` can block a worker even when its
+  value is only a name. On large trees raise `execution.secretGate.timeoutMs`.
+- **Full access hides only known credential locations.** Custom-named keys and unusual folders in your home stay readable.
+  Protecting a sign-in file does not hide the other settings in its folder. Keep such files elsewhere.
 - **Workers share the host kernel**, in Docker or in the Linux sandbox; a kernel escape is not contained. Use a separate machine
   for untrusted work. Docker workers reach only their model provider, so do not bind folders that hold another service's socket.
 - **External MCP clients share your AI's permissions**, including model calls within your budget; denying them also stops the
@@ -79,9 +79,9 @@ between versions are in the [upgrade notes](upgrade-notes.md); the longer text t
   folders while deckent works. The shell guard also refuses text such as `$DECKENT_HOME/x` inside single quotes.
 - **A rolled-back audit history can go unnoticed.** A program under your account could restore an older history together with its
   local checkpoint. Export checkpoints with `deckent audit verify --export-checkpoint`, keep them on another device and compare.
-- **Package approval has size limits.** A review over 16,384 characters cannot be approved for a single Run; it needs the reusable
-  approval, which is refused while project and installation settings share one file. Sealed packages share a 2 GiB store by
-  default (`installation.sealedPackageStoreMaxBytes`).
+- **Package approval has size limits.** A review over 16,384 UTF-16 code units cannot be approved for a single Run; it needs the
+  reusable approval, which is refused while project and installation settings share one file. Sealed packages share a 2 GiB store
+  by default (`installation.sealedPackageStoreMaxBytes`).
 
 ## Data, backup and key store
 
@@ -187,10 +187,11 @@ between versions are in the [upgrade notes](upgrade-notes.md); the longer text t
   `.deckent-*.aside` can remain; delete those you do not need.
 - **Inside a worker.** Git commands that write the index, such as `git restore`, fail. A task rejected because of your environment
   still counts against the agent's statistics.
-- **Three ways to deliver without a card for each patch.** A `delivery` field in proposal JSON queues a Run and only a person can
-  send it. `execution.adoption.workPermit` (off by default) lets the yes on a plan also deliver its small parts. A delivery order
-  typed in the terminal can last after the terminal closes, until it expires or is withdrawn, and with a configured system check
-  it accepts work whose own check was unconfirmed without showing the patch.
+- **Two ways to deliver without a card for each patch.** `execution.adoption.workPermit` (off by default) lets the yes on a plan
+  also deliver its small parts. A delivery order typed in the terminal can last after the terminal closes, until it expires or is
+  withdrawn, and with a configured system check it accepts work whose own check was unconfirmed without showing the patch. Before
+  a delivery starts you can withdraw it by holding, setting aside, closing or refusing the job. A `delivery` field in proposal
+  JSON only queues the accepted parts: only a person can send it and each delivery still asks.
 - **The sensitive-file check reads names, not content.** Add your own places to `alwaysAskPaths`. Size limits apply to each part,
   there is no total for the job, and a change you refused can arrive with a later part built on it; review dependent patches too.
 - **A delivery conflict can run a second worker.** After `/deliver`, a suitable task is tried once more by default and uses extra
