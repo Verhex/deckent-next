@@ -26,7 +26,7 @@ it.each([false, true])('keeps durable unknown across late terminal and projectio
     descriptor: { schemaVersion: 1, operation: { id: 'fixture-operation', version: 1 }, targetKind: 'fixture-record', effectClass: 'write',
       approval: 'policy', precondition: 'record-version', compensation: null, inputMaxBytes: 1000 },
     actor: { id: 'actor', issuer: 'test', subject: 'actor' }, idempotencyKeyHash: 'a'.repeat(64), inputDigest: 'b'.repeat(64), producer: { kind: 'principal' } });
-  const unknownEffect = markEffectUnknown(effect); await store.saveEffect(effect, unknownEffect);
+  const unknownEffect = markEffectUnknown(effect, 1); await store.saveEffect(effect, unknownEffect);
   const current = (await store.load('s', 'attempt'))!;
   const unknown = applyAttemptObservation(current, { protocolVersion: 1, identity, sequence: (current.lastObservation?.sequence ?? 0) + 1,
     eventId: 'worker-lost', result: { kind: 'unknown', reasonCode: 'WORKER_LOST' } }, current.revision);

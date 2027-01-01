@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { UninstallRecovery, FileEffectStore, withExclusiveFileLock, LocalOsSessionAuthority, openLocalIntegrityAuthority, openSqliteApprovalStore, openSqliteAuditStore,
   localPrincipalPeer, attestLocalInteractiveTerminal, type LedgerLock } from '#adapters/index.js';
 import { verifiedPrincipal, ApprovalApplication, AuditApplication, EffectApplication, OperationApprovalBroker, OperationPolicyAuthorization, uninstallOperationDescriptors,
-  UninstallError, resolveAuditedApprovalAssurance, approvedUninstallEffects, authorizeUninstall, type UninstallAdmission, type UninstallPlan } from '#engine/index.js';
+  UninstallError, uninstallItemState, resolveAuditedApprovalAssurance, approvedUninstallEffects, authorizeUninstall, type UninstallAdmission, type UninstallPlan } from '#engine/index.js';
 import { PRINCIPAL_EFFECT_PRODUCER, type VerifiedPrincipal } from '#domain/index.js';
 import { assertGlobalConfigEnvironment, ErrorRegistry, prepareProductCompanionPath, inspectProductFile, SystemTrustedClock, resolveGlobalConfigReadPath, type ConfigLoadOptions, type ResolvedConfig } from '#platform/index.js';
 import { loadComposedConfig } from '#composition/core/root/index.js';
@@ -87,7 +87,7 @@ export async function withUninstallAdmission<T>(config: ResolvedConfig, plan: Un
       });
     } catch (error) {
       const items = []; // One store transaction at a time: its custody lock is exclusive even within this process.
-      for (const item of plan.items) items.push({ resourceId: item.resourceId, state: (await store.loadEffect(scopeId, commandKey(plan, item.resourceId)))?.state ?? null });
+      for (const item of plan.items) items.push({ resourceId: item.resourceId, state: uninstallItemState((await store.loadEffect(scopeId, commandKey(plan, item.resourceId)))?.state) });
       if (items.every(item => item.state === null || item.state === 'refused')) await recovery.finish({ schemaVersion: 2, planDigest: plan.planDigest,
         status: 'cancelled', items, recoveryLocation, backup: plan.backup, packageRemoval: plan.packageRemoval, uncertain: plan.work.uncertain });
       throw error;

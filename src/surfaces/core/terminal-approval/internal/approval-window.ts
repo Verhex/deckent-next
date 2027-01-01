@@ -1,6 +1,6 @@
 import { approvalTemplateLine, projectApprovalDecisionText, type ApprovalDecisionLine, type ApprovalDecisionProjection } from '#surfaces/core/approval-presentation/index.js';
 import { LOCALES, t, shortId, type KnownSecretSnapshot } from '#platform/index.js';
-import { AGENT_TOOL_RESULT_RULE, AGENT_TOOL_UNDO, type AgentShellPosture, type AgentToolCardCall, type AgentToolUndo, type ApprovalPreviewCutFacts } from '#domain/index.js';
+import { AGENT_TOOL_UNDO, type AgentShellPosture, type AgentToolCardCall, type AgentToolUndo, type ApprovalPreviewCutFacts } from '#domain/index.js';
 import { agentToolUndo } from '#engine/index.js';
 import type { StandingScope } from '#surfaces/core/terminal-kit/index.js';
 import { fillTemplate, span, sliceSpans, plainText, shortenHomePath, type Span, type SpanRole } from '#surfaces/core/terminal-render/index.js';
@@ -42,6 +42,8 @@ export interface ApprovalWindowLabels {
     network: Readonly<Record<AgentShellPosture['network'], string>> }>;
   /** `{clock}` m:ss left. */
   readonly time: string; readonly expired: string;
+  /** A card about a finished call's result: `title`/`what` take `{tool}`, `time` takes `{clock}`; `elsewhere`: a list row holds no text to show; `unavailable`: why no yes is offered. */
+  readonly result: Readonly<Record<'title' | 'what' | 'undo' | 'scope' | 'preview' | 'elsewhere' | 'unavailable' | 'time' | 'expired', string>>;
   /** An `/approvals` row whose request time is not known. */
   readonly ageUnknown: string;
   /** `{shown}`, `{total}`, `{bytes}`, `{totalBytes}`. */
@@ -80,6 +82,8 @@ type ApprovalWindowInput = Readonly<{
   config?: Readonly<{ action: 'set' | 'unset'; layer: 'project' | 'global'; keyPath: string; ruleId: string }> | undefined;
   /** v32: the policy rule that asked (producer data); named under "why asked" before any tool-rule wording. */
   rule?: string | undefined;
+  /** The call already ran: the card speaks of showing its result, and names no risk, tool rule or undo of a call to come. */
+  purpose?: 'show-result' | undefined;
 }>;
 
 /** A server follows the registry rule: 1–32 lower-case chars, starts with a letter, single inner hyphens. Accept both the literal name
@@ -108,6 +112,9 @@ export function approvalToolParts(name: string | undefined): Readonly<{ tool: st
   const mcp = name ? MCP_NAME.exec(name) : null;
   return { tool: mcp ? mcp[2]! : name ?? '', server: mcp ? mcp[1]!.replace(/_/gu, '-') : '' };
 }
+
+/** The tool's human name as plain text. */
+export const approvalToolName = (name: string | undefined, labels: ApprovalWindowLabels) => fillTemplate(labels.tool[approvalToolKind(name)], approvalToolParts(name));
 
 /** `m:ss` (or `h:mm:ss`) left; never negative. Digits only, so no catalog text is needed. */
 export function countdownClock(ms: number): string {
@@ -195,19 +202,20 @@ export function approvalWindowTitle(input: ApprovalWindowInput, labels: Approval
   if (!call) return approvalTemplateLine(labels.titleUnknown, {});
   const kind = approvalToolKind(call.tool), parts = approvalToolParts(call.tool), p = (text: string) => projectApprovalDecisionText(text, known);
   const tool = approvalTemplateLine(labels.tool[kind], { tool: p(parts.tool), server: p(parts.server) });
-  return approvalTemplateLine(labels.title, { tool: { spans: tool.spans, hiddenCount: tool.fields.reduce((sum, field) => sum + field.hiddenCount, 0),
+  return approvalTemplateLine(input.purpose ? labels.result.title : labels.title, { tool: { spans: tool.spans, hiddenCount: tool.fields.reduce((sum, field) => sum + field.hiddenCount, 0),
     patternMatches: tool.fields.flatMap(field => field.patternMatches) } });
 }
 
 /** The labelled rows of the approval window at `now`: what the decision rests on first (what, where, risk, undo, the change itself), then the rest. */
 export function approvalWindowLines(input: ApprovalWindowInput, labels: ApprovalWindowLabels, now: number, known?: KnownSecretSnapshot): readonly ApprovalDecisionLine[] {
-  const p = (text: string) => projectApprovalDecisionText(text, known), f = labels.field, call = approvalCallOf(input);
+  const p = (text: string) => projectApprovalDecisionText(text, known, !input.plan && !input.packagePreview), f = labels.field, call = approvalCallOf(input);
   const kind = approvalToolKind(call?.tool), parts = approvalToolParts(call?.tool);
   // Astra 2431 (L1 D4 for good): every field below is the producer's data; the preview text is never parsed, only shown — whole.
   const card = input.call ?? null, cut = input.previewCut ?? null, preview = input.preview ?? '';
   const target = call?.target ?? null;
   const changes = card?.kind === 'edit' ? approvalTemplateLine(labels.what.changes, { added: card.added, removed: card.removed }).spans : [];
-  const what = approvalTemplateLine(labels.what[kind], { path: p(card?.kind === 'edit' ? card.path : target ?? ''), host: p(card?.kind === 'fetch' ? card.host : target ?? ''),
+  const ran = input.purpose ? labels.result : null;
+  const what = ran ? approvalTemplateLine(ran.what, { tool: p(approvalToolName(call?.tool, labels)) }) : approvalTemplateLine(labels.what[kind], { path: p(card?.kind === 'edit' ? card.path : target ?? ''), host: p(card?.kind === 'fetch' ? card.host : target ?? ''),
     tool: p(card?.kind === 'mcp' ? card.tool : parts.tool), server: p(card?.kind === 'mcp' ? card.server : parts.server), changes: { spans: changes, hiddenCount: 0, patternMatches: [] } });
   const rows: (ApprovalDecisionLine & { countdownUntil?: number })[] = [];
   // A task or operation (or a producer this window does not know) keeps its own whole summary as the sentence, character for character.
@@ -220,7 +228,7 @@ export function approvalWindowLines(input: ApprovalWindowInput, labels: Approval
   const value = card?.kind === 'shell' ? { label: f.command, text: card.command } : card?.kind === 'edit' ? { label: f.file, text: card.path }
     : card?.kind === 'fetch' ? { label: f.address, text: card.url } : !card && target && kind !== 'mcp'
       ? { label: kind === 'shell' ? f.command : kind === 'fetch' ? f.address : kind === 'edit' || kind === 'write' ? f.file : f.target, text: target } : null;
-  const fallback = !card && call !== null && kind !== 'other';
+  const fallback = !ran && !card && call !== null && kind !== 'other' && input.preview !== '';
   const valueRows = value ? projectedRows(p(value.text)) : [];
   valueRows.slice(0, VALUE_FIELD_ROWS).forEach((row, index) => rows.push({ ...row, label: [span(index === 0 ? value!.label : '', { bold: true })] }));
   if (valueRows.length > VALUE_FIELD_ROWS) rows.push({ ...lineOf([span(fillTemplate(labels.valueMore, { count: valueRows.length - VALUE_FIELD_ROWS }), { role: 'warning' })]), label: [span('')] });
@@ -235,24 +243,25 @@ export function approvalWindowLines(input: ApprovalWindowInput, labels: Approval
   const cell = input.risk ?? null, setting = input.config && labels.config ? { facts: input.config, words: labels.config } : null;
   // R9e: a Run's card with no call, cell or setting (a plan's Run-create card) has no tool rule, risk or undo to name; its summary says what it
   // starts. An in-turn card (runId '-', e.g. an MCP trust card) always says when the tool declared nothing.
-  const named = call || cell || setting || (input.runId === '-' && !input.plan);
+  const named = !ran && (call || cell || setting || (input.runId === '-' && !input.plan));
   // B2: a `>` redirect is "destructive" because it can replace a file, not because it deletes one; the words say what it can do.
   const risk = card?.kind === 'shell' && card.reason === 'shell.destructive.output-truncation' && labels.risk['shell-output-truncation'] ? labels.risk['shell-output-truncation'] : riskText(cell, labels);
   if (named) rows.push(lineOf([span(risk, { role: cell === 'shell-destructive' || cell === 'edit-authority' || cell === 'mcp-floor' ? 'warning' : 'muted' })], [], f.risk));
   // A config write keeps the previous value (the approval record's before copy; the write backs the layer up first): it can be put back.
   // A plan reviewed with its whole input (R9e) is no tool that failed to declare its undo.
   if (named && !(input.packagePreview && !call) || input.undo) rows.push(lineOf([span(setting ? setting.words.undo : undoText(input.undo, call ? kind : null, cell, labels))], [], f.undo));
+  if (ran) rows.push(lineOf([span(ran.undo, { role: 'warning' })], [], f.undo), ...(preview ? [] : [lineOf([span(ran.elsewhere)], [], ran.preview)]));
   const change: ApprovalDecisionLine[] = [];
   // A long command is never cut: its whole text, character for character, under its own heading (the preview text itself may be cut).
   if (valueRows.length > VALUE_FIELD_ROWS) change.push(lineOf([span(fillTemplate(labels.fullCommand, { count: valueRows.length }), { bold: true })]), ...valueRows);
   // The producer's preview, whole: no line is taken for metadata and dropped (in doubt, show). A diff keeps its +/- colour roles.
   if (preview || cut || input.packagePreview) {
-    change.push(lineOf([span(f.preview, { bold: true })]));
+    change.push(lineOf([span(ran?.preview ?? f.preview, { bold: true })]));
     if (cut) change.push(lineOf([span(fillTemplate(labels.previewCut, { shown: cut.shown, total: cut.total, bytes: cut.bytes, totalBytes: cut.totalBytes }), { role: 'warning' })]));
     if (preview) {
       // A chat proposal can carry a combined plan and package review as one preview.
-      const shown = projectedRows(p(preview)).map(row => ({ ...row, exact: !call && input.runId === '-' && !input.plan }));
-      change.push(...(kind === 'edit' || kind === 'write' ? diffRows(shown) : shown));
+      const quiet = ran || kind === 'edit' || kind === 'write', shown = projectedRows(quiet ? projectApprovalDecisionText(preview, known) : p(preview)).map(row => ({ ...row, exact: !!ran || !call && input.runId === '-' && !input.plan }));
+      change.push(...(!ran && (kind === 'edit' || kind === 'write') ? diffRows(shown) : shown));
     }
     if (input.packagePreview) change.push(...projectedRows(input.packagePreview));
   }
@@ -269,15 +278,15 @@ export function approvalWindowLines(input: ApprovalWindowInput, labels: Approval
     const why = approvalTemplateLine(setting.words.why, { rule: p(setting.facts.ruleId) });
     rows.push(lineOf(why.spans, why.fields, f.why));
   } else {
-    rows.push(lineOf(approvalTemplateLine(labels.scope, { project: p(input.project ?? '') }).spans, [], f.scope));
+    rows.push(lineOf(approvalTemplateLine(ran?.scope ?? labels.scope, { project: p(input.project ?? '') }).spans, [], f.scope));
     // BeUser D-10: a catalog operation (no tool call, an effect-class risk) asks because of its catalog entry or the policy, not a tool rule.
     // The producer's deciding rule (a proposal's decision record) is named as it is; otherwise the tool rule in words, or "not named".
-    const rule = input.rule ? (input.rule === AGENT_TOOL_RESULT_RULE && labels.rule[input.rule]) || p(input.rule) : (!call && cell && labels.risk[`effect-${cell.split(' · ')[0]}`] !== undefined && labels.rule['effect-operation']) || (cell && labels.rule[cell]) || labels.rule['unknown']!,
+    const rule = input.rule ? p(input.rule) : (!call && cell && labels.risk[`effect-${cell.split(' · ')[0]}`] !== undefined && labels.rule['effect-operation']) || (cell && labels.rule[cell]) || labels.rule['unknown']!,
       mode = (input.mode && labels.mode[input.mode]) || labels.mode['unknown']!;
-    if (call || cell) { const why = approvalTemplateLine(labels.why, { rule, mode }); rows.push(lineOf(why.spans, why.fields, f.why)); }
+    if (!ran && (call || cell)) { const why = approvalTemplateLine(labels.why, { rule, mode }); rows.push(lineOf(why.spans, why.fields, f.why)); }
   }
   const left = input.expiresAt - now;
-  rows.push({ countdownUntil: input.expiresAt, ...lineOf([span(left > 0 ? fillTemplate(labels.time, { clock: countdownClock(left) }) : labels.expired, { role: left > 0 ? 'accent' : 'error' })], [], f.time) });
+  rows.push({ countdownUntil: input.expiresAt, ...lineOf([span(left > 0 ? fillTemplate((ran ?? labels).time, { clock: countdownClock(left) }) : (ran ?? labels).expired, { role: left > 0 ? 'accent' : 'error' })], [], f.time) });
   if (input.assuranceLine) rows.push(input.assuranceLine);
   if (input.standing?.scopes.includes('session')) rows.push({ ...approvalTemplateLine(labels.sessionCovers, { pattern: p(input.standing.pattern) }), exact: true });
   if (input.standing?.scopes.includes('always')) rows.push({ ...approvalTemplateLine(labels.alwaysCovers, { pattern: p(input.standing.pattern) }), exact: true });

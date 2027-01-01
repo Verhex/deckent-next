@@ -166,7 +166,7 @@ describe.skipIf(process.platform === 'win32')('Brain through the public SDK and 
   it('explicit registry standing admission creates one Run and replays it, with the same general graph and evidence criteria', async () => {
     const f = await fixture({ standing: true }), first = await planRun(f.project, command, f.options);
     expect(first.proposal.status).toBe('accepted'); expect(first.run?.runId).toBe(brainRunId(command));
-    expect(first.runtimeTotalSpendEnforced).toBe(false); expect(await planRun(f.project, command, f.options)).toEqual(first);
+    expect(first.runtimeTotalSpendEnforced).toBe(true); expect(await planRun(f.project, command, f.options)).toEqual(first);
     expect(f.posts).toBe(1); expect(counts(f.path)).toEqual({ runs: 1, proposals: 1 });
   });
   it('matches the recorded request summary across command ids without treating similar plans as duplicates', async () => {
@@ -235,7 +235,7 @@ describe.skipIf(process.platform === 'win32')('Brain through the public SDK and 
   });
   it('configured budget without a ledger account supports local free planning and metered/unknown worker admission', async () => {
     const f = await fixture({ noCharge: true, standing: true }), first = await planRun(f.project, command, f.options);
-    expect(first).toMatchObject({ budgetSemantics: 'admission-check-only', proposal: { status: 'accepted', binding: { admission: { budget: { source: 'configured' } } } } });
+    expect(first).toMatchObject({ budgetSemantics: 'run-ceiling', proposal: { status: 'accepted', binding: { admission: { budget: { source: 'configured' } } } } });
     expect(first.run).not.toBeNull(); expect(f.posts).toBe(1); expect(counts(f.path)).toEqual({ runs: 1, proposals: 1 });
     expect((await inspectConfiguredProviderSpendAccount(f.project, { schemaVersion: 1, scopeId: 's', current: true }, f.options)).checkpoint).toBeNull();
   });

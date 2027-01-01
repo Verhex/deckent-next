@@ -7,6 +7,7 @@ import { SqliteDeliveryJournal } from './delivery.js';
 import { SqliteTargetQueue } from '#adapters/core/target-queue-store/index.js';
 import { SqliteAdoptionJournal } from './adoption.js';
 import { SqliteEffectJournal } from '#adapters/core/sqlite-effect-store/index.js';
+import { SqliteAuditStore } from '#adapters/core/audit-store/index.js';
 import { SqliteWorkerEventLogs } from './worker-events.js';
 import { type IntegrationIntent, type IntegrationDeliveryCommand, type IntegrationDeliveryIntent, type IntegrationQuery, type IntegrationAdoptionIntent, type AdoptionClaimObservation, type ProgressionQuery, type RunStore, type RunCancellation, type ExecutionPool, type RunCreate, type RunReservation, type RunProjection, type ServiceShutdownStore, type TaskEvaluationCommit, type TaskEvaluationStore, type PoolHoldStore, type PoolCapacityStore, type CancellationDeliveryClaim, type CancellationDeliveryOutcome, type CancellationDeliveryStore, type DispatchClaim, type DispatchAdmission, type SupervisorProfileValidator, type LaunchRequest, type DispatchTerminal, type DispatchStore, type RunBoundDispatchStore, type DispatchInventoryQuery, type DispatchInventoryStore, AttemptStoreError, dispatchRecordSchema, DispatchError, attemptDispatchWriteToken, readSealedWorkerEvents, type AttemptCommit, type AttemptReceipt, type AttemptStore } from '#engine/index.js';
 import { SqliteIntegrationJournal, readIntegration } from './integration.js';
@@ -189,6 +190,9 @@ export class SqliteAttemptStore implements AttemptStore, DispatchStore, RunBound
   async loadEffectCompensation(scopeId: string, commandId: string) { return new SqliteEffectJournal(this.db).loadEffectCompensation(scopeId, commandId); }
   async claimEffect(intent: import('#domain/index.js').EffectIntent) { return new SqliteEffectJournal(this.db).claimEffect(intent); }
   async saveEffect(previous: import('#domain/index.js').EffectRecord, next: import('#domain/index.js').EffectRecord) { return new SqliteEffectJournal(this.db).saveEffect(previous, next); }
+  /** A person's close of an unknown effect: the declared record and its audit record are stored together or not at all. */
+  async closeDeclared(previous: import('#domain/index.js').EffectRecord, next: import('#domain/index.js').EffectRecord, audit: (store: import('#engine/index.js').AuditStore) => void) {
+    return new SqliteEffectJournal(this.db).saveEffect(previous, next, () => audit(new SqliteAuditStore(this.db))); }
   close(): void { this.db.close(); }
   async load(scopeId: string, attemptId: string) {
     let row;

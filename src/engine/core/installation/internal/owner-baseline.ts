@@ -1,7 +1,7 @@
 import { sha256 as digestOf } from '#platform/index.js';
 import { chainAuthorityRevision, governedPolicyDigest } from '#engine/core/policy/index.js';
 import { asPolicy, FIRST_RUN_POLICY_TEMPLATE_ID, FIRST_RUN_POLICY_TEMPLATE_VERSION,  identitySchema, immutableJsonObjectSchema,
-  mcpCapabilityIdChunks, getDecisionSteps, personOnlyBaselineCells, OWNER_BASELINE_DEFAULT_FAMILIES, OWNER_BASELINE_FAMILIES, authorityDocuments, planOwnerBaseline, type McpCapabilityGroup, type OperationDescriptor, type AuditEvent, type OwnerBaselineState, type OwnerBaselineCell, type PolicyGrant } from '#domain/index.js';
+  mcpCapabilityIdChunks, getDecisionSteps, personOnlyBaselineCells, policyResources, OWNER_BASELINE_DEFAULT_FAMILIES, OWNER_BASELINE_FAMILIES, authorityDocuments, planOwnerBaseline, type McpCapabilityGroup, type OperationDescriptor, type AuditEvent, type OwnerBaselineState, type OwnerBaselineCell, type PolicyGrant } from '#domain/index.js';
 import { installerAuthorityChangeEvent } from './authority-audit.js';
 import type { PolicyTemplateDocumentWriter } from './policy-template.js';
 
@@ -88,6 +88,7 @@ export function ownerBaselineCells(groups: readonly McpCapabilityGroup[], descri
   }
   for (const step of getDecisionSteps().filter(step => ['run-decision', 'task-decision'].includes(step.kind)))
     cells.push({ family: 'decision-steps', kind: step.kind, actions: [step.action], ids: 'all', scope: 'selected' });
+  for (const ids of mcpCapabilityIdChunks(operations)) cells.push({ family: 'operation-declare', kind: policyResources.operation.kind, actions: ['declare'], ids, scope: 'selected' });
   return [...cells, ...personOnlyBaselineCells()];
 }
 

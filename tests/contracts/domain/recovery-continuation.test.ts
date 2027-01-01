@@ -86,6 +86,9 @@ it('N24: a legacy intent (no producer) still open in the Run\'s scope joins the 
   const f = await releasedLostTask(roots, stores, policy);
   expect(assessRecoveryEffectGate(f.identity, [record('legacy', 'claimed')], policy)).toMatchObject({ result: 'open', intents: [{ commandId: 'legacy', state: 'claimed', producer: 'legacy' }] });
   expect(assessRecoveryEffectGate(f.identity, [record('legacy-done', 'settled')], policy)).toMatchObject({ result: 'clear', intents: [] });
+  // A person's statement about an older record frees its target; it never says that a repeat is safe.
+  const declared = { ...record('legacy-declared', 'unknown'), state: 'declared', declaration: { schemaVersion: 1, outcome: 'not-applied', reason: 'read in the ERP', artifact: { reference: 'screen.png', digest: 'd'.repeat(64) }, principal: { id: 'p', issuer: 'host', subject: '1000' }, approvalId: 'card', declaredAt: 9 } };
+  expect(assessRecoveryEffectGate(f.identity, [declared], policy)).toMatchObject({ result: 'open', intents: [{ commandId: 'legacy-declared', state: 'declared', producer: 'legacy' }] });
   expect(code(() => assessRecoveryEffectGate(f.identity, [record('foreign', 'claimed', { scopeId: 'other' })], policy))).toBe('RECOVERY_INVALID');
 });
 

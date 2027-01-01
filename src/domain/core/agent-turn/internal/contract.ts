@@ -9,8 +9,9 @@ import { agentShellPostureSchema, agentToolCardCallSchema, agentToolUndoSchema, 
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). v30 steer line id: identifier-shaped and short (a UUID fits), so every accepted id fits the turn's bounded result whole (Astra 2882). */
 export const chatTurnSteerIdSchema = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
 
-/** The `rule` of an approval card that asks to show an executed call's result (its hidden characters): the call itself already ran. */
-export const AGENT_TOOL_RESULT_RULE = 'model-ingress-result';
+/** What an asked answer allows. `show-result`: the call already ran; an allow gives the model exactly `text` and never runs, repeats or undoes the call. */
+export type AgentToolApprovalPurpose = { readonly kind: 'execute' }
+  | { readonly kind: 'show-result'; readonly text: string; readonly resultDigest: string; readonly shownDigest: string; readonly displayRule: 1 };
 
 export const AGENT_CONTEXT_HEADERS = Object.freeze({
   render: '[Deckent context render v', summary: '[Deckent context summary:', excerpt: '[Deckent context excerpt:',
@@ -75,7 +76,9 @@ export type AgentTurnEvent =
     /** v21 (Astra 2431): the card's fields as data (whole command, target and counts, URL, MCP tool) and the preview cut's facts. */
     readonly call?: AgentToolCardCall; readonly previewCut?: ApprovalPreviewCutFacts;
     /** v32: the policy rule that asked for this approval, when the producer holds it as data (a proposal's decision record, a setting's rule). */
-    readonly rule?: string }
+    readonly rule?: string;
+    /** v37: the call already ran; this card asks only whether the model may see its result, and `preview` is the text it would see. */
+    readonly purpose?: 'show-result' }
   | { readonly kind: 'approval.settled'; readonly callId: string; readonly approvalId: string; readonly outcome: AgentToolApprovalSettlement }
   /** Streamed output of a running call (T-L4 shell): presentation; the call's result stays the only history. */
   | { readonly kind: 'tool.output'; readonly callId: string; readonly stream: 'stdout' | 'stderr'; readonly text: string }
@@ -121,7 +124,7 @@ export const agentTurnStreamEventSchema = z.discriminatedUnion('kind', [
     get standing() { return z.strictObject({ scopes: z.tuple([z.literal('session')]).readonly(), pattern: persistedString(z.string().min(1).max(2048)) }).optional(); },
     get risk() { return z.string().regex(/^[a-z][a-z0-9-]{1,63}$/).nullable().optional(); }, get requiredAssurance() { return z.string().regex(/^[a-z][a-z0-9-]{1,63}$/).optional(); },
     get undo() { return agentToolUndoSchema.optional(); }, get posture() { return agentShellPostureSchema.optional(); }, get call() { return agentToolCardCallSchema.optional(); },
-    get previewCut() { return approvalPreviewCutSchema.optional(); }, get rule() { return identitySchema.optional(); } }),
+    get previewCut() { return approvalPreviewCutSchema.optional(); }, get rule() { return identitySchema.optional(); }, get purpose() { return z.literal('show-result').optional(); } }),
   z.strictObject({ get kind() { return z.literal('approval.settled'); }, get callId() { return persistedString(z.string().min(1).max(256)); }, get approvalId() { return persistedString(z.string().min(1).max(256)); },
     get outcome() { return z.enum(['allow', 'deny', 'expired', 'cancelled', 'unsettled']); } }),
   z.strictObject({ get kind() { return z.literal('tool.output'); }, get callId() { return persistedString(z.string().min(1).max(256)); }, get stream() { return z.enum(['stdout', 'stderr']); }, get text() { return persistedString(z.string().min(1)); } }),

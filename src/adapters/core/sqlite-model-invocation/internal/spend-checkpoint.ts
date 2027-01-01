@@ -1,6 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type { ModelInvocationReceipt } from '#domain/index.js';
-import { createProviderSpendCheckpoint, parseProviderSpendCheckpoint, verifyInvocationSpendReservation,
+import { parseProviderSpendReservation, createProviderSpendCheckpoint, parseProviderSpendCheckpoint, verifyInvocationSpendReservation,
   providerSpendReservationDigest, providerSpendEvidenceDigest, parseProviderSpendManagementReceipt, type ProviderSpendManagementReceipt, ProviderSpendError, type ProviderSpendAccount, type ProviderSpendCheckpoint } from '#engine/index.js';
 
 /** Fixed number of indexed row operations. History verification belongs to the separate read-only reader. */
@@ -45,6 +45,15 @@ export function writeSpendCheckpoint(db: DatabaseSync, previous: ProviderSpendCh
     if (result.changes !== 1) throw new ProviderSpendError('PROVIDER_SPEND_CONFLICT');
   } else db.prepare('INSERT INTO provider_spend_accounts(scope_id,record,revision,reservation_count,digest) VALUES(?,?,?,?,?)')
     .run(scopeId, record, next.revision, next.reservationCount, next.digest);
+}
+/** Every reservation of one job, through the ledger 82 index (the expression must stay the index's own). Nothing else keeps the job's total. */
+export function readRunReservations(db: DatabaseSync, scopeId: string, runId: string) {
+  return db.prepare(`SELECT record,digest FROM model_invocation_spend_reservations
+    WHERE scope_id=? AND (CASE WHEN json_valid(record) THEN json_extract(record,'$.descriptor.source.runId') END)=? ORDER BY invocation_id`).all(scopeId, runId).map(row => {
+    const reservation = parseProviderSpendReservation(JSON.parse(String(row['record'])));
+    if (row['digest'] !== providerSpendReservationDigest(reservation) || reservation.descriptor.scopeId !== scopeId) throw new ProviderSpendError('PROVIDER_SPEND_INVALID');
+    return reservation;
+  });
 }
 export { providerSpendOutcomeDigest as spendOutcomeDigest } from '#engine/index.js';
 export function decodeSpendReservation(row: { record?: unknown; digest?: unknown }, receipt: ModelInvocationReceipt, checkpoint: ProviderSpendCheckpoint, db?: DatabaseSync) {

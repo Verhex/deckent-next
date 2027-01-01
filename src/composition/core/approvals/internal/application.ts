@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { sha256, ErrorRegistry, SystemTrustedClock, type ConfigLoadOptions, type IntegrityAuthority } from '#platform/index.js';
-import { verifyApproval, verifiedPrincipal, ApprovalApplication, AuditApplication, authorizeApproval, approvalCommandSchema, approvalQuerySchema, approvalListSchema, approvalRenewalSchema, RuntimeServiceProtocolError,
+import { verifyApproval, verifiedPrincipal, ApprovalApplication, AuditApplication, AuthorityDecisionRecords, declarationDecisionRecord, authorizeApproval, approvalCommandSchema, approvalQuerySchema, approvalListSchema, approvalRenewalSchema, RuntimeServiceProtocolError,
   resolveAuditedApprovalAssurance, assertApprovalAssuranceSelection, registerApprovalChannel, registeredApprovalChannels, parseApprovalAnswer, SessionApprovalAnswers, type RunSessionPin, type ApprovalSubjectKind, type TurnDecisionCapabilities,
   EffectApplication, OperationApprovalBroker, OperationPolicyAuthorization, assertApprovalLocation, locatedPolicySource, type EffectTarget, type ApprovalStore, type PolicySource } from '#engine/index.js';
-import { attestLocalInteractiveTerminal, openReadOnlyApprovalStore, openSqliteApprovalStore, openSqliteAuditStore, openLocalIntegrityAuthority, readOperationsConfig, resolveOperationCatalog, LocalOsSessionAuthority, createLocalPeerSession, type LocalPeerIdentity } from '#adapters/index.js';
+import { attestLocalInteractiveTerminal, openReadOnlyApprovalStore, openSqliteApprovalStore, openSqliteAuditStore, SqliteAuditStore, openLocalIntegrityAuthority, readOperationsConfig, resolveOperationCatalog, LocalOsSessionAuthority, createLocalPeerSession, type LocalPeerIdentity } from '#adapters/index.js';
 import { PRINCIPAL_EFFECT_PRODUCER, type AuditEvent, type EffectCommand, type OperationDescriptor } from '#domain/index.js';
 import { contextPolicySource, withLayoutPolicyWriteLock } from '#composition/core/policy/index.js';
 import { openConfiguredLedger, loadConfiguredScopeAuthority, loadConfiguredScopeContext, loadConfiguredPeerScopeContext, personWitness } from '#composition/core/scoped-request/index.js';
@@ -19,6 +19,7 @@ export async function configuredApproval(projectRoot: string, action: 'list' | '
     const access = action === 'list' || action === 'inspect' ? 'read' : 'write', clock = new SystemTrustedClock(), id = 'approvalId' in parsed ? parsed.approvalId : parsed.scopeId, verb = action === 'list' ? 'inspect' : action, entry = 'standing' in parsed && parsed.standing === 'session' ? answers?.enter({ scopeId: parsed.scopeId, approvalId: id }) : undefined;
     let audit: Awaited<ReturnType<typeof openSqliteAuditStore>> | undefined, failed = false;
     // One application per context (its sessions open before its key and ledger). A writer's (decide, renew) refusals run first on R, with no repair, publication, pin, scope record, journal-mode change, key creation or row write (decide: a read-only ledger, the producer selection only); V, the full context, then runs the action's own checks in their order (decide: the producer inventory audit and factories before any engine step) and must resolve to R's location before its approval store opens writable; every engine policy read re-reads its context in full on that location (a shared answer's: read access). A shared "this session" answer observes its card and any claim on it before all of these reads, only as a hint: `answer` runs its checks after V and the live card map decides.
+    let decidedUnder: Parameters<typeof declarationDecisionRecord>[1] | undefined;
     const build = async ({ config, document, principal }: Pick<Awaited<ReturnType<typeof loadConfiguredScopeAuthority>>, 'config' | 'document' | 'principal'>) => {
       const sessions = peer ? await createLocalPeerSession(peer, principal.scopeIds, config.approvals.sessionTtlMs, clock) : await LocalOsSessionAuthority.create(principal.scopeIds, config.approvals.sessionTtlMs, clock);
       if (action === 'decide' && ApprovalApplication.requiresInteractiveTerminal(principal)) sessions.requireInteractiveTerminal();
@@ -28,7 +29,7 @@ export async function configuredApproval(projectRoot: string, action: 'list' | '
         const restriction = action !== 'decide' ? undefined : { catalog: resolveOperationCatalog(readOperationsConfig(config as unknown as Record<string, unknown>)), refused: audited };
         const producers = action !== 'decide' ? [] : !audit ? (assertApprovalAssuranceSelection(config.approvals.assuranceProducers), []) : resolveAuditedApprovalAssurance(config.approvals.assuranceProducers, decisions, { scopeId: parsed.scopeId, principal, policyRevision: document.revision, atMs: clock.sample().wallMs }, audited);
         return { check, app: new ApprovalApplication(store, verifiedPrincipal(principal), sessions, policy, integrity, clock,
-          'local-sdk', config.approvals.pageSize, record => check('standing' in parsed ? { record, standing: { scope: 'session', status: 'unconfirmed', reason: 'result-unavailable' } } : record), restriction, { producers, channels: registeredApprovalChannels(), peerPid: peer?.pid ?? null, interactive: () => personWitness(projectRoot, options, peer).attest(), repairFreePolicy }) }; }; // A marked decider is not human-tty
+          'local-sdk', config.approvals.pageSize, (record, checked) => { decidedUnder = checked; check('standing' in parsed ? { record, standing: { scope: 'session', status: 'unconfirmed', reason: 'result-unavailable' } } : record); }, restriction, { producers, channels: registeredApprovalChannels(), peerPid: peer?.pid ?? null, interactive: () => personWitness(projectRoot, options, peer).attest(), repairFreePolicy }) }; }; // A marked decider is not human-tty
     };
     const load = (reach: typeof access = access) => peer ? loadConfiguredPeerScopeContext(projectRoot, parsed.scopeId, options, peer, reach) : loadConfiguredScopeContext(projectRoot, parsed.scopeId, options, reach), authority = access === 'write' ? await loadConfiguredScopeAuthority(projectRoot, parsed.scopeId, options, peer) : undefined;
     const terminal = async (actor: Parameters<typeof ApprovalApplication.requiresInteractiveTerminal>[0]) => { if (action === 'decide' && ApprovalApplication.requiresInteractiveTerminal(actor) && !await attestLocalInteractiveTerminal(peer?.pid, peer?.uid)) throw ErrorRegistry.createError('APPROVAL_INTERACTIVE_REQUIRED'); }; if (authority) await terminal(authority.principal);
@@ -46,6 +47,8 @@ export async function configuredApproval(projectRoot: string, action: 'list' | '
     try {
       if (action === 'decide' && 'approvalId' in parsed && journal.store.load(parsed.scopeId, parsed.approvalId)?.request.schemaVersion === 4)
         runs = await openConfiguredLedger(context, { migration: 'forbid' });
+      // A person's answer to a declaration card has its own audit record, stored with the answer or not at all, under the policy its last check read.
+      journal.store.onDecision((db, record) => { const step = declarationDecisionRecord(record, decidedUnder ?? context.document, principal); if (step) new AuthorityDecisionRecords(new AuditApplication(new SqliteAuditStore(db), integrity)).record(step, record.decision!.decidedAt); });
       let restartPolicy = context.document;
       journal.store.onWorkerRestart((db, record) => {
         const request = record.request;

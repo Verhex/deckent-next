@@ -1,4 +1,4 @@
-import { asPolicy, approvalDecisionClass, standingDecision, approvalDecisionAssurance, requiresPersonProposalDecision, requiresPersonPackageConsent, requiresPersonRunInputDecision, approvalSubject, mcpPrincipalRef, isWorkloadPrincipalRef, samePrincipalRef, approvalRecordSchema, ApprovalError, encodeCommandProjection, type ApprovalRecord, type ApprovalRequest,
+import { asPolicy, approvalDecisionClass, standingDecision, approvalDecisionAssurance, requiresPersonProposalDecision, requiresPersonPurposeDecision, requiresPersonPackageConsent, requiresPersonRunInputDecision, approvalSubject, mcpPrincipalRef, isWorkloadPrincipalRef, samePrincipalRef, approvalRecordSchema, ApprovalError, encodeCommandProjection, type ApprovalRecord, type ApprovalRequest,
   type RunSnapshot, type ApprovalActor } from '#domain/index.js';
 import { MAX_WALL_SKEW_MS, sha256, type ClockSample, type IntegrityAuthority } from '#platform/index.js';
 import type { ApprovalStore } from './store.js';
@@ -50,7 +50,7 @@ export function decidedRefusal(record: ApprovalRecord, at: { readonly now: numbe
   const standing = standingDecision(decision) !== null;
   if (standing !== (accepted === 'standing-permit') || standing && approvalSubject(record.request).kind !== 'run-create') return 'APPROVAL_DENIED' as const;
   if (requiresPersonProposalDecision(record.request) && !standing && !witnessedPersonDecision(record)) return 'APPROVAL_DENIED' as const;
-  if ((requiresPersonRunInputDecision(record.request) || requiresPersonPackageConsent(record.request)) && !witnessedPersonDecision(record, false)) return 'APPROVAL_DENIED' as const;
+  if ((requiresPersonRunInputDecision(record.request) || requiresPersonPackageConsent(record.request) || requiresPersonPurposeDecision(record.request)) && !witnessedPersonDecision(record, false)) return 'APPROVAL_DENIED' as const;
   if (!accepted) return 'APPROVAL_DENIED' as const;
   if (at && decision.decidedAt > at.now + MAX_WALL_SKEW_MS) return 'APPROVAL_CONFLICT' as const;
   return at && at.now > decision.decidedAt + at.window ? 'APPROVAL_EXPIRED' as const : null;

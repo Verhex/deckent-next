@@ -1,5 +1,6 @@
-import { approvalWindowLines, approvalWindowTitle, diffRows as splitDiffRows } from '#surfaces/core/terminal-approval/index.js';
+import { approvalCardPresentation, approvalDecisionCardLines, approvalWindowLines, approvalWindowTitle, diffRows as splitDiffRows } from '#surfaces/core/terminal-approval/index.js';
 import { appendFileSync } from 'node:fs';
+import { snapshotKnownSecrets } from '#platform/index.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { WorklineApproval, TurnDelta } from '#surfaces/core/terminal/index.js';
 import { approvalCardLines, diffRows } from '#surfaces/core/terminal-work/index.js';
@@ -79,6 +80,71 @@ describe('approval window fields per tool kind (catalog EN and TR)', () => {
       });
     }
   }
+
+  it('a result card says that the tool already ran, what the model would see and what a no does; the list and an expired card say the same (EN and TR)', async () => {
+    const { approvalRowPresentation } = await import('#surfaces/core/terminal-approval/index.js');
+    const { approvalRecordSchema } = await import('#domain/index.js');
+    const digest = 'a'.repeat(64), record = approvalRecordSchema.parse({ revision: 0, status: 'pending', decision: null, keyId: digest, mac: digest, request: { schemaVersion: 5, approvalId: 'result-card', scopeId: 's',
+      requester: { id: 'p', issuer: 'os', subject: '1' }, actionDigest: digest, policyRevision: 'r', summary: 'write_file · a.ts · 0123456789ab', createdAt: NOW, expiresAt: NOW + 60_000,
+      facts: { risk: null, reversibility: null, onExpiry: 'result-not-shown', requiredAssurance: 'turn-bound' },
+      subject: { kind: 'agent-tool-call', purpose: 'show-result', turnId: 't', round: 1, index: 0, tool: 'write_file', toolVersion: 1, resource: 'a.ts', argsDigest: digest, resultDigest: digest, shownDigest: digest, displayRule: 1 } } });
+    const ledger = createWorklineLedgerPorts({ root: '/', scopeId: 's', options: {}, inspectWorkers: (async () => ({})) as never, inspectRun: (async () => ({ run: null })) as never, listApprovals: async () => [record], decideApproval: async () => record })!;
+    const listed = (await ledger.listApprovalPage!(null)).items[0]!;
+    expect(listed).toMatchObject({ purpose: 'show-result', tool: 'write_file', target: 'a.ts' });
+    for (const [locale, ran, refusal, waits, over] of [
+      ['en', 'Already run: file write.', 'A no only keeps the result from the model. What the tool already did is not undone.', '1:00 left — if nobody decides, the model does not see the result', 'the model did not see the result'],
+      ['tr', 'Zaten çalıştı: dosya yazma.', 'Ret yalnız sonucu modelden saklar. Aracın yaptığı iş geri alınmaz.', '1:00 içinde karar verilmezse model sonucu görmez', 'model sonucu görmedi']] as const) {
+      const work = workSurfaceLabels(locale), w = work.approvalWindow, shown = '- old [hidden-unicode: 3 cp, 7-13 U+E0070..U+E006E, 0123456789ab]';
+      const card = approvalCardLines({ ...listed, requester: '-' }, work, shown, null, { project: '/home/u/acme', mode: 'standart' }, NOW), text = card.join('\n');
+      for (const part of [ran, refusal, waits, w.result.preview, shown, w.result.scope]) expect(text).toContain(part);
+      // Nothing about a call to come: no risk, no tool rule, no "nothing runs", no missing-fields note and no elsewhere line beside the text itself.
+      for (const part of [w.field.risk, w.field.why, w.time.replace('{clock}', '1:00'), w.noStructured, w.result.elsewhere, w.undo.unverified]) expect(text).not.toContain(part);
+      const late = approvalCardLines(listed, work, shown, null, {}, NOW + 60_000).join('\n'); expect(late).toContain(over); expect(late).not.toContain(w.expired);
+      expect(plainText(approvalWindowTitle({ ...listed, preview: shown }, w).spans)).toBe(w.result.title.replace('{tool}', w.tool.write));
+      const stored = approvalCardLines(listed, work, undefined, null, {}, NOW).join('\n'); expect(stored).toContain(w.result.elsewhere); expect(stored).toContain(ran);
+      expect(approvalRowPresentation(listed, 1, NOW, work).what).toContain(ran); expect(approvalCardPresentation(listed).purpose).toBe('show-result');
+    }
+  });
+
+  it('a result card offers a yes only when the person can reach every character the model would get', () => {
+    const digest = 'a'.repeat(64), cut = (kept: string | null) => ({ shown: 1, total: 900, bytes: 20, totalBytes: 90_000, digest, kept });
+    for (const locale of ['en', 'tr'] as const) {
+      const work = workSurfaceLabels(locale), item = base({ tool: 'read_file', target: 'a.txt', purpose: 'show-result', requiredAssurance: 'turn-bound', decisionCapability: 'k' });
+      const offered = (preview: string | undefined, previewCut?: ReturnType<typeof cut>) => approvalDecisionCardLines(approvalCardPresentation({ ...item, ...(previewCut ? { previewCut } : {}) }), work, preview, null, undefined, {}, NOW).unavailable;
+      expect(offered('plain <U+001B>]0;all shown<U+0007>')).toBeUndefined(); expect(offered('start', cut('/data/x.txt'))).toBeUndefined();
+      // A sequence the terminal text drops, a shortened text kept nowhere, and a stored card without its text.
+      for (const [preview, facts] of [['a\u001b]0;run rm -rf\u0007b', undefined], ['a\u0008b', undefined], ['start', cut(null)], [undefined, undefined]] as const)
+        expect(offered(preview, facts), String(preview)).toMatch(locale === 'en' ? /whole text .* cannot be shown here/u : /metnin tamamı burada gösterilemiyor/u);
+    }
+  });
+
+  it('the card of a call to come writes out its hidden characters, keeps the yes and the change colours', () => {
+    const work = workSurfaceLabels('en'), hidden = 'a\u001b[8mb', seen = 'a<U+001B>[8mb';
+    const card = (patch: Partial<WorklineApproval>, preview: string) => approvalDecisionCardLines(approvalCardPresentation(base(patch)), work, preview, null, undefined, {}, NOW);
+    const write = card({ tool: 'write_file', target: `${hidden}.txt` }, `--- a\r\n+++ b\r\n-old\r\n+${hidden}\r\n`), text = write.lines.map(line => line.spans.map(part => part.text).join(''));
+    expect(write.unavailable).toBeUndefined(); expect(text).toContain(`+${seen}`); expect(text.join('\n')).toContain(`${seen}.txt`); expect(text.join('\n')).not.toContain('\u001b'); expect(text.join('\n')).not.toContain('U+000D');
+    expect(write.lines.find(line => line.spans.map(part => part.text).join('') === `+${seen}`)!.spans.every(part => part.role === 'diffAdded')).toBe(true);
+    const shell = card({ tool: 'run_shell', target: hidden, call: { kind: 'shell', command: hidden } as never }, `$ ${hidden}`);
+    expect(shell.unavailable).toBeUndefined(); expect(JSON.stringify(shell.lines)).toContain(seen);
+  });
+
+  it('a command card marks the CR of a CRLF in every field, from a live event and from a stored card', () => {
+    const work = workSurfaceLabels('en'), command = 'echo one \\\r\ntouch second.txt', seen = 'echo one \\<U+000D>';
+    for (const patch of [{ call: { kind: 'shell', command } as never }, {}]) {
+      const lines = approvalDecisionCardLines(approvalCardPresentation(base({ tool: 'run_shell', target: command, ...patch })), work, `$ ${command}`, null, undefined, {}, NOW).lines.map(line => line.spans.map(part => part.text).join(''));
+      expect(lines).toContain(seen); expect(lines).toContain(`$ ${seen}`);
+    }
+  });
+
+  it('a call that no text can show safely gets a card without a yes, with the reason and no part of the call (EN and TR)', () => {
+    const known = snapshotKnownSecrets([{ name: 'JOINED', value: 'abcdef' }]), command = "echo 'abc\u001b]'; touch second; echo '\u0007def'";
+    for (const [locale, reason] of [['en', /Not everything this call would run can be shown/u], ['tr', /çalıştıracağı her şey güvenle gösterilemiyor/u]] as const) for (const [preview, call] of [['', undefined], [`$ ${command}`, { kind: 'shell', command }]] as const) {
+      const card = approvalDecisionCardLines(approvalCardPresentation(base({ tool: 'run_shell', target: command, summary: `run_shell · ${preview ? command : '—'} · 0123456789ab`, ...(call ? { call: call as never } : {}) })), workSurfaceLabels(locale), preview, null, known, {}, NOW);
+      expect(card.unavailable).toMatch(reason); expect(JSON.stringify(card.lines)).not.toMatch(/'abc|touch|second|def'/u);
+      const plan = approvalDecisionCardLines(approvalCardPresentation(base({ plan: true, summary: 'plan' })), workSurfaceLabels(locale), `1. ${command}`, null, known, {}, NOW);
+      expect(plan.unavailable).toMatch(reason); expect(JSON.stringify(plan.lines)).not.toMatch(/'abc|touch|second|def'/u);
+    }
+  });
 
   // L1 MCP-CORE item 6 (Astra 2435 P2): a hyphenated server's wire name (`docs-search` → `mcp__docs_search__…`) is an MCP tool, titled with its
   // real server name; the separator is the first `__` after the server, so a tool name with `_` stays whole.

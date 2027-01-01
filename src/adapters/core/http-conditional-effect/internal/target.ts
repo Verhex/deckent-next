@@ -86,6 +86,7 @@ export class HttpConditionalEffectTarget implements EffectTarget {
     if (response.status >= 400 && response.status < 500 && response.status !== 408 && response.status !== 429) throw new EffectTargetError('EFFECT_TARGET_REJECTED');
     throw new EffectTargetError('EFFECT_TARGET_UNKNOWN');
   }
+  get answersLookup() { return this.options.idempotencyLookup; }
   async lookup(_target: EffectTargetRef, idempotencyKey: string) {
     if (!this.options.idempotencyLookup) return null;
     const response = await this.send('GET', this.url(`idempotency/${encodeURIComponent(idempotencyKey)}`), {});

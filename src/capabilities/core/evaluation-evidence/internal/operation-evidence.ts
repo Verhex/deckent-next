@@ -24,7 +24,7 @@ export interface OperationEvidenceReader {
   loadEffectCompensation?(scopeId: string, commandId: string): Promise<unknown>;
 }
 const operation = z.object({ id: identitySchema, version: counterSchema.positive() });
-const projectionSchema = z.object({ sequence: counterSchema.positive(), state: z.enum(['settled', 'claimed', 'unknown', 'refused']),
+const projectionSchema = z.object({ sequence: counterSchema.positive(), state: z.enum(['settled', 'claimed', 'unknown', 'refused', 'declared']),
   intent: z.object({ command: z.object({ scopeId: identitySchema, commandId: identitySchema, operation,
     target: z.object({ kind: identitySchema, id: persistedString(z.string().min(1).max(512)) }), compensates: identitySchema.optional() }),
     descriptor: z.object({ compensation: operation.nullable() }), inputDigest: z.string().regex(/^[a-f0-9]{64}$/),

@@ -6,24 +6,31 @@
     "src/domain/core/agent-tool/internal/ai-proposals.ts": "e6b2556f2dc3c486e20e21d1e72f03f0f71e4ddff4d848f119fb09b80b5f9827",
     "src/domain/core/agent-tool/internal/contract.ts": "db8926a0ed593318c401c79645cc54374b3d23e3f3ad1953db9e0d32d7b27616",
     "src/domain/core/agent-tool/internal/text.ts": "9ee5a731b6745d74c261e71c0f805494ca206474a632513f237e792e308192d2",
-    "src/domain/core/agent-turn/index.ts": "e5430b4cfcdaac8a16c6089794f4c5c5b0618816bda9eca82f95260048c9f900",
+    "src/domain/core/agent-turn/index.ts": "4880dc5fe806c81aa256e5cb5a8a790540248dbca3e654ccccf5680f64faabc6",
     "src/domain/core/agent-turn/internal/card-facts.ts": "e6be8440881672abcd9feade18bc73aec0bbd56d371c493945bcacff471f1979",
     "src/domain/core/agent-turn/internal/continuation.ts": "29d689f7e5f0f1ad5eb4baa2d15ea69c06030e0dd359f1de8d011c197d859c35",
-    "src/domain/core/agent-turn/internal/contract.ts": "90888efc75d16f593a86d4dff445faa13c82a3d50a0d3e4f3056a32b0f788c6e",
+    "src/domain/core/agent-turn/internal/contract.ts": "834698f2e03a8fa8b98683bd875ec2be6f31fa9db92ae493175ece7d271a757b",
     "src/domain/core/agent-turn/internal/file-token.ts": "44fb747cda5851edbdbe07b1efce8ab0514beb460b0870d3280fdab8d5c61e85",
     "src/domain/core/agent-turn/internal/scratch.ts": "309f7e4222cedc665efdb97ae21f7dac32e26db9627635268fb231b725e33d04",
     "src/domain/core/agent-turn/internal/session-note.ts": "948f2acb4fadacb8ae3de808533c0b06730d44f806c6966117e014bdc434743e",
     "src/domain/core/agent-turn/internal/work.ts": "79027da158d752b17919621d790fe9b998d07bf8ca11e8cbab297ead00b212b9",
     "src/domain/core/agent-turn/internal/workspace-files.ts": "246d8587821d717da9ecd3db34845c252bfceae0e44acb1beeaee0bce9c22c21",
-    "src/domain/core/approval/index.ts": "48ea80cf02584e6e12eb3503e7159ebfe7a132439a64796eb405f72e3b38fb0d",
-    "src/domain/core/approval/internal/ai-cells.ts": "c3c1313d7057df5e8a9c117b341fef943f7436eba7e9392d2c69d361e407116d",
-    "src/domain/core/approval/internal/contract.ts": "44226ee6849f0772cb26e71c83fb324a8ea2582f584ad512324a3e484b586b01",
+    "src/domain/core/approval/index.ts": "761d20b1fe4fd69539ee2126de106e5c15e8717a5638a53e2deb2ac4e2d75e2b",
+    "src/domain/core/approval/internal/ai-cells.ts": "e6b4431a7477c3c8edc302ad1c5ce231e53fc63ac84d66efe05b7fb17504ade2",
+    "src/domain/core/approval/internal/contract.ts": "be7a2a76e53a9dee05e6b28d01c415ed107e59415a428c48ba8e15e6b76dcddb",
     "src/domain/core/attempt/index.ts": "e7509f0f5ec80bd888a53397079d9c94456bad60a94f51301e7a53574d94be58",
     "src/domain/core/attempt/internal/contract.ts": "4440844eed85f07f163074c58e3c87df464d877d7958642267dbe04ac97cb04d",
     "src/domain/core/attempt/internal/dispatch-loss.ts": "d5bf342eba664f6d2055abaf0c1756366c13d5fc32410f84afacfb233b0ab51f",
     "src/domain/core/attempt/internal/isolation.ts": "7e55bc6c8f2fe8cb86ae4ab1fa8782ad262064ffb84b43aeb0d7cefb4121cdd0",
     "src/domain/core/attempt/internal/reduce.ts": "c658466002047df6178eabff46ae069c9dbee9d075a4fa95181ba191a754d98c",
     "src/domain/core/attempt/internal/resource-receipt.ts": "e103a5caff80265ba98b24a126be8433f41eda2aa1f6b71c752b6e0561d2da00",
+    "src/domain/core/command/index.ts": "1ee12b4bcdd312092a081d6eb8ae046015f059a287c3a064e5cc75c7b70d6e77",
+    "src/domain/core/command/internal/command.ts": "47b52e03bd5cdcb4b9a5c41c2a81f7cb6b397a9fb16559613b38b43ae2ae87f6",
+    "src/domain/core/effect/index.ts": "a5efbe41830f90765dbed9ca71029857cb9ed1eca40df039653a09b653f050b8",
+    "src/domain/core/effect/internal/candidate.ts": "8a46a2d1fca3598cdc3ee16cf6d7cf34e16a8dd4e43d841dbf58dfc5a349d3f7",
+    "src/domain/core/effect/internal/contract.ts": "d8831db364e7b99439939d97f61978b64cc2bf81f4d53407432b17c69122c73e",
+    "src/domain/core/effect/internal/operation-input.ts": "a70ab4e9d030af5576ea27c068213cbf594736f3cbef5c296304cc7ca5447504",
+    "src/domain/core/effect/internal/queue.ts": "20a39c2693d5de48c38d3bc282a7236aad7af65d36f4cbe2f82f6b71cc1bf859",
     "src/domain/core/model-activation/index.ts": "5fc222f01d12f2f6b687a8a21c9138d85ecac49ae65b58f87050ea3bc4ba65c7",
     "src/domain/core/model-activation/internal/catalog.ts": "1a0843d848f19a65eaa12664a3fa128be0f94952558580971ea127716e73e1c1",
     "src/domain/core/model-activation/internal/connect.ts": "94c838e7372ebc7bedd96676c0fbe01504895810d996f21a9f2c330204a2dbe2",
@@ -41,25 +48,25 @@
     "src/domain/core/model-invocation/internal/plan-usage.ts": "c378dd7ca5231a8d874f8aa7a5a06ac5a0d7e172b67dc86ff8e4810c65ba5d3b",
     "src/domain/core/model-invocation/internal/response-evidence.ts": "29119cf5487a24b78bbec35915149903cfa3c25f8242db9c00ab563ccd048045",
     "src/domain/core/policy/index.ts": "09328229dac6bb40e9f31fbbfadc60530c5bc860050ff106458b55a5827dd76e",
-    "src/domain/core/policy/internal/administer.ts": "8534ea483fbb5d5af44f4d715715f0c8e9f4e2ded520a738c7ab32f730c50628",
+    "src/domain/core/policy/internal/administer.ts": "40b820d2836b90b545eeea36d497f1e12e5c64186adb9d6e233f0ef081f35e15",
     "src/domain/core/policy/internal/administration.ts": "1614326b89d61c3a380563923731058e1441f5087335bfa07dbb47017e452ce9",
-    "src/domain/core/policy/internal/ai-floor.ts": "e4aea893198a54b02316ab4686196f1a0959d811816913ca79f1d60d0f0f4655",
+    "src/domain/core/policy/internal/ai-floor.ts": "4c1b43d250c8b145ec15e7d613f812c36498ca0c9d5f6cc1687fcac1f76b19e1",
     "src/domain/core/policy/internal/decision-step.ts": "14cb20fd04e31b6f36df54e00c9194ddcb8c5ec05bee44053d36137c650f3b42",
     "src/domain/core/policy/internal/delegations.ts": "6546b036e43863772a916e0e84fc81cdaebc0d07f23ca88739a14d865a146cb0",
     "src/domain/core/policy/internal/describe.ts": "c6fb212d61de373779c913db8a64fe768809916526a4a6d8d96126cd1932f568",
-    "src/domain/core/policy/internal/evaluate.ts": "da0fd5a456979a8b21c34bd301d7bcf0c51a0502a9048ee9b986f5cd72094995",
+    "src/domain/core/policy/internal/evaluate.ts": "183c7859dcbb2b543f04dfc44b6ec0981b2f64075df9eff60396fe83194d172b",
     "src/domain/core/policy/internal/inspection.ts": "4e8c79a2df063009d786be242126a8a9c8dbcbc61182925999e1d5b4c0f50236",
     "src/domain/core/policy/internal/mcp-capabilities.ts": "786b00828728799abfa6543043ab9dcdded8866f5c1b17a097a9ee63d5b3b20c",
     "src/domain/core/policy/internal/mcp-grant.ts": "a05b34671f9dd88b6c0b6ebbb9d7b05d81b9fc0a6c49675ff25946fdc29f6d23",
     "src/domain/core/policy/internal/mode.ts": "c3e88a117c928df28ba8305b7f766f59c91f158cd01d2e051ad491967048d9dc",
-    "src/domain/core/policy/internal/owner-baseline.ts": "201714958e1ea63db9dad9e57a12b09c2cb9941591413cf514ced3655b7bbc75",
+    "src/domain/core/policy/internal/owner-baseline.ts": "075b68912b956afbeeb34aee194aeb3d56275e79f1909f786df0b87e35c2437f",
     "src/domain/core/policy/internal/people.ts": "f83fd64af0eda7701190c581c2934be7645e6367a4b9b181135d116275ffe158",
     "src/domain/core/policy/internal/permission-mode-grant.ts": "f1d1d090fdebcd82c58a3d08c75f93d81f18375a08b796e6b9987b5f4bb28ae8",
     "src/domain/core/policy/internal/rebind.ts": "200cef0ce5f081959963c04fc04fc09aebb3dadf8e14308908ac2cc72335020c",
     "src/domain/core/policy/internal/schema.ts": "edf1941e432c10511a35376976bf0f0cbbc281bfe4f63270ee3177a881a04afc",
     "src/domain/core/policy/internal/scope.ts": "83aae1c222a28bcc1897fa9791fb2bf161f07ad9155c4b26155a70829287ef26",
     "src/domain/core/policy/internal/standing.ts": "ed351fe03eec554d61a2ff881d2735218da8b74a70d608eecf92b6c8beb767ea",
-    "src/domain/core/policy/internal/vocabulary.ts": "4dbcf2558286742b7d6131ecb9faba1285fbe2bb67ffd529afe86ef5e48945c5",
+    "src/domain/core/policy/internal/vocabulary.ts": "5fc4cf7a15b5cdf09146c21af83c056236476aac54d32284fea4d145fd90eb25",
     "src/domain/core/primitives/index.ts": "8dd70481251d40f37e6c1b6830949716971022ce359aad55450f4bf2380cc1b7",
     "src/domain/core/primitives/internal/coded-error.ts": "5a28f30f2ca3f0675eaf1dc1f33bcb8835c544124b5e3db1fa69078169fb1ce4",
     "src/domain/core/primitives/internal/command-id.ts": "bbc5912a26d45bd9fcd6d8fc6638686d0f5c8662a6063169b59ac6434f64e5f2",
@@ -92,10 +99,10 @@
     "src/domain/core/worker-event/internal/report.ts": "b615bc0e7760b0f46dffff34f3d671c230c99ea84af4854bcd20744e6ed1bcc1"
   },
   "summary": {
-    "routes": 399,
-    "floorRoutes": 295,
+    "routes": 401,
+    "floorRoutes": 297,
     "contexts": 6,
-    "policyChecks": 2394,
+    "policyChecks": 2406,
     "stepChecks": 48,
     "violations": 0
   },
@@ -36499,6 +36506,114 @@
     {
       "kind": "operation",
       "id": "fixture-target",
+      "action": "declare",
+      "floor": true,
+      "family": "effect-declaration",
+      "context": "ai-no-cell",
+      "expected": {
+        "decision": "deny",
+        "reason": "AI_NON_DELEGABLE"
+      },
+      "actual": {
+        "decision": "deny",
+        "reason": "AI_NON_DELEGABLE"
+      },
+      "verdict": "uyumlu",
+      "reason": "AI_NON_DELEGABLE"
+    },
+    {
+      "kind": "operation",
+      "id": "fixture-target",
+      "action": "declare",
+      "floor": true,
+      "family": "effect-declaration",
+      "context": "ai-granting-cell",
+      "expected": {
+        "decision": "deny",
+        "reason": "AI_NON_DELEGABLE"
+      },
+      "actual": {
+        "decision": "deny",
+        "reason": "AI_NON_DELEGABLE"
+      },
+      "verdict": "uyumlu",
+      "reason": "AI_NON_DELEGABLE"
+    },
+    {
+      "kind": "operation",
+      "id": "fixture-target",
+      "action": "declare",
+      "floor": true,
+      "family": "effect-declaration",
+      "context": "human-tty-policy",
+      "expected": {
+        "decision": "allow",
+        "reason": "GRANTED"
+      },
+      "actual": {
+        "decision": "allow",
+        "reason": "GRANTED"
+      },
+      "verdict": "uyumlu",
+      "reason": "GRANTED"
+    },
+    {
+      "kind": "operation",
+      "id": "fixture-target",
+      "action": "declare",
+      "floor": true,
+      "family": "effect-declaration",
+      "context": "legacy-mcp-os-user-granted",
+      "expected": {
+        "decision": "deny",
+        "reason": "AI_NON_DELEGABLE"
+      },
+      "actual": {
+        "decision": "deny",
+        "reason": "AI_NON_DELEGABLE"
+      },
+      "verdict": "uyumlu",
+      "reason": "AI_NON_DELEGABLE"
+    },
+    {
+      "kind": "operation",
+      "id": "fixture-target",
+      "action": "declare",
+      "floor": true,
+      "family": "effect-declaration",
+      "context": "workload-granted",
+      "expected": {
+        "decision": "deny",
+        "reason": "AI_NON_DELEGABLE"
+      },
+      "actual": {
+        "decision": "deny",
+        "reason": "AI_NON_DELEGABLE"
+      },
+      "verdict": "uyumlu",
+      "reason": "AI_NON_DELEGABLE"
+    },
+    {
+      "kind": "operation",
+      "id": "fixture-target",
+      "action": "declare",
+      "floor": true,
+      "family": "effect-declaration",
+      "context": "token-granted",
+      "expected": {
+        "decision": "deny",
+        "reason": "AI_NON_DELEGABLE"
+      },
+      "actual": {
+        "decision": "deny",
+        "reason": "AI_NON_DELEGABLE"
+      },
+      "verdict": "uyumlu",
+      "reason": "AI_NON_DELEGABLE"
+    },
+    {
+      "kind": "operation",
+      "id": "fixture-target",
       "action": "execute",
       "floor": false,
       "family": "vocabulary",
@@ -36808,6 +36923,114 @@
       "action": "compensate",
       "floor": true,
       "family": "administration",
+      "context": "token-granted",
+      "expected": {
+        "decision": "deny",
+        "reason": "AI_NON_DELEGABLE"
+      },
+      "actual": {
+        "decision": "deny",
+        "reason": "AI_NON_DELEGABLE"
+      },
+      "verdict": "uyumlu",
+      "reason": "AI_NON_DELEGABLE"
+    },
+    {
+      "kind": "operation",
+      "id": "policy.administer",
+      "action": "declare",
+      "floor": true,
+      "family": "effect-declaration",
+      "context": "ai-no-cell",
+      "expected": {
+        "decision": "deny",
+        "reason": "AI_NON_DELEGABLE"
+      },
+      "actual": {
+        "decision": "deny",
+        "reason": "AI_NON_DELEGABLE"
+      },
+      "verdict": "uyumlu",
+      "reason": "AI_NON_DELEGABLE"
+    },
+    {
+      "kind": "operation",
+      "id": "policy.administer",
+      "action": "declare",
+      "floor": true,
+      "family": "effect-declaration",
+      "context": "ai-granting-cell",
+      "expected": {
+        "decision": "deny",
+        "reason": "AI_NON_DELEGABLE"
+      },
+      "actual": {
+        "decision": "deny",
+        "reason": "AI_NON_DELEGABLE"
+      },
+      "verdict": "uyumlu",
+      "reason": "AI_NON_DELEGABLE"
+    },
+    {
+      "kind": "operation",
+      "id": "policy.administer",
+      "action": "declare",
+      "floor": true,
+      "family": "effect-declaration",
+      "context": "human-tty-policy",
+      "expected": {
+        "decision": "allow",
+        "reason": "GRANTED"
+      },
+      "actual": {
+        "decision": "allow",
+        "reason": "GRANTED"
+      },
+      "verdict": "uyumlu",
+      "reason": "GRANTED"
+    },
+    {
+      "kind": "operation",
+      "id": "policy.administer",
+      "action": "declare",
+      "floor": true,
+      "family": "effect-declaration",
+      "context": "legacy-mcp-os-user-granted",
+      "expected": {
+        "decision": "deny",
+        "reason": "AI_NON_DELEGABLE"
+      },
+      "actual": {
+        "decision": "deny",
+        "reason": "AI_NON_DELEGABLE"
+      },
+      "verdict": "uyumlu",
+      "reason": "AI_NON_DELEGABLE"
+    },
+    {
+      "kind": "operation",
+      "id": "policy.administer",
+      "action": "declare",
+      "floor": true,
+      "family": "effect-declaration",
+      "context": "workload-granted",
+      "expected": {
+        "decision": "deny",
+        "reason": "AI_NON_DELEGABLE"
+      },
+      "actual": {
+        "decision": "deny",
+        "reason": "AI_NON_DELEGABLE"
+      },
+      "verdict": "uyumlu",
+      "reason": "AI_NON_DELEGABLE"
+    },
+    {
+      "kind": "operation",
+      "id": "policy.administer",
+      "action": "declare",
+      "floor": true,
+      "family": "effect-declaration",
       "context": "token-granted",
       "expected": {
         "decision": "deny",

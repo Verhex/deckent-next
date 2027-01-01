@@ -5,9 +5,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, expect, it } from 'vitest';
-import { openSqliteModelActivationStore, openSqliteModelInvocationStore } from '#adapters/index.js';
+import { openSqliteAttemptStore, openSqliteModelActivationStore, openSqliteModelInvocationStore } from '#adapters/index.js';
+import { openSqliteLedger } from '#adapters/core/sqlite-ledger/index.js';
+import { admitRunAttempts } from '../support/admission.js';
+import { custodyProfiles } from '../support/custody.js';
+import { LOST_TIMING } from '../support/lost-task.js';
 import { encodeModelBindingDefinition, parseProviderCatalog, resolveModelBindingDefinition } from '#domain/index.js';
-import { createModelInvocationResponseEvidence, createProviderSpendCheckpoint, providerSpendEvidenceDigest, modelInvocationProfileDigest, modelInvocationRequestDigest } from '#engine/index.js';
+import { createModelInvocationResponseEvidence, createProviderSpendCheckpoint, modelInvocationResponseContentDescriptor, providerSpendQuoteDigest, type ProviderSpendReportedMeasurement, providerSpendEvidenceDigest, modelInvocationProfileDigest, modelInvocationRequestDigest } from '#engine/index.js';
 
 const roots: string[] = [];
 afterEach(async () => Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))));
@@ -334,4 +338,124 @@ it('a remote zero tariff keeps its zero reservation and settlement; a local zero
   const db = new DatabaseSync(base.path, { readOnly: true });
   try { expect(JSON.parse(String(db.prepare('SELECT record FROM model_invocations WHERE invocation_id=?').get('local-zero-id')!.record)))
     .toMatchObject({ claim: { invocationId: 'local-zero-id' }, outcome: { state: 'unknown' } }); } finally { db.close(); }
+});
+
+/** One job in the ledger with two attempts; `ceiling` null: the Run was created without a proposal. */
+async function job(base: Awaited<ReturnType<typeof fixture>>, runId: string, ceiling: number | null, semantics = 'run-ceiling') {
+  const attempts = await openSqliteAttemptStore(base.path, options, LOST_TIMING, 'forbid', custodyProfiles), seeded = `seed-${runId}`;
+  const run = (taskId: string) => ({ scopeId: 'scope', runId, taskId, attemptId: `${runId}-${taskId}`, generation: 1 });
+  try { await admitRunAttempts(attempts, ['one', 'two'].map(taskId => ({ ...run(taskId), runId: seeded, layoutRevision: 'layout' }))); } finally { attempts.close(); }
+  const db = openSqliteLedger(base.path, options, 'forbid');
+  try {
+    const row = db.prepare('SELECT snapshot,policy FROM runs WHERE run_id=?').get(seeded)!, snapshot = JSON.parse(String(row['snapshot']).replaceAll(seeded, runId));
+    const proposal = ceiling === null ? {} : { proposal: { schemaVersion: 1, proposalId: runId, digest: 'e'.repeat(64), budgetCeiling: { currency: 'USD', limitMinorUnits: ceiling }, requiredPermissions: [],
+      admission: { registryRevision: 'registry', registryDigest: 'f'.repeat(64), standingAdmission: true, budgetSemantics: semantics, spendingDigest: 'f'.repeat(64),
+        budget: { budgetId: 'scope-budget', budgetRevision: 1, checkpointDigest: 'f'.repeat(64), remainingMinorUnits: 1000, checkedAt: 1 } } } };
+    db.prepare('INSERT INTO runs(scope_id,run_id,revision,snapshot,policy) VALUES(?,?,?,?,?)').run('scope', runId, snapshot.revision, JSON.stringify({ ...snapshot, ...proposal }), row['policy']!);
+  } finally { db.close(); }
+  return { first: run('one'), second: run('two') };
+}
+/** A paid call of a job under a wide scope budget, so only the job's own limit can refuse it. */
+const jobCall = (base: Awaited<ReturnType<typeof fixture>>, id: string, maximum: number, run: object, claimedAtMs = 10, budget: object = { limitMinorUnits: 1000 }) => {
+  const input = admission(base, id, id, `allocation-${id}`, maximum);
+  return { ...input, claimedAtMs, spending: { ...input.spending, budget: { ...input.spending.budget, ...budget } }, run } as typeof input & { run: object };
+};
+
+it('a job limit counts every attempt of the job, admits the exact last unit, and a refused call uses no money or call allowance', async () => {
+  const base = await fixture(), { first, second } = await job(base, 'job', 10), other = await job(base, 'other', 10);
+  const store = await openSqliteModelInvocationStore(base.path, options, 'forbid');
+  await store.claim(jobCall(base, 'a', 6, first)); const before = snapshot(base.path);
+  await expect(store.claim(jobCall(base, 'b', 5, second))).rejects.toMatchObject({ code: 'PROVIDER_SPEND_RUN_CEILING', amounts: { settled: '0', held: 6, requested: 5, limit: 10, currency: 'USD' } });
+  expect(snapshot(base.path)).toEqual(before);
+  await store.claim(jobCall(base, 'c', 4, second)); await store.claim(jobCall(base, 'd', 10, other.first));
+  expect(snapshot(base.path)).toMatchObject({ account: { reservedMinorUnits: 20 } });
+  // A replay of an admitted call is not a second spend, and it cannot be moved to another attempt.
+  expect((await store.claim(jobCall(base, 'c', 4, second))).replayed).toBe(true);
+  await expect(store.claim(jobCall(base, 'c', 4, first))).rejects.toThrow('PROVIDER_SPEND_CONFLICT'); store.close();
+});
+
+it('a call cannot name a job, attempt or limit the ledger does not hold, and a job call never loses its source', async () => {
+  const base = await fixture(), { first } = await job(base, 'job', 10), old = await job(base, 'old', 1, 'admission-check-only'), direct = await job(base, 'direct', null);
+  const store = await openSqliteModelInvocationStore(base.path, options, 'forbid');
+  for (const wrong of [{ ...first, runId: 'absent' }, { ...first, attemptId: 'foreign' }, { ...first, taskId: 'two' }, { ...first, generation: 2 }, { ...first, runId: 'direct' }])
+    await expect(store.claim(jobCall(base, 'wrong', 1, wrong))).rejects.toThrow('PROVIDER_SPEND_CONFLICT');
+  for (const wrong of [{ ...first, scopeId: 'other' }, { ...first, proposalDigest: 'a'.repeat(64) }, { ...first, limitMinorUnits: 99 }])
+    await expect(store.claim(jobCall(base, 'wrong', 1, wrong))).rejects.toThrow('MODEL_INVOCATION_CORRUPT');
+  expect(snapshot(base.path)).toMatchObject({ account: null, reservations: [], invocations: 0 });
+  await store.claim(jobCall(base, 'old', 5, old.first)); await store.claim(jobCall(base, 'direct', 5, direct.first)); store.close();
+  expect(snapshot(base.path).reservations.map(row => row.record.descriptor.source)).toEqual([{ ...direct.first, proposalDigest: null }, { ...old.first, proposalDigest: 'e'.repeat(64) }]);
+});
+
+it('a refund gives the job its room back, an unknown outcome does not, and a new month renews the scope but not the job', async () => {
+  const base = await fixture(), { first, second } = await job(base, 'job', 10), store = await openSqliteModelInvocationStore(base.path, options, 'forbid');
+  const monthly = { schemaVersion: 2, period: 'calendar-month-local', limitMinorUnits: 1000 }, january = Date.UTC(2026, 0, 15), march = Date.UTC(2026, 2, 15);
+  const refunded = await store.claim(jobCall(base, 'refunded', 8, first, january, monthly)); await store.permitSend(refunded.record.receipt.claim, 'owner', january + 1);
+  await store.recordRejected(refunded.record.receipt.claim, createModelInvocationResponseEvidence({ id: 'fixture', version: 1 }, 'http-status', 401, Buffer.from('{}'), true), january + 2);
+  const unknown = await store.claim(jobCall(base, 'unknown', 8, first, january + 3, monthly)); await store.permitSend(unknown.record.receipt.claim, 'owner', january + 4);
+  await store.recordUnknown(unknown.record.receipt.claim, 'transport-error', january + 5);
+  await expect(store.claim(jobCall(base, 'spring', 3, second, march, monthly))).rejects.toMatchObject({ code: 'PROVIDER_SPEND_RUN_CEILING', amounts: { held: 8, requested: 3 } });
+  await store.claim(jobCall(base, 'fits', 2, second, march, monthly)); store.close();
+});
+
+/** The provider's own bill for a call, here above what was reserved for it. */
+function billed(call: ReturnType<typeof jobCall>, response: { schemaVersion: 1; native: object; usage: null }, minorUnits: number): ProviderSpendReportedMeasurement {
+  const { quote } = call.spending, digest = 'b'.repeat(64);
+  return { schemaVersion: 1, basis: 'provider-reported', currency: 'USD', exactMinorUnits: String(minorUnits), roundedMinorUnits: minorUnits, quoteDigest: providerSpendQuoteDigest(quote),
+    requestDigest: call.requestDigest, profileDigest: call.profileDigest, responseContentDigest: modelInvocationResponseContentDescriptor(response).digest,
+    source: { id: 'fixture', version: 1, field: 'usage.cost', generationId: 'generation', modelId: 'native/model', numericSource: String(minorUnits / 100), minorUnitsPerCurrencyUnit: 100,
+      bodyDigest: digest, responseDigest: digest, requestBodyDigest: digest, tariffDigest: quote.pricing.digest, selectedEndpointTag: 'fixture' } };
+}
+
+it.each([[6, 'granted'], [7, 'refused']] as const)('an earlier call billed at %i while the next one waits for its send permission: the next is %s', async (charge, expected) => {
+  const base = await fixture(), { first, second } = await job(base, 'job', 10), store = await openSqliteModelInvocationStore(base.path, options, 'forbid');
+  const earlier = jobCall(base, 'earlier', 6, first), a = (await store.claim(earlier)).record.receipt.claim; await store.permitSend(a, 'owner', 11);
+  const b = (await store.claim(jobCall(base, 'next', 4, second))).record.receipt.claim, response = { schemaVersion: 1 as const, native: { id: 'earlier' }, usage: null };
+  await store.recordResponse(a, response, 12, billed(earlier, response, charge));
+  // Its own reservation is not counted twice: at exactly the limit it is sent.
+  if (expected === 'granted') { expect((await store.permitSend(b, 'owner', 13)).granted).toBe(true); store.close(); return; }
+  await expect(store.permitSend(b, 'owner', 13)).rejects.toMatchObject({ code: 'PROVIDER_SPEND_RUN_CEILING', amounts: { settled: '0', held: 7, requested: 4, limit: 10, currency: 'USD' } });
+  // Closed as proven not sent: its money and slot are back, and neither a second permission nor a replay can send it.
+  const after = snapshot(base.path);
+  expect(after.account.reservedMinorUnits).toBe(6);
+  expect(after.reservations.find(row => row.invocationId === 'next')!.record.disposition.state).toBe('released-no-charge');
+  expect(after.allocations.find(row => row.allocation_id === 'allocation-next')).toMatchObject({ in_flight: 0 });
+  expect((await store.permitSend(b, 'owner', 14)).granted).toBe(false);
+  const replay = await store.claim(jobCall(base, 'next', 4, second));
+  expect(replay).toMatchObject({ replayed: true, record: { receipt: { outcome: { state: 'rejected', evidence: { reason: 'not-sent', httpStatus: null } } } } });
+  expect(snapshot(base.path)).toEqual(after); store.close();
+});
+
+it.each(['a job below its limit', 'no job'] as const)('an account frozen while a paid call of %s waits for its send permission: nothing is sent and its money returns', async kind => {
+  const base = await fixture(), jobs = kind === 'no job' ? null : await job(base, 'job', 20), store = await openSqliteModelInvocationStore(base.path, options, 'forbid');
+  const call = (id: string, amount: number, source?: Awaited<ReturnType<typeof job>>['first']) => { const { run, ...rest } = jobCall(base, id, amount, source!); return (source ? { ...rest, run } : rest) as ReturnType<typeof jobCall>; };
+  const earlier = call('earlier', 6, jobs?.first), a = (await store.claim(earlier)).record.receipt.claim; await store.permitSend(a, 'owner', 11);
+  const next = call('next', 4, jobs?.second), b = (await store.claim(next)).record.receipt.claim, response = { schemaVersion: 1 as const, native: { id: 'earlier' }, usage: null };
+  await store.recordResponse(a, response, 12, billed(earlier, response, 7));
+  await expect(store.permitSend(b, 'owner', 13)).rejects.toMatchObject({ code: 'PROVIDER_SPEND_FROZEN' });
+  const after = snapshot(base.path);
+  expect(after.account).toMatchObject({ frozen: true, reservedMinorUnits: 6 });
+  expect(after.reservations.find(row => row.invocationId === 'next')!.record.disposition.state).toBe('released-no-charge');
+  expect((await store.permitSend(b, 'owner', 14)).granted).toBe(false);
+  expect(snapshot(base.path)).toEqual(after); store.close();
+});
+
+it('a zero tariff and a local model pass a job whose limit is used up', async () => {
+  const base = await fixture(), { first, second } = await job(base, 'job', 5), store = await openSqliteModelInvocationStore(base.path, options, 'forbid');
+  await store.claim(jobCall(base, 'full', 5, first, 10, { limitMinorUnits: 10 }));
+  await store.claim({ ...zeroAdmission(base, 'zero', 'zero', false), run: second } as never);
+  await store.claim({ ...zeroAdmission(base, 'local', 'local', true), run: second } as never);
+  await expect(store.claim(jobCall(base, 'paid', 1, second, 10, { limitMinorUnits: 10 }))).rejects.toThrow('PROVIDER_SPEND_RUN_CEILING'); store.close();
+  expect(snapshot(base.path)).toMatchObject({ invocations: 3, reservations: [{ invocationId: 'full' }, { invocationId: 'zero' }] });
+});
+
+it('two processes cannot both reserve the last money of one job', async () => {
+  const base = await fixture(), { first, second } = await job(base, 'job', 10), root = join(base.path, '..'), paths = [join(root, 'job-a.json'), join(root, 'job-b.json')] as const;
+  await writeFile(paths[0], JSON.stringify(jobCall(base, 'a', 6, first))); await writeFile(paths[1], JSON.stringify(jobCall(base, 'b', 6, second)));
+  const children: ChildProcessWithoutNullStreams[] = [];
+  try {
+    const a = await competingClaim(base.path, paths[0]), b = await competingClaim(base.path, paths[1]); children.push(a.child, b.child);
+    await Promise.all([a.release(), b.release()]);
+    expect([await a.result(), await b.result()].sort()).toEqual(['COMMITTED', 'PROVIDER_SPEND_RUN_CEILING']);
+  } finally { for (const child of children) if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL'); }
+  expect(snapshot(base.path)).toMatchObject({ account: { reservedMinorUnits: 6 }, invocations: 1, controls: 1 }); expect(snapshot(base.path).allocations).toHaveLength(1);
 });

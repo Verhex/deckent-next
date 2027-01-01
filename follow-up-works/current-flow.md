@@ -6,6 +6,5 @@ Son güncelleme: 2026-12-31.
 
 | İş | Kimde | Durum | Sonraki adım |
 |---|---|---|---|
-| Bilinen sınırlar, plan ve takip sadeleştirmesi (#423) | Ana oturum | İncelemede | Güven düzeltmeleriyle aynı PR'da birleşir |
-| Güven düzeltmeleri (386) | Ana oturum ve sekiz paralel kol | Sekiz kol birleşti, incelemede | Bulguları kapat, sahibin onayıyla birleştir |
+| Belirsiz ERP kaydını kapatma, koşan işin harcama tavanı, sonuç gösterme onayı (387, 388) | Ana oturum; ortak temel, sonra üç paralel kol | Ortak temel yazılıyor | Üç kolu başlat; hepsi tek PR'da birleşir |
 | Sabit ajanlar SA1 | Ana oturum | Plan onaylı (384); kod yok | Güven düzeltmelerinden sonra başla |

@@ -1,4 +1,4 @@
-import { workerVersionWarnings, runIntentLines, planningSpendingLines } from '#surfaces/core/run-planning/index.js';
+import { budgetNoticeText, workerVersionWarnings, runIntentLines, planningSpendingLines } from '#surfaces/core/run-planning/index.js';
 import { resolve } from 'node:path';
 import { currencyAmountText, t, emit, loadConfig, ErrorRegistry, type ConfigLoadOptions, type Locale } from '#platform/index.js';
 import { isRunIntentResult, parseRunProposal, runProposalQuerySchema, type RunProposalQuery, type RunProposalResult, type RunPlanningResult } from '#engine/index.js';
@@ -25,7 +25,7 @@ function renderRunProposal(data: RunPlanningResult, locale: Locale): string {
     ...(data.budgetSemantics === 'not-metered' ? [t('proposal.budget.notMetered', {}, locale)] : [
       t('proposal.budget', { amount: currencyAmountText(r.proposal.budgetCeiling.limitMinorUnits, r.proposal.budgetCeiling.currency, locale),
         status: r.binding.admission ? t('proposal.budget.checked', {}, locale) : t('proposal.budget.unchecked', {}, locale) }, locale),
-      t('proposal.budget.notice', {}, locale)]),
+      budgetNoticeText(data.budgetSemantics, locale)]),
     ...planningSpendingLines(data, locale),
     next[r.status],
   ].join('\n');

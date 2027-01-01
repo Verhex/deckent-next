@@ -37,3 +37,19 @@ it('returns a typed refusal, never a grant, for a require-approval decision (C12
     restrictions: [], grants: [{ id: 'scope-grant', effect: 'require-approval', actions: ['inspect'], scopes: ['s'], principals: [{ issuer: 'installation', subject: 'uid:1000' }], resource: { kind: 'scope', ids: ['s'] } }] }; } });
   await expect(inventoryGate.authorize('s', principal)).rejects.toMatchObject({ code: 'POLICY_APPROVAL_UNSUPPORTED' });
 });
+it('grants operation/declare only by a rule that names it; every wildcard still tightens it', () => {
+  const rule = (effect: string, actions: unknown, extra: Record<string, unknown> = {}) => ({ ...match, id: `${effect}-${String(actions)}`, effect, actions, resource: { kind: 'operation', ids: 'all' }, ...extra });
+  const ask = (grants: readonly unknown[], action = 'declare', restrictions: readonly unknown[] = []) =>
+    evaluatePolicy({ ...policy, grants, restrictions } as never, { ...query, action, resource: { kind: 'operation', id: 'invoice.post' } });
+  // Rules written before `declare` existed: the wildcard keeps what it gave and does not gain this action, for everyone or by scope.
+  for (const old of [rule('allow', 'all'), rule('allow', 'all', { principals: 'all', scopes: 'all' }), rule('allow', ['execute', 'compensate', 'inspect']), rule('require-approval', 'all')])
+    expect(ask([old])).toMatchObject({ decision: 'deny', reason: 'NO_GRANT' });
+  expect(ask([rule('allow', 'all')], 'execute').decision).toBe('allow'); expect(ask([rule('require-approval', 'all')], 'execute').decision).toBe('require-approval');
+  const named = rule('allow', ['declare']);
+  expect(ask([named])).toMatchObject({ decision: 'allow', ruleId: named.id });
+  expect(ask([rule('require-approval', ['declare'])]).decision).toBe('require-approval');
+  expect(ask([named, rule('require-approval', 'all')]).decision).toBe('require-approval');
+  expect(ask([named, rule('deny', 'all')]).reason).toBe('DENIED');
+  const restriction = { ...match, id: 'restriction', actions: 'all', resource: { kind: 'operation', ids: 'all' } }; expect(ask([named], 'declare', [restriction]).reason).toBe('DENIED');
+  expect(ask([rule('allow', ['declare'], { scopes: ['other'] }), rule('allow', 'all')]).reason).toBe('NO_GRANT');
+});

@@ -1,6 +1,5 @@
 import { toolGuidance } from './tool-line.js';
-import { terminalLineEnd, terminalSafeText, EMPTY_KNOWN_SECRETS, recordTextField, type KnownSecretSnapshot } from '#platform/index.js';
-import { AGENT_TOOL_RESULT_RULE } from '#domain/index.js';
+import { decisionText, redactForRecord, terminalLineEnd, terminalSafeText, EMPTY_KNOWN_SECRETS, recordTextField, type KnownSecretSnapshot } from '#platform/index.js';
 import type { AgentChatMessage, TurnDelta } from './turn-stream.js';
 
 type Sink = { write(text: string): unknown };
@@ -35,7 +34,7 @@ export type LineTurnIo = Readonly<{ out: Sink; err: Sink; cancel: () => void;
   /** The caller's catalog lines for a finished tool call and for a refused approval card. */
   toolLine: (call: Readonly<{ name: string; target: string | null; status: string | null; ms: number | null; effect?: 'unknown' }>) => string;
   /** `ran`: the card asked only to show the result of a call that already ran. */
-  approvalLine: (summary: string, ran: boolean) => string }>;
+  approvalLine: (summary: string, ran: boolean, unshown: boolean) => string }>;
 export async function streamLineTurn(stream: AsyncIterable<TurnDelta>, io: LineTurnIo): Promise<LineTurnOutcome> {
   const appended: AgentChatMessage[] = [];
   let change: { readonly callId: string; text: string } | null = null; // owner 379: the finished edit's change, held until its line is written
@@ -78,7 +77,7 @@ export async function streamLineTurn(stream: AsyncIterable<TurnDelta>, io: LineT
       if (shown) io.err.write(`${shown}\n`);
     } else if (delta.kind === 'approval' && delta.phase === 'requested' && !approvalRefused) {
       approvalRefused = true;
-      note(io.approvalLine(delta.summary, delta.rule === AGENT_TOOL_RESULT_RULE));
+      note(io.approvalLine(decisionText(delta.summary, text => redactForRecord(text, io.knownSecrets), { known: io.knownSecrets }), delta.purpose === 'show-result', delta.preview === ''));
       io.cancel();
     } else if (delta.kind === 'done') {
       finish = delta.finish;

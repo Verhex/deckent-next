@@ -130,7 +130,7 @@ Developer:
       plan | budget | metrics
       [--profile <id>]
   operation   Execute or inspect typed operations
-      execute | compensate | inspect
+      execute | compensate | inspect | declare
       --input <file|-> [--wait <ms>]
 
 Options:

@@ -148,7 +148,7 @@ it('claims nothing for an unobservable target or an oversized input; a session l
   const keyed = async (pair: { installationId: string; projectId: string } | null | undefined, amount = 10) => {
     const isolated = await ledger();
     const result = await new EffectApplication({ resolve: async () => invoice }, { resolve: () => erp, requiresInstallationKey: true } as never, isolated.store, { admit: async () => {} },
-      acme as never, grant, clock, { producer: { kind: 'principal' }, ...(pair === undefined ? {} : { installation: { pair } }) } as never)
+      acme as never, grant, clock, { producer: { kind: 'principal' }, custody: { hold: (_target: unknown, work: () => unknown) => work() }, ...(pair === undefined ? {} : { installation: { pair } }) } as never)
       .execute({ schemaVersion: 1, commandId: 'invoice-1', scopeId: 'acme', operation: invoice.operation, target: { kind: 'erp', id: 'INV-1' }, idempotencyKey: 'invoice.post-1',
         input: { amount }, expectedVersion: null }).catch((error: { code?: string }) => error.code);
     return { result: typeof result === 'string' ? result : result.status, stored: (await isolated.store.loadEffect('acme', 'invoice-1'))?.intent.wireKey ?? null };

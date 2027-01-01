@@ -135,6 +135,7 @@ it('a row carries its output fields only where the output right is allowed, for 
 it('a waiting tool call whose record names no attempt keeps its summary closed; a card that is no tool call shows it', () => {
   const card = (subject: object, origin?: object) => waitingApproval({ decision: null, request: { approvalId: 'a', expiresAt: 2, summary: 's', schemaVersion: 3, subject, ...(origin ? { origin } : {}) } } as never, 1, () => 'allowed');
   expect(card({ kind: 'agent-tool-call' })).toMatchObject({ right: 'not-granted', runId: null });
+  expect(card({ kind: 'agent-tool-call', purpose: 'show-result' })).toMatchObject({ right: 'not-granted', job: { about: 'show-result' } });
   expect(card({ kind: 'agent-tool-call' }, { identity: { runId: 'r', attemptId: 'x' } })).toMatchObject({ right: 'allowed', runId: 'r' });
   expect(card({ kind: 'run-create', runId: 'r' })).toMatchObject({ right: 'allowed', runId: 'r' });
 });

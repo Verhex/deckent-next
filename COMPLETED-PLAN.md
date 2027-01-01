@@ -2,7 +2,7 @@
 
 Bu belge main’e inen işleri, yayımlanan sürümleri ve kapanan işleri kaydeder: her sürüm için paket, sürüm kanıtı (tam test, bağımsız inceleme, hosted CI), canlı geçiş ve açık kalan takipler. Kod inmesi kabul değildir; kabul kanıtı ayrıca yazılır. Beta sürümlerinin özellikleri [CHANGELOG.md](CHANGELOG.md), eski alpha sürümlerinin özellikleri [CHANGELOG-alpha.md](CHANGELOG-alpha.md) dosyasındadır. Yeni sürümler en üste eklenir; 2026-10-14 ve öncesinden taşınan bölümler taşındıkları sırayla durur, bu yüzden aralarında tarih sırası karışıktır.
 
-## beta.2.3 sonrası — ana dalda, henüz yayımlanmadı (2026-12-25…31, PR #313–#422)
+## beta.2.3 sonrası — ana dalda, henüz yayımlanmadı (2026-12-25…31, PR #313–#423)
 
 Kod inmesidir, kabul değildir. Gerçek işçiyle cümleyle teslim henüz kanıtlanmadı; ayrıntı PR'lardadır.
 
@@ -13,6 +13,7 @@ Kod inmesidir, kabul değildir. Gerçek işçiyle cümleyle teslim henüz kanıt
 - **Terminal ve servis:** pencereler hemen açılır, boşta servis daha az yoklar (#374, #378, #379); bekletilen iş biten işçisinin yerini bırakır (#391).
 - **Masaüstü:** dosya ekleme, yönlendirme, model değiştirme ve işi yerinde izleme (#315); yürüyüşü yapılmadı.
 - **Derleme:** kaldırılan Alpine musl paketinin yerine yeni sabitler (#421).
+- **Güven düzeltmeleri ve bilinen sınırlar:** iş, teslim, model, sır, yedek, bağlantı ve terminal kusurları kapandı; sınırlar sayfası kısaldı, kullanım notları ayrıldı (385–388: #423). Kişi yolculuğu yürünmedi.
 
 ## beta.2.3 — 2026-12-25 (PR #311 ve #312, merge `583b46374`; defter v75 → v81, runtime protokol v32 → v35)
 

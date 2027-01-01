@@ -3,7 +3,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
 import { ModelInvocationStoreError, parseProviderSpendAuditReceipt, verifyModelInvocationReceipt, ProviderSpendError, type ProviderSpendAccountReader, type ProviderSpendHoldPage } from '#engine/index.js';
 import { ledgerTransaction, openLedgerDatabase, PROVIDER_SPEND_AUDIT_LEDGER_VERSION, requireLedgerVersion } from '#adapters/core/sqlite-ledger/index.js';
-import { readSpendCheckpoint, decodeSpendReservation } from './spend-checkpoint.js';
+import { readRunReservations, readSpendCheckpoint, decodeSpendReservation } from './spend-checkpoint.js';
 
 const optionsSchema = z.strictObject({ busyTimeoutMs: persistedInteger().nonnegative().max(2_147_483_647) });
 
@@ -77,4 +77,9 @@ export function openSqliteProviderSpendAccountReader(path: string,
       && (error.code === 'ATTEMPT_STORE_VERSION' || error.code === 'ATTEMPT_STORE_SQLITE_UNSUPPORTED')) throw error;
     throw new ProviderSpendError('PROVIDER_SPEND_UNAVAILABLE');
   }
+}
+
+export function readSqliteRunSpendReservations(path: string, options: { readonly busyTimeoutMs: number }, scopeId: string, runId: string) {
+  const db = openLedgerDatabase(path, { readOnly: true, timeout: optionsSchema.parse(options).busyTimeoutMs });
+  try { requireLedgerVersion(db, PROVIDER_SPEND_AUDIT_LEDGER_VERSION); return readRunReservations(db, scopeId, runId); } finally { db.close(); }
 }

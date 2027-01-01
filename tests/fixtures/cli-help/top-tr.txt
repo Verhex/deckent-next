@@ -131,7 +131,7 @@ Geliştirici:
       plan | budget | metrics
       [--profile <id>]
   operation   Girdi ve sonuç türleri denetlenen işlemleri yürüt veya incele
-      execute | compensate | inspect
+      execute | compensate | inspect | declare
       --input <dosya|-> [--wait <ms>]
 
 Seçenekler:

@@ -25,9 +25,10 @@ function marked(char: string): boolean {
   return policy.markRanges.some(([start, end]) => codePoint >= start! && codePoint <= end!);
 }
 
-function hex(codePoint: number): string {
-  return `U+${codePoint.toString(16).toUpperCase().padStart(4, '0')}`;
-}
+/** What a decision to show a result names: the raw field, the exact text offered, and the version of the rule below that made that text (raise it with the rule, so a change asks again). */
+export const shownModelIngress = (projected: ModelIngressProjection, text: string) => ({ resultDigest: projected.fieldDigest,
+  shownDigest: modelIngressTextDigest(text, MODEL_INGRESS_MODEL_TEXT_ENCODING).sha256, displayRule: 1 as const });
+const hex = (codePoint: number) => `U+${codePoint.toString(16).toUpperCase().padStart(4, '0')}`;
 
 /** Tag characters become ASCII. Eight zero-width bits (ZWSP=0, ZWNJ=1) become one byte. Nothing here is model text. */
 function decodeHidden(text: string): string {

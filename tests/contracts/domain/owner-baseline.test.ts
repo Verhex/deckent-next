@@ -28,6 +28,29 @@ it('plans only missing person cells, excludes AI floors, preserves custom rules,
     expect(ask({ ...person, assurance: 'os-user' }, action)).toBe('allow');
     expect(ask({ ...mcpPrincipalRef(person), assurance: 'workload-verified' }, action)).not.toBe('allow');
   }
+  // Neither the first-run template nor the founder baseline gives `declare`, not even on the operation they let this person run.
+  const operate = (action: string) => evaluatePolicy(resolvePolicyBindings(planned.policy, files.bindings), { principal: { id: 'p', scopeIds: ['s'], ...person, assurance: 'os-user' } as never, scopeId: 's', action, resource: { kind: 'operation', id: 'erp.order.post' } });
+  expect(operate('execute').decision).toBe('allow'); expect(operate('declare')).toMatchObject({ decision: 'deny', reason: 'NO_GRANT' });
+  // The command the refusal names gives exactly that: declare on the registered ordinary operations, to this person, in this scope.
+  const named = planOwnerBaseline(planned.policy, files.bindings, { ...input, families: ['operation-declare'] });
+  expect(named.added.map(rule => [rule.actions, rule.scopes, rule.principals, rule.resource])).toEqual([[['declare'], ['s'], [person], { kind: 'operation', ids: ['erp.order.post'] }]]);
+  const verdict = (policy: unknown, action: string) => evaluatePolicy(resolvePolicyBindings(policy, files.bindings), { principal: { id: 'p', scopeIds: ['s'], ...person, assurance: 'os-user' } as never, scopeId: 's', action, resource: { kind: 'operation', id: 'erp.order.post' } }).decision;
+  expect(verdict(named.policy, 'declare')).toBe('allow');
+  const wildcard = { ...files.policy, grants: [{ id: 'all', effect: 'allow', principals: [person], scopes: 'all', actions: 'all', resource: { kind: 'operation', ids: 'all' } }] };
+  expect(verdict(wildcard, 'execute')).toBe('allow'); expect(verdict(wildcard, 'declare')).toBe('deny');
+  // A person who already holds "every action" still lacks this one, so the same command adds it instead of calling it present.
+  const wide = { ...files.policy, grants: [...files.policy.grants, ...wildcard.grants] };
+  const completed = planOwnerBaseline(wide, files.bindings, { ...input, explicit: true, families: ['operation-declare'] });
+  expect(completed).toMatchObject({ status: 'plan', cells: [{ before: 'deny', after: 'allow' }] }); expect(verdict(completed.policy, 'declare')).toBe('allow');
+  expect(planOwnerBaseline(completed.policy, files.bindings, { ...input, explicit: true, families: ['operation-declare'] })).toMatchObject({ status: 'current', added: [] });
+  // A company that asks before every operation keeps asking: the person gains the right to declare under that rule; a refusal still refuses.
+  const rule = (id: string, effect: string, actions: unknown) => ({ id, effect, principals: 'all', scopes: 'all', actions, resource: { kind: 'operation', ids: 'all' } });
+  const under = (extra: unknown, families: string[]) => planOwnerBaseline({ ...wide, grants: [...wide.grants, extra] }, files.bindings, { ...input, explicit: true, families });
+  const asked = under(rule('ask', 'require-approval', 'all'), ['operation-declare']);
+  expect(asked).toMatchObject({ status: 'plan', cells: [{ before: 'deny', after: 'require-approval' }] }); expect(verdict(asked.policy, 'declare')).toBe('require-approval');
+  for (const no of [rule('no', 'deny', 'all'), rule('no', 'deny', ['declare'])]) expect(under(no, ['operation-declare'])).toMatchObject({ status: 'refused', reason: 'policy-refused' });
+  const stop = { ...files.policy, grants: [...files.policy.grants, rule('ask', 'require-approval', ['execute', 'inspect'])] };
+  expect(planOwnerBaseline(stop, files.bindings, { ...input, explicit: true })).toMatchObject({ status: 'refused', reason: 'policy-refused' });
   expect(planned.added.some(rule => ['agent-tool', 'agent-tool-call', 'mcp-server'].includes(rule.resource.kind))).toBe(false);
   expect(planOwnerBaseline(planned.policy, files.bindings, input)).toMatchObject({ status: 'current', added: [] });
   const custom = { id: 'custom', effect: 'allow', principals: [person], scopes: ['s'], actions: ['inspect'], resource: { kind: 'run', ids: 'all' } };

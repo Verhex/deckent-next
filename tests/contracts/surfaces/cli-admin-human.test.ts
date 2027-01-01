@@ -657,3 +657,30 @@ it.skipIf(process.platform === 'win32')('sends no store switch if the global tar
   expect(err.text()).toContain('CONFIG_CONCURRENT_REVISION_HOLD');
   expect(calls).toEqual([]);
 });
+
+// ---- operation declare ------------------------------------------------------------------------------------------------------------------
+it('operation declare: a person terminal and a real evidence file first, then the card; exit 0 only once closed, and a failed card read is never hidden', async () => {
+  const f = await project(), sent: unknown[][] = [], decided: Record<string, unknown>[] = [], now = Date.now(), pending = { approvalId: 'card-1', revision: 0, expiresAt: now + 600_000, summary: 'Close it' };
+  const base = { schemaVersion: 3, commandId: 'po-1', scopeId: 'live', operation: { id: 'erp.approve', version: 1 }, target: { kind: 'record', id: 'PO-1' } };
+  const record = { request: { schemaVersion: 5, approvalId: 'card-1', scopeId: 'live', subject: { kind: 'operation', purpose: 'declare', operation: base.operation, target: base.target, commandId: 'po-1', sequence: 2, recordDigest: 'a'.repeat(64),
+    location: 'a'.repeat(64), outcome: 'not-applied', artifactDigest: 'a'.repeat(64), reasonDigest: 'a'.repeat(64) }, requester: { id: 'u', issuer: 'host', subject: '1000' }, actionDigest: 'a'.repeat(64), policyRevision: 'p', summary: 'Close it', createdAt: now, expiresAt: now + 600_000,
+    facts: { risk: { source: 'effect-class', effectClass: 'write', authority: false }, reversibility: { kind: 'none' }, onExpiry: 'nothing-runs', requiredAssurance: 'peer-session' } }, revision: 0, status: 'pending', decision: null, keyId: 'k', mac: 'a'.repeat(64) };
+  const handlers = (answer: 'closed' | 'denied' | 'open', read: () => unknown = () => record) => ({ inspectApproval: async () => read(), decideApproval: async (command: Record<string, unknown>) => { decided.push(command); return { record: { ...record, status: 'decided' } }; },
+    declareOperation: async (_root: string, statement: unknown, _options: unknown, answered?: string) => { sent.push([statement, answered]);
+      if (answered && answer === 'denied') throw ErrorRegistry.createError('APPROVAL_DENIED');
+      return answered && answer === 'closed' ? { ...base, status: 'declared', sequence: 3, declaration: { outcome: 'not-applied', declaredAt: now } } : { ...base, status: 'approval-pending', approval: pending }; } });
+  const argv = (file: string) => ['operation', 'declare', '--scope', 'live', '--command-id', 'po-1', '--outcome', 'not-applied', '--reason', 'Checked in the ERP', '--evidence', file];
+  await writeFile(join(f.root, 'screen.png'), 'PIXELS'); await writeFile(join(f.root, 'empty.png'), '');
+  const script = io(f, handlers('closed')); expect(await main(argv('screen.png'), script.context)).not.toBe(0); expect(script.err.text()).toContain('AUTHORITY_WITNESS_REQUIRED');
+  card.interactive = true;
+  for (const file of ['empty.png', 'missing.png']) { const bad = io(f, handlers('closed')); expect(await main(argv(file), bad.context)).toBe(2); expect(bad.err.text()).toContain('CLI_OPERATION_EVIDENCE_INVALID'); }
+  expect(sent).toEqual([]);
+  card.answers = ['once']; const closed = io(f, handlers('closed')); expect(await main(argv('screen.png'), closed.context), closed.err.text()).toBe(0);
+  expect(closed.out.text()).toContain('Closed by a person'); expect(sent.map(([, answered]) => answered)).toEqual([undefined, 'card-1']);
+  expect(sent[0]![0]).toMatchObject({ reason: 'Checked in the ERP', artifact: { reference: 'screen.png', digest: expect.stringMatching(/^[0-9a-f]{64}$/) } });
+  expect(decided).toEqual([expect.objectContaining({ approvalId: 'card-1', decision: 'allow', reason: 'Checked in the ERP' })]);
+  card.answers = ['no']; expect(await main(argv('screen.png'), io(f, handlers('denied')).context)).toBe(1); expect(decided.at(-1)).toMatchObject({ decision: 'deny' });
+  card.answers = [null]; decided.length = 0; const left = io(f, handlers('open')); expect(await main(argv('screen.png'), left.context)).toBe(1); expect(decided).toEqual([]); expect(left.out.text()).toContain('card-1');
+  const unreadable = io(f, handlers('open', () => { throw ErrorRegistry.createError('APPROVAL_INVALID'); })); expect(await main(argv('screen.png'), unreadable.context)).not.toBe(0);
+  expect(unreadable.out.text()).toContain('card-1'); expect(unreadable.err.text()).toContain('APPROVAL_INVALID');
+});

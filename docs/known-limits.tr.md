@@ -34,9 +34,11 @@ son hâliyle okunabilir ([Türkçe](https://github.com/Verhex/deckent-next/blob/
 - **Sohbet düzenlemelerinin geri alması yoktur.** Sohbet, betik ve araç ayarları dâhil dosyaları doğrudan değiştirir; başka bir
   programın aynı anda yazdığı, deckent'in kaydetmesinden hemen önceki ana denk gelirse kaybolabilir. Sürüm denetimi kullanıp farkı
   inceleyin. `terminal.directWork` ayarını `false` yapmak bunu yalnız işçi kaydı ayarlanmış projede önler.
-- **Sonucu belirsiz ERP yazması kaydını kilitler.** Hedef doğrulayamazsa (HTTP 202 doğrulanmamış sayılır) kayıt elle kapatılamaz;
-  ret iletisi, inceleme izniniz varsa önceki komutu yazar. Hedefte `idempotencyLookup` açın ve hedef yanıt verebildiğinde aynı
-  komutu aynı kimlikle yeniden gönderin. Hedef yalnız anahtarı kesinlikle almadıysa 404 dönmelidir; bekleyen yazma için dönen 404,
+- **Sonucu belirsiz ERP yazması kaydını kilitler.** Hedef doğrulayamazsa (HTTP 202 doğrulanmamış sayılır) önce hedefte
+  `idempotencyLookup` açın ve hedef yanıt verebildiğinde aynı komutu aynı kimlikle yeniden gönderin. Olmazsa bir kişi terminalde
+  `deckent operation declare` ile, gerekçe ve kanıt dosyası vererek kapatır; bu izin adıyla verilir. **Önce ERP'nin kuyruğuna bakın:**
+  ERP eski yazmayı siz kapattıktan sonra uygularsa yeni işlem ikinci bir etki doğurabilir. Beyan sonradan değiştirilemez.
+  Hedef yalnız anahtarı kesinlikle almadıysa 404 dönmelidir; bekleyen yazma için dönen 404,
   deckent'in onu yeniden göndermesine yol açar. 202 dönen hedefleri yalnız deneme ortamında kullanın.
 
 ## Güvenlik ve sırlar
@@ -116,6 +118,9 @@ son hâliyle okunabilir ([Türkçe](https://github.com/Verhex/deckent-next/blob/
 - **USD bütçesinin kapsamı.** Her kapsamın, bütün sağlayıcıların paylaştığı tek bütçesi vardır. Kullanım verisi olmadan biten
   ücretli çağrının ayrılan tutarı tutulu kalabilir; bunu kişi, etkileşimli terminalde
   `deckent models reconcile-spending --input <file>` ile çözer.
+- **İşin harcama tavanının kapsamı.** deckent'in o iş için yapacağı yeni ücretli çağrıları durdurur; bugün bu yalnız kaybolan işçi
+  için verilen karardır. Abonelikli ve yerel işçiler, sohbet ve planlama dışındadır; gönderilmiş çağrı tamamlanır. Bekleyen işin
+  tavanı yükseltilemez: sürdürün ya da kapatıp yeniden önerin.
 - **Uzak modeller doğrulanmış USD fiyatı ister.** Zhipu GLM China bu yüzden reddedilir, DeepSeek en yüksek fiyatıyla sayılır.
 - **ChatGPT tarayıcı girişi yalnız sohbet içindir**; Linux ya da WSL ve kişiye özel yerel klasör ister. İşçiler için Codex CLI
   girişini kullanın. SSH ile geri dönüş kapısını yönlendirin ya da Codex CLI cihaz kodunu kullanın. İşçi başlarken giriş
@@ -176,6 +181,8 @@ son hâliyle okunabilir ([Türkçe](https://github.com/Verhex/deckent-next/blob/
 - **Zincirli teslimlerde sıra önemlidir.** Önce sonraki görevi teslim ederseniz, öncekinin teslimi eski değişikliği geri getirir.
   deckent bundan önce uyarıp size sorar; başka terminalde zaten açık olan kart yenilenmez. Sırayla teslim edin. Çalışma
   klasörünüze doğrudan teslim, eski hâline döndürülmüş dosyayı geri almak yerine reddeder.
+- **İzinli parça teslim edilirken servisi durdurmak.** O teslim gerçekleşmediyse parça artık izninizle kendiliğinden gelmez; deckent
+  size kartla sorar.
 
 ## ERP ve işlemler
 
@@ -186,6 +193,11 @@ son hâliyle okunabilir ([Türkçe](https://github.com/Verhex/deckent-next/blob/
   `deckent operation inspect` için her komut kimliğini saklayın; politika buna doğrudan izin vermelidir.
 - **Yitirilen proje kimliği, ayarlı ERP yazmalarını** `PROJECT_IDENTITY_UNAVAILABLE` ile durdurur. Onu yalnız doğrulanmış tam
   yedek geri getirir.
+- **Araç sonucundaki gizli karakterler.** Modele gösterilmeleri ikinci bir kart ister; onu yalnız turu başlatan terminal onaylar.
+  Masaüstü'nde ve işçilerde sonuç gizli kalır. Terminalde yeniden istemek aracı yeniden çalıştırır. Aynı Masaüstü turu bir iş de
+  başlattıysa bu açıklama görünmez.
+- **Onay kartında gizli bilgiye benzeyen metin.** Böyle bir metin işçinin komutunun bir bölümünü örtüyorsa "evet" kapalı kalır;
+  anahtarını değişkenden alan sıradan oturum başlığında da. İşçi bunun yerine bir betik ya da ayar dosyası kullansın. Dosya yazarken tek satırın bir parçası `[REDACTED]` altında kalabilir: etiketi görürsünüz, metni görmezsiniz. Dosyaya sonradan bakın.
 
 ## Platformlar ve kurulum
 

@@ -22,8 +22,13 @@ describe.skipIf(process.platform !== 'linux' || !process.env['DECKENT_TEST_DOCKE
     // The service answers for the two parts side by side, so either card may open first; the other one must then stand on the screen by itself (CI 2026-12-26).
     const front = async (among: string) => (await until(async () => new RegExp(`Delivery · Part ([${among}]) `, 'u').exec(tty.screen())?.[1], part => part !== undefined, `a card of ${among}`))!, first = await front('tu');
     for (const part of [first, first === 't' ? 'u' : 't']) { expect(await front(part)).toBe(part); await tty.type(CTRL_O); await tty.shows('WINDOW-FOCUS'); await tty.type('n'); await tty.shows(`Not delivered: Part ${part}`); }
+    // A service stopped while the last part is being applied rightly leaves that part to its person (CI 2027-01-01: parked with its sealed batch, next step new-attempt).
+    // So a ticket of it that still moves ends first; one parked behind the declined part waits for the next scan.
+    await until(f.tickets, rows => !rows.some(row => row.identity.taskId === 'v' && !['parked', 'settled', 'expired', 'cancelled'].includes(row.state)), 'the last part stands still');
     await stop(); await f.start(); // its first scan is the next one: where the declined part came back
-    await until(f.files, rows => rows.includes('last.txt'), 'the last part arrives', f.notes); await sleep(BEAT * 10);
+    // It timed out now and then (CI 2027-01-01): name whether the permit let go of the part or its ticket stands still.
+    await until(f.files, rows => rows.includes('last.txt'), 'the last part arrives', f.notes).catch(async (error: Error) => { throw new Error(`${error.message} ${JSON.stringify({ refused: await f.audit('work-permit-refused'), tickets: await f.tickets() })}`); });
+    await sleep(BEAT * 10);
     expect((await f.tickets()).filter(row => row.identity.taskId !== 'v').map(row => row.state).filter(state => state !== 'cancelled' && state !== 'parked')).toEqual([]); expect(await f.files()).not.toContain('package-lock.json');
   });
 });

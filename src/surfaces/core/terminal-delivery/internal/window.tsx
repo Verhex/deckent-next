@@ -471,7 +471,7 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
     if (reopen) { entry.generation++; entry.target = entry.delivered && !target.delivered ? Object.freeze({ ...target, delivered: entry.delivered }) : target; }
     delete entry.following; entry.closed = false; entry.chosen = source === 'foreground'; entry.opening = opening; entry.mounts++;
     // A failed open window reads again on /deliver too (same opening: its load token drops older reads; the worker's changes stay bound to the opening).
-    if (reopen || entry.stage.kind === 'failed' && !entry.delivered) { if (!reopen) entry.target = target; load(entry, asked || source === 'prepared' || source === 'deferred' ? 'offer' : 'person'); }
+    if (reopen || entry.stage.kind === 'failed' && !entry.delivered) { if (!reopen) entry.target = target; load(entry, asked || source !== 'foreground' ? 'offer' : 'person'); }
     order.current = opening === 'foreground' ? [target.key, ...order.current.filter(key => key !== target.key)]
       : [...order.current.filter(key => key !== target.key), target.key];
     changed();
@@ -521,7 +521,7 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
       carried.current.delete(target.key); openRef.current(target, 'background', answer.asked);
     }, error => {
       if (!offering.current.delete(target.key) || entries.current.has(target.key)) return;
-      if (codeOf(error) !== 'QUEUE_ASK_NOT_RECORDED') { openRef.current(target, 'background'); return; } // the same refusal, in its window
+      if (codeOf(error) !== 'QUEUE_ASK_NOT_RECORDED') { openRef.current(target, 'background'); return; } // asked again in its window, still not as the person's own choice (that would end the permit)
       // The job has a permit and the question is not recorded: no card. The next beat asks again.
       carried.current.set(target.key, { target, said: 'unrecorded' }); if (!unrecorded.current) { unrecorded.current = true; latest.current.summary(latest.current.errorText(error), 'error'); }
     });

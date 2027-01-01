@@ -34,7 +34,7 @@ export function validateRunProposal(proposal: RunProposal, registry: WorkClassRe
     }
   }
   const basis = { registryRevision: policy!.revision, registryDigest: sha256(encodeCommandProjection('proposal-registry:1', policy)), standingAdmission, ...(recorded.length ? { agents: recorded } : {}),
-    ...(spending ? { budgetSemantics: spending.semantics === 'not-metered' ? 'not-metered' as const : 'admission-check-only' as const, spendingDigest: spending.digest } : {}) };
+    ...(spending ? { budgetSemantics: spending.semantics === 'not-metered' ? 'not-metered' as const : 'run-ceiling' as const, spendingDigest: spending.digest } : {}) };
   if (spending?.semantics === 'not-metered') return Object.freeze({ ...basis, budget: null });
   if (!checkpointInput) throw ErrorRegistry.createError('RUN_PROPOSAL_BUDGET_MISSING');
   const checkpoint = parseProviderSpendCheckpoint(checkpointInput), account = checkpoint.account, budget = account.budget;
@@ -64,6 +64,8 @@ export function stableRunProposalBasis(input: RunProposalBinding['admission']): 
   // admission is the registry's (digest-bound) answer plus that selection, so it is left out too: a promoted candidate then proceeds on its card.
   if (!input) return input;
   const basis = Object.fromEntries(Object.entries(input).filter(([key]) => key !== 'agents' && key !== 'standingAdmission')) as Omit<typeof input, 'agents' | 'standingAdmission'>;
+  // A card answered before the limit was enforced keeps its own meaning: it proceeds as shown, and its Run stays unenforced.
+  if (basis.budgetSemantics === 'admission-check-only') Object.assign(basis, { budgetSemantics: 'run-ceiling' });
   const budget = basis.budget;
   if (!budget) return basis;
   return { ...basis, budget: { budgetId: budget.budgetId, budgetRevision: budget.budgetRevision, checkedAt: budget.checkedAt, ...(budget.source ? { source: budget.source } : {}) } };

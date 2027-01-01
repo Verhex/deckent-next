@@ -20,6 +20,7 @@
   "recovery.hold.recovery.breaker-open": "Kısa sürede çok fazla işçi kayboldu, kurtarma kararları duraklatıldı; bir kişi karar verir.",
   "recovery.hold.recovery.work-class-not-low-risk": "Bu görevin iş sınıfı düşük riskli değil; kaybolan işçinin görevi kendiliğinden devam etmez, bir kişi karar verir.",
   "recovery.hold.recovery.isolation-unproven": "Kaybolan işçinin gönderim kaydı onun bir müşteri sistemine yolu olmadığını kanıtlamıyor; görev kendiliğinden devam etmez, bir kişi karar verir.",
+  "recovery.hold.recovery.spending-limit": "Bu işin onaylı harcama tavanı ücretli kurtarma kararına yetmediği için o çağrı yapılmadı; bir kişi karar verir. Sürdürmek bu tavanı artırmaz.",
   "recovery.hold.nervous.not-lost": "Güvenlik sistemi bu işi beklemeye aldı: işçinin kaybolduğu kanıtlanmadı; bir kişi kontrol eder.",
   "recovery.hold.nervous.not-granted": "Güvenlik sistemi bu işi beklemeye aldı: kaybolan işçiye hiç başlama izni verilmemişti; bir kişi kontrol eder.",
   "recovery.hold.nervous.fence-required": "Güvenlik sistemi bu işi beklemeye aldı: kaybolan işçinin geç yazmaları henüz engellenemedi; bir kişi kontrol eder.",

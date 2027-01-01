@@ -342,7 +342,7 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
   PROVIDER_SPEND_EXHAUSTED: { category: 'error', render: (p, l) => ({ message: p['settled'] !== undefined && p['held'] !== undefined
     ? t('error.PROVIDER_SPEND_EXHAUSTED.totals', p, l) : t('error.PROVIDER_SPEND_EXHAUSTED', p, l) }) },
 }, plainErrors('error.', {
-  PROVIDER_SPEND_BUDGET_EXISTS: 'error', PROVIDER_SPEND_BUDGET_ABSENT: 'usage', PROVIDER_SPEND_TARIFF_UNCACHED: 'error', PROVIDER_SPEND_TARIFF_UNVERIFIED: 'error', PROVIDER_SPEND_FROZEN: 'error',
+  PROVIDER_SPEND_BUDGET_EXISTS: 'error', PROVIDER_SPEND_RUN_CEILING: 'error', PROVIDER_SPEND_BUDGET_ABSENT: 'usage', PROVIDER_SPEND_TARIFF_UNCACHED: 'error', PROVIDER_SPEND_TARIFF_UNVERIFIED: 'error', PROVIDER_SPEND_FROZEN: 'error',
   MODEL_INVOCATION_QUOTA_EXHAUSTED: 'error', MODEL_INVOCATION_CAPACITY_EXHAUSTED: 'error', OPENAI_CHAT_DEFINITION_INVALID: 'error', OPENAI_CHAT_REQUEST_INVALID: 'error',
   OPENAI_CHAT_REQUEST_TOO_LARGE: 'error', OPENAI_CHAT_RESPONSE_TOO_LARGE: 'error', OPENAI_CHAT_TIMEOUT: 'error', OPENAI_CHAT_CANCELLED: 'error',
   OPENAI_CHAT_TRANSPORT_UNKNOWN: 'error', OPENAI_CHAT_UNREACHABLE: 'error', OPENAI_CHAT_MODEL_MISMATCH: 'error', OPENAI_CHAT_CACHE_SALT_UNAVAILABLE: 'error', MODEL_ACTIVATION_INVALID: 'error',
@@ -512,7 +512,7 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
 }, plainErrors('error.', { EFFECT_CONFLICT: 'error' }), {
   EFFECT_OUTCOME_UNKNOWN: { category: 'error', render: (p, l) => ({ message: t('error.EFFECT_OUTCOME_UNKNOWN', p, l), suggestion: effectNextStep('unknown', p, l) }) },
 }, plainErrors('error.', {
-  EFFECT_NOT_COMPENSABLE: 'error', EFFECT_REJECTED: 'error', EFFECT_TARGET_CHANGED: 'error',
+  EFFECT_NOT_COMPENSABLE: 'error', EFFECT_NOT_DECLARABLE: 'error', EFFECT_REJECTED: 'error', EFFECT_TARGET_CHANGED: 'error',
   // KC-R5: the authorized context reopened after an approval wait differs from the one the request was admitted in.
   OPERATION_CONTEXT_CHANGED: 'error',
   OPERATION_COMPENSATION_TARGET_KIND_MISMATCH: 'config',

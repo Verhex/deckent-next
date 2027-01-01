@@ -40,9 +40,9 @@ export function minimumApprovalAssurance(policyInput: unknown, scopeId: string, 
   for (const rule of rules) if (matches(rule, scopeId, subject, risk) && registry.rank(rule.minimum) > registry.rank(minimum)) minimum = rule.minimum;
   return minimum;
 }
-/** The authoritative minimum of a stored request at decision time (the request's own facts snapshot is information only). */
+/** The authoritative minimum of a stored request at decision time (the request's own facts snapshot is information only). Showing a result has no call to rate: always `turn-bound`. */
 export const requiredApprovalAssurance = (policy: unknown, request: ApprovalRequest, registry?: ApprovalAssuranceRegistry) =>
-  minimumApprovalAssurance(policy, request.scopeId, approvalSubject(request).kind, approvalFacts(request)?.risk ?? null, registry);
+  minimumApprovalAssurance(policy, request.scopeId, approvalSubject(request).kind, request.schemaVersion === 5 && request.subject.kind === 'agent-tool-call' ? null : approvalFacts(request)?.risk ?? null, registry);
 
 /** Facts of one agent tool-call card: its permission cell (null: the caller could not name it, e.g. an MCP trust card). */
 export function agentToolApprovalFacts(policy: unknown, scopeId: string, cell: string | null): ApprovalFacts {

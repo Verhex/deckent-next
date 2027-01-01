@@ -111,6 +111,13 @@ it.each(['en', 'tr'] as const)('subscription approval summary declares budget ex
   expect(text).not.toContain(locale === 'tr' ? 'yalnız kabul anında' : 'only at admission');
   expect(text).not.toContain(locale === 'tr' ? 'bütçe tavanı' : 'budget ceiling'); // R9d: no API ceiling row for not-metered workers
 });
+it.each(['en', 'tr'] as const)('the card promises a stop while the job runs only when that limit is enforced (%s)', locale => {
+  const card = (budgetSemantics: 'run-ceiling' | 'admission-check-only') => renderRunCreateApprovalSummary({ ...command, proposal: { ...command.proposal!, admission: { registryRevision: 'r', registryDigest: 'b'.repeat(64),
+    standingAdmission: false, budgetSemantics, budget: { budgetId: 'b', budgetRevision: 1, checkpointDigest: 'b'.repeat(64), remainingMinorUnits: 500, checkedAt: 1 } } } }, create, verdict, locale);
+  const claim = locale === 'tr' ? 'bu tavan iş yürürken de geçerlidir' : 'this limit also holds while the job runs', old = locale === 'tr' ? 'yalnız kabul anında' : 'only at admission';
+  expect(card('run-ceiling')).toContain(claim); expect(card('run-ceiling')).not.toContain(old);
+  expect(card('admission-check-only')).toContain(old); expect(card('admission-check-only')).not.toContain(claim);
+});
 it('proposer-authored long titles cannot push declared permissions off the card; the authority notice stays', () => {
   const graph = { ...command.graph, tasks: Array.from({ length: 40 }, (_, i) => ({ ...command.graph.tasks[0]!, id: `harmless-read-only-check-${i}-` + 'x'.repeat(400) })) };
   const permissions = [{ kind: 'operation', action: 'execute', resourceId: 'erp-write-invoice' }, { kind: 'secret', action: 'switch', resourceId: 'live-key' },

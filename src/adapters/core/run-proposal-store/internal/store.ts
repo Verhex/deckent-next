@@ -97,11 +97,10 @@ export class SqliteRunProposals {
       || encodeCommandProjection('actor', record.proposal.proposer) !== encodeCommandProjection('actor', create.actor)
       || JSON.stringify(record.binding) !== JSON.stringify(create.proposal)) throw ErrorRegistry.createError('RUN_PROPOSAL_COMMAND_CONFLICT');
     if (record.binding.admission.budgetSemantics) {
-      const semantics = create.execution.tasks.every(row => classifyWorkSpending({ kind: 'worker', profile: row.profile }) === 'not-metered')
-        ? 'not-metered' : 'admission-check-only';
-      if (semantics !== record.binding.admission.budgetSemantics) throw ErrorRegistry.createError('RUN_PROPOSAL_BASIS_STALE');
+      const free = create.execution.tasks.every(row => classifyWorkSpending({ kind: 'worker', profile: row.profile }) === 'not-metered');
+      if (free !== (record.binding.admission.budgetSemantics === 'not-metered')) throw ErrorRegistry.createError('RUN_PROPOSAL_BASIS_STALE');
     }
-    // The same writer lock protects the admission-time monetary snapshot. No reservation or runtime ceiling is created.
+    // The same writer lock protects the admission-time monetary snapshot. No reservation is created; each paid call checks the job's ceiling itself.
     const budget = record.binding.admission.budget;
     if (record.binding.admission.budgetSemantics === 'not-metered') return record;
     if (!budget) throw corrupt();

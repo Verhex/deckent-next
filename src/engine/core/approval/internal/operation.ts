@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { type Policy, approvalRequestSchema, approvalSubject, encodeCommandProjection, isEffectOpen, ApprovalError, type ApprovalActor, type ApprovalRecord,
-  type ApprovalSubject, type EffectCommand, type EffectIntentApproval, type OperationDescriptor, type VerifiedPrincipal } from '#domain/index.js';
+  type EffectDeclarationApprovalSubject, type ExecutionApprovalSubject, type EffectCommand, type EffectIntentApproval, type OperationDescriptor, type VerifiedPrincipal } from '#domain/index.js';
 import { sha256, type IntegrityAuthority, type TrustedClock } from '#platform/index.js';
 import type { PolicySource } from '#engine/core/policy/index.js';
 import type { EffectAdmission, EffectApprovalContext, EffectApprovalGate } from '#engine/core/effect/index.js';
@@ -9,12 +9,16 @@ import { admitDecided, approvalRequestDigest, expireDue, sealApproval, verifyApp
 import { operationApprovalFacts } from './assurance.js';
 import { CONFIG_CHANGE_SUBJECT_PROTOCOL_VERSION } from './config-change.js';
 
-type OperationSubject = Extract<ApprovalSubject, { kind: 'operation' }>;
+type OperationSubject = Extract<ExecutionApprovalSubject, { kind: 'operation' }>;
 /** The action an operation approval authorizes (C12 G1): this scope, this requester and exactly this command — operation id@version, target record, canonical input
  * digest, descriptor + endpoint binding, expected version and compensation reference. KC-R4 D2 (configured targets): also the installation, project and exact wire key. */
 export const operationApprovalActionDigest = (scopeId: string, subject: OperationSubject, requester: ApprovalActor, key?: EffectApprovalContext['key']) => sha256(key
   ? encodeCommandProjection('operation-approval:2', { scopeId, subject, requester, installationId: key.installationId, projectId: key.projectId, wireKey: key.wireKey })
   : encodeCommandProjection('operation-approval:1', { scopeId, subject, requester }));
+
+/** The action a declaration approval authorizes: this requester's exact statement about this recorded effect. Its own label, so no execution approval has this digest. */
+export const effectDeclarationActionDigest = (scopeId: string, subject: EffectDeclarationApprovalSubject, requester: ApprovalActor) =>
+  sha256(encodeCommandProjection('effect-declaration:1', { scopeId, subject, requester }));
 
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export interface OperationApprovalBrokerOptions {
   /** Pending request lifetime (`approvals.requestTtlMs`). */
@@ -64,7 +68,7 @@ export class OperationApprovalBroker implements EffectApprovalGate {
     if (!loaded) throw new ApprovalError('APPROVAL_MISSING');
     const record = verifyApproval(loaded, this.integrity), subject = approvalSubject(record.request);
     if (record.status !== 'decided' || record.decision?.decision !== 'allow' || record.request.actionDigest !== reference.actionDigest
-      || subject.kind !== 'operation' || subject.commandId !== command.commandId || record.decision.requestDigest !== approvalRequestDigest(record.request)
+      || subject.kind !== 'operation' || 'purpose' in subject || subject.commandId !== command.commandId || record.decision.requestDigest !== approvalRequestDigest(record.request)
       || (key?.stored === 'v2' && reference.actionDigest !== operationApprovalActionDigest(command.scopeId, subject, record.request.requester, key))) {
       throw new ApprovalError('APPROVAL_CONFLICT');
     }

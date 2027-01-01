@@ -92,6 +92,11 @@ it('still prints an existing Run with exit 0; a dependency-failed Run names the 
   expect(subscription).toContain('Workers: subscription or local model — no extra cost; budget check does not apply.'); expect(subscription).not.toContain('API —');
   expect(api).toContain('API — no total Run spending limit is enforced during execution.');
   expect(renderRunInspect({ run: proposal('not-metered') } as never, 'tr', false)).not.toContain('API —');
+  // Owner 387: a subscription job whose recovery call was paid shows the cost and says that nothing approved stops it.
+  const spending = { enforced: false, currency: 'USD', limitMinorUnits: null, settledExactMinorUnits: '1.5', settledMinorUnits: 2, heldMinorUnits: 3, remainingMinorUnits: null };
+  expect(renderRunInspect({ run: proposal('not-metered'), spending } as never, 'en', false)).toContain('settled $0.02, reserved or not yet known $0.03. Calls made before deckent began linking paid calls to jobs are not included. No approved limit stops them for this job.');
+  expect(renderRunInspect({ run: proposal('admission-check-only'), spending } as never, 'tr', false)).toContain('işlere bağlanmasından önce yapılan çağrılar bu tutarda yoktur');
+  expect(renderRunInspect({ run: proposal('admission-check-only'), spending: { ...spending, enforced: true, limitMinorUnits: 10, remainingMinorUnits: 5 } } as never, 'en', false)).toContain('Approved spending limit $0.10; $0.05 left.');
 });
 
 

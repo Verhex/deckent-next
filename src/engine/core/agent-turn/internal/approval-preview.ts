@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { decisionPreview } from '#platform/index.js';
 
 /** The sealed summary and streamed card share this reason; ordinary cells retain their existing summary. */
 export function agentToolApprovalSummary(input: { readonly tool: string; readonly resource: string; readonly argsDigest: string;
@@ -10,9 +11,9 @@ export function agentToolApprovalSummary(input: { readonly tool: string; readonl
 /** Largest approval preview in UTF-8 bytes: far below the event bound and any frame, whatever the script (Astra 2094 R3). */
 export const APPROVAL_PREVIEW_MAX_BYTES = 16_384;
 
-/** Reuse the same bounded preview and owner-only retention for streamed and stored cards. */
-export async function prepareApprovalPreview(text: string, keep: ((text: string) => Promise<string>) | null) {
-  const kept = keep && Buffer.byteLength(text, 'utf8') > APPROVAL_PREVIEW_MAX_BYTES ? await keep(text) : null;
+/** Reuse the same bounded preview and owner-only retention for streamed and stored cards; `decisionPreview` makes the whole text safe to read before it is cut or kept, or empty when it cannot. */
+export async function prepareApprovalPreview(raw: string, keep: ((text: string) => Promise<string>) | null, options: Parameters<typeof decisionPreview>[1] = {}) {
+  const text = decisionPreview(raw, options), kept = keep && Buffer.byteLength(text, 'utf8') > APPROVAL_PREVIEW_MAX_BYTES ? await keep(text) : null;
   return boundApprovalPreviewFacts(text, kept);
 }
 
@@ -46,8 +47,7 @@ export function boundApprovalPreviewFacts(text: string, fullAt: string | null = 
   const marker = (shown: number, bytes: number) => `[Deckent: preview cut to ${shown} of ${lines.length} lines (${bytes} of ${total} bytes); `
     + `whole text sha256 ${digest}${fullAt ? `; complete at ${fullAt}` : '; not kept'}]`;
   const budget = maxBytes - Buffer.byteLength(marker(lines.length, total), 'utf8') - 1;
-  const kept: string[] = [];
-  let bytes = 0;
+  const kept: string[] = []; let bytes = 0;
   for (const line of lines) {
     const size = Buffer.byteLength(line, 'utf8') + 1;
     if (bytes + size <= budget) { kept.push(line); bytes += size; continue; }

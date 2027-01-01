@@ -22,6 +22,19 @@ function verdict(input: ReturnType<typeof files>, actor: typeof owner, value: Po
 }
 
 describe('delegation bound (POLICY-ADMIN P1)', () => {
+  it('hands on the right to declare an operation only from a rule that names it: neither the owner role nor any wildcard carries it', () => {
+    const operation = (id: string, principal: typeof owner, actions: unknown) => grant(id, principal, { actions, resource: { kind: 'operation', ids: ['erp.post'] } });
+    const add = (actions: unknown) => change({ kind: 'grant.add', grant: operation('handed', other, actions) });
+    const role = { id: 'closer', permissions: [{ id: 'close', effect: 'allow', actions: ['declare'], resource: { kind: 'operation', ids: ['erp.post'] } }] };
+    const bind = change({ kind: 'binding.add', binding: { id: 'closers', principals: [other], roles: ['closer'], scopes: ['s1'] } });
+    for (const f of [files([], [role]), files([operation('wide', member, 'all')], [role])]) {
+      const actor = f.policy.grants.length ? member : owner;
+      expect(verdict(f, actor, add(['execute']))).toEqual({ ok: true }); expect(verdict(f, actor, add('all'))).toEqual({ ok: true });
+      for (const wanted of [add(['declare']), add(['execute', 'declare']), bind]) expect(verdict(f, actor, wanted)).toMatchObject({ ok: false, reason: 'no-grant', cell: { action: 'declare' } });
+    }
+    const named = files([operation('named', member, ['declare'])], [role]);
+    expect(verdict(named, member, add(['declare']))).toEqual({ ok: true }); expect(verdict(named, member, bind)).toEqual({ ok: true });
+  });
   it('lets the owner root (installation-owner role, every vocabulary kind) grant and bind any vocabulary cell, through the evaluator data only', () => {
     const f = files();
     expect(verdict(f, owner, change({ kind: 'grant.add', grant: grant('m-read', member, { resource: { kind: 'agent-tool', ids: 'all' }, actions: 'all', scopes: 'all' }) })))

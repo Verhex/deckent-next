@@ -68,18 +68,20 @@ export async function openConfiguredNativeWorkerTools(root: string, request: Par
     prepare: async (tool, args) => tool.toolClass === 'shell' || tool.toolClass === 'edit' ? decisions.prepare(tool, args) : Promise.resolve({ ok: true }), describe,
     ...(unattended && !restarted ? { unattended: unattended.refusal } : { async requestApproval(input, callSignal) {
       if (callSignal.aborted) return 'cancelled';
+      // A worker's finished result has no asking chat to show its text in: it stays withheld, with no card and no "effect not entered" record.
+      if (input.purpose.kind !== 'execute') return 'policy-deny';
       const journal = openSqliteApprovalStore(await context.path(), context.config.storage.sqlite);
       let kept: string | null = null;
       try {
         const integrity = await openLocalIntegrityAuthority(context.layout, context.config.approvals.keyFile, true), policy = await context.policy.load();
         const started = clock.sample(), { id, issuer, subject: actor } = context.principal;
         const raw = edits.preview(input.tool.name, input.args) ?? shell.previewText(input.tool.name, input.args) ?? chatTurnApprovalPreview(input.tool.name, input.args);
-        const preview = await prepareApprovalPreview(redactForRecord(raw, known), async text => kept = await keepFullPreview(context.layout, sha256(`${turnId}\0${input.round}\0${input.index}`), text));
+        const preview = await prepareApprovalPreview(raw, async text => kept = await keepFullPreview(context.layout, sha256(`${turnId}\0${input.round}\0${input.index}`), text), { redact: text => redactForRecord(text, known), known, crlf: input.tool.toolClass === 'edit', args: input.args });
         const record = requestAgentToolApproval(journal.store, integrity, { scopeId, requester: { id, issuer, subject: actor },
           origin: { kind: 'worker-tool-call', identity: request.identity, turnId, resourceDigest: sha256(input.target ?? '(no target)'), argsDigest: input.argsDigest },
           preview: { schemaVersion: 1, argsDigest: input.argsDigest, text: projectModelIngressField(preview.text).modelText, cut: preview.cut },
           subject: approvals.subject(input, input.tool, input.target, input.argsDigest), facts: agentToolApprovalFacts(policy, scopeId, decisions.cell(input.tool, input.args)),
-          policyRevision: policy.revision, summary: workerToolCardSummary({ identity: request.identity, turnId, tool: input.tool.name, resource: redactForRecord(input.target ?? '(no target)', known), resourceDigest: sha256(input.target ?? '(no target)'), argsDigest: input.argsDigest }),
+          policyRevision: policy.revision, summary: workerToolCardSummary({ identity: request.identity, turnId, tool: input.tool.name, resource: preview.text ? redactForRecord(input.target ?? '(no target)', known) : '—', resourceDigest: sha256(input.target ?? '(no target)'), argsDigest: input.argsDigest }),
           createdAt: started.wallMs, expiresAt: started.wallMs + context.config.approvals.requestTtlMs });
         const answer = await settleAgentToolApproval(journal.store, integrity, record, clock, callSignal, started, { ...(input.personDenied ? { personDenied: input.personDenied } : {}),
           recheck: async () => { await recheckNativeWorkerUse(root, scopeId, binding, options); return await new AgentToolPolicyAuthorization(context.policy).decide(input.tool, scopeId, context.principal) !== 'deny'; },

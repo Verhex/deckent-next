@@ -6,7 +6,7 @@ import { counterSchema, createImmutableJsonObjectSchema, encodeModelBindingDefin
   identitySchema, modelActivationActorSchema, modelActivationAuthorizationSchema, modelInvocationCommandSchema,
   MODEL_INVOCATION_NATIVE_JSON_LIMITS, modelInvocationProfileSchema, parseModelActivationRecord,
   parseModelBindingDefinition as parseModelBindingDefinitionRaw, parseModelInvocationCommand, parseModelInvocationReceipt, parseModelReference,
-  modelInvocationRequestEvidence, providerSpendBudgetSchema, providerSpendQuoteSchema, type ModelInvocationActor, type ModelInvocationReceipt } from '#domain/index.js';
+  modelInvocationRequestEvidence, providerSpendBudgetSchema, providerSpendQuoteSchema, providerSpendRunAttemptSchema, type ModelInvocationActor, type ModelInvocationReceipt } from '#domain/index.js';
 import { ModelInvocationStoreError, type ModelInvocationAdmission } from './port.js';
 import { verifyModelActivationRecord } from '#engine/core/model-activation/index.js';
 
@@ -15,7 +15,7 @@ const admissionSchema = z.strictObject({ command: modelInvocationCommandSchema, 
   actor: modelActivationActorSchema, authorization: modelActivationAuthorizationSchema, definition: z.unknown().optional(),
   activation: z.unknown().optional(), profile: modelInvocationProfileSchema, profileDigest: hex,
   invocationId: identitySchema, claimedAtMs: counterSchema,
-  spending: z.strictObject({ budget: providerSpendBudgetSchema, quote: providerSpendQuoteSchema }).readonly().optional() });
+  spending: z.strictObject({ budget: providerSpendBudgetSchema, quote: providerSpendQuoteSchema }).readonly().optional(), run: providerSpendRunAttemptSchema.optional() });
 const admissionEnvelope = createImmutableJsonObjectSchema(MODEL_INVOCATION_NATIVE_JSON_LIMITS);
 export function modelInvocationRequestDigest(input: unknown): string {
   return createHash('sha256').update(encodeModelInvocationRequest(input), 'utf8').digest('hex');
@@ -52,6 +52,7 @@ export function parseModelInvocationAdmission(input: unknown): ModelInvocationAd
     || JSON.stringify(activation.reference) !== JSON.stringify(command.reference)
     || parsed.data.profile.scopeId !== command.scopeId || parsed.data.profile.bindingDigest !== command.expectedBinding.digest
     || JSON.stringify(parsed.data.profile.reference) !== JSON.stringify(command.reference)
+    || (parsed.data.run && parsed.data.run.scopeId !== command.scopeId)
     || (parsed.data.spending && (parsed.data.spending.budget.scopeId !== command.scopeId
       || parsed.data.spending.quote.scopeId !== command.scopeId
       || parsed.data.spending.budget.currency !== parsed.data.spending.quote.currency
@@ -62,7 +63,7 @@ export function parseModelInvocationAdmission(input: unknown): ModelInvocationAd
   return Object.freeze({ command, requestDigest: parsed.data.requestDigest, actor: parsed.data.actor,
     authorization: parsed.data.authorization, definition, activation, profile: parsed.data.profile,
     profileDigest: parsed.data.profileDigest, invocationId: parsed.data.invocationId, claimedAtMs: parsed.data.claimedAtMs,
-    ...(parsed.data.spending ? { spending: parsed.data.spending } : {}) });
+    ...(parsed.data.spending ? { spending: parsed.data.spending } : {}), ...(parsed.data.run ? { run: parsed.data.run } : {}) });
 }
 export function verifyModelInvocationReceipt(input: unknown): ModelInvocationReceipt {
   try {

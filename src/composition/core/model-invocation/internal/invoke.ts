@@ -6,7 +6,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { t, resolveLocale, SystemTrustedClock, type ConfigLoadOptions, type TrustedClock } from '#platform/index.js';
 import { configuredModelInvocationDeliverySurfaces } from './delivery-audit.js';
 import { randomUUID } from 'node:crypto';
-import { ModelInvocationError, modelInvocationCommandInputSchema, type ModelInvocationCommand, type ModelInvocationDeltaSink } from '#domain/index.js';
+import { ModelInvocationError, modelInvocationCommandInputSchema, type ModelInvocationCommand, type ModelInvocationDeltaSink, type ProviderSpendRunAttempt } from '#domain/index.js';
 import { configuredInvocationProfiles, verifiedPrincipal, ModelInvocationApplication, ModelInvocationPolicyAuthorization, ModelBindingApplication, ModelActivationApplication, ModelActivationPolicyAuthorization, assessModelInvocationProfileDeliveries, type ModelCapacityNotice, type ModelInvocationControllers, type ModelInvocationDelivery } from '#engine/index.js';
 import { openSqliteModelInvocationStore, openSqliteModelActivationReader, openSqliteModelActivationStore, type LocalPeerIdentity } from '#adapters/index.js';
 import { queryFailure } from '#composition/core/query-errors/index.js';
@@ -20,6 +20,7 @@ type ApplicationOptions = {
   context: Awaited<ReturnType<typeof loadInvocationContext>>; options: ConfigLoadOptions; host?: RuntimeModelInvocationHost | undefined;
   onPaidUsage?: ((limit: ClaudeRateLimit, signal?: AbortSignal) => Promise<void>) | undefined; snapshot?: ModelInspectionSnapshot; readOnly?: boolean; entry?: 'raw' | 'feature'; profileGuard?: InvocationGuard['profile'] | undefined;
   observeSpending?: InvocationGuard['spending'] | undefined; agent?: ModelInvocationNativeBinding | undefined;
+  /** The attempt the call is made for: named by code that holds its record, never read from a command. */ run?: ProviderSpendRunAttempt | undefined;
 };
 const MILLISECONDS_PER_SECOND = 1000;
 /** Preflight, admission and later rounds share one transient notice, outside the assistant transcript. */
@@ -38,15 +39,15 @@ type InvokeOptions = {
   input: ModelInvocationCommand; loadContext: (scopeId: string) => ReturnType<typeof loadInvocationContext>; options: ConfigLoadOptions;
   signal?: AbortSignal | undefined; delivery?: ModelInvocationDelivery | undefined; host?: RuntimeModelInvocationHost | undefined;
   onDelta?: ModelInvocationDeltaSink | undefined; entry?: 'raw' | 'feature'; onNotice?: ((text: string) => void | Promise<void>) | undefined;
-  guard?: InvocationGuard | undefined; agent?: ModelInvocationNativeBinding | undefined; terminal?: string | undefined;
+  guard?: InvocationGuard | undefined; agent?: ModelInvocationNativeBinding | undefined; terminal?: string | undefined; run?: ProviderSpendRunAttempt | undefined;
 };
 export interface RuntimeModelInvocationHost { readonly ownerId: string; readonly controllers: ModelInvocationControllers; readonly clock?: TrustedClock }
 /** A direct local invocation. A claimed operation is never sent again by receipt replay. */
 export async function invokeConfiguredModel(projectRoot: string, input: ModelInvocationCommand, options: ConfigLoadOptions = {}, signal?: AbortSignal, delivery?: ModelInvocationDelivery) { return invoke({ input, loadContext: scopeId => loadInvocationContext(projectRoot, scopeId, options, 'write'), options, signal, delivery }); }
 /** S4B-3: a composition-root workload (the memory evaluator) invokes under its own verified principal and grants (V5); no client channel reaches it. */
 export async function invokeConfiguredModelAs(projectRoot: string, input: ModelInvocationCommand, principal: Awaited<ReturnType<typeof loadInvocationContext>>['principal'], options: ConfigLoadOptions = {}, signal?: AbortSignal,
-  guard?: { profile(profile: import('#domain/index.js').ModelInvocationProfile): Promise<void>; spending(value: import('#engine/index.js').ModelInvocationSpending): void }, firstUse: FirstUse = 'create') {
-  return invoke({ input, loadContext: async scopeId => Object.freeze({ ...await loadInvocationContext(projectRoot, scopeId, options, 'write', firstUse), principal }), options, signal, entry: 'feature', guard });
+  guard?: { profile(profile: import('#domain/index.js').ModelInvocationProfile): Promise<void>; spending(value: import('#engine/index.js').ModelInvocationSpending): void }, firstUse: FirstUse = 'create', run?: ProviderSpendRunAttempt) {
+  return invoke({ input, loadContext: async scopeId => Object.freeze({ ...await loadInvocationContext(projectRoot, scopeId, options, 'write', firstUse), principal }), options, signal, entry: 'feature', guard, run });
 }
 /** Code-only feature preflight: checked profile, native quote and exact-request provider count, without a model call or claim. */
 export async function prepareConfiguredModelAs(projectRoot: string, input: ModelInvocationCommand, principal: Awaited<ReturnType<typeof loadInvocationContext>>['principal'], options: ConfigLoadOptions = {}, signal?: AbortSignal): Promise<{ profile: import('#domain/index.js').ModelInvocationProfile | null; spending: import('#engine/index.js').ModelInvocationSpending | null; measurement: import('#engine/index.js').ModelInvocationMeasurement | null }> {
@@ -65,12 +66,12 @@ export async function prepareConfiguredModelAs(projectRoot: string, input: Model
 export async function previewConfiguredModel(projectRoot: string, input: ModelInvocationCommand, options: ConfigLoadOptions = {}) { try { return await application({ context: await loadInvocationContext(projectRoot, input.scopeId, options, 'read'), options }).preview(input); } catch (error) { throw queryFailure(error); } }
 /** Internal runtime wiring only. A missing/invalid peer never falls back to process identity. */
 export async function invokePeerConfiguredModel(projectRoot: string, input: ModelInvocationCommand, peer: LocalPeerIdentity, options: ConfigLoadOptions = {}, delivery?: ModelInvocationDelivery, host?: RuntimeModelInvocationHost, onDelta?: ModelInvocationDeltaSink, signal?: AbortSignal) { return invoke({ input, loadContext: scopeId => loadPeerInvocationContext(projectRoot, scopeId, options, peer, 'write'), options, signal, delivery, host, onDelta }); }
-export async function invoke({ input, loadContext, options, signal, delivery, host, onDelta, entry = 'raw', onNotice, capacity, guard, agent, terminal }: InvokeOptions) {
+export async function invoke({ input, loadContext, options, signal, delivery, host, onDelta, entry = 'raw', onNotice, capacity, guard, agent, terminal, run }: InvokeOptions) {
   try {
     const command = parsedCommand(input), context = await loadContext(command.scopeId);
     const language = resolveLocale(undefined, options.env ?? process.env, context.config.language);
     const onPaidUsage = onNotice ? (limit: ClaudeRateLimit, lineSignal?: AbortSignal) => notifyNativePaidUsage(limit, language, host ?? options, terminal ?? '', command.scopeId, onNotice, AbortSignal.any([...(signal ? [signal] : []), ...(lineSignal ? [lineSignal] : [])])) : undefined;
-    const forCommand = (value: ModelInvocationCommand) => application({ context, options, host, entry, agent, onPaidUsage, observeSpending: guard?.spending,
+    const forCommand = (value: ModelInvocationCommand) => application({ context, options, host, entry, agent, run, onPaidUsage, observeSpending: guard?.spending,
       capacityNotice: capacity,
       profileGuard: async profile => { await configuredContinuationPin(value)?.(profile); await guard?.profile(profile); } });
     const app = forCommand(input);
@@ -103,7 +104,7 @@ function parsedCommand(input: ModelInvocationCommand) {
   if (!parsed.success) throw new ModelInvocationError('MODEL_INVOCATION_INVALID');
   return parsed.data as ModelInvocationCommand;
 }
-export function application({ context, options, host, capacityNotice, readOnly = false, entry = 'raw', profileGuard, observeSpending, agent, snapshot, onPaidUsage }: ApplicationOptions) {
+export function application({ context, options, host, capacityNotice, readOnly = false, entry = 'raw', profileGuard, observeSpending, agent, snapshot, onPaidUsage, run }: ApplicationOptions) {
   // One trusted clock for pricing and durable invocation records (I40).
   const clock = host?.clock ?? new SystemTrustedClock(), configuredNative = createConfiguredModelInvocationNative(context, options, clock, readOnly, agent, readOnly ? snapshot : undefined, onPaidUsage);
   const verifier = verifiedPrincipal(context.principal), bindings = readOnly && snapshot ? snapshot.bindings : new ModelBindingApplication({ async read() { return (await context.freshConfig())['provider_catalog']; } });
@@ -122,7 +123,7 @@ export function application({ context, options, host, capacityNotice, readOnly =
       return new ModelActivationApplication(verifier, new ModelActivationPolicyAuthorization(context.policy), bindings,
         async () => openSqliteModelActivationStore(await context.path(), config.storage.sqlite, 'forbid'), () => clock.sample().wallMs,
         { profiles: { profiles: configuredInvocationProfiles(config) }, surfaces: configuredModelInvocationDeliverySurfaces(config), assess: assessModelInvocationProfileDeliveries }).admit(command);
-    }, entry);
+    }, entry, run);
 }
 /** Connected application features only; no wire field selects this path. */
 export async function invokeConfiguredFeatureModel(projectRoot: string, input: ModelInvocationCommand, options: ConfigLoadOptions = {}, signal?: AbortSignal) {

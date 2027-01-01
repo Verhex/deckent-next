@@ -196,7 +196,6 @@ function approvalWindowLabels(locale: Locale): WorkSurfaceLabels['approvalWindow
       'fetch-unlisted': t('terminal.approval.window.rule.fetch-unlisted', {}, locale),
       'mcp-call': t('terminal.approval.window.rule.mcp-call', {}, locale),
       'mcp-floor': t('terminal.approval.window.rule.mcp-floor', {}, locale), 'effect-operation': t('terminal.approval.window.rule.effect-operation', {}, locale),
-      'model-ingress-result': t('terminal.approval.window.rule.model-ingress-result', {}, locale),
       unknown: t('terminal.approval.window.rule.unknown', {}, locale) },
     mode: {
       standart: t('terminal.approval.window.mode.standart', {}, locale),
@@ -226,6 +225,9 @@ function approvalWindowLabels(locale: Locale): WorkSurfaceLabels['approvalWindow
       authority: t('terminal.approval.window.risk.authority', {}, locale),
       unknown: t('terminal.approval.window.risk.unknown', {}, locale) },
     ...approvalWindowFactLabels(locale),
+    result: { title: t('terminal.approval.window.result.title', {}, locale), what: t('terminal.approval.window.result.what', {}, locale), undo: t('terminal.approval.window.result.undo', {}, locale),
+      scope: t('terminal.approval.window.result.scope', {}, locale), preview: t('terminal.approval.window.result.preview', {}, locale), elsewhere: t('terminal.approval.window.result.elsewhere', {}, locale), unavailable: t('terminal.approval.window.result.unavailable', {}, locale),
+      time: t('terminal.approval.window.result.time', {}, locale), expired: t('terminal.approval.window.result.expired', {}, locale) },
     time: t('terminal.approval.window.time', {}, locale), expired: t('terminal.approval.window.expired', {}, locale), ageUnknown: t('terminal.approval.window.ageUnknown', {}, locale), previewCut: t('terminal.approval.window.previewCut', {}, locale), cramped: t('terminal.approval.window.cramped', {}, locale), brief: t('terminal.approval.window.brief', {}, locale), valueMore: t('terminal.approval.window.valueMore', {}, locale),
     fullCommand: t('terminal.approval.window.fullCommand', {}, locale), noStructured: t('terminal.approval.window.noStructured', {}, locale),
     detail: {

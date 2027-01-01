@@ -1,7 +1,7 @@
 import { z } from 'zod';
-import { AGENT_TOOL_RESULT_RULE, agentTurnStreamEventSchema, chatTurnCommandSchema, interruptedCalls, interruptedReply } from '#domain/index.js';
+import { agentTurnStreamEventSchema, chatTurnCommandSchema, interruptedCalls, interruptedReply } from '#domain/index.js';
 import { agentToolArgumentsDigest, uncertainToolRepeat } from '#engine/index.js';
-import { ErrorRegistry } from '#platform/index.js';
+import { ErrorRegistry, snapshotKnownSecrets, terminalSafeText } from '#platform/index.js';
 import { describe, expect, it } from 'vitest';
 import type { AgentTurnStreamEvent, ChatTurnCancellation, ChatTurnCommand, ChatTurnResult } from '#domain/index.js';
 import { streamTerminalAgentTurn, type TerminalAgentTurnPorts } from '#surfaces/core/terminal-turn/index.js';
@@ -208,6 +208,13 @@ describe('terminal agent turn stream', () => {
     const closing = await failed(), partial = await failed('Part');
     expect.soft(closing).toEqual([{ kind: 'done', finish: 'error', note: warned }]);
     expect.soft(await failed(undefined, true)).toEqual([{ kind: 'done', finish: 'error', note: warned }]);
+    // A card line mode cannot answer still says exactly which call it refused.
+    let refused = ''; await streamLineTurn((async function* () { yield { kind: 'approval', phase: 'requested', summary: 'run_shell · a\u001b[8mb\u0007 \\\r\nc' } as TurnDelta; })(), { out: { write: () => {} }, err: { write: text => { refused += text; } },
+      cancel: () => {}, project: text => terminalSafeText(text), toolLine: () => '', approvalLine: summary => summary });
+    expect(refused).toBe('run_shell · a<U+001B>[8mb<U+0007> \\<U+000D> c\n');
+    let joined = ''; await streamLineTurn((async function* () { yield { kind: 'approval', phase: 'requested', summary: "run_shell · echo 'abc\u001b]'; touch x; echo '\u0007def'", preview: '' } as TurnDelta; })(), { out: { write: () => {} }, err: { write: text => { joined += text; } },
+      knownSecrets: snapshotKnownSecrets([{ name: 'JOINED', value: 'abcdef' }]), cancel: () => {}, project: text => terminalSafeText(text), toolLine: () => '', approvalLine: (summary, _ran, unshown) => `${summary} ${String(unshown)}` });
+    expect(joined).toBe('‹secret:JOINED› true\n');
     const lineOf = async (deltas: readonly TurnDelta[]) => { let drawn = ''; const line = await streamLineTurn((async function* () { yield* deltas; })(), { out: { write: text => { drawn += text; } },
       err: { write: () => {} }, cancel: () => {}, project: text => text, toolLine: () => '', approvalLine: () => '' }); return { drawn, line }; };
     expect(await Promise.all([lineOf(closing), lineOf(partial)])).toMatchObject([{ drawn: `${warned}\n`, line: { finish: 'error', answer: warned } },
@@ -240,7 +247,7 @@ describe('terminal agent turn stream', () => {
       const abort = new AbortController(), p = ports(async (_command, emit) => {
         emit({ kind: 'message', message: { role: 'assistant', content: '', toolCalls: [{ id: 'c1', name, argumentsJson: '{}' }] } });
         emit({ kind: 'tool.started', callId: 'c1', name, target: 'a.ts' });
-        if (card) emit({ kind: 'approval.requested', callId: 'c1', approvalId: 'ap', revision: 1, summary: 's', preview: 'p', expiresAt: 9, ...(card === 'result' ? { rule: AGENT_TOOL_RESULT_RULE } : {}) } as never);
+        if (card) emit({ kind: 'approval.requested', callId: 'c1', approvalId: 'ap', revision: 1, summary: 's', preview: 'p', expiresAt: 9, ...(card === 'result' ? { purpose: 'show-result' } : {}) } as never);
         if (card === 'allowed') emit({ kind: 'approval.settled', callId: 'c1', approvalId: 'ap', outcome: 'allow' });
         abort.abort(); throw ErrorRegistry.createError('LOCAL_RUNTIME_TRANSPORT');
       });
@@ -257,10 +264,10 @@ describe('terminal agent turn stream', () => {
 
   it('L338: line mode is told whether the refused card came before the call or only for its result', async () => {
     const cards: unknown[] = [];
-    for (const rule of [undefined, AGENT_TOOL_RESULT_RULE]) {
+    for (const purpose of [undefined, 'show-result'] as const) {
       const p = ports(async (command, emit) => {
         emit({ kind: 'tool.started', callId: 'c1', name: 'write_file', target: 'a.ts' });
-        emit({ kind: 'approval.requested', callId: 'c1', approvalId: 'ap', revision: 1, summary: 's', preview: 'p', expiresAt: 9, ...(rule ? { rule } : {}) });
+        emit({ kind: 'approval.requested', callId: 'c1', approvalId: 'ap', revision: 1, summary: 's', preview: 'p', expiresAt: 9, ...(purpose ? { purpose } : {}) });
         return result({ turnId: command.turnId, finish: 'cancelled', answer: null });
       });
       await streamLineTurn(streamTerminalAgentTurn(input, p.value), { out: { write: () => {} }, err: { write: () => {} }, cancel: () => {}, project: text => text,

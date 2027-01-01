@@ -88,7 +88,7 @@
     },
     "transient": [
       "^uninstall-hold\\.json$",
-      "^state/ledger\\.db-(wal|shm|journal|lock)$"
+      "^state/ledger\\.db-(wal|shm|journal|lock|target-[0-9a-f]{2})$"
     ],
     "companionSuffix": ".archive",
     "owner": "uninstall-files",

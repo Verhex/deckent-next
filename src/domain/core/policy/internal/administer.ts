@@ -1,6 +1,6 @@
 import { CodedError, persistedInteger, identitySchema } from '#domain/core/primitives/index.js';
 import { isAiPrincipal, isMcpPrincipal, type VerifiedPrincipal } from '#domain/core/principal/index.js';
-import { evaluatePolicy } from './evaluate.js';
+import { evaluatePolicy, namedActionOnly } from './evaluate.js';
 import { z } from 'zod';
 import { bindingsFileSchema, policyBindingSchema, policyFileSchema, policyGrantSchema, policyRoleSchema, principalGrants, resolvePolicyBindings, type Policy,
   type PolicyBinding, type PolicyFile, type PolicyGrant } from './schema.js';
@@ -171,7 +171,8 @@ const shown = (value: Cell) => value === ALL ? 'all' : value;
  * for exactly this principal) and the restrictions that apply to it: any deny/restriction meeting the cell → `deny`; no allow or
  * require-approval rule covering it → `no-grant`; a require-approval meeting it keeps the cell at require-approval, so an `allow` rule
  * there → `require-approval`; `modeEligible` only where the actor's cell is allow or every meeting require-approval is eligible.
- * Removals pass the same bound (a principal revokes only what it could grant; its own deny can never be lifted this way). The owner
+ * Removals pass the same bound (a principal revokes only what it could grant; its own deny can never be lifted this way).
+ * An action only a naming rule permits (`namedActionOnly`) is handed on or withdrawn only by a holder of such a rule. The owner
  * root is not special: its role is data and a restriction binds it too. Cost is bounded (`POLICY_CHANGE_TOO_LARGE`).
  * The one raise (alpha.56 D1, audit 8328ff4a9): inside a `policy-recovery` change a person (never an AI; the actor's assurance must say os-user) may
  * set to allow only the new side of a same-id `grant.replace` whose old side is their own explicit require-approval rule — principals exactly
@@ -211,12 +212,13 @@ export function delegationWithin(policy: Policy, actor: { readonly issuer: strin
       const hit = (other: { readonly actions: Selection; readonly scopes: Selection; readonly resource: { readonly kind: string; readonly ids: Selection } },
         test: (selection: Selection, cell: Cell) => boolean) => kindCovers(other.resource.kind, value.resource.kind) && test(other.actions, action)
           && test(other.resource.ids, id) && test(other.scopes, scope);
+      const holds = (other: typeof asks[number]) => hit(other, covers) && !(other.actions === 'all' && namedActionOnly(value.resource.kind, action));
       const refuse = (reason: 'deny' | 'require-approval' | 'no-grant' | 'mode-eligible') => Object.freeze({ ok: false as const, ruleId: value.id, reason,
         cell: Object.freeze({ kind: value.resource.kind, action: shown(action), id: shown(id), scope: shown(scope) }) });
       if (denies.some(other => hit(other, meets))) return refuse('deny');
-      if (![...asks, ...allows].some(other => hit(other, covers))) return refuse('no-grant');
+      if (![...asks, ...allows].some(holds)) return refuse('no-grant');
       const asked = asks.filter(other => hit(other, meets));
-      const allowed = asked.length === 0 && allows.some(other => hit(other, covers));
+      const allowed = asked.length === 0 && allows.some(holds);
       if (value.effect === 'allow' && !allowed && !(raise && asked.length === 1 && asked[0] === raise)) return refuse('require-approval');
       if (value.modeEligible === true && !allowed && !asked.every(other => other.modeEligible === true)) return refuse('mode-eligible');
     }

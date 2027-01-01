@@ -228,7 +228,7 @@ describe.skipIf(process.platform !== 'linux')('an attached project that arrives 
     for (const step of { project: [project, source], source: [source, project], 'only the project': [project] }[first]) await step();
     expect([f.version(), p.version()]).toEqual([75, 75]); expect((await succeed(f, ADOPT)).cards).toEqual([MOVE]);
     for (const at of [f, p]) await at.stop(await at.start()); // the upgrade
-    expect([f.version(), p.version()]).toEqual([81, 81]); await open(c, 'BACK');
+    expect([f.version(), p.version()]).toEqual([82, 82]); await open(c, 'BACK');
   }, 90_000);
   it.each(['before', 'after'])('a project without its local reference gets no permission back %s a restart, and no byte changes', async when => {
     const c = await restarted(), { f, p } = c, options = { env: p.env, force: true }, id = (await registration(f)).entries[0]!.attachment.projectId;

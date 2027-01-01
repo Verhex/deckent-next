@@ -15,7 +15,7 @@ function service(replies: Readonly<Record<number, Reply>>, delivered = false) {
       const reply = replies[request.schemaVersion] ?? 'closed', head = { schemaVersion: request.schemaVersion, requestId: request.requestId };
       if (reply === 'closed') throw lost();
       return (reply === 'answers' ? { ...head, ok: true, result: {} } : { ...head, ok: false, error: reply === 'busy' ? { code: 'RUNTIME_SERVICE_BUSY', category: 'error' }
-        : { code: 'RUNTIME_SERVICE_VERSION_UNSUPPORTED', category: 'error', params: { service: 36, client: request.schemaVersion } } }) as never;
+        : { code: 'RUNTIME_SERVICE_VERSION_UNSUPPORTED', category: 'error', params: { service: 37, client: request.schemaVersion } } }) as never;
     }, stream: drop, turn: drop });
   return { sent, fail: (operation: RuntimeServiceOperation) => send(operation, {}, isRuntimeServiceBoundedResultOperation(operation) ? { maxResultBytes: 1024 } : undefined, undefined,
     operation === 'invokeModelStream' ? () => undefined : undefined, undefined, operation === 'chatTurn' ? () => undefined : undefined).then(() => null, (error: unknown) => error) };
@@ -23,9 +23,9 @@ function service(replies: Readonly<Record<number, Reply>>, delivered = false) {
 const operations = runtimeServiceOperationSchema.options.filter(operation => operation !== 'describeService' && operation !== 'shutdownService');
 // A v36 service also answers a v35 describe: it accepted the request and lost its connection, so what it did is unknown whatever its next answers are.
 it.each([
-  ['is busy', { 36: 'busy', 35: 'answers', 34: 'refuses' }],
-  ['answers', { 36: 'answers', 35: 'answers', 34: 'refuses' }],
-  ['refuses', { 36: 'refuses', 35: 'answers', 34: 'refuses' }],
+  ['is busy', { 37: 'busy', 35: 'answers', 34: 'refuses' }],
+  ['answers', { 37: 'answers', 35: 'answers', 34: 'refuses' }],
+  ['refuses', { 37: 'refuses', 35: 'answers', 34: 'refuses' }],
   ['drops one more connection', { 35: 'answers', 34: 'refuses' }],
   ['drops every connection but one', { 35: 'answers' }],
 ] satisfies [string, Record<number, Reply>][])('keeps the outcome unknown for every operation when the current service then %s', async (_name, replies) => {
@@ -39,7 +39,7 @@ it.each([
 it.each([false, true])('an older service that answers later never turns a written request into "nothing was run" (stream delivered: %s)', async delivered => {
   for (const operation of operations) {
     const later = service({ 35: 'answers', 34: 'answers' }, delivered), error = await later.fail(operation) as DeckentError;
-    expect([operation, error]).toMatchObject([operation, { code: 'LOCAL_RUNTIME_TRANSPORT', params: { service: 35, client: 36 } }]); expect(later.sent).toEqual([operation]);
+    expect([operation, error]).toMatchObject([operation, { code: 'LOCAL_RUNTIME_TRANSPORT', params: { service: 35, client: 37 } }]); expect(later.sent).toEqual([operation]);
     for (const [locale, first, claim] of [['en', 'check the recorded work', /nothing was run/iu], ['tr', 'kayıtlı işleri kontrol edin', /hiçbir şey çalıştırılmadı/iu]] as const) {
       const { message } = error.localize!(locale);
       expect(message.indexOf(first)).toBeGreaterThan(0); expect(message.indexOf('deckent runtime restart')).toBeGreaterThan(message.indexOf(first)); expect(message).not.toMatch(claim);
@@ -52,24 +52,28 @@ const described = { schemaVersion: 1, instanceId: 'first', shutdownAvailable: tr
 function lifecycleClient(answer: (operation: string, version: number) => unknown) {
   const sent: string[] = [];
   const client = createRuntimeServiceClient<object>({ readPolicy: async () => null, wait: async () => undefined, mapFailure: error => error as never,
-    attempt: async (operation, _input, _delivery, _signal, _delta, version = 36) => { sent.push(`${operation}@${version}`); const value = answer(operation, version); if (value instanceof Error) throw value; return value; } });
+    attempt: async (operation, _input, _delivery, _signal, _delta, version = 37) => { sent.push(`${operation}@${version}`); const value = answer(operation, version); if (value instanceof Error) throw value; return value; } });
   return { client, sent };
 }
 const failure = (code: Parameters<typeof ErrorRegistry.createError>[0], params = {}) => ErrorRegistry.createError(code, { params });
 it.each(['SERVICE_SHUTDOWN_INSTANCE', 'RUNTIME_SERVICE_BUSY', 'RUNTIME_SERVICE_VERSION_UNSUPPORTED', 'LOCAL_RUNTIME_UNAVAILABLE'] as const)('a lost shutdown stays unknown when the next service answers %s', async code => {
-  const { client, sent } = lifecycleClient((_operation, version) => failure(version === 36 ? 'LOCAL_RUNTIME_TRANSPORT' : code));
+  const { client, sent } = lifecycleClient((_operation, version) => failure(version === 37 ? 'LOCAL_RUNTIME_TRANSPORT' : code));
   await expect(client.shutdownService(command)).rejects.toMatchObject({ code: 'LOCAL_RUNTIME_TRANSPORT' });
-  expect(sent).toEqual(['shutdownService@36']);
+  expect(sent).toEqual(['shutdownService@37']);
 });
 it('a shutdown lost in the older protocol after a typed version refusal is unknown too', async () => {
-  const { client } = lifecycleClient((_operation, version) => version === 36 ? failure('RUNTIME_SERVICE_VERSION_UNSUPPORTED', { service: 35, client: 36 }) : failure('LOCAL_RUNTIME_TRANSPORT'));
+  const { client } = lifecycleClient((_operation, version) => version === 37 ? failure('RUNTIME_SERVICE_VERSION_UNSUPPORTED', { service: 35, client: 37 }) : failure('LOCAL_RUNTIME_TRANSPORT'));
   await expect(client.shutdownService(command)).rejects.toMatchObject({ code: 'LOCAL_RUNTIME_TRANSPORT' });
 });
 it('stops the service it described in the protocol that service answered, so a refusal there is its own', async () => {
   const older = (operation: string, version: number) => version !== 35 ? failure('RUNTIME_SERVICE_VERSION_UNSUPPORTED', { service: 35, client: version }) : operation === 'describeService' ? described : failure('AUTHORITY_WITNESS_REQUIRED');
   const { client, sent } = lifecycleClient(older);
   await client.describeService(); await expect(client.shutdownService(command)).rejects.toMatchObject({ code: 'AUTHORITY_WITNESS_REQUIRED' });
-  expect(sent).toEqual(['describeService@36', 'describeService@35', 'shutdownService@35']);
+  expect(sent).toEqual(['describeService@37', 'describeService@35', 'shutdownService@35']);
+  // A development build on v36, between this protocol and the last published one, is described and stopped the same way.
+  const between = lifecycleClient((operation, version) => version !== 36 ? failure('RUNTIME_SERVICE_VERSION_UNSUPPORTED', { service: 36, client: version }) : operation === 'describeService' ? described : failure('AUTHORITY_WITNESS_REQUIRED'));
+  await between.client.describeService(); await expect(between.client.shutdownService(command)).rejects.toMatchObject({ code: 'AUTHORITY_WITNESS_REQUIRED' });
+  expect(between.sent).toEqual(['describeService@37', 'describeService@36', 'shutdownService@36']);
   // Another instance than the described one starts in the current protocol again.
-  await expect(client.shutdownService({ ...command, instanceId: 'second' })).rejects.toMatchObject({ code: 'AUTHORITY_WITNESS_REQUIRED' }); expect(sent.slice(3)).toEqual(['shutdownService@36', 'shutdownService@35']);
+  await expect(client.shutdownService({ ...command, instanceId: 'second' })).rejects.toMatchObject({ code: 'AUTHORITY_WITNESS_REQUIRED' }); expect(sent.slice(3)).toEqual(['shutdownService@37', 'shutdownService@35']);
 });

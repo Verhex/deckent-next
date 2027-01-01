@@ -20,7 +20,7 @@ export interface ApprovalSurfaceLabels {
   readonly approvalDenied: string;
   /** What a decision's line calls a Run plan (its card opens with warnings, not with a name). */
   readonly decidedPlan?: string;
-  /** `{id}`: the service could not confirm closing a tool-call approval request; the call did not run. */
+  /** `{id}`: the service could not confirm closing a tool-call approval request; what it asked for (the call, or showing its result) did not happen. */
   readonly approvalUnsettled: string;
   /** `{id}`: the full approval identity on a detail line under a decision notice (whose first line carries the short form). Absent: no line. */
   readonly approvalIdentity?: string;

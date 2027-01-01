@@ -320,6 +320,7 @@ export const CLI_CATALOG = [
     action('execute', 'developer', 'cli.help.action.operation.execute', 'cli.operation.help', { requires: INPUT }),
     action('compensate', 'developer', 'cli.help.action.compensate', 'cli.operation.help', { requires: INPUT }),
     action('inspect', 'developer', 'cli.help.action.operation.inspect', 'cli.operation.help', { requires: ['--command-id <id>'] }),
+    action('declare', 'developer', 'cli.help.action.operation.declare', 'cli.operation.help', { requires: ['--command-id <id>', '--outcome <outcome>', '--reason <text>', '--evidence <file>'] }),
   ] },
  ] as const satisfies readonly CliCommandSpec[];
 export type CliCommandName = typeof CLI_CATALOG[number]['name'];

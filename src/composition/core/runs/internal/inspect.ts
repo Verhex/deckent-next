@@ -1,8 +1,8 @@
 import { setImmediate as yieldRead } from 'node:timers/promises';
 import { inspectExitReconciliation, queryFailure } from '#composition/core/query-errors/index.js';
 import { SystemTrustedClock, ErrorRegistry, isAuthorizationRefusal, isCodedError, PERSON_AUTHORIZATION_REFUSALS, inspectProductDirectory, type ConfigLoadOptions } from '#platform/index.js';
-import { workerLoginWaits, openLocalIntegrityAuthority, readMonitorRunPage, FileArtifactStore, GIT_QUEUE_DISPLAY, SqliteTargetQueue, inventoryReadsPerCall, withInventoryReads, openSqliteLedgerReadOnly } from '#adapters/index.js';
-import { verifyApproval, runtimeRunListSchema, authenticate, verifiedPrincipal, DispatchPolicyAuthorization, RunInspectionApplication, needsExitReconciliation, observeRunQueue, queueObservationReadLimit, runQuerySchema, RunPolicyAuthorization, type DispatchIdentityAuthorization, type RunObservation, type RunQuery, type RunView } from '#engine/index.js';
+import { readSqliteRunSpendReservations, workerLoginWaits, openLocalIntegrityAuthority, readMonitorRunPage, FileArtifactStore, GIT_QUEUE_DISPLAY, SqliteTargetQueue, inventoryReadsPerCall, withInventoryReads, openSqliteLedgerReadOnly } from '#adapters/index.js';
+import { runSpending, verifyApproval, runtimeRunListSchema, authenticate, verifiedPrincipal, DispatchPolicyAuthorization, RunInspectionApplication, needsExitReconciliation, observeRunQueue, queueObservationReadLimit, runQuerySchema, RunPolicyAuthorization, type DispatchIdentityAuthorization, type RunObservation, type RunQuery, type RunView } from '#engine/index.js';
 import { contextPolicySource } from '#composition/core/policy/index.js';
 import { loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
 import { observeConfiguredRunResults } from './result-view.js';
@@ -129,7 +129,8 @@ async function readConfiguredRun(projectRoot: string, input: RunQuery, options: 
     if (expected !== undefined) return { result: Object.freeze({ schemaVersion: 1 as const, layout, ...inspected, controlBinding: runControlBinding() }) };
     if (!inspected.run) return { result: Object.freeze({ schemaVersion: 1 as const, layout, ...inspected, ...(forControl === 'absent-too' ? { controlBinding: runControlBinding() } : {}) }) };
     const observed = await observeRun(query, inspected.run, reads, options);
+    const spending = runSpending(observed.run, await readSqliteRunSpendReservations(await path(), { busyTimeoutMs: config.storage.sqlite.busyTimeoutMs }, query.scopeId, query.runId));
     const progression = await inspectConfiguredRunProgression(projectRoot, query, observed.run.revision, options, context.principal);
-    return { result: Object.freeze({ schemaVersion: 1 as const, layout, ...inspected, ...observed, ...(forControl ? { controlBinding: runControlBinding() } : {}), ...(progression ? { progression } : {}) }), answerSource, selectAnswerQuestion };
+    return { result: Object.freeze({ schemaVersion: 1 as const, layout, ...inspected, ...observed, ...(spending ? { spending } : {}), ...(forControl ? { controlBinding: runControlBinding() } : {}), ...(progression ? { progression } : {}) }), answerSource, selectAnswerQuestion };
   } catch (error) { throw queryFailure(error); }
 }

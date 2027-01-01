@@ -270,6 +270,7 @@
     "src/adapters/core/file-lock": {
       "dependencies": [
         "src/adapters/core/local-runtime-socket",
+        "src/adapters/core/sqlite-ledger",
         "src/platform/core/errors"
       ],
       "plan": "EXECUTION"
@@ -2391,6 +2392,7 @@
         "src/composition/core/same-turn-planning",
         "src/engine/core/provider-spend",
         "src/engine/core/provider-catalog",
+        "src/platform/core/output",
         "src/platform/core/utils",
         "src/capabilities/core/agent-tool-result"
       ],
@@ -2989,7 +2991,8 @@
         "src/domain/core/agent-tool",
         "src/domain/core/primitives",
         "src/domain/core/agent-turn",
-        "src/domain/core/attempt"
+        "src/domain/core/attempt",
+        "src/domain/core/effect"
       ],
       "plan": "SECURITY"
     },
@@ -3086,6 +3089,7 @@
     },
     "src/composition/core/approvals": {
       "dependencies": [
+        "src/engine/core/effect-declaration",
         "src/platform/core/i18n",
         "src/engine/core/policy",
         "src/platform/core/errors",
@@ -3263,6 +3267,7 @@
         "src/platform/core/common",
         "src/platform/core/validate",
         "src/platform/core/errors",
+        "src/platform/core/output",
         "src/platform/core/utils",
         "src/capabilities/core/agent-tool-result"
       ],
@@ -3273,6 +3278,24 @@
         "src/platform/core/utils"
       ],
       "plan": "SURFACES"
+    },
+    "src/engine/core/effect-declaration": {
+      "dependencies": [
+        "src/domain/core/approval",
+        "src/domain/core/audit",
+        "src/domain/core/command",
+        "src/domain/core/effect",
+        "src/domain/core/policy",
+        "src/domain/core/principal",
+        "src/engine/core/approval",
+        "src/engine/core/audit",
+        "src/engine/core/effect",
+        "src/engine/core/policy",
+        "src/platform/core/clock",
+        "src/platform/core/i18n",
+        "src/platform/core/integrity"
+      ],
+      "plan": "EXECUTION"
     },
     "src/engine/core/effect": {
       "dependencies": [
@@ -3303,6 +3326,11 @@
     },
     "src/composition/core/operations": {
       "dependencies": [
+        "src/platform/core/integrity",
+        "src/adapters/core/file-lock",
+        "src/adapters/core/audit-store",
+        "src/engine/core/audit",
+        "src/engine/core/effect-declaration",
         "src/adapters/core/contract",
         "src/adapters/core/local-principal",
         "src/engine/core/effect",
@@ -4480,6 +4508,8 @@
     },
     "src/surfaces/core/cli-admin": {
       "dependencies": [
+        "src/surfaces/core/cli-approval",
+        "src/domain/core/approval",
         "src/platform/core/redaction",
         "src/surfaces/core/config",
         "src/domain/core/attempt",

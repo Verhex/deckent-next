@@ -1,11 +1,12 @@
 import { readFailureReasonText, readHeadlessDiagnosticIdentifier } from '#platform/index.js';
-import { t, terminalSafeText, type Locale } from '#platform/index.js';
+import { currencyAmountText, t, terminalSafeText, type Locale } from '#platform/index.js';
 import { acceptanceEvidenceText, runTitle } from '#surfaces/core/cli-human/index.js';
 import { poolDriftLine, poolWaitLine } from '#surfaces/core/cli-admin/index.js';
 import type { RunView } from '#engine/index.js';
 import { hasLiveWork } from '#domain/index.js';
 import { renderRunObservation, exitEvidenceText, acceptedLabel, briefQualifiesAcceptance, notAcceptedLabel, notAcceptedNextStep, quotaWaitText, quotaAskLines, renderAcceptanceLine, renderBriefLines, renderCostSummary, renderGraphSummaryLines, renderTaskAgentLines, renderWorkerModelLine, workerEndLines } from '#surfaces/core/monitor/index.js';
 import { runExitLines, workerCheckGuidance, restartWaitText, runProgressionLines, runHoldNextText, runHoldReasonText } from '#surfaces/core/recovery-text/index.js';
+import { budgetNoticeText } from '#surfaces/core/run-planning/index.js';
 import { runStateWord, shownId } from './run-human.js';
 import { runHoldsUnknownAttempt, runNeedsClose } from '#surfaces/core/terminal-ledger/index.js';
 import type { RunCommandContext } from './context.js';
@@ -14,7 +15,7 @@ import REGISTRY from './run.json' with { type: 'json' };
 const localTime = (ms: number, locale: Locale) => new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'long' }).format(ms);
 
 type TaskView = RunView['tasks'][number];
-type InspectData = Pick<Awaited<ReturnType<NonNullable<RunCommandContext['inspectRun']>>>, 'run' | 'models' | 'progression' | 'observation'>;
+type InspectData = Pick<Awaited<ReturnType<NonNullable<RunCommandContext['inspectRun']>>>, 'run' | 'models' | 'progression' | 'observation' | 'spending'>;
 type ApprovalLeft = Readonly<{ taskId: string; approvalId: string; expired: boolean; expiresAt?: number; tool?: string; denied?: true; resource?: string }>;
 
 function phaseText(phase: TaskView['phase'], locale: Locale): string {
@@ -111,6 +112,12 @@ function failureLines(code: string, locale: Locale): string[] {
   const sentence = encoded || dedicated ? undefined : readFailureReasonText(code, locale);
   return encoded ? [encoded] : [t('cli.run.lifecycle.failure', { code }, locale), ...(sentence ? [sentence] : [])];
 }
+/** What the job's own paid calls cost so far; the limit is named only when it really stops the next one. */
+function spendingLine(value: NonNullable<InspectData['spending']>, locale: Locale): string {
+  const amount = (minorUnits: number) => currencyAmountText(minorUnits, value.currency, locale), spent = { settled: amount(value.settledMinorUnits), held: amount(value.heldMinorUnits) };
+  return value.limitMinorUnits === null || value.remainingMinorUnits === null ? t('cli.run.inspect.spending.unlimited', spent, locale)
+    : t('cli.run.inspect.spending', { ...spent, limit: amount(value.limitMinorUnits), remaining: amount(value.remainingMinorUnits) }, locale);
+}
 function holdLines(run: RunView, locale: Locale): string[] {
   const reason = runHoldReasonText(run.state, locale), next = runHoldNextText(run.state, locale);
   return reason ? [t('cli.run.lifecycle.note', { note: reason }, locale), ...(next ? [`  ${next}`] : [])] : [];
@@ -134,7 +141,8 @@ export function renderRunInspect(data: InspectData, locale: Locale, verbose: boo
     t('cli.run.inspect.heading', { run: runShown, revision: run.revision }, locale),
     t('cli.run.inspect.request', { title: runTitle(run, locale) }, locale),
     // A4: a not-metered (subscription or local) Run says so, as its plan card did, instead of the API spending notice.
-    ...(run.proposal ? [run.proposal.admission?.budgetSemantics === 'not-metered' ? t('proposal.budget.notMetered', {}, locale) : t('proposal.budget.notice', {}, locale)] : []),
+    ...(run.proposal ? [budgetNoticeText(run.proposal.admission?.budgetSemantics, locale)] : []),
+    ...(data.spending ? [spendingLine(data.spending, locale)] : []),
     // F6: a dependency-failed park names the failed task (the state word) and carries no progression diagnosis (it cannot progress; its next step is below).
     ...(run.workerApprovalWaits ?? []).map(w => t('approval.restart.inspect', { task: w.taskId, attempt: shownId(w.attemptId), old: shownId(w.approvalId),
       card: w.renewalId ? shownId(w.renewalId) : '—', deadline: new Date(w.validUntil ?? w.expiresAt ?? w.deadline).toISOString(),

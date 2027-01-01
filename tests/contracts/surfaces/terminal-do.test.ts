@@ -170,7 +170,7 @@ it.each(['y', 'n'])('/do preserves the rich-terminal intent; the actual approval
           expect.soft(view.stdout.frame).toContain(`1. ${yes} (y)`);
           expect.soft(compact(view.stdout.frame)).not.toContain(compact(reasons[locale].hidden));
           expect.soft(compact(view.stdout.frame)).not.toContain(compact(reasons[locale].cut));
-          const paths = ['pkg/check-0.js', masked ? 'pkg/‹secret:F4_FIXTURE›.js' : 'pkg/check-1.js', 'pkg/check-2.js', 'pkg/check-3<U+FE0F>.js'];
+          const paths = ['pkg/check-0.js', masked ? 'pkg/‹secret:F4_FIXTURE›.js' : 'pkg/check-1.js', control ? 'pkg/check-2<U+001B>[0m.js' : 'pkg/check-2.js', 'pkg/check-3<U+FE0F>.js'];
           const renderedRows = view.stdout.frame.split('\n').filter(line => line.includes(rowDetails));
           expect.soft(renderedRows).toHaveLength(paths.length);
           for (const [index, path] of paths.entries()) expect.soft(renderedRows[index]).toContain(path + rowDetails);
@@ -183,7 +183,7 @@ it.each(['y', 'n'])('/do preserves the rich-terminal intent; the actual approval
         }
         if (control) {
           expect.soft(view.stdout.text).not.toContain('pkg/check-2\u001b[0m.js');
-          expect.soft(view.stdout.frame).toContain('pkg/check-2.js' + rowDetails);
+          expect.soft(view.stdout.frame).toContain('pkg/check-2<U+001B>[0m.js' + rowDetails);
         }
         if (hidden) {
           view.stdin.write('\u001b');

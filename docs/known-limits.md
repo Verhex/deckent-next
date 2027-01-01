@@ -34,9 +34,11 @@ between versions are in the [upgrade notes](upgrade-notes.md); the longer text t
 - **Chat edits have no undo.** The chat changes files directly, scripts and tool settings included, and a simultaneous write by
   another program can be lost if it lands in the last moment before deckent saves. Use version control and review the diff.
   Setting `terminal.directWork` to `false` prevents this only in a project with a configured worker registry.
-- **An uncertain ERP write blocks its record.** If the target cannot confirm it (HTTP 202 counts as unconfirmed), nobody can close
-  it by hand; the refusal names the earlier command if you may inspect it. Enable `idempotencyLookup` on the target and resend the
-  same command with the same id once it can answer. The target must answer 404 only when it surely never received the key; a 404
+- **An uncertain ERP write blocks its record.** If the target cannot confirm it (HTTP 202 counts as unconfirmed), first enable
+  `idempotencyLookup` on the target and resend the same command with the same id once it can answer. Otherwise a person closes it at
+  a terminal with `deckent operation declare`, a reason and an evidence file; the permission is granted by name. **Check the queue of
+  the ERP first:** if it applies the old write after you closed it, a new operation can have a second effect. A declaration is final.
+  The target must answer 404 only when it surely never received the key; a 404
   for a pending write makes deckent send it again. Use targets that answer 202 only in a trial environment.
 
 ## Security and secrets
@@ -113,6 +115,9 @@ between versions are in the [upgrade notes](upgrade-notes.md); the longer text t
   After a plan limit, a process that left its group can run until the container deadline.
 - **What the USD budget covers.** Each scope has one budget shared by all providers. A paid call that ends without usage data can
   keep its reserve; a person resolves it at an interactive terminal with `deckent models reconcile-spending --input <file>`.
+- **What a job's spending limit covers.** It holds new paid calls deckent makes for that job; today that is only the decision about a
+  lost worker. Subscription and local workers, chat and planning are outside, and a call already sent finishes. The limit of a waiting
+  job cannot be raised: resume it, or close it and propose again.
 - **Remote models need a verified USD price.** Zhipu GLM China is refused for this reason, and DeepSeek counts at its peak price.
 - **ChatGPT browser sign-in serves chat only**, on Linux or WSL with a private local folder; for workers use the Codex CLI
   sign-in. Over SSH forward the callback port, or use the Codex CLI device code. If a sign-in is lost while a worker starts, the
@@ -173,6 +178,8 @@ between versions are in the [upgrade notes](upgrade-notes.md); the longer text t
 - **The order of chained deliveries matters.** If you deliver the later task first, delivering the earlier one brings its old
   change back. deckent warns before that and asks you; a card already open in another terminal is not refreshed. Deliver in order.
   A direct delivery into your working folder refuses a restored file instead of undoing it.
+- **Stopping the service while a permitted part is being delivered.** If that delivery did not take effect, the part no longer arrives by
+  itself under your permit: deckent asks you with a card.
 
 ## ERP and operations
 
@@ -183,6 +190,12 @@ between versions are in the [upgrade notes](upgrade-notes.md); the longer text t
   for `deckent operation inspect`, which policy must allow directly.
 - **A lost project identity stops configured ERP writes** with `PROJECT_IDENTITY_UNAVAILABLE`. Only a verified full backup brings
   it back.
+- **Hidden characters in a tool result.** Showing them to the model needs a second card, which only the terminal that started the turn
+  can approve. In Desktop and for workers the result stays hidden. Asking again in the terminal runs the tool again. If the same Desktop
+  turn also started a job, the explanation is not shown.
+- **Secret-like text on approval cards.** If secret-like text hides part of a worker's command, yes stays closed, also for an
+  ordinary sign-in header that takes its token from a variable; have the worker use a script or a settings file instead.
+  When a file is written, a part of one line can still stand under `[REDACTED]`: you see the label, not the text. Read the file afterwards.
 
 ## Platforms and setup
 

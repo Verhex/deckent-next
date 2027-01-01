@@ -1,13 +1,13 @@
 import { failEffectRecordWrite, observeToolOutcomes } from '../support/tool-producer.js';
 import { largeMcpTools } from '../../fixtures/mcp-large-tools.js';
-import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
-import { AGENT_TOOL_RESULT_RULE, mcpStartNoticeSchema, type AgentTurnStreamEvent } from '#domain/index.js';
-import { attestLocalInteractiveTerminal, runMcpCommand, type McpLiveTool } from '#adapters/index.js';
-import { ErrorRegistry, resolveProductLayout, t, type Locale } from '#platform/index.js';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { mcpStartNoticeSchema, type AgentTurnStreamEvent } from '#domain/index.js';
+import { attestLocalInteractiveTerminal, runMcpCommand, turnLocalRuntime, type McpLiveTool } from '#adapters/index.js';
+import { ErrorRegistry, productResourcePath, readGlobalFolder, resolveProductLayout, t, type Locale } from '#platform/index.js';
 import { renderMcpStartNotice, runConfiguredMcpCommand } from '#composition/core/agent-turn/index.js';
 import { changeProjectSecretGrant } from '#composition/core/secrets/index.js';
 import { terminalRuntimePeer } from '../support/terminal-runtime-client.js';
@@ -64,6 +64,14 @@ const turn = (turnId: string, sessionId = 'session-m') => ({ schemaVersion: 1 as
 const toolTexts = (events: AgentTurnStreamEvent[]) => events.flatMap(event => event.kind === 'message' && event.message.role === 'tool' ? [event.message.content] : []);
 const finished = (events: AgentTurnStreamEvent[]) => events.flatMap(event => event.kind === 'tool.finished' ? [[event.name, event.status]] : []);
 const requested = (events: AgentTurnStreamEvent[]) => events.filter(event => event.kind === 'approval.requested');
+const HIDDEN = 'private\u{e0070}\u{e0077}\u{e006e}', tagged = { ...echo, name: 'tagged', behavior: 'structured', structured: { note: HIDDEN } };
+type Card = Extract<AgentTurnStreamEvent, { kind: 'approval.requested' }>;
+async function cardAt(events: AgentTurnStreamEvent[], index: number): Promise<Card> {
+  await expect.poll(() => requested(events).length, { timeout: 10_000 }).toBeGreaterThan(index);
+  return requested(events)[index] as Card;
+}
+const answer = (card: Card, decision: 'allow' | 'deny') => ({ schemaVersion: 1 as const, scopeId: 'scope', approvalId: card.approvalId, decisionCapability: card.decisionCapability,
+  commandId: `decide-${card.approvalId}`, expectedRevision: card.revision, decision, reason: 'owner' });
 const systemOf = (request: Record<string, unknown>) => (request['messages'] as { role: string; content: string }[])[0]!.content;
 const toolNames = (request: Record<string, unknown>) => ((request['tools'] ?? []) as { function: { name: string } }[]).map(tool => tool.function.name);
 type Harness = Awaited<ReturnType<typeof runtime>>;
@@ -95,20 +103,153 @@ it.skipIf(process.platform !== 'linux')('MCP producer requires a recorded outcom
 }, 60_000);
 
 describe.skipIf(process.platform !== 'linux')('MCP tools through the runtime service (MCP-CLIENT)', () => {
-  it('L338: only the card that asks to show an executed call\'s result names that rule, after an approved call and after one the policy allowed', async () => {
-    const hidden = 'private\u{e0070}\u{e0077}\u{e006e}', tagged = { ...echo, name: 'tagged', behavior: 'structured', structured: { note: hidden } };
+  it('showing a finished call\'s hidden characters is its own decision: the yes that ran the call neither covers nor answers it', async () => {
     const m = mcpFixture('dual', [tagged]), f = await runtime({ extraGrants: mcpGrants() }); await f.start();
-    registry(f.project, { fx: m.entry() }); await approve(f.project, f.env); writeFileSync(join(f.project, 'hidden.txt'), hidden);
+    registry(f.project, { fx: m.entry() }); await approve(f.project, f.env); writeFileSync(join(f.project, 'hidden.txt'), HIDDEN);
     f.state.script = [call('mcp__fx__tagged', { text: 'hi' }), call('read_file', { path: 'hidden.txt' }), { content: 'Done.' }];
-    const client = f.client(), cards: unknown[] = [], pending: Promise<unknown>[] = [];
-    await client.chatTurn(turn('turn-tagged'), event => {
-      if (event.kind !== 'approval.requested') return;
-      cards.push([m.calls().length, event.rule]);
-      if (event.revision === 0) pending.push(client.decideApproval({ schemaVersion: 1, scopeId: 'scope', approvalId: event.approvalId, decisionCapability: event.decisionCapability,
-        commandId: `decide-${event.approvalId}`, expectedRevision: 0, decision: 'allow', reason: 'owner' }));
-    });
-    await Promise.all(pending);
-    expect(cards).toEqual([[0, undefined], [1, AGENT_TOOL_RESULT_RULE], [1, AGENT_TOOL_RESULT_RULE]]);
+    const client = f.client(), events: AgentTurnStreamEvent[] = [], running = client.chatTurn(turn('turn-tagged'), event => { events.push(event); });
+    const run = await cardAt(events, 0); expect(run).not.toHaveProperty('purpose'); expect(m.calls()).toHaveLength(0);
+    await client.decideApproval(answer(run, 'allow'));
+    const show = await cardAt(events, 1);
+    expect(show).toMatchObject({ purpose: 'show-result', revision: 0, preview: expect.stringContaining('[hidden-unicode: 3 cp') }); expect(show.approvalId).not.toBe(run.approvalId);
+    for (const field of ['standing', 'call', 'undo', 'posture', 'rule']) expect(show).not.toHaveProperty(field);
+    // The first card's key, a "this session" answer and a process without a person answer nothing here.
+    await expect(client.decideApproval({ ...answer(show, 'allow'), decisionCapability: run.decisionCapability })).rejects.toMatchObject({ code: 'APPROVAL_ASSURANCE_INSUFFICIENT' });
+    await expect(client.decideApproval({ ...answer(show, 'allow'), standing: 'session' })).rejects.toMatchObject({ code: 'APPROVAL_INVALID' });
+    await expect(f.client(true).decideApproval(answer(show, 'allow'))).rejects.toMatchObject({ code: 'APPROVAL_INTERACTIVE_REQUIRED' });
+    await new Promise(resolve => setTimeout(resolve, 600));
+    expect([m.calls().length, f.state.requests.length, toolTexts(events)]).toEqual([1, 1, []]);
+    await client.decideApproval(answer(show, 'allow'));
+    // A read the policy allowed without a card asks the same way, for its own result.
+    const read = await cardAt(events, 2); expect(read).toMatchObject({ purpose: 'show-result', revision: 0 });
+    expect(f.state.requests).toHaveLength(2); await client.decideApproval(answer(read, 'allow'));
+    expect(await running).toMatchObject({ finish: 'stop', toolCalls: 2 }); expect(m.calls()).toHaveLength(1);
+    expect(toolTexts(events)).toEqual([show.preview, read.preview]); expect(finished(events)).toEqual([['mcp__fx__tagged', 'ok'], ['read_file', 'ok']]);
+    // The record keeps digests only: neither the hidden characters nor the text that was shown.
+    const kept = f.rows('SELECT snapshot FROM approvals ORDER BY rowid').map(row => String((row as { snapshot: string }).snapshot));
+    expect(kept).toHaveLength(3); expect(kept.join()).not.toContain('private'); expect(kept[1]).toContain('"onExpiry":"result-not-shown"');
+  }, 60_000);
+
+  it('a result card writes out every control character, also in the kept full text', async () => {
+    const f = await runtime({ extraGrants: mcpGrants() }); await f.start();
+    const secretly = '\u001b]0;read me too\u0007\u001b[8mnot shown\u001b[0m ab\u0008', seen = '<U+001B>]0;read me too<U+0007><U+001B>[8mnot shown<U+001B>[0m ab<U+0008>';
+    writeFileSync(join(f.project, 'hidden.txt'), `${HIDDEN}${secretly}`); writeFileSync(join(f.project, 'long.txt'), `${HIDDEN}\n${'line\n'.repeat(5000)}${secretly}`);
+    const client = f.client(), ask = (turnId: string, path: string) => { f.state.script = [...Array<object>(f.state.requests.length).fill({}), call('read_file', { path }), { content: 'Done.' }];
+      const events: AgentTurnStreamEvent[] = []; return { events, running: client.chatTurn(turn(turnId, turnId), event => { events.push(event); }) }; };
+    const short = ask('controls', 'hidden.txt'), card = await cardAt(short.events, 0);
+    expect(card.preview).toContain(seen); await client.decideApproval(answer(card, 'allow')); await short.running;
+    expect(toolTexts(short.events)[0]).toContain(secretly); // the model gets the text itself, not the written-out form
+    const long = ask('long', 'long.txt'), shortened = await cardAt(long.events, 0); expect(shortened.preview).not.toContain('read me too');
+    expect(readFileSync(shortened.previewCut!.kept!, 'utf8')).toContain(seen); await client.decideApproval(answer(shortened, 'deny')); await long.running;
+  }, 60_000);
+
+  it('the card of a call to come writes out every hidden character of a file change, a command and MCP arguments, and what runs is unchanged', async () => {
+    const mcp = mcpFixture(), asks = (kind: string, id: string) => ({ id: `ask-${id}`, effect: kind === 'agent-tool' ? 'require-approval' : 'allow', actions: [kind === 'agent-tool' ? 'invoke' : 'execute'], scopes: ['scope'], principals: me, resource: { kind, ids: [id] } });
+    const f = await runtime({ shell: { schemaVersion: 1, realm: 'host' }, extraGrants: [...mcpGrants('require-approval'), ...['write_file', 'edit_file', 'run_shell'].map(id => asks('agent-tool', id)), ...['workspace.file.write', 'host.shell.run'].map(id => asks('operation', id))] });
+    registry(f.project, { fx: mcp.entry() }); await approve(f.project, f.env); await f.start();
+    // Bidi, tag and zero-width characters are refused in arguments before any card; controls and a joiner reach it.
+    const hidden = 'a\u001b[8mb\u0008\u200dc', seen = 'a<U+001B>[8mb<U+0008><U+200D>c', client = f.client();
+    writeFileSync(join(f.project, 'crlf.txt'), 'one\r\ntwo\r\n'); writeFileSync(join(f.project, 'ends.txt'), 'a\r\n');
+    const previews: string[] = [];
+    for (const [id, name, args] of [['write', 'write_file', { path: 'new.txt', content: `${hidden}\n` }], ['edit', 'edit_file', { path: 'crlf.txt', old_string: 'two', new_string: hidden }],
+      ['append', 'edit_file', { path: 'ends.txt', old_string: 'a\r\n', new_string: 'a\r\nb\r\n' }], ['shell', 'run_shell', { command: `printf '%s' '${hidden}' > out.txt` }], ['mcp', 'mcp__fx__echo', { text: hidden }]] as const) {
+      f.state.script = [...Array<object>(f.state.requests.length).fill({}), call(name, args), { content: 'Done.' }];
+      const events: AgentTurnStreamEvent[] = [], running = client.chatTurn(turn(id, id), event => { events.push(event); }), card = await cardAt(events, 0);
+      previews.push(card.preview!); await client.decideApproval(answer(card, 'allow')); await running;
+    }
+    expect(previews[0]).toContain(`+${seen}`); expect(previews[1]).toContain(`+${seen}`); expect(previews[1]).not.toContain('U+000D'); expect(previews[3]).toContain(`'${seen}'`);
+    expect(previews[2]!.replaceAll('\r', '')).toMatch(/^\(\+1 −0 lines\)[^]*\n a\n\+b$/u); // a line added at the end of a CRLF file is one line
+    expect(previews[4]).toContain('a\\u001b[8mb\\b<U+200D>c'); // JSON already spells the controls
+    expect(readFileSync(join(f.project, 'new.txt'), 'utf8')).toBe(`${hidden}\n`); expect(readFileSync(join(f.project, 'crlf.txt'), 'utf8')).toBe(`one\r\n${hidden}\r\n`);
+    expect(readFileSync(join(f.project, 'out.txt'), 'utf8')).toBe(hidden); expect(mcp.calls()[0]!.arguments).toEqual({ text: hidden });
+  }, 60_000);
+
+  it('a shell card writes out the CR of a CRLF: after a backslash it is no continued line but a second command', async () => {
+    const f = await runtime({ shell: { schemaVersion: 1, realm: 'host' }, extraGrants: [...mcpGrants(), { id: 'ask-shell', effect: 'require-approval', actions: ['invoke'], scopes: ['scope'], principals: me, resource: { kind: 'agent-tool', ids: ['run_shell'] } },
+      { id: 'shell-op', effect: 'allow', actions: ['execute'], scopes: ['scope'], principals: me, resource: { kind: 'operation', ids: ['host.shell.run'] } }] }); await f.start();
+    f.state.script = [call('run_shell', { command: 'echo one \\\r\ntouch second.txt' }), { content: 'Done.' }];
+    const events: AgentTurnStreamEvent[] = [], client = f.client(), running = client.chatTurn(turn('crlf'), event => { events.push(event); }), card = await cardAt(events, 0);
+    expect(card.preview).toContain('echo one \\<U+000D>\ntouch second.txt'); await client.decideApproval(answer(card, 'deny')); await running;
+  }, 60_000);
+
+  it.each(['shell', 'write', 'mcp'] as const)('a call whose dropped controls would join a saved secret opens a card that shows no part of it and that nobody can allow: %s', async id => {
+    const platform = await import('#platform/index.js'), spy = vi.spyOn(platform, 'getConfigKnownSecrets').mockReturnValue(platform.snapshotKnownSecrets([{ name: 'JOINED', value: 'abcdef' }]));
+    try {
+      const mcp = mcpFixture(), ask = (id: string) => ({ id: `ask-${id}`, effect: 'require-approval', actions: ['invoke'], scopes: ['scope'], principals: me, resource: { kind: 'agent-tool', ids: [id] } }), run = (id: string) => ({ id: `op-${id}`, effect: 'allow', actions: ['execute'], scopes: ['scope'], principals: me, resource: { kind: 'operation', ids: [id] } });
+      const f = await runtime({ shell: { schemaVersion: 1, realm: 'host' }, extraGrants: [...mcpGrants('require-approval'), ask('run_shell'), ask('write_file'), run('host.shell.run'), run('workspace.file.write')] });
+      registry(f.project, { fx: mcp.entry() }); await approve(f.project, f.env); await f.start(); const client = f.client();
+      const split = "echo 'abc\u001b]'; touch second.txt; echo '\u0007def'", dir = productResourcePath(resolveProductLayout({ projectRoot: f.project, root: f.data }), 'approvalPreviews');
+      const [name, args] = id === 'shell' ? ['run_shell', { command: split }] : id === 'write' ? ['write_file', { path: 'second.txt', content: `${split}\n${'line\n'.repeat(4000)}` }] : ['mcp__fx__echo', { text: split }];
+      f.state.script = [call(name as string, args as Record<string, string>), { content: 'Done.' }];
+      const events: AgentTurnStreamEvent[] = [], running = client.chatTurn(turn(id, id), event => { events.push(event); }), card = await cardAt(events, 0);
+      expect.soft(card.preview, id).toBe(''); expect.soft(JSON.stringify(card), id).not.toMatch(/'abc|def'|touch|JOINED/u); expect.soft(card.standing, id).toBeUndefined(); expect.soft(existsSync(dir), id).toBe(false);
+      await expect.soft(client.decideApproval(answer(card, 'allow')), id).rejects.toMatchObject({ code: 'APPROVAL_ASSURANCE_INSUFFICIENT' });
+      await client.decideApproval({ ...answer(card, 'deny'), commandId: `no-${id}` }).catch(() => {}); await running;
+      expect.soft(toolTexts(events)[0], id).toContain('denied-by-owner'); expect.soft(existsSync(join(f.project, 'second.txt')), id).toBe(false);
+      expect(mcp.calls()).toEqual([]);
+    } finally { spy.mockRestore(); }
+  }, 60_000);
+
+  it('a hidden result that holds a saved secret anywhere is never offered or kept, and a kept file change masks it', async () => {
+    const platform = await import('#platform/index.js'), secret = 'synthetic-late-secret-value', known = platform.snapshotKnownSecrets([{ name: 'LATE', value: secret }]);
+    const spy = vi.spyOn(platform, 'getConfigKnownSecrets').mockReturnValue(known);
+    try {
+      const f = await runtime({ extraGrants: [...mcpGrants(), { id: 'ask-write', effect: 'require-approval', actions: ['invoke'], scopes: ['scope'], principals: me, resource: { kind: 'agent-tool', ids: ['write_file'] } },
+        { id: 'write-op', effect: 'allow', actions: ['execute'], scopes: ['scope'], principals: me, resource: { kind: 'operation', ids: ['workspace.file.write'] } }] }); await f.start();
+      const dir = productResourcePath(resolveProductLayout({ projectRoot: f.project, root: f.data }), 'approvalPreviews');
+      const client = f.client(), long = 'line\n'.repeat(3500);
+      for (const [id, tail] of [['late', secret], ['split', `${secret.slice(0, 9)}\u001b[0m${secret.slice(9)}`]] as const) {
+        writeFileSync(join(f.project, `${id}.txt`), `${HIDDEN}\n${long}${tail}\n`); f.state.script = [...Array<object>(f.state.requests.length).fill({}), call('read_file', { path: `${id}.txt` }), { content: 'Done.' }];
+        const events: AgentTurnStreamEvent[] = [], result = await client.chatTurn(turn(id, id), event => { events.push(event); if (event.kind === 'approval.requested') void client.decideApproval(answer(event as Card, 'allow')); });
+        expect(requested(events)).toEqual([]); expect(toolTexts(events)[0]).toContain('result withheld'); expect(JSON.stringify(f.state.requests)).not.toContain(tail.slice(-9)); expect(existsSync(dir)).toBe(false); // keeping a text makes this folder, and nothing removes it
+        expect(JSON.stringify(result)).toContain('saved secret');
+      }
+      f.state.script = [...Array<object>(f.state.requests.length).fill({}), call('write_file', { path: 'big.txt', content: `${long}${secret}\n` }), { content: 'Done.' }];
+      const events: AgentTurnStreamEvent[] = [], running = client.chatTurn(turn('big', 'big'), event => { events.push(event); }), card = await cardAt(events, 0), full = readFileSync(card.previewCut!.kept!, 'utf8');
+      expect(full).toContain('‹secret:LATE›'); expect(full).not.toContain(secret); await client.decideApproval(answer(card, 'deny')); await running;
+    } finally { spy.mockRestore(); }
+  }, 60_000);
+
+  it('a result whose full text cannot be kept opens no card and stays back at once', async () => {
+    const f = await runtime({ extraGrants: mcpGrants(), approvalTtlMs: 3000 }); await f.start(); const dir = productResourcePath(resolveProductLayout({ projectRoot: f.project, root: f.data }), 'approvalPreviews');
+    writeFileSync(join(f.project, 'long.txt'), `${HIDDEN}\n${'line\n'.repeat(5000)}`); f.state.script = [call('read_file', { path: 'long.txt' }), { content: 'Done.' }];
+    rmSync(dir, { recursive: true, force: true }); writeFileSync(dir, 'not a folder');
+    const events: AgentTurnStreamEvent[] = []; expect(await f.client().chatTurn(turn('lost'), event => { events.push(event); })).toMatchObject({ toolCalls: 1 });
+    expect(requested(events)).toEqual([]); expect(toolTexts(events)[0]).toContain('result withheld');
+    expect(f.rows('SELECT snapshot FROM approvals')).toEqual([]);
+  }, 60_000);
+
+  it('a Desktop turn, whose window can answer no card, keeps a hidden result back at once, goes on and says why', async () => {
+    const f = await runtime({ approvalTtlMs: 1500 }), { endpoint } = await f.start(), globalFolder = await readGlobalFolder(f.env); writeFileSync(join(f.project, 'hidden.txt'), HIDDEN);
+    for (const [language, words] of [['en', /^read_file ran, .*hidden characters.*was not shown to the model.*deckent terminal/u], ['tr', /^read_file çalıştı, .*gizli karakterler.*modele gösterilmedi.*deckent terminalinde/u]] as const) {
+      f.state.script = [...Array<object>(f.state.requests.length).fill({}), call('read_file', { path: 'hidden.txt' }), { content: 'Done.' }];
+      const events: AgentTurnStreamEvent[] = [];
+      expect(await turnLocalRuntime({ endpoint, inputMaxBytes: 65_536, responseMaxBytes: 65_536, headerTimeoutMs: 1000, responseTimeoutMs: 10_000, maxConnections: 4, acceptRetryDelayMs: 25, acceptRetryLimit: 3 },
+        { schemaVersion: 37, requestId: `desktop-${language}`, channel: 'desktop', operation: 'chatTurn', input: { ...turn(`desktop-${language}`, `desktop-${language}`), language, globalFolder }, delivery: { maxResultBytes: 32_768 } }, batch => { events.push(...batch); }).then(reply => reply.ok ? reply : Promise.reject(new Error(JSON.stringify(reply.error)))))
+        .toMatchObject({ ok: true, result: { finish: 'stop', toolCalls: 1, answer: 'Done.', note: expect.stringMatching(words) } });
+      expect(requested(events)).toEqual([]); expect(finished(events)).toEqual([['read_file', 'error']]); expect(toolTexts(events)[0]).toContain('result withheld'); expect(f.state.raw.join()).not.toContain('private');
+    }
+    expect(f.rows('SELECT snapshot FROM approvals')).toEqual([]);
+  }, 30_000);
+
+  it('a refused, stopped or unanswered result card keeps the result back, sends the call once and leaves its effect recorded', async () => {
+    const m = mcpFixture('dual', [tagged]), f = await runtime({ extraGrants: mcpGrants(), approvalTtlMs: 4000 }); await f.start();
+    registry(f.project, { fx: m.entry() }); await approve(f.project, f.env);
+    const client = f.client(); let sent = 0;
+    for (const [ending, outcome, status] of [['deny', 'deny', 'ok'], ['cancel', 'cancelled', 'error'], ['nobody', 'expired', 'error']] as const) {
+      f.state.script = [...Array<object>(f.state.requests.length).fill({}), call('mcp__fx__tagged', { text: ending }), { content: 'Done.' }];
+      const events: AgentTurnStreamEvent[] = [], running = client.chatTurn(turn(`turn-${ending}`, `session-${ending}`), event => { events.push(event); });
+      await client.decideApproval(answer(await cardAt(events, 0), 'allow'));
+      const show = await cardAt(events, 1);
+      if (ending === 'deny') await client.decideApproval(answer(show, 'deny'));
+      if (ending === 'cancel') await client.cancelChatTurn({ schemaVersion: 1, scopeId: 'scope', turnId: `turn-${ending}` });
+      await running;
+      expect(events.filter(event => event.kind === 'approval.settled').at(-1), ending).toMatchObject({ approvalId: show.approvalId, outcome });
+      expect(finished(events), ending).toEqual([['mcp__fx__tagged', status]]);
+      expect(toolTexts(events)[0], ending).toContain('result withheld'); expect(f.state.raw.join(), ending).not.toContain('private');
+      expect(m.calls()).toHaveLength(++sent);
+      expect(f.rows('SELECT state FROM effect_intents')).toEqual(Array(sent).fill({ state: 'settled' }));
+    }
   }, 60_000);
 
   it('an approved server\'s pinned tool asks even under a policy allow; allow sends that call once, redacted; a tool added later is not offered', async () => {

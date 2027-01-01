@@ -517,3 +517,51 @@ it('MCP-NO-DECIDE kept: the MCP surface has no approval or decision decide tool'
     expect(names.filter(name => /decide|record_decision|outcome_decision/u.test(name))).toEqual([]);
   } finally { await client.close(); }
 });
+it('a card about a finished result or an uncertain operation never reads like permission to run it', () => {
+  const pick = (subject: object, locale: 'en' | 'tr') => approvalPickLabel({ request: { schemaVersion: 5, approvalId: 'a', scopeId: 's', subject, summary: 'summary' } } as unknown as ApprovalRecord, locale);
+  const shown = { kind: 'agent-tool-call', purpose: 'show-result', tool: 'read', resource: '/work/a' };
+  const declared = { kind: 'operation', purpose: 'declare', operation: { id: 'invoice.post', version: 1 }, target: { kind: 'erp', id: 'INV-1' } };
+  expect(pick(shown, 'en')).toContain('Show the model the result of tool read, which has already run: /work/a'); expect(pick(shown, 'tr')).toContain('sonucunu modele gösterme');
+  expect(pick(declared, 'en')).toContain('Your statement on how invoice.post@1 on INV-1 ended'); expect(pick(declared, 'tr')).toContain('beyanınız');
+});
+
+it('list and inspect write out the hidden characters of a call to come: command, target and preview; no raw control reaches the terminal', async () => {
+  const root = await project(), hidden = 'a\u001b]0;c\u0007\u202eb', seen = 'a<U+001B>]0;c<U+0007><U+202E>b', base = approval('call-1', { cell: 'shell-modify', summary: `run_shell · ${hidden}` });
+  const record = { ...base, request: { ...base.request, subject: { kind: 'agent-tool-call', turnId: 't', round: 1, index: 0, tool: 'run_shell', toolVersion: 1, resource: hidden, argsDigest: digest },
+    preview: { schemaVersion: 1, argsDigest: digest, text: `$ ${hidden}\nrisk: low`, cut: null } } } as unknown as ApprovalRecord;
+  for (const args of [['inspect', 'call-1'], ['list']]) {
+    const shown = await run(['approval', ...args, '--lang', 'en'], { listApprovals: async () => [record], inspectApproval: async () => record }, root);
+    expect(shown.code, shown.err).toBe(0); expect(shown.text).toContain(seen); for (const raw of ['\u001b', '\u0007', '\u202e', '\r', 'U+000D']) expect(shown.text).not.toContain(raw);
+    if (args[0] === 'inspect') expect(lines(shown.text)).toEqual(expect.arrayContaining([`$ ${seen}`, 'risk: low', expect.stringContaining(`run_shell · ${seen}`)]));
+  }
+});
+
+it('list and inspect mark the CR of a CRLF in a command, not in a file change', async () => {
+  const root = await project(), command = 'echo one \\\r\ntouch x', base = approval('call-2', { cell: 'shell-modify', summary: `run_shell · ${command}` });
+  const record = (tool: string, text: string) => ({ ...base, request: { ...base.request, subject: { kind: 'agent-tool-call', turnId: 't', round: 1, index: 0, tool, toolVersion: 1, resource: tool === 'run_shell' ? command : 'a.txt', argsDigest: digest },
+    ...(tool === 'run_shell' ? {} : { summary: 'write_file · a.txt' }), preview: { schemaVersion: 1, argsDigest: digest, text, cut: null } } }) as unknown as ApprovalRecord;
+  const show = async (verb: string, item: ApprovalRecord) => (await run(['approval', ...(verb === 'list' ? ['list'] : ['inspect', 'call-2']), '--lang', 'en'], { listApprovals: async () => [item], inspectApproval: async () => item }, root)).text;
+  const shell = await show('inspect', record('run_shell', `$ ${command}`)); expect(shell.split('echo one \\<U+000D>')).toHaveLength(4); expect(shell).not.toContain('\r');
+  expect(await show('list', record('run_shell', `$ ${command}`))).toContain('echo one \\<U+000D>');
+  expect(await show('inspect', record('write_file', '+a\r\n+b\r\n'))).not.toContain('U+000D');
+});
+
+it('list, inspect and the card of a call no text can show safely name no part of it, say why and offer no yes (EN and TR)', async () => {
+  const root = await project(), base = approval('call-3', { cell: 'shell-modify', summary: 'run_shell · — · 0123456789ab' }), command = "echo 'abc\u001b]'; touch second; echo '\u0007def'";
+  const record = { ...base, request: { ...base.request, subject: { kind: 'agent-tool-call', turnId: 't', round: 1, index: 0, tool: 'run_shell', toolVersion: 1, resource: command, argsDigest: digest },
+    preview: { schemaVersion: 1, argsDigest: digest, text: '', cut: null } } } as unknown as ApprovalRecord;
+  for (const [lang, reason] of [['en', 'Not everything this call would run can be shown'], ['tr', 'çalıştıracağı her şey güvenle gösterilemiyor']] as const) for (const args of [['list'], ['inspect', 'call-3']]) {
+    const { text } = await run(['approval', ...args, '--lang', lang], { listApprovals: async () => [record], inspectApproval: async () => record }, root);
+    expect(text).not.toMatch(/'abc|touch|second|def'/u); if (args[0] === 'inspect') expect(text).toContain(reason);
+  }
+});
+
+it('an expired result approval says that the model did not see the result, never that nothing ran (list and inspect, EN and TR)', async () => {
+  const root = await project(), base = approval('result-1', { status: 'expired', created: now - 900_000 });
+  const record = { ...base, request: { ...base.request, schemaVersion: 5, facts: { risk: null, reversibility: null, onExpiry: 'result-not-shown', requiredAssurance: 'turn-bound' },
+    subject: { kind: 'agent-tool-call', purpose: 'show-result', turnId: 't', round: 1, index: 0, tool: 'write_file', toolVersion: 1, resource: 'a.ts', argsDigest: digest, resultDigest: digest, shownDigest: digest, displayRule: 1 } } } as unknown as ApprovalRecord;
+  for (const [lang, said, wrong] of [['en', 'expired (the model did not see the result)', 'nothing ran'], ['tr', 'süresi doldu (model sonucu görmedi)', 'hiçbir şey çalışmadı']] as const) for (const args of [['inspect', 'result-1'], ['list']]) {
+    const shown = await run(['approval', ...args, '--lang', lang], { listApprovals: async () => [record], inspectApproval: async () => record }, root);
+    expect(shown.code, shown.err).toBe(0); expect(shown.text.replace(/\s+/gu, ' ')).toContain(args[0] === 'list' ? said.split(' ')[0] : said); expect(shown.text.replace(/\s+/gu, ' ')).not.toContain(wrong);
+  }
+});

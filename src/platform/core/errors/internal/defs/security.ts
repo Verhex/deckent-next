@@ -13,7 +13,7 @@ export const securityErrors: ErrorDefinitions = errorTable('security', plainErro
     // S-05: a budget change or held-spend reconciliation names the command to run at the person's own terminal.
     const spend = p['operation'] === 'manageProviderSpend' ? ['', 'revise-budget'] : typeof p['operation'] === 'string'
       ? /^models\.(create-budget|revise-budget|reconcile-spending)$/u.exec(p['operation']) : null;
-    return { message: config ? t('security.witness.config', { key: config[1]! }, l) : spend ? t('security.witness.spending', { action: spend[1]! }, l) : p['operation'] === 'uninstall' ? t('security.witness.uninstall', {}, l) : t('error.AUTHORITY_WITNESS_REQUIRED', p, l) };
+    return { message: config ? t('security.witness.config', { key: config[1]! }, l) : spend ? t('security.witness.spending', { action: spend[1]! }, l) : p['operation'] === 'uninstall' ? t('security.witness.uninstall', {}, l) : p['operation'] === 'declareOperation' ? t('security.witness.declareOperation', {}, l) : t('error.AUTHORITY_WITNESS_REQUIRED', p, l) };
   } },
 }, plainErrors('error.', {
   // SEC-2 (F29, owner A48-D6): a trust record from before the move is re-approved on its card only; nothing is asked, audited or written.

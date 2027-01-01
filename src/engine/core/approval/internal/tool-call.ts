@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import { interruptedCalls, type AgentTurnMessage, approvalRequestSchema, approvalSubject, requiresPersonProposalDecision, encodeCommandProjection, isEffectOpen, samePrincipalRef, ApprovalError, EffectError, type ApprovalActor, type ApprovalFacts, type ApprovalRecord, type ApprovalSubject,
+import { interruptedCalls, type AgentTurnMessage, approvalRequestSchema, approvalSubject, requiresPersonProposalDecision, requiresPersonPurposeDecision, encodeCommandProjection, isEffectOpen, samePrincipalRef, ApprovalError, EffectError, type ApprovalActor, type ApprovalFacts, type ApprovalRecord, type ApprovalSubject, type ExecutionApprovalSubject, type ToolResultApprovalSubject,
   type EffectCommand, type EffectIntentApproval, type VerifiedPrincipal } from '#domain/index.js';
 import { LOCALES, t, sha256, type ClockSample, type TrustedClock, type IntegrityAuthority } from '#platform/index.js';
 import type { EffectApprovalGate } from '#engine/core/effect/index.js';
@@ -32,10 +32,13 @@ export function uncertainToolRepeat(messages: readonly AgentTurnMessage[], diges
   return Object.assign((name: string, digest: string) => calls.has(name) || calls.has(name + '#' + digest), { resolved });
 }
 
-type ToolCallSubject = Extract<ApprovalSubject, { kind: 'agent-tool-call' }>;
+type ToolCallSubject = Extract<ExecutionApprovalSubject, { kind: 'agent-tool-call' }>;
 /** The action an agent tool-call approval authorizes: exactly this call of this turn, tool version, resource and arguments (C12). */
 export const agentToolCallActionDigest = (scopeId: string, subject: ToolCallSubject) =>
   sha256(encodeCommandProjection('agent-tool-call:1', { scopeId, subject }));
+/** The action a result approval authorizes: showing the model exactly this text of this finished call. Its own label, so no call approval has this digest. */
+export const agentToolResultActionDigest = (scopeId: string, subject: ToolResultApprovalSubject) =>
+  sha256(encodeCommandProjection('agent-tool-result:1', { scopeId, subject }));
 
 /**
  * Opens (or returns the existing) pending approval of one agent tool call. Producer-only: the subject, digest and times come from the
@@ -47,14 +50,18 @@ export function requestAgentToolApproval(store: ApprovalStore, integrity: Integr
   readonly subject: ToolCallSubject; readonly requester: ApprovalActor; readonly policyRevision: string; readonly summary: string;
   readonly createdAt: number; readonly expiresAt: number; readonly facts?: ApprovalFacts;
   readonly origin?: Extract<ApprovalRecord['request'], { schemaVersion: 3 }>['origin']; readonly preview?: Extract<ApprovalRecord['request'], { schemaVersion: 3 }>['preview'] }): ApprovalRecord {
-  const actionDigest = agentToolCallActionDigest(input.scopeId, input.subject);
-  const existing = store.findToolCall(input.scopeId, actionDigest);
-  if (existing) return verifyApproval(existing, integrity);
-  const request = approvalRequestSchema.parse({ schemaVersion: 3, approvalId: randomUUID(), scopeId: input.scopeId, subject: input.subject,
-    requester: input.requester, actionDigest, policyRevision: input.policyRevision, summary: input.summary.slice(0, 2048),
-    createdAt: input.createdAt, expiresAt: input.expiresAt, facts: input.facts ?? undeclaredAgentToolApprovalFacts(input.scopeId), ...(input.preview ? { preview: input.preview } : {}), ...(input.origin ? { origin: input.origin } : {}) });
+  return openToolCard(store, integrity, input, agentToolCallActionDigest(input.scopeId, input.subject), { schemaVersion: 3, subject: input.subject,
+    facts: input.facts ?? undeclaredAgentToolApprovalFacts(input.scopeId), ...(input.preview ? { preview: input.preview } : {}), ...(input.origin ? { origin: input.origin } : {}) });
+}
+type ToolCard = Omit<Parameters<typeof requestAgentToolApproval>[2], 'subject' | 'facts' | 'preview' | 'origin'>;
+function openToolCard(store: ApprovalStore, integrity: IntegrityAuthority, card: ToolCard, actionDigest: string, rest: object): ApprovalRecord {
+  const existing = store.findToolCall(card.scopeId, actionDigest); if (existing) return verifyApproval(existing, integrity);
+  const request = approvalRequestSchema.parse({ approvalId: randomUUID(), scopeId: card.scopeId, requester: card.requester, actionDigest, policyRevision: card.policyRevision, summary: card.summary.slice(0, 2048), createdAt: card.createdAt, expiresAt: card.expiresAt, ...rest });
   return verifyApproval(store.create(sealApproval({ request, revision: 0, status: 'pending', decision: null }, integrity)), integrity);
 }
+/** Opens (or returns) the approval to show one finished result. The record holds no text; the caller passes undeclared facts, so only the turn's own card, which shows the text, can be allowed. */
+export const requestToolResultApproval = (store: ApprovalStore, integrity: IntegrityAuthority, input: ToolCard & { readonly subject: ToolResultApprovalSubject; readonly facts: ApprovalFacts }) =>
+  openToolCard(store, integrity, input, agentToolResultActionDigest(input.scopeId, input.subject), { schemaVersion: 5, subject: input.subject, facts: { ...input.facts, onExpiry: 'result-not-shown' } });
 
 export type AgentToolApprovalOutcome = 'allow' | 'deny' | 'expired' | 'cancelled';
 /** Tolerance for a transient store failure while closing (attempts with a short backoff), not a policy or turn budget. */
@@ -95,7 +102,8 @@ export async function awaitAgentToolApproval(store: ApprovalStore, integrity: In
     const loaded = store.load(scopeId, approvalId);
     const current = loaded ? verifyApproval(loaded, integrity) : null;
     if (!current) return 'expired';
-    if (current.status === 'decided' && requiresPersonProposalDecision(current.request) && !witnessedPersonDecision(current)) throw new ApprovalError('APPROVAL_DENIED');
+    if (current.status === 'decided' && (requiresPersonProposalDecision(current.request) && !witnessedPersonDecision(current)
+      || requiresPersonPurposeDecision(current.request) && !witnessedPersonDecision(current, false))) throw new ApprovalError('APPROVAL_DENIED');
     // A terminal decision is durable history, not permission to consume an allow after expiry or cancellation.
     if (signal.aborted) { if (current.status === 'pending') await closeExpired(store, integrity, current); return 'cancelled'; }
     // The producer passes its creation sample so preview/persistence time also spends the original TTL.
@@ -129,7 +137,7 @@ export async function settleAgentToolApproval(store: ApprovalStore, integrity: I
       const subject = approvalSubject(current.request);
       if (steps.personDenied && current.request.approvalId === record.request.approvalId
         && current.request.scopeId === record.request.scopeId && subject.kind === 'agent-tool-call'
-        && current.request.actionDigest === agentToolCallActionDigest(record.request.scopeId, subject)
+        && current.request.actionDigest === ('purpose' in subject ? agentToolResultActionDigest(record.request.scopeId, subject) : agentToolCallActionDigest(record.request.scopeId, subject))
         && current.request.actionDigest === record.request.actionDigest && isDeepStrictEqual(subject, approvalSubject(record.request)))
         steps.personDenied({ approvalId: current.request.approvalId, actionDigest: current.request.actionDigest, subject });
     }, steps.decided);

@@ -69,7 +69,8 @@ export const runProposalBindingSchema = z.strictObject({ schemaVersion: z.litera
   admission: z.strictObject({ registryRevision: identitySchema, registryDigest: digest, standingAdmission: z.boolean(),
     /** S8-1b: the agents the system selected when the proposal was recorded (re-derived at admission; a changed active agent needs the card). */
     agents: z.array(z.strictObject({ taskId: identitySchema, agentId: identitySchema, revision: counterSchema.positive(), standing: z.enum(['active', 'candidate']) }).readonly()).max(256).readonly().optional(),
-    budgetSemantics: z.enum(['admission-check-only', 'not-metered']).optional(), spendingDigest: digest.optional(),
+    /** `run-ceiling`: the approved limit also stops new paid calls while the job runs. `admission-check-only`: an older card, which said it does not. */
+    budgetSemantics: z.enum(['run-ceiling', 'admission-check-only', 'not-metered']).optional(), spendingDigest: digest.optional(),
     budget: z.strictObject({ budgetId: identitySchema, budgetRevision: counterSchema.positive(), checkpointDigest: digest,
       remainingMinorUnits: counterSchema, checkedAt: counterSchema, source: z.literal('configured').optional() }).readonly().nullable(),
   }).refine(value => (value.budgetSemantics === 'not-metered') === (value.budget === null)).readonly().nullable(),

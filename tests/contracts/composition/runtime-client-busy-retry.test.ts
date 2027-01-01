@@ -59,11 +59,12 @@ it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket] a
     expect(members).toEqual(expect.arrayContaining(Object.keys(await createConfiguredRuntimeClient(f.project, { env: f.env }).describeService())));
     const client = createConfiguredRuntimeClient(f.project, { env: f.env });
     for (const [skew, descriptor, versions] of [
-      [35, { schemaVersion: 1, limits: expect.any(Object), startedAt: expect.any(Number) }, [36, 35, 36, 36]]] as const) {
+      [35, { schemaVersion: 1, limits: expect.any(Object), startedAt: expect.any(Number) }, [37, 35, 37, 37]],
+      [36, { schemaVersion: 1, limits: expect.any(Object), startedAt: expect.any(Number) }, [37, 36, 37, 37]]] as const) {
       mocked.skew = skew; mocked.versions = [];
       const described = await client.describeService();
       expect({ schemaVersion: described.schemaVersion, limits: described.limits ?? null, startedAt: described.startedAt ?? null }).toEqual(descriptor);
-      const older = { code: 'RUNTIME_SERVICE_VERSION_UNSUPPORTED', params: { service: skew, client: 36 } };
+      const older = { code: 'RUNTIME_SERVICE_VERSION_UNSUPPORTED', params: { service: skew, client: 37 } };
       const refused = await client.inspectRun({ schemaVersion: 1, scopeId: 's', runId: 'r' }).catch((error: unknown) => error as DeckentError);
       expect(refused).toMatchObject(older);
       for (const locale of ['en', 'tr'] as const) expect((refused as DeckentError).localize!(locale).message).toContain('deckent runtime restart');
@@ -72,11 +73,11 @@ it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket] a
       expect(mocked.versions).toEqual(versions);
       // `secret set --main` and /provider look first: the versions reach the person's text through the preparation's own result.
       const custody = await prepareProviderSecret(f.project, 's', { env: f.env }, { attest: async () => true });
-      expect(custody).toMatchObject({ state: 'refused', code: older.code, client: 36, service: skew });
+      expect(custody).toMatchObject({ state: 'refused', code: older.code, client: 37, service: skew });
       // A surface that needs this protocol (the terminal's opening) gets the same answer and starts no second service.
       const launch = vi.fn(); mocked.versions = [];
       await expect(ensureConfiguredRuntimeService(f.project, { env: f.env }, launch, undefined, undefined, true, 'named')).rejects.toMatchObject(older);
-      expect(launch).not.toHaveBeenCalled(); expect(mocked.versions).toEqual([36]);
+      expect(launch).not.toHaveBeenCalled(); expect(mocked.versions).toEqual([37]);
     }
     mocked.skew = 0;
   } finally { await service.stop(); await service.done; }

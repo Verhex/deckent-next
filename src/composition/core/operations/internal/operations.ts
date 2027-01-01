@@ -1,12 +1,13 @@
 import { stat } from 'node:fs/promises';
 import { loadComposedConfig } from '#composition/core/root/index.js';
-import { ErrorRegistry, SystemTrustedClock, getConfigKnownSecrets, isSensitiveConfigKey, redactForRecord, resolveLocale, t, type ConfigLoadOptions } from '#platform/index.js';
-import { LocalOsSessionAuthority, createLocalPeerSession, openLocalIntegrityAuthority, openSqliteApprovalStore, readOperationsConfig, resolveOperationCatalog, resolveOperationTargets, type LocalPeerIdentity } from '#adapters/index.js';
-import { EffectApplication, OperationApprovalBroker, OperationPolicyAuthorization, awaitOperationApproval, operationInputDescriber, runtimeOperationQuerySchema, type EffectOutcome } from '#engine/index.js';
-import { PRINCIPAL_EFFECT_PRODUCER, effectCommandSchema, type EffectCommand, type OperationDescriptor, type OperationRef } from '#domain/index.js';
+import { ErrorRegistry, SystemTrustedClock, getConfigKnownSecrets, isSensitiveConfigKey, redactForRecord, resolveLocale, t, type ConfigLoadOptions, type Locale } from '#platform/index.js';
+import { LocalOsSessionAuthority, createLocalPeerSession, localPrincipalChannel, localPrincipalPeer, openLocalIntegrityAuthority, openSqliteApprovalStore, openSqliteAuditStore, readOperationsConfig, resolveOperationCatalog, resolveOperationTargets, type LocalPeerIdentity } from '#adapters/index.js';
+import { AuditApplication, approvalAssuranceProducerInventory, approvalAssuranceRegistry, EffectApplication, EffectDeclarationBroker, assertAuthorityWitness, OperationApprovalBroker, OperationPolicyAuthorization, awaitOperationApproval, operationInputDescriber, runtimeOperationQuerySchema, type EffectOutcome } from '#engine/index.js';
+import { PRINCIPAL_EFFECT_PRODUCER, effectCommandSchema, effectStatementSchema, type EffectCommand, type EffectStatement, type OperationDescriptor, type OperationRef } from '#domain/index.js';
 import { contextPolicySource } from '#composition/core/policy/index.js';
 import { queryFailure } from '#composition/core/query-errors/index.js';
-import { catalogWriteFailure, openConfiguredLedger, loadConfiguredPeerScopeContext, loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
+import { catalogWriteFailure, openConfiguredLedger, loadConfiguredPeerScopeContext, loadConfiguredScopeContext, personWitness } from '#composition/core/scoped-request/index.js';
+import { ledgerTargetCustody } from './custody.js';
 /** Query ('read') or command ('write') admission of the scope; stated by every entry below (Astra 2126 R1). */
 type ScopeAccess = Parameters<typeof loadConfiguredScopeContext>[3];
 /** Optional wait for a pending operation approval (SDK/terminal): the core never blocks; the wait polls the stored request and, on
@@ -20,8 +21,9 @@ type Wait = (scopeId: string, approvalId: string, wait: NonNullable<OperationSub
  * registered module operations, config catalog) and targets are resolved from configuration through the same adapter registry.
  * A required approval goes through the operation approval broker (C12 G2): the first submission opens the request and reports it as
  * pending; the same command resubmitted after an `allow` applies the effect and consumes the approval. */
+type EffectDeclarationCards = Readonly<{ broker: EffectDeclarationBroker; close(): void }>;
 async function withEffects<T>(root: string, scopeId: string, options: ConfigLoadOptions, access: ScopeAccess,
-  use: (application: EffectApplication, wait: Wait, snapshot: (operation: OperationRef) => Promise<string>) => Promise<T>, peer?: LocalPeerIdentity): Promise<T> {
+  use: (application: EffectApplication, wait: Wait, snapshot: (operation: OperationRef) => Promise<string>, cards: (answered?: string, language?: Locale) => Promise<EffectDeclarationCards>) => Promise<T>, peer?: LocalPeerIdentity): Promise<T> {
   try {
     // KC-R4: a write creates no identity (`firstUse: 'require'`) and checks the project's catalog eligibility before any approval or target I/O.
     const firstUse = access === 'write' ? 'require' : 'create';
@@ -39,21 +41,27 @@ async function withEffects<T>(root: string, scopeId: string, options: ConfigLoad
     const integrity = await openLocalIntegrityAuthority(layout, config.approvals.keyFile, true);
     const ledger = await path();
     const store = await openConfiguredLedger({ config, path: async () => ledger }, { migration: 'forbid' });
-    const journal = openSqliteApprovalStore(ledger, config.storage.sqlite);
+    const journal = openSqliteApprovalStore(ledger, config.storage.sqlite), locale = resolveLocale(undefined, options.env, config.language);
     try {
       const broker = new OperationApprovalBroker(journal.store, integrity, source, clock,
         { requestTtlMs: config.approvals.requestTtlMs, defaultAdmitWithinMs: config.approvals.requestTtlMs, // BeUser: the card shows what the input changes
           describe: operationInputDescriber(catalog, text => redactForRecord(text, getConfigKnownSecrets(config)), isSensitiveConfigKey,
-            count => t('approval.operation.moreFields', { count }, resolveLocale(undefined, options.env, config.language))) });
-      const application = new EffectApplication(catalog, targets, store, broker, sessions, policy, clock, { producer: PRINCIPAL_EFFECT_PRODUCER,
+            count => t('approval.operation.moreFields', { count }, locale)) });
+      const application = new EffectApplication(catalog, targets, store, broker, sessions, policy, clock, { producer: PRINCIPAL_EFFECT_PRODUCER, custody: ledgerTargetCustody(ledger, config.storage.sqlite.busyTimeoutMs),
         installation: { pair: installationId && projectId ? { installationId, projectId } : null, ...(enroll ? { admit: enroll } : {}), revalidate: () => context.revalidate() } });
       // KC-R5: what this context binds an operation to: the pair, the ledger location and file, and the operation's owner (descriptor and target).
       const snapshot = async (operation: OperationRef) => {
         const descriptor = await catalog.resolve(operation), file = await stat(ledger);
         return JSON.stringify([installationId, projectId, ledger, file.dev, file.ino, descriptor, descriptor && targets.resolve(descriptor.targetKind)?.identity()]);
       };
+      const cards = async (answered?: string, language = locale): Promise<EffectDeclarationCards> => {
+        const levels = approvalAssuranceRegistry(approvalAssuranceProducerInventory(config.approvals.assuranceProducers).manifests.filter(level => level.active).map(({ level, rank }) => ({ level, rank, attests: () => false })));
+        const audit = await openSqliteAuditStore(ledger, config.storage.sqlite), ttl = config.approvals.requestTtlMs;
+        return { close: () => audit.close(), broker: new EffectDeclarationBroker(journal.store, integrity, source, clock, new AuditApplication(audit, integrity),
+          { requestTtlMs: ttl, admitWithinMs: ttl, locale: language, levels, ...(answered ? { answered } : {}) }) };
+      };
       return await use(application, (waitScope, approvalId, wait) => awaitOperationApproval(journal.store, integrity, { scopeId: waitScope, approvalId },
-        () => clock.sample().wallMs, clock.sample().wallMs + wait.timeoutMs, wait.signal, wait.pollMs), snapshot);
+        () => clock.sample().wallMs, clock.sample().wallMs + wait.timeoutMs, wait.signal, wait.pollMs), snapshot, cards);
     } finally { journal.close(); store.close(); }
   } catch (error) { // the first typed refusal of a configured write names the catalog recovery path
     throw queryFailure(access === 'write' ? catalogWriteFailure(error) : error);
@@ -84,6 +92,17 @@ export async function executeConfiguredOperation(root: string, input: EffectComm
 }
 export async function compensateConfiguredOperation(root: string, input: EffectCommand, options: ConfigLoadOptions = {}, submit?: OperationSubmitOptions) {
   return submitConfiguredOperation(root, 'compensate', input, options, submit);
+}
+/** `deckent operation declare`: a person at their own terminal closes one uncertain write (see `EffectApplication.declare`). It has no peer, MCP or runtime-service
+ * entry; `answered` is the card this call was answered on, `language` the one the person asked for. Null: this scope has no such command. */
+export async function declareConfiguredOperation(root: string, input: EffectStatement, options: ConfigLoadOptions = {}, answered?: string, language?: Locale): Promise<EffectOutcome | null> {
+  await assertAuthorityWitness('declareOperation', localPrincipalChannel() ?? (localPrincipalPeer() ? 'mcp' : undefined), personWitness(root, options));
+  let statement: EffectStatement;
+  try { statement = effectStatementSchema.parse(input); } catch (error) { throw queryFailure(error); }
+  return withEffects(root, statement.scopeId, options, 'write', async (application, _wait, _snapshot, open) => {
+    const cards = await open(answered, language);
+    try { return await application.declare(statement, cards.broker); } finally { cards.close(); }
+  });
 }
 export async function inspectConfiguredOperation(root: string, query: { readonly scopeId: string; readonly commandId: string }, options: ConfigLoadOptions = {}) {
   return withEffects(root, query.scopeId, options, 'read', inspectRecord(query));

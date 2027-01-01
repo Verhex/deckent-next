@@ -10,8 +10,11 @@ export const policyRequestSchema = z.strictObject({ principal: verifiedPrincipal
   resource: z.strictObject({ kind: identitySchema, id: identitySchema }).readonly() }).readonly();
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export type PolicyRequest = z.infer<typeof policyRequestSchema>;
 export type PolicyDecision = Readonly<{ decision: 'allow' | 'deny' | 'require-approval'; revision: string; reason: 'GRANTED' | 'NO_GRANT' | 'DENIED' | 'SCOPE' | 'APPROVAL_REQUIRED' | 'AI_NON_DELEGABLE'; ruleId?: string }>;
+/** An action added after rules with `actions: 'all'` were written, and too weighty to come with them: only a rule that names it permits it.
+ * A wildcard deny, restriction or approval demand still tightens it. */
+export const namedActionOnly = (kind: string, action: unknown) => kind === 'operation' && action === 'declare';
 function matches(rule: PolicyRule, request: PolicyRequest, everyScope = false) {
-  return includes(rule.actions, request.action) && (everyScope || includes(rule.scopes, request.scopeId)) && rule.resource.kind === request.resource.kind
+  return includes(rule.actions, request.action) && !(rule.actions === 'all' && 'effect' in rule && rule.effect === 'allow' && namedActionOnly(request.resource.kind, request.action)) && (everyScope || includes(rule.scopes, request.scopeId)) && rule.resource.kind === request.resource.kind
     && includes(rule.resource.ids, request.resource.id) && (rule.principals === 'all' ? !('effect' in rule && rule.effect === 'allow' && isMcpPrincipal(request.principal)) : rule.principals.some(principal =>
       principal.issuer === request.principal.issuer && principal.subject === request.principal.subject));
 }
@@ -41,6 +44,8 @@ export function evaluatePolicy(input: Policy, requestInput: unknown, coverage: '
   const blocks = (rule: PolicyRule) => matches(rule, request, coverage === 'installation');
   const denied = grants.find(rule => rule.effect === 'deny' && blocks(rule)) ?? policy.restrictions.find(blocks);
   if (denied) return Object.freeze({ decision: 'deny', revision: policy.revision, reason: 'DENIED', ruleId: denied.id });
+  if (namedActionOnly(request.resource.kind, request.action) && !grants.some(rule => rule.effect !== 'deny' && rule.actions !== 'all' && matches(rule, request)))
+    return Object.freeze({ decision: 'deny', revision: policy.revision, reason: 'NO_GRANT' });
   const required = grants.find(rule => rule.effect === 'require-approval' && blocks(rule));
   if (required) return Object.freeze({ decision: 'require-approval', revision: policy.revision, reason: 'APPROVAL_REQUIRED', ruleId: required.id });
   let scopedRuleId: string | undefined;

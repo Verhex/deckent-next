@@ -7,6 +7,9 @@ const permissionText = (rows: ReturnType<typeof deriveProposalPermissions>) => t
 export type PlanningPoolHold = Readonly<{ state: string; poolId: string; hold: Readonly<{ changedBy: Readonly<{ issuer: string; subject: string }>; reason: string | null }> | null }>;
 const heldPool = (pool?: PlanningPoolHold | null) => pool?.state === 'held' ? { pool: terminalSafeText(pool.poolId), by: terminalSafeText(pool.hold ? `${pool.hold.changedBy.issuer}/${pool.hold.changedBy.subject}` : '-'),
   reason: terminalSafeText(redactForRecord(pool.hold?.reason ?? '-')) } : null;
+/** What the declared limit means for this job, as its own card said: a stop while it runs, an older admission check only, or no API money at all. */
+export const budgetNoticeText = (semantics: string | undefined, locale: Locale): string => semantics === 'not-metered' ? t('proposal.budget.notMetered', {}, locale)
+  : semantics === 'run-ceiling' ? t('proposal.budget.enforced', {}, locale) : t('proposal.budget.notice', {}, locale);
 export function brainProposalLines(result: RunPlanningResult, locale: Locale, pool?: PlanningPoolHold | null): readonly string[] {
   if (isRunIntentResult(result)) return runIntentLines(result, locale);
   const held = heldPool(pool);
@@ -24,7 +27,7 @@ export function brainProposalLines(result: RunPlanningResult, locale: Locale, po
     ...(result.budgetSemantics === 'not-metered' ? [t('proposal.budget.notMetered', {}, locale)] : [
       t('proposal.budget', { amount: currencyAmountText(proposal.budgetCeiling.limitMinorUnits, proposal.budgetCeiling.currency, locale),
         status: record.binding.admission ? t('proposal.budget.checked', {}, locale) : t('proposal.budget.unchecked', {}, locale) }, locale),
-      t('proposal.budget.notice', {}, locale)]),
+      budgetNoticeText(result.budgetSemantics, locale)]),
     ...workerVersionWarnings(result, locale), ...planningSpendingLines(result, locale),
     // The system derives what admission evaluates; the proposer's own list is shown apart as advisory (live 2026-10-18).
     t('brain.permissions', { permissions: permissionText(deriveProposalPermissions(proposal.graph)) }, locale),

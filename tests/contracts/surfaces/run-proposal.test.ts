@@ -73,7 +73,7 @@ it('MCP wire submits and inspects the same contract, rejects forged fields and e
   const tools = (await client.listTools()).tools;
   expect(tools.find(t => t.name === 'propose_run')!.annotations).toMatchObject({ readOnlyHint: false, idempotentHint: true });
   expect(tools.find(t => t.name === 'inspect_run_proposal')!.annotations).toMatchObject({ readOnlyHint: true });
-  expect(tools.find(t => t.name === 'propose_run')!.description).toContain('yürütmede toplam iş harcaması sınırlanmaz');
+  expect(tools.find(t => t.name === 'propose_run')!.description).toContain("iş yürürken de deckent'in o iş için yapacağı yeni ücretli model çağrılarını durdurur");
   expect((await client.callTool({ name: 'propose_run', arguments: proposal })).structuredContent).toEqual(receipt); expect(calls.pop()).toEqual(proposal);
   const query = { schemaVersion: 1, scopeId: 's', runId: 'r', commandId: 'propose' };
   expect((await client.callTool({ name: 'inspect_run_proposal', arguments: query })).structuredContent).toEqual(receipt); expect(calls.pop()).toEqual(query);
@@ -135,6 +135,9 @@ it.each(['en', 'tr'] as const)('paid Brain cost stays distinct from non-metered 
   expect(upper).toContain(locale === 'tr' ? 'üst sınır' : 'upper bound');
   const metered = brainProposalLines({ ...value, budgetSemantics: 'admission-check-only' }, locale).join('\n');
   expect(metered).toContain(locale === 'tr' ? '50,00 $' : '$50.00'); expect(metered).not.toContain('5000');
+  // Only a job admitted with an enforced limit says so.
+  const enforced = brainProposalLines({ ...value, budgetSemantics: 'run-ceiling' }, locale).join('\n'), claim = locale === 'tr' ? 'Bu tavan iş yürürken de geçerlidir' : 'This limit also holds while the job runs';
+  expect(enforced).toContain(claim); expect(metered).not.toContain(claim);
 });
 
 it.each(['en', 'tr'] as const)('returned durable Run identity leads the summary even with a long paid planning projection (%s)', locale => {

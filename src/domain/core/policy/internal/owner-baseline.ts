@@ -2,7 +2,7 @@ import { isAiPrincipal } from '#domain/core/principal/index.js';
 import { identitySchema } from '#domain/core/primitives/index.js';
 import { anchorsPerson, namesPerson, policyNamedPeople } from './people.js';
 import { aiAuthorityFloor } from './ai-floor.js';
-import { evaluatePolicy } from './evaluate.js';
+import { evaluatePolicy, namedActionOnly } from './evaluate.js';
 import { POLICY_CHANGE_MAX } from './administer.js';
 import { policyResources } from './vocabulary.js';
 import { policyFileSchema, policyGrantSchema, resolvePolicyBindings, type PolicyGrant } from './schema.js';
@@ -21,6 +21,8 @@ export const OWNER_BASELINE_FAMILY_REGISTRY = Object.freeze([
     actions: pick(policyResources.hub.actions, ['inspect', 'search', 'export']) })]) }),
   Object.freeze({ id: 'hub-trust', default: false, personOnly: true, cells: Object.freeze([Object.freeze({ kind: policyResources.hub.kind,
     actions: pick(policyResources.hub.actions, ['sources.add', 'sources.remove', 'refresh', 'install', 'update', 'uninstall']) })]) }),
+  /** Closing an uncertain operation by a person's statement: its cells are the registered operations, which only the installation knows. */
+  Object.freeze({ id: 'operation-declare', default: false, personOnly: true }),
 ] as const);
 /** Only vocabulary actions: a renamed action fails at load, never silently grants nothing. */
 function pick<T extends string>(vocabulary: readonly T[], wanted: readonly T[]): readonly T[] {
@@ -72,7 +74,7 @@ export function planOwnerBaseline(policyDocument: unknown, bindings: unknown, in
   const request = (rule: PolicyGrant, action: string, id: string, scopeId: string) => ({ principal, scopeId, action, resource: { kind: rule.resource.kind, id } });
   const covers = (held: PolicyGrant, want: PolicyGrant) => held.effect === 'allow' && held.resource.kind === want.resource.kind
     && (held.principals === 'all' || namesPerson(held, person))
-    && (held.actions === 'all' || want.actions !== 'all' && want.actions.every(action => held.actions.includes(action)))
+    && (held.actions === 'all' ? want.actions === 'all' || !want.actions.some(action => namedActionOnly(want.resource.kind, action)) : want.actions !== 'all' && want.actions.every(action => held.actions.includes(action)))
     && (held.scopes === 'all' || want.scopes !== 'all' && want.scopes.every(scope => held.scopes.includes(scope)))
     && (held.resource.ids === 'all' || want.resource.ids !== 'all' && want.resource.ids.every(id => held.resource.ids.includes(id)));
   const wanted = input.candidates.filter(cell => input.families.includes(cell.family)).flatMap(cell => {
@@ -104,6 +106,8 @@ export function planOwnerBaseline(policyDocument: unknown, bindings: unknown, in
     return { id: rule.id, kind: rule.resource.kind, actions: rule.actions === 'all' ? [] : rule.actions, ids: rule.resource.ids, scopes: rule.scopes,
       before: effect(decisions(current)), after: effect(decisions(after)) };
   });
-  if (conflicts.length || cells.some(cell => added.some(rule => rule.id === cell.id) && cell.after !== 'allow')) return result('refused', { basis, reason: conflicts.length ? 'rule-conflict' : 'policy-refused', conflicts, cells });
+  // A declaration always asks a person, so an ask rule in force keeps its meaning over the new grant; every other family must end in a plain allow.
+  const granted = (cell: OwnerBaselineState) => cell.after === 'allow' || cell.after === 'require-approval' && cell.actions.every(action => namedActionOnly(cell.kind, action));
+  if (conflicts.length || cells.some(cell => added.some(rule => rule.id === cell.id) && !granted(cell))) return result('refused', { basis, reason: conflicts.length ? 'rule-conflict' : 'policy-refused', conflicts, cells });
   return result(added.length || removed.length ? 'plan' : 'current', { basis, cells, added, removed, conflicts, remaining: Math.max(0, missing.length - added.length) + Math.max(0, owned.length - removed.length), policy: next });
 }

@@ -35,7 +35,7 @@ it.skipIf(process.platform !== 'linux')('[requires Linux live OS session /proc i
   expect(record.request.summary).toContain('Onaylarsanız ikinci bir iş başlar.');
   expect(record.request.summary).toContain('sonucu belirsiz');
   expect(record.request.summary).toContain(prior);
-  expect(record.request.summary).toContain('Plan · görevler: 1'); expect(record.request.summary).toContain('yalnız kabul anında');
+  expect(record.request.summary).toContain('Plan · görevler: 1'); expect(record.request.summary).toContain('bu tavan iş yürürken de geçerlidir');
   expect(record.request.summary).toContain('Beyan edilen bütçe tavanı');
   await writeFile(join(f.project, '.deckent/config.json'), JSON.stringify({ ...f.config, language: 'en' })); clearConfigCache();
   expect(await planRun(f.project, command, f.options)).toEqual(pending);
@@ -77,14 +77,14 @@ for (const route of ['cli-do-json', 'mcp-plan', 'mcp-propose'] as const) it.skip
   const records = (await listApprovals(query) as unknown[]).map(record => approvalRecordSchema.parse(record));
   expect(records).toHaveLength(1); const record = records[0]!, summary = record.request.summary;
   expect(summary).toContain('Plan · tasks: 1'); expect(summary).toContain('purchase'); expect(summary).toContain('business');
-  expect(summary).toContain('$2.00'); expect(summary).toContain('only at admission'); expect(summary).toContain('no standing permission covers this work');
+  expect(summary).toContain('$2.00'); expect(summary).toContain('this limit also holds while the job runs'); expect(summary).toContain('no standing permission covers this work');
   expect(await inspectApproval({ schemaVersion: 1, scopeId: 's', approvalId: record.request.approvalId })).toEqual(record);
   for (const action of ['list', 'inspect']) {
     const input = action === 'list' ? query : { schemaVersion: 1, scopeId: 's', approvalId: record.request.approvalId };
     expect(await main(['approval', action, '--input', '-', '--json'], { ...cli, stdin: Readable.from([JSON.stringify(input)]) })).toBe(0);
     const displayed = JSON.parse(output.pop()!); expect(action === 'list' ? displayed : [displayed]).toEqual(records);
     const reply = await client.callTool({ name: action === 'list' ? 'list_approvals' : 'inspect_approval', arguments: input });
-    expect(JSON.stringify(reply)).toContain('only at admission'); expect(JSON.stringify(reply)).toContain('$2.00');
+    expect(JSON.stringify(reply)).toContain('this limit also holds while the job runs'); expect(JSON.stringify(reply)).toContain('$2.00');
   }
   const ledger = await readMonitorLedger(f.path, { busyTimeoutMs: 100, maxRuns: 10 });
   expect(ledger.approvals[0]!.summary).toBe(summary);
@@ -106,8 +106,8 @@ for (const route of ['cli-do-json', 'mcp-plan', 'mcp-propose'] as const) it.skip
   await until(() => view.stdout.frame.includes('Plan · tasks: 1'), 'fresh terminal approvals list'); frames(route + ' list', view.stdout.frame);
   expect(view.stdout.frame).toContain('Plan · tasks: 1 • task');
   await settle(40); view.stdin.write('\r');
-  await until(() => view.stdout.frame.includes('ceiling checked only at admission'), 'stored plan in approval window'); frames(route + ' card', view.stdout.frame);
-  expect(view.stdout.frame).toContain('only at admission'); expect(view.stdout.frame).toContain('no standing permission covers this work'); expect(view.stdout.frame).toContain('purchase'); expect(view.stdout.frame).toContain('business');
+  await until(() => view.stdout.frame.includes('this limit also holds while the job runs'), 'stored plan in approval window'); frames(route + ' card', view.stdout.frame);
+  expect(view.stdout.frame).toContain('this limit also holds while the job runs'); expect(view.stdout.frame).toContain('no standing permission covers this work'); expect(view.stdout.frame).toContain('purchase'); expect(view.stdout.frame).toContain('business');
   expect((await client.listTools()).tools.map(tool => tool.name)).not.toContain('decide_approval');
   expect(JSON.stringify(await client.callTool({ name: 'decide_approval', arguments: { decision: 'allow' } }))).toContain('MCP_TOOL_UNKNOWN');
   expect((await listApprovals(query) as unknown[]).map(r => approvalRecordSchema.parse(r))).toEqual(records);

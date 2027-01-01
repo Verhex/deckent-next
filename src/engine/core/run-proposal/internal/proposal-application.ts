@@ -24,7 +24,7 @@ import { stableRunProposalBasis, unrecognisedRunProposalPermissions, validateRun
 export interface RunProposalResult { readonly schemaVersion: 1; readonly proposal: RunProposalRecord; readonly run: RunView | null;
   readonly planningSpending?: Readonly<{ billingAxis?: ModelInvocationBillingAxis; class: 'metered' | 'not-metered' | 'unknown'; currency: string | null;
     amountMinorUnits: number | null; evidence: 'measured-tariff' | 'measured-tariff-upper-bound' | 'provider-reported' | 'settled-local' | 'plan-usage' | 'held' | 'unknown' }>;
-  readonly budgetSemantics: 'admission-check-only' | 'not-metered'; readonly runtimeTotalSpendEnforced: false;
+  readonly budgetSemantics: 'run-ceiling' | 'admission-check-only' | 'not-metered'; readonly runtimeTotalSpendEnforced: boolean;
   /** Safe refusal details. Budget and assignment details are response-only. Work-class and package-review-limit details are derived on replay too. */
   readonly recorded?: readonly Extract<WorkerAdmissionWarning, { code: 'WORKER_CLI_VERSION_RECORDED' }>[];
   readonly reasonParams?: Readonly<Record<string, string | number>>;
@@ -48,7 +48,7 @@ const result = (registry: WorkClassRegistry | undefined, proposal: RunProposalRe
     throw ErrorRegistry.createError('RUN_PROPOSAL_OUTCOME_UNKNOWN', { params: { commandId: proposal.proposal.commandId } });
   const recorded = recordedCliWarnings(run?.tasks.map(task => task.taskBrief?.workerCli) ?? proposal.approval?.workerCli ?? []);
   const unrecognised = unrecognisedRunProposalPermissions(proposal.proposal, registry);
-  return Object.freeze({ schemaVersion: 1, proposal, run, budgetSemantics: proposal.binding.admission?.budgetSemantics ?? 'admission-check-only', runtimeTotalSpendEnforced: false,
+  return Object.freeze({ schemaVersion: 1, proposal, run, budgetSemantics: proposal.binding.admission?.budgetSemantics ?? 'admission-check-only', runtimeTotalSpendEnforced: proposal.binding.admission?.budgetSemantics === 'run-ceiling',
     ...(error instanceof DeckentError && ['RUN_PROPOSAL_BUDGET_EXCEEDED', 'EXECUTION_RESOURCE_CEILING'].includes(error.code) && error.code === proposal.reason && error.params ? { reasonParams: error.params } : {}),
     ...(proposal.reason === 'NATIVE_WORKER_PACKAGE_REVIEW_OVER_LIMIT' ? { reasonParams: { preview: 'over-limit' } } : {}),
     ...(error instanceof WorkerModelAdmissionError && error.code === proposal.reason && error.code === 'WORKER_MODEL_CLI_TOO_OLD'

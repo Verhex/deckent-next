@@ -16,5 +16,6 @@
   "mcp.trustCard.posture.startedSandbox": "Yalıtım içinde başlatıldı; proje erişimi: {project}. Projeye yazması gereken sunucu için `realm: host` gerekir; o durumda yalıtımsız çalışır.",
   "mcp.trustCard.posture.network": "Ağ erişimli yalıtım: proje ve .git salt okunur. Sunucunun önbellek için kendine ait kalıcı HOME dizini ve ağ erişimi vardır; sizin HOME dizininiz, proje sırları ve deckent durumu gizlidir. Yalıtım yoksa başlatılmaz. Projeye yazmak için `realm: host` gerekir; o durumda yalıtımsız çalışır.",
   "mcp.trustCard.posture.preferred": "Kullanılabiliyorsa yalıtım içinde, yoksa bu makinede yalıtımsız çalışır; bu durum başlangıçta belirtilir. Yalıtım içinde proje ve .git salt okunur. Projeye yazmak için `realm: host` gerekir; o durumda yalıtımsız çalışır.",
-  "mcp.trustCard.posture.required": "Yalıtım zorunlu; proje ve .git salt okunur. Projeye yazmak için `realm: host` gerekir; o durumda yalıtımsız çalışır."
+  "mcp.trustCard.posture.required": "Yalıtım zorunlu; proje ve .git salt okunur. Projeye yazmak için `realm: host` gerekir; o durumda yalıtımsız çalışır.",
+  "security.witness.declareOperation": "Belirsiz bir operasyonu beyanla kapatmak etkileşimli terminaldeki bir kişi gerektirir: `deckent operation declare` komutunu bu makinede, ajan veya CI işareti taşımayan gerçek bir terminalde kendiniz çalıştırın. Yapay zekâ araçları, MCP, işçiler, SDK betikleri ve boru hattına bağlı komutlar bunu yapamaz. Hiçbir şey değiştirilmedi."
 }

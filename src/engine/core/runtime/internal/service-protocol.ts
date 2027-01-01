@@ -1,6 +1,6 @@
 import { RUN_BLOCKER_CODES, RUN_STATES } from '#engine/core/runs/index.js';
 import { CodedError, isRecord, redactForRecord } from '#platform/index.js';
-import { persistedString, persistedInteger, agentTurnStreamEventSchema, effectCommandSchema, effectRecordSchema, effectTargetRefSchema, identitySchema, modelInvocationDeltaSchema, operationRefSchema, parseChatTurnCancellation, parseChatTurnCommand, parseChatTurnSteer, parseModelInvocationCancellationCommand, parseModelInvocationCommand, parseModelInvocationQuery, parseModelInvocationPurgeCommand, parsePermissionModeCommand, parsePermissionModeQuery, parseProviderSpendAccountQuery, parseProviderSpendAuditCommand, parseProviderSpendManagementCommand, parseScratchQuery, parseWorkspaceAttachmentRequest, parseWorkspaceFileQuery } from '#domain/index.js';
+import { counterSchema, persistedString, persistedInteger, agentTurnStreamEventSchema, effectCommandSchema, effectDeclarationOutcomeSchema, effectRecordSchema, effectTargetRefSchema, identitySchema, modelInvocationDeltaSchema, operationRefSchema, parseChatTurnCancellation, parseChatTurnCommand, parseChatTurnSteer, parseModelInvocationCancellationCommand, parseModelInvocationCommand, parseModelInvocationQuery, parseModelInvocationPurgeCommand, parsePermissionModeCommand, parsePermissionModeQuery, parseProviderSpendAccountQuery, parseProviderSpendAuditCommand, parseProviderSpendManagementCommand, parseScratchQuery, parseWorkspaceAttachmentRequest, parseWorkspaceFileQuery } from '#domain/index.js';
 import { queueRollbackSchema, queueEnqueueSchema, queueQuerySchema, queueListSchema, queueChallengeRequestSchema, queueAnswerSchema, queueExecuteSchema } from '#engine/core/effect/index.js';
 import { z } from 'zod';
 import { clearSessionStandingSchema } from '#engine/core/approval/index.js';
@@ -8,7 +8,7 @@ import { secretDeleteCommandSchema, secretSetCommandSchema, secretStoreSwitchCom
 import { isRuntimeServiceGlobalFolderOperation, splitRuntimeGlobalFolder } from './global-folder.js';
 import { followSurfaceEventsInputSchema, surfaceSubscriptionEventSchema } from './surface-subscription.js';
 
-export const RUNTIME_SERVICE_SCHEMA_VERSION = 36 as const;
+export const RUNTIME_SERVICE_SCHEMA_VERSION = 37 as const;
 const RUNTIME_SERVICE_ERROR_PARAMS = 8;
 const RUNTIME_SERVICE_ERROR_PARAM_CHARS = 512;
 /** Bounded, serializable message parameters for a typed error response (strings redacted, then truncated; other values dropped). */
@@ -101,13 +101,14 @@ export const runtimeRunListResultSchema = z.strictObject({ schemaVersion: z.lite
 export type RuntimeRunListQuery = z.infer<typeof runtimeRunListSchema>;
 export const runtimeOperationQuerySchema = z.strictObject({ get schemaVersion() { return z.literal(1); }, scopeId: identitySchema, commandId: identitySchema }).readonly();
 export type RuntimeOperationQuery = z.infer<typeof runtimeOperationQuerySchema>;
-/** Wire shapes of the effect outcomes (settled v1 unchanged; approval-pending v2) and of an inspection; the client validates and correlates. */
+/** Wire shapes of the effect outcomes (settled v1 unchanged; approval-pending v2; declared v3, protocol v37) and of an inspection; the client validates and correlates. */
 const operationOutcomeBase = { commandId: identitySchema, scopeId: identitySchema, operation: operationRefSchema, target: effectTargetRefSchema };
 export const runtimeOperationOutcomeSchema = z.discriminatedUnion('status', [
   z.strictObject({ get schemaVersion() { return z.literal(1); }, get status() { return z.literal('settled'); }, ...operationOutcomeBase, get sequence() { return persistedInteger().positive().min(Number.MIN_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER); },
     get version() { return persistedString(z.string().min(1).max(256)).nullable(); }, get compensates() { return identitySchema.nullable(); }, get evidence() { return z.enum(['idempotency-record', 'fence']); } }),
   z.strictObject({ get schemaVersion() { return z.literal(2); }, get status() { return z.literal('approval-pending'); }, ...operationOutcomeBase, get approval() { return z.strictObject({ approvalId: identitySchema,
     revision: persistedInteger().nonnegative().min(Number.MIN_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER), expiresAt: persistedInteger().nonnegative().min(Number.MIN_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER), summary: persistedString(z.string().min(1).max(2048)) }); } }),
+  z.strictObject({ get schemaVersion() { return z.literal(3); }, get status() { return z.literal('declared'); }, ...operationOutcomeBase, sequence: counterSchema.positive(), get declaration() { return z.strictObject({ outcome: effectDeclarationOutcomeSchema, declaredAt: counterSchema }); } }),
 ]).readonly();
 export const runtimeOperationInspectionSchema = z.strictObject({ get schemaVersion() { return z.literal(1); }, get record() { return effectRecordSchema.nullable(); } }).readonly();
 // v26 (W3-AUTHORITY): `channel: mcp` selects the distinct MCP actor; it never claims another OS user. v33: `channel: desktop` is a label on the host actor.
@@ -232,7 +233,7 @@ export class RuntimeServiceProtocolError extends CodedError {
  * Lifecycle compatibility window (Jev 898c8af3): `describeService` and `shutdownService` stay reachable across protocol
  * bumps so an upgraded terminal can see (build skew) and stop (governed shutdown) a service started from an older build.
  * The server accepts them in these versions and answers in the request's version; every other operation is current-only.
- * v36 (`chatTurn.personSteps`, `person-step`) keeps [36, 35]: v35 is published (beta.2.3). v35 (the caller's global folder inside the input of the operations `global-folder.ts` names; `checkGlobalFolder`) keeps [35, 34, 33, 32]: earlier versions kept only
+ * v37 (operation outcome v3 `declared`; approval cards that carry a purpose) keeps [37, 36, 35]: v36 ran in unreleased builds, whose strict client cannot read either and could answer such a card by its id alone. v36 (`chatTurn.personSteps`, `person-step`) kept [36, 35]: v35 is published (beta.2.3). v35 (the caller's global folder inside the input of the operations `global-folder.ts` names; `checkGlobalFolder`) keeps [35, 34, 33, 32]: earlier versions kept only
  * their predecessor (v34 [34, 33], v32 [32, 31]); the window now reaches back to the last PUBLISHED release, whose service is the one a person upgrades from, and every protocol between. Since v33 any other
  * well-formed version gets the typed RUNTIME_SERVICE_VERSION_UNSUPPORTED in its own envelope instead of a closed connection
  * (`runtimeServiceVersionRefusal`); a v32 service closes a newer envelope unanswered.
@@ -240,7 +241,7 @@ export class RuntimeServiceProtocolError extends CodedError {
 /** The newest published release that speaks another protocol than this source: the service a person upgrades from, and the one constant the window below and
  * Desktop follow. A contract test derives the same pair from CHANGELOG.md, so raising the protocol after a release fails until that release is named here. */
 export const RUNTIME_SERVICE_LAST_PUBLISHED = Object.freeze({ release: '1.0.0-beta.2.3', protocol: 35 } as const);
-export const RUNTIME_SERVICE_LIFECYCLE_VERSIONS = Object.freeze([RUNTIME_SERVICE_SCHEMA_VERSION, RUNTIME_SERVICE_LAST_PUBLISHED.protocol] as const);
+export const RUNTIME_SERVICE_LIFECYCLE_VERSIONS = Object.freeze([RUNTIME_SERVICE_SCHEMA_VERSION, 36, RUNTIME_SERVICE_LAST_PUBLISHED.protocol] as const);
 export type RuntimeServiceLifecycleVersion = typeof RUNTIME_SERVICE_LIFECYCLE_VERSIONS[number];
 const lifecycleVersionSchema = z.literal(RUNTIME_SERVICE_LIFECYCLE_VERSIONS);
 /** First protocol whose service answers a foreign envelope with the typed refusal (an older one closes it) and describes `startedAt` and `limits`. */
