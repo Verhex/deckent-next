@@ -1,6 +1,6 @@
 import { approvalSubject, dependencyTaskId, encodeCommandProjection, resolveTaskWorkClass, standingDecision, withConflictEdges, runWorkPermitSchema, type ApprovalActor, type ApprovalRecord, type RunProposalBinding, type RunSnapshot, type RunWorkPermit,
   type TaskGraph, type WorkClassRegistry } from '#domain/index.js';
-import { sha256, type IntegrityAuthority, type KnownSecretSnapshot } from '#platform/index.js';
+import { isCodedError, sha256, type IntegrityAuthority, type KnownSecretSnapshot } from '#platform/index.js';
 import { AUTONOMY_RULE, DELIVERY_RISK_DATA, autonomyRuleDigest } from '#engine/core/delivery-summary/index.js';
 import { approvalRequestDigest, verifyApproval, witnessedPersonDecision } from '#engine/core/approval/index.js';
 import { runAdmissionDigest } from '#engine/core/runs/index.js';
@@ -104,8 +104,8 @@ function standingDeliveryCovers(permit: StartPermit, job: RunWorkPermit): boolea
  * Run admitted without a card and an unreadable approval grant nothing. Owner 375: a start made under a standing limit grants what that limit's own
  * delivery terms say, from the person who drew it; a job permit outside them grants nothing.
  */
-export function verifyWorkPermitGrant(...given: Parameters<typeof readWorkPermitGrant>): WorkPermitGrant | null { const read = readWorkPermitGrant(...given); return read === 'limit' ? null : read; }
-/** The same, and `limit` when the job started under a verified standing limit that does not include its deliveries: they ask, and that is why. */
+export function verifyWorkPermitGrant(...given: Parameters<typeof readWorkPermitGrant>): WorkPermitGrant | null { try { const read = readWorkPermitGrant(...given); return read === 'limit' ? null : read; } catch { return null; } }
+/** The same, and `limit` when the job started under a verified standing limit that does not include its deliveries: they ask, and that is why. A limit that cannot be read right now throws; a forged one grants nothing. */
 export function readWorkPermitGrant(run: RunSnapshot, loaded: ApprovalRecord | null, integrity: IntegrityAuthority, limit: (scopeId: string, permitId: string) => StartPermit | null = () => null): WorkPermitGrant | 'limit' | null {
   const proposal = run.proposal, permit = proposal?.permit, reference = run.authority?.approval;
   if (!permit || !reference || !loaded) return null;
@@ -116,7 +116,7 @@ export function readWorkPermitGrant(run: RunSnapshot, loaded: ApprovalRecord | n
     || approvalRequestDigest(record.request) !== reference.requestDigest || decision.requestDigest !== reference.requestDigest || decision.commandId !== reference.commandId
     || record.request.scopeId !== run.identity.scopeId || subject.kind !== 'run-create' || subject.runId !== run.identity.runId) return null;
   const start = standingDecision(decision); let standing: StartPermit | null;
-  try { standing = start && limit(run.identity.scopeId, start.permitId); } catch { return null; }
+  try { standing = start && limit(run.identity.scopeId, start.permitId); } catch (error) { if (isCodedError(error, 'AUDIT_INTEGRITY')) return null; throw error; }
   if (start ? !standing || standing.digest !== start.permitDigest || !samePerson(standing.grantedBy, start.grantedBy) : !witnessedPersonDecision(record, false)) return null;
   const { scopeId, runId } = run.identity;
   if (runAdmissionDigest({ schemaVersion: 1, commandId: subject.commandId, scopeId, runId, graph: run.graph, proposal }) !== subject.inputDigest) return null;

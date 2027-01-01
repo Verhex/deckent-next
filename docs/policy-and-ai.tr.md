@@ -110,7 +110,9 @@ durdurmaz. **Politika dosyası kopyayla birlikte taşınır ve aynı hesaptaki b
 ## Belirsiz bir dış yazmayı kapatma
 
 Hedef sistem bir yazmayı doğrulayamazsa kayıt yeni işlemlere kapalı kalır. Önce hedefin yanıt vermesini sağlayın: destekliyorsa hedefte
-`idempotencyLookup` ayarını açın ve aynı komutu aynı kimlikle yeniden gönderin. Hedef hiç yanıt veremeyecekse kişi yazmayı beyanla kapatabilir:
+`idempotencyLookup` ayarını açın ve aynı komutu aynı kimlikle yeniden gönderin. **Bunu yalnız hedef, anahtarı kesin olarak hiç almadığında
+404 yanıtı veriyorsa yapın.** deckent 404'ü "hiç almadı" diye okur ve yazmayı yeniden gönderir; hâlâ kuyruğunda bekleyen bir yazma için 404
+veren hedef aynı yazmayı iki kez alır. Hedef hiç yanıt veremeyecekse kişi yazmayı beyanla kapatabilir:
 
 ```sh
 deckent operation declare --scope SCOPE_ID --command-id COMMAND_ID --outcome undetermined --reason "Checked in the ERP" --evidence evidence.pdf

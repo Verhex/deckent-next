@@ -212,7 +212,7 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
   const loadRef = useRef<(entry: Entry) => void>(() => {});
   const waitsSaid = useRef(new Map<string, string | null>());
   const replaced = useRef(new Set<string>());
-  const carried = useRef(new Map<string, Readonly<{ target: DeliveryTarget; said: string }>>()), offering = useRef(new Set<string>()), unrecorded = useRef(false);
+  const carried = useRef(new Map<string, Readonly<{ target: DeliveryTarget; said: string; failed?: number }>>()), offering = useRef(new Set<string>()), unrecorded = useRef(false);
   // Only the number on the screen is shortened. Include other notices from the same beat.
   const jobs = useRef(new Set<string>());
   const jobNumber = useCallback((id: string) => displayId(id, [...jobs.current]), []);
@@ -523,7 +523,10 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
       if (!offering.current.delete(target.key) || entries.current.has(target.key)) return;
       if (codeOf(error) !== 'QUEUE_ASK_NOT_RECORDED') { openRef.current(target, 'background'); return; } // asked again in its window, still not as the person's own choice (that would end the permit)
       // The job has a permit, and its conditions could not be read or the question is not recorded: no card. The next beat asks again; another part's answer in between does not repeat the line.
-      const again = carried.current.get(target.key)?.said === 'unrecorded'; carried.current.set(target.key, { target, said: 'unrecorded' }); if (!again && !unrecorded.current) { unrecorded.current = true; latest.current.summary(latest.current.errorText(error), 'error'); }
+      // A failure that stays is not asked about forever: after `unreadBeatsMax` beats its window opens with the error; the permit still stands, and `r` there asks again.
+      const failed = (carried.current.get(target.key)?.failed ?? 0) + 1, again = failed > 1;
+      if (failed > WINDOW.unreadBeatsMax) { carried.current.delete(target.key); openRef.current(target, 'background'); return; }
+      carried.current.set(target.key, { target, said: 'unrecorded', failed }); if (!again && !unrecorded.current) { unrecorded.current = true; latest.current.summary(latest.current.errorText(error), 'error'); }
     });
   }, [carry]);
   /** The permit's beat (terminal host): parts without a card are looked at again. */

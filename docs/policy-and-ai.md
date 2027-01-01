@@ -110,7 +110,9 @@ path; they do not stop the person. **The policy file travels with a copy, and a 
 ## Closing an uncertain external write
 
 If a target system cannot confirm a write, the record stays blocked for new operations. First let the target answer: enable
-`idempotencyLookup` on the target if it supports it and resend the same command with the same id. If it can never answer, a person can close the write with a declaration:
+`idempotencyLookup` on the target if it supports it and resend the same command with the same id. **Do this only if the target answers
+404 when it surely never received the key.** deckent reads a 404 as "never received" and sends the write again; a target that answers 404
+for a write still in its queue gets it twice. If the target can never answer, a person can close the write with a declaration:
 
 ```sh
 deckent operation declare --scope SCOPE_ID --command-id COMMAND_ID --outcome undetermined --reason "Checked in the ERP" --evidence evidence.pdf

@@ -122,7 +122,7 @@ export function deliveredUnderPermit(audit: AuditApplication, record: TargetQueu
 export class WorkPermitApplication {
   constructor(private readonly ports: WorkPermitPorts) {}
   /** The sealed grant of a Run, whether or not it is still usable (a queued ticket stays valid for the person's own card). */
-  grant(run: RunSnapshot): WorkPermitGrant | null { const read = this.read(run); return read === 'limit' ? null : read; }
+  grant(run: RunSnapshot): WorkPermitGrant | null { try { const read = this.read(run); return read === 'limit' ? null : read; } catch { return null; } }
   private read(run: RunSnapshot): ReturnType<typeof readWorkPermitGrant> {
     const reference = run.authority?.approval;
     return run.proposal?.permit && reference ? readWorkPermitGrant(run, this.ports.loadApproval(run.identity.scopeId, reference.approvalId), this.ports.integrity, (scopeId, permitId) => loadStartPermit(this.ports.audit, scopeId, permitId)) : null;
