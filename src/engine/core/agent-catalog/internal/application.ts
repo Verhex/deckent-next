@@ -8,7 +8,7 @@ import { agentDefineCommandSchema, agentInspectQuerySchema, agentListQuerySchema
   type AgentInspection, type AgentListing, type SignedCatalogAction, type SkillInspection, type SkillListing, type AgentCatalogChange } from './contract.js';
 import { catalogSuggestionAuditSubject, catalogSuggestionProducerKey, catalogSuggestionStateSchema, requireCatalogSuggestionDecidable } from './suggestions.js';
 import { catalogCommandDigest, personaDigest, skillContentDigest, skillSetDigest } from './digests.js';
-import { agentPromptBytes, agentPromptParts } from './selection.js';
+import { agentPromptBytes, agentPromptParts, agentWithdrawn } from './selection.js';
 import { signCatalogActions } from './signing.js';
 
 type Item = AgentDefinition | ReadableSkillDefinition;
@@ -53,7 +53,11 @@ export class AgentCatalogApplication {
   async inspectAgent(input: unknown, credential?: unknown): Promise<AgentInspection> {
     const query = agentInspectQuerySchema.parse(input), max = AGENT_CATALOG_LIMITS.historyMax;
     return this.inspect(query.scopeId, query.agentId, credential, store => store.loadAgent(query.scopeId, query.agentId), store => store.agentHistory(query.scopeId, query.agentId, max),
-      async (store, item) => ({ standings: await this.standingsOf(store, item) }));
+      async (store, item) => {
+        const revoked = (this.deps.revocations ? await this.deps.revocations.list() : []).filter(row => row.scopeId === query.scopeId).map(row => row.keyId);
+        return { standings: await this.standingsOf(store, item),
+          withdrawn: await agentWithdrawn(item, async (kind, id, revision) => store.upstream?.(query.scopeId, kind, id, revision, this.deps.now(), undefined, revoked) ?? 'clear') };
+      });
   }
   async listSkills(input: unknown, credential?: unknown): Promise<SkillListing> {
     const query = skillListQuerySchema.parse(input);

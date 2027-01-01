@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { configuredScorecards, enrolConfiguredSigner, listConfiguredSigners, revokeConfiguredSigner, type ScorecardServicePort } from '#composition/core/agent-catalog/index.js';
+import { createConfiguredConfigApplication, resolveConfiguredConfigPrincipal } from '#composition/core/config/index.js';
 import { terminalApproval } from '../support/terminal-runtime-client.js';
 import { FileInstallationIdentityStore } from '#adapters/core/installation-files/index.js';
 import { openLocalIntegrityAuthority } from '#adapters/core/local-keyring/index.js';
@@ -47,11 +48,12 @@ async function fixture(mode?: 'on') {
     policy: async (effect: 'require-approval' | 'deny', layer = 'project') => { const path = productResourcePath(layout, 'policy'), policy = JSON.parse(await readFile(path, 'utf8')) as { grants: unknown[] };
       policy.grants.push({ id: 'company-mode', effect, actions: ['write'], scopes: ['scope'], principals: [{ issuer: me.issuer, subject: me.subject }], resource: { kind: 'config', ids: [`${layer}:catalogEvolution.mode`] } });
       await file(path, policy); clearConfigCache(); },
-    decide: (approvalId: string, decision: 'allow' | 'deny') => terminalApproval(root, 'decide', { schemaVersion: 1, scopeId: 'scope', approvalId, commandId: `d-${decision}`, expectedRevision: 0, decision, reason: 'Decided', channel: 'local-terminal-card' }, options),
+    decide: (approvalId: string, decision: 'allow' | 'deny') => terminalApproval(root, 'decide', { schemaVersion: 1, scopeId: 'scope', approvalId, commandId: `d-${approvalId}`, expectedRevision: 0, decision, reason: 'Decided', channel: 'local-terminal-card' }, options),
     /** The scopes this installation's policy and bindings name now. */
     scopes: async (ids: string[]) => { for (const kind of ['policy', 'bindings'] as const) { const path = productResourcePath(layout, kind), text = JSON.stringify(kind === 'policy' ? template.policy : template.bindings);
       await writeFile(path, text.replaceAll('["scope"]', JSON.stringify(ids)), { mode: 0o600 }); } clearConfigCache(); },
     /** One physical settings file for both layers, reached by two names: the global folder is a link to the project's. */
+    settings: async (change: (config: Record<string, unknown>) => object) => { await file(configPath, change(JSON.parse(await readFile(configPath, 'utf8')) as Record<string, unknown>)); clearConfigCache(); },
     share: async () => { const target = resolveGlobalConfigPaths(env).platformPath; await mkdir(dirname(dirname(target)), { recursive: true, mode: 0o700 }); await symlink(dirname(configPath), dirname(target)); clearConfigCache(); },
     tree: async () => { const out: string[] = []; for (const row of await readdir(base, { recursive: true, withFileTypes: true })) { const path = join(row.parentPath, row.name); out.push(`${path} ${row.isFile() ? (await readFile(path)).toString('base64') : ''}`); } return out.sort(); },
     save: () => copyFile(ledger, before), restore: async () => { await copyFile(before, ledger); clearConfigCache(); },
@@ -77,20 +79,22 @@ it('negative: an AI channel or an unattested caller writes nothing', async () =>
 it('a stop before the mode keeps the key and does only the rest; a key file no record names is told, never used and never deleted', async () => {
   const f = await fixture(), cards = f.use(); await f.save();
   const { item } = await f.enrol('e1');
-  expect(await cards.inspect()).toMatchObject({ status: 'needed', signer: { state: 'active', keyId: item.keyId }, unregisteredKeys: [] });
+  expect(await cards.inspect()).toMatchObject({ status: 'needed', signer: { state: 'active', keyId: item.keyId }, unregisteredKeys: false });
   await f.restore(); await f.age();
-  expect(await cards.inspect()).toMatchObject({ signer: { state: 'none' }, unregisteredKeys: [item.keyId] });
-  const done = await cards.apply(); expect(done).toMatchObject({ did: { key: true, mode: true }, state: { signer: { state: 'active' }, unregisteredKeys: [item.keyId] } });
+  expect(await cards.inspect()).toMatchObject({ signer: { state: 'none' }, unregisteredKeys: true });
+  const done = await cards.apply(); expect(done).toMatchObject({ did: { key: true, mode: true }, state: { signer: { state: 'active' }, unregisteredKeys: true } });
   expect(done.state.signer.keyId).not.toBe(item.keyId); expect(await f.keys()).toHaveLength(2);
 });
 
 it('negative: the key of a scope taken out of the policy is not bound to another scope', async () => {
   const f = await fixture(); await f.scopes(['scope', 'eski']);
   const old = (await enrolConfiguredSigner(f.root, { schemaVersion: 1, scopeId: 'eski', commandId: 'e1', principal: f.aggregator, label: 'x' }, f.options, person)).item.keyId;
-  expect(await f.use().inspect()).toMatchObject({ unregisteredKeys: [] });
+  expect(await f.use().inspect()).toMatchObject({ unregisteredKeys: false });
   await f.scopes(['scope']); await f.age();
-  const done = await f.use().apply(); expect(done).toMatchObject({ did: { key: true }, state: { unregisteredKeys: [old] } });
+  const done = await f.use().apply(); expect(done).toMatchObject({ did: { key: true }, state: { unregisteredKeys: true } });
   expect(done.state.signer.keyId).not.toBe(old); expect((await f.rows()).map(row => row.keyId)).not.toContain(old);
+  // Whose it is cannot be proven, so a reader of this scope alone is not told which key it is.
+  expect(JSON.stringify([done, await f.use().inspect()])).not.toContain(old);
 });
 
 it('--status writes nothing: no identity, membership, lock or database is made on an installation that has none yet', async () => {
@@ -118,7 +122,7 @@ it('negative: a revoked key is not listed as unregistered, half files and other 
   const { item } = await f.enrol('e1'); await f.revoke(item.keyId); await f.restore();
   await writeFile(join(f.signers, `${'a'.repeat(64)}.p8`), 'half', { mode: 0o600 });
   const done = await f.use().apply(), made = done.state.signer.keyId!;
-  expect(done).toMatchObject({ did: { key: true }, state: { unregisteredKeys: ['a'.repeat(64)] } }); expect([item.keyId, other.item.keyId, 'a'.repeat(64)]).not.toContain(made);
+  expect(done).toMatchObject({ did: { key: true }, state: { unregisteredKeys: true } }); expect([item.keyId, other.item.keyId, 'a'.repeat(64)]).not.toContain(made);
   expect((await f.keys()).sort()).toEqual([item.keyId, other.item.keyId, 'a'.repeat(64), made].sort());
 });
 
@@ -176,6 +180,36 @@ it('an organization approval for the setting: nothing is made while it waits; on
   expect(await cards.apply()).toMatchObject({ outcome: 'approval-pending', approvalId: waiting.approvalId });
   await f.decide(waiting.approvalId!, 'allow');
   expect(await cards.apply()).toMatchObject({ outcome: 'applied', did: { key: true, mode: true }, state: { mode: 'shadow' } }); expect(await f.keys()).toHaveLength(1);
+});
+
+it.each(['project', 'global'] as const)('negative: an allowed approval covers one write; the same change after a full revert needs a new Yes and a new approval (%s layer)', async layer => {
+  const f = await fixture(), cards = f.use(); if (layer === 'global') await f.share(); await f.policy('require-approval', layer); const original = await readFile(f.configPath);
+  const first = await cards.apply(); await f.decide(first.approvalId!, 'allow'); const shown = await cards.inspect(); expect(shown).toMatchObject({ layer, approval: { state: 'allowed' } });
+  expect(await cards.apply()).toMatchObject({ outcome: 'applied', did: { mode: true } });
+  await writeFile(f.configPath, original); clearConfigCache();
+  expect(await cards.apply(shown.previewDigest)).toMatchObject({ outcome: 'changed', did: { mode: false } });
+  expect(await cards.inspect()).toMatchObject({ status: 'needed', approval: { approvalId: first.approvalId, state: 'used' } });
+  const second = await cards.apply(); expect(second).toMatchObject({ outcome: 'approval-pending', did: { mode: false }, state: { mode: 'off', approval: { state: 'pending' } } }); expect(second.approvalId).not.toBe(first.approvalId); expect(await f.mode()).toBeUndefined();
+  await f.decide(second.approvalId!, 'allow'); expect(await cards.apply()).toMatchObject({ outcome: 'applied', did: { mode: true } });
+});
+
+it('negative: an approval used by another run between this run\'s read and its write is not used again', async () => {
+  const f = await fixture(), cards = f.use(); await f.policy('require-approval'); const original = await readFile(f.configPath);
+  await f.decide((await cards.apply()).approvalId!, 'allow');
+  const { previewDigest } = await cards.inspect();
+  const { ConfigApplication } = await import('#engine/index.js'), submit = ConfigApplication.prototype.submit, spy = vi.spyOn(ConfigApplication.prototype, 'submit').mockImplementationOnce(async function (this: InstanceType<typeof ConfigApplication>, ...args) {
+    expect(await cards.apply()).toMatchObject({ outcome: 'applied' }); await writeFile(f.configPath, original); clearConfigCache(); return submit.apply(this, args); });
+  try { expect(await cards.apply(previewDigest)).toMatchObject({ outcome: 'changed', did: { mode: false }, state: { approval: { state: 'used' } } }); } finally { spy.mockRestore(); }
+  expect(await f.mode()).toBeUndefined();
+});
+
+it('negative: a scope the service does not watch is its own obstacle: nothing is made, and adding it to the list clears it', async () => {
+  const f = await fixture(), runtime = (scopeIds: string[]) => ({ scopeIds, pageSize: 8, maxConcurrentReconciliations: 1, pollIntervalMs: 1000, failureBackoffMs: 1000 }); await f.scopes(['scope', 'eski']);
+  await f.settings(config => ({ ...config, reconciliationRuntime: runtime(['eski']) }));
+  expect(await f.use().apply()).toMatchObject({ did: { key: false, mode: false, restart: false }, state: { status: 'scope-not-watched', scopes: [{ scopeId: 'eski' }] } }); expect([await f.keys(), await f.mode()]).toEqual([[], undefined]);
+  // The way the card names: `deckent config set reconciliationRuntime.scopeIds '<whole list>' --scope scope`.
+  await createConfiguredConfigApplication(f.root, f.options, undefined, person).set({ keyPath: 'reconciliationRuntime.scopeIds', value: ['eski', 'scope'], layer: 'project', principal: await resolveConfiguredConfigPrincipal(f.root, 'scope', f.options), scopeId: 'scope', commandId: 'watch' });
+  expect(await f.use().apply()).toMatchObject({ did: { key: true, mode: true }, state: { status: 'service-stopped' } });
 });
 
 it('a refused approval is told and stays refused; only a Yes on the card that says so opens a new request', async () => {

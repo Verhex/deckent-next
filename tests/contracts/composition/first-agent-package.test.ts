@@ -7,7 +7,7 @@ import { inspectFirstPackage, readFirstPackageText, installFirstPackage, trustFi
 import { inspectConfiguredAgentSetupRights } from '#composition/core/agent-catalog/index.js';
 import { openSqliteLedger } from '#adapters/core/sqlite-ledger/index.js';
 import { openLocalIntegrityAuthority, readLocalOsIdentity, withMcpPrincipal } from '#adapters/index.js';
-import { clearConfigCache, loadConfig, prepareProductFile, resolveProductLayout } from '#platform/index.js';
+import { clearConfigCache, loadConfig, prepareProductFile, resolveProductLayout, withConfigWriteLock } from '#platform/index.js';
 import { keylessProduct, signedFirstAgents } from '../../fixtures/first-agents.js';
 
 // The configured path (config, policy file, integrity key, SQLite ledger, package cache) with the real sources and a throwaway key through the code-level test seam.
@@ -52,6 +52,12 @@ it('a person trusts and installs; without the person, or over MCP, both are refu
   await expect(installFirstPackage(f.project, repair, f.options, nobody, f.ports)).rejects.toThrow(code('AUTHORITY_WITNESS_REQUIRED')); expect(await f.inspect()).toMatchObject({ storedCopy: 'damaged' });
   expect(await installFirstPackage(f.project, repair, f.options, person, f.ports)).toMatchObject({ state: 'installed', storedCopy: 'present' }); expect(f.skills()).toBe(3);
 });
+it('a package store held by another command is told as busy, never as an error or as damage', async () => {
+  const f = await fixture(); await trustFirstPackagePublisher(f.project, await f.command('trust'), f.options, person, f.ports); await installFirstPackage(f.project, await f.command('install'), f.options, person, f.ports);
+  const cache = (await readdir(f.data, { recursive: true })).find(name => name.endsWith('hub-cache'))!;
+  await withConfigWriteLock(join(f.data, cache, 'capacity'), async () => { expect(await f.inspect()).toMatchObject({ state: 'installed', storedCopy: 'busy', previewDigest: null }); });
+  expect(await f.inspect()).toMatchObject({ storedCopy: 'present' });
+}, 30_000);
 it('a policy that lets the person import but not define installs nothing', async () => {
   const f = await fixture(['inspect', 'import']); await trustFirstPackagePublisher(f.project, await f.command('trust'), f.options, person, f.ports);
   await expect(installFirstPackage(f.project, await f.command('install'), f.options, person, f.ports)).rejects.toThrow(code('POLICY_DENIED')); expect(f.skills()).toBe(0); expect((await f.inspect()).state).toBe('ready');

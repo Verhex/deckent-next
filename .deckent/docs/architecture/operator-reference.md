@@ -635,9 +635,10 @@ upgrades with `deckent policy upgrade --template current --scope <id> --preview`
   offers the scorecards. The scorecards card covers `catalogEvolution.mode`, the service restart and the aggregator's signing key, in that
   order: a mode already `shadow` or `on` is kept, and only a running service of the same build that no service manager owns is
   restarted; otherwise the command to run is printed and the key waits until the running service has the saved settings. Key files
-  that no scope's record names are reported and never used. When project and global settings are one file, the global layer and its
-  permission apply. A refused or expired approval stays final; a new request opens
-  only with a new Yes on a card that says so. `n` leaves one decision; Esc or Ctrl+C ends the setup. `--verbose` first prints the signed
+  that no scope's record names are never used; their presence is reported without naming them. A scope the service does not watch
+  (`reconciliationRuntime.scopeIds`) gets no card: `"status": "scope-not-watched"`, exit code 1, and the steps to add it.
+  When project and global settings are one file, the global layer and its permission apply. A refused or expired approval stays final and
+  a given one covers one write; a new request opens only with a new Yes on a card that says so. `n` leaves one decision; Esc or Ctrl+C ends the setup. `--verbose` first prints the signed
   persona and skill texts. `--status [--json]` shows what is there and changes nothing.
 - **Agents and skills.** `deckent agents` lists agents (`inspect <id>`, `skills`, `skill <id>`, `stats [<id>]`); `define --input <file>`
   and `define-skill --input <file>` are cards on your own terminal. MCP `list_agents`, `inspect_agent`, `list_skills`, `inspect_skill`
@@ -658,7 +659,9 @@ upgrades with `deckent policy upgrade --template current --scope <id> --preview`
   person: trust its publisher in this scope, then install. All of it is written in one step or none of it. This source has no
   publisher key yet, so there is nothing to install. To withdraw trust: `deckent agents revoke-signer <key-id>`; that key cannot be trusted
   again in the scope. If the installed package's kept copy is missing or altered, `deckent agents setup --status --json` says
-  `"storedCopy": "damaged"`, and jobs with its skills do not start. The maintainer's steps are in [Signing the built-in agent package](#signing-the-built-in-agent-package).
+  `"storedCopy": "damaged"`, and jobs with its skills do not start. `deckent agents setup` then opens
+  a repair card that puts the same signed copy back; a deckent version with another copy cannot, says so and ends with exit code 1. `"busy"`
+  means another command is using the package store: run it again in a moment. The maintainer's steps are in [Signing the built-in agent package](#signing-the-built-in-agent-package).
 - **Subscription Brain.** `deckent models login --connection claude-cli-subscription [--sso]` first signs in the Brain's own login
   (the Claude CLI's own sign-in, at your terminal); then `deckent models connect --scope <id> --connection claude-cli-subscription
   --command-id <id> --model <id> [--executable <abs path>] [--config-dir <abs dir>] [--delegate none|ai|system|ai,system]` connects

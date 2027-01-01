@@ -3,7 +3,7 @@ import { readdir } from 'node:fs/promises';
 import { CATALOG_EVOLUTION_PASS_MODES, assertAuthorityWitness, catalogAggregatorFor, configServiceState, evaluateConfigWrite, installationOwnScopes, PolicyAuthorizationError, SignerKeyApplication, type AgentCatalogDependencies, type AuthorityWitness, type ScorecardResult, type ScorecardState } from '#engine/index.js';
 import type { SignerKey } from '#domain/index.js';
 import { configLayersShareTarget, localPrincipalChannel, localPrincipalPeer, withPrivateKeyFile } from '#adapters/index.js';
-import { ED25519_PKCS8_BYTES, ed25519Signer, inspectProductDirectory, isCodedError, matchRuntimeBuild, readRunningBuild, serviceManagerRestartCommand, sha256, type BuildIdentity,
+import { ED25519_PKCS8_BYTES, ErrorRegistry, ed25519Signer, inspectProductDirectory, isCodedError, matchRuntimeBuild, readRunningBuild, serviceManagerRestartCommand, sha256, type BuildIdentity,
   type ConfigLoadOptions, type ProductLayout, type ServiceManagerUnit } from '#platform/index.js';
 import { createConfiguredConfigApplication, ownConfigChangeRequest } from '#composition/core/config/index.js';
 import { loadConfiguredScopeContext, personWitness } from '#composition/core/scoped-request/index.js';
@@ -29,13 +29,14 @@ const usableKey = async (directory: string | null, keyId: string) => directory !
 
 /**
  * Key files no ledger row of this installation's scopes names and no revocation lists: an enrol that stopped between the file and its row, a scope taken
- * out of the policy, or a restored ledger. A file says nothing about its scope or identity, so none is ever used, changed or deleted: the person is told.
+ * out of the policy, or a restored ledger. A file says nothing about its scope or identity, so none is ever used, changed or deleted. Only that there are
+ * such files is told, never which: one may be of a scope this person may not read.
  */
-async function unregisteredKeys(context: ScopeContext, deps: AgentCatalogDependencies): Promise<string[]> {
+async function hasUnregisteredKeys(context: ScopeContext, deps: AgentCatalogDependencies): Promise<boolean> {
   const directory = await signersDirectory(context.layout);
   const files = directory ? (await readdir(directory)).flatMap(name => KEY_FILE.exec(name)?.[1] ?? []).sort() : [];
-  if (!files.length) return [];
-  const revoked = new Set((await deps.revocations?.list().catch(() => []) ?? []).map(row => row.keyId)), out: string[] = [], store = await deps.openStore('read');
+  if (!files.length) return false;
+  const revoked = new Set((await deps.revocations?.list().catch(() => []) ?? []).map(row => row.keyId)), store = await deps.openStore('read');
   const scopes = installationOwnScopes(context.document, [(context.config['terminal'] as { scopeId?: string } | undefined)?.scopeId, context.principal.scopeIds, context.config.reconciliationRuntime?.scopeIds ?? []].flat()
     .filter((scope): scope is string => !!scope));
   try {
@@ -43,10 +44,10 @@ async function unregisteredKeys(context: ScopeContext, deps: AgentCatalogDepende
       if (revoked.has(keyId)) continue;
       let named = false;
       for (const scope of scopes) if (await store.signer(scope, keyId)) { named = true; break; }
-      if (!named) out.push(keyId);
+      if (!named) return true;
     }
   } finally { store.close(); }
-  return out;
+  return false;
 }
 
 async function signerOf(context: ScopeContext, deps: AgentCatalogDependencies, scopeId: string): Promise<ScorecardState['signer'] & { revision: number }> {
@@ -72,7 +73,7 @@ async function serviceOf(root: string, options: ConfigLoadOptions, port: Scoreca
   return { ...base, state: await port.imageBuildRunning(root, options) ? 'image-build' : 'ready' };
 }
 
-interface Reading { readonly context: ScopeContext; readonly deps: AgentCatalogDependencies; readonly state: ScorecardState; readonly digest: string | null; readonly instanceId: string | null; readonly request: { readonly commandId: string; readonly state: string } | null }
+interface Reading { readonly context: ScopeContext; readonly deps: AgentCatalogDependencies; readonly state: ScorecardState; readonly digest: string | null; readonly instanceId: string | null; readonly request: Awaited<ReturnType<typeof requestOf>> }
 const REQUESTS = 'agents-setup:', requestPrefix = (digest: string | null) => `${REQUESTS}${(digest ?? 'absent').slice(0, 32)}:`;
 /** The newest request of this setup. One for other settings than the present ones cannot go on, but its refusal is still told. */
 async function requestOf(context: ScopeContext, scopeId: string, digest: string | null) {
@@ -98,10 +99,11 @@ async function read(root: string, scopeId: string, given: ConfigLoadOptions, por
   const { instanceId, ...service } = await serviceOf(root, options, port), keyNeeded = signer.state === 'none' || signer.state === 'revoked';
   // A running service with other settings than the saved ones may work in a wider mode: it gets a key only once it has the saved ones.
   const restarts = service.state === 'ready' && !service.current, keyWaits = keyNeeded && service.state !== 'stopped' && !service.current && !restarts;
-  const status = signer.state === 'file-missing' || signer.state === 'log-broken' || (keyNeeded && !enrol) || (modeNeeded && permission.mode === 'deny') ? 'blocked'
+  // Nothing this setup does can record a scope the service passes over: said before any effect, whatever else is in place.
+  const status = !reached.includes(scopeId) ? 'scope-not-watched' : signer.state === 'file-missing' || signer.state === 'log-broken' || (keyNeeded && !enrol) || (modeNeeded && permission.mode === 'deny') ? 'blocked'
     : (keyNeeded && !keyWaits) || modeNeeded || restarts ? 'needed' : service.state === 'stopped' ? 'service-stopped' : !service.current ? 'service-pending'
       : (await inspectConfiguredAgentStats(root, { schemaVersion: 1, scopeId, limit: 1 }, options)).lastPass ? 'recording' : 'waiting-first-result';
-  const shown = { schemaVersion: 1 as const, scopeId, status, signer, keyWaits, unregisteredKeys: await unregisteredKeys(context, deps), mode, layer, permission, approval: request && { approvalId: request.approvalId, state: request.state },
+  const shown = { schemaVersion: 1 as const, scopeId, status, signer, keyWaits, unregisteredKeys: await hasUnregisteredKeys(context, deps), mode, layer, permission, approval: request && { approvalId: request.approvalId, state: request.state },
     scopes, hiddenScopes, service } as const;
   return { context, deps, digest, instanceId, request, state: { ...shown, previewDigest: sha256(JSON.stringify({ ...shown, revision, digest, instanceId })) } };
 }
@@ -138,9 +140,11 @@ export const configuredScorecards = (port: ScorecardServicePort, witness?: Autho
       if (state.status !== 'needed') return { outcome: 'applied', did, state };
       try {
         if (passOff(state.mode)) {
-          // An open or allowed request goes on under its own command; a refused or expired one is final for its command, and this person's Yes, given on a card that says so, asks anew.
+          // An open or allowed request goes on under its own command; a refused, expired or already used one is final for its command, and this person's Yes, given on a card that says so, asks anew.
           const commandId = request && (request.state === 'pending' || request.state === 'allowed') ? request.commandId : `${requestPrefix(digest)}${randomUUID()}`;
-          const written = await createConfiguredConfigApplication(root, options, undefined, person).submit('set', { keyPath: MODE, value: 'shadow', layer: state.layer, principal: context.principal, scopeId, commandId, expect: digest });
+          // One approval, one write: asked again under the write lock, where no other run can use it in between.
+          const unused = async () => { if ((await ownConfigChangeRequest(context, scopeId, MODE, commandId))?.state === 'used') throw ErrorRegistry.createError('CONFIG_APPROVAL_STALE'); };
+          const written = await createConfiguredConfigApplication(root, options, unused, person).submit('set', { keyPath: MODE, value: 'shadow', layer: state.layer, principal: context.principal, scopeId, commandId, expect: digest });
           if (written.status === 'approval-pending') return await settle('approval-pending', { approvalId: written.approval.approvalId });
           did.mode = true;
         }
