@@ -65,7 +65,12 @@ export class HubArtifactCache implements ArtifactStore {
     if (input.byteLength > this.maxFileBytes) throw new ArtifactError('ARTIFACT_TOO_LARGE');
     if (input.byteLength > this.maxBytes) throw new HubError('HUB_LIMIT_EXCEEDED');
     const bytes = Buffer.from(input);
-    const digest = sha256(bytes), scope = sha256(scopeId), entries = await this.entries();
+    const digest = sha256(bytes), scope = sha256(scopeId);
+    // A file under this name with other bytes is no copy of anything: it makes room for the verified ones.
+    await this.store.read(scopeId, { schemaVersion: 1, scopeId, digest, byteLength: bytes.byteLength }).catch(async (error: unknown) => {
+      if (error instanceof ArtifactError && error.code === 'ARTIFACT_CORRUPT') await unlink(join(this.root, scope, digest));
+    });
+    const entries = await this.entries();
     const found = entries.find(row => row.scope === scope && row.digest === digest);
     const protectedKeys = new Set((await transaction.references()).map(r => `${sha256(r.scopeId)}\0${r.digest}`));
     for (const value of transaction.pending) protectedKeys.add(value);

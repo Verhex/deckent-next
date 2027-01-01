@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, unlink, writeFile } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -7,7 +7,7 @@ import { inspectFirstPackage, installFirstPackage, trustFirstPackagePublisher } 
 import { openSqliteLedger } from '#adapters/core/sqlite-ledger/index.js';
 import { openLocalIntegrityAuthority, readLocalOsIdentity, withMcpPrincipal } from '#adapters/index.js';
 import { clearConfigCache, loadConfig, prepareProductFile, resolveProductLayout } from '#platform/index.js';
-import { signedFirstAgents } from '../../fixtures/first-agents.js';
+import { keylessProduct, signedFirstAgents } from '../../fixtures/first-agents.js';
 
 // The configured path (config, policy file, integrity key, SQLite ledger, package cache) with the real sources and a throwaway key through the code-level test seam.
 beforeEach(context => { if (process.platform === 'win32') context.skip('LOCAL_OS_PRINCIPAL_UNSUPPORTED: configured policy/integrity flows require a verified POSIX UID'); });
@@ -26,13 +26,13 @@ async function fixture(actions = ['inspect', 'import', 'define']) {
   const signed = await signedFirstAgents(), ports = { product: signed.product, readPackage: async () => signed.bytes }, options = { env: { HOME: home, USERPROFILE: home, PATH: process.env.PATH ?? '/usr/bin:/bin' } };
   const inspect = () => inspectFirstPackage(project, 'scope', options, ports), command = async (commandId: string) => ({ scopeId: 'scope', commandId, previewDigest: (await inspect()).previewDigest! });
   const skills = () => { const db = new DatabaseSync(ledger, { readOnly: true }); try { return Number(db.prepare('SELECT count(*) AS n FROM skill_definitions').get()!.n); } finally { db.close(); } };
-  return { project, options, ports, inspect, command, skills };
+  return { data, project, options, ports, inspect, command, skills };
 }
-it('the real product record offers nothing, and no environment value or option brings a key', async () => {
+it('a build without a publisher key offers nothing, and no environment value or option brings a key', async () => {
   const f = await fixture(); vi.stubEnv('DECKENT_AGENT_PACKAGE_PUBLIC_KEY', f.ports.product.publisher!.publicKey);
-  const options = { ...f.options, product: f.ports.product, readPackage: f.ports.readPackage }, command = { scopeId: 'scope', commandId: 'c', previewDigest: 'a'.repeat(64) };
-  expect((await inspectFirstPackage(f.project, 'scope', options)).state).toBe('unavailable');
-  expect((await trustFirstPackagePublisher(f.project, command, options, person)).state).toBe('unavailable'); expect((await installFirstPackage(f.project, command, options, person)).state).toBe('unavailable');
+  const options = { ...f.options, product: f.ports.product, readPackage: f.ports.readPackage }, command = { scopeId: 'scope', commandId: 'c', previewDigest: 'a'.repeat(64) }, build = { product: keylessProduct };
+  expect((await inspectFirstPackage(f.project, 'scope', options, build)).state).toBe('unavailable');
+  expect((await trustFirstPackagePublisher(f.project, command, options, person, build)).state).toBe('unavailable'); expect((await installFirstPackage(f.project, command, options, person, build)).state).toBe('unavailable');
 });
 it('a person trusts and installs; without the person, or over MCP, both are refused', async () => {
   const f = await fixture(), trust = await f.command('trust');
@@ -44,6 +44,12 @@ it('a person trusts and installs; without the person, or over MCP, both are refu
   expect((await trustFirstPackagePublisher(f.project, trust, f.options, person, f.ports)).state).toBe('ready');
   const installed = await installFirstPackage(f.project, await f.command('install'), f.options, person, f.ports);
   expect(installed).toMatchObject({ state: 'installed', conflicts: [] }); expect(installed.members.find(row => row.id === 'deckent-author')!.workClasses).toEqual(['feature', 'small']); expect(f.skills()).toBe(3);
+  // The configured storage, not a stand-in: a healthy copy is `present`, a lost one is put back by the same person's card.
+  expect(await f.inspect()).toMatchObject({ state: 'installed', storedCopy: 'present', previewDigest: null });
+  const kept = (await readdir(f.data, { recursive: true })).filter(name => /(^|\/)[a-f0-9]{64}\/[a-f0-9]{64}$/u.test(name)); expect(kept).toHaveLength(1); await unlink(join(f.data, kept[0]!));
+  expect(await f.inspect()).toMatchObject({ state: 'installed', storedCopy: 'damaged' }); const repair = await f.command('repair');
+  await expect(installFirstPackage(f.project, repair, f.options, nobody, f.ports)).rejects.toThrow(code('AUTHORITY_WITNESS_REQUIRED')); expect(await f.inspect()).toMatchObject({ storedCopy: 'damaged' });
+  expect(await installFirstPackage(f.project, repair, f.options, person, f.ports)).toMatchObject({ state: 'installed', storedCopy: 'present' }); expect(f.skills()).toBe(3);
 });
 it('a policy that lets the person import but not define installs nothing', async () => {
   const f = await fixture(['inspect', 'import']); await trustFirstPackagePublisher(f.project, await f.command('trust'), f.options, person, f.ports);

@@ -227,6 +227,8 @@ son hâliyle okunabilir ([Türkçe](https://github.com/Verhex/deckent-next/blob/
 
 - **Gölge kip ücretsiz değildir.** Hafıza doğrulaması ya da kendiliğinden kurtarma `shadow` iken deckent yine model çağırır, ona
   veri gönderir ve masraf doğurabilir.
+- **Geri alınan yayıncı güveni kesindir.** Kapsam iptal edilen anahtara yeniden güvenemez; sonraki paket yeni anahtar ister.
+- **Kurulu ilk ajanlar yükseltilmez.** O paketin yeni sürümü, öncekinin üstüne kurulmaz.
 - **İşçi yükü tahmindir.** Yerel işçilerin işlemci ve bellek değerleri faturaya dayanak olmaz.
 
 ## Hub paketleri ve kaldırma

@@ -1,21 +1,42 @@
-import { chmod, cp, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { chmod, cp, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
-import { keygen, openSigner, privateKeyPath, releaseAgentPackage, shipsAgentAsset } from '../../../scripts/agent-package.mjs';
-import { signedFirstAgents } from '../../fixtures/first-agents.js';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { publicKeyOf, keygen, openSigner, privateKeyPath, releaseAgentPackage, shipsAgentAsset } from '../../../scripts/agent-package.mjs';
+import { keylessProduct, signedFirstAgents } from '../../fixtures/first-agents.js';
 
+// A file system that accepts a 0600 request and keeps another mode, as FAT, exFAT and a Windows drive under WSL do: `open` or `write` says when it shows.
+const disk = vi.hoisted(() => ({ loosens: null as 'open' | 'write' | null, writes: [] as string[] }));
+vi.mock('node:fs', async importOriginal => {
+  const real = await importOriginal<typeof import('node:fs')>();
+  return { ...real, openSync: (...args: Parameters<typeof real.openSync>) => { const fd = real.openSync(...args); if (disk.loosens === 'open') real.fchmodSync(fd, 0o777); return fd; },
+    writeFileSync: (...args: Parameters<typeof real.writeFileSync>) => { disk.writes.push(String(args[1])); real.writeFileSync(...args); if (disk.loosens === 'write') real.fchmodSync(args[0] as number, 0o644); } };
+});
 const roots: string[] = [], SOURCES = 'assets/agent-catalog/first-agents', RECORD = 'src/engine/core/hub-client/internal/first-agents.json', BUNDLE = 'assets/agent-catalog/first-agents.bundle.json';
-afterEach(async () => { await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
+afterEach(async () => { disk.loosens = null; disk.writes = []; await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
 const temporary = async () => { const root = await mkdtemp(join(tmpdir(), 'dn-agent-package-')); roots.push(root); return root; };
 
 describe('the private key', () => {
-  it('goes only to a new 0600 file, and the answer carries public facts only', async () => {
+  it.skipIf(process.platform === 'win32')('goes only to a new 0600 file, and the answer carries public facts only', async () => {
     const path = join(await temporary(), 'publisher.pem'), made = await keygen(path) as object, text = await readFile(path, 'utf8');
     expect(Object.keys(made)).toEqual(['keyFile', 'publicKey', 'keyId']); expect(JSON.stringify(made)).not.toContain(text.split('\n')[1]);
-    if (process.platform !== 'win32') expect((await stat(path)).mode & 0o777).toBe(0o600);
+    expect((await stat(path)).mode & 0o777).toBe(0o600);
     await expect(keygen(path)).rejects.toThrow('the file exists'); expect(await readFile(path, 'utf8')).toBe(text);
+  });
+  it.skipIf(process.platform === 'win32')('is not made where the folder does not keep private permissions: the key never reaches the disk and no file stays', async () => {
+    const root = await temporary(), path = join(root, 'publisher.pem'), kept = join(root, 'other.pem'); await writeFile(kept, 'mine'); disk.loosens = 'open';
+    await expect(keygen(path)).rejects.toThrow('does not keep private file permissions'); expect(disk.writes).toEqual([]); expect(await readdir(root)).toEqual(['other.pem']);
+    await expect(keygen(kept)).rejects.toThrow('the file exists'); expect(await readFile(kept, 'utf8')).toBe('mine');
+  });
+  it.skipIf(process.platform === 'win32')('is removed again when the permissions change while it is written, and the message holds no key', async () => {
+    const root = await temporary(); disk.loosens = 'write'; const error = await keygen(join(root, 'publisher.pem')).catch((thrown: unknown) => thrown as Error) as Error;
+    expect(error.message).toContain('does not keep private file permissions'); expect(disk.writes).toHaveLength(1); expect(error.message).not.toContain(disk.writes[0]!.split('\n')[1]); expect(await readdir(root)).toEqual([]);
+  });
+  it.skipIf(process.platform === 'win32')('a backup read back gives the same public facts and nothing private; one that others can read is refused', async () => {
+    const root = await temporary(), made = await keygen(join(root, 'publisher.pem')), copy = join(root, 'copy.pem'); await writeFile(copy, await readFile(made.keyFile), { mode: 0o600 });
+    expect(await publicKeyOf(copy)).toEqual({ publicKey: made.publicKey, keyId: made.keyId });
+    await chmod(copy, 0o644); await expect(publicKeyOf(copy)).rejects.toThrow('readable by others');
   });
   it('never goes into a Git work tree: this one, another one, or one behind a link', async () => {
     const root = await temporary(), other = join(root, 'other'); await mkdir(join(other, 'deep'), { recursive: true }); await writeFile(join(other, '.git'), 'gitdir: elsewhere');
@@ -35,8 +56,8 @@ describe('the release gate', () => {
     await cp(SOURCES, join(root, SOURCES), { recursive: true }); await put(RECORD, JSON.stringify(signed.product)); await put(BUNDLE, signed.bytes);
     return { root, signed, put };
   };
-  it('without a publisher key nothing ships and the reason is said; this is what this repository does today', async () => {
-    const gate = await releaseAgentPackage(); expect(gate).toEqual({ shipped: false, reason: expect.stringContaining('no publisher key') });
+  it('without a publisher key nothing ships and the reason is said', async () => {
+    const gate = await releaseAgentPackage(undefined, { record: keylessProduct }); expect(gate).toEqual({ shipped: false, reason: expect.stringContaining('no publisher key') });
     expect(['assets', 'assets/model-catalog', 'assets/agent-catalog', BUNDLE, `${SOURCES}/source.json`].map(path => shipsAgentAsset(path, gate))).toEqual([true, true, false, false, false]);
   });
   it('a package the recorded key signed ships, without its unsigned sources', async () => {
@@ -48,6 +69,10 @@ describe('the release gate', () => {
     const wrong = await release(); await wrong.put(BUNDLE, (await signedFirstAgents()).bytes); await expect(releaseAgentPackage(wrong.root)).rejects.toThrow('does not match the product record');
     const stale = await release(), skill = `${SOURCES}/skills/bounded-work/SKILL.md`; await stale.put(skill, `${await readFile(skill, 'utf8')}\nOne more rule.\n`);
     await expect(releaseAgentPackage(stale.root)).rejects.toThrow('changed after signing');
+  });
+  it.each(['title', 'description', 'license', 'provenance'])('a %s changed after signing stops the release', async field => {
+    const f = await release(), path = `${SOURCES}/source.json`, source = JSON.parse(await readFile(path, 'utf8')) as Record<string, unknown>;
+    await f.put(path, JSON.stringify({ ...source, [field]: field === 'provenance' ? { ...source.provenance as object, sourceRevision: 'other' } : 'MIT' })); await expect(releaseAgentPackage(f.root)).rejects.toThrow('changed after signing');
   });
 });
 it('the sources name no model, provider, tool or permission', async () => {

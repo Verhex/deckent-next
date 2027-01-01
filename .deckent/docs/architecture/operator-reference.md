@@ -653,7 +653,8 @@ upgrades with `deckent policy upgrade --template current --scope <id> --preview`
 - **Built-in agents.** A release can carry one signed package with deckent's first agents and skills. Installing it takes two decisions of a
   person: trust its publisher in this scope, then install. All of it is written in one step or none of it. This source has no
   publisher key yet, so there is nothing to install. To withdraw trust: `deckent agents revoke-signer <key-id>`; that key cannot be trusted
-  again in the scope. The maintainer's steps are in [Signing the built-in agent package](#signing-the-built-in-agent-package).
+  again in the scope. If the installed package's kept copy is missing or altered, `deckent agents setup --status --json` says
+  `"storedCopy": "damaged"`, and jobs with its skills do not start. The maintainer's steps are in [Signing the built-in agent package](#signing-the-built-in-agent-package).
 - **Subscription Brain.** `deckent models login --connection claude-cli-subscription [--sso]` first signs in the Brain's own login
   (the Claude CLI's own sign-in, at your terminal); then `deckent models connect --scope <id> --connection claude-cli-subscription
   --command-id <id> --model <id> [--executable <abs path>] [--config-dir <abs dir>] [--delegate none|ai|system|ai,system]` connects
@@ -678,12 +679,15 @@ upgrades with `deckent policy upgrade --template current --scope <id> --preview`
 ### Signing the built-in agent package
 
 For the person who holds the publisher key. The private key stays with you, offline: never in a repository, a build machine, CI, a chat or a
-message. Work in a source checkout that you have reviewed, after `npm ci` and `npm run build`; you can disconnect the network then.
+message. Work in a source checkout that you have reviewed, after `npm ci` and `npm run build`; you can disconnect the network then. Do it on Linux (WSL included); Windows and macOS are not supported for these steps.
 
-1. **Choose a place** outside every Git folder, such as an encrypted USB drive: `/media/you/keys`.
+1. **Choose a place** outside every Git folder that is encrypted and has a Linux file system, such as a LUKS-encrypted USB drive formatted as ext4:
+   `/media/you/keys`. FAT, exFAT and Windows drives under WSL (`/mnt/c`, `/mnt/d`) do not keep private file permissions; `keygen` stops there
+   before it makes a key, and `chmod` does not help.
 2. **Make the key, once:** `node scripts/agent-package.mjs keygen --key /media/you/keys/deckent-publisher.pem`. It prints the public key and
-   key id only. An existing file is never replaced.
-3. **Make a second copy** of that file on another offline medium. The file is not protected by a passphrase, so the medium must be encrypted.
+   key id only; note the key id. An existing file is never replaced.
+3. **Make a second copy** of that file on another offline medium of the same kind. The file is not protected by a passphrase, so the medium must be
+   encrypted. Disconnect the medium, connect it again and read the copy back: `node scripts/agent-package.mjs public --key <copy>` must print the key id of step 2.
    A lost key cannot be recovered; the next package then needs a new key, and every person must trust that one.
 4. **Read what you sign:** `assets/agent-catalog/first-agents/` (`source.json` and the three `SKILL.md` files).
 5. **Sign:** `node scripts/agent-package.mjs sign --key /media/you/keys/deckent-publisher.pem --name "<publisher name>" --out /tmp/first-agents.bundle.json > /tmp/first-agents.values.json`
@@ -695,6 +699,8 @@ message. Work in a source checkout that you have reviewed, after `npm ci` and `n
 
 Any change to the sources needs a higher `version` in `source.json` and in the product record, and a new signature. If the key leaks, add its
 key id to `revoked.keyIds` in the product record, publish, and start again at step 2.
+That stops new installations and takes the package's agents and skills out of new selection. It does not move a scope that has already
+installed the package to the new one: there the new package answers `conflict`, because the earlier version and its names are in place.
 
 ## Installation recovery sets
 

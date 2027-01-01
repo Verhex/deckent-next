@@ -1,12 +1,13 @@
 import { z } from 'zod';
 import { HubError, canonicalHubJson, clientCommandIdSchema, hubDigestSchema, identitySchema, isAiPrincipal, type VerifiedPrincipal } from '#domain/index.js';
 import { ed25519KeyId, sha256 } from '#platform/index.js';
+import { ArtifactError } from '#capabilities/index.js';
 import { AgentCatalogApplication, SignerKeyApplication } from '#engine/core/agent-catalog/index.js';
 import { authenticate, verifiedPrincipal } from '#engine/core/authentication/index.js';
 import { skillContentV2Digest, verifyHubPackage } from '#engine/core/hub/index.js';
 import { decodeHubBundle, encodeHubBundle, hubSkillContentOf } from './bundle.js';
 import { builtinPackageRevoked, type BuiltinAgentPackage, type FirstPackageState, type PackageMember } from './builtin-record.js';
-import { HubClientError, builtinPackageInstallSchema, type HubBundle, type HubClientDependencies, type HubClientStore } from './contract.js';
+import { HubClientError, builtinPackageInstallSchema, type BuiltinPackageInstall, type HubBundle, type HubClientDependencies, type HubClientStore } from './contract.js';
 import { hubItemCommandId } from './install.js';
 import { higherHubVersion, localRevokedKeyIds } from './verification.js';
 
@@ -68,6 +69,14 @@ export class BuiltinPackageApplication {
     try { if (bytes) return verifyBuiltinPackage(this.deps.product, bytes); } catch (error) { if (!(error instanceof HubError)) throw error; }
     return this.empty(scopeId, 'invalid');
   }
+  /** Reads the kept copy back whole. An unexpected failure is not called damage. */
+  private async storedCopy(install: BuiltinPackageInstall): Promise<'present' | 'damaged'> {
+    try { await this.deps.artifacts.read(install.scopeId, install.bundle); return 'present'; }
+    catch (error) {
+      if (error instanceof ArtifactError || ['ENOENT', 'MANAGED_FILE_MISSING'].includes(String((error as { code?: unknown } | null)?.code))) return 'damaged';
+      throw error;
+    }
+  }
   private async evaluate(store: HubClientStore, scopeId: string, principal: VerifiedPrincipal, bundle: HubBundle) {
     const { product, catalog } = this.deps, identity = this.identity()!, { keyId } = identity.publisher, conflicts: string[] = [];
     const installs = (await store.builtinInstalls(scopeId)).filter(row => row.packageId === product.packageId);
@@ -91,8 +100,10 @@ export class BuiltinPackageApplication {
       members.push({ kind: row.kind, id: row.id, version: row.version, purposeKey: row.purposeKey, workClasses, availability: row.availability });
     }
     const state = builtinPackageState({ offered: true, verified: true, revoked, installed: installed !== undefined, conflicts: conflicts.length, trusted });
-    const shown = { schemaVersion: 1 as const, scopeId, state, package: identity, members, conflicts: state === 'conflict' ? conflicts : [] };
-    const decidable = state === 'untrusted' || state === 'ready';
+    const shown = { schemaVersion: 1 as const, scopeId, state, package: identity, members, conflicts: state === 'conflict' ? conflicts : [], ...(installed ? { storedCopy: await this.storedCopy(installed) } : {}) };
+    // Only the exact bytes the receipt names can take the place of a damaged copy.
+    const repairable = state === 'installed' && shown.storedCopy === 'damaged' && sha256(encodeHubBundle(bundle)) === installed?.bundle.digest;
+    const decidable = state === 'untrusted' || state === 'ready' || repairable;
     return { view: { ...shown, previewDigest: decidable ? sha256(canonicalHubJson({ ...shown, principal: { issuer: principal.issuer, subject: principal.subject } })) : null } satisfies FirstPackageState,
       downgrade: other !== undefined && higherHubVersion(other.version, product.version) };
   }
@@ -122,6 +133,12 @@ export class BuiltinPackageApplication {
         const { view, downgrade } = await this.evaluate(store, scopeId, principal, bundle), replay = (await store.builtinInstalls(scopeId)).find(row => row.commandId === command.commandId);
         if (replay && replay.commandDigest !== commandDigest) throw new HubClientError('HUB_INSTALL_CONFLICT');
         if (downgrade) throw new HubClientError('HUB_DOWNGRADE_REFUSED');
+        if (view.state === 'installed' && view.previewDigest && !replay) {
+          if (view.previewDigest !== command.previewDigest) throw new HubClientError('HUB_INSTALL_CONFLICT');
+          await this.deps.catalog.authorize('import', scopeId, principal);
+          await this.deps.artifacts.put(scopeId, encodeHubBundle(bundle));
+          return (await this.evaluate(store, scopeId, principal, bundle)).view;
+        }
         if (view.state !== 'ready') return view;
         if (view.previewDigest !== command.previewDigest) throw new HubClientError('HUB_INSTALL_CONFLICT');
         await this.write(store, view, bundle, command, commandDigest, principal);

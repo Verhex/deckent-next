@@ -5,6 +5,8 @@ import { fixture } from './hub-client.js';
 
 /** A key that lives only in this process, made again for every run. */
 export function throwawaySigner(): Ed25519Signer { const pair = generateEd25519Pair(); try { return ed25519Signer(pair.pkcs8); } finally { pair.pkcs8.fill(0); } }
+/** A build that carries no publisher key, whatever the real record says today. */
+export const keylessProduct: BuiltinAgentPackage = builtinAgentPackageSchema.parse({ ...FIRST_AGENT_PACKAGE, publisher: null, manifestDigest: null });
 /** The real package sources signed with a throwaway key, and the product record that accepts exactly that. */
 export async function signedFirstAgents(signer = throwawaySigner(), root?: string) {
   const signed = await signPackage({ ...(root ? { root } : {}), signer, name: 'Test publisher', atMs: 100 }) as { bytes: Uint8Array; values: Pick<BuiltinAgentPackage, 'manifestDigest' | 'publisher'>; keyId: string };

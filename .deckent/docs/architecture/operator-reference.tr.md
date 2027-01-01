@@ -644,7 +644,8 @@ gider, çağrı harcanır). Yeni kimlikler haklarını politika şablonu v15'ten
 - **Yerleşik ajanlar.** Bir sürüm, deckent'in ilk ajanlarını ve becerilerini taşıyan tek bir imzalı paketle gelebilir. Kurmak kişinin iki
   kararını ister: bu kapsamda yayıncıya güvenmek, sonra kurmak. Hepsi tek adımda yazılır ya da hiçbiri yazılmaz. Bu kaynakta henüz yayıncı
   anahtarı yoktur, bu yüzden kurulacak bir şey de yoktur. Güveni geri almak için: `deckent agents revoke-signer <anahtar-kimliği>`; o anahtara
-  bu kapsamda yeniden güvenilemez. Paketi hazırlayan kişinin adımları: [Yerleşik ajan paketini imzalama](#yerleşik-ajan-paketini-imzalama).
+  bu kapsamda yeniden güvenilemez. Kurulu paketin saklanan kopyası yoksa ya da bozulmuşsa `deckent agents setup --status --json`
+  `"storedCopy": "damaged"` yazar ve o becerileri kullanan işler başlamaz. Paketi hazırlayan kişinin adımları: [Yerleşik ajan paketini imzalama](#yerleşik-ajan-paketini-imzalama).
 - **Abonelik Brain'i.** Önce `deckent models login --connection claude-cli-subscription [--sso]` Brain'in kendi girişini açar
   (Claude CLI'nin kendi girişi, kendi terminalinizde); sonra `deckent models connect --scope <id> --connection claude-cli-subscription
   --command-id <id> --model <id> [--executable <mutlak yol>] [--config-dir <mutlak dizin>] [--delegate none|ai|system|ai,system]` onu
@@ -671,11 +672,15 @@ gider, çağrı harcanır). Yeni kimlikler haklarını politika şablonu v15'ten
 
 Yayıncı anahtarını tutan kişi içindir. Özel anahtar sizde, çevrimdışı durur: depoya, derleme makinesine, CI'a, sohbete ya da iletiye girmez.
 İncelediğiniz bir kaynak kopyasında, `npm ci` ve `npm run build` sonrasında çalışın; bundan sonra ağ bağlantısını kesebilirsiniz.
+Bu adımları Linux'ta uygulayın (WSL olur); Windows ve macOS bu adımlar için desteklenmez.
 
-1. **Yer seçin.** Bütün Git klasörlerinin dışında, örneğin şifreli bir USB bellek: `/media/siz/anahtarlar`.
+1. **Yer seçin.** Bütün Git klasörlerinin dışında, şifreli ve Linux dosya sistemli bir yer; örneğin LUKS ile şifrelenmiş, ext4 biçimli bir USB bellek:
+   `/media/siz/anahtarlar`. FAT, exFAT ve WSL altındaki Windows sürücüleri (`/mnt/c`, `/mnt/d`) özel dosya iznini tutmaz; `keygen` orada anahtar
+   üretmeden durur, `chmod` da işe yaramaz.
 2. **Anahtarı bir kez üretin:** `node scripts/agent-package.mjs keygen --key /media/siz/anahtarlar/deckent-publisher.pem`. Ekrana yalnız açık
-   anahtarı ve anahtar kimliğini yazar. Var olan dosyanın üzerine yazmaz.
-3. **İkinci bir kopya alın** ve başka bir çevrimdışı ortamda saklayın. Dosya parolayla korunmaz; bu yüzden ortamın kendisi şifreli olmalıdır.
+   anahtarı ve anahtar kimliğini yazar; kimliği not edin. Var olan dosyanın üzerine yazmaz.
+3. **İkinci bir kopya alın** ve aynı türden başka bir çevrimdışı ortamda saklayın. Dosya parolayla korunmaz; bu yüzden ortamın kendisi şifreli
+   olmalıdır. Ortamı çıkarıp yeniden takın ve kopyayı geri okuyun: `node scripts/agent-package.mjs public --key <kopya>` 2. adımdaki anahtar kimliğini yazmalıdır.
    Kaybolan anahtar geri getirilemez; sonraki paket yeni bir anahtar ister ve herkesin ona yeniden güvenmesi gerekir.
 4. **İmzalayacağınız metni okuyun:** `assets/agent-catalog/first-agents/` (`source.json` ve üç `SKILL.md`).
 5. **İmzalayın:** `node scripts/agent-package.mjs sign --key /media/siz/anahtarlar/deckent-publisher.pem --name "<yayıncı adı>" --out /tmp/first-agents.bundle.json > /tmp/first-agents.values.json`
@@ -687,6 +692,8 @@ Yayıncı anahtarını tutan kişi içindir. Özel anahtar sizde, çevrimdışı
 
 Kaynaklardaki her değişiklik, `source.json` ve ürün kaydında daha yüksek bir `version` ve yeni bir imza ister. Anahtar sızarsa kimliğini ürün
 kaydındaki `revoked.keyIds` listesine ekleyin, yayımlayın ve 2. adımdan yeniden başlayın.
+Bu, yeni kurulumları durdurur ve paketin ajanlarını ve becerilerini yeni seçimden çıkarır. Paketi daha önce kurmuş bir kapsamı yeni pakete
+geçirmez: önceki sürüm ve adları yerinde olduğu için yeni paket orada `conflict` yanıtı verir.
 
 ## Kurulum kurtarma setleri
 

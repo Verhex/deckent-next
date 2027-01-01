@@ -1,14 +1,16 @@
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, rm, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { TaskGraph } from '#domain/index.js';
 import { catalogBuiltinUpstream } from '#adapters/core/agent-catalog-store/index.js';
+import { sha256 } from '#platform/index.js';
+import { hubPackageSignatureMessage } from '#engine/core/hub/index.js';
 import { AgentCatalogApplication, configuredWorkClassIds, firstWorkClassId, selectTaskAgents } from '#engine/core/agent-catalog/index.js';
-import { FIRST_AGENT_PACKAGE, builtinAgentPackageSchema, builtinPackageState, decodeHubBundle, encodeHubBundle, selectedHubSkillFiles } from '#engine/core/hub-client/index.js';
+import { builtinAgentPackageSchema, builtinPackageState, decodeHubBundle, encodeHubBundle, selectedHubSkillFiles } from '#engine/core/hub-client/index.js';
 import { ai, count, person } from '../../fixtures/hub-client.js';
-import { firstAgents, signedFirstAgents, throwawaySigner } from '../../fixtures/first-agents.js';
+import { firstAgents, keylessProduct, signedFirstAgents, throwawaySigner } from '../../fixtures/first-agents.js';
 
 const roots: string[] = [];
 afterEach(async () => { await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
@@ -20,7 +22,7 @@ const graph = (...classes: (string | undefined)[]): TaskGraph => ({ schemaVersio
 
 describe('what this build offers', () => {
   it('has no publisher key: unavailable, and neither an inspection nor a decision opens the ledger', async () => {
-    const f = await setup(), app = f.at({ product: FIRST_AGENT_PACKAGE, openStore: async () => { throw new Error('ledger opened'); } }), command = await f.command('c');
+    const f = await setup(), app = f.at({ product: keylessProduct, openStore: async () => { throw new Error('ledger opened'); } }), command = await f.command('c');
     const unavailable = { schemaVersion: 1, scopeId: 's', state: 'unavailable', package: null, members: [], conflicts: [], previewDigest: null };
     expect([await app.inspect('s'), await app.trust(command), await app.install(command)]).toEqual([unavailable, unavailable, unavailable]);
   });
@@ -81,6 +83,28 @@ describe('trust, then one install', () => {
     await expect(f.app.install({ ...command, previewDigest: 'a'.repeat(64) })).rejects.toThrow(code('HUB_INSTALL_CONFLICT'));
     expect((await f.app.install({ ...command, commandId: 'again' })).state).toBe('installed'); expect((await f.app.trust({ ...command, commandId: 'trust-again' })).state).toBe('installed');
     expect(rows(f.path)).toEqual(after);
+  });
+  it.skipIf(process.platform === 'win32').each(['removed', 'cut short', 'altered'])('says that the kept copy was %s, and a person puts the same signed bytes back without a new revision or ledger row', async how => {
+    const f = await setup(); await f.trust(); const first = await f.command('install'); expect(await f.app.install(first)).toMatchObject({ state: 'installed', storedCopy: 'present', previewDigest: null });
+    const store = await f.deps.openStore('read');
+    try {
+      const { bundle } = (await store.builtinInstalls('s'))[0]!, path = join(f.root, 'artifacts', sha256('s'), bundle.digest), before = rows(f.path), { seal } = (await selectTaskAgents(graph(undefined), undefined, 's', store)).get('t0')!;
+      const good = await readFile(path); if (how === 'removed') await unlink(path); else await writeFile(path, how === 'altered' ? Buffer.alloc(good.length, 32) : good.subarray(0, 9));
+      await expect(selectedHubSkillFiles(store, f.deps.artifacts, 's', seal)).rejects.toThrow();
+      const repair = await f.command('repair'); expect(await f.app.inspect('s')).toMatchObject({ state: 'installed', storedCopy: 'damaged', previewDigest: repair.previewDigest }); expect(repair.previewDigest).not.toBe(first.previewDigest);
+      await expect(f.app.install({ ...repair, previewDigest: 'c'.repeat(64) })).rejects.toThrow(code('HUB_INSTALL_CONFLICT'));
+      const denied = f.at({ catalog: { ...f.catalog, authorize: async (action: string) => { if (action === 'import') throw new Error('denied'); return { revision: 'p', ruleId: 'r' }; } } }); await expect(denied.install(repair)).rejects.toThrow('denied');
+      expect(await f.app.inspect('s')).toMatchObject({ storedCopy: 'damaged' });
+      expect(await f.app.install(repair)).toMatchObject({ state: 'installed', storedCopy: 'present', previewDigest: null });
+      expect(await readFile(path)).toEqual(good); expect(rows(f.path)).toEqual(before); expect(await selectedHubSkillFiles(store, f.deps.artifacts, 's', seal)).toHaveLength(1);
+    } finally { store.close(); }
+  });
+  it.skipIf(process.platform === 'win32')('offers no repair when this build holds other signed bytes than the receipt names', async () => {
+    const f = await setup(); await f.trust(); await f.app.install(await f.command('install')); const store = await f.deps.openStore('read'), { bundle } = (await store.builtinInstalls('s'))[0]!; store.close();
+    await unlink(join(f.root, 'artifacts', sha256('s'), bundle.digest));
+    const own = decodeHubBundle(f.signed.bytes), by = { role: 'publisher' as const, signedAtMs: 200 }, signature = { ...by, algorithm: 'ed25519' as const, keyId: f.signed.keyId, value: f.signed.signer.sign(hubPackageSignatureMessage(own.manifest, own.envelope, by)).toString('base64') };
+    const again = f.at({ readPackage: async () => encodeHubBundle({ ...own, envelope: { ...own.envelope, signatures: [signature] } }) });
+    expect(await again.inspect('s')).toMatchObject({ state: 'installed', storedCopy: 'damaged', previewDigest: null });
   });
   it('two installs at once leave one package', async () => {
     const f = await setup(); await f.trust(); const a = await f.command('a'), ends = await Promise.allSettled([f.app.install(a), f.app.install({ ...a, commandId: 'b' })]);

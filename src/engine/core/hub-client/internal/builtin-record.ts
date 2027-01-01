@@ -26,4 +26,7 @@ export interface PackageMember { readonly kind: 'agent' | 'skill'; readonly id: 
 export interface FirstPackageState { readonly schemaVersion: 1; readonly scopeId: string;
   readonly state: 'unavailable' | 'invalid' | 'untrusted' | 'ready' | 'installed' | 'conflict' | 'revoked';
   readonly package: null | { readonly id: string; readonly version: string; readonly digest: string; readonly publisher: { readonly name: string; readonly keyId: string } };
-  readonly members: readonly PackageMember[]; readonly conflicts: readonly string[]; readonly previewDigest: string | null }
+  readonly members: readonly PackageMember[]; readonly conflicts: readonly string[]; readonly previewDigest: string | null;
+  /** The installed package's kept copy, which every job with its skills reads; only on an installed package. `damaged` (missing or altered): such jobs cannot start. An
+   * `installed` state with a preview digest then means that `install` puts the same signed bytes back, with no new revision or ledger row. */
+  readonly storedCopy?: 'present' | 'damaged' }
