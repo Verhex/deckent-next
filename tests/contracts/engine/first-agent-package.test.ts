@@ -1,4 +1,4 @@
-import { cp, mkdir, mkdtemp, readFile, rm, unlink, writeFile } from 'node:fs/promises';
+import { chmod, cp, mkdir, mkdtemp, readFile, rm, stat, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -9,6 +9,7 @@ import { sha256 } from '#platform/index.js';
 import { hubPackageSignatureMessage } from '#engine/core/hub/index.js';
 import { AgentCatalogApplication, configuredWorkClassIds, firstWorkClassId, selectTaskAgents } from '#engine/core/agent-catalog/index.js';
 import { builtinAgentPackageSchema, builtinPackageState, decodeHubBundle, encodeHubBundle, selectedHubSkillFiles } from '#engine/core/hub-client/index.js';
+import { signPackage } from '../../../scripts/agent-package.mjs';
 import { ai, count, person } from '../../fixtures/hub-client.js';
 import { firstAgents, keylessProduct, signedFirstAgents, throwawaySigner } from '../../fixtures/first-agents.js';
 
@@ -98,6 +99,19 @@ describe('trust, then one install', () => {
       expect(await f.app.install(repair)).toMatchObject({ state: 'installed', storedCopy: 'present', previewDigest: null });
       expect(await readFile(path)).toEqual(good); expect(rows(f.path)).toEqual(before); expect(await selectedHubSkillFiles(store, f.deps.artifacts, 's', seal)).toHaveLength(1);
     } finally { store.close(); }
+  });
+  it.skipIf(process.platform === 'win32')('a kept copy open to others is neither repaired nor touched; closing it is enough, and another open file stops a repair with the same answer', async () => {
+    const f = await setup(), at = f.at({ copyFolder: async () => '/store' }); await f.trust(); await f.app.install(await f.command('install')); const store = await f.deps.openStore('read'), { bundle } = (await store.builtinInstalls('s'))[0]!; store.close();
+    const path = join(f.root, 'artifacts', sha256('s'), bundle.digest), other = join(f.root, 'artifacts', sha256('s'), 'f'.repeat(64)), unsafe = { state: 'installed', storedCopy: 'unsafe', copyFolder: '/store', previewDigest: null };
+    await chmod(path, 0o644); expect(await at.inspect('s')).toMatchObject(unsafe); expect(await at.install({ ...await f.command('repair'), previewDigest: 'a'.repeat(64) })).toMatchObject(unsafe); expect((await stat(path)).mode & 0o777).toBe(0o644);
+    await chmod(path, 0o600); expect(await at.inspect('s')).toMatchObject({ storedCopy: 'present' });
+    await unlink(path); await writeFile(other, 'x', { mode: 0o644 }); await chmod(other, 0o644); const { previewDigest } = await at.inspect('s'); expect(previewDigest).not.toBeNull();
+    expect(await at.install({ scopeId: 's', commandId: 'put', previewDigest })).toMatchObject(unsafe); await chmod(other, 0o600); expect(await at.install({ scopeId: 's', commandId: 'put', previewDigest })).toMatchObject({ storedCopy: 'present' });
+  });
+  it('the same version signed again is named as another copy, never as the person\'s own skills and agent', async () => {
+    const f = await setup(); await f.trust(); await f.app.install(await f.command('install'));
+    const next = await signPackage({ signer: f.signed.signer, name: 'Test publisher', atMs: 200 }) as unknown as typeof f.signed; expect(next.values.manifestDigest).not.toBe(f.signed.product.manifestDigest);
+    expect(await f.at({ product: { ...f.signed.product, ...next.values }, readPackage: async () => next.bytes }).inspect('s')).toMatchObject({ state: 'conflict', conflicts: ['copy/deckent/first-agents@1.0.0'] });
   });
   it.skipIf(process.platform === 'win32')('offers no repair when this build holds other signed bytes than the receipt names', async () => {
     const f = await setup(); await f.trust(); await f.app.install(await f.command('install')); const store = await f.deps.openStore('read'), { bundle } = (await store.builtinInstalls('s'))[0]!; store.close();

@@ -22,11 +22,12 @@ export const builtinPackageRevoked = (revoked: BuiltinAgentPackage['revoked'], r
 /** One member as a card shows it. `version`: the definition's own version in the product record; `workClasses`: what an install binds here (a waiting agent binds none). */
 export interface PackageMember { readonly kind: 'agent' | 'skill'; readonly id: string; readonly version: number; readonly purposeKey: string; readonly workClasses: readonly string[];
   readonly availability: 'ready' | 'waits-reviewer-step' | 'waits-walker-step' }
-/** `conflicts` names what stands in the way: `skill/<id>`, `agent/<id>`, `package/<id>@<version>`, `signer/<key id>` or `work-class/<id>`. */
+/** `conflicts` names what stands in the way: `skill/<id>`, `agent/<id>`, `package/<id>@<version>`, `copy/<id>@<version>` (this version, signed again), `signer/<key id>` or `work-class/<id>`. */
 export interface FirstPackageState { readonly schemaVersion: 1; readonly scopeId: string;
   readonly state: 'unavailable' | 'invalid' | 'untrusted' | 'ready' | 'installed' | 'conflict' | 'revoked';
   readonly package: null | { readonly id: string; readonly version: string; readonly digest: string; readonly publisher: { readonly name: string; readonly keyId: string } };
   readonly members: readonly PackageMember[]; readonly conflicts: readonly string[]; readonly previewDigest: string | null;
-  /** The installed package's kept copy, which every job with its skills reads; only on an installed package. `damaged` (missing or altered): such jobs cannot start; `busy`: another command holds the package store, so it is not known now. An
+  /** The installed package's kept copy, which every job with its skills reads; only on an installed package. `damaged` (missing or altered): such jobs cannot start; `busy`: another command holds the package store, so it is not known now;
+   * `unsafe`: its file or folder (`copyFolder`) is open to others, so it is neither read nor touched. An
    * `installed` state with a preview digest then means that `install` puts the same signed bytes back, with no new revision or ledger row. */
-  readonly storedCopy?: 'present' | 'damaged' | 'busy' }
+  readonly storedCopy?: 'present' | 'damaged' | 'busy' | 'unsafe'; readonly copyFolder?: string }

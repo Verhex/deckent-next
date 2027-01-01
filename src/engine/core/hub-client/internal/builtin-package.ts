@@ -1,7 +1,6 @@
 import { z } from 'zod';
 import { HubError, canonicalHubJson, clientCommandIdSchema, hubDigestSchema, identitySchema, isAiPrincipal, type VerifiedPrincipal } from '#domain/index.js';
-import { ed25519KeyId, isCodedError, sha256 } from '#platform/index.js';
-import { ArtifactError } from '#capabilities/index.js';
+import { ed25519KeyId, sha256 } from '#platform/index.js';
 import { AgentCatalogApplication, SignerKeyApplication } from '#engine/core/agent-catalog/index.js';
 import { authenticate, verifiedPrincipal } from '#engine/core/authentication/index.js';
 import { skillContentV2Digest, verifyHubPackage } from '#engine/core/hub/index.js';
@@ -9,6 +8,7 @@ import { decodeHubBundle, encodeHubBundle, hubSkillContentOf } from './bundle.js
 import { builtinPackageRevoked, type BuiltinAgentPackage, type FirstPackageState, type PackageMember } from './builtin-record.js';
 import { HubClientError, builtinPackageInstallSchema, type BuiltinPackageInstall, type HubBundle, type HubClientDependencies, type HubClientStore } from './contract.js';
 import { hubItemCommandId } from './install.js';
+import { keptCopyProblem } from './skill-files.js';
 import { higherHubVersion, localRevokedKeyIds } from './verification.js';
 
 export interface BuiltinPackageDependencies extends Pick<HubClientDependencies, 'catalog' | 'openStore' | 'artifacts'> {
@@ -17,6 +17,8 @@ export interface BuiltinPackageDependencies extends Pick<HubClientDependencies, 
   readonly readPackage: () => Promise<Uint8Array | null>;
   /** The class the installation's first registered work kind resolves to; null = it has none. */
   readonly firstWorkClass: () => Promise<string | null>;
+  /** Where the kept copies are, named to a person who must close its permissions. */
+  readonly copyFolder?: () => Promise<string>;
 }
 const commandSchema = z.strictObject({ scopeId: identitySchema, commandId: clientCommandIdSchema, previewDigest: hubDigestSchema });
 const publisherKeyId = (publicKey: string) => ed25519KeyId(Buffer.from(publicKey, 'base64'));
@@ -70,13 +72,12 @@ export class BuiltinPackageApplication {
     return this.empty(scopeId, 'invalid');
   }
   /** Reads the kept copy back whole. An unexpected failure is not called damage. */
-  private async storedCopy(install: BuiltinPackageInstall): Promise<'present' | 'damaged' | 'busy'> {
+  private async storedCopy(install: BuiltinPackageInstall): Promise<NonNullable<FirstPackageState['storedCopy']>> {
     try { await this.deps.artifacts.read(install.scopeId, install.bundle); return 'present'; }
-    catch (error) {
-      if (isCodedError(error, 'CONFIG_WRITE_LOCKED')) return 'busy';
-      if (error instanceof ArtifactError || ['ENOENT', 'MANAGED_FILE_MISSING'].includes(String((error as { code?: unknown } | null)?.code))) return 'damaged';
-      throw error;
-    }
+    catch (error) { const problem = keptCopyProblem(error); if (problem) return problem; throw error; }
+  }
+  private async copyState(storedCopy: NonNullable<FirstPackageState['storedCopy']>): Promise<Pick<FirstPackageState, 'storedCopy' | 'copyFolder'>> {
+    return { storedCopy, ...(storedCopy === 'unsafe' && this.deps.copyFolder ? { copyFolder: await this.deps.copyFolder() } : {}) };
   }
   private async evaluate(store: HubClientStore, scopeId: string, principal: VerifiedPrincipal, bundle: HubBundle) {
     const { product, catalog } = this.deps, identity = this.identity()!, { keyId } = identity.publisher, conflicts: string[] = [];
@@ -85,7 +86,7 @@ export class BuiltinPackageApplication {
     const signer = await store.signer(scopeId, keyId), trusted = signer?.state === 'active' && signer.purpose === 'import' && signer.publicKey === product.publisher!.publicKey;
     const revoked = builtinPackageRevoked(product.revoked, { keyId, packageId: product.packageId, version: product.version }) || signer?.state === 'revoked' || (await localRevokedKeyIds(this.deps, scopeId)).includes(keyId);
     if (signer?.state === 'active' && !trusted) conflicts.push(`signer/${keyId}`);
-    if (other) conflicts.push(`package/${other.packageId}@${other.version}`);
+    if (other) conflicts.push(`${other.version === product.version ? 'copy' : 'package'}/${other.packageId}@${other.version}`);
     const known = catalog.workClassIds ? await catalog.workClassIds(scopeId) : [], first = await this.deps.firstWorkClass(), members: PackageMember[] = [];
     for (const row of product.members) {
       const item = bundle.manifest.items.find(value => value.kind === 'agent' && row.kind === 'agent' && value.agentId === row.id), ready = row.availability === 'ready';
@@ -97,11 +98,12 @@ export class BuiltinPackageApplication {
         workClasses = own ? (await store.loadAgent(scopeId, own.id, own.revision))?.content.workClasses ?? [] : [...new Set(wanted.flatMap(value => value.id ? [value.id] : []))];
         if (!installed) for (const value of wanted) if (!value.id || !known.includes(value.id)) conflicts.push(`work-class/${value.id ?? value.hint}`);
       }
-      if (ready && !installed && await (row.kind === 'skill' ? store.loadSkill(scopeId, row.id) : store.loadAgent(scopeId, row.id))) conflicts.push(`${row.kind}/${row.id}`);
+      const packaged = other?.items.some(value => value.kind === row.kind && value.id === row.id); // the other install's own, not the person's
+      if (ready && !installed && !packaged && await (row.kind === 'skill' ? store.loadSkill(scopeId, row.id) : store.loadAgent(scopeId, row.id))) conflicts.push(`${row.kind}/${row.id}`);
       members.push({ kind: row.kind, id: row.id, version: row.version, purposeKey: row.purposeKey, workClasses, availability: row.availability });
     }
     const state = builtinPackageState({ offered: true, verified: true, revoked, installed: installed !== undefined, conflicts: conflicts.length, trusted });
-    const shown = { schemaVersion: 1 as const, scopeId, state, package: identity, members, conflicts: state === 'conflict' ? conflicts : [], ...(installed ? { storedCopy: await this.storedCopy(installed) } : {}) };
+    const shown = { schemaVersion: 1 as const, scopeId, state, package: identity, members, conflicts: state === 'conflict' ? conflicts : [], ...(installed ? await this.copyState(await this.storedCopy(installed)) : {}) };
     // Only the exact bytes the receipt names can take the place of a damaged copy.
     const repairable = state === 'installed' && shown.storedCopy === 'damaged' && sha256(encodeHubBundle(bundle)) === installed?.bundle.digest;
     const decidable = state === 'untrusted' || state === 'ready' || repairable;
@@ -137,7 +139,9 @@ export class BuiltinPackageApplication {
         if (view.state === 'installed' && view.previewDigest && !replay) {
           if (view.previewDigest !== command.previewDigest) throw new HubClientError('HUB_INSTALL_CONFLICT');
           await this.deps.catalog.authorize('import', scopeId, principal);
-          await this.deps.artifacts.put(scopeId, encodeHubBundle(bundle));
+          // Another file of the store may be open to others: nothing was put back, and the person is told what to close.
+          try { await this.deps.artifacts.put(scopeId, encodeHubBundle(bundle)); }
+          catch (error) { if (keptCopyProblem(error) === 'unsafe') return { ...view, ...await this.copyState('unsafe'), previewDigest: null }; throw error; }
           return (await this.evaluate(store, scopeId, principal, bundle)).view;
         }
         if (view.state !== 'ready') return view;

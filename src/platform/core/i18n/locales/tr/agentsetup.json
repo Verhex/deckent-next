@@ -83,12 +83,13 @@
   "agentsetup.conflict.agent": "{id} adında kendi ajanınız var. Üstüne yazılmaz. Sınır: kullanılmış bir ad bu kapsamda boşaltılamaz, ajanı emekliye ayırmak da boşaltmaz; bu yüzden paket burada kurulamaz. Kendi ajanınızla sürdürün ya da paketi başka bir kapsama kurun: deckent agents setup --scope <başka kapsam>",
   "agentsetup.conflict.skill": "{id} adında kendi beceriniz var. Üstüne yazılmaz.",
   "agentsetup.conflict.package": "Bu paketin başka bir sürümü zaten kurulu ({id}).",
+  "agentsetup.conflict.copy": "Bu paketin aynı sürümünün başka bir imzalı kopyası zaten kurulu ({id}). Kurulu olan olduğu gibi kalır.",
   "agentsetup.conflict.workClass": "Paketteki bir ajanın gerektirdiği {id} iş türü bu kurulumda yok.",
   "agentsetup.conflict.signer": "Yayıncının anahtarı ({id}) burada başka bir amaçla kayıtlı.",
   "agentsetup.cards.keyWaits": "İmza anahtarı: şimdi üretilmez. Çalışan servis hâlâ başka ayarlarla çalışıyor; bu ayarlar kartta yazandan fazlasını yapabilir. Önce servisi yeniden başlatın, sonra çalıştırın: deckent agents setup --step scorecards --scope {sh_scope}",
   "agentsetup.cards.keyAfter": "Sıra: önce ayar kaydedilir ve servis yeniden başlatılır; anahtar ancak ondan sonra üretilir.",
   "agentsetup.cards.staleService": "Servis yeniden başlayana kadar önceki ayarlarıyla çalışır; bu ayarlar kartta yazandan fazlasını yapabilir.",
-  "agentsetup.cards.unregistered": "Dikkat: bu bilgisayarda hiçbir kapsamın kaydında olmayan imza anahtarı dosyaları var. Kime ait oldukları kanıtlanamadığı için kullanılmaz ve silinmez.",
+  "agentsetup.cards.unregistered": "Dikkat: bu bilgisayarda hiçbir kapsamın kaydında olmayan imza anahtarı dosyaları var. Kime ait oldukları kanıtlanamadığı için kullanılmaz ve silinmez. Sizin bir şey yapmanız gerekmez.",
   "agentsetup.cards.sharedFile": "Bu projenin ayarları ile bu bilgisayarın genel ayarları aynı dosyada; bu yüzden değişiklik o dosyayı kullanan her projede geçerli olur.",
   "agentsetup.cards.scopeNotRunGlobal": "Karne: {scope} kapsamında şimdilik tutulamaz. Servis bu kapsamı izlemiyor, bu yüzden orada hiçbir şey kaydedilmez. Hiçbir şey değiştirilmedi.\nİzlenen kapsamları görmek için: deckent config get reconciliationRuntime.scopeIds\nBu kapsamı listeye ekleyin, listedekileri koruyun: deckent config set --global reconciliationRuntime.scopeIds '<listenin tamamı>' --scope {sh_scope}\nSonra: deckent runtime restart\nArdından: deckent agents setup --step scorecards --scope {sh_scope}",
   "agentsetup.cards.undoGlobal": "Geri almak için: deckent config set --global catalogEvolution.mode '\"off\"' --scope {sh_scope}\nSonra: deckent runtime restart",
@@ -106,5 +107,6 @@
   "agentsetup.verbose.agent": "Ajan {id}, değişmez yönergesi:",
   "agentsetup.verbose.skill": "Beceri {id}, ajanların uyduğu yönerge:",
   "agentsetup.cards.approvalUsed": "Bu ayar için verilen önceki onay ({id}) bir değişiklikte kullanıldı. Evet derseniz yeni bir istek açılır ve yeniden karar verilmesi gerekir.",
-  "agentsetup.repair.busy": "Bu paketin saklanan kopyası şu an okunamadı: başka bir deckent komutu paket deposunu kullanıyor. Biraz sonra bu komutu yeniden çalıştırın."
+  "agentsetup.repair.busy": "Bu paketin saklanan kopyası şu an okunamadı: başka bir deckent komutu paket deposunu kullanıyor. Biraz sonra bu komutu yeniden çalıştırın.",
+  "agentsetup.repair.unsafe": "Bu paketin saklanan kopyası kullanılmıyor: dosyasının ya da klasörünün izni bu bilgisayardaki başkalarına açık. Becerilerini kullanan işler başlayamaz. deckent bu dosyalara dokunmaz; hiçbir şey değişmedi.\nYalnız size açık yapmak için: chmod -R go= {sh_folder}\nSonra: deckent agents setup --scope {sh_scope}"
 }

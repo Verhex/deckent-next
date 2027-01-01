@@ -56,6 +56,7 @@ it('still prints an existing Run with exit 0; a dependency-failed Run names the 
     ['NATIVE_WORKER_PREPARATION_BUSY', 'Another worker held the preparation lock', 'hazırlık kilidi başka bir işçideydi'],
     ['NATIVE_AGENT_CAPABILITY_UNSEALED', 'Current verification for agent execution', 'ajan yürütmesinin güncel doğrulaması'],
     ['NATIVE_WORKER_RESERVATION_EXPIRED', 'reservation expired before dispatch', 'gönderilmeden önce rezervasyon süresi doldu'],
+    ['HUB_SKILL_COPY_UNREADABLE', 'deckent agents setup --scope s', 'deckent agents setup --scope s'],
     ['NATIVE_WORKER_VERIFICATION_WAIT', 'within the verification wait limit', 'doğrulama için tanınan sürede başlayamadı'],
   ] as const) {
     const reserved = { ...held, state: { ...held.state, failureCode }, pool: { ...held.pool, activeDispatch: false } };

@@ -2,8 +2,8 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { BuiltinPackageApplication, FIRST_AGENT_PACKAGE, hubSkillContentOf, verifyBuiltinPackage, HubClientError, assertAuthorityWitness, firstWorkClassId, type AuthorityWitness, type BuiltinAgentPackage, type FirstPackageState } from '#engine/index.js';
 import { HubError } from '#domain/index.js';
-import { attestLocalInteractiveTerminal, localPrincipalChannel, localPrincipalPeer } from '#adapters/index.js';
-import { ErrorRegistry, type ConfigLoadOptions } from '#platform/index.js';
+import { HubArtifactCache, attestLocalInteractiveTerminal, localPrincipalChannel, localPrincipalPeer } from '#adapters/index.js';
+import { ErrorRegistry, inspectProductDirectory, type ConfigLoadOptions } from '#platform/index.js';
 import { catalogDependencies } from '#composition/core/agent-catalog/index.js';
 import { loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
 import { queryFailure } from '#composition/core/query-errors/index.js';
@@ -18,7 +18,7 @@ export interface FirstPackageCommand { readonly scopeId: string; readonly comman
 const personAtTerminal: AuthorityWitness = { attest: () => attestLocalInteractiveTerminal() };
 async function run<T>(root: string, scopeId: string, options: ConfigLoadOptions, ports: FirstPackagePorts, access: 'read' | 'write', work: (app: BuiltinPackageApplication) => Promise<T>): Promise<T> {
   const context = await loadConfiguredScopeContext(root, scopeId, { ...options, heal: false }, access);
-  return work(new BuiltinPackageApplication({ catalog: catalogDependencies(context), ...hubStorage(context), product: ports.product ?? FIRST_AGENT_PACKAGE,
+  return work(new BuiltinPackageApplication({ catalog: catalogDependencies(context), ...hubStorage(context), product: ports.product ?? FIRST_AGENT_PACKAGE, copyFolder: async () => HubArtifactCache.path(await inspectProductDirectory(context.layout, 'artifacts')),
     readPackage: ports.readPackage ?? shippedPackage, firstWorkClass: async () => firstWorkClassId(context.config.admission?.registry) }));
 }
 function failure(error: unknown) {

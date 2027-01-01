@@ -18,6 +18,10 @@ export interface ScorecardPort {
   inspect(root: string, scopeId: string, options: ConfigLoadOptions): Promise<ScorecardState>;
   apply(root: string, input: PackageChange, options: ConfigLoadOptions): Promise<ScorecardResult>;
 }
-/** Whether `deckent agents setup` can install the package here now; a failed read says no (a hint is never worth an error). */
-export const firstAgentsInstallable = async (port: Pick<AgentPackagePort, 'inspect'> | undefined, root: string, scopeId: string, options: ConfigLoadOptions): Promise<boolean> =>
-  ['untrusted', 'ready'].includes((await port?.inspect(root, scopeId, options).catch(() => null))?.state ?? '');
+/** Whether this person can install the package here now with `deckent agents setup`; a failed read says no (a hint is never worth an error). */
+export const firstAgentsInstallable = async (port: Pick<AgentPackagePort, 'inspect' | 'rights'> | undefined, root: string, scopeId: string, options: ConfigLoadOptions): Promise<boolean> => {
+  const state = (await port?.inspect(root, scopeId, options).catch(() => null))?.state;
+  if (state !== 'untrusted' && state !== 'ready') return false;
+  const rights = port?.rights ? await port.rights(root, scopeId, options).catch(() => null) : { trust: true, install: true };
+  return rights !== null && rights.install && (state === 'ready' || rights.trust);
+};

@@ -18,7 +18,11 @@ import { advanceConfiguredRun } from '#composition/core/run-progression/index.js
 import { awaitingDeliveryTargets } from '#surfaces/core/delivery-port/index.js';
 import { RunProgressionTurn, FIRST_RUN_TOOL_NAMES, modelInvocationProfileDigest, connectedModelProfile } from '#engine/index.js';
 import { FIRST_RUN_UPGRADE_RULE_IDS, firstRunPolicyTemplate, modelInvocationProfileSchema } from '#domain/index.js';
+import { ArtifactError } from '#capabilities/index.js';
 import { clearConfigCache, ErrorRegistry, headlessDiagnostic, productResourcePath } from '#platform/index.js';
+
+const COPY_AGENT = { schemaVersion: 1, agentId: 'yazar', revision: 1, workClass: 'small', personaDigest: 'a'.repeat(64), skillSetDigest: 'a'.repeat(64), skills: [{ skillId: 'beceri', revision: 1, digest: 'a'.repeat(64) }],
+  standing: 'active', standingRevision: 1, selection: { eligible: 1, position: 0, reason: 'active-agent' } };
 
 it('K17: worker ports use fresh K5 workload authority and the existing K6 reservation without an invocation claim', async () => {
   const owner = readLocalOsIdentity(), f = await brainProviderFixture({ headless: { executable: process.execPath,
@@ -667,6 +671,16 @@ async function exerciseWorker(holdPoint?: typeof holdPoints[number]) {
       expect((await executeConfiguredTask(project, unconfigured, { ...options, nativeCliWorker: { projectionRetired: true, ports: quiet } })).execution)
         .toMatchObject({ status: 'terminal', terminal: { exitCode: 0 } });
       await finish(unconfigured);
+      // A selected skill whose kept package copy cannot be read parks with its own reason; once the copy is back the same Attempt resumes and runs.
+      const uncopied = await reserveRun('uncopied'), runRows = Object.getPrototypeOf(store) as typeof store, loadRun = runRows.loadRun;
+      const agentStart = vi.spyOn(runRows, 'loadRun').mockImplementation(async function (this: typeof store, ...args: Parameters<typeof loadRun>) { const row = await loadRun.apply(this, args);
+        return row && { ...row, execution: { ...row.execution, tasks: row.execution.tasks.map(task => ({ ...task, agent: COPY_AGENT })) } } as never; });
+      vi.spyOn(adapterExports, 'openSqliteHubClientStore').mockReturnValueOnce({ loadSkill: async () => { throw new ArtifactError('ARTIFACT_CORRUPT'); }, close() {} } as never);
+      expect((await executeConfiguredTask(project, uncopied, { ...options, nativeCliWorker: { projectionRetired: true, ports: quiet } })).execution).toMatchObject({ status: 'unresolved', terminal: null, waiting: { reason: 'HUB_SKILL_COPY_UNREADABLE' } });
+      agentStart.mockRestore(); const stopped = (await store.loadRun('s', 'uncopied'))!; expect(stopped.state).toMatchObject({ kind: 'parked', reason: 'progression-failed', failureCode: 'HUB_SKILL_COPY_UNREADABLE' }); expect(stopped.progress[0]!.phase).not.toBe('failed');
+      await applyConfiguredRunLifecycle(project, { schemaVersion: 1, scopeId: 's', runId: 'uncopied', commandId: 'resume-uncopied', action: 'resume', expectedRevision: stopped.revision }, options);
+      expect((await executeConfiguredTask(project, uncopied, { ...options, nativeCliWorker: { projectionRetired: true, ports: quiet } })).execution).toMatchObject({ status: 'terminal', terminal: { exitCode: 0 } });
+      await finish(uncopied);
       // A rejecting earlier clean-up (the supervisor's close) still closes the opened sink and the caller keeps that same rejection. The hold's scope
       // above: this Attempt first waited for capacity and was resumed, so its wait leaves no readable row; its terminal, offer-less end whose close
       // fails before the seal leaves no readable seal, and (owner decision) the failure row records that its log could not be verified.

@@ -234,6 +234,23 @@ it('a damaged kept copy is put back by one card of its own; no keeps it, and ano
   const held = { ...packages('installed').port, inspect: async (): Promise<FirstPackageState> => ({ ...await packages('installed').port.inspect(), storedCopy: 'busy' }) };
   for (const [flag, code] of [['--status', undefined], ['--verbose', 1]] as const) { const busy = await run(['setup', flag, '--lang', 'en'], { agentPackage: held, scorecards: scorecards(DONE) }); expect(busy.code).toBe(code); expect(busy.text).toContain('could not be read right now'); expect(busy.text).not.toContain('say what you want done'); }
 });
+it.each([['en', 'lets others on this computer in', 'say what you want done'], ['tr', 'başkalarına açık', 'ne yapılmasını istediğinizi söyleyin']])('a kept copy open to others opens no card: the reason, the command to close it and exit 1 (%s)', async (lang, reason, work) => {
+  const p = packages('installed'), port = { ...p.port, inspect: async (): Promise<FirstPackageState> => ({ ...await p.port.inspect(), storedCopy: 'unsafe', copyFolder: '/veri/hub cache', previewDigest: null }) };
+  for (const [flag, code] of [['--status', undefined], ['--verbose', 1]] as const) {
+    const done = await run(['setup', flag, '--lang', lang], { agentPackage: port, scorecards: scorecards(DONE) }); expect([done.code, card.asked.length, p.calls]).toEqual([code, 0, []]);
+    expect(done.text).toContain(reason); expect(done.text).toContain("chmod -R go= '/veri/hub cache'"); expect(done.text).toContain('deckent agents setup --scope scope'); expect(done.text).not.toContain(work);
+  }
+});
+it.each([['en', 'Another signed copy of this same version', 'your own'], ['tr', 'aynı sürümünün başka bir imzalı kopyası', 'kendi']])('the same version signed again is told as such (%s)', async (lang, said, own) => {
+  const p = packages('conflict'), port = { ...p.port, inspect: async (): Promise<FirstPackageState> => ({ ...await p.port.inspect(), conflicts: ['copy/deckent/first-agents@1.0.0'] }) };
+  const { text } = await run(['setup', '--status', '--lang', lang], { agentPackage: port }); expect(text).toContain(said); expect(text).toContain('deckent/first-agents@1.0.0'); expect(text).not.toContain(own);
+});
+it('a person without the permission is not sent to setup again at the end, and the empty list gives them no hint', async () => {
+  const port = (state: FirstPackageState['state'], rights: { trust: boolean; install: boolean }) => ({ ...packages(state).port, rights: async () => rights }), none = { trust: false, install: false }, all = { trust: true, install: true };
+  for (const flags of [[], ['--step', 'scorecards']]) expect((await run(['setup', ...flags, '--lang', 'en'], { agentPackage: port('untrusted', none), scorecards: scorecards(DONE) })).text).not.toContain('Next step');
+  const list = async (agentPackage: AgentPackagePort) => (await run(['--lang', 'en'], { agentPackage, listAgents: async () => ({ schemaVersion: 1, scopeId: 'scope', items: [], standings: [] }) })).text;
+  for (const [state, rights, hint] of [['untrusted', none, false], ['untrusted', { trust: true, install: false }, false], ['untrusted', all, true], ['ready', { trust: false, install: true }, true]] as const) expect((await list(port(state, rights))).includes('agents are ready to set up')).toBe(hint);
+});
 it('a pending approval with the service stopped says to start the service first', async () => {
   const pending = (state: 'stopped' | 'ready') => { card.answers = ['apply']; return run(['setup', '--step', 'scorecards', '--lang', 'en'], { scorecards: scorecards(cards(), [{ outcome: 'approval-pending', approvalId: 'ap-1', did: { key: false, mode: false, restart: false }, state: cards({ service: { state, current: state === 'ready', command: null } }) }]) }); };
   const { text } = await pending('stopped'); expect(text.indexOf('deckent runtime restart')).toBeGreaterThan(-1); expect(text.indexOf('deckent runtime restart')).toBeLessThan(text.indexOf('deckent approval list'));

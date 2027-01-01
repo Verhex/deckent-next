@@ -661,7 +661,8 @@ upgrades with `deckent policy upgrade --template current --scope <id> --preview`
   again in the scope. If the installed package's kept copy is missing or altered, `deckent agents setup --status --json` says
   `"storedCopy": "damaged"`, and jobs with its skills do not start. `deckent agents setup` then opens
   a repair card that puts the same signed copy back; a deckent version with another copy cannot, says so and ends with exit code 1. `"busy"`
-  means another command is using the package store: run it again in a moment. The maintainer's steps are in [Signing the built-in agent package](#signing-the-built-in-agent-package).
+  means another command is using the package store: run it again in a moment. `"unsafe"` means the copy's file or folder is open to other
+  users: deckent does not touch it, names the `chmod` command and ends with exit code 1. A job stopped by its copy waits; after the repair, `deckent run resume` goes on with it. The maintainer's steps are in [Signing the built-in agent package](#signing-the-built-in-agent-package).
 - **Subscription Brain.** `deckent models login --connection claude-cli-subscription [--sso]` first signs in the Brain's own login
   (the Claude CLI's own sign-in, at your terminal); then `deckent models connect --scope <id> --connection claude-cli-subscription
   --command-id <id> --model <id> [--executable <abs path>] [--config-dir <abs dir>] [--delegate none|ai|system|ai,system]` connects
@@ -706,7 +707,8 @@ message. Work in a source checkout that you have reviewed, after `npm ci` and `n
    repository, and `node scripts/build-dist.mjs --out .pack/dist` checks it again before it packs. `--out` is needed: after a build `.pack` holds
    other files, and build-dist does not replace them. If a run stops halfway, remove `.pack/dist` before the next one. Compare the key id with the one you noted in step 2.
 
-Any change to the sources needs a higher `version` in `source.json` and in the product record, and a new signature. If the key leaks, add its
+**Never sign a published version again.** Raise `version` first, even if only the signature or the publisher name changes: a scope that installed the
+earlier copy answers `conflict` to the new one. Any change to the sources needs a higher `version` in `source.json` and in the product record, and a new signature. If the key leaks, add its
 key id to `revoked.keyIds` in the product record, publish, and start again at step 2.
 That stops new installations and takes the package's agents and skills out of new selection. It does not move a scope that has already
 installed the package to the new one: there the new package answers `conflict`, because the earlier version and its names are in place.

@@ -83,12 +83,13 @@
   "agentsetup.conflict.agent": "You already have your own agent named {id}. It is not overwritten. Limit: a used name cannot be freed in this scope, not even by retiring the agent, so this package cannot be installed here. Go on with your own agent, or install the package in another scope: deckent agents setup --scope <other scope>",
   "agentsetup.conflict.skill": "You already have your own skill named {id}. It is not overwritten.",
   "agentsetup.conflict.package": "Another version of this package is already installed ({id}).",
+  "agentsetup.conflict.copy": "Another signed copy of this same version is already installed ({id}). The installed one stays as it is.",
   "agentsetup.conflict.workClass": "This installation has no work type {id}, which an agent in the package needs.",
   "agentsetup.conflict.signer": "The publisher's key ({id}) is already registered here for another purpose.",
   "agentsetup.cards.keyWaits": "Signing key: not made now. The running service still works with other settings, which may do more than this card says. Restart it first, then run: deckent agents setup --step scorecards --scope {sh_scope}",
   "agentsetup.cards.keyAfter": "Order: the setting is saved and the service restarted first; the key is made only after that.",
   "agentsetup.cards.staleService": "Until the service restarts it keeps working with its earlier settings, which may do more than this card says.",
-  "agentsetup.cards.unregistered": "Note: this computer has signing key files that are in no scope's records. Whose they are cannot be proven, so they are not used and not deleted.",
+  "agentsetup.cards.unregistered": "Note: this computer has signing key files that are in no scope's records. Whose they are cannot be proven, so they are not used and not deleted. You do not need to do anything.",
   "agentsetup.cards.sharedFile": "This project's settings and this computer's general settings are one file, so the change applies to every project that uses that file.",
   "agentsetup.cards.scopeNotRunGlobal": "Scorecards: not possible in scope {scope} yet. The service does not watch this scope, so nothing would be recorded there. Nothing was changed.\nTo see the watched scopes: deckent config get reconciliationRuntime.scopeIds\nAdd this scope to that list and keep the ones already there: deckent config set --global reconciliationRuntime.scopeIds '<whole list>' --scope {sh_scope}\nThen: deckent runtime restart\nAfter that: deckent agents setup --step scorecards --scope {sh_scope}",
   "agentsetup.cards.undoGlobal": "To undo: deckent config set --global catalogEvolution.mode '\"off\"' --scope {sh_scope}\nThen: deckent runtime restart",
@@ -106,5 +107,6 @@
   "agentsetup.verbose.agent": "Agent {id}, its standing instruction:",
   "agentsetup.verbose.skill": "Skill {id}, the instruction its agents follow:",
   "agentsetup.cards.approvalUsed": "The earlier approval for this setting ({id}) was already used for one change. Yes here sends a new request, which must be decided again.",
-  "agentsetup.repair.busy": "The kept copy of this package could not be read right now: another deckent command is using the package store. Run this command again in a moment."
+  "agentsetup.repair.busy": "The kept copy of this package could not be read right now: another deckent command is using the package store. Run this command again in a moment.",
+  "agentsetup.repair.unsafe": "The kept copy of this package is not used: the permission of its file or folder lets others on this computer in. Jobs that use its skills cannot start. deckent does not touch these files; nothing was changed.\nTo open them to you only: chmod -R go= {sh_folder}\nThen: deckent agents setup --scope {sh_scope}"
 }

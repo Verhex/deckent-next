@@ -561,6 +561,7 @@
   "run.record.damaged": "damaged record",
   "run.control.noActionInState": "Run {run} is {state}. No action was sent.",
   "run.control.reservationResume": "Resume with `deckent run resume --scope {sh_scope} --id {sh_run}`.",
+  "run.control.skillCopyResume": "First: `deckent agents setup --scope {sh_scope}`. Once the copy is in place, go on with this Run: `deckent run resume --scope {sh_scope} --id {sh_run}`.",
   "run.exitEvidence.wait": "Awaiting worker interruption and approval details until {deadline}.",
   "run.exitEvidence.reconcile": "Worker exit details were missing at {deadline}. Compare the recorded effects with the target system. Reconcile any differences. Do not rerun.",
   "run.exitEvidence.journalReconcile": "Worker exit details were missing. Compare the recorded effects with the target system and reconcile any differences. Do not rerun.",

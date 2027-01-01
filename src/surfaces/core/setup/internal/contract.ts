@@ -51,7 +51,7 @@ export interface SetupCommandContext extends CliBaseContext {
   /** Wizard-only preview; composition supplies the verified first-publication root, never the request. */
   previewSetupExecutionPermission?: (root: string, scopeId: string, options: { readonly env: NodeJS.ProcessEnv }) => ReturnType<NonNullable<SetupCommandContext['upgradePolicyTemplate']>>;
   /** The signed first agents: init ends with their one-line hint while they can be installed. */
-  agentPackage?: Pick<import('#surfaces/core/cli-agents/index.js').AgentPackagePort, 'inspect'>;
+  agentPackage?: Pick<import('#surfaces/core/cli-agents/index.js').AgentPackagePort, 'inspect' | 'rights'>;
   inspectRestoredInstallation?: (root: string, options: ConfigLoadOptions) => Promise<boolean>;
   observeSetup?: SetupObserveHandler;
   applySetupStage?: SetupApplyHandler;

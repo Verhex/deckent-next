@@ -30,6 +30,7 @@
   "agentsign.card.add.body": "Anahtar: {keyId}\nAmaç: {purpose}\nKimlik: {principal}\nEtiket: {label}\nHarici anahtar: yalnız kimlik/atıf, deckent korumuyor. Beceri içe aktarma anahtarı yalnız imzaladığı becerilere kefil olur; kendi başına eylem yapmaz.",
   "agentsign.card.revoke.title": "Bu imza anahtarı şimdi iptal edilsin mi?",
   "agentsign.card.revoke.body": "Anahtar: {keyId} ({label}, {purpose})\nKimlik: {principal}\nBundan sonra bu anahtarla gelen her yeni, bekleyen ya da yeniden gönderilen eylem reddedilir. İmzaladığı {count} kayıt olduğu gibi kalır ve \"imzalayan iptal edildi\" olarak gösterilir. İptal kesindir; yeni anahtar için yeniden ekleme gerekir.",
+  "agentsign.card.revoke.agents": "Bu anahtarla imzalanmış paketlerden kurulan ajanlar artık yeni işlere seçilmez. Kayıtları ve geçmişleri durur.",
   "agentsign.card.repair.title": "İptal kaydı onarılsın mı?",
   "agentsign.card.repair.body": "Bozuk dosya yenisinin yanında saklanır. Yeni kayıt hâlâ okunabilen her iptali ve bu kapsamda iptal edilmiş her anahtarı içerir; hepsi yeniden iptal edilir. Hiçbir iptal geri alınmaz.",
   "agentsign.card.import.title": "Bu imzalı beceri içe aktarılsın mı?",

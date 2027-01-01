@@ -652,7 +652,9 @@ gider, çağrı harcanır). Yeni kimlikler haklarını politika şablonu v15'ten
   bu kapsamda yeniden güvenilemez. Kurulu paketin saklanan kopyası yoksa ya da bozulmuşsa `deckent agents setup --status --json`
   `"storedCopy": "damaged"` yazar ve o becerileri kullanan işler başlamaz. `deckent agents setup` bu durumda aynı imzalı
   kopyayı geri koyan onarım kartını açar; kopyası farklı olan deckent sürümü bunu yapamaz, söyler ve çıkış kodu 1 ile biter. `"busy"`, başka
-  bir komutun paket deposunu kullandığını bildirir: biraz sonra yeniden çalıştırın. Paketi hazırlayan kişinin adımları: [Yerleşik ajan paketini imzalama](#yerleşik-ajan-paketini-imzalama).
+  bir komutun paket deposunu kullandığını bildirir: biraz sonra yeniden çalıştırın. `"unsafe"`, kopyanın
+  dosyasının ya da klasörünün başka kullanıcılara açık olduğunu bildirir: deckent ona dokunmaz, `chmod` komutunu söyler ve çıkış kodu 1 ile biter.
+  Kopyası yüzünden duran iş bekler; onarımdan sonra `deckent run resume` onu sürdürür. Paketi hazırlayan kişinin adımları: [Yerleşik ajan paketini imzalama](#yerleşik-ajan-paketini-imzalama).
 - **Abonelik Brain'i.** Önce `deckent models login --connection claude-cli-subscription [--sso]` Brain'in kendi girişini açar
   (Claude CLI'nin kendi girişi, kendi terminalinizde); sonra `deckent models connect --scope <id> --connection claude-cli-subscription
   --command-id <id> --model <id> [--executable <mutlak yol>] [--config-dir <mutlak dizin>] [--delegate none|ai|system|ai,system]` onu
@@ -700,7 +702,8 @@ Bu adımları Linux'ta uygulayın (WSL olur); Windows ve macOS bu adımlar için
    yeniden denetler. `--out` gereklidir: derlemeden sonra `.pack` içinde başka dosyalar vardır ve build-dist onların üzerine yazmaz. Koşu yarıda kalırsa
    yenisinden önce `.pack/dist` klasörünü silin. Anahtar kimliğini 2. adımda not ettiğinizle karşılaştırın.
 
-Kaynaklardaki her değişiklik, `source.json` ve ürün kaydında daha yüksek bir `version` ve yeni bir imza ister. Anahtar sızarsa kimliğini ürün
+**Yayımlanmış bir sürümü yeniden imzalamayın.** Yalnız imza ya da yayıncı adı değişse bile önce `version` değerini yükseltin: önceki kopyayı kurmuş bir
+kapsam yeni kopyaya `conflict` yanıtı verir. Kaynaklardaki her değişiklik, `source.json` ve ürün kaydında daha yüksek bir `version` ve yeni bir imza ister. Anahtar sızarsa kimliğini ürün
 kaydındaki `revoked.keyIds` listesine ekleyin, yayımlayın ve 2. adımdan yeniden başlayın.
 Bu, yeni kurulumları durdurur ve paketin ajanlarını ve becerilerini yeni seçimden çıkarır. Paketi daha önce kurmuş bir kapsamı yeni pakete
 geçirmez: önceki sürüm ve adları yerinde olduğu için yeni paket orada `conflict` yanıtı verir.

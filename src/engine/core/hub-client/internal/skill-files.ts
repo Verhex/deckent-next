@@ -1,10 +1,16 @@
 import { HUB_LIMITS, HubError, taskAgentSealSchema, type TaskAgentSeal } from '#domain/index.js';
-import type { ArtifactStore } from '#capabilities/index.js';
-import { sha256 } from '#platform/index.js';
+import { ArtifactError, type ArtifactStore } from '#capabilities/index.js';
+import { isCodedError, sha256 } from '#platform/index.js';
 import { skillContentV2Digest, verifyHubPackageFiles } from '#engine/core/hub/index.js';
 import { HubClientError, type HubClientStore } from './contract.js';
 import { decodeHubBundle } from './bundle.js';
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export interface SelectedSkillFile { readonly path: string; readonly bytes: Uint8Array; readonly digest: string; readonly entry: boolean }
+/** Why a kept package copy could not be read, or null for a failure that says nothing about the copy. `unsafe`: its file or folder is open to others. */
+export function keptCopyProblem(error: unknown): 'damaged' | 'unsafe' | 'busy' | null {
+  if (isCodedError(error, 'CONFIG_WRITE_LOCKED')) return 'busy';
+  if (error instanceof ArtifactError) return error.code === 'ARTIFACT_UNSAFE' ? 'unsafe' : 'damaged';
+  return ['ENOENT', 'MANAGED_FILE_MISSING'].includes(String((error as { code?: unknown } | null)?.code)) ? 'damaged' : null;
+}
 /** Only the admitted task's frozen pins, never current selection or an eager catalog scan. No network and no standing change. */
 export async function selectedHubSkillFiles(store: Pick<HubClientStore, 'loadSkill' | 'skillBundle'>, artifacts: Pick<ArtifactStore, 'read'>,
   scopeId: string, input: TaskAgentSeal | undefined): Promise<readonly SelectedSkillFile[]> {
