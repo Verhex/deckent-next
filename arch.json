@@ -4747,6 +4747,7 @@
     },
     "src/surfaces/core/setup": {
       "dependencies": [
+        "src/surfaces/core/cli-agents",
         "src/engine/core/config",
         "src/platform/core/crash-reporting",
         "src/surfaces/core/cli-identity",
@@ -5068,6 +5069,11 @@
     },
     "src/composition/core/agent-catalog": {
       "dependencies": [
+        "src/engine/core/config",
+        "src/platform/core/managed-files",
+        "src/platform/core/host",
+        "src/surfaces/core/cli-agents",
+        "src/composition/core/config",
         "src/adapters/core/native-coding",
         "src/domain/core/agent-catalog",
         "src/domain/core/task-graph",
@@ -5115,7 +5121,8 @@
         "src/surfaces/core/cli-terminal",
         "src/engine/core/catalog-evolution",
         "src/domain/core/catalog-evolution",
-        "src/domain/core/hub"
+        "src/domain/core/hub",
+        "src/engine/core/hub-client"
       ],
       "plan": "LEARNING",
       "ink": false
@@ -6424,6 +6431,7 @@
       "brainwait",
       "agentstats",
       "agentsevo",
+      "agentsetup",
       "onboarding-session",
       "beuser"
     ]

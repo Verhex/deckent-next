@@ -629,11 +629,18 @@ upgrades with `deckent policy upgrade --template current --scope <id> --preview`
   own terminal (AI tools, pipes and `--json` are refused). `deckent memory` also names the evaluator that would serve the scope and
   the most its answers can cost a day; `deckent memory rollout [--scope <id>] [--json]` shows the phase, each criterion with its
   numbers and the exact next `deckent config set memoryAutomation.<switch>.mode '"<mode>"' --scope <id>` command.
+- **First agents.** `deckent agents setup [--scope <id>] [--step trust|package|scorecards]` asks up to three cards on your own terminal:
+  trust the publisher of deckent's signed first package, install the package, keep scorecards in shadow. Every run reads the state first
+  and asks only what is left, so the same command goes on after an interruption. A build without the signed package says so and still
+  offers the scorecards. The scorecards card covers the aggregator's signing key, `catalogEvolution.mode` and the service restart, one
+  after another: a mode already `shadow` or `on` is kept, and only a running service of the same build that no service manager owns is
+  restarted; otherwise the command to run is printed. `--status [--json]` shows what is there and changes nothing.
 - **Agents and skills.** `deckent agents` lists agents (`inspect <id>`, `skills`, `skill <id>`, `stats [<id>]`); `define --input <file>`
   and `define-skill --input <file>` are cards on your own terminal. MCP `list_agents`, `inspect_agent`, `list_skills`, `inspect_skill`
   and `inspect_agent_stats` are read-only.
 - **Agent suggestions and standing.** `deckent agents suggestions [list | show <suggestion-id>]` lists the sealed suggestions;
   `promote|demote|restore|retire <agent-id> --work-class <id> [--suggestion <id>]`, `dismiss <suggestion-id>`,
+  `retire <agent-id>` without `--work-class` (one card for every class still served; each class is its own record),
   `standing reset --work-class <id>` and `define|define-skill --from-suggestion <id> --id <new id>` are cards on your own terminal (the
   draft is rendered at card time from what you may read). MCP `list_agent_suggestions` and `inspect_agent_suggestion` are read-only;
   the signed write tools (`define_agent`, `define_skill`, `import_skill`, `change_agent_standing`, `dismiss_agent_suggestion`) work only

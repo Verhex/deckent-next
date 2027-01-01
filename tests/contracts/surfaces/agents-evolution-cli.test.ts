@@ -194,3 +194,18 @@ it('SA1: retire ends with where the record stays readable and how to bring the a
   expect(retired.text).toContain('deckent agents inspect auditor --scope scope'); expect(retired.text).toContain('deckent agents define --input agent.json --scope scope');
   expect((await run(f, ['promote', 'auditor', '--work-class', 'feature', '--lang', 'en'], [])).text).not.toContain('deckent agents define --input');
 });
+
+it('SA1: retire without --work-class takes every class still served on one card, each with its own expected revision; a stop keeps the done one and the next run asks only the rest', async () => {
+  const f = await project(), calls: { workClass: string; expectedStandingRevision: number }[] = []; card.interactive = true; card.answers = ['apply'];
+  const rows = [standing('active', 2), { ...standing('candidate'), workClass: 'small' }, { ...standing('candidate'), workClass: 'old', standing: 'retired' as const }]; let fail = true;
+  const ports = { inspectAgent: async () => ({ schemaVersion: 1 as const, status: 'ok' as const, item: agent, history: [agent], signers: {}, standings: rows }),
+    changeStanding: async (_root: string, input: { workClass: string; expectedStandingRevision: number }) => { calls.push(input); if (fail && input.workClass === 'small') throw new Error('stopped');
+      const row = rows.find(item => item.workClass === input.workClass)!; row.standing = 'retired'; return { replayed: false, standings: [{ ...row }] }; } };
+  await expect(run(f, ['retire', 'auditor', '--lang', 'en'], [], ports)).rejects.toThrow('stopped');
+  const body = card.asked[0]!.body!.join('\n'); expect(card.asked).toHaveLength(1); expect(body).toContain('feature'); expect(body).toContain('small'); expect(body).not.toContain('old');
+  expect(calls.map(row => [row.workClass, row.expectedStandingRevision])).toEqual([['feature', 2], ['small', 1]]);
+  fail = false; card.answers = ['apply']; await run(f, ['retire', 'auditor', '--lang', 'en'], [], ports);
+  expect(card.asked[1]!.body!.join('\n')).not.toContain('feature'); expect(calls.slice(2).map(row => row.workClass)).toEqual(['small']);
+  await expect(run(f, ['retire', 'auditor'], [], ports)).rejects.toMatchObject({ code: 'AGENT_STANDING_REFUSED' });
+  for (const bad of [['promote', 'auditor'], ['retire', 'auditor', '--suggestion', 'a'.repeat(12)]]) await expect(run(f, bad, [], ports)).rejects.toMatchObject({ code: 'CLI_USAGE' });
+});

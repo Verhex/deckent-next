@@ -619,11 +619,18 @@ gider, çağrı harcanır). Yeni kimlikler haklarını politika şablonu v15'ten
   terminalinizdeki kartlardır (AI araçları, borular ve `--json` reddedilir). `deckent memory` ayrıca kapsama hizmet edecek
   değerlendiriciyi ve cevaplarının bir günde en çok neye mal olabileceğini söyler; `deckent memory rollout [--scope <id>] [--json]`
   aşamayı, her ölçütü sayılarıyla ve sıradaki `deckent config set memoryAutomation.<anahtar>.mode '"<kip>"' --scope <id>` komutunu gösterir.
+- **İlk ajanlar.** `deckent agents setup [--scope <id>] [--step trust|package|scorecards]` kendi terminalinizde en çok üç kart sorar:
+  deckent'in imzalı ilk paketinin yayıncısına güven, paketi kur, karneyi gölgede izle. Her çalıştırma önce durumu okur ve yalnız kalanı
+  sorar; yarıda kalırsa aynı komut devam eder. İmzalı paketi olmayan sürüm bunu söyler, karne adımını yine sunar. Karne kartı sırayla
+  karne kimliğinin imza anahtarını, `catalogEvolution.mode` ayarını ve servisin yeniden başlatılmasını kapsar: zaten `shadow` ya da `on`
+  olan kip korunur; yalnız aynı sürümden çalışan ve hizmet yöneticisine ait olmayan servis yeniden başlatılır, diğerlerinde
+  çalıştırılacak komut yazılır. `--status [--json]` var olanı gösterir, hiçbir şeyi değiştirmez.
 - **Ajanlar ve skill'ler.** `deckent agents` ajanları listeler (`inspect <id>`, `skills`, `skill <id>`, `stats [<id>]`); `define --input
   <dosya>` ve `define-skill --input <dosya>` kendi terminalinizdeki kartlardır. MCP `list_agents`, `inspect_agent`, `list_skills`,
   `inspect_skill` ve `inspect_agent_stats` salt okunurdur.
 - **Ajan önerileri ve durum.** `deckent agents suggestions [list | show <öneri-kimliği>]` mühürlü önerileri listeler;
   `promote|demote|restore|retire <ajan-kimliği> --work-class <id> [--suggestion <id>]`, `dismiss <öneri-kimliği>`,
+  `--work-class` verilmeden `retire <ajan-kimliği>` (hâlâ bakılan bütün iş türleri için tek kart; her tür ayrı kayıttır),
   `standing reset --work-class <id>` ve `define|define-skill --from-suggestion <id> --id <yeni kimlik>` kendi terminalinizdeki
   kartlardır (taslak kart anında, okuyabildiklerinizden üretilir). MCP `list_agent_suggestions` ve `inspect_agent_suggestion` salt
   okunurdur; imzalı yazma araçları (`define_agent`, `define_skill`, `import_skill`, `change_agent_standing`, `dismiss_agent_suggestion`)

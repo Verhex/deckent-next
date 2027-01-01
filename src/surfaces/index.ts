@@ -30,6 +30,7 @@ export async function prepareTerminalSurface(yieldToInput: () => Promise<void>):
     () => import('#surfaces/core/terminal/index.js')]) { await load(); await yieldToInput(); }
 }
 export const doctorVerdict = lazyFunction(() => import('#surfaces/core/cli-observe/index.js'), 'doctorVerdict');
+export type { ScorecardPort, ScorecardResult, ScorecardState } from '#surfaces/core/cli-agents/index.js';
 export type { KernelCommandContext } from '#surfaces/core/cli-observe/index.js';
 export type { HubHttpAuth, HubMcpOptions } from '#surfaces/core/hub-mcp/index.js';
 export function loadHubHttpSurface(): Promise<typeof import('#surfaces/core/hub-mcp/index.js')> { return import('#surfaces/core/hub-mcp/index.js'); }

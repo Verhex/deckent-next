@@ -2,6 +2,7 @@ import { globalConfigEnvironment, loadConfig, optionalField, DeckentError, Error
 import { WORK_PROVIDERS, configWriteOperation, planSetup, restoredSetupPlan, SETUP_PHASES, SETUP_PLAN_SCHEMA_VERSION, type SetupPhase, type SetupObservation, type SetupPlan, SetupStageRegistry } from '#engine/index.js';
 import { askCliCard, directoryPermissionCard, cliMode, globalFolderNotice, installationRegistrationFields, holdTerminalInput, lendHeldInput, resolveCommandScope, scopeLister, scopeNotice } from '#surfaces/core/cli-human/index.js';
 import { commandLocale } from '#surfaces/core/cli-kit/index.js';
+import { firstAgentsInstallable } from '#surfaces/core/cli-agents/index.js';
 import { notWiredApply, type SetupApplyResult, type SetupCommandContext } from './contract.js';
 import { observeSetup } from './observe.js';
 import { renderSetupLines, setupDocument, setupMessage } from './render.js';
@@ -77,6 +78,9 @@ export async function reportRestoredInstallation(context: SetupCommandContext, l
   return true;
 }
 
+/** The last line of init: the first agents' own setup, only while the signed package can be installed here. */
+const firstAgentsLine = async (context: SetupCommandContext, root: string, scopeId: string | null | undefined, env: NodeJS.ProcessEnv, locale: Locale) =>
+  scopeId && await firstAgentsInstallable(context.agentPackage, root, scopeId, { env }) ? `\n${t('agentsetup.hint', { scope: scopeId }, locale)}` : '';
 /**
  * Bare `deckent init` (I-S4): detect → plan → render. Without a person nothing is applied; `--yes` applies only stages the planner marks
  * `autoEligible` and mutating (fresh policy and language), one at a time, each followed by a fresh observation. The apply port (I-S3,
@@ -150,8 +154,9 @@ export async function setupInitCommand(argv: readonly string[], context: SetupCo
     const outcome = controller.outcome();
     const registration = outcome.scopeId ? await context.inspectSetupRegistration?.(root, outcome.scopeId, { env }) : undefined;
     const globalFolder = await context.inspectSetupGlobalFolder?.(root, { env, language: controller.locale() });
-    emit(renderSetupLines(outcome.plan, controller.locale(), { requested: false, results: outcome.results }, { ...outcome, recovery, registration, globalFolder }), sinks);
     const finalCheck = outcome.plan.stages.find(stage => stage.id === 'core:final-check');
+    const complete = finalCheck?.state === 'done' && !outcome.results.some(result => result.status === 'refused' || result.status === 'not-wired');
+    emit(renderSetupLines(outcome.plan, controller.locale(), { requested: false, results: outcome.results }, { ...outcome, recovery, registration, globalFolder }) + (complete ? await firstAgentsLine(context, root, outcome.scopeId, env, controller.locale()) : ''), sinks);
     if (outcome.results.some(result => result.status === 'refused' || result.status === 'not-wired') || (finalCheck && finalCheck.state !== 'done')) {
       return EXIT_CODES.error;
     }
@@ -185,7 +190,7 @@ export async function setupInitCommand(argv: readonly string[], context: SetupCo
     ...(globalFolder ? { globalFolder: { ...globalFolder, message: globalFolderNotice(globalFolder, locale) } } : {}) }, { ...sinks, json: true });
   else emit([renderSetupLines(plan, locale, outcome, { ...(observed.firstJob ? { firstJob: observed.firstJob } : {}), ...(observed.checkItems ? { checkItems: observed.checkItems } : {}),
     model: observed.observation.model, registration: flags.yes ? registration : preview, globalFolder }),
-    ...(executionPermission ? [setupMessage(executionPermission.key, executionPermission.params, locale)] : [])].join('\n'), sinks);
+    ...(executionPermission ? [setupMessage(executionPermission.key, executionPermission.params, locale)] : [])].join('\n') + (flags.yes && plan.stages.some(stage => stage.id === 'core:final-check' && stage.state === 'done') && results.every(result => result.status === 'applied') ? await firstAgentsLine(context, root, executionScope, env, locale) : ''), sinks);
   if (results.some(result => result.status === 'not-wired')) throw ErrorRegistry.createError('SETUP_APPLY_UNAVAILABLE');
   // A refused stage (no terminal, no witness, no grant): typed, naming the stage; nothing after it was attempted.
   const refused = results.find(result => result.status === 'refused');
