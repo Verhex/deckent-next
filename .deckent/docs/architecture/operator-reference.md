@@ -632,9 +632,13 @@ upgrades with `deckent policy upgrade --template current --scope <id> --preview`
 - **First agents.** `deckent agents setup [--scope <id>] [--step trust|package|scorecards]` asks up to three cards on your own terminal:
   trust the publisher of deckent's signed first package, install the package, keep scorecards in shadow. Every run reads the state first
   and asks only what is left, so the same command goes on after an interruption. A build without the signed package says so and still
-  offers the scorecards. The scorecards card covers the aggregator's signing key, `catalogEvolution.mode` and the service restart, one
-  after another: a mode already `shadow` or `on` is kept, and only a running service of the same build that no service manager owns is
-  restarted; otherwise the command to run is printed. `--status [--json]` shows what is there and changes nothing.
+  offers the scorecards. The scorecards card covers `catalogEvolution.mode`, the service restart and the aggregator's signing key, in that
+  order: a mode already `shadow` or `on` is kept, and only a running service of the same build that no service manager owns is
+  restarted; otherwise the command to run is printed and the key waits until the running service has the saved settings. Key files
+  that no scope's record names are reported and never used. When project and global settings are one file, the global layer and its
+  permission apply. A refused or expired approval stays final; a new request opens
+  only with a new Yes on a card that says so. `n` leaves one decision; Esc or Ctrl+C ends the setup. `--verbose` first prints the signed
+  persona and skill texts. `--status [--json]` shows what is there and changes nothing.
 - **Agents and skills.** `deckent agents` lists agents (`inspect <id>`, `skills`, `skill <id>`, `stats [<id>]`); `define --input <file>`
   and `define-skill --input <file>` are cards on your own terminal. MCP `list_agents`, `inspect_agent`, `list_skills`, `inspect_skill`
   and `inspect_agent_stats` are read-only.

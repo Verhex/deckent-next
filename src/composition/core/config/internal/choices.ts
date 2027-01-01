@@ -7,7 +7,7 @@ import { modelInvocabilityText, IdentityProfileRegistry, installationOwnScopes, 
 import { executionRegistrySchema } from '#domain/index.js';
 import { readLocalOsIdentity } from '#adapters/index.js';
 import { discoverConfigRecordFiles, readConfigRecordFile, discoverConfigExecutables, discoverConfigBranches, discoverConfigImages, discoverConfigFiles, discoverConfigPools } from '#adapters/index.js';
-import { ErrorRegistry, inspectProductDirectory, resolveLocale, type ConfigLoadOptions } from '#platform/index.js';
+import { ErrorRegistry, inspectProductDirectory, isCodedError, resolveLocale, type ConfigLoadOptions } from '#platform/index.js';
 import type { ConfigChoiceList, ConfigChoiceSourcePort, ConfigValueChoice } from '#surfaces/index.js';
 /** Each inspection gets a fresh snapshot. No source grants write authority; ConfigApplication still admits the chosen value. A discovery its time limit or a size bound cut short stays `partial` (which) on its list. */
 export function configuredConfigChoiceSources(root: string, options: ConfigLoadOptions): ConfigChoiceSourcePort {
@@ -57,8 +57,10 @@ export function configuredConfigChoiceSources(root: string, options: ConfigLoadO
       if (loaded === null) throw ErrorRegistry.createError('CLI_INSTALLATION_MISSING');
       const document = loaded;
       const candidates = installationOwnScopes(document, [scopeId, config.service.identity?.scopeId, ...(config.cancellationRuntime?.scopeIds ?? []), ...(config.reconciliationRuntime?.scopeIds ?? [])].filter((value): value is string => !!value));
-      const identity = readLocalOsIdentity(), admitted: string[] = [];
-      for (const scope of candidates) { try { admitted.push(...await resolveConfiguredScopeMembership(config, document, identity, [scope], 'read')); } catch { /* Foreign/unregistered scopes are not displayed. */ } }
+      const identity = readLocalOsIdentity(), admitted: string[] = []; let otherVersion = false;
+      for (const scope of candidates) { try { admitted.push(...await resolveConfiguredScopeMembership(config, document, identity, [scope], 'read')); } catch (error) { if (isCodedError(error, 'ATTEMPT_STORE_VERSION')) otherVersion = true; /* Foreign/unregistered scopes are not displayed. */ } }
+      // A ledger of another deckent version hides every scope: that is its own answer, never "no scope here, run init".
+      if (!admitted.length && otherVersion) throw ErrorRegistry.createError('ATTEMPT_STORE_VERSION');
       return values([...new Set(admitted)]);
     }
     if (!scopeId) return [];

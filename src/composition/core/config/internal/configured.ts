@@ -1,8 +1,8 @@
 import { composeCore } from '#composition/core/root/index.js';
-import { ConfigApplication, ConfigApplicationError, ConfigChangeApprovalBroker, assertAuthorityWitness, assertConfigPersonWitness, evaluateConfigWrite, newestConfigChangeCommand, type AuthorityWitness, type ConfigApprovalPort, type ConfigChangeSubject,
+import { ConfigApplication, ConfigApplicationError, ConfigChangeApprovalBroker, assertAuthorityWitness, assertConfigPersonWitness, evaluateConfigWrite, decidedRefusal, newestConfigChange, type AuthorityWitness, type ConfigApprovalPort, type ConfigChangeSubject,
   type ConfigDocumentPort, type ConfigSnapshot } from '#engine/index.js';
 import type { ModelReference, VerifiedPrincipal } from '#domain/index.js';
-import { attestLocalInteractiveTerminal, configLayersShareFile, createConfigFileDocuments, createConfigFileAuthority, localPrincipalChannel, localPrincipalPeer, localIntegrityKeyAbsent, openLocalIntegrityAuthority, openSqliteApprovalStore,
+import { attestLocalInteractiveTerminal, configLayersShareFile, createConfigFileDocuments, createConfigFileAuthority, localPrincipalChannel, localPrincipalPeer, localIntegrityKeyAbsent, openLocalIntegrityAuthority, openSqliteApprovalStore, openReadOnlyApprovalStore,
   resolveTerminalModel, type TerminalModelChoice } from '#adapters/index.js';
 import { assertGlobalConfigEnvironment, globalConfigOptions, readGlobalFolder, ErrorRegistry, isAgentEnvironmentIndex, isCodedError, resolveLocale, SystemTrustedClock, t, type ConfigLoadOptions, type GlobalFolder, type Locale } from '#platform/index.js';
 import { loadConfiguredScopeAuthority, loadConfiguredScopeContext, personWitness, withScopeAudit } from '#composition/core/scoped-request/index.js';
@@ -123,7 +123,7 @@ export async function ownConfigChangeCommand(context: Awaited<ReturnType<typeof 
   const { config, layout, principal } = context;
   if (await localIntegrityKeyAbsent(layout, config.approvals.keyFile)) return null; // nothing was sealed here yet
   const integrity = await openLocalIntegrityAuthority(layout, config.approvals.keyFile), journal = openSqliteApprovalStore(await context.path(), config.storage.sqlite);
-  try { return newestConfigChangeCommand(journal.store, integrity, { scopeId, requester: principal, keyPath, prefix }); } finally { journal.close(); }
+  try { return newestConfigChange(journal.store, integrity, { scopeId, requester: principal, keyPath, prefix })?.commandId ?? null; } finally { journal.close(); }
 }
 
 /** T4-B D1: the terminal's model by the one precedence (`resolveTerminalModel`), read from the two authored layer documents, never the merged config. */
@@ -131,4 +131,21 @@ export async function configuredTerminalModel(projectRoot: string, options: Conf
   if (pin) return resolveTerminalModel({ global: {}, project: {} }, pin);
   const snapshot = await snapshotConfiguredConfig(projectRoot, options);
   return resolveTerminalModel({ global: snapshot.global, project: snapshot.project }, null, skipDefault);
+}
+
+/** What the same command would meet now: `pending` and `allowed` go on with it, `refused` and `expired` are final for it. */
+function requestState(record: Parameters<typeof decidedRefusal>[0], now: number, window: number): 'pending' | 'allowed' | 'refused' | 'expired' {
+  if (record.status === 'pending') return now < record.request.expiresAt ? 'pending' : 'expired';
+  const refusal = decidedRefusal(record, { now, window });
+  return refusal === null ? 'allowed' : refusal === 'APPROVAL_EXPIRED' ? 'expired' : 'refused';
+}
+/** The caller's newest stored request for `keyPath` under `prefix` and where it stands now, or null. Opens the ledger read-only: no key, migration or write. */
+export async function ownConfigChangeRequest(context: Pick<Awaited<ReturnType<typeof loadConfiguredScopeContext>>, 'config' | 'layout' | 'principal' | 'path'>, scopeId: string, keyPath: string, prefix: string) {
+  const { config, layout, principal } = context;
+  if (await localIntegrityKeyAbsent(layout, config.approvals.keyFile)) return null;
+  const integrity = await openLocalIntegrityAuthority(layout, config.approvals.keyFile), journal = openReadOnlyApprovalStore(await context.path(), config.storage.sqlite);
+  try {
+    const found = newestConfigChange(journal.store, integrity, { scopeId, requester: principal, keyPath, prefix });
+    return found && { commandId: found.commandId, approvalId: found.record.request.approvalId, state: requestState(found.record, new SystemTrustedClock().sample().wallMs, config.approvals.requestTtlMs) };
+  } finally { journal.close(); }
 }

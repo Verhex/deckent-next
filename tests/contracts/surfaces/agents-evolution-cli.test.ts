@@ -203,9 +203,11 @@ it('SA1: retire without --work-class takes every class still served on one card,
       const row = rows.find(item => item.workClass === input.workClass)!; row.standing = 'retired'; return { replayed: false, standings: [{ ...row }] }; } };
   await expect(run(f, ['retire', 'auditor', '--lang', 'en'], [], ports)).rejects.toThrow('stopped');
   const body = card.asked[0]!.body!.join('\n'); expect(card.asked).toHaveLength(1); expect(body).toContain('feature'); expect(body).toContain('small'); expect(body).not.toContain('old');
+  // Several records on one card: it says they are separate, and it is read to its end.
+  expect(body).toContain('saved on its own'); expect(card.asked[0]!.reviewToEnd).toBe(true);
   expect(calls.map(row => [row.workClass, row.expectedStandingRevision])).toEqual([['feature', 2], ['small', 1]]);
   fail = false; card.answers = ['apply']; await run(f, ['retire', 'auditor', '--lang', 'en'], [], ports);
-  expect(card.asked[1]!.body!.join('\n')).not.toContain('feature'); expect(calls.slice(2).map(row => row.workClass)).toEqual(['small']);
+  expect(card.asked[1]!.body!.join('\n')).not.toContain('saved on its own'); expect(card.asked[1]!.body!.join('\n')).not.toContain('feature'); expect(calls.slice(2).map(row => row.workClass)).toEqual(['small']);
   await expect(run(f, ['retire', 'auditor'], [], ports)).rejects.toMatchObject({ code: 'AGENT_STANDING_REFUSED' });
   for (const bad of [['promote', 'auditor'], ['retire', 'auditor', '--suggestion', 'a'.repeat(12)]]) await expect(run(f, bad, [], ports)).rejects.toMatchObject({ code: 'CLI_USAGE' });
 });

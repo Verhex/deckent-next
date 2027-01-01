@@ -3,7 +3,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { inspectFirstPackage, installFirstPackage, trustFirstPackagePublisher } from '#composition/core/hub/index.js';
+import { inspectFirstPackage, readFirstPackageText, installFirstPackage, trustFirstPackagePublisher } from '#composition/core/hub/index.js';
+import { inspectConfiguredAgentSetupRights } from '#composition/core/agent-catalog/index.js';
 import { openSqliteLedger } from '#adapters/core/sqlite-ledger/index.js';
 import { openLocalIntegrityAuthority, readLocalOsIdentity, withMcpPrincipal } from '#adapters/index.js';
 import { clearConfigCache, loadConfig, prepareProductFile, resolveProductLayout } from '#platform/index.js';
@@ -52,4 +53,11 @@ it('a policy that lets the person import but not define installs nothing', async
 it('the purposes of the members are catalog text in both languages', async () => {
   const f = await fixture(), keys = (await f.inspect()).members.map(row => row.purposeKey); expect(keys).toHaveLength(6);
   for (const locale of ['en', 'tr']) expect(Object.keys(JSON.parse(await readFile(`src/platform/core/i18n/locales/${locale}/agents.json`, 'utf8')) as object)).toEqual(expect.arrayContaining(keys));
+});
+it('before a card: the signed texts are the ones an install writes, and the rights are the policy\'s answer', async () => {
+  const f = await fixture(['inspect', 'import']), rows = await readFirstPackageText(f.project, 'scope', f.options, f.ports); expect(rows).toHaveLength(6);
+  expect(rows.every(row => row.text.length > 40)).toBe(true); expect(rows.find(row => row.id === 'deckent-author')?.kind).toBe('agent');
+  expect(await readFirstPackageText(f.project, 'scope', f.options)).toEqual([]); // this build's own record offers nothing
+  expect(await inspectConfiguredAgentSetupRights(f.project, 'scope', f.options)).toEqual({ trust: true, install: false });
+  const full = await fixture(); expect(await inspectConfiguredAgentSetupRights(full.project, 'scope', full.options)).toEqual({ trust: true, install: true });
 });

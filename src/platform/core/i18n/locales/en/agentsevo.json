@@ -52,6 +52,7 @@
   "agentsevo.card.effect.promote": "The system may then pick it without a Run card on low-risk work of this class; the class's current promoted agent becomes a candidate. It grants no authority and names no model.",
   "agentsevo.card.effect.demote": "It stays selectable only on a Run card, and only while no other agent is promoted. Runs already admitted keep their agent.",
   "agentsevo.card.effect.restore": "It becomes a candidate again: selectable only on a Run card. A new suggestion for it needs new work.",
+  "agentsevo.card.eachClass": "Each work type above is saved on its own, one after another. If one is refused, the ones already retired stay retired; the same command then takes the rest.",
   "agentsevo.card.effect.retire": "This revision is never selected again for the work above; final for the revision. Runs already admitted keep their agent.",
   "agentsevo.card.dismiss.title": "Dismiss suggestion",
   "agentsevo.card.dismiss.body": "Changes no standing. The same agent and kind are suggested again only after new work.",

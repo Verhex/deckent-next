@@ -61,7 +61,7 @@ const revisions = (history: readonly (AgentDefinition | ReadableSkillDefinition)
   ...history.map(row => t('agents.view.revision', { revision: row.revision, by: who(row.provenance.author, locale), at: formatAgo(row.provenance.definedAtMs, Date.now(), locale) }, locale)
     + signedMark(row, signers, locale))];
 /** S8-1a: what the system may select the agent for — its standing per bound WorkClass (one fixed label per standing, EN/TR). */
-const standingLabel = (standing: AgentStanding['standing'], locale: Locale) => standing === 'active' ? t('agent.standing.active', {}, locale)
+export const standingLabel = (standing: AgentStanding['standing'], locale: Locale) => standing === 'active' ? t('agent.standing.active', {}, locale)
   : standing === 'candidate' ? t('agent.standing.candidate', {}, locale) : standing === 'retired' ? t('agent.standing.retired', {}, locale) : t('agent.standing.redesign-required', {}, locale);
 /** S8-4: why a standing holds — carried from the previous revision, set by a signed AI ("yazan AI: X, terfi eden AI: Y"), or narrowed by a rule. */
 const basisNote = (row: AgentStanding, author: AgentDefinition['provenance']['author'], locale: Locale) => row.basis.kind === 'inherited'

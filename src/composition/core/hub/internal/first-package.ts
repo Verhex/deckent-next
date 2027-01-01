@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { BuiltinPackageApplication, FIRST_AGENT_PACKAGE, HubClientError, assertAuthorityWitness, firstWorkClassId, type AuthorityWitness, type BuiltinAgentPackage, type FirstPackageState } from '#engine/index.js';
+import { BuiltinPackageApplication, FIRST_AGENT_PACKAGE, hubSkillContentOf, verifyBuiltinPackage, HubClientError, assertAuthorityWitness, firstWorkClassId, type AuthorityWitness, type BuiltinAgentPackage, type FirstPackageState } from '#engine/index.js';
 import { HubError } from '#domain/index.js';
 import { attestLocalInteractiveTerminal, localPrincipalChannel, localPrincipalPeer } from '#adapters/index.js';
 import { ErrorRegistry, type ConfigLoadOptions } from '#platform/index.js';
@@ -39,3 +39,12 @@ export const trustFirstPackagePublisher = (root: string, command: FirstPackageCo
   decide('trust', root, command, options, witness, ports);
 export const installFirstPackage = (root: string, command: FirstPackageCommand, options: ConfigLoadOptions = {}, witness: AuthorityWitness = personAtTerminal, ports: FirstPackagePorts = {}) =>
   decide('install', root, command, options, witness, ports);
+/** `agents setup --verbose`: the signed persona and skill texts a person may read before the cards. Read from the verified package only. */
+export async function readFirstPackageText(root: string, scopeId: string, options: ConfigLoadOptions = {}, ports: FirstPackagePorts = {}): Promise<readonly { readonly kind: 'agent' | 'skill'; readonly id: string; readonly text: string }[]> {
+  const { state } = await inspectFirstPackage(root, scopeId, options, ports);
+  if (state !== 'untrusted' && state !== 'ready') return [];
+  try {
+    const bundle = verifyBuiltinPackage(ports.product ?? FIRST_AGENT_PACKAGE, await (ports.readPackage ?? shippedPackage)() ?? new Uint8Array());
+    return bundle.manifest.items.map(item => item.kind === 'agent' ? { kind: item.kind, id: item.agentId, text: item.persona } : { kind: item.kind, id: item.skillId, text: hubSkillContentOf(bundle, item).text });
+  } catch (error) { throw failure(error); }
+}

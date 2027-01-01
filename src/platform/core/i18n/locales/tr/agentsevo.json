@@ -52,6 +52,7 @@
   "agentsevo.card.effect.promote": "Sistem bundan sonra onu bu türün düşük riskli işlerinde iş kartı olmadan seçebilir; türün mevcut terfili ajanı aday olur. Yetki vermez, model adlandırmaz.",
   "agentsevo.card.effect.demote": "Yalnız iş kartıyla ve başka terfili ajan yokken seçilebilir kalır. Kabul edilmiş işler ajanlarını korur.",
   "agentsevo.card.effect.restore": "Yeniden aday olur: yalnız iş kartıyla seçilebilir. Onun için yeni bir öneri yeni iş ister.",
+  "agentsevo.card.eachClass": "Yukarıdaki her iş türü sırayla ve ayrı kaydedilir. Biri reddedilirse emekli edilmiş olanlar emekli kalır; aynı komut kalanları alır.",
   "agentsevo.card.effect.retire": "Bu sürüm yukarıdaki işler için bir daha seçilmez; sürüm için kesindir. Kabul edilmiş işler ajanlarını korur.",
   "agentsevo.card.dismiss.title": "Öneriyi reddet",
   "agentsevo.card.dismiss.body": "Hiçbir durumu değiştirmez. Aynı ajan ve tür yalnız yeni işten sonra yeniden önerilir.",

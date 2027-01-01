@@ -33,9 +33,11 @@ const workClassesOf = async (root: string, options: ConfigLoadOptions) => config
 export async function agentsInputHelp(action: InputAction, schema: boolean, context: AgentsCommandContext, locale: Locale): Promise<void> {
   const sinks = sinksOf(context);
   if (schema) { emit(inputSchemaText(FILE_SCHEMAS[action]), { ...sinks, json: false }); return; }
-  if (action !== 'define') { emit(action === 'define-skill' ? t('agents.example.skill', {}, locale) : t('agents.example.import', {}, locale), sinks); return; }
+  // The sample alone goes to stdout, so `--example > file` is a file `--input` takes; how to go on is said on stderr.
+  const show = (text: string, more = '') => { const end = text.lastIndexOf('\n}') + 2; emit(text.slice(0, end), sinks); const notes = [text.slice(end).trim(), more].filter(Boolean); if (notes.length) emit(notes.join('\n'), { ...sinks, level: 'warning' }); };
+  if (action !== 'define') { show(action === 'define-skill' ? t('agents.example.skill', {}, locale) : t('agents.example.import', {}, locale)); return; }
   const classes = await workClassesOf(context.root ?? process.cwd(), { env: context.env ?? process.env });
-  emit([t('agents.example.agent', { workClass: classes[0] ?? '-' }, locale), t('agents.example.workClasses', { list: classes.join(', ') }, locale)].join('\n'), sinks);
+  show(t('agents.example.agent', { workClass: classes[0] ?? '-' }, locale), `${t('agents.example.skillFirst', {}, locale)}\n${t('agents.example.workClasses', { list: classes.join(', ') }, locale)}`);
 }
 /** A file that does not fit names its first field and points at the filled example (no bare `*_INVALID`). */
 export const assertAgentsFile = (action: InputAction, raw: unknown) => assertInputFields(`deckent agents ${action}`, FILE_SCHEMAS[action], raw, `deckent agents ${action} --example`);
