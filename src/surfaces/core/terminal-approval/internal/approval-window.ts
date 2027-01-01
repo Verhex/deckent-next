@@ -228,7 +228,7 @@ export function approvalWindowLines(input: ApprovalWindowInput, labels: Approval
   const value = card?.kind === 'shell' ? { label: f.command, text: card.command } : card?.kind === 'edit' ? { label: f.file, text: card.path }
     : card?.kind === 'fetch' ? { label: f.address, text: card.url } : !card && target && kind !== 'mcp'
       ? { label: kind === 'shell' ? f.command : kind === 'fetch' ? f.address : kind === 'edit' || kind === 'write' ? f.file : f.target, text: target } : null;
-  const fallback = !ran && !card && call !== null && kind !== 'other';
+  const fallback = !ran && !card && call !== null && kind !== 'other' && input.preview !== '';
   const valueRows = value ? projectedRows(p(value.text)) : [];
   valueRows.slice(0, VALUE_FIELD_ROWS).forEach((row, index) => rows.push({ ...row, label: [span(index === 0 ? value!.label : '', { bold: true })] }));
   if (valueRows.length > VALUE_FIELD_ROWS) rows.push({ ...lineOf([span(fillTemplate(labels.valueMore, { count: valueRows.length - VALUE_FIELD_ROWS }), { role: 'warning' })]), label: [span('')] });

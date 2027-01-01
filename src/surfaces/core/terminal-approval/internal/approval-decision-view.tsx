@@ -68,17 +68,20 @@ export function approvalDecisionCardLines(approval: ApprovalCardPresentation, wo
   const locale = work.jobs?.locale;
   // Consent to show a result covers only what the person can reach: the text written out whole, or shortened with its full copy named below.
   const resultText = preview ?? approval.preview, unseen = approval.purpose && (!resultText || p(resultText).contentHidden || approval.previewCut && !approval.previewCut.kept);
-  const unavailable = unseen ? work.approvalWindow.result.unavailable : !approval.packageReview ? undefined : !packagePreview || approval.previewCut
+  // A call to run: its producer sent no text that shows all of it safely, or a field here has none. Its card names no part of the call.
+  const call = approval.purpose || approval.plan || approval.packageReview ? null : approvalCallOf(approval), unshown = call !== null && (resultText === ''
+    || [resultText, approval.summary, call.target, ...Object.values(approval.call ?? {})].some(value => typeof value === 'string' && p(value).unshown));
+  const unavailable = unseen ? work.approvalWindow.result.unavailable : unshown || approval.plan && [resultText, approval.summary].some(value => value !== undefined && p(value).unshown) ? t('terminal.approval.window.unshown', {}, locale) : !approval.packageReview ? undefined : !packagePreview || approval.previewCut
     ? t('terminal.approval.window.reviewIncomplete', {}, locale)
-    : requireVisiblePackageReview && packagePreview.contentHidden ? t('terminal.approval.window.reviewHidden', {}, locale) : undefined;
-  const previewText = preview === approval.preview && approval.packageReview ? undefined : preview ?? (approval.packageReview ? undefined : approval.preview);
+    : packagePreview.unshown || requireVisiblePackageReview && packagePreview.contentHidden ? t('terminal.approval.window.reviewHidden', {}, locale) : undefined;
+  const previewText = unshown ? '' : preview === approval.preview && approval.packageReview ? undefined : preview ?? (approval.packageReview ? undefined : approval.preview);
   const assurance = approval.displayAttempt !== null && required === 'turn-bound' ? approvalTemplateLine(t('terminal.approval.background.assurance', {}, work.jobs?.locale), {})
     : required === undefined ? null : required === 'peer-session' ? approvalTemplateLine(card.assurancePeer, {}) : required === 'turn-bound'
     ? approvalTemplateLine(approval.hasDecisionCapability ? card.assuranceTurnHere : card.assuranceTurnElsewhere, {}) : approvalTemplateLine(card.assuranceOther, { level: p(required) });
   const lines = approvalWindowLines({ approvalId: approval.displayId, summary: approval.summary, requester: approval.displayAttempt !== null ? t('terminal.approval.window.onBehalfWorker', { run: shortId(approval.displayRun) }, work.jobs?.locale) : approval.displayRequester, runId: approval.displayRun, taskId: approval.displayTask,
-    expiresAt: approval.expiresAt, tool: approval.tool, target: approval.target, preview: previewText, risk: approval.risk, undo: approval.undo, requiredAssurance: required, assuranceLine: assurance,
-    standing: unavailable ? null : standing, project: context.project, home: context.home, mode: context.mode, posture: approval.posture, call: approval.call, previewCut: approval.previewCut, config: approval.config, rule: approval.rule, purpose: approval.purpose,
-    packagePreview, ...(approval.plan ? { plan: approval.plan } : {}), ...(unavailable && !unseen && !approval.previewCut?.kept ? { previewNotice: t('cli.approval.tableDetails', {}, work.jobs?.locale) } : {}) }, work.approvalWindow, now, known);
+    expiresAt: approval.expiresAt, tool: approval.tool, target: unshown ? '—' : approval.target, preview: previewText, risk: approval.risk, undo: approval.undo, requiredAssurance: required, assuranceLine: assurance,
+    standing: unavailable ? null : standing, project: context.project, home: context.home, mode: context.mode, posture: approval.posture, call: unshown ? undefined : approval.call, previewCut: unshown ? undefined : approval.previewCut, config: approval.config, rule: approval.rule, purpose: approval.purpose,
+    packagePreview, ...(approval.plan ? { plan: approval.plan } : {}), ...(unavailable && !unseen && !unshown && !approval.previewCut?.kept ? { previewNotice: t('cli.approval.tableDetails', {}, work.jobs?.locale) } : {}) }, work.approvalWindow, now, known);
   return { unavailable, lines: approval.displayAttempt === null ? lines : [...lines, { ...approvalTemplateLine(t('terminal.approval.background.call', {}, work.jobs?.locale),
     { attempt: p(approval.displayAttempt), digest: p(approval.displayArgsDigest ?? '') }), exact: true }] };
 }

@@ -59,12 +59,29 @@ export function writeOutHiddenText(text: string, crlf: boolean): string {
   }
   return out;
 }
-/** One text of a decision as a person reads it: `redact` masks it, everything unseen is written out, line ends are LF. When dropping the controls would join a
- * `known` secret, the masked text without them is shown instead; a mere look-alike never drops anything, since the text's own author could plant one. */
-export function decisionText(text: string, redact: (text: string) => string, options: { readonly crlf?: boolean;
-  readonly known?: { apply(text: string, rest: (text: string) => string): { readonly text: string; readonly matches: number } } | undefined } = {}): string {
-  const received = redact(text), joined = options.known?.apply(terminalSafeText(received), part => part);
-  return joined?.matches ? redact(joined.text) : writeOutHiddenText(received, options.crlf === true).replaceAll('\r\n', '\n');
+/** Saved secrets as `KnownSecretSnapshot` matches them. */
+interface SecretMatcher { spans(text: string): readonly { readonly label: string }[]; apply(text: string, rest: (text: string) => string): { readonly text: string } }
+const UNSEEN_ALL = /[^\P{Cc}\t\n]|[\p{Cf}\p{Cs}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/gu;
+/** The labels of saved secrets that only appear once the unseen characters are dropped, or null. The dropped text serves this check alone and is never shown: it hides what a program would still run. */
+export function joinedSecrets(text: string, known: SecretMatcher | undefined): string | null {
+  if (!known) return null;
+  const masked = known.apply(text, part => part).text, labels = [terminalSafeText(masked), masked.replace(UNSEEN_ALL, '')].flatMap(joined => known.spans(joined).map(span => span.label));
+  return labels.length ? [...new Set(labels)].join(' ') : null;
+}
+interface DecisionTextOptions { readonly crlf?: boolean; readonly known?: SecretMatcher | undefined }
+/** One text of a decision as a person reads it: `redact` masks it, everything unseen is written out, line ends are LF. A text whose pieces join into a saved
+ * secret has no safe form: only the secret's label stands for all of it, and its card offers no yes. */
+export function decisionText(text: string, redact: (text: string) => string, options: DecisionTextOptions = {}): string {
+  return joinedSecrets(text, options.known) ?? writeOutHiddenText(redact(text), options.crlf === true).replaceAll('\r\n', '\n');
+}
+/** The whole preview of a call to run, or '' when no text can show it safely: pieces of a saved secret in it or in one of its `args`, or a mask that covers more than a
+ * value (a line, or in a command a sign that starts another one), so the person would not see that something else runs. An empty preview is never complete, so nobody can allow it. */
+export function decisionPreview(text: string, options: DecisionTextOptions & { readonly redact?: (text: string) => string; readonly args?: unknown } = {}): string {
+  const { known, redact = (whole: string) => whole } = options, parts = [text];
+  JSON.stringify(options.args, (key, value: unknown) => { parts.push(key); if (typeof value === 'string') parts.push(value); return value; });
+  const steps = (whole: string) => whole.match(options.crlf ? /\n/gu : /[\n&|`<>()]|;(?=.*\S)/gu)?.length ?? 0;
+  if (parts.some(part => joinedSecrets(part, known) !== null) || steps(redact(text)) < steps(known?.apply(text, part => part).text ?? text)) return '';
+  return decisionText(text, redact, options);
 }
 /**
  * Where untrusted text may be cut before `terminalSafeText` without changing what it shows: just after the last newline that survives it.

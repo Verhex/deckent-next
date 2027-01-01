@@ -1,5 +1,6 @@
 import { approvalCardPresentation, approvalDecisionCardLines, approvalWindowLines, approvalWindowTitle, diffRows as splitDiffRows } from '#surfaces/core/terminal-approval/index.js';
 import { appendFileSync } from 'node:fs';
+import { snapshotKnownSecrets } from '#platform/index.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { WorklineApproval, TurnDelta } from '#surfaces/core/terminal/index.js';
 import { approvalCardLines, diffRows } from '#surfaces/core/terminal-work/index.js';
@@ -132,6 +133,16 @@ describe('approval window fields per tool kind (catalog EN and TR)', () => {
     for (const patch of [{ call: { kind: 'shell', command } as never }, {}]) {
       const lines = approvalDecisionCardLines(approvalCardPresentation(base({ tool: 'run_shell', target: command, ...patch })), work, `$ ${command}`, null, undefined, {}, NOW).lines.map(line => line.spans.map(part => part.text).join(''));
       expect(lines).toContain(seen); expect(lines).toContain(`$ ${seen}`);
+    }
+  });
+
+  it('a call that no text can show safely gets a card without a yes, with the reason and no part of the call (EN and TR)', () => {
+    const known = snapshotKnownSecrets([{ name: 'JOINED', value: 'abcdef' }]), command = "echo 'abc\u001b]'; touch second; echo '\u0007def'";
+    for (const [locale, reason] of [['en', /Not everything this call would run can be shown/u], ['tr', /çalıştıracağı her şey güvenle gösterilemiyor/u]] as const) for (const [preview, call] of [['', undefined], [`$ ${command}`, { kind: 'shell', command }]] as const) {
+      const card = approvalDecisionCardLines(approvalCardPresentation(base({ tool: 'run_shell', target: command, summary: `run_shell · ${preview ? command : '—'} · 0123456789ab`, ...(call ? { call: call as never } : {}) })), workSurfaceLabels(locale), preview, null, known, {}, NOW);
+      expect(card.unavailable).toMatch(reason); expect(JSON.stringify(card.lines)).not.toMatch(/'abc|touch|second|def'/u);
+      const plan = approvalDecisionCardLines(approvalCardPresentation(base({ plan: true, summary: 'plan' })), workSurfaceLabels(locale), `1. ${command}`, null, known, {}, NOW);
+      expect(plan.unavailable).toMatch(reason); expect(JSON.stringify(plan.lines)).not.toMatch(/'abc|touch|second|def'/u);
     }
   });
 

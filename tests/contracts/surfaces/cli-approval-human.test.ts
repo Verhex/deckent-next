@@ -546,6 +546,16 @@ it('list and inspect mark the CR of a CRLF in a command, not in a file change', 
   expect(await show('inspect', record('write_file', '+a\r\n+b\r\n'))).not.toContain('U+000D');
 });
 
+it('list, inspect and the card of a call no text can show safely name no part of it, say why and offer no yes (EN and TR)', async () => {
+  const root = await project(), base = approval('call-3', { cell: 'shell-modify', summary: 'run_shell · — · 0123456789ab' }), command = "echo 'abc\u001b]'; touch second; echo '\u0007def'";
+  const record = { ...base, request: { ...base.request, subject: { kind: 'agent-tool-call', turnId: 't', round: 1, index: 0, tool: 'run_shell', toolVersion: 1, resource: command, argsDigest: digest },
+    preview: { schemaVersion: 1, argsDigest: digest, text: '', cut: null } } } as unknown as ApprovalRecord;
+  for (const [lang, reason] of [['en', 'Not everything this call would run can be shown'], ['tr', 'çalıştıracağı her şey güvenle gösterilemiyor']] as const) for (const args of [['list'], ['inspect', 'call-3']]) {
+    const { text } = await run(['approval', ...args, '--lang', lang], { listApprovals: async () => [record], inspectApproval: async () => record }, root);
+    expect(text).not.toMatch(/'abc|touch|second|def'/u); if (args[0] === 'inspect') expect(text).toContain(reason);
+  }
+});
+
 it('an expired result approval says that the model did not see the result, never that nothing ran (list and inspect, EN and TR)', async () => {
   const root = await project(), base = approval('result-1', { status: 'expired', created: now - 900_000 });
   const record = { ...base, request: { ...base.request, schemaVersion: 5, facts: { risk: null, reversibility: null, onExpiry: 'result-not-shown', requiredAssurance: 'turn-bound' },

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { decisionText } from '#platform/index.js';
+import { decisionPreview } from '#platform/index.js';
 
 /** The sealed summary and streamed card share this reason; ordinary cells retain their existing summary. */
 export function agentToolApprovalSummary(input: { readonly tool: string; readonly resource: string; readonly argsDigest: string;
@@ -11,9 +11,9 @@ export function agentToolApprovalSummary(input: { readonly tool: string; readonl
 /** Largest approval preview in UTF-8 bytes: far below the event bound and any frame, whatever the script (Astra 2094 R3). */
 export const APPROVAL_PREVIEW_MAX_BYTES = 16_384;
 
-/** Reuse the same bounded preview and owner-only retention for streamed and stored cards; `decisionText` masks and writes out the whole text before it is cut or kept. */
-export async function prepareApprovalPreview(raw: string, keep: ((text: string) => Promise<string>) | null, options: Parameters<typeof decisionText>[2] & { readonly redact?: (text: string) => string } = {}) {
-  const text = decisionText(raw, options.redact ?? (whole => whole), options), kept = keep && Buffer.byteLength(text, 'utf8') > APPROVAL_PREVIEW_MAX_BYTES ? await keep(text) : null;
+/** Reuse the same bounded preview and owner-only retention for streamed and stored cards; `decisionPreview` makes the whole text safe to read before it is cut or kept, or empty when it cannot. */
+export async function prepareApprovalPreview(raw: string, keep: ((text: string) => Promise<string>) | null, options: Parameters<typeof decisionPreview>[1] = {}) {
+  const text = decisionPreview(raw, options), kept = keep && Buffer.byteLength(text, 'utf8') > APPROVAL_PREVIEW_MAX_BYTES ? await keep(text) : null;
   return boundApprovalPreviewFacts(text, kept);
 }
 

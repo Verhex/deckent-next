@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
@@ -6,7 +7,7 @@ import * as adapters from '#adapters/index.js';
 import * as runs from '#composition/core/runs/index.js';
 import { createConfiguredNativeCliWorkerRuntime } from '#composition/core/execution/index.js';
 import { loadComposedConfig } from '#composition/core/root/index.js';
-import { clearConfigCache } from '#platform/index.js';
+import { clearConfigCache, productResourcePath, resolveProductLayout } from '#platform/index.js';
 import { approvalFacts, approvalSubject } from '#domain/index.js';
 import { brainProviderFixture } from '../support/brain-provider.js';
 import { withGlobalFolder } from '../support/global-folder.js';
@@ -169,7 +170,6 @@ it('K23 witnessed worker approval writes only its Attempt; denial and unattended
     await expect(f.client.decideApproval({ ...command, commandId: 'unattended-worker' })).rejects.toMatchObject({ code: 'APPROVAL_INTERACTIVE_REQUIRED' });
     await expect(readFile(join(f.attempt, 'src/allowed.ts'))).rejects.toMatchObject({ code: 'ENOENT' });
     const { terminalProgram } = await import('../support/approval-terminal.js');
-    const { resolveProductLayout } = await import('#platform/index.js');
     const { RUNTIME_SERVICE_SCHEMA_VERSION } = await import('#engine/index.js');
     const endpoint = adapters.runtimeSocketLocation(resolveProductLayout({ projectRoot: f.project, root: f.data }));
     for (const decision of ['allow', 'deny']) {
@@ -341,6 +341,21 @@ it('a part a person restarted asks that person again, also when its job started 
   const asked = f.propose('lint', 'asked.txt', stop.signal);
   try { await vi.waitFor(async () => expect(await f.client.listApprovals({ schemaVersion: 1, scopeId: 'scope', afterId: null, limit: 100 })).toHaveLength(1), { timeout: 10_000 }); }
   finally { stop.abort(); await asked.catch(() => {}); await adapters.withMcpPrincipal(() => f.port.cancel()); }
+}, 30_000);
+
+it.each([['pieces of a saved secret around a second command', "echo 'abc\u001b]'; touch second.txt; echo '\u0007def'"],
+  ['a mask that runs over a second command', "echo '-----BEGIN RSA PRIVATE KEY-----'; touch second.txt; echo '-----END RSA PRIVATE KEY-----'"],
+  ['a saved secret broken by a line end', 'abc\ndef']] as const)('a worker card that cannot show all of a command shows none of it and cannot be allowed: %s', async (_name, command) => {
+  const platform = await import('#platform/index.js'), { terminalRequest } = await import('../support/approval-terminal.js');
+  vi.spyOn(platform, 'getConfigKnownSecrets').mockReturnValue(platform.snapshotKnownSecrets([{ name: 'JOINED', value: 'abcdef' }]));
+  const f = await workerFixture(20_000), stop = new AbortController();
+  const asked = adapters.withMcpPrincipal(() => f.port.propose({ id: 'split', name: 'run_shell', argumentsJson: JSON.stringify({ command }) }, { kind: 'claude-tool-use', toolUseId: 'split', deckentCallId: 'split' }, stop.signal));
+  try {
+    const card = await f.pending(); expect(card.request).toMatchObject({ preview: { text: '', cut: null } }); expect((card.request as { summary: string }).summary).not.toMatch(/'abc|abc\\n|touch|def'|JOINED|PRIVATE/u);
+    expect(existsSync(productResourcePath(resolveProductLayout({ projectRoot: f.project, root: f.data }), 'approvalPreviews'))).toBe(false);
+    const answered = await terminalRequest(f, 'decideApproval', { schemaVersion: 1, scopeId: 'scope', approvalId: card.request.approvalId, expectedRevision: card.revision, reason: 'person', channel: 'local-terminal-card', decision: 'allow', commandId: 'allow-split' });
+    expect(JSON.stringify(answered)).toContain('APPROVAL_ASSURANCE_INSUFFICIENT');
+  } finally { stop.abort(); await asked.catch(() => {}); await adapters.withMcpPrincipal(() => f.port.cancel()); }
 }, 30_000);
 
 it('K24 oversized worker diff is redacted, retained owner-only, and cannot mint or allow a cut card', async () => {

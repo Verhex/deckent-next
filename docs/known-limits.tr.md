@@ -194,6 +194,8 @@ son hâliyle okunabilir ([Türkçe](https://github.com/Verhex/deckent-next/blob/
 - **Araç sonucundaki gizli karakterler.** Modele gösterilmeleri ikinci bir kart ister; onu yalnız turu başlatan terminal onaylar.
   Masaüstü'nde ve işçilerde sonuç gizli kalır. Terminalde yeniden istemek aracı yeniden çalıştırır. Aynı Masaüstü turu bir iş de
   başlattıysa bu açıklama görünmez.
+- **Onay kartında gizli bilgiye benzeyen metin.** Böyle bir metin komutun bir bölümünü örtüyorsa "evet" kapalı kalır. Dosya yazarken
+  tek satırın bir parçası `[REDACTED]` altında kalabilir: etiketi görürsünüz, metni görmezsiniz. Dosyaya sonradan bakın.
 
 ## Platformlar ve kurulum
 

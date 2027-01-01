@@ -191,6 +191,8 @@ between versions are in the [upgrade notes](upgrade-notes.md); the longer text t
 - **Hidden characters in a tool result.** Showing them to the model needs a second card, which only the terminal that started the turn
   can approve. In Desktop and for workers the result stays hidden. Asking again in the terminal runs the tool again. If the same Desktop
   turn also started a job, the explanation is not shown.
+- **Secret-like text on approval cards.** If a command cannot be shown safely because secret-like text hides part of it, yes stays closed.
+  When a file is written, a part of one line can still stand under `[REDACTED]`: you see the label, not the text. Read the file afterwards.
 
 ## Platforms and setup
 

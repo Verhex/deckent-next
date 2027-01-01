@@ -261,7 +261,7 @@ describe('A1 cancellation private projection -> public completed card', () => {
     const view = mount({ knownSecrets: known, labels: { ...labels(), work }, ledger: { ...ledger([]), async listRunIds() { return [runId]; }, async inspectRun() { return original; },
       async cancelRun(id, revision) { seen.push([id, revision]); await gate.promise; return 'C-OUTCOME'; } } });
     await pickFirst(view, '/cancel', '> ', 'cancellation'); await until(() => view.stdout.frame.includes('C-PROMPT'), 'private cancellation child'); await settle(40);
-    expect(view.stdout.frame).toContain('C-TITLE run-‹secret:FIXTURE_ONLY›<U+200B>');
+    expect(view.stdout.frame).toContain('C-TITLE ‹secret:FIXTURE_ONLY›');
     expect(view.stdout.frame).toContain('C-DETAIL 19 ‹secret:FIXTURE_ONLY›<U+FEFF> active<U+E0061><U+200B>:1');
     expect(view.stdout.frame).not.toContain(SECRET);
     expect(view.stdout.frame).not.toContain('\u0000'); expect(view.stdout.frame).not.toContain('\u200B');

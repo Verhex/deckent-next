@@ -358,7 +358,7 @@ async function job(base: Awaited<ReturnType<typeof fixture>>, runId: string, cei
 /** A paid call of a job under a wide scope budget, so only the job's own limit can refuse it. */
 const jobCall = (base: Awaited<ReturnType<typeof fixture>>, id: string, maximum: number, run: object, claimedAtMs = 10, budget: object = { limitMinorUnits: 1000 }) => {
   const input = admission(base, id, id, `allocation-${id}`, maximum);
-  return { ...input, claimedAtMs, spending: { ...input.spending, budget: { ...input.spending.budget, ...budget } }, run } as typeof input;
+  return { ...input, claimedAtMs, spending: { ...input.spending, budget: { ...input.spending.budget, ...budget } }, run } as typeof input & { run: object };
 };
 
 it('a job limit counts every attempt of the job, admits the exact last unit, and a refused call uses no money or call allowance', async () => {

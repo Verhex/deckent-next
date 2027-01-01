@@ -1,4 +1,4 @@
-import { redactForDecision, terminalSafeText, writeOutHiddenText, type KnownSecretSnapshot } from '#platform/index.js';
+import { joinedSecrets, redactForDecision, terminalSafeText, writeOutHiddenText, type KnownSecretSnapshot } from '#platform/index.js';
 import { plainText, projectHiddenText, sliceSpans, span, type Span } from '#surfaces/core/terminal-render/index.js';
 
 import type { ApprovalDecisionProjection } from './types.js';
@@ -7,16 +7,16 @@ import type { ApprovalDecisionProjection } from './types.js';
 const SUMMARY_MAX = 160;
 
 /** `command`: the text is or names something that will run, so the CR of a CRLF is marked too; otherwise a CRLF is one line end. */
-export function projectApprovalDecisionText(raw: string, known?: KnownSecretSnapshot, command = false): ApprovalDecisionProjection & Readonly<{ contentHidden: boolean }> {
+export function projectApprovalDecisionText(raw: string, known?: KnownSecretSnapshot, command = false): ApprovalDecisionProjection & Readonly<{ contentHidden: boolean; unshown: boolean }> {
+  const joined = joinedSecrets(raw, known);
+  if (joined !== null) return Object.freeze({ spans: Object.freeze([span(joined)]), hiddenCount: 0, patternMatches: redactForDecision(raw, known).patternMatches, contentHidden: true, unshown: true });
   const received = redactForDecision(raw, known);
-  // Scrubbing can reconstruct a known value; preserve the canonical decision mode on both sides of that boundary.
   const safe = terminalSafeText(received.text);
-  const display = redactForDecision(safe, known);
-  // Masked text stays as scrubbed; otherwise nothing is dropped: what the terminal would swallow is written out beside the counted hidden marks.
-  const whole = display.knownMatches > 0 ? display.text : command ? received.text : received.text.replaceAll('\r\n', '\n'), exact = projectHiddenText(whole, 'exact');
+  // Nothing is dropped: what the terminal would swallow is written out beside the counted hidden marks.
+  const whole = command ? received.text : received.text.replaceAll('\r\n', '\n'), exact = projectHiddenText(whole, 'exact');
   const spans = Object.freeze(exact.spans.map(part => part.hiddenCodePoint === undefined ? span(writeOutHiddenText(part.text, !command)) : part));
-  const contentHidden = received.knownMatches > 0 || display.knownMatches > 0 || safe !== received.text.replace(/\r\n?/gu, '\n');
-  return Object.freeze({ ...exact, spans, patternMatches: received.patternMatches, contentHidden });
+  const contentHidden = received.knownMatches > 0 || safe !== received.text.replace(/\r\n?/gu, '\n');
+  return Object.freeze({ ...exact, spans, patternMatches: received.patternMatches, contentHidden, unshown: false });
 }
 
 /** Projection is already complete before whitespace collapse and the summary's existing local UTF-16 bound. */

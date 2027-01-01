@@ -172,6 +172,24 @@ describe.skipIf(process.platform !== 'linux')('MCP tools through the runtime ser
     expect(card.preview).toContain('echo one \\<U+000D>\ntouch second.txt'); await client.decideApproval(answer(card, 'deny')); await running;
   }, 60_000);
 
+  it.each(['shell', 'write', 'mcp'] as const)('a call whose dropped controls would join a saved secret opens a card that shows no part of it and that nobody can allow: %s', async id => {
+    const platform = await import('#platform/index.js'), spy = vi.spyOn(platform, 'getConfigKnownSecrets').mockReturnValue(platform.snapshotKnownSecrets([{ name: 'JOINED', value: 'abcdef' }]));
+    try {
+      const mcp = mcpFixture(), ask = (id: string) => ({ id: `ask-${id}`, effect: 'require-approval', actions: ['invoke'], scopes: ['scope'], principals: me, resource: { kind: 'agent-tool', ids: [id] } }), run = (id: string) => ({ id: `op-${id}`, effect: 'allow', actions: ['execute'], scopes: ['scope'], principals: me, resource: { kind: 'operation', ids: [id] } });
+      const f = await runtime({ shell: { schemaVersion: 1, realm: 'host' }, extraGrants: [...mcpGrants('require-approval'), ask('run_shell'), ask('write_file'), run('host.shell.run'), run('workspace.file.write')] });
+      registry(f.project, { fx: mcp.entry() }); await approve(f.project, f.env); await f.start(); const client = f.client();
+      const split = "echo 'abc\u001b]'; touch second.txt; echo '\u0007def'", dir = productResourcePath(resolveProductLayout({ projectRoot: f.project, root: f.data }), 'approvalPreviews');
+      const [name, args] = id === 'shell' ? ['run_shell', { command: split }] : id === 'write' ? ['write_file', { path: 'second.txt', content: `${split}\n${'line\n'.repeat(4000)}` }] : ['mcp__fx__echo', { text: split }];
+      f.state.script = [call(name as string, args as Record<string, string>), { content: 'Done.' }];
+      const events: AgentTurnStreamEvent[] = [], running = client.chatTurn(turn(id, id), event => { events.push(event); }), card = await cardAt(events, 0);
+      expect.soft(card.preview, id).toBe(''); expect.soft(JSON.stringify(card), id).not.toMatch(/'abc|def'|touch|JOINED/u); expect.soft(card.standing, id).toBeUndefined(); expect.soft(existsSync(dir), id).toBe(false);
+      await expect.soft(client.decideApproval(answer(card, 'allow')), id).rejects.toMatchObject({ code: 'APPROVAL_ASSURANCE_INSUFFICIENT' });
+      await client.decideApproval({ ...answer(card, 'deny'), commandId: `no-${id}` }).catch(() => {}); await running;
+      expect.soft(toolTexts(events)[0], id).toContain('denied-by-owner'); expect.soft(existsSync(join(f.project, 'second.txt')), id).toBe(false);
+      expect(mcp.calls()).toEqual([]);
+    } finally { spy.mockRestore(); }
+  }, 60_000);
+
   it('a hidden result that holds a saved secret anywhere is never offered or kept, and a kept file change masks it', async () => {
     const platform = await import('#platform/index.js'), secret = 'synthetic-late-secret-value', known = platform.snapshotKnownSecrets([{ name: 'LATE', value: secret }]);
     const spy = vi.spyOn(platform, 'getConfigKnownSecrets').mockReturnValue(known);

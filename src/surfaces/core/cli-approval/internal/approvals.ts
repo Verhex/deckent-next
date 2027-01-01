@@ -7,7 +7,7 @@ import { readApprovedWork, startApprovedWork } from '#surfaces/core/run-planning
 import { commandLocale, readJsonInput } from '#surfaces/core/cli-kit/index.js';
 import { cliMode, cliTableStyle, resolveCommandScope, scopeLister, scopeNotice, standingCardOptions, type CliTableStyle, type ScopeResolution } from '#surfaces/core/cli-human/index.js';
 import type { ApprovalCommandContext } from './context.js';
-import { APPROVAL_LIST, approvalLines, approvalPickLabel, approvalTable, approvalWhat, isPending, onHardFloor, readableApprovals } from './approval-view.js';
+import { APPROVAL_LIST, approvalLines, approvalPickLabel, approvalTable, approvalWhat, isPending, isUnshown, onHardFloor, readableApprovals } from './approval-view.js';
 import { assertInputFields, inputSchemaText, type InputSchema } from './input-check.js';
 import { cardIo, scopeCancelled, sinksOf } from './io.js';
 import registry from './approval.json' with { type: 'json' };
@@ -184,13 +184,13 @@ async function approvalCardOutcome(record: ApprovalRecord, reason: string | unde
   const request = record.request;
   const preview = request.schemaVersion === 3 && request.subject.kind === 'run-create' ? request.preview : undefined;
   const packageReview = Boolean(preview) || requiresPersonRunInputDecision(request);
-  const canAllow = !packageReview || Boolean(preview?.text && !preview.cut);
-  const guidance = canAllow ? [] : [preview?.cut?.kept ? t('terminal.approval.window.detail.kept', { path: preview.cut.kept }, locale) : t('cli.approval.tableDetails', {}, locale)];
+  const unshown = isUnshown(record), canAllow = !unshown && (!packageReview || Boolean(preview?.text && !preview.cut));
+  const guidance = canAllow || unshown ? [] : [preview?.cut?.kept ? t('terminal.approval.window.detail.kept', { path: preview.cut.kept }, locale) : t('cli.approval.tableDetails', {}, locale)];
   const options = standingCardOptions(locale, { hardFloor: onHardFloor(record) });
   const answer = await ask({ title: t('cli.approval.card.title', { what: approvalWhat(record, locale) }, locale),
     body: [...approvalLines(record, now, locale, false, packageReview), ...guidance, own ? t('cli.approval.card.reasonGiven', { reason: own }, locale) : t('cli.approval.card.reasonDefault', {}, locale)],
     exactBody: packageReview, markHiddenBody: packageReview,
-    ...(!canAllow ? { notice: t('terminal.approval.window.reviewIncomplete', {}, locale) } : {}),
+    ...(!canAllow ? { notice: unshown ? t('terminal.approval.window.unshown', {}, locale) : t('terminal.approval.window.reviewIncomplete', {}, locale) } : {}),
     options: canAllow ? options : options.map(option => option.role === 'yes' ? { ...option, disabled: true, label: t('terminal.approval.window.choice.unavailable', {}, locale) } : option) }, expiresAt);
   if (Date.now() >= expiresAt) return { text: t('cli.approval.card.expired', {}, locale), recorded: false };
   if (answer !== 'no' && (answer !== 'once' || !canAllow)) return { text: t('cli.approval.card.nothing', {}, locale), recorded: false };
