@@ -1,5 +1,6 @@
 import { t, type Locale } from '#platform/index.js';
 import type { AgentContent, AgentDefinition, AgentStanding, ReadableSkillDefinition } from '#domain/index.js';
+import type { AgentListing } from '#engine/index.js';
 import { cliTableStyle, formatAgo, renderCliTable, safeCell } from '#surfaces/core/cli-human/index.js';
 import type { AgentsCommandContext, AgentUsePreview } from './context.js';
 
@@ -33,13 +34,18 @@ function forest(items: readonly AgentDefinition[]): readonly (readonly [AgentDef
   for (const item of items) visit(item, 0);
   return out;
 }
-export function agentTable(items: readonly AgentDefinition[], locale: Locale, context: AgentsCommandContext): string {
+/** Each WorkClass with the agent's standing beside it: a retired agent stays listed and says so, without one more column at 80 cells. */
+const listedWorkClasses = (item: AgentDefinition, standings: AgentListing['standings'], locale: Locale) => item.content.workClasses.map(workClass => {
+  const row = standings.find(value => value.agentId === item.agentId && value.workClass === workClass);
+  return row ? `${workClass} (${standingLabel(row.standing, locale)})` : workClass;
+}).join(', ');
+export function agentTable(items: readonly AgentDefinition[], standings: AgentListing['standings'], locale: Locale, context: AgentsCommandContext): string {
   const now = Date.now();
   return renderCliTable([{ header: t('agents.column.id', {}, locale) }, { header: t('agents.column.name', {}, locale), shrink: true }, { header: t('agents.column.revision', {}, locale) },
     { header: t('agents.column.parent', {}, locale) }, { header: t('agents.column.workClasses', {}, locale) }, { header: t('agents.column.skills', {}, locale) },
     { header: t('agents.column.changed', {}, locale) }],
   forest(items).map(([item, depth]) => [`${'  '.repeat(Math.max(0, depth - 1))}${depth ? '└ ' : ''}${item.agentId}`, item.content.name, item.revision, item.content.parentAgentId ?? '-',
-    item.content.workClasses.join(', '), item.content.skills.length, formatAgo(item.provenance.definedAtMs, now, locale)]), cliTableStyle(context));
+    listedWorkClasses(item, standings, locale), item.content.skills.length, formatAgo(item.provenance.definedAtMs, now, locale)]), cliTableStyle(context));
 }
 export function skillTable(items: readonly ReadableSkillDefinition[], locale: Locale, context: AgentsCommandContext): string {
   const now = Date.now();

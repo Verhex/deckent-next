@@ -12,7 +12,10 @@ import { agentLines } from './render.js';
 interface WriteContext { readonly root: string; readonly options: ConfigLoadOptions; readonly locale: Locale; readonly scope: ScopeResolution; readonly inputMaxBytes: number;
   readonly ask: (request: CliCardRequest) => Promise<string | null>;
   /** S8-4: the open `revise-agent` suggestion this new revision decides (`--suggestion`, full id). */
-  readonly suggestion?: string }
+  readonly suggestion?: string; readonly scorecards: boolean }
+/** What a saved agent needs next: work, its record, and the scorecard switch while that is off. */
+export const savedAgent = (agent: AgentDefinition, scorecards: boolean, locale: Locale) => [t('agents.done.agent', { id: agent.agentId, revision: agent.revision }, locale),
+  t('agents.next.agent', { id: agent.agentId, scope: agent.scopeId }, locale), ...(scorecards ? [] : [t('agents.next.scorecards', { scope: agent.scopeId }, locale)])].join('\n');
 /** BeUser E-09: what a revision changes, field by field (a long persona is named, not repeated); "no change" when the file equals the current one. */
 function agentDiff(before: AgentDefinition['content'], after: AgentDefinition['content'], locale: Locale): string[] {
   const skills = (rows: readonly SkillRef[]) => rows.map(row => `${row.skillId}@${row.revision}`).join(', ') || '-';
@@ -80,5 +83,5 @@ export async function agentsWrite(action: 'define' | 'define-skill', input: stri
       t('agents.card.agent.body', {}, locale)])) return cancelled();
   const result = await context.defineAgent!(io.root, { schemaVersion: 1, commandId: randomUUID(), scopeId, agentId, expectedRevision: previous, content,
     ...(io.suggestion ? { fromSuggestion: io.suggestion } : {}) }, io.options);
-  emit(t('agents.done.agent', { id: result.item.agentId, revision: result.item.revision }, locale), sinks);
+  emit(savedAgent(result.item, io.scorecards, locale), sinks);
 }

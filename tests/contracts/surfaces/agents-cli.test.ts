@@ -46,7 +46,7 @@ const agent: AgentDefinition = { schemaVersion: 1, scopeId: 'scope', agentId: 'i
   provenance: { author: { ...author, issuer: 'local-os/mcp', ai: true }, commandId: 'a1', definedAtMs: 1 } };
 function handlers(calls: unknown[], existing: AgentDefinition | null = null) {
   return {
-    listAgents: async () => ({ schemaVersion: 1 as const, scopeId: 'scope', items: [agent] }),
+    listAgents: async () => ({ schemaVersion: 1 as const, scopeId: 'scope', items: [agent], standings: [] as { agentId: string; workClass: string; standing: 'active' | 'retired' }[] }),
     inspectAgent: async (_root: string, query: { agentId: string }) => existing && query.agentId === existing.agentId
       ? { schemaVersion: 1 as const, status: 'ok' as const, item: existing, history: [existing] } : { schemaVersion: 1 as const, status: 'not-found' as const, id: query.agentId },
     listSkills: async () => ({ schemaVersion: 1 as const, scopeId: 'scope', items: [skill] }),
@@ -138,6 +138,35 @@ it('a cancelled scope card reports cancellation, exits 1 and reads no agents', a
   expect(await agentsCommand(['agents', '--lang', 'en'], { root: f.root, env: f.env, stdin: tty(), stdout: capture().sink, stderr: err.sink,
     configChoiceSources: () => ({ list: async () => Object.freeze(Object.assign(['one', 'two'].map(value => ({ value, label: value })), { partial: false })) }), listAgents: read })).toBe(1);
   expect(err.text()).toContain('Cancelled'); expect(read).not.toHaveBeenCalled();
+});
+
+it('SA1: the only usable scope is taken without a card on a change and a read, and the notice says so; two scopes, or a default that names another, still ask', async () => {
+  const f = await project(), calls: unknown[] = []; card.interactive = true;
+  const run = async (scopes: string[], config: object, args = ['define', '--input', 'agent.json']) => {
+    await writeFile(join(f.root, '.deckent', 'config.json'), JSON.stringify(config)); clearConfigCache(); card.asked = [];
+    const out = capture();
+    await agentsCommand(['agents', ...args, '--lang', 'en'], { root: f.root, env: f.env, stdin: tty(), stdout: out.sink, stderr: out.sink, ...handlers(calls),
+      configChoiceSources: () => ({ list: async () => Object.freeze(Object.assign(scopes.map(value => ({ value, label: value })), { partial: false })) }) });
+    return out.text();
+  };
+  card.answers = ['apply'];
+  expect(await run(['scope'], { terminal: { scopeId: 'scope' } })).toContain('scope: scope (the only one you can use)');
+  expect(card.asked.map(request => request.title)).toEqual(['New agent?']); expect(calls).toMatchObject([['agent', { scopeId: 'scope' }]]);
+  await run(['scope'], {}, []); expect(card.asked).toEqual([]);
+  for (const [scopes, config] of [[['scope', 'other'], {}], [['scope'], { terminal: { scopeId: 'gone' } }]] as const) {
+    card.answers = [null]; await run([...scopes], config); expect(card.asked.map(request => request.title)).toEqual(['Scope for deckent agents']);
+  }
+  expect(calls).toHaveLength(1);
+});
+it('SA1: a retired agent stays in the list and says so beside its WorkClass; one with no recorded standing shows the WorkClass alone', async () => {
+  const f = await project(), show = async (locale: string, standings: { agentId: string; workClass: string; standing: 'active' | 'retired' }[]) => {
+    const out = capture(); await agentsCommand(['agents', '--scope', 'scope', '--lang', locale], { root: f.root, env: f.env, stdout: out.sink, ...handlers([]),
+      listAgents: async () => ({ schemaVersion: 1 as const, scopeId: 'scope', items: [agent], standings }) });
+    return out.text();
+  };
+  const row = (workClass: string, standing: 'active' | 'retired') => ({ agentId: 'invoice-auditor', workClass, standing });
+  expect(await show('tr', [row('feature', 'retired')])).toMatch(/invoice-auditor.*feature \(emekli\)/u);
+  expect(await show('en', [row('feature', 'active')])).toContain('feature (promoted)'); expect(await show('en', [])).not.toContain('feature (');
 });
 
 it('BeUser E-02: --example shows a filled file with this installation\'s WorkClasses; a bad file names its field; an unknown WorkClass lists the valid ones before any card', async () => {

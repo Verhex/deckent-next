@@ -507,6 +507,7 @@
   "cli.human.scope.defaultOption": "{scope} (varsayılan)",
   "cli.human.scope.noticeDefault": "Kapsam: {scope} (varsayılan)",
   "cli.human.scope.notice": "Kapsam: {scope} (seçilen)",
+  "cli.human.scope.noticeSole": "Kapsam: {scope} (kullanabildiğiniz tek kapsam)",
   "cli.human.acceptance.line": "kabul: {kind} · {check}",
   "cli.human.acceptance.exitCode": "çıkış kodu",
   "cli.human.acceptance.operationRecord": "sistemin geri okuduğu işlem kaydı",

@@ -50,6 +50,19 @@ describe('registry-driven config surface', () => {
     inspectPermitCoverage.mockResolvedValue(null); expect(await set('execution.adoption.workPermit.enabled', 'false')).not.toContain('claude-coding');
     inspectPermitCoverage.mockClear(); await set('max_workers', '2'); expect(inspectPermitCoverage).not.toHaveBeenCalled();
   });
+  it('SA1: turning scorecards on without the signing key names the key and the exact command, from the CLI and the terminal; off, a ready key and other keys say nothing', async () => {
+    const inspectCatalogAggregator = vi.fn(async () => ({ principal: { issuer: 'host/catalog-aggregator', subject: 'uid:1' }, ready: false })), f = fixture(),
+      ctx = { ...f.ctx, inspectCatalogAggregator, stdin: { isTTY: true } as never, stdout: { ...f.ctx.stdout, isTTY: true } as never };
+    const set = async (key: string, value: string) => { f.output.length = 0; await configCommand(['config', 'set', key, value, '--scope', 'team west', '--lang', 'en'], ctx); return f.output.join(''); };
+    const command = "deckent agents enrol-signer --scope 'team west' --principal host/catalog-aggregator:uid:1 --label aggregator";
+    for (const [key, value] of [['catalogEvolution.mode', '"shadow"'], ['catalogEvolution', '{"mode":"on"}']] as const) expect(await set(key, value)).toContain(command);
+    registerProviderConfig(); const root = await mkdtemp(join(tmpdir(), 'scorecard-')); roots.push(root);
+    await mkdir(join(root, '.deckent')); await writeFile(join(root, '.deckent/config.json'), JSON.stringify({ terminal: { scopeId: 'team west' } }));
+    expect((await configSlash(root, 'set catalogEvolution.mode "shadow"', ctx as never, { env: homeEnv(root) }, 'en', 80)).join('\n')).toContain(command);
+    inspectCatalogAggregator.mockRejectedValueOnce(new Error('held')); expect(await set('catalogEvolution.mode', '"shadow"')).toContain('could not be read');
+    inspectCatalogAggregator.mockResolvedValueOnce({ principal: { issuer: 'host/catalog-aggregator', subject: 'uid:1' }, ready: true }); expect(await set('catalogEvolution.mode', '"shadow"')).not.toContain('enrol-signer');
+    inspectCatalogAggregator.mockClear(); await set('catalogEvolution.mode', '"off"'); await set('max_workers', '2'); expect(inspectCatalogAggregator).not.toHaveBeenCalled();
+  });
   it.skipIf(process.platform === 'win32')('allow-target reads installation records through the selected global directory', async () => {
     const root = await mkdtemp(join(tmpdir(), 'target-')), alias = join(root, 'alias'), global = join(root, 'global');
     roots.push(root);

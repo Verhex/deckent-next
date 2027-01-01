@@ -17,7 +17,7 @@ type Action = typeof ACTIONS[number];
 interface Parsed { action: Action | null; words: string[]; scope?: string; language?: string; input?: string; principal?: string; label?: string; workClass?: string; suggestion?: string;
   fromSuggestion?: string; id?: string; task?: string; revision?: string; json: boolean; help: boolean; schema?: true; example?: true }
 /** How many words each action takes (`optional`: at most that many) and whether it needs `--input` (null: the bare agent list); S8-5 `enrol-signer`
- * takes `--principal` and `--label`; S8-4 standing cards take `--work-class` (and optionally `--suggestion`), a define may come `--from-suggestion` with `--id`. */
+ * takes `--label` and optionally `--principal` (absent: the scope's scorecard aggregator); S8-4 standing cards take `--work-class` (and optionally `--suggestion`), a define may come `--from-suggestion` with `--id`. */
 type Shape = { words: number; input: boolean; enrol?: true; optional?: true; workClass?: true; suggestion?: true; draft?: true; file?: true; taskRevision?: true };
 const card: Shape = { words: 1, input: false, workClass: true, suggestion: true };
 const SHAPE: Readonly<Record<Action | 'list', Shape>> = { list: { words: 0, input: false }, inspect: { words: 1, input: false },
@@ -52,7 +52,7 @@ function parse(argv: readonly string[]): Parsed {
   // A define comes from a file or from a suggestion's draft (`--from-suggestion` + `--id`), never both; `--suggestion` names the revise suggestion a file decides.
   const draft = result.fromSuggestion !== undefined || result.id !== undefined;
   if (!result.help && !result.schema && !result.example && ((shape.optional ? result.words.length > shape.words : result.words.length !== shape.words) || (shape.input && !draft && result.input === undefined)
-    || (draft && (result.input !== undefined || result.suggestion !== undefined || !result.fromSuggestion || !result.id)) || (shape.enrol && (!result.principal || !result.label))
+    || (draft && (result.input !== undefined || result.suggestion !== undefined || !result.fromSuggestion || !result.id)) || (shape.enrol && !result.label)
     || (shape.workClass && !result.workClass) || (shape.draft && result.suggestion !== undefined && result.input === undefined)
     || (shape.taskRevision && (!result.task || !/^[1-9]\d*$/u.test(result.revision ?? '') || !Number.isSafeInteger(Number(result.revision)))))) throw ErrorRegistry.createError('CLI_USAGE');
   return result;
@@ -72,9 +72,9 @@ export async function agentsCommand(argv: readonly string[], context: AgentsComm
   const interactive = cliMode(context, args.json).mode === 'interactive', configured = (config.terminal as { scopeId?: unknown } | undefined)?.scopeId;
   const ask = cardIo(context, locale, config.approvals.sessionTtlMs).ask;
   const scope = await resolveCommandScope({ command: 'deckent agents', locale, explicit: args.scope, configured: typeof configured === 'string' ? configured : undefined,
-    mutating: writing, interactive, listScopes: scopeLister(context, root, options), pick: ask });
+    mutating: writing, interactive, listScopes: scopeLister(context, root, options), pick: ask, takeSole: true });
   if (!scope) { emit(t('agents.cancelled', {}, locale), { ...sinks, level: 'warning' }); return 1; }
-  const io = { root, options, locale, scope, ask, inputMaxBytes: config.cli.invocationInputMaxBytes };
+  const io = { root, options, locale, scope, ask, inputMaxBytes: config.cli.invocationInputMaxBytes, scorecards: config.catalogEvolution.mode !== 'off' };
   if ((SIGNER_ACTIONS as readonly string[]).includes(args.action ?? '')) return signersCommand(args.action as SignerAction, { ...args, id: args.words[0] }, context, { ...io, json: args.json });
   if ((EVOLUTION_ACTIONS as readonly string[]).includes(args.action ?? '')) return evolutionCommand(args.action as EvolutionAction, args, context, { ...io, json: args.json });
   if (writing && args.fromSuggestion) return draftDefine(args.action as 'define' | 'define-skill', args, context, { ...io, json: args.json });
@@ -117,5 +117,5 @@ export async function agentsCommand(argv: readonly string[], context: AgentsComm
     : await context.listAgents?.(root, { schemaVersion: 1, scopeId, limit: limits.list.limit }, options);
   if (!listing) throw ErrorRegistry.createError('AGENT_CATALOG_UNAVAILABLE');
   show(listing, () => !listing.items.length ? args.action === 'skills' ? t('agents.skills.none', {}, locale) : t('agents.none', {}, locale)
-    : args.action === 'skills' ? skillTable(listing.items as never, locale, context) : agentTable(listing.items as never, locale, context));
+    : args.action === 'skills' ? skillTable(listing.items as never, locale, context) : agentTable(listing.items as never, 'standings' in listing ? listing.standings : [], locale, context));
 }

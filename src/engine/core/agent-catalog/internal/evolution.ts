@@ -10,6 +10,8 @@ import { catalogEvolutionActions, catalogSuggestionAuditSubject, catalogSuggesti
 
 /** The composition root's catalog aggregator for one scope (the installation owner's `<issuer>/catalog-aggregator`, workload-verified). */
 export const catalogAggregatorFor = (owner: Ref, scopeId: string) => catalogAggregatorPrincipal(owner, [scopeId]);
+/** That identity and whether it holds an active host key here (`AgentStandingApplication.ready`). */
+export interface CatalogAggregatorState { readonly principal: Ref; readonly ready: boolean }
 const LABELS = Object.freeze({ relation: 'association-not-causation', rate: 'acceptance-rate-not-accuracy' } as const);
 type Move = 'promote' | 'demote' | 'restore' | 'retire' | 'narrow';
 type Ref = { readonly issuer: string; readonly subject: string };

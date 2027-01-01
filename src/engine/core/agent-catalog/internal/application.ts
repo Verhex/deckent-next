@@ -44,8 +44,11 @@ export class AgentCatalogApplication {
   }
   async listAgents(input: unknown, credential?: unknown): Promise<AgentListing> {
     const query = agentListQuerySchema.parse(input);
-    return this.read(query.scopeId, credential, async store => ({ schemaVersion: 1 as const, scopeId: query.scopeId,
-      items: (await store.listAgents(query.scopeId, query.limit)).slice(0, query.limit).map(row => inScope(row, query.scopeId)) }));
+    return this.read(query.scopeId, credential, async store => {
+      const items = (await store.listAgents(query.scopeId, query.limit)).slice(0, query.limit).map(row => inScope(row, query.scopeId)), standings: AgentListing['standings'][number][] = [];
+      for (const item of items) standings.push(...(await this.standingsOf(store, item)).map(({ agentId, workClass, standing }) => ({ agentId, workClass, standing })));
+      return { schemaVersion: 1 as const, scopeId: query.scopeId, items, standings };
+    });
   }
   async inspectAgent(input: unknown, credential?: unknown): Promise<AgentInspection> {
     const query = agentInspectQuerySchema.parse(input), max = AGENT_CATALOG_LIMITS.historyMax;

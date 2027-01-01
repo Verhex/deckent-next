@@ -6,12 +6,13 @@ import { cliTableStyle, formatAgo, formatDecimal, renderCliTable, safeCell, scop
 import { sinksOf } from '#surfaces/core/cli-approval/index.js';
 import type { AgentsCommandContext } from './context.js';
 import { counts, detailLines, modelLine } from './stats.js';
+import { savedAgent } from './write.js';
 import limits from './limits.json' with { type: 'json' };
 
 /** S8-3/S8-4 `deckent agents` suggestion and standing actions (S8-DESIGN §6, §7): the list and show read; every other action is one person's card. */
 export const EVOLUTION_ACTIONS = ['suggestions', 'promote', 'demote', 'restore', 'retire', 'dismiss', 'standing'] as const;
 export type EvolutionAction = typeof EVOLUTION_ACTIONS[number];
-interface Io { readonly root: string; readonly options: ConfigLoadOptions; readonly locale: Locale; readonly scope: ScopeResolution; readonly json: boolean;
+interface Io { readonly root: string; readonly options: ConfigLoadOptions; readonly locale: Locale; readonly scope: ScopeResolution; readonly json: boolean; readonly scorecards: boolean;
   readonly ask: (request: CliCardRequest) => Promise<string | null> }
 type Args = { readonly words: readonly string[]; readonly workClass?: string | undefined; readonly suggestion?: string | undefined; readonly fromSuggestion?: string | undefined; readonly id?: string | undefined };
 const need = <T>(value: T | undefined): T => { if (!value) throw ErrorRegistry.createError('AGENT_CATALOG_UNAVAILABLE'); return value; };
@@ -137,8 +138,9 @@ export async function evolutionCommand(action: EvolutionAction, args: Args, cont
   if (!await card(title(action, locale), body)) return cancelled();
   const done = await need(context.changeStanding)(io.root, { schemaVersion: 1, scopeId, commandId: randomUUID(), action, agentId, revision, workClass,
     expectedStandingRevision: standing.standingRevision, suggestionId: suggestion?.suggestionId ?? null }, io.options);
-  emit(t('agentsevo.done.move', { id: safeCell(agentId), workClass: safeCell(workClass), standing: standingLabel(done.standings[0]?.standing ?? TO[action], locale),
-    displaced: done.standings.length > 1 ? t('agentsevo.done.displaced', { id: safeCell(done.standings[1]!.agentId) }, locale) : '' }, locale), sinks);
+  emit([t('agentsevo.done.move', { id: safeCell(agentId), workClass: safeCell(workClass), standing: standingLabel(done.standings[0]?.standing ?? TO[action], locale),
+    displaced: done.standings.length > 1 ? t('agentsevo.done.displaced', { id: safeCell(done.standings[1]!.agentId) }, locale) : '' }, locale),
+    ...(action === 'retire' ? [t('agentsevo.next.retire', { id: agentId, scope: scopeId }, locale)] : [])].join('\n'), sinks);
 }
 
 /** `deckent agents define --from-suggestion <id> --id <agent-id>` / `define-skill …`: the draft rendered now from what you may read, on one card. */
@@ -159,7 +161,7 @@ export async function draftDefine(action: 'define' | 'define-skill', args: Args,
     emit(t('agents.cancelled', {}, locale), { level: 'warning', ...sinks }); return EXIT_CODES.error;
   }
   const done = await need(context.defineFromSuggestion)(io.root, { schemaVersion: 1, scopeId, suggestionId: view.suggestionId, id: args.id!, expectedRevision, draftDigest: shown.digest, commandId: randomUUID() }, io.options);
-  emit('agentId' in done.item ? t('agents.done.agent', { id: done.item.agentId, revision: done.item.revision }, locale) : t('agents.done.skill', { id: done.item.skillId, revision: done.item.revision }, locale), sinks);
+  emit('agentId' in done.item ? savedAgent(done.item, io.scorecards, locale) : t('agents.done.skill', { id: done.item.skillId, revision: done.item.revision }, locale), sinks);
 }
 
 /** S8-4 (owner Q-S13): after a revoke card, the promotions the key signed that are still in effect, with a one-step demote (a person's card). */

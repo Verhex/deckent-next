@@ -23,6 +23,8 @@ export interface ConfigCommandContext extends CliBaseContext, TargetPermissionHo
   describeRuntimeService?: DescribeService;
   /** What the turned-on job delivery permit reaches, said right after a change that leaves it on (null = off). */
   inspectPermitCoverage?: (root: string, options: ConfigLoadOptions) => Promise<PermitCoverage | null>;
+  /** The scorecard aggregator's identity and whether it can sign: turning scorecards on without its key writes nothing, said right after the change. */
+  inspectCatalogAggregator?: (root: string, scopeId: string, options: ConfigLoadOptions) => Promise<{ readonly principal: { readonly issuer: string; readonly subject: string }; readonly ready: boolean }>;
   resolveConfigPrincipal?: (root: string, scopeId: string, options: ConfigLoadOptions) => Promise<VerifiedPrincipal>;
   /** C-SETUP: the `/config` window on a person's terminal (bare `deckent config`, `config set <key>` without a value). */
   openConfigPanel?: ConfigPanelOpener;
@@ -165,9 +167,9 @@ export async function configCommand(argv: readonly string[], context: ConfigComm
   const remaining = action !== 'unset' ? undefined : isAgentEnvironmentIndex(keyPath) ? await layerElement(app, keyPath, layer) : await app.explain({ keyPath });
   // A restart-apply change is compared with the running service's own fingerprint, so "restart" is a measured state, not a standing hint.
   const service = field.apply === 'restart' ? await configServiceState(root, options, context.describeRuntimeService) : null;
-  const coverage = await permitCoverageAfter(context, root, options, keyPath);
+  const coverage = await permitCoverageAfter(context, root, options, keyPath), scorecardKey = await scorecardKeyAfter(context, root, options, scopeId, keyPath, value, locale);
   emit({ ...result, ...(outcome.approvalId ? { approvalId: outcome.approvalId } : {}), ...(service ? { service } : {}), ...(coverage ? { permitCoverage: coverage } : {}) }, { ...sinks,
-    render: () => [...renderConfigChanged(keyPath, layer, field.apply, result, service, locale, remaining, entryOutcome(held, keyPath, result)), ...permitCoverageText(coverage, locale)].join('\n') });
+    render: () => [...renderConfigChanged(keyPath, layer, field.apply, result, service, locale, remaining, entryOutcome(held, keyPath, result)), ...permitCoverageText(coverage, locale), ...scorecardKey].join('\n') });
   if (!parsed.json && registersOperations(keyPath) && person()) await offerOperationsBaseline(context, root, options, locale, sinks);
 }
 const PERMIT_KEY = 'execution.adoption.workPermit';
@@ -177,6 +179,14 @@ async function permitCoverageAfter(context: ConfigCommandContext, root: string, 
   return await context.inspectPermitCoverage?.(root, options).catch(() => null) ?? null;
 }
 const permitCoverageText = (coverage: PermitCoverage | null, locale: Locale) => coverage ? permitCoverageRows(coverage, locale).flatMap(row => [row.text, ...(row.next ? [`→ ${row.next}`] : [])]) : [];
+/** After a change that turns scorecards on (shadow or on): the missing signing key and its command; without the key the pass writes nothing. Read-soft: the write stands. */
+async function scorecardKeyAfter(context: ConfigCommandContext, root: string, options: ConfigLoadOptions, scopeId: string, keyPath: string, value: unknown, locale: Locale): Promise<string[]> {
+  const mode = keyPath === 'catalogEvolution.mode' ? value : keyPath === 'catalogEvolution' ? (value as { mode?: unknown } | undefined)?.mode : undefined;
+  if (!context.inspectCatalogAggregator || mode === undefined || mode === 'off') return [];
+  const state = await context.inspectCatalogAggregator(root, scopeId, options).catch(() => null);
+  return !state ? [t('agentstats.signer.unavailable', {}, locale)] : state.ready ? []
+    : [t('agentsevo.monitor.unsigned', {}, locale), t('agentsevo.monitor.unsignedAction', { scope: scopeId, principal: `${state.principal.issuer}:${state.principal.subject}` }, locale)];
+}
 /** BeUser ZEY-02: after registering operations the person who lacks their cells gets the founder-baseline card at once (the installer's own plan). */
 async function offerOperationsBaseline(context: ConfigCommandContext, root: string, options: ConfigLoadOptions, locale: Locale,
   sinks: { stdout?: import('#platform/index.js').OutputSink; stderr?: import('#platform/index.js').OutputSink }) {
@@ -318,7 +328,8 @@ export async function terminalConfigWrite(root: string, request: Omit<ConfigWrit
   const app = context.configApplication!(root, options), field = await app.explain({ keyPath: request.keyPath });
   const remaining = request.action !== 'unset' ? undefined : isAgentEnvironmentIndex(request.keyPath) ? await layerElement(app, request.keyPath, layer) : field;
   return { status: outcome.status, lines: [...renderConfigChanged(request.keyPath, layer, field.apply, outcome.result, null, locale, remaining, entryOutcome(held, request.keyPath, outcome.result)),
-    ...permitCoverageText(await permitCoverageAfter(context, root, options, request.keyPath), locale)], approvalId: outcome.approvalId };
+    ...permitCoverageText(await permitCoverageAfter(context, root, options, request.keyPath), locale),
+    ...await scorecardKeyAfter(context, root, options, scopeId, request.keyPath, request.action === 'set' ? request.value : undefined, locale)], approvalId: outcome.approvalId };
 }
 
 /** `/config key=value` (T3 L4 shortcut): the key's schema reads the text (the text itself, else its JSON); the project layer is written. */

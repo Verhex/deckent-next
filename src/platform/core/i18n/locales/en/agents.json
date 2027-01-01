@@ -43,6 +43,8 @@
   "agents.card.skill.title": "Save this skill?",
   "agents.card.skill.body": "Saved as your own local skill under your name, pinned by its content digest. Agents keep the revision they pinned.",
   "agents.done.agent": "Agent {id} saved (revision {revision}).",
+  "agents.next.agent": "Next: run deckent and say what you want done; if this agent is chosen for the work, the work card names it.\nIts record: deckent agents stats {sh_id} --scope {sh_scope}",
+  "agents.next.scorecards": "Scorecard tracking is off: the numbers are read only when you ask and no suggestion is recorded. To record them without changing which agent is chosen (shadow): deckent config set catalogEvolution.mode '\"shadow\"' --scope {sh_scope}",
   "agents.done.skill": "Skill {id} saved (revision {revision}).",
   "mcp.tool.listAgents": "List the scope's agent definitions (read-only).",
   "mcp.tool.inspectAgent": "Show one agent definition with its pinned skills, manager and revisions (read-only).",

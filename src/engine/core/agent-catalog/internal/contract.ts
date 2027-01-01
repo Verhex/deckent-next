@@ -60,7 +60,9 @@ type Inspection<T> = { readonly schemaVersion: 1; readonly status: 'ok'; readonl
 /** S8-1a: an agent's inspection also names the current revision's standing per bound WorkClass (what the system may select it for). */
 export type AgentInspection = (Extract<Inspection<AgentDefinition>, { status: 'ok' }> & { readonly standings: readonly AgentStanding[] }) | Extract<Inspection<AgentDefinition>, { status: 'not-found' }>;
 export type SkillInspection = Inspection<ReadableSkillDefinition>;
-export interface AgentListing { readonly schemaVersion: 1; readonly scopeId: string; readonly items: readonly AgentDefinition[] }
+export interface AgentListing { readonly schemaVersion: 1; readonly scopeId: string; readonly items: readonly AgentDefinition[];
+  /** The listed current revisions' standing per WorkClass (a retired agent stays listed). */
+  readonly standings: readonly Pick<AgentStanding, 'agentId' | 'workClass' | 'standing'>[] }
 export interface SkillListing { readonly schemaVersion: 1; readonly scopeId: string; readonly items: readonly ReadableSkillDefinition[] }
 export interface AgentCatalogMutation<T> { readonly schemaVersion: 1; readonly replayed: boolean; readonly item: T }
 

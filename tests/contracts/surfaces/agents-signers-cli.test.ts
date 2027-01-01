@@ -1,5 +1,6 @@
 import { generateKeyPairSync } from 'node:crypto';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { PassThrough, Readable } from 'node:stream';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -104,4 +105,38 @@ it('a signer prefix shorter than twelve characters says too short after the huma
   await expect(agentsCommand(['agents', 'revoke-signer', 'abc', '--scope', 'scope'], { root: f.root, env: f.env, stdin: tty(), stdout: capture().sink,
     listSigners: async () => ({ schemaVersion: 1, scopeId: 'scope', items: [] }) })).rejects.toMatchObject({ code: 'CLI_ID_TOO_SHORT', params: { min: 12 } });
   expect(card.asked).toHaveLength(0);
+});
+
+it('SA1: enrol without --principal uses the identity the composition names and the card says so; an unavailable identity is never guessed', async () => {
+  const f = await project(), calls: unknown[] = []; card.interactive = true; card.answers = ['apply'];
+  const argv = ['agents', 'enrol-signer', '--label', 'karne', '--scope', 'scope', '--lang', 'tr'], base = { root: f.root, env: f.env, stdin: tty(), stdout: capture().sink, ...handlers(calls) };
+  await agentsCommand(argv, { ...base, inspectCatalogAggregator: async () => ({ principal: { issuer: 'host/catalog-aggregator', subject: 'uid:1' }, ready: false }) });
+  const shown = JSON.stringify(card.asked[0]);
+  for (const text of ['host/catalog-aggregator:uid:1', 'Bu kimliği deckent doldurdu']) expect(shown).toContain(text);
+  expect(calls).toMatchObject([['enrol', { principal: { issuer: 'host/catalog-aggregator', subject: 'uid:1' }, label: 'karne' }]]);
+  await expect(agentsCommand(argv, base)).rejects.toMatchObject({ code: 'AGENT_CATALOG_UNAVAILABLE' });
+  await expect(agentsCommand(['agents', 'enrol-signer', '--scope', 'scope'], base)).rejects.toMatchObject({ code: 'CLI_USAGE' });
+  expect(calls).toHaveLength(1);
+});
+
+it('SA1: add-signer, import-skill and define end with the next commands, and every printed command runs as printed (a scope with a space too)', async () => {
+  const f = await project(), calls: unknown[] = [], scope = 'team west'; card.interactive = true;
+  await writeFile(join(f.root, 'agent.json'), JSON.stringify({ agentId: 'auditor', name: 'A', persona: 'P', workClasses: ['feature'], skills: [], parentAgentId: null }));
+  await writeFile(join(f.root, 'skill.json'), JSON.stringify(JSON.parse(await readFile(join(f.root, 'bundle.json'), 'utf8'))));
+  const context = { root: f.root, env: f.env, stdin: tty(), ...handlers(calls), inspectAgent: async () => ({ schemaVersion: 1 as const, status: 'not-found' as const, id: 'auditor' }),
+    defineAgent: async (_root: string, input: { scopeId: string }) => { calls.push(['define', input]); return { schemaVersion: 1 as const, replayed: false, item: { agentId: 'auditor', revision: 1, scopeId: input.scopeId } as never }; },
+    inspectAgentStats: async (_root: string, query: unknown) => { calls.push(['stats', query]); return { status: 'not-found' } as never; } };
+  const run = async (words: readonly string[]) => { card.answers = ['apply']; const out = capture(); await agentsCommand(words, { ...context, stdout: out.sink }); return out.text(); };
+  // The shell itself splits the printed command, as it would for the person who pastes it.
+  const printed = (text: string) => [...text.matchAll(/: deckent (.+)$/gmu)].map(match => execFileSync('sh', ['-c', `printf '%s\\0' ${match[1]!}`], { encoding: 'utf8' }).split('\0').slice(0, -1));
+  const afterKey = printed(await run(['agents', 'add-signer', '--input', 'key.json', '--scope', scope, '--lang', 'tr']));
+  expect(afterKey).toEqual([['agents', 'import-skill', '--example'], ['agents', 'import-skill', '--input', 'skill.json', '--scope', scope]]);
+  await run(afterKey[0]!);
+  const afterSkill = printed(await run(afterKey[1]!));
+  expect(afterSkill).toEqual([['agents', 'define', '--example'], ['agents', 'define', '--input', 'agent.json', '--scope', scope]]);
+  await run(afterSkill[0]!);
+  const afterAgent = printed(await run(afterSkill[1]!));
+  expect(afterAgent).toEqual([['agents', 'stats', 'auditor', '--scope', scope], ['config', 'set', 'catalogEvolution.mode', '"shadow"', '--scope', scope]]);
+  await expect(run(afterAgent[0]!)).rejects.toMatchObject({ code: 'AGENT_CATALOG_NOT_FOUND' });
+  expect(calls).toMatchObject([['add', { scopeId: scope }], ['import', { scopeId: scope }], ['define', { scopeId: scope }], ['stats', { scopeId: scope, agentId: 'auditor' }]]);
 });

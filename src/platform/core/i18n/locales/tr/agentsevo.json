@@ -60,6 +60,7 @@
   "agentsevo.card.reset.body": "Yukarıdaki her ajan adaya döner (yalnız iş kartıyla seçilebilir). Emekli sürümler emekli kalır; kabul edilmiş işler ajanlarını korur.",
   "agentsevo.reset.none": "{workClass} iş türünde terfili ya da daraltılmış ajan yok; sıfırlanacak bir şey yok.",
   "agentsevo.done.move": "{id} · {workClass}: artık {standing}{displaced}.",
+  "agentsevo.next.retire": "Ajan listede kalır; tanımı ve geçmişi: deckent agents inspect {sh_id} --scope {sh_scope}\nBu işte yeniden kullanmak için yeni bir sürüm kaydedin (aday olarak başlar): deckent agents define --input agent.json --scope {sh_scope}",
   "agentsevo.done.displaced": "; {id} aday oldu",
   "agentsevo.done.dismiss": "{id} önerisi reddedildi.",
   "agentsevo.done.reset": "{workClass} iş türünün {count} ajanı yeniden aday.",

@@ -60,6 +60,7 @@
   "agentsevo.card.reset.body": "Every agent above goes back to candidate (selectable only on a Run card). Retired revisions stay retired; Runs already admitted keep their agent.",
   "agentsevo.reset.none": "No promoted or narrowed agent in work class {workClass}; nothing to reset.",
   "agentsevo.done.move": "{id} · {workClass}: now {standing}{displaced}.",
+  "agentsevo.next.retire": "The agent stays in the list; its definition and history: deckent agents inspect {sh_id} --scope {sh_scope}\nTo use it for this work again, save a new revision (it starts as a candidate): deckent agents define --input agent.json --scope {sh_scope}",
   "agentsevo.done.displaced": "; {id} became a candidate",
   "agentsevo.done.dismiss": "Suggestion {id} dismissed.",
   "agentsevo.done.reset": "{count} agent(s) of work class {workClass} are candidates again.",

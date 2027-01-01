@@ -43,6 +43,8 @@
   "agents.card.skill.title": "Bu beceri kaydedilsin mi?",
   "agents.card.skill.body": "Sizin adınıza yerel beceri olarak, içerik özetiyle sabitlenerek kaydedilir. Ajanlar sabitledikleri revizyonu korur.",
   "agents.done.agent": "{id} ajanı kaydedildi (revizyon {revision}).",
+  "agents.next.agent": "Sıradaki adım: terminalde deckent yazıp ne yapılmasını istediğinizi söyleyin; iş için bu ajan seçilirse iş kartında adı yazar.\nKarnesi: deckent agents stats {sh_id} --scope {sh_scope}",
+  "agents.next.scorecards": "Karne takibi kapalı: sayılar yalnız siz sorunca okunur, öneri kaydedilmez. Hangi ajanın seçildiğini değiştirmeden kaydetmek için (gölge kipi): deckent config set catalogEvolution.mode '\"shadow\"' --scope {sh_scope}",
   "agents.done.skill": "{id} becerisi kaydedildi (revizyon {revision}).",
   "mcp.tool.listAgents": "Kapsamın ajan tanımlarını listeler (salt okunur).",
   "mcp.tool.inspectAgent": "Bir ajan tanımını sabitlenmiş becerileri, yöneticisi ve revizyonlarıyla gösterir (salt okunur).",

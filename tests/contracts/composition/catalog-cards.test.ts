@@ -2,11 +2,11 @@ import { Client } from '@modelcontextprotocol/client';
 import { InMemoryTransport } from '@modelcontextprotocol/server';
 import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { defineConfiguredAgent, defineConfiguredFromSuggestion, draftConfiguredSuggestion, enrolConfiguredSigner, inspectConfiguredCatalogMonitor, listConfiguredSuggestions,
+import { defineConfiguredAgent, defineConfiguredFromSuggestion, draftConfiguredSuggestion, enrolConfiguredSigner, inspectConfiguredCatalogMonitor, inspectConfiguredCatalogAggregator, listConfiguredAgents, changeConfiguredStanding, listConfiguredSuggestions,
   prepareConfiguredCatalogAggregation, signedChangeConfiguredStanding, inspectConfiguredAgent } from '#composition/core/agent-catalog/index.js';
 import { listConfiguredMemory, proposeConfiguredMemory, retireConfiguredMemory, verifyConfiguredMemory } from '#composition/core/memory/index.js';
 import { openSqliteLedger } from '#adapters/core/sqlite-ledger/index.js';
@@ -127,5 +127,21 @@ describe('the signed AI path on MCP and the monitor lines', () => {
     } finally { await client.close(); await mcp.close(); }
     const shown = await inspectConfiguredAgent(f.project, { schemaVersion: 1, scopeId: 'scope', agentId: 'auditor' }, f.options);
     expect(shown.status === 'ok' && shown.standings[0]).toMatchObject({ standing: 'active', basis: { kind: 'signed', decidedBy: { issuer: `${f.id.issuer}/mcp`, ai: true } } });
+  });
+  it('SA1: the named aggregator identity is the one whose key makes the pass ready, also while scorecards are off; a retired agent stays listed with its standing and history', async () => {
+    const f = await fixture();
+    await writeFile(join(f.project, '.deckent/config.json'), (await readFile(join(f.project, '.deckent/config.json'), 'utf8')).replace('"mode":"on"', '"mode":"off"')); clearConfigCache();
+    const before = await inspectConfiguredCatalogAggregator(f.project, 'scope', f.options);
+    expect(before).toEqual({ principal: f.aggregator, ready: false });
+    await f.enrol({ ...f.aggregator, issuer: `${f.id.issuer}/catalog-agregator` }, 'e-typo');
+    expect((await inspectConfiguredCatalogAggregator(f.project, 'scope', f.options)).ready).toBe(false);
+    await f.enrol(before.principal, 'e-aggregator');
+    expect((await inspectConfiguredCatalogAggregator(f.project, 'scope', f.options)).ready).toBe(true);
+    await defineConfiguredAgent(f.project, { schemaVersion: 1, commandId: 'a1', scopeId: 'scope', agentId: 'auditor', expectedRevision: null,
+      content: { name: 'A', persona: 'Faturaları eşleştirirsin.', workClasses: ['feature'], skills: [], parentAgentId: null } }, f.options, person);
+    await changeConfiguredStanding(f.project, { schemaVersion: 1, scopeId: 'scope', commandId: 'r1', action: 'retire', agentId: 'auditor', revision: 1, workClass: 'feature', expectedStandingRevision: 1, suggestionId: null }, f.options, person);
+    expect(await listConfiguredAgents(f.project, { schemaVersion: 1, scopeId: 'scope', limit: 5 }, f.options))
+      .toMatchObject({ items: [{ agentId: 'auditor' }], standings: [{ agentId: 'auditor', workClass: 'feature', standing: 'retired' }] });
+    expect(await inspectConfiguredAgent(f.project, { schemaVersion: 1, scopeId: 'scope', agentId: 'auditor' }, f.options)).toMatchObject({ status: 'ok', history: [{ revision: 1 }] });
   });
 });

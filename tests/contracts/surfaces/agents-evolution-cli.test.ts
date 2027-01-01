@@ -65,7 +65,7 @@ function handlers(calls: unknown[], rows: CatalogSuggestionView[] = [view(), ski
         : { schemaVersion: 1 as const, status: 'not-found' as const, suggestionId: query.suggestionId }; },
     inspectAgent: async () => ({ schemaVersion: 1 as const, status: 'ok' as const, item: agent, history: [agent], signers: {}, standings: [standing('candidate')] }),
     inspectSkill: async (_root: string, query: { skillId: string }) => ({ schemaVersion: 1 as const, status: 'not-found' as const, id: query.skillId }),
-    listAgents: async () => ({ schemaVersion: 1 as const, scopeId: 'scope', items: [agent] }),
+    listAgents: async () => ({ schemaVersion: 1 as const, scopeId: 'scope', items: [agent], standings: [] }),
     changeStanding: record('change', { replayed: false, standings: [standing('active', 2)] }), dismissSuggestion: record('dismiss', { replayed: false, state: {} }),
     bulkStanding: record('bulk', { replayed: false, standings: [] }),
     draftSuggestion: async () => ({ suggestion: skillView, draft: { kind: 'skill' as const, content: { name: 'Lessons: feature', text: 'Lessons (1).\n- Fatura: eşle (cause: eksik)' }, lessons: 1, omitted: 0 },
@@ -186,4 +186,11 @@ it('a suggestion digest shorter than the displayed twelve characters reports the
   await expect(agentsCommand(['agents', 'suggestions', 'show', 'abc', '--scope', 'scope'], { root: f.root, env: f.env, stdout: capture().sink,
     listSuggestions: listing })).rejects.toMatchObject({ code: 'CLI_ID_TOO_SHORT', params: { prefix: 'abc', min: 12 } });
   expect(listing).not.toHaveBeenCalled();
+});
+
+it('SA1: retire ends with where the record stays readable and how to bring the agent back; the other moves do not', async () => {
+  const f = await project(); card.interactive = true; card.answers = ['apply', 'apply'];
+  const retired = await run(f, ['retire', 'auditor', '--work-class', 'feature', '--lang', 'en'], []);
+  expect(retired.text).toContain('deckent agents inspect auditor --scope scope'); expect(retired.text).toContain('deckent agents define --input agent.json --scope scope');
+  expect((await run(f, ['promote', 'auditor', '--work-class', 'feature', '--lang', 'en'], [])).text).not.toContain('deckent agents define --input');
 });

@@ -13,7 +13,7 @@ import { revokedPromotionsCard } from './evolution.js';
 /** S8-5 `deckent agents` signer actions (S8-DESIGN §8): the list reads; every other action is one person's card at their own terminal. */
 export const SIGNER_ACTIONS = ['signers', 'enrol-signer', 'add-signer', 'revoke-signer', 'repair-signers', 'import-skill'] as const;
 export type SignerAction = typeof SIGNER_ACTIONS[number];
-interface Io { readonly root: string; readonly options: ConfigLoadOptions; readonly locale: Locale; readonly scope: ScopeResolution; readonly inputMaxBytes: number; readonly json: boolean;
+interface Io { readonly root: string; readonly options: ConfigLoadOptions; readonly locale: Locale; readonly scope: ScopeResolution; readonly inputMaxBytes: number; readonly json: boolean; readonly scorecards: boolean;
   readonly ask: (request: CliCardRequest) => Promise<string | null> }
 const need = <T>(value: T | undefined): T => { if (!value) throw ErrorRegistry.createError('AGENT_CATALOG_UNAVAILABLE'); return value; };
 const principalOf = (ref: { issuer: string; subject: string } | null) => ref ? safeCell(`${ref.issuer}:${ref.subject}`) : '-';
@@ -50,9 +50,12 @@ export async function signersCommand(action: SignerAction, args: { readonly id?:
   const input = async () => readJsonInput(resolvePath(io.root, args.input!), io.inputMaxBytes,
     { subject: 'cli.input.subject.agent', limit: 'CLI_INVOCATION_INPUT_LIMIT', invalid: 'CLI_INVOCATION_INPUT_INVALID', tty: 'CLI_INVOCATION_INPUT_TTY', unavailable: 'CLI_INVOCATION_INPUT_UNAVAILABLE' }, context.stdin);
   if (action === 'enrol-signer') {
-    const at = args.principal!.indexOf(':'), principal = { issuer: args.principal!.slice(0, at), subject: args.principal!.slice(at + 1) };
-    if (at < 1 || !principal.subject) throw ErrorRegistry.createError('CLI_USAGE');
-    if (!await card(t('agentsign.card.enrol.title', {}, locale), t('agentsign.card.enrol.body', { principal: principalOf(principal), label: safeCell(args.label!) }, locale).split('\n'))) return cancelled();
+    // No `--principal`: the identity the scorecard pass itself signs with, from the composition; the card says where it came from.
+    const named = args.principal, at = named?.indexOf(':') ?? 0;
+    if (named !== undefined && (at < 1 || at === named.length - 1)) throw ErrorRegistry.createError('CLI_USAGE');
+    const principal = named !== undefined ? { issuer: named.slice(0, at), subject: named.slice(at + 1) } : (await need(context.inspectCatalogAggregator)(io.root, scopeId, io.options)).principal;
+    if (!await card(t('agentsign.card.enrol.title', {}, locale), t('agentsign.card.enrol.body', { principal: principalOf(principal), label: safeCell(args.label!) }, locale).split('\n')
+      .concat(named === undefined ? [t('agentsign.card.enrol.aggregator', {}, locale)] : []))) return cancelled();
     const done = await need(context.enrolSigner)(io.root, { ...base, principal, label: args.label! }, io.options);
     emit(t('agentsign.done.enrol', { keyId: done.item.keyId, principal: principalOf(principal) }, locale), sinks); return;
   }
@@ -63,7 +66,9 @@ export async function signersCommand(action: SignerAction, args: { readonly id?:
     try { keyId = ed25519KeyId(Buffer.from(command.data.publicKey, 'base64')); } catch { throw ErrorRegistry.createError('SKILL_SIGNER_INVALID'); }
     if (!await card(t('agentsign.card.add.title', {}, locale), t('agentsign.card.add.body', { keyId, purpose: purposeLabel(command.data.purpose, locale), principal: principalOf(command.data.principal),
       label: safeCell(command.data.label) }, locale).split('\n'))) return cancelled();
-    emit(t('agentsign.done.add', { keyId: (await need(context.addSigner)(io.root, command.data, io.options)).item.keyId }, locale), sinks); return;
+    const added = await need(context.addSigner)(io.root, command.data, io.options);
+    emit([t('agentsign.done.add', { keyId: added.item.keyId }, locale),
+      command.data.purpose === 'import' ? t('agentsign.next.import', { scope: scopeId }, locale) : t('agentsign.next.signers', { scope: scopeId }, locale)].join('\n'), sinks); return;
   }
   if (action === 'revoke-signer') {
     // A full key id, or a unique prefix of at least the shown 12 characters.
@@ -96,5 +101,5 @@ export async function signersCommand(action: SignerAction, args: { readonly id?:
   if (!await card(t('agentsign.card.import.title', {}, locale), [`${safeCell(c.skillId)} · ${safeCell(c.content.name)}`, safeCell(c.content.text), '', ...t('agentsign.card.import.body', { source: safeCell(c.source.ref),
     pin: c.pin ?? '-', keyId: safeCell(c.signature?.keyId ?? '-') }, locale).split('\n')])) return cancelled();
   const done = await need(context.importSkill)(io.root, c, io.options);
-  emit(t('agentsign.done.import', { id: done.item.skillId, revision: done.item.revision }, locale), sinks);
+  emit([t('agentsign.done.import', { id: done.item.skillId, revision: done.item.revision }, locale), t('agentsign.next.define', { id: done.item.skillId, scope: scopeId }, locale)].join('\n'), sinks);
 }

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { AgentCatalogApplication, AgentStandingApplication, CATALOG_EVOLUTION_PASS_MODES, assertAuthorityWitness, catalogAggregatorFor, catalogDraftDigest, catalogDraftMinLessons,
   catalogEvolutionRegistryAvailable, renderCatalogDraft, suggestionInspectQuerySchema,
-  type AuthorityWitness, type CatalogDraft, type CatalogSuggestion, type CatalogSuggestionView } from '#engine/index.js';
+  type AuthorityWitness, type CatalogAggregatorState, type CatalogDraft, type CatalogSuggestion, type CatalogSuggestionView } from '#engine/index.js';
 import { AGENT_CATALOG_LIMITS, catalogIdSchema, clientCommandIdSchema, counterSchema, type MemoryEntry } from '#domain/index.js';
 import { attestLocalInteractiveTerminal, localPrincipalChannel, localPrincipalPeer } from '#adapters/index.js';
 import { ErrorRegistry, type ConfigLoadOptions } from '#platform/index.js';
@@ -56,14 +56,22 @@ export async function defineConfiguredFromSuggestion(root: string, input: unknow
       : await catalog.defineSkill({ ...base, skillId: command.id, content: rendered.draft.content });
   } catch (error) { throw queryFailure(error); }
 }
+const aggregatorState = async (context: ScopeContext, scopeId: string): Promise<CatalogAggregatorState> => {
+  const principal = catalogAggregatorFor(context.principal, scopeId);
+  return { principal: { issuer: principal.issuer, subject: principal.subject }, ready: await new AgentStandingApplication(catalogDependencies(context, principal)).ready(scopeId).catch(() => false) };
+};
+/** The aggregator identity the pass signs with in this scope (the same derivation) and whether its key is ready; read only. */
+export async function inspectConfiguredCatalogAggregator(root: string, scopeId: string, options: ConfigLoadOptions = {}): Promise<CatalogAggregatorState> {
+  try { return await aggregatorState(await loadConfiguredScopeContext(root, scopeId, { ...options, heal: false }, 'read'), scopeId); } catch (error) { throw queryFailure(error); }
+}
 /** Soft viewer-scoped monitor: open suggestions, revoked-key promotions, missing aggregator key and unusable registry. */
 export async function inspectConfiguredCatalogMonitor(root: string, scopeId: string, options: ConfigLoadOptions = {}): Promise<readonly string[]> {
   const context = await loadConfiguredScopeContext(root, scopeId, { ...options, heal: false }, 'read'), out: string[] = [], mode = context.config.catalogEvolution.mode;
   if (!catalogEvolutionRegistryAvailable(context.config.catalogEvolution.overlay)) out.push('catalog-evolution-registry-unavailable');
   const viewer = new AgentStandingApplication(catalogDependencies(context)), soft = <T>(work: Promise<T>) => work.catch(() => null);
-  if ((CATALOG_EVOLUTION_PASS_MODES as readonly string[]).includes(mode) && !await soft(new AgentStandingApplication(catalogDependencies(context, catalogAggregatorFor(context.principal, scopeId))).ready(scopeId))) {
-    const principal = catalogAggregatorFor(context.principal, scopeId);
-    out.push(`catalog-aggregator-unsigned:${JSON.stringify([scopeId, principal.issuer, principal.subject])}`);
+  if ((CATALOG_EVOLUTION_PASS_MODES as readonly string[]).includes(mode)) {
+    const { principal, ready } = await aggregatorState(context, scopeId);
+    if (!ready) out.push(`catalog-aggregator-unsigned:${JSON.stringify([scopeId, principal.issuer, principal.subject])}`);
   }
   const open = (await soft(viewer.listSuggestions({ schemaVersion: 1, scopeId, open: true, limit: AGENT_CATALOG_LIMITS.pageMax })))?.items.filter(row => row.state === 'open' && row.mode === 'on').length;
   if (open) out.push(`catalog-suggestions-open:${open}`);
