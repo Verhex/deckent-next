@@ -639,8 +639,8 @@ upgrades with `deckent policy upgrade --template current --scope <id> --preview`
   the signed write tools (`define_agent`, `define_skill`, `import_skill`, `change_agent_standing`, `dismiss_agent_suggestion`) work only
   for an AI principal with its own active signer key and a scoped grant. A suggestion that is closed, expired or whose producer key
   was revoked is refused with `CATALOG_SUGGESTION_STALE`.
-- **Signer keys.** `deckent agents signers` lists keys; `enrol-signer --principal <issuer:subject> --label <text>` creates a host-kept
-  action key for one AI or system principal, `add-signer --input <file>` registers an external public key, `revoke-signer <key-id>`
+- **Signer keys.** `deckent agents signers` lists keys; `enrol-signer --label <text> [--principal <issuer:subject>]` creates a host-kept
+  action key for one AI or system principal (without `--principal`: the scope's scorecard aggregator, named on the card), `add-signer --input <file>` registers an external public key, `revoke-signer <key-id>`
   stops its new, pending and replayed actions at once, `repair-signers` repairs a broken revocation log and `import-skill --input <file>`
   imports a pinned skill signed by an import key of the scope. All are cards on your own terminal.
 - **Subscription Brain.** `deckent models login --connection claude-cli-subscription [--sso]` first signs in the Brain's own login

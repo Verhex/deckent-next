@@ -2329,3 +2329,8 @@ Source: the K05 review rounds (Astra 4202–4204, 4213), the Desktop S1a BeUser 
     for showing a tool result that needs its own question.
   - Then: delivery by one sentence with a real worker; the fixed agent chain (author, reviewer, walker); the agent view and power management.
   - Desktop runs in its own lane beside the agent chain.
+- **389: the first agent package, its key and ledger 83 (2027-01-01, “evet, anahtar bende çevrimdışı dursun, defteri 83'e çıkaran kodu yaz”)**
+  - The publisher key of the first agent package is created and kept offline by the owner. It never enters the repository, CI or a build machine. Accepted cost:
+    the owner signs each package change and keeps the backup. Until the real public key is in the product record, the product installs no package.
+  - Code for the ledger upgrade 82 → 83 may be written: one new table records which package is installed; existing rows do not change. Accepted cost: going
+    back to an older version needs the backup from before the upgrade. Merging it and moving N1 are asked separately.
