@@ -67,6 +67,8 @@ import memoryautomationtr from '../locales/tr/memory-automation.json' with { typ
 import memoryreviewtr from '../locales/tr/memory-review.json' with { type: 'json' };
 import memoryrollouttr from '../locales/tr/memory-rollout.json' with { type: 'json' };
 import agentstr from '../locales/tr/agents.json' with { type: 'json' };
+import agentsetupen from '../locales/en/agentsetup.json' with { type: 'json' };
+import agentsetuptr from '../locales/tr/agentsetup.json' with { type: 'json' };
 import agentsignen from '../locales/en/agentsign.json' with { type: 'json' };
 import agentsigntr from '../locales/tr/agentsign.json' with { type: 'json' };
 import assignmenttr from '../locales/tr/assignment.json' with { type: 'json' };
@@ -136,6 +138,7 @@ export const families = [
   { en: memoryrollouten, tr: memoryrollouttr },
   { en: assignmenten, tr: assignmenttr },
   { en: agentsen, tr: agentstr },
+  { en: agentsetupen, tr: agentsetuptr },
   { en: agentsignen, tr: agentsigntr },
   { en: tuicopyen, tr: tuicopytr },
   { en: tuinotifyen, tr: tuinotifytr },

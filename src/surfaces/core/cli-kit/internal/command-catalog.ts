@@ -170,6 +170,7 @@ export const CLI_CATALOG = [
   ] },
   // S7 agent/skill catalog core: reads (agents by default, inspect, skills, skill) and a person's terminal-card writes (define, define-skill).
   { name: 'agents', group: 'observe', summary: 'agents.help.summary', detail: 'agents.help.detail', args: '[--scope <id>] [--json]', bare: 'handler', children: [
+    action('setup', 'observe', 'agentsetup.help.action.setup', 'agentsetup.help'),
     action('inspect', 'observe', 'agents.help.action.inspect', 'agents.help.detail', { requires: ['<id>'] }),
     action('use', 'observe', 'headless.agent.agents.action', 'headless.agent.agents.help', { requires: ['<id>', '--task <id>', '--revision <number>'] }),
     action('skills', 'observe', 'agents.help.action.skills', 'agents.help.detail'),
@@ -188,7 +189,7 @@ export const CLI_CATALOG = [
     action('promote', 'observe', 'agentsevo.help.action.promote', 'agentsevo.help', { requires: ['<id>', '--work-class <id>'] }),
     action('demote', 'observe', 'agentsevo.help.action.demote', 'agentsevo.help', { requires: ['<id>', '--work-class <id>'] }),
     action('restore', 'observe', 'agentsevo.help.action.restore', 'agentsevo.help', { requires: ['<id>', '--work-class <id>'] }),
-    action('retire', 'observe', 'agentsevo.help.action.retire', 'agentsevo.help', { requires: ['<id>', '--work-class <id>'] }),
+    action('retire', 'observe', 'agentsevo.help.action.retire', 'agentsevo.help', { requires: ['<id>'] }),
     action('dismiss', 'observe', 'agentsevo.help.action.dismiss', 'agentsevo.help', { requires: ['<id>'] }),
     // `reset` is the action's fixed word (usage and summary name it), not an argument placeholder: `requires` lists only the flag.
     action('standing', 'observe', 'agentsevo.help.action.standing', 'agentsevo.help', { requires: ['--work-class <id>'] }),
