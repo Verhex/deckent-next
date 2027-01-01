@@ -181,6 +181,8 @@ son hâliyle okunabilir ([Türkçe](https://github.com/Verhex/deckent-next/blob/
 - **Zincirli teslimlerde sıra önemlidir.** Önce sonraki görevi teslim ederseniz, öncekinin teslimi eski değişikliği geri getirir.
   deckent bundan önce uyarıp size sorar; başka terminalde zaten açık olan kart yenilenmez. Sırayla teslim edin. Çalışma
   klasörünüze doğrudan teslim, eski hâline döndürülmüş dosyayı geri almak yerine reddeder.
+- **İzinli parça teslim edilirken servisi durdurmak.** O teslim gerçekleşmediyse parça artık izninizle kendiliğinden gelmez; deckent
+  size kartla sorar.
 
 ## ERP ve işlemler
 

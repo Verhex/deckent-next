@@ -529,7 +529,10 @@ it('a parked ticket whose effect may have started, and one the service prepares 
 it('a send whose outcome is not known keeps its id: neither r nor a reopen asks again', async () => {
   const shown = await ownTicket(); try {
     shown.stop(PARKED); await shown.press('/deliver\r'); await until(() => shown.has(PREPARE), 'a new question'); shown.lost.next = true; await shown.press('y'); await until(() => shown.made.length === 2 && shown.has('not known yet'), 'the lost send'); shown.asks.length = 0;
-    await shown.press('r'); await shown.press('\u001b'); await until(() => !shown.stdout.frame.includes(title), 'closed'); await shown.press('/deliver\r'); await until(() => shown.has('not known yet'), 'still held');
+    await shown.press('r');
+    // On a slow machine one Esc got lost behind the r (CI 2027-01-01, not reproduced); closing is not what this test is about.
+    for (let n = 0; n < 5 && shown.stdout.frame.includes(title); n++) { await shown.press('\u001b'); await settle(300); }
+    await until(() => !shown.stdout.frame.includes(title), 'closed'); await shown.press('/deliver\r'); await until(() => shown.has('not known yet'), 'still held');
     shown.lost.next = false; await shown.press('y'); await until(() => shown.made.length === 3, 'the same send'); expect(shown.made[2]).toBe(shown.made[1]); expect([shown.asks, shown.other]).toEqual([[], []]);
   } finally { shown.instance.unmount(); }
 });

@@ -178,6 +178,8 @@ between versions are in the [upgrade notes](upgrade-notes.md); the longer text t
 - **The order of chained deliveries matters.** If you deliver the later task first, delivering the earlier one brings its old
   change back. deckent warns before that and asks you; a card already open in another terminal is not refreshed. Deliver in order.
   A direct delivery into your working folder refuses a restored file instead of undoing it.
+- **Stopping the service while a permitted part is being delivered.** If that delivery did not take effect, the part no longer arrives by
+  itself under your permit: deckent asks you with a card.
 
 ## ERP and operations
 
