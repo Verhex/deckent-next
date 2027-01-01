@@ -643,6 +643,10 @@ upgrades with `deckent policy upgrade --template current --scope <id> --preview`
   action key for one AI or system principal (without `--principal`: the scope's scorecard aggregator, named on the card), `add-signer --input <file>` registers an external public key, `revoke-signer <key-id>`
   stops its new, pending and replayed actions at once, `repair-signers` repairs a broken revocation log and `import-skill --input <file>`
   imports a pinned skill signed by an import key of the scope. All are cards on your own terminal.
+- **Built-in agents.** A release can carry one signed package with deckent's first agents and skills. Installing it takes two decisions of a
+  person: trust its publisher in this scope, then install. All of it is written in one step or none of it. This source has no
+  publisher key yet, so there is nothing to install. To withdraw trust: `deckent agents revoke-signer <key-id>`; that key cannot be trusted
+  again in the scope. The maintainer's steps are in [Signing the built-in agent package](#signing-the-built-in-agent-package).
 - **Subscription Brain.** `deckent models login --connection claude-cli-subscription [--sso]` first signs in the Brain's own login
   (the Claude CLI's own sign-in, at your terminal); then `deckent models connect --scope <id> --connection claude-cli-subscription
   --command-id <id> --model <id> [--executable <abs path>] [--config-dir <abs dir>] [--delegate none|ai|system|ai,system]` connects
@@ -663,6 +667,27 @@ upgrades with `deckent policy upgrade --template current --scope <id> --preview`
 - **Recovery.** `deckent doctor` (row `work.recovery`) and the monitor show the Nervous and recovery modes and whether the owner's grant
   `recovery-action`/`apply` `continue-new-attempt` exists (`deckent policy grants`); without the grant every lost-worker case goes to a
   person. `deckent run inspect` names the Run's frozen recovery mode and shows hold reasons in words.
+
+### Signing the built-in agent package
+
+For the person who holds the publisher key. The private key stays with you, offline: never in a repository, a build machine, CI, a chat or a
+message. Work in a source checkout that you have reviewed, after `npm ci` and `npm run build`; you can disconnect the network then.
+
+1. **Choose a place** outside every Git folder, such as an encrypted USB drive: `/media/you/keys`.
+2. **Make the key, once:** `node scripts/agent-package.mjs keygen --key /media/you/keys/deckent-publisher.pem`. It prints the public key and
+   key id only. An existing file is never replaced.
+3. **Make a second copy** of that file on another offline medium. The file is not protected by a passphrase, so the medium must be encrypted.
+   A lost key cannot be recovered; the next package then needs a new key, and every person must trust that one.
+4. **Read what you sign:** `assets/agent-catalog/first-agents/` (`source.json` and the three `SKILL.md` files).
+5. **Sign:** `node scripts/agent-package.mjs sign --key /media/you/keys/deckent-publisher.pem --name "<publisher name>" --out /tmp/first-agents.bundle.json > /tmp/first-agents.values.json`
+6. **Check:** `node scripts/agent-package.mjs verify --bundle /tmp/first-agents.bundle.json --record /tmp/first-agents.values.json` must say `"shipped": true`.
+7. **Put the key medium away.** Hand over only the two files of step 5; both are public.
+8. In a normal reviewed change, the bundle becomes `assets/agent-catalog/first-agents.bundle.json`, and `publisher` and `manifestDigest` from the
+   values file go into `src/engine/core/hub-client/internal/first-agents.json`. After a new build, `node scripts/agent-package.mjs verify` checks the
+   repository and build-dist checks it again before it packs. Compare the key id with the one you noted in step 2.
+
+Any change to the sources needs a higher `version` in `source.json` and in the product record, and a new signature. If the key leaks, add its
+key id to `revoked.keyIds` in the product record, publish, and start again at step 2.
 
 ## Installation recovery sets
 

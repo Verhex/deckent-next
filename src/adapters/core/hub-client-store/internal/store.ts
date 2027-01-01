@@ -1,8 +1,8 @@
 import { isDeepStrictEqual } from 'node:util';
 import { hubRevocationFeedSchema, HubError, HUB_LIMITS, type AuditEvent, type HubRevocationFeed } from '#domain/index.js';
 import type { HubVerificationKey } from '#engine/index.js';
-import { AuditApplication, HubClientError, hubInstallSchema, hubSourceSchema, hubRefreshResultSchema, type HubClientStore, type HubInstall, type HubReceipt, type HubSource } from '#engine/index.js';
-import { SqliteAgentCatalogStore } from '#adapters/core/agent-catalog-store/index.js';
+import { AuditApplication, HubClientError, builtinPackageInstallSchema, hubInstallSchema, hubSourceSchema, hubRefreshResultSchema, type BuiltinPackageInstall, type HubClientStore, type HubInstall, type HubReceipt, type HubSource } from '#engine/index.js';
+import { SqliteAgentCatalogStore, readBuiltinInstalls } from '#adapters/core/agent-catalog-store/index.js';
 import { SqliteAuditStore } from '#adapters/core/audit-store/index.js';
 import { openLedgerDatabase, ledgerTransaction, openSqliteLedger, requireLedgerVersion, HUB_CLIENT_LEDGER_VERSION, type SqliteLedgerOptions } from '#adapters/core/sqlite-ledger/index.js';
 import type { IntegrityAuthority } from '#platform/index.js';
@@ -76,17 +76,26 @@ class Store extends SqliteAgentCatalogStore implements HubClientStore {
       return { after: Number(row.rowid), result: hubRefreshResultSchema.parse(receipt.result) };
     });
   }
+  async builtinInstalls(scopeId: string) { return readBuiltinInstalls(this.db, value => this.open(value), scopeId); }
+  async saveBuiltinInstall(next: BuiltinPackageInstall) {
+    const row = builtinPackageInstallSchema.parse(next);
+    if (!this.db.isTransaction) throw corrupt();
+    this.db.prepare('INSERT INTO builtin_package_installs(scope_id,package_id,version,command_id,record) VALUES(?,?,?,?,?)').run(row.scopeId, row.packageId, row.version, row.commandId, this.seal(row));
+  }
   private retainedInstalls() {
     return this.db.prepare('SELECT scope_id,hub_id,package_id,version FROM hub_installs ORDER BY scope_id,seq').all();
   }
   async retainedArtifacts() {
-    return this.db.prepare('SELECT scope_id,hub_id,package_id,version,state,revision,record FROM hub_installs ORDER BY scope_id,seq').all()
-      .map(row => this.installRow(row, String(row.scope_id), String(row.hub_id), String(row.package_id)).bundle);
+    return [...this.db.prepare('SELECT scope_id,hub_id,package_id,version,state,revision,record FROM hub_installs ORDER BY scope_id,seq').all()
+      .map(row => this.installRow(row, String(row.scope_id), String(row.hub_id), String(row.package_id)).bundle), ...readBuiltinInstalls(this.db, value => this.open(value)).map(row => row.bundle)];
   }
   async skillBundle(scopeId: string, skillId: string, revision: number, digest: string) {
+    const holds = (row: Pick<BuiltinPackageInstall, 'items'>) => row.items.some(item => item.kind === 'skill' && item.id === skillId && item.revision === revision && item.digest === digest);
+    const builtin = (await this.builtinInstalls(scopeId)).find(holds);
+    if (builtin) return builtin.bundle;
     for (const row of this.retainedInstalls().filter(row => row['scope_id'] === scopeId)) {
       const installed = (await this.install(scopeId, String(row['hub_id']), String(row['package_id']), String(row['version'])))!;
-      if (installed.items.some(item => item.kind === 'skill' && item.id === skillId && item.revision === revision && item.digest === digest)) return installed.bundle;
+      if (holds(installed)) return installed.bundle;
     }
     return null;
   }

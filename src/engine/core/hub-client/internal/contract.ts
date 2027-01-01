@@ -23,6 +23,14 @@ export const hubInstallSchema = z.strictObject({ schemaVersion: z.literal(1), sc
   items: z.array(item).max(HUB_LIMITS.itemsMax).readonly(), bundle: artifactReceiptSchema, atMs: counterSchema,
   sourceRevision: counterSchema.positive() }).readonly();
 export type HubInstall = z.infer<typeof hubInstallSchema>;
+/** SA1: the sealed receipt of one built-in package install. It is not a Hub install: no Hub identity, source or feed stands behind it. `waiting`: signed
+ * definitions kept in the stored package that nothing can select yet. */
+export const builtinPackageInstallSchema = z.strictObject({ schemaVersion: z.literal(1), scopeId: identitySchema, packageId: hubPackageIdSchema, version: hubVersionSchema, manifestDigest: hubDigestSchema,
+  publisher: z.strictObject({ name: persistedString(z.string().min(1).max(256)), keyId: hubDigestSchema }).readonly(), installedBy: z.strictObject({ issuer: identitySchema, subject: identitySchema }).readonly(),
+  commandId: identitySchema, commandDigest: hubDigestSchema, items: z.array(item).min(1).max(HUB_LIMITS.itemsMax).readonly(),
+  waiting: z.array(z.strictObject({ agentId: identitySchema, availability: z.enum(['waits-reviewer-step', 'waits-walker-step']) }).readonly()).max(HUB_LIMITS.itemsMax).readonly(),
+  bundle: artifactReceiptSchema, atMs: counterSchema }).readonly();
+export type BuiltinPackageInstall = z.infer<typeof builtinPackageInstallSchema>;
 export const hubRefreshResultSchema = z.strictObject({ schemaVersion: z.literal(1), kind: z.literal('revocations'), hubId: hubDigestSchema, verified: z.boolean().prefault(true),
   sequence: counterSchema, packages: z.array(z.strictObject({ packageId: hubPackageIdSchema, version: hubVersionSchema,
     signerKeyIds: z.array(hubDigestSchema).max(HUB_LIMITS.reviewerSignaturesMax + 2) })).prefault([]), items: z.array(z.strictObject({ kind: z.enum(['agent', 'skill']), id: identitySchema, revision: counterSchema.positive(),
@@ -41,6 +49,9 @@ export interface HubClientStore extends AgentCatalogStore {
   saveSource(previous: HubSource | null, next: HubSource): Promise<void>;
   install(scopeId: string, hubId: string, packageId: string, version?: string): Promise<HubInstall | null>;
   saveInstall(previous: HubInstall | null, next: HubInstall): Promise<void>;
+  /** SA1 (v83): the scope's built-in package receipts (none on an older ledger); append-only, one per package version and per command. */
+  builtinInstalls(scopeId: string): Promise<readonly BuiltinPackageInstall[]>;
+  saveBuiltinInstall(next: BuiltinPackageInstall): Promise<void>;
   /** Retained revisions include retired packages: admitted Runs may still pin them. */
   retainedArtifacts(): Promise<readonly ArtifactReceipt[]>;
   skillBundle(scopeId: string, skillId: string, revision: number, digest: string): Promise<ArtifactReceipt | null>;

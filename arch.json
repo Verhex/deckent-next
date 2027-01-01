@@ -5394,6 +5394,7 @@
     "src/composition/core/hub": {
       "dependencies": [
         "src/engine/core/hub-client",
+        "src/engine/core/agent-catalog",
         "src/adapters/core/hub-client-store",
         "src/adapters/core/local-keyring",
         "src/platform/core/managed-files",
@@ -6447,6 +6448,9 @@
   "markdown": {
     "trackedAllow": [
       "assets/beuser/setup-profile.example.md",
+      "assets/agent-catalog/first-agents/skills/bounded-work/SKILL.md",
+      "assets/agent-catalog/first-agents/skills/independent-review/SKILL.md",
+      "assets/agent-catalog/first-agents/skills/outcome-walk/SKILL.md",
       "README.md",
       "README.tr.md",
       "CONTRIBUTING.md",

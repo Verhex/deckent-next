@@ -1,4 +1,4 @@
-import { encodeCommandProjection, executionRegistrySchema, mergeWorkClassRegistries, CORE_WORK_CLASSES, SIGNATURE_LABELS, type SkillContent, type SkillRef, type WorkClassRegistry } from '#domain/index.js';
+import { encodeCommandProjection, executionRegistrySchema, mergeWorkClassRegistries, resolveTaskWorkClass, CORE_WORK_CLASSES, SIGNATURE_LABELS, type SkillContent, type SkillRef, type WorkClassRegistry } from '#domain/index.js';
 import { sha256, signatureMessage } from '#platform/index.js';
 
 /** The pin of a skill revision: the canonical projection of its content (name and text). A publisher computes the same value. */
@@ -21,7 +21,16 @@ export const catalogCommandDigest = (kind: 'agent' | 'skill', command: { readonl
 /** The WorkClass ids an agent may bind: the Core seed plus the installation registry's overlay (the same merge assignment uses). */
 export const registeredWorkClassIds = (overlay: WorkClassRegistry | undefined): readonly string[] =>
   mergeWorkClassRegistries(CORE_WORK_CLASSES, overlay ? [overlay] : []).classes.map(row => row.id);
-/** BeUser E-02: the same ids from an installation's raw `admission.registry` (absent or unreadable: the Core seed), for examples and refusals. */
+/** The WorkClass of the installation's first registered work kind, resolved as its first job is (no registry yet: the Core seed's first kind). null: that kind has no class. */
+export const firstWorkClassId = (registry: unknown): string | null => {
+  const parsed = registry === undefined ? undefined : executionRegistrySchema.safeParse(registry);
+  if (parsed && !parsed.success) return null;
+  const kind = parsed?.data.kinds[0]?.kind ?? CORE_WORK_CLASSES.bindings[0]?.kind;
+  return kind === undefined ? null : resolveTaskWorkClass(kind, undefined, parsed?.data.workClasses).workClass?.id ?? null;
+};
+/** BeUser E-02: the same ids from an installation's raw `admission.registry` (absent or unreadable: the Core seed), for examples and refusals. The class of
+ * the first registered work kind comes first: an example that takes the first id then fits the installation's first job (SA1). */
 export const configuredWorkClassIds = (registry: unknown): readonly string[] => {
-  const parsed = executionRegistrySchema.safeParse(registry); return registeredWorkClassIds(parsed.success ? parsed.data.workClasses : undefined);
+  const parsed = executionRegistrySchema.safeParse(registry), ids = registeredWorkClassIds(parsed.success ? parsed.data.workClasses : undefined), first = firstWorkClassId(registry);
+  return first === null ? ids : [first, ...ids.filter(id => id !== first)];
 };

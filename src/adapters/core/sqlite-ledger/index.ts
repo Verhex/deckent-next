@@ -18,7 +18,7 @@ export { MODEL_INVOCATION_PLAN_USAGE_LEDGER_VERSION, AUDIT_CHECKPOINT_LEDGER_VER
   MEMORY_AUTOMATION_LEDGER_VERSION, RECOVERY_CASES_LEDGER_VERSION, AGENT_STANDING_LEDGER_VERSION, SIGNER_KEY_LEDGER_VERSION, CATALOG_EVOLUTION_LEDGER_VERSION, CATALOG_SUGGESTION_LEDGER_VERSION } from './internal/schema.js';
 export { readEnvironmentProbeHolds, commitEnvironmentProbeSettlement, writeEnvironmentProbeCustody, releaseEnvironmentProbeCustody, type EnvironmentProbeHold } from './internal/environment-probes.js';
 
-export { HUB_CLIENT_LEDGER_VERSION } from './internal/schema.js';
+export { HUB_CLIENT_LEDGER_VERSION, BUILTIN_PACKAGE_LEDGER_VERSION } from './internal/schema.js';
 export { PROVIDER_SPEND_PERIOD_LEDGER_VERSION } from './internal/schema.js';
 
 export { RUN_INTENT_LEDGER_VERSION } from './internal/schema.js';

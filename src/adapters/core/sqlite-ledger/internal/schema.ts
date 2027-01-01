@@ -30,7 +30,10 @@ export const DISPATCH_FAILURE_LEDGER_VERSION = 79;
 export const RUN_LIST_LEDGER_VERSION = 80;
 export const PREVIOUS_WORK_LEDGER_VERSION = 81;
 export const EFFECT_DECLARATION_LEDGER_VERSION = 82;
-export const CURRENT_LEDGER_VERSION = EFFECT_DECLARATION_LEDGER_VERSION;
+// SA1 (owner 389): one sealed, append-only receipt per built-in agent package install; it is the command receipt too. Additive: no earlier row is
+// read or rewritten and an existing table is refused. Downgrade = restore the pre-switch backup (an older build refuses v83).
+export const BUILTIN_PACKAGE_LEDGER_VERSION = 83;
+export const CURRENT_LEDGER_VERSION = BUILTIN_PACKAGE_LEDGER_VERSION;
 export const CAPACITY_RESOURCE_LEDGER_VERSION = 74;
 // alpha.56 BP budget periods: each period-less spend checkpoint is archived once (append-only history) and gets its first local month boundary.
 // Older binaries refuse v72; rollback restores the pre-switch backup (the rewritten account records carry the period).
@@ -113,6 +116,11 @@ const append = (table: string, ...ops: readonly ('UPDATE' | 'DELETE')[]) => ops.
 const memoryAppend = (table: string, ...ops: readonly ('UPDATE' | 'DELETE')[]) => ops.map(op => `CREATE TRIGGER ${table}_no_${op.toLowerCase()} BEFORE ${op} ON ${table} BEGIN SELECT RAISE(ABORT,'MEMORY_APPEND_ONLY'); END;`).join('');
 const migrations: Readonly<Record<number, string>> = Object.freeze({
   [RUN_INTENT_LEDGER_VERSION]: 'PRAGMA user_version=73;',
+  [BUILTIN_PACKAGE_LEDGER_VERSION]: `CREATE TABLE builtin_package_installs(scope_id TEXT NOT NULL,package_id TEXT NOT NULL,version TEXT NOT NULL,command_id TEXT NOT NULL,
+    record TEXT NOT NULL,PRIMARY KEY(scope_id,package_id,version),UNIQUE(scope_id,command_id));
+    CREATE TRIGGER builtin_package_installs_no_delete BEFORE DELETE ON builtin_package_installs BEGIN SELECT RAISE(ABORT,'BUILTIN_PACKAGE_APPEND_ONLY'); END;
+    CREATE TRIGGER builtin_package_installs_no_update BEFORE UPDATE ON builtin_package_installs BEGIN SELECT RAISE(ABORT,'BUILTIN_PACKAGE_APPEND_ONLY'); END;
+    PRAGMA user_version=83;`,
   [HUB_CLIENT_LEDGER_VERSION]: `CREATE TABLE hub_sources(scope_id TEXT NOT NULL,hub_id TEXT NOT NULL,state TEXT NOT NULL CHECK(state IN('active','removed')),
     revision INTEGER NOT NULL CHECK(revision>0),record TEXT NOT NULL,PRIMARY KEY(scope_id,hub_id));
     CREATE TABLE hub_installs(scope_id TEXT NOT NULL,hub_id TEXT NOT NULL,package_id TEXT NOT NULL,version TEXT NOT NULL,
@@ -462,7 +470,7 @@ export function migrateLedger(db: DatabaseSync, mode: 'allow' | 'forbid', profil
     const sql = migrations[next];
     if (!sql) throw new AttemptStoreError('ATTEMPT_STORE_VERSION');
     if (next === RUN_PROPOSAL_LEDGER_VERSION || next === MEMORY_AUTOMATION_LEDGER_VERSION || next === RECOVERY_CASES_LEDGER_VERSION || next === AGENT_STANDING_LEDGER_VERSION || next === SIGNER_KEY_LEDGER_VERSION || next === CATALOG_EVOLUTION_LEDGER_VERSION
-      || next === CATALOG_SUGGESTION_LEDGER_VERSION || next === HUB_CLIENT_LEDGER_VERSION || next === ATTEMPT_RESOURCE_LEDGER_VERSION || next === DISPATCH_FAILURE_LEDGER_VERSION) {
+      || next === CATALOG_SUGGESTION_LEDGER_VERSION || next === HUB_CLIENT_LEDGER_VERSION || next === ATTEMPT_RESOURCE_LEDGER_VERSION || next === DISPATCH_FAILURE_LEDGER_VERSION || next === BUILTIN_PACKAGE_LEDGER_VERSION) {
       // A previous version cannot contain proposal objects. Refuse a contradictory
       // schema; never silently adopt an existing table or bypass append-only triggers.
       try { db.exec(sql); } catch { throw new AttemptStoreError('ATTEMPT_STORE_VERSION'); }

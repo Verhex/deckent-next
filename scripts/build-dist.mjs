@@ -24,6 +24,7 @@ import { bundledNativeComponents, bundledPackages, cyclonedx, embeddedInBundle, 
 import { BUNDLED_DIR, bundleProblems, stageBundle } from './build-bwrap.mjs';
 import { loadRegistry } from './dependencies.mjs';
 import { vendorDeclarations } from './dist-types.mjs';
+import { releaseAgentPackage, shipsAgentAsset } from './agent-package.mjs';
 import { ownEntries, ownModulePlugin, restoreOwnUrls } from './dist-own.mjs';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -180,8 +181,11 @@ export async function buildDist({ root = ROOT, out = join(ROOT, '.pack'), timest
   if (declarations.problems.length) throw new Error(`published declarations are not self-contained:\n${declarations.problems.join('\n')}`);
   for (const file of files.filter(file => !file.endsWith('.js') && !file.endsWith('.d.ts'))) { const target = join(stage, 'dist', relative(dist, file)); mkdirSync(dirname(target), { recursive: true }); cpSync(file, target); }
   // KER-04: every listed top-level file ships (the PUB-AI install guide `docs/ai-install*.md` was listed but never staged).
+  // SA1: the built-in agent package ships only with a publisher key in the product record and a package that key really signed; a bad one stops here.
+  const agentPackage = await releaseAgentPackage(root, { record: JSON.parse(readFileSync(join(root, 'dist/engine/core/hub-client/internal/first-agents.json'), 'utf8')) });
   for (const extra of new Set(['assets', 'README.md', 'LICENSE', ...(source.files ?? []).filter(entry => entry !== 'dist')])) if (existsSync(join(root, extra))) {
-    mkdirSync(dirname(join(stage, extra)), { recursive: true }); cpSync(join(root, extra), join(stage, extra), { recursive: true }); }
+    mkdirSync(dirname(join(stage, extra)), { recursive: true }); cpSync(join(root, extra), join(stage, extra), { recursive: true,
+      filter: path => shipsAgentAsset(relative(root, path).replaceAll('\\', '/'), agentPackage) }); }
   // KER-04/S-11: a shipped document links to the source at this build's commit for any file the package does not carry.
   for (const doc of ['README.md', ...(source.files ?? []).filter(entry => entry.endsWith('.md'))]) if (existsSync(join(stage, doc))) writeFileSync(join(stage, doc),
     rewritePackageLinks(readFileSync(join(stage, doc), 'utf8'), doc, path => existsSync(join(stage, path)) || ['package.json', 'THIRD-PARTY-NOTICES.md', 'sbom.cdx.json'].includes(path), `${SOURCE_BLOB_BASE}/${identity.sourceCommit ?? 'main'}`));
@@ -221,6 +225,7 @@ export async function buildDist({ root = ROOT, out = join(ROOT, '.pack'), timest
     embedded: embedded.map(item => `${item.name}@${item.version} in ${item.carrier}: ${item.shipped ? 'shipped' : 'not shipped'}`),
     declarations: { own: declarations.own, ownDropped: files.filter(file => file.endsWith('.d.ts')).length - declarations.own, ownRewritten: declarations.rewrittenOwn,
       vendored: declarations.vendored.map(item => `${item.name}@${item.version}: ${item.files.length}`) },
+    agentPackage,
     bubblewrap: bundleGaps.length ? { shipped: false, problems: bundleGaps } : { shipped: true, version: bwrapLock.version, arches: bwrapLock.shipArches },
     // An unused locked text is not a blocker (nothing unlicensed ships) but means a version moved: the lock entry is stale.
     licenseTexts: { used: notices.lockedUsed, unused: [...locked.texts.keys()].filter(key => !notices.lockedUsed.includes(key)).sort() },

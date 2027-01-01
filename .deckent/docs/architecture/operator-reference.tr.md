@@ -634,6 +634,10 @@ gider, çağrı harcanır). Yeni kimlikler haklarını politika şablonu v15'ten
   `revoke-signer <anahtar-kimliği>` anahtarın yeni, bekleyen ve yeniden oynatılan eylemlerini hemen durdurur, `repair-signers` bozuk bir
   iptal günlüğünü onarır ve `import-skill --input <dosya>` kapsamın bir içe aktarma anahtarıyla imzalı, sabitlenmiş bir skill'i içe aktarır.
   Hepsi kendi terminalinizdeki kartlardır.
+- **Yerleşik ajanlar.** Bir sürüm, deckent'in ilk ajanlarını ve becerilerini taşıyan tek bir imzalı paketle gelebilir. Kurmak kişinin iki
+  kararını ister: bu kapsamda yayıncıya güvenmek, sonra kurmak. Hepsi tek adımda yazılır ya da hiçbiri yazılmaz. Bu kaynakta henüz yayıncı
+  anahtarı yoktur, bu yüzden kurulacak bir şey de yoktur. Güveni geri almak için: `deckent agents revoke-signer <anahtar-kimliği>`; o anahtara
+  bu kapsamda yeniden güvenilemez. Paketi hazırlayan kişinin adımları: [Yerleşik ajan paketini imzalama](#yerleşik-ajan-paketini-imzalama).
 - **Abonelik Brain'i.** Önce `deckent models login --connection claude-cli-subscription [--sso]` Brain'in kendi girişini açar
   (Claude CLI'nin kendi girişi, kendi terminalinizde); sonra `deckent models connect --scope <id> --connection claude-cli-subscription
   --command-id <id> --model <id> [--executable <mutlak yol>] [--config-dir <mutlak dizin>] [--delegate none|ai|system|ai,system]` onu
@@ -655,6 +659,27 @@ gider, çağrı harcanır). Yeni kimlikler haklarını politika şablonu v15'ten
 - **Kurtarma.** `deckent doctor` (`work.recovery` satırı) ve izleyici Nervous ve kurtarma kiplerini ve owner'ın `recovery-action`/`apply`
   `continue-new-attempt` izninin olup olmadığını gösterir (`deckent policy grants`); izin yoksa her kaybolan işçi vakası bir kişiye gider.
   `deckent run inspect` Run'ın dondurduğu kurtarma kipini söyler ve bekletme nedenlerini sözcüklerle gösterir.
+
+### Yerleşik ajan paketini imzalama
+
+Yayıncı anahtarını tutan kişi içindir. Özel anahtar sizde, çevrimdışı durur: depoya, derleme makinesine, CI'a, sohbete ya da iletiye girmez.
+İncelediğiniz bir kaynak kopyasında, `npm ci` ve `npm run build` sonrasında çalışın; bundan sonra ağ bağlantısını kesebilirsiniz.
+
+1. **Yer seçin.** Bütün Git klasörlerinin dışında, örneğin şifreli bir USB bellek: `/media/siz/anahtarlar`.
+2. **Anahtarı bir kez üretin:** `node scripts/agent-package.mjs keygen --key /media/siz/anahtarlar/deckent-publisher.pem`. Ekrana yalnız açık
+   anahtarı ve anahtar kimliğini yazar. Var olan dosyanın üzerine yazmaz.
+3. **İkinci bir kopya alın** ve başka bir çevrimdışı ortamda saklayın. Dosya parolayla korunmaz; bu yüzden ortamın kendisi şifreli olmalıdır.
+   Kaybolan anahtar geri getirilemez; sonraki paket yeni bir anahtar ister ve herkesin ona yeniden güvenmesi gerekir.
+4. **İmzalayacağınız metni okuyun:** `assets/agent-catalog/first-agents/` (`source.json` ve üç `SKILL.md`).
+5. **İmzalayın:** `node scripts/agent-package.mjs sign --key /media/siz/anahtarlar/deckent-publisher.pem --name "<yayıncı adı>" --out /tmp/first-agents.bundle.json > /tmp/first-agents.values.json`
+6. **Denetleyin:** `node scripts/agent-package.mjs verify --bundle /tmp/first-agents.bundle.json --record /tmp/first-agents.values.json` çıktısında `"shipped": true` yazmalıdır.
+7. **Anahtar belleğini kaldırın.** Yalnız 5. adımın iki dosyasını verin; ikisi de herkese açıktır.
+8. Olağan, incelenen bir değişiklikte paket `assets/agent-catalog/first-agents.bundle.json` olur; değerler dosyasındaki `publisher` ve
+   `manifestDigest`, `src/engine/core/hub-client/internal/first-agents.json` dosyasına yazılır. Yeni derlemeden sonra
+   `node scripts/agent-package.mjs verify` depoyu denetler; build-dist de paketlemeden önce yeniden denetler. Anahtar kimliğini 2. adımda not ettiğinizle karşılaştırın.
+
+Kaynaklardaki her değişiklik, `source.json` ve ürün kaydında daha yüksek bir `version` ve yeni bir imza ister. Anahtar sızarsa kimliğini ürün
+kaydındaki `revoked.keyIds` listesine ekleyin, yayımlayın ve 2. adımdan yeniden başlayın.
 
 ## Kurulum kurtarma setleri
 

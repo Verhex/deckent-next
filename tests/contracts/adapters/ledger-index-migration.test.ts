@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, expect, it, vi } from 'vitest';
-import { ATTEMPT_RESOURCE_LEDGER_VERSION, WORKER_CHECK_DECISION_LEDGER_VERSION, bindCapacityResource, WORKER_RESTART_LEDGER_VERSION, DISPATCH_FAILURE_LEDGER_VERSION, RUN_LIST_LEDGER_VERSION, PREVIOUS_WORK_LEDGER_VERSION, EFFECT_DECLARATION_LEDGER_VERSION, CURRENT_LEDGER_VERSION, migrateLedger, openSqliteLedger, readCapacityOccupancy, upgradeExistingLedger } from '#adapters/core/sqlite-ledger/index.js';
+import { ATTEMPT_RESOURCE_LEDGER_VERSION, WORKER_CHECK_DECISION_LEDGER_VERSION, bindCapacityResource, WORKER_RESTART_LEDGER_VERSION, DISPATCH_FAILURE_LEDGER_VERSION, RUN_LIST_LEDGER_VERSION, PREVIOUS_WORK_LEDGER_VERSION, EFFECT_DECLARATION_LEDGER_VERSION, BUILTIN_PACKAGE_LEDGER_VERSION, CURRENT_LEDGER_VERSION, migrateLedger, openSqliteLedger, readCapacityOccupancy, upgradeExistingLedger } from '#adapters/core/sqlite-ledger/index.js';
 import { DOWNGRADE_TO_V77_LEDGER_SQL, DOWNGRADE_TO_V76_LEDGER_SQL } from '../../fixtures/ledger-previous.js';
 
 const roots: string[] = [];
@@ -62,7 +62,7 @@ it('migrates malformed JSON in every v75 indexed column unchanged and keeps subs
       const before = rows(f.db);
       f.db.exec('BEGIN IMMEDIATE');
       migrateLedger(f.db, 'allow'); f.db.exec('COMMIT');
-      const after = rows(f.db); delete after.ledger_extensions; delete after.attempt_resource_receipts;
+      const after = rows(f.db); delete after.ledger_extensions; delete after.attempt_resource_receipts; delete after.builtin_package_installs;
       after.model_invocations = after.model_invocations!.map(({ resource_key, ...row }) => { expect(resource_key).toBeNull(); return row; });
       expect(after, `${table}.${column}`).toEqual(before);
       write('corrupt-v75', 3);
@@ -96,14 +96,15 @@ it('upgrades every populated v74 table once, uses the lookup indexes, preserves 
       if (version !== versions.at(-1)) versions.push(version);
     });
     try { migrateLedger(predecessor.db, 'allow'); } finally { trace.mockRestore(); }
-    expect(versions).toEqual([WORKER_CHECK_DECISION_LEDGER_VERSION, ATTEMPT_RESOURCE_LEDGER_VERSION, WORKER_RESTART_LEDGER_VERSION, DISPATCH_FAILURE_LEDGER_VERSION, RUN_LIST_LEDGER_VERSION, PREVIOUS_WORK_LEDGER_VERSION, EFFECT_DECLARATION_LEDGER_VERSION]);
+    expect(versions).toEqual([WORKER_CHECK_DECISION_LEDGER_VERSION, ATTEMPT_RESOURCE_LEDGER_VERSION, WORKER_RESTART_LEDGER_VERSION, DISPATCH_FAILURE_LEDGER_VERSION, RUN_LIST_LEDGER_VERSION, PREVIOUS_WORK_LEDGER_VERSION, EFFECT_DECLARATION_LEDGER_VERSION, BUILTIN_PACKAGE_LEDGER_VERSION]);
     predecessor.db.exec('COMMIT');
     const next = rows(predecessor.db);
     expect(next.attempt_resource_receipts).toEqual([]);
-    delete next.attempt_resource_receipts;
+    expect(next.builtin_package_installs).toEqual([]);
+    delete next.attempt_resource_receipts; delete next.builtin_package_installs;
     expect(next).toEqual(previous);
     const db = predecessor.db;
-    expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(EFFECT_DECLARATION_LEDGER_VERSION);
+    expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(BUILTIN_PACKAGE_LEDGER_VERSION);
     db.exec(DOWNGRADE_TO_V77_LEDGER_SQL);
     db.exec(`INSERT INTO attempt_resource_receipts(scope_id,attempt_id,identity,ended_at_ms,record)
       SELECT scope_id,attempt_id,'{}',100,'{"retained":true}' FROM dispatches LIMIT 1`);
@@ -115,13 +116,13 @@ it('upgrades every populated v74 table once, uses the lookup indexes, preserves 
     db.exec('BEGIN IMMEDIATE');
     migrateLedger(db, 'allow');
     db.exec('COMMIT');
-    expect(rows(db)).toEqual(populated);
-    expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(EFFECT_DECLARATION_LEDGER_VERSION);
+    expect(rows(db)).toEqual({ ...populated, builtin_package_installs: [] });
+    expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(BUILTIN_PACKAGE_LEDGER_VERSION);
     expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
     db.exec("INSERT INTO approvals VALUES('s','new','worker-restart',NULL,NULL,'digest',1,'{}',1)");
   } finally { predecessor.db.close(); }
   const f = await fixture(), before = rows(f.db); f.db.close();
-  expect(CURRENT_LEDGER_VERSION).toBe(EFFECT_DECLARATION_LEDGER_VERSION);
+  expect(CURRENT_LEDGER_VERSION).toBe(BUILTIN_PACKAGE_LEDGER_VERSION);
   expect(() => openSqliteLedger(f.path, options, 'forbid')).toThrow('ATTEMPT_STORE_VERSION');
   const upgrade = upgradeExistingLedger(f.path, options, f.backups, new Date('2026-11-09T00:00:00Z'))!;
   expect(upgrade).toMatchObject({ from: 74, to: CURRENT_LEDGER_VERSION });
@@ -130,6 +131,7 @@ it('upgrades every populated v74 table once, uses the lookup indexes, preserves 
   try {
     const after = rows(db); expect(after.ledger_extensions).toEqual([]); delete after.ledger_extensions;
     expect(after.attempt_resource_receipts).toEqual([]); delete after.attempt_resource_receipts;
+    expect(after.builtin_package_installs).toEqual([]); delete after.builtin_package_installs;
     expect(after.model_invocations?.map(({ resource_key, ...row }) => { expect(resource_key).toBeNull(); return row; })).toEqual(before.model_invocations);
     after.model_invocations = before.model_invocations!; expect(after).toEqual(before);
     expect(db.prepare('PRAGMA integrity_check').get()?.integrity_check).toBe('ok');

@@ -98,5 +98,11 @@
   "error.AGENT_USE_PIN_MISMATCH": "Seçilen ajan bu göreve uygun değil veya sabitlenen revizyonu ya da içeriği artık eşleşmiyor. Ajanı inceleyip yeni bir sabitleme hazırlayın; başka ajan seçilmedi.",
   "error.AGENT_USE_TASK_UNAVAILABLE": "Seçilen görev yok veya iş girdisi içermiyor. Ajan sabitlemesi hazırlamadan önce iş girdisi olan bir görev seçin.",
   "error.AGENT_USE_WORK_CLASS_REQUIRED": "Seçilen görevin çözümlenmiş bir WorkClass değeri yok. Sabitlenen ajanı kullanmadan önce kayıtlı bir WorkClass atayın.",
-  "error.AGENT_USE_CATALOG_UNAVAILABLE": "Ajan seçimi kataloğu açamıyor. Sabitlenen ajanı kullanmadan önce katalog erişimini sağlayın; ajan seçilmedi."
+  "error.AGENT_USE_CATALOG_UNAVAILABLE": "Ajan seçimi kataloğu açamıyor. Sabitlenen ajanı kullanmadan önce katalog erişimini sağlayın; ajan seçilmedi.",
+  "agents.package.purpose.bounded-work": "Bir işi sınırları içinde yapma yöntemi",
+  "agents.package.purpose.independent-review": "Başkasının yaptığı işi denetleme yöntemi",
+  "agents.package.purpose.outcome-walk": "Sonucu, onu kullanacak kişi gibi deneme yöntemi",
+  "agents.package.purpose.author": "Verdiğiniz işi yapar ve ne yaptığını bildirir",
+  "agents.package.purpose.reviewer": "Başkasının yaptığı işi denetler",
+  "agents.package.purpose.walker": "Sonucu, onu kullanacak kişi gibi dener"
 }

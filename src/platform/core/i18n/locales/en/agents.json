@@ -98,5 +98,11 @@
   "error.AGENT_USE_PIN_MISMATCH": "The selected agent is unavailable for this task or its pinned revision or content no longer matches. Inspect the agent and prepare a new pin; no other agent was selected.",
   "error.AGENT_USE_TASK_UNAVAILABLE": "The selected task does not exist or has no work input. Choose a task with work input before preparing an agent pin.",
   "error.AGENT_USE_WORK_CLASS_REQUIRED": "The selected task has no resolved WorkClass. Assign a registered WorkClass before using the pinned agent.",
-  "error.AGENT_USE_CATALOG_UNAVAILABLE": "Agent selection cannot open the catalog. Restore catalog access before using the pinned agent; no agent was selected."
+  "error.AGENT_USE_CATALOG_UNAVAILABLE": "Agent selection cannot open the catalog. Restore catalog access before using the pinned agent; no agent was selected.",
+  "agents.package.purpose.bounded-work": "How to do one job within its limits",
+  "agents.package.purpose.independent-review": "How to check someone else's work",
+  "agents.package.purpose.outcome-walk": "How to try a result as the person who will use it",
+  "agents.package.purpose.author": "Does the job you give it and reports what it did",
+  "agents.package.purpose.reviewer": "Checks work that someone else did",
+  "agents.package.purpose.walker": "Tries the result as the person who will use it"
 }

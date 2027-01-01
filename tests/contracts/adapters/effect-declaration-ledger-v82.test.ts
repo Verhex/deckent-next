@@ -34,11 +34,11 @@ async function v81() {
   return { path, backups, db };
 }
 
-it('a new ledger starts at v82 with the declared state, both effect indexes and the run index of reservations', async () => {
+it('a new ledger has the v82 step: the declared state, both effect indexes and the run index of reservations', async () => {
   const root = await mkdtemp(join(tmpdir(), 'dn-effect-declaration-v82-')); roots.push(root);
   const db = openSqliteLedger(join(root, 'ledger.db'), options);
   try {
-    expect([version(db), EFFECT_DECLARATION_LEDGER_VERSION, CURRENT_LEDGER_VERSION]).toEqual([82, 82, 82]);
+    expect([version(db), EFFECT_DECLARATION_LEDGER_VERSION, CURRENT_LEDGER_VERSION]).toEqual([83, 82, 83]);
     expect(indexes(db)).toEqual([COMPENSATES, PRODUCER]);
     expect(db.prepare("SELECT tbl_name FROM sqlite_schema WHERE name='model_invocation_spend_run'").get()).toEqual({ tbl_name: 'model_invocation_spend_reservations' });
     insert(db, 1, 'answered', 'declared');
@@ -53,7 +53,7 @@ it('upgrades v81 with every effect row, rowid and reservation byte unchanged, an
   expect(before.effects.map(row => row.rowid)).toEqual([3, 4, 9, 27]);
   expect(() => openSqliteLedger(f.path, options, 'forbid')).toThrow('ATTEMPT_STORE_VERSION');
   const upgrade = upgradeExistingLedger(f.path, options, f.backups, new Date('2026-12-31T00:00:00Z'))!;
-  expect(upgrade).toMatchObject({ from: 81, to: 82 });
+  expect(upgrade).toMatchObject({ from: 81, to: 83 });
   const db = new DatabaseSync(f.path); db.exec('PRAGMA foreign_keys=OFF');
   try {
     expect({ effects: effects(db), reservations: reservations(db) }).toEqual(before);

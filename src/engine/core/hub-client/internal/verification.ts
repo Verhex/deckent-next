@@ -4,7 +4,7 @@ import { ed25519KeyId } from '#platform/index.js';
 import { delegatedHubKey, hubFeedKey, hubKeyRevoked, verifyHubPackage, verifyHubRevocationFeed, requireHubRevocationContinuation, type HubVerificationKey } from '#engine/core/hub/index.js';
 import { HubClientError, type HubBundle, type HubClientDependencies, type HubClientStore, type HubSource, type HubClientTrust } from './contract.js';
 /** The scope's local signer revocations (S8-5 log), the second revocation source every client path checks beside the hub's entries. */
-export const localRevokedKeyIds = async (deps: HubClientDependencies, scopeId: string) =>
+export const localRevokedKeyIds = async (deps: Pick<HubClientDependencies, 'catalog'>, scopeId: string) =>
   (deps.catalog.revocations ? await deps.catalog.revocations.list() : []).filter(row => row.scopeId === scopeId).map(row => row.keyId);
 /** Every trust resolver is a trusted composition port; publisher-pinned is resolved here from the current scope's signer rows.
  * `stored`: re-verifying a bundle this installation verified and stored earlier (a historical hub signature time still counts). */
