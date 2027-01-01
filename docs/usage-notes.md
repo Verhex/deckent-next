@@ -68,6 +68,9 @@ Short answers for situations you can meet in daily use. These are not faults: de
 - **Memory and recovery.** Automatic memory learns only from `small` work. One maker is enough to collect candidates; verifying
   them automatically needs a connected model from a second maker, which receives the text. Otherwise use `deckent memory review`.
   Automatic recovery needs your own exact policy rule. The start time of hand-written standing approvals is not shown.
+- **Agent scorecards.** If setup stops between writing a signing key file and its record, the file stays and is never used: deckent
+  cannot prove whose it is, so it only tells you. Setting changes made while an approval waits need a new request. Do not start the
+  service while setup is running: it may start with a setting changed at that moment.
 - **BeUser walks** need Linux with Docker. A walk cannot confirm that an action was authorized or safe, reports branches it cannot
   prepare as unknown, can call a legitimate repeat "stuck", and can stop early on estimated tokens. A sealed BeUser installation
   refuses backup, restore and ledger upgrade. Check its evidence before you treat a result as a defect.

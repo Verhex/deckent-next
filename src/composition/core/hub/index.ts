@@ -5,4 +5,4 @@ export { createGovernedHubFetch, type HubFetchDependencies, /** @deprecated No i
 
 export { executeConfiguredHub, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ type ConfiguredHubPorts } from './internal/operations.js';
 export { governedHubOperations } from '#adapters/index.js';
-export { inspectFirstPackage, trustFirstPackagePublisher, installFirstPackage, type FirstPackageCommand } from './internal/first-package.js';
+export { inspectFirstPackage, readFirstPackageText, trustFirstPackagePublisher, installFirstPackage, type FirstPackageCommand } from './internal/first-package.js';

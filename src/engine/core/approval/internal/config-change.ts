@@ -74,19 +74,19 @@ export class ConfigChangeApprovalBroker {
 /** First runtime protocol version whose approval records may carry the `config-change` subject (T3 L2; the integration raises the protocol to it). */
 export const CONFIG_CHANGE_SUBJECT_PROTOCOL_VERSION = 22;
 
-/** The command id of the requester's newest stored change request for `keyPath` whose command id starts with `prefix`, or null. Reads only. */
-export function newestConfigChangeCommand(store: ApprovalStore, integrity: IntegrityAuthority,
-  query: Readonly<{ scopeId: string; requester: Pick<ApprovalActor, 'issuer' | 'subject'>; keyPath: string; prefix: string }>): string | null {
-  let newest: { readonly commandId: string; readonly createdAt: number } | null = null;
+type ConfigChangeQuery = Readonly<{ scopeId: string; requester: Pick<ApprovalActor, 'issuer' | 'subject'>; keyPath: string; prefix: string }>;
+/** The requester's newest stored change request for `keyPath` whose command id starts with `prefix`, or null. Reads only. */
+export function newestConfigChange(store: Pick<ApprovalStore, 'list'>, integrity: IntegrityAuthority, query: ConfigChangeQuery): { readonly commandId: string; readonly record: ApprovalRecord } | null {
+  let newest: { readonly commandId: string; readonly record: ApprovalRecord } | null = null;
   for (let after: string | null = null, more = true; more;) {
     const page = store.list(query.scopeId, after, 100);
     for (const row of page) {
       const { request } = row, subject = approvalSubject(request);
-      if (subject.kind !== 'config-change' || subject.keyPath !== query.keyPath || !subject.commandId.startsWith(query.prefix) || newest && newest.createdAt >= request.createdAt
+      if (subject.kind !== 'config-change' || subject.keyPath !== query.keyPath || !subject.commandId.startsWith(query.prefix) || newest && newest.record.request.createdAt >= request.createdAt
         || request.requester.issuer !== query.requester.issuer || request.requester.subject !== query.requester.subject) continue;
-      verifyApproval(row, integrity); newest = { commandId: subject.commandId, createdAt: request.createdAt };
+      newest = { commandId: subject.commandId, record: verifyApproval(row, integrity) };
     }
     after = page.at(-1)?.request.approvalId ?? null; more = page.length === 100;
   }
-  return newest?.commandId ?? null;
+  return newest;
 }

@@ -622,9 +622,13 @@ gider, çağrı harcanır). Yeni kimlikler haklarını politika şablonu v15'ten
 - **İlk ajanlar.** `deckent agents setup [--scope <id>] [--step trust|package|scorecards]` kendi terminalinizde en çok üç kart sorar:
   deckent'in imzalı ilk paketinin yayıncısına güven, paketi kur, karneyi gölgede izle. Her çalıştırma önce durumu okur ve yalnız kalanı
   sorar; yarıda kalırsa aynı komut devam eder. İmzalı paketi olmayan sürüm bunu söyler, karne adımını yine sunar. Karne kartı sırayla
-  karne kimliğinin imza anahtarını, `catalogEvolution.mode` ayarını ve servisin yeniden başlatılmasını kapsar: zaten `shadow` ya da `on`
+  `catalogEvolution.mode` ayarını, servisin yeniden başlatılmasını ve karne kimliğinin imza anahtarını kapsar: zaten `shadow` ya da `on`
   olan kip korunur; yalnız aynı sürümden çalışan ve hizmet yöneticisine ait olmayan servis yeniden başlatılır, diğerlerinde
-  çalıştırılacak komut yazılır. `--status [--json]` var olanı gösterir, hiçbir şeyi değiştirmez.
+  çalıştırılacak komut yazılır ve anahtar, çalışan servis kayıtlı ayarları alana kadar bekler. Hiçbir kapsamın kaydında olmayan anahtar
+  dosyaları bildirilir, asla kullanılmaz. Proje ve genel ayarlar aynı dosyadaysa genel katman ve onun izni geçerlidir. Reddedilen ya da
+  süresi dolan onay kesin kalır; yeni istek yalnız bunu söyleyen kartta verilen yeni Evet ile açılır. `n` tek kararı atlar; Esc ya da
+  Ctrl+C kurulumu bitirir. `--verbose` önce imzalı persona ve beceri metinlerini yazar. `--status [--json]` var olanı gösterir, hiçbir
+  şeyi değiştirmez.
 - **Ajanlar ve skill'ler.** `deckent agents` ajanları listeler (`inspect <id>`, `skills`, `skill <id>`, `stats [<id>]`); `define --input
   <dosya>` ve `define-skill --input <dosya>` kendi terminalinizdeki kartlardır. MCP `list_agents`, `inspect_agent`, `list_skills`,
   `inspect_skill` ve `inspect_agent_stats` salt okunurdur.

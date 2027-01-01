@@ -79,7 +79,7 @@ export async function resolveSuggestion(prefix: string, context: AgentsCommandCo
 /** `deckent agents suggestions [list | show <id>]`, the standing cards, `dismiss <id>` and `standing reset --work-class <id>`. */
 export async function evolutionCommand(action: EvolutionAction, args: Args, context: AgentsCommandContext, io: Io): Promise<void | ExitCode> {
   const { locale, scope } = io, sinks = sinksOf(context), scopeId = scope.scopeId;
-  const card = async (title: string, body: string[]) => await io.ask({ title, body, options: options(locale) }) === 'apply';
+  const card = async (title: string, body: string[], toEnd = false) => await io.ask({ title, body, ...(toEnd ? { reviewToEnd: true as const } : {}), options: options(locale) }) === 'apply';
   const cancelled = () => { emit(t('agents.cancelled', {}, locale), { level: 'warning', ...sinks }); return EXIT_CODES.error; };
   if (action === 'suggestions') {
     const [word = 'list', id] = args.words;
@@ -139,8 +139,8 @@ export async function evolutionCommand(action: EvolutionAction, args: Args, cont
       // BeUser E-09: promoting without any sealed evidence is the person's own judgement; the card says so in words.
       ...action === 'promote' ? [t('agentsevo.card.zeroEvidence', {}, locale)] : []],
     ...author.ai ? [t('agentsevo.card.aiAuthor', { author: safeCell(`${author.issuer}:${author.subject}`) }, locale)] : [],
-    '', effect(action, locale)];
-  if (!await card(title(action, locale), body)) return cancelled();
+    '', effect(action, locale), ...moved.length > 1 ? [t('agentsevo.card.eachClass', {}, locale)] : []];
+  if (!await card(title(action, locale), body, moved.length > 1)) return cancelled();
   // One transaction per class: each is reported once it is done, so a stop between two leaves a true record and the same command takes the rest.
   for (const standing of moved) {
     const done = await need(context.changeStanding)(io.root, { schemaVersion: 1, scopeId, commandId: randomUUID(), action, agentId, revision, workClass: standing.workClass,

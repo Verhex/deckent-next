@@ -68,6 +68,9 @@ Günlük kullanımda karşılaşabileceğiniz durumlar için kısa yanıtlar. Bu
 - **Hafıza ve kurtarma.** Kendiliğinden hafıza yalnız `small` işlerden öğrenir. Aday toplamak için tek üretici yeter; onları
   kendiliğinden doğrulamak, metni alan ikinci bir üreticinin bağlı modelini ister. Değilse `deckent memory review` kullanın.
   Kendiliğinden kurtarma size ait kesin politika kuralı ister. Elle yazılmış kalıcı onayların başlangıç zamanı görünmez.
+- **Ajan karneleri.** Kurulum, imza anahtarı dosyasını yazıp kaydını yapamadan kesilirse dosya kalır ve kullanılmaz: deckent kime ait
+  olduğunu kanıtlayamadığı için yalnız bildirir. Onay beklerken ayarlar değişirse yeni istek gerekir. Kurulum sürerken servisi
+  başlatmayın; o anda değişen bir ayarla başlayabilir.
 - **BeUser yürüyüşleri** Docker'lı Linux ister. Yürüyüş, işlemin yetkili ya da güvenli olduğunu doğrulayamaz, hazırlayamadığı
   dalları bilinmiyor diye bildirir, meşru bir yinelemeye "takıldı" diyebilir ve tahmini belirteçler yüzünden erken durabilir.
   Mühürlü BeUser kurulumu yedeği, geri yüklemeyi ve defter yükseltmesini reddeder. Sonucu kusur saymadan önce kanıtına bakın.

@@ -46,12 +46,12 @@ function packages(state: FirstPackageState['state'], calls: string[] = [], fail:
     now.state = to; return view(); };
   return { now, calls, port: { inspect: async () => view(), trust: act('trust', 'ready'), install: act('install', 'installed') } satisfies AgentPackagePort };
 }
-const cards = (extra: Partial<ScorecardState> = {}): ScorecardState => ({ schemaVersion: 1, scopeId: 'scope', status: 'needed', signer: { principal: AGGREGATOR, state: 'none', keyId: null }, mode: 'off', permission: { enrol: true, mode: 'allow' },
+const cards = (extra: Partial<ScorecardState> = {}): ScorecardState => ({ schemaVersion: 1, scopeId: 'scope', status: 'needed', signer: { principal: AGGREGATOR, state: 'none', keyId: null }, mode: 'off', keyWaits: false, unregisteredKeys: [], layer: 'project', approval: null, permission: { enrol: true, mode: 'allow' },
   scopes: [{ scopeId: 'scope', signing: false }, { scopeId: 'muhasebe', signing: false }], hiddenScopes: 1, service: { state: 'ready', current: true, command: null }, previewDigest: 'p1', ...extra });
 const DONE = cards({ status: 'waiting-first-result', mode: 'shadow', signer: { principal: AGGREGATOR, state: 'active', keyId: KEY }, previewDigest: 'p2' });
 const scorecards = (first: ScorecardState, results: Partial<ScorecardResult>[] = [{}], calls: string[] = []): ScorecardPort => { let now = first; return { inspect: async () => now,
   apply: async (_root, input) => { calls.push(`scorecards:${input.previewDigest}`); const result = { outcome: 'applied' as const, did: { key: true, mode: true, restart: true }, state: DONE, ...results.shift() }; now = result.state; return result; } }; };
-async function run(args: readonly string[], ports: { agentPackage?: AgentPackagePort; scorecards?: ScorecardPort; listAgents?: unknown }, extra: { env?: object; stdin?: unknown } = {}) {
+async function run(args: readonly string[], ports: { agentPackage?: AgentPackagePort; scorecards?: ScorecardPort; listAgents?: unknown; inspectAgent?: unknown; inspectSkill?: unknown }, extra: { env?: object; stdin?: unknown } = {}) {
   const f = await project(); let text = ''; const sink = { write: (chunk: string) => { text += chunk; return true; } };
   const context = { root: f.root, env: { ...f.env, ...extra.env }, stdin: extra.stdin ?? tty(), stdout: sink, stderr: sink, ...ports } as Parameters<typeof agentsCommand>[1];
   const code = await agentsCommand(['agents', ...args, '--scope', 'scope'], context).catch((error: unknown) => { throw Object.assign(error as Error, { text }); });
@@ -92,11 +92,11 @@ it('negative: an AI tool, a pipe and --json are refused before any state is read
 it('only what is left is asked: trusted → two cards, installed → one, all done → none; `n` leaves that step and the next one is still offered', async () => {
   const asked = async (state: FirstPackageState['state'], answers: (string | null)[], score = cards()) => { card.asked = []; card.answers = answers; const p = packages(state);
     const done = await run(['setup', '--lang', 'en'], { agentPackage: p.port, scorecards: scorecards(score, [{}], p.calls) }); return [done.code, card.asked.map(row => row.title.slice(0, 3)), p.calls]; };
-  expect(await asked('ready', ['apply', 'apply'])).toEqual([undefined, ['2/3', '3/3'], ['install:ready-1', 'scorecards:p1']]);
-  expect(await asked('installed', ['apply'])).toEqual([undefined, ['3/3'], ['scorecards:p1']]);
+  expect(await asked('ready', ['apply', 'apply'])).toEqual([undefined, ['1/2', '2/2'], ['install:ready-1', 'scorecards:p1']]);
+  expect(await asked('installed', ['apply'])).toEqual([undefined, ['Kee'], ['scorecards:p1']]);
   expect(await asked('installed', [], DONE)).toEqual([undefined, [], []]);
-  expect(await asked('untrusted', [null, 'apply'])).toEqual([1, ['1/3', '3/3'], ['scorecards:p1']]);
-  expect(await asked('ready', ['apply', 'cancel'])).toEqual([1, ['2/3', '3/3'], ['install:ready-1']]);
+  expect(await asked('untrusted', ['cancel', 'apply'])).toEqual([1, ['1/3', '2/2'], ['scorecards:p1']]);
+  expect(await asked('ready', ['apply', 'cancel'])).toEqual([1, ['1/2', '2/2'], ['install:ready-1']]);
 });
 
 it('negative: no package, a failed check, a name conflict and withdrawn trust open no package card and say what to do; scorecards still work alone', async () => {
@@ -144,4 +144,106 @@ it('the empty agent list names setup only while the package can be installed, an
   expect(await list(packages('untrusted').port)).toContain('deckent agents setup --scope scope');
   for (const port of [undefined, packages('unavailable').port, packages('invalid').port, { ...packages('ready').port, inspect: async () => { throw new Error('unreadable'); } }]) expect(await list(port)).not.toContain('agents setup');
   expect(await list(packages('ready').port, '--json')).not.toContain('agents setup');
+});
+
+it('an explicit trust or package step without the package is not a success; the whole setup and --status still are', async () => {
+  for (const step of ['trust', 'package']) expect(await run(['setup', '--step', step, '--lang', 'en'], { agentPackage: packages('unavailable').port })).toMatchObject({ code: 1, text: expect.stringContaining('no signed first package') });
+  expect((await run(['setup', '--status'], { agentPackage: packages('unavailable').port })).code).toBeUndefined(); expect(card.asked).toEqual([]);
+});
+
+it.each(['en', 'tr'])('without the package the way to an own agent starts with the skill its example needs (%s)', async lang => {
+  const { text } = await run(['setup', '--status', '--lang', lang], { agentPackage: packages('unavailable').port });
+  const steps = ['agents define-skill --example', 'agents define-skill --input skill.json --scope scope', 'agents define --example', 'agents define --input agent.json --scope scope'].map(step => text.indexOf(step));
+  expect(steps).not.toContain(-1); expect(steps).toEqual([...steps].sort((a, b) => a - b));
+});
+
+it('an installed agent is shown as the catalog has it now: revision and standing per work type, never the package\'s first state', async () => {
+  const now = (standing: string) => ({ agentPackage: packages('installed').port, scorecards: scorecards(DONE), inspectAgent: async (_root: string, query: { agentId: string }) => ({ status: 'ok', item: { agentId: query.agentId, revision: 3 }, history: [], signers: [],
+    standings: [{ workClass: 'small', standing }, { workClass: 'feature', standing: 'retired' }] }) });
+  const retired = await run(['setup', '--status', '--lang', 'en'], now('retired')); expect(retired.text).toMatch(/Agent yazar: .*revision 3.*small.*: retired.*feature.*: retired/u);
+  expect(retired.text).not.toContain('candidate'); expect(retired.text).not.toContain('say what you want done');
+  expect((await run(['setup', '--status', '--lang', 'en'], now('active'))).text).toMatch(/small\)?: promoted/u);
+  expect(JSON.parse((await run(['setup', '--status', '--json'], now('active'))).text)).toMatchObject({ installedAgents: [{ agentId: 'yazar', revision: 3, standings: [{ workClass: 'small', standing: 'active' }, { standing: 'retired' }] }] });
+});
+
+it('scorecards left undone are not a success: changed on every card, blocked meanwhile, or a key that waits for a restart', async () => {
+  const one = (first: ScorecardState, results: Partial<ScorecardResult>[]) => { card.answers = ['apply', 'apply', 'apply', 'apply']; card.asked = []; return run(['setup', '--step', 'scorecards', '--lang', 'en'], { scorecards: scorecards(first, results) }); };
+  const none = { key: false, mode: false, restart: false }, changed = { outcome: 'changed' as const, did: none, state: cards() };
+  expect((await one(cards(), [changed, changed, changed])).code).toBe(1); expect(card.asked).toHaveLength(3);
+  expect((await one(cards(), [{ ...changed, state: cards({ status: 'blocked', permission: { enrol: true, mode: 'deny' } }) }])).code).toBe(1);
+  const service = { state: 'managed' as const, current: false, command: 'systemctl --user restart deckent' }, waits = await one(cards({ keyWaits: true, service }), [{ did: { ...none, mode: true }, state: cards({ status: 'service-pending', mode: 'shadow', keyWaits: true, service }) }]);
+  expect(waits.code).toBe(1); expect(shown(0)).toContain('Signing key: not made now'); expect(shown(0)).not.toContain('Permission given'); expect(waits.text).toContain('systemctl --user restart deckent'); expect(waits.text).toContain('agents setup --step scorecards --scope scope');
+});
+
+it.each([['en', 'whether the agent is active or still a candidate', 'with or without a job card', 'may do more than this card says', 'sends a new request', 'cannot be proven'],
+  ['tr', 'etkin de olsa aday da olsa', 'iş kartıyla ya da kartsız', 'kartta yazandan fazlasını yapabilir', 'yeni bir istek açılır', 'kanıtlanamadığı için']])('the scorecards card says the whole effect and what stands in the way (%s)', async (lang, either, both, wider, asks, unproven) => {
+  card.answers = ['cancel', 'cancel']; const one = (state: ScorecardState) => run(['setup', '--step', 'scorecards', '--lang', lang], { scorecards: scorecards(state) });
+  await one(cards({ mode: 'on', service: { state: 'ready', current: false, command: null } })); for (const text of [either, both, wider]) expect(shown(0)).toContain(text);
+  await one(cards({ layer: 'global', unregisteredKeys: [KEY], approval: { approvalId: 'ap-7', state: 'refused' } }));
+  for (const text of [asks, unproven, 'ap-7', KEY.slice(0, 12), "deckent config set --global catalogEvolution.mode"]) expect(shown(1)).toContain(text);
+});
+
+it.each([['en', 'Setup stopped here', 'To go on from here: deckent agents setup --scope scope'], ['tr', 'Kurulum burada durdu', 'Kaldığı yerden sürdürmek için: deckent agents setup --scope scope']])('Esc or Ctrl+C on any card ends the setup and says how to go on; no later card opens (%s)', async (lang, stop, resume) => {
+  for (const [state, answers] of [['untrusted', [null]], ['untrusted', ['apply', null]], ['installed', [null]]] as const) {
+    card.asked = []; card.answers = [...answers, 'apply', 'apply']; const p = packages(state), done = await run(['setup', '--lang', lang], { agentPackage: p.port, scorecards: scorecards(cards(), [{}], p.calls) });
+    expect([done.code, card.asked.length]).toEqual([1, answers.length]); expect(done.text).toContain(stop); expect(done.text).toContain(resume); expect(p.calls).not.toContain('scorecards:p1');
+  }
+});
+
+it('a missing permission is said before any card, and the card it would refuse is not shown', async () => {
+  const port = (state: FirstPackageState['state'], rights: { trust: boolean; install: boolean }) => { const p = packages(state); return { calls: p.calls, agentPackage: { ...p.port, rights: async () => rights } }; };
+  const none = port('untrusted', { trust: false, install: false }), blocked = await run(['setup', '--step', 'trust', '--lang', 'en'], none);
+  expect(blocked.code).toBe(1); expect(card.asked).toEqual([]); expect(none.calls).toEqual([]); expect(blocked.text).toContain('skill-signer: add'); expect(blocked.text).toContain('agent-catalog: import and define');
+  card.answers = ['apply']; const half = await run(['setup', '--lang', 'en'], port('untrusted', { trust: true, install: false })); expect(card.asked.map(row => row.title)).toEqual(['Trust this publisher?']); expect(half.code).toBe(1);
+  const status = await run(['setup', '--status', '--lang', 'en'], port('ready', { trust: true, install: false })); expect(status.text).toContain('agent-catalog: import and define'); expect(status.text).not.toContain('Next step');
+});
+
+it('scorecards turned off on purpose are told as off with the kept key, never as half done', async () => {
+  const off = cards({ signer: { principal: AGGREGATOR, state: 'active', keyId: KEY } });
+  const { text } = await run(['setup', '--status', '--lang', 'en'], { agentPackage: packages('installed').port, scorecards: scorecards(off) });
+  expect(text).toContain(`Scorecards: off. The signing key (${KEY.slice(0, 12)}) is kept`); expect(text).not.toContain('half done'); expect(text).not.toContain('Next step: deckent agents setup');
+});
+
+it('an installed agent whose package was withdrawn is named with the reason in the list and in --status, also through its skills', async () => {
+  card.interactive = false; const item = { agentId: 'yazar', revision: 1, provenance: { author: { issuer: 'i', subject: 's', ai: false }, definedAtMs: 1 }, name: 'Yazar', content: { name: 'Yazar', skills: [{ skillId: 'az-degisiklik', revision: 1, digest: 'd' }], workClasses: ['small'], parentAgentId: null, persona: 'x' }, atMs: 1 };
+  const ports = (agent: string, skill: string) => ({ agentPackage: packages('revoked').port, scorecards: scorecards(DONE), listAgents: async () => ({ schemaVersion: 1, scopeId: 'scope', items: [item], standings: [] }),
+    inspectAgent: async () => ({ status: 'ok', item, history: [], signers: {}, upstream: agent, standings: [{ workClass: 'small', standing: 'candidate' }] }), inspectSkill: async () => ({ status: 'ok', item: { skillId: 'az-degisiklik', revision: 1 }, history: [], signers: {}, upstream: skill }) });
+  for (const args of [[], ['setup', '--status']]) {
+    for (const [agent, skill] of [['withdrawn', 'clear'], ['clear', 'revoked']] as const) expect((await run([...args, '--lang', 'en'], ports(agent, skill))).text).toContain('Agent yazar is not chosen for new work');
+    expect((await run([...args, '--lang', 'en'], ports('clear', 'clear'))).text).not.toContain('is not chosen for new work');
+  }
+});
+
+it('a damaged kept copy is put back by one card of its own; no keeps it, and another build only says so', async () => {
+  const damaged = (previewDigest: string | null) => { const p = packages('installed'); let broken = true;
+    const view = async (): Promise<FirstPackageState> => ({ ...await p.port.inspect(), storedCopy: broken ? 'damaged' : 'present', previewDigest: broken ? previewDigest : null });
+    return { calls: p.calls, port: { ...p.port, inspect: view, install: async (_root: string, input: { previewDigest: string }) => { p.calls.push(`install:${input.previewDigest}`); broken = false; return view(); } } satisfies AgentPackagePort }; };
+  const setup = async (previewDigest: string | null, answers: (string | null)[], ...flags: string[]) => { card.asked = []; card.answers = answers; const p = damaged(previewDigest);
+    return { ...await run(['setup', ...flags, '--lang', 'en'], { agentPackage: p.port, scorecards: scorecards(DONE) }), calls: p.calls }; };
+  const fixed = await setup('repair-1', ['apply']); expect([fixed.code, card.asked.length, fixed.calls]).toEqual([undefined, 1, ['install:repair-1']]);
+  expect(shown(0)).toContain('The same signed copy is put back'); expect(fixed.text).not.toContain('missing or altered');
+  const kept = await setup('repair-1', ['cancel']); expect([kept.code, kept.calls]).toEqual([1, []]);
+  const other = await setup(null, []); expect([card.asked.length, other.calls]).toEqual([0, []]); expect(other.text).toContain('use the version that installed the package');
+  const status = await setup('repair-1', [], '--status'); expect([card.asked.length, status.calls]).toEqual([0, []]); expect(status.text).toContain('Run deckent agents setup again');
+});
+it('a pending approval with the service stopped says to start the service first', async () => {
+  const pending = (state: 'stopped' | 'ready') => { card.answers = ['apply']; return run(['setup', '--step', 'scorecards', '--lang', 'en'], { scorecards: scorecards(cards(), [{ outcome: 'approval-pending', approvalId: 'ap-1', did: { key: false, mode: false, restart: false }, state: cards({ service: { state, current: state === 'ready', command: null } }) }]) }); };
+  const { text } = await pending('stopped'); expect(text.indexOf('deckent runtime restart')).toBeGreaterThan(-1); expect(text.indexOf('deckent runtime restart')).toBeLessThan(text.indexOf('deckent approval list'));
+  expect((await pending('ready')).text).not.toContain('deckent runtime restart');
+});
+
+it('--verbose prints the signed texts before the cards; with --json it is refused', async () => {
+  card.answers = ['cancel']; const p = packages('ready'), text = vi.fn(async () => [{ kind: 'agent' as const, id: 'yazar', text: 'Birinci satır\nikinci \u001b[2Jsatır' }, { kind: 'skill' as const, id: 'az-degisiklik', text: 'Beceri metni' }]), agentPackage = { ...p.port, text };
+  const done = await run(['setup', '--step', 'package', '--verbose', '--lang', 'en'], { agentPackage }); for (const part of ['Birinci satır', 'Beceri metni', 'Agent yazar, its standing instruction']) expect(done.text).toContain(part); expect(done.text).not.toContain('\u001b[2J');
+  await run(['setup', '--status', '--lang', 'en'], { agentPackage }); expect(text).toHaveBeenCalledTimes(1);
+  await expect(run(['setup', '--status', '--verbose', '--json'], { agentPackage })).rejects.toMatchObject({ code: 'CLI_USAGE' });
+});
+
+it.each(['en', 'tr'])('--example writes only JSON to stdout and how to go on to stderr (%s)', async lang => {
+  const f = await project();
+  for (const action of ['define', 'define-skill', 'import-skill']) {
+    let out = '', err = ''; await agentsCommand(['agents', action, '--example', '--lang', lang], { root: f.root, env: f.env, stdin: tty(), stdout: { write: (chunk: string) => { out += chunk; return true; } }, stderr: { write: (chunk: string) => { err += chunk; return true; } } } as never);
+    expect(Object.keys(JSON.parse(out) as object)).toContain(action === 'define' ? 'agentId' : 'skillId'); expect(err).toContain(`deckent agents ${action} --input`);
+    if (action === 'define') expect(err).toContain('deckent agents define-skill --example');
+  }
 });

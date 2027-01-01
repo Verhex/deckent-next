@@ -47,6 +47,10 @@ export function createConfigFileDocuments(projectRoot: string, options: ConfigLo
 export function configLayersShareFile(projectRoot: string, options: ConfigLoadOptions = {}): boolean {
   return configNamesMatch(projectRoot, options);
 }
+/** Whether both layers are physically one file (one path, a link or a bind mount): the same answer `publish` refuses a project write on. */
+export async function configLayersShareTarget(projectRoot: string, options: ConfigLoadOptions = {}): Promise<boolean> {
+  return (await readConfigDocuments(projectRoot, { ...options, env: { ...(options.env ?? process.env) } })).targets.shared;
+}
 
 export async function readConfigFileSnapshot(projectRoot: string, options: ConfigLoadOptions, layer: ConfigLayer, effective?: ConfigSnapshot['effective']): Promise<ConfigSnapshot> {
   const env = { ...(options.env ?? process.env) };
