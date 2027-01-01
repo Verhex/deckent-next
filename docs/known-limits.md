@@ -192,7 +192,7 @@ between versions are in the [upgrade notes](upgrade-notes.md); the longer text t
   can approve. In Desktop and for workers the result stays hidden. Asking again in the terminal runs the tool again. If the same Desktop
   turn also started a job, the explanation is not shown.
 - **Secret-like text on approval cards.** If secret-like text hides part of a worker's command, yes stays closed, also for an
-  ordinary `Authorization: Bearer $TOKEN` header; have the worker read the value from a variable or a file without that text.
+  ordinary sign-in header that takes its token from a variable; have the worker use a script or a settings file instead.
   When a file is written, a part of one line can still stand under `[REDACTED]`: you see the label, not the text. Read the file afterwards.
 
 ## Platforms and setup

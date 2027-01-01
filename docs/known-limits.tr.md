@@ -195,7 +195,7 @@ son hâliyle okunabilir ([Türkçe](https://github.com/Verhex/deckent-next/blob/
   Masaüstü'nde ve işçilerde sonuç gizli kalır. Terminalde yeniden istemek aracı yeniden çalıştırır. Aynı Masaüstü turu bir iş de
   başlattıysa bu açıklama görünmez.
 - **Onay kartında gizli bilgiye benzeyen metin.** Böyle bir metin işçinin komutunun bir bölümünü örtüyorsa "evet" kapalı kalır;
-  sıradan `Authorization: Bearer $TOKEN` başlığında da. İşçi değeri bu metin olmadan, değişkenden ya da dosyadan okusun. Dosya yazarken tek satırın bir parçası `[REDACTED]` altında kalabilir: etiketi görürsünüz, metni görmezsiniz. Dosyaya sonradan bakın.
+  anahtarını değişkenden alan sıradan oturum başlığında da. İşçi bunun yerine bir betik ya da ayar dosyası kullansın. Dosya yazarken tek satırın bir parçası `[REDACTED]` altında kalabilir: etiketi görürsünüz, metni görmezsiniz. Dosyaya sonradan bakın.
 
 ## Platformlar ve kurulum
 

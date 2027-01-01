@@ -23,7 +23,9 @@ describe.skipIf(process.platform !== 'linux' || !process.env['DECKENT_TEST_DOCKE
     const front = async (among: string) => (await until(async () => new RegExp(`Delivery · Part ([${among}]) `, 'u').exec(tty.screen())?.[1], part => part !== undefined, `a card of ${among}`))!, first = await front('tu');
     for (const part of [first, first === 't' ? 'u' : 't']) { expect(await front(part)).toBe(part); await tty.type(CTRL_O); await tty.shows('WINDOW-FOCUS'); await tty.type('n'); await tty.shows(`Not delivered: Part ${part}`); }
     await stop(); await f.start(); // its first scan is the next one: where the declined part came back
-    await until(f.files, rows => rows.includes('last.txt'), 'the last part arrives', f.notes); await sleep(BEAT * 10);
+    // It timed out now and then (CI 2027-01-01): name whether the permit let go of the part or its ticket stands still.
+    await until(f.files, rows => rows.includes('last.txt'), 'the last part arrives', f.notes).catch(async (error: Error) => { throw new Error(`${error.message} ${JSON.stringify({ refused: await f.audit('work-permit-refused'), tickets: await f.tickets() })}`); });
+    await sleep(BEAT * 10);
     expect((await f.tickets()).filter(row => row.identity.taskId !== 'v').map(row => row.state).filter(state => state !== 'cancelled' && state !== 'parked')).toEqual([]); expect(await f.files()).not.toContain('package-lock.json');
   });
 });
