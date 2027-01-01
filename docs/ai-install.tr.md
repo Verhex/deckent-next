@@ -4,7 +4,7 @@
 
 Bir kişi deckent kurmanızı istediğinde bu rehberi kullanın. Hedef klasörünü ve doğrulanmış paket dosyasını öğrenin.
 İşler deckent ile kişinin kendi altyapısında yürür; kurulum iş operasyonlarını yürütme izni vermez.
-Bu rehberdeki her komut ve seçenek (`init`, `doctor`, `config set`, `policy upgrade`, `run inspect`, `uninstall`, `backup restore`) 2026-12-02'de beta.2.1'in (`81fc02f89`) CLI yardımı ve komut kataloğuyla yeniden kontrol edildi. npm paketinin ya da sitenin yayımlandığı iddiası değildir.
+Bu rehberdeki her komut ve seçenek (`init`, `doctor`, `config set`, `uninstall`, `backup restore`) 2026-12-02'de beta.2.1'in (`81fc02f89`) CLI yardımı ve komut kataloğuyla yeniden kontrol edildi. npm paketinin ya da sitenin yayımlandığı iddiası değildir.
 Son yayımlanan sürümün kaynaktan kurulum yolu README'dedir.
 
 ## Hazırlık ve kurulum
@@ -81,15 +81,8 @@ Tanık ya da politika reddi, kişinin sunulan karttan karar vermesini gerektirir
 kullanılamayan yalıtım alanı veya sınanmamış kontrol varsa bağımlı eylemi durdurup nedeni bildirin. Sır taşıyan ham günlükleri
 paylaşmayın. Kesinti sonrası kayıtlı sonucu inceleyin; belirsiz etki çözülmemiştir, kör tekrar izni değildir.
 Mevcut derleme istenen yolu sunamıyorsa bilinen sınırlar sayfasını kullanın.
-
-## beta.2.1 yükseltmesi: yapay zekâ yürütme izni
-
-Yapay zekânın başlangıç kartını onaylamak eksik yürütme izni vermez. Kişi kendi sade terminalinde
-`deckent policy upgrade --template current --only ai-execution --scope SCOPE_ID --preview` önizlemesini açar, geniş izni
-inceler ve `--preview` yerine `--apply` kullanarak uygular. Yapay zekâ işaretli
-terminal reddedilir. Gerçek eksik hücreyi ve kurtarma komutunu `/runs`, iş ayrıntısı veya `deckent run inspect` ile okuyun.
-Servis yeniden başlamadan önce onaylanmış ama başlamamış öneri yeniden önerilir; kayıtlı iş varsa önce kişinin kendi
-izinleriyle iptal edilir. [Kurtarma ve yükseltme ayrıntıları](upgrade-notes.tr.md#beta21-yükseltmesinden-sonra-yapay-zekâ-işi).
+Yapay zekânın yürütme izni olmadığı için iş ilerlemiyorsa bu izni yalnız kişi, kendi sade terminalinde önizleyip verebilir;
+başlatma kartını onaylamak izni vermez ([adımlar](upgrade-notes.tr.md#beta21-yükseltmesinden-sonra-yapay-zekâ-işi)).
 
 ## Kaldırma
 

@@ -212,13 +212,20 @@ Birleşik sürüm ve gerçek hesap yolculuğunun kabulü açıktır.
 
 ## beta.2.3 sonrası derlemeler
 
-- **Masaüstü protokolü v36 ve geri dönüş.** Çalışan servisten farklı bir deckent sürümündeki terminal, betik veya masaüstü penceresi en çok servisin durumunu okuyabilir ya da servisi durdurabilir; diğer istekler reddedilir ve hiçbir şey yazılmaz. Güncellemeden sonra servisi yeniden başlatın. Bu sürüm en eski beta.2.3 servisine ulaşır; daha eskisini güncellemeden önce kendi sürümüyle durdurun.
+- **Defter v81 → v82.** Servis bağlantı kabul etmeden önce eski defterin kopyasını alır, sonra defteri tek işlemde yükseltir.
+  Kopya için disk alanı bırakın. Kopyada yalnız defter vardır; bu yüzden güncellemeden önce her projenin tam yedeğini
+  [beta.2.2'den yükseltme](#beta22den-yükseltme) bölümünün 1. adımındaki gibi kendiniz alın. v82, sonucu belirsiz kalan bir dış yazma için kişinin
+  beyanını kaydedebilir ([kim beyan edebilir](policy-and-ai.tr.md#belirsiz-bir-dış-yazmayı-kapatma)). Harcamayı da işe göre dizinler; koşan işin
+  harcama sınırı buna dayanır. Yükseltmeden önceki harcama kaydı iş adı taşımaz ve hiçbir işe sayılmaz.
+  Dış yazma tablosunda deckent'in oluşturmadığı bir dizin ya da tetikleyici varsa yükseltme `ATTEMPT_STORE_VERSION` ile durur.
+- **Çalışma zamanı protokolü v37.** Çalışan servisten farklı bir protokol sürümü konuşan terminal, betik veya masaüstü penceresi en çok servisin durumunu okuyabilir ya da servisi durdurabilir; diğer istekler reddedilir ve hiçbir şey yazılmaz. Güncellemeden sonra servisi yeniden başlatın. Bu sürüm en eski beta.2.3 servisine ulaşır; daha eskisini güncellemeden önce kendi sürümüyle durdurun.
 - **İşçi aday listeleri yeniden değişir.** Adaylar artık model ailesi adıyla yazılabilir; beta.2.3 bunu kabul etmez. `light` 3 → 4, `standard` 4 → 5, `deep` 5 → 6. Kendi listelerinizi beta.2.3 için anlatıldığı gibi güncelleyin; `standard` için
   `"version": 6, "override": { "previousVersion": 5 }` kullanın. Yanıtınızı bekleyen plan yeniden hazırlanmalı, başlatma sınırı yeniden çizilmelidir.
-- **beta.2.3'e dönmek, defter sürümünün düşündürdüğünden fazlasını ister.** Defter iki tarafta da 81'dir, ama beta.2.3 yeni ayarları, kuyruk kayıtlarını, denetim olaylarını ve teslim izni ya da iznin verilmediği notunu taşıyan işleri okuyamaz.
-  Dönmeden önce bekletilen işleri bitirin ya da iptal edin, teslimleri uzlaştırın, `models.headless.autoActivateFamilyUpdates` ve `execution.adoption.workPermit` anahtarlarını
-  yazıldıkları her katmandan kaldırın, sonra geçişten önce alınan yedeği ayarlarıyla birlikte geri yükleyin.
-  O yedekten sonra kaydedilen her şey kaybolur; önce sonraki bütün dış etkileri uzlaştırın.
+- **beta.2.3'e dönmek için yükseltmeden önceki yedek gerekir.** beta.2.3, v82 defterini açamaz (`ATTEMPT_STORE_VERSION`) ve v82'yi v81'e çeviren bir komut yoktur. Ayrıca yeni ayarları, kuyruk kayıtlarını, denetim olaylarını ve teslim izni ya da iznin verilmediği notunu taşıyan işleri okuyamaz.
+  **Önce o yedekten sonraki bütün dış etkileri hedef sistemde kontrol edin**, beyanla kapatılanlar dahil. Sonra bekletilen işleri bitirin ya da iptal edin, teslimleri uzlaştırın, beta.2.3'ün tanımadığı ayarları
+  (`models.headless.autoActivateFamilyUpdates`, `execution.adoption.workPermit`, `execution.adoption.workerCheck`, `approvals.startPermit` ve `terminal.directWork`)
+  yazıldıkları her katmandan kaldırın, servisi durdurun, beta.2.3'ü kurun ve geçişten önce alınan yedeği ayarlarıyla birlikte geri yükleyin.
+  O yedekten sonra kaydedilen her şey, beyanlar ve harcama kayıtları dahil, kaybolur.
 - **Yükseltme öncesinden kalan bekletilen işler.** Operatörün beklettiği ve işçisi bu sürüme yükseltmeden önce bitmiş bir iş, sürdürülene, iptal edilene ya da bekletme süresi dolana kadar havuzdaki yerini tutabilir. Operatörün yükseltmeden sonra beklettiği iş ise işçisinin bittiği doğrulanınca ve çözülmemiş etki kalmayınca yerini kendiliğinden bırakır.
 - **İşçinin bitiş nedeni kaydedildikten sonra geri dönmek (sürüm sınırı).** Host yerel bir işçiyi bitirdiğinde veya başarısız saydığında
   mühürlü olaylara bir `worker.end` kaydı yazar (işçi olayı sürüm 6: host'un kodu, işçiyi bir akış denetimi durdurduysa o denetimin adı, süre sınırı ve durmanın doğrulanıp doğrulanmadığı).
@@ -226,53 +233,7 @@ Birleşik sürüm ve gerçek hesap yolculuğunun kabulü açıktır.
   işçinin mühürlü olaylarını geçersiz okur; dökümü ve model satırı orada görünmez. Koddan okunmuştur, eski sürüm çalıştırılarak değil.
   *Çözüm:* yeni sürüme dönün; kaydın kendisi değişmez.
 
-## Daha eski betalardan geri dönüş
+## Daha eski betalar
 
-- **beta.2.2 kayıt yazdıktan sonra beta.2.1'e geri dönmek (sürüm sınırı).** beta.2.2, beta.2.1'in katı şemalarının reddettiği üç kayıt
-  biçimi yazar: yerel bir işçinin gönderim kaydı sürüm 3 (başlatıcısının pid'i ve başlangıç zamanı, 246a), başarısız bir işçi araç
-  çağrısının mühürlü işçi olaylarındaki `tool.result.reason` alanı (işçi olayı sürüm 5) ve bir `write_file` çağrısının oluşturduğu
-  klasörler (`folders`) denetim düzenleme özetinde (denetim olayı sürüm 2). Her biri kendi sürümüyle ve yalnız o alan varken yazılır;
-  diğer bütün kayıtlar beta.2.1 sürümünü ve baytlarını korur, beta.2.2 ikisini de okur. Düzenleme etkisinin `folders` girdisi yalnız
-  özet (digest) olarak saklanır ve etkisi yoktur. Bu sürümlerden önce yayın öncesi beta.2.2 derlemelerinin yazdığı kayıtlar (yalnız
-  atılabilir yürüyüş kurulumları) okunamaz. beta.2.1 kodundan okunmuştur
-  (1.0.0-beta.2.1, 90497be09), çalıştırılarak değil: `deckent audit list`, `verify` ve `show` ilk böyle denetim kaydında `AUDIT_INTEGRITY` ile
-  durur (yeni denetim kayıtları yine eklenir); sürüm 3 bir gönderim kaydını ve onu içeren gönderim envanteri sayfasını yüklemek
-  `DISPATCH_CORRUPT` ile durur; bir işçinin dökümü ve model satırı mühürlü olaylarını geçersiz okur. *Çözüm:* beta.2.1'de yok; geri dönmek
-  geçişten önce alınmış defter ve artifact yedeğini gerektirir ve bu yedeği geri yüklemek beta.2.2'nin o zamandan beri kaydettiklerini düşürür.
-- **beta.2.1’den beta.2’ye dönmeden önce, hâlâ beta.2.1’deyken yeniden kullanılabilir paket izinlerini geri çekin.**
-  Etkilenen her projede onaylı çalışma hedefi ve profil seçiliyken, ilgili kapsam ve görev türüyle aşağıdaki
-  komutları çalıştırın. Geri çekme kartını onaylayın ve her izin için tekrarlayın.
-
-  ```sh
-  deckent config get toolchains.packageAllowances --json
-  deckent coding template --withdraw-dependencies --kind <tür> --scope <id>
-  deckent config get toolchains.packageAllowances --json
-  ```
-
-  Son geri çekme `toolchains.packageAllowances` anahtarını yönetilen proje ayarından kaldırır. Sürümü
-  değiştirmeden önce anahtarın kaldırıldığını doğrulayın. Aynı geri çekmeyi yeniden denemek için
-  `--command-id <uuid>` ile aynı UUID’yi verin. Ayar kalırsa veya asıl hedef ya da profil seçilemiyorsa
-  temizlik tamamlanana kadar beta.2.1’de kalın. beta.2 yeni ayarla açılmaz. Temizlik sonrası açık Run ve
-  geçmiş kanıt korunur, paket girdili Attempt beta.2’de çalıştırılamaz.
-- **beta.2’den beta.1.2’ye dönmeden önce, hâlâ beta.2’deyken ücretli kullanım anahtarını kaldırın.** Ayarı yazdığınız her projede çalıştırın:
-
-  ```sh
-  deckent config unset models.headless.paidExtraUsage --scope <id>
-  ```
-
-  Genel ayara da yazdıysanız `deckent config unset models.headless.paidExtraUsage --global --scope <id>` komutunu da çalıştırın.
-  Kurulu kapsam kimliğinizi kullanın; sürümü değiştirmeden önce gereken onayı tamamlayın. `unset`, anahtarı o dosya
-  katmanından siler; varsayılan değeri (`"continue"`) yazmak anahtarı kaldırmaz. beta.1.2 anahtarı reddeder ve onu sağlayan
-  her yapılandırma katmanından silinene kadar çalışmaz. Defter v75 ve runtime protokolü v31 olarak kalsa da bu adım gereklidir.
-- **İleride beta.2.1’den beta.2’ye dönerseniz önce beta.2.1’in tüm süreçlerini durdurun** (terminaller, MCP sunucuları ve runtime
-  servisi). Yeni biçimli kayıtlar okunur; cancel/revoke, detach ve unregister çalışır. Yeni biçimli kayıtlarda beta.2 şunları reddeder: yeni proje bağlamak, yeniden kaydetmek, iptal edilmiş bağlantıyı geri yüklemek, model kullanım izni vermek ya da yalnız onu geri çekmek, `--relocate` ve bağlı klasörde tam kaldırma. Bunlar için beta.2.1’e dönün. beta.2.1’in ortak yedekleri beta.2’de
-  geri yüklenemez; mevcut registration v3 ise daha eski ortak yedek de reddedilir. beta.2.1’de başlayıp son adımı bekleyen
-  kaldırmanın engeli korunur. Registration ile kimlik yazımı arasında çöküp beta.2’ye dönülürse kurulum beta.2.1 geri gelene
-  kadar kullanılamayabilir; yarım uzlaştırılmış bağlı klasör `PROJECT_ATTACHMENT_DENIED` ile durur. İlk yayını geçerli bir ortak
-  kayıt yapılandırmasıyla tamamlanmış bağlı bir klasörde `deckent init policy --scope <id> --apply` yeniden çalıştırıldığında
-  beta.2 de beta.2.1 de `INSTALLATION_PUBLICATION_CONFLICT` ile (çıkış kodu 78) reddeder; yarıda kalmış bir yayın başka bir hata
-  gösterebilir. Bağlı klasörün yolu `deckent terminal attach` komutudur; disk numarası onarılmış bir hedefte, önizleme başarılı
-  olsa bile bağlantıyı uygulamak reddedilebilir. Daha da geriye, beta.1.2’ye dönmek, plan-usage v2
-  ile kaydedilmiş her çağrının okunurken `MODEL_INVOCATION_CORRUPT` vermesine, yeni konuları içeren denetim sayfalarının
-  tamamının `AUDIT_INTEGRITY` ile ve `cli.observation` içeren işçi dökümlerinin tamamının durmasına neden olur.
-  Yeni denetim kayıtlarını asla budamayın.
+beta.2.1 ya da daha eski bir sürüme dönme adımları [arşivdedir](../.deckent/docs/plan/archive-upgrade-notes-pre-beta22.md).
+Sürümü değiştirmeden önce okuyun: bazı temizlikler yalnız yeni sürüm kuruluyken yapılabilir.

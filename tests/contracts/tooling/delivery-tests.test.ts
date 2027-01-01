@@ -13,7 +13,7 @@ it('covers the catalog guard that a dogfood delivery broke, and names no exclude
   const all = globSync('tests/contracts/**/*.test.ts'), taken = new Set(deliveryTests(all, {}));
   expect(taken).toContain('tests/contracts/engine/agent-turn-outcome-i18n.test.ts');
   const left = all.map(name => name.replaceAll('\\', '/')).filter(name => /^tests\/contracts\/(engine|platform|surfaces)\//u.test(name) && !taken.has(name));
-  expect(left).toHaveLength(18); expect(left.every(name => existsSync(name))).toBe(true);
+  expect(left).toHaveLength(19); expect(left.every(name => existsSync(name))).toBe(true);
 });
 
 /** Flagged below, yet they pass in the delivery container (measured there): what needs the build is not reached. */
@@ -39,6 +39,8 @@ function buildUses(test: string): string[] {
       const next = name.startsWith('.') ? inTests(join(dirname(file), name)) : undefined;
       if (next) { imported.add(next); visit(next, ownProcess); }
     }
+    // Product code that always takes the compiled file lock; it broke every delivery once.
+    if (/\bnew FileEffectStore\(/u.test(text)) found.add(`${file} opens FileEffectStore, which needs the compiled file lock`);
     for (const [, path] of text.matchAll(/['"`]([^'"`\s]+)['"`]/gu)) {
       const output = /(?:^|\/)dist\/(.+)$/u.exec(path!)?.[1];
       // An example path in a test's data names no source file; a real output has one.
@@ -56,5 +58,5 @@ it('leaves to CI every test that starts dist/ or a compiled addon, also through 
   const broken = [...uses].filter(([file]) => !Object.hasOwn(RUNS_WITHOUT_BUILD, file)).map(([file, why]) => `${file}\n    ${why.slice(0, 3).join('\n    ')}`);
   expect(broken, `These tests would fail every delivery. Move the cases that need the build to a file of their own and add that file to NEEDS_BUILD in scripts/delivery-tests.mjs, or, if it was shown to pass without dist/, name it with the reason in RUNS_WITHOUT_BUILD here.\n${broken.join('\n')}\n`).toEqual([]);
   expect(Object.keys(RUNS_WITHOUT_BUILD).filter(file => !uses.has(file)), 'no longer flagged: remove it').toEqual([]);
-  for (const known of ['engine/run-branch', 'engine/dispatch-store', 'surfaces/policy-vocabulary', 'surfaces/approval-card-short-pty']) expect(buildUses(`tests/contracts/${known}.test.ts`), known).not.toEqual([]);
+  for (const known of ['engine/run-branch', 'engine/dispatch-store', 'engine/effect-declaration', 'surfaces/policy-vocabulary', 'surfaces/approval-card-short-pty']) expect(buildUses(`tests/contracts/${known}.test.ts`), known).not.toEqual([]);
 });

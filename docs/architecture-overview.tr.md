@@ -164,7 +164,7 @@ Ayarlar kayıtlı uygulamayı seçer, politika kullanımı yetkilendirir. Adapt�
 izni vermez.
 
 Güvenilir bir dağıtım, aynı SecretStore portu üzerinden isteğe bağlı bir
-[sır yardımcısı (EN)](secret-helpers.md) kaydedebilir. Komutu ve sınırları kayıtta sabitlenir;
+[sır yardımcısı](secret-helpers.tr.md) kaydedebilir. Komutu ve sınırları kayıtta sabitlenir;
 ayarlar yalnız kimliğini seçer. Her okuma bir uygulama yetki kararı gerektirir; süre ve çıktı
 sınırlıdır, hatalar arındırılır. Yardımcı salt okunurdur, dış ad listelemesi yapmaz ve bir
 yalıtım alanı değildir. Mevcut depo taşıma kısıtları ve platform sınırları geçerliliğini korur.

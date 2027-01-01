@@ -1,5 +1,7 @@
 # Optional secret helpers
 
+[Türkçe](secret-helpers.tr.md)
+
 A trusted customer distribution can use an external credential source through the existing
 SecretStore v1 port. `deckent/extensions` exports `createSecretHelperFactory` and
 `registerSecretStoreBackend`. Register the resulting factory before starting any composed
