@@ -73,7 +73,7 @@ export function waitingDeliveriesNotice(ports: Readonly<{ /** This installation 
     } catch { return; } finally { busy = false; }
   };
 }
-/** The terminal's whole side of a job permit: the watch, its beat, and the delivery port whose answer "the permit delivers this part" keeps the watch awake. */
+/** The terminal's whole side of a job permit: the watch, its beat, and the delivery port whose answer "the permit delivers this part", or a question about a permitted part that failed, keeps the watch awake. */
 export function permitTerminal(context: Readonly<{ permitDeliveryQueue?: PermitDeliveryPort; unseenOrders?(scopeId: string, keys: readonly string[]): Promise<readonly string[]>; waitingDeliveries?: (scopeId: string) => Promise<readonly WaitingDelivery[]>; deliveryQueue?: Pick<QueueReadClient, 'listTargetQueue'> }>, port: TerminalDeliveryPort | undefined,
   input: Readonly<{ scopeId: string; pageSize: number; armed: boolean; enabled(): Promise<boolean>; queued(): Promise<boolean>; locale: Locale; errorText(error: unknown): string; /** Null: not a person's terminal. */ beatMs: number | null }>) {
   const { locale } = input, { permitDeliveryQueue: deliver, deliveryQueue: queue, waitingDeliveries } = context;
@@ -92,5 +92,5 @@ export function permitTerminal(context: Readonly<{ permitDeliveryQueue?: PermitD
   // The delivery beat first: what the permit just delivered no longer waits.
   const beat = watch && input.beatMs !== null ? setInterval(() => { void watch.tick().then(notice); }, input.beatMs).unref() : null;
   return { arm: () => watch?.arm(), stop: () => { if (beat) clearInterval(beat); }, ...(watch ? { subscribe: watch.subscribe } : {}),
-    port: port && watch ? { ...port, async ask(target, how) { const answer = await port.ask(target, how); if (answer.state === 'delivering') watch.arm(); return answer; } } satisfies TerminalDeliveryPort : port };
+    port: port && watch ? { ...port, async ask(target, how) { try { const answer = await port.ask(target, how); if (answer.state === 'delivering') watch.arm(); return answer; } catch (error) { if (isCodedError(error, 'QUEUE_ASK_NOT_RECORDED')) watch.arm(); throw error; } } } satisfies TerminalDeliveryPort : port };
 }

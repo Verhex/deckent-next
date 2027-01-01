@@ -522,8 +522,8 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
     }, error => {
       if (!offering.current.delete(target.key) || entries.current.has(target.key)) return;
       if (codeOf(error) !== 'QUEUE_ASK_NOT_RECORDED') { openRef.current(target, 'background'); return; } // asked again in its window, still not as the person's own choice (that would end the permit)
-      // The job has a permit and the question is not recorded: no card. The next beat asks again.
-      carried.current.set(target.key, { target, said: 'unrecorded' }); if (!unrecorded.current) { unrecorded.current = true; latest.current.summary(latest.current.errorText(error), 'error'); }
+      // The job has a permit, and its conditions could not be read or the question is not recorded: no card. The next beat asks again; another part's answer in between does not repeat the line.
+      const again = carried.current.get(target.key)?.said === 'unrecorded'; carried.current.set(target.key, { target, said: 'unrecorded' }); if (!again && !unrecorded.current) { unrecorded.current = true; latest.current.summary(latest.current.errorText(error), 'error'); }
     });
   }, [carry]);
   /** The permit's beat (terminal host): parts without a card are looked at again. */

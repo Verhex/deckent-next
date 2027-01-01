@@ -295,6 +295,7 @@ export class WorkPermitApplication {
     const ahead = last && BEFORE_EFFECT.includes(last.state) ? await this.waitsFor(last, principal, queue) : null, after = ahead ? { after: ahead } : {};
     const held = await this.holds(run, taskId, forward ? first : undefined, principal, queue, next?.state).catch((): WorkPermitHoldReason => 'unreadable');
     if (part.ask === 'offer' && held === null) return { state: 'delivering', ...after };
+    if (part.ask === 'offer' && held === 'unreadable') return holdSentence(held); // nothing is known: a record here would end the permit, so the terminal asks again on its next beat
     const reason = held === 'refused' ? null : held; // already asked once: nothing new to say
     const accepted = acceptedAttempt(run, taskId), theirs = last && samePerson(queueApprover(last.request), principal) && (last !== first || !accepted || sameAttemptIdentity(last.request.identity, accepted)); // never another person's or Attempt's ticket
     const commandId = last && theirs && forward && BEFORE_EFFECT.includes(last.state) ? last.request.commandId : null;

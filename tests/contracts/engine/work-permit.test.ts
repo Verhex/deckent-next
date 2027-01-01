@@ -964,6 +964,10 @@ describe('owner 373: one yes covers the delivery of a job\'s small parts', () =>
     s.state.failAudit = false; expect(await question(s, 'offer')).toEqual({ state: 'asked', reason: 'sensitive', commandId: waiting(s).request.commandId }); expect(s.refusals()).toMatchObject([{ taskId: 'a', cause: 'asked' }]);
     s.state.paths = undefined; await expect(underPermit(s)).rejects.toMatchObject(held('refused')); nothingMoved(s);
   });
+  it.each(['throws', 'null'] as const)('a card that would open by itself: a summary that cannot be read (%s) records nothing and the permit delivers once it can; the person\'s own question still ends it', async size => {
+    const f = await delivery({ tasks: [task('a')] }), { size: whole } = f.state; f.state.size = size; await expect(question(f, 'offer')).rejects.toMatchObject(held('unreadable')); expect(f.refusals()).toEqual([]); nothingMoved(f); f.state.size = whole; expect(await question(f, 'offer')).toEqual({ state: 'delivering' }); expect(await underPermit(f)).toMatchObject({ settledPrefix: 1 });
+    const own = await delivery({ tasks: [task('a')] }); own.state.size = size; expect(await question(own, 'person')).toMatchObject({ state: 'asked', reason: 'unreadable' }); expect(own.refusals()).toMatchObject([{ cause: 'asked' }]);
+  });
   it('the person\'s own question ends the permit for the part, unless its delivery has already started', async () => {
     const f = await delivery({ tasks: [task('a')] }); expect(await question(f, 'person')).toMatchObject({ state: 'asked', reason: null }); await expect(underPermit(f)).rejects.toMatchObject(held('refused')); nothingMoved(f);
     const late = await delivery({ tasks: [task('a')] }); let during: unknown; late.during.publish = async () => { during = await question(late, 'person'); };
