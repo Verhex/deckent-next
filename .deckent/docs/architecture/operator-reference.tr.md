@@ -625,8 +625,9 @@ gider, çağrı harcanır). Yeni kimlikler haklarını politika şablonu v15'ten
   `catalogEvolution.mode` ayarını, servisin yeniden başlatılmasını ve karne kimliğinin imza anahtarını kapsar: zaten `shadow` ya da `on`
   olan kip korunur; yalnız aynı sürümden çalışan ve hizmet yöneticisine ait olmayan servis yeniden başlatılır, diğerlerinde
   çalıştırılacak komut yazılır ve anahtar, çalışan servis kayıtlı ayarları alana kadar bekler. Hiçbir kapsamın kaydında olmayan anahtar
-  dosyaları bildirilir, asla kullanılmaz. Proje ve genel ayarlar aynı dosyadaysa genel katman ve onun izni geçerlidir. Reddedilen ya da
-  süresi dolan onay kesin kalır; yeni istek yalnız bunu söyleyen kartta verilen yeni Evet ile açılır. `n` tek kararı atlar; Esc ya da
+  dosyaları asla kullanılmaz; yalnız var oldukları söylenir, kimlikleri yazılmaz. Servisin izlemediği kapsamda
+  (`reconciliationRuntime.scopeIds`) kart açılmaz: `"status": "scope-not-watched"`, çıkış kodu 1 ve ekleme adımları. Proje ve genel ayarlar aynı dosyadaysa genel katman ve onun izni geçerlidir. Reddedilen ya da
+  süresi dolan onay kesin kalır, verilen onay tek değişiklik içindir; yeni istek yalnız bunu söyleyen kartta verilen yeni Evet ile açılır. `n` tek kararı atlar; Esc ya da
   Ctrl+C kurulumu bitirir. `--verbose` önce imzalı persona ve beceri metinlerini yazar. `--status [--json]` var olanı gösterir, hiçbir
   şeyi değiştirmez.
 - **Ajanlar ve skill'ler.** `deckent agents` ajanları listeler (`inspect <id>`, `skills`, `skill <id>`, `stats [<id>]`); `define --input
@@ -649,7 +650,9 @@ gider, çağrı harcanır). Yeni kimlikler haklarını politika şablonu v15'ten
   kararını ister: bu kapsamda yayıncıya güvenmek, sonra kurmak. Hepsi tek adımda yazılır ya da hiçbiri yazılmaz. Bu kaynakta henüz yayıncı
   anahtarı yoktur, bu yüzden kurulacak bir şey de yoktur. Güveni geri almak için: `deckent agents revoke-signer <anahtar-kimliği>`; o anahtara
   bu kapsamda yeniden güvenilemez. Kurulu paketin saklanan kopyası yoksa ya da bozulmuşsa `deckent agents setup --status --json`
-  `"storedCopy": "damaged"` yazar ve o becerileri kullanan işler başlamaz. Paketi hazırlayan kişinin adımları: [Yerleşik ajan paketini imzalama](#yerleşik-ajan-paketini-imzalama).
+  `"storedCopy": "damaged"` yazar ve o becerileri kullanan işler başlamaz. `deckent agents setup` bu durumda aynı imzalı
+  kopyayı geri koyan onarım kartını açar; kopyası farklı olan deckent sürümü bunu yapamaz, söyler ve çıkış kodu 1 ile biter. `"busy"`, başka
+  bir komutun paket deposunu kullandığını bildirir: biraz sonra yeniden çalıştırın. Paketi hazırlayan kişinin adımları: [Yerleşik ajan paketini imzalama](#yerleşik-ajan-paketini-imzalama).
 - **Abonelik Brain'i.** Önce `deckent models login --connection claude-cli-subscription [--sso]` Brain'in kendi girişini açar
   (Claude CLI'nin kendi girişi, kendi terminalinizde); sonra `deckent models connect --scope <id> --connection claude-cli-subscription
   --command-id <id> --model <id> [--executable <mutlak yol>] [--config-dir <mutlak dizin>] [--delegate none|ai|system|ai,system]` onu

@@ -1,6 +1,6 @@
 import { AGENT_CATALOG_LIMITS, executionRegistrySchema, resolveTaskWorkClass, taskAgentSealSchema, WorkerEffortError, type AgentDefinition, type AgentPromptParts, type ReadableSkillDefinition,
   type TaskAgentSelection, type TaskAgentSeal, type TaskGraph, type WorkClassRegistry } from '#domain/index.js';
-import { AgentCatalogStoreError, type AgentCatalogStore } from './contract.js';
+import { AgentCatalogStoreError, type AgentCatalogStore, type CatalogUpstream } from './contract.js';
 import { skillContentV2Digest } from '#engine/core/hub/index.js';
 import { personaDigest, skillContentDigest, skillSetDigest } from './digests.js';
 
@@ -29,6 +29,12 @@ export async function pinnedAgentSkills(store: Pick<AgentCatalogStore, 'loadSkil
   return skills;
 }
 
+/** Whether the agent revision or a skill revision it pins was withdrawn at its source: no new job takes it, whatever its standing says. */
+export async function agentWithdrawn(agent: AgentDefinition, upstream: (kind: 'agent' | 'skill', id: string, revision: number) => Promise<CatalogUpstream>): Promise<boolean> {
+  const states = await Promise.all([upstream('agent', agent.agentId, agent.revision), ...agent.content.skills.map(ref => upstream('skill', ref.skillId, ref.revision))]);
+  return states.some(state => state === 'withdrawn' || state === 'revoked');
+}
+
 async function choose(store: SelectionStore, scopeId: string, workClass: string, pin?: AgentUsePin): Promise<TaskAgentSelection | null> {
   const rows = await store.eligibleAgents(scopeId, workClass, AGENT_CATALOG_LIMITS.agentsPerScopeMax + 1);
   if (rows.length > AGENT_CATALOG_LIMITS.agentsPerScopeMax) throw new AgentCatalogStoreError('AGENT_CATALOG_LIMIT');
@@ -39,10 +45,7 @@ async function choose(store: SelectionStore, scopeId: string, workClass: string,
   // At most one promoted agent per (scope, WorkClass) among current revisions: two is a corrupt catalog, never a silent choice between them.
   const allowed = [];
   for (const row of ordered) {
-    const refs = [{ kind: 'agent' as const, id: row.agent.agentId, revision: row.agent.revision },
-      ...row.agent.content.skills.map(ref => ({ kind: 'skill' as const, id: ref.skillId, revision: ref.revision }))];
-    const upstream = await Promise.all(refs.map(ref => store.upstream?.(scopeId, ref.kind, ref.id, ref.revision) ?? 'clear'));
-    if (!upstream.some(state => state === 'withdrawn' || state === 'revoked')) allowed.push(row);
+    if (!await agentWithdrawn(row.agent, async (kind, id, revision) => store.upstream?.(scopeId, kind, id, revision) ?? 'clear')) allowed.push(row);
   }
   const active = allowed.filter(row => row.standing.standing === 'active');
   if (active.length > 1) throw corrupt();

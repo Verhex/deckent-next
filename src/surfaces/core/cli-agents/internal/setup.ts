@@ -49,14 +49,10 @@ function installedLine(member: PackageMember, now: InstalledAgent | undefined, l
 /** The package's ready agents as this scope's catalog holds them; one that cannot be read is left out and said as such. */
 async function packageAgents(context: AgentsCommandContext, root: string, scopeId: string, options: ConfigLoadOptions, pkg: FirstPackageState): Promise<InstalledAgent[]> {
   if (pkg.state !== 'installed' && pkg.state !== 'revoked') return [];
-  const gone = (row: { readonly upstream?: string } | object) => 'upstream' in row && (row.upstream === 'withdrawn' || row.upstream === 'revoked');
   return (await Promise.all(pkg.members.filter(row => row.kind === 'agent' && row.availability === 'ready').map(async row => {
     const shown = await context.inspectAgent?.(root, { schemaVersion: 1, scopeId, agentId: row.id }, options).catch(() => null);
     if (shown?.status !== 'ok') return [];
-    let withdrawn = gone(shown);
-    // A revision a person made keeps the package's skills: they stop it as well.
-    for (const skill of withdrawn ? [] : shown.item.content?.skills ?? []) { const held = await context.inspectSkill?.(root, { schemaVersion: 1, scopeId, skillId: skill.skillId }, options).catch(() => null); if (held?.status === 'ok' && held.item.revision === skill.revision && gone(held)) withdrawn = true; }
-    return [{ agentId: row.id, revision: shown.item.revision, standings: shown.standings.map(({ workClass, standing }) => ({ workClass, standing })), withdrawn }];
+    return [{ agentId: row.id, revision: shown.item.revision, standings: shown.standings.map(({ workClass, standing }) => ({ workClass, standing })), withdrawn: shown.withdrawn === true }];
   }))).flat();
 }
 const withdrawnLines = (rows: readonly InstalledAgent[], locale: Locale) => rows.filter(row => row.withdrawn).map(row => t('agentsetup.member.withdrawn', { id: safeCell(row.agentId) }, locale));
@@ -65,6 +61,8 @@ export async function withdrawnAgentLines(context: AgentsCommandContext, root: s
   const pkg = await context.agentPackage?.inspect(root, scopeId, options).catch(() => null);
   return pkg?.state === 'revoked' ? withdrawnLines(await packageAgents(context, root, scopeId, options, pkg), locale) : [];
 }
+/** Jobs with the package's skills read the kept copy: without a readable one the package is not ready for work. */
+const copyUnread = (pkg: FirstPackageState) => pkg.state === 'installed' && (pkg.storedCopy === 'damaged' || pkg.storedCopy === 'busy');
 /** What the package's state means and the one thing to do next. */
 function packageLines(pkg: FirstPackageState, locale: Locale, installed: readonly InstalledAgent[] = []): string[] {
   const facts = packageFacts(pkg);
@@ -74,7 +72,7 @@ function packageLines(pkg: FirstPackageState, locale: Locale, installed: readonl
   if (pkg.state === 'revoked') return t('agentsetup.package.revoked', facts, locale).split('\n');
   if (pkg.state === 'untrusted') return [t('agentsetup.package.untrusted', facts, locale)];
   if (pkg.state === 'ready') return [t('agentsetup.package.ready', facts, locale)];
-  return [t('agentsetup.package.installed', facts, locale), ...(pkg.storedCopy === 'damaged' ? [pkg.previewDigest ? t('agentsetup.repair.needed', {}, locale) : t('agentsetup.repair.otherBuild', {}, locale)] : []), ...pkg.members.filter(member => member.kind === 'agent').map(member => member.availability === 'ready' ? installedLine(member, installed.find(row => row.agentId === member.id), locale) : memberLine(member, locale))];
+  return [t('agentsetup.package.installed', facts, locale), ...(pkg.storedCopy === 'damaged' ? [pkg.previewDigest ? t('agentsetup.repair.needed', {}, locale) : t('agentsetup.repair.otherBuild', {}, locale)] : pkg.storedCopy === 'busy' ? [t('agentsetup.repair.busy', {}, locale)] : []), ...pkg.members.filter(member => member.kind === 'agent').map(member => member.availability === 'ready' ? installedLine(member, installed.find(row => row.agentId === member.id), locale) : memberLine(member, locale))];
 }
 function serviceLine(state: ScorecardState, locale: Locale): string {
   const { service } = state;
@@ -88,8 +86,7 @@ const modeWord = (mode: ScorecardState['mode'], locale: Locale) => mode === 'on'
 function scopeLines(state: ScorecardState, locale: Locale): string[] {
   const names = (rows: ScorecardState['scopes']) => rows.map(row => safeCell(row.scopeId)).join(', '), silent = state.scopes.filter(row => !row.signing && row.scopeId !== state.scopeId);
   return [t('agentsetup.cards.scopes', { scopes: names(state.scopes) || '-' }, locale), ...(state.hiddenScopes ? [t('agentsetup.cards.hiddenScopes', { count: state.hiddenScopes }, locale)] : []),
-    ...(silent.length ? [t('agentsetup.cards.silentScopes', { scopes: names(silent) }, locale)] : []),
-    ...(state.scopes.some(row => row.scopeId === state.scopeId) ? [] : [t('agentsetup.cards.scopeNotRun', { scope: safeCell(state.scopeId) }, locale)])];
+    ...(silent.length ? [t('agentsetup.cards.silentScopes', { scopes: names(silent) }, locale)] : [])];
 }
 function blockedLine(state: ScorecardState, locale: Locale): string {
   const { signer, permission, scopeId } = state;
@@ -100,6 +97,7 @@ function blockedLine(state: ScorecardState, locale: Locale): string {
 /** One sentence about the scorecards as they are now; being saved, being applied and having a first result are three different things. */
 function scorecardLine(state: ScorecardState, locale: Locale): string {
   const mode = modeWord(state.mode, locale);
+  if (state.status === 'scope-not-watched') return t('agentsetup.cards.scopeNotRun', { scope: state.scopeId }, locale);
   if (state.status !== 'blocked' && state.keyWaits && state.mode !== 'off') return `${t('agentsetup.cards.keyWaits', { scope: state.scopeId }, locale)} ${serviceLine(state, locale)}`;
   if (state.status === 'blocked') return blockedLine(state, locale);
   // Off with its key in place is a person's choice (the key is made last), not half a setup.
@@ -108,22 +106,20 @@ function scorecardLine(state: ScorecardState, locale: Locale): string {
     : t('agentsetup.cards.half', { key: t('agentsetup.word.missing', {}, locale), mode }, locale);
   if (state.status === 'service-stopped') return t('agentsetup.cards.serviceStopped', { mode }, locale);
   if (state.status === 'service-pending') return `${t('agentsetup.cards.servicePending', { mode }, locale)} ${serviceLine(state, locale)}`;
-  if (!state.scopes.some(row => row.scopeId === state.scopeId)) return t('agentsetup.cards.scopeNotRun', { scope: safeCell(state.scopeId) }, locale);
   return state.status === 'recording' ? t('agentsetup.cards.recording', { mode }, locale) : t('agentsetup.cards.waiting', { mode }, locale);
 }
-const unregisteredLines = (state: ScorecardState, locale: Locale) => state.unregisteredKeys.length
-  ? [t('agentsetup.cards.unregistered', { count: state.unregisteredKeys.length, keys: state.unregisteredKeys.slice(0, 3).map(short).join(', ') + (state.unregisteredKeys.length > 3 ? ', …' : '') }, locale)] : [];
+const unregisteredLines = (state: ScorecardState, locale: Locale) => state.unregisteredKeys ? [t('agentsetup.cards.unregistered', {}, locale)] : [];
 function approvalLines({ approval }: ScorecardState, locale: Locale): string[] {
   if (!approval) return [];
   const id = { id: approval.approvalId };
   return [approval.state === 'pending' ? t('agentsetup.cards.approvalPending', id, locale) : approval.state === 'allowed' ? t('agentsetup.cards.approvalAllowed', id, locale)
-    : approval.state === 'refused' ? t('agentsetup.cards.approvalRefused', id, locale) : t('agentsetup.cards.approvalExpired', id, locale)];
+    : approval.state === 'refused' ? t('agentsetup.cards.approvalRefused', id, locale) : approval.state === 'used' ? t('agentsetup.cards.approvalUsed', id, locale) : t('agentsetup.cards.approvalExpired', id, locale)];
 }
 /** The closing summary and `--status`: what is there, what waits and the next step. */
 function summary(pkg: FirstPackageState, installed: readonly InstalledAgent[], cards: ScorecardState | null, scopeId: string, locale: Locale, packageSaid = false, needs: readonly string[] = []): string {
   const left = (['untrusted', 'ready'].includes(pkg.state) && !needs.length) || (cards?.status === 'needed' && !(cards.mode === 'off' && cards.signer.state === 'active'));
   return [...(packageSaid ? [] : packageLines(pkg, locale, installed)), ...withdrawnLines(installed, locale), ...needs, cards ? scorecardLine(cards, locale) : t('agentsetup.cards.unavailable', {}, locale), ...(cards ? [...approvalLines(cards, locale), ...unregisteredLines(cards, locale)] : []),
-    ...(left ? [t('agentsetup.next.setup', { scope: scopeId }, locale)] : pkg.state === 'installed' && (!installed.length || installed.some(row => row.standings.some(({ standing }) => standing === 'active' || standing === 'candidate'))) ? [t('agentsetup.next.work', {}, locale)] : [])].join('\n');
+    ...(left ? [t('agentsetup.next.setup', { scope: scopeId }, locale)] : pkg.state === 'installed' && !copyUnread(pkg) && (!installed.length || installed.some(row => row.standings.some(({ standing }) => standing === 'active' || standing === 'candidate'))) ? [t('agentsetup.next.work', {}, locale)] : [])].join('\n');
 }
 
 export async function setupCommand(args: { readonly status: boolean; readonly json: boolean; readonly verbose?: boolean; readonly step?: SetupStep }, context: AgentsCommandContext, io: Io): Promise<void | ExitCode> {
@@ -134,7 +130,8 @@ export async function setupCommand(args: { readonly status: boolean; readonly js
   const signerNeeds = () => t('agentsetup.trust.needs', { scope: safeCell(scopeId) }, locale), installNeeds = () => t('agentsetup.install.needs', { scope: safeCell(scopeId) }, locale);
   let pkg = await inspect();
   const open = pkg.state === 'untrusted' || pkg.state === 'ready', rights = open ? await context.agentPackage?.rights?.(root, scopeId, options) ?? { trust: true, install: true } : { trust: true, install: true };
-  const needs = open ? [...(pkg.state === 'untrusted' && !rights.trust ? [signerNeeds()] : []), ...(rights.install ? [] : [installNeeds()])] : [];
+  const wanted = (step: SetupStep) => args.step === undefined || args.step === step;
+  const needs = open ? [...(wanted('trust') && pkg.state === 'untrusted' && !rights.trust ? [signerNeeds()] : []), ...(wanted('package') && !rights.install ? [installNeeds()] : [])] : [];
   const texts = async () => { const rows = args.verbose && open && args.step !== 'scorecards' ? await context.agentPackage?.text?.(root, scopeId, options) ?? [] : [];
     if (rows.length) say([t('agentsetup.verbose.head', {}, locale), ...rows.flatMap(row => ['', row.kind === 'agent' ? t('agentsetup.verbose.agent', { id: safeCell(row.id) }, locale) : t('agentsetup.verbose.skill', { id: safeCell(row.id) }, locale), ...row.text.split('\n').map(terminalSafeText)]), '']); };
   if (args.status) {
@@ -143,7 +140,6 @@ export async function setupCommand(args: { readonly status: boolean; readonly js
     return;
   }
   say([scopeNotice(scope, locale)]);
-  const wanted = (step: SetupStep) => args.step === undefined || args.step === step;
   // Numbered by what is still asked in this run; a single card has no number.
   let asked = 0;
   const numbered = (title: string, later: number) => { asked++; return asked + later === 1 ? title : `${asked}/${asked + later} · ${title}`; };
@@ -182,6 +178,7 @@ export async function setupCommand(args: { readonly status: boolean; readonly js
   if (closed) say(packageLines(pkg, locale));
   if (ends.includes('ended')) return ended();
   if ((closed && (pkg.state !== 'unavailable' || args.step !== undefined)) || (args.step === 'package' && pkg.state === 'untrusted')) ends.push('stopped');
+  if (wanted('package') && copyUnread(pkg)) ends.push('stopped');
   if (asked) cards = await inspectCards();
   if (wanted('scorecards') && cards) {
     const title = cards.status === 'needed' ? numbered(t('agentsetup.cards.title', {}, locale), 0) : '';
@@ -198,8 +195,8 @@ export async function setupCommand(args: { readonly status: boolean; readonly js
       if (result.outcome === 'approval-pending') { say([...(cards.service.state === 'stopped' ? [t('agentsetup.cards.approvalStart', {}, locale)] : []), t('agentsetup.cards.approval', { id: result.approvalId ?? '-', scope: scopeId }, locale)]); ends.push('stopped'); break; }
       if (result.outcome === 'changed') emit(t('agentsetup.changed', {}, locale), { level: 'warning', ...sinks }); else break;
     }
-    // Whatever the rounds left undone (still needed, blocked meanwhile, or a key that waits for a restart) is not a success.
-    if (cards.status === 'needed' || cards.status === 'blocked' || cards.keyWaits) ends.push('stopped');
+    // Whatever the rounds left undone (still needed, blocked meanwhile, a scope the service does not watch, or a key that waits for a restart) is not a success.
+    if (cards.status === 'needed' || cards.status === 'blocked' || cards.status === 'scope-not-watched' || cards.keyWaits) ends.push('stopped');
   } else if (args.step === 'scorecards' && !cards) throw ErrorRegistry.createError('AGENT_CATALOG_UNAVAILABLE');
   say([summary(pkg, await installedAgents(), cards, scopeId, locale, closed || (needs.length > 0 && args.step !== 'scorecards'))]);
   return ends.some(end => end !== 'done') ? EXIT_CODES.error : undefined;

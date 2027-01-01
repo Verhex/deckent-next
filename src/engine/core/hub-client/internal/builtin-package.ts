@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { HubError, canonicalHubJson, clientCommandIdSchema, hubDigestSchema, identitySchema, isAiPrincipal, type VerifiedPrincipal } from '#domain/index.js';
-import { ed25519KeyId, sha256 } from '#platform/index.js';
+import { ed25519KeyId, isCodedError, sha256 } from '#platform/index.js';
 import { ArtifactError } from '#capabilities/index.js';
 import { AgentCatalogApplication, SignerKeyApplication } from '#engine/core/agent-catalog/index.js';
 import { authenticate, verifiedPrincipal } from '#engine/core/authentication/index.js';
@@ -70,9 +70,10 @@ export class BuiltinPackageApplication {
     return this.empty(scopeId, 'invalid');
   }
   /** Reads the kept copy back whole. An unexpected failure is not called damage. */
-  private async storedCopy(install: BuiltinPackageInstall): Promise<'present' | 'damaged'> {
+  private async storedCopy(install: BuiltinPackageInstall): Promise<'present' | 'damaged' | 'busy'> {
     try { await this.deps.artifacts.read(install.scopeId, install.bundle); return 'present'; }
     catch (error) {
+      if (isCodedError(error, 'CONFIG_WRITE_LOCKED')) return 'busy';
       if (error instanceof ArtifactError || ['ENOENT', 'MANAGED_FILE_MISSING'].includes(String((error as { code?: unknown } | null)?.code))) return 'damaged';
       throw error;
     }

@@ -137,6 +137,18 @@ describe('what stops it', () => {
     await app.trust(await command('trust')); await app.install(await command('install'));
     expect((await app.inspect('s')).members.find(row => row.id === 'deckent-author')!.workClasses).toEqual(['bookkeeping', 'small']);
   });
+  it('an agent a person revised is told as withdrawn through the exact skill revision it pins, although the skill has a newer local one', async () => {
+    const f = await setup(); await f.trust(); await f.app.install(await f.command('install')); const catalog = new AgentCatalogApplication(f.catalog), query = { schemaVersion: 1, scopeId: 's', agentId: 'deckent-author' };
+    const before = await catalog.inspectAgent(query); if (before.status !== 'ok') throw new Error('no agent');
+    await catalog.defineAgent({ schemaVersion: 1, scopeId: 's', commandId: 'mine', expectedRevision: 1, agentId: 'deckent-author', content: { ...before.item.content, name: 'Mine' } });
+    const { skillId } = before.item.content.skills[0]!;
+    await catalog.defineSkill({ schemaVersion: 1, scopeId: 's', commandId: 'newer', expectedRevision: 1, skillId, content: { name: 'Newer', text: 'Newer text.' } });
+    expect(await catalog.inspectAgent(query)).toMatchObject({ item: { revision: 2 }, upstream: 'clear', withdrawn: false });
+    await f.signers.revoke({ schemaVersion: 1, scopeId: 's', commandId: 'revoke', keyId: f.signed.keyId });
+    expect(await catalog.inspectSkill({ schemaVersion: 1, scopeId: 's', skillId })).toMatchObject({ item: { revision: 2 }, upstream: 'clear' });
+    expect(await catalog.inspectAgent(query)).toMatchObject({ item: { revision: 2 }, upstream: 'clear', withdrawn: true });
+    const store = await f.deps.openStore('read'); try { expect((await selectTaskAgents(graph('small'), undefined, 's', store)).size).toBe(0); } finally { store.close(); }
+  });
   it('a withdrawn trust closes the package and new selection; the frozen job keeps its files, and the same key is not trusted again', async () => {
     const f = await setup(); await f.trust(); await f.app.install(await f.command('install'));
     const store = await f.deps.openStore('read');
