@@ -1,7 +1,7 @@
-import { chmod, mkdir, mkdtemp, readFile, readdir, rm, unlink, writeFile } from 'node:fs/promises';
+import { chmod, link, mkdir, mkdtemp, readFile, readdir, rm, unlink, writeFile } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { inspectFirstPackage, readFirstPackageText, installFirstPackage, trustFirstPackagePublisher } from '#composition/core/hub/index.js';
 import { inspectConfiguredAgentSetupRights } from '#composition/core/agent-catalog/index.js';
@@ -51,8 +51,9 @@ it('a person trusts and installs; without the person, or over MCP, both are refu
   expect(await f.inspect()).toMatchObject({ state: 'installed', storedCopy: 'damaged' }); const repair = await f.command('repair');
   await expect(installFirstPackage(f.project, repair, f.options, nobody, f.ports)).rejects.toThrow(code('AUTHORITY_WITNESS_REQUIRED')); expect(await f.inspect()).toMatchObject({ storedCopy: 'damaged' });
   expect(await installFirstPackage(f.project, repair, f.options, person, f.ports)).toMatchObject({ state: 'installed', storedCopy: 'present' }); expect(f.skills()).toBe(3);
-  // The same copy open to others: no card is offered and the folder to close is named.
-  await chmod(join(f.data, kept[0]!), 0o644); expect(await f.inspect()).toMatchObject({ state: 'installed', storedCopy: 'unsafe', copyFolder: dirname(dirname(join(f.data, kept[0]!))), previewDigest: null });
+  // The same copy open to others: no card is offered and the one file to close is named; with a second name its permission is no longer all that is wrong.
+  await chmod(join(f.data, kept[0]!), 0o644); expect(await f.inspect()).toMatchObject({ state: 'installed', storedCopy: 'unsafe', copyFix: { path: join(f.data, kept[0]!), mode: '600' }, previewDigest: null });
+  await link(join(f.data, kept[0]!), join(f.data, 'outside')); const linked = await f.inspect(); expect(linked).toMatchObject({ storedCopy: 'unsafe', previewDigest: null }); expect(linked).not.toHaveProperty('copyFix');
 });
 it('a package store held by another command is told as busy, never as an error or as damage', async () => {
   const f = await fixture(); await trustFirstPackagePublisher(f.project, await f.command('trust'), f.options, person, f.ports); await installFirstPackage(f.project, await f.command('install'), f.options, person, f.ports);

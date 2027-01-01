@@ -824,8 +824,8 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
 }), {
   HUB_SKILL_FILES_UNAVAILABLE: { category: 'error', launch: 'permanent', render: (p, l) => ({ message: t('error.HUB_SKILL_FILES_UNAVAILABLE', p, l) }),
     repeat: () => 'error.HUB_SKILL_FILES_UNAVAILABLE.repeat' },
-}, plainErrors('error.', {
-  HUB_SKILL_COPY_UNREADABLE: 'error', HUB_SKILL_INVALID: 'error', HUB_FILE_UNSUPPORTED: 'error', HUB_SOURCE_INVALID: 'error', HUB_SOURCE_NOT_FOUND: 'error', HUB_AUTHORITY_REFUSED: 'error',
+}, plainErrors('error.', { HUB_SKILL_COPY_UNREADABLE: 'error', HUB_SKILL_COPY_DAMAGED: 'error', HUB_SKILL_COPY_UNSAFE: 'error', HUB_SKILL_COPY_TOO_LARGE: 'error', HUB_SKILL_COPY_BUSY: 'error' }, 'permanent'), plainErrors('error.', {
+  HUB_SKILL_INVALID: 'error', HUB_FILE_UNSUPPORTED: 'error', HUB_SOURCE_INVALID: 'error', HUB_SOURCE_NOT_FOUND: 'error', HUB_AUTHORITY_REFUSED: 'error',
   HUB_INSTALL_CONFLICT: 'error', HUB_DEPENDENCY_REFUSED: 'error', HUB_DOWNGRADE_REFUSED: 'error', HUB_PACKAGE_REVOKED: 'error', HUB_STORE_CORRUPT: 'error',
   HUB_CONNECTION_UNAVAILABLE: 'error', HUB_STORE_UNAVAILABLE: 'error', HUB_OUTCOME_UNKNOWN: 'error',
 }), {

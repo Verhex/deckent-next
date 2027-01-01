@@ -17,6 +17,27 @@ export class HubArtifactCache implements ArtifactStore {
     this.store = new FileArtifactStore({ root, maxBytes: maxFileBytes });
   }
   static path(artifactRoot: string) { return join(artifactRoot, 'hub-cache'); }
+  /** Read-only: the one path of this store whose permission alone breaks its checks, with the permission that fits. Null when there is none, more than one, or
+   * anything else is wrong (another owner, a link, a foreign name, not readable): then no command is safe to name. */
+  static async permissionFix(root: string): Promise<Readonly<{ path: string; mode: '600' | '700' }> | null> {
+    const wrong: Readonly<{ path: string; mode: '600' | '700' }>[] = [], uid = process.getuid?.();
+    const own = async (path: string, folder: boolean) => {
+      const info = await lstat(path);
+      if (info.isSymbolicLink() || info.uid !== uid || !(folder ? info.isDirectory() && await realpath(path) === path : info.isFile() && info.nlink === 1)) throw new ArtifactError('ARTIFACT_UNSAFE');
+      if (folder ? info.mode & 0o022 : (info.mode & 0o777) !== 0o600) wrong.push({ path, mode: folder ? '700' : '600' });
+    };
+    try {
+      await own(root, true);
+      for (const scope of await readdir(root)) if (hex.test(scope)) {
+        await own(join(root, scope), true);
+        for (const name of await readdir(join(root, scope))) {
+          if (!hex.test(name) && !name.startsWith('.staging.')) return null;
+          await own(join(root, scope, name), false);
+        }
+      }
+    } catch { return null; }
+    return wrong.length === 1 ? wrong[0]! : null;
+  }
   private async directory(path: string) {
     const info = await lstat(path);
     if (!info.isDirectory() || info.isSymbolicLink() || info.uid !== process.getuid!() || info.mode & 0o022 || await realpath(path) !== path) throw new ArtifactError('ARTIFACT_UNSAFE');

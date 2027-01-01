@@ -234,11 +234,13 @@ it('a damaged kept copy is put back by one card of its own; no keeps it, and ano
   const held = { ...packages('installed').port, inspect: async (): Promise<FirstPackageState> => ({ ...await packages('installed').port.inspect(), storedCopy: 'busy' }) };
   for (const [flag, code] of [['--status', undefined], ['--verbose', 1]] as const) { const busy = await run(['setup', flag, '--lang', 'en'], { agentPackage: held, scorecards: scorecards(DONE) }); expect(busy.code).toBe(code); expect(busy.text).toContain('could not be read right now'); expect(busy.text).not.toContain('say what you want done'); }
 });
-it.each([['en', 'lets others on this computer in', 'say what you want done'], ['tr', 'başkalarına açık', 'ne yapılmasını istediğinizi söyleyin']])('a kept copy open to others opens no card: the reason, the command to close it and exit 1 (%s)', async (lang, reason, work) => {
-  const p = packages('installed'), port = { ...p.port, inspect: async (): Promise<FirstPackageState> => ({ ...await p.port.inspect(), storedCopy: 'unsafe', copyFolder: '/veri/hub cache', previewDigest: null }) };
-  for (const [flag, code] of [['--status', undefined], ['--verbose', 1]] as const) {
+it.each([['en', 'not what deckent requires', 'artifacts.maxBytes setting allows', 'say what you want done'], ['tr', 'istediği gibi değil', 'artifacts.maxBytes ayarının', 'ne yapılmasını istediğinizi söyleyin']])('an unusable kept copy opens no card: its own reason, a command only for one exact path, and exit 1 (%s)', async (lang, unsafe, large, work) => {
+  const p = packages('installed'), fix = { path: '/veri/hub cache/a', mode: '600' as const };
+  for (const [storedCopy, extra, reason, command] of [['unsafe', { copyFix: fix }, unsafe, true], ['unsafe', {}, unsafe, false], ['too-large', {}, large, false]] as const) for (const [flag, code] of [['--status', undefined], ['--verbose', 1]] as const) {
+    const port = { ...p.port, inspect: async (): Promise<FirstPackageState> => ({ ...await p.port.inspect(), storedCopy, ...extra, previewDigest: null }) };
     const done = await run(['setup', flag, '--lang', lang], { agentPackage: port, scorecards: scorecards(DONE) }); expect([done.code, card.asked.length, p.calls]).toEqual([code, 0, []]);
-    expect(done.text).toContain(reason); expect(done.text).toContain("chmod -R go= '/veri/hub cache'"); expect(done.text).toContain('deckent agents setup --scope scope'); expect(done.text).not.toContain(work);
+    expect(done.text).toContain(reason); expect(done.text).not.toContain(work); expect(done.text).not.toMatch(/chmod -R|missing or altered|eksik ya da bozuk/u);
+    expect([done.text.includes("chmod 600 '/veri/hub cache/a'"), done.text.includes('chmod')]).toEqual([command, command]);
   }
 });
 it.each([['en', 'Another signed copy of this same version', 'your own'], ['tr', 'aynı sürümünün başka bir imzalı kopyası', 'kendi']])('the same version signed again is told as such (%s)', async (lang, said, own) => {

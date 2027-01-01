@@ -19,10 +19,10 @@ export type ErrorDefinitions = Readonly<Record<string, ErrorDefinition>>;
 /** The codes a catalog family names `<prefix><CODE>`; a code with no catalog sentence does not type-check. */
 type PlainCode<P extends string> = MessageKey extends infer K ? K extends `${P}${infer C}` ? C : never : never;
 /** KG14 F-H2c: codes whose only text is their catalog sentence `<prefix><CODE>` with the caller's params (`scripts/architecture-check.mjs` checks each key). */
-export const plainErrors = <P extends string>(prefix: P, codes: { readonly [C in PlainCode<P>]?: ErrorCategory }): ErrorDefinitions =>
+export const plainErrors = <P extends string>(prefix: P, codes: { readonly [C in PlainCode<P>]?: ErrorCategory }, launch?: ErrorDefinition['launch']): ErrorDefinitions =>
   Object.freeze(Object.fromEntries(Object.entries(codes as Readonly<Record<string, ErrorCategory>>).map(([code, category]) => {
     const key = `${prefix}${code}` as MessageKey, repeat = `${key}.repeat` as MessageKey, held = `${key}.held` as MessageKey;
-    return [code, { category, render: (p: Params, l: Locale) => ({ message: t(key, p, l) }), ...(messageText(repeat, 'en') !== undefined && { repeat: () => repeat }),
+    return [code, { category, ...(launch && { launch }), render: (p: Params, l: Locale) => ({ message: t(key, p, l) }), ...(messageText(repeat, 'en') !== undefined && { repeat: () => repeat }),
       ...(messageText(held, 'en') !== undefined && { held: () => held }) }];
   })));
 /** K09 R8: the one place a repeat-work next step is decided. A Run with unreconciled worker exit evidence (`exitReconciliation` 'pending',

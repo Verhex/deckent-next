@@ -77,7 +77,8 @@ export async function signersCommand(action: SignerAction, args: { readonly id?:
     const rows = (await listing()).items.filter(row => row.keyId.startsWith(wanted));
     if (rows.length !== 1) throw ErrorRegistry.createError('AGENT_CATALOG_NOT_FOUND');
     const row = rows[0]!;
-    if (!await card(t('agentsign.card.revoke.title', {}, locale), t('agentsign.card.revoke.body', { ...fields(row, locale), count: row.signedRows }, locale).split('\n').concat(row.purpose === 'import' ? [t('agentsign.card.revoke.agents', {}, locale)] : []))) return cancelled();
+    if (!await card(t('agentsign.card.revoke.title', {}, locale), (row.purpose === 'import' ? t('agentsign.card.revoke.bodyImport', fields(row, locale), locale)
+      : t('agentsign.card.revoke.body', { ...fields(row, locale), count: row.signedRows }, locale)).split('\n'))) return cancelled();
     const done = await need(context.revokeSigner)(io.root, { ...base, keyId: row.keyId }, io.options);
     const params = { keyId: row.keyId, count: done.signedRows ?? row.signedRows };
     if (done.logged === false) emit(t('agentsign.done.revokeUnlogged', params, locale), { level: 'warning', ...sinks }); else emit(t('agentsign.done.revoke', params, locale), sinks);

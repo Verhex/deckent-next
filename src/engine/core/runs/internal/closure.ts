@@ -1,7 +1,6 @@
-import { createHash } from 'node:crypto';
 import { ENVIRONMENT_NOT_READY_CODE, ENVIRONMENT_UNCERTAIN_CODE, applyAttemptObservation, sameAttemptIdentity, type AttemptIdentity, type AttemptObservation } from '#domain/index.js';
 import { launchRefusal } from '#platform/index.js';
-import { AttemptStoreError, type AttemptStore } from '#engine/core/attempts/index.js';
+import { AttemptStoreError, attemptClosureCommandId, type AttemptStore } from '#engine/core/attempts/index.js';
 import type { RunStore } from './store.js';
 
 type RecordedResult = Extract<AttemptObservation['result'], { kind: 'handoff-refused' | 'launch-refused' }>;
@@ -12,7 +11,7 @@ export async function recordAttemptClosure(store: AttemptStore & Pick<RunStore, 
   identity: AttemptIdentity, result: RecordedResult, actor: Actor) {
   const snapshot = await store.load(identity.scopeId, identity.attemptId);
   if (!snapshot || !sameAttemptIdentity(snapshot.identity, identity)) throw new AttemptStoreError('ATTEMPT_STORE_CONFLICT');
-  const commandId = result.kind + '-' + createHash('sha256').update(JSON.stringify(identity)).digest('hex');
+  const commandId = attemptClosureCommandId(result.kind, identity);
   const recorded = snapshot.lastObservation?.result;
   if (!recorded) {
     const observation = { protocolVersion: 1 as const, identity, sequence: 1, eventId: commandId, result };

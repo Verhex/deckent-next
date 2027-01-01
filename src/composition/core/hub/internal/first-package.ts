@@ -18,7 +18,7 @@ export interface FirstPackageCommand { readonly scopeId: string; readonly comman
 const personAtTerminal: AuthorityWitness = { attest: () => attestLocalInteractiveTerminal() };
 async function run<T>(root: string, scopeId: string, options: ConfigLoadOptions, ports: FirstPackagePorts, access: 'read' | 'write', work: (app: BuiltinPackageApplication) => Promise<T>): Promise<T> {
   const context = await loadConfiguredScopeContext(root, scopeId, { ...options, heal: false }, access);
-  return work(new BuiltinPackageApplication({ catalog: catalogDependencies(context), ...hubStorage(context), product: ports.product ?? FIRST_AGENT_PACKAGE, copyFolder: async () => HubArtifactCache.path(await inspectProductDirectory(context.layout, 'artifacts')),
+  return work(new BuiltinPackageApplication({ catalog: catalogDependencies(context), ...hubStorage(context), product: ports.product ?? FIRST_AGENT_PACKAGE, copyFix: async () => HubArtifactCache.permissionFix(HubArtifactCache.path(await inspectProductDirectory(context.layout, 'artifacts'))),
     readPackage: ports.readPackage ?? shippedPackage, firstWorkClass: async () => firstWorkClassId(context.config.admission?.registry) }));
 }
 function failure(error: unknown) {

@@ -5,7 +5,7 @@ import { AgentCatalogApplication, SignerKeyApplication } from '#engine/core/agen
 import { authenticate, verifiedPrincipal } from '#engine/core/authentication/index.js';
 import { skillContentV2Digest, verifyHubPackage } from '#engine/core/hub/index.js';
 import { decodeHubBundle, encodeHubBundle, hubSkillContentOf } from './bundle.js';
-import { builtinPackageRevoked, type BuiltinAgentPackage, type FirstPackageState, type PackageMember } from './builtin-record.js';
+import { builtinPackageRevoked, type BuiltinAgentPackage, type CopyFix, type FirstPackageState, type PackageMember } from './builtin-record.js';
 import { HubClientError, builtinPackageInstallSchema, type BuiltinPackageInstall, type HubBundle, type HubClientDependencies, type HubClientStore } from './contract.js';
 import { hubItemCommandId } from './install.js';
 import { keptCopyProblem } from './skill-files.js';
@@ -17,8 +17,8 @@ export interface BuiltinPackageDependencies extends Pick<HubClientDependencies, 
   readonly readPackage: () => Promise<Uint8Array | null>;
   /** The class the installation's first registered work kind resolves to; null = it has none. */
   readonly firstWorkClass: () => Promise<string | null>;
-  /** Where the kept copies are, named to a person who must close its permissions. */
-  readonly copyFolder?: () => Promise<string>;
+  /** The one path of the package store whose permission alone is wrong; null = none, or more than a permission is wrong. */
+  readonly copyFix?: () => Promise<CopyFix | null>;
 }
 const commandSchema = z.strictObject({ scopeId: identitySchema, commandId: clientCommandIdSchema, previewDigest: hubDigestSchema });
 const publisherKeyId = (publicKey: string) => ed25519KeyId(Buffer.from(publicKey, 'base64'));
@@ -76,8 +76,9 @@ export class BuiltinPackageApplication {
     try { await this.deps.artifacts.read(install.scopeId, install.bundle); return 'present'; }
     catch (error) { const problem = keptCopyProblem(error); if (problem) return problem; throw error; }
   }
-  private async copyState(storedCopy: NonNullable<FirstPackageState['storedCopy']>): Promise<Pick<FirstPackageState, 'storedCopy' | 'copyFolder'>> {
-    return { storedCopy, ...(storedCopy === 'unsafe' && this.deps.copyFolder ? { copyFolder: await this.deps.copyFolder() } : {}) };
+  private async copyState(storedCopy: NonNullable<FirstPackageState['storedCopy']>): Promise<Pick<FirstPackageState, 'storedCopy' | 'copyFix'>> {
+    const copyFix = storedCopy === 'unsafe' ? await this.deps.copyFix?.() : null;
+    return { storedCopy, ...(copyFix ? { copyFix } : {}) };
   }
   private async evaluate(store: HubClientStore, scopeId: string, principal: VerifiedPrincipal, bundle: HubBundle) {
     const { product, catalog } = this.deps, identity = this.identity()!, { keyId } = identity.publisher, conflicts: string[] = [];
@@ -139,7 +140,7 @@ export class BuiltinPackageApplication {
         if (view.state === 'installed' && view.previewDigest && !replay) {
           if (view.previewDigest !== command.previewDigest) throw new HubClientError('HUB_INSTALL_CONFLICT');
           await this.deps.catalog.authorize('import', scopeId, principal);
-          // Another file of the store may be open to others: nothing was put back, and the person is told what to close.
+          // Another file of the store may not be safe: nothing was put back, and the person is told.
           try { await this.deps.artifacts.put(scopeId, encodeHubBundle(bundle)); }
           catch (error) { if (keptCopyProblem(error) === 'unsafe') return { ...view, ...await this.copyState('unsafe'), previewDigest: null }; throw error; }
           return (await this.evaluate(store, scopeId, principal, bundle)).view;

@@ -78,7 +78,8 @@ export interface HubClientDependencies {
 }
 export class HubClientError extends CodedError {
   constructor(override readonly code: 'HUB_SOURCE_INVALID' | 'HUB_SOURCE_NOT_FOUND' | 'HUB_AUTHORITY_REFUSED' | 'HUB_INSTALL_CONFLICT' | 'HUB_DEPENDENCY_REFUSED'
-    | 'HUB_FILE_UNSUPPORTED' | 'HUB_DOWNGRADE_REFUSED' | 'HUB_PACKAGE_REVOKED' | 'HUB_STORE_CORRUPT' | 'HUB_STORE_UNAVAILABLE' | 'HUB_OUTCOME_UNKNOWN') { super(code); this.name = 'HubClientError'; }
+    | 'HUB_FILE_UNSUPPORTED' | 'HUB_DOWNGRADE_REFUSED' | 'HUB_PACKAGE_REVOKED' | 'HUB_STORE_CORRUPT' | 'HUB_STORE_UNAVAILABLE' | 'HUB_OUTCOME_UNKNOWN'
+    | 'HUB_SKILL_COPY_UNREADABLE' | 'HUB_SKILL_COPY_DAMAGED' | 'HUB_SKILL_COPY_UNSAFE' | 'HUB_SKILL_COPY_TOO_LARGE' | 'HUB_SKILL_COPY_BUSY') { super(code); this.name = 'HubClientError'; }
 }
 export const hubClientCommandSchema = z.strictObject({ schemaVersion: z.literal(1), scopeId: identitySchema, commandId: identitySchema, hubId: hubDigestSchema });
 export const hubInstallCommandSchema = hubClientCommandSchema.extend({ bundles: z.array(z.unknown().optional()).min(1).max(HUB_LIMITS.dependenciesMax + 1),

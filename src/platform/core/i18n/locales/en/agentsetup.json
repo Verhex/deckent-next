@@ -108,5 +108,7 @@
   "agentsetup.verbose.skill": "Skill {id}, the instruction its agents follow:",
   "agentsetup.cards.approvalUsed": "The earlier approval for this setting ({id}) was already used for one change. Yes here sends a new request, which must be decided again.",
   "agentsetup.repair.busy": "The kept copy of this package could not be read right now: another deckent command is using the package store. Run this command again in a moment.",
-  "agentsetup.repair.unsafe": "The kept copy of this package is not used: the permission of its file or folder lets others on this computer in. Jobs that use its skills cannot start. deckent does not touch these files; nothing was changed.\nTo open them to you only: chmod -R go= {sh_folder}\nThen: deckent agents setup --scope {sh_scope}"
+  "agentsetup.repair.unsafe": "The kept copy of this package is not used: the owner, permission or links of a file or folder in the package store are not what deckent requires. Jobs that use its skills cannot start. deckent does not touch these files; nothing was changed. Ask the person who manages this computer to check them.",
+  "agentsetup.repair.permission": "The kept copy of this package is not used: the permission of one file or folder in the package store is not what deckent requires. Jobs that use its skills cannot start. deckent does not touch it; nothing was changed.\nTo open it to you only: chmod {mode} {sh_path}\nThen: deckent agents setup --scope {sh_scope}",
+  "agentsetup.repair.tooLarge": "The kept copy of this package was not read: it is larger than the artifacts.maxBytes setting allows. Jobs that use its skills cannot start. The copy is not damaged; raise artifacts.maxBytes."
 }

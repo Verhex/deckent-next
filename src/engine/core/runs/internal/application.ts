@@ -2,7 +2,7 @@ import { clientCommandIdSchema, identitySchema, counterSchema, safeParseRun, typ
 import { observeRunPool, type RunPoolEvidence } from './pool-observation.js';
 import { readAttemptHandoffEvents, type HandoffStartRecord } from '#engine/core/handoff-observation/index.js';
 import { readWorkerTreeExclusions, type WorkerTreeExclusionRecord } from '#engine/core/workspaces/index.js';
-import type { AttemptStore } from '#engine/core/attempts/index.js';
+import { readSkillCopyRefusal, type AttemptStore } from '#engine/core/attempts/index.js';
 import { openTaskQuestion, projectRunView } from './view.js';
 import { z } from 'zod';
 import type { DispatchIdentityAuthorization } from '#engine/core/dispatch/index.js';
@@ -28,7 +28,7 @@ export class RunInspectionApplication {
   async inspectWithModels(input: unknown, credential?: unknown, answerTaskId?: string | null) {
     const { run, snapshot, principal, evaluations } = await this.load(input, credential);
     const models = snapshot && this.models ? await describeRunWorkerModels(snapshot, principal, this.models.store, this.models.artifacts,
-      this.models.authorization, this.models.signInHolds) : Object.freeze([]);
+      this.models.authorization, this.models.signInHolds, async identity => this.readStore.receipt ? readSkillCopyRefusal({ receipt: this.readStore.receipt.bind(this.readStore) }, identity) : null) : Object.freeze([]);
     const costReport = snapshot && this.costs && this.models ? await inspectRunWorkCosts(snapshot, evaluations ?? [], principal, this.costs,
       (identity, actor) => this.models!.authorization.authorizeIdentity('read-output', identity, actor)) : undefined;
     // The Runs card selects after inspection finishes, using the same authorized snapshot for the question and its binding.

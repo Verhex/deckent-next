@@ -7,7 +7,7 @@ import { RunError, attemptIdentitySchema, environmentRequirementsSchema, type At
 import { DockerSupervisor, GitWorkspaceBroker, GitRunWorkspaceProvider, FileArtifactStore, HubArtifactCache, openSqliteHubClientStore, openSqliteAttemptStore, resolveGitWorkTarget,
   resolveDockerTaskProfile, resolveDockerReadOnlyMounts, readLocalNativeCredential, openNativeConnection, openSealedNativeInput, scanWorkerTree, workerTreeViews, openSqliteAuditStore, openLocalIntegrityAuthority,
   gitQueueCandidateSource, captureWorkingTreeBase, workerTreeDenied, applyAcceptedPredecessorPatches, assertSiwcWorkerLaunchable, SiwcWorkerSupervisor, siwcWorkerTurn, openWorkerEventSink, selectWorkTarget, closeAndSealAttemptWorkerEvents, recordUnreachedWorkerEventSeal, nativeCodingEnvironmentProbes, nativeProjectionDispatch, nativeDockerSubscriptionRefusal, type WorkerEventSealing } from '#adapters/index.js';
-import { assertAttemptPackageInput, reopenAttemptPackage, scanPackageSecrets, type PackageSecretSnapshot, verifiedPrincipal, authenticate, keptCopyProblem, selectedHubSkillFiles, AuditApplication, enforceAdmittedWorkerTreeGate, DispatchApplication, DispatchPolicyAuthorization, RunWorkspaceAcquisitionApplication, TaskStartApplication,
+import { assertAttemptPackageInput, reopenAttemptPackage, scanPackageSecrets, type PackageSecretSnapshot, verifiedPrincipal, authenticate, skillFilesRefusal, selectedHubSkillFiles, AuditApplication, enforceAdmittedWorkerTreeGate, DispatchApplication, DispatchPolicyAuthorization, RunWorkspaceAcquisitionApplication, TaskStartApplication,
   RunStoreError, DispatchError, DispatchPreparationGuard, HandoffError, recordHandoffRefusal, recordAttemptClosure, classifyLaunchRefusal, prepareOpenedTaskStart as prepareTaskStart, withheldBaseStart, withheldBaseEvent, workingTreeSource, WORKER_TREE_SHOWN_PATHS, recordAttemptHandoffStart, workTargetAttemptAuthorization, assertTaskEnvironment, environmentProbeRegistry } from '#engine/index.js';
 import { contextPolicySource, withLayoutPolicyWriteLock } from '#composition/core/policy/index.js';
 import { bindWorkerRestart, parkConfiguredRunProgression } from '#composition/core/runs/index.js';
@@ -148,11 +148,7 @@ export async function executeConfiguredTask(projectRoot: string, input: AttemptI
           const files = await selectedHubSkillFiles(catalog, new HubArtifactCache(HubArtifactCache.path(root), config.artifacts.maxBytes), identity.scopeId, agent);
           // H6 HOLD: Docker's readonly bind remount may clear source noexec. Do not silently omit supporting files or launch with a weaker floor.
           if (files.some(file => !file.entry)) throw ErrorRegistry.createError('HUB_SKILL_FILES_UNAVAILABLE');
-        } catch (cause) {
-          // A kept copy can be put right (`deckent agents setup`): the Run parks with that reason and the same Attempt resumes.
-          if (keptCopyProblem(cause)) return await waiting('HUB_SKILL_COPY_UNREADABLE');
-          throw ErrorRegistry.createError('HUB_SKILL_FILES_UNAVAILABLE', { cause });
-        } finally { catalog.close(); }
+        } catch (cause) { throw ErrorRegistry.createError(skillFilesRefusal(cause), { cause }); } finally { catalog.close(); }
       }
       const configured = { ...config.execution.git, ...(await resolveGitWorkTarget(resolve(projectRoot), config.execution, layout)).git, workspaceRoot };
       const queue = await store.loadTargetQueueVerification(identity.scopeId, identity.runId), recorded = await store.loadRunWorkspaceCustody(identity.scopeId, identity.runId);

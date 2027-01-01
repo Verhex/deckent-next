@@ -561,7 +561,6 @@
   "run.record.damaged": "kayıt bozuk",
   "run.control.noActionInState": "{run} işinin durumu: {state}. İşlem gönderilmedi.",
   "run.control.reservationResume": "Devam etmek için `deckent run resume --scope {sh_scope} --id {sh_run}` komutunu çalıştırın.",
-  "run.control.skillCopyResume": "Önce: `deckent agents setup --scope {sh_scope}`. Kopya yerine gelince bu işi sürdürün: `deckent run resume --scope {sh_scope} --id {sh_run}`.",
   "run.exitEvidence.wait": "İşçinin kesilme ve onay bilgileri {deadline} tarihine kadar bekleniyor.",
   "run.exitEvidence.reconcile": "İşçi çıkış bilgileri {deadline} tarihinde eksikti. Kayıtlı etkileri hedef sistemle karşılaştırın ve varsa farkları uzlaştırın. Yeniden çalıştırmayın.",
   "run.exitEvidence.journalReconcile": "İşçi çıkış bilgileri eksikti. Kayıtlı etkileri hedef sistemle karşılaştırın ve varsa farkları uzlaştırın. Yeniden çalıştırmayın.",

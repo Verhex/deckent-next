@@ -5,10 +5,12 @@ import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { TaskGraph } from '#domain/index.js';
 import { catalogBuiltinUpstream } from '#adapters/core/agent-catalog-store/index.js';
-import { sha256 } from '#platform/index.js';
+import { ArtifactError } from '#capabilities/index.js';
+import { classifyLaunchRefusal } from '#engine/core/runs/index.js';
+import { ErrorRegistry, sha256 } from '#platform/index.js';
 import { hubPackageSignatureMessage } from '#engine/core/hub/index.js';
 import { AgentCatalogApplication, configuredWorkClassIds, firstWorkClassId, selectTaskAgents } from '#engine/core/agent-catalog/index.js';
-import { builtinAgentPackageSchema, builtinPackageState, decodeHubBundle, encodeHubBundle, selectedHubSkillFiles } from '#engine/core/hub-client/index.js';
+import { builtinAgentPackageSchema, builtinPackageState, decodeHubBundle, encodeHubBundle, selectedHubSkillFiles, skillFilesRefusal } from '#engine/core/hub-client/index.js';
 import { signPackage } from '../../../scripts/agent-package.mjs';
 import { ai, count, person } from '../../fixtures/hub-client.js';
 import { firstAgents, keylessProduct, signedFirstAgents, throwawaySigner } from '../../fixtures/first-agents.js';
@@ -101,12 +103,26 @@ describe('trust, then one install', () => {
     } finally { store.close(); }
   });
   it.skipIf(process.platform === 'win32')('a kept copy open to others is neither repaired nor touched; closing it is enough, and another open file stops a repair with the same answer', async () => {
-    const f = await setup(), at = f.at({ copyFolder: async () => '/store' }); await f.trust(); await f.app.install(await f.command('install')); const store = await f.deps.openStore('read'), { bundle } = (await store.builtinInstalls('s'))[0]!; store.close();
-    const path = join(f.root, 'artifacts', sha256('s'), bundle.digest), other = join(f.root, 'artifacts', sha256('s'), 'f'.repeat(64)), unsafe = { state: 'installed', storedCopy: 'unsafe', copyFolder: '/store', previewDigest: null };
+    const f = await setup(), at = f.at({ copyFix: async () => ({ path: '/store/file', mode: '600' }) }); await f.trust(); await f.app.install(await f.command('install')); const store = await f.deps.openStore('read'), { bundle } = (await store.builtinInstalls('s'))[0]!; store.close();
+    const path = join(f.root, 'artifacts', sha256('s'), bundle.digest), other = join(f.root, 'artifacts', sha256('s'), 'f'.repeat(64)), unsafe = { state: 'installed', storedCopy: 'unsafe', copyFix: { path: '/store/file', mode: '600' }, previewDigest: null };
     await chmod(path, 0o644); expect(await at.inspect('s')).toMatchObject(unsafe); expect(await at.install({ ...await f.command('repair'), previewDigest: 'a'.repeat(64) })).toMatchObject(unsafe); expect((await stat(path)).mode & 0o777).toBe(0o644);
     await chmod(path, 0o600); expect(await at.inspect('s')).toMatchObject({ storedCopy: 'present' });
     await unlink(path); await writeFile(other, 'x', { mode: 0o644 }); await chmod(other, 0o644); const { previewDigest } = await at.inspect('s'); expect(previewDigest).not.toBeNull();
     expect(await at.install({ scopeId: 's', commandId: 'put', previewDigest })).toMatchObject(unsafe); await chmod(other, 0o600); expect(await at.install({ scopeId: 's', commandId: 'put', previewDigest })).toMatchObject({ storedCopy: 'present' });
+  });
+  it('a copy over the size limit or behind a refused read is not called damaged and no repair is offered; a job names the same reasons', async () => {
+    const f = await setup(); await f.trust(); await f.app.install(await f.command('install')); const store = await f.deps.openStore('read');
+    try {
+      const seal = [...(await selectTaskAgents(graph(undefined, 'small'), undefined, 's', store)).values()][0]!.seal, hub = { ...store, loadSkill: store.loadSkill.bind(store), skillBundle: store.skillBundle.bind(store), builtinInstalls: async () => [] };
+      for (const [error, storedCopy, code] of [[new ArtifactError('ARTIFACT_TOO_LARGE'), 'too-large', 'TOO_LARGE'], [Object.assign(new Error(), { code: 'EACCES' }), 'unsafe', 'UNSAFE'], [new ArtifactError('ARTIFACT_UNSAFE'), 'unsafe', 'UNSAFE'], [new ArtifactError('ARTIFACT_CORRUPT'), 'damaged', 'UNREADABLE']] as const) {
+        const artifacts = { ...f.deps.artifacts, read: async () => { throw error; } }, view = await f.at({ artifacts: artifacts as never }).inspect('s');
+        expect(view).toMatchObject({ state: 'installed', storedCopy }); expect(view.previewDigest !== null).toBe(storedCopy === 'damaged');
+        const refused = await selectedHubSkillFiles(store, artifacts, 's', seal).catch((value: unknown) => value); expect(skillFilesRefusal(refused)).toBe(`HUB_SKILL_COPY_${code}`);
+        expect(classifyLaunchRefusal(ErrorRegistry.createError(skillFilesRefusal(refused)))).toMatchObject({ disposition: 'permanent' });
+        // Any other Hub package's damaged copy is not sent to the built-in package's repair.
+        if (storedCopy === 'damaged') expect(skillFilesRefusal(await selectedHubSkillFiles(hub, artifacts, 's', seal).catch((value: unknown) => value))).toBe('HUB_SKILL_COPY_DAMAGED');
+      }
+    } finally { store.close(); }
   });
   it('the same version signed again is named as another copy, never as the person\'s own skills and agent', async () => {
     const f = await setup(); await f.trust(); await f.app.install(await f.command('install'));

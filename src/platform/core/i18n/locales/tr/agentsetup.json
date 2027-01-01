@@ -108,5 +108,7 @@
   "agentsetup.verbose.skill": "Beceri {id}, ajanların uyduğu yönerge:",
   "agentsetup.cards.approvalUsed": "Bu ayar için verilen önceki onay ({id}) bir değişiklikte kullanıldı. Evet derseniz yeni bir istek açılır ve yeniden karar verilmesi gerekir.",
   "agentsetup.repair.busy": "Bu paketin saklanan kopyası şu an okunamadı: başka bir deckent komutu paket deposunu kullanıyor. Biraz sonra bu komutu yeniden çalıştırın.",
-  "agentsetup.repair.unsafe": "Bu paketin saklanan kopyası kullanılmıyor: dosyasının ya da klasörünün izni bu bilgisayardaki başkalarına açık. Becerilerini kullanan işler başlayamaz. deckent bu dosyalara dokunmaz; hiçbir şey değişmedi.\nYalnız size açık yapmak için: chmod -R go= {sh_folder}\nSonra: deckent agents setup --scope {sh_scope}"
+  "agentsetup.repair.unsafe": "Bu paketin saklanan kopyası kullanılmıyor: paket deposundaki bir dosyanın ya da klasörün sahibi, izni ya da bağlantıları deckent'in istediği gibi değil. Becerilerini kullanan işler başlayamaz. deckent bu dosyalara dokunmaz; hiçbir şey değişmedi. Bu bilgisayarı yöneten kişiden bunları denetlemesini isteyin.",
+  "agentsetup.repair.permission": "Bu paketin saklanan kopyası kullanılmıyor: paket deposundaki tek bir dosyanın ya da klasörün izni deckent'in istediği gibi değil. Becerilerini kullanan işler başlayamaz. deckent ona dokunmaz; hiçbir şey değişmedi.\nYalnız size açık yapmak için: chmod {mode} {sh_path}\nSonra: deckent agents setup --scope {sh_scope}",
+  "agentsetup.repair.tooLarge": "Bu paketin saklanan kopyası okunmadı: artifacts.maxBytes ayarının izin verdiğinden büyük. Becerilerini kullanan işler başlayamaz. Kopya bozuk değil; artifacts.maxBytes değerini yükseltin."
 }

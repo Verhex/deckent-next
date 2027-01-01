@@ -652,9 +652,10 @@ gider, çağrı harcanır). Yeni kimlikler haklarını politika şablonu v15'ten
   bu kapsamda yeniden güvenilemez. Kurulu paketin saklanan kopyası yoksa ya da bozulmuşsa `deckent agents setup --status --json`
   `"storedCopy": "damaged"` yazar ve o becerileri kullanan işler başlamaz. `deckent agents setup` bu durumda aynı imzalı
   kopyayı geri koyan onarım kartını açar; kopyası farklı olan deckent sürümü bunu yapamaz, söyler ve çıkış kodu 1 ile biter. `"busy"`, başka
-  bir komutun paket deposunu kullandığını bildirir: biraz sonra yeniden çalıştırın. `"unsafe"`, kopyanın
-  dosyasının ya da klasörünün başka kullanıcılara açık olduğunu bildirir: deckent ona dokunmaz, `chmod` komutunu söyler ve çıkış kodu 1 ile biter.
-  Kopyası yüzünden duran iş bekler; onarımdan sonra `deckent run resume` onu sürdürür. Paketi hazırlayan kişinin adımları: [Yerleşik ajan paketini imzalama](#yerleşik-ajan-paketini-imzalama).
+  bir komutun paket deposunu kullandığını bildirir: biraz sonra yeniden çalıştırın. `"unsafe"`, paket deposundaki
+  bir dosyanın ya da klasörün sahibinin, izninin ya da bağlantılarının istendiği gibi olmadığını; `"too-large"`, kopyanın `artifacts.maxBytes` sınırını aştığını
+  bildirir: deckent hiçbir şeyi değiştirmez ve çıkış kodu 1 ile biter. `chmod` komutunu yalnız size ait olan ve tek kusuru izni olan tek bir yol için söyler
+  (`copyFix`). Kopyası okunamayan iş bu nedenle başarısız biter; kopyayı düzeltin, sonra işi yeniden isteyin. Paketi hazırlayan kişinin adımları: [Yerleşik ajan paketini imzalama](#yerleşik-ajan-paketini-imzalama).
 - **Abonelik Brain'i.** Önce `deckent models login --connection claude-cli-subscription [--sso]` Brain'in kendi girişini açar
   (Claude CLI'nin kendi girişi, kendi terminalinizde); sonra `deckent models connect --scope <id> --connection claude-cli-subscription
   --command-id <id> --model <id> [--executable <mutlak yol>] [--config-dir <mutlak dizin>] [--delegate none|ai|system|ai,system]` onu

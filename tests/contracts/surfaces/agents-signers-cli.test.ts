@@ -89,7 +89,8 @@ it('add, revoke (unique 12-character prefix, the card says committed rows stay m
   expect(calls).toMatchObject([['add', { purpose: 'import', principal: null, label: 'Verhex hub' }], ['revoke', { keyId: 'c'.repeat(64) }], ['repair', { scopeId: 'scope' }],
     ['import', { skillId: 'invoice-match', expectedRevision: null, content: { name: 'Fatura' }, pin: 'a'.repeat(64), signature: { keyId: vendorId } }]]);
   // Only an import key has agents behind it: its card says what happens to them before the person decides.
-  card.answers = [null]; await run(['revoke-signer', vendorId]); expect(JSON.stringify(card.asked[1])).not.toContain('no longer chosen for new jobs'); expect(JSON.stringify(card.asked.at(-1))).toContain('no longer chosen for new jobs'); expect(calls).toHaveLength(4);
+  card.answers = [null]; await run(['revoke-signer', vendorId]); expect(JSON.stringify(card.asked[1])).not.toContain('not chosen for new jobs');
+  expect(JSON.stringify(card.asked.at(-1))).toContain('Agents that use skills signed with this key are not chosen for new jobs'); expect(JSON.stringify(card.asked.at(-1))).not.toContain('committed rows'); expect(calls).toHaveLength(4);
   await expect(run(['revoke-signer', 'c'.repeat(8)])).rejects.toMatchObject({ code: 'CLI_ID_TOO_SHORT' });
 });
 

@@ -65,7 +65,8 @@ export async function withdrawnAgentLines(context: AgentsCommandContext, root: s
 /** Jobs with the package's skills read the kept copy: without a readable one the package is not ready for work. */
 const copyUnread = (pkg: FirstPackageState) => pkg.state === 'installed' && pkg.storedCopy !== undefined && pkg.storedCopy !== 'present';
 function copyLines(pkg: FirstPackageState, locale: Locale): string[] {
-  if (pkg.storedCopy === 'unsafe') return t('agentsetup.repair.unsafe', { folder: pkg.copyFolder ?? '-', scope: pkg.scopeId }, locale).split('\n');
+  if (pkg.storedCopy === 'unsafe') return (pkg.copyFix ? t('agentsetup.repair.permission', { ...pkg.copyFix, scope: pkg.scopeId }, locale) : t('agentsetup.repair.unsafe', {}, locale)).split('\n');
+  if (pkg.storedCopy === 'too-large') return [t('agentsetup.repair.tooLarge', {}, locale)];
   if (pkg.storedCopy === 'busy') return [t('agentsetup.repair.busy', {}, locale)];
   return pkg.storedCopy === 'damaged' ? [pkg.previewDigest ? t('agentsetup.repair.needed', {}, locale) : t('agentsetup.repair.otherBuild', {}, locale)] : [];
 }

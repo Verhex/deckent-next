@@ -661,8 +661,10 @@ upgrades with `deckent policy upgrade --template current --scope <id> --preview`
   again in the scope. If the installed package's kept copy is missing or altered, `deckent agents setup --status --json` says
   `"storedCopy": "damaged"`, and jobs with its skills do not start. `deckent agents setup` then opens
   a repair card that puts the same signed copy back; a deckent version with another copy cannot, says so and ends with exit code 1. `"busy"`
-  means another command is using the package store: run it again in a moment. `"unsafe"` means the copy's file or folder is open to other
-  users: deckent does not touch it, names the `chmod` command and ends with exit code 1. A job stopped by its copy waits; after the repair, `deckent run resume` goes on with it. The maintainer's steps are in [Signing the built-in agent package](#signing-the-built-in-agent-package).
+  means another command is using the package store: run it again in a moment. `"unsafe"` means the owner,
+  permission or links of a file or folder in the package store are not as required, and `"too-large"` that the copy is over `artifacts.maxBytes`: deckent
+  changes nothing and ends with exit code 1. It names a `chmod` command only for one path of your own whose permission alone is wrong (`copyFix`). A job whose
+  copy cannot be read fails with that reason; put the copy right, then ask for the work again. The maintainer's steps are in [Signing the built-in agent package](#signing-the-built-in-agent-package).
 - **Subscription Brain.** `deckent models login --connection claude-cli-subscription [--sso]` first signs in the Brain's own login
   (the Claude CLI's own sign-in, at your terminal); then `deckent models connect --scope <id> --connection claude-cli-subscription
   --command-id <id> --model <id> [--executable <abs path>] [--config-dir <abs dir>] [--delegate none|ai|system|ai,system]` connects

@@ -30,7 +30,7 @@
   "agentsign.card.add.body": "Key: {keyId}\nPurpose: {purpose}\nPrincipal: {principal}\nLabel: {label}\nExternal key: identity/attribution only, deckent does not protect it. A key for skill import vouches for the skills it signed; it never acts by itself.",
   "agentsign.card.revoke.title": "Revoke this signer key now?",
   "agentsign.card.revoke.body": "Key: {keyId} ({label}, {purpose})\nPrincipal: {principal}\nEvery new, pending or replayed action with this key is refused from now on. The {count} committed rows it signed stay as they are and are shown as \"signer revoked\". The revocation is final; a new key needs a new enrolment.",
-  "agentsign.card.revoke.agents": "Agents installed from packages signed with this key are no longer chosen for new jobs. Their records and history stay.",
+  "agentsign.card.revoke.bodyImport": "Key: {keyId} ({label}, {purpose})\nPrincipal: {principal}\nEvery new, pending or replayed action with this key is refused from now on. Skills it signed stay in the records and are shown as \"signer revoked\". The revocation is final; a new key needs a new enrolment.\nAgents that use skills signed with this key are not chosen for new jobs. Their records and history stay.",
   "agentsign.card.repair.title": "Repair the revocation log?",
   "agentsign.card.repair.body": "The broken file is kept beside the new one. The new log holds every revocation that can still be read plus every key revoked in this scope, and each of them is revoked again. Nothing is ever un-revoked.",
   "agentsign.card.import.title": "Import this signed skill?",

@@ -243,3 +243,11 @@ it.each(['en', 'tr'] as const)('%s: a worker ended by its time or output limit s
   expect(time).toContain(t('cli.worker.timeLimit', { limit: formatDuration(60_000, locale) }, locale)); for (const text of [output, ended]) expect(text).toMatch(locale === 'en' ? /output/iu : /çıktısı/iu);
   expect(runCompletionText({ ...run({ state: { kind: 'terminal', outcome: 'completed', reason: 'completed' } } as never, 'accepted'), models: model('NATIVE_WORKER_OUTPUT_LIMIT') }, jobs)).not.toMatch(/çıktısı|output reached/iu);
 });
+
+it.each([['en', 'missing or altered', 'then ask for the work again'], ['tr', 'eksik ya da bozuk', 'sonra işi yeniden isteyin']] as const)('%s: a job refused for its skill\'s kept copy says the reason and what to do; only the built-in package is sent to setup', (locale, damaged, again) => {
+  const text = (code: string) => runParkText({ ...run({ state: { kind: 'parked', reason: 'dependency-failed', since: 1, deadline: 2 } } as never, 'failed'), models: endCause(code) }, workSurfaceLabels(locale).jobs!)!;
+  const builtin = text('HUB_SKILL_COPY_UNREADABLE'); for (const part of [damaged, 'deckent agents setup', again]) expect(builtin).toContain(part); expect(builtin).not.toContain('run resume');
+  expect(text('HUB_SKILL_COPY_DAMAGED')).toMatch(locale === 'en' ? /setup does not put it back/u : /setup onu geri koymaz/u);
+  for (const code of ['HUB_SKILL_COPY_TOO_LARGE', 'HUB_SKILL_COPY_UNSAFE', 'HUB_SKILL_COPY_BUSY']) { expect(text(code)).not.toContain(damaged); expect(text(code)).not.toMatch(/agents setup|chmod/u); }
+  expect(text('HUB_SKILL_COPY_TOO_LARGE')).toContain('artifacts.maxBytes');
+});

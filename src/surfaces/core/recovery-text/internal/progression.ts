@@ -67,12 +67,12 @@ export function workerCheckGuidance(run: RunView, shown: string, locale: Locale)
     && !run.tasks.some(task => task.unresolvedEffects || ['active', 'evaluating', 'reconciling'].includes(task.phase))) {
     return { code, resume: t('run.exitEvidence.resume', { scope: run.scopeId, run: shown }, locale) };
   }
-  const copy = code === 'HUB_SKILL_COPY_UNREADABLE', expired = code === 'NATIVE_WORKER_RESERVATION_EXPIRED';
+  const expired = code === 'NATIVE_WORKER_RESERVATION_EXPIRED';
   const stale = code === headlessDiagnosticIdentifier('HEADLESS_PREFLIGHT_FAILED', { check: 'agent-observation-identity-unverified' });
-  if (!code || (!copy && !expired && !stale && !isHeadlessVersionGap(code) && code !== 'NATIVE_AGENT_CAPABILITY_UNSEALED' && code !== 'NATIVE_WORKER_PREPARATION_BUSY' && code !== 'NATIVE_WORKER_VERIFICATION_WAIT')) return undefined;
+  if (!code || (!expired && !stale && !isHeadlessVersionGap(code) && code !== 'NATIVE_AGENT_CAPABILITY_UNSEALED' && code !== 'NATIVE_WORKER_PREPARATION_BUSY' && code !== 'NATIVE_WORKER_VERIFICATION_WAIT')) return undefined;
   const args = { scope: run.scopeId, run: shown };
   return { code, resume: !run.cancellationRequested && run.pool?.activeDispatch === false
-    ? copy ? t('run.control.skillCopyResume', args, locale) : expired ? t('run.control.reservationResume', args, locale) : t('run.control.workerCheckResume', args, locale)
+    ? expired ? t('run.control.reservationResume', args, locale) : t('run.control.workerCheckResume', args, locale)
     : undefined };
 }
 export { needsExitReconciliation };
