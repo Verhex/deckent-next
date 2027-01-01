@@ -287,7 +287,7 @@ it('a failed question about a permitted part wakes the watch, so the terminal as
     await expect(terminal.port!.ask({ key: 'k', scopeId: 's', runId: 'r', taskId: 't', title: 'T' } as never, 'offer')).rejects.toMatchObject({ code: 'QUEUE_ASK_NOT_RECORDED' }); await until(() => beats.mock.calls.length > 0, 'a beat');
   } finally { terminal.stop(); }
 });
-it.each([['passes', false], ['stays', true]] as const)('a part whose permit could not be read opens no card and is said once beside another part\'s answers; a failure that %s', async (_name, stays) => {
+it.each([['passes', false], ['stays', true], ['the person opens', 'opened']] as const)('a part whose permit could not be read opens no card and is said once beside another part\'s answers; a failure that %s', async (_name, stays) => {
   const { port } = recordingPort({ targets: [] }), labels = { ...WORKLINE_TEST_LABELS, work: workSurfaceLabels('en'), delivery: deliveryWindowLabels('en') }, sent: string[] = [];
   const job = awaiting(), current = { ...job, tasks: ['t', 'u'].map(id => ({ ...awaiting('r', 'Part ' + id).tasks[0]!, id })) };
   let blind = true, beat: (text: string | null) => void = () => {};
@@ -301,6 +301,10 @@ it.each([['passes', false], ['stays', true]] as const)('a part whose permit coul
     shown.stdin.write('/do ship it\r'); await until(() => asked('t') > 0 && shown.stdout.frame.includes('under your permit: Part u'), 'the first answers');
     for (let n = 2; n < 5; n++) { await settle(30); beat(null); await until(() => asked('t') >= n && asked('u') >= n, `beat ${n}`); }
     await settle(60); expect(shown.stdout.frame).not.toContain('Delivery · Part t'); expect(shown.stdout.frame.split('QUEUE_ASK_NOT_RECORDED')).toHaveLength(2);
+    if (stays === 'opened') { // the person's own window says the failure from now on; the beat asks no more
+      shown.stdin.write('/deliver\r'); await until(() => shown.stdout.frame.includes('> Part t'), 'the list'); shown.stdin.write('\r'); await until(() => shown.stdout.frame.includes('Delivery · Part t'), 'its window'); await settle(60);
+      const now = asked('t'); for (let n = 0; n < 3; n++) { beat(null); await settle(30); } expect(asked('t')).toBe(now); return;
+    }
     if (stays) { // after the last beat its window opens with the error, and the beat asks no more; nothing was asked as the person's own choice
       for (let n = asked('t'); n < 16; n++) { beat(null); await until(() => asked('t') > n, `beat ${n}`); await settle(5); }
       await until(() => shown.stdout.frame.includes('Delivery · Part t'), 'its window'); await settle(60); const now = asked('t'); for (let n = 0; n < 3; n++) { beat(null); await settle(30); }

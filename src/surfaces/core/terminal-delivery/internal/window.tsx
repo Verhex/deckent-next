@@ -457,7 +457,7 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
         if (entries.current.get(back.key)?.aside !== undefined) { entries.current.delete(back.key); order.current = order.current.filter(key => key !== back.key); changed(); }
         if (foreground.current === back.key) openRef.current(back, opening); },
         error => { restoring.current.delete(back.key); latest.current.summary(latest.current.errorText(error), 'error'); }); return; }
-    seen.current.add(target.key);
+    seen.current.add(target.key); if (carried.current.get(target.key)?.said === 'unrecorded') carried.current.delete(target.key); // its window says the failure now; the beat asks no more
     let entry = entries.current.get(target.key);
     if (entry && sending(entry)) return;
     // M1: a local set-aside view gives way to a newer durable read that is no longer set aside (brought back elsewhere).
@@ -523,7 +523,7 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
       if (!offering.current.delete(target.key) || entries.current.has(target.key)) return;
       if (codeOf(error) !== 'QUEUE_ASK_NOT_RECORDED') { openRef.current(target, 'background'); return; } // asked again in its window, still not as the person's own choice (that would end the permit)
       // The job has a permit, and its conditions could not be read or the question is not recorded: no card. The next beat asks again; another part's answer in between does not repeat the line.
-      // A failure that stays is not asked about forever: after `unreadBeatsMax` beats its window opens with the error; the permit still stands, and `r` there asks again.
+      // A failure that stays is not asked about forever: after `unreadBeatsMax` beats its window opens with the error; the permit still stands, and /deliver opens it again.
       const failed = (carried.current.get(target.key)?.failed ?? 0) + 1, again = failed > 1;
       if (failed > WINDOW.unreadBeatsMax) { carried.current.delete(target.key); openRef.current(target, 'background'); return; }
       carried.current.set(target.key, { target, said: 'unrecorded', failed }); if (!again && !unrecorded.current) { unrecorded.current = true; latest.current.summary(latest.current.errorText(error), 'error'); }
