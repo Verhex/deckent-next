@@ -1289,7 +1289,7 @@
   "error.QUEUE_WORK_TARGET_REQUIRED": "No work target is configured, so there is no queue to deliver into. Configure execution.workTargets with `deckent config set execution.workTargets …` or in the /config panel, then try again.",
   "error.QUEUE_RECOVERY_REQUIRED": "The target has an unresolved effect or custody record. Reconcile it before continuing.",
   "error.QUEUE_CONFIRMATION_REQUIRED": "No valid consent covers this exact batch and operation. Show a fresh card in the authorized terminal.",
-  "error.QUEUE_ASK_NOT_RECORDED": "The delivery card did not open: deckent could not record that it is asking you about this part. Nothing was delivered. The job's delivery permit still stands; `deckent permit withdraw --scope <scope> --run <id>` ends it. Try again; if it repeats, run `deckent doctor`.",
+  "error.QUEUE_ASK_NOT_RECORDED": "The delivery card did not open: deckent could not check this part's permit, or could not record that it is asking you about the part. Nothing was delivered. The job's delivery permit still stands; `deckent permit withdraw --scope <scope> --run <id>` ends it. Try again; if it repeats, run `deckent doctor`.",
   "error.DELIVERY_CARD_CHANGED": "Stopped before it took effect: what its card said about the parts you said No to or set aside is no longer so. Open the delivery card again: /deliver or `deckent task deliver`.",
   "error.DELIVERY_UNDER_PERMIT": "The delivery card did not open: deckent is delivering this part under your job permit, or already did. Run `deckent task deliver` again to see its state.",
   "error.QUEUE_EXPIRED": "The queue wait or confirmation expired. Inspect the target before preparing a fresh candidate.",

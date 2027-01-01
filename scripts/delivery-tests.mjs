@@ -12,7 +12,7 @@ const FORKS = '2', FORK_HEAP = '--max-old-space-size=1024';
 // Measured in that container: these need `dist/` or the compiled addons. CI runs all of them, and tests/contracts/tooling/delivery-tests.test.ts
 // refuses a new test that starts either and is missing here.
 const NEEDS_BUILD = new Set([
-  ...['cancellation-delivery-process', 'dispatch-store', 'parallel-dag-capacity', 'resource-observation-process', 'run-branch', 'run-progression',
+  ...['cancellation-delivery-process', 'dispatch-store', 'effect-declaration', 'parallel-dag-capacity', 'resource-observation-process', 'run-branch', 'run-progression',
     'run-workspace-custody', 'service-shutdown-store', 'uninstall-application'].map(name => `engine/${name}`),
   'platform/config-directory-process',
   ...['beuser-rendered-screen', 'decision-card-hidden-pty', 'doctor-human', 'model-login-cli', 'person-steps-pty-process', 'policy-vocabulary', 'setup-worker-image', 'terminal-info-windows-workline'].map(name => `surfaces/${name}`),

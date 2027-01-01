@@ -278,6 +278,41 @@ it.each([['passes', false], ['stays', true]] as const)('a part the permit delive
     await settle(60); expect(new Set(sent)).toEqual(new Set(['offer']));
   } finally { shown.instance.unmount(); }
 });
+it('a failed question about a permitted part wakes the watch, so the terminal asks again on its beat', async () => {
+  const beats = vi.fn(), { port } = recordingPort({ targets: [] }); port.ask = async () => { throw ErrorRegistry.createError('QUEUE_ASK_NOT_RECORDED'); };
+  const terminal = permitTerminal({ permitDeliveryQueue: vi.fn(), deliveryQueue: { listTargetQueue: async () => ({ schemaVersion: 1, records: [] }) } as never }, port, { scopeId: 's', pageSize: 4, armed: false, enabled: async () => true, queued: async () => true, locale: 'en', errorText: String, beatMs: 5 });
+  terminal.subscribe!(beats);
+  try {
+    await settle(40); expect(beats).not.toHaveBeenCalled();
+    await expect(terminal.port!.ask({ key: 'k', scopeId: 's', runId: 'r', taskId: 't', title: 'T' } as never, 'offer')).rejects.toMatchObject({ code: 'QUEUE_ASK_NOT_RECORDED' }); await until(() => beats.mock.calls.length > 0, 'a beat');
+  } finally { terminal.stop(); }
+});
+it.each([['passes', false], ['stays', true], ['the person opens', 'opened']] as const)('a part whose permit could not be read opens no card and is said once beside another part\'s answers; a failure that %s', async (_name, stays) => {
+  const { port } = recordingPort({ targets: [] }), labels = { ...WORKLINE_TEST_LABELS, work: workSurfaceLabels('en'), delivery: deliveryWindowLabels('en') }, sent: string[] = [];
+  const job = awaiting(), current = { ...job, tasks: ['t', 'u'].map(id => ({ ...awaiting('r', 'Part ' + id).tasks[0]!, id })) };
+  let blind = true, beat: (text: string | null) => void = () => {};
+  port.ask = deliveryAskClient({ carriesPermit: async () => true, queued: async () => true, interactive: async () => {}, direct: async () => null, carries: async () => null,
+    call: async (_, input) => { const { ask, taskId } = input as { ask: string; taskId: string }; sent.push(`${taskId}:${ask}`); if (taskId === 't' && blind) throw ErrorRegistry.createError('WORK_PERMIT_HOLD', { params: { reason: 'unreadable' } }); return { state: 'delivering' }; } });
+  const ledger = { scopeId: 's', workerHeartbeatMs: 25, listRunIds: async () => ['r'], inspectRun: async () => current, listWorkers: async () => ({ schemaVersion: 1, scopeId: 's', sources: [] }), listApprovalPage: async () => ({ items: [], nextAfter: null }) };
+  const shown = mountWorkline({ labels, ledger, pollMs: 25, maxTrackedRuns: 4, delivery: { port, confirmTimeoutMs: 60_000 }, permitDelivered: (listener: typeof beat) => { beat = listener; return () => {}; }, errorText: (error: unknown) => `SAID-${(error as { code?: string }).code}`,
+    doPlan: { planning: 'PLANNING', cancelHint: 'CANCEL', requestHint: 'REQUEST', lines: () => ['PLAN-RESULT'], plan: async () => ({ schemaVersion: 1, run: current, proposal: { status: 'accepted', approval: null } }) } } as never, 160, { rows: 48 });
+  const asked = (id: string) => sent.filter(one => one === `${id}:offer`).length;
+  try {
+    shown.stdin.write('/do ship it\r'); await until(() => asked('t') > 0 && shown.stdout.frame.includes('under your permit: Part u'), 'the first answers');
+    for (let n = 2; n < 5; n++) { await settle(30); beat(null); await until(() => asked('t') >= n && asked('u') >= n, `beat ${n}`); }
+    await settle(60); expect(shown.stdout.frame).not.toContain('Delivery · Part t'); expect(shown.stdout.frame.split('QUEUE_ASK_NOT_RECORDED')).toHaveLength(2);
+    if (stays === 'opened') { // the person's own window says the failure from now on; the beat asks no more
+      shown.stdin.write('/deliver\r'); await until(() => shown.stdout.frame.includes('> Part t'), 'the list'); shown.stdin.write('\r'); await until(() => shown.stdout.frame.includes('Delivery · Part t'), 'its window'); await settle(60);
+      const now = asked('t'); for (let n = 0; n < 3; n++) { beat(null); await settle(30); } expect(asked('t')).toBe(now); return;
+    }
+    if (stays) { // after the last beat its window opens with the error, and the beat asks no more; nothing was asked as the person's own choice
+      for (let n = asked('t'); n < 16; n++) { beat(null); await until(() => asked('t') > n, `beat ${n}`); await settle(5); }
+      await until(() => shown.stdout.frame.includes('Delivery · Part t'), 'its window'); await settle(60); const now = asked('t'); for (let n = 0; n < 3; n++) { beat(null); await settle(30); }
+      expect(asked('t')).toBe(now); expect(sent.every(one => one.endsWith(':offer'))).toBe(true); return;
+    }
+    blind = false; beat(null); await until(() => shown.stdout.frame.includes('under your permit: Part t'), 'the permit carries it'); expect(sent.every(one => one.endsWith(':offer'))).toBe(true);
+  } finally { shown.instance.unmount(); }
+});
 /** The real terminal with one finished part of a job with a permit; its card opens with /deliver, on the part's ticket when it has one. */
 async function openCard(ticket: boolean, decline: () => Promise<'dropped' | 'none' | 'started' | 'delivered' | 'published'>, change: (recorded: ReturnType<typeof recordingPort>) => void = () => {}, asked: object = {}, step = ticket ? 'Awaiting human confirmation' : 'note.txt', decisionArmMs = 0, confirmTimeoutMs = 60_000, locale: 'en' | 'tr' = 'en') {
   const recorded = recordingPort({ targets: ['refs/heads/x'] }), { port } = recorded, labels = { ...WORKLINE_TEST_LABELS, windows: SLASH_WINDOW_TEST_LABELS, work: workSurfaceLabels('en'), delivery: deliveryWindowLabels(locale) };

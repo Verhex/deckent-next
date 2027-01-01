@@ -2,7 +2,7 @@
 
 Bu belge main’e inen işleri, yayımlanan sürümleri ve kapanan işleri kaydeder: her sürüm için paket, sürüm kanıtı (tam test, bağımsız inceleme, hosted CI), canlı geçiş ve açık kalan takipler. Kod inmesi kabul değildir; kabul kanıtı ayrıca yazılır. Beta sürümlerinin özellikleri [CHANGELOG.md](CHANGELOG.md), eski alpha sürümlerinin özellikleri [CHANGELOG-alpha.md](CHANGELOG-alpha.md) dosyasındadır. Yeni sürümler en üste eklenir; 2026-10-14 ve öncesinden taşınan bölümler taşındıkları sırayla durur, bu yüzden aralarında tarih sırası karışıktır.
 
-## beta.2.3 sonrası — ana dalda, henüz yayımlanmadı (2026-12-25…31, PR #313–#423)
+## beta.2.3 sonrası — ana dalda, henüz yayımlanmadı (2026-12-25…2027-01-01, PR #313–#424)
 
 Kod inmesidir, kabul değildir. Gerçek işçiyle cümleyle teslim henüz kanıtlanmadı; ayrıntı PR'lardadır.
 
@@ -14,6 +14,7 @@ Kod inmesidir, kabul değildir. Gerçek işçiyle cümleyle teslim henüz kanıt
 - **Masaüstü:** dosya ekleme, yönlendirme, model değiştirme ve işi yerinde izleme (#315); yürüyüşü yapılmadı.
 - **Derleme:** kaldırılan Alpine musl paketinin yerine yeni sabitler (#421).
 - **Güven düzeltmeleri ve bilinen sınırlar:** iş, teslim, model, sır, yedek, bağlantı ve terminal kusurları kapandı; sınırlar sayfası kısaldı, kullanım notları ayrıldı (385–388: #423). Kişi yolculuğu yürünmedi.
+- **Belirsiz işlem, harcama ve kartlar:** sonucu belirsiz ERP yazmasını kişi beyanla kapatır; koşan işin harcama tavanı yeni ücretli çağrıyı durdurur; gizli karakterli araç sonucunu göstermek ayrı onay ister, tam gösterilemeyen kartta evet kapalıdır (387, 388: #424, merge `730abf3d5`; defter v82). Gerçek ERP, ücretli sağlayıcı, Masaüstü, macOS ve Windows'ta denenmedi.
 
 ## beta.2.3 — 2026-12-25 (PR #311 ve #312, merge `583b46374`; defter v75 → v81, runtime protokol v32 → v35)
 

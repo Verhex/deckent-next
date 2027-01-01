@@ -213,13 +213,20 @@ Assembled-release and real-account journey acceptance remain open.
 
 ## Builds after beta.2.3
 
-- **Desktop protocol v36 and rollback.** A terminal, script or Desktop window of another deckent version than the running service can at most describe or stop it; every other request is refused and nothing is written. Restart the service after an update. This version reaches a service back to beta.2.3; stop an older one with its own version before the update.
+- **Ledger v81 → v82.** Before it accepts connections, the service copies the old ledger and then upgrades it in one transaction.
+  Allow disk space for the copy. It holds only the ledger, so make the full backup of every project yourself before the update, as in step 1 of
+  [Upgrading from beta.2.2](#upgrading-from-beta22). v82 can record a person's declaration about an external write whose result
+  stays uncertain ([who may declare](policy-and-ai.md#closing-an-uncertain-external-write)). It also indexes spending by job, which the
+  spending limit of a running job needs. Spending recorded before the upgrade carries no job name and counts toward no job.
+  An index or trigger that deckent did not create on the table of external writes stops the upgrade with `ATTEMPT_STORE_VERSION`.
+- **Runtime protocol v37.** A terminal, script or Desktop window that speaks another protocol version than the running service can at most describe or stop it; every other request is refused and nothing is written. Restart the service after an update. This version reaches a service back to beta.2.3; stop an older one with its own version before the update.
 - **Worker candidate lists change again.** Candidates can now name a model family, which beta.2.3 does not accept. `light` 3 → 4, `standard` 4 → 5, `deep` 5 → 6. Update your own lists as described for beta.2.3; for `standard` use
   `"version": 6, "override": { "previousVersion": 5 }`. A plan that waits for your answer must be planned again, and a start limit must be drawn again.
-- **Going back to beta.2.3 needs more than the ledger version suggests.** It is 81 on both sides, but beta.2.3 cannot read newer settings, queue records, audit events, or Runs that carry a delivery permit or the note that one was left out.
-  Before going back, finish or cancel held jobs, reconcile deliveries, remove `models.headless.autoActivateFamilyUpdates` and `execution.adoption.workPermit`
-  from every layer that sets them, then restore the backup taken before the move together with its configuration.
-  Everything recorded after that backup is lost; reconcile all later outside effects first.
+- **Going back to beta.2.3 needs the backup from before the upgrade.** beta.2.3 cannot open a v82 ledger (`ATTEMPT_STORE_VERSION`), and no command turns v82 back into v81. It also cannot read newer settings, queue records, audit events, or Runs that carry a delivery permit or the note that one was left out.
+  **First check every external effect made since that backup in its target system**, declared ones included. Then finish or cancel held jobs, reconcile deliveries, remove the settings beta.2.3 does not know
+  (`models.headless.autoActivateFamilyUpdates`, `execution.adoption.workPermit`, `execution.adoption.workerCheck`, `approvals.startPermit` and `terminal.directWork`)
+  from every layer that sets them, stop the service, install beta.2.3 and restore the backup taken before the move together with its configuration.
+  Everything recorded after that backup is lost, declarations and spending included.
 - **Held jobs from before the upgrade.** If an operator held a job and its worker finished before the upgrade to this version, the job can keep its place in the pool until it is resumed or cancelled, or the hold expires. When an operator holds a job after the upgrade, it gives its place back on its own once its worker is confirmed finished and no effect is unresolved.
 - **Rolling back after a worker's end cause was recorded (version limit).** When the host ends or fails a native worker, its sealed events
   carry a `worker.end` record (worker event version 6: the host's code, with the name of the check when a stream check stopped the worker, the time limit and whether the stop was confirmed). Every other
@@ -228,53 +235,7 @@ Assembled-release and real-account journey acceptance remain open.
   *Workaround:* return to the newer version; the log itself is unchanged.
 - **The ledger becomes v83.** The first start of the new service adds one empty table for the built-in agent package; no earlier row changes. An older version cannot open the upgraded ledger: the only way back is the backup made before the upgrade, and what was recorded after it is lost.
 
-## Going back from older betas
+## Older betas
 
-- **Rolling back to beta.2.1 after beta.2.2 wrote records (version limit).** beta.2.2 writes three record shapes that beta.2.1's strict
-  schemas refuse, each under its own version: a native worker's dispatch record version 3 (its launcher pid and start time, 246a), a
-  failed worker tool call's `tool.result.reason` in the sealed worker events (worker event version 5), and the `folders` a `write_file`
-  created, in the audit edit summary (audit event version 2). Each is written only when that field is present; every other record keeps
-  its beta.2.1 version and bytes, and beta.2.2 reads both. The edit effect's `folders` input is stored only as a digest and does not
-  matter. Records written by pre-release beta.2.2 builds before these versions (disposable walk installs only) are not readable. Read from the beta.2.1 code (1.0.0-beta.2.1, 90497be09), not from running it:
-  `deckent audit list`, `verify` and `show` stop with `AUDIT_INTEGRITY` at the first such audit record (new audit records still append);
-  loading a version-3 dispatch record, and the dispatch inventory page that holds one, stop with `DISPATCH_CORRUPT`; a worker's transcript
-  and model line read its sealed events as invalid. *Workaround:* none in beta.2.1; rolling back needs the ledger and artifact backup taken
-  before the switch, and restoring it drops what beta.2.2 recorded since.
-- **Before switching from beta.2.1 to beta.2, withdraw reusable package allowances while on beta.2.1.**
-  From each affected project with the approved work target and profile selected, run these commands with
-  the affected scope and task kind. Complete the withdrawal card and repeat for each allowance.
-
-  ```sh
-  deckent config get toolchains.packageAllowances --json
-  deckent coding template --withdraw-dependencies --kind <kind> --scope <id>
-  deckent config get toolchains.packageAllowances --json
-  ```
-
-  The last withdrawal removes `toolchains.packageAllowances` from the managed project setting. Verify that the
-  setting is absent before switching binaries. For an exact retry of withdrawal, pass the same UUID with
-  `--command-id <uuid>`. If a setting remains or the original target or profile cannot be selected, keep beta.2.1
-  while resolving the cleanup. beta.2 refuses the new setting on load. After cleanup, the open Run and
-  historical evidence remain, and beta.2 refuses execution of the package-bearing Attempt.
-- **Before rolling back from beta.2 to beta.1.2, remove the paid-usage key while still on beta.2.** In each project where you set it, run:
-
-  ```sh
-  deckent config unset models.headless.paidExtraUsage --scope <id>
-  ```
-
-  If you set it globally, also run `deckent config unset models.headless.paidExtraUsage --global --scope <id>`.
-  Use your installed scope id and complete any required approval before switching. `unset` removes the key from that
-  authored layer; setting it to its default (`"continue"`) leaves the key present. beta.1.2 rejects the key and does not run
-  until it is removed from every config layer that supplies it. This rollback step is needed even though the ledger remains
-  v75 and the runtime protocol remains v31.
-- **If you later roll back from beta.2.1 to beta.2, stop every beta.2.1 process first** (terminals, MCP servers and the runtime
-  service). New-format records stay readable, and cancel/revoke, detach and unregister still work. On new-format records beta.2 refuses these: attaching a new project, registering again, restoring a cancelled attachment, granting or withdrawing only a model-use permission, `--relocate`, and a full uninstall in an attached folder. Return to beta.2.1 for them. Shared beta.2.1 backups cannot be restored on beta.2; an older
-  shared backup is also refused if the current registration is v3. An uninstall begun on beta.2.1 with its last step pending
-  keeps its hold. A crash between the registration and identity writes can leave the installation unusable on beta.2 until
-  beta.2.1 returns; a half-reconciled attached folder refuses with `PROJECT_ATTACHMENT_DENIED`. Re-running
-  `deckent init policy --scope <id> --apply` in an attached folder whose first publication completed with a valid
-  shared-registration configuration is refused with `INSTALLATION_PUBLICATION_CONFLICT` (exit 78) on beta.2 and on beta.2.1 alike;
-  an interrupted publication can report another error. The attached folder's route is `deckent terminal attach`; applying the
-  attachment can also be refused on a target whose disk number was repaired, even where its preview succeeds.
-  Going further back to beta.1.2 makes every invocation recorded
-  with plan-usage v2 fail on read with `MODEL_INVOCATION_CORRUPT`, whole audit pages with the new subjects fail with
-  `AUDIT_INTEGRITY`, and worker transcripts containing `cli.observation` fail as a whole. Never prune the new audit records.
+The steps for going back to beta.2.1 or earlier are in the [archive](../.deckent/docs/plan/archive-upgrade-notes-pre-beta22.md).
+Read them before you change the version: some cleanup works only while the newer version is still installed.
