@@ -90,6 +90,7 @@
   "agentsetup.cards.staleService": "Until the service restarts it keeps working with its earlier settings, which may do more than this card says.",
   "agentsetup.cards.unregistered": "Note: this computer has signing key files that are in no scope's records. Whose they are cannot be proven, so they are not used and not deleted.",
   "agentsetup.cards.sharedFile": "This project's settings and this computer's general settings are one file, so the change applies to every project that uses that file.",
+  "agentsetup.cards.scopeNotRunGlobal": "Scorecards: not possible in scope {scope} yet. The service does not watch this scope, so nothing would be recorded there. Nothing was changed.\nTo see the watched scopes: deckent config get reconciliationRuntime.scopeIds\nAdd this scope to that list and keep the ones already there: deckent config set --global reconciliationRuntime.scopeIds '<whole list>' --scope {sh_scope}\nThen: deckent runtime restart\nAfter that: deckent agents setup --step scorecards --scope {sh_scope}",
   "agentsetup.cards.undoGlobal": "To undo: deckent config set --global catalogEvolution.mode '\"off\"' --scope {sh_scope}\nThen: deckent runtime restart",
   "agentsetup.cards.approvalPending": "An approval for this setting is already waiting ({id}).",
   "agentsetup.cards.approvalAllowed": "The approval for this setting was given ({id}); Yes saves it.",

@@ -134,6 +134,8 @@ it('scorecards: a changed state asks again, a partial failure says what stays do
   card.answers = ['cancel']; await one(cards({ mode: 'on' }), []); expect(shown(card.asked.length - 1)).not.toContain('suggests nothing'); expect(shown(card.asked.length - 1)).toContain('stays as it is');
   // On and applied, yet the service does not watch this scope: never told as waiting for a result.
   const unwatched = (await one({ ...DONE, status: 'scope-not-watched', scopes: [{ scopeId: 'muhasebe', signing: false }] }, [])); expect(unwatched.code).toBe(1); expect(unwatched.text).not.toContain('Waiting for the first');
+  expect(unwatched.text).toContain("config set reconciliationRuntime.scopeIds"); // one file for both layers takes the command only with --global
+  expect((await one({ ...DONE, status: 'scope-not-watched', layer: 'global', scopes: [{ scopeId: 'muhasebe', signing: false }] }, [])).text).toContain('config set --global reconciliationRuntime.scopeIds');
   for (const text of ['does not watch this scope', 'deckent config get reconciliationRuntime.scopeIds', 'deckent runtime restart']) expect(unwatched.text).toContain(text);
   const before = card.asked.length;
   expect(await one(cards({ status: 'blocked', permission: { enrol: false, mode: 'allow' } }), [])).toMatchObject({ code: 1, text: expect.stringContaining('skill-signer: enrol') }); expect(card.asked).toHaveLength(before);

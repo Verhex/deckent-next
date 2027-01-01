@@ -97,7 +97,7 @@ function blockedLine(state: ScorecardState, locale: Locale): string {
 /** One sentence about the scorecards as they are now; being saved, being applied and having a first result are three different things. */
 function scorecardLine(state: ScorecardState, locale: Locale): string {
   const mode = modeWord(state.mode, locale);
-  if (state.status === 'scope-not-watched') return t('agentsetup.cards.scopeNotRun', { scope: state.scopeId }, locale);
+  if (state.status === 'scope-not-watched') return state.layer === 'global' ? t('agentsetup.cards.scopeNotRunGlobal', { scope: state.scopeId }, locale) : t('agentsetup.cards.scopeNotRun', { scope: state.scopeId }, locale);
   if (state.status !== 'blocked' && state.keyWaits && state.mode !== 'off') return `${t('agentsetup.cards.keyWaits', { scope: state.scopeId }, locale)} ${serviceLine(state, locale)}`;
   if (state.status === 'blocked') return blockedLine(state, locale);
   // Off with its key in place is a person's choice (the key is made last), not half a setup.

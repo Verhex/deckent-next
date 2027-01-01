@@ -90,6 +90,7 @@
   "agentsetup.cards.staleService": "Servis yeniden başlayana kadar önceki ayarlarıyla çalışır; bu ayarlar kartta yazandan fazlasını yapabilir.",
   "agentsetup.cards.unregistered": "Dikkat: bu bilgisayarda hiçbir kapsamın kaydında olmayan imza anahtarı dosyaları var. Kime ait oldukları kanıtlanamadığı için kullanılmaz ve silinmez.",
   "agentsetup.cards.sharedFile": "Bu projenin ayarları ile bu bilgisayarın genel ayarları aynı dosyada; bu yüzden değişiklik o dosyayı kullanan her projede geçerli olur.",
+  "agentsetup.cards.scopeNotRunGlobal": "Karne: {scope} kapsamında şimdilik tutulamaz. Servis bu kapsamı izlemiyor, bu yüzden orada hiçbir şey kaydedilmez. Hiçbir şey değiştirilmedi.\nİzlenen kapsamları görmek için: deckent config get reconciliationRuntime.scopeIds\nBu kapsamı listeye ekleyin, listedekileri koruyun: deckent config set --global reconciliationRuntime.scopeIds '<listenin tamamı>' --scope {sh_scope}\nSonra: deckent runtime restart\nArdından: deckent agents setup --step scorecards --scope {sh_scope}",
   "agentsetup.cards.undoGlobal": "Geri almak için: deckent config set --global catalogEvolution.mode '\"off\"' --scope {sh_scope}\nSonra: deckent runtime restart",
   "agentsetup.cards.approvalPending": "Bu ayar için bir onay zaten bekliyor ({id}).",
   "agentsetup.cards.approvalAllowed": "Bu ayarın onayı verildi ({id}); Evet derseniz kaydedilir.",
