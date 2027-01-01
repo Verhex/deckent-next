@@ -233,7 +233,7 @@ Assembled-release and real-account journey acceptance remain open.
   event keeps its version and bytes, and older logs still read. A deckent version from before this record reads such a worker's sealed
   events as invalid, so its transcript and model line are unavailable there. Read from the code, not from running an older version.
   *Workaround:* return to the newer version; the log itself is unchanged.
-- **The ledger becomes v83.** The first start of the new service adds one empty table for the built-in agent package; no earlier row changes. An older version cannot open the upgraded ledger: the only way back is the backup made before the upgrade, and what was recorded after it is lost.
+- **The ledger becomes v83.** The first start of the new service adds one empty table for the built-in agent package; no earlier row changes. An older version cannot open the upgraded ledger: the only way back is the backup made before the upgrade, and what was recorded after it is lost. If the older version suggests `deckent runtime restart`, do not run it: the running service stops and the older version cannot start.
 
 ## Older betas
 

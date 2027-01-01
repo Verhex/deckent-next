@@ -3,18 +3,19 @@ import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { publicKeyOf, keygen, openSigner, privateKeyPath, releaseAgentPackage, shipsAgentAsset } from '../../../scripts/agent-package.mjs';
+import { assertReplaceable } from '../../../scripts/build-dist.mjs';
+import { publicKeyOf, signToFiles, keygen, openSigner, privateKeyPath, releaseAgentPackage, shipsAgentAsset } from '../../../scripts/agent-package.mjs';
 import { keylessProduct, signedFirstAgents } from '../../fixtures/first-agents.js';
 
 // A file system that accepts a 0600 request and keeps another mode, as FAT, exFAT and a Windows drive under WSL do: `open` or `write` says when it shows.
-const disk = vi.hoisted(() => ({ loosens: null as 'open' | 'write' | null, writes: [] as string[] }));
+const disk = vi.hoisted(() => ({ loosens: null as 'open' | 'write' | null, writes: [] as string[], full: false }));
 vi.mock('node:fs', async importOriginal => {
   const real = await importOriginal<typeof import('node:fs')>();
   return { ...real, openSync: (...args: Parameters<typeof real.openSync>) => { const fd = real.openSync(...args); if (disk.loosens === 'open') real.fchmodSync(fd, 0o777); return fd; },
-    writeFileSync: (...args: Parameters<typeof real.writeFileSync>) => { disk.writes.push(String(args[1])); real.writeFileSync(...args); if (disk.loosens === 'write') real.fchmodSync(args[0] as number, 0o644); } };
+    writeFileSync: (...args: Parameters<typeof real.writeFileSync>) => { disk.writes.push(String(args[1])); if (disk.full && String(args[1]).startsWith('{\n  "keyId"')) throw Object.assign(new Error('full'), { code: 'ENOSPC' }); real.writeFileSync(...args); if (disk.loosens === 'write') real.fchmodSync(args[0] as number, 0o644); } };
 });
 const roots: string[] = [], SOURCES = 'assets/agent-catalog/first-agents', RECORD = 'src/engine/core/hub-client/internal/first-agents.json', BUNDLE = 'assets/agent-catalog/first-agents.bundle.json';
-afterEach(async () => { disk.loosens = null; disk.writes = []; await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
+afterEach(async () => { disk.loosens = null; disk.full = false; disk.writes = []; await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
 const temporary = async () => { const root = await mkdtemp(join(tmpdir(), 'dn-agent-package-')); roots.push(root); return root; };
 
 describe('the private key', () => {
@@ -44,10 +45,39 @@ describe('the private key', () => {
     if (process.platform === 'win32') return;
     await symlink(process.cwd(), join(root, 'link')); expect(() => privateKeyPath(join(root, 'link/publisher.pem'))).toThrow('inside a Git work tree');
   });
+  it.skipIf(process.platform === 'win32')('is not read or made through a link as its last name, and a missing folder or file says what to do', async () => {
+    const root = await temporary(), path = join(root, 'publisher.pem'), link = join(root, 'link.pem'), dangling = join(root, 'dangling.pem'); await keygen(path);
+    await symlink(path, link); await expect(openSigner(link)).rejects.toThrow('not a link'); await expect(keygen(link)).rejects.toThrow('the file exists');
+    await symlink(join(root, 'elsewhere.pem'), dangling); await expect(keygen(dangling)).rejects.toThrow('the file exists'); expect(existsSync(join(root, 'elsewhere.pem'))).toBe(false);
+    await expect(keygen(join(root, 'none/publisher.pem'))).rejects.toThrow('unlock the drive first'); await expect(openSigner(join(root, 'none.pem'))).rejects.toThrow('there is no key file');
+  });
   it.skipIf(process.platform === 'win32')('is not used while others can read it', async () => {
     const path = join(await temporary(), 'publisher.pem'), { keyId } = await keygen(path); expect((await openSigner(path)).keyId).toBe(keyId);
     await chmod(path, 0o644); await expect(openSigner(path)).rejects.toThrow('readable by others');
   });
+});
+
+describe.skipIf(process.platform === 'win32')('signing into files', () => {
+  const setup = async () => { const root = await temporary(), key = join(root, 'publisher.pem'); await keygen(key); return { root, key, name: 'Test', out: join(root, 'b.json'), values: join(root, 'v.json'), atMs: 100 }; };
+  it('writes the package and its values; signing again changes neither file and says what to do', async () => {
+    const { root, ...f } = await setup(), made = await signToFiles(f), before = await Promise.all([f.out, f.values].map(path => readFile(path, 'utf8')));
+    expect(JSON.parse(before[1]!)).toEqual({ keyId: made.keyId, manifestDigest: made.manifestDigest, publisher: made.publisher });
+    expect(await releaseAgentPackage(undefined, { bundle: f.out, record: { ...keylessProduct, manifestDigest: made.manifestDigest, publisher: made.publisher } })).toMatchObject({ shipped: true, keyId: made.keyId });
+    for (const again of [f, { ...f, out: join(root, 'b2.json') }, { ...f, values: join(root, 'v2.json') }]) await expect(signToFiles({ ...again, atMs: 200 })).rejects.toThrow('give new file names');
+    expect(await Promise.all([f.out, f.values].map(path => readFile(path, 'utf8')))).toEqual(before); expect((await readdir(root)).sort()).toEqual(['b.json', 'publisher.pem', 'v.json']);
+  });
+  it('refuses one file for both and a missing folder before it signs', async () => {
+    const { root, ...f } = await setup(); await expect(signToFiles({ ...f, values: f.out })).rejects.toThrow('two different files');
+    await expect(signToFiles({ ...f, values: join(root, 'none/v.json') })).rejects.toThrow('unlock the drive first'); expect(await readdir(root)).toEqual(['publisher.pem']);
+  });
+  it('a full disk while the values are written leaves neither file', async () => {
+    const { root, ...f } = await setup(); disk.full = true; await expect(signToFiles(f)).rejects.toThrow('ENOSPC'); expect(await readdir(root)).toEqual(['publisher.pem']);
+  });
+});
+it('build-dist replaces only its own output and names a free folder', async () => {
+  const root = await temporary(), at = (name: string) => join(root, name); for (const name of ['built/bwrap', 'own', 'foreign']) await mkdir(at(name), { recursive: true });
+  await writeFile(at('own/summary.json'), '{}'); await writeFile(at('foreign/mine.txt'), 'mine');
+  expect(() => assertReplaceable(at('built'))).toThrow('--out .pack/dist'); expect(() => assertReplaceable(at('foreign'))).toThrow('remove that folder'); for (const name of ['own', 'absent']) expect(() => assertReplaceable(at(name))).not.toThrow();
 });
 
 describe('the release gate', () => {

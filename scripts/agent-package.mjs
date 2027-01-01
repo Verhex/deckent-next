@@ -2,8 +2,9 @@
 // once to a new 0600 file outside every Git work tree, never printed, and never read by the product, a build or CI. Needs `npm run build` first.
 //   keygen --key <new file>                          make the publisher key (Linux; a folder that keeps private file permissions)
 //   public --key <file>                              read a key file or its backup; prints the public key and key id only
-//   sign   --key <file> --name <publisher> --out <new file> [--at <ISO time>]   sign the skills, then the package; prints the public values only
-//   verify [--bundle <file> --record <sign output>]  check a signed package (default: the shipped file against the product record)
+//   sign   --key <file> --name <publisher> --out <new file> --values <new file> [--at <ISO time>]   sign the skills, then the package; writes the
+//          signed package and the public values, and replaces neither
+//   verify [--bundle <file> --record <values file>]  check a signed package (default: the shipped file against the product record)
 import { createPrivateKey } from 'node:crypto';
 import { closeSync, constants, existsSync, fstatSync, fsyncSync, lstatSync, openSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -16,9 +17,16 @@ const json = path => JSON.parse(readFileSync(path, 'utf8'));
 // Only the product's own encoders and verifiers (compiled) build or judge a package; nothing canonical is rewritten here.
 const product = async () => ({ ...await import('#platform/index.js'), ...await import('#domain/index.js'), ...await import('#engine/index.js') });
 
+/** The real folder of a file, or what to do when it is not there. */
+function folderOf(path) {
+  const folder = dirname(resolve(path));
+  try { return realpathSync(folder); } catch (error) {
+    throw new Error(error.code === 'ENOENT' ? `the folder ${folder} does not exist. If it is on a drive, connect and unlock the drive first; only then create the folder (mkdir) and run this again` : `cannot use the folder ${folder}: ${error.code}`, { cause: error });
+  }
+}
 /** The real path of a private key file. Refuses any place inside a Git work tree (this repository, its worktrees or another one), through links too. */
 export function privateKeyPath(path) {
-  const asked = resolve(path), real = join(realpathSync(dirname(asked)), basename(asked));
+  const asked = resolve(path), real = join(folderOf(asked), basename(asked));
   for (let at = dirname(real); ; at = dirname(at)) {
     if (existsSync(join(at, '.git'))) throw new Error(`refusing a private key inside a Git work tree (${at}); choose a folder outside every repository`);
     if (dirname(at) === at) return real;
@@ -31,7 +39,7 @@ const othersCanRead = fd => (fstatSync(fd).mode & 0o077) !== 0;
 export async function keygen(path) {
   const real = privateKeyPath(path), { generateEd25519Pair, ed25519KeyId } = await product(), failed = error => new Error(`cannot write ${real}: ${error.code}`, { cause: error });
   let fd, pair, done = false;
-  try { fd = openSync(real, 'wx', 0o600); } catch (error) { throw error.code === 'EEXIST' ? new Error(`refusing to replace ${real}: the file exists`, { cause: error }) : failed(error); }
+  try { fd = openSync(real, 'wx', 0o600); } catch (error) { throw error.code === 'EEXIST' ? new Error(`refusing to replace ${real}: the file exists. If it is your key, use it (agent-package.mjs public --key shows its key id); for another key choose a new file name`, { cause: error }) : failed(error); }
   const made = fstatSync(fd), keepPrivate = () => {
     if (othersCanRead(fd)) throw new Error(`no key was kept: ${dirname(real)} does not keep private file permissions (FAT, exFAT or a Windows drive such as /mnt/c). Choose an encrypted place with a Linux file system`);
   };
@@ -49,7 +57,9 @@ export async function keygen(path) {
 /** The signing handle of a keygen file that only its owner can read. */
 export async function openSigner(path) {
   const real = privateKeyPath(path), { ed25519Signer } = await product();
-  if (!lstatSync(real).isFile()) throw new Error('the private key must be a regular file, not a link');
+  const found = lstatSync(real, { throwIfNoEntry: false });
+  if (!found) throw new Error(`there is no key file ${real}; connect the drive that holds it or correct --key`);
+  if (!found.isFile()) throw new Error('the private key must be a regular file, not a link; give the path of the file itself');
   const fd = openSync(real, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
   let pkcs8;
   try {
@@ -91,6 +101,18 @@ export async function signPackage({ root = ROOT, signer, name, atMs }) {
   p.verifyBuiltinPackage(p.builtinAgentPackageSchema.parse({ ...record, ...values }), bytes);
   return { bytes, values, keyId: signer.keyId };
 }
+/** Signs into two new files: the package and its public values. Nothing is replaced; both places are checked before the key is opened, and a failed
+ * write leaves neither file behind. */
+export async function signToFiles({ root = ROOT, key, name, out, values, atMs }) {
+  const [bundle, record] = [out, values].map(path => join(folderOf(path), basename(path)));
+  if (bundle === record) throw new Error('--out and --values must be two different files');
+  const taken = [bundle, record].filter(path => lstatSync(path, { throwIfNoEntry: false }));
+  if (taken.length) throw new Error(`nothing was signed and nothing changed: ${taken.join(' and ')} ${taken.length > 1 ? 'exist' : 'exists'} already. Check an earlier result with agent-package.mjs verify --bundle <file> --record <values file>; to sign again, give new file names or remove the old files first`);
+  const signed = await signPackage({ root, signer: await openSigner(key), name, atMs }), facts = { keyId: signed.keyId, ...signed.values }, written = [];
+  try { for (const [path, data] of [[bundle, signed.bytes], [record, `${JSON.stringify(facts, null, 2)}\n`]]) { const fd = openSync(path, 'wx', 0o644); written.push(path); try { writeFileSync(fd, data); } finally { closeSync(fd); } } }
+  catch (error) { for (const path of written) unlinkSync(path); throw new Error(`the signed files were not kept: cannot write ${error.path ?? record} (${error.code}); free the place or choose another folder, then sign again`, { cause: error }); }
+  return { bundle, values: record, ...facts };
+}
 /** The release gate. No publisher key in the product record: nothing ships, and the reason is said. A key with a missing, wrongly signed or outdated package stops the release. */
 export async function releaseAgentPackage(root = ROOT, { record = json(join(root, RECORD)), bundle = join(root, BUNDLE) } = {}) {
   if (!record.publisher) return { shipped: false, reason: `no publisher key in ${RECORD}: the product offers no built-in agent package` };
@@ -109,24 +131,24 @@ export const shipsAgentAsset = (path, release) => !path.startsWith('assets/agent
 /** The public facts of a key file, so that a backup can be read back and compared with what keygen printed. */
 export async function publicKeyOf(path) { const { spki, keyId } = await openSigner(path); return { publicKey: spki.toString('base64'), keyId }; }
 async function main([action, ...rest]) {
-  const { values } = parseArgs({ args: rest, options: Object.fromEntries(['key', 'name', 'out', 'at', 'bundle', 'record'].map(name => [name, { type: 'string' }])) });
+  const { values } = parseArgs({ args: rest, options: Object.fromEntries(['key', 'name', 'out', 'at', 'bundle', 'record', 'values'].map(name => [name, { type: 'string' }])) });
   const need = name => values[name] ?? (() => { throw new Error(`--${name} is required`); })();
   if (action === 'keygen') return keygen(need('key'));
   if (action === 'public') return publicKeyOf(need('key'));
   if (action === 'sign') {
-    const name = need('name'), out = resolve(need('out')), atMs = values.at ? Date.parse(values.at) : Date.now();
+    const files = { key: need('key'), name: need('name'), out: need('out'), values: need('values') }, atMs = values.at ? Date.parse(values.at) : Date.now();
     if (!Number.isSafeInteger(atMs)) throw new Error('--at is not a time');
-    const signed = await signPackage({ signer: await openSigner(need('key')), name, atMs });
-    writeFileSync(out, signed.bytes, { flag: 'wx', mode: 0o644 });
-    return { bundle: out, keyId: signed.keyId, ...signed.values };
+    return signToFiles({ ...files, atMs });
   }
   if (action === 'verify') {
     if (!values.bundle !== !values.record) throw new Error('--bundle and --record go together');
     if (!values.bundle) return releaseAgentPackage();
-    const { manifestDigest, publisher } = json(resolve(values.record));
+    for (const path of [values.bundle, values.record]) if (!existsSync(path)) throw new Error(`there is no file ${resolve(path)}; give the two files that sign wrote`);
+    let signed; try { signed = json(values.record); } catch (error) { throw new Error(`${resolve(values.record)} is not the values file that sign wrote; sign again with new file names`, { cause: error }); }
+    const { manifestDigest, publisher } = signed;
     return releaseAgentPackage(ROOT, { bundle: resolve(values.bundle), record: { ...json(join(ROOT, RECORD)), manifestDigest, publisher } });
   }
-  throw new Error('usage: agent-package.mjs keygen --key <new file> | public --key <file> | sign --key <file> --name <publisher> --out <new file> [--at <ISO time>] | verify [--bundle <file> --record <sign output>]');
+  throw new Error('usage: agent-package.mjs keygen --key <new file> | public --key <file> | sign --key <file> --name <publisher> --out <new file> --values <new file> [--at <ISO time>] | verify [--bundle <file> --record <values file>]');
 }
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url))
   await main(process.argv.slice(2)).then(result => console.log(JSON.stringify(result, null, 2)), error => { console.error(`agent-package: ${error.message}`); process.exitCode = 1; });

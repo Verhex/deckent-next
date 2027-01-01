@@ -8,7 +8,8 @@
 // if ajv/fast-uri still reach the bundle (metafile inputs, shipped packages, sourcemap-embedded components). MCP-SCHEMA-VALIDATOR: Deckent ships its
 // own JSON Schema validator (src/platform/core/validate), so the SDK's @cfworker/json-schema provider must not reach the bundle either.
 // Reads the existing `dist` (run `npm run build` first; `--build` does it), writes `<out>/package/` (+ `<out>/meta.json`), and with `--pack`
-// the tarball. Usage: node scripts/build-dist.mjs [--out .pack] [--build] [--pack] [--bwrap <build-bwrap output>]
+// the tarball. After `npm run build` the default .pack holds bubblewrap builds: give a folder of its own, such as --out .pack/dist.
+// Usage: node scripts/build-dist.mjs [--out .pack] [--build] [--pack] [--bwrap <build-bwrap output>]
 // PACKAGED-WORKER-BOOTSTRAP (dogfood D3-1, 2026-10-01): STANDALONE_ENTRIES are mounted alone into worker containers, so they are built as their
 // own unsplit bundle (code splitting gave every entry a side-effect import of the shared esbuild-runtime chunk) and may import node: builtins only.
 // BWRAP-SELECT: the bundled bubblewrap (owner S4/S5) comes from a build-bwrap output (CI check-mode build) and must be exactly the locked
@@ -134,6 +135,11 @@ export function publishedManifest(source, extraFiles) {
   return out;
 }
 
+/** Only a previous build-dist output (or an absent directory) is replaced; never an arbitrary --out tree, and never one with bubblewrap builds. */
+export function assertReplaceable(out) {
+  if (existsSync(join(out, 'bwrap'))) throw new Error(`refusing to replace ${out}: it holds the bubblewrap builds of npm run build (bwrap/). Nothing was changed; give build-dist a folder of its own: node scripts/build-dist.mjs --out .pack/dist`);
+  if (existsSync(out) && readdirSync(out).length && !existsSync(join(out, 'summary.json'))) throw new Error(`refusing to replace ${out}: not a finished build-dist output. Nothing was changed; if a stopped build-dist run left it, remove that folder, otherwise give a new one with --out`);
+}
 export async function buildDist({ root = ROOT, out = join(ROOT, '.pack'), timestamp, bwrap = null } = {}) {
   workerLineage(root);
   const dist = join(root, 'dist'), stage = join(out, 'package');
@@ -141,9 +147,7 @@ export async function buildDist({ root = ROOT, out = join(ROOT, '.pack'), timest
   const identity = JSON.parse(readFileSync(join(dist, 'build-identity.json'), 'utf8'));
   const source = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
   if (identity.packageVersion !== source.version) throw new Error(`dist was built for ${identity.packageVersion}, package.json is ${source.version}: rebuild`);
-  // Only a previous build-dist output (or an absent directory) is replaced; never an arbitrary --out tree.
-  if (existsSync(out) && readdirSync(out).length && !existsSync(join(out, 'summary.json'))) throw new Error(`refusing to replace ${out}: not a build-dist output`);
-  if (existsSync(join(out, 'bwrap'))) throw new Error(`refusing to replace ${out}: it holds bubblewrap builds (bwrap/); pass another --out`);
+  assertReplaceable(out);
   rmSync(out, { recursive: true, force: true }); mkdirSync(stage, { recursive: true });
 
   const local = join(dist, 'composition/core/cli/internal/local');
@@ -245,6 +249,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const args = process.argv.slice(2), outAt = args.indexOf('--out');
   const out = resolve(outAt > -1 ? args[outAt + 1] : join(ROOT, '.pack'));
   if (args.includes('--build')) execFileSync(process.execPath, [join(ROOT, 'scripts/build.mjs')], { cwd: ROOT, stdio: 'inherit' });
+  try { assertReplaceable(out); } catch (error) { console.error(`build-dist: ${error.message}`); process.exit(1); }
   const bwrapAt = args.indexOf('--bwrap');
   const summary = await buildDist({ out, bwrap: bwrapAt > -1 ? resolve(args[bwrapAt + 1]) : null });
   const packed = args.includes('--pack') ? packDist(summary, out) : null;

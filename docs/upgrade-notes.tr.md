@@ -232,7 +232,7 @@ Birleşik sürüm ve gerçek hesap yolculuğunun kabulü açıktır.
   Diğer bütün olaylar sürümünü ve baytlarını korur, eski kayıtlar okunmaya devam eder. Bu kayıttan önceki bir deckent sürümü böyle bir
   işçinin mühürlü olaylarını geçersiz okur; dökümü ve model satırı orada görünmez. Koddan okunmuştur, eski sürüm çalıştırılarak değil.
   *Çözüm:* yeni sürüme dönün; kaydın kendisi değişmez.
-- **Defter v83 olur.** Yeni servisin ilk açılışı, yerleşik ajan paketi için boş bir tablo ekler; önceki hiçbir satır değişmez. Eski sürüm yükseltilen defteri açamaz: tek dönüş yolu yükseltmeden önce alınan yedektir ve ondan sonra kaydedilenler kaybolur.
+- **Defter v83 olur.** Yeni servisin ilk açılışı, yerleşik ajan paketi için boş bir tablo ekler; önceki hiçbir satır değişmez. Eski sürüm yükseltilen defteri açamaz: tek dönüş yolu yükseltmeden önce alınan yedektir ve ondan sonra kaydedilenler kaybolur. Eski sürüm `deckent runtime restart` önerse de çalıştırmayın: çalışan servis durur ve eski sürüm açılamaz.
 
 ## Daha eski betalar
 

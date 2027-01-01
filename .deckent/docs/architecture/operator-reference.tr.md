@@ -676,19 +676,22 @@ Bu adımları Linux'ta uygulayın (WSL olur); Windows ve macOS bu adımlar için
 
 1. **Yer seçin.** Bütün Git klasörlerinin dışında, şifreli ve Linux dosya sistemli bir yer; örneğin LUKS ile şifrelenmiş, ext4 biçimli bir USB bellek:
    `/media/siz/anahtarlar`. FAT, exFAT ve WSL altındaki Windows sürücüleri (`/mnt/c`, `/mnt/d`) özel dosya iznini tutmaz; `keygen` orada anahtar
-   üretmeden durur, `chmod` da işe yaramaz.
+   üretmeden durur, `chmod` da işe yaramaz. Bellek takılı ve kilidi açıkken klasörü oluşturun: `mkdir /media/siz/anahtarlar`.
 2. **Anahtarı bir kez üretin:** `node scripts/agent-package.mjs keygen --key /media/siz/anahtarlar/deckent-publisher.pem`. Ekrana yalnız açık
    anahtarı ve anahtar kimliğini yazar; kimliği not edin. Var olan dosyanın üzerine yazmaz.
 3. **İkinci bir kopya alın** ve aynı türden başka bir çevrimdışı ortamda saklayın. Dosya parolayla korunmaz; bu yüzden ortamın kendisi şifreli
    olmalıdır. Ortamı çıkarıp yeniden takın ve kopyayı geri okuyun: `node scripts/agent-package.mjs public --key <kopya>` 2. adımdaki anahtar kimliğini yazmalıdır.
    Kaybolan anahtar geri getirilemez; sonraki paket yeni bir anahtar ister ve herkesin ona yeniden güvenmesi gerekir.
 4. **İmzalayacağınız metni okuyun:** `assets/agent-catalog/first-agents/` (`source.json` ve üç `SKILL.md`).
-5. **İmzalayın:** `node scripts/agent-package.mjs sign --key /media/siz/anahtarlar/deckent-publisher.pem --name "<yayıncı adı>" --out /tmp/first-agents.bundle.json > /tmp/first-agents.values.json`
+5. **İmzalayın:** `node scripts/agent-package.mjs sign --key /media/siz/anahtarlar/deckent-publisher.pem --name "<yayıncı adı>" --out /tmp/first-agents.bundle.json --values /tmp/first-agents.values.json`
+   İki dosyayı da komut kendisi yazar (`>` ile yönlendirmeyin) ve var olanın üzerine yazmaz. Yeniden imzalamak için yeni adlar verin ya da iki eski dosyayı silin.
 6. **Denetleyin:** `node scripts/agent-package.mjs verify --bundle /tmp/first-agents.bundle.json --record /tmp/first-agents.values.json` çıktısında `"shipped": true` yazmalıdır.
 7. **Anahtar belleğini kaldırın.** Yalnız 5. adımın iki dosyasını verin; ikisi de herkese açıktır.
 8. Olağan, incelenen bir değişiklikte paket `assets/agent-catalog/first-agents.bundle.json` olur; değerler dosyasındaki `publisher` ve
    `manifestDigest`, `src/engine/core/hub-client/internal/first-agents.json` dosyasına yazılır. Yeni derlemeden sonra
-   `node scripts/agent-package.mjs verify` depoyu denetler; build-dist de paketlemeden önce yeniden denetler. Anahtar kimliğini 2. adımda not ettiğinizle karşılaştırın.
+   `node scripts/agent-package.mjs verify` depoyu denetler; `node scripts/build-dist.mjs --out .pack/dist` de paketlemeden önce
+   yeniden denetler. `--out` gereklidir: derlemeden sonra `.pack` içinde başka dosyalar vardır ve build-dist onların üzerine yazmaz. Koşu yarıda kalırsa
+   yenisinden önce `.pack/dist` klasörünü silin. Anahtar kimliğini 2. adımda not ettiğinizle karşılaştırın.
 
 Kaynaklardaki her değişiklik, `source.json` ve ürün kaydında daha yüksek bir `version` ve yeni bir imza ister. Anahtar sızarsa kimliğini ürün
 kaydındaki `revoked.keyIds` listesine ekleyin, yayımlayın ve 2. adımdan yeniden başlayın.

@@ -683,19 +683,21 @@ message. Work in a source checkout that you have reviewed, after `npm ci` and `n
 
 1. **Choose a place** outside every Git folder that is encrypted and has a Linux file system, such as a LUKS-encrypted USB drive formatted as ext4:
    `/media/you/keys`. FAT, exFAT and Windows drives under WSL (`/mnt/c`, `/mnt/d`) do not keep private file permissions; `keygen` stops there
-   before it makes a key, and `chmod` does not help.
+   before it makes a key, and `chmod` does not help. With the drive connected and unlocked, create the folder: `mkdir /media/you/keys`.
 2. **Make the key, once:** `node scripts/agent-package.mjs keygen --key /media/you/keys/deckent-publisher.pem`. It prints the public key and
    key id only; note the key id. An existing file is never replaced.
 3. **Make a second copy** of that file on another offline medium of the same kind. The file is not protected by a passphrase, so the medium must be
    encrypted. Disconnect the medium, connect it again and read the copy back: `node scripts/agent-package.mjs public --key <copy>` must print the key id of step 2.
    A lost key cannot be recovered; the next package then needs a new key, and every person must trust that one.
 4. **Read what you sign:** `assets/agent-catalog/first-agents/` (`source.json` and the three `SKILL.md` files).
-5. **Sign:** `node scripts/agent-package.mjs sign --key /media/you/keys/deckent-publisher.pem --name "<publisher name>" --out /tmp/first-agents.bundle.json > /tmp/first-agents.values.json`
+5. **Sign:** `node scripts/agent-package.mjs sign --key /media/you/keys/deckent-publisher.pem --name "<publisher name>" --out /tmp/first-agents.bundle.json --values /tmp/first-agents.values.json`
+   It writes both files itself (do not redirect with `>`) and replaces neither. To sign again, give new names or remove both old files.
 6. **Check:** `node scripts/agent-package.mjs verify --bundle /tmp/first-agents.bundle.json --record /tmp/first-agents.values.json` must say `"shipped": true`.
 7. **Put the key medium away.** Hand over only the two files of step 5; both are public.
 8. In a normal reviewed change, the bundle becomes `assets/agent-catalog/first-agents.bundle.json`, and `publisher` and `manifestDigest` from the
    values file go into `src/engine/core/hub-client/internal/first-agents.json`. After a new build, `node scripts/agent-package.mjs verify` checks the
-   repository and build-dist checks it again before it packs. Compare the key id with the one you noted in step 2.
+   repository, and `node scripts/build-dist.mjs --out .pack/dist` checks it again before it packs. `--out` is needed: after a build `.pack` holds
+   other files, and build-dist does not replace them. If a run stops halfway, remove `.pack/dist` before the next one. Compare the key id with the one you noted in step 2.
 
 Any change to the sources needs a higher `version` in `source.json` and in the product record, and a new signature. If the key leaks, add its
 key id to `revoked.keyIds` in the product record, publish, and start again at step 2.
