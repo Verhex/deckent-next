@@ -1745,7 +1745,7 @@ Source: the Desktop and Enterprise package draft (v2), which passed a clean-cont
 
 - **257: competitor code is never copied (2026-12-10)**
 
-  Code from other projects, MIT and Apache-2.0 licensed code included, is never copied into deckent. Only ideas and methods are taken, with priority on the places where deckent is stuck. Adding another project's package as a dependency is a separate owner decision. The ideas kept for reference are listed in [reference ideas](../../../docs/reference-ideas.md).
+  Code from other projects, MIT and Apache-2.0 licensed code included, is never copied into deckent. Only ideas and methods are taken, with priority on the places where deckent is stuck. Adding another project's package as a dependency is a separate owner decision. The ideas kept for reference are listed in [reference ideas](../plan/archive-reference-ideas.md).
 
 <a id="owner-kararlari-2026-12-10-isci-kontrolu"></a>
 ## Owner kararları — 2026-12-10: doğrulanamayan işçi kontrolü

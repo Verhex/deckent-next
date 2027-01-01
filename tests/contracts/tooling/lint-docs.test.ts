@@ -21,7 +21,6 @@ async function fixture(changes: Record<string, string | null> = {}) {
     'PLAN.md': '# Plan\n', 'ARCHITECTURE.md': '# Architecture\n', 'README.md': 'Current alpha.17. Historical screenshot alpha.10.',
     'README.tr.md': 'Güncel alpha.17. Eski görüntü alpha.10.', 'SECURITY.md': 'Supports alpha.17.',
     'docs/guide.md': '# Guide\n[Türkçe](guide.tr.md) · [readme](../README.md)\n', 'docs/guide.tr.md': '# Kılavuz\n[English](guide.md) · [readme](../README.md)\n',
-    'docs/secret-helpers.md': '# Optional secret helpers\n',
     'docs/ai-install.md': '# AI install\n`deckent init --yes --scope project --json`\n',
     'docs/ai-install.tr.md': '# AI kurulum\n`deckent init --yes --scope project --json`\n', 'site/llms.txt': '# Deckent\n', ...changes };
   for (const [name, value] of Object.entries(files)) if (value !== null) await writeFile(join(root, name), value);
@@ -196,11 +195,7 @@ describe('documentation structure and links', () => {
     const fewer = lint(await fixture({ 'docs/guide.tr.md': '# Kılavuz\n[English](guide.md)' }));
     expect(fewer.status).toBe(1); expect(fewer.output).toContain('docs/guide.tr.md: missing link target README.md present in docs/guide.md');
   });
-  it('keeps the unpaired baseline shrink-only and fails closed without docs/', async () => {
-    const paired = lint(await fixture({ 'docs/secret-helpers.tr.md': '# İsteğe bağlı sır yardımcıları\n' }));
-    expect(paired.status).toBe(1); expect(paired.output).toContain('remove docs/secret-helpers.md from the unpaired baseline');
-    const gone = lint(await fixture({ 'docs/secret-helpers.md': null }));
-    expect(gone.status).toBe(1); expect(gone.output).toContain('docs/secret-helpers.md: unpaired baseline entry no longer exists');
+  it('fails closed without docs/', async () => {
     const root = await fixture(); await rm(join(root, 'docs'), { recursive: true });
     expect(lint(root).output).toContain('lint-docs: input:');
   });

@@ -107,7 +107,7 @@ Kapandığına dair kanıtı olmayan, 11 ve 12. maddelerde anılmayan eski işle
 - **Onay ve otonomi:** Y3, Y4, D3, S10/S11, telemetri.
 - **Model ve para:** SIWC işçi etkinleştirmesi, sağlayıcı denetimi P1 kalanları, OPENROUTER-GATE, MODEL-INGRESS-P3, sağlayıcıdan model keşfi.
 - **Kod sağlığı:** test tip denetimi (FIX10), zamanlamaya duyarlı testler, arşivdeki kod borçları.
-- **Dağıtım ve fikirler:** Hub'ın halka açılması, EKOSISTEM-OPS, SUPERAGENT-FIKIRLER, rakip karşılaştırması ([örnek fikirler](docs/reference-ideas.tr.md)).
+- **Dağıtım ve fikirler:** Hub'ın halka açılması, EKOSISTEM-OPS, SUPERAGENT-FIKIRLER, rakip karşılaştırması ([örnek fikirler](.deckent/docs/plan/archive-reference-ideas.md)).
 
 Belgelenmiş açık P0 yoktur.
 

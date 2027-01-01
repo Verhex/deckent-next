@@ -4,7 +4,7 @@
 
 Use this guide when a person asks you to install deckent. Ask for their target folder and the verified package artifact.
 With deckent, work runs on the person's own infrastructure; installation does not authorize their business operations.
-On 2026-12-02 every command and flag in this guide (`init`, `doctor`, `config set`, `policy upgrade`, `run inspect`, `uninstall`, `backup restore`) was re-checked against the CLI help and command catalog of beta.2.1 (`81fc02f89`). It is not a claim that an npm package or the website has been released.
+On 2026-12-02 every command and flag in this guide (`init`, `doctor`, `config set`, `uninstall`, `backup restore`) was re-checked against the CLI help and command catalog of beta.2.1 (`81fc02f89`). It is not a claim that an npm package or the website has been released.
 For the last released version's source-install path, use the README.
 
 ## Prepare and install
@@ -82,15 +82,8 @@ A witness or policy refusal means the person must decide through the offered car
 unavailable sandbox or unverified check means stop the dependent action and report the reason. Never paste raw secret-bearing
 logs. After an interruption inspect the recorded result; an unknown effect is unresolved, not permission to retry it blindly.
 Use the known limits page when the current build cannot provide the requested path.
-
-## beta.2.1 upgrade: AI execution permission
-
-An AI-approved start card grants no missing execution permission. A person uses their own plain terminal to preview
-`deckent policy upgrade --template current --only ai-execution --scope SCOPE_ID --preview`, reviews the broad permission,
-then applies it with `--apply` in place of `--preview`. An AI-marked terminal is refused.
-Use `/runs`, Run details or `deckent run inspect` for the real missing cell and recovery command. A proposal approved
-but not started before a service restart is proposed again; cancel its recorded Run first under the person's permissions.
-[Recovery and upgrade details](upgrade-notes.md#ai-work-after-the-beta21-upgrade).
+If a job does not advance because the AI has no execution permission, only the person can preview and grant it at their own
+plain terminal; approving a start card does not grant it ([steps](upgrade-notes.md#ai-work-after-the-beta21-upgrade)).
 
 ## Uninstall
 

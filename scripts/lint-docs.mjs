@@ -11,7 +11,7 @@ const fail = (where, message) => failures.push(`${where.replaceAll('\\', '/')}: 
 const anchorCache = new Map();
 // Shrink-only baseline: English-only docs at the gate's introduction (2026-10-18). The Turkish overview links the English
 // page with an "(EN)" label. An entry is removed when its pair lands; adding one needs an owner decision.
-const UNPAIRED_BASELINE = new Set(['docs/secret-helpers.md']);
+const UNPAIRED_BASELINE = new Set();
 // SemVer precedence: numeric prerelease identifiers compare numerically; build metadata is ignored.
 const versionPattern = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/u;
 function version(value) {
