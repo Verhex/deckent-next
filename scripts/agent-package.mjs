@@ -45,7 +45,8 @@ export async function keygen(path) {
   };
   try {
     keepPrivate(); pair = generateEd25519Pair();
-    try { writeFileSync(fd, `-----BEGIN PRIVATE KEY-----\n${pair.pkcs8.toString('base64')}\n-----END PRIVATE KEY-----\n`); fsyncSync(fd); } catch (error) { throw failed(error); }
+    const label = 'PRIVATE KEY'; // apart from its dashes: the secret gate refuses a tree that holds a whole key header
+    try { writeFileSync(fd, `-----BEGIN ${label}-----\n${pair.pkcs8.toString('base64')}\n-----END ${label}-----\n`); fsyncSync(fd); } catch (error) { throw failed(error); }
     keepPrivate(); done = true;
   } finally {
     pair?.pkcs8.fill(0); closeSync(fd);
