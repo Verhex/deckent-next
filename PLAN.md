@@ -17,18 +17,17 @@ Kurallar: kodun birleşmesi kabul değildir; iş, kişinin yolculuğu birleşik 
 
 ## Şimdi (en çok 7)
 
-Sıra 388 ile kesindir ve yukarıdan aşağıdır; 6 ajan zinciriyle aynı anda ayrı kolda yürür.
+Sıra 388 ile kesindir ve yukarıdan aşağıdır; 1 (güven düzeltmeleri) #424 ile bitti; 6 ajan zinciriyle aynı anda ayrı kolda yürür.
 
 | # | İş | Neden | Bitti sayılması için |
 |---|---|---|---|
-| 1 | Güven düzeltmeleri (aşağıda) | Ajan zinciri bunların üstüne kurulur; hata zincirde çoğalır | Her kusur önce denemeyle gösterilir, düzeltmeden sonra aynı deneme geçer |
 | 2 | Gerçek işçiyle cümleyle teslim | Bugünkü kanıtta sohbet gerçek, işçi betikli | N1'de yeni bir iş gerçek modelle biter ve tek cümleyle teslim edilir |
 | 3 | Sabit ajan zinciri: SA1 → SA3 → SA4 → SA5; SA3 → SA7; sonra SA8 | Yazar, inceleyici ve yürüyüşçü ürünün ajanları olur (382–384) | Kişi düz cümleyle iş verir, zincir aşağıdaki kurala göre işler, karne sonucu gösterir |
 | 4 | Ajan görünümü ve ölçek: SA2 → SA9 | Kim hangi işi neden aldı, tek ekranda | "Koştu", "doğrulandı" ve "teslim edildi" ayrı sayılır; 1000 ajanda liste hızlı |
 | 5 | Güç yönetimi: P2 ölçek yürüyüşü (240) → SA6 → SA10 | İş belleğe, kotaya ve paraya göre başlasın | 6, 8, 10 ve 15 işçiyle ve iki kişiyle yürünür (240, 243) |
 | 6 | Masaüstü: S1a kabulü → D1b → S2 → S3 (384, Ö4) | Windows uygulaması ERP yolculuğunu beklemez | Aşağıdaki masaüstü koşulları |
 
-### 1. Güven düzeltmeleri (386)
+### Kalan güven işleri (386–388)
 
 Bilinen sınırların önemli ve küçük olanları sekiz paralel kolda ele alındı: her kusur önce güncel kodda denendi, dar düzeltmesi olan kapandı. Kalanlar kalıcı kayıt, izin ya da yeni yüzey ister:
 
