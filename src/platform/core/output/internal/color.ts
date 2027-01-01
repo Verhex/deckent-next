@@ -74,13 +74,13 @@ interface DecisionTextOptions { readonly crlf?: boolean; readonly known?: Secret
 export function decisionText(text: string, redact: (text: string) => string, options: DecisionTextOptions = {}): string {
   return joinedSecrets(text, options.known) ?? writeOutHiddenText(redact(text), options.crlf === true).replaceAll('\r\n', '\n');
 }
-/** The whole preview of a call to run, or '' when no text can show it safely: pieces of a saved secret in it or in one of its `args`, or a mask that covers more than a
- * value (a line, or in a command a sign that starts another one), so the person would not see that something else runs. An empty preview is never complete, so nobody can allow it. */
+/** The whole preview of a call to run, or '' when no text can show it safely: pieces of a saved secret in it or in one of its `args`, or a mask the person
+ * cannot see past: any in a command, where the covered word may itself be what runs, and one over a line end in a file (`crlf`). An empty preview is never complete, so nobody can allow it. */
 export function decisionPreview(text: string, options: DecisionTextOptions & { readonly redact?: (text: string) => string; readonly args?: unknown } = {}): string {
   const { known, redact = (whole: string) => whole } = options, parts = [text];
   JSON.stringify(options.args, (key, value: unknown) => { parts.push(key); if (typeof value === 'string') parts.push(value); return value; });
-  const steps = (whole: string) => whole.match(options.crlf ? /\n/gu : /[\n&|`<>()]|;(?=.*\S)/gu)?.length ?? 0;
-  if (parts.some(part => joinedSecrets(part, known) !== null) || steps(redact(text)) < steps(known?.apply(text, part => part).text ?? text)) return '';
+  const named = known?.apply(text, part => part).text ?? text, masked = redact(text), lines = (whole: string) => whole.split('\n').length;
+  if (parts.some(part => joinedSecrets(part, known) !== null) || (options.crlf ? lines(masked) < lines(named) : masked !== named)) return '';
   return decisionText(text, redact, options);
 }
 /**

@@ -345,7 +345,8 @@ it('a part a person restarted asks that person again, also when its job started 
 
 it.each([['pieces of a saved secret around a second command', "echo 'abc\u001b]'; touch second.txt; echo '\u0007def'"],
   ['a mask that runs over a second command', "echo '-----BEGIN RSA PRIVATE KEY-----'; touch second.txt; echo '-----END RSA PRIVATE KEY-----'"],
-  ['a saved secret broken by a line end', 'abc\ndef']] as const)('a worker card that cannot show all of a command shows none of it and cannot be allowed: %s', async (_name, command) => {
+  ['a mask that hides which quote closes', `X='-----BEGIN RSA PRIVATE KEY-----${'A'.repeat(210)}' touch second.txt # -----END RSA PRIVATE KEY-----' echo OK`],
+  ['a mask over the command name', 'password= touch second.txt'], ['a saved secret broken by a line end', 'abc\ndef']] as const)('a worker card that cannot show all of a command shows none of it and cannot be allowed: %s', async (_name, command) => {
   const platform = await import('#platform/index.js'), { terminalRequest } = await import('../support/approval-terminal.js');
   vi.spyOn(platform, 'getConfigKnownSecrets').mockReturnValue(platform.snapshotKnownSecrets([{ name: 'JOINED', value: 'abcdef' }]));
   const f = await workerFixture(20_000), stop = new AbortController();
