@@ -1,4 +1,4 @@
-import { runAwaitsExitReconciliation as needsExitReconciliation, runProgressionDiagnosticSchema, taskExitEvidenceDeadline as taskExitDeadline, type RunProgressionDiagnostic } from '#domain/index.js';
+import { runAwaitsExitReconciliation as needsExitReconciliation, runProgressionDiagnosticSchema, runRepeatHold, taskExitEvidenceDeadline as taskExitDeadline, type RunProgressionDiagnostic } from '#domain/index.js';
 import type { RunObservation, RunView, TaskWorkerModel } from '#engine/index.js';
 import { ErrorRegistry, headlessDiagnosticIdentifier, isCodedError, isHeadlessVersionGap, shellWord, t, terminalSafeText, type Locale } from '#platform/index.js';
 /** Private presentation projection; the public RunView and its serialized form are unchanged. */
@@ -76,8 +76,8 @@ export function workerCheckGuidance(run: RunView, shown: string, locale: Locale)
     : undefined };
 }
 export { needsExitReconciliation };
-/** What a recorded failure's sentence needs to know of its Run: while worker exit evidence is missing, no step repeats the work. */
-export const runExitParams = (run: RunView) => ErrorRegistry.exitParams({ identity: run, exitReconciliation: needsExitReconciliation(run) ? 'pending' : undefined });
+/** What a recorded failure's sentence needs to know of its Run: while exit evidence is missing or an effect is unsettled, no step repeats the work. */
+export const runExitParams = (run: RunView) => ErrorRegistry.exitParams({ identity: run, exitReconciliation: runRepeatHold(run) });
 
 /** Closing a failed Run does not settle effects in the target system. */
 export function runExitLines(run: RunView, locale: Locale, close?: 'cli' | 'chat' | 'terminal', shown = run.runId): string[] {
@@ -87,7 +87,7 @@ export function runExitLines(run: RunView, locale: Locale, close?: 'cli' | 'chat
   });
   if (close) {
     const args = { scope: run.scopeId, run: shown };
-    if (lines.length) lines.push(close === 'cli' ? t('run.control.closeOnly', args, locale) : t('run.control.closeOnlyTerminal', {}, locale));
+    if (lines.length || runRepeatHold(run)) lines.push(close === 'cli' ? t('run.control.closeOnly', args, locale) : t('run.control.closeOnlyTerminal', {}, locale));
     else lines.push(close === 'cli' ? t('run.control.closeNext', args, locale) : close === 'chat'
       ? t('run.control.closeNextChat', args, locale) : t('run.control.closeNextTerminal', {}, locale));
   }

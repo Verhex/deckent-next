@@ -255,5 +255,8 @@ it.each([['en', 'missing or altered', 'then ask for the work again'], ['tr', 'ek
   for (const code of ['UNREADABLE', 'DAMAGED', 'UNSAFE', 'TOO_LARGE', 'BUSY'].map(name => `HUB_SKILL_COPY_${name}`)) {
     const said = runParkText({ ...unsettled, tasks: [...unsettled.tasks, other], models: endCause(code) } as never, workSurfaceLabels(locale).jobs!)!;
     expect(said).not.toMatch(/ask for the work again|have the work done by|işi yeniden isteyin|ajana yaptırın|\{repeat\}/u); expect(said).toContain(t('run.exitEvidence.journalReconcile', {}, locale)); expect(text(code)).not.toContain('{repeat}');
+    // An effect nobody settled holds the advice too, without any recorded exit deadline.
+    const open = { ...unsettled.tasks[0]!, id: 'other', phase: 'reconciling', unresolvedEffects: true }, held = runParkText({ ...unsettled, tasks: [...unsettled.tasks, open], models: endCause(code) } as never, workSurfaceLabels(locale).jobs!)!;
+    expect(held).not.toMatch(/ask for the work again|have the work done by|işi yeniden isteyin|ajana yaptırın/u); expect(held).toContain('deckent run inspect --scope s --id r');
   }
 });
