@@ -2,9 +2,9 @@ import { chmod, cp, mkdir, mkdtemp, readFile, rm, stat, unlink, writeFile } from
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { TaskGraph } from '#domain/index.js';
-import { catalogBuiltinUpstream } from '#adapters/core/agent-catalog-store/index.js';
+import { catalogBuiltinUpstream, openSqliteAgentCatalogStore } from '#adapters/core/agent-catalog-store/index.js';
 import { ArtifactError } from '#capabilities/index.js';
 import { classifyLaunchRefusal } from '#engine/core/runs/index.js';
 import { ErrorRegistry, sha256 } from '#platform/index.js';
@@ -12,7 +12,9 @@ import { hubPackageSignatureMessage } from '#engine/core/hub/index.js';
 import { AgentCatalogApplication, AgentStandingApplication, configuredWorkClassIds, firstWorkClassId, selectTaskAgents } from '#engine/core/agent-catalog/index.js';
 import { builtinAgentPackageSchema, builtinPackageState, decodeHubBundle, encodeHubBundle, selectedHubSkillFiles, skillFilesRefusal } from '#engine/core/hub-client/index.js';
 import { signPackage } from '../../../scripts/agent-package.mjs';
-import { ai, count, person } from '../../fixtures/hub-client.js';
+import { ai, count, options, person } from '../../fixtures/hub-client.js';
+import { configuredAgentSelection } from '#composition/core/agent-catalog/index.js';
+import { fixtureDockerRegistry } from '../support/execution-registry.js';
 import { firstAgents, keylessProduct, signedFirstAgents, throwawaySigner } from '../../fixtures/first-agents.js';
 
 const roots: string[] = [];
@@ -24,14 +26,19 @@ const graph = (...classes: (string | undefined)[]): TaskGraph => ({ schemaVersio
   ...(workClass ? { workClass } : {}), dependencies: [], acceptanceCriteria: ['exit'], workInput: { schemaVersion: 2, task: 'Correct the order.', scope: { paths: [] }, acceptance: 'Order corrected.' } })) });
 
 type Fixture = Awaited<ReturnType<typeof setup>>;
-/** The same sources as 1.1.0, with a changed author persona and bounded-work text, signed by the same (or another) throwaway key. */
-async function nextVersion(f: Fixture, { signer = f.signed.signer, revoked = { keyIds: [], packages: [] }, ...more }: Parameters<Fixture['at']>[0] & { signer?: Fixture['signed']['signer']; revoked?: Fixture['signed']['product']['revoked'] } = {}) {
+type Member = { kind: string; id: string; availability: string };
+type Sources = { source: { version: string; agents: { agentId: string; persona: string; skills: string[] }[] }; record: { version: string; members: Member[] } };
+/** The same sources as a later version, with a changed author persona and bounded-work text (and what `change` does), signed by the same (or another) throwaway key. */
+async function nextVersion(f: Fixture, { signer = f.signed.signer, revoked = { keyIds: [], packages: [] }, version = '1.1.0', change, members, ...more }: Parameters<Fixture['at']>[0] & { signer?: Fixture['signed']['signer'];
+  revoked?: Fixture['signed']['product']['revoked']; version?: string; change?: (row: Sources) => void; members?: (row: Member) => Member } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'dn-first-agents-')), sources = 'assets/agent-catalog/first-agents', record = 'src/engine/core/hub-client/internal/first-agents.json'; roots.push(root);
   await cp(sources, join(root, sources), { recursive: true }); await mkdir(dirname(join(root, record)), { recursive: true });
-  for (const path of [`${sources}/source.json`, record]) await writeFile(join(root, path), (await readFile(path, 'utf8')).replaceAll('"version": "1.0.0"', '"version": "1.1.0"').replace('You carry out one assigned job', 'You carry out exactly one assigned job'));
+  const read = async (path: string) => JSON.parse(await readFile(path, 'utf8')), rows: Sources = { source: await read(`${sources}/source.json`), record: await read(record) };
+  rows.source.version = rows.record.version = version; rows.source.agents[0]!.persona += ' Second edition.'; change?.(rows);
+  await writeFile(join(root, sources, 'source.json'), JSON.stringify(rows.source)); await writeFile(join(root, record), JSON.stringify(rows.record));
   await writeFile(join(root, sources, 'skills/bounded-work/SKILL.md'), `${await readFile(join(sources, 'skills/bounded-work/SKILL.md'), 'utf8')}\nSecond edition.\n`);
-  const next = await signedFirstAgents(signer, root);
-  return f.at({ product: { ...next.product, version: '1.1.0', revoked }, readPackage: async () => next.bytes, ...more });
+  const next = await signedFirstAgents(signer, root), product = { ...next.product, version, revoked, members: (rows.record.members as never as typeof next.product.members).map(row => members ? members(row) as typeof row : row) };
+  return f.at({ product, readPackage: async () => next.bytes, ...more });
 }
 const author = { schemaVersion: 1, scopeId: 's', agentId: 'deckent-author' };
 
@@ -242,7 +249,9 @@ describe('a later version over the installed one', () => {
   });
   it('an upgrade that is cut short writes nothing: the old version goes on, and the same step then finishes', async () => {
     const { f, newer } = await installed(), before = rows(f.path), broken = await nextVersion(f, { openStore: async access => Object.assign(await f.deps.openStore(access), { saveBuiltinInstall: async () => { throw new Error('power lost'); } }) });
-    await expect(upgrade(broken)).rejects.toThrow('power lost'); expect(rows(f.path)).toEqual(before);
+    const now = async () => { const store = await f.deps.openStore('read'); try { const agent = await store.loadAgent('s', 'deckent-author'), { seal } = (await selectTaskAgents(graph('small'), undefined, 's', store)).get('t0')!;
+      return [agent, await store.loadSkill('s', 'bounded-work'), await store.standings('s', 'deckent-author', 1), await selectedHubSkillFiles(store, f.deps.artifacts, 's', seal)]; } finally { store.close(); } }, was = await now();
+    await expect(upgrade(broken)).rejects.toThrow('power lost'); expect(rows(f.path)).toEqual(before); expect(await now()).toEqual(was);
     expect(await f.app.inspect('s')).toMatchObject({ state: 'installed', storedCopy: 'present' });
     expect((await upgrade(newer)).state).toBe('installed');
   });
@@ -261,6 +270,64 @@ describe('a later version over the installed one', () => {
     expect((await upgrade(withdrawn)).state).toBe('revoked'); expect(rows(f.path)).toEqual(before); expect((await f.app.inspect('s')).state).toBe('installed');
     await f.signers.revoke({ schemaVersion: 1, scopeId: 's', commandId: 'revoke', keyId: f.signed.keyId }); const after = rows(f.path);
     expect((await upgrade(newer)).state).toBe('revoked'); expect(rows(f.path)).toEqual(after);
+  });
+  it('the signed copy an earlier job reads is put back by the new and by the old build, with no revision or receipt and the new version in place', async () => {
+    const { f } = await installed(), newer = await nextVersion(f), next = await newer.inspect('s'), store = await f.deps.openStore('read');
+    const shipping = (app: Fixture['app']) => { const { deps } = app as unknown as { deps: { product: Fixture['signed']['product']; readPackage: () => Promise<Uint8Array | null> } }; return f.at({ ...deps, readPackage: async (version?: string) => version === '1.0.0' ? f.signed.bytes : deps.readPackage() } as never); };
+    try {
+      const { seal } = (await selectTaskAgents(graph('small'), undefined, 's', store)).get('t0')!, { bundle } = (await store.builtinInstalls('s'))[0]!, path = join(f.root, 'artifacts', sha256('s'), bundle.digest), ships = shipping(newer);
+      // Before the upgrade: the copy can be put back without taking the new version.
+      await unlink(path); const offered = await ships.inspect('s'); expect(offered).toMatchObject({ state: 'upgrade', storedCopy: 'damaged', copyVersion: '1.0.0', previewDigest: next.previewDigest });
+      expect(await ships.install({ scopeId: 's', commandId: 'r0', previewDigest: offered.repairDigest })).toMatchObject({ state: 'upgrade', installed: { version: '1.0.0' } }); expect(await selectedHubSkillFiles(store, f.deps.artifacts, 's', seal)).toHaveLength(1);
+      await upgrade(newer); const before = rows(f.path);
+      for (const app of [ships, f.app]) {
+        await unlink(path); expect(skillFilesRefusal(await selectedHubSkillFiles(store, f.deps.artifacts, 's', seal).catch((error: unknown) => error))).toBe('HUB_SKILL_COPY_UNREADABLE');
+        const shown = await app.inspect('s'); expect(shown).toMatchObject({ storedCopy: 'damaged', copyVersion: '1.0.0', repairDigest: expect.any(String) });
+        const done = await app.install({ scopeId: 's', commandId: 'repair', previewDigest: shown.repairDigest }); expect(done.repairDigest).toBeUndefined();
+        expect(await readFile(path)).toEqual(Buffer.from(f.signed.bytes)); expect(rows(f.path)).toEqual(before); expect(await selectedHubSkillFiles(store, f.deps.artifacts, 's', seal)).toHaveLength(1);
+      }
+      expect((await ships.inspect('s')).state).toBe('installed'); expect((await store.loadAgent('s', 'deckent-author'))!.revision).toBe(2);
+      await unlink(path); const lost = await newer.inspect('s'); expect(lost).toMatchObject({ state: 'installed', storedCopy: 'damaged', copyVersion: '1.0.0', previewDigest: null }); expect(lost.repairDigest).toBeUndefined();
+    } finally { store.close(); }
+  });
+  it.each(['removed', 'waiting'])('an agent that the new version holds as %s takes no new job; its history and frozen jobs stay, and a later version brings it back', async how => {
+    const { f } = await installed(), store = await f.deps.openStore('read'), id = 'deckent-author';
+    await new AgentStandingApplication(f.catalog).change({ ...author, commandId: 'promote', action: 'promote', revision: 1, workClass: 'small', expectedStandingRevision: 1, suggestionId: null });
+    const newer = await nextVersion(f, { change: ({ source, record }) => { if (how === 'waiting') record.members.find(row => row.id === id)!.availability = 'waits-reviewer-step';
+      else { source.agents = source.agents.filter(row => row.agentId !== id); record.members = record.members.filter(row => row.id !== id); } } });
+    try {
+      const pick = async () => (await selectTaskAgents(graph('small'), undefined, 's', store)).get('t0')?.seal, frozen = (await pick())!;
+      expect(await newer.inspect('s')).toMatchObject({ state: 'upgrade', left: [{ id, active: ['small'] }] });
+      expect(await upgrade(newer)).toMatchObject({ state: 'installed', left: [{ id }] }); expect(await pick()).toBeUndefined();
+      expect(await store.loadAgent('s', id)).toMatchObject({ revision: 1 }); expect((await store.standings('s', id, 1)).map(row => row.standing).sort()).toEqual(['active', 'candidate']); expect(await selectedHubSkillFiles(store, f.deps.artifacts, 's', frozen)).toHaveLength(1);
+      expect((await upgrade(await nextVersion(f, { version: '1.2.0' }), 'back')).state).toBe('installed'); expect(await pick()).toMatchObject({ revision: 2, standing: 'candidate' });
+    } finally { store.close(); }
+  });
+  it('the card, the conflict check and the write use one list of ready members: a waiting skill is no product record, and is never written over a person\'s text', async () => {
+    const { f, catalog } = await installed(), waits = (row: Member) => row.id === 'outcome-walk' ? { ...row, availability: 'waits-walker-step' } : row;
+    expect(builtinAgentPackageSchema.safeParse({ ...f.signed.product, members: f.signed.product.members.map(waits) }).success).toBe(false);
+    await catalog.defineSkill({ schemaVersion: 1, scopeId: 's', commandId: 'mine', expectedRevision: 1, skillId: 'outcome-walk', content: { name: 'Mine', text: 'My own.' } });
+    expect((await upgrade(await nextVersion(f, { members: waits }))).state).toBe('installed');
+    expect(await catalog.inspectSkill({ schemaVersion: 1, scopeId: 's', skillId: 'outcome-walk' })).toMatchObject({ item: { revision: 2, content: { text: 'My own.' } } });
+  });
+  it('an active agent starts again as a candidate although the new version gives it no skill, and the card names what is lost; a promotion after the card needs a new one', async () => {
+    const { f } = await installed(), newer = await nextVersion(f, { change: ({ source }) => { source.agents[0]!.skills = []; } }), early = (await newer.inspect('s')).previewDigest;
+    await new AgentStandingApplication(f.catalog).change({ ...author, commandId: 'promote', action: 'promote', revision: 1, workClass: 'small', expectedStandingRevision: 1, suggestionId: null });
+    await expect(newer.install({ scopeId: 's', commandId: 'early', previewDigest: early })).rejects.toThrow(code('HUB_INSTALL_CONFLICT'));
+    expect((await newer.inspect('s')).members.find(row => row.id === 'deckent-author')).toMatchObject({ active: ['small'] }); await upgrade(newer);
+    const store = await f.deps.openStore('read'); try { expect((await store.standings('s', 'deckent-author', 2)).map(row => row.standing)).toEqual(['candidate', 'candidate']); } finally { store.close(); }
+  });
+  it('two upgrades at once leave one new version', async () => {
+    const { f, newer } = await installed(), { previewDigest } = await newer.inspect('s'), ends = await Promise.allSettled(['a', 'b'].map(commandId => newer.install({ scopeId: 's', commandId, previewDigest })));
+    expect(ends.some(end => end.status === 'fulfilled' && end.value.state === 'installed')).toBe(true); expect(rows(f.path)).toMatchObject({ skill_definitions: 3, agent_definitions: 1, builtin_package_installs: 2 }); expect((await newer.inspect('s')).state).toBe('installed');
+  });
+  it('one job takes all its agents from one version, also when an upgrade lands between two of its tasks', async () => {
+    const { f, newer } = await installed(); let landed = false;
+    // The configured selection itself, with the upgrade let in between its reads of the two work classes.
+    const probe = openSqliteAgentCatalogStore(f.path, options, f.integrity, 'read'), reads = Object.getPrototypeOf(probe) as { eligibleAgents(...args: unknown[]): Promise<unknown> }, real = reads.eligibleAgents; probe.close();
+    const between = vi.spyOn(reads, 'eligibleAgents').mockImplementation(async function (this: unknown, ...args: unknown[]) { if (args[1] === 'feature' && !landed) { landed = true; await upgrade(newer); } return real.apply(this, args); });
+    const select = configuredAgentSelection(async () => f.path, options, f.integrity), picked = async () => [...(await select(graph('small', 'feature'), fixtureDockerRegistry(['coding']), 's')).values()].map(row => row.seal.revision);
+    expect(await picked()).toEqual([1, 1]); expect(landed).toBe(true); expect(await picked()).toEqual([2, 2]); between.mockRestore();
   });
 });
 

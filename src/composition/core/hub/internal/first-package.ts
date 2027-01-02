@@ -9,10 +9,11 @@ import { loadConfiguredScopeContext } from '#composition/core/scoped-request/ind
 import { queryFailure } from '#composition/core/query-errors/index.js';
 import { hubStorage } from './application.js';
 
-const SHIPPED = fileURLToPath(new URL('../../../../../assets/agent-catalog/first-agents.bundle.json', import.meta.url));
-const shippedPackage = () => readFile(SHIPPED).catch((error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return null; throw error; });
+const ASSETS = new URL('../../../../../assets/agent-catalog/', import.meta.url);
+/** This build's package, or an earlier `version` it ships only to put a kept copy back. */
+const shippedPackage = (version?: string) => readFile(fileURLToPath(new URL(version === undefined ? 'first-agents.bundle.json' : `first-agents-earlier/${version}.bundle.json`, ASSETS))).catch((error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return null; throw error; });
 /** Code-level seam for contract tests only: the host passes nothing, and no option, setting, flag or environment value reaches it. */
-export interface FirstPackagePorts { readonly product?: BuiltinAgentPackage; readonly readPackage?: () => Promise<Uint8Array | null> }
+export interface FirstPackagePorts { readonly product?: BuiltinAgentPackage; readonly readPackage?: (version?: string) => Promise<Uint8Array | null> }
 export interface FirstPackageCommand { readonly scopeId: string; readonly commandId: string; readonly previewDigest: string }
 
 const personAtTerminal: AuthorityWitness = { attest: () => attestLocalInteractiveTerminal() };

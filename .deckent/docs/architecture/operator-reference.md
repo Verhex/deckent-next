@@ -660,10 +660,12 @@ upgrades with `deckent policy upgrade --template current --scope <id> --preview`
   publisher key yet, so there is nothing to install. To withdraw trust: `deckent agents revoke-signer <key-id>`; that key cannot be trusted
   again in the scope. When a later deckent release carries a later version signed with the same key, `deckent agents setup --status` says so and
   `deckent agents setup` offers one upgrade card; `--verbose` shows the new texts first. Everything is upgraded in one step or nothing is, and no answer or a refusal leaves the
-  installed version working. Each member gets a new revision: the agent starts again as a candidate, a job that was already accepted ends with its own revision, and earlier revisions, scorecards and receipts stay. An earlier version, another publisher key, a
+  installed version working. Each member gets a new revision: the agent starts again as a candidate, a job that was already accepted ends with its own revision, and earlier revisions, scorecards and receipts stay. The card names the work classes the
+  agent is active for now. An agent that the new version leaves out, or ships as waiting, takes no new job from then on; its record stays, and a later version can bring it back. An earlier version, another publisher key, a
   withdrawn version or key, and an agent or skill that you changed or retired are refused with the reason. If the installed package's kept copy is missing or altered, `deckent agents setup --status --json` says
   `"storedCopy": "damaged"`, and jobs with its skills do not start. `deckent agents setup` then opens
-  a repair card that puts the same signed copy back; a deckent version with another copy cannot, says so and ends with exit code 1. `"busy"`
+  a repair card that puts the same signed copy back; a deckent version with another copy cannot, says so and ends with exit code 1. `"copyVersion"` names an earlier
+  version: only jobs accepted with it are stopped, the card puts that copy back without changing the installed version, and when this deckent does not hold it, ask for those jobs again. `"busy"`
   means another command is using the package store: run it again in a moment. `"unsafe"` means the owner,
   permission or links of a file or folder in the package store are not as required, and `"too-large"` that the copy is over `artifacts.maxBytes`: deckent
   changes nothing and ends with exit code 1. It names a `chmod` command only for one path of your own whose permission alone is wrong (`copyFix`). A job whose
@@ -705,6 +707,8 @@ message. Work in a source checkout that you have reviewed, after `npm ci` and `n
    a package signed with the old key cannot upgrade it to a package signed with the new one.
 4. **Read what you sign:** `assets/agent-catalog/first-agents/` (`source.json` and the three `SKILL.md` files).
 5. **Sign:** `node scripts/agent-package.mjs sign --key /media/you/keys/deckent-publisher.pem --name "<publisher name>" --out /tmp/first-agents.bundle.json --values /tmp/first-agents.values.json`
+   If another version ships now, the command first asks you to copy its signed file to `assets/agent-catalog/first-agents-earlier/<version>.bundle.json`; releases ship it, so that
+   a damaged copy can be put back for jobs accepted with that version. Keep these files in the repository.
    It writes both files itself (do not redirect with `>`) and replaces neither. To sign again, give new names or remove both old files.
 6. **Check:** `node scripts/agent-package.mjs verify --bundle /tmp/first-agents.bundle.json --record /tmp/first-agents.values.json` must say `"shipped": true`.
 7. **Put the key medium away.** Hand over only the two files of step 5; both are public.

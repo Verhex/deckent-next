@@ -5,3 +5,4 @@ export { skillFilesRefusal, selectedHubSkillFiles, /** @deprecated No importer i
 export { BuiltinPackageApplication, verifyBuiltinPackage, builtinPackageState, type BuiltinPackageDependencies } from './internal/builtin-package.js';
 export { FIRST_AGENT_PACKAGE, builtinAgentPackageSchema, builtinPackageRevoked, type BuiltinAgentPackage, type FirstPackageState, type PackageMember } from './internal/builtin-record.js';
 export { hubSkillContentOf } from './internal/bundle.js';
+export { higherHubVersion } from './internal/verification.js';

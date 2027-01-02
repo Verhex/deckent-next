@@ -652,9 +652,10 @@ gider, çağrı harcanır). Yeni kimlikler haklarını politika şablonu v15'ten
   bu kapsamda yeniden güvenilemez. Sonraki bir deckent sürümü aynı anahtarla imzalanmış daha yeni bir paket taşırsa `deckent agents setup --status`
   bunu söyler, `deckent agents setup` tek bir yükseltme kartı açar; `--verbose` önce yeni metinleri gösterir. Ya hepsi tek adımda yükseltilir ya hiçbiri; yanıt vermez ya da
   hayır derseniz kurulu sürüm çalışmayı sürdürür. Her üye yeni revizyon alır: ajan yeniden aday olarak başlar, kabul edilmiş iş kendi revizyonuyla biter, önceki revizyonlar, karneler ve kayıtlar
-  durur. Eski sürüm, başka yayıncı anahtarı, geri çekilmiş sürüm ya da anahtar ve sizin değiştirdiğiniz ya da emekliye ayırdığınız ajan veya beceri, nedeni söylenerek reddedilir. Kurulu paketin saklanan kopyası yoksa ya da bozulmuşsa `deckent agents setup --status --json`
+  durur. Kart, ajanın şu an etkin olduğu iş türlerini yazar. Yeni sürümün çıkardığı ya da bekleyen olarak getirdiği ajan o andan sonra yeni iş almaz; kaydı durur, sonraki bir sürüm onu geri getirebilir. Eski sürüm, başka yayıncı anahtarı, geri çekilmiş sürüm ya da anahtar ve sizin değiştirdiğiniz ya da emekliye ayırdığınız ajan veya beceri, nedeni söylenerek reddedilir. Kurulu paketin saklanan kopyası yoksa ya da bozulmuşsa `deckent agents setup --status --json`
   `"storedCopy": "damaged"` yazar ve o becerileri kullanan işler başlamaz. `deckent agents setup` bu durumda aynı imzalı
-  kopyayı geri koyan onarım kartını açar; kopyası farklı olan deckent sürümü bunu yapamaz, söyler ve çıkış kodu 1 ile biter. `"busy"`, başka
+  kopyayı geri koyan onarım kartını açar; kopyası farklı olan deckent sürümü bunu yapamaz, söyler ve çıkış kodu 1 ile biter. `"copyVersion"` önceki bir sürümü
+  gösterir: yalnız onunla kabul edilmiş işler durur, kart kurulu sürümü değiştirmeden o kopyayı geri koyar; bu deckent'te o kopya yoksa o işleri yeniden isteyin. `"busy"`, başka
   bir komutun paket deposunu kullandığını bildirir: biraz sonra yeniden çalıştırın. `"unsafe"`, paket deposundaki
   bir dosyanın ya da klasörün sahibinin, izninin ya da bağlantılarının istendiği gibi olmadığını; `"too-large"`, kopyanın `artifacts.maxBytes` sınırını aştığını
   bildirir: deckent hiçbir şeyi değiştirmez ve çıkış kodu 1 ile biter. `chmod` komutunu yalnız size ait olan ve tek kusuru izni olan tek bir yol için söyler
@@ -698,6 +699,8 @@ Bu adımları Linux'ta uygulayın (WSL olur); Windows ve macOS bu adımlar için
    anahtarla imzalanmış paketi kurulu olan kapsam, yeni anahtarla imzalanana yükseltilemez.
 4. **İmzalayacağınız metni okuyun:** `assets/agent-catalog/first-agents/` (`source.json` ve üç `SKILL.md`).
 5. **İmzalayın:** `node scripts/agent-package.mjs sign --key /media/siz/anahtarlar/deckent-publisher.pem --name "<yayıncı adı>" --out /tmp/first-agents.bundle.json --values /tmp/first-agents.values.json`
+   Şu an başka bir sürüm yayındaysa komut önce onun imzalı dosyasını `assets/agent-catalog/first-agents-earlier/<sürüm>.bundle.json` yoluna kopyalamanızı ister; yayın bu dosyayı
+   taşır, böylece o sürümle kabul edilmiş işlerin bozulan kopyası geri konabilir. Bu dosyaları depoda tutun.
    İki dosyayı da komut kendisi yazar (`>` ile yönlendirmeyin) ve var olanın üzerine yazmaz. Yeniden imzalamak için yeni adlar verin ya da iki eski dosyayı silin.
 6. **Denetleyin:** `node scripts/agent-package.mjs verify --bundle /tmp/first-agents.bundle.json --record /tmp/first-agents.values.json` çıktısında `"shipped": true` yazmalıdır.
 7. **Anahtar belleğini kaldırın.** Yalnız 5. adımın iki dosyasını verin; ikisi de herkese açıktır.

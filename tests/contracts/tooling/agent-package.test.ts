@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { assertReplaceable } from '../../../scripts/build-dist.mjs';
-import { publicKeyOf, signToFiles, keygen, openSigner, privateKeyPath, releaseAgentPackage, shipsAgentAsset } from '../../../scripts/agent-package.mjs';
+import { publicKeyOf, signToFiles, keygen, openSigner, privateKeyPath, releaseAgentPackage, shipsAgentAsset, signPackage } from '../../../scripts/agent-package.mjs';
 import { keylessProduct, signedFirstAgents } from '../../fixtures/first-agents.js';
 
 // A file system that accepts a 0600 request and keeps another mode, as FAT, exFAT and a Windows drive under WSL do: `open` or `write` says when it shows.
@@ -93,6 +93,16 @@ describe('the release gate', () => {
   it('a package the recorded key signed ships, without its unsigned sources', async () => {
     const f = await release(), gate = await releaseAgentPackage(f.root); expect(gate).toMatchObject({ shipped: true, version: '1.0.0', manifestDigest: f.signed.product.manifestDigest, keyId: f.signed.keyId });
     expect([BUNDLE, SOURCES].map(path => shipsAgentAsset(path, gate))).toEqual([true, false]);
+  });
+  it('earlier signed versions ship with the new one, and one that is not stops the release; signing over a version that is not kept is refused first', async () => {
+    const f = await release(), early = 'assets/agent-catalog/first-agents-earlier', old = f.signed;
+    for (const path of [`${SOURCES}/source.json`, RECORD]) await f.put(path, (await readFile(join(f.root, path), 'utf8')).replace(/"version": ?"1\.0\.0"/u, '"version":"1.1.0"'));
+    const key = join(f.root, 'publisher.pem'), sign = { root: f.root, key, name: 'Test', out: join(f.root, 'b.json'), values: join(f.root, 'v.json'), atMs: 200 };
+    await expect(signToFiles(sign)).rejects.toThrow(`copy ${BUNDLE} to ${early}/1.0.0.bundle.json`);
+    const next = await signPackage({ root: f.root, signer: old.signer, name: 'Test publisher', atMs: 200 }) as { bytes: Uint8Array; values: object };
+    await f.put(BUNDLE, next.bytes); await f.put(RECORD, JSON.stringify({ ...JSON.parse(await readFile(join(f.root, RECORD), 'utf8')), ...next.values })); await f.put(`${early}/1.0.0.bundle.json`, old.bytes);
+    const gate = await releaseAgentPackage(f.root); expect(gate).toMatchObject({ shipped: true, version: '1.1.0' }); expect([early, `${early}/1.0.0.bundle.json`].map(path => shipsAgentAsset(path, gate))).toEqual([true, true]);
+    for (const [name, bytes] of [['1.1.0', next.bytes], ['0.9.0', old.bytes], ['0.8.0', (await signedFirstAgents()).bytes]] as const) { await f.put(`${early}/${name}.bundle.json`, bytes); await expect(releaseAgentPackage(f.root)).rejects.toThrow(`${name}.bundle.json is not an earlier signed version`); await rm(join(f.root, `${early}/${name}.bundle.json`)); }
   });
   it('a missing package, another key\'s package or sources changed after signing stop the release', async () => {
     const missing = await release(); await rm(join(missing.root, BUNDLE)); await expect(releaseAgentPackage(missing.root)).rejects.toThrow('is missing');
