@@ -81,7 +81,7 @@ export async function signersCommand(action: SignerAction, args: { readonly id?:
       : t('agentsign.card.revoke.body', { ...fields(row, locale), count: row.signedRows }, locale)).split('\n'))) return cancelled();
     const done = await need(context.revokeSigner)(io.root, { ...base, keyId: row.keyId }, io.options);
     const params = { keyId: row.keyId, count: done.signedRows ?? row.signedRows };
-    if (done.logged === false) emit(t('agentsign.done.revokeUnlogged', params, locale), { level: 'warning', ...sinks }); else emit(t('agentsign.done.revoke', params, locale), sinks);
+    if (done.logged === false) emit(t('agentsign.done.revokeUnlogged', params, locale), { level: 'warning', ...sinks }); else emit(row.purpose === 'import' ? t('agentsign.done.revokeImport', params, locale) : t('agentsign.done.revoke', params, locale), sinks);
     // S8-4 (owner Q-S13): the promotions this key signed stay in effect until a person demotes them — offered here in one step.
     return revokedPromotionsCard(row.keyId, context, io);
   }

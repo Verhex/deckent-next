@@ -250,4 +250,10 @@ it.each([['en', 'missing or altered', 'then ask for the work again'], ['tr', 'ek
   expect(text('HUB_SKILL_COPY_DAMAGED')).toMatch(locale === 'en' ? /setup does not put it back/u : /setup onu geri koymaz/u);
   for (const code of ['HUB_SKILL_COPY_TOO_LARGE', 'HUB_SKILL_COPY_UNSAFE', 'HUB_SKILL_COPY_BUSY']) { expect(text(code)).not.toContain(damaged); expect(text(code)).not.toMatch(/agents setup|chmod/u); }
   expect(text('HUB_SKILL_COPY_TOO_LARGE')).toContain('artifacts.maxBytes');
+  // Another task's worker exit is unsettled: the cause stays, and nothing tells the person to ask for the same work again.
+  const unsettled = run({ state: { kind: 'parked', reason: 'dependency-failed', since: 1, deadline: 2 } } as never, 'failed'), other = { ...unsettled.tasks[0]!, id: 'other', unreconciledExitDeadline: 1 };
+  for (const code of ['UNREADABLE', 'DAMAGED', 'UNSAFE', 'TOO_LARGE', 'BUSY'].map(name => `HUB_SKILL_COPY_${name}`)) {
+    const said = runParkText({ ...unsettled, tasks: [...unsettled.tasks, other], models: endCause(code) } as never, workSurfaceLabels(locale).jobs!)!;
+    expect(said).not.toMatch(/ask for the work again|have the work done by|işi yeniden isteyin|ajana yaptırın|\{repeat\}/u); expect(said).toContain(t('run.exitEvidence.journalReconcile', {}, locale)); expect(text(code)).not.toContain('{repeat}');
+  }
 });

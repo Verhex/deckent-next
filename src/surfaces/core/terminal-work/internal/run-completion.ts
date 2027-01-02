@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState } from 'react';
-import { runExitLines, runProgressionStand, runPermissionSteps, runStandReason, runStandSteps, workerCheckGuidance, type ObservedRun } from '#surfaces/core/recovery-text/index.js';
+import { runExitLines, runExitParams, runProgressionStand, runPermissionSteps, runStandReason, runStandSteps, workerCheckGuidance, type ObservedRun } from '#surfaces/core/recovery-text/index.js';
 import { shellWord, readFailureReasonText, isCodedError, isAuthorizationRefusal, PERSON_AUTHORIZATION_REFUSALS, shortId, t, type Locale } from '#platform/index.js';
 import type { RunView } from '#engine/index.js';
 import { fillTemplate, runHoldsUnknownAttempt, runNeedsClose, type WorkLedgerEntry, type WorklineLedgerPorts } from '#surfaces/core/terminal-ledger/index.js';
@@ -14,7 +14,7 @@ import { systemSummaryEntry } from './system-summary.js';
 const STALL_RECHECK_MS = 10_000;
 /** Why the workers of tasks that were not accepted ended (a time or output limit, a lost sign-in), in `run inspect`'s own words. */
 const workerEnds = (run: ObservedRun, locale: Locale) => [...new Set((run.models ?? []).filter(model => run.tasks.find(task => task.id === model.taskId)?.phase !== 'accepted')
-  .flatMap(model => workerEndLines(model, locale)))];
+  .flatMap(model => workerEndLines(model, locale, runExitParams(run))))];
 /** A running Run the service stopped, or suspended for now: its cause and the person's step, never "running". A wait the service has not acted on yet stays on the status row. */
 export function runStallLines(run: ObservedRun, labels: JobWindowLabels): string[] {
   const stand = runProgressionStand(run);

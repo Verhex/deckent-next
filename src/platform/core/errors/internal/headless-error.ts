@@ -11,11 +11,11 @@ const FAILURE_REASON_SENTENCES: ReadonlySet<string> = new Set(['NATIVE_CLI_WORKE
   'NATIVE_WORKER_EFFECTS_UNKNOWN', 'NATIVE_WORKER_READ_CALL_UNANSWERED', 'NATIVE_WORKER_ITEM_ERROR', 'NATIVE_WORKER_NOT_STARTED', 'NATIVE_AGENT_TOOL_SURFACE_UNEXPECTED', 'NATIVE_WORKER_TOOL_SURFACE_UNEXPECTED',
   'NATIVE_AGENT_CAPABILITY_UNSEALED', 'NATIVE_WORKER_PREPARATION_BUSY', 'NATIVE_WORKER_VERIFICATION_WAIT', 'NATIVE_WORKER_RESERVATION_EXPIRED', 'HEADLESS_CREDITS_REQUIRED', 'HUB_SKILL_COPY_UNREADABLE', 'HUB_SKILL_COPY_DAMAGED', 'HUB_SKILL_COPY_UNSAFE', 'HUB_SKILL_COPY_TOO_LARGE', 'HUB_SKILL_COPY_BUSY']);
 /** A recorded failure identifier in words: an encoded diagnostic; an allowlisted code's sentence; any other registered code as the recorded code
- * whose cause was not determined; undefined for an unregistered value. */
-export function readFailureReasonText(value: string, locale: Locale): string | undefined {
+ * whose cause was not determined; undefined for an unregistered value. `exit`: the Run's exit-evidence state, so an unsettled Run is never told to repeat. */
+export function readFailureReasonText(value: string, locale: Locale, exit: ReturnType<typeof ErrorRegistry.exitParams> = {}): string | undefined {
   const encoded = readHeadlessDiagnosticIdentifier(value, locale);
   if (encoded || !ErrorRegistry.has(value)) return encoded;
-  return ErrorRegistry.get(FAILURE_REASON_SENTENCES.has(value) ? value : 'TERMINAL_CHAT_RECORDED_FAILURE', locale, { code: value })!.message;
+  return ErrorRegistry.get(FAILURE_REASON_SENTENCES.has(value) ? value : 'TERMINAL_CHAT_RECORDED_FAILURE', locale, { code: value, ...(ErrorRegistry.repeatsWork(value) ? exit : {}) })!.message;
 }
 
 export function workerDiagnosticText(event: { kind: 'bridge.gateway'; requests: number; refused: number }

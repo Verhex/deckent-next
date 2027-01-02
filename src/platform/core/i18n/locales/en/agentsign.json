@@ -40,6 +40,7 @@
   "agentsign.next.import": "Next: import a skill signed with this key. To see the file layout: deckent agents import-skill --example\nSave the publisher's file as skill.json, then: deckent agents import-skill --input skill.json --scope {sh_scope}",
   "agentsign.next.signers": "To see this key in the list: deckent agents signers --scope {sh_scope}",
   "agentsign.done.revoke": "Key {keyId} revoked; {count} signed rows stay marked \"signer revoked\".",
+  "agentsign.done.revokeImport": "Key {keyId} revoked; skills it signed stay marked \"signer revoked\".",
   "agentsign.done.revokeUnlogged": "Key {keyId} revoked in the ledger, but the revocation log is broken: run deckent agents repair-signers so the revocation also survives a restore.",
   "agentsign.done.repair": "Revocation log repaired: {entries} revocations, {revoked} keys revoked again.",
   "agentsign.done.import": "Skill {id} imported (revision {revision}).",

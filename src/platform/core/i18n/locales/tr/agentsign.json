@@ -40,6 +40,7 @@
   "agentsign.next.import": "Sıradaki adım: bu anahtarla imzalanmış bir beceriyi içe aktarın. Dosya biçimini görmek için: deckent agents import-skill --example\nYayıncının dosyasını skill.json adıyla kaydedin, sonra: deckent agents import-skill --input skill.json --scope {sh_scope}",
   "agentsign.next.signers": "Bu anahtarı listede görmek için: deckent agents signers --scope {sh_scope}",
   "agentsign.done.revoke": "{keyId} anahtarı iptal edildi; imzaladığı {count} kayıt \"imzalayan iptal edildi\" işaretiyle kalır.",
+  "agentsign.done.revokeImport": "{keyId} anahtarı iptal edildi; imzaladığı beceriler \"imzalayan iptal edildi\" işaretiyle kalır.",
   "agentsign.done.revokeUnlogged": "{keyId} anahtarı defterde iptal edildi, ama iptal kaydı bozuk: iptalin bir geri yüklemeden sonra da korunması için deckent agents repair-signers çalıştırın.",
   "agentsign.done.repair": "İptal kaydı onarıldı: {entries} iptal, {revoked} anahtar yeniden iptal edildi.",
   "agentsign.done.import": "{id} becerisi içe aktarıldı (revizyon {revision}).",

@@ -76,6 +76,8 @@ export function workerCheckGuidance(run: RunView, shown: string, locale: Locale)
     : undefined };
 }
 export { needsExitReconciliation };
+/** What a recorded failure's sentence needs to know of its Run: while worker exit evidence is missing, no step repeats the work. */
+export const runExitParams = (run: RunView) => ErrorRegistry.exitParams({ identity: run, exitReconciliation: needsExitReconciliation(run) ? 'pending' : undefined });
 
 /** Closing a failed Run does not settle effects in the target system. */
 export function runExitLines(run: RunView, locale: Locale, close?: 'cli' | 'chat' | 'terminal', shown = run.runId): string[] {
