@@ -42,7 +42,7 @@ export const installFirstPackage = (root: string, command: FirstPackageCommand, 
 /** `agents setup --verbose`: the signed persona and skill texts a person may read before the cards. Read from the verified package only. */
 export async function readFirstPackageText(root: string, scopeId: string, options: ConfigLoadOptions = {}, ports: FirstPackagePorts = {}): Promise<readonly { readonly kind: 'agent' | 'skill'; readonly id: string; readonly text: string }[]> {
   const { state } = await inspectFirstPackage(root, scopeId, options, ports);
-  if (state !== 'untrusted' && state !== 'ready') return [];
+  if (state !== 'untrusted' && state !== 'ready' && state !== 'upgrade') return [];
   try {
     const bundle = verifyBuiltinPackage(ports.product ?? FIRST_AGENT_PACKAGE, await (ports.readPackage ?? shippedPackage)() ?? new Uint8Array());
     return bundle.manifest.items.map(item => item.kind === 'agent' ? { kind: item.kind, id: item.agentId, text: item.persona } : { kind: item.kind, id: item.skillId, text: hubSkillContentOf(bundle, item).text });

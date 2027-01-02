@@ -127,6 +127,11 @@ it.skipIf(process.platform !== 'linux').each(['two rounds', 'legacy checks', 'se
       await expect(order!(ids, signal)).rejects.toThrow();
       return line;
     };
+    if (scenario === 'defaults') {
+      // A job behind an unanswered card has no Run yet: nothing matches, which is neither a partial nor an ambiguous list.
+      const missing = bindChatOperations()({ projectRoot: project, options, scopeId, person, peer, reference: {} as never, language: 'tr', steps: { words: 'ffffffff işini teslim al', request, deliver: vi.fn(), cardWindows: { version: 1, deliveries: true, typedDelivery: true } } });
+      await missing.execute({ operation: 'deliveries.open' }, signal, 'missing'); expect(await missing.openCard!(signal, true)).toBe('Böyle bir iş bulunamadı ya da iş henüz başlamadı. Bekleyen kart için /approvals açın.');
+    }
     if (rounds) {
       const checks: string[] = [];
       await execute('empty', 'nothing.txt');

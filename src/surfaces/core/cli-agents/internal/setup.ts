@@ -26,13 +26,20 @@ function memberLine(member: PackageMember, locale: Locale): string {
   return member.availability === 'waits-reviewer-step' ? t('agentsetup.member.waitsReviewer', values, locale) : member.availability === 'waits-walker-step' ? t('agentsetup.member.waitsWalker', values, locale)
     : t('agentsetup.member.ready', { ...values, work: member.workClasses.map(id => workLabel(id, locale)).join(', ') || '-' }, locale);
 }
-const packageFacts = (pkg: FirstPackageState) => ({ name: safeCell(pkg.package?.publisher.name ?? '-'), key: pkg.package?.publisher.keyId ?? '-', short: short(pkg.package?.publisher.keyId ?? '-'),
+/** An upgrade's member: what its signed text does against the installed one; a waiting agent reads as before. */
+const changedLine = (member: PackageMember, locale: Locale) => member.change === undefined ? memberLine(member, locale) : `${memberLine(member, locale)} · ${member.change === 'new' ? t('agentsetup.change.new', {}, locale)
+  : member.change === 'changed' ? t('agentsetup.change.changed', {}, locale) : t('agentsetup.change.same', {}, locale)}`;
+const packageFacts = (pkg: FirstPackageState) => ({ old: safeCell(pkg.installed?.version ?? '-'), name: safeCell(pkg.package?.publisher.name ?? '-'), key: pkg.package?.publisher.keyId ?? '-', short: short(pkg.package?.publisher.keyId ?? '-'),
   package: safeCell(pkg.package?.id ?? '-'), version: safeCell(pkg.package?.version ?? '-'), scope: pkg.scopeId });
 /** One thing that stands in the way, `<kind>/<id>` as the package port names it. */
 function conflictLine(conflict: string, locale: Locale): string {
   const cut = conflict.indexOf('/'), kind = conflict.slice(0, Math.max(0, cut)), id = safeCell(conflict.slice(cut + 1));
   if (kind === 'agent') return t('agentsetup.conflict.agent', { id }, locale);
   if (kind === 'skill') return t('agentsetup.conflict.skill', { id }, locale);
+  if (kind === 'edited-agent') return t('agentsetup.conflict.editedAgent', { id }, locale);
+  if (kind === 'edited-skill') return t('agentsetup.conflict.editedSkill', { id }, locale);
+  if (kind === 'publisher') return t('agentsetup.conflict.publisher', { id: short(id) }, locale);
+  if (kind === 'retired-agent') return t('agentsetup.conflict.retiredAgent', { id }, locale);
   if (kind === 'package') return t('agentsetup.conflict.package', { id }, locale);
   if (kind === 'copy') return t('agentsetup.conflict.copy', { id }, locale);
   if (kind === 'work-class') return t('agentsetup.conflict.workClass', { id }, locale);
@@ -49,7 +56,7 @@ function installedLine(member: PackageMember, now: InstalledAgent | undefined, l
 }
 /** The package's ready agents as this scope's catalog holds them; one that cannot be read is left out and said as such. */
 async function packageAgents(context: AgentsCommandContext, root: string, scopeId: string, options: ConfigLoadOptions, pkg: FirstPackageState): Promise<InstalledAgent[]> {
-  if (pkg.state !== 'installed' && pkg.state !== 'revoked') return [];
+  if (pkg.state !== 'installed' && pkg.state !== 'revoked' && !pkg.installed) return [];
   return (await Promise.all(pkg.members.filter(row => row.kind === 'agent' && row.availability === 'ready').map(async row => {
     const shown = await context.inspectAgent?.(root, { schemaVersion: 1, scopeId, agentId: row.id }, options).catch(() => null);
     if (shown?.status !== 'ok') return [];
@@ -75,8 +82,9 @@ function packageLines(pkg: FirstPackageState, locale: Locale, installed: readonl
   const facts = packageFacts(pkg);
   if (pkg.state === 'unavailable') return t('agentsetup.package.unavailable', facts, locale).split('\n');
   if (pkg.state === 'invalid') return [t('agentsetup.package.invalid', facts, locale)];
-  if (pkg.state === 'conflict') return [t('agentsetup.package.conflict', {}, locale), ...pkg.conflicts.map(row => conflictLine(row, locale)), t('agentsetup.package.conflictSee', facts, locale)];
+  if (pkg.state === 'conflict') return [t('agentsetup.package.conflict', {}, locale), ...pkg.conflicts.map(row => conflictLine(row, locale)), ...(pkg.installed ? [t('agentsetup.package.stays', facts, locale)] : []), t('agentsetup.package.conflictSee', facts, locale)];
   if (pkg.state === 'revoked') return t('agentsetup.package.revoked', facts, locale).split('\n');
+  if (pkg.state === 'upgrade') return [t('agentsetup.package.upgrade', facts, locale)];
   if (pkg.state === 'untrusted') return [t('agentsetup.package.untrusted', facts, locale)];
   if (pkg.state === 'ready') return [t('agentsetup.package.ready', facts, locale)];
   return [t('agentsetup.package.installed', facts, locale), ...copyLines(pkg, locale), ...pkg.members.filter(member => member.kind === 'agent').map(member => member.availability === 'ready' ? installedLine(member, installed.find(row => row.agentId === member.id), locale) : memberLine(member, locale))];
@@ -124,7 +132,7 @@ function approvalLines({ approval }: ScorecardState, locale: Locale): string[] {
 }
 /** The closing summary and `--status`: what is there, what waits and the next step. */
 function summary(pkg: FirstPackageState, installed: readonly InstalledAgent[], cards: ScorecardState | null, scopeId: string, locale: Locale, packageSaid = false, needs: readonly string[] = [], lacks = false): string {
-  const left = (['untrusted', 'ready'].includes(pkg.state) && !lacks) || (cards?.status === 'needed' && !(cards.mode === 'off' && cards.signer.state === 'active'));
+  const left = (['untrusted', 'ready', 'upgrade'].includes(pkg.state) && !lacks) || (cards?.status === 'needed' && !(cards.mode === 'off' && cards.signer.state === 'active'));
   return [...(packageSaid ? [] : packageLines(pkg, locale, installed)), ...withdrawnLines(installed, locale), ...needs, cards ? scorecardLine(cards, locale) : t('agentsetup.cards.unavailable', {}, locale), ...(cards ? [...approvalLines(cards, locale), ...unregisteredLines(cards, locale)] : []),
     ...(left ? [t('agentsetup.next.setup', { scope: scopeId }, locale)] : pkg.state === 'installed' && !copyUnread(pkg) && (!installed.length || installed.some(row => row.standings.some(({ standing }) => standing === 'active' || standing === 'candidate'))) ? [t('agentsetup.next.work', {}, locale)] : [])].join('\n');
 }
@@ -136,9 +144,9 @@ export async function setupCommand(args: { readonly status: boolean; readonly js
   const installedAgents = () => packageAgents(context, root, scopeId, options, pkg);
   const signerNeeds = () => t('agentsetup.trust.needs', { scope: safeCell(scopeId) }, locale), installNeeds = () => t('agentsetup.install.needs', { scope: safeCell(scopeId) }, locale);
   let pkg = await inspect();
-  const open = pkg.state === 'untrusted' || pkg.state === 'ready', rights = open ? await context.agentPackage?.rights?.(root, scopeId, options) ?? { trust: true, install: true } : { trust: true, install: true };
+  const open = pkg.state === 'untrusted' || pkg.state === 'ready' || pkg.state === 'upgrade', rights = open ? await context.agentPackage?.rights?.(root, scopeId, options) ?? { trust: true, install: true } : { trust: true, install: true };
   // Setup is not offered to a person whose policy refuses what is left of the package.
-  const lacks = () => (pkg.state === 'untrusted' && !(rights.trust && rights.install)) || (pkg.state === 'ready' && !rights.install);
+  const lacks = () => (pkg.state === 'untrusted' && !(rights.trust && rights.install)) || ((pkg.state === 'ready' || pkg.state === 'upgrade') && !rights.install);
   const wanted = (step: SetupStep) => args.step === undefined || args.step === step;
   const needs = open ? [...(wanted('trust') && pkg.state === 'untrusted' && !rights.trust ? [signerNeeds()] : []), ...(wanted('package') && !rights.install ? [installNeeds()] : [])] : [];
   const texts = async () => { const rows = args.verbose && open && args.step !== 'scorecards' ? await context.agentPackage?.text?.(root, scopeId, options) ?? [] : [];
@@ -180,6 +188,10 @@ export async function setupCommand(args: { readonly status: boolean; readonly js
   if (wanted('package') && pkg.state === 'ready' && rights.install && !ends.includes('ended')) ends.push(await decide('ready', numbered(t('agentsetup.install.title', {}, locale), cardsLeft()), () => [...t('agentsetup.install.head', packageFacts(pkg), locale).split('\n'),
     ...pkg.members.map(member => memberLine(member, locale)), ...t('agentsetup.install.effect', { ...packageFacts(pkg), agent: pkg.members.find(member => member.kind === 'agent' && member.availability === 'ready')?.id ?? '-' }, locale).split('\n')], 'install',
     () => t('agentsetup.install.needs', { scope: safeCell(scopeId) }, locale)));
+  if (wanted('package') && pkg.state === 'upgrade' && rights.install && !ends.includes('ended')) ends.push(await decide('upgrade', numbered(t('agentsetup.upgrade.title', {}, locale), cardsLeft()), () => [...t('agentsetup.upgrade.head', packageFacts(pkg), locale).split('\n'),
+    ...pkg.members.map(member => changedLine(member, locale)),
+    ...(pkg.installed!.kept.length ? [t('agentsetup.upgrade.kept', { members: pkg.installed!.kept.map(row => safeCell(row.slice(row.indexOf('/') + 1))).join(', ') }, locale)] : []),
+    ...t('agentsetup.upgrade.effect', { ...packageFacts(pkg), agent: pkg.members.find(member => member.kind === 'agent' && member.availability === 'ready')?.id ?? '-' }, locale).split('\n')], 'install', installNeeds));
   if (wanted('package') && pkg.state === 'installed' && pkg.previewDigest && !ends.includes('ended')) ends.push(await decide('installed', numbered(t('agentsetup.repair.title', {}, locale), cardsLeft()), () => t('agentsetup.repair.body', packageFacts(pkg), locale).split('\n'), 'install',
     () => t('agentsetup.repair.needs', { scope: safeCell(scopeId) }, locale)));
   // A package nobody can install now is said once, before the scorecards card.

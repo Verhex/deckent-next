@@ -37,9 +37,10 @@ const KEY = 'c'.repeat(64), AGGREGATOR = { issuer: 'local-os/catalog-aggregator'
 /** `revision` stands for anything the card shows: a changed one is a changed preview. */
 function packages(state: FirstPackageState['state'], calls: string[] = [], fail: Partial<Record<'trust' | 'install', () => void>> = {}) {
   const now = { state, revision: 1 };
-  const view = (): FirstPackageState => ({ schemaVersion: 1, scopeId: 'scope', state: now.state, conflicts: now.state === 'conflict' ? ['agent/yazar', 'work-class/small', 'package/first-agents@0.9.0'] : [], previewDigest: ['untrusted', 'ready'].includes(now.state) ? `${now.state}-${now.revision}` : null,
+  const view = (): FirstPackageState => ({ schemaVersion: 1, scopeId: 'scope', state: now.state, conflicts: now.state === 'conflict' ? ['agent/yazar', 'work-class/small', 'package/first-agents@0.9.0'] : [], previewDigest: ['untrusted', 'ready', 'upgrade'].includes(now.state) ? `${now.state}-${now.revision}` : null,
     package: now.state === 'unavailable' ? null : { id: 'first-agents', version: '1.0.0', digest: 'd'.repeat(64), publisher: { name: 'Verhex', keyId: KEY } },
-    members: [{ kind: 'agent', id: 'yazar', version: 1, purposeKey: 'agents.none', workClasses: ['small', 'feature'], availability: 'ready' }, { kind: 'agent', id: 'denetci', version: 1, purposeKey: 'agents.none', workClasses: [], availability: 'waits-reviewer-step' },
+    ...(now.state === 'upgrade' ? { installed: { version: '0.9.0', kept: ['skill/eski-beceri'] } } : {}),
+    members: [{ kind: 'agent', id: 'yazar', version: 1, purposeKey: 'agents.none', workClasses: ['small', 'feature'], availability: 'ready', ...(now.state === 'upgrade' ? { change: 'changed' as const } : {}) }, { kind: 'agent', id: 'denetci', version: 1, purposeKey: 'agents.none', workClasses: [], availability: 'waits-reviewer-step' },
       { kind: 'agent', id: 'yuruyucu', version: 1, purposeKey: 'agents.none', workClasses: [], availability: 'waits-walker-step' }, { kind: 'skill', id: 'az-degisiklik', version: 1, purposeKey: 'agents.none', workClasses: [], availability: 'ready' }] });
   const act = (name: 'trust' | 'install', to: FirstPackageState['state']) => async (_root: string, input: { previewDigest: string }) => {
     calls.push(`${name}:${input.previewDigest}`); fail[name]?.(); if (input.previewDigest !== view().previewDigest) throw ErrorRegistry.createError('CLI_USAGE');
@@ -97,6 +98,15 @@ it('only what is left is asked: trusted → two cards, installed → one, all do
   expect(await asked('installed', [], DONE)).toEqual([undefined, [], []]);
   expect(await asked('untrusted', ['cancel', 'apply'])).toEqual([1, ['1/3', '2/2'], ['scorecards:p1']]);
   expect(await asked('ready', ['apply', 'cancel'])).toEqual([1, ['1/2', '2/2'], ['install:ready-1']]);
+});
+
+it.each([['en', ['0.9.0 → 1.0.0', 'text changed', 'stays as it is: eski-beceri', 'goes on with the version it started with', 'cannot be put back'], 'A new version is available: 1.0.0'],
+  ['tr', ['0.9.0 → 1.0.0', 'metni değişti', 'olduğu gibi kalır: eski-beceri', 'başladığı sürümle biter', 'geri konamaz'], 'Yeni sürüm var: 1.0.0']] as const)('a later version is one card in %s: old and new version, changes, scope and the way back; --status only says it, and `n` keeps the installed one', async (lang, wanted, line) => {
+  const p = packages('upgrade'), ports = { agentPackage: p.port, scorecards: scorecards(DONE) };
+  expect((await run(['setup', '--status', '--lang', lang], ports)).text).toContain(line); expect([card.asked.length, p.calls]).toEqual([0, []]);
+  card.answers = ['cancel']; const no = await run(['setup', '--lang', lang], ports); expect([no.code, p.calls, p.now.state]).toEqual([1, [], 'upgrade']); expect(no.text).toContain(line);
+  card.answers = ['apply']; const yes = await run(['setup', '--lang', lang], ports); expect([yes.code, p.calls]).toEqual([undefined, ['install:upgrade-1']]);
+  for (const text of [...wanted, '--scope scope']) expect(shown(1)).toContain(text);
 });
 
 it('negative: no package, a failed check, a name conflict and withdrawn trust open no package card and say what to do; scorecards still work alone', async () => {

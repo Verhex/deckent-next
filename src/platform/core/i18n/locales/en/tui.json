@@ -1480,6 +1480,7 @@
   "terminal.deliveryOrder.unknown": "Check delivery records for {jobs}. The result is uncertain.",
   "terminal.deliveryOrder.group": "these jobs",
   "terminal.deliveryOrder.stopped": "The turn was interrupted or changed. Type “deliver the finished jobs” again.",
+  "terminal.deliveryOrder.notFound": "No such job was found, or it has not started yet. Open /approvals for a waiting card.",
   "terminal.deliveryOrder.narrow": "Name one job by its full ID. The list is incomplete or ambiguous.",
   "terminal.deliveryOrder.none": "No visible deliveries are waiting.",
   "terminal.step.cardUnverified": "The card did not open because it could not be verified.",

@@ -1480,6 +1480,7 @@
   "terminal.deliveryOrder.unknown": "{jobs} için sonuç belirsiz. Teslim kaydını kontrol edin.",
   "terminal.deliveryOrder.group": "Bu işler",
   "terminal.deliveryOrder.stopped": "Tur kesildi veya değişti. Yeniden “işleri teslim al” yazın.",
+  "terminal.deliveryOrder.notFound": "Böyle bir iş bulunamadı ya da iş henüz başlamadı. Bekleyen kart için /approvals açın.",
   "terminal.deliveryOrder.narrow": "Liste eksik veya belirsiz. Tek işin tam numarasını yazın.",
   "terminal.deliveryOrder.none": "Görünen işlerde bekleyen teslim yok.",
   "terminal.step.cardUnverified": "Kart doğrulanamadığı için açılmadı.",

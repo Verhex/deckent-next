@@ -9,7 +9,7 @@ import { ArtifactError } from '#capabilities/index.js';
 import { classifyLaunchRefusal } from '#engine/core/runs/index.js';
 import { ErrorRegistry, sha256 } from '#platform/index.js';
 import { hubPackageSignatureMessage } from '#engine/core/hub/index.js';
-import { AgentCatalogApplication, configuredWorkClassIds, firstWorkClassId, selectTaskAgents } from '#engine/core/agent-catalog/index.js';
+import { AgentCatalogApplication, AgentStandingApplication, configuredWorkClassIds, firstWorkClassId, selectTaskAgents } from '#engine/core/agent-catalog/index.js';
 import { builtinAgentPackageSchema, builtinPackageState, decodeHubBundle, encodeHubBundle, selectedHubSkillFiles, skillFilesRefusal } from '#engine/core/hub-client/index.js';
 import { signPackage } from '../../../scripts/agent-package.mjs';
 import { ai, count, person } from '../../fixtures/hub-client.js';
@@ -22,6 +22,18 @@ const code = (value: string) => expect.objectContaining({ code: value });
 const rows = (path: string) => Object.fromEntries(['skill_definitions', 'agent_definitions', 'builtin_package_installs', 'audit_events'].map(table => [table, count(path, table)]));
 const graph = (...classes: (string | undefined)[]): TaskGraph => ({ schemaVersion: 4, revision: 1, criterionDefinitions: [], tasks: classes.map((workClass, index) => ({ id: `t${index}`, kind: 'coding',
   ...(workClass ? { workClass } : {}), dependencies: [], acceptanceCriteria: ['exit'], workInput: { schemaVersion: 2, task: 'Correct the order.', scope: { paths: [] }, acceptance: 'Order corrected.' } })) });
+
+type Fixture = Awaited<ReturnType<typeof setup>>;
+/** The same sources as 1.1.0, with a changed author persona and bounded-work text, signed by the same (or another) throwaway key. */
+async function nextVersion(f: Fixture, { signer = f.signed.signer, revoked = { keyIds: [], packages: [] }, ...more }: Parameters<Fixture['at']>[0] & { signer?: Fixture['signed']['signer']; revoked?: Fixture['signed']['product']['revoked'] } = {}) {
+  const root = await mkdtemp(join(tmpdir(), 'dn-first-agents-')), sources = 'assets/agent-catalog/first-agents', record = 'src/engine/core/hub-client/internal/first-agents.json'; roots.push(root);
+  await cp(sources, join(root, sources), { recursive: true }); await mkdir(dirname(join(root, record)), { recursive: true });
+  for (const path of [`${sources}/source.json`, record]) await writeFile(join(root, path), (await readFile(path, 'utf8')).replaceAll('"version": "1.0.0"', '"version": "1.1.0"').replace('You carry out one assigned job', 'You carry out exactly one assigned job'));
+  await writeFile(join(root, sources, 'skills/bounded-work/SKILL.md'), `${await readFile(join(sources, 'skills/bounded-work/SKILL.md'), 'utf8')}\nSecond edition.\n`);
+  const next = await signedFirstAgents(signer, root);
+  return f.at({ product: { ...next.product, version: '1.1.0', revoked }, readPackage: async () => next.bytes, ...more });
+}
+const author = { schemaVersion: 1, scopeId: 's', agentId: 'deckent-author' };
 
 describe('what this build offers', () => {
   it('has no publisher key: unavailable, and neither an inspection nor a decision opens the ledger', async () => {
@@ -201,14 +213,54 @@ describe('what stops it', () => {
     } finally { db.close(); }
   });
   it('an older build refuses to install over a newer package, and a newer one names the installed version', async () => {
-    const f = await setup(), root = await mkdtemp(join(tmpdir(), 'dn-first-agents-')), sources = 'assets/agent-catalog/first-agents', record = 'src/engine/core/hub-client/internal/first-agents.json'; roots.push(root);
-    await cp(sources, join(root, sources), { recursive: true }); await mkdir(dirname(join(root, record)), { recursive: true });
-    for (const path of [`${sources}/source.json`, record]) await writeFile(join(root, path), (await readFile(path, 'utf8')).replaceAll('"version": "1.0.0"', '"version": "1.1.0"'));
-    const next = await signedFirstAgents(f.signed.signer, root), newer = f.at({ product: { ...next.product, version: '1.1.0' }, readPackage: async () => next.bytes });
+    const f = await setup(), newer = await nextVersion(f);
     await f.trust(); const old = await f.command('old');
     await newer.install({ scopeId: 's', commandId: 'new', previewDigest: (await newer.inspect('s')).previewDigest }); const before = rows(f.path);
     await expect(f.app.install(old)).rejects.toThrow(code('HUB_DOWNGRADE_REFUSED')); expect(rows(f.path)).toEqual(before);
-    expect(await f.app.inspect('s')).toMatchObject({ state: 'conflict', conflicts: expect.arrayContaining(['package/deckent/first-agents@1.1.0']) });
+    expect(await f.app.inspect('s')).toMatchObject({ state: 'conflict', conflicts: ['package/deckent/first-agents@1.1.0'], installed: { version: '1.1.0' }, previewDigest: null });
+  });
+});
+
+describe('a later version over the installed one', () => {
+  const installed = async () => { const f = await setup(); await f.trust(); await f.app.install(await f.command('install')); return { f, newer: await nextVersion(f), catalog: new AgentCatalogApplication(f.catalog) }; };
+  const upgrade = async (app: Fixture['app'], commandId = 'upgrade') => app.install({ scopeId: 's', commandId, previewDigest: (await app.inspect('s')).previewDigest ?? '0'.repeat(64) });
+  it('is offered with what changes, then replaces every member together; the earlier receipt, revision and a job frozen on it stay', async () => {
+    const { f, newer } = await installed(), store = await f.deps.openStore('read');
+    try {
+      await new AgentStandingApplication(f.catalog).change({ ...author, commandId: 'promote', action: 'promote', revision: 1, workClass: 'small', expectedStandingRevision: 1, suggestionId: null });
+      const pick = async () => (await selectTaskAgents(graph('small'), undefined, 's', store)).get('t0')!.seal, frozen = await pick(), before = rows(f.path), old = await store.standings('s', 'deckent-author', 1);
+      const offered = await newer.inspect('s');
+      expect(offered).toMatchObject({ state: 'upgrade', installed: { version: '1.0.0', kept: [] }, package: { version: '1.1.0' } }); expect(rows(f.path)).toEqual(before);
+      expect(offered.members.map(row => [row.id, row.change])).toEqual([['bounded-work', 'changed'], ['independent-review', 'same'], ['outcome-walk', 'same'], ['deckent-author', 'changed'], ['deckent-reviewer', undefined], ['deckent-walker', undefined]]);
+      expect((await upgrade(newer)).state).toBe('installed');
+      expect((await store.builtinInstalls('s')).map(row => row.version).sort()).toEqual(['1.0.0', '1.1.0']); expect(await store.retainedArtifacts()).toHaveLength(2);
+      expect(await store.standings('s', 'deckent-author', 1)).toEqual(old);
+      const next = await pick(); expect([frozen, next].map(row => [row.revision, row.standing])).toEqual([[1, 'active'], [2, 'candidate']]);
+      const text = async (seal: typeof frozen) => Buffer.from((await selectedHubSkillFiles(store, f.deps.artifacts, 's', seal))[0]!.bytes).toString();
+      expect(await text(frozen)).not.toContain('Second edition.'); expect(await text(next)).toContain('Second edition.');
+    } finally { store.close(); }
+  });
+  it('an upgrade that is cut short writes nothing: the old version goes on, and the same step then finishes', async () => {
+    const { f, newer } = await installed(), before = rows(f.path), broken = await nextVersion(f, { openStore: async access => Object.assign(await f.deps.openStore(access), { saveBuiltinInstall: async () => { throw new Error('power lost'); } }) });
+    await expect(upgrade(broken)).rejects.toThrow('power lost'); expect(rows(f.path)).toEqual(before);
+    expect(await f.app.inspect('s')).toMatchObject({ state: 'installed', storedCopy: 'present' });
+    expect((await upgrade(newer)).state).toBe('installed');
+  });
+  it.each([['edited', 'edited-agent/deckent-author'], ['edited skill', 'edited-skill/outcome-walk'], ['retired', 'retired-agent/deckent-author']])('what a person %s is named and never written over or brought back, also when it happens after the card was shown', async (how, conflict) => {
+    const { f, newer, catalog } = await installed(), shown = (await newer.inspect('s')).previewDigest!, before = await catalog.inspectAgent(author); if (before.status !== 'ok') throw new Error('no agent');
+    if (how === 'edited') await catalog.defineAgent({ ...author, commandId: 'mine', expectedRevision: 1, content: { ...before.item.content, name: 'Mine' } });
+    else if (how === 'retired') await new AgentStandingApplication(f.catalog).change({ ...author, commandId: 'retire', action: 'retire', revision: 1, workClass: 'small', expectedStandingRevision: 1, suggestionId: null });
+    else await catalog.defineSkill({ schemaVersion: 1, scopeId: 's', commandId: 'mine', expectedRevision: 1, skillId: 'outcome-walk', content: { name: 'Mine', text: 'My own.' } });
+    const kept = rows(f.path);
+    expect(await newer.install({ scopeId: 's', commandId: 'late', previewDigest: shown })).toMatchObject({ state: 'conflict', conflicts: [conflict], installed: { version: '1.0.0' }, previewDigest: null }); expect(rows(f.path)).toEqual(kept);
+  });
+  it('another publisher key, a withdrawn key and a withdrawn new version are refused; the installed version stays', async () => {
+    const { f, newer } = await installed(), other = await nextVersion(f, { signer: throwawaySigner() }), before = rows(f.path);
+    expect(await upgrade(other)).toMatchObject({ state: 'conflict', conflicts: [`publisher/${f.signed.keyId}`] });
+    const withdrawn = await nextVersion(f, { revoked: { keyIds: [], packages: ['deckent/first-agents@1.1.0'] } });
+    expect((await upgrade(withdrawn)).state).toBe('revoked'); expect(rows(f.path)).toEqual(before); expect((await f.app.inspect('s')).state).toBe('installed');
+    await f.signers.revoke({ schemaVersion: 1, scopeId: 's', commandId: 'revoke', keyId: f.signed.keyId }); const after = rows(f.path);
+    expect((await upgrade(newer)).state).toBe('revoked'); expect(rows(f.path)).toEqual(after);
   });
 });
 

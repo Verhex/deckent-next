@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { HubError, canonicalHubJson, clientCommandIdSchema, hubDigestSchema, identitySchema, isAiPrincipal, type VerifiedPrincipal } from '#domain/index.js';
 import { ed25519KeyId, sha256 } from '#platform/index.js';
-import { AgentCatalogApplication, SignerKeyApplication } from '#engine/core/agent-catalog/index.js';
+import { AgentCatalogApplication, SignerKeyApplication, personaDigest } from '#engine/core/agent-catalog/index.js';
 import { authenticate, verifiedPrincipal } from '#engine/core/authentication/index.js';
 import { skillContentV2Digest, verifyHubPackage } from '#engine/core/hub/index.js';
 import { decodeHubBundle, encodeHubBundle, hubSkillContentOf } from './bundle.js';
@@ -38,16 +38,23 @@ export function verifyBuiltinPackage(product: BuiltinAgentPackage, bytes: Uint8A
         || !manifest.items.some(own => own.kind === 'skill' && own.skillId === ref.skillId && skillContentV2Digest(hubSkillContentOf(bundle, own)) === ref.digest))))) throw new HubError('HUB_PACKAGE_INVALID');
   return bundle;
 }
+/** The digest a receipt keeps for this member's signed text. */
+function signedText(bundle: HubBundle, kind: 'agent' | 'skill', id: string): string | undefined {
+  const item = bundle.manifest.items.find(row => row.kind === 'skill' ? kind === 'skill' && row.skillId === id : kind === 'agent' && row.agentId === id);
+  return item?.kind === 'skill' ? skillContentV2Digest(hubSkillContentOf(bundle, item)) : item && personaDigest(item.persona);
+}
 /** One order for every caller: a withdrawn publisher is said before "installed", and what blocks an install before the person is asked to trust. */
 export function builtinPackageState(f: { readonly offered: boolean; readonly verified: boolean; readonly revoked: boolean; readonly installed: boolean; readonly conflicts: number;
-  readonly trusted: boolean }): FirstPackageState['state'] {
-  return !f.offered ? 'unavailable' : !f.verified ? 'invalid' : f.revoked ? 'revoked' : f.installed ? 'installed' : f.conflicts ? 'conflict' : f.trusted ? 'ready' : 'untrusted';
+  readonly trusted: boolean; readonly upgrade?: boolean }): FirstPackageState['state'] {
+  return !f.offered ? 'unavailable' : !f.verified ? 'invalid' : f.revoked ? 'revoked' : f.installed ? 'installed' : f.conflicts ? 'conflict' : !f.trusted ? 'untrusted' : f.upgrade ? 'upgrade' : 'ready';
 }
 
 /**
  * SA1 (owner 389): the product's own signed agent package. No Hub source, feed or root is involved. Trust is a person's `import` signer row; the
  * install writes the skills, the ready agents (as candidates), their audit events and one sealed receipt in a single ledger transaction through the
- * catalog's own import and define. A state that stands in the way is returned, never written past; AI principals are refused here as well.
+ * catalog's own import and define. A later version goes over an earlier one the same way: every member gets its next revision and a receipt of its own, all or
+ * nothing, so no mixed version can be selected; earlier revisions, scorecards and receipts stay, and a Run keeps the revision it was admitted with.
+ * A state that stands in the way is returned, never written past; AI principals are refused here as well.
  */
 export class BuiltinPackageApplication {
   constructor(private readonly deps: BuiltinPackageDependencies) {}
@@ -83,11 +90,14 @@ export class BuiltinPackageApplication {
   private async evaluate(store: HubClientStore, scopeId: string, principal: VerifiedPrincipal, bundle: HubBundle) {
     const { product, catalog } = this.deps, identity = this.identity()!, { keyId } = identity.publisher, conflicts: string[] = [];
     const installs = (await store.builtinInstalls(scopeId)).filter(row => row.packageId === product.packageId);
-    const installed = installs.find(row => row.version === product.version && row.manifestDigest === product.manifestDigest), other = installs.find(row => row !== installed);
+    const newest = [...installs].sort((a, b) => higherHubVersion(a.version, b.version) ? -1 : 1), current = newest[0];
+    const installed = current?.version === product.version && current.manifestDigest === product.manifestDigest ? current : undefined, other = installed ? undefined : current;
+    const prior = other && higherHubVersion(product.version, other.version) ? other : undefined;
     const signer = await store.signer(scopeId, keyId), trusted = signer?.state === 'active' && signer.purpose === 'import' && signer.publicKey === product.publisher!.publicKey;
     const revoked = builtinPackageRevoked(product.revoked, { keyId, packageId: product.packageId, version: product.version }) || signer?.state === 'revoked' || (await localRevokedKeyIds(this.deps, scopeId)).includes(keyId);
     if (signer?.state === 'active' && !trusted) conflicts.push(`signer/${keyId}`);
-    if (other) conflicts.push(`${other.version === product.version ? 'copy' : 'package'}/${other.packageId}@${other.version}`);
+    if (other && !prior) conflicts.push(`${other.version === product.version ? 'copy' : 'package'}/${other.packageId}@${other.version}`);
+    if (prior && prior.publisher.keyId !== keyId) conflicts.push(`publisher/${prior.publisher.keyId}`);
     const known = catalog.workClassIds ? await catalog.workClassIds(scopeId) : [], first = await this.deps.firstWorkClass(), members: PackageMember[] = [];
     for (const row of product.members) {
       const item = bundle.manifest.items.find(value => value.kind === 'agent' && row.kind === 'agent' && value.agentId === row.id), ready = row.availability === 'ready';
@@ -99,17 +109,26 @@ export class BuiltinPackageApplication {
         workClasses = own ? (await store.loadAgent(scopeId, own.id, own.revision))?.content.workClasses ?? [] : [...new Set(wanted.flatMap(value => value.id ? [value.id] : []))];
         if (!installed) for (const value of wanted) if (!value.id || !known.includes(value.id)) conflicts.push(`work-class/${value.id ?? value.hint}`);
       }
-      const packaged = other?.items.some(value => value.kind === row.kind && value.id === row.id); // the other install's own, not the person's
-      if (ready && !installed && !packaged && await (row.kind === 'skill' ? store.loadSkill(scopeId, row.id) : store.loadAgent(scopeId, row.id))) conflicts.push(`${row.kind}/${row.id}`);
-      members.push({ kind: row.kind, id: row.id, version: row.version, purposeKey: row.purposeKey, workClasses, availability: row.availability });
+      // The package's own last revision of this member, whichever version brought it; any other row under the name is the person's.
+      const before = newest.flatMap(value => value.items).find(value => value.kind === row.kind && value.id === row.id);
+      if (ready && !installed) {
+        const now = await (row.kind === 'skill' ? store.loadSkill(scopeId, row.id) : store.loadAgent(scopeId, row.id));
+        if (now && !before) conflicts.push(`${row.kind}/${row.id}`);
+        else if (prior && before && now?.revision !== before.revision) conflicts.push(`edited-${row.kind}/${row.id}`);
+        else if (prior && before && row.kind === 'agent' && (await store.standings(scopeId, row.id, before.revision)).some(value => value.standing === 'retired')) conflicts.push(`retired-agent/${row.id}`);
+      }
+      const change = !prior || !ready ? undefined : !before ? 'new' as const : before.digest === signedText(bundle, row.kind, row.id) ? 'same' as const : 'changed' as const;
+      members.push({ kind: row.kind, id: row.id, version: row.version, purposeKey: row.purposeKey, workClasses, availability: row.availability, ...(change ? { change } : {}) });
     }
-    const state = builtinPackageState({ offered: true, verified: true, revoked, installed: installed !== undefined, conflicts: conflicts.length, trusted });
-    const shown = { schemaVersion: 1 as const, scopeId, state, package: identity, members, conflicts: state === 'conflict' ? conflicts : [], ...(installed ? await this.copyState(await this.storedCopy(installed)) : {}) };
+    const state = builtinPackageState({ offered: true, verified: true, revoked, installed: installed !== undefined, conflicts: conflicts.length, trusted, upgrade: prior !== undefined });
+    const ready = product.members.filter(row => row.availability === 'ready').map(row => `${row.kind}/${row.id}`);
+    const shown = { schemaVersion: 1 as const, scopeId, state, package: identity, members, conflicts: state === 'conflict' ? conflicts : [],
+      ...(other ? { installed: { version: other.version, kept: other.items.map(row => `${row.kind}/${row.id}`).filter(row => !ready.includes(row)) } } : {}), ...(installed ? await this.copyState(await this.storedCopy(installed)) : {}) };
     // Only the exact bytes the receipt names can take the place of a damaged copy.
     const repairable = state === 'installed' && shown.storedCopy === 'damaged' && sha256(encodeHubBundle(bundle)) === installed?.bundle.digest;
-    const decidable = state === 'untrusted' || state === 'ready' || repairable;
+    const decidable = state === 'untrusted' || state === 'ready' || state === 'upgrade' || repairable;
     return { view: { ...shown, previewDigest: decidable ? sha256(canonicalHubJson({ ...shown, principal: { issuer: principal.issuer, subject: principal.subject } })) : null } satisfies FirstPackageState,
-      downgrade: other !== undefined && higherHubVersion(other.version, product.version) };
+      downgrade: other !== undefined && higherHubVersion(other.version, product.version), prior };
   }
   async inspect(scopeId: string, credential?: unknown): Promise<FirstPackageState> { return this.read(identitySchema.parse(scopeId), credential, false); }
   private async read(scopeId: string, credential: unknown, decides: boolean): Promise<FirstPackageState> {
@@ -134,7 +153,7 @@ export class BuiltinPackageApplication {
     const store = await this.deps.openStore('write');
     try {
       return await store.atomic(async () => {
-        const { view, downgrade } = await this.evaluate(store, scopeId, principal, bundle), replay = (await store.builtinInstalls(scopeId)).find(row => row.commandId === command.commandId);
+        const { view, downgrade, prior } = await this.evaluate(store, scopeId, principal, bundle), replay = (await store.builtinInstalls(scopeId)).find(row => row.commandId === command.commandId);
         if (replay && replay.commandDigest !== commandDigest) throw new HubClientError('HUB_INSTALL_CONFLICT');
         if (downgrade) throw new HubClientError('HUB_DOWNGRADE_REFUSED');
         if (view.state === 'installed' && view.previewDigest && !replay) {
@@ -145,28 +164,30 @@ export class BuiltinPackageApplication {
           catch (error) { if (keptCopyProblem(error) === 'unsafe') return { ...view, ...await this.copyState('unsafe'), previewDigest: null }; throw error; }
           return (await this.evaluate(store, scopeId, principal, bundle)).view;
         }
-        if (view.state !== 'ready') return view;
+        if (view.state !== 'ready' && view.state !== 'upgrade') return view;
         if (view.previewDigest !== command.previewDigest) throw new HubClientError('HUB_INSTALL_CONFLICT');
-        await this.write(store, view, bundle, command, commandDigest, principal);
+        await this.write(store, view, bundle, command, commandDigest, principal, prior !== undefined);
         return (await this.evaluate(store, scopeId, principal, bundle)).view;
       });
     } finally { store.close(); }
   }
   /** The caller holds the one transaction. The catalog verifies each skill against the scope's own active `import` row (no borrowed trust anchor). */
-  private async write(store: HubClientStore, view: FirstPackageState, bundle: HubBundle, command: z.infer<typeof commandSchema>, commandDigest: string, principal: VerifiedPrincipal) {
+  private async write(store: HubClientStore, view: FirstPackageState, bundle: HubBundle, command: z.infer<typeof commandSchema>, commandDigest: string, principal: VerifiedPrincipal, upgrade: boolean) {
     const { scopeId } = command, { manifest } = bundle, { catalog: deps, artifacts } = this.deps, source = { ref: `builtin:${manifest.packageId}@${manifest.version}` };
     const catalog = new AgentCatalogApplication({ ...deps, verifier: verifiedPrincipal(principal), openStore: async () => store.borrowCatalog() });
-    const base = (kind: string, id: string) => ({ schemaVersion: 1, scopeId, commandId: hubItemCommandId(command.commandId, kind, `${manifest.packageId}/${id}`), expectedRevision: null });
+    // Over an earlier version the evaluated revision is the next one's parent; the new text starts as a candidate, like any import.
+    const base = async (kind: 'agent' | 'skill', id: string) => ({ schemaVersion: 1, scopeId, commandId: hubItemCommandId(command.commandId, kind, `${manifest.packageId}/${id}`),
+      expectedRevision: upgrade ? (await (kind === 'skill' ? store.loadSkill(scopeId, id) : store.loadAgent(scopeId, id)))?.revision ?? null : null });
     const items: { kind: 'agent' | 'skill'; id: string; revision: number; digest: string }[] = [];
     for (const item of manifest.items) if (item.kind === 'skill') {
-      const content = hubSkillContentOf(bundle, item), done = await catalog.importHubSkill({ ...base('skill', item.skillId), skillId: item.skillId, content, source, pin: skillContentV2Digest(content), signature: item.signature });
+      const content = hubSkillContentOf(bundle, item), done = await catalog.importHubSkill({ ...await base('skill', item.skillId), skillId: item.skillId, content, source, pin: skillContentV2Digest(content), signature: item.signature });
       items.push({ kind: 'skill', id: item.skillId, revision: done.item.revision, digest: done.item.contentDigest });
     }
     for (const item of manifest.items) if (item.kind === 'agent') {
       const member = view.members.find(row => row.kind === 'agent' && row.id === item.agentId)!;
       if (member.availability !== 'ready') continue;
       const skills = item.skills.map(ref => ({ skillId: ref.skillId, revision: items.find(row => row.kind === 'skill' && row.id === ref.skillId)!.revision, digest: ref.digest }));
-      const done = await catalog.defineAgent({ ...base('agent', item.agentId), agentId: item.agentId, content: { name: item.name, persona: item.persona, workClasses: member.workClasses, skills, parentAgentId: null } });
+      const done = await catalog.defineAgent({ ...await base('agent', item.agentId), agentId: item.agentId, content: { name: item.name, persona: item.persona, workClasses: member.workClasses, skills, parentAgentId: null } });
       items.push({ kind: 'agent', id: item.agentId, revision: done.item.revision, digest: done.item.personaDigest });
     }
     await store.saveBuiltinInstall(builtinPackageInstallSchema.parse({ schemaVersion: 1, scopeId, packageId: manifest.packageId, version: manifest.version, manifestDigest: bundle.envelope.payloadDigest,

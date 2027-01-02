@@ -82,7 +82,7 @@
   "agentsetup.package.conflictSee": "To see your agents and skills: deckent agents --scope {sh_scope}",
   "agentsetup.conflict.agent": "You already have your own agent named {id}. It is not overwritten. Limit: a used name cannot be freed in this scope, not even by retiring the agent, so this package cannot be installed here. Go on with your own agent, or install the package in another scope: deckent agents setup --scope <other scope>",
   "agentsetup.conflict.skill": "You already have your own skill named {id}. It is not overwritten.",
-  "agentsetup.conflict.package": "Another version of this package is already installed ({id}).",
+  "agentsetup.conflict.package": "A later version of this package is already installed ({id}). An earlier one is not put over it; use a deckent version that is at least as new as the one that installed it.",
   "agentsetup.conflict.copy": "Another signed copy of this same version is already installed ({id}). The installed one stays as it is.",
   "agentsetup.conflict.workClass": "This installation has no work type {id}, which an agent in the package needs.",
   "agentsetup.conflict.signer": "The publisher's key ({id}) is already registered here for another purpose.",
@@ -110,5 +110,18 @@
   "agentsetup.repair.busy": "The kept copy of this package could not be read right now: another deckent command is using the package store. Run this command again in a moment.",
   "agentsetup.repair.unsafe": "The kept copy of this package is not used: the owner, permission or links of a file or folder in the package store are not what deckent requires. Jobs that use its skills cannot start. deckent does not touch these files; nothing was changed. Ask the person who manages this computer to check them.",
   "agentsetup.repair.permission": "The kept copy of this package is not used: the permission of one file or folder in the package store is not what deckent requires. Jobs that use its skills cannot start. deckent does not touch it; nothing was changed.\nTo open it to you only: chmod {mode} {sh_path}\nThen: deckent agents setup --scope {sh_scope}",
-  "agentsetup.repair.tooLarge": "The kept copy of this package was not read: it is larger than the artifacts.maxBytes setting allows. Jobs that use its skills cannot start. The copy is not damaged; raise artifacts.maxBytes."
+  "agentsetup.repair.tooLarge": "The kept copy of this package was not read: it is larger than the artifacts.maxBytes setting allows. Jobs that use its skills cannot start. The copy is not damaged; raise artifacts.maxBytes.",
+  "agentsetup.upgrade.title": "Upgrade the first agents?",
+  "agentsetup.upgrade.head": "Package: {package} {old} → {version} · signature checked: {name}\nScope: {scope}",
+  "agentsetup.conflict.publisher": "The installed version was signed with another publisher key ({id}). An upgrade needs the same key. To use the new version, install it in another scope: deckent agents setup --scope <other scope>",
+  "agentsetup.upgrade.kept": "No longer in the package; stays as it is: {members}",
+  "agentsetup.upgrade.effect": "Everything is upgraded together or nothing is.\nNew jobs use the new texts; a job that was already accepted goes on with the version it started with.\nThe upgraded agent starts again as a candidate: you are asked on a card for every job until you promote it. Its new version starts a new scorecard.\nPermission given: none. No model is chosen and nothing starts running.\nEarlier versions, scorecards and history stay in your records.\nTo undo: {old} cannot be put back in this scope. To stop the agent: deckent agents retire {sh_agent} --scope {sh_scope}\nA retired agent gets no new work, and later versions of this package are then not installed here.\nTo read the new texts first, answer no and run: deckent agents setup --verbose --scope {sh_scope}",
+  "agentsetup.change.new": "new",
+  "agentsetup.change.changed": "text changed",
+  "agentsetup.change.same": "same text",
+  "agentsetup.package.upgrade": "First agents: {old} installed. A new version is available: {version} ({name}). The installed one goes on working until you upgrade.",
+  "agentsetup.package.stays": "The installed version {old} stays as it is.",
+  "agentsetup.conflict.editedAgent": "You changed the agent {id} yourself after it was installed. Your version is not overwritten. To use the new package version, install it in another scope: deckent agents setup --scope <other scope>",
+  "agentsetup.conflict.editedSkill": "You changed the skill {id} yourself after it was installed. Your version is not overwritten. To use the new package version, install it in another scope: deckent agents setup --scope <other scope>",
+  "agentsetup.conflict.retiredAgent": "You retired the agent {id}. It is not brought back. To use the new package version, install it in another scope: deckent agents setup --scope <other scope>"
 }

@@ -21,14 +21,18 @@ export const builtinPackageRevoked = (revoked: BuiltinAgentPackage['revoked'], r
 
 /** One member as a card shows it. `version`: the definition's own version in the product record; `workClasses`: what an install binds here (a waiting agent binds none). */
 export interface PackageMember { readonly kind: 'agent' | 'skill'; readonly id: string; readonly version: number; readonly purposeKey: string; readonly workClasses: readonly string[];
-  readonly availability: 'ready' | 'waits-reviewer-step' | 'waits-walker-step' }
+  readonly availability: 'ready' | 'waits-reviewer-step' | 'waits-walker-step';
+  /** Only over an earlier version: how this member's signed text differs from the installed one. */ readonly change?: 'new' | 'changed' | 'same' }
 /** The one path whose permission alone is wrong, and the permission that puts it right. */
 export type CopyFix = Readonly<{ path: string; mode: '600' | '700' }>;
-/** `conflicts` names what stands in the way: `skill/<id>`, `agent/<id>`, `package/<id>@<version>`, `copy/<id>@<version>` (this version, signed again), `signer/<key id>` or `work-class/<id>`. */
+/** `conflicts` names what stands in the way: `skill/<id>`, `agent/<id>`, `package/<id>@<version>` (a later version is installed), `copy/<id>@<version>` (this version, signed again), `signer/<key id>`, `work-class/<id>`,
+ * `publisher/<key id>` (the installed version was signed with that other key), or what a person did to the installed version's own member: `edited-skill/<id>`, `edited-agent/<id>`, `retired-agent/<id>`. */
 export interface FirstPackageState { readonly schemaVersion: 1; readonly scopeId: string;
-  readonly state: 'unavailable' | 'invalid' | 'untrusted' | 'ready' | 'installed' | 'conflict' | 'revoked';
+  readonly state: 'unavailable' | 'invalid' | 'untrusted' | 'ready' | 'upgrade' | 'installed' | 'conflict' | 'revoked';
   readonly package: null | { readonly id: string; readonly version: string; readonly digest: string; readonly publisher: { readonly name: string; readonly keyId: string } };
   readonly members: readonly PackageMember[]; readonly conflicts: readonly string[]; readonly previewDigest: string | null;
+  /** The version that is installed while this build ships another one; it goes on working until an upgrade is applied. `kept`: its members the new version no longer has. */
+  readonly installed?: { readonly version: string; readonly kept: readonly string[] };
   /** The installed package's kept copy, which every job with its skills reads; only on an installed package. `damaged` (missing or altered): such jobs cannot start; `busy`: another command holds the package store, so it is not known now;
    * `unsafe`: a file or folder of the store has another owner, permission or link than required, so it is neither read nor touched; `copyFix` names it only when
    * it is the person's own, single, and nothing but its permission is wrong. `too-large`: over this installation's `artifacts.maxBytes`, not read. An

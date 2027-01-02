@@ -82,7 +82,7 @@
   "agentsetup.package.conflictSee": "Ajanlarınızı ve becerilerinizi görmek için: deckent agents --scope {sh_scope}",
   "agentsetup.conflict.agent": "{id} adında kendi ajanınız var. Üstüne yazılmaz. Sınır: kullanılmış bir ad bu kapsamda boşaltılamaz, ajanı emekliye ayırmak da boşaltmaz; bu yüzden paket burada kurulamaz. Kendi ajanınızla sürdürün ya da paketi başka bir kapsama kurun: deckent agents setup --scope <başka kapsam>",
   "agentsetup.conflict.skill": "{id} adında kendi beceriniz var. Üstüne yazılmaz.",
-  "agentsetup.conflict.package": "Bu paketin başka bir sürümü zaten kurulu ({id}).",
+  "agentsetup.conflict.package": "Bu paketin daha yeni bir sürümü zaten kurulu ({id}). Eskisi üstüne kurulmaz; paketi kuran deckent sürümünü ya da daha yenisini kullanın.",
   "agentsetup.conflict.copy": "Bu paketin aynı sürümünün başka bir imzalı kopyası zaten kurulu ({id}). Kurulu olan olduğu gibi kalır.",
   "agentsetup.conflict.workClass": "Paketteki bir ajanın gerektirdiği {id} iş türü bu kurulumda yok.",
   "agentsetup.conflict.signer": "Yayıncının anahtarı ({id}) burada başka bir amaçla kayıtlı.",
@@ -110,5 +110,18 @@
   "agentsetup.repair.busy": "Bu paketin saklanan kopyası şu an okunamadı: başka bir deckent komutu paket deposunu kullanıyor. Biraz sonra bu komutu yeniden çalıştırın.",
   "agentsetup.repair.unsafe": "Bu paketin saklanan kopyası kullanılmıyor: paket deposundaki bir dosyanın ya da klasörün sahibi, izni ya da bağlantıları deckent'in istediği gibi değil. Becerilerini kullanan işler başlayamaz. deckent bu dosyalara dokunmaz; hiçbir şey değişmedi. Bu bilgisayarı yöneten kişiden bunları denetlemesini isteyin.",
   "agentsetup.repair.permission": "Bu paketin saklanan kopyası kullanılmıyor: paket deposundaki tek bir dosyanın ya da klasörün izni deckent'in istediği gibi değil. Becerilerini kullanan işler başlayamaz. deckent ona dokunmaz; hiçbir şey değişmedi.\nYalnız size açık yapmak için: chmod {mode} {sh_path}\nSonra: deckent agents setup --scope {sh_scope}",
-  "agentsetup.repair.tooLarge": "Bu paketin saklanan kopyası okunmadı: artifacts.maxBytes ayarının izin verdiğinden büyük. Becerilerini kullanan işler başlayamaz. Kopya bozuk değil; artifacts.maxBytes değerini yükseltin."
+  "agentsetup.repair.tooLarge": "Bu paketin saklanan kopyası okunmadı: artifacts.maxBytes ayarının izin verdiğinden büyük. Becerilerini kullanan işler başlayamaz. Kopya bozuk değil; artifacts.maxBytes değerini yükseltin.",
+  "agentsetup.upgrade.title": "İlk ajanlar yükseltilsin mi?",
+  "agentsetup.upgrade.head": "Paket: {package} {old} → {version} · imza doğrulandı: {name}\nKapsam: {scope}",
+  "agentsetup.conflict.publisher": "Kurulu sürüm başka bir yayıncı anahtarıyla imzalanmış ({id}). Yükseltme için aynı anahtar gerekir. Yeni sürümü kullanmak için onu başka bir kapsama kurun: deckent agents setup --scope <başka kapsam>",
+  "agentsetup.upgrade.kept": "Artık pakette yok, olduğu gibi kalır: {members}",
+  "agentsetup.upgrade.effect": "Ya hepsi yükseltilir ya hiçbiri.\nYeni işler yeni metinleri kullanır; daha önce kabul edilmiş iş, başladığı sürümle biter.\nYükseltilen ajan yeniden aday olarak başlar: siz onu etkin yapana kadar her işte kartla size sorulur. Yeni sürümün karnesi baştan başlar.\nVerilen yetki: yok. Model seçilmez, hiçbir iş başlamaz.\nÖnceki sürümler, karneler ve geçmiş kayıtlarınızda durur.\nGeri almak için: {old} bu kapsamda geri konamaz. Ajanı durdurmak için: deckent agents retire {sh_agent} --scope {sh_scope}\nEmekli ajan yeni iş almaz; paketin sonraki sürümleri de artık burada kurulmaz.\nÖnce yeni metinleri okumak için hayır deyip şunu çalıştırın: deckent agents setup --verbose --scope {sh_scope}",
+  "agentsetup.change.new": "yeni",
+  "agentsetup.change.changed": "metni değişti",
+  "agentsetup.change.same": "metni aynı",
+  "agentsetup.package.upgrade": "İlk ajanlar: {old} kurulu. Yeni sürüm var: {version} ({name}). Siz yükseltene kadar kurulu olan çalışmayı sürdürür.",
+  "agentsetup.package.stays": "Kurulu {old} sürümü olduğu gibi kalır.",
+  "agentsetup.conflict.editedAgent": "{id} ajanını kurulduktan sonra siz değiştirdiniz. Sizin sürümünüzün üstüne yazılmaz. Paketin yeni sürümünü kullanmak için onu başka bir kapsama kurun: deckent agents setup --scope <başka kapsam>",
+  "agentsetup.conflict.editedSkill": "{id} becerisini kurulduktan sonra siz değiştirdiniz. Sizin sürümünüzün üstüne yazılmaz. Paketin yeni sürümünü kullanmak için onu başka bir kapsama kurun: deckent agents setup --scope <başka kapsam>",
+  "agentsetup.conflict.retiredAgent": "{id} ajanını emekliye ayırdınız. Geri getirilmez. Paketin yeni sürümünü kullanmak için onu başka bir kapsama kurun: deckent agents setup --scope <başka kapsam>"
 }

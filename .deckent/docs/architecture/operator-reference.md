@@ -658,7 +658,10 @@ upgrades with `deckent policy upgrade --template current --scope <id> --preview`
 - **Built-in agents.** A release can carry one signed package with deckent's first agents and skills. Installing it takes two decisions of a
   person: trust its publisher in this scope, then install. All of it is written in one step or none of it. This source has no
   publisher key yet, so there is nothing to install. To withdraw trust: `deckent agents revoke-signer <key-id>`; that key cannot be trusted
-  again in the scope. If the installed package's kept copy is missing or altered, `deckent agents setup --status --json` says
+  again in the scope. When a later deckent release carries a later version signed with the same key, `deckent agents setup --status` says so and
+  `deckent agents setup` offers one upgrade card; `--verbose` shows the new texts first. Everything is upgraded in one step or nothing is, and no answer or a refusal leaves the
+  installed version working. Each member gets a new revision: the agent starts again as a candidate, a job that was already accepted ends with its own revision, and earlier revisions, scorecards and receipts stay. An earlier version, another publisher key, a
+  withdrawn version or key, and an agent or skill that you changed or retired are refused with the reason. If the installed package's kept copy is missing or altered, `deckent agents setup --status --json` says
   `"storedCopy": "damaged"`, and jobs with its skills do not start. `deckent agents setup` then opens
   a repair card that puts the same signed copy back; a deckent version with another copy cannot, says so and ends with exit code 1. `"busy"`
   means another command is using the package store: run it again in a moment. `"unsafe"` means the owner,
@@ -698,7 +701,8 @@ message. Work in a source checkout that you have reviewed, after `npm ci` and `n
    key id only; note the key id. An existing file is never replaced.
 3. **Make a second copy** of that file on another offline medium of the same kind. The file is not protected by a passphrase, so the medium must be
    encrypted. Disconnect the medium, connect it again and read the copy back: `node scripts/agent-package.mjs public --key <copy>` must print the key id of step 2.
-   A lost key cannot be recovered; the next package then needs a new key, and every person must trust that one.
+   A lost key cannot be recovered; the next package then needs a new key, and every person must trust that one. A scope that has
+   a package signed with the old key cannot upgrade it to a package signed with the new one.
 4. **Read what you sign:** `assets/agent-catalog/first-agents/` (`source.json` and the three `SKILL.md` files).
 5. **Sign:** `node scripts/agent-package.mjs sign --key /media/you/keys/deckent-publisher.pem --name "<publisher name>" --out /tmp/first-agents.bundle.json --values /tmp/first-agents.values.json`
    It writes both files itself (do not redirect with `>`) and replaces neither. To sign again, give new names or remove both old files.
@@ -713,7 +717,7 @@ message. Work in a source checkout that you have reviewed, after `npm ci` and `n
 earlier copy answers `conflict` to the new one. Any change to the sources needs a higher `version` in `source.json` and in the product record, and a new signature. If the key leaks, add its
 key id to `revoked.keyIds` in the product record, publish, and start again at step 2.
 That stops new installations and takes the package's agents and skills out of new selection. It does not move a scope that has already
-installed the package to the new one: there the new package answers `conflict`, because the earlier version and its names are in place.
+installed the package to the new one: there the new package answers `conflict`, because the earlier version was signed with the old key.
 
 ## Installation recovery sets
 

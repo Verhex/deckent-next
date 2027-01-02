@@ -55,6 +55,7 @@ export const bindChatOperations = (checkInstallation?: InstallationCheck): Creat
     const visible = await access.visibleRun(), jobs = personJobReads({ projectRoot, scopeId, options, access, visible,
       maxEntries: context.config.inspection.workers.maxEntries, pages: BOUNDS.pages, signal, say: value => value });
     const { matches: ids, partial } = order.run ? await jobsNamed(jobs, order.run) : await jobs.runIds('unfinished').then(({ ids, partial }) => ({ matches: ids, partial }));
+    if (order.run && !partial && !ids.length) return t('terminal.deliveryOrder.notFound', {}, language);
     if (partial || ids.length > BOUNDS.deliveryRuns || order.run && ids.length !== 1) return t('terminal.deliveryOrder.narrow', {}, language);
     return { states: await jobs.deliveries(ids), ids, jobs, context, deliver: steps.deliver };
   }

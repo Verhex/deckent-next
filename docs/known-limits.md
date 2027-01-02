@@ -226,7 +226,8 @@ between versions are in the [upgrade notes](upgrade-notes.md); the longer text t
 - **Shadow mode is not free.** With memory verification or automatic recovery set to `shadow`, deckent still calls a model, sends
   it data and can cause cost.
 - **Withdrawn publisher trust is final.** A scope cannot trust a revoked key again; its next package needs a new key.
-- **Installed first agents are not upgraded.** A newer version of that package is not installed over the earlier one.
+- **An upgrade of the first agents has no way back in that scope.** An earlier version is not installed over a later one. An
+  upgrade is also refused if it is signed with another key, or if you changed or retired an installed member; use another scope.
 - **Worker load figures are estimates.** CPU and memory of native workers are not a basis for billing.
 
 ## Hub packages and uninstall

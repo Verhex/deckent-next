@@ -649,7 +649,10 @@ gider, çağrı harcanır). Yeni kimlikler haklarını politika şablonu v15'ten
 - **Yerleşik ajanlar.** Bir sürüm, deckent'in ilk ajanlarını ve becerilerini taşıyan tek bir imzalı paketle gelebilir. Kurmak kişinin iki
   kararını ister: bu kapsamda yayıncıya güvenmek, sonra kurmak. Hepsi tek adımda yazılır ya da hiçbiri yazılmaz. Bu kaynakta henüz yayıncı
   anahtarı yoktur, bu yüzden kurulacak bir şey de yoktur. Güveni geri almak için: `deckent agents revoke-signer <anahtar-kimliği>`; o anahtara
-  bu kapsamda yeniden güvenilemez. Kurulu paketin saklanan kopyası yoksa ya da bozulmuşsa `deckent agents setup --status --json`
+  bu kapsamda yeniden güvenilemez. Sonraki bir deckent sürümü aynı anahtarla imzalanmış daha yeni bir paket taşırsa `deckent agents setup --status`
+  bunu söyler, `deckent agents setup` tek bir yükseltme kartı açar; `--verbose` önce yeni metinleri gösterir. Ya hepsi tek adımda yükseltilir ya hiçbiri; yanıt vermez ya da
+  hayır derseniz kurulu sürüm çalışmayı sürdürür. Her üye yeni revizyon alır: ajan yeniden aday olarak başlar, kabul edilmiş iş kendi revizyonuyla biter, önceki revizyonlar, karneler ve kayıtlar
+  durur. Eski sürüm, başka yayıncı anahtarı, geri çekilmiş sürüm ya da anahtar ve sizin değiştirdiğiniz ya da emekliye ayırdığınız ajan veya beceri, nedeni söylenerek reddedilir. Kurulu paketin saklanan kopyası yoksa ya da bozulmuşsa `deckent agents setup --status --json`
   `"storedCopy": "damaged"` yazar ve o becerileri kullanan işler başlamaz. `deckent agents setup` bu durumda aynı imzalı
   kopyayı geri koyan onarım kartını açar; kopyası farklı olan deckent sürümü bunu yapamaz, söyler ve çıkış kodu 1 ile biter. `"busy"`, başka
   bir komutun paket deposunu kullandığını bildirir: biraz sonra yeniden çalıştırın. `"unsafe"`, paket deposundaki
@@ -691,7 +694,8 @@ Bu adımları Linux'ta uygulayın (WSL olur); Windows ve macOS bu adımlar için
    anahtarı ve anahtar kimliğini yazar; kimliği not edin. Var olan dosyanın üzerine yazmaz.
 3. **İkinci bir kopya alın** ve aynı türden başka bir çevrimdışı ortamda saklayın. Dosya parolayla korunmaz; bu yüzden ortamın kendisi şifreli
    olmalıdır. Ortamı çıkarıp yeniden takın ve kopyayı geri okuyun: `node scripts/agent-package.mjs public --key <kopya>` 2. adımdaki anahtar kimliğini yazmalıdır.
-   Kaybolan anahtar geri getirilemez; sonraki paket yeni bir anahtar ister ve herkesin ona yeniden güvenmesi gerekir.
+   Kaybolan anahtar geri getirilemez; sonraki paket yeni bir anahtar ister ve herkesin ona yeniden güvenmesi gerekir. Eski
+   anahtarla imzalanmış paketi kurulu olan kapsam, yeni anahtarla imzalanana yükseltilemez.
 4. **İmzalayacağınız metni okuyun:** `assets/agent-catalog/first-agents/` (`source.json` ve üç `SKILL.md`).
 5. **İmzalayın:** `node scripts/agent-package.mjs sign --key /media/siz/anahtarlar/deckent-publisher.pem --name "<yayıncı adı>" --out /tmp/first-agents.bundle.json --values /tmp/first-agents.values.json`
    İki dosyayı da komut kendisi yazar (`>` ile yönlendirmeyin) ve var olanın üzerine yazmaz. Yeniden imzalamak için yeni adlar verin ya da iki eski dosyayı silin.
@@ -707,7 +711,7 @@ Bu adımları Linux'ta uygulayın (WSL olur); Windows ve macOS bu adımlar için
 kapsam yeni kopyaya `conflict` yanıtı verir. Kaynaklardaki her değişiklik, `source.json` ve ürün kaydında daha yüksek bir `version` ve yeni bir imza ister. Anahtar sızarsa kimliğini ürün
 kaydındaki `revoked.keyIds` listesine ekleyin, yayımlayın ve 2. adımdan yeniden başlayın.
 Bu, yeni kurulumları durdurur ve paketin ajanlarını ve becerilerini yeni seçimden çıkarır. Paketi daha önce kurmuş bir kapsamı yeni pakete
-geçirmez: önceki sürüm ve adları yerinde olduğu için yeni paket orada `conflict` yanıtı verir.
+geçirmez: önceki sürüm eski anahtarla imzalandığı için yeni paket orada `conflict` yanıtı verir.
 
 ## Kurulum kurtarma setleri
 
