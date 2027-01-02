@@ -4747,6 +4747,7 @@
     },
     "src/surfaces/core/setup": {
       "dependencies": [
+        "src/surfaces/core/cli-agents",
         "src/engine/core/config",
         "src/platform/core/crash-reporting",
         "src/surfaces/core/cli-identity",
@@ -5068,6 +5069,10 @@
     },
     "src/composition/core/agent-catalog": {
       "dependencies": [
+        "src/engine/core/config",
+        "src/platform/core/managed-files",
+        "src/platform/core/host",
+        "src/composition/core/config",
         "src/adapters/core/native-coding",
         "src/domain/core/agent-catalog",
         "src/domain/core/task-graph",
@@ -5075,6 +5080,7 @@
         "src/engine/core/agent-catalog",
         "src/engine/core/runtime",
         "src/domain/core/run",
+        "src/adapters/core/config-file",
         "src/adapters/core/agent-catalog-store",
         "src/adapters/core/local-keyring",
         "src/adapters/core/local-principal",
@@ -5115,7 +5121,8 @@
         "src/surfaces/core/cli-terminal",
         "src/engine/core/catalog-evolution",
         "src/domain/core/catalog-evolution",
-        "src/domain/core/hub"
+        "src/domain/core/hub",
+        "src/engine/core/hub-client"
       ],
       "plan": "LEARNING",
       "ink": false
@@ -5394,6 +5401,7 @@
     "src/composition/core/hub": {
       "dependencies": [
         "src/engine/core/hub-client",
+        "src/engine/core/agent-catalog",
         "src/adapters/core/hub-client-store",
         "src/adapters/core/local-keyring",
         "src/platform/core/managed-files",
@@ -6423,6 +6431,7 @@
       "brainwait",
       "agentstats",
       "agentsevo",
+      "agentsetup",
       "onboarding-session",
       "beuser"
     ]
@@ -6447,6 +6456,9 @@
   "markdown": {
     "trackedAllow": [
       "assets/beuser/setup-profile.example.md",
+      "assets/agent-catalog/first-agents/skills/bounded-work/SKILL.md",
+      "assets/agent-catalog/first-agents/skills/independent-review/SKILL.md",
+      "assets/agent-catalog/first-agents/skills/outcome-walk/SKILL.md",
       "README.md",
       "README.tr.md",
       "CONTRIBUTING.md",

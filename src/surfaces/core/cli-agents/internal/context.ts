@@ -1,10 +1,11 @@
 import type { ConfigLoadOptions } from '#platform/index.js';
 import type { CliBaseContext } from '#surfaces/core/cli-kit/index.js';
 import type { TerminalLaunchContext } from '#surfaces/core/cli-terminal/index.js';
-import type { AgentCatalogMutation, AgentDefineCommand, AgentInspectQuery, AgentInspection, AgentListQuery, AgentListing, SignerAddCommand, SignerEnrolCommand, SignerListQuery,
+import type { CatalogAggregatorState, AgentCatalogMutation, AgentDefineCommand, AgentInspectQuery, AgentInspection, AgentListQuery, AgentListing, SignerAddCommand, SignerEnrolCommand, SignerListQuery,
   SignerListing, SignerMutation, SignerRepairCommand, SignerRevokeCommand, SkillDefineCommand, SkillImportCommand, SkillInspectQuery, SkillInspection, SkillListQuery, SkillListing, AgentStatsQuery, AgentStatsView,
   CatalogDraft, CatalogSuggestionInspection, CatalogSuggestionListing, CatalogSuggestionState, CatalogSuggestionView, StandingBulkCommand, StandingChangeCommand, SuggestionDismissCommand, SuggestionInspectQuery,
   SuggestionListQuery } from '#engine/index.js';
+import type { AgentPackagePort, ScorecardPort } from './setup-port.js';
 import type { AgentDefinition, AgentStanding, ReadableSkillDefinition, TaskAgentSeal } from '#domain/index.js';
 
 /** K8 preview, carried unchanged to the work-input owner; not execution readiness or authority. */
@@ -12,7 +13,11 @@ export type AgentUsePreview = Pick<TaskAgentSeal, 'schemaVersion' | 'agentId' | 
 
 /** S7 agent/skill catalog: reads use the application's `inspect` authorization; define and define-skill run only from a person's terminal card. */
 export interface AgentsCommandContext extends CliBaseContext, Pick<TerminalLaunchContext, 'configChoiceSources'> {
+  /** `agents setup`: the product's signed first package (absent: this build has none) and the shadow scorecards. */
+  agentPackage?: AgentPackagePort; scorecards?: ScorecardPort;
   prepareAgentUse?: (root: string, input: Readonly<{ schemaVersion: 1; scopeId: string; taskId: string; agentId: string; expectedRevision: number }>, options: ConfigLoadOptions) => Promise<AgentUsePreview>;
+  /** The identity that seals this scope's scorecards and whether it can sign now (read only; grants nothing). */
+  inspectCatalogAggregator?: (root: string, scopeId: string, options: ConfigLoadOptions) => Promise<CatalogAggregatorState>;
   inspectCatalogMonitor?: (root: string, scopeId: string, options: ConfigLoadOptions) => Promise<readonly string[]>;
   listAgents?: (root: string, input: AgentListQuery, options: ConfigLoadOptions) => Promise<AgentListing>;
   inspectAgent?: (root: string, input: AgentInspectQuery, options: ConfigLoadOptions) => Promise<AgentInspection>;

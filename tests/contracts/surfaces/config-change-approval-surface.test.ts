@@ -106,6 +106,9 @@ describe('the model cannot reach a config write', () => {
       .map(path => path.replaceAll('\\', '/')).sort();
     // COLDSTART: the human CLI entry's host wiring lives in its host module (loaded only when a command runs).
     expect(writers).toEqual([
+      // SA1 `deckent agents setup`: the person's scorecards card sets `catalogEvolution.mode` to shadow through the same governed writer, after the
+      // `agents.setup` person witness; an AI channel is refused before any read (agents-scorecards.test.ts). Reached from the human CLI host only.
+      'src/composition/core/agent-catalog/internal/scorecards.ts',
       // B1 (11978e6db): person-witnessed setup, through the same policy/approval/digest/audit writer; AI and MCP are refused before reads.
       'src/composition/core/beuser/internal/setup.ts',
       'src/composition/core/cli/internal/host.ts', 'src/composition/core/config/index.ts', 'src/composition/core/config/internal/configured.ts',

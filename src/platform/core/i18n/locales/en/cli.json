@@ -507,6 +507,7 @@
   "cli.human.scope.defaultOption": "{scope} (default)",
   "cli.human.scope.noticeDefault": "scope: {scope} (default)",
   "cli.human.scope.notice": "scope: {scope}",
+  "cli.human.scope.noticeSole": "scope: {scope} (the only one you can use)",
   "cli.human.acceptance.line": "accepted on: {kind} · {check}",
   "cli.human.acceptance.exitCode": "exit code",
   "cli.human.acceptance.operationRecord": "operation record read back by the system",

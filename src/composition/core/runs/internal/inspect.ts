@@ -2,7 +2,7 @@ import { setImmediate as yieldRead } from 'node:timers/promises';
 import { inspectExitReconciliation, queryFailure } from '#composition/core/query-errors/index.js';
 import { SystemTrustedClock, ErrorRegistry, isAuthorizationRefusal, isCodedError, PERSON_AUTHORIZATION_REFUSALS, inspectProductDirectory, type ConfigLoadOptions } from '#platform/index.js';
 import { readSqliteRunSpendReservations, workerLoginWaits, openLocalIntegrityAuthority, readMonitorRunPage, FileArtifactStore, GIT_QUEUE_DISPLAY, SqliteTargetQueue, inventoryReadsPerCall, withInventoryReads, openSqliteLedgerReadOnly } from '#adapters/index.js';
-import { runSpending, verifyApproval, runtimeRunListSchema, authenticate, verifiedPrincipal, DispatchPolicyAuthorization, RunInspectionApplication, needsExitReconciliation, observeRunQueue, queueObservationReadLimit, runQuerySchema, RunPolicyAuthorization, type DispatchIdentityAuthorization, type RunObservation, type RunQuery, type RunView } from '#engine/index.js';
+import { runSpending, verifyApproval, runtimeRunListSchema, authenticate, verifiedPrincipal, DispatchPolicyAuthorization, RunInspectionApplication, repeatHold, observeRunQueue, queueObservationReadLimit, runQuerySchema, RunPolicyAuthorization, type DispatchIdentityAuthorization, type RunObservation, type RunQuery, type RunView } from '#engine/index.js';
 import { contextPolicySource } from '#composition/core/policy/index.js';
 import { loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
 import { observeConfiguredRunResults } from './result-view.js';
@@ -11,7 +11,7 @@ import { configuredWorkCostEvidence } from '#composition/core/resource-observati
 import { inspectConfiguredRunProgression } from './progression.js';
 type ScopeContext = Awaited<ReturnType<typeof loadConfiguredScopeContext>>;
 async function observeConfiguredQueueRun(query: RunQuery, config: ScopeContext['config'], path: ScopeContext['path'], principal: ScopeContext['principal'], authorization: DispatchIdentityAuthorization,
-  exitReconciliation?: 'pending', shared?: SqliteTargetQueue) {
+  exitReconciliation?: 'pending' | 'unknown', shared?: SqliteTargetQueue) {
   const limit = config.targetQueue.perTarget;
   const read = (queue: SqliteTargetQueue) => observeRunQueue(queue.forRun(query.scopeId, query.runId, queueObservationReadLimit(limit)), queue, limit, principal, authorization, GIT_QUEUE_DISPLAY, exitReconciliation);
   if (shared) return read(shared);
@@ -41,7 +41,7 @@ async function observeRun(query: RunQuery, inspected: RunView, reads: RunReads, 
   let observation: RunObservation | undefined;
   let run = await observeConfiguredRunResults(config, options.env, inspected, principal, authorization, undefined, reads.dismissed(query.runId), value => { observation = value; });
   // K09 R9: this read already holds the Run, so a ticket's repeat-work reason takes its exit-evidence state from it.
-  const targetQueue = await observeConfiguredQueueRun(query, config, path, principal, authorization, needsExitReconciliation(inspected) ? 'pending' : undefined, queue).catch((error: unknown) => {
+  const targetQueue = await observeConfiguredQueueRun(query, config, path, principal, authorization, repeatHold(inspected), queue).catch((error: unknown) => {
     if (reads.closedQueue === 'omit' && isAuthorizationRefusal(queryFailure(error).code, { include: PERSON_AUTHORIZATION_REFUSALS })) return { records: [], truncated: false };
     throw error;
   });

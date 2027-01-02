@@ -1,6 +1,6 @@
 import { z } from 'zod';
-import { persistedString, HUB_LIMITS, HubError, canonicalHubJson, hubEnvelopeSchema, hubFilePathSchema, hubKeyDelegationSchema, hubPackageSchema, requireBoundedHubJson } from '#domain/index.js';
-import { verifyHubPackageFiles } from '#engine/core/hub/index.js';
+import { persistedString, HUB_LIMITS, HubError, canonicalHubJson, hubEnvelopeSchema, hubFilePathSchema, hubKeyDelegationSchema, hubPackageSchema, requireBoundedHubJson, type HubSkillContent, type HubSkillItem } from '#domain/index.js';
+import { hubSkillDocumentBody, verifyHubPackageFiles } from '#engine/core/hub/index.js';
 import type { HubBundle } from './contract.js';
 const bundleSchema = z.strictObject({ manifest: hubPackageSchema, envelope: hubEnvelopeSchema,
   files: z.array(z.strictObject({ path: hubFilePathSchema, base64: persistedString(z.string().max(HUB_LIMITS.packageMaxBytes)) })).max(HUB_LIMITS.packageMaxFiles),
@@ -29,4 +29,9 @@ export function encodeHubBundle(bundle: HubBundle): Uint8Array {
   if (bytes.byteLength > HUB_LIMITS.packageMaxBytes) throw new HubError('HUB_LIMIT_EXCEEDED');
   if (!bundleSchema.safeParse(value).success) throw new HubError('HUB_PACKAGE_INVALID');
   return bytes;
+}
+/** The catalog content of one packaged skill, read from its own SKILL.md bytes. */
+export function hubSkillContentOf(bundle: HubBundle, item: HubSkillItem): HubSkillContent {
+  const bytes = bundle.files.find(file => file.path === `skills/${item.name}/SKILL.md`)!.bytes;
+  return { name: item.name, description: item.description, text: hubSkillDocumentBody(new TextDecoder('utf-8', { fatal: true }).decode(bytes), item.name, item.description), files: item.files };
 }

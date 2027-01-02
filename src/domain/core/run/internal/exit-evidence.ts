@@ -12,3 +12,6 @@ export const runAwaitsOutcomeDecision = (run: { readonly state?: { readonly kind
   run.state?.kind === 'running' && run.cancellationRequested === true && !!run.tasks?.some(task => task.custodyDisposition === 'released')
   && run.tasks.every(task => task.phase === 'reconciling' ? task.custodyDisposition === 'released' : ['accepted', 'failed', 'cancelled', 'skipped'].includes(task.phase ?? ''));
 export const runAwaitsExitReconciliation = (run: { readonly tasks: readonly ExitEvidenceTask[] }) => run.tasks.some(task => taskExitEvidenceDeadline(task) !== undefined);
+/** What keeps a next step from repeating a Run's work: missing exit evidence ('pending'), or an effect nobody has settled yet ('unknown': inspect first). */
+export const runRepeatHold = (run: { readonly tasks: readonly (ExitEvidenceTask & { readonly unresolvedEffects?: boolean | undefined })[] }): 'pending' | 'unknown' | undefined =>
+  runAwaitsExitReconciliation(run) ? 'pending' : run.tasks.some(task => task.unresolvedEffects) ? 'unknown' : undefined;

@@ -243,3 +243,20 @@ it.each(['en', 'tr'] as const)('%s: a worker ended by its time or output limit s
   expect(time).toContain(t('cli.worker.timeLimit', { limit: formatDuration(60_000, locale) }, locale)); for (const text of [output, ended]) expect(text).toMatch(locale === 'en' ? /output/iu : /çıktısı/iu);
   expect(runCompletionText({ ...run({ state: { kind: 'terminal', outcome: 'completed', reason: 'completed' } } as never, 'accepted'), models: model('NATIVE_WORKER_OUTPUT_LIMIT') }, jobs)).not.toMatch(/çıktısı|output reached/iu);
 });
+
+it.each([['en', 'missing or altered', 'then ask for the work again'], ['tr', 'eksik ya da bozuk', 'sonra işi yeniden isteyin']] as const)('%s: a job refused for its skill\'s kept copy says the reason and what to do; only the built-in package is sent to setup', (locale, damaged, again) => {
+  const text = (code: string) => runParkText({ ...run({ state: { kind: 'parked', reason: 'dependency-failed', since: 1, deadline: 2 } } as never, 'failed'), models: endCause(code) }, workSurfaceLabels(locale).jobs!)!;
+  const builtin = text('HUB_SKILL_COPY_UNREADABLE'); for (const part of [damaged, 'deckent agents setup', again]) expect(builtin).toContain(part); expect(builtin).not.toContain('run resume');
+  expect(text('HUB_SKILL_COPY_DAMAGED')).toMatch(locale === 'en' ? /setup does not put it back/u : /setup onu geri koymaz/u);
+  for (const code of ['HUB_SKILL_COPY_TOO_LARGE', 'HUB_SKILL_COPY_UNSAFE', 'HUB_SKILL_COPY_BUSY']) { expect(text(code)).not.toContain(damaged); expect(text(code)).not.toMatch(/agents setup|chmod/u); }
+  expect(text('HUB_SKILL_COPY_TOO_LARGE')).toContain('artifacts.maxBytes');
+  // Another task's worker exit is unsettled: the cause stays, and nothing tells the person to ask for the same work again.
+  const unsettled = run({ state: { kind: 'parked', reason: 'dependency-failed', since: 1, deadline: 2 } } as never, 'failed'), other = { ...unsettled.tasks[0]!, id: 'other', unreconciledExitDeadline: 1 };
+  for (const code of ['UNREADABLE', 'DAMAGED', 'UNSAFE', 'TOO_LARGE', 'BUSY'].map(name => `HUB_SKILL_COPY_${name}`)) {
+    const said = runParkText({ ...unsettled, tasks: [...unsettled.tasks, other], models: endCause(code) } as never, workSurfaceLabels(locale).jobs!)!;
+    expect(said).not.toMatch(/ask for the work again|have the work done by|işi yeniden isteyin|ajana yaptırın|\{repeat\}/u); expect(said).toContain(t('run.exitEvidence.journalReconcile', {}, locale)); expect(text(code)).not.toContain('{repeat}');
+    // An effect nobody settled holds the advice too, without any recorded exit deadline.
+    const open = { ...unsettled.tasks[0]!, id: 'other', phase: 'reconciling', unresolvedEffects: true }, held = runParkText({ ...unsettled, tasks: [...unsettled.tasks, open], models: endCause(code) } as never, workSurfaceLabels(locale).jobs!)!;
+    expect(held).not.toMatch(/ask for the work again|have the work done by|işi yeniden isteyin|ajana yaptırın/u); expect(held).toContain('deckent run inspect --scope s --id r');
+  }
+});

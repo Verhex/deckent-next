@@ -69,7 +69,7 @@ export function withSignInCommand<T extends WorkerModelView | null>(view: T, run
 }
 /** Model rows of a Run for `run inspect`; an attempt the caller may not read shows only the requested pin (evidence `denied`). */
 export async function describeRunWorkerModels(run: PinnedRun, principal: VerifiedPrincipal, store: SealedLogs, artifacts: WorkerEventArtifacts,
-  authorization: DispatchIdentityAuthorization, holds?: WorkerSignInHolds): Promise<readonly TaskWorkerModel[]> {
+  authorization: DispatchIdentityAuthorization, holds?: WorkerSignInHolds, refusal?: (identity: AttemptIdentity) => Promise<string | null>): Promise<readonly TaskWorkerModel[]> {
   const rows: TaskWorkerModel[] = [];
   for (const task of run.execution.tasks) {
     const pinned = readWorkerModelPin(task.profile.parameters);
@@ -83,6 +83,9 @@ export async function describeRunWorkerModels(run: PinnedRun, principal: Verifie
         rows.push(Object.freeze({ ...viewWorkerModels({ ...pinned, summary: null, evidence: 'denied' }), taskId: task.taskId, attemptId: identity.attemptId })); continue;
       }
       view = withSignInCommand(await describeAttemptWorkerModels(run, identity, store, artifacts) ?? view, run, task.taskId, holds);
+      // A start refused before any worker has no event log: its own record is the only cause.
+      const code = run.bindings.some(row => row.identity === identity && row.observedKind === 'launch-refused') ? await refusal?.(identity) : null;
+      if (code) view = Object.freeze({ ...view, endCause: Object.freeze({ code, termination: 'confirmed' as const }) });
     }
     rows.push(Object.freeze({ ...view, taskId: task.taskId, attemptId: identity?.attemptId ?? null }));
   }

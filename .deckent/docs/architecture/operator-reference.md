@@ -629,20 +629,42 @@ upgrades with `deckent policy upgrade --template current --scope <id> --preview`
   own terminal (AI tools, pipes and `--json` are refused). `deckent memory` also names the evaluator that would serve the scope and
   the most its answers can cost a day; `deckent memory rollout [--scope <id>] [--json]` shows the phase, each criterion with its
   numbers and the exact next `deckent config set memoryAutomation.<switch>.mode '"<mode>"' --scope <id>` command.
+- **First agents.** `deckent agents setup [--scope <id>] [--step trust|package|scorecards]` asks up to three cards on your own terminal:
+  trust the publisher of deckent's signed first package, install the package, keep scorecards in shadow. Every run reads the state first
+  and asks only what is left, so the same command goes on after an interruption. A build without the signed package says so and still
+  offers the scorecards. The scorecards card covers `catalogEvolution.mode`, the service restart and the aggregator's signing key, in that
+  order: a mode already `shadow` or `on` is kept, and only a running service of the same build that no service manager owns is
+  restarted; otherwise the command to run is printed and the key waits until the running service has the saved settings. Key files
+  that no scope's record names are never used; their presence is reported without naming them. A scope the service does not watch
+  (`reconciliationRuntime.scopeIds`) gets no card: `"status": "scope-not-watched"`, exit code 1, and the steps to add it.
+  When project and global settings are one file, the global layer and its permission apply. A refused or expired approval stays final and
+  a given one covers one write; a new request opens only with a new Yes on a card that says so. `n` leaves one decision; Esc or Ctrl+C ends the setup. `--verbose` first prints the signed
+  persona and skill texts. `--status [--json]` shows what is there and changes nothing.
 - **Agents and skills.** `deckent agents` lists agents (`inspect <id>`, `skills`, `skill <id>`, `stats [<id>]`); `define --input <file>`
   and `define-skill --input <file>` are cards on your own terminal. MCP `list_agents`, `inspect_agent`, `list_skills`, `inspect_skill`
   and `inspect_agent_stats` are read-only.
 - **Agent suggestions and standing.** `deckent agents suggestions [list | show <suggestion-id>]` lists the sealed suggestions;
   `promote|demote|restore|retire <agent-id> --work-class <id> [--suggestion <id>]`, `dismiss <suggestion-id>`,
+  `retire <agent-id>` without `--work-class` (one card for every class still served; each class is its own record),
   `standing reset --work-class <id>` and `define|define-skill --from-suggestion <id> --id <new id>` are cards on your own terminal (the
   draft is rendered at card time from what you may read). MCP `list_agent_suggestions` and `inspect_agent_suggestion` are read-only;
   the signed write tools (`define_agent`, `define_skill`, `import_skill`, `change_agent_standing`, `dismiss_agent_suggestion`) work only
   for an AI principal with its own active signer key and a scoped grant. A suggestion that is closed, expired or whose producer key
   was revoked is refused with `CATALOG_SUGGESTION_STALE`.
-- **Signer keys.** `deckent agents signers` lists keys; `enrol-signer --principal <issuer:subject> --label <text>` creates a host-kept
-  action key for one AI or system principal, `add-signer --input <file>` registers an external public key, `revoke-signer <key-id>`
+- **Signer keys.** `deckent agents signers` lists keys; `enrol-signer --label <text> [--principal <issuer:subject>]` creates a host-kept
+  action key for one AI or system principal (without `--principal`: the scope's scorecard aggregator, named on the card), `add-signer --input <file>` registers an external public key, `revoke-signer <key-id>`
   stops its new, pending and replayed actions at once, `repair-signers` repairs a broken revocation log and `import-skill --input <file>`
   imports a pinned skill signed by an import key of the scope. All are cards on your own terminal.
+- **Built-in agents.** A release can carry one signed package with deckent's first agents and skills. Installing it takes two decisions of a
+  person: trust its publisher in this scope, then install. All of it is written in one step or none of it. This source has no
+  publisher key yet, so there is nothing to install. To withdraw trust: `deckent agents revoke-signer <key-id>`; that key cannot be trusted
+  again in the scope. If the installed package's kept copy is missing or altered, `deckent agents setup --status --json` says
+  `"storedCopy": "damaged"`, and jobs with its skills do not start. `deckent agents setup` then opens
+  a repair card that puts the same signed copy back; a deckent version with another copy cannot, says so and ends with exit code 1. `"busy"`
+  means another command is using the package store: run it again in a moment. `"unsafe"` means the owner,
+  permission or links of a file or folder in the package store are not as required, and `"too-large"` that the copy is over `artifacts.maxBytes`: deckent
+  changes nothing and ends with exit code 1. It names a `chmod` command only for one path of your own whose permission alone is wrong (`copyFix`). A job whose
+  copy cannot be read fails with that reason; put the copy right, then ask for the work again. The maintainer's steps are in [Signing the built-in agent package](#signing-the-built-in-agent-package).
 - **Subscription Brain.** `deckent models login --connection claude-cli-subscription [--sso]` first signs in the Brain's own login
   (the Claude CLI's own sign-in, at your terminal); then `deckent models connect --scope <id> --connection claude-cli-subscription
   --command-id <id> --model <id> [--executable <abs path>] [--config-dir <abs dir>] [--delegate none|ai|system|ai,system]` connects
@@ -663,6 +685,35 @@ upgrades with `deckent policy upgrade --template current --scope <id> --preview`
 - **Recovery.** `deckent doctor` (row `work.recovery`) and the monitor show the Nervous and recovery modes and whether the owner's grant
   `recovery-action`/`apply` `continue-new-attempt` exists (`deckent policy grants`); without the grant every lost-worker case goes to a
   person. `deckent run inspect` names the Run's frozen recovery mode and shows hold reasons in words.
+
+### Signing the built-in agent package
+
+For the person who holds the publisher key. The private key stays with you, offline: never in a repository, a build machine, CI, a chat or a
+message. Work in a source checkout that you have reviewed, after `npm ci` and `npm run build`; you can disconnect the network then. Do it on Linux (WSL included); Windows and macOS are not supported for these steps.
+
+1. **Choose a place** outside every Git folder that is encrypted and has a Linux file system, such as a LUKS-encrypted USB drive formatted as ext4:
+   `/media/you/keys`. FAT, exFAT and Windows drives under WSL (`/mnt/c`, `/mnt/d`) do not keep private file permissions; `keygen` stops there
+   before it makes a key, and `chmod` does not help. With the drive connected and unlocked, create the folder: `mkdir /media/you/keys`.
+2. **Make the key, once:** `node scripts/agent-package.mjs keygen --key /media/you/keys/deckent-publisher.pem`. It prints the public key and
+   key id only; note the key id. An existing file is never replaced.
+3. **Make a second copy** of that file on another offline medium of the same kind. The file is not protected by a passphrase, so the medium must be
+   encrypted. Disconnect the medium, connect it again and read the copy back: `node scripts/agent-package.mjs public --key <copy>` must print the key id of step 2.
+   A lost key cannot be recovered; the next package then needs a new key, and every person must trust that one.
+4. **Read what you sign:** `assets/agent-catalog/first-agents/` (`source.json` and the three `SKILL.md` files).
+5. **Sign:** `node scripts/agent-package.mjs sign --key /media/you/keys/deckent-publisher.pem --name "<publisher name>" --out /tmp/first-agents.bundle.json --values /tmp/first-agents.values.json`
+   It writes both files itself (do not redirect with `>`) and replaces neither. To sign again, give new names or remove both old files.
+6. **Check:** `node scripts/agent-package.mjs verify --bundle /tmp/first-agents.bundle.json --record /tmp/first-agents.values.json` must say `"shipped": true`.
+7. **Put the key medium away.** Hand over only the two files of step 5; both are public.
+8. In a normal reviewed change, the bundle becomes `assets/agent-catalog/first-agents.bundle.json`, and `publisher` and `manifestDigest` from the
+   values file go into `src/engine/core/hub-client/internal/first-agents.json`. After a new build, `node scripts/agent-package.mjs verify` checks the
+   repository, and `node scripts/build-dist.mjs --out .pack/dist` checks it again before it packs. `--out` is needed: after a build `.pack` holds
+   other files, and build-dist does not replace them. If a run stops halfway, remove `.pack/dist` before the next one. Compare the key id with the one you noted in step 2.
+
+**Never sign a published version again.** Raise `version` first, even if only the signature or the publisher name changes: a scope that installed the
+earlier copy answers `conflict` to the new one. Any change to the sources needs a higher `version` in `source.json` and in the product record, and a new signature. If the key leaks, add its
+key id to `revoked.keyIds` in the product record, publish, and start again at step 2.
+That stops new installations and takes the package's agents and skills out of new selection. It does not move a scope that has already
+installed the package to the new one: there the new package answers `conflict`, because the earlier version and its names are in place.
 
 ## Installation recovery sets
 

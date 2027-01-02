@@ -10,7 +10,7 @@ export { uncertainToolRepeat, agentToolApprovalNote, agentToolCallActionDigest, 
   type AgentToolCallAdmission } from './internal/tool-call.js';
 export { OperationApprovalBroker, OPERATION_SUBJECT_PROTOCOL_VERSION, approvalResultForProtocol, approvalSubjectsHiddenFromProtocol, awaitOperationApproval, operationApprovalActionDigest, effectDeclarationActionDigest,
   /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ type OperationApprovalBrokerOptions, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ type OperationApprovalWait } from './internal/operation.js';
-export { ConfigChangeApprovalBroker, newestConfigChangeCommand, CONFIG_CHANGE_SUBJECT_PROTOCOL_VERSION, configChangeApprovalActionDigest, configChangeApprovalFacts,
+export { ConfigChangeApprovalBroker, newestConfigChange, CONFIG_CHANGE_SUBJECT_PROTOCOL_VERSION, configChangeApprovalActionDigest, configChangeApprovalFacts,
   /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ type ConfigChangeApprovalAdmission, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ type ConfigChangeApprovalRequest } from './internal/config-change.js';
 export { AuthorityDocumentTarget, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ DelegationBoundGate, PolicyAdministrationApplication } from './internal/policy-admin.js';
 export type { /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ AuthorityTargetHooks, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ PolicyAdministrationDependencies } from './internal/policy-admin.js';

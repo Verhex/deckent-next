@@ -58,9 +58,13 @@ export type SkillInspectQuery = z.infer<typeof skillInspectQuerySchema>;
 /** `signers`: the state of each key that signed a shown revision (an unknown key reads as revoked). */
 type Inspection<T> = { readonly schemaVersion: 1; readonly status: 'ok'; readonly item: T; readonly history: readonly T[]; readonly upstream?: CatalogUpstream; readonly signers: Readonly<Record<string, 'active' | 'revoked'>> } | { readonly schemaVersion: 1; readonly status: 'not-found'; readonly id: string };
 /** S8-1a: an agent's inspection also names the current revision's standing per bound WorkClass (what the system may select it for). */
-export type AgentInspection = (Extract<Inspection<AgentDefinition>, { status: 'ok' }> & { readonly standings: readonly AgentStanding[] }) | Extract<Inspection<AgentDefinition>, { status: 'not-found' }>;
+export type AgentInspection = (Extract<Inspection<AgentDefinition>, { status: 'ok' }> & { readonly standings: readonly AgentStanding[];
+  /** The shown revision or a skill revision it pins was withdrawn at its source: selection passes it over. */
+  readonly withdrawn?: boolean }) | Extract<Inspection<AgentDefinition>, { status: 'not-found' }>;
 export type SkillInspection = Inspection<ReadableSkillDefinition>;
-export interface AgentListing { readonly schemaVersion: 1; readonly scopeId: string; readonly items: readonly AgentDefinition[] }
+export interface AgentListing { readonly schemaVersion: 1; readonly scopeId: string; readonly items: readonly AgentDefinition[];
+  /** The listed current revisions' standing per WorkClass (a retired agent stays listed). */
+  readonly standings: readonly Pick<AgentStanding, 'agentId' | 'workClass' | 'standing'>[] }
 export interface SkillListing { readonly schemaVersion: 1; readonly scopeId: string; readonly items: readonly ReadableSkillDefinition[] }
 export interface AgentCatalogMutation<T> { readonly schemaVersion: 1; readonly replayed: boolean; readonly item: T }
 

@@ -43,6 +43,8 @@
   "agents.card.skill.title": "Save this skill?",
   "agents.card.skill.body": "Saved as your own local skill under your name, pinned by its content digest. Agents keep the revision they pinned.",
   "agents.done.agent": "Agent {id} saved (revision {revision}).",
+  "agents.next.agent": "Next: run deckent and say what you want done; if this agent is chosen for the work, the work card names it.\nIts record: deckent agents stats {sh_id} --scope {sh_scope}",
+  "agents.next.scorecards": "Scorecard tracking is off: the numbers are read only when you ask and no suggestion is recorded. To record them without changing which agent is chosen (shadow): deckent config set catalogEvolution.mode '\"shadow\"' --scope {sh_scope}",
   "agents.done.skill": "Skill {id} saved (revision {revision}).",
   "mcp.tool.listAgents": "List the scope's agent definitions (read-only).",
   "mcp.tool.inspectAgent": "Show one agent definition with its pinned skills, manager and revisions (read-only).",
@@ -86,6 +88,7 @@
   "agent.refusalAudit.failed": "This turn’s access-refusal audit summary could not be saved.",
   "agent.refusalAudit.bothFailed": "This turn’s policy audit record and access-refusal audit summary could not be saved.",
   "agents.example.agent": "{\n  \"agentId\": \"invoice-reviewer\",\n  \"name\": \"Invoice reviewer\",\n  \"persona\": \"Checks each invoice against its purchase order and lists every mismatch before approval.\",\n  \"workClasses\": [\n    \"{workClass}\"\n  ],\n  \"skills\": [\n    {\n      \"skillId\": \"invoice-check\"\n    }\n  ],\n  \"parentAgentId\": null\n}",
+  "agents.example.skillFirst": "The skill in this example must exist first: deckent agents define-skill --example",
   "agents.example.workClasses": "workClasses: one or more of this installation's WorkClasses: {list}\nskills: skills already defined here (deckent agents skills); revision is optional (latest). parentAgentId: an agent id or null.\nSave this as a file, edit it, then: deckent agents define --input <file>",
   "agents.example.skill": "{\n  \"skillId\": \"invoice-check\",\n  \"name\": \"Invoice check\",\n  \"text\": \"Compare amount, VAT and due date with the purchase order; list every mismatch with the field name.\"\n}\nSave this as a file, edit it, then: deckent agents define-skill --input <file>",
   "agents.example.import": "{\n  \"skillId\": \"invoice-check\",\n  \"name\": \"Invoice check\",\n  \"text\": \"Compare amount, VAT and due date with the purchase order.\",\n  \"source\": {\n    \"ref\": \"hub:acme/invoice@1.0.0\"\n  },\n  \"pin\": \"<64-hex content digest from the publisher>\",\n  \"signature\": {\n    \"algorithm\": \"ed25519\",\n    \"keyId\": \"<import key id: deckent agents signers>\",\n    \"value\": \"<base64 signature from the publisher>\"\n  }\n}\nThe publisher supplies pin and signature; its key must be an import key here (deckent agents add-signer). Then: deckent agents import-skill --input <file>",
@@ -96,5 +99,11 @@
   "error.AGENT_USE_PIN_MISMATCH": "The selected agent is unavailable for this task or its pinned revision or content no longer matches. Inspect the agent and prepare a new pin; no other agent was selected.",
   "error.AGENT_USE_TASK_UNAVAILABLE": "The selected task does not exist or has no work input. Choose a task with work input before preparing an agent pin.",
   "error.AGENT_USE_WORK_CLASS_REQUIRED": "The selected task has no resolved WorkClass. Assign a registered WorkClass before using the pinned agent.",
-  "error.AGENT_USE_CATALOG_UNAVAILABLE": "Agent selection cannot open the catalog. Restore catalog access before using the pinned agent; no agent was selected."
+  "error.AGENT_USE_CATALOG_UNAVAILABLE": "Agent selection cannot open the catalog. Restore catalog access before using the pinned agent; no agent was selected.",
+  "agents.package.purpose.bounded-work": "How to do one job within its limits",
+  "agents.package.purpose.independent-review": "How to check someone else's work",
+  "agents.package.purpose.outcome-walk": "How to try a result as the person who will use it",
+  "agents.package.purpose.author": "Does the job you give it and reports what it did",
+  "agents.package.purpose.reviewer": "Checks work that someone else did",
+  "agents.package.purpose.walker": "Tries the result as the person who will use it"
 }

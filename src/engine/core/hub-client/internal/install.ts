@@ -2,12 +2,12 @@ import { verifiedPrincipal } from '#engine/core/authentication/index.js';
 import { HUB_LIMITS, HubError, canonicalHubJson, isAiPrincipal, type HubRevocationFeed, type VerifiedPrincipal } from '#domain/index.js';
 import { sha256 } from '#platform/index.js';
 import { AgentCatalogApplication, AgentStandingApplication, personaDigest, skillSetDigest } from '#engine/core/agent-catalog/index.js';
-import { hubSkillDocumentBody, skillContentV2Digest } from '#engine/core/hub/index.js';
+import { skillContentV2Digest } from '#engine/core/hub/index.js';
 import { HubClientError, type HubBundle, type HubClientDependencies, type HubClientStore, type HubInstall, type HubSource } from './contract.js';
-import { decodeHubBundle, encodeHubBundle } from './bundle.js';
+import { decodeHubBundle, encodeHubBundle, hubSkillContentOf } from './bundle.js';
 import { acceptClientFeed, higherHubVersion, requirePackageNotRevoked, verifyClientBundle } from './verification.js';
 type Command = { scopeId: string; commandId: string; hubId: string; workClassMapping: Readonly<Record<string, string>>; feeds: Readonly<Record<string, HubRevocationFeed>> };
-const hubItemCommandId = (commandId: string, kind: string, id: string) => sha256(canonicalHubJson({ commandId, kind, id }));
+export const hubItemCommandId = (commandId: string, kind: string, id: string) => sha256(canonicalHubJson({ commandId, kind, id }));
 /** Exact dependency closure, children first. Cached dependencies are verified identically; no fetch port exists. */
 export async function installClientBundles(deps: HubClientDependencies, store: HubClientStore, source: HubSource, bundles: readonly HubBundle[], feed: HubRevocationFeed,
   command: Command, principal: VerifiedPrincipal, update: boolean): Promise<readonly HubInstall[]> {
@@ -68,8 +68,7 @@ export async function installClientBundles(deps: HubClientDependencies, store: H
     for (const item of manifest.items.filter(item => item.kind === 'skill')) {
       const previous = await store.loadSkill(command.scopeId, item.skillId), own = ownItems.get(`skill/${item.skillId}`);
       if (previous && (!own || previous.revision !== own.revision || previous.contentDigest !== own.digest)) throw new HubClientError('HUB_INSTALL_CONFLICT');
-      const document = bundle.files.find(file => file.path === `skills/${item.name}/SKILL.md`)!.bytes;
-      const content = { name: item.name, description: item.description, text: hubSkillDocumentBody(new TextDecoder('utf-8', { fatal: true }).decode(document), item.name, item.description), files: item.files };
+      const content = hubSkillContentOf(bundle, item);
       const result = await catalog.importHubSkill({ schemaVersion: 1, scopeId: command.scopeId, commandId: hubItemCommandId(command.commandId, 'skill', `${manifest.packageId}/${item.skillId}`),
         skillId: item.skillId, expectedRevision: previous?.revision ?? null, content, source: { ref: `hub:${source.hubId}/${manifest.packageId}@${manifest.version}` },
         pin: skillContentV2Digest(content), signature: item.signature });
@@ -138,9 +137,7 @@ export async function verifyInstalledClientBundle(deps: HubClientDependencies, s
     if (!expected) throw new HubClientError('HUB_STORE_CORRUPT');
     if (expected.kind === 'skill') {
       const row = await store.loadSkill(installed.scopeId, ref.id, ref.revision);
-      const bytes = bundle.files.find(file => file.path === `skills/${expected.name}/SKILL.md`)!.bytes;
-      const text = hubSkillDocumentBody(new TextDecoder('utf-8', { fatal: true }).decode(bytes), expected.name, expected.description);
-      const digest = skillContentV2Digest({ name: expected.name, description: expected.description, text, files: expected.files });
+      const digest = skillContentV2Digest(hubSkillContentOf(bundle, expected));
       if (!row || row.schemaVersion !== 2 || row.contentDigest !== ref.digest || row.contentDigest !== digest || skillContentV2Digest(row.content) !== digest
         || row.signature.status !== 'verified' || row.signature.keyId !== expected.signature.keyId || row.signature.value !== expected.signature.value) throw new HubClientError('HUB_STORE_CORRUPT');
     } else {

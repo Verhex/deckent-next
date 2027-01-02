@@ -43,6 +43,8 @@
   "agents.card.skill.title": "Bu beceri kaydedilsin mi?",
   "agents.card.skill.body": "Sizin adınıza yerel beceri olarak, içerik özetiyle sabitlenerek kaydedilir. Ajanlar sabitledikleri revizyonu korur.",
   "agents.done.agent": "{id} ajanı kaydedildi (revizyon {revision}).",
+  "agents.next.agent": "Sıradaki adım: terminalde deckent yazıp ne yapılmasını istediğinizi söyleyin; iş için bu ajan seçilirse iş kartında adı yazar.\nKarnesi: deckent agents stats {sh_id} --scope {sh_scope}",
+  "agents.next.scorecards": "Karne takibi kapalı: sayılar yalnız siz sorunca okunur, öneri kaydedilmez. Hangi ajanın seçildiğini değiştirmeden kaydetmek için (gölge kipi): deckent config set catalogEvolution.mode '\"shadow\"' --scope {sh_scope}",
   "agents.done.skill": "{id} becerisi kaydedildi (revizyon {revision}).",
   "mcp.tool.listAgents": "Kapsamın ajan tanımlarını listeler (salt okunur).",
   "mcp.tool.inspectAgent": "Bir ajan tanımını sabitlenmiş becerileri, yöneticisi ve revizyonlarıyla gösterir (salt okunur).",
@@ -86,6 +88,7 @@
   "agent.refusalAudit.failed": "Bu turun erişim reddi denetim özeti yazılamadı.",
   "agent.refusalAudit.bothFailed": "Bu turun politika denetim kaydı ve erişim reddi denetim özeti yazılamadı.",
   "agents.example.agent": "{\n  \"agentId\": \"fatura-denetci\",\n  \"name\": \"Fatura denetçisi\",\n  \"persona\": \"Her faturayı satın alma siparişiyle karşılaştırır ve onaydan önce her uyuşmazlığı listeler.\",\n  \"workClasses\": [\n    \"{workClass}\"\n  ],\n  \"skills\": [\n    {\n      \"skillId\": \"fatura-kontrol\"\n    }\n  ],\n  \"parentAgentId\": null\n}",
+  "agents.example.skillFirst": "Bu örnekteki beceri önce tanımlı olmalı: deckent agents define-skill --example",
   "agents.example.workClasses": "workClasses: bu kurulumun WorkClass'larından bir ya da daha fazlası: {list}\nskills: burada tanımlı beceriler (deckent agents skills); revision isteğe bağlı (en son). parentAgentId: bir ajan kimliği ya da null.\nBunu dosyaya kaydedin, düzenleyin, sonra: deckent agents define --input <dosya>",
   "agents.example.skill": "{\n  \"skillId\": \"fatura-kontrol\",\n  \"name\": \"Fatura kontrolü\",\n  \"text\": \"Tutarı, KDV'yi ve vade tarihini satın alma siparişiyle karşılaştır; her uyuşmazlığı alan adıyla listele.\"\n}\nBunu dosyaya kaydedin, düzenleyin, sonra: deckent agents define-skill --input <dosya>",
   "agents.example.import": "{\n  \"skillId\": \"fatura-kontrol\",\n  \"name\": \"Fatura kontrolü\",\n  \"text\": \"Tutarı, KDV'yi ve vade tarihini satın alma siparişiyle karşılaştır.\",\n  \"source\": {\n    \"ref\": \"hub:acme/invoice@1.0.0\"\n  },\n  \"pin\": \"<yayıncının verdiği 64 hex içerik özeti>\",\n  \"signature\": {\n    \"algorithm\": \"ed25519\",\n    \"keyId\": \"<içe aktarma anahtarı kimliği: deckent agents signers>\",\n    \"value\": \"<yayıncının verdiği base64 imza>\"\n  }\n}\npin ve signature'ı yayıncı verir; anahtarı burada içe aktarma anahtarı olmalı (deckent agents add-signer). Sonra: deckent agents import-skill --input <dosya>",
@@ -96,5 +99,11 @@
   "error.AGENT_USE_PIN_MISMATCH": "Seçilen ajan bu göreve uygun değil veya sabitlenen revizyonu ya da içeriği artık eşleşmiyor. Ajanı inceleyip yeni bir sabitleme hazırlayın; başka ajan seçilmedi.",
   "error.AGENT_USE_TASK_UNAVAILABLE": "Seçilen görev yok veya iş girdisi içermiyor. Ajan sabitlemesi hazırlamadan önce iş girdisi olan bir görev seçin.",
   "error.AGENT_USE_WORK_CLASS_REQUIRED": "Seçilen görevin çözümlenmiş bir WorkClass değeri yok. Sabitlenen ajanı kullanmadan önce kayıtlı bir WorkClass atayın.",
-  "error.AGENT_USE_CATALOG_UNAVAILABLE": "Ajan seçimi kataloğu açamıyor. Sabitlenen ajanı kullanmadan önce katalog erişimini sağlayın; ajan seçilmedi."
+  "error.AGENT_USE_CATALOG_UNAVAILABLE": "Ajan seçimi kataloğu açamıyor. Sabitlenen ajanı kullanmadan önce katalog erişimini sağlayın; ajan seçilmedi.",
+  "agents.package.purpose.bounded-work": "Bir işi sınırları içinde yapma yöntemi",
+  "agents.package.purpose.independent-review": "Başkasının yaptığı işi denetleme yöntemi",
+  "agents.package.purpose.outcome-walk": "Sonucu, onu kullanacak kişi gibi deneme yöntemi",
+  "agents.package.purpose.author": "Verdiğiniz işi yapar ve ne yaptığını bildirir",
+  "agents.package.purpose.reviewer": "Başkasının yaptığı işi denetler",
+  "agents.package.purpose.walker": "Sonucu, onu kullanacak kişi gibi dener"
 }

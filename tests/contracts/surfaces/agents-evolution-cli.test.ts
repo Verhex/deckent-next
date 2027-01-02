@@ -65,7 +65,7 @@ function handlers(calls: unknown[], rows: CatalogSuggestionView[] = [view(), ski
         : { schemaVersion: 1 as const, status: 'not-found' as const, suggestionId: query.suggestionId }; },
     inspectAgent: async () => ({ schemaVersion: 1 as const, status: 'ok' as const, item: agent, history: [agent], signers: {}, standings: [standing('candidate')] }),
     inspectSkill: async (_root: string, query: { skillId: string }) => ({ schemaVersion: 1 as const, status: 'not-found' as const, id: query.skillId }),
-    listAgents: async () => ({ schemaVersion: 1 as const, scopeId: 'scope', items: [agent] }),
+    listAgents: async () => ({ schemaVersion: 1 as const, scopeId: 'scope', items: [agent], standings: [] }),
     changeStanding: record('change', { replayed: false, standings: [standing('active', 2)] }), dismissSuggestion: record('dismiss', { replayed: false, state: {} }),
     bulkStanding: record('bulk', { replayed: false, standings: [] }),
     draftSuggestion: async () => ({ suggestion: skillView, draft: { kind: 'skill' as const, content: { name: 'Lessons: feature', text: 'Lessons (1).\n- Fatura: eşle (cause: eksik)' }, lessons: 1, omitted: 0 },
@@ -186,4 +186,28 @@ it('a suggestion digest shorter than the displayed twelve characters reports the
   await expect(agentsCommand(['agents', 'suggestions', 'show', 'abc', '--scope', 'scope'], { root: f.root, env: f.env, stdout: capture().sink,
     listSuggestions: listing })).rejects.toMatchObject({ code: 'CLI_ID_TOO_SHORT', params: { prefix: 'abc', min: 12 } });
   expect(listing).not.toHaveBeenCalled();
+});
+
+it('SA1: retire ends with where the record stays readable and how to bring the agent back; the other moves do not', async () => {
+  const f = await project(); card.interactive = true; card.answers = ['apply', 'apply'];
+  const retired = await run(f, ['retire', 'auditor', '--work-class', 'feature', '--lang', 'en'], []);
+  expect(retired.text).toContain('deckent agents inspect auditor --scope scope'); expect(retired.text).toContain('deckent agents define --input agent.json --scope scope');
+  expect((await run(f, ['promote', 'auditor', '--work-class', 'feature', '--lang', 'en'], [])).text).not.toContain('deckent agents define --input');
+});
+
+it('SA1: retire without --work-class takes every class still served on one card, each with its own expected revision; a stop keeps the done one and the next run asks only the rest', async () => {
+  const f = await project(), calls: { workClass: string; expectedStandingRevision: number }[] = []; card.interactive = true; card.answers = ['apply'];
+  const rows = [standing('active', 2), { ...standing('candidate'), workClass: 'small' }, { ...standing('candidate'), workClass: 'old', standing: 'retired' as const }]; let fail = true;
+  const ports = { inspectAgent: async () => ({ schemaVersion: 1 as const, status: 'ok' as const, item: agent, history: [agent], signers: {}, standings: rows }),
+    changeStanding: async (_root: string, input: { workClass: string; expectedStandingRevision: number }) => { calls.push(input); if (fail && input.workClass === 'small') throw new Error('stopped');
+      const row = rows.find(item => item.workClass === input.workClass)!; row.standing = 'retired'; return { replayed: false, standings: [{ ...row }] }; } };
+  await expect(run(f, ['retire', 'auditor', '--lang', 'en'], [], ports)).rejects.toThrow('stopped');
+  const body = card.asked[0]!.body!.join('\n'); expect(card.asked).toHaveLength(1); expect(body).toContain('feature'); expect(body).toContain('small'); expect(body).not.toContain('old');
+  // Several records on one card: it says they are separate, and it is read to its end.
+  expect(body).toContain('saved on its own'); expect(card.asked[0]!.reviewToEnd).toBe(true);
+  expect(calls.map(row => [row.workClass, row.expectedStandingRevision])).toEqual([['feature', 2], ['small', 1]]);
+  fail = false; card.answers = ['apply']; await run(f, ['retire', 'auditor', '--lang', 'en'], [], ports);
+  expect(card.asked[1]!.body!.join('\n')).not.toContain('saved on its own'); expect(card.asked[1]!.body!.join('\n')).not.toContain('feature'); expect(calls.slice(2).map(row => row.workClass)).toEqual(['small']);
+  await expect(run(f, ['retire', 'auditor'], [], ports)).rejects.toMatchObject({ code: 'AGENT_STANDING_REFUSED' });
+  for (const bad of [['promote', 'auditor'], ['retire', 'auditor', '--suggestion', 'a'.repeat(12)]]) await expect(run(f, bad, [], ports)).rejects.toMatchObject({ code: 'CLI_USAGE' });
 });

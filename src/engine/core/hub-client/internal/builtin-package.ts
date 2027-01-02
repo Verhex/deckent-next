@@ -1,0 +1,177 @@
+import { z } from 'zod';
+import { HubError, canonicalHubJson, clientCommandIdSchema, hubDigestSchema, identitySchema, isAiPrincipal, type VerifiedPrincipal } from '#domain/index.js';
+import { ed25519KeyId, sha256 } from '#platform/index.js';
+import { AgentCatalogApplication, SignerKeyApplication } from '#engine/core/agent-catalog/index.js';
+import { authenticate, verifiedPrincipal } from '#engine/core/authentication/index.js';
+import { skillContentV2Digest, verifyHubPackage } from '#engine/core/hub/index.js';
+import { decodeHubBundle, encodeHubBundle, hubSkillContentOf } from './bundle.js';
+import { builtinPackageRevoked, type BuiltinAgentPackage, type CopyFix, type FirstPackageState, type PackageMember } from './builtin-record.js';
+import { HubClientError, builtinPackageInstallSchema, type BuiltinPackageInstall, type HubBundle, type HubClientDependencies, type HubClientStore } from './contract.js';
+import { hubItemCommandId } from './install.js';
+import { keptCopyProblem } from './skill-files.js';
+import { higherHubVersion, localRevokedKeyIds } from './verification.js';
+
+export interface BuiltinPackageDependencies extends Pick<HubClientDependencies, 'catalog' | 'openStore' | 'artifacts'> {
+  readonly product: BuiltinAgentPackage;
+  /** The signed package shipped beside this build; null = missing. */
+  readonly readPackage: () => Promise<Uint8Array | null>;
+  /** The class the installation's first registered work kind resolves to; null = it has none. */
+  readonly firstWorkClass: () => Promise<string | null>;
+  /** The one path of the package store whose permission alone is wrong; null = none, or more than a permission is wrong. */
+  readonly copyFix?: () => Promise<CopyFix | null>;
+}
+const commandSchema = z.strictObject({ scopeId: identitySchema, commandId: clientCommandIdSchema, previewDigest: hubDigestSchema });
+const publisherKeyId = (publicKey: string) => ed25519KeyId(Buffer.from(publicKey, 'base64'));
+
+/** The shipped bytes against the product record: its exact digest, key and members, one publisher signature, SKILL.md-only skills and no
+ * dependency, delegation or Hub attestation. Used before any card or write and by the release gate. */
+export function verifyBuiltinPackage(product: BuiltinAgentPackage, bytes: Uint8Array): HubBundle {
+  if (!product.publisher) throw new HubError('HUB_SIGNER_UNTRUSTED');
+  const bundle = decodeHubBundle(bytes), { manifest, envelope } = bundle, keyId = publisherKeyId(product.publisher.publicKey);
+  if (envelope.payloadDigest !== product.manifestDigest) throw new HubError('HUB_DIGEST_MISMATCH');
+  verifyHubPackage(manifest, envelope, bundle.files, { publisher: { keyId, publicKey: product.publisher.publicKey, role: 'publisher', active: true }, reviewers: [] });
+  const members = new Set(product.members.map(row => `${row.kind}/${row.id}`));
+  if (manifest.packageId !== product.packageId || manifest.version !== product.version || manifest.kind !== 'set' || manifest.dependencies.length || bundle.delegation
+    || envelope.signatures.length !== 1 || manifest.items.length !== members.size
+    || manifest.items.some(item => !members.has(item.kind === 'skill' ? `skill/${item.skillId}` : `agent/${item.agentId}`)
+      || (item.kind === 'skill' ? item.files.length !== 1 : item.parentHint !== null || item.skills.some(ref => ref.packageId !== manifest.packageId || ref.version !== manifest.version
+        || !manifest.items.some(own => own.kind === 'skill' && own.skillId === ref.skillId && skillContentV2Digest(hubSkillContentOf(bundle, own)) === ref.digest))))) throw new HubError('HUB_PACKAGE_INVALID');
+  return bundle;
+}
+/** One order for every caller: a withdrawn publisher is said before "installed", and what blocks an install before the person is asked to trust. */
+export function builtinPackageState(f: { readonly offered: boolean; readonly verified: boolean; readonly revoked: boolean; readonly installed: boolean; readonly conflicts: number;
+  readonly trusted: boolean }): FirstPackageState['state'] {
+  return !f.offered ? 'unavailable' : !f.verified ? 'invalid' : f.revoked ? 'revoked' : f.installed ? 'installed' : f.conflicts ? 'conflict' : f.trusted ? 'ready' : 'untrusted';
+}
+
+/**
+ * SA1 (owner 389): the product's own signed agent package. No Hub source, feed or root is involved. Trust is a person's `import` signer row; the
+ * install writes the skills, the ready agents (as candidates), their audit events and one sealed receipt in a single ledger transaction through the
+ * catalog's own import and define. A state that stands in the way is returned, never written past; AI principals are refused here as well.
+ */
+export class BuiltinPackageApplication {
+  constructor(private readonly deps: BuiltinPackageDependencies) {}
+  private async admit(scopeId: string, credential: unknown, decides: boolean): Promise<VerifiedPrincipal> {
+    const principal = await authenticate(this.deps.catalog.verifier, credential, scopeId);
+    if (decides && isAiPrincipal(principal)) throw new HubClientError('HUB_AUTHORITY_REFUSED');
+    await this.deps.catalog.authorize('inspect', scopeId, principal);
+    return principal;
+  }
+  private empty(scopeId: string, state: 'unavailable' | 'invalid'): FirstPackageState {
+    return { schemaVersion: 1, scopeId, state, package: this.identity(), members: [], conflicts: [], previewDigest: null };
+  }
+  private identity(): FirstPackageState['package'] {
+    const { publisher, manifestDigest, packageId, version } = this.deps.product;
+    return publisher && manifestDigest ? { id: packageId, version, digest: manifestDigest, publisher: { name: publisher.name, keyId: publisherKeyId(publisher.publicKey) } } : null;
+  }
+  /** The verified package, or the state that says why there is none. */
+  private async offered(scopeId: string): Promise<HubBundle | FirstPackageState> {
+    if (!this.deps.product.publisher) return this.empty(scopeId, 'unavailable');
+    const bytes = await this.deps.readPackage();
+    try { if (bytes) return verifyBuiltinPackage(this.deps.product, bytes); } catch (error) { if (!(error instanceof HubError)) throw error; }
+    return this.empty(scopeId, 'invalid');
+  }
+  /** Reads the kept copy back whole. An unexpected failure is not called damage. */
+  private async storedCopy(install: BuiltinPackageInstall): Promise<NonNullable<FirstPackageState['storedCopy']>> {
+    try { await this.deps.artifacts.read(install.scopeId, install.bundle); return 'present'; }
+    catch (error) { const problem = keptCopyProblem(error); if (problem) return problem; throw error; }
+  }
+  private async copyState(storedCopy: NonNullable<FirstPackageState['storedCopy']>): Promise<Pick<FirstPackageState, 'storedCopy' | 'copyFix'>> {
+    const copyFix = storedCopy === 'unsafe' ? await this.deps.copyFix?.() : null;
+    return { storedCopy, ...(copyFix ? { copyFix } : {}) };
+  }
+  private async evaluate(store: HubClientStore, scopeId: string, principal: VerifiedPrincipal, bundle: HubBundle) {
+    const { product, catalog } = this.deps, identity = this.identity()!, { keyId } = identity.publisher, conflicts: string[] = [];
+    const installs = (await store.builtinInstalls(scopeId)).filter(row => row.packageId === product.packageId);
+    const installed = installs.find(row => row.version === product.version && row.manifestDigest === product.manifestDigest), other = installs.find(row => row !== installed);
+    const signer = await store.signer(scopeId, keyId), trusted = signer?.state === 'active' && signer.purpose === 'import' && signer.publicKey === product.publisher!.publicKey;
+    const revoked = builtinPackageRevoked(product.revoked, { keyId, packageId: product.packageId, version: product.version }) || signer?.state === 'revoked' || (await localRevokedKeyIds(this.deps, scopeId)).includes(keyId);
+    if (signer?.state === 'active' && !trusted) conflicts.push(`signer/${keyId}`);
+    if (other) conflicts.push(`${other.version === product.version ? 'copy' : 'package'}/${other.packageId}@${other.version}`);
+    const known = catalog.workClassIds ? await catalog.workClassIds(scopeId) : [], first = await this.deps.firstWorkClass(), members: PackageMember[] = [];
+    for (const row of product.members) {
+      const item = bundle.manifest.items.find(value => value.kind === 'agent' && row.kind === 'agent' && value.agentId === row.id), ready = row.availability === 'ready';
+      let workClasses: readonly string[] = [];
+      if (ready && item?.kind === 'agent') {
+        const own = installed?.items.find(value => value.kind === 'agent' && value.id === row.id);
+        // The signed hints are Core classes; the one that stands for the first work kind follows this installation's own binding. Never a guess for a class it lacks.
+        const wanted = item.workClassHints.map(hint => ({ hint, id: hint === product.firstKindHint ? first : hint }));
+        workClasses = own ? (await store.loadAgent(scopeId, own.id, own.revision))?.content.workClasses ?? [] : [...new Set(wanted.flatMap(value => value.id ? [value.id] : []))];
+        if (!installed) for (const value of wanted) if (!value.id || !known.includes(value.id)) conflicts.push(`work-class/${value.id ?? value.hint}`);
+      }
+      const packaged = other?.items.some(value => value.kind === row.kind && value.id === row.id); // the other install's own, not the person's
+      if (ready && !installed && !packaged && await (row.kind === 'skill' ? store.loadSkill(scopeId, row.id) : store.loadAgent(scopeId, row.id))) conflicts.push(`${row.kind}/${row.id}`);
+      members.push({ kind: row.kind, id: row.id, version: row.version, purposeKey: row.purposeKey, workClasses, availability: row.availability });
+    }
+    const state = builtinPackageState({ offered: true, verified: true, revoked, installed: installed !== undefined, conflicts: conflicts.length, trusted });
+    const shown = { schemaVersion: 1 as const, scopeId, state, package: identity, members, conflicts: state === 'conflict' ? conflicts : [], ...(installed ? await this.copyState(await this.storedCopy(installed)) : {}) };
+    // Only the exact bytes the receipt names can take the place of a damaged copy.
+    const repairable = state === 'installed' && shown.storedCopy === 'damaged' && sha256(encodeHubBundle(bundle)) === installed?.bundle.digest;
+    const decidable = state === 'untrusted' || state === 'ready' || repairable;
+    return { view: { ...shown, previewDigest: decidable ? sha256(canonicalHubJson({ ...shown, principal: { issuer: principal.issuer, subject: principal.subject } })) : null } satisfies FirstPackageState,
+      downgrade: other !== undefined && higherHubVersion(other.version, product.version) };
+  }
+  async inspect(scopeId: string, credential?: unknown): Promise<FirstPackageState> { return this.read(identitySchema.parse(scopeId), credential, false); }
+  private async read(scopeId: string, credential: unknown, decides: boolean): Promise<FirstPackageState> {
+    const principal = await this.admit(scopeId, credential, decides), bundle = await this.offered(scopeId);
+    if ('state' in bundle) return bundle;
+    const store = await this.deps.openStore('read');
+    try { return (await this.evaluate(store, scopeId, principal, bundle)).view; } finally { store.close(); }
+  }
+  /** The person's trust card: the record's key becomes an `import` signer of this scope, nothing else. An existing trust is not written again. */
+  async trust(input: unknown, credential?: unknown): Promise<FirstPackageState> {
+    const command = commandSchema.parse(input), view = await this.read(command.scopeId, credential, true), { publisher } = this.deps.product;
+    if (view.state !== 'untrusted' || !publisher) return view;
+    if (view.previewDigest !== command.previewDigest) throw new HubClientError('HUB_INSTALL_CONFLICT');
+    await new SignerKeyApplication(this.deps.catalog).add({ schemaVersion: 1, scopeId: command.scopeId, commandId: command.commandId, purpose: 'import', publicKey: publisher.publicKey,
+      principal: null, label: publisher.name }, credential);
+    return this.read(command.scopeId, credential, true);
+  }
+  async install(input: unknown, credential?: unknown): Promise<FirstPackageState> {
+    const command = commandSchema.parse(input), { scopeId } = command, principal = await this.admit(scopeId, credential, true), bundle = await this.offered(scopeId);
+    if ('state' in bundle) return bundle;
+    const by = { issuer: principal.issuer, subject: principal.subject }, commandDigest = sha256(canonicalHubJson({ action: 'builtin-install', command, principal: by }));
+    const store = await this.deps.openStore('write');
+    try {
+      return await store.atomic(async () => {
+        const { view, downgrade } = await this.evaluate(store, scopeId, principal, bundle), replay = (await store.builtinInstalls(scopeId)).find(row => row.commandId === command.commandId);
+        if (replay && replay.commandDigest !== commandDigest) throw new HubClientError('HUB_INSTALL_CONFLICT');
+        if (downgrade) throw new HubClientError('HUB_DOWNGRADE_REFUSED');
+        if (view.state === 'installed' && view.previewDigest && !replay) {
+          if (view.previewDigest !== command.previewDigest) throw new HubClientError('HUB_INSTALL_CONFLICT');
+          await this.deps.catalog.authorize('import', scopeId, principal);
+          // Another file of the store may not be safe: nothing was put back, and the person is told.
+          try { await this.deps.artifacts.put(scopeId, encodeHubBundle(bundle)); }
+          catch (error) { if (keptCopyProblem(error) === 'unsafe') return { ...view, ...await this.copyState('unsafe'), previewDigest: null }; throw error; }
+          return (await this.evaluate(store, scopeId, principal, bundle)).view;
+        }
+        if (view.state !== 'ready') return view;
+        if (view.previewDigest !== command.previewDigest) throw new HubClientError('HUB_INSTALL_CONFLICT');
+        await this.write(store, view, bundle, command, commandDigest, principal);
+        return (await this.evaluate(store, scopeId, principal, bundle)).view;
+      });
+    } finally { store.close(); }
+  }
+  /** The caller holds the one transaction. The catalog verifies each skill against the scope's own active `import` row (no borrowed trust anchor). */
+  private async write(store: HubClientStore, view: FirstPackageState, bundle: HubBundle, command: z.infer<typeof commandSchema>, commandDigest: string, principal: VerifiedPrincipal) {
+    const { scopeId } = command, { manifest } = bundle, { catalog: deps, artifacts } = this.deps, source = { ref: `builtin:${manifest.packageId}@${manifest.version}` };
+    const catalog = new AgentCatalogApplication({ ...deps, verifier: verifiedPrincipal(principal), openStore: async () => store.borrowCatalog() });
+    const base = (kind: string, id: string) => ({ schemaVersion: 1, scopeId, commandId: hubItemCommandId(command.commandId, kind, `${manifest.packageId}/${id}`), expectedRevision: null });
+    const items: { kind: 'agent' | 'skill'; id: string; revision: number; digest: string }[] = [];
+    for (const item of manifest.items) if (item.kind === 'skill') {
+      const content = hubSkillContentOf(bundle, item), done = await catalog.importHubSkill({ ...base('skill', item.skillId), skillId: item.skillId, content, source, pin: skillContentV2Digest(content), signature: item.signature });
+      items.push({ kind: 'skill', id: item.skillId, revision: done.item.revision, digest: done.item.contentDigest });
+    }
+    for (const item of manifest.items) if (item.kind === 'agent') {
+      const member = view.members.find(row => row.kind === 'agent' && row.id === item.agentId)!;
+      if (member.availability !== 'ready') continue;
+      const skills = item.skills.map(ref => ({ skillId: ref.skillId, revision: items.find(row => row.kind === 'skill' && row.id === ref.skillId)!.revision, digest: ref.digest }));
+      const done = await catalog.defineAgent({ ...base('agent', item.agentId), agentId: item.agentId, content: { name: item.name, persona: item.persona, workClasses: member.workClasses, skills, parentAgentId: null } });
+      items.push({ kind: 'agent', id: item.agentId, revision: done.item.revision, digest: done.item.personaDigest });
+    }
+    await store.saveBuiltinInstall(builtinPackageInstallSchema.parse({ schemaVersion: 1, scopeId, packageId: manifest.packageId, version: manifest.version, manifestDigest: bundle.envelope.payloadDigest,
+      publisher: view.package!.publisher, installedBy: { issuer: principal.issuer, subject: principal.subject }, commandId: command.commandId, commandDigest, items,
+      waiting: view.members.flatMap(row => row.availability === 'ready' ? [] : [{ agentId: row.id, availability: row.availability }]),
+      bundle: await artifacts.put(scopeId, encodeHubBundle(bundle)), atMs: deps.now() }));
+  }
+}

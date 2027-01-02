@@ -147,3 +147,12 @@ it('flags the file listing its size bound cut short, not one that fits, and keep
   // /etc holds more than one entry: with a one-entry bound the listing is cut; the answer is complete only when machine-id was among the read.
   expect(machine.partial).toBe(machine.length ? false : 'size');
 });
+
+it.skipIf(process.platform === 'win32')('a ledger of another deckent version is its own answer for the scope list, not an empty list that sends the person to init', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'cs1-version-')); roots.push(root); await applyPolicyTemplateInstallation(root, 'installation');
+  const ledger = await prepareProductFile(resolveProductLayout({ projectRoot: root }), 'ledger', ['-wal', '-shm', '-journal']); openSqliteLedger(ledger, { busyTimeoutMs: 1000, journalMode: 'delete', durability: 'full' }).close();
+  const list = () => { clearConfigCache(); return configuredConfigChoiceSources(root, { env: { ...process.env, DECKENT_GLOBAL_HOME: join(root, 'global') } }).list('scopes', 'terminal.scopeId'); };
+  expect((await list()).map(choice => choice.value)).toContain('installation');
+  const db = new DatabaseSync(ledger), { user_version: version } = db.prepare('PRAGMA user_version').get() as { user_version: number }; db.exec(`PRAGMA user_version=${version - 1}`); db.close();
+  await expect(list()).rejects.toMatchObject({ code: 'ATTEMPT_STORE_VERSION', message: expect.stringContaining('deckent runtime restart') });
+});

@@ -6,12 +6,13 @@ import { cliTableStyle, formatAgo, formatDecimal, renderCliTable, safeCell, scop
 import { sinksOf } from '#surfaces/core/cli-approval/index.js';
 import type { AgentsCommandContext } from './context.js';
 import { counts, detailLines, modelLine } from './stats.js';
+import { savedAgent } from './write.js';
 import limits from './limits.json' with { type: 'json' };
 
 /** S8-3/S8-4 `deckent agents` suggestion and standing actions (S8-DESIGN §6, §7): the list and show read; every other action is one person's card. */
 export const EVOLUTION_ACTIONS = ['suggestions', 'promote', 'demote', 'restore', 'retire', 'dismiss', 'standing'] as const;
 export type EvolutionAction = typeof EVOLUTION_ACTIONS[number];
-interface Io { readonly root: string; readonly options: ConfigLoadOptions; readonly locale: Locale; readonly scope: ScopeResolution; readonly json: boolean;
+interface Io { readonly root: string; readonly options: ConfigLoadOptions; readonly locale: Locale; readonly scope: ScopeResolution; readonly json: boolean; readonly scorecards: boolean;
   readonly ask: (request: CliCardRequest) => Promise<string | null> }
 type Args = { readonly words: readonly string[]; readonly workClass?: string | undefined; readonly suggestion?: string | undefined; readonly fromSuggestion?: string | undefined; readonly id?: string | undefined };
 const need = <T>(value: T | undefined): T => { if (!value) throw ErrorRegistry.createError('AGENT_CATALOG_UNAVAILABLE'); return value; };
@@ -78,7 +79,7 @@ export async function resolveSuggestion(prefix: string, context: AgentsCommandCo
 /** `deckent agents suggestions [list | show <id>]`, the standing cards, `dismiss <id>` and `standing reset --work-class <id>`. */
 export async function evolutionCommand(action: EvolutionAction, args: Args, context: AgentsCommandContext, io: Io): Promise<void | ExitCode> {
   const { locale, scope } = io, sinks = sinksOf(context), scopeId = scope.scopeId;
-  const card = async (title: string, body: string[]) => await io.ask({ title, body, options: options(locale) }) === 'apply';
+  const card = async (title: string, body: string[], toEnd = false) => await io.ask({ title, body, ...(toEnd ? { reviewToEnd: true as const } : {}), options: options(locale) }) === 'apply';
   const cancelled = () => { emit(t('agents.cancelled', {}, locale), { level: 'warning', ...sinks }); return EXIT_CODES.error; };
   if (action === 'suggestions') {
     const [word = 'list', id] = args.words;
@@ -100,8 +101,9 @@ export async function evolutionCommand(action: EvolutionAction, args: Args, cont
     await need(context.dismissSuggestion)(io.root, { schemaVersion: 1, scopeId, commandId: randomUUID(), suggestionId: view.suggestionId, expectedStateRevision: view.stateRevision }, io.options);
     emit(t('agentsevo.done.dismiss', { id: short(view.suggestionId) }, locale), sinks); return;
   }
-  const workClass = args.workClass!;
+  const workClass = args.workClass;
   if (action === 'standing') {
+    if (workClass === undefined) throw ErrorRegistry.createError('CLI_USAGE');
     if (args.words[0] !== 'reset') throw ErrorRegistry.createError('CLI_USAGE');
     const rows: AgentStanding[] = [];
     for (const agent of (await need(context.listAgents)(io.root, { schemaVersion: 1, scopeId, limit: limits.reset.limit }, io.options)).items) {
@@ -119,26 +121,34 @@ export async function evolutionCommand(action: EvolutionAction, args: Args, cont
   // promote | demote | restore | retire one agent's current revision for one WorkClass.
   const agentId = args.words[0]!, shown = await need(context.inspectAgent)(io.root, { schemaVersion: 1, scopeId, agentId }, io.options);
   if (shown.status !== 'ok') throw ErrorRegistry.createError('AGENT_CATALOG_NOT_FOUND');
-  const standing = shown.standings.find(row => row.workClass === workClass);
-  if (!standing) throw ErrorRegistry.createError('AGENT_STANDING_REFUSED');
+  // `retire` without `--work-class` takes every class the agent still serves, on one card.
+  const moved = workClass === undefined ? shown.standings.filter(row => row.standing !== TO[action]) : shown.standings.filter(row => row.workClass === workClass);
+  if (!moved.length) throw ErrorRegistry.createError('AGENT_STANDING_REFUSED');
   const kind = action === 'promote' ? 'promote-agent' : 'redesign-agent', revision = shown.item.revision;
   // The card decides the open live suggestion of this key and kind (named or found); without one it says no sealed suggestion backs it.
-  const suggestion = args.suggestion ? await resolveSuggestion(args.suggestion, context, io)
-    : (await need(context.listSuggestions)(io.root, { schemaVersion: 1, scopeId, limit: limits.list.limit }, io.options)).items.find(row => row.state === 'open' && row.mode === 'on' && row.kind === kind
-      && row.key.kind === 'agent' && row.key.agentId === agentId && row.key.revision === revision && row.key.workClass === workClass) ?? null;
+  const open = args.suggestion ? [await resolveSuggestion(args.suggestion, context, io)]
+    : (await need(context.listSuggestions)(io.root, { schemaVersion: 1, scopeId, limit: limits.list.limit }, io.options)).items.filter(row => row.state === 'open' && row.mode === 'on' && row.kind === kind
+      && row.key.kind === 'agent' && row.key.agentId === agentId && row.key.revision === revision);
+  const suggestionOf = (row: AgentStanding) => (args.suggestion && workClass !== undefined ? open[0] : open.find(item => item.key.kind === 'agent' && item.key.workClass === row.workClass)) ?? null;
   const author = shown.item.provenance.author;
-  const body = [t('agentsevo.card.move', { id: safeCell(agentId), revision, workClass: safeCell(workClass), from: standingLabel(standing.standing, locale), to: standingLabel(TO[action], locale) }, locale),
-    ...suggestion ? suggestionLines(suggestion, locale) : [t('agentsevo.card.noSuggestion', { id: safeCell(agentId) }, locale),
+  const body = [...moved.flatMap(standing => { const suggestion = suggestionOf(standing); return [
+    t('agentsevo.card.move', { id: safeCell(agentId), revision, workClass: safeCell(standing.workClass), from: standingLabel(standing.standing, locale), to: standingLabel(TO[action], locale) }, locale),
+    ...suggestion ? suggestionLines(suggestion, locale) : [],
+    ...standing.basis.kind === 'inherited' ? [t('agentsevo.view.inherited', { from: standing.basis.fromRevision ?? '-' }, locale)] : []]; }),
+    ...moved.some(row => suggestionOf(row)) ? [] : [t('agentsevo.card.noSuggestion', { id: safeCell(agentId) }, locale),
       // BeUser E-09: promoting without any sealed evidence is the person's own judgement; the card says so in words.
       ...action === 'promote' ? [t('agentsevo.card.zeroEvidence', {}, locale)] : []],
     ...author.ai ? [t('agentsevo.card.aiAuthor', { author: safeCell(`${author.issuer}:${author.subject}`) }, locale)] : [],
-    ...standing.basis.kind === 'inherited' ? [t('agentsevo.view.inherited', { from: standing.basis.fromRevision ?? '-' }, locale)] : [],
-    '', effect(action, locale)];
-  if (!await card(title(action, locale), body)) return cancelled();
-  const done = await need(context.changeStanding)(io.root, { schemaVersion: 1, scopeId, commandId: randomUUID(), action, agentId, revision, workClass,
-    expectedStandingRevision: standing.standingRevision, suggestionId: suggestion?.suggestionId ?? null }, io.options);
-  emit(t('agentsevo.done.move', { id: safeCell(agentId), workClass: safeCell(workClass), standing: standingLabel(done.standings[0]?.standing ?? TO[action], locale),
-    displaced: done.standings.length > 1 ? t('agentsevo.done.displaced', { id: safeCell(done.standings[1]!.agentId) }, locale) : '' }, locale), sinks);
+    '', effect(action, locale), ...moved.length > 1 ? [t('agentsevo.card.eachClass', {}, locale)] : []];
+  if (!await card(title(action, locale), body, moved.length > 1)) return cancelled();
+  // One transaction per class: each is reported once it is done, so a stop between two leaves a true record and the same command takes the rest.
+  for (const standing of moved) {
+    const done = await need(context.changeStanding)(io.root, { schemaVersion: 1, scopeId, commandId: randomUUID(), action, agentId, revision, workClass: standing.workClass,
+      expectedStandingRevision: standing.standingRevision, suggestionId: suggestionOf(standing)?.suggestionId ?? null }, io.options);
+    emit(t('agentsevo.done.move', { id: safeCell(agentId), workClass: safeCell(standing.workClass), standing: standingLabel(done.standings[0]?.standing ?? TO[action], locale),
+      displaced: done.standings.length > 1 ? t('agentsevo.done.displaced', { id: safeCell(done.standings[1]!.agentId) }, locale) : '' }, locale), sinks);
+  }
+  if (action === 'retire') emit(t('agentsevo.next.retire', { id: agentId, scope: scopeId }, locale), sinks);
 }
 
 /** `deckent agents define --from-suggestion <id> --id <agent-id>` / `define-skill …`: the draft rendered now from what you may read, on one card. */
@@ -159,7 +169,7 @@ export async function draftDefine(action: 'define' | 'define-skill', args: Args,
     emit(t('agents.cancelled', {}, locale), { level: 'warning', ...sinks }); return EXIT_CODES.error;
   }
   const done = await need(context.defineFromSuggestion)(io.root, { schemaVersion: 1, scopeId, suggestionId: view.suggestionId, id: args.id!, expectedRevision, draftDigest: shown.digest, commandId: randomUUID() }, io.options);
-  emit('agentId' in done.item ? t('agents.done.agent', { id: done.item.agentId, revision: done.item.revision }, locale) : t('agents.done.skill', { id: done.item.skillId, revision: done.item.revision }, locale), sinks);
+  emit('agentId' in done.item ? savedAgent(done.item, io.scorecards, locale) : t('agents.done.skill', { id: done.item.skillId, revision: done.item.revision }, locale), sinks);
 }
 
 /** S8-4 (owner Q-S13): after a revoke card, the promotions the key signed that are still in effect, with a one-step demote (a person's card). */

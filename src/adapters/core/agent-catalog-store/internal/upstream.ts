@@ -1,11 +1,26 @@
 import type { DatabaseSync } from 'node:sqlite';
-import { hubRevocationFeedSchema, hubRevocationEntrySchema, HubError } from '#domain/index.js';
-import { AgentCatalogStoreError, hubFeedKey, hubKeyRevoked, hubInstallSchema, hubSourceSchema, hubRefreshResultSchema, verifyHubRevocationFeed, type CatalogUpstream } from '#engine/index.js';
+import { hubRevocationFeedSchema, hubRevocationEntrySchema, signerKeySchema, HubError } from '#domain/index.js';
+import { AgentCatalogStoreError, FIRST_AGENT_PACKAGE, builtinPackageRevoked, hubFeedKey, hubKeyRevoked, hubInstallSchema, hubSourceSchema, hubRefreshResultSchema, verifyHubRevocationFeed, type CatalogUpstream } from '#engine/index.js';
+import { readBuiltinInstalls } from './builtin-installs.js';
 
+/** SA1: a built-in package's rows leave new selections when this release withdraws its key or version (`revoked`), or the scope's own trust row is no longer active. */
+export function catalogBuiltinUpstream(db: DatabaseSync, open: (value: unknown) => unknown, scopeId: string, kind: 'agent' | 'skill', id: string, revision: number,
+  revokedKeyIds: readonly string[] = [], withdrawn = FIRST_AGENT_PACKAGE.revoked): CatalogUpstream {
+  for (const install of readBuiltinInstalls(db, open, scopeId)) {
+    if (!install.items.some(item => item.kind === kind && item.id === id && item.revision === revision)) continue;
+    const { keyId } = install.publisher;
+    if (builtinPackageRevoked(withdrawn, { keyId, packageId: install.packageId, version: install.version })) return 'revoked';
+    const row = db.prepare('SELECT record FROM skill_signer_keys WHERE scope_id=? AND key_id=?').get(scopeId, keyId), signer = row ? signerKeySchema.parse(open(row.record)) : null;
+    if (signer?.scopeId !== scopeId || signer.keyId !== keyId || signer.state !== 'active' || revokedKeyIds.includes(keyId)) return 'withdrawn';
+  }
+  return 'clear';
+}
 /** Read-only overlay. Retained catalog bytes and standings never change; frozen Run pins remain readable. `revokedKeyIds`: the scope's local
  * signer revocations; a package key or the stored feed's delegated signing key named there (or in this hub's entries) withdraws the content. */
 export function catalogHubUpstream(db: DatabaseSync, open: (value: unknown) => unknown, scopeId: string, kind: 'agent' | 'skill', id: string, revision: number, nowMs: number,
   verifiedKeyIds?: readonly string[], revokedKeyIds: readonly string[] = []): CatalogUpstream {
+  const builtin = catalogBuiltinUpstream(db, open, scopeId, kind, id, revision, revokedKeyIds);
+  if (builtin !== 'clear') return builtin;
   if (!db.prepare("SELECT name FROM sqlite_master WHERE name='hub_installs'").get()) return 'clear';
   let status: CatalogUpstream = 'clear';
   const entries = (hubId: string, keyId: string) => {

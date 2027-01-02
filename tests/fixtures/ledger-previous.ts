@@ -1,5 +1,6 @@
 /** Fixture only. Production downgrade restores the pre-upgrade backup. */
-export const DOWNGRADE_TO_V81_LEDGER_SQL = `DROP INDEX model_invocation_spend_run;
+export const DOWNGRADE_TO_V82_LEDGER_SQL = 'DROP TABLE builtin_package_installs; PRAGMA user_version=82;';
+export const DOWNGRADE_TO_V81_LEDGER_SQL = DOWNGRADE_TO_V82_LEDGER_SQL + `DROP INDEX model_invocation_spend_run;
   CREATE TABLE effect_intents_v81(scope_id TEXT NOT NULL,command_id TEXT NOT NULL,target_kind TEXT NOT NULL,target_id TEXT NOT NULL,
     sequence INTEGER NOT NULL CHECK(sequence>0),idempotency_key_hash TEXT NOT NULL,state TEXT NOT NULL CHECK(state IN('claimed','settled','unknown','refused')),
     record TEXT NOT NULL,PRIMARY KEY(scope_id,command_id),UNIQUE(scope_id,idempotency_key_hash),UNIQUE(target_kind,target_id,sequence));
