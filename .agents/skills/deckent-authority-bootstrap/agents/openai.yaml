@@ -1,6 +1,0 @@
-interface:
-  display_name: "deckent Authority Bootstrap"
-  short_description: "Check Next authority, scope and evidence freshness"
-  default_prompt: "Use $deckent-authority-bootstrap to establish the read-only authority and working-context snapshot for this owner-admitted deckent Next task."
-policy:
-  allow_implicit_invocation: true

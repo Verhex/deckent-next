@@ -1224,7 +1224,7 @@ public reader guides `docs/glossary{,.tr}.md` and `docs/architecture-overview{,.
 and the further entries of `arch.json` `markdown.trackedAllow`/`trackedAllowGlobs` (the complete list);
 single ≤70-line public contributor guidance `AGENTS.md` (DOC-01, 2026-10-09) and its one-line `@AGENTS.md` import `CLAUDE.md` (owner 2026-10-30);
 ≤5-line pointer `.codex/AGENTS.md`; `.deckent/docs/core-memory/*.md`;
-and the explicit refactor host-kit globs in `arch.json`: the 23 tracked `.agents/skills/<skill>` (`claude-design-sync` retired 2026-10-18)
+and the explicit refactor host-kit globs in `arch.json` for tracked `.agents/skills/<skill>` (`claude-design-sync` retired 2026-10-18) and `.agents/roles`
 directories/references plus `.claude/agents`, `.claude/rules`, `.codex/rules`.
 The host kit is excluded from product distribution (`package.json files`: dist/native/assets/README/LICENSE).
 Product Markdown generation is limited to owner-admitted `deckent init` project instructions (DECKENT-MD, 2026-10-08): detected project facts, preview and explicit consent, plus selected append-only bridges. Owner-maintained host instructions remain a development-only exception.

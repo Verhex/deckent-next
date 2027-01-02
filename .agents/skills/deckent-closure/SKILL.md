@@ -8,7 +8,7 @@ description: Assess a completion claim, assigned card audit or REVISE against wi
 ## Admission and role
 
 Apply `deckent-next-refactor`. Require the exact outcome/candidate revision or owned diff,
-accepted proof contract, intended user result and relevant current bootstrap facts.
+accepted proof contract, intended user result and relevant current session-start facts.
 This is a completion assessment; it grants no product transition, live intervention, signing,
 commit or push authority. Follow the assigned role, not a self-declared reviewer identity.
 

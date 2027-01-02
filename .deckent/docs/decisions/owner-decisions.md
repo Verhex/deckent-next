@@ -2334,3 +2334,33 @@ Source: the K05 review rounds (Astra 4202–4204, 4213), the Desktop S1a BeUser 
     the owner signs each package change and keeps the backup. Until the real public key is in the product record, the product installs no package.
   - Code for the ledger upgrade 82 → 83 may be written: one new table records which package is installed; existing rows do not change. Accepted cost: going
     back to an older version needs the backup from before the upgrade. Merging it and moving N1 are asked separately.
+
+## Owner kararları — 2027-01-02: beş görev, 16 beceri ve karne
+
+- **Skills, 26 → 16** (owner approval as relayed by the main session). Merging keeps every rule about security, authority, secrets,
+  live/N1 and uncertain effects, and widens no permission. `deckent-untangle` is retired with its method; only its boundary, Enterprise and owner-choice protections stay, in the "Never cut" part of `deckent-lean-change`.
+- **Five roles:** planner, author, reviewer, walker and designer, defined in `.agents/roles/`. No role is tied to a model:
+  model and tool are chosen per job from fit and capacity. A role grants no new authority.
+- **The role definitions are fixed, the headcount is not** (owner approval as relayed by the main session). The five role definitions are fixed;
+  how many roles, sessions and team members a job uses is not. In `law_second_opinion_jev.md` this supersedes the sentence
+  “Sabit ekip veya rol sayısı yok.”; its date label now names this update and nothing else in that line changed. The replaced line, verbatim, is the last one below.
+- **Role card:** `.agents/refactor/role-card.mjs` records each finished job and the defects found later. `/deckent-retro` reads it and proposes
+  changes; no skill, role or agent changes before the owner approves.
+- **Two 2026-10-02 records are superseded in one point** (owner approval as relayed by the main session). They said that the authority snapshot and the
+  read-only audit stay separate skills. The snapshot is now `session-start.md` in `deckent-next-refactor`; the audit and the observation skill
+  are now `deckent-inspect`. Their rules are unchanged: read-only, scoped HOLD, separate evidence levels, no new authority. The replaced text, verbatim,
+  from `law_authority_boundary.md`, `law_evidence_and_closure.md` and `development-host-and-documents.md`, then the
+  `ARCHITECTURE.md` line whose skill count now points to `arch.json`, and the `law_second_opinion_jev.md` line:
+
+```text
+Owner 2026-10-02: `deckent-authority-bootstrap` Next'te salt okunur yetki/bağlam kontrolü olarak ayrı kalır; ortak çalışma yöntemi `deckent-next-refactor` içindedir. İlgili yetki, kapsam, revision, sahiplik veya runtime/config değiştiğinde etkilenen kanıt yenilenir; değişmeyen okumalar tekrar edilmez. Runtime yalnız görev gerektiriyorsa incelenir. Rapor HOLD'u yalnız bağımlı işlemin çözülemeyen yetki/kanıt sorusunu gösterir; ürün durumu değiştirmez, ilgisiz yetkili işi durdurmaz ve yeni yürütme yetkisi vermez.
+Owner 2026-10-02: `deckent-readonly-audit` belirli Next sorusunu salt okunur kanıtla inceler. Kaynak bağlantısı, revision/ortam/zaman taşıyan önceki koşum sonucu ve güncel gözlem ayrı raporlanır; yalnız kaynak bağlantısı "çalışıyor" kanıtı değildir. İnceleme test/build/servis, kod/belge düzeltmesi veya yeni ajan başlatmaz. Bulgular iş kabulü ya da bağımsız PASS değildir; `BLOCKS_CURRENT_DONE` yalnız gerçek owner-admitted teslimin kabul ölçütüne göre kullanılır, teslim yoksa soru/kullanıcı etkisine göre raporlanır. HOLD rapor etiketi ürün durumunu değiştirmez; kapsam, atlanan kaynaklar ve kanıt boşlukları açık kalır.
+Owner 2026-10-02: `deckent-authority-bootstrap` remains a separate read-only Next authority/context
+snapshot, refreshed on relevant changes. It checks scope and work ownership; runtime inspection is
+task-dependent. A reported HOLD neither mutates product state nor blocks unrelated admitted work.
+Owner 2026-10-02: `deckent-readonly-audit` remains a separate bounded Next investigation. It follows
+actual wiring and distinguishes source evidence, retained execution proof and current observations.
+Audit findings admit no work; tests, fixes and document/state changes are separate authorized actions.
+and the explicit refactor host-kit globs in `arch.json`: the 23 tracked `.agents/skills/<skill>` (`claude-design-sync` retired 2026-10-18)
+- Owner 2026-12-18 — Görevleri model adına bağlama. Planlama, uygulama, inceleme ve kullanıcı yolculuğu doğrulaması ihtiyaca göre paylaşılabilir. Yetkinlik, erişim, maliyet ve ölçülmüş kapasiteye göre yöntem seç. Sabit ekip veya rol sayısı yok. Uygulayıcı kendi işine bağımsız PASS veremez. Bağımsız inceleyici, yazarın oturumundan farklı ve adayı yazmamış bir oturumdur. Kesin revizyonu ve kanıtı doğrular. Bağımsız inceleme uydurulmaz. Jev veya öz inceleme bağımsız PASS değildir. Kart denetim yöntemi `deckent-closure` içindedir. Eski model ve oturum atamaları tarihseldir.
+```

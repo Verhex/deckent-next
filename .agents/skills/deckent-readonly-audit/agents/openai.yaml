@@ -1,6 +1,0 @@
-interface:
-  display_name: "deckent Read-only Audit"
-  short_description: "Audit Next wiring and evidence without changing state"
-  default_prompt: "Use $deckent-readonly-audit to investigate this deckent Next question with read-only evidence, explicit coverage and proof limits."
-policy:
-  allow_implicit_invocation: true

@@ -1,0 +1,67 @@
+# Visual language
+
+## Objective
+
+Express deckent as a precise operator instrument without generic AI-product theater. Choose visuals only after
+the workflow/state contract is known.
+
+## Current direction
+
+Apply the owner decision ratchet in `deckent-design-dna` before presenting a type, tone or composition
+candidate; themes, type system and main-view direction are defined only there. The tone, without reopening the
+accepted direction:
+
+- calm and formal rather than theatrical;
+- precise, inspectable and long-session readable;
+- dense when the work is dense, with disciplined hierarchy;
+- clear about live, stale, historical and proposed information;
+- restrained in color and motion;
+- distinctive through composition, typography and semantic details, not decoration.
+
+## Direction exploration
+
+When the task changes durable identity or a major interaction grammar:
+
+1. Hold the workflow, information and critical states constant.
+2. Compare meaningful materially different alternatives only for the admitted decision. Do not
+   reopen settled identity or invent a fixed number of candidates for a routine refinement.
+3. For each, specify spatial grammar, typography roles, density, semantic color behavior,
+   iconography, motion, accessibility risks and long-session failure modes.
+4. Show representative success, failure, approval, stale and high-density states.
+5. Present gains/losses and a recommendation. New durable direction requires owner selection;
+   already accepted craft refinements proceed within existing authorization.
+
+Changing only name, accent color, spacing, radius or background does not create a distinct direction.
+
+## Craft rules
+
+- Typography creates role and cadence. Validate Turkish glyphs, numeric alignment, code/log
+  legibility and platform fallback.
+- Color names product meaning. It is not a substitute for labels, shape, position or status text.
+- Spacing creates groups and reading order; avoid uniform card grids when relationships differ.
+- Borders, elevation and surfaces communicate containment and focus, not generic decoration.
+- Motion explains continuity, causality or state transition. Respect reduced motion and never
+  animate fake activity.
+- Icons use one coherent family, accessible labels and stable meaning. Emoji are not interface icons.
+- Data density supports scanning, comparison and drill-down. Do not inflate whitespace to look
+  premium.
+- Every focus, hover, pressed, selected, disabled, loading, stale, warning, error and success state
+  is designed deliberately.
+
+## Reject
+
+Beyond the rejections in `deckent-design-dna`:
+
+- CRT or matrix motifs;
+- a dashboard made of interchangeable cards without causal hierarchy;
+- marketing slogans inside an operator workflow;
+- hidden controls revealed only by hover;
+- low-contrast muted text used for essential information;
+- decorative motion, particle fields or pulsing status without real state.
+
+## Verification
+
+Inspect real renders at representative sizes and platform scale factors. Review keyboard focus,
+zoom, forced colors, reduced motion, color-vision ambiguity, localization expansion and dense
+data. Compare the accepted direction with implementation screenshots rather than relying on code
+intent.

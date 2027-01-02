@@ -1,6 +1,6 @@
 ---
 name: deckent-outcome-plan
-description: Plan an admitted package, wave, card or handoff. Map dependencies, ownership, laws, proof and owner decisions.
+description: Plan an admitted package, wave, card or handoff, or dispatch and fan in parallel lanes. Map dependencies, ownership, laws, proof and owner decisions.
 ---
 
 # deckent Next Outcome Plan
@@ -9,7 +9,7 @@ description: Plan an admitted package, wave, card or handoff. Map dependencies, 
 
 Use `deckent-next-refactor` for the common development contract. Plan one exact owner-admitted
 result using current ARCHITECTURE, PLAN, relevant core-memory and a current authority snapshot.
-Reuse unchanged `deckent-authority-bootstrap` evidence; refresh only affected facts.
+Reuse unchanged session-start evidence; refresh only affected facts.
 An accepted priority, audit, transcript or historical receipt cannot admit execution by itself.
 This skill creates a plan, not a product Run, worker, state transition or new authority gate.
 Product Brain (former brain rule, owner 2026-10-18) is a runtime role, not the host implementer.
@@ -40,6 +40,11 @@ A wide mechanical change (rename or retype across many call sites) is sequenced 
 contract: add the new form beside the old, move callers per package with each batch green, delete the old form last.
 Resolve runtime provider/model/capacity from current typed config and policy only when runtime
 execution is admitted; a host plan must not invent a worker or resource limit.
+
+## Lanes and briefs
+
+Before dispatching or joining lanes read [lanes.md](lanes.md). Every brief, Codex lanes included, names one role and
+tells the lane to read `.agents/roles/<role>.md`. Model and tool are chosen per job from fit and capacity at that moment.
 
 ## Law check in package plans
 

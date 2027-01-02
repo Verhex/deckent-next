@@ -77,13 +77,13 @@ test('records land in a private per-day file and the report reads only the reque
 test('the hook prints {} and exits 0 on valid, broken and unwritable input', () => {
   const root = mkdtempSync(join(tmpdir(), 'skill-usage-'));
   const run = (input, at = root) => execFileSync('node', [script, 'hook', '--root', at], { input, encoding: 'utf8' });
-  assert.equal(run(JSON.stringify(skillCall('deckent-observe'))), '{}');
-  assert.match(readFileSync(join(root, '.deckent', 'host', 'skill-usage', `${new Date().toISOString().slice(0, 10)}.jsonl`), 'utf8'), /deckent-observe/u);
+  assert.equal(run(JSON.stringify(skillCall('deckent-inspect'))), '{}');
+  assert.match(readFileSync(join(root, '.deckent', 'host', 'skill-usage', `${new Date().toISOString().slice(0, 10)}.jsonl`), 'utf8'), /deckent-inspect/u);
   assert.equal(run('{not json'), '{}');
   const blocked = join(root, 'blocked');
   mkdirSync(blocked);
   writeFileSync(join(blocked, '.deckent'), 'a file where a directory is expected');
-  assert.equal(run(JSON.stringify(skillCall('deckent-observe')), blocked), '{}');
+  assert.equal(run(JSON.stringify(skillCall('deckent-inspect')), blocked), '{}');
 });
 
 test('report refuses an out-of-range window', () => {

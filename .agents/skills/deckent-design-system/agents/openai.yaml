@@ -1,6 +1,6 @@
 interface:
   display_name: "deckent Design System"
-  short_description: "Define accessible reusable component contracts"
-  default_prompt: "Use $deckent-design-system to define reusable component contracts, accessible states and semantic surface parity."
+  short_description: "Define components, visual language and tokens"
+  default_prompt: "Use $deckent-design-system to define reusable component contracts, accessible states, visual roles, tokens and semantic surface parity."
 policy:
   allow_implicit_invocation: true

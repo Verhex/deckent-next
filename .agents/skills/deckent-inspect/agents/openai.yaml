@@ -1,0 +1,6 @@
+interface:
+  display_name: "deckent Inspect"
+  short_description: "Read-only audit or watch of Next evidence"
+  default_prompt: "Use $deckent-inspect to investigate or watch this deckent Next question with read-only evidence, exact identities, freshness, coverage and proof limits."
+policy:
+  allow_implicit_invocation: true

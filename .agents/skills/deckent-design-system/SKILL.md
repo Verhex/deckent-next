@@ -1,6 +1,6 @@
 ---
 name: deckent-design-system
-description: deckent component contracts, primitives, variants, design tokens, accessibility behaviour, component governance and Desktop/Terminal/Dashboard semantic parity - reusable system decisions rather than one-off mockups.
+description: Define or change deckent component contracts, variants, accessibility behaviour, art direction (typography, color, spacing, motion, icons), design tokens or the Terminal palette - reusable decisions across surfaces.
 ---
 
 
@@ -8,8 +8,9 @@ description: deckent component contracts, primitives, variants, design tokens, a
 
 ## Objective
 
-Turn proven Golden Workflow patterns into a governed cross-surface system. Load
-deckent-design-dna, the relevant interaction skill and deckent-visual-language.
+Turn proven Golden Workflow patterns into a governed cross-surface system. Load `deckent-design-dna` and the
+relevant `deckent-design-surfaces` file first. Read [visual.md](visual.md) for typography, color, density,
+spacing, motion and icon decisions, and [tokens.md](tokens.md) before any token source or generated output change.
 
 Do not begin with an abstract component inventory. The sequence is workflow, repeated pattern,
 component contract, then tokens.
@@ -52,8 +53,7 @@ A component is not complete when only its happy state exists.
 
 ## Token architecture
 
-Use primitive → semantic → component layers. Invoke design-tokens-pipeline for source or generated
-output changes.
+Use primitive → semantic → component layers.
 
 - Primitive tokens hold raw values and do not leak to consumers.
 - Semantic tokens encode product meaning independent of a component.

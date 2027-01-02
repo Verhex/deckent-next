@@ -55,7 +55,11 @@ versioned ledger, protocol and migrations; principal, scope, policy and audit ca
 ## Never cut
 
 Validation at trust boundaries, error handling that prevents data loss, security and authority checks,
-cancellation and recovery paths, accessibility, anything in the decided scope.
+cancellation and recovery paths, accessibility, anything in the decided scope. Removing or merging code never
+loosens a security, authority, custody or audit boundary (if it would, ask the owner), and a test that pins one goes
+only after a law audit. Registries, ports and public exports Enterprise plugs into are not surplus (law 10): check
+that use first. Comments that cite an owner decision, law or incident stay; deleting other comments or tests as a
+clean-up needs the owner's choice.
 
 Done when the decided scope works end to end, every broken caller, test and fixture is fixed, no undecided extra
 was added, and the report names the skipped extras and what was not checked.
