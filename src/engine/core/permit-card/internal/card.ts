@@ -4,7 +4,7 @@ import { sensitivePlaces } from './sensitive-paths.js';
 import limits from './card-limits.json' with { type: 'json' };
 
 export type PermitCard = Readonly<{ graph: Pick<TaskGraph, 'tasks'>; runId: string; permit: RunWorkPermit }>;
-const shown = (raw: string, max: number, known?: KnownSecretSnapshot): string => {
+export const shown = (raw: string, max: number, known?: KnownSecretSnapshot): string => {
   const clean = redactForRecord(terminalSafeText(redactForRecord(raw, known)), known).replace(/\s+/gu, ' ').trim();
   return clean.length > max ? clean.slice(0, max - 1) + '…' : clean;
 };

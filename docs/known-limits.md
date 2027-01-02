@@ -54,6 +54,34 @@ between versions are in the [upgrade notes](upgrade-notes.md); the longer text t
 - **Sign-ins inside worker containers.** A Cursor worker receives your access token, so code running there could use it. In a
   Codex Docker worker any process can spend your subscription, up to 1,024 requests per attempt, without seeing the token. Claude
   subscriptions have no Docker worker.
+- **Key formats in text.** The filter checks the prefix, length and characters. A matching identifier can be masked
+  or prevent a worker from starting. A 20-character GitLab runner key can pass as an ordinary name:
+  after `t1_`, `t2_`, `t3_`, `glrt-` or `glrtr-`, when its letters have one case, or when it reads as
+  capitalized words such as `RejectsEmptyPayments`. Configured secrets
+  are still checked by value. The filter recognizes GitLab instance prefixes of 1–20 ASCII letters or digits followed
+  by a hyphen. Before `glpat-` it also recognizes compound prefixes such as `my-firma-`, `my_firma-` and `x_`.
+  When an underscore directly precedes `glpat-`, a 20-character body of one letter case without digits also passes.
+  Replacing the standard prefix entirely or splitting a key across fields can defeat detection. For Grafana Cloud
+  the filter recognizes the `glc_eyJvIjoi` format. Keep keys out of messages and work records.
+- **Vault coverage.** Value matching starts at six UTF-16 units. A short value such as `test`, an undeclared
+  project entry or an ungranted main entry provides no protection by itself. Key format checks still apply.
+  The check uses the project's current access when the operation starts. It cannot recall earlier output.
+  The agent list and delivery summary check job titles at read time. If vault protection cannot be checked,
+  the title is hidden. A hidden title says nothing about the job's outcome.
+  Running `git init` after creating the vault, or turning the project into a submodule or a separate Git directory,
+  cuts the project off from its vault. New work stops. Restore the earlier Git layout to continue.
+  New work also stops in a linked worktree whose main folder moved. Repair the Git link with `git worktree repair`, then vault access.
+  Known values still match across invisible characters (U+200B–U+200D, U+2060, U+FEFF) and directional controls
+  (U+202A–U+202E, U+2066–U+2069). This rule does not decode other encodings or join separate fields.
+  A Git submodule or separate Git directory does not establish project vault ownership. A verified linked worktree shares the main tree's vault.
+  Starting work without a vault grants no access to provider keys.
+  If the pending plan cannot be read or matched to its approval, the card keeps the recorded mask.
+- **Secrets in work text.** Tasks, titles, inputs, acceptance text and criterion descriptions are checked for known key
+  formats and configured secret values. An unconfigured password can pass, even with the field name `DB_PASSWORD`, also in a plan that a model drafts. Read the plan before you approve it. A field name such as
+  `t1_invoice_payment_date` is allowed. Examples such as `password` in a connection URL and a private key header
+  without a body can pass, and so can a URL password that contains `#`. A configured secret value still blocks the request. File scans and log masking use broader rules.
+  Earlier records stay unchanged. Before dispatch, a match in the user's request or answer stops the worker.
+  Masking model notes cannot undo earlier disclosures. Keep credentials out of chat, work text and review notes.
 - **Secrets in project files.** Before work starts deckent finds recognizable key formats, and in Git history the secret values
   configured in deckent, but not plain passwords, other secrets in Git history, or data compressed inside dependency folders; in
   declared dependencies, known secret values, refused key files, and private keys or certain provider tokens inside recognized
@@ -134,10 +162,28 @@ between versions are in the [upgrade notes](upgrade-notes.md); the longer text t
 
 ## Work, approval and delivery
 
+- **An interrupted settings change can use up an approval.** Before replacing the file, deckent seals a `config-change`
+  audit record with the `approvalId`. This records use of the approval even if cancellation or a crash stops the file
+  replacement. Check the saved setting before [requesting the change again](policy-and-ai.md#how-many-times-can-i-use-a-settings-approval).
+  For `config set` and `config unset`, the same request without a command ID shares a card only while pending.
+  To apply an approval, use the original `--command-id` and `--expect`.
+  If BeUser setup or project model access still needs the change, run the same command again. A new card opens if
+  the previous approval was used, the request expired unanswered, or the time to apply an approval ran out.
+  A pending request keeps its card. A denial stands. Approve the new card and resume the operation in time to apply the change.
+
 - **Delivery works for one configured Git repository.** Results of work on business systems are not delivered this way. Writing
   into your files needs Linux, Git 2.40+, the repository's top folder and no Git filters; otherwise set `execution.deliveryMode`
   to `reference`. The queue does not read branch protection on a remote server: list branches to protect in
   `execution.adoption.protectedTargets`. Key files such as `.pem` and `.key` are never delivered.
+- **Target checks happen in stages.** Saving a work target rejects the project folder itself. The service still checks
+  repository ownership, isolation and the base branch at startup. A global target can block startup even when only
+  the project sets Git. Remove the target with `deckent config unset execution.workTargets --global` in that project. A valid plan target does not grant permission to move
+  a branch. A malformed target on an existing job stays unchanged.
+- **Docker worker versions must match exactly.** A connected CLI version does not establish the version in the image.
+  If deckent cannot verify the image or measure the CLI, the template stays unchanged. Check Docker and select a trusted
+  local image containing the CLI with `deckent config set execution.docker.imageId '"sha256:..."'` (use its full ID).
+  Older preflight records do not distinguish a version mismatch from a failed option check. The diagnosis requires
+  permission to read the retained output.
 - **Overlapping work.** Different Runs, or a Run and you, can edit the same files; the conflict appears only at delivery. The plan
   card does not name the repository, so do not change `execution.workTargets` while a card is open.
 - **After an expiry, stop or cancellation.** A restarted attempt begins without earlier edits, and a step cut short may already
@@ -159,10 +205,37 @@ between versions are in the [upgrade notes](upgrade-notes.md); the longer text t
   decide what starts and is delivered unasked, not what a worker can read or change in its workspace. Turning the setting off
   blocks only new starts. After a rule change `deckent permit status` says what now asks; to renew the limit run
   `deckent permit withdraw`, which also tries to stop its open jobs, then draw a new one.
-- **Delivery windows.** There is no rollback window: use `deckent task integration-rollback` with the ids shown, while files still
-  hold the delivered content. The window cannot start a verification Run; start one with
+- **Delivery windows.** There is no rollback window. To restore project files, use the IDs shown on screen and run
+  `deckent task integration-rollback --scope <scope> --run <run> --task <task>`.
+  An unfinished or unverifiable rollback blocks a new delivery of that task in `/deliver` and `task deliver`.
+  Compare the files or branch with the rollback record. If only some files were restored, save your own edits,
+  restore the delivered contents and permissions, then run the same command. Manual edits alone do not reopen delivery.
+  If only the audit record is missing, the same command completes it with your approval. A later delivery stays intact.
+  For multiple deliveries, also specify `--delivery-command-id <id>` from the relevant receipt.
+  The window cannot start a verification Run; start one with
   `deckent run create --verify-delivery <delivery-id>` and name its result in `deckent task integration-adopt` with
   `--verification-run <run-id>`. A single pasted `y` line can count as your yes in command-line questions.
+- **Agent work is a snapshot.** Jobs awaiting your approval take priority, followed by other open jobs and then closed ones.
+  Task numbers retain the planned order. Parallel tasks can start together. Reopen the view to refresh it. Jobs can move
+  between pages. The view shows recorded phases without polling workers. Approval waits require inspection access and a
+  verified, unexpired card. The list covers up to 512 visible jobs. It checks a 300 ms budget during filtering and between jobs.
+  The first page warns about a partial list. Use `/runs` for older jobs and `/approvals` for decisions.
+  The first page can show up to one page of pending plans within the same time limit. You need access to inspect
+  both the approval and the proposed job. Plans do not take up task slots or count towards scorecards.
+  Scorecards read up to `readRowsMax` visible metrics (5,000 by default) and their evidence independently of the list timer.
+  An accepted job past that window says its verification was not read.
+  The output filter checks at most twice that many metric identities. Reaching the filter limit also marks the scorecard partial.
+  The view skips unreadable metrics with a warning. A signed aggregation pass still stops on a corrupt metric.
+  When the read is partial, an empty scorecard covers only the records read. By default each scorecard covers the last 50 recorded
+  tasks within 30 days. Counts cover only tasks you may inspect and whose
+  output you may read. A task accepted with unresolved verification stays outside the success rate. Delivery needs a current
+  receipt for that exact attempt. A missing receipt cannot prove delivery. Earlier signed suggestions keep their original figures.
+  The live scorecard counts a completed independent review once per task. Acceptance and revision both require evidence
+  tied to the candidate and reviewer output. An inconclusive or unsupported verdict earns no credit. Completion says
+  nothing about the accuracy of the judgment. Signed aggregation windows keep their existing acceptance measure.
+  For project files, the scorecard recognizes a rollback from its sealed event for the same attempt and delivery command.
+  Manual edits do not create a rollback record.
+  Earlier measurements keep their original evidence labels. An unreadable report cannot supply a correction reason.
 - **Agent statistics.** A task rejected because of your environment still counts against the agent; the card says so and names the
   command that closes stopped work without a mark.
 - **Two ways to deliver without a card for each patch.** `execution.adoption.workPermit` (off by default) lets the yes on a plan
@@ -177,7 +250,9 @@ between versions are in the [upgrade notes](upgrade-notes.md); the longer text t
   tried once more by default and uses extra quota or money. Set `targetQueue.reattempts` to `0` to prevent it.
 - **The order of chained deliveries matters.** If you deliver the later task first, delivering the earlier one brings its old
   change back. deckent warns before that and asks you; a card already open in another terminal is not refreshed. Deliver in order.
-  A direct delivery into your working folder refuses a restored file instead of undoing it.
+  In the project folder, a shared path must match the original base or the recorded result of the delivered start,
+  including file type, contents and mode. If it differs, keep your edits and use `/do` to request the work on the current
+  files. Committing the edits does not resolve the conflict. A partial write is never completed automatically.
 - **Stopping the service while a permitted part is being delivered.** If that delivery did not take effect, the part no longer arrives by
   itself under your permit: deckent asks you with a card.
 
@@ -226,7 +301,35 @@ between versions are in the [upgrade notes](upgrade-notes.md); the longer text t
 - **Shadow mode is not free.** With memory verification or automatic recovery set to `shadow`, deckent still calls a model, sends
   it data and can cause cost.
 - **Withdrawn publisher trust is final.** A scope cannot trust a revoked key again; its next package needs a new key.
-- **Installed first agents are not upgraded.** A newer version of that package is not installed over the earlier one.
+- **Independent review needs a configured worker.** The first-agent package installs its reviewer as a candidate.
+  The reviewer gets no work from new proposals until you [enable independent review](usage-notes.md#memory-agents-and-recovery).
+  Turning it off keeps reviews on started jobs. Propose plans awaiting approval again. Without a
+  separate eligible reviewer or an eligible model, submission stops. Automatic planning applies to job proposals with
+  coding inputs. Direct graphs must declare their own review step. After opening a reviewed job, do not downgrade to a
+  version without independent review. It cannot enforce the review and delivery rules.
+  The native worker reads the `candidate` output and read-only `_handoff/_review.json` and `_handoff/_agent.json` under
+  `/deckent/inputs`. Only the final report's `review` field gives a verdict. It carries `verdict` (`accept`, `revise` or
+  `cannot-judge`), `outputDigest` and, when present, `patchDigest`. A revision requires a nonempty `reason` that the author
+  receives in `_handoff/_review.json` on automatic correction. Only the review task gets the verdict field in its report schema.
+  A failed acceptance check supports a revision and contradicts acceptance. Listing files in the report is allowed.
+  The retained patch must still match the author's patch. Direct graphs must link every other consumer to review acceptance.
+  Direct and queued Git delivery must account for each reviewed file’s final contents, mode or deletion.
+  A merge, an unreviewed path or a result that cannot be verified stops delivery before confirmation.
+  A reviewer’s acceptance is a model judgment about the recorded output. It grants no delivery rights and cannot
+  satisfy a required system verification.
+  Only tasks with verified workspace-only effects can repeat. Unknown effects
+  (including local CLI workers), repeated evidence and reason, or an inconclusive review stop automatic correction.
+  At the correction limit you cannot accept the review manually. Inspect the reason, reject or close the job and submit
+  a new job with the correction and supporting evidence.
+- **Delivering dependent changes.** The project files must still match the recorded changes, including executable mode
+  and deletions. In warning mode, the preview names a direct dependency only for an unchanged file from its recorded
+  starting patch within that dependency’s scope. Scope enforcement still checks the full change.
+  A real partial write stays stopped. Inspect the written and pending paths before proceeding.
+  For direct reference delivery, a single allowed branch must still point to the recorded adoption of the predecessor
+  to use that adoption as the base. If the branch has moved or several branches qualify, check the target before proceeding.
+- **An upgrade of the first agents has no way back in that scope.** An earlier version is not installed over a later one. An
+  upgrade is also refused if it is signed with another key, or if you changed or retired an installed member; use another scope.
+  Every installed version's signed copy is kept in the package store, which holds at most 1 GiB, so a very long upgrade history can stop later upgrades.
 - **Worker load figures are estimates.** CPU and memory of native workers are not a basis for billing.
 
 ## Hub packages and uninstall

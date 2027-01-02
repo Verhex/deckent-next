@@ -1,4 +1,4 @@
-import { encodeCommandProjection, executionRegistrySchema, mergeWorkClassRegistries, resolveTaskWorkClass, CORE_WORK_CLASSES, SIGNATURE_LABELS, type SkillContent, type SkillRef, type WorkClassRegistry } from '#domain/index.js';
+import { encodeCommandProjection, executionRegistrySchema, mergeWorkClassRegistries, resolveTaskWorkClass, CORE_WORK_CLASSES, REVIEW_WORK_CLASSES, SIGNATURE_LABELS, type SkillContent, type SkillRef, type WorkClassRegistry } from '#domain/index.js';
 import { sha256, signatureMessage } from '#platform/index.js';
 
 /** The pin of a skill revision: the canonical projection of its content (name and text). A publisher computes the same value. */
@@ -18,9 +18,9 @@ export const catalogCommandDigest = (kind: 'agent' | 'skill', command: { readonl
   // `undefined` fields are left out of the projection, so a person's unsigned command keeps its pre-S8-5 receipt digest.
   return sha256(encodeCommandProjection(`agent-catalog-${kind}:1`, { command: { ...command, signed: undefined }, principal: { issuer: principal.issuer, subject: principal.subject } }));
 };
-/** The WorkClass ids an agent may bind: the Core seed plus the installation registry's overlay (the same merge assignment uses). */
+/** The WorkClass ids an agent may bind: the installed classes and the built-in reviewer role. Selection still needs a registered class. */
 export const registeredWorkClassIds = (overlay: WorkClassRegistry | undefined): readonly string[] =>
-  mergeWorkClassRegistries(CORE_WORK_CLASSES, overlay ? [overlay] : []).classes.map(row => row.id);
+  [...new Set([...mergeWorkClassRegistries(CORE_WORK_CLASSES, overlay ? [overlay] : []).classes, ...REVIEW_WORK_CLASSES.classes].map(row => row.id))];
 /** The WorkClass of the installation's first registered work kind, resolved as its first job is (no registry yet: the Core seed's first kind). null: that kind has no class. */
 export const firstWorkClassId = (registry: unknown): string | null => {
   const parsed = registry === undefined ? undefined : executionRegistrySchema.safeParse(registry);

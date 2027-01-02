@@ -41,3 +41,7 @@ export { readMonitorWorkerContent } from './internal/worker-content.js';
 export async function readMonitorRunPage(...args: Parameters<typeof import('./internal/run-page.js').readMonitorRunPage>) {
   return (await import('./internal/run-page.js')).readMonitorRunPage(...args);
 }
+export { readDeliveryReceipts, monitorRunKey, reversedDeliveries } from './internal/receipt-observation.js';
+export { pendingPlans, taskApprovalReader } from './internal/task-approvals.js';
+export { blockerAttempt, CorruptDispatch } from './internal/reader.js';
+export { rollbackEvidence } from './internal/rollback.js';

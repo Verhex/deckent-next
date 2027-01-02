@@ -9,6 +9,9 @@
   "sourceRefMaxBytes": 512,
   "signatureMaxBytes": 4096,
   "pageMax": 50,
+  "workPageSize": 20,
+  "workScanRows": 512,
+  "workScanMs": 300,
   "historyMax": 64,
   "promptReservedTaskBytes": 12288,
   "signersPerScopeMax": 64

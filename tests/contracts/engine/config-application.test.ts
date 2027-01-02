@@ -48,7 +48,7 @@ describe('registry config application', () => {
       return { decision: 'allow', revision: 'test-policy', ruleId: 'old-ai-allow' };
     }, admit: async () => {
       admissions++;
-      return allow && !(withdraw && admissions === 2) ? { approved: { approvalId: 'person-card', actionDigest: 'exact-change' } }
+      return allow && !(withdraw && admissions === 2) ? { approved: { approvalId: 'person-card', actionDigest: 'exact-change', used: async () => false } }
         : { pending: { approvalId: 'person-card', revision: 0, expiresAt: 1000, summary: 'Person decides' } };
     } });
     await expect(f.app.propose(command)).resolves.toMatchObject({ status: 'approval-pending' });
@@ -95,7 +95,7 @@ describe('registry config application', () => {
     const approving = new ConfigApplication({ async snapshot() { return second; }, async publish(input, planner) { const plan = await planner(second); secondPublished = plan.document;
       return { keyPath: input.keyPath, layer: 'project', beforeDigest: null, afterDigest: digestText(JSON.stringify(plan.document)), backupPath: null, overridden: false }; } },
     { approvals: { evaluate: async item => ({ decision: item.keyPath === 'admission.registry' ? ++registryReads >= 3 ? 'require-approval' : 'allow' : 'require-approval', revision: 'test-policy', ruleId: 'r' }),
-      admit: async item => { admitted.push(item.keyPath); return { approved: { approvalId: 'consent-card', actionDigest: 'exact' } }; } },
+      admit: async item => { admitted.push(item.keyPath); return { approved: { approvalId: 'consent-card', actionDigest: 'exact', used: async () => false } }; } },
     witness: async () => undefined, async authorize() { return 'test-policy'; }, async audit() { /* counted by publish */ } });
     await expect(approving.submitConsentBindings(consent, () => ({ ...registry, value: fixtureDockerRegistry(['coding', 'review']) }))).resolves.toMatchObject({ status: 'applied', approvalId: 'consent-card' });
     expect(registryReads).toBe(3); expect(admitted.every(keyPath => keyPath === 'provider_invocation_profiles')).toBe(true);
@@ -272,7 +272,7 @@ it('a masked global catalog write cannot stale another scope profile; identical 
   const next = structuredClone(catalog); next.revision = 'capability';
   next.providers[0]!.models[0]!.protocols[0]!.capabilities.push({ id: 'tool-calls', version: 1, state: 'supported' } as never);
   const request = { ...command, keyPath: 'provider_catalog', value: next }, target = { reference, adapter: mine.adapter, protocol: mine.protocol };
-  let applied = 0, race = false, deny = false, pending = true, stale = false;
+  let applied = 0, race = false, deny = false, pending = true, stale = false, rebindUsed = false;
   const subjects = new Map<string, ConfigChangeSubject>(), allowed = new Set<string>(), records: unknown[] = [];
   const approvals: ConfigApprovalPort = {
     async evaluate(input) {
@@ -282,7 +282,7 @@ it('a masked global catalog write cannot stale another scope profile; identical 
     async admit(input, subject) {
       if (stale) throw new ConfigApplicationError('CONFIG_APPROVAL_STALE');
       const old = subjects.get(input.keyPath); if (old) expect(subject).toEqual(old); else subjects.set(input.keyPath, subject);
-      return allowed.has(input.keyPath) ? { approved: { approvalId: input.keyPath, actionDigest: 'digest' } }
+      return allowed.has(input.keyPath) ? { approved: { approvalId: input.keyPath, actionDigest: 'digest', used: async () => rebindUsed && input.keyPath === 'provider_invocation_profiles' } }
         : { pending: { approvalId: input.keyPath, revision: 0, expiresAt: 1000, summary: input.keyPath } };
     },
   };
@@ -306,6 +306,10 @@ it('a masked global catalog write cannot stale another scope profile; identical 
   pending = false;
   await expect(atomic.submitCatalogCapabilities(request, target)).rejects.toMatchObject({ code: 'CONFIG_CONCURRENT_REVISION_HOLD' });
   expect(applied).toBe(0); expect(records).toEqual([]); race = false; pending = true;
+  // A used second approval must not consume the first one or publish half a change.
+  rebindUsed = true;
+  await expect(atomic.submitCatalogCapabilities(request, target)).rejects.toMatchObject({ code: 'CONFIG_APPROVAL_USED' });
+  expect(applied).toBe(0); expect(records).toEqual([]); rebindUsed = false;
   await expect(atomic.submitCatalogCapabilities(request, target)).resolves.toMatchObject({ status: 'applied' });
   expect(applied).toBe(1); expect(records).toMatchObject([{ subject: { keyPath: 'provider_catalog', approvalId: 'provider_catalog' } },
     { subject: { keyPath: 'provider_invocation_profiles', approvalId: 'provider_invocation_profiles' } }]);

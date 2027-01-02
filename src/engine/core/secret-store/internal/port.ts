@@ -50,6 +50,8 @@ export interface SecretStoreInspection {
 export interface SecretStore {
   readonly descriptor: SecretStoreDescriptor;
   get(name: string): Promise<string | undefined>;
+  /** Optional single-document read. The caller selects authorized names after checking presence, before seeing any values. */
+  readSelected?(select: (has: (name: string) => boolean) => readonly string[]): Promise<readonly string[]>;
   set(name: string, value: string): Promise<void>;
   /** True when a stored secret was removed, false when none existed. */
   delete(name: string): Promise<boolean>;

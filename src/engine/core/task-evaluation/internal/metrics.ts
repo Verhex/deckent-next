@@ -1,4 +1,4 @@
-import { deriveDeckentMetrics, deriveAcceptanceView, sameAttemptIdentity, parseRun, readWorkerModelPin, taskEvaluationSchema, taskModelConclusion, type AttemptIdentity, type TaskEvaluation,
+import { REVIEW_EVALUATOR, reviewSource, reviewStep, deriveDeckentMetrics, deriveAcceptanceView, sameAttemptIdentity, parseRun, readWorkerModelPin, taskEvaluationSchema, taskModelConclusion, type AttemptIdentity, type TaskEvaluation,
   type DeckentMetrics, type DeckentMetricsMeasurements, type CurrentDeckentMetrics, type RunSnapshot, type METRIC_EVIDENCE_KINDS, type FAILURE_CAUSES } from '#domain/index.js';
 import { evaluatorEvidence } from '#capabilities/index.js';
 import { RunStoreError, runLifecycleWriteSchema } from '#engine/core/runs/index.js';
@@ -28,6 +28,20 @@ function deriveFailureCause(evaluation: TaskEvaluation, dispatch: TaskEvaluation
   return 'unattributed';
 }
 
+// The commit owner already matched reviewed-output (and any patch) against the author's retained dispatch.
+// Only its passing receipt for this exact reviewer can turn that binding into a scorecard observation.
+function criterionKind(run: RunSnapshot, commit: TaskEvaluationCommit, row: TaskEvaluation['criteria'][number], outcome: CurrentDeckentMetrics['outcome']): MetricEvidenceKind {
+  const evaluator = run.execution.criteria.find(value => value.criterionId === row.criterionId)?.evaluator;
+  if (evaluator?.id !== REVIEW_EVALUATOR) return evaluator ? evaluatorEvidence(evaluator).kind : 'unknown';
+  const { evaluation, dispatch } = commit;
+  if (outcome.kind !== 'task' || outcome.status !== 'accepted' || row.verdict !== 'pass' || !dispatch.output
+    || !row.evidenceIds.includes('dispatch-output') || !row.evidenceTypes?.includes('retained-artifact')
+    || !row.evidenceReferences?.some(ref => ref.id === 'reviewed-output')) return 'unknown';
+  const step = reviewSource(run, evaluation.identity.taskId);
+  return step?.criterion.id === row.criterionId && sameAttemptIdentity(step.reviewer.identity, evaluation.identity)
+    && sameAttemptIdentity(dispatch.request.identity, evaluation.identity) ? REVIEW_EVALUATOR : 'unknown';
+}
+
 type Row = Readonly<{ identity: AttemptIdentity; outcome: CurrentDeckentMetrics['outcome']; evaluation?: TaskEvaluation; kinds: readonly MetricEvidenceKind[]; cause?: FailureCause;
   references: ReadonlyMap<string, string>; measured: DeckentMetricsMeasurements; carried: Pick<CurrentDeckentMetrics, 'actualModel' | 'acceptanceScore'> }>;
 /** Metadata comes from the producer's canonical evaluation or lifecycle command and resulting Run, never the metrics table.
@@ -41,7 +55,7 @@ export function deriveAcceptanceMetrics(command: string, input: RunSnapshot, pri
     const value = { ...payload }; delete value['action'];
     const commit = taskEvaluationCommitSchema.parse(value), evaluation = taskEvaluationSchema.parse(commit.evaluation);
     // A retry or an expired worker approval leaves the task pending. A quota park has its own row.
-    if (!evaluation.quota && (evaluation.stall || evaluation.workerApprovalExpiryDigest) && run.progress.find(row => row.taskId === evaluation.identity.taskId)?.phase === 'pending') return [];
+    if (!evaluation.quota && (evaluation.stall || evaluation.workerApprovalExpiryDigest || reviewStep(run.graph, evaluation.identity.taskId)) && run.progress.find(row => row.taskId === evaluation.identity.taskId)?.phase === 'pending') return [];
     const references = new Map<string, string>();
     if (commit.dispatch.output) references.set('dispatch-output', commit.dispatch.output.digest);
     if (commit.dispatch.patch) references.set('workspace-patch', commit.dispatch.patch.digest);
@@ -57,7 +71,7 @@ export function deriveAcceptanceMetrics(command: string, input: RunSnapshot, pri
       outcome = { kind: 'task', status: progress.phase as 'accepted' | 'failed' | 'awaiting-decision', decision: 'system' };
     }
     // A quota park ran no evaluator: its row names no verdict evidence.
-    const kinds = evaluation.quota ? [] : evaluation.criteria.map(row => evaluatorEvidence(run.execution.criteria.find(value => value.criterionId === row.criterionId)?.evaluator ?? { id: '' }).kind);
+    const kinds = evaluation.quota ? [] : evaluation.criteria.map(row => criterionKind(run, commit, row, outcome));
     const container = commit.dispatch.terminal?.container, model = evaluation.model;
     rows.push({ identity: evaluation.identity, outcome, evaluation, kinds, references, ...(outcome.kind === 'task' && outcome.status === 'failed' ? { cause: deriveFailureCause(evaluation, commit.dispatch, run.progress.find(row => row.taskId === evaluation.identity.taskId)?.notAcceptedReason) } : {}),
       measured: { startedAtMs: container?.startedAt ? Date.parse(container.startedAt) : null, endedAtMs: container?.finishedAt ? Date.parse(container.finishedAt) : null },

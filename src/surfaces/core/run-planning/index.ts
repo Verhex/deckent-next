@@ -1,7 +1,7 @@
 import { readRunProgressionDiagnostic, runStandReason, runStandSteps } from '#surfaces/core/recovery-text/index.js';
 import { isRunIntentResult, type RunPlanningResult, type RunIntentResult, type RunProposalQuery, type RunProposalResult } from '#engine/index.js';
 import { advisoryProposalPermissions, approvalSubject, deriveProposalPermissions, isWorkloadPrincipalRef, samePrincipalRef, type ApprovalRecord, type RunProposal } from '#domain/index.js';
-import { getConfigKnownSecrets, isUnconfirmedAdmission, loadConfig, unconfirmedWrite, type KnownSecretSnapshot, type ConfigLoadOptions, currencyAmountText, terminalSafeText, redactForRecord, shortId, t, ErrorRegistry, type Locale, type RuntimeBuildMatch } from '#platform/index.js';
+import { displayWorkText, getConfigKnownSecrets, isUnconfirmedAdmission, loadConfig, unconfirmedWrite, type KnownSecretSnapshot, type ConfigLoadOptions, currencyAmountText, terminalSafeText, redactForRecord, shortId, t, ErrorRegistry, type Locale, type RuntimeBuildMatch } from '#platform/index.js';
 const permissionText = (rows: ReturnType<typeof deriveProposalPermissions>) => terminalSafeText(rows.map(row => `${row.kind}/${row.action}/${row.resourceId}`).join(', ')) || '-';
 /** BeUser DR3-02: the configured pool's hold as read for the card (`deckent pool status`'s view); a held pool never refuses the Run, it waits. */
 export type PlanningPoolHold = Readonly<{ state: string; poolId: string; hold: Readonly<{ changedBy: Readonly<{ issuer: string; subject: string }>; reason: string | null }> | null }>;
@@ -109,6 +109,19 @@ export function runIntentLines(result: RunIntentResult, locale: Locale): readonl
       ? [t('onboarding.parked.released', {}, locale)] : [ErrorRegistry.createError(intent.fact.reason, { locale, params: intent.fact.params }).message])];
 }
 
+/** Display only. Require an authorised read of this exact pending human proposal and its sealed first title. */
+export async function pendingWorkTitle(record: ApprovalRecord, title: string, ports: ApprovedWorkPorts | undefined, root: string, options: ConfigLoadOptions) {
+  const { request } = record, subject = approvalSubject(request);
+  if (!ports?.inspectRunProposal || subject.kind !== 'run-create' || record.status !== 'pending') return null;
+  const stored = await ports.inspectRunProposal(root, { schemaVersion: 1, scopeId: request.scopeId, runId: subject.runId, commandId: subject.commandId }, options).catch(() => null);
+  if (!stored || isRunIntentResult(stored)) return null;
+  const { proposal, approval, status } = stored.proposal, task = proposal.graph.tasks[0]?.workInput, raw = task?.title ?? task?.task;
+  if (status !== 'pending' || approval?.approvalId !== request.approvalId || approval.decisionRecordId !== subject.decisionRecordId
+    || proposal.source.kind !== 'human' || proposal.scopeId !== request.scopeId || proposal.runId !== subject.runId || proposal.commandId !== subject.commandId
+    || !samePrincipalRef(proposal.proposer, request.requester) || !raw || raw !== terminalSafeText(raw) || /[\r\n]/u.test(raw)
+    || displayWorkText(raw) !== raw || redactForRecord(raw).replace(/\s+/gu, ' ').trim() !== title) return null;
+  return raw.replace(/\s+/gu, ' ').trim();
+}
 /** The two existing Run-proposal operations a surface needs to carry an approved start through. */
 export interface ApprovedWorkPorts {
   readonly proposeRun?: (root: string, proposal: RunProposal, options: ConfigLoadOptions) => Promise<RunProposalResult>;

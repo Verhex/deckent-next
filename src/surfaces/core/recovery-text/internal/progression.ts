@@ -85,21 +85,38 @@ export function runExitLines(run: RunView, locale: Locale, close?: 'cli' | 'chat
     const deadline = taskExitDeadline(task);
     return deadline === undefined ? [] : [`${task.id}: ${t('run.exitEvidence.reconcile', { deadline: new Date(deadline).toISOString() }, locale)}`];
   });
+  const reconcile = lines.length > 0 || runRepeatHold(run);
+  for (const task of run.tasks) {
+    const check = task.resultBrief?.preflight;
+    if (!check) continue;
+    const command = `deckent coding template --docker --kind ${shellWord(task.kind)}`;
+    lines.push(terminalSafeText(task.id) + ' · ' + (check === 'version' ? t('task.preflight.version', { command }, locale) : t('task.preflight.failed', { command }, locale)));
+  }
+  if (run.deliveryRefusal) lines.push(ErrorRegistry.createError(run.deliveryRefusal, { locale }).message);
   if (close) {
     const args = { scope: run.scopeId, run: shown };
-    if (lines.length || runRepeatHold(run)) lines.push(close === 'cli' ? t('run.control.closeOnly', args, locale) : t('run.control.closeOnlyTerminal', {}, locale));
+    if (reconcile) lines.push(close === 'cli' ? t('run.control.closeOnly', args, locale) : t('run.control.closeOnlyTerminal', {}, locale));
     else lines.push(close === 'cli' ? t('run.control.closeNext', args, locale) : close === 'chat'
       ? t('run.control.closeNextChat', args, locale) : t('run.control.closeNextTerminal', {}, locale));
   }
+  if (close === 'chat' || close === 'terminal') for (const task of run.tasks) {
+    if (task.resultBrief?.secretRefusal) lines.push(terminalSafeText(task.id) + ' · ' + t('security.workerRefusal', task.resultBrief.secretRefusal, locale));
+  }
   return lines;
 }
-export function runProgressionLines(run: Pick<RunView, 'runId' | 'scopeId' | 'revision'> & Partial<Pick<RunView, 'state' | 'cancellationRequested' | 'tasks'>> & { readonly needsExitReconciliation?: true }, input: unknown, locale: Locale, shownRunId = run.runId): string[] {
+export function workTextLines(source: RunView['workTextHidden'], locale: Locale = 'en'): string[] {
+  return !source ? [] : [source === 'deck' ? t('security.workHidden.deck', {}, locale)
+    : source === 'main' ? t('security.workHidden.main', {}, locale) : t('security.workHidden.project', {}, locale)];
+}
+export function runProgressionLines(run: Pick<RunView, 'runId' | 'scopeId' | 'revision'> & Partial<Pick<RunView, 'state' | 'cancellationRequested' | 'tasks' | 'workTextHidden'>> & { readonly needsExitReconciliation?: true }, input: unknown, locale: Locale, shownRunId = run.runId): string[] {
   // The service gives a diagnosis only for a Run under its automatic progression (an AI actor's intent); none given is no claim, never "unavailable".
-  if (run.state?.kind === 'terminal' || run.cancellationRequested || input === undefined) return [];
+  const warning = workTextLines(run.workTextHidden, locale);
+  if (run.state?.kind === 'terminal' || run.cancellationRequested || input === undefined) return warning;
   const value = readRunProgressionDiagnostic(run, input), scope = shellWord(run.scopeId), id = shellWord(shownRunId);
   const inspect = `deckent run inspect --scope ${scope} --id ${id}`;
   const reconcile = run.needsExitReconciliation || (run.tasks && needsExitReconciliation({ tasks: run.tasks }));
-  const lines = [reconcile && value?.session === 'ineligible' ? t('run.exitEvidence.uncertain', {}, locale) : runProgressionWord(value, locale)];
+  if (warning.length && value?.state === 'eligible') return warning;
+  const lines = [...warning, reconcile && value?.session === 'ineligible' ? t('run.exitEvidence.uncertain', {}, locale) : runProgressionWord(value, locale)];
   if (value) {
     lines.push(t('run.progression.observation', { actor: value.actor?.id ?? '—', scope: value.scopeId, revision: value.revision,
       at: value.observedAtMs, policy: value.policyRevision ?? '—', reason: value.reason }, locale));

@@ -1,18 +1,12 @@
-import { advisoryProposalPermissions, dependencyTaskId, getPolicyVocabulary, isConflictEdge, isRecognisedProposalPermission, isWorkloadPrincipalRef, resolveTaskWorkClass,
+import { reviewUsesLocalCli, reviewUsesSameModel, reviewStep, advisoryProposalPermissions, dependencyTaskId, getPolicyVocabulary, isConflictEdge, isRecognisedProposalPermission, isWorkloadPrincipalRef, resolveTaskWorkClass,
   NATIVE_CLI_WORKER_ADAPTER_ID, NATIVE_NODE_DEPENDENCY_LAYOUT,
   type AiExecutionGap, type PolicyDecision, type ProposalPermissionCatalog, type WorkClassRegistry, type WorkerAssignment, type TaskAgentSeal } from '#domain/index.js';
-import { currencyAmountText, redactForRecord, shortId, terminalSafeText, t, type KnownSecretSnapshot, type Locale } from '#platform/index.js';
+import { currencyAmountText, shortId, t, type KnownSecretSnapshot, type Locale } from '#platform/index.js';
 import type { BoundRunAdmission } from './admission.js';
 import { previousLine, workMember, type PreviousWork } from '#engine/core/previous-work/index.js';
-import { assignmentRows, permitGapNote, permitLines, permitOmittedLine, sealedPackages, taskClassText, type PermitGaps } from '#engine/core/permit-card/index.js';
+import { cardField as field, assignmentRows, permitGapNote, permitLines, permitOmittedLine, sealedPackages, taskClassText, type PermitGaps } from '#engine/core/permit-card/index.js';
 import type { RunCreate } from './store.js';
 import limits from './approval-summary-limits.json' with { type: 'json' };
-
-// Versioned display bounds only; neither the DAG nor permissions are shortened for admission.
-const field = (raw: string, max: number, known?: KnownSecretSnapshot): string => {
-  const clean = redactForRecord(terminalSafeText(redactForRecord(raw, known)), known).replace(/\s+/gu, ' ').trim();
-  return clean.length > max ? clean.slice(0, max - 1) + '…' : clean;
-};
 
 function taskRowsFor(assignment: WorkerAssignment | undefined, locale: Locale, known?: KnownSecretSnapshot, agent?: TaskAgentSeal): { head: string[]; detail: string[] } {
   const named = agent?.name !== undefined && agent.name !== agent.agentId, seal = agent ? { agentId: field(agent.agentId, limits.assignmentChars, known), name: field(agent.name ?? '', limits.assignmentChars, known), revision: agent.revision, standing: agent.standing === 'active' ? t('agent.standing.active', {}, locale) : t('agent.standing.candidate', {}, locale) } : null, chosen = agent && seal ? [named ? t('agent.card.selectedNamed', seal, locale) : t('agent.card.selected', seal, locale), ...(agent.skills.length ? [t('agent.card.skills', { skills: field(agent.skills.map(row => t('agent.card.skill', { skillId: row.skillId, revision: row.revision }, locale)).join(', '), limits.assignmentChars, known) }, locale)] : [])] : []; // S8-1b; F2-11 pinned skills; a64: the name beside the immutable id in the head, so a name can never stand in for another agent's id
@@ -37,12 +31,13 @@ export function renderRunCreateApprovalSummary(command: BoundRunAdmission, creat
   const unknown = t('approval.plan.undeclared', {}, locale), executionOf = (id: string) => create.execution.tasks.find(row => row.taskId === id);
   const taskTitle = (task: (typeof tasks)[number]) => field(task.workInput?.title ?? task.workInput?.task ?? task.id, limits.titleChars, known), assigned = tasks.slice(0, limits.taskRows).map(task => ({ task, rows: taskRowsFor(executionOf(task.id)?.assignment, locale, known, executionOf(task.id)?.agent) }));
   const taskRows = assigned.map(({ task, rows }) => {
-    const profile = executionOf(task.id)?.profile;
+    const profile = executionOf(task.id)?.profile, review = reviewStep(create.graph, task.id);
     const label = profile ? field(profile.id, limits.assignmentChars, known).replace(/[0-9a-f]{32,}/giu, shortId) : '';
     const boundary = profile && create.execution.workerMode ? profile.adapter.id === NATIVE_CLI_WORKER_ADAPTER_ID
       ? t('approval.plan.workerMode.native', {}, locale)
       : t('approval.plan.workerMode.profile', { profile: label }, locale) : undefined;
-    return [t('approval.plan.task', { title: taskTitle(task) }, locale), ...rows.head,
+    return [t('approval.plan.task', { title: review ? t('agent.review.title', {}, locale) : taskTitle(task) }, locale), ...rows.head,
+      ...(review ? [t('agent.review.plan', { author: field(review.authorId, limits.titleChars, known), limit: review.maxCorrections }, locale), ...(reviewUsesLocalCli(create.execution, review.authorId, task.id) ? [t('agent.review.localCli', {}, locale)] : [])] : []),
       ...(boundary ? [boundary] : [])].join('\n');
   });
   const taskDetailRows = assigned.map(({ task, rows }, index) => [t('approval.plan.taskDetail', { n: index + 1, kind: field(task.kind, limits.taskKindChars, known),
@@ -56,7 +51,7 @@ export function renderRunCreateApprovalSummary(command: BoundRunAdmission, creat
   const edges = tasks.flatMap(task => task.dependencies.filter(isConflictEdge).map(edge => ({ task: task.id, after: dependencyTaskId(edge) })));
   const edgeRows = edges.slice(0, limits.edgeRows).map(edge => t('approval.plan.conflictEdge', { task: field(edge.task, limits.titleChars, known), after: field(edge.after, limits.titleChars, known) }, locale));
   const ceiling = command.proposal?.budgetCeiling, metered = command.proposal?.admission?.budgetSemantics !== 'not-metered';
-  const title = (id: string) => { const task = tasks.find(row => row.id === id); return field(task?.workInput?.title ?? task?.workInput?.task ?? id, limits.titleChars, known); };
+  const title = (id: string) => { const task = tasks.find(row => row.id === id); return reviewStep(create.graph, id) ? t('agent.review.title', {}, locale) : field(task?.workInput?.title ?? task?.workInput?.task ?? id, limits.titleChars, known); };
   // g4-cift-onay (owner-approved card text 2026-10-18): a task approval is asked once, when that task runs; the plan card says so instead of asking it here.
   const asked = askedAtExecution.length ? [t('approval.plan.askedAtExecution', { tasks: askedAtExecution.slice(0, limits.taskRows).map(title).join(', ')
     + (askedAtExecution.length > limits.taskRows ? ' ' + t('approval.plan.moreTasks', { count: askedAtExecution.length - limits.taskRows }, locale) : '') }, locale)] : [];
@@ -70,9 +65,12 @@ export function renderRunCreateApprovalSummary(command: BoundRunAdmission, creat
     inputs.allowance ? t('coding.dependencies.allowance.runCard', {}, locale) : t('coding.dependencies.approval', {}, locale)] : [];
   const prior = previousLines(command.scopeId, previous, locale, known), packages = packageLines(limits.assignmentChars); let brief = false; // the permit's short text keeps every limit, so it gives way before any task does
   const { permit, permitOmitted } = allowed ? {} : command.proposal ?? {}, permitted = (compact: boolean) => permit ? permitLines({ graph: command.graph, runId: command.runId, permit }, brief || compact && !!inputs, locale, known) : permitOmitted ? [permitOmittedLine(permitOmitted, locale)] : [], note = permitGapNote(allowed || permitOmitted ? null : gaps, command.graph, permit, locale, known);
+  const reviews = tasks.filter(task => reviewStep(create.graph, task.id)), reviewNames = field(reviews.map(task => task.id).join(', '), limits.assignmentChars, known);
+  const reviewTotal = t('agent.review.total', { count: reviews.length }, locale);
   const render = (compact = false) => [...prior.lines(), t('approval.plan.tasks', { count: tasks.length }, locale), ...taskRows,
+    ...(reviews.length && tasks.length > taskRows.length ? [compact ? reviewTotal : `${reviewTotal} · ${reviewNames}`] : []),
     ...(!compact && tasks.length > taskRows.length ? [t('approval.plan.moreTasks', { count: tasks.length - taskRows.length }, locale)] : []),
-    ...prior.info(), ...mode, ...(aiProposal && !allowed ? [t('approval.plan.aiAuthorityNotice', {}, locale)] : []), ...(compact ? packageLines(limits.runChars) : packages),
+    ...(tasks.some(task => reviewUsesSameModel(create.graph, create.execution, task.id)) ? [t('agent.review.sameModel', {}, locale)] : []), ...prior.info(), ...mode, ...(aiProposal && !allowed ? [t('approval.plan.aiAuthorityNotice', {}, locale)] : []), ...(compact ? packageLines(limits.runChars) : packages),
     ...(!compact && command.proposal ? asked : []), ...(command.proposal?.delivery ? [t('approval.plan.delivery', { target: field(command.proposal.delivery.target.id, limits.runChars, known) }, locale)] : []), ...permitted(compact), ...note.lines(),
     ...(metered ? [t('approval.plan.budget', { ceiling: ceiling ? currencyAmountText(ceiling.limitMinorUnits, ceiling.currency, locale) : unknown }, locale)] : []),
     ...(compact ? [t('approval.plan.compactDetails', { tasks: tasks.length, edges: edges.length, asks: askedAtExecution.length,

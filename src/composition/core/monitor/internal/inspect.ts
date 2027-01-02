@@ -1,6 +1,7 @@
+import { protectMonitorWork } from './work-view.js';
 import { loadComposedConfig } from '#composition/core/root/index.js';
 import { resolve } from 'node:path';
-import { ErrorRegistry, SystemTrustedClock, inspectProductDirectory, ManagedFileError, isAuthorizationRefusal, PERSON_AUTHORIZATION_REFUSALS, PACKAGE_VERSION, matchRuntimeBuild, readRunningBuild, type ConfigLoadOptions } from '#platform/index.js';
+import { ErrorRegistry, SystemTrustedClock, inspectProductDirectory, inspectProductFile, isCodedError, ManagedFileError, isAuthorizationRefusal, PERSON_AUTHORIZATION_REFUSALS, PACKAGE_VERSION, matchRuntimeBuild, readRunningBuild, type ConfigLoadOptions } from '#platform/index.js';
 import { FileBrainQuotaWaitStore, readMonitorStatus, indexMonitorInstall, readRunChanges, listSurfaceRunIds, prepareMonitorInstall, stampMonitorInstall, followLedgerSurface as readLedgerSurface } from '#adapters/index.js';
 import { MonitorApplication, DispatchInventoryPolicyAuthorization, type MonitorLedgerReading, monitorQuerySchema, authorizeApproval, runtimeConfigFreshness, PoolControlPolicyAuthorization, RunPolicyAuthorization, assertPoolControlAllowed, MonitorSourceMemo, monitorScopeDiagnosticsAllowed, type SurfaceNotInitialized, type MonitorQuery, type MonitorSnapshot, type MonitorRecall } from '#engine/index.js';
 import { inspectWorkerLoginWaits, inspectConfiguredWorkers } from '#composition/core/worker-observation/index.js';
@@ -21,9 +22,11 @@ async function authorizeSurfaceRead(root: string, scopeId: string, options: Conf
       if (!output && !approval) return null; if (c.identity.installation.status === 'unavailable' && c.identity.installation.reason === 'not-created') return { access: 'not-initialized', scopeId, stopped: true } satisfies SurfaceNotInitialized;
       const ledger = await c.path(), binding = JSON.stringify([c.config.company.id, ledger, c.principal.issuer, c.principal.subject]);
       return { config: c.config, ledger, binding, policy: JSON.stringify(c.document), scopeId, inspectable: () => new RunPolicyAuthorization({ async load() { return c.document; } }).inspectionSet(scopeId, c.principal), kinds: [...(output ? ['run', 'worker'] as const : []), ...(approval ? ['approval'] as const : [])] };
-  } catch { return null; } }
+  } catch (error) { throw queryFailure(error); } }
+// A stream stops on any lost admission. A list must keep the reason it could not read the collection.
+const streamAccess = (root: string, scopeId: string, options: ConfigLoadOptions) => authorizeSurfaceRead(root, scopeId, options).catch(() => null);
 export async function* followLedgerSurface(root: string, scopeId: string, options: ConfigLoadOptions, signal: AbortSignal, onReady?: () => void) {
-  if (signal.aborted) return; const authorize = () => authorizeSurfaceRead(root, scopeId, options), initial = await authorize();
+  if (signal.aborted) return; const authorize = () => streamAccess(root, scopeId, options), initial = await authorize();
   if (!initial) { yield { access: 'denied' as const, scopeId, kinds: ['approval', 'run', 'worker'] as const, stopped: true }; return; } if ('access' in initial) { yield initial; return; }
   yield* readLedgerSurface(initial, async () => { const current = await authorize(); return current && !('access' in current) ? current : null; }, signal, onReady); }
 type ResolvedInstall = { readonly config: Awaited<ReturnType<typeof loadComposedConfig>>; readonly home: readonly string[] };
@@ -137,17 +140,31 @@ async function inspectMonitor(root: string, options: ConfigLoadOptions, query: M
         options, { recall: await recall(target.path), entries: config.inspection.workers.maxEntries, attemptIds });
       return report.sources[0]!.workers;
     } }),
-  }).inspect(targets, selection);
+  }).inspect(targets, selection).then(snapshot => protectMonitorWork(snapshot, scope, options));
 }
-/** Snapshot reads use the stream's fresh collection admission. */ export async function inspectSurfaceAccess(root: string, scopeId: string, options: ConfigLoadOptions) { const read = await authorizeSurfaceRead(root, scopeId, options); return read && !('access' in read) ? { binding: read.binding, policy: read.policy, kinds: read.kinds } : null; }
+/** Snapshot reads use the stream's fresh collection admission. */ export async function inspectSurfaceAccess(root: string, scopeId: string, options: ConfigLoadOptions) { const read = await streamAccess(root, scopeId, options); return read && !('access' in read) ? { binding: read.binding, policy: read.policy, kinds: read.kinds } : null; }
+/** Neither a policy nor a ledger was ever written here. A file that exists and cannot be read is not absence. */
+async function neverSetUp(root: string, options: ConfigLoadOptions) {
+  const { productLayout } = await loadComposedConfig(root, { ...options, heal: false });
+  for (const resource of ['policy', 'ledger'] as const) {
+    if (!await inspectProductFile(productLayout, resource).then(() => false, error => isCodedError(error, 'MANAGED_FILE_MISSING'))) return false;
+  }
+  return true;
+}
 /** Only the Runs the person may inspect, before any count; a person who may inspect none is refused, as a Run's own inspection would. */
 export async function inspectSurfaceRunIds(root: string, scopeId: string, options: ConfigLoadOptions, binding?: string, select?: Parameters<typeof listSurfaceRunIds>[1], narrow?: (id: string) => boolean) {
   let changed = false;
-  const read = await authorizeSurfaceRead(root, scopeId, options, binding === undefined ? undefined : { binding, changed: () => { changed = true; } });
+  const read = await authorizeSurfaceRead(root, scopeId, options, binding === undefined ? undefined : { binding, changed: () => { changed = true; } }).catch(async (error: unknown) => {
+    if (binding === undefined && isCodedError(error, 'POLICY_UNAVAILABLE') && await neverSetUp(root, options)) return { access: 'not-initialized' as const };
+    throw error;
+  });
   if (changed) throw ErrorRegistry.createError('RUN_CONTROL_BINDING_CHANGED');
-  if (!read || 'access' in read || !read.kinds.includes('run')) return [];
+  if (read && 'access' in read) return []; // No installation has been created yet.
+  if (!read || !read.kinds.includes('run')) throw ErrorRegistry.createError('POLICY_DENIED');
   const { allowByDefault, exceptions } = await read.inspectable().catch(error => { throw queryFailure(error); }), named = new Set(exceptions);
-  return listSurfaceRunIds(read, select, runId => allowByDefault !== named.has(runId) && (!narrow || narrow(runId))); }
+  try { return listSurfaceRunIds(read, select, runId => allowByDefault !== named.has(runId) && (!narrow || narrow(runId))); }
+  catch (error) { throw queryFailure(error); }
+}
 
 /** The person's collection admission and the chat's joint inspection decision precede every job time and count. */
 export async function inspectSurfaceRunChanges(root: string, scopeId: string, options: ConfigLoadOptions, visible: (id: string) => boolean,

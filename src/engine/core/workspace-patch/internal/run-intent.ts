@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { isCodedError, ErrorRegistry } from '#platform/index.js';
-import { queueRequeueBound, queueRequeueCause, queueServiceActor, queueTerminal, sameAttemptIdentity, type AttemptIdentity, type RunSnapshot, type TargetBinding, type TargetQueueRecord,
+import { reviewAllowsDelivery, queueRequeueBound, queueRequeueCause, queueServiceActor, queueTerminal, sameAttemptIdentity, type AttemptIdentity, type RunSnapshot, type TargetBinding, type TargetQueueRecord,
   type TargetQueueRequest, type VerifiedPrincipal } from '#domain/index.js';
 import type { TargetQueueApplication } from '#engine/core/effect/index.js';
 import type { RunStore } from '#engine/core/runs/index.js';
@@ -39,7 +39,7 @@ export async function stepRunDelivery(ports: RunDeliveryPorts, run: RunSnapshot,
   const intentRef = { runId, proposalId: run.proposal!.proposalId, digest: run.proposal!.digest }, actor = queueServiceActor(intent.grantedBy);
   for (const task of run.progress) {
     const identity = run.bindings.find(row => row.identity.taskId === task.taskId && row.observedKind === 'exited')?.identity;
-    if (task.phase !== 'accepted' || !identity || run.execution.tasks.find(row => row.taskId === task.taskId)?.workspaceDelivery === 'none' || intent.except?.(task.taskId)) continue;
+    if (task.phase !== 'accepted' || !reviewAllowsDelivery(run, task.taskId) || !identity || run.execution.tasks.find(row => row.taskId === task.taskId)?.workspaceDelivery === 'none' || intent.except?.(task.taskId)) continue;
     const own = tickets.filter(row => sameAttemptIdentity(row.request.identity, identity));
     const tip = own.find(row => row.request.delegation && !own.some(other => other.request.delegation?.requeue?.sourceCommandId === row.request.commandId));
     const cause = tip ? queueRequeueCause(tip) : null, count = (tip?.request.delegation?.requeue?.count ?? 0) + 1;

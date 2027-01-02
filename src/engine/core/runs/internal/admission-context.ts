@@ -31,7 +31,7 @@ export function createRunAdmissionContext(config: Pick<CoreConfig, 'admission' |
     try {
       const stall = config.runRuntime?.stallRecovery, deadline = ports.silenceDeadline;
       const validation = stall && deadline ? { ...ports.validation, silence: { policy: { warnAfterMs: stall.warnAfterMs, stopAfterMs: stall.stopAfterMs, maxRetries: stall.maxRetries }, deadline } } : ports.validation;
-      const imageRefreshInProgress = await ports.refreshing(), nowMs = ports.now(), agents = await ports.agents?.(admitted.graph, profile.registry, admitted.scopeId); // re-derived at every admission (N29)
+      const imageRefreshInProgress = await ports.refreshing(), nowMs = ports.now(), agents = ports.verificationFor && !admitted.graph.tasks.some(task => task.workInput) ? undefined : await ports.agents?.(admitted.graph, profile.registry, admitted.scopeId); // re-derived at every admission (N29)
       execution = await resolveWorkerEffortExecution(admitted.graph, versions?.registry ?? profile.registry, catalog, {
         ...validation, measured, selectedProfile(selected, verificationInput) {
           if (admitted.graph.tasks.length !== 1 || ports.explicitAgent) return;

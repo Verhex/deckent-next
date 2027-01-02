@@ -29,7 +29,7 @@ const legacyMetricsSchema = z.strictObject({ schemaVersion: z.literal(1), ...com
  * attributable to the worker/agent; every other value is its own bucket that no aggregation rule reads (a crash never counts against an agent). */
 export const FAILURE_CAUSES = ['criteria-failed', 'worker-report-failed', 'human-rejected', 'infra', 'model', 'dependency', 'policy', 'operator', 'unattributed'] as const;
 /** What the verdict rests on (law 1): the installed evaluators' evidence kinds plus a human decision; `unknown` for an unlisted evaluator. */
-export const METRIC_EVIDENCE_KINDS = ['exit-code', 'human-decision', 'operation-record', 'harness-readback', 'unknown'] as const;
+export const METRIC_EVIDENCE_KINDS = ['exit-code', 'human-decision', 'operation-record', 'harness-readback', 'independent-review', 'unknown'] as const;
 const label = persistedString(z.string().min(1).max(64));
 /** ATAMA-0 v2 (owner A1/A5, ASS1): effort, the worker-reported model with its evidence label (a report, never provider attestation),
  * container duration, evidence kinds, rubric score, human decisions and quota parks. One current row per (Task, Attempt, outcome kind)
@@ -53,6 +53,9 @@ const currentMetricsSchema = z.strictObject({ schemaVersion: z.literal(2), ...co
   agent: z.strictObject({ agentId: identitySchema, revision: counterSchema.positive() }).readonly().optional(),
   failureCause: z.enum(FAILURE_CAUSES).optional(),
 }).refine(value => consistent(value) && (value.failureCause === undefined || (value.outcome.kind === 'task' && value.outcome.status === 'failed'))
+  && (!value.evidenceKinds.includes('independent-review') || (value.evidenceKinds.length === 1 && value.outcome.kind === 'task'
+    && value.outcome.status === 'accepted' && value.outcome.decision === 'system' && value.agent !== undefined
+    && ['dispatch-output', 'reviewed-output'].every(id => value.evidenceReferences.some(ref => ref.id === id))))
   && new Set(value.evidenceKinds).size === value.evidenceKinds.length
   && value.evidenceKinds.every((kind, index) => index === 0 || value.evidenceKinds[index - 1]! < kind)).readonly();
 export const deckentMetricsSchema = z.union([legacyMetricsSchema, currentMetricsSchema]);

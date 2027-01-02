@@ -81,6 +81,24 @@ describe('approval window fields per tool kind (catalog EN and TR)', () => {
     }
   }
 
+  it('shows ordinary work only on the matching pending card without changing its sealed summary', async () => {
+    const hex = 'a'.repeat(64), title = ['sk', 'SK'].join('-') + ' ve secret=true', summary = 'Plan · tasks: 1\n• [REDACTED] ve secret=[REDACTED]';
+    const requester = { id: 'owner', issuer: 'test', subject: 'owner' };
+    const record = { request: { schemaVersion: 3, approvalId: 'ap', scopeId: 's', subject: { kind: 'run-create', runId: 'r', commandId: 'c', inputDigest: hex, admissionDigest: hex, decisionRecordId: 'd' },
+      requester, actionDigest: hex, policyRevision: 'p', summary, createdAt: NOW, expiresAt: NOW + 60_000,
+      facts: { risk: { source: 'effect-class', effectClass: 'write', authority: false }, reversibility: { kind: 'none' }, onExpiry: 'nothing-runs', requiredAssurance: 'peer-session' } },
+      revision: 0, status: 'pending', decision: null, keyId: 'k', mac: hex };
+    const approval = { approvalId: 'ap', decisionRecordId: 'd' };
+    const proposal = { scopeId: 's', runId: 'r', commandId: 'c', source: { kind: 'human' }, proposer: requester, graph: { tasks: [{ workInput: { title } }] } };
+    const ledger = createWorklineLedgerPorts({ root: '/unused', scopeId: 's', options: {}, inspectWorkers: vi.fn(), inspectRun: vi.fn(), listApprovals: async () => [record],
+      decideApproval: vi.fn(), approvedWork: { inspectRunProposal: async () => ({ proposal: { status: 'pending', approval, proposal } }) as never } })!;
+    const read = async () => (await ledger.listApprovalPage!(null)).items[0]!;
+    for (const locale of ['en', 'tr'] as const) expect.soft(approvalCardLines(await read(), workSurfaceLabels(locale), undefined, null, {}, NOW).join('\n')).toContain(title);
+    expect(record.request.summary).toBe(summary);
+    approval.decisionRecordId = 'other';
+    expect((await read()).summary).toBe(summary);
+  });
+
   it('a result card says that the tool already ran, what the model would see and what a no does; the list and an expired card say the same (EN and TR)', async () => {
     const { approvalRowPresentation } = await import('#surfaces/core/terminal-approval/index.js');
     const { approvalRecordSchema } = await import('#domain/index.js');

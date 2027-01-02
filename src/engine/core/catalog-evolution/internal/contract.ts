@@ -1,13 +1,14 @@
 import { persistedNumber, persistedInteger, AGENT_CATALOG_LIMITS, catalogIdSchema, identitySchema, type DeckentMetrics, type VerifiedPrincipal } from '#domain/index.js';
 import { z } from 'zod';
 import type { PrincipalVerifier } from '#engine/core/authentication/index.js';
-import type { AgentCatalogStore, CatalogSuggestion } from '#engine/core/agent-catalog/index.js';
+import type { AgentWork, WorkAccess, WorkResult } from './work.js';
+import type { AgentListing, AgentCatalogStore, CatalogSuggestion } from '#engine/core/agent-catalog/index.js';
 import type { CatalogLessonSource } from './rules.js';
 import type { AgentResourceTotals, ResourceUse } from './resource-totals.js';
 
 /** One current metrics row as the ledger holds it: its row position, the record digest it was sealed with and the sealed time of the producer
  * command that wrote it (`null` when the producer recorded none: such a row never enters an age-bounded window). */
-export type CatalogEvolutionRow = Readonly<{ position: number; digest: string; atMs: number | null; metric: DeckentMetrics }>;
+export type CatalogEvolutionRow = Readonly<{ position: number; digest: string; atMs: number | null; metric: DeckentMetrics; result?: WorkResult }>;
 const wilson = z.strictObject({ lowerMicro: persistedInteger(), upperMicro: persistedInteger() }).nullable();
 const keyRecord = z.strictObject({ kind: z.enum(['agent', 'work-class']), agentId: z.string().optional(), revision: persistedInteger().positive().optional(), workClass: z.string(),
   decided: persistedInteger().nonnegative(), n: persistedInteger().nonnegative(), successes: persistedInteger().nonnegative(), wilson, inputDigest: z.string().regex(/^[a-f0-9]{64}$/) });
@@ -39,6 +40,7 @@ export type CatalogEvolutionPass = z.infer<typeof catalogEvolutionPassSchema>;
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export type CatalogEvolutionKeyRecord = CatalogEvolutionPass['keys'][number];
 /** DB-neutral store of the pass (Core SQLite; Enterprise may store it elsewhere). Rows are scope-filtered and digest-checked by the adapter. */
 export interface CatalogEvolutionStore {
+  inspectWork(query: AgentStatsQuery, access: WorkAccess, readMax: number, now: number): Promise<{ rows: readonly CatalogEvolutionRow[]; work: readonly AgentWork[]; pendingPlans?: readonly string[]; hidden: boolean; more: boolean; unreadable: boolean; scanLimited: boolean; emptyCatalog: boolean; truncated: boolean }>;
   readAgentResources?(scopeId: string, agentId: string, revision: number, sinceMs: number, throughMs: number, limit: number, budget: number): Promise<{ receipts: readonly ResourceUse[]; incomplete: boolean }>;
   /** The scope's current task, quota-park and run rows, newest first, at most `limit`; with `upTo`, only rows at or before that position. */
   recentRows(scopeId: string, limit: number, upTo?: number): Promise<readonly CatalogEvolutionRow[]>;
@@ -54,6 +56,9 @@ export interface CatalogEvolutionStore {
 }
 export type ModelFacts = (channelId: string, modelId: string) => Readonly<{ maker: string | null; tier: string | null }>;
 export interface CatalogEvolutionDependencies {
+  readonly workAccess?: (scopeId: string, principal: VerifiedPrincipal) => Promise<WorkAccess>;
+  readonly catalogKeyAbsent?: () => Promise<boolean>;
+  readonly workClasses?: () => readonly string[];
   readonly verifier: PrincipalVerifier;
   /** The agent catalog's own `agent-catalog`/`inspect` decision: statistics are a catalog read (MCP joins the S7 read family). */
   readonly authorize: (action: 'inspect', scopeId: string, principal: VerifiedPrincipal) => Promise<unknown>;
@@ -73,6 +78,7 @@ export interface CatalogEvolutionDependencies {
   readonly now: () => number;
 }
 export const agentStatsQuerySchema = z.strictObject({ schemaVersion: z.literal(1), scopeId: identitySchema, agentId: catalogIdSchema.optional(),
+  page: persistedInteger().positive().max(Math.floor(Number.MAX_SAFE_INTEGER / AGENT_CATALOG_LIMITS.pageMax)).optional(), listing: z.literal(true).optional(),
   limit: persistedInteger().positive().max(AGENT_CATALOG_LIMITS.pageMax).optional() });
 export type AgentStatsQuery = z.infer<typeof agentStatsQuerySchema>;
 /** Statistics of one key over its window (S8-DESIGN §4). `n` = accepted + attributable failures only; every other outcome is counted apart. */
@@ -86,16 +92,19 @@ export type KeyStats = Readonly<{
   perModel: readonly Readonly<{ channelId: string | null; modelId: string | null; maker: string; tier: string; n: number; successes: number }>[] | null; otherModels: number;
   window: Readonly<{ tasks: number; firstPosition: number | null; lastPosition: number | null; inputDigest: string }>;
 }>;
-export type AgentStatsKey = Readonly<{ revision: number; workClass: string; standing: string | null; stats: KeyStats; baseline: KeyStats;
+export type ObservedStats = KeyStats & Readonly<{ ran: number; verified: number; delivered: number; reviewsCompleted?: number }>;
+export type AgentStatsKey = Readonly<{ revision: number; workClass: string; standing: string | null; stats: ObservedStats; baseline: KeyStats;
   active: Readonly<{ agentId: string; revision: number; stats: KeyStats }> | null; effortRatioMicro: number | null;
   skills: readonly Readonly<{ skillId: string; revision: number; digest: string; stats: KeyStats }>[] | null }>;
 export type RollupStats = Readonly<{ workClass: string; members: number; decided: number; n: number; successes: number;
   wilson: Readonly<{ lowerMicro: number; upperMicro: number }> | null; failures: Readonly<Record<string, number>>; unattributable: Readonly<Record<string, number>> }>;
 /** `deckent agents stats` / MCP `inspect_agent_stats` (one typed contract). Every number is an association, never a cause, and an acceptance
  * rate, never accuracy: both labels travel on the view itself so JSON readers carry them too. */
-export type AgentStatsView = Readonly<{ schemaVersion: 1; scopeId: string; labels: Readonly<{ relation: 'association-not-causation'; rate: 'acceptance-rate-not-accuracy' }>;
+export type AgentStatsView = Readonly<{ schemaVersion: 2; scopeId: string; labels: Readonly<{ relation: 'association-not-causation'; rate: 'acceptance-rate-not-accuracy' }>;
   mode: 'off' | 'shadow' | 'on'; registry: Readonly<{ revision: string; status: string; digest: string }>; asOfMs: number; rows: Readonly<{ read: number; truncated: boolean }>;
-  lastPass: CatalogEvolutionPass | null; status: 'ok' | 'not-found';
+  unreadable: boolean; scanLimited: boolean; catalogIssue: 'key-unavailable' | 'integrity' | null;
+  hidden: boolean; page: number; nextPage: number | null; work: readonly AgentWork[]; pendingPlans?: readonly string[]; listing?: AgentListing; firstSetup?: boolean;
+  lastPass: Pick<CatalogEvolutionPass, 'mode' | 'asOfMs'> & { keyCount: number } | null; status: 'ok' | 'not-found' | 'catalog-unavailable';
   agents: readonly Readonly<{ agentId: string; name: string; revision: number; parentAgentId: string | null; keys: readonly AgentStatsKey[]; rollup: readonly RollupStats[];
     resourceUse?: AgentResourceTotals }>[];
-  workClasses: readonly Readonly<{ workClass: string; stats: KeyStats }>[] }>;
+  workClasses: readonly Readonly<{ workClass: string; stats: ObservedStats }>[] }>;

@@ -13,13 +13,13 @@ import PORT from './deliver-port.json' with { type: 'json' };
 /** `request`: the task's request as the Run recorded it (L1c: `r` on a working-tree conflict prepares `/do <request>`). */
 /** `unavailableId`: show the refusal only. Never prepare, restore, deliver or adopt from an incomplete receipt. */
 /** `candidateCommandId`: the existing integration receipt reopens its retained candidate; no new persisted field. */
-export type DeliveryTarget = Readonly<{ retry?: DeliveryRecoveryRequest; recovery?: DeliveryRecoveryRequest | 'masked' | 'queue'; key: string; attemptId?: string | null; scopeId: string; runId: string; taskId: string; title: string; delivered?: DeliveryOutcome; candidateCommandId?: string; unavailableId?: 'candidate' | 'delivery'; setAside?: string; request?: string }>;
+export type DeliveryTarget = Readonly<{ afterRollback?: string; retry?: DeliveryRecoveryRequest; recovery?: DeliveryRecoveryRequest | 'masked' | 'queue'; key: string; attemptId?: string | null; scopeId: string; runId: string; taskId: string; title: string; delivered?: DeliveryOutcome; candidateCommandId?: string; unavailableId?: 'candidate' | 'delivery'; setAside?: string; request?: string }>;
 
 export function recordedDelivery(target: DeliveryTarget, delivered: DeliveryOutcome): DeliveryTarget {
   // Candidate and unpublished-retry selection are no longer valid after publication.
   const record = { ...target, delivered };
   delete record.candidateCommandId;
-  delete record.retry;
+  delete record.retry; delete record.afterRollback;
   return Object.freeze(record);
 }
 
@@ -41,7 +41,7 @@ export type DeliveryFileDiff = Readonly<{ path: string; lines: readonly string[]
 /** `summary`: TESLIM-KARTI-OZET, what the Attempt claims, what acceptance rests on, model and risk (null: not readable; absent: no reader bound). */
 /** `workingTree`: the Run's retained source binds delivery into the project's files; `changes`: each path's before/after digest the yes binds. */
 export type DeliveryPreview = Readonly<{ target: DeliveryTarget; binding?: string; outputDigest?: string; identity: AttemptIdentity; files: readonly DeliveryFileStat[]; diffs?: readonly DeliveryFileDiff[]; added: number; removed: number;
-  source: string; base: string; proposal: string; outOfScope: readonly string[]; adoptionTargets: readonly string[]; permissionTarget?: string;
+  source: string; base: string; proposal: string; inherited?: readonly Readonly<{ task: string; path: string }>[]; outOfScope: readonly string[]; adoptionTargets: readonly string[]; permissionTarget?: string;
   verification: Readonly<{ kind: string; required: boolean }> | null; queueTarget?: string; reattempt?: true; summary?: DeliverySummary | null; workingTree?: true; changes?: EffectConfirmationView['changes'] }>;
 /** What every delivery question is drawn from: the facts above and the record that the person is being asked (`TerminalDeliveryPort.ask`). There is no other way to make one. */
 export type DeliveryCard = DeliveryPreview & Readonly<{ asked: AskedDelivery }>;
@@ -89,7 +89,7 @@ export interface TerminalDeliveryPort {
   decline?(target: DeliveryTarget, shown?: DeliveryCard | TargetQueueView): Promise<DeliveryDecline>;
   allowTarget?: import('#surfaces/core/cli-human/index.js').TargetPermission;
   /** Settle only an existing command from verified custody. Never request publication. */
-  reconcile?(request: DeliveryRecoveryRequest): Promise<({ state: 'completed' } & DeliveryOutcome) | { state: 'unpublished'; candidateCommandId: string } | { state: 'missing' | 'actor' } | { state: 'unknown'; publisherBusy?: boolean; expected?: CommandRecord & { repo: string } }>;
+  reconcile?(request: DeliveryRecoveryRequest): Promise<({ state: 'completed' } & DeliveryOutcome) | { state: 'unpublished' | 'remaining'; candidateCommandId: string } | { state: 'missing' | 'actor' } | { state: 'unknown'; publisherBusy?: boolean; expected?: CommandRecord & { repo: string } }>;
   checkFresh?(preview: DeliveryPreview): Promise<void>;
   /** Read-only: this part as the Run offers it now, for a new question. It never makes an answer to an older card count: that card keeps its own target. */
   reselect?(target: DeliveryTarget): Promise<DeliveryTarget>;
@@ -256,11 +256,15 @@ export function awaitingDeliveryTargets(runs: readonly RunView[], fallbackTitle:
       const delivery = task.resultBrief?.runDelivery;
       if (targets.has(key)) continue;
       const candidate = delivery?.state === 'integrated' ? delivery : delivery?.receipts?.filter(value => value.state === 'integrated').at(-1);
+      if (delivery?.state === 'rolled-back' && !exactReceiptId(delivery.commandId)) {
+        targets.set(key, Object.freeze({ key, ...identity, title, unavailableId: 'delivery' as const }));
+        continue;
+      }
       if (candidate && !exactReceiptId(candidate.commandId)) {
         targets.set(key, Object.freeze({ key, ...identity, title, unavailableId: 'candidate' as const }));
         continue;
       }
-      targets.set(key, Object.freeze({ key, ...identity, title, request: instruction, ...(candidate?.commandId ? { candidateCommandId: candidate.commandId } : {}), ...(aside ? { setAside: title } : {}) }));
+      targets.set(key, Object.freeze({ key, ...identity, title, request: instruction, ...(delivery?.state === 'rolled-back' && delivery.commandId ? { afterRollback: delivery.commandId } : {}), ...(candidate?.commandId ? { candidateCommandId: candidate.commandId } : {}), ...(aside ? { setAside: title } : {}) }));
     }
   }
   return Object.freeze([...targets.values()]);

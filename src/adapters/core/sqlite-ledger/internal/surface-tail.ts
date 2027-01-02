@@ -18,7 +18,7 @@ type IdRow = { n: number; id: string };
 type RunRow = { run_id: string; revision: number };
 type StateRow = { id: string; state: string };
 
-function tip(db: DatabaseSync, table: 'approval_outbox' | 'worker_event_logs' | 'target_queue_events', scopeId: string): number {
+function tip(db: DatabaseSync, table: 'approval_outbox' | 'worker_event_logs' | 'target_queue_events' | 'audit_events', scopeId: string): number {
   const row = db.prepare(`SELECT coalesce(max(rowid),0) AS n FROM ${table} WHERE scope_id=?`).get(scopeId) as { n: number } | undefined;
   return Number(row?.n ?? 0);
 }
@@ -29,7 +29,7 @@ type TrackedRow = { n: number; id: string; ref: string; state: string; done: num
  * any scope added since the last read, not the scope's history; only the opening baseline reads the scope's not-done rows once.
  * REVIEW-12 #3: the tip is the whole table's, read first and bounding the read, so a quiet scope never walks another scope's new rows
  * again; a row committed after the bound has a larger rowid (rowids only grow; these rows are never deleted) and is read next time. */
-function tracked(db: DatabaseSync, scopeId: string, table: 'dispatches' | 'workspace_deliveries', key: 'attempt_id' | 'command_id', ref: string, state: string, done: string) {
+function tracked(db: DatabaseSync, scopeId: string, table: 'dispatches' | 'workspace_deliveries' | 'workspace_adoptions', key: 'attempt_id' | 'command_id', ref: string, state: string, done: string) {
   const columns = `SELECT rowid AS n, ${key} AS id, ${ref} AS ref, ${state} AS state, ${done} AS done FROM ${table}`, select = `${columns} WHERE scope_id=?`;
   // `+scope_id` keeps the planner on the rowid range (SEARCH USING INTEGER PRIMARY KEY), not a walk of the scope's primary-key index.
   const fresh = db.prepare(`${columns} WHERE +scope_id=? AND rowid>? AND rowid<=? ORDER BY rowid`), one = db.prepare(`${select} AND ${key}=?`);
@@ -60,6 +60,7 @@ export function openLedgerSurfaceTail<K extends LedgerSubscriptionKind>(path: st
   const changes = db.prepare('PRAGMA data_version');
   let approvalRow = has('approval') ? tip(db, 'approval_outbox', scopeId) : 0;
   let workerRow = has('worker') ? tip(db, 'worker_event_logs', scopeId) : 0;
+  let auditRow = has('run') ? tip(db, 'audit_events', scopeId) : 0;
   let deliveryRow = has('delivery') ? tip(db, 'target_queue_events', scopeId) : 0;
   const revisions = new Map<string, number>(), states = new Map<string, string>();
   // Preserve primary-key publication order even when the planner prefers a newest-first list index.
@@ -73,6 +74,7 @@ export function openLedgerSurfaceTail<K extends LedgerSubscriptionKind>(path: st
   // D8-R B1 1.6: a patch delivery's claim and finish advance no run revision either, so another open terminal or Desktop kept
   // "awaiting delivery". Each change of a delivery is a change of its Run.
   const deliveries = has('run') && tracked(db, scopeId, 'workspace_deliveries', 'command_id', "json_extract(intent,'$.command.identity.runId')", 'delivered', 'delivered=1');
+  const adoptions = has('run') && tracked(db, scopeId, 'workspace_adoptions', 'command_id', "json_extract(intent,'$.command.identity.runId')", 'settled', 'settled<>0');
   return {
     read() {
       const found: LedgerSurfaceRow<K>[] = [], push = (kind: LedgerSubscriptionKind, id: unknown, missed = 0) => found.push({ kind: kind as K, id: String(id), missed });
@@ -96,6 +98,12 @@ export function openLedgerSurfaceTail<K extends LedgerSubscriptionKind>(path: st
         if (revision > seen) { revisions.set(id, revision); push('run', id, revision - seen - 1); }
       }
       if (deliveries) deliveries(id => push('run', id));
+      if (adoptions) adoptions(id => push('run', id));
+      if (has('run')) for (const row of db.prepare(`SELECT rowid AS n, CASE WHEN kind='delivery-rolled-back' AND json_valid(record)
+        THEN json_extract(record,'$.event.subject.runId') END AS id FROM audit_events WHERE +scope_id=? AND rowid>? ORDER BY rowid`).iterate(scopeId, auditRow)) {
+        auditRow = Number(row.n);
+        if (identitySchema.safeParse(row.id).success) push('run', row.id);
+      }
       return found;
     },
     version: () => Number(changes.get()!.data_version),

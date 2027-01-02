@@ -28,6 +28,7 @@ export const WORKLINE_SLASH_COMMANDS: readonly SlashCommand[] = Object.freeze([
   { name: 'hub', group: 'settings', descriptionKey: 'hub.window.slash' },
   { name: 'do', group: 'work', descriptionKey: 'terminal.slash.do.execution', argumentKey: 'terminal.slash.doArgument', typedArgument: true },
   { name: 'status', group: 'info', descriptionKey: 'terminal.slash.status' },
+  { name: 'agents', group: 'work', descriptionKey: 'terminal.slash.agents', typedArgument: true },
   { name: 'workers', group: 'work', descriptionKey: 'terminal.slash.workers' },
   // T3 L5: one window over the observed workers and runs (read-only; stopping a Run stays `/cancel`'s confirmation window).
   { name: 'tasks', group: 'work', descriptionKey: 'terminal.slash.tasks' },
@@ -92,7 +93,7 @@ export const RESERVED_SLASH_COMMAND_NAMES: readonly string[] = Object.freeze([])
 export const keepsTypedArgument = (command: string): boolean => WORKLINE_SLASH_COMMANDS.some(entry => entry.name === command && entry.typedArgument === true);
 
 /** Read-only inspect commands (S09). Each is answered by an optional port that re-reads a typed query per call; `status` keeps its static line without one. */
-const INSPECT_SLASH_COMMANDS = Object.freeze(['status', 'model', 'usage', 'doctor', 'scope', 'roles'] as const);
+const INSPECT_SLASH_COMMANDS = Object.freeze(['status', 'model', 'usage', 'doctor', 'scope', 'roles', 'agents'] as const);
 type InspectSlashCommand = typeof INSPECT_SLASH_COMMANDS[number];
 export function isInspectSlashCommand(command: string): command is InspectSlashCommand {
   return (INSPECT_SLASH_COMMANDS as readonly string[]).includes(command);

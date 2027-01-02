@@ -4,10 +4,10 @@ import type { RunView } from '#engine/index.js';
 import { ErrorRegistry, shortId, t, type Locale } from '#platform/index.js';
 import { approvalTemplateLine, projectApprovalDecisionText, type ApprovalDecisionLabels, DecisionCard } from '#surfaces/core/approval-presentation-ink/index.js';
 import { fillTemplate, openTaskQuestion, runControlActions, runNeedsClose, type RunControlAction, type TaskPatchEvidence, type WorklineLedgerPorts } from '#surfaces/core/terminal-ledger/index.js';
-import { projectHumanPickerText, span, type Span, useHumanTextSecrets } from '#surfaces/core/terminal-render-ink/index.js';
+import { span, type Span, useHumanTextSecrets } from '#surfaces/core/terminal-render-ink/index.js';
 import { Window, type WindowLine } from '#surfaces/core/terminal-window/index.js';
-import { runExitLines, isDamagedRun, runReadError, type ObservedRun, restartWaitText, runProgressionLines } from '#surfaces/core/recovery-text/index.js';
-import { runHoldText, runStateText, runTitle, runDetailLines, queueRowSummaries, readingRow, olderRunsNote } from './job-windows.js';
+import { runExitLines, isDamagedRun, runReadError, type ObservedRun, restartWaitText, workTextLines, runProgressionLines } from '#surfaces/core/recovery-text/index.js';
+import { runHoldText, runStateText, runTitle, runTitleSpan, useJobProjection, runDetailLines, queueRowSummaries, readingRow, olderRunsNote } from './job-windows.js';
 import { pickRunRow, useFeedReady, useRowFeed, type RowFeed } from './run-rows.js';
 import RUN_CONTROL from './run-control.json' with { type: 'json' };
 import type { LocalExecution, WorklinePanel } from './workline-panel.js';
@@ -73,8 +73,7 @@ function runsHints(labels: RunControlLabels, actions: readonly RunRowAction[]): 
 /** The Runs list with a selection; `h`/`r`/`c`/`a` answer `<action>:<row>` when the selected row offers it, Esc closes (`null`). */
 export function RunsControlWindow({ value, labels, position, onAnswer, onSelect }: { readonly value: RunsWindowPresentation; readonly labels: RunControlLabels; readonly position: string;
   readonly onAnswer: (choice: string | null) => void; readonly onSelect?: (runId: string) => void }) {
-  const known = useHumanTextSecrets(), rows = useRowFeed(value.feed)!, loading = !useFeedReady(value.feed), [selected, setSelected] = useState(() => Math.min(value.selected, Math.max(0, rows.length - 1)));
-  const project = (spans: readonly Span[]) => spans.flatMap(item => projectHumanPickerText(item.text, known).spans.map(part => ({ ...item, ...part })));
+  const { projectSpans: project } = useJobProjection(), rows = useRowFeed(value.feed)!, loading = !useFeedReady(value.feed), [selected, setSelected] = useState(() => Math.min(value.selected, Math.max(0, rows.length - 1)));
   const count = rows.length, row = rows[Math.min(selected, Math.max(0, count - 1))];
   // The last result (or typed refusal, possibly several lines) stays above the list until the next key's result replaces it.
   const notes: WindowLine[] = value.status ? [...value.status.split('\n').map(text => ({ spans: project([span(text, { role: 'accent' })]) })), { spans: [] }] : [];
@@ -99,7 +98,7 @@ export function RunControlDecisionCard({ value, work, labels, pending, onDecide 
   const title = restart ? t('approval.restart.title', {}, jobs.locale) : action === 'hold' ? words.holdTitle : action === 'resume' ? words.resumeTitle : words.closeTitle;
   const detail = restart ? t('approval.restart.detail', {}, jobs.locale) : action === 'hold' ? words.holdDetail : action === 'resume' ? words.resumeDetail : words.closeDetail, held = action === 'hold' || !words.heldReason ? null : runHoldText(run, jobs);
   return <DecisionCard title={approvalTemplateLine(title, { run: p(shortId(run.runId)), title: p(runTitle(run, jobs)) })}
-    projectedLines={[approvalTemplateLine(detail, {}), approvalTemplateLine(words.state, { state: runStateText(run, jobs), revision: String(run.revision) }), ...(held ? [approvalTemplateLine(words.heldReason!, { reason: p(held) })] : []),
+    projectedLines={[approvalTemplateLine(detail, {}), ...workTextLines(run.workTextHidden, jobs.locale).map(text => approvalTemplateLine(text, {})), approvalTemplateLine(words.state, { state: runStateText(run, jobs), revision: String(run.revision) }), ...(held ? [approvalTemplateLine(words.heldReason!, { reason: p(held) })] : []),
       approvalTemplateLine(words.identity, { run: p(run.runId) })]}
     decisionLabels={labels} prompt={action === 'hold' ? words.holdPrompt : words.prompt} pendingText={words.pending} position={work.window.position} pending={pending}
     {...(action === 'hold' ? { reason: words.reason } : {})} onDecide={(yes, _standing, reason) => onDecide(yes, reason)} />;
@@ -215,7 +214,7 @@ export async function runRunsControl(panel: WorklinePanel, execution: LocalExecu
     const note = run.state.kind === 'parked' && run.state.reason === 'worker-approval-expired' ? run.state.operatorHold ? t('approval.restart.held', {}, jobs.locale)
       : restartWaitText(run.workerApprovalWaits?.find(w => w.status === 'awaiting-decision'), jobs.locale, true) : patchless ? fillTemplate(work.runAccept!.noPatch, { attempt: task!.resultBrief?.attemptId ?? '-' }) : undefined;
     return { runId: run.runId, ...(patchless ? { patchless } : {}), actions: [...runControlActions(run), ...(answerable && openTaskQuestion(run) ? ['answer' as const] : []), ...(task && !patchless ? ['accept' as const] : [])], ...(note === undefined ? {} : { note }),
-      spans: [span(runTitle(run, jobs), { bold: true }), span(` [${runStateText(run, jobs)}]`, { role: run.cancellationRequested ? 'warning' : 'accent' }),
+      spans: [runTitleSpan(run, jobs), span(` [${runStateText(run, jobs)}]`, { role: run.cancellationRequested ? 'warning' : 'accent' }),
         ...runProgressionLines(run, run.progression, jobs.locale).slice(0, 1).map(text => span(` · ${text}`)), span(` · ${shortId(run.runId)}`, { role: 'muted' })] };
   };
   const rowOf = async (runId: string, run: ObservedRun | null, damaged: boolean): Promise<RunsWindowRow> => {
@@ -256,7 +255,7 @@ export async function runRunsControl(panel: WorklinePanel, execution: LocalExecu
       let damaged = '';
       const fresh = await (ledger.inspectRunObservation ?? ledger.inspectRun)(chosen.runId).catch((error: unknown) => { if (!isDamagedRun(error)) throw error; damaged = errorText(runReadError(error, chosen.runId)); return null; });
       if (damaged) status = damaged;
-      else if (fresh) await panel.pick(execution, { kind: 'job-window', title: runTitle(fresh, jobs), lines: runDetailLines(fresh, work, await queueRowSummaries(fresh, ledger.queueSummaryLines)) }, ['close']);
+      else if (fresh) await panel.pick(execution, { kind: 'job-window', workTitle: true, title: runTitle(fresh, jobs), lines: runDetailLines(fresh, work, await queueRowSummaries(fresh, ledger.queueSummaryLines)) }, ['close']);
       else status = fillTemplate(words.gone, { run: shortId(chosen.runId) });
       continue;
     }

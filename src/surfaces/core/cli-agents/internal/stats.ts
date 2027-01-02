@@ -1,3 +1,4 @@
+import { milestones, workClassText, workLines } from '#surfaces/core/monitor/index.js';
 import { t, type Locale } from '#platform/index.js';
 import { STATS_MICRO } from '#domain/index.js';
 import type { AgentStatsView, KeyStats, RollupStats } from '#engine/index.js';
@@ -22,16 +23,17 @@ export const detailLines = (row: KeyStats, locale: Locale) => [
 export const modelLine = (row: KeyStats, locale: Locale) => row.perModel?.length ? [t('agentstats.models', { models: [...row.perModel.map(model => t('agentstats.model', {
   model: model.modelId === null ? t('agentstats.model.none', {}, locale) : safeCell(`${model.channelId}/${model.modelId}`), maker: safeCell(model.maker), tier: safeCell(model.tier),
   successes: model.successes, n: model.n }, locale)), ...row.otherModels ? [t('agentstats.models.other', { n: row.otherModels }, locale)] : []].join('; ') }, locale)] : [];
-const rollupLine = (row: RollupStats, locale: Locale) => t('agentstats.rollup', { workClass: safeCell(row.workClass), members: row.members, line: counts(row, locale) }, locale);
+const rollupLine = (row: RollupStats, locale: Locale) => t('agentstats.rollup', { workClass: workClassText(row.workClass, locale), members: row.members, line: counts(row, locale) }, locale);
 
 /** `deckent agents stats`: the labels first (association, acceptance rate), then each agent key beside its WorkClass baseline and promoted agent. */
 export function agentStatsView(view: AgentStatsView, locale: Locale, nowMs = Date.now()): string {
   const lines = [t('agentstats.title', {}, locale), modeLine(view.mode, locale),
     t('agentstats.registry', { revision: safeCell(view.registry.revision), status: view.registry.status === 'calibrated' ? t('agentstats.registry.calibrated', {}, locale) : t('agentstats.registry.provisional', {}, locale), rows: view.rows.read,
       truncated: view.rows.truncated ? t('agentstats.truncated', {}, locale) : '' }, locale),
-    view.lastPass ? t('agentstats.lastPass', { position: view.lastPass.position, keys: view.lastPass.keys.length, mode: view.lastPass.mode === 'shadow' ? t('agentstats.mode.label.shadow', {}, locale) : t('agentstats.mode.label.on', {}, locale),
-      ago: formatAgo(view.lastPass.asOfMs, nowMs, locale) }, locale) : t('agentstats.lastPass.none', {}, locale)];
-  if (!view.agents.length) return [...lines, t('agentstats.none', {}, locale)].join('\n');
+    view.lastPass ? t('agentstats.lastPass', { keys: view.lastPass.keyCount, mode: view.lastPass.mode === 'shadow' ? t('agentstats.mode.label.shadow', {}, locale) : t('agentstats.mode.label.on', {}, locale),
+      ago: formatAgo(view.lastPass.asOfMs, nowMs, locale) }, locale) : t('agentstats.lastPass.none', {}, locale), ...workLines(view, locale, false)];
+  if (!view.catalogIssue && !view.agents.length && view.page === 1) lines.push(t('agentstats.none', {}, locale));
+  const noWork = view.rows.truncated || view.unreadable || view.hidden ? t('agentstats.noWorkRead', {}, locale) : t('agentstats.noWork', {}, locale);
   for (const agent of view.agents) {
     lines.push('', t('agentstats.agent', { id: safeCell(agent.agentId), name: safeCell(agent.name), revision: agent.revision }, locale));
     const use = agent.resourceUse;
@@ -47,9 +49,9 @@ export function agentStatsView(view: AgentStatsView, locale: Locale, nowMs = Dat
     }
     for (const key of agent.keys) {
       // BeUser E-09: a key with no sealed work folds its all-zero detail rows into one line.
-      const idle = key.stats.n === 0 && key.stats.decided === 0;
-      lines.push(t('agentstats.key', { workClass: safeCell(key.workClass), revision: key.revision, standing: standingLabel(key.standing, locale), line: counts(key.stats, locale) }, locale),
-        ...(idle ? [t('agentstats.noWork', {}, locale)] : [...detailLines(key.stats, locale), ...modelLine(key.stats, locale)]),
+      const idle = !key.stats.ran && !key.stats.decided && !key.stats.excluded.awaitingDecision;
+      lines.push(t('agentstats.key', { workClass: workClassText(key.workClass, locale), revision: key.revision, standing: standingLabel(key.standing, locale), line: [milestones(key.stats, locale), counts(key.stats, locale)].join(' · ') }, locale),
+        ...(idle ? [noWork] : [...detailLines(key.stats, locale), ...modelLine(key.stats, locale)]),
         t('agentstats.baseline', { line: counts(key.baseline, locale), ratio: key.effortRatioMicro === null ? t('agentstats.ratio.none', {}, locale) : formatDecimal(key.effortRatioMicro / STATS_MICRO, locale, 2) }, locale),
         ...key.active ? [t('agentstats.active', { id: safeCell(key.active.agentId), revision: key.active.revision, line: counts(key.active.stats, locale) }, locale)] : [],
         ...(key.skills ?? []).map(skill => t('agentstats.skill', { id: safeCell(skill.skillId), revision: skill.revision, line: counts(skill.stats, locale) }, locale)));
@@ -57,6 +59,6 @@ export function agentStatsView(view: AgentStatsView, locale: Locale, nowMs = Dat
     lines.push(...agent.rollup.map(row => rollupLine(row, locale)));
   }
   if (view.workClasses.length) lines.push('', t('agentstats.workClasses', {}, locale),
-    ...view.workClasses.map(row => t('agentstats.workClass', { workClass: safeCell(row.workClass), line: counts(row.stats, locale) }, locale)));
+    ...view.workClasses.map(row => t('agentstats.workClass', { workClass: workClassText(row.workClass, locale), line: [milestones(row.stats, locale), counts(row.stats, locale)].join(' · ') }, locale)));
   return lines.join('\n');
 }

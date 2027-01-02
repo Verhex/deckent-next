@@ -1,5 +1,5 @@
 import { classifyHiddenText, type HiddenTextContext } from '#domain/index.js';
-import { redactForRecord, terminalSafeText, type KnownSecretSnapshot } from '#platform/index.js';
+import { displayWorkText, hasSecret, redactForRecord, terminalSafeText, type KnownSecretSnapshot } from '#platform/index.js';
 import { parseInline } from './inline.js';
 import { renderMarkdown, type MarkdownOptions } from './markdown.js';
 import type { RenderedLine } from './spans.js';
@@ -18,6 +18,18 @@ export function humanRecordText(text: string, known?: KnownSecretSnapshot): stri
 
 export function projectHumanText(text: string, context: HiddenTextContext, known?: KnownSecretSnapshot, style: SpanStyle = {}): HumanTextProjection {
   return projectHiddenText(humanRecordText(text, known), context, style);
+}
+
+export function projectWorkTitle(text: string, known?: KnownSecretSnapshot) {
+  const projection = projectHiddenText(displayWorkText(terminalSafeText(displayWorkText(text, known)), known), 'prose');
+  return { ...projection, label: plainText(projection.spans) };
+}
+
+/** Only the named field is accepted work. Keep the whole-line mask for a secret spanning fields. */
+export function projectSummaryText(text: string, title?: Readonly<{ start: number; end: number }>, known?: KnownSecretSnapshot) {
+  const record = (value: string) => projectHumanPickerText(value, known).label;
+  if (!title || hasSecret(text, known, 'work') || hasSecret(terminalSafeText(text), known, 'work')) return record(text);
+  return record(text.slice(0, title.start)) + projectWorkTitle(text.slice(title.start, title.end), known).label + record(text.slice(title.end));
 }
 
 export function projectHumanPickerText(text: string, known?: KnownSecretSnapshot, hiddenLabel?: string): Readonly<{ label: string; spans: readonly Span[]; hiddenNotice?: string }> {

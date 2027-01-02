@@ -1,3 +1,4 @@
+import { REVIEW_EVALUATOR, reviewParametersSchema } from '#domain/index.js';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { persistedString, counterSchema, attemptIdentitySchema, sameAttemptIdentity, criterionDefinitionSchema, evaluatorDefinitionSchema, identitySchema, operationEvidenceBindingReason,
@@ -13,6 +14,7 @@ const parametersSchema = z.strictObject({ commandId: identitySchema }).readonly(
 /** Planner metadata comes from the same installed parameter schemas that admission validates. */
 export function installedEvaluatorParameters(evaluator: EvaluatorDefinition) {
   validateInstalledEvaluator(evaluator);
+  if (evaluator.implementation.id === REVIEW_EVALUATOR) return reviewParametersSchema;
   return evaluator.implementation.id === PROCESS_EXIT_EVALUATOR.implementation.id ? processExitParametersSchema
     : evaluator.implementation.id === BEUSER_EVALUATOR.id ? beuserParametersSchema : parametersSchema;
 }
@@ -42,6 +44,7 @@ type CriterionResult = TaskEvaluation['criteria'][number];
 /** Implementation identity selects installed code; registry aliases remain data and do not grant authority. */
 export function validateInstalledEvaluator(evaluator: EvaluatorDefinition): undefined {
   const installed = evaluatorDefinitionSchema.parse(evaluator);
+  if (installed.id === REVIEW_EVALUATOR && installed.version === 1 && installed.implementation.id === REVIEW_EVALUATOR && installed.implementation.version === 1) return undefined;
   if (installed.implementation.id === BEUSER_EVALUATOR.id) return validateInstalledBeuserEvaluator(installed);
   if (installed.implementation.id === PROCESS_EXIT_EVALUATOR.implementation.id) return validateInstalledProcessExitEvaluator(installed);
   if (installed.implementation.id !== OPERATION_EVIDENCE_EVALUATOR.implementation.id
@@ -54,7 +57,7 @@ export function validateInstalledCriterion(evaluator: EvaluatorDefinition, crite
   if (evaluator.implementation.id === PROCESS_EXIT_EVALUATOR.implementation.id) return validateProcessExitCriterion(evaluator, criterion);
   const definition = criterionDefinitionSchema.parse(criterion);
   if (definition.evaluator.id !== evaluator.id || definition.evaluator.version !== evaluator.version) throw new Error('TASK_EVALUATOR_INVALID');
-  parametersSchema.parse(definition.parameters);
+  installedEvaluatorParameters(evaluator).parse(definition.parameters);
   return undefined;
 }
 /** Identity comes from authenticated Task evaluation, never criterion parameters. Missing/unavailable settlement holds acceptance.
@@ -118,6 +121,8 @@ export function createInstalledTerminalEvaluator(reader: OperationEvidenceReader
       context?: Readonly<{ identity: AttemptIdentity; binding?: OperationEvidenceBinding; beuserEvidence?: unknown }>) {
       validateInstalledCriterion(evaluator, criterion);
       if (evaluator.implementation.id === PROCESS_EXIT_EVALUATOR.implementation.id) return processExitTerminalEvaluator.evaluate(evaluator, criterion, terminal);
+      // The application binds the retained review result and its source. A terminal alone never suffices.
+      if (evaluator.implementation.id === REVIEW_EVALUATOR) return 'unknown' as const;
       if (!context) return 'unknown' as const;
       if (evaluator.implementation.id === BEUSER_EVALUATOR.id) {
         if (!sameAttemptIdentity(context.identity, beuserParametersSchema.parse(criterion.parameters).binding.identity)) return 'unknown' as const;

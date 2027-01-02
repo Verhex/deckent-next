@@ -1,10 +1,10 @@
 import { evaluationText, renderBriefLines } from './brief.js';
 import { renderWorkerModelLine } from './worker-model.js';
 import { redactSensitive, t, terminalSafeText, type Locale } from '#platform/index.js';
-import { resolveWorkerUsage, type MonitorWorker } from '#engine/index.js';
+import { resolveWorkerUsage, type MonitorWorker, type MonitorTask } from '#engine/index.js';
 import { span, type MonitorLine } from '#surfaces/core/monitor-view/index.js';
 import { clockText, reportAbsentText } from './labels.js';
-import { formatUsd } from '#surfaces/core/cli-human/index.js';
+import { formatUsd, safeCell } from '#surfaces/core/cli-human/index.js';
 const safe = (text: string) => redactSensitive(terminalSafeText(text));
 /** Human hierarchy from the shared snapshot. Reports are claims; only the engine's evaluation line states acceptance. */
 /** F2-8 (owner): a pinned native worker (its model row) runs on the person's subscription, so its usage names no price. */
@@ -12,7 +12,7 @@ export function usageText(subscription: boolean, form: 'human' | 'detail', param
   if (form === 'human') return subscription ? t('monitor.human.usage.subscription', params, locale) : t('monitor.human.usage', params, locale);
   return subscription ? t('monitor.detail.usage.subscription', params, locale) : t('monitor.detail.usage', params, locale);
 }
-export function humanWorkerLines(worker: MonitorWorker, locale: Locale, fallbackTitle?: string): MonitorLine[] {
+export function humanWorkerLines(worker: MonitorWorker, locale: Locale, fallbackTitle?: string, acceptance?: MonitorTask['acceptance']): MonitorLine[] {
   const h = worker.human; if (!h) return [];
   const line = (text: string, role?: 'strong' | 'warning' | 'muted'): MonitorLine => [span(text, role)];
   const sources = { title: t('monitor.human.titleShort', {}, locale), task: t('monitor.human.titleTask', {}, locale),
@@ -35,8 +35,8 @@ export function humanWorkerLines(worker: MonitorWorker, locale: Locale, fallback
     : h.transcript.state === 'unavailable' ? t('monitor.human.transcriptUnavailable', {}, locale)
     : h.transcript.state === 'unverified' ? t('cli.task.transcript.logUnverified', {}, locale) : t('monitor.human.transcriptMissing', {}, locale);
   return [
-    line(t('monitor.human.title', { title: h.title ? safe(h.title) : fallbackTitle ? safe(fallbackTitle) : t('monitor.human.noTitle', {}, locale), source: sources[h.titleEvidence] }, locale), 'strong'),
-    ...renderBriefLines(h.taskBrief, h.resultBrief, locale, worker.identity ? { scope: worker.identity.scopeId, run: worker.identity.runId, task: worker.identity.taskId } : undefined).map(text => line(text)),
+    line(t('monitor.human.title', { title: h.title ? safeCell(h.title, undefined, true) : fallbackTitle ? safe(fallbackTitle) : t('monitor.human.noTitle', {}, locale), source: sources[h.titleEvidence] }, locale), 'strong'),
+    ...renderBriefLines(h.taskBrief, h.resultBrief, locale, worker.identity ? { scope: worker.identity.scopeId, run: worker.identity.runId, task: worker.identity.taskId } : undefined, acceptance).map(text => line(text)),
     ...(worker.model?.reasoningEffort ? [line(renderWorkerModelLine(worker.model, locale))] : []),
     ...(h.resultBrief ? [] : [line(evaluationText(h.taskBrief, { verdict: h.evaluation, ...(h.evaluationReason ? { reason: h.evaluationReason } : {}) }, locale),
       h.evaluation === 'rejected' ? 'warning' : undefined)]),

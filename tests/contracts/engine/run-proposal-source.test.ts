@@ -51,6 +51,16 @@ it('binds a Brain graph to the retained model output, invocation request, bindin
   }
   expect(() => assertRunProposalSource(brain, receipt, null)).toThrow(expect.objectContaining({ code: 'RUN_PROPOSAL_SOURCE_INVALID' }));
 });
+it('verifies an older contribution whose locale example was masked at planning time', () => {
+  if (modelProposal.source.kind !== 'model') throw new Error('fixture');
+  const graph = { ...modelProposal.graph, criterionDefinitions: [{ ...modelProposal.graph.criterionDefinitions[0]!, description: 'Check [REDACTED]' }] };
+  const draft = { graph, budgetCeiling: modelProposal.budgetCeiling, requiredPermissions: modelProposal.requiredPermissions };
+  const contribution = { schemaVersion: 1 as const, template: { id: 'fixture', version: 1, digest: sha256('template') },
+    inputDigest: sha256('input'), contextDigest: sha256('context'), outputDigest: brainOutputDigest(draft), requestDigest,
+    activationRevision: 1, bindingDigest: binding.digest, inputSummary: 'Plan', outputSummary: 'Readback', usage: null };
+  const text = JSON.stringify(draft).replace('[REDACTED]', ['sk', 'SK'].join('-'));
+  expect(() => assertRunProposalSource({ ...modelProposal, graph, source: { ...modelProposal.source, contribution } }, receipt, text)).not.toThrow();
+});
 it('keeps verifying a stored model contribution whose valid graph is an older version (pending proposal survives an upgrade)', () => {
   const older = { ...modelProposal, graph: { ...modelProposal.graph, schemaVersion: 3 as const } };
   const draft = { graph: older.graph, budgetCeiling: older.budgetCeiling, requiredPermissions: older.requiredPermissions };

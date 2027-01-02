@@ -20,7 +20,7 @@ export interface DeliverySummaryPorts {
   readonly store: Pick<RunStore, 'loadRun'> & Pick<RunBoundDispatchStore, 'loadBoundDispatch'> & Pick<WorkerEventLogStore, 'loadWorkerEventLog'>;
   readonly artifacts: WorkerEventArtifacts;
   readonly runs: RunAuthorization; readonly attempts: DispatchIdentityAuthorization;
-  readonly change?: DeliveryChangeSource; readonly known?: KnownSecretSnapshot;
+  readonly change?: DeliveryChangeSource; readonly known?: KnownSecretSnapshot; readonly hideTitle?: boolean;
 }
 const denied = (error: unknown) => !!error && typeof error === 'object' && 'code' in error && isAuthorizationRefusal(error.code, { include: PERSON_AUTHORIZATION_REFUSALS });
 async function readable(check: () => Promise<void>): Promise<boolean> {
@@ -74,7 +74,7 @@ export class DeliverySummaryApplication {
     if (this.ports.change) {
       try { change = await this.ports.change(identity, principal); } catch (error) { if (!denied(error)) throw error; change = 'withheld'; }
     }
-    return projectDeliverySummary({ operation: request.operation, identity, run, target: request.target, report, model, verification, change,
+    return projectDeliverySummary({ operation: request.operation, identity, run, target: request.target, report, model, verification, change, titleMode: this.ports.hideTitle ? 'hidden' : 'display',
       ...(request.topPaths !== undefined ? { topPaths: request.topPaths } : {}), ...(this.ports.known ? { known: this.ports.known } : {}) });
   }
 }

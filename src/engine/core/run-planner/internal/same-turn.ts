@@ -4,7 +4,7 @@ import { parseModelInvocationCommand, parseModelInvocationReceipt, modelInvocati
 import { SAME_TURN_PLANNING_POLICY, SAME_TURN_CHALLENGE_PREFIX, brainPlannerConfigSchema, parseBrainDraft, prepareBrainPrompt,
   type NativeAgentToolResult, type SameTurnPlanningPort, type SameTurnPlanningPin, type SameTurnPlanningCall,
   type SameTurnPlanningCustody, type SameTurnPlanningEnvelope, type SameTurnPlanningFinish, type SameTurnPlanningRefusal } from '#capabilities/index.js';
-import { ErrorRegistry, redactForRecord, combineKnownSecrets, knownSecretValues, EMPTY_KNOWN_SECRETS, type KnownSecretSnapshot } from '#platform/index.js';
+import { ErrorRegistry, isCodedError, redactForRecord, combineKnownSecrets, knownSecretValues, EMPTY_KNOWN_SECRETS, type KnownSecretSnapshot } from '#platform/index.js';
 import { modelInvocationRequestDigest, modelInvocationResponseContentDescriptor, type ModelInvocationResult } from '#engine/core/model-invocation/index.js';
 import type { RunProposalResult, PlanningMemoryNote } from '#engine/core/run-proposal/index.js';
 import type { RunProposal } from '#domain/index.js';
@@ -80,6 +80,7 @@ export class SameTurnPlanningApplication implements SameTurnPlanningPort {
   private delivered = false;
   private terminal: SameTurnPlanningEnvelope | null = null;
   private normal = false;
+  workTextRefusal?: unknown;
   private failure: SameTurnPlanningRefusal | null = null;
   private finalizing: Promise<RunProposalResult> | null = null;
   private challenge: string | null = null;
@@ -219,8 +220,13 @@ export class SameTurnPlanningApplication implements SameTurnPlanningPort {
     if (finish.state !== 'normal' || !finish.closed || !finish.drained || !this.terminal) this.refuse(finish.state === 'length' ? 'output-truncated'
       : finish.state === 'cancelled' ? 'cancelled' : finish.state === 'failed' ? 'native-failed' : 'completion-unknown');
     // Normal completion is independently proved BEFORE parsing any Brain draft, even an apparently valid JSON body.
-    try { parseBrainDraft(this.terminal.draft, this.privateKnown, { exact: true, requireCurrentGraph: true }); }
-    catch { this.refuse('stale-terminal'); }
+    try {
+      if (this.challenge && JSON.stringify(JSON.parse(this.terminal.draft)).includes(this.challenge)) this.refuse('stale-terminal');
+      parseBrainDraft(this.terminal.draft, this.privateKnown, { exact: true, requireCurrentGraph: true }); }
+    catch (error) {
+      if (isCodedError(error, 'WORK_TEXT_SECRET_REFUSED')) { this.workTextRefusal = error; this.abandon(pin, 'stale-terminal'); throw error; }
+      this.refuse('stale-terminal');
+    }
     this.normal = true;
   }
   responseBody(pin: SameTurnPlanningPin, projectedBody: string): string {

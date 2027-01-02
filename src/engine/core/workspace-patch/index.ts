@@ -63,7 +63,7 @@ export { createWorkspaceQueuePreparation } from './internal/queue-preparation.js
 export { workspaceQueueShadow, workspaceQueueChange, runPatchChange } from './internal/queue-shadow.js';
 export type { /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ WorkspaceQueueShadowPorts } from './internal/queue-shadow.js';
 export type { EffectivePatch, PatchStarts } from '#engine/core/workspace-patch-contract/index.js';
-export { assertIntegrationBase } from './internal/git-integration-base.js';
+export { assertIntegrationBase, changesOnStarts, remainingChanges } from './internal/git-integration-base.js';
 export { GitQueueTargetApplication, GIT_QUEUE_DISPLAY, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ QUEUE_PROTECTED_BASE_REFS, queueTargetConfigRefusal } from './internal/git-queue-target.js';
 export { createWorkspaceQueueEffects } from './internal/queue-effects.js';
 export { createWorkspaceQueueAdmission } from './internal/queue-admission.js';

@@ -1,3 +1,4 @@
+import { revisionRequest } from './brief.js';
 import { renderRunObservation } from './observation.js';
 import { ErrorRegistry } from '#platform/index.js';
 import { sameAttemptIdentity } from '#domain/index.js';
@@ -263,7 +264,7 @@ function runDetail(w: Words, install: MonitorInstall, run: MonitorRun) {
       ...(task.decision?.question ? [[span(t('cli.run.lifecycle.question', { question: task.decision.question }, locale), 'warning')]] : []),
       ...(task.billingAxis !== undefined ? [[span(t('billing.axis', { axis: task.billingAxis ? { subscription: t('billing.subscription', {}, locale), local: t('billing.local', {}, locale), metered: t('billing.metered', {}, locale) }[task.billingAxis] : t('proposal.planning.unknown', {}, locale) }, locale))]] : []),
       ...(task.lastAttempt ? attemptLines(w, task.lastAttempt, failureCause(task), task.phase === 'active') : []),
-      [span(`    ${t('monitor.detail.evaluation', { verdict: verdictLabel(task.evaluation.verdict, locale),
+      [span(`    ${t('monitor.detail.evaluation', { verdict: revisionRequest(task.acceptance) ? t('agent.review.revision', {}, locale) : verdictLabel(task.evaluation.verdict, locale),
         when: task.evaluation.observedAtMs === null ? '' : agoText(now, task.evaluation.observedAtMs, locale) }, locale).trimEnd()}`, 'muted')],
       ...(task.custodyDisposition ? [[span(task.custodyDisposition === 'released' ? t('task.custody.released', {}, locale) : t('task.custody.hold-manual', {}, locale), 'warning')]] : []),
       ...(task.acceptance ? [[span(renderAcceptanceLine(task.acceptance, locale), 'muted')]] : []),
@@ -319,7 +320,7 @@ function workerDetail(w: Words, install: MonitorInstall, worker: MonitorWorker) 
     const status = [[globalStateCell(state, locale)], ...(w.silent(worker) ? [[span(t('desktop.attempt.quiet', {}, locale), 'warning')]] : []), ...globalStateLines(state, locale)];
     const activityLine = [span(t('monitor.detail.now', { phase: workerPhaseLabel(activity?.phase ?? own?.attempt.workerPhase, locale), target: [activity?.target, activity?.detail].filter(Boolean).join(' — ') || '—' }, locale))];
     const resources = worker.resources ? renderResourceDetail(worker.resources, locale).map(text => [span(text)]) : [];
-    if (worker.human) return [...status, activityLine, ...resources, ...humanWorkerLines(worker, locale, w.workTitle(install, worker))];
+    if (worker.human) return [...status, activityLine, ...resources, ...humanWorkerLines(worker, locale, w.workTitle(install, worker), own?.task.acceptance)];
     return [
       ...status,
       ...resources,

@@ -317,6 +317,8 @@ it('lists and counts only the Runs the person may inspect, before any of them is
     }
     expect(await inspectSurfaceRunIds(f.folder, 's', f.options, undefined, 'unfinished')).toEqual(['snapshot-run']);
   }
-  await write({ ...document, grants: document.grants.filter(grant => grant.id !== 'run') });
-  await expect(readScopeRunPage(context, 's', 20)).rejects.toMatchObject({ code: 'POLICY_DENIED' });
+  for (const missing of ['run', 'output']) {
+    await write({ ...document, grants: document.grants.filter(grant => grant.id !== missing) });
+    await expect(readScopeRunPage(context, 's', 20)).rejects.toMatchObject({ code: 'POLICY_DENIED' });
+  }
 });

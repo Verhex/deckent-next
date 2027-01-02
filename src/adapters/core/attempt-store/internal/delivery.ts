@@ -29,24 +29,28 @@ export class SqliteDeliveryJournal {
   }
   /** The Run's delivered Attempts, in the order their deliveries were claimed. */
   deliveredAttempts(scopeId: string, runId: string): readonly AttemptIdentity[] {
+    return this.deliveredIntents(scopeId, runId).map(intent => intent.command.identity);
+  }
+  deliveredIntents(scopeId: string, runId: string): readonly IntegrationDeliveryIntent[] {
     return this.db.prepare(`SELECT intent FROM workspace_deliveries WHERE scope_id=? AND delivered=1 AND json_extract(intent,'$.command.identity.runId')=? ORDER BY rowid`).all(scopeId, runId)
-      .map(row => integrationDeliveryIntentSchema.parse(JSON.parse(String(row.intent))).command.identity);
+      .map(row => integrationDeliveryIntentSchema.parse(JSON.parse(String(row.intent))));
   }
   private bound(intent: IntegrationDeliveryIntent) {
     const original = readIntegration(this.db, { schemaVersion: 1, identity: intent.command.identity, commandId: intent.command.integrationCommandId });
     if (!original?.manifest || JSON.stringify(original.manifest) !== JSON.stringify(intent.manifest)
       || JSON.stringify(original.intent.patch) !== JSON.stringify(intent.patch)) throw new WorkspacePatchError('PATCH_CONFLICT');
   }
-  // A fresh picker also requires no completed delivery. Explicit later deliveries remain possible.
-  assertAvailable(identity: AttemptIdentity, first: boolean) {
-    const rows = this.db.prepare(`SELECT intent FROM workspace_deliveries WHERE scope_id=? AND (? OR delivered<>1)
+  // A fresh picker excludes every publication except its verified reversals. Explicit later deliveries remain possible.
+  assertAvailable(identity: AttemptIdentity, first: boolean | ReadonlySet<string>) {
+    const rows = this.db.prepare(`SELECT command_id,intent,delivered FROM workspace_deliveries WHERE scope_id=? AND (? OR delivered<>1)
       AND (json_extract(intent,'$.command.identity.attemptId') IS ? OR json_extract(intent,'$.command.identity.attemptId') IS NULL)`);
-    for (const row of rows.iterate(identity.scopeId, Number(first), identity.attemptId)) {
+    for (const row of rows.iterate(identity.scopeId, Number(!!first), identity.attemptId)) {
       const other = integrationDeliveryIntentSchema.parse(JSON.parse(String(row.intent)));
+      if (typeof first !== 'boolean' && row.delivered === 1 && row.command_id === other.command.commandId && first.has(other.command.commandId)) continue;
       if (sameAttemptIdentity(other.command.identity, identity)) throw new WorkspacePatchError('PATCH_CONFLICT');
     }
   }
-  async claimDelivery(input: IntegrationDeliveryIntent, first = false) {
+  async claimDelivery(input: IntegrationDeliveryIntent, first: boolean | ReadonlySet<string> = false) {
     const intent = integrationDeliveryIntentSchema.parse(input);
     return ledgerTransaction(this.db, () => {
       this.bound(intent);

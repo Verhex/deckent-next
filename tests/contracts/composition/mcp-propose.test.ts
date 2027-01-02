@@ -1,3 +1,4 @@
+import { ordinaryWork } from '../support/ordinary-work.js';
 import { observeToolOutcomes } from '../support/tool-producer.js';
 import { toolErrorClass } from '#capabilities/index.js';
 import { Client } from '@modelcontextprotocol/client';
@@ -1031,6 +1032,24 @@ for (const failure of ['connection', 'settlement'] as const) {
     expect(runsOf(f)).toHaveLength(1);
   }, 60_000);
 }
+
+it('propose_work refuses a key before recording any intent or calling the planner', async () => {
+  const plan = vi.fn(async () => { throw ErrorRegistry.createError('RUN_ADMISSION_NOT_CONFIGURED'); }), recordWorkIntent = vi.fn(async () => 'refused' as const), messages: string[] = [];
+  const proposals = createAgentProposals({ projectRoot: '.', scopeId: 'scope', turnId: 'intent', options: {}, locale: 'tr',
+    signal: new AbortController().signal, peer: { pid: process.pid, uid: userInfo().uid, gid: userInfo().gid, assurance: 'linux-so-peercred' },
+    views: async () => ({ cardLines: () => [], schemaChoices: () => [] }),
+    emit: event => { if (event.kind === 'text') messages.push(event.text); }, recordWorkIntent, plan });
+  const key = 'hf_' + 'R'.repeat(34);
+  const result = await proposals.apply('propose_work', { request: 'Check ' + key }, 'first');
+  expect(recordWorkIntent).not.toHaveBeenCalled();
+  expect(plan).not.toHaveBeenCalled();
+  expect(result.text).toContain('ayarlı sır olarak verin');
+  expect(messages).toEqual([expect.stringContaining('ayarlı sır olarak verin')]);
+  expect(JSON.stringify([messages, result])).not.toContain(key);
+  expect.soft(result.text).toContain('<API_KEY>');
+  await proposals.apply('propose_work', { request: ordinaryWork }, 'second');
+  expect(plan).toHaveBeenCalledWith(expect.objectContaining({ intent: ordinaryWork }), expect.anything(), expect.anything(), expect.anything());
+});
 
 it('a failed intent write starts no plan and leaves the next proposal available in the same turn', async () => {
   for (const locale of ['en', 'tr'] as const) {

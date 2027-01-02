@@ -17,6 +17,8 @@ export interface KnownSecretSnapshot {
 }
 const label = (name: string | null) => name === null ? REDACTION_TABLE.knownLabel.anonymous : REDACTION_TABLE.knownLabel.prefix + name + REDACTION_TABLE.knownLabel.suffix;
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+export const invisibleSeparator = /[\u200B-\u200D\u2060\uFEFF\u202A-\u202E\u2066-\u2069]/u;
+const separators = new RegExp(invisibleSeparator.source, 'gu');
 /** Every exact UTF-16 start is covered; longest value wins at the same start, duplicate values use the first canonical name. */
 export function snapshotKnownSecrets(input: readonly NamedKnownSecret[]): KnownSecretSnapshot {
   if (input.some(entry => entry.name !== null && !/^[A-Z_][A-Z0-9_]{0,127}$/.test(entry.name))) throw new Error('REDACTION_KNOWN_NAME_INVALID');
@@ -25,25 +27,30 @@ export function snapshotKnownSecrets(input: readonly NamedKnownSecret[]): KnownS
   const names = new Map<string, string | null>();
   for (const entry of entries) if (!names.has(entry.value)) names.set(entry.value, entry.name);
   const source = [...names.keys()].map(escape).join('|'), sourcePattern = new RegExp(`(?=(${source}))`, 'g');
-  const spans = (text: string): readonly KnownSecretSpan[] => Object.freeze(source ? [...text.matchAll(sourcePattern)]
+  const exactSpans = (text: string): readonly KnownSecretSpan[] => Object.freeze(source ? [...text.matchAll(sourcePattern)]
     .map(match => Object.freeze({ start: match.index, end: match.index + match[1]!.length, label: label(names.get(match[1]!) ?? null) })) : []);
-  // RECORD also covers a known value deliberately line-wrapped by its producer. DECISION still uses exact source bytes.
-  const foldLines = (text: string) => {
+  // Search a folded copy only. Project matches back to the original UTF-16 range, including all interior separators.
+  const fold = (text: string, lines: boolean) => {
     const offsets: number[] = [];
-    for (let at = 0; at < text.length; at++) if (text[at] !== '\n' && !(text[at] === '\r' && text[at + 1] === '\n')) offsets.push(at);
-    return { text: text.replace(/\r?\n/g, ''), offsets };
+    for (let at = 0; at < text.length; at++) {
+      if (lines ? text[at] === '\n' || text[at] === '\r' && text[at + 1] === '\n' : invisibleSeparator.test(text[at]!)) continue;
+      offsets.push(at);
+    }
+    return { text: text.replace(lines ? /\r?\n/g : separators, ''), offsets };
   };
-  const lineSpans = (text: string): readonly KnownSecretSpan[] => {
-    if (!source || !text.includes('\n')) return [];
-    const flat = foldLines(text);
-    return spans(flat.text).flatMap(span => {
+  const foldedSpans = (text: string, lines: boolean): readonly KnownSecretSpan[] => {
+    const flat = fold(text, lines);
+    return (lines ? spans : exactSpans)(flat.text).flatMap(span => {
       const start = flat.offsets[span.start]!, end = flat.offsets[span.end - 1]! + 1;
       return end - start > span.end - span.start ? [Object.freeze({ ...span, start, end })] : [];
     });
   };
+  const order = (a: KnownSecretSpan, b: KnownSecretSpan) => a.start - b.start || b.end - a.end;
+  const spans = (text: string): readonly KnownSecretSpan[] => !source || !invisibleSeparator.test(text) ? exactSpans(text)
+    : Object.freeze([...exactSpans(text), ...foldedSpans(text, false)].sort(order));
   const recordSource = [...new Set([...names.values()].filter(name => name !== null).map(label))].map(escape).join('|'), recordPattern = new RegExp(`(?=(${recordSource}))`, 'g');
   const recordSpans = (text: string): readonly KnownSecretSpan[] => {
-    const raw = [...spans(text), ...lineSpans(text)].sort((a, b) => a.start - b.start || b.end - a.end), records: KnownSecretSpan[] = [];
+    const raw = [...spans(text), ...(source && text.includes('\n') ? foldedSpans(text, true) : [])].sort(order), records: KnownSecretSpan[] = [];
     let rawIndex = 0, rawEnd = 0;
     if (recordSource) for (const match of text.matchAll(recordPattern)) {
       const start = match.index, end = start + match[1]!.length;
@@ -62,20 +69,24 @@ export function snapshotKnownSecrets(input: readonly NamedKnownSecret[]): KnownS
   };
   const pendingStart = (text: string): number => {
     if (!source) return text.length;
-    const exact = suffixStart(text);
+    let exact = suffixStart(text);
+    if (invisibleSeparator.test(text)) {
+      const flat = fold(text, false), start = pendingStart(flat.text);
+      if (start < flat.text.length) exact = Math.min(exact, flat.offsets[start]!);
+    }
     // A trailing CR may be the first byte of a CRLF split across deltas; it cannot release a known prefix.
     if (text.endsWith('\r')) {
       const candidate = text.replace(/\r+$/g, ''), before = pendingStart(candidate);
       return Math.min(exact, before < candidate.length ? before : text.length);
     }
     if (!text.includes('\n')) return exact;
-    const flat = foldLines(text), start = suffixStart(flat.text);
+    const flat = fold(text, true), start = suffixStart(flat.text);
     return Math.min(exact, start < flat.text.length ? flat.offsets[start]! : text.length);
   };
   const remaining = (prefix: string) => {
-    const flat = prefix.replace(/\r?\n|\r+$/g, '');
+    const flat = prefix.replace(separators, '').replace(/\r?\n|\r+$/g, '');
     for (const value of names.keys()) if (value.startsWith(prefix) || flat && value.startsWith(flat)) {
-      return value.replace(/\r?\n/g, '').length - flat.length;
+      return value.replace(separators, '').replace(/\r?\n/g, '').length - flat.length;
     }
     return 0;
   };
@@ -129,7 +140,13 @@ const at = (pattern: RegExp, text: string, offset: number) => {
   return pattern.exec(text)?.[0].length ?? 0;
 };
 const inlineBody = /[A-Za-z0-9+/]+=*/y;
-type RecordMode = boolean | 'diagnostic';
+const workDisplay = Symbol('accepted work');
+type RecordMode = boolean | 'diagnostic' | typeof workDisplay;
+const localeCode = new RegExp(REDACTION_PATTERNS.find(row => row.locale)!.locale!, 'y');
+/** Human work display only. Preserve all other record coverage, including overlapping known values. */
+export function displayWorkText(text: string, known: KnownSecretSnapshot = EMPTY_KNOWN_SECRETS): string {
+  return hasSecret(text, known, 'work') ? REDACTION_TABLE.knownLabel.anonymous : redactForRecord(text, known, workDisplay);
+}
 export function privateKeyEnd(text: string, start: number, marker: string, mode: RecordMode | 'body') {
   let end = start + marker.length;
   const close = marker.replace('BEGIN', 'END');
@@ -202,6 +219,8 @@ export function* recordMatches(text: string, rule: typeof RECORD[number], mode: 
     const prefix = row.replacement.startsWith('$1') ? match[1]!.length : 0;
     const start = match.index + prefix, value = match[0].slice(prefix);
     let end = match.index + match[0].length, mask = true;
+    if (mode === workDisplay && (row.id === 'provider-token' && at(localeCode, text, start) === value.length
+      || row.id === 'key-value' && /^secret[ \t]*=[ \t]*(?:true|false|null)$/iu.test(match[0]))) continue;
     if (row.id === 'private-key-block') {
       const stop = privateKeyEnd(text, start, value, mode);
       mask = stop > start;
@@ -259,6 +278,44 @@ export function redactJsonFields(input: unknown, project: (text: string) => stri
     .map(([name, value]) => [project(name), redactJsonFields(value, project, name)]));
   return input;
 }
+/** Already validated JSON. Walk string delimiters without a regex backtracking frame per character or escape. */
+function* jsonTokens(text: string) {
+  const token = /["{}[\]]|[-+.\w]+/gu, delimiter = /["\\]/gu;
+  for (let match; (match = token.exec(text));) {
+    if (match[0] === '"') {
+      delimiter.lastIndex = token.lastIndex;
+      while (delimiter.test(text) && text[delimiter.lastIndex - 1] === '\\') delimiter.lastIndex++;
+      token.lastIndex = delimiter.lastIndex;
+    }
+    yield { lexeme: text.slice(match.index, token.lastIndex), offset: match.index };
+  }
+}
+/** Project JSON string values in place. Preserve whitespace, keys, duplicate members and all unchanged evidence bytes. */
+export function projectJsonStrings(text: string, project: (value: string, field: string, parent: string) => string): string {
+  const arrays: string[] = [], parents: string[] = [];
+  let field = '', output = '', cursor = 0;
+  for (const { lexeme, offset } of jsonTokens(text)) {
+    if (lexeme === '[' || lexeme === '{') { parents.push(field); arrays.push(lexeme === '[' ? field : ''); }
+    else if (lexeme === ']' || lexeme === '}') { parents.pop(); arrays.pop(); }
+    else if (lexeme.startsWith('"')) {
+      const value = JSON.parse(lexeme) as string;
+      if (/^\s*:/u.test(text.slice(offset + lexeme.length))) { field = value; continue; }
+      const safe = project(value, field, parents.at(-1) ?? '');
+      if (safe !== value) {
+        output += text.slice(cursor, offset) + JSON.stringify(safe);
+        cursor = offset + lexeme.length;
+      }
+    }
+    field = arrays.at(-1) ?? '';
+  }
+  return output + text.slice(cursor);
+}
+/** Raw scanning already sees unescaped strings. Decode the others individually, including keys and duplicate fields, without recursion. */
+export function* escapedJsonFields(text: string): Generator<string> {
+  if (!text.includes('\\') || !/^\s*[[{"]/u.test(text)) return;
+  try { JSON.parse(text); } catch { return; }
+  for (const { lexeme } of jsonTokens(text)) if (lexeme.includes('\\')) yield JSON.parse(lexeme) as string;
+}
 /** A file or tool text may itself be JSON. Keep formatting, escapes and duplicate keys outside changed scalars. */
 export function redactForRecord(text: string, known: KnownSecretSnapshot = EMPTY_KNOWN_SECRETS, mode: RecordMode = false): string {
   if (/^\s*[[{"]/u.test(text) && /[\]}"]\s*$/u.test(text)) {
@@ -268,7 +325,7 @@ export function redactForRecord(text: string, known: KnownSecretSnapshot = EMPTY
     const arrays: string[] = [];
     let field = '';
     const project = (part: string) => redactForRecord(part, known, mode);
-    return text.replace(/"(?:[^"\\]|\\.)*"|[{}[\]]|[-+.\w]+/gu, (token: string, offset: number) => {
+    const replace = (token: string, offset: number) => {
       if (token === '[' || token === '{') {
         arrays.push(token === '[' ? field : '');
         field = arrays.at(-1)!;
@@ -291,7 +348,15 @@ export function redactForRecord(text: string, known: KnownSecretSnapshot = EMPTY
       const safe = key ? project(value) : maskField(field, value, project);
       field = key ? value : arrays.at(-1) ?? '';
       return safe === value ? token : JSON.stringify(safe);
-    });
+    };
+    let output = '', cursor = 0;
+    for (const { lexeme, offset } of jsonTokens(text)) {
+      const safe = replace(lexeme, offset);
+      if (safe === lexeme) continue;
+      output += text.slice(cursor, offset) + safe;
+      cursor = offset + lexeme.length;
+    }
+    return output + text.slice(cursor);
   }
   const result = redactPlain(text, known, mode);
   return result !== text && /^\s*-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?\s*$/u.test(text) ? JSON.stringify(result) : result;
@@ -305,6 +370,9 @@ export function redactPlain(text: string, known: KnownSecretSnapshot, mode: Reco
   for (const rule of RECORD) for (const { start, end, mask, suffix } of recordMatches(text, rule, mode)) {
     if (mask) spans.push({ start, end: end - suffix, labels: [] });
   }
+  return replaceSpans(text, spans, elements);
+}
+function replaceSpans(text: string, spans: { start: number; end: number; labels: string[] }[], elements?: readonly KnownSecretSpan[]) {
   spans.sort((a, b) => a.start - b.start || b.end - a.end);
   const merged: typeof spans = [];
   for (const span of spans) {
@@ -329,6 +397,52 @@ export function redactForDecision(text: string, known: KnownSecretSnapshot = EMP
   const result = known.apply(text, part => part);
   return Object.freeze({ text: result.text, knownMatches: result.matches, patternMatches: patterns(text) });
 }
-export function hasSecret(text: string, known: KnownSecretSnapshot = EMPTY_KNOWN_SECRETS): boolean {
-  return known.apply(text, part => part).matches > 0 || COMPILED.some(row => row.test.test(text));
+/** Work uses only opted-in rows. A string narrows that row without changing record, Hub or file checks. */
+export const WORK_TEXT_PATTERNS = Object.freeze([...REDACTION_PATTERNS, ...REDACTION_GATE_PATTERNS].filter(row => row.work)
+  .map(row => Object.freeze({ id: row.id, source: typeof row.work === 'string' ? row.work : row.source, flags: row.flags.replace('g', ''),
+    replacement: 'replacement' in row ? row.replacement : REDACTION_TABLE.knownLabel.anonymous })));
+const WORK = WORK_TEXT_PATTERNS.map(row => ({ ...row, test: new RegExp(row.source, row.flags), matches: new RegExp(row.source, row.flags + 'g') }));
+/** Mask text a model wrote before it is stored or handed on: known values first (never naming a configuration entry), then the whole record mask,
+ * so an assignment hides its complete value, then the longer work rows. A stored note is never masked less than any other record. */
+export function redactWorkText(raw: string, known: KnownSecretSnapshot = EMPTY_KNOWN_SECRETS): string {
+  const text = redactForRecord(replaceSpans(raw, known.recordSpans(raw).map(({ start, end }) => ({ start, end, labels: [] }))), known);
+  const spans: { start: number; end: number; labels: string[] }[] = [];
+  for (const rule of WORK) for (const match of text.matchAll(rule.matches)) {
+    const start = match.index + (rule.replacement.startsWith('$1') ? match[1]!.length : 0);
+    const end = rule.id === 'private-key-block' ? Math.max(privateKeyEnd(text, start, match[0], false), start + match[0].length + match[1]!.length)
+      : match.index + match[0].length - (rule.replacement.endsWith('$2') ? match[2]!.length : 0);
+    spans.push({ start, end, labels: [] });
+  }
+  if (text.includes('\\') && /^\s*[[{"]/u.test(text)) {
+    try { JSON.parse(text); } catch { return replaceSpans(text, spans); }
+    for (const { lexeme, offset } of jsonTokens(text)) if (lexeme.includes('\\') && hasSecret(JSON.parse(lexeme) as string, known, 'work')) {
+      spans.push({ start: offset + 1, end: offset + lexeme.length - 1, labels: [] });
+    }
+  }
+  return replaceSpans(text, spans);
+}
+const GATES = REDACTION_GATE_PATTERNS.map(row => new RegExp(row.source, row.flags.replace('g', '')));
+// Only a stable rule id crosses the refusal boundary, never the matching text or configuration name.
+export function secretRule(text: string, known: KnownSecretSnapshot = EMPTY_KNOWN_SECRETS, mode?: 'gate' | 'work'): string | null {
+  const match = (part: string) => {
+    if (known.apply(part, value => value).matches) return 'known-secret';
+    if (mode === 'work') {
+      const hit = WORK.find(rule => rule.test.test(part));
+      return hit ? 'pattern:' + hit.id : null;
+    }
+    const row = COMPILED.find(entry => entry.test.test(part));
+    if (row) return 'pattern:' + row.row.id;
+    const gate = mode === 'gate' ? GATES.findIndex(pattern => pattern.test(part)) : -1;
+    return gate < 0 ? null : 'pattern:' + REDACTION_GATE_PATTERNS[gate]!.id;
+  };
+  const direct = match(text);
+  if (direct) return direct;
+  for (const field of escapedJsonFields(text)) {
+    const rule = match(field);
+    if (rule) return rule;
+  }
+  return null;
+}
+export function hasSecret(text: string, known?: KnownSecretSnapshot, mode?: 'gate' | 'work'): boolean {
+  return secretRule(text, known, mode) !== null;
 }

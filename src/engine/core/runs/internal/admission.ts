@@ -1,6 +1,6 @@
 import type { PackageApprovalRow } from '#engine/core/run-approval/index.js';
 import { ErrorRegistry, sha256 } from '#platform/index.js';
-import { executionProfileBinding, type ExecutionProfileDefinition, type WorkInput, clientCommandIdSchema, branchInputSchema, resolveAdmissionBranch, identitySchema, taskGraphSchema, hasConflictEdges, withConflictEdges, isAiPrincipal, TaskGraphError, type RunProposalBinding, type VerifiedPrincipal } from '#domain/index.js';
+import { executionProfileBinding, type ExecutionProfileDefinition, type WorkInput, clientCommandIdSchema, branchInputSchema, resolveAdmissionBranch, identitySchema, taskGraphSchema, hasReviewConflict, hasConflictEdges, withConflictEdges, isAiPrincipal, TaskGraphError, type RunProposalBinding, type VerifiedPrincipal } from '#domain/index.js';
 import { z } from 'zod';
 import { authenticate, type PrincipalVerifier } from '#engine/core/authentication/index.js';
 import { runWorkerMode, type PoolAuthorization } from '#engine/core/policy/index.js';
@@ -17,7 +17,9 @@ export type BoundRunAdmission = RunAdmission & { readonly proposal?: RunProposal
 /** D7a: system-owned conflict edges are frozen at ingress and replayed; branch Runs retain their compiled diamond and runtime exclusion. */
 export function systemOrderedGraph(graph: RunAdmission['graph'], branch?: unknown): RunAdmission['graph'] {
   if (hasConflictEdges(graph)) throw new TaskGraphError('TASK_GRAPH_INVALID');
-  return branch ? graph : withConflictEdges(graph);
+  const ordered = branch ? graph : withConflictEdges(graph);
+  if (hasReviewConflict(ordered)) throw ErrorRegistry.createError('AGENT_REVIEW_DEPENDENCY');
+  return ordered;
 }
 /** Local SDK ingress for a Run pinned to a completed delivery of the same scope; the commit is resolved by trusted composition. */
 export const runDeliveryAdmissionSchema = runAdmissionSchema.extend({ deliveryCommandId: identitySchema }).strict();

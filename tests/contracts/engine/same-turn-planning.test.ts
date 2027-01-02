@@ -1,3 +1,4 @@
+import { ordinaryWork } from '../support/ordinary-work.js';
 import { expect, it, vi } from 'vitest';
 import { CORE_WORK_CLASSES, parseModelInvocationReceipt, modelInvocationRequestEvidence, resolveModelBindingDefinition, encodeModelBindingDefinition, type AgentTurnEvent, type AgentTurnMessage } from '#domain/index.js';
 import { prepareBrainPrompt, selectedBrainTemplate, type SameTurnToolSessionPort } from '#capabilities/index.js';
@@ -10,7 +11,7 @@ import { proposalFixture } from '../support/run-proposal.js';
 
 function fixture(overrides: Partial<SameTurnPlanningPorts> = {}, proposeError?: unknown, config = {},
   { beforeVerify, beforeBudget, beforeProposalSettles }: { beforeVerify?: () => Promise<void>; beforeBudget?: () => Promise<void>;
-    beforeProposalSettles?: () => Promise<void> } = {}) {
+    beforeProposalSettles?: () => Promise<void> } = {}, description?: string) {
   const proposal = proposalFixture(), principal = { ...proposal.proposer, assurance: 'os-user' as const, scopeIds: ['s'] };
   const reference = { providerId: 'test', providerVersion: 1, modelId: 'model', modelVersion: 1 };
   const definition = resolveModelBindingDefinition({ schemaVersion: 1, revision: 'catalog', providers: [{ id: 'test', version: 1,
@@ -26,7 +27,8 @@ function fixture(overrides: Partial<SameTurnPlanningPorts> = {}, proposeError?: 
     claim: { scopeId: 's', commandId: 'chat', invocationId: 'invocation', requestDigest, profileDigest }, claimedAtMs: 1, outcome: null });
   const command = { schemaVersion: 1 as const, commandId: 'plan', scopeId: 's', intent: 'prepare a purchase' };
   const prompt = prepareBrainPrompt(command, CORE_WORK_CLASSES, {}, config);
-  const { graph, budgetCeiling, requiredPermissions } = proposal;
+  const { graph: base, budgetCeiling, requiredPermissions } = proposal;
+  const graph = description ? { ...base, criterionDefinitions: [{ ...base.criterionDefinitions[0]!, description }] } : base;
   const draft = ' \n' + JSON.stringify({ graph, budgetCeiling, requiredPermissions }) + '\t\n';
   const record = createModelInvocationResponseRecord(claimed, { schemaVersion: 1, native: { text: draft }, usage: null }, 2);
   const retained = { replayed: false, receipt: record.receipt, response: record.content!.kind === 'native-response' ? record.content!.response : null,
@@ -218,6 +220,15 @@ it('closes an active candidate and session on invalid correlation without publis
   }
 });
 
+it('preserves ordinary work in the exact chat proposal through settlement and source verification', async () => {
+  const f = fixture({}, undefined, {}, {}, ordinaryWork);
+  await f.settle();
+  expect(f.terminal()).toBe(f.draft);
+  f.close();
+  await f.planning.finalize(f.pin, f.retained);
+  expect(f.counts().proposals).toBe(1);
+});
+
 it('keeps one immutable preparation, binds durable settlement before delivery, and finalizes the exact retained D once', async () => {
   const f = fixture(), first = f.planning.prepare(f.pin, f.input), replay = f.planning.prepare(f.pin, f.input);
   expect(f.brain).not.toHaveProperty('completeSameTurn');
@@ -297,12 +308,29 @@ it('rejects preparation redaction conflicts, additional tools, duplicate termina
   }
 });
 
+it('shows the refused field to the chat user without publishing the draft', async () => {
+  const f = fixture(), key = 'glpat-' + 'q'.repeat(20);
+  const p = productionTurn(f, async ({ session }, _delta, signal) => {
+    const result = await session.propose(prepareCall, correlation(prepareCall.id), signal);
+    f.planning.preparationDelivered(f.pin, result);
+    f.planning.terminalEnvelope(f.pin, { ...f.input.call, sessionId: 'session', messageId: 'final', parentId: null,
+      line: 'DECKENT-PLAN-CHALLENGE/1 ' + 'aa'.repeat(32), draft: f.draft.replace('Durable business evidence', key) });
+    f.close();
+    return normalAnswer(f.draft);
+  });
+  const outcome = await p.running;
+  expect(outcome.finish).toBe('error');
+  expect(outcome.note).toContain('criterionDefinitions[0].description');
+  expect(JSON.stringify([outcome, p.events, p.history()])).not.toContain(key);
+  expect(p.finalizers()).toBe(0);
+});
+
 it('preserves configured-secret redaction for raw and JSON-escaped draft values before retention', async () => {
   for (const encoded of ['private-password-value', '\\u0070rivate-password-value']) {
     const f = fixture({ knownSecrets: knownSecretValues(['private-password-value']) }); await f.settle();
     expect(() => { f.planning.terminalEnvelope(f.pin, { ...f.input.call, sessionId: 'session', messageId: 'final', parentId: null,
       line: 'DECKENT-PLAN-CHALLENGE/1 ' + 'aa'.repeat(32), draft: f.draft.replace('Durable business evidence', encoded) }); f.close(); })
-      .toThrow(expect.objectContaining({ code: 'BRAIN_SAME_TURN_REFUSED' }));
+      .toThrow(expect.objectContaining({ code: 'WORK_TEXT_SECRET_REFUSED', params: { taskId: 'task', field: 'criterionDefinitions[0].description' } }));
   }
 });
 

@@ -1,6 +1,6 @@
 import REDACTION_TABLE from './patterns.json' with { type: 'json' };
 import { openMatch } from './open-match.js';
-import { EMPTY_KNOWN_SECRETS, RECORD, recordMatches, redactPlain, privateKeyEnd, type KnownSecretSnapshot } from './redact.js';
+import { invisibleSeparator, EMPTY_KNOWN_SECRETS, RECORD, recordMatches, redactPlain, privateKeyEnd, type KnownSecretSnapshot } from './redact.js';
 
 /** Security invariant, UTF-16 units: unresolved text cannot grow without bound. Overflow masks only the current value. */
 export const RECORD_STREAM_LOOKBACK = 4_096;
@@ -101,7 +101,10 @@ export function feedRecordStream(state: RecordStreamState, chunk: string, known:
     held = '';
     if (typeof skip === 'number') {
       let i = 0;
-      while (i < buffer.length && skip) if (!/[\r\n]/u.test(buffer[i++]!)) skip--;
+      while (i < buffer.length && skip) {
+        const unit = buffer[i++]!;
+        if (!/[\r\n]/u.test(unit) && !invisibleSeparator.test(unit)) skip--;
+      }
       if (skip) continue;
       buffer = buffer.slice(i); skip = undefined;
     }
@@ -175,8 +178,12 @@ function projectStream(state: RecordStreamState, known: KnownSecretSnapshot, pre
     const spans = known.recordSpans(text);
     if (spans.some(span => span.start <= cut && span.end >= text.replace(/(?:\r?\n)+$/g, '').length)) cut = text.length;
     for (const span of [...spans].sort((a, b) => b.start - a.start)) if (span.start < cut && span.end > cut) cut = span.start;
-    const part = text.slice(0, cut);
-    return redactPlain(part, known, live, arrayFields(part, state.array).spans) + (cut < text.length && !(live && /^\d+$/u.test(text.slice(cut))) ? MASK : '');
+    const part = text.slice(0, cut), fields = arrayFields(part, state.array);
+    // Merge open tokens before a shorter complete match (e.g. the first 20 characters of a routed token) can hide their prefix.
+    if (live) for (const { preview, replacement, liveOnly } of ROWS) if (liveOnly && preview && replacement === MASK) {
+      for (const match of part.matchAll(preview)) fields.spans.push({ start: match.index, end: part.length, label: '' });
+    }
+    return redactPlain(part, known, live, fields.spans) + (cut < text.length && !(live && /^\d+$/u.test(text.slice(cut))) ? MASK : '');
   };
   const safe = protect(state.held), prepared = prepare(safe);
   // Re-project only changed bytes. A second pass would treat a numeric secret's label as a new string value.

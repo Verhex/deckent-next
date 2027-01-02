@@ -22,7 +22,7 @@ export { isPublicNativeAddress } from './egress.js';
 type WorkerEventSink = (events: readonly WorkerEvent[]) => void;
 /** One per-attempt capability. No TCP listener, TLS interception, redirects, refresh or host writeback. */
 export async function openNativeConnection(input: { binding: NativeSubscription; directory: string; credential: Record<string, unknown>; deadlineMs: number;
-  onEvents?: WorkerEventSink; dependencyContext?: Readonly<{ text: string; sha256: string }>; /** D4: the person's report language (ISO 639-1). */ language?: string;
+  reviewing?: boolean; onEvents?: WorkerEventSink; dependencyContext?: Readonly<{ text: string; sha256: string }>; /** D4: the person's report language (ISO 639-1). */ language?: string;
   /** Test seam for a `relayed` CLI's provider origin (default: fresh TLS to the registry origin, public addresses only). */ relayUpstream?: NativeRelayUpstream;
   /** The Run's admission principal; a `relayed` login serves only its owner (owner 2026-11-08). */ principal?: Readonly<{ issuer: string; subject: string }> | null }) {
   if (input.dependencyContext && (Buffer.byteLength(input.dependencyContext.text) > workerReportLimits.promptBytes
@@ -109,7 +109,7 @@ export async function openNativeConnection(input: { binding: NativeSubscription;
     if (relaySpec) { relayCapability = randomBytes(relaySpec.capabilityBytes).toString('base64url'); secrets.push(relayCapability); known = knownSecretValues(secrets); }
     response.setHeader('Cache-Control', 'no-store');
     response.end(JSON.stringify({ schemaVersion: 1, provider: binding.provider, capabilities, home: spec.home, file: spec.file,
-      ...(relaySpec ? { relay: { capability: relayCapability, placeholder: relaySpec.placeholder, basePath: relaySpec.basePath, routes: relaySpec.routes, config: relaySpec.config } } : { credential }), quotaPolicy: catalog.quotaPolicy, preflight: binding.preflight, promptDelivery: binding.promptDelivery, dependencyContext: input.dependencyContext ? { ...input.dependencyContext, maxBytes: workerReportLimits.promptBytes } : undefined, finalReport: binding.finalReport ? { ...binding.finalReport, limits: workerReportLimits, ...(input.language ? { language: input.language } : {}) } : undefined,
+      ...(relaySpec ? { relay: { capability: relayCapability, placeholder: relaySpec.placeholder, basePath: relaySpec.basePath, routes: relaySpec.routes, config: relaySpec.config } } : { credential }), quotaPolicy: catalog.quotaPolicy, preflight: binding.preflight, promptDelivery: binding.promptDelivery, dependencyContext: input.dependencyContext ? { ...input.dependencyContext, maxBytes: workerReportLimits.promptBytes } : undefined, finalReport: binding.finalReport ? { ...binding.finalReport, ...(input.reviewing && { reviewing: true }), limits: workerReportLimits, ...(input.language ? { language: input.language } : {}) } : undefined,
       ...('credentialEnvironment' in spec ? { credentialEnvironment: spec.credentialEnvironment } : {}), environment: spec.environment, limits }));
     credential = undefined;
   });

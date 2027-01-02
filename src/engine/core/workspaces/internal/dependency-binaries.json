@@ -13,7 +13,7 @@
     "zipMethods": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 14, 16, 18, 19, 20, 93, 94, 95, 96, 97, 98, 99],
     "bzip2Blocks": ["314159265359", "177245385090"]
   },
-  "refuseInNativeFiles": ["provider-token", "private-key-block", "gitlab-token", "aws-temporary-key", "aws-secret-key", "stripe-key", "slack-token", "pypi-token", "azure-account-key"],
+  "refuseInNativeFiles": ["provider-token", "provider-access-token", "private-key-block", "gitlab-token", "aws-temporary-key", "aws-secret-key", "stripe-key", "slack-token", "pypi-token", "azure-account-key"],
   "maxCachePathLength": 4096,
   "maxCacheBytes": 16777216,
   "signatures": [

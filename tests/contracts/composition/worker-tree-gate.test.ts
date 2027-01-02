@@ -1,7 +1,8 @@
+import { setProjectSecret } from '#composition/core/secrets/index.js';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { promisify } from 'node:util';
-import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, expect, it, vi, type TestContext } from 'vitest';
@@ -25,7 +26,7 @@ const dockerIt = it.skipIf(process.platform !== 'linux' || !dockerImage);
 afterEach(async () => { vi.restoreAllMocks(); clearConfigCache(); await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
 const PROVIDER_TOKEN = ['sk', 'ant', 'api03', 'Qw7'.repeat(12)].join('-');
 
-async function fixture(context: TestContext, files: Record<string, string>, secretGate?: object, mounts?: { readonly dependencies: Record<string, string | Buffer>; readonly mounts: readonly object[]; readonly workTarget?: boolean }) {
+async function fixture(context: TestContext, files: Record<string, string>, secretGate?: object, mounts?: { readonly dependencies: Record<string, string | Buffer>; readonly mounts: readonly object[]; readonly workTarget?: boolean }, description = 'zero exit') {
   if (process.platform !== 'linux') context.skip('Docker execution and the private ledger are Linux-only here');
   const root = await mkdtemp(join(tmpdir(), 'worker-tree-gate-')); roots.push(root);
   const project = join(root, 'project'), data = join(root, 'data'), home = join(root, 'home');
@@ -53,6 +54,7 @@ async function fixture(context: TestContext, files: Record<string, string>, secr
   await store.createExecutionPool({ schemaVersion: 1, poolId: 'p', capacity: { executionSlots: 1, inFlightSlots: 1 } });
   const principal = { ...readLocalOsIdentity(), scopeIds: ['s'] }, principals = [{ issuer: principal.issuer, subject: principal.subject }];
   await writeFile(productResourcePath(opened.layout, 'policy'), JSON.stringify({ schemaVersion: 1, revision: 'fixture', restrictions: [], grants: [
+    { id: 'secrets', effect: 'allow', actions: ['set'], scopes: ['s'], principals, resource: { kind: 'secret', ids: 'all' } },
     { id: 'run', effect: 'allow', actions: ['create', 'reserve', 'inspect'], scopes: ['s'], principals, resource: { kind: 'run', ids: ['r'] } },
     { id: 'pool', effect: 'allow', actions: ['use'], scopes: ['s'], principals, resource: { kind: 'pool', ids: ['p'] } },
     { id: 'monitor', effect: 'allow', actions: ['inspect'], scopes: ['s'], principals, resource: { kind: 'scope', ids: ['s'] } },
@@ -60,14 +62,14 @@ async function fixture(context: TestContext, files: Record<string, string>, secr
     { id: 'target', effect: 'allow', actions: ['use'], scopes: ['s'], principals, resource: { kind: 'work-target', ids: ['t'] } },
   ] }), { mode: 0o600 });
   const graph = { schemaVersion: 4 as const, revision: 1, tasks: [{ id: 'a', kind: 'fixture', dependencies: [], acceptanceCriteria: ['exit'] }],
-    criterionDefinitions: [{ id: 'exit', version: 1, description: 'zero exit', evaluator: { id: 'process-exit', version: 1 }, parameters: { acceptedExitCodes: [0] } }] };
+    criterionDefinitions: [{ id: 'exit', version: 1, description, evaluator: { id: 'process-exit', version: 1 }, parameters: { acceptedExitCodes: [0] } }] };
   await createConfiguredRun(project, { schemaVersion: 1, scopeId: 's', runId: 'r', commandId: 'create', graph }, options);
   const identity = (await reserveConfiguredRunTasks(project, { schemaVersion: 1, scopeId: 's', runId: 'r', commandId: 'reserve', expectedRevision: 0 }, options)).reservation.identities[0]!;
   const auditPage = async (kind = 'worker-tree-refused') => {
     const audit = await openSqliteAuditStore(productResourcePath(opened.layout, 'ledger'), { busyTimeoutMs: 100, journalMode: 'wal', durability: 'full' });
     try { return audit.page('s', 0, 100).map(record => record.event.subject).filter(subject => subject.kind === kind); } finally { audit.close(); }
   };
-  return { project, options, store, identity, auditPage, workspaces: productResourcePath(opened.layout, 'workspaces'), gateCache: productResourcePath(opened.layout, 'treeScanCache') };
+  return { project, options, store, identity, auditPage, policy: productResourcePath(opened.layout, 'policy'), workspaces: productResourcePath(opened.layout, 'workspaces'), gateCache: productResourcePath(opened.layout, 'treeScanCache') };
 }
 const COMMITTED_SECRETS = { 'README.md': '# project\n', '.env': 'DATABASE_URL=postgres://app@db/app\n', 'deploy/server.pem': '-----BEGIN PRIVATE KEY-----\n',
   'src/client.ts': `export const key = '${PROVIDER_TOKEN}';\n` };
@@ -91,9 +93,79 @@ it('refuses a committed .env, *.pem and a key-shaped string before any dispatch:
     expect(subjects).toEqual([{ kind: 'worker-tree-refused', runId: 'r', taskId: 'a', attemptId: f.identity.attemptId, code: 'WORKER_TREE_SECRET_REFUSED', count: 3, limit: null,
       findings: [{ path: '.env', rule: 'deny-path:.env' }, { path: 'deploy/server.pem', rule: 'deny-path:**/*.pem' }, { path: 'src/client.ts', rule: 'pattern:provider-token' }] }]);
     expect(JSON.stringify(subjects)).not.toContain(PROVIDER_TOKEN);
+    for (const locale of ['en', 'tr']) {
+      const output: string[] = [];
+      await runCommand(['run', 'inspect', '--scope', 's', '--id', 'r', '--lang', locale], { root: f.project, env: f.options.env,
+        stdout: { write(text: string) { output.push(text); } }, inspectRun: inspectConfiguredRun });
+      expect(output.join('')).toContain('WORKER_TREE_SECRET_REFUSED');
+      expect(output.join('')).toContain(locale === 'tr' ? 'İşçi başlamadı' : 'The worker did not start');
+      expect(output.join('')).toContain('src/client.ts (pattern:provider-token)');
+      expect(output.join('')).not.toContain(PROVIDER_TOKEN);
+    }
+    const policy = await readFile(f.policy, 'utf8');
+    await writeFile(f.policy, policy.replace(',"read-output"', '').replace('"fixture"', '"restricted"'));
+    const restricted = await inspectConfiguredRun(f.project, { schemaVersion: 1, scopeId: 's', runId: 'r' }, f.options);
+    expect(JSON.stringify(restricted)).not.toContain('src/client.ts');
+    await writeFile(f.policy, policy);
     // Permanent: the closed attempt is never started again and nothing is rewritten.
     await expect(executeConfiguredTask(f.project, f.identity, f.options)).rejects.toMatchObject({ code: 'RUN_STORE_CONFLICT' });
     expect(capture).not.toHaveBeenCalled(); expect(await f.auditPage()).toHaveLength(1);
+  } finally { f.store.close(); }
+});
+
+it('checks a newly declared project value before handoff and in the job view and checkout, even on allowed paths', async context => {
+  const value = 'synthetic-invoice-payment', capture = vi.spyOn(DockerSupervisor.prototype, 'captureProfile').mockRejectedValue(new Error('unexpected dispatch'));
+  for (const inWork of [true, false]) {
+    const f = await fixture(context, { 'bill.txt': inWork ? 'invoice' : value }, { allowPatternPaths: ['bill.txt'] }, undefined, inWork ? value : 'invoice');
+    try {
+      await setProjectSecret(f.project, 's', 'ERP_KEY', value, f.options, { attest: async () => true });
+      await writeFile(join(f.project, '.deck'), 'invalid');
+      await expect(executeConfiguredTask(f.project, f.identity, f.options)).rejects.toMatchObject({ code: 'DECK_FILE_INVALID' });
+      expect(capture).not.toHaveBeenCalled();
+      await writeFile(join(f.project, '.deck'), 'DECK_FORMAT=1\nERP_KEY=project\n');
+      const failure = await executeConfiguredTask(f.project, f.identity, f.options).catch((error: unknown) => error);
+      expect.soft(failure).toMatchObject({ code: 'WORKER_TREE_SECRET_REFUSED', params: { paths: expect.stringContaining((inWork ? 'criterionDefinitions[0].description' : 'bill.txt') + ' (known-secret)') } });
+      const view = await inspectConfiguredRun(f.project, { schemaVersion: 1, scopeId: 's', runId: 'r' }, f.options);
+      expect.soft(JSON.stringify([view, failure, await f.auditPage()]).includes(value)).toBe(false);
+    } finally { f.store.close(); }
+  }
+  expect(capture.mock.calls.length).toBe(0);
+});
+it('masks a joined secret in a previously recorded refusal path during inspection', async context => {
+  const f = await fixture(context, { 'blocked.pem': 'blocked' });
+  try {
+    // The current filesystem scanner escapes controls. Exercise a stored finding with the original control.
+    const record = AuditApplication.prototype.record;
+    vi.spyOn(AuditApplication.prototype, 'record').mockImplementationOnce(function (this: AuditApplication, input) {
+      const event = input as import('#domain/index.js').AuditEvent;
+      if (event.subject.kind !== 'worker-tree-refused') throw new Error('expected worker refusal');
+      return record.call(this, { ...event, subject: { ...event.subject, findings: [{ path: 'sample\u0007value.pem', rule: 'deny-path:**/*.pem' }] } });
+    });
+    await expect(executeConfiguredTask(f.project, f.identity, f.options)).rejects.toMatchObject({ code: 'WORKER_TREE_SECRET_REFUSED' });
+    const installation = resolveGlobalConfigPaths(f.options.env).platformPath;
+    await mkdir(dirname(installation), { recursive: true, mode: 0o700 });
+    await writeFile(installation, JSON.stringify({ service: { identity: { scopeId: 's', serviceId: '$DECK:INVOICE' } } }), { mode: 0o600 });
+    clearConfigCache();
+    const view = await inspectConfiguredRun(f.project, { schemaVersion: 1, scopeId: 's', runId: 'r' }, { ...f.options, secretResolver: async () => 'samplevalue' });
+    expect(view.run?.tasks[0]?.resultBrief?.secretRefusal?.paths).toBe('[REDACTED] (deny-path:**/*.pem)');
+  } finally { f.store.close(); }
+});
+
+it('stops a stored criterion that became a configured secret and hides it in the job view', async context => {
+  const value = 'retained-invoice-fixture', f = await fixture(context, { 'README.md': 'business' }, undefined, undefined, value);
+  try {
+    const installation = resolveGlobalConfigPaths(f.options.env).platformPath;
+    await mkdir(dirname(installation), { recursive: true, mode: 0o700 });
+    await writeFile(installation, JSON.stringify({ service: { identity: { scopeId: 's', serviceId: '$DECK:INVOICE' } } }), { mode: 0o600 });
+    clearConfigCache();
+    const options = { ...f.options, secretResolver: async () => value };
+    const capture = vi.spyOn(DockerSupervisor.prototype, 'captureProfile').mockRejectedValue(new Error('unexpected dispatch'));
+    const failure = await executeConfiguredTask(f.project, f.identity, options).catch((error: unknown) => error);
+    expect.soft(capture).not.toHaveBeenCalled();
+    expect.soft(failure).toMatchObject({ code: 'WORKER_TREE_SECRET_REFUSED', params: { paths: 'criterionDefinitions[0].description (known-secret)' } });
+    const view = await inspectConfiguredRun(f.project, { schemaVersion: 1, scopeId: 's', runId: 'r' }, options);
+    expect(JSON.stringify([view, failure, await f.auditPage()]).includes(value)).toBe(false);
+    expect(JSON.stringify(view)).toContain('criterionDefinitions[0].description (known-secret)');
   } finally { f.store.close(); }
 });
 

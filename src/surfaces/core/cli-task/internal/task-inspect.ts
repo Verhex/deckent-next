@@ -1,4 +1,4 @@
-import { acceptedLabel, briefQualifiesAcceptance, renderAcceptanceLine, renderBriefLines, renderTaskAgentLines } from '#surfaces/core/monitor/index.js';
+import { authorReviewLines, acceptedLabel, briefQualifiesAcceptance, renderAcceptanceLine, renderBriefLines, renderTaskAgentLines } from '#surfaces/core/monitor/index.js';
 import { acceptanceEvidenceText } from '#surfaces/core/cli-human/index.js';
 import { emit, ErrorRegistry, t, terminalSafeText, type Locale } from '#platform/index.js';
 import { runQuerySchema, type RunView } from '#engine/index.js';
@@ -47,13 +47,14 @@ export async function inspectTask(target: Readonly<{ scopeId: string; runId: str
   const wait = run.pool?.waiting.find(row => row.taskId === taskId)?.reason;
   emit({ schemaVersion: 1 as const, runId, task, ...(wait?.code === 'waiting-resource-slot' ? { waiting: wait.code } : {}), models: (result.models ?? []).filter(value => value.taskId === taskId) }, {
     json, ...(context.stdout ? { stdout: context.stdout } : {}), render: data => {
-      const brief = renderBriefLines(data.task.taskBrief, data.task.resultBrief, locale, { scope: scopeId, run: runId, task: taskId });
+      const brief = renderBriefLines(data.task.taskBrief, data.task.resultBrief, locale, { scope: scopeId, run: runId, task: taskId }, data.task.acceptance);
       // With a result, the brief's last line is its delivery line: the acceptance evidence goes just before it (request → result → acceptance → delivery).
       const delivery = data.task.resultBrief ? brief.splice(-1) : [];
       // SEC-5S sweep: config-exclusion paths come from the worker tree (any text up to 4096 chars); the human view reaches the terminal only safe.
       return terminalSafeText([
         t('cli.run.inspect.task', { task: data.task.id, kind: data.task.kind }, locale),
         t('cli.run.inspect.stateLabel', { phase: phaseWord(data.task.phase, locale) }, locale),
+        ...authorReviewLines(run, data.task, locale),
         ...(data.waiting ? [(wait?.loginCommand ? t('headless.login.recovery', { command: terminalSafeText(wait.loginCommand) }, locale)
     : wait?.stopped ? t('error.headless.loginRequired.workerStopped', {}, locale) : t('headless.login.waitSlot', {}, locale))] : []),
         ...(data.task.custodyDisposition ? [data.task.custodyDisposition === 'released' ? t('task.custody.released', {}, locale) : t('task.custody.hold-manual', {}, locale)] : []),

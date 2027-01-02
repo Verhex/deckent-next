@@ -133,6 +133,7 @@ export interface MonitorWorkerHuman {
 interface MonitorEventExcerpt { readonly kind: string; readonly summary: string }
 export interface MonitorWorker extends WorkerObservation { readonly human?: MonitorWorkerHuman }
 export type MonitorWorkerContent = Pick<MonitorWorkerHuman, 'transcript' | 'patch' | 'finalReport' | 'tokenUsageRecorded'> & {
+  readonly preflight?: ResultBrief['preflight'];
   readonly usage?: WorkerEventSummary; readonly usageEvidence?: 'sealed' | 'unavailable';
 };
 export interface MonitorInstall {

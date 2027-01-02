@@ -31,7 +31,7 @@ export function createConfigFileDocuments(projectRoot: string, options: ConfigLo
         };
         const plan = await planner(before, assertHeld);
         await assertHeld();
-        const backupPath = await writer.publish({ expected: before.digest, document: plan.document, keep: before.effective.configFile.backupKeep });
+        const backupPath = plan.event === null ? null : await writer.publish({ expected: before.digest, document: plan.document, keep: before.effective.configFile.backupKeep });
         const after = { ...before, document: plan.document, ...(layer === 'project' ? { project: plan.document } : { global: plan.document }) };
         return { keyPath: input.keyPath, layer, beforeDigest: before.digest, afterDigest: digestText(serializeJsonDocument(plan.document)), backupPath,
           // A project only adds to the floored marker list, so it never overrides an installation write of it.

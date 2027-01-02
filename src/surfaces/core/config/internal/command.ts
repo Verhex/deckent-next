@@ -1,7 +1,7 @@
 import { FAMILY_FOLLOW_KEY } from '#platform/index.js';
 import { randomUUID } from 'node:crypto';
 import { shellWord, ErrorRegistry, isCodedError, PACKAGE_NAME } from '#platform/index.js';
-import { MODEL_ROLE_REPAIR, configDisplayView, getConfigKnownSecrets, getConfigValue, globalConfigEnvironment, globalConfigOptions, isAgentEnvironmentIndex, loadConfig, type ConfigLoadOptions, type ConfigWarning, type ExitCode } from '#platform/index.js';
+import { GLOBAL_WRITE_IDENTITY, MODEL_ROLE_REPAIR, configDisplayView, getConfigKnownSecrets, getConfigValue, globalConfigEnvironment, globalConfigOptions, isAgentEnvironmentIndex, loadConfig, type ConfigLoadOptions, type ConfigWarning, type ExitCode } from '#platform/index.js';
 import { emit, formatValue } from '#platform/index.js';
 import { isSensitiveConfigKey, redactSensitive, resolveLocale, t, terminalSafeText, type Locale } from '#platform/index.js';
 import type { VerifiedPrincipal } from '#domain/index.js';
@@ -115,7 +115,7 @@ export async function configCommand(argv: readonly string[], context: ConfigComm
     const grouped = !parsed.json && config.output_mode !== 'json' && value !== null && typeof value === 'object';
     emit(value, { ...sinks, mode: config.output_mode, render: grouped ? data => renderConfigLeaves(data, keyPath ?? '', locale, style()) : formatValue }); return;
   }
-  await context.loadInstallationIdentity?.(root, { ...source, globalOnly: parsed.global });
+  await context.loadInstallationIdentity?.(root, { ...source, globalOnly: parsed.global, ...(parsed.global && isWrite ? { [GLOBAL_WRITE_IDENTITY]: true } : {}) });
   if (!context.configApplication) throw ErrorRegistry.createError('CLI_USAGE', { params: { usage: t('config.surface.unavailable', {}, locale) } });
   const app = context.configApplication(root, { ...options, globalOnly: parsed.global && !isWrite }), layer = parsed.global ? 'global' as const : 'project' as const;
   if (action === undefined && parsed.args.length === 0) {
@@ -148,7 +148,7 @@ export async function configCommand(argv: readonly string[], context: ConfigComm
   if (!scopeId) throw ErrorRegistry.createError('TERMINAL_SCOPE_REQUIRED');
   if (!context.resolveConfigPrincipal) throw ErrorRegistry.createError('CLI_USAGE');
   const principal = await context.resolveConfigPrincipal(root, scopeId, options), input = { keyPath, layer, principal, scopeId,
-    commandId: parsed.commandId ?? randomUUID(), ...(parsed.expect === undefined ? {} : { expect: parsed.expect === 'absent' ? null : parsed.expect }) };
+    commandId: parsed.commandId ?? randomUUID(), ...(!parsed.commandId ? { reusePending: true as const } : {}), ...(parsed.expect === undefined ? {} : { expect: parsed.expect === 'absent' ? null : parsed.expect }) };
   const field = await app.explain({ keyPath }), held = action === 'unset' ? await heldElement(app, keyPath, layer) : undefined;
   // T3 L2: a policy `require-approval` opens a config-change approval and writes nothing; the same command (`--command-id`, `--expect`) applies it once allowed.
   const write = action === 'set' ? { ...input, value } : input;

@@ -92,6 +92,20 @@ async function fixture(docker = false, automatic = false, sharedResource = false
     time(value: number) { now = value; }, deny() { allowed = false; }, allow() { allowed = true; }, agent() { principal = { ...human, assurance: 'workload-verified' }; }, person() { principal = human; } };
 }
 
+it('masks a key in an old worker question and continues with the human answer', async () => {
+  const f = await fixture(), key = 'glpat-' + 'A1'.repeat(10);
+  const evaluate = await f.exit(await f.reserve('task'), JSON.stringify(report).replace(report.report.exit.question, 'Use ' + key + '?'));
+  await f.evaluation.execute(evaluate);
+  const answered = await f.lifecycle.execute(await f.command('answer', { taskId: 'task', answer: 'Use the EU region.' }));
+  const next = await f.reservation.reserve({ schemaVersion: 1, scopeId: 's', runId: 'r', commandId: 'continue', expectedRevision: answered.snapshot.revision });
+  const start = await prepareTaskStart(next.identities.find(value => value.taskId === 'task')!, f.store, f.artifacts, f.verifier, f.attemptPolicy,
+    { artifacts: { maxInputs: 4, maxBytes: 8192 } });
+  const file = start.handoffInputs.find(value => value.target === '/deckent/inputs/_needs-input.json')!;
+  const text = Buffer.from(await f.artifacts.read('s', file.receipt)).toString();
+  expect(JSON.parse(text)).toMatchObject({ question: 'Use [REDACTED]?', answer: 'Use the EU region.' });
+  expect(start.dependencyContext!.text).toContain(text);
+});
+
 it('parks a typed input exit, never auto-retries or accepts it, then delivers the answer to one new attempt', async () => {
   const f = await fixture(), identity = await f.reserve('task'), evaluate = await f.exit(identity);
   const parked = await f.evaluation.execute(evaluate), run = parked.snapshot;
@@ -102,6 +116,9 @@ it('parks a typed input exit, never auto-retries or accepts it, then delivers th
   await expect(f.reservation.reserve({ schemaVersion: 1, scopeId: 's', runId: 'r', commandId: 'blind-retry', expectedRevision: run.revision })).rejects.toThrow();
   await expect(f.lifecycle.execute(await f.command('accept', { taskId: 'task' }))).rejects.toMatchObject({ code: 'RUN_DECISION_NOT_READY' });
   const answer = await f.command('answer', { taskId: 'task', answer: 'Use the EU region.' });
+  await expect(f.lifecycle.execute({ ...answer, answer: 'Use glpat-' + 'A1'.repeat(10) }))
+    .rejects.toMatchObject({ code: 'WORK_TEXT_SECRET_REFUSED', params: { taskId: 'task', field: 'answer' } });
+  expect(f.auditCount()).toBe(0);
   const answered = await f.lifecycle.execute(answer);
   expect(await f.lifecycle.execute(answer)).toEqual(answered); expect(f.auditCount()).toBe(1);
   expect(await f.store.load('s', identity.attemptId)).toMatchObject({ lastObservation: { result: { kind: 'exited' } } });

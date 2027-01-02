@@ -2,7 +2,8 @@ import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypt
 import { setImmediate as yieldRead, setTimeout as pause } from 'node:timers/promises';
 import type { DatabaseSync } from 'node:sqlite';
 import { ErrorRegistry, getConfigFieldDefault } from '#platform/index.js';
-import { ApprovalError, type ApprovalRecord, approvalSubject, type RunSnapshot } from '#domain/index.js';
+import { taskApprovalReader } from './task-approvals.js';
+import type { ApprovalRecord, RunSnapshot } from '#domain/index.js';
 import { MonitorApplication, RunStoreError, summarizeMonitorRun, type MonitorLedgerApproval, type MonitorLedgerRun, type WorkerObservation } from '#engine/index.js';
 import { CURRENT_LEDGER_VERSION, decodeRunListRow, ledgerTransaction, openSqliteLedgerReadOnly, readQuotaHolds, ledgerFileIdentity, requireLedgerVersion, sidecarFreeLedgerPath, type SqliteLedgerOptions } from '#adapters/core/sqlite-ledger/index.js';
 import limits from './run-page-limits.json' with { type: 'json' };
@@ -60,26 +61,10 @@ function summaries(db: DatabaseSync, page: Page, unreadable: Unreadable) {
   const { scopeId, observedAt } = page;
   const workers = new Map(page.workers.flatMap(worker => worker.identity ? [[MonitorApplication.attemptKey(worker.identity), worker] as const] : []));
   const intent = db.prepare('SELECT 1 FROM run_execution_intents WHERE scope_id=? AND run_id=?'), verify = page.approvals;
-  const pending = verify && db.prepare(`SELECT approval_id,task_id,revision,action_digest,snapshot FROM approvals WHERE scope_id=? AND run_id=? AND current=1 AND subject_kind='task'`);
-  const any = pending && db.prepare('SELECT 1 FROM approvals WHERE scope_id=? LIMIT 1'), intents = db.prepare('SELECT 1 FROM run_execution_intents WHERE scope_id=? LIMIT 1');
+  const readApprovals = taskApprovalReader(db, scopeId, verify, unreadable);
+  const any = verify && db.prepare('SELECT 1 FROM approvals WHERE scope_id=? LIMIT 1'), intents = db.prepare('SELECT 1 FROM run_execution_intents WHERE scope_id=? LIMIT 1');
   const empty = new Map<string, WorkerObservation>();
   const load = db.prepare('SELECT revision,snapshot,policy,list_v1 FROM runs WHERE scope_id=? AND run_id=? AND rowid=?');
-  function readApprovals(runId: string) {
-    const approvals: MonitorLedgerApproval[] = [];
-    if (verify && pending) for (const item of pending.iterate(scopeId, runId)) try {
-      const record = verify(JSON.parse(String(item.snapshot)));
-      if (!record) throw corrupt();
-      const { request, status, revision } = record;
-      const subject = approvalSubject(request);
-      if (revision !== item.revision || request.actionDigest !== item.action_digest || request.scopeId !== scopeId || request.approvalId !== item.approval_id || subject.kind !== 'task' || subject.runId !== runId || subject.taskId !== item.task_id) throw corrupt();
-      if (status !== 'pending') continue;
-      approvals.push({ scopeId, runId, taskId: subject.taskId, subjectKind: subject.kind, approvalId: request.approvalId, createdAtMs: request.createdAt, expiresAtMs: request.expiresAt, summary: '' });
-    } catch (error) {
-      if (!(error instanceof CorruptRun || error instanceof SyntaxError || error instanceof ApprovalError && error.code === 'APPROVAL_INTEGRITY')) throw error;
-      unreadable.approvals++;
-    }
-    return approvals;
-  }
   return { any, intents, intent, readApprovals, summary(runId: string, row: number, approvals: MonitorLedgerApproval[], admitted: boolean) {
     const data = load.get(scopeId, runId, row);
     if (!data) throw corrupt();

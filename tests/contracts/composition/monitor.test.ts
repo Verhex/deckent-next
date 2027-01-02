@@ -482,7 +482,7 @@ describe('monitor human worker evidence', () => {
   it.each([{ allowed: true, count: 0, transcript: 'sealed', noChange: false }, { allowed: true, count: 1, transcript: 'missing', noChange: false }, { allowed: true, count: 1, transcript: 'invalid', noChange: false }, { allowed: false, count: 0, transcript: 'sealed', noChange: false }, { allowed: true, count: 0, transcript: 'sealed', noChange: true }])('reads retained results/claims with $allowed / $count files / $transcript transcript', async ({ allowed, count, transcript, noChange }) => {
     const root = await mkdtemp(join(tmpdir(), 'deckent-monitor-h1-')); roots.push(root);
     const current = await project(root, 'current', ['s'], ['s'], allowed ? ['output', 'runs'] : ['runs']);
-    const input = { schemaVersion: 1 as const, task: 'Fix the worker result', scope: { paths: ['src/**'] }, acceptance: 'No missing results',
+    const input = { schemaVersion: 1 as const, task: noChange ? ['sk', 'SK'].join('-') + ' ve secret=true' : 'Fix the worker result', scope: { paths: ['src/**'] }, acceptance: 'No missing results',
       model: { channelId: 'fixture', modelId: 'fixture-model-1', auxiliaryModelIds: [] }, effort: 'high' as const, noChangeAllowed: !noChange };
     const humanGraph = { ...graph, schemaVersion: 3 as const, tasks: graph.tasks.map(task => ({ ...task, workInput: input })) };
     const identity = { scopeId: 's', runId: 'r-human', taskId: 't', attemptId: 'human-t', layoutRevision: 'layout', generation: 1 };
@@ -536,6 +536,7 @@ describe('monitor human worker evidence', () => {
       else expect(worker).not.toHaveProperty('usage');
       expect(JSON.stringify(worker)).toContain('tests passed');
       expect(humanText).toContain('İşçinin beyanı'); expect(humanText).toContain('tests passed'); expect(humanText).toContain('Değerlendirme: ret');
+      if (noChange) expect(humanText).toContain(input.task);
       if (noChange) expect(worker.human!.resultBrief!.evaluation.reason).toBe('no-change-produced');
       else expect(humanText).toContain(count ? 'note.txt' : 'Boş yama');
       expect(humanText).not.toContain('private-value');
@@ -860,6 +861,28 @@ describe('monitor delivery outlook and failed tests (M2/M3)', () => {
     }
   });
   const stdout = Array.from({ length: 22 }, (_, i) => `verify-failed-test: ${JSON.stringify({ file: `tests/f${i}.test.ts`, test: `suite > case ${i}`, state: 'failed' })}`).join('\n');
+  it('run inspect names the native preflight refusal only for its matching exit and readable output', async () => {
+    const exit = { schemaVersion: 1, kind: 'native-coding-exit', code: 78, signal: null, outputBytes: 0, failure: 'preflight' };
+    for (const allowed of [true, false]) {
+      const root = await mkdtemp(join(tmpdir(), 'deckent-preflight-')); roots.push(root);
+      const current = await project(root, 'current', ['s'], ['s'], allowed ? ['output', 'runs'] : ['runs']);
+      await finished(current, 'probe', { exitCode: 78, stdout: JSON.stringify(exit) });
+      const show = async (id: string, lang: string) => {
+        let output = '';
+        const stdout = new Writable({ write(chunk, _encoding, done) { output += chunk.toString(); done(); } });
+        expect(await main(['run', 'inspect', '--scope', 's', '--id', id, '--lang', lang, '--no-color'], { root: current.dir, env: current.options.env, stdout, inspectRun: inspectConfiguredRun })).toBe(0);
+        return output;
+      };
+      if (!allowed) { expect(await show('probe', 'en')).not.toContain('coding template --docker'); continue; }
+      expect(await show('probe', 'en')).toMatch(/preflight.*deckent coding template --docker/u);
+      expect(await show('probe', 'tr')).not.toContain('etkileri uzlaştırmaz');
+      expect(await show('probe', 'tr')).toMatch(/ön denetimi.*deckent coding template --docker/u);
+      await finished(current, 'version', { exitCode: 78, stdout: JSON.stringify({ ...exit, versionMismatch: true }) });
+      expect(await show('version', 'tr')).toContain('sürümü profildeki sürümle birebir eşleşmiyor');
+      await finished(current, 'other', { exitCode: 1, stdout: JSON.stringify(exit) });
+      expect(await show('other', 'en')).not.toContain('coding template --docker');
+    }
+  });
   it('a failed verification attempt shows the failed-test count and the first names in the monitor and run inspect; without read-output nothing is read or shown', async () => {
     const root = await mkdtemp(join(tmpdir(), 'deckent-monitor-m3-')); roots.push(root);
     const current = await project(root, 'current', ['s'], ['s'], ['output', 'runs']);

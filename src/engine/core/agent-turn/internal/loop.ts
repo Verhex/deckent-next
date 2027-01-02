@@ -645,7 +645,7 @@ export async function prepareAgentTurn(input: AgentTurnInput, ports: AgentTurnPo
     if (outcome.status === 'failed') {
       if (ports.planning?.active && ports.planning.pin) {
         ports.planning.abandon(ports.planning.pin, signal.aborted ? 'cancelled' : 'native-failed');
-        return finish(signal.aborted ? 'cancelled' : 'error', sameTurnRefusalText(ports.planning.refusal ?? (signal.aborted ? 'cancelled' : 'native-failed'), input.language)); // B6: the first refusal in words
+        return finish(signal.aborted ? 'cancelled' : 'error', (!signal.aborted ? ErrorRegistry.describe(ports.planning.workTextRefusal, input.language)?.message : undefined) ?? sameTurnRefusalText(ports.planning.refusal ?? (signal.aborted ? 'cancelled' : 'native-failed'), input.language)); // B6: the first refusal in words
       }
       const diagnosis = roundFailureDiagnosis(outcome, input.language);
       if (signal.aborted || outcome.state === 'cancelled') {

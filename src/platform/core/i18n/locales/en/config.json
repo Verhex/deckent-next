@@ -6,6 +6,7 @@
   "config.approval.summary.unsetEntryAbsent": "No list entry to remove: {key} is not in this layer ({layer}); the setting stays unchanged",
   "config.approval.summary.unsetEntryEmptied": "List entry will be removed: {key} {before} ({layer}); the list in this layer is then empty, so these AI agent markers stop applying: {dropped}",
   "config.approval.summary.unsetEntryEmptiedOther": "List entry will be removed: {key} {before} ({layer}); the list in this layer is then empty. Which AI agent markers still apply depends on the other layer's list when the change is applied; with that list as it was when this request was made, these stop applying: {dropped}",
+  "config.approval.applyNext": "The setting has not changed yet. Run the same command again to apply it. For deckent config, include the original --command-id and --expect. In /config, select the same value and layer again.",
   "config.approval.pending": "Nothing was written; approval {id} is pending. What: {summary}",
   "config.approval.resubmitCli": "Decide it with /approvals in the terminal or deckent approval decide --input <JSON file|->. After an allow, run the same command again with --command-id {sh_commandId} --expect {sh_expect} to apply it.",
   "config.approval.resubmitTerminal": "Decide it with /approvals. After an allow, choose the same value and layer in /config again (line mode: repeat the command).",

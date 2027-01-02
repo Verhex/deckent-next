@@ -630,6 +630,14 @@ gider, çağrı harcanır). Yeni kimlikler haklarını politika şablonu v15'ten
   süresi dolan onay kesin kalır, verilen onay tek değişiklik içindir; yeni istek yalnız bunu söyleyen kartta verilen yeni Evet ile açılır. `n` tek kararı atlar; Esc ya da
   Ctrl+C kurulumu bitirir. `--verbose` önce imzalı persona ve beceri metinlerini yazar. `--status [--json]` var olanı gösterir, hiçbir
   şeyi değiştirmez.
+- **Ajan işleri.** `/agents [sayfa]` ve `deckent agents [--page N] [--json]` kayıtlı seçimi, görev sırasını, beklemeleri ve
+  karneyi gösterir. `deckent agents stats [<id>] [--page N] [--json]` aynı sorguyu kullanır. `hidden` gizlenenleri sayı vermeden bildirir.
+  CLI JSON ve MCP `inspect_agent_stats` yanıtı v2 oldu. Sorgu v1 kalır. v1 okuyucuları `lastPass.keys.length`
+  yerine `lastPass.keyCount` kullanmalı. Kapsamlar arası konum bilgisi veren `lastPass.position` kaldırıldı.
+  Kısıtlı okuyucuda `lastPass` null kalır. İş sınırı erişim denetiminden sonra uygulanır. Doğrulanmış onay bekleyişleri önceliklidir.
+  `scanLimited` ilk sayfadan itibaren kısmi iş listesini bildirir. Eski işler için `/runs`, onaylar için `/approvals` yazın.
+  `rows.truncated` bağımsız karne okuma sınırını (`readRowsMax`), `unreadable` bozuk ölçümler dahil atlanan kayıtları bildirir.
+  `catalog-unavailable` durumunda `catalogIssue` değeri `key-unavailable` veya `integrity` olur.
 - **Ajanlar ve skill'ler.** `deckent agents` ajanları listeler (`inspect <id>`, `skills`, `skill <id>`, `stats [<id>]`); `define --input
   <dosya>` ve `define-skill --input <dosya>` kendi terminalinizdeki kartlardır. MCP `list_agents`, `inspect_agent`, `list_skills`,
   `inspect_skill` ve `inspect_agent_stats` salt okunurdur.
@@ -649,9 +657,14 @@ gider, çağrı harcanır). Yeni kimlikler haklarını politika şablonu v15'ten
 - **Yerleşik ajanlar.** Bir sürüm, deckent'in ilk ajanlarını ve becerilerini taşıyan tek bir imzalı paketle gelebilir. Kurmak kişinin iki
   kararını ister: bu kapsamda yayıncıya güvenmek, sonra kurmak. Hepsi tek adımda yazılır ya da hiçbiri yazılmaz. Bu kaynakta henüz yayıncı
   anahtarı yoktur, bu yüzden kurulacak bir şey de yoktur. Güveni geri almak için: `deckent agents revoke-signer <anahtar-kimliği>`; o anahtara
-  bu kapsamda yeniden güvenilemez. Kurulu paketin saklanan kopyası yoksa ya da bozulmuşsa `deckent agents setup --status --json`
+  bu kapsamda yeniden güvenilemez. Sonraki bir deckent sürümü aynı anahtarla imzalanmış daha yeni bir paket taşırsa `deckent agents setup --status`
+  bunu söyler, `deckent agents setup` tek bir yükseltme kartı açar; `--verbose` önce yeni metinleri gösterir. Ya hepsi tek adımda yükseltilir ya hiçbiri; yanıt vermez ya da
+  hayır derseniz kurulu sürüm çalışmayı sürdürür. Her üye yeni revizyon alır: ajan yeniden aday olarak başlar, kabul edilmiş iş kendi revizyonuyla biter, önceki revizyonlar, karneler ve kayıtlar
+  durur. Kart, ajanın şu an etkin olduğu iş türlerini yazar. Yeni sürümün çıkardığı ya da bekleyen olarak getirdiği ajan o andan sonra yeni iş almaz; kaydı durur, sonraki bir sürüm onu geri getirebilir. Eski sürüm, başka yayıncı anahtarı, geri çekilmiş sürüm ya da anahtar ve sizin değiştirdiğiniz ya da emekliye ayırdığınız ajan veya beceri, nedeni söylenerek reddedilir. Kurulu paketin saklanan kopyası yoksa ya da bozulmuşsa `deckent agents setup --status --json`
   `"storedCopy": "damaged"` yazar ve o becerileri kullanan işler başlamaz. `deckent agents setup` bu durumda aynı imzalı
-  kopyayı geri koyan onarım kartını açar; kopyası farklı olan deckent sürümü bunu yapamaz, söyler ve çıkış kodu 1 ile biter. `"busy"`, başka
+  kopyayı geri koyan onarım kartını açar; kopyası farklı olan deckent sürümü bunu yapamaz, söyler ve çıkış kodu 1 ile biter. `"copies"` kurulmuş her sürümün kopyasını
+  listeler; önceki bir sürümün kopyası bozuksa yalnız onunla kabul edilmiş işler durur, kart kurulu sürümü değiştirmeden o kopyayı geri koyar; bu deckent'te o kopya yoksa o işleri yeniden isteyin. Kart o kopyayı imzalayan yayıncıyı ve
+  sonradan geri çekildiyse bunu yazar (`repairOf`). Onayladığınız hâlde yapılamayan onarım, nedeniyle birlikte çıkış kodu 1 verir. `"busy"`, başka
   bir komutun paket deposunu kullandığını bildirir: biraz sonra yeniden çalıştırın. `"unsafe"`, paket deposundaki
   bir dosyanın ya da klasörün sahibinin, izninin ya da bağlantılarının istendiği gibi olmadığını; `"too-large"`, kopyanın `artifacts.maxBytes` sınırını aştığını
   bildirir: deckent hiçbir şeyi değiştirmez ve çıkış kodu 1 ile biter. `chmod` komutunu yalnız size ait olan ve tek kusuru izni olan tek bir yol için söyler
@@ -691,23 +704,27 @@ Bu adımları Linux'ta uygulayın (WSL olur); Windows ve macOS bu adımlar için
    anahtarı ve anahtar kimliğini yazar; kimliği not edin. Var olan dosyanın üzerine yazmaz.
 3. **İkinci bir kopya alın** ve aynı türden başka bir çevrimdışı ortamda saklayın. Dosya parolayla korunmaz; bu yüzden ortamın kendisi şifreli
    olmalıdır. Ortamı çıkarıp yeniden takın ve kopyayı geri okuyun: `node scripts/agent-package.mjs public --key <kopya>` 2. adımdaki anahtar kimliğini yazmalıdır.
-   Kaybolan anahtar geri getirilemez; sonraki paket yeni bir anahtar ister ve herkesin ona yeniden güvenmesi gerekir.
+   Kaybolan anahtar geri getirilemez; sonraki paket yeni bir anahtar ister ve herkesin ona yeniden güvenmesi gerekir. Eski
+   anahtarla imzalanmış paketi kurulu olan kapsam, yeni anahtarla imzalanana yükseltilemez.
 4. **İmzalayacağınız metni okuyun:** `assets/agent-catalog/first-agents/` (`source.json` ve üç `SKILL.md`).
 5. **İmzalayın:** `node scripts/agent-package.mjs sign --key /media/siz/anahtarlar/deckent-publisher.pem --name "<yayıncı adı>" --out /tmp/first-agents.bundle.json --values /tmp/first-agents.values.json`
+   Şu an başka bir sürüm yayındaysa komut önce onun imzalı dosyasını `assets/agent-catalog/first-agents-earlier/<sürüm>.bundle.json` yoluna kopyalamanızı ister; yayın bu dosyayı
+   taşır, böylece o sürümle kabul edilmiş işlerin bozulan kopyası geri konabilir. Bu dosyaları depoda tutun. Komut o sürümü, yayıncısını ve dosya özetini
+   değerler dosyasındaki `released` listesine ekler; her eski sürüm kendi anahtarıyla denetlenir, bu yüzden yol anahtar değişince de işler.
    İki dosyayı da komut kendisi yazar (`>` ile yönlendirmeyin) ve var olanın üzerine yazmaz. Yeniden imzalamak için yeni adlar verin ya da iki eski dosyayı silin.
 6. **Denetleyin:** `node scripts/agent-package.mjs verify --bundle /tmp/first-agents.bundle.json --record /tmp/first-agents.values.json` çıktısında `"shipped": true` yazmalıdır.
 7. **Anahtar belleğini kaldırın.** Yalnız 5. adımın iki dosyasını verin; ikisi de herkese açıktır.
-8. Olağan, incelenen bir değişiklikte paket `assets/agent-catalog/first-agents.bundle.json` olur; değerler dosyasındaki `publisher` ve
-   `manifestDigest`, `src/engine/core/hub-client/internal/first-agents.json` dosyasına yazılır. Yeni derlemeden sonra
+8. Olağan, incelenen bir değişiklikte paket `assets/agent-catalog/first-agents.bundle.json` olur; değerler dosyasındaki `publisher`,
+   `manifestDigest` ve `released`, `src/engine/core/hub-client/internal/first-agents.json` dosyasına yazılır. Yeni derlemeden sonra
    `node scripts/agent-package.mjs verify` depoyu denetler; `node scripts/build-dist.mjs --out .pack/dist` de paketlemeden önce
-   yeniden denetler. `--out` gereklidir: derlemeden sonra `.pack` içinde başka dosyalar vardır ve build-dist onların üzerine yazmaz. Koşu yarıda kalırsa
+   yeniden denetler. `released` listesindeki bir sürümün dosyası eksik, farklı ya da bağlantıysa veya klasörde başka dosya varsa ikisi de durur; listeden kayıt silmeyin. `--out` gereklidir: derlemeden sonra `.pack` içinde başka dosyalar vardır ve build-dist onların üzerine yazmaz. Koşu yarıda kalırsa
    yenisinden önce `.pack/dist` klasörünü silin. Anahtar kimliğini 2. adımda not ettiğinizle karşılaştırın.
 
 **Yayımlanmış bir sürümü yeniden imzalamayın.** Yalnız imza ya da yayıncı adı değişse bile önce `version` değerini yükseltin: önceki kopyayı kurmuş bir
 kapsam yeni kopyaya `conflict` yanıtı verir. Kaynaklardaki her değişiklik, `source.json` ve ürün kaydında daha yüksek bir `version` ve yeni bir imza ister. Anahtar sızarsa kimliğini ürün
 kaydındaki `revoked.keyIds` listesine ekleyin, yayımlayın ve 2. adımdan yeniden başlayın.
 Bu, yeni kurulumları durdurur ve paketin ajanlarını ve becerilerini yeni seçimden çıkarır. Paketi daha önce kurmuş bir kapsamı yeni pakete
-geçirmez: önceki sürüm ve adları yerinde olduğu için yeni paket orada `conflict` yanıtı verir.
+geçirmez: önceki sürüm eski anahtarla imzalandığı için yeni paket orada `conflict` yanıtı verir.
 
 ## Kurulum kurtarma setleri
 

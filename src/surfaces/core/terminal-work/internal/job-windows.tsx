@@ -2,13 +2,13 @@ import { runExitLines, runReadError, workerCheckGuidance, runProgressionLines, r
 import { renderQueueStatus } from '#surfaces/core/effect-confirmation/index.js';
 import type { RunView } from '#engine/index.js';
 import { readWorkerToolCard } from '#capabilities/index.js';
-import { renderRunObservation, renderBriefLines, runHoldReasonText } from '#surfaces/core/monitor/index.js';
+import { revisionRequest, renderRunObservation, renderBriefLines, runHoldReasonText } from '#surfaces/core/monitor/index.js';
 import { runResultText } from '#surfaces/core/run-result/index.js';
 import { readFailureReasonText, shortId, t, type Locale } from '#platform/index.js';
 import { heldPoolId, runStatusKey, runTitle as sharedRunTitle } from '#surfaces/core/cli-human/index.js';
 import { APPROVAL_SCAN_MAX_PAGES, scanPendingApprovals, loadUnfinishedRunViews, ledgerEntriesForWorkers, fillTemplate, runPoolState, runHoldsUnknownAttempt, runReleasedUnknownAttempt, type WorklineLedgerPorts, type WorkLedgerWorkerEntry } from '#surfaces/core/terminal-ledger/index.js';
 import { ArrowPicker, ARROW_PICKER_ROWS } from '#surfaces/core/terminal-picker/index.js';
-import { projectHumanPickerText, span, type Span, useHumanTextSecrets } from '#surfaces/core/terminal-render-ink/index.js';
+import { projectWorkTitle, projectHumanPickerText, span, type Span, useHumanTextSecrets } from '#surfaces/core/terminal-render-ink/index.js';
 import { Window, type WindowLine } from '#surfaces/core/terminal-window/index.js';
 import { pickRunRow, readBehind, useFeedReady, useRowFeed, type RowFeed } from './run-rows.js';
 import { liveWindowLines } from './live-windows.js';
@@ -30,7 +30,7 @@ export interface JobWindowLabels {
   /** alpha.54 g: a hold laid over another park (`operatorHold`), said next to the park's own reason. */
   readonly heldOver?: string;
 }
-export type JobWindowPresentation = Readonly<{ kind: 'job-window'; title: string; /** Said beside the key hints. */ note?: string | undefined; lines: readonly WindowLine[]; feed?: RowFeed<readonly Span[]>; /** Its lines are still being read. */ loading?: true }>
+export type JobWindowPresentation = Readonly<{ kind: 'job-window'; title: string; workTitle?: true; /** Said beside the key hints. */ note?: string | undefined; lines: readonly WindowLine[]; feed?: RowFeed<readonly Span[]>; /** Its lines are still being read. */ loading?: true }>
   | Readonly<{ kind: 'job-picker'; title: string; note?: string | undefined; rows: readonly (readonly Span[])[]; feed?: RowFeed<readonly Span[]>;
     projectDrawnRow?: (index: number) => { readonly spans: readonly Span[]; readonly onDrawn: (visibleText: string) => void } }>;
 
@@ -43,6 +43,7 @@ export function parkReasonText(run: RunView, labels: JobWindowLabels): string | 
   if (run.state?.kind !== 'parked') return null;
   if (run.state.reason === 'operator-hold' && !run.state.holdSource && !run.cancellationRequested
     && run.tasks?.some(task => task.deferredExit) && runPoolState(run) === 'idle') return t('terminal.jobs.heldFinished', {}, labels.locale);
+  if (run.state.reason === 'awaiting-decision' && run.tasks?.some(task => task.resultBrief && revisionRequest(task.acceptance))) return t('agent.review.revision', {}, labels.locale);
   const reason = labels.parkReasons?.[run.state.reason];
   if (!reason) return null;
   const tasks = (run.tasks ?? []).filter(task => task.phase === 'failed').map(task => task.id).join(', ') || '-';
@@ -114,15 +115,20 @@ export function runDetailLines(run: ObservedRun, work: WorkSurfaceLabels, summar
       ...summaries?.[index] ?? []].map(text => ({ spans: [span(text)] }))),
     ...(run.targetQueue?.truncated ? [{ spans: [span(t('queue.truncated', {}, labels.locale), { role: 'warning' })] }] : []),
     ...run.tasks.flatMap((task, index) => [section(taskLabel(index)), ...(task.resultBrief
-      ? renderBriefLines(task.taskBrief, task.resultBrief, labels.locale, { scope: run.scopeId, run: run.runId, task: task.id }).map(text => ({ spans: [span(text)] }))
+      ? renderBriefLines(task.taskBrief, task.resultBrief, labels.locale, { scope: run.scopeId, run: run.runId, task: task.id }, task.acceptance).map(text => ({ spans: [span(text)] }))
       : [{ spans: [span(labels.detailsUnavailable, { role: 'warning' })] }])])];
+}
+
+export function useJobProjection() {
+  const known = useHumanTextSecrets(), project = (text: string, workTitle = false) => workTitle ? projectWorkTitle(text, known) : projectHumanPickerText(text, known);
+  const projectSpans = (spans: readonly Span[]) => spans.flatMap(item => project(item.text, 'workTitle' in item && item.workTitle === true).spans.map(part => ({ ...item, ...part })));
+  return { project, projectSpans };
 }
 
 /** Window and picker share the existing stack and project transported text below the Workline secret provider. */
 export function JobWindow({ value, work, onAnswer }: { readonly value: JobWindowPresentation; readonly work: WorkSurfaceLabels; readonly onAnswer: (choice: string | null) => void }) {
-  const known = useHumanTextSecrets(), project = (text: string) => projectHumanPickerText(text, known);
-  const projectSpans = (spans: readonly Span[]) => spans.flatMap(item => project(item.text).spans.map(part => ({ ...item, ...part })));
-  const title = project(value.title).spans, fed = useRowFeed(value.feed), ready = useFeedReady(value.feed);
+  const { project, projectSpans } = useJobProjection();
+  const title = project(value.title, value.kind === 'job-window' && value.workTitle).spans, fed = useRowFeed(value.feed), ready = useFeedReady(value.feed);
   const loading = !ready || (value.kind === 'job-window' && value.loading === true), loadingHints = t('terminal.render.cancelHint', {}, work.jobs?.locale);
   const noted = (hints: string) => value.note ? `${hints} · ${value.note}` : hints;
   if (value.kind === 'job-picker') {
@@ -142,8 +148,9 @@ export function JobWindow({ value, work, onAnswer }: { readonly value: JobWindow
 /** What a list of `count` Runs says when the id query stopped at its bound: older Runs exist only by their id. */
 export const olderRunsNote = (ledger: WorklineLedgerPorts, count: number, locale: Locale): string | undefined =>
   ledger.runListLimit !== undefined && count >= ledger.runListLimit ? t('terminal.jobs.olderRuns', { count }, locale) : undefined;
+export const runTitleSpan = (run: RunView, labels: JobWindowLabels) => ({ text: runTitle(run, labels), bold: true, workTitle: true });
 /** One row of the Runs list and picker. */
-const runRow = (run: ObservedRun, labels: JobWindowLabels): readonly Span[] => [span(runTitle(run, labels), { bold: true }), span(` [${runListStateText(run, labels)}]`, { role: 'accent' }), ...runProgressionLines(run, run.progression, labels.locale).slice(0, 1).map(text => span(` · ${text}`)), span(` · ${displayId(run.runId)}`, { role: 'muted' })];
+const runRow = (run: ObservedRun, labels: JobWindowLabels): readonly Span[] => [runTitleSpan(run, labels), span(` [${runListStateText(run, labels)}]`, { role: 'accent' }), ...runProgressionLines(run, run.progression, labels.locale).slice(0, 1).map(text => span(` · ${text}`)), span(` · ${displayId(run.runId)}`, { role: 'muted' })];
 /** A Run row while its Run is read, and one whose Run is gone. */
 export const readingRow = (runId: string, text: string): readonly Span[] => [span(text, { role: 'muted' }), span(` · ${displayId(runId)}`, { role: 'muted' })];
 const openRunRows = (panel: WorklinePanel, execution: LocalExecution, ledger: WorklineLedgerPorts, work: WorkSurfaceLabels, ids: readonly string[],
@@ -185,7 +192,7 @@ const listWindow: JobWindowOpen = async (command, panel, execution, ledger, work
 };
 const runWindow: JobWindowOpen = async (_command, panel, execution, ledger, work, onSeen) => {
   const labels = work.jobs!, run = await pickRun(panel, execution, ledger, work);
-  if (run && !execution.signal.aborted) { await panel.pick(execution, { kind: 'job-window', title: runTitle(run, labels), lines: [...runDetailLines(run, work, await queueRowSummaries(run, ledger.queueSummaryLines)), ...await workerApprovalWaitLines(ledger, run.runId, work)] }, ['close']); onSeen?.(run.runId); }
+  if (run && !execution.signal.aborted) { await panel.pick(execution, { kind: 'job-window', workTitle: true, title: runTitle(run, labels), lines: [...runDetailLines(run, work, await queueRowSummaries(run, ledger.queueSummaryLines)), ...await workerApprovalWaitLines(ledger, run.runId, work)] }, ['close']); onSeen?.(run.runId); }
 };
 const transcriptWindow: JobWindowOpen = async (_command, panel, execution, ledger, work) => {
   const labels = work.jobs!, observed = await readWorkers(panel, execution, ledger, work, labels.transcriptTitle, 'transcript');

@@ -135,6 +135,11 @@ export function registerSecretStoreConfig(): void {
   // The one production resolver: each call opens the selected backend and reads per reference (no value cache).
   installSecretResolverFactory(context => {
     const store = openConfiguredSecretStore(context.config, context.env, context.platform);
-    return async name => { assertPublicSecretName(name); return store.get(name); };
+    const resolve = async (name: string) => { assertPublicSecretName(name); return store.get(name); };
+    if (store.readSelected) resolve.readMany = (names: readonly string[]) => {
+      names.forEach(assertPublicSecretName);
+      return store.readSelected!(() => names);
+    };
+    return resolve;
   });
 }

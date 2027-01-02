@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 5,
+  "revision": "independent-review-1",
+  "classes": [
+    {
+      "id": "review", "description": "Check one author's result against the request and its evidence. Do not change or deliver it.",
+      "defaultEffort": "max", "candidatePolicyId": "deep", "proposalAdmission": { "risk": "high", "standingAdmission": false },
+      "acceptanceProfile": {
+        "schemaVersion": 1, "version": 1, "criterionTypes": ["correctness"], "evidenceTypes": ["retained-artifact"],
+        "rubric": [{ "criterionType": "correctness", "evidenceTypes": ["retained-artifact"], "weight": 1 }],
+        "ceilingRules": [{ "when": "missing-evidence", "maxScore": 0 }, { "when": "unsettled-effect", "maxScore": 0 }],
+        "decisionThresholds": { "rejectBelow": 0.5, "acceptAt": 1 }
+      }
+    }
+  ],
+  "bindings": [{ "kind": "independent-review", "classId": "review" }],
+  "candidatePolicies": [],
+  "evidenceExtensions": []
+}

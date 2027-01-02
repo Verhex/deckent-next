@@ -81,6 +81,8 @@ export function describeDiagnostic(raw: string, locale: Locale): MonitorDiagnost
     'brain-waits-unavailable': () => t('brainwait.monitor.unavailable', { detail: detail ? ` (${detail})` : '' }, locale),
     'brain-waits-hidden': () => t('brainwait.monitor.hidden', { count: detail }, locale),
     'brain-waits-truncated': () => t('brainwait.monitor.truncated', {}, locale),
+    'work-text-hidden': () => detail === 'deck' ? t('security.workHidden.deck', {}, locale)
+      : detail === 'main' ? t('security.workHidden.main', {}, locale) : t('security.workHidden.project', {}, locale),
     'observation-unavailable': () => t('monitor.diagnostic.observationUnavailable', {}, locale),
     // `attempt-files-unavailable:<attempt key>:<CODE>`: the key may itself hold `/`; the code is the last part.
     'attempt-files-unavailable': () => t('monitor.diagnostic.attemptFilesUnavailable', { detail: detail.includes(':') ? detail.slice(0, detail.lastIndexOf(':')) : detail,

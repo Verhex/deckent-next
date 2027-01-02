@@ -1,5 +1,6 @@
 import { readVerificationDelivery, readRunAcceptanceEvaluations, CURRENT_LEDGER_VERSION, openSqliteLedgerReadOnly, openLedgerSurfaceTail, waitForLedger, type LedgerSurfaceKind } from '#adapters/core/sqlite-ledger/index.js';
-import type { ResolvedConfig } from '#platform/index.js';
+import { rollbackStarted } from '#adapters/core/git-patch/index.js';
+import { productResourcePath, type ResolvedConfig } from '#platform/index.js';
 import { loadedRunSchema, attemptIdentitySchema, sameAttemptIdentity, type AttemptIdentity } from '#domain/index.js';
 import { IDLE_PACE, runWorkspaceCustodySchema, workingTreeSource, type SurfaceFollowEvent } from '#engine/index.js';
 import type { DatabaseSync } from 'node:sqlite';
@@ -69,7 +70,7 @@ export function listSurfaceRunIds(read: AuthorizedSurfaceRead, select: SurfaceRu
   const db = openSqliteLedgerReadOnly(read.ledger, read.config.storage.sqlite), limit = read.config.inspection.workers.maxEntries, ids: string[] = [];
   try {
     const hasQueue = Number(db.prepare('PRAGMA user_version').get()?.user_version) >= 57;
-    const chosen = select === 'all' ? () => true : select === 'waiting' ? (run: StoredRun | null) => run?.state?.kind === 'parked' : owesWork(db, read.scopeId);
+    const chosen = select === 'all' ? () => true : select === 'waiting' ? (run: StoredRun | null) => run?.state?.kind === 'parked' : owesWork(db, read.scopeId, read.config);
     // A malformed record is listed under every selection: its own inspection names the fault, and the other Runs keep theirs.
     const keep = (run: StoredRun | null, runId: string) => { try { return chosen(run, runId); } catch { return true; } };
     const snapshot = db.prepare('SELECT snapshot FROM runs WHERE scope_id=? AND run_id=?');
@@ -86,7 +87,7 @@ export function listSurfaceRunIds(read: AuthorizedSurfaceRead, select: SurfaceRu
 type StoredRun = { execution?: { verificationFor?: string }; identity?: { scopeId?: unknown; runId?: unknown }; state?: { kind?: string }; progress?: { taskId: string; phase: string }[]; bindings?: { identity?: unknown }[]; graph?: { tasks?: { id: string; workInput?: unknown }[] } };
 const parsed = <T>(value: unknown) => { try { return JSON.parse(String(value)) as T; } catch { return null; } };
 /** Whether a stored Run may still change or owe a delivery; anything unreadable or unproven does. */
-function owesWork(db: DatabaseSync, scopeId: string) {
+function owesWork(db: DatabaseSync, scopeId: string, config: ResolvedConfig) {
   // An older ledger, before its upgrade, proves nothing here.
   if (db.prepare('PRAGMA user_version').get()?.user_version !== CURRENT_LEDGER_VERSION) return () => true;
   const working = new Set(db.prepare('SELECT run_id,record FROM run_workspace_custody WHERE scope_id=?').all(scopeId).filter(row => {
@@ -107,7 +108,14 @@ function owesWork(db: DatabaseSync, scopeId: string) {
   // An Attempt's last settled step decides; an open step keeps the Run listed.
   const open = new Set<string>(), delivered = new Set<string>(), adopted = new Set<string>();
   for (const { row, attemptId } of rows('workspace_integrations', 'manifest IS NULL AS open')) if (row.open) open.add(attemptId);
-  for (const { row, attemptId } of rows('workspace_deliveries', 'delivered')) (row.delivered === 1 ? delivered : open).add(attemptId);
+  // Membership is conservative. Only the authorized inspection verifies a reversal and offers a new card.
+  const reversals = new Set(db.prepare(`SELECT CASE WHEN json_valid(record) THEN json_extract(record,'$.event.subject.deliveryCommandId') END AS id
+    FROM audit_events WHERE scope_id=? AND kind='delivery-rolled-back'`).all(scopeId).map(row => row.id));
+  for (const { row, attemptId } of rows('workspace_deliveries', "command_id,delivered,CASE WHEN json_valid(intent) THEN json_extract(intent,'$.plan.ref') END AS ref")) {
+    if (row.delivered !== 1) open.add(attemptId);
+    else if (!reversals.has(row.command_id) && !(working.has(producers.get(attemptId)?.runId) && typeof row.ref === 'string'
+      && rollbackStarted(productResourcePath(config.productLayout, 'workspaces'), row.ref))) delivered.add(attemptId);
+  }
   for (const { row, attemptId } of rows('workspace_adoptions', 'kind,settled', ' AND settled<2 ORDER BY sequence')) {
     if (row.settled !== 1) open.add(attemptId); else if (row.kind === 'adopt') adopted.add(attemptId); else adopted.delete(attemptId);
   }

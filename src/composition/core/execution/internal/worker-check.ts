@@ -1,3 +1,4 @@
+import { workSecretContext } from '#composition/core/secrets/index.js';
 import { stripVTControlCharacters } from 'node:util';
 import { resolve } from 'node:path';
 import { userInfo } from 'node:os';
@@ -35,7 +36,7 @@ export async function openUnattendedWork(root: string, request: SandboxRequest, 
       if (args.check !== sealed.id) return notRun(`the only registered check is "${sealed.id}"`);
       const until = Date.now() + timeoutMs;
       try {
-        const { config, layout } = await open(), current = configuredWorkerCheck(config), execution = config.execution, known = getConfigKnownSecrets(config);
+        const { config, layout } = await workSecretContext(await open(), options), current = configuredWorkerCheck(config), execution = config.execution, known = getConfigKnownSecrets(config);
         if (current?.sealed.digest !== sealed.digest) return notRun('the installation changed this check after the person drew the limit');
         if (!execution?.docker) return notRun('Docker is not configured here');
         const { profile } = current, workspaceRoot = await prepareProductDirectory(layout, 'workspaces'), os = userInfo();

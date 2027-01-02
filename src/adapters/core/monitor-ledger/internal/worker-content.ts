@@ -1,5 +1,6 @@
-import { sameAttemptIdentity, readWorkerFinalReport, summarizeWorkerEvents, workerEventSchema, type WorkerEvent } from '#domain/index.js';
-import { t, resolveLocale, redactSensitive, terminalSafeText, type Locale } from '#platform/index.js';
+import { z } from 'zod';
+import { sameAttemptIdentity, readWorkerFinalReport, summarizeWorkerEvents, workerEventSchema, type WorkerFinalReport, type WorkerEvent } from '#domain/index.js';
+import { t, resolveLocale, redactWorkText, type KnownSecretSnapshot, redactSensitive, terminalSafeText, type Locale } from '#platform/index.js';
 import { parseRetainedOutputEnvelope, summarizeMonitorEvent, workspacePatchSchema, type MonitorWorkerContent } from '#engine/index.js';
 import type { FileArtifactStore } from '#adapters/core/file-artifacts/index.js';
 import type { MonitorAttemptFiles } from './reader.js';
@@ -7,25 +8,48 @@ import type { MonitorAttemptFiles } from './reader.js';
 /** H1 bounds are display limits, not worker or product capacity ceilings. All reads follow the caller's read-output gate. */
 import limits from './display-limits.json' with { type: 'json' };
 const { maxArtifactBytes: MAX_BYTES, maxExcerpts: MAX_EXCERPTS, maxFiles: MAX_FILES } = limits;
+// Preflight emits only this record. Reject partial output, extra prose and arbitrary worker claims.
+const preflightExit = z.strictObject({ schemaVersion: z.literal(1), kind: z.literal('native-coding-exit'), code: z.literal(78),
+  signal: z.null(), outputBytes: z.literal(0), failure: z.literal('preflight'), versionMismatch: z.literal(true).optional() });
+function preflightFailure(stdout: string): MonitorWorkerContent['preflight'] {
+  try {
+    const exit = preflightExit.safeParse(JSON.parse(stdout));
+    if (exit.success) return exit.data.versionMismatch ? 'version' : 'failed';
+  } catch { /* Other workers may write plain text. */ }
+  return undefined;
+}
 const scrub = (text: string) => redactSensitive(terminalSafeText(text));
+function scrubReport(report: WorkerFinalReport, known?: KnownSecretSnapshot) {
+  const safe = (value: string) => redactWorkText(terminalSafeText(value), known);
+  report.summary = safe(report.summary);
+  report.changedFiles = report.changedFiles.map(safe);
+  report.checks = report.checks.map(check => ({ ...check, command: safe(check.command), ...(check.checkId === undefined ? {} : { checkId: safe(check.checkId) }) }));
+  report.openIssues = report.openIssues.map(safe);
+  if (report.review?.reason) report.review.reason = safe(report.review.reason);
+  if (report.sharedNotes) report.sharedNotes = report.sharedNotes.map(safe);
+  if (report.exit) report.exit = { ...report.exit, question: safe(report.exit.question) };
+  if (report.handoff) {
+    const note = report.handoff;
+    report.handoff = { ...note, summary: safe(note.summary), openQuestions: note.openQuestions.map(safe),
+      ...(note.toTask && { toTask: safe(note.toTask) }), artifacts: note.artifacts.map(item => ({ ...item, name: safe(item.name) })) };
+  }
+}
 type ArtifactContent = Partial<MonitorWorkerContent>;
 const cache = new Map<string, ArtifactContent>();
 /** Only successful, already-scrubbed projections are retained. Copies isolate callers without re-reading or re-parsing artifact bytes. */
-async function readArtifact(files: MonitorAttemptFiles, namespace: string, kind: 'events' | 'patch' | 'output', read: () => Promise<ArtifactContent>): Promise<ArtifactContent> {
+async function readArtifact(files: MonitorAttemptFiles, namespace: string, kind: 'events' | 'patch' | 'output', read: () => Promise<ArtifactContent>, secrets?: KnownSecretSnapshot): Promise<ArtifactContent> {
   const receipt = files[kind]!, id = files.identity;
   const key = files.finished && files.sealed && !files.open ? JSON.stringify([namespace, kind,
     id.scopeId, id.runId, id.taskId, id.attemptId, id.layoutRevision, id.generation,
     receipt.schemaVersion, receipt.scopeId, receipt.digest, receipt.byteLength]) : undefined;
-  const known = key === undefined ? undefined : cache.get(key);
-  if (known && key !== undefined) {
-    cache.delete(key); cache.set(key, known); // Promote this artifact to the LRU tail.
-    return structuredClone(known);
-  }
-  const content = await read();
+  const cached = key === undefined ? undefined : cache.get(key);
+  const content = cached ? structuredClone(cached) : await read();
+  // Current configured values may postdate the cached projection. Keep evidence digests unchanged.
+  if (content.finalReport?.status === 'reported') scrubReport(content.finalReport.report, secrets);
   if (key !== undefined && content.transcript?.state !== 'unavailable' && content.patch?.state !== 'unavailable' && content.finalReport?.status !== 'unavailable') {
     cache.delete(key);
     if (cache.size >= limits.maxCachedArtifacts) cache.delete(cache.keys().next().value!);
-    cache.set(key, structuredClone(content));
+    cache.set(key, cached ?? structuredClone(content));
   }
   return content;
 }
@@ -45,7 +69,7 @@ export function summarizeMonitorWorkerEvent(event: WorkerEvent, locale: Locale) 
 }
 /** Only a retained, identity-bound artifact proves a patch/result. The caller gates every read, including hits, through read-output.
  * Production namespaces identify the installation's artifact root and read budget. Sealed reports remain claims, not evaluation. */
-export async function readMonitorWorkerContent(artifacts: ReturnType<typeof FileArtifactStore.reader>, files: MonitorAttemptFiles, namespace = '', locale: Locale = resolveLocale()): Promise<MonitorWorkerContent> {
+export async function readMonitorWorkerContent(artifacts: ReturnType<typeof FileArtifactStore.reader>, files: MonitorAttemptFiles, namespace = '', locale: Locale = resolveLocale(), known?: KnownSecretSnapshot): Promise<MonitorWorkerContent> {
   const result: { -readonly [K in keyof MonitorWorkerContent]: MonitorWorkerContent[K] } = { ...emptyWorkerContent('missing') };
   const eventsReceipt = files.events, patchReceipt = files.patch, outputReceipt = files.output;
   // The close owner's failure row is a not-verified transcript, never a sealed excerpt.
@@ -82,10 +106,9 @@ export async function readMonitorWorkerContent(artifacts: ReturnType<typeof File
       Object.assign(result, await readArtifact(files, namespace, 'output', async () => {
         if (outputReceipt.byteLength > MAX_BYTES) throw new Error();
         const output = parseRetainedOutputEnvelope(await artifacts.read(files.identity.scopeId, outputReceipt), files.identity);
-        const report = readWorkerFinalReport(output.stdout);
-        return { finalReport: report.status === 'reported' ? { ...report, report: { ...report.report, summary: scrub(report.report.summary),
-          changedFiles: report.report.changedFiles.map(scrub), checks: report.report.checks.map(check => ({ ...check, command: scrub(check.command), ...(check.checkId === undefined ? {} : { checkId: scrub(check.checkId) }) })), openIssues: report.report.openIssues.map(scrub) } } : report };
-      }));
+        const preflight = files.failed && output.completeness === 'complete' && preflightFailure(output.stdout);
+        return { ...(preflight && { preflight }), finalReport: readWorkerFinalReport(output.stdout) };
+      }, known));
     } catch { result.finalReport = { schemaVersion: 1, kind: 'native-worker-report', status: 'unavailable', reason: 'invalid' }; }
   }
   return result;

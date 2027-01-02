@@ -1,3 +1,5 @@
+import { assertWorkText } from '#capabilities/index.js';
+import { workSecretContext } from '#composition/core/secrets/index.js';
 import { isDeepStrictEqual } from 'node:util';
 import { executionRegistrySchema, WORK_CLASS_WORKER_ROLE, NATIVE_CLI_HEADLESS_ADAPTER_ID, type BrainPlanCommand, type BrainPlanObserver,
   brainPlanCommandInputSchema, type ModelInvocationCommand, type ModelInvocationCancellationCommand, type ModelInvocationReceipt, type ModelInvocationProfile, type RunProposal } from '#domain/index.js';
@@ -63,7 +65,8 @@ async function plan(root: string, input: BrainPlanCommand, options: ConfigLoadOp
     }
     await beforePlanning?.();
     await loadComposedConfig(root, options);
-    const context = scoped = await loadConfiguredScopeContext(root, input.scopeId, options, 'write');
+    const context = scoped = await workSecretContext(await loadConfiguredScopeContext(root, input.scopeId, options, 'write'), options);
+    assertWorkText(input.intent, 'intent', getConfigKnownSecrets(context.config));
     const readBudget = configuredBrainBudget(root, options);
     return await new BrainPlanApplication(verifiedPrincipal(context.principal), {
       subscriptionAdapterIds: new Set([NATIVE_CLI_HEADLESS_ADAPTER_ID, SIWC_INFERENCE.adapter.id]),
@@ -215,8 +218,9 @@ export function createServiceSameTurnPlanning(ports: TurnPlanPorts) {
       const pin = planning.pin;
       if (!pin || !claimed) throw refuse();
       try {
-        const context = await loadConfiguredScopeContext(root, scopeId, options, 'read');
+        const context = await workSecretContext(await loadConfiguredScopeContext(root, scopeId, options, 'read'), options);
         known = getConfigKnownSecrets(context.config);
+        assertWorkText(command.intent, 'intent', known);
         const prepared = await prepareConfiguredBrain(root, options, context, command, readBudget, signal, claimed.invocation, claimed.receipt.activationRevision);
         return await planning.prepare(pin, { command, prepared, call, bounds, ...await settingsFor(context) });
       } catch (error) {

@@ -65,6 +65,7 @@ function previewCard(preview: DeliveryCard, locale: Locale): CliCardRequest {
     t('cli.task.patch.stat.summary', { count: preview.files.length, added: preview.added, removed: preview.removed }, locale),
     ...preview.files.map(file => `${file.path} | +${file.added} -${file.removed}`),
     t('cli.task.menu.deliver.base', { base: preview.base, source: preview.source }, locale),
+    ...preview.inherited?.map(row => t('delivery.inherited', row, locale)) ?? [],
     ...(preview.outOfScope.length ? [t('cli.task.menu.deliver.outOfScope', { count: preview.outOfScope.length, paths: preview.outOfScope.join(', ') }, locale)] : []),
     // TESLIM-KARTI-OZET: what the worker claims, what acceptance rests on, model and risk (the card above already names the files).
     ...(preview.summary ? renderDeliverySummary(preview.summary, locale, { omit: ['title', 'operation', 'change', ...preview.workingTree || preview.queueTarget ? ['actions' as const] : []] }) : ticketSummaryBlock(null, undefined, locale)),
@@ -114,6 +115,10 @@ export async function deliverTask(port: TerminalDeliveryPort, target: DeliveryTa
     }
     const result = await port.reconcile(request);
     if (result.state === 'completed') return printDelivery(result, result.application === 'working-tree', io);
+    if (result.state === 'remaining') {
+      const part = { ...target }; delete part.recovery;
+      return deliverTask(port, { ...part, retry: request, candidateCommandId: result.candidateCommandId }, io);
+    }
     if (result.state === 'unpublished') {
       print(t('cli.task.deliver.unpublished', { command: request.commandId }, locale));
       print(t('cli.task.deliver.retryWindow', {}, locale));
@@ -200,7 +205,7 @@ export async function deliverTask(port: TerminalDeliveryPort, target: DeliveryTa
           }
         }
         // Showing the retained patch is optional. A missing terminal witness must not hide the preview refusal.
-        await ask(storedPatchCard(stored, locale)).catch(() => undefined);
+        await ask(storedPatchCard(stored, locale, error)).catch(() => undefined);
       }
       throw error;
     }
@@ -216,7 +221,7 @@ export async function deliverTask(port: TerminalDeliveryPort, target: DeliveryTa
     if (choice !== 'yes' || !fresh()) { if (choice !== 'no' || !await declined()) print(t('cli.task.menu.deliver.left', {}, locale)); return 1; }
     await port.checkFresh?.(preview);
     if (!active() || !fresh()) return 1;
-    const ids = { candidate: preview.target.candidateCommandId ?? `cli-candidate-${randomUUID()}`, delivery: `cli-delivery-${randomUUID()}` };
+    const ids = { candidate: preview.target.candidateCommandId ?? `cli-candidate-${randomUUID()}`, delivery: preview.target.retry?.commandId ?? `cli-delivery-${randomUUID()}` };
     print(t('cli.task.deliver.sending', { ...ids, attempt: preview.identity.attemptId }, locale));
     let accepted: EffectConfirmationView | undefined;
     try {
@@ -286,10 +291,10 @@ function printDelivery(outcome: DeliveryOutcome, workingTree: boolean, { locale,
   if (receipt) print(t('cli.task.deliver.receipt', { delivery: outcome.commandId }, locale));
 }
 
-function storedPatchCard(preview: DeliveryCard, locale: Locale): CliCardRequest {
+function storedPatchCard(preview: DeliveryCard, locale: Locale, error: unknown): CliCardRequest {
   const card = previewCard(preview, locale);
   return { title: t('terminal.delivery.patchChanged', { count: preview.files.length, added: preview.added, removed: preview.removed }, locale),
-    body: [...preview.files.map(file => file.path), ...(card.diffBody ?? [])], options: [{ id: 'close', label: t('cli.task.menu.action.exit', {}, locale) }] };
+    body: [...(isCodedError(error, 'PATCH_CONFLICT') ? [ErrorRegistry.createError('PATCH_CONFLICT', { locale }).message] : []), ...preview.files.map(file => file.path), ...(card.diffBody ?? [])], options: [{ id: 'close', label: t('cli.task.menu.action.exit', {}, locale) }] };
 }
 
 async function deliverByQueue(queue: NonNullable<TerminalDeliveryPort['queue']>, preview: DeliveryCard, io: TaskDeliveryIo, declined?: (card: TargetQueueView) => Promise<boolean>) {

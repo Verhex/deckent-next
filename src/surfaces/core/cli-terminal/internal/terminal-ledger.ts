@@ -1,7 +1,7 @@
-import { startApprovedWork, type ApprovedWorkPorts } from '#surfaces/core/run-planning/index.js';
+import { pendingWorkTitle, startApprovedWork, type ApprovedWorkPorts } from '#surfaces/core/run-planning/index.js';
 import { readRunProgressionDiagnostic } from '#surfaces/core/recovery-text/index.js';
 import { readWorkerToolCard } from '#capabilities/index.js';
-import { type RunView, type SurfaceSnapshotAccess, parseApprovalAnswer, acceptSessionStandingClearance, runLifecycleCommandSchema } from '#engine/index.js';
+import { runCreateSummaryRequest, type RunView, type SurfaceSnapshotAccess, parseApprovalAnswer, acceptSessionStandingClearance, runLifecycleCommandSchema } from '#engine/index.js';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { cancellationRecovery, unconfirmedWrite, optionalField, shortId, t, type ConfigLoadOptions, type Locale } from '#platform/index.js';
@@ -141,8 +141,16 @@ export function createWorklineLedgerPorts(input: {
     ...(listApprovals && decideApproval ? {
       async listApprovalPage(afterId: string | null) {
         const records = approvalPageSchema.parse(await listApprovals({ schemaVersion: 1, scopeId, afterId, limit: pageSize }));
-        const items = records.map(record => approvalView(record, locale));
-        for (const { request, status } of records) { const subject = approvalSubject(request); if (subject.kind === 'run-create' && status === 'pending') planCommands.set(request.approvalId, subject.commandId); }
+        const items: WorklineApproval[] = [];
+        for (const record of records) {
+          const view = approvalView(record, locale), { request } = record, subject = approvalSubject(request);
+          if (subject.kind !== 'run-create' || record.status !== 'pending') { items.push(view); continue; }
+          planCommands.set(request.approvalId, subject.commandId);
+          const title = runCreateSummaryRequest(view.summary)?.title;
+          const shown = title?.includes('[REDACTED]') && request.scopeId === scopeId
+            ? await pendingWorkTitle(record, title, input.approvedWork, root, options) : null;
+          items.push(shown ? Object.freeze({ ...view, summary: view.summary.replace('\n• ' + title, () => '\n• ' + shown) }) : view);
+        }
         return Object.freeze({ items: Object.freeze(items), nextAfter: items.length >= pageSize ? items.at(-1)!.approvalId : null });
       },
       ...(input.workPermit ? { permitGiven: (runId: string) => permitted.has(runId), async withdrawPermit(approval: Pick<WorklineApproval, 'approvalId' | 'runId'>) { await input.workPermit!.withdraw(approval.runId, planCommands.get(approval.approvalId)); permitted.delete(approval.runId); }, async offersPermit(approval: Pick<WorklineApproval, 'approvalId' | 'runId'>) {

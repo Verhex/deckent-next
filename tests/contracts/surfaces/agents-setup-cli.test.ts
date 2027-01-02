@@ -35,11 +35,12 @@ async function project() {
 const tty = () => Object.assign(new PassThrough(), { isTTY: true, setRawMode() { return undefined; } });
 const KEY = 'c'.repeat(64), AGGREGATOR = { issuer: 'local-os/catalog-aggregator', subject: 'uid:1' };
 /** `revision` stands for anything the card shows: a changed one is a changed preview. */
-function packages(state: FirstPackageState['state'], calls: string[] = [], fail: Partial<Record<'trust' | 'install', () => void>> = {}) {
+function packages(state: FirstPackageState['state'], calls: string[] = [], fail: Partial<Record<'trust' | 'install', () => void>> = {}, reviewer = false) {
   const now = { state, revision: 1 };
-  const view = (): FirstPackageState => ({ schemaVersion: 1, scopeId: 'scope', state: now.state, conflicts: now.state === 'conflict' ? ['agent/yazar', 'work-class/small', 'package/first-agents@0.9.0'] : [], previewDigest: ['untrusted', 'ready'].includes(now.state) ? `${now.state}-${now.revision}` : null,
+  const view = (): FirstPackageState => ({ schemaVersion: 1, scopeId: 'scope', state: now.state, conflicts: now.state === 'conflict' ? ['agent/yazar', 'work-class/small', 'package/first-agents@0.9.0'] : [], previewDigest: ['untrusted', 'ready', 'upgrade'].includes(now.state) ? `${now.state}-${now.revision}` : null,
     package: now.state === 'unavailable' ? null : { id: 'first-agents', version: '1.0.0', digest: 'd'.repeat(64), publisher: { name: 'Verhex', keyId: KEY } },
-    members: [{ kind: 'agent', id: 'yazar', version: 1, purposeKey: 'agents.none', workClasses: ['small', 'feature'], availability: 'ready' }, { kind: 'agent', id: 'denetci', version: 1, purposeKey: 'agents.none', workClasses: [], availability: 'waits-reviewer-step' },
+    ...(now.state === 'upgrade' ? { installed: { version: '0.9.0', withdrawn: false, kept: ['eski-beceri'] }, left: [{ id: 'eski-ajan', active: ['small'] }] } : {}),
+    members: [{ kind: 'agent', id: 'yazar', version: 1, purposeKey: 'agents.none', workClasses: ['small', 'feature'], availability: 'ready', ...(now.state === 'upgrade' ? { change: 'changed' as const, active: ['feature'] } : {}) }, { kind: 'agent', id: 'denetci', version: 1, purposeKey: 'agents.none', workClasses: reviewer ? ['review'] : [], availability: reviewer ? 'ready' : 'waits-reviewer-step' },
       { kind: 'agent', id: 'yuruyucu', version: 1, purposeKey: 'agents.none', workClasses: [], availability: 'waits-walker-step' }, { kind: 'skill', id: 'az-degisiklik', version: 1, purposeKey: 'agents.none', workClasses: [], availability: 'ready' }] });
   const act = (name: 'trust' | 'install', to: FirstPackageState['state']) => async (_root: string, input: { previewDigest: string }) => {
     calls.push(`${name}:${input.previewDigest}`); fail[name]?.(); if (input.previewDigest !== view().previewDigest) throw ErrorRegistry.createError('CLI_USAGE');
@@ -72,6 +73,23 @@ it.each([['en', ['1/3', 'other skills signed with the same key', 'installs nothi
   expect(done.text).toContain(lang === 'tr' ? 'İlk iş sonucu bekleniyor' : 'Waiting for the first finished job');
 });
 
+it('F1: the install card gives a scoped undo for each installed agent only', async () => {
+  card.answers = ['cancel'];
+  await run(['setup', '--lang', 'en'], { agentPackage: packages('ready', [], {}, true).port });
+  expect(shown(0).match(/deckent agents retire .*/gu)).toEqual(['deckent agents retire yazar --scope scope', 'deckent agents retire denetci --scope scope']);
+});
+
+it('F2: setup and status explain why the installed reviewer gets no work and how to enable review', async () => {
+  card.answers = ['apply'];
+  const ports = { agentPackage: packages('ready', [], {}, true).port };
+  for (const [args, line] of [[['--lang', 'tr'], 'İnceleyici yeni önerilerden iş almaz'], [['--status', '--lang', 'en'], 'The reviewer gets no work']] as const) {
+    const { text } = await run(['setup', ...args], ports);
+    expect(text).toContain(line);
+    expect(text).toContain('--kind independent-review --work-class review');
+  }
+  expect(card.asked).toHaveLength(1);
+});
+
 it('every command a card prints reaches the shell as typed', async () => {
   card.answers = ['apply', 'apply', 'apply']; await run(['setup', '--lang', 'en'], { agentPackage: packages('untrusted').port, scorecards: scorecards(cards()) });
   const printed = [0, 1, 2].flatMap(index => [...shown(index).matchAll(/: deckent ((?:agents|config|runtime) .+)$/gmu)].map(match => execFileSync('sh', ['-c', `printf '%s\\0' ${match[1]!}`], { encoding: 'utf8' }).split('\0').slice(0, -1)));
@@ -99,10 +117,21 @@ it('only what is left is asked: trusted → two cards, installed → one, all do
   expect(await asked('ready', ['apply', 'cancel'])).toEqual([1, ['1/2', '2/2'], ['install:ready-1']]);
 });
 
+it.each([['en', ['0.9.0 → 1.0.0', 'active now for: feature changes (feature); will be a candidate again · text changed', 'Agent eski-ajan is active now for: small jobs (small).', 'takes no new work after the upgrade', 'stays as it is: eski-beceri', 'goes on with the version it started with', 'cannot be put back'], 'A new version is available: 1.0.0'],
+  ['tr', ['0.9.0 → 1.0.0', 'şu an etkin olduğu işler: özellik değişiklikleri (feature); yeniden aday olur · metni değişti', 'eski-ajan ajanı şu işlerde etkin: küçük işler (small).', 'yükseltmeden sonra yeni iş almaz', 'olduğu gibi kalır: eski-beceri', 'başladığı sürümle biter', 'geri konamaz'], 'Yeni sürüm var: 1.0.0']] as const)('a later version is one card in %s: old and new version, changes, scope and the way back; --status only says it, and `n` keeps the installed one', async (lang, wanted, line) => {
+  const p = packages('upgrade'), ports = { agentPackage: p.port, scorecards: scorecards(DONE) };
+  expect((await run(['setup', '--status', '--lang', lang], ports)).text).toContain(line); expect([card.asked.length, p.calls]).toEqual([0, []]);
+  card.answers = ['cancel']; const no = await run(['setup', '--lang', lang], ports); expect([no.code, p.calls, p.now.state]).toEqual([1, [], 'upgrade']); expect(no.text).toContain(line);
+  card.answers = ['apply']; const yes = await run(['setup', '--lang', lang], ports); expect([yes.code, p.calls]).toEqual([undefined, ['install:upgrade-1']]);
+  for (const text of [...wanted, '--scope scope']) expect(shown(1)).toContain(text);
+  const q = packages('upgrade'), none = async (): Promise<FirstPackageState> => { const at = await q.port.inspect(); return { ...at, members: at.members.map(row => row.kind === 'agent' ? { ...row, availability: 'waits-reviewer-step' as const } : row) }; };
+  card.answers = ['cancel']; await run(['setup', '--lang', lang], { ...ports, agentPackage: { ...q.port, inspect: none } }); expect(shown(2)).toContain('--verbose --scope scope'); expect(shown(2)).not.toContain('agents retire');
+});
+
 it('negative: no package, a failed check, a name conflict and withdrawn trust open no package card and say what to do; scorecards still work alone', async () => {
   for (const [state, text, code] of [['unavailable', 'no signed first package', undefined], ['invalid', 'Install deckent again', 1], ['conflict', 'your own agent named yazar', 1], ['conflict', 'no work type small', 1], ['conflict', 'first-agents@0.9.0', 1], ['revoked', 'A withdrawn key is final', 1]] as const) {
     card.asked = []; card.answers = ['apply']; const p = packages(state), done = await run(['setup', '--lang', 'en'], { agentPackage: p.port, scorecards: scorecards(cards(), [{}], p.calls) });
-    expect([done.code, card.asked.length, p.calls]).toEqual([code, 1, ['scorecards:p1']]); expect(done.text.split(text).length, state).toBe(2);
+    expect([done.code, card.asked.length, p.calls]).toEqual([code, 1, ['scorecards:p1']]); expect(done.text.split(text).length, state).toBe(2); expect(done.text).not.toContain('nothing was changed');
   }
   card.asked = []; card.answers = ['apply'];
   expect((await run(['setup', '--lang', 'tr'], { scorecards: scorecards(cards()) })).text).toContain('Bu sürümde imzalı ilk paket yok'); expect(card.asked).toHaveLength(1);
@@ -115,6 +144,27 @@ it('a package that changed under its card gets a new card and the new preview; o
   expect((await run(['setup', '--step', 'package'], { agentPackage: late.port })).code).toBeUndefined();
   card.answers = ['apply']; const denied = packages('untrusted', [], { trust: () => { throw ErrorRegistry.createError('POLICY_DENIED'); } });
   await expect(run(['setup', '--step', 'trust', '--lang', 'en'], { agentPackage: denied.port })).rejects.toMatchObject({ code: 'POLICY_DENIED', text: expect.stringContaining('skill-signer: add') }); expect(denied.calls).toHaveLength(1);
+});
+
+const INSTALL = ['Install your first agents?', 'deckent agents retire yazar'], UPGRADE = ['Upgrade the first agents?', '0.9.0 → 1.0.0', 'active now for: feature changes', 'cannot be put back'], REPAIR = ['kept copy back?', 'same signed copy is put back'];
+// The state turns while the card is open. A yes counts for that card's decision only: the next card is made from the state as it is now, and nothing is done without a yes to it.
+it.each([['ready', 'upgrade', INSTALL, UPGRADE, 'install:ready-1'], ['upgrade', 'ready', UPGRADE, INSTALL, 'install:upgrade-1'], ['upgrade', 'installed', UPGRADE, null, 'install:upgrade-1'], ['repair', 'upgrade', REPAIR, UPGRADE, 'install:fix']] as const)(
+  'a card open while %s turns to %s authorizes nothing else', async (from, to, first, second, call) => {
+  for (const answer of ['cancel', 'apply'] as const) {
+    card.asked = []; card.answers = ['apply', answer]; let broken = from === 'repair';
+    const p = packages(from === 'repair' ? 'upgrade' : from, [], { install: () => { if (p.calls.length === 1) { broken = false; p.now.state = to; } } });
+    const inspect = async (): Promise<FirstPackageState> => ({ ...await p.port.inspect(), copies: [{ version: '0.9.0', storedCopy: broken ? 'damaged' : 'present' }], ...(broken ? { repairDigest: 'fix', repairOf: { version: '0.9.0', publisher: { name: 'Verhex', keyId: KEY } } } : {}) });
+    const { code } = await run(['setup', '--lang', 'en'], { agentPackage: { ...p.port, inspect }, scorecards: scorecards(DONE) });
+    for (const text of first) expect(shown(0)).toContain(text); expect(card.asked).toHaveLength(second ? 2 : 1); for (const text of second ?? []) expect(shown(1)).toContain(text);
+    expect(p.calls).toEqual([call, ...(second && answer === 'apply' ? [`install:${to}-1`] : [])]); expect(code).toBe(second && answer === 'cancel' ? 1 : undefined);
+  }
+});
+
+it.each(['ready', 'upgrade'] as const)('an approved %s card whose answer is not the installed package is never told as done', async from => {
+  for (const after of ['unavailable', 'untrusted', 'conflict'] as const) {
+    card.answers = ['apply']; const p = packages(from), { code, text } = await run(['setup', '--lang', 'en'], { agentPackage: { ...p.port, install: async () => packages(after).port.inspect() }, scorecards: scorecards(DONE) });
+    expect([after, code]).toEqual([after, 1]); expect(text).toContain('What you approved was not done');
+  }
 });
 
 it('scorecards: a changed state asks again, a partial failure says what stays done, a pending approval and an unrestarted service are never told as working', async () => {
@@ -221,7 +271,7 @@ it('an installed agent whose package was withdrawn is named with the reason in t
 
 it('a damaged kept copy is put back by one card of its own; no keeps it, and another build only says so', async () => {
   const damaged = (previewDigest: string | null) => { const p = packages('installed'); let broken = true;
-    const view = async (): Promise<FirstPackageState> => ({ ...await p.port.inspect(), storedCopy: broken ? 'damaged' : 'present', previewDigest: broken ? previewDigest : null });
+    const view = async (): Promise<FirstPackageState> => ({ ...await p.port.inspect(), copies: [{ version: '1.0.0', storedCopy: broken ? 'damaged' : 'present', ...(broken && previewDigest ? { repairable: true as const } : {}) }], storedCopy: broken ? 'damaged' : 'present', ...(broken && previewDigest ? { repairDigest: previewDigest, repairOf: { version: '1.0.0', publisher: { name: 'Verhex', keyId: 'a'.repeat(64) } } } : {}), previewDigest: broken ? previewDigest : null });
     return { calls: p.calls, port: { ...p.port, inspect: view, install: async (_root: string, input: { previewDigest: string }) => { p.calls.push(`install:${input.previewDigest}`); broken = false; return view(); } } satisfies AgentPackagePort }; };
   const setup = async (previewDigest: string | null, answers: (string | null)[], ...flags: string[]) => { card.asked = []; card.answers = answers; const p = damaged(previewDigest);
     return { ...await run(['setup', ...flags, '--lang', 'en'], { agentPackage: p.port, scorecards: scorecards(DONE) }), calls: p.calls }; };
@@ -233,6 +283,26 @@ it('a damaged kept copy is put back by one card of its own; no keeps it, and ano
   const status = await setup('repair-1', [], '--status'); expect([card.asked.length, status.calls]).toEqual([0, []]); expect(status.text).toContain('Run deckent agents setup again'); expect(status.text).not.toContain('say what you want done');
   const held = { ...packages('installed').port, inspect: async (): Promise<FirstPackageState> => ({ ...await packages('installed').port.inspect(), storedCopy: 'busy' }) };
   for (const [flag, code] of [['--status', undefined], ['--verbose', 1]] as const) { const busy = await run(['setup', flag, '--lang', 'en'], { agentPackage: held, scorecards: scorecards(DONE) }); expect(busy.code).toBe(code); expect(busy.text).toContain('could not be read right now'); expect(busy.text).not.toContain('say what you want done'); }
+});
+it.each([['en', 'the earlier version 0.9.0 is missing or altered', 'does not hold that copy', 'eski-ajan is not chosen for new work', 'is still valid', 'A withdrawn key is final', 'key was withdrawn', 'could not be read right now', 'version 0.9.0 was not put back'], ['tr', 'Önceki 0.9.0 sürümünün saklanan kopyası eksik', 'bu deckent sürümünde o kopya yok', 'eski-ajan ajanı yeni işlere seçilmez', 'Yayıncı anahtarı (Verhex) geçerli', 'Geri çekme kesindir', 'yayıncı anahtarı geri çekilmiş', 'şu an okunamadı', '0.9.0 sürümünün kopyası geri konmadı']])(
+  'an earlier version\'s damaged copy has its own card, also beside an upgrade; without the copy only its jobs are stopped; a withdrawn version is not told as a withdrawn key (%s)', async (lang, earlier, lost, left, version, key, withdrawn, busy, notPut) => {
+  const make = (state: FirstPackageState['state'], extra: Partial<FirstPackageState>) => { const p = packages(state); let broken = true; const view = async (): Promise<FirstPackageState> => ({ ...await p.port.inspect(), ...(broken ? extra : {}) });
+    return { calls: p.calls, port: { ...p.port, inspect: view, install: async (root: string, input: { previewDigest: string }) => { if (input.previewDigest !== 'fix') return p.port.install(root, input); p.calls.push('fix'); broken = false; return { ...await view(), ...at('present', 'present') }; } } satisfies AgentPackagePort }; };
+  const setup = (p: ReturnType<typeof make>, ...flags: string[]) => run(['setup', ...flags, '--lang', lang], { agentPackage: p.port, scorecards: scorecards(DONE) }), at = (now: 'present' | 'busy', was: 'present' | 'damaged' | 'unsafe', repairable?: true) => ({ storedCopy: now, copies: [{ version: '1.0.0', storedCopy: now }, { version: '0.9.0', storedCopy: was, ...(repairable ? { repairable } : {}) }] }), copy = at('present', 'damaged'), fix = { ...at('present', 'damaged', true), repairDigest: 'fix', repairOf: { version: '0.9.0', publisher: { name: 'Eski Yayın', keyId: 'e'.repeat(64) }, withdrawn: 'key' } } as const;
+  const both = make('upgrade', { ...copy, ...fix }); expect((await setup(both, '--status')).text).toContain(earlier); card.answers = ['apply', 'cancel'];
+  expect((await setup(both)).code).toBe(1); expect(both.calls).toEqual(['fix']); expect(card.asked.map(row => row.title.slice(0, 3))).toEqual(['1/2', '2/2']); expect(shown(0)).toContain('first-agents 0.9.0');
+  for (const text of ['Eski Yayın', 'eeeeeeeeeeee', withdrawn]) expect(shown(0)).toContain(text); expect(shown(0)).not.toContain('Verhex');
+  card.asked = []; const gone = await setup(make('installed', { ...copy, left: [{ id: 'eski-ajan', active: [] }] })); expect([gone.code, card.asked.length]).toEqual([undefined, 0]); expect(gone.text).toContain(lost); expect(gone.text).toContain(left);
+  // The current copy's trouble ends with 1 whatever an earlier copy's is, and so does an approved repair that was not done, by answer or by error.
+  const active = await setup(make('installed', at('busy', 'damaged'))); expect(active.code).toBe(1); expect(active.text).toContain(busy); expect(active.text).toContain(lost);
+  const refused = make('installed', { ...copy, ...fix }), after = { ...await refused.port.inspect(), ...at('present', 'unsafe'), repairDigest: undefined } as never as FirstPackageState;
+  card.answers = ['apply']; const failed = await setup({ ...refused, port: { ...refused.port, install: async () => after } }); expect(failed.code).toBe(1); expect(failed.text).toContain(notPut);
+  // Approved, then the copy became unusable in another way while the card was open: no offer is left, and that is not success.
+  const turned = make('installed', { ...copy, ...fix }), late = { ...await packages('installed').port.inspect(), ...at('present', 'unsafe') } satisfies FirstPackageState;
+  card.answers = ['apply']; const gave = await setup({ ...turned, port: { ...turned.port, install: async () => late } }); expect(gave.code).toBe(1); expect(gave.text).toContain(notPut);
+  let reads = 0; const broken = { ...refused, port: { ...refused.port, inspect: async () => reads++ ? after : refused.port.inspect(), install: async (): Promise<never> => { throw new Error('disk'); } } };
+  card.answers = ['apply']; await expect(setup(broken)).rejects.toThrow('disk');
+  for (const [revokedBy, said, not] of [['version', version, key], ['key', key, version]] as const) { const { text } = await setup(make('revoked', { revokedBy }), '--status'); expect(text).toContain(said); expect(text).not.toContain(not); }
 });
 it.each([['en', 'not what deckent requires', 'artifacts.maxBytes setting allows', 'say what you want done'], ['tr', 'istediği gibi değil', 'artifacts.maxBytes ayarının', 'ne yapılmasını istediğinizi söyleyin']])('an unusable kept copy opens no card: its own reason, a command only for one exact path, and exit 1 (%s)', async (lang, unsafe, large, work) => {
   const p = packages('installed'), fix = { path: '/veri/hub cache/a', mode: '600' as const };

@@ -202,6 +202,8 @@
   "monitor.result.partial": "Partial delivery",
   "monitor.result.unknown": "Outcome unknown",
   "monitor.result.aside": "Set aside",
+  "monitor.result.rollbackFilesUnknown": "Rollback could not be verified. Check the files and the rollback record. To finish, run the following.\n{commands}",
+  "monitor.result.rollbackUnknown": "Rollback could not be verified. Check the files and the rollback record.",
   "monitor.result.rollback": "Rolled back",
   "monitor.result.hidden": "Not visible",
   "monitor.result.decide": "Your decision · /deliver",

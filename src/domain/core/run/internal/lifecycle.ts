@@ -1,3 +1,4 @@
+import { reviewStep } from './review.js';
 import { nextWorkerApproval } from './restart.js';
 import { resetRunQuota, askRunQuota } from './quota.js';
 import { counterSchema } from '#domain/core/primitives/index.js';
@@ -161,7 +162,7 @@ export function resolveTaskDecision(input: unknown, expectedRevision: number, ta
   if (!task || task.phase !== 'awaiting-decision' || !task.decision || task.unresolvedEffects || run.cancelRequested || run.state.kind === 'terminal') throw new RunError('RUN_DECISION_NOT_READY');
   if (task.decision.deadline <= now || (run.state.kind === 'parked' && run.state.deadline <= now)) throw new RunError('RUN_DECISION_EXPIRED');
   if (decision !== 'accept' && decision !== 'reject') throw new RunError('RUN_DECISION_NOT_READY');
-  if (decision === 'accept' && ['evaluation-not-ready', 'needs-input'].includes(task.decision.reason)) throw new RunError('RUN_DECISION_NOT_READY');
+  if (decision === 'accept' && (reviewStep(run.graph, taskId) || ['evaluation-not-ready', 'needs-input'].includes(task.decision.reason))) throw new RunError('RUN_DECISION_NOT_READY');
   const checkUnknown = decision === 'accept' && task.decision.reason === 'worker-check-unknown';
   if (checkUnknown && (!gate || gate.aiActor || gate.deciderClass !== 'human-tty')) throw new RunError('TASK_ACCEPT_PERSON_REQUIRED');
   const attemptId = run.bindings.find(value => value.identity.taskId === taskId)?.identity.attemptId;

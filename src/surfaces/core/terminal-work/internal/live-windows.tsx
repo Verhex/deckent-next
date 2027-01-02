@@ -1,4 +1,4 @@
-import { runProgressionStand, type ObservedRun } from '#surfaces/core/recovery-text/index.js';
+import { workTextLines, runProgressionStand, type ObservedRun } from '#surfaces/core/recovery-text/index.js';
 import { runResult, runResultText } from '#surfaces/core/run-result/index.js';
 import { runStatusKey } from '#surfaces/core/cli-human/index.js';
 import type { JobWindowLabels } from './job-windows.js';
@@ -84,6 +84,7 @@ function runLines(runs: readonly WorkLedgerRunEntry[], labels: LiveWindowRenderL
       ...(run.state ? [span(` [${result ?? (run.state === 'stopped' && labels.jobs ? t('terminal.jobs.state.stalled', {}, labels.jobs.locale) : run.state === 'waiting' && labels.jobs ? t('terminal.jobs.state.waiting', {}, labels.jobs.locale) : labels.jobs?.runStates[run.state] ?? run.state)}]`, { role: run.cancellationRequested ? 'warning' : 'accent' })] : []),
       span(` · ${text}`), span(` · ${shortId(run.runId)}`, { role: 'muted' })] };
   });
+  for (const message of new Set(runs.slice(0, limit).flatMap(run => workTextLines(run.workTextHidden, labels.jobs?.locale)))) rows.push({ spans: [span(message, { role: 'warning' })] });
   if (runs.length > limit) rows.push({ spans: [span(fillTemplate(labels.live.runsMore, { count: runs.length - limit }), { role: 'muted' })] });
   return rows;
 }

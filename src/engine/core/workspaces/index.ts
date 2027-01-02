@@ -4,11 +4,11 @@ export { workspaceSourceSchema, workingTreeSource, runWorkspaceCustodySchema, Ru
 export type { WorkspaceSource, RunWorkspaceCustody, RunWorkspaceCustodyStore } from './internal/run-custody.js';
 export { RunWorkspaceAcquisitionApplication } from './internal/acquire.js';
 export type { RunWorkspaceProvider } from './internal/acquire.js';
-export { WorkTargetError, assertWorkTarget } from './internal/work-target.js';
+export { WorkTargetError, assertWorkTarget, workTargetIsProject } from './internal/work-target.js';
 export type { /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ WorkTargetErrorCode, WorkTargetObservation, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ WorkTargetContext } from './internal/work-target.js';
 export { createWorkspaceFileIndexCache, rankWorkspacePaths, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ workspacePathRank } from './internal/file-index.js';
 export type { RuntimeWorkspaceFileHost, WorkspaceFileIndex } from './internal/file-index.js';
-export { enforceWorkerTreeGate, withheldBaseEvent, workerTreeDenyForms, WORKER_TREE_SHOWN_PATHS } from './internal/secret-gate.js';
+export { enforceWorkerTreeGate, workerTreeRefusalEvent, withheldBaseEvent, workerTreeDenyForms, WORKER_TREE_SHOWN_PATHS } from './internal/secret-gate.js';
 export type { WorkerTreeFinding, WorkerTreeGateContext, WorkerTreeLimit, WorkerTreeScan } from './internal/secret-gate.js';
 export { enforceAdmittedWorkerTreeGate, mergeWorkerTreeScans, WorkerTreeScanAdmission, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ WorkerTreeScanAdmissionTimeout, WORKER_TREE_SCAN_ADMISSION } from './internal/scan-admission.js';
 export type { /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ AdmittedWorkerTreeGateInput, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ WorkerTreeScanAdmissionSettings, WorkerTreeScanView, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ WorkerTreeTimeRefusalFile } from './internal/scan-admission.js';

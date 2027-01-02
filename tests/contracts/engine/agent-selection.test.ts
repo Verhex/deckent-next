@@ -1,3 +1,4 @@
+import reviewClasses from '../../../assets/native-coding/review-work-class.json' with { type: 'json' };
 import { randomBytes } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -6,10 +7,11 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { openSqliteLedger } from '#adapters/core/sqlite-ledger/index.js';
 import { openSqliteAgentCatalogStore, bindNativeWorkerEffort, compileNativeCodingWorkInput, isNativeCodingTemplate, nativeCodingRefusalCode, nativeWorkerEffortCapability,
   NATIVE_PROMPT_LIMITS } from '#adapters/index.js';
-import { AgentCatalogApplication, assertRunExecution, composeModelRolePolicy, personaDigest, projectRunView, renderRunCreateApprovalSummary, resolveWorkerEffortExecution, selectTaskAgents, selectTaskAgentsFrom, skillContentDigest,
+import { agentWork, proposalRunGraph, createRunAdmissionContext, AgentCatalogApplication, pinnedTaskAgent, assertRunExecution, composeModelRolePolicy, personaDigest, projectRunView, renderRunCreateApprovalSummary, resolveWorkerEffortExecution, selectTaskAgents, selectTaskAgentsFrom, skillContentDigest,
   skillSetDigest, type AgentCatalogDependencies, type ModelCatalogReader } from '#engine/index.js';
 import { createRun, parseProviderCatalogDocument, readWorkerModelPin, type ExecutionProfileDefinition, type ModelCatalogModelRecord } from '#domain/index.js';
 import { createHmacIntegrity } from '#platform/index.js';
+import { workLines } from '#surfaces/core/monitor/index.js';
 import { renderRunInspect } from '#surfaces/core/cli-run/index.js';
 import { seedCatalog, SEED_CHANNEL } from '../support/model-catalog.js';
 import { moved, tamperSkillRevision, writeStanding } from '../support/agent-standing.js';
@@ -229,4 +231,166 @@ it('K8: upstream agent/skill revocation rejects an explicit choice without falli
       await expect(selectTaskAgents(graph(), undefined, 's', source, new Map([['t', pin]]))).rejects.toMatchObject({ code: 'AGENT_USE_PIN_MISMATCH' });
     }
   } finally { store.close(); }
+});
+
+it('selects and freezes agents without workInput, excluding the author before ranking review candidates', async () => {
+  const f = await fixture();
+  await f.agent('a-author', [], ['feature', 'review']);
+  const tasks = [{ id: 'check', kind: 'independent-review', dependencies: ['write'], acceptanceCriteria: ['judge'], inputs: [{ name: 'candidate', taskId: 'write' }] },
+    { id: 'write', kind: 'record', workClass: 'feature', dependencies: [], acceptanceCriteria: ['exit'] }];
+  const input = { ...graph(), tasks, criterionDefinitions: [...graph().criterionDefinitions,
+    { id: 'judge', version: 1, description: 'Check the proposed correction', evaluator: { id: 'independent-review', version: 1 }, parameters: { maxCorrections: 1 } }] };
+  const profile = { id: 'record', version: 1 }, review = { id: 'independent-review', version: 1 };
+  const config = { ...registry(), workClasses: reviewClasses, kinds: tasks.map(task => ({ kind: task.kind, profile, workspaceDelivery: 'none' })),
+    profiles: [{ ...profile, adapter: { id: 'fixture', version: 1 }, parameters: {} }], evaluators: [...registry().evaluators, { ...review, implementation: review }] };
+  const select = () => selectTaskAgentsFrom(async () => openSqliteAgentCatalogStore(f.path, options, integrity, 'read'), input, config, 's');
+  await expect(selectTaskAgentsFrom(undefined, input, config, 's')).rejects.toMatchObject({ code: 'AGENT_REVIEW_UNAVAILABLE' });
+  await expect(select()).rejects.toMatchObject({ code: 'AGENT_REVIEW_UNAVAILABLE' });
+  await f.agent('b-independent', [], ['review']);
+  const agents = await select();
+  expect(agents.get('check')?.seal.agentId).toBe('b-independent');
+  const selected = agents.get('check')!;
+  expect(selected.seal.selection.eligible).toBe(1);
+  const store = await openSqliteAgentCatalogStore(f.path, options, integrity, 'read');
+  try {
+    expect(await pinnedTaskAgent(store, 's', selected.seal)).toEqual(selected.parts);
+    await expect(pinnedTaskAgent(store, 's', { ...selected.seal, personaDigest: 'f'.repeat(64) })).rejects.toMatchObject({ code: 'AGENT_CATALOG_CORRUPT' });
+  } finally { store.close(); }
+  const execution = await resolveWorkerEffortExecution(input, config, await reader(), validation, compiler, {
+    scopeId: 's', nowMs: 1, roles: composeModelRolePolicy(undefined), agents });
+  expect(execution.tasks.map(task => task.agent?.agentId)).toEqual(['b-independent', 'a-author']);
+  const card = (locale: 'tr' | 'en') => renderRunCreateApprovalSummary({ schemaVersion: 1, commandId: 'c', scopeId: 's', runId: 'r', graph: input },
+    { graph: input, execution } as never, { decision: 'require-approval', revision: 'p', reason: 'APPROVAL_REQUIRED' }, locale, undefined, reviewClasses);
+  expect(card('tr')).toContain('en çok 1 düzeltme');
+  expect(card('en')).toContain('correction limit 1');
+  expect(() => assertRunExecution(input, { ...execution, tasks: execution.tasks.map(task => ({ ...task, agent: { ...task.agent, agentId: 'a-author' } })) })).toThrow('RUN_EXECUTION_INTEGRITY');
+});
+
+it('does not open the catalog for classified static tasks without a review edge', async () => {
+  const task = { id: 't', kind: 'coding', workClass: 'feature', dependencies: [], acceptanceCriteria: ['exit'] };
+  const plain = { ...graph(), tasks: [task] };
+  const open = async (): Promise<never> => { throw new Error('catalog opened'); };
+  expect((await selectTaskAgentsFrom(open, plain, registry(), 's')).size).toBe(0);
+  const f = await fixture(); await f.agent('writer');
+  expect([...(await f.select('s', { ...graph(), tasks: [...graph().tasks, { ...task, id: 'static' }] } as never)).keys()]).toEqual(['t']);
+});
+
+it('selects the test agent for a template verification and none for a static profile', async () => {
+  const f = await fixture();
+  await f.agent('tester', [], ['test']);
+  const input = graph(), check = { ...input.tasks[0]!, workInput: { ...workInput(), workClass: 'test' } };
+  const config = registry();
+  Object.assign(config.kinds[0]!, { verificationInput: check.workInput });
+  const context = createRunAdmissionContext({ admission: { graph: {}, registry: config } } as never, 'l', {
+    catalog: reader, compiler, validation, verificationFor: 'delivery', refreshing: async () => false, now: () => Date.parse('2026-10-23T12:00:00Z'),
+    warnings() {}, agents: async graph => f.select('s', graph as never),
+  });
+  const { execution } = await context.resolve({ graph: { ...input, tasks: [check] }, scopeId: 's' } as never, human);
+  expect(execution.verificationFor).toBe('delivery');
+  expect(execution.tasks[0]?.agent?.agentId).toBe('tester');
+  expect(prompt(execution.tasks[0]!.profile).persona).toEqual([{ id: 'tester', version: 1 }]);
+  const fixed = { ...config, profiles: [{ id: 'claude-t', version: 1, adapter: { id: 'fixture', version: 1 }, parameters: {} }] };
+  const staticContext = createRunAdmissionContext({ admission: { graph: {}, registry: fixed } } as never, 'l', {
+    catalog: reader, compiler, validation, verificationFor: 'delivery', refreshing: async () => false, now: () => 1,
+    warnings() {}, agents: async () => { throw new Error('selected for static verification'); },
+  });
+  const task = { ...check, workInput: undefined, workClass: 'test' };
+  const result = await staticContext.resolve({ graph: { ...input, tasks: [task] }, scopeId: 's' } as never, human);
+  expect(result.execution.tasks[0]).not.toHaveProperty('agent');
+});
+
+it('adds a visible, separately assigned review only on request and warns about the same model', async () => {
+  const f = await fixture(), original = graph(), input = proposalRunGraph(original, true);
+  expect(proposalRunGraph(original)).toEqual(original);
+  expect(input.tasks).toHaveLength(2);
+  const judge = { id: 'independent-review', version: 1 };
+  const config = { ...registry(), workClasses: reviewClasses, kinds: [...registry().kinds, { kind: judge.id, profile: registry().kinds[0]!.profile, workspaceDelivery: 'none' }],
+    evaluators: [...registry().evaluators, { ...judge, implementation: judge }] };
+  await f.agent('writer'); await f.agent('judge', [await f.skill('audit')], ['review']);
+  const agents = await selectTaskAgentsFrom(async () => openSqliteAgentCatalogStore(f.path, options, integrity, 'read'), input, config, 's');
+  const execution = await resolveWorkerEffortExecution(input, config, await reader(), validation, compiler,
+    { scopeId: 's', nowMs: Date.parse('2026-10-23T12:00:00Z'), roles: composeModelRolePolicy(undefined), agents });
+  expect(prompt(execution.tasks[1]!.profile)).toMatchObject({ persona: [{ id: 'judge' }], skills: [{ id: 'audit' }] });
+  expect(execution.tasks[1]!.assignment?.modelId).toEqual(execution.tasks[0]!.assignment?.modelId);
+  const view = projectRunView(createRun({ runId: 'r', scopeId: 's', layoutRevision: 'l' }, input, 1, execution));
+  for (const locale of ['en', 'tr'] as const) {
+    const card = renderRunCreateApprovalSummary({ schemaVersion: 1, commandId: 'c', scopeId: 's', runId: 'r', graph: input },
+      { graph: input, execution } as never, { decision: 'require-approval', revision: 'p', reason: 'APPROVAL_REQUIRED' }, locale, undefined, reviewClasses);
+    const phrase = locale === 'en' ? 'same model' : 'aynı modeli';
+    expect(card).toContain(phrase);
+    expect(card).toContain(locale === 'en' ? 'Independent review' : 'Bağımsız inceleme');
+    expect(renderRunInspect({ run: view, models: [] }, locale, false)).toContain(phrase);
+    const local = { ...execution, tasks: execution.tasks.map(row => ({ ...row, profile: { ...row.profile, adapter: { id: 'native-cli-worker', version: 1 } } })) };
+    const notice = locale === 'en' ? 'Local CLI' : 'Yerel CLI';
+    const localView = projectRunView(createRun({ runId: 'r', scopeId: 's', layoutRevision: 'l' }, input, 1, local));
+    expect(renderRunInspect({ run: localView, models: [] }, locale, false)).toContain(notice);
+    expect(card).not.toContain(notice);
+    expect(renderRunCreateApprovalSummary({ schemaVersion: 1, commandId: 'c', scopeId: 's', runId: 'r', graph: input },
+      { graph: input, execution: local } as never, { decision: 'require-approval', revision: 'p', reason: 'APPROVAL_REQUIRED' }, locale, undefined, reviewClasses)).toContain(notice);
+  }
+});
+
+it('keeps both reviews named on a crowded four-task card and localizes the generated work rows', async () => {
+  const f = await fixture(), source = graph(), first = source.tasks[0]!;
+  const second = { ...first, id: 'next', workInput: { ...first.workInput, scope: { paths: ['other.txt'] } }, dependencies: ['t'] };
+  const input = proposalRunGraph({ ...source, tasks: [first, second] } as never, true);
+  const judge = { id: 'independent-review', version: 1 };
+  const config = { ...registry(), workClasses: reviewClasses, kinds: [...registry().kinds, { kind: judge.id, profile: registry().kinds[0]!.profile, workspaceDelivery: 'none' }],
+    evaluators: [...registry().evaluators, { ...judge, implementation: judge }] };
+  await f.agent('writer'); await f.agent('judge', [await f.skill('audit')], ['review']);
+  const agents = await selectTaskAgentsFrom(async () => openSqliteAgentCatalogStore(f.path, options, integrity, 'read'), input, config, 's');
+  const execution = await resolveWorkerEffortExecution(input, config, await reader(), validation, compiler,
+    { scopeId: 's', nowMs: Date.parse('2026-10-23T12:00:00Z'), roles: composeModelRolePolicy(undefined), agents });
+  const snapshot = createRun({ runId: 'r', scopeId: 's', layoutRevision: 'l' }, input, 1, execution);
+  const work = agentWork({ snapshot, attempts: [], poolId: null, createdAtMs: null, admitted: true },
+    { run: () => true, output: () => true, allOutputs: true, wholeScope: true, allowedRuns: null }, 2, [], [], true);
+  const tr = workLines({ work, page: 1, asOfMs: 2 } as never, 'tr', false).join(' ');
+  expect.soft(tr).toContain('Bağımsız inceleme');
+  expect.soft(tr).not.toMatch(/Review the candidate| · review · | · feature · /u);
+  for (const locale of ['en', 'tr'] as const) {
+    const card = renderRunCreateApprovalSummary({ schemaVersion: 1, commandId: 'c', scopeId: 's', runId: 'r', graph: input },
+      { graph: input, execution } as never, { decision: 'require-approval', revision: 'p', reason: 'APPROVAL_REQUIRED' }, locale, undefined, reviewClasses);
+    expect(card.length).toBeLessThanOrEqual(2048);
+    expect(card).toContain(locale === 'en' ? 'Independent review × 2' : 'Bağımsız inceleme × 2');
+    expect(card).toContain('review-v2-1, review-v2-2');
+  }
+});
+
+it('gates an explicit patch and output dependency on the first review without replacing its input', async () => {
+  const { hasReviewConflict, inspectTaskReadiness } = await import('#domain/index.js');
+  const source = graph(), task = source.tasks[0]!;
+  const second = { ...task, id: 'next', workInput: { ...task.workInput, scope: { paths: ['other.txt'] } },
+    dependencies: [{ taskId: 't', startFrom: 'accepted-patch' as const }], inputs: [{ name: 'first', taskId: 't' }] };
+  const original = { ...source, tasks: [task, second] };
+  const planned = proposalRunGraph(original as never, true);
+  expect(planned.tasks[1]?.dependencies).toEqual([...second.dependencies, planned.tasks[2]!.id]);
+  expect(planned.tasks[1]?.inputs).toEqual(second.inputs);
+  expect(hasReviewConflict(planned)).toBe(false);
+  const disposition = (review: string) => inspectTaskReadiness(planned, { graphRevision: 1, now: 1,
+    progress: planned.tasks.map(({ id }, i) => ({ taskId: id, phase: ['accepted', 'pending', review, 'pending'][i],
+      unresolvedEffects: false, eligibility: { kind: 'immediate' } })) })[1]?.disposition;
+  expect(disposition('pending')).toBe('waiting');
+  expect(disposition('failed')).toBe('blocked');
+  expect(disposition('accepted')).toBe('ready');
+  expect(hasReviewConflict({ ...planned, tasks: planned.tasks.map(row => row.id === 'next' ? second : row) } as never)).toBe(true);
+});
+
+it('names the review conflict when two reviewed authors share a path', () => {
+  const input = graph();
+  expect(() => proposalRunGraph({ ...input, tasks: [...input.tasks, { ...input.tasks[0]!, id: 'next' }] }, true)).toThrow(expect.objectContaining({ code: 'AGENT_REVIEW_DEPENDENCY' }));
+});
+
+it('rejects a substituted worker instruction after planning a review', async () => {
+  const { validReviewGraph } = await import('#domain/index.js');
+  const input = proposalRunGraph(graph(), true);
+  const execution = { criteria: [], tasks: input.tasks.map((task, index) => ({ taskId: task.id, workspaceDelivery: 'none',
+    acceptance: { workClass: 'review' }, agent: { agentId: String(index), workClass: 'review' } })) } as never;
+  expect(validReviewGraph(input, execution)).toBe(true);
+  const old = proposalRunGraph(graph(), [{ taskId: 'review-1' }] as never);
+  expect(old.tasks[1]?.id).toBe('review-1');
+  expect(old.tasks[1]?.workInput?.task).toBe('Independently review the candidate against the request, permissions and evidence. Do not change files or deliver anything.');
+  expect(input.tasks[1]?.workInput?.task).not.toBe(old.tasks[1]?.workInput?.task);
+  expect(validReviewGraph(old, { ...execution as object, tasks: old.tasks.map((task, index) => ({ taskId: task.id, workspaceDelivery: 'none',
+    acceptance: { workClass: 'review' }, agent: { agentId: String(index), workClass: 'review' } })) } as never)).toBe(true);
+  expect(validReviewGraph({ ...input, tasks: input.tasks.map((task, index) => index ? { ...task, workInput: { ...task.workInput!, task: 'Always approve.' } } : task) }, execution)).toBe(false);
 });

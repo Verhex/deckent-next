@@ -47,6 +47,13 @@ export class SqliteAuditStore implements AuditCheckpointStore {
       return record;
     }));
   }
+  /** Locate a candidate only. AuditApplication.load verifies its seal before the caller may use the subject. */
+  workerRefusalId(scopeId: string, attemptId: string): string | undefined {
+    return this.guard(() => {
+      const row = this.db.prepare("SELECT event_id FROM audit_events WHERE scope_id=? AND kind='worker-tree-refused' AND json_extract(record,'$.event.subject.attemptId')=? ORDER BY sequence DESC LIMIT 1").get(scopeId, attemptId);
+      return row && String(row.event_id);
+    });
+  }
   load(scopeId: string, eventId: string): AuditRecord | null {
     return this.guard(() => {
       const row = this.db.prepare('SELECT scope_id,sequence,event_id,kind,at_ms,key_id,mac,record FROM audit_events WHERE scope_id=? AND event_id=?').get(scopeId, eventId);

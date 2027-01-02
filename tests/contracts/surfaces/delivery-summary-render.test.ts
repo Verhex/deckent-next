@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { AUTONOMY_HOLD_REASONS, DELIVERY_MODEL_VERDICTS, DELIVERY_RISK_FLAGS, DELIVERY_SUMMARY_ACTIONS, deliverySummarySchema, targetQueueViewSchema,
+import { projectDeliverySummary, AUTONOMY_HOLD_REASONS, DELIVERY_MODEL_VERDICTS, DELIVERY_RISK_FLAGS, DELIVERY_SUMMARY_ACTIONS, deliverySummarySchema, targetQueueViewSchema,
   type DeliverySummary, type QueueConsent } from '#engine/index.js';
 import { ErrorRegistry, MESSAGE_KEYS } from '#platform/index.js';
 import { deliveryLines } from '#surfaces/core/terminal-delivery/index.js';
@@ -182,6 +182,28 @@ describe('delivery card summaries in the window and its port (alpha.53 A3)', () 
     items: [{ commandId: 'q1', from: BASE, to: COMMIT, candidateDigest: 'c'.repeat(64), verificationReceipt: 'e'.repeat(64), changes: ['note.txt'] }] };
   const texts = (entry: Parameters<typeof deliveryLines>[0], locale: 'en' | 'tr' = 'en') => deliveryLines(entry, deliveryWindowLabels(locale)).map(row => row.spans.map(part => part.text).join(''));
   const base = { target, delivered: null, adopted: null, selected: 0 };
+  it('F3: the actual delivery card separates an output-bound review from system verification', () => {
+    const card = (locale: 'en' | 'tr', reviewed: boolean, bound = identity, acceptedCause?: string) => {
+      const run = { graph: { tasks: [{ id: 'task', dependencies: [], acceptanceCriteria: ['exit'], workInput: { task: 'Write' } },
+        { id: 'r', dependencies: ['task'], acceptanceCriteria: ['review'] }], criterionDefinitions: [
+        { id: 'exit', evaluator: evidence.evaluator }, { id: 'review', evaluator: { id: 'independent-review', version: 1 }, parameters: { maxCorrections: 1 } }] },
+        execution: { tasks: [{ taskId: 'r', agent: { agentId: 'judge', name: 'Deniz' } }] }, bindings: [{ identity: bound }],
+        progress: [{ taskId: 'task', phase: 'accepted', acceptedCause }, { taskId: 'r', phase: reviewed ? 'accepted' : 'failed' }] };
+      const summary = projectDeliverySummary({ identity, operation: 'deliver', run: run as never, target: null, verification: null, model: null, change: null, report: null });
+      return texts({ ...base, stage: { kind: 'ready' }, preview: { ...preview, workingTree: true, summary } }, locale).join('\n');
+    };
+    const en = card('en', true), tr = card('tr', true);
+    expect(en).toContain('Independent reviewer Deniz (judge) accepted this output');
+    expect(tr).toContain('Bağımsız inceleyici Deniz (judge) bu çıktıyı kabul etti');
+    expect(en).toContain('Model judgment bound to this output');
+    expect(tr).toContain('Bu çıktıya bağlı model hükmü');
+    expect(en + tr).not.toMatch(/not independently verified|bağımsız doğrulanmadı|proof only from the worker|kanıt yalnız işçiden|System verification.*accepted/);
+    const personal = card('en', true, identity, 'worker-unverified');
+    expect(personal).toContain('accepted by a person');
+    expect(personal).not.toContain('not independently verified');
+    expect(card('en', false)).toContain('content not independently verified');
+    expect(card('tr', true, { ...identity, generation: 2 })).not.toContain('Deniz');
+  });
   it('ready: the brief summary (claim, acceptance, checks, model, risk, yes/no) stands above "where"; title and files are the window\'s own rows', () => {
     const rows = texts({ ...base, stage: { kind: 'ready' }, preview: { ...preview, summary: deliverySummaryFixture() } });
     const claim = rows.findIndex(row => row.startsWith("Worker's own report")), where = rows.indexOf(WORDS.where);

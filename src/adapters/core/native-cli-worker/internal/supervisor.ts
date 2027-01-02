@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
-import { DeckentError, headlessDiagnosticIdentifier, processExists, processGroupGone, processStartedAtMs, type KnownSecretSnapshot, type JsonRecordFile } from '#platform/index.js';
+import { projectJsonStrings, redactWorkText, combineKnownSecrets, EMPTY_KNOWN_SECRETS, DeckentError, headlessDiagnosticIdentifier, processExists, processGroupGone, processStartedAtMs, type KnownSecretSnapshot, type JsonRecordFile } from '#platform/index.js';
 import { CODEX_TOOL_ITEM_RESERVATION, nativeWorkerGuardRefusal, prepareWorkerTools, type ToolSessionPort } from '#capabilities/index.js';
 import { executionProfileDefinitionSchema, type ExecutionProfileDefinition, type WorkerEvent } from '#domain/index.js';
 import { createAttemptMeasurement, sameSandboxRequest, sandboxRequestSchema, sandboxResultSchema, workerIncarnationSchema, supervisorProfileSchema, sandboxInterruptCause, SupervisorError, protectedWorkerObservation,
@@ -32,7 +32,7 @@ export function validateNativeCliWorkerSupervisorProfile(input: unknown): undefi
   return undefined;
 }
 export async function prepareNativeCliWorker(input: Readonly<{ profile: ExecutionProfileDefinition; request: SandboxRequest; ports: NativeCliWorkerPorts;
-  fence(): Promise<boolean>; cancelRequested?(): Promise<boolean>; dependencyContext?: string; /** D4: the person's report language (ISO 639-1). */ language?: string; knownSecrets?: KnownSecretSnapshot; toolContext?: NativeCliWorkerToolContext;
+  fence(): Promise<boolean>; cancelRequested?(): Promise<boolean>; reviewing?: boolean; dependencyContext?: string; /** D4: the person's report language (ISO 639-1). */ language?: string; knownSecrets?: KnownSecretSnapshot; toolContext?: NativeCliWorkerToolContext;
   stallRecovery?: boolean; custody?: JsonRecordFile; onEvents?: (events: readonly WorkerEvent[]) => void; resourceObservation?: ProcessMeasurementOptions }>, signal: AbortSignal = new AbortController().signal) {
   const frozen = Object.freeze({ ...input, request: sandboxRequestSchema.parse(input.request), profile: executionProfileDefinitionSchema.parse(input.profile) });
   const resolved = resolveNativeCliWorkerProfile(frozen.profile), ready = await inspectNativeCliWorker(resolved.binding, frozen.ports);
@@ -165,7 +165,7 @@ class NativeCliWorkerSupervisor implements ExecutionSupervisor, SupervisorProfil
     this.tools = tools;
     const binding = this.resolved.nativeSubscription!, delivery = binding.promptDelivery!;
     this.driver = await this.input.ports.driver({ onInactivity: () => { if (this.input.stallRecovery) this.lifetime.abort('inactivity'); }, binding: this.resolved.binding, tools: guarded, model: binding.model!.modelId,
-      system: delivery.core, user: delivery.task + (this.input.dependencyContext ? `\n\n${this.input.dependencyContext}` : '') + (binding.finalReport ? `\n\n${finalReportTextInstruction(this.input.language)}` : ''),
+      system: delivery.core, user: delivery.task + (this.input.dependencyContext ? `\n\n${this.input.dependencyContext}` : '') + (binding.finalReport ? `\n\n${finalReportTextInstruction(this.input.language, this.input.reviewing)}` : ''),
       deadlineMs: this.resolved.options.deadlineMs, outputBytes: this.resolved.options.outputBytes, execution,
       ...(binding.reasoningEffort ? { effort: binding.reasoningEffort } : {}),
       ...(this.input.onEvents ? { onEvents: batch => {
@@ -240,7 +240,17 @@ class NativeCliWorkerSupervisor implements ExecutionSupervisor, SupervisorProfil
           outputCompleteness: 'partial', interrupted: true, interruptCause }; break work;
       }
       if (result.status === 'completed' && !combined.aborted) this.verdict = { state: 'verified' };
-      const text = this.bridge!.project(result.text);
+      const bridge = this.bridge!;
+      let text = bridge.project(result.text);
+      if (binding.finalReport) {
+        const known = combineKnownSecrets(bridge.known, this.input.knownSecrets ?? EMPTY_KNOWN_SECRETS);
+        try {
+          JSON.parse(result.text);
+          text = projectJsonStrings(result.text, (value, field, parent) =>
+            field === 'summary' && parent === 'handoff' || ['question', 'reason', 'openQuestions', 'sharedNotes'].includes(field)
+            ? redactWorkText(value, known) : bridge.project(value));
+        } catch { /* An invalid report keeps the original record projection. */ }
+      }
       if (Buffer.byteLength(text) > this.resolved.options.outputBytes) { outcome = this.unknown('NATIVE_WORKER_OUTPUT_LIMIT'); break work; }
       const report = binding.finalReport ? readFinalReportText(text, []) : null;
       const stdout = report ? `${JSON.stringify({ schemaVersion: 1, kind: 'native-worker-report', ...report })}\n` : text;

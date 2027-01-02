@@ -1,5 +1,5 @@
 import { targetBindingSchema, TargetQueueError, type EffectTargetRef } from '#domain/index.js';
-import { assertQueueGitTarget, queueGenerationRef, queueGenerationSchema, type GitQueueFence } from './queue-git.js';
+import { assertQueueGitTarget, queueBranchName, queueGenerationRef, queueGenerationSchema, type GitQueueFence } from './queue-git.js';
 import { adoptionRepositoryIdentity, legacyQueueBinding } from './git-fence.js';
 import { targetQueueKey } from '#engine/core/effect/index.js';
 interface QueueGitPort { custody(): Promise<void>; run(args: string[], input?: string): Promise<string>; common(): Promise<{ path: string; inode: number }> }
@@ -38,8 +38,12 @@ export class GitQueueTargetApplication {
     }
     return binding;
   }
+  /** Shape only. Repository custody, branch policy and existence still belong to binding. */
+  static targetRefusal(target: EffectTargetRef) {
+    return target.kind === 'git-ref' && queueBranchName(target.id) ? null : 'QUEUE_GIT_TARGET_INVALID';
+  }
   async resolveTarget(target: EffectTargetRef) {
-    if (target.kind !== 'git-ref') throw new TargetQueueError('QUEUE_AUTHORITY_REQUIRED');
+    if (GitQueueTargetApplication.targetRefusal(target)) throw new TargetQueueError('QUEUE_AUTHORITY_REQUIRED');
     return this.binding(target.id);
   }
   async describe() { return GIT_QUEUE_DISPLAY; }

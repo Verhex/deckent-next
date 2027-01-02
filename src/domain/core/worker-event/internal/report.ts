@@ -1,6 +1,15 @@
-import { persistedString } from '#domain/core/primitives/index.js';
+import { persistedInteger, persistedString } from '#domain/core/primitives/index.js';
 import { z } from 'zod';
+import commands from '../../../../../assets/native-coding/commands.json' with { type: 'json' };
 import registry from './report-limits.json' with { type: 'json' };
+
+const hash = z.string().regex(/^[a-f0-9]{64}$/);
+export const workerPromptDeliveryShape = {
+  channel: z.enum(Object.values(commands.adapters).map(row => row.capabilities.promptChannel)),
+  segments: z.array(z.strictObject({ kind: z.enum(['core', 'persona', 'skill', 'context', 'task', 'scope', 'acceptance']),
+    id: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/), version: persistedInteger().positive().min(Number.MIN_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER), sha256: hash,
+  }).readonly()).min(4).max(29).readonly(),
+};
 
 /** Mutable report/delivery policy: one versioned registry, also injected into the standalone worker bootstrap. */
 export const workerReportLimits = Object.freeze(registry.limits);
@@ -35,6 +44,8 @@ export const workerFinalReportSchema = z.strictObject({ schemaVersion: z.literal
   checks: z.array(workerReportCheckSchema).max(limits.checks),
   openIssues: z.array(persistedString(z.string().max(limits.openIssueChars))).max(limits.openIssues),
   handoff: workerHandoffNoteSchema.optional(), sharedNotes: z.array(persistedString(z.string().max(limits.sharedNoteChars))).max(limits.sharedNotes).optional(),
+  review: z.strictObject({ verdict: z.enum(['accept', 'revise', 'cannot-judge']), outputDigest: z.string().regex(/^[a-f0-9]{64}$/),
+    patchDigest: z.string().regex(/^[a-f0-9]{64}$/).optional(), reason: persistedString(z.string().max(limits.openIssueChars)).optional() }).optional(),
   exit: workerNeedsInputSchema.optional(), lessons: z.array(workerReportLessonSchema).max(limits.lessons).optional(),
 }).refine(value => new TextEncoder().encode(JSON.stringify(value)).byteLength <= limits.reportBytes);
 export type WorkerFinalReport = z.infer<typeof workerFinalReportSchema>;
@@ -88,9 +99,9 @@ export function acceptanceCheckOutcome(report: WorkerFinalReport): 'failed' | 'n
   const outcomes = [...untyped, ...last.values()];
   return (['failed', 'not-run', 'unknown'] as const).find(outcome => outcomes.includes(outcome)) ?? null;
 }
-export function workerReportEvidence(result: WorkerFinalReportResult): WorkerReportEvidence {
+export function workerReportEvidence(result: WorkerFinalReportResult, reviewing = false): WorkerReportEvidence {
   if (result.status !== 'reported') return { status: result.reason };
-  const outcome = acceptanceCheckOutcome(result.report), marker = result.lessons ? { lessons: 'invalid' as const } : {};
+  const outcome = reviewing ? null : acceptanceCheckOutcome(result.report), marker = result.lessons ? { lessons: 'invalid' as const } : {};
   if (outcome === null) return { status: 'reported', ...marker };
   return { status: 'reported', acceptanceChecks: outcome === 'failed' ? 'not-passed' : outcome, ...marker };
 }

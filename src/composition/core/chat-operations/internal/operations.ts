@@ -52,9 +52,10 @@ export const bindChatOperations = (checkInstallation?: InstallationCheck): Creat
     if (!order || !steps?.deliver) return t('terminal.deliveryOrder.stopped', {}, language);
     const context = await load(), access = accessOf(context);
     if (!(await access.offeredSteps(reference)).includes('deliveries.open')) return t('terminal.deliveryOrder.stopped', {}, language);
-    const visible = await access.visibleRun(), jobs = personJobReads({ projectRoot, scopeId, options, access, visible,
+    const visible = await access.visibleRun(), jobs = personJobReads({ projectRoot, scopeId, options, access, visible, orderLocale: language,
       maxEntries: context.config.inspection.workers.maxEntries, pages: BOUNDS.pages, signal, say: value => value });
     const { matches: ids, partial } = order.run ? await jobsNamed(jobs, order.run) : await jobs.runIds('unfinished').then(({ ids, partial }) => ({ matches: ids, partial }));
+    if (order.run && !partial && !ids.length) return t('terminal.deliveryOrder.notFound', {}, language);
     if (partial || ids.length > BOUNDS.deliveryRuns || order.run && ids.length !== 1) return t('terminal.deliveryOrder.narrow', {}, language);
     return { states: await jobs.deliveries(ids), ids, jobs, context, deliver: steps.deliver };
   }
@@ -65,7 +66,9 @@ export const bindChatOperations = (checkInstallation?: InstallationCheck): Creat
     const waiting = (id: string) => {
       const delivery = states.get(id)?.delivery;
       if (!delivery || delivery.incomplete) return 'unreadable';
+      if (delivery.rollback === 'pending') return 'rollbackUnknown';
       if (delivery.setAside) return 'refused';
+      if (delivery.rollback === 'complete') return 'rolledBack';
       return delivery.open.length || delivery.unknownCheck ? 'queue' : null;
     };
     let waitingRun: string | undefined;
@@ -82,6 +85,9 @@ export const bindChatOperations = (checkInstallation?: InstallationCheck): Creat
     const lines = [...new Set(outcomes.flat())].map(result => {
       const jobs = ids.filter((_, i) => outcomes[i]?.some(state => state === result)).map(id => shortId(id)).join(', ');
       switch (result) {
+        case 'rollbackUnknown': return ids.filter(id => waiting(id) === result).map(id =>
+          shortId(id) + ' · ' + (states.get(id)?.delivery?.rollbackText ?? t('monitor.result.rollbackUnknown', {}, language))).join('\n');
+        case 'rolledBack': return t('terminal.deliveryOrder.rolledBack', { jobs }, language);
         case 'unreadable': return t('terminal.deliveryOrder.unreadable', { jobs }, language);
         case 'unconfigured': return t('terminal.deliveryOrder.unconfigured', { jobs }, language);
         case 'queued': return t('terminal.deliveryOrder.summary', { count: outcomes.filter(row => row.includes('queued')).length }, language);

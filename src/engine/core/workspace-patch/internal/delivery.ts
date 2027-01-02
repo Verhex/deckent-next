@@ -1,3 +1,4 @@
+import { assertReviewedPatch } from './review.js';
 import { sameAttemptIdentity, type AttemptIdentity } from '#domain/index.js';
 import { integrationAdoptionCommandSchema, type IntegrationAdoptionCommand, type IntegrationAdoptionStore } from '#engine/core/workspace-adoption/index.js';
 import type { EffectConfirmation } from '#engine/core/effect/index.js';
@@ -8,7 +9,7 @@ import type { DispatchIdentityAuthorization } from '#engine/core/dispatch/index.
 import { WorkspacePatchApplication } from './application.js';
 import { WorkspaceIntegrationInspection, type IntegrationReader } from './inspection.js';
 type CommandReader = Pick<IntegrationDeliveryStore, 'loadRun' | 'loadDelivery'> & Pick<IntegrationAdoptionStore, 'findDelivery' | 'loadAdoption'>
-  & IntegrationReader & { assertUndelivered(identity: AttemptIdentity): void };
+  & IntegrationReader & { assertUndelivered(identity: AttemptIdentity, reversed?: ReadonlySet<string>): void };
 
 export type DeliveryRecoveryRequest = Pick<AttemptIdentity, 'scopeId' | 'runId' | 'taskId' | 'attemptId'> & { commandId: string };
 type Actor = IntegrationDeliveryRecord['intent']['actor'];
@@ -27,11 +28,11 @@ export async function resolveDeliveryRecovery(store: Pick<CommandReader, 'loadRu
 
 /** Journal evidence only. Absence cannot rule out a late submission by an outstanding caller. */
 export async function inspectDeliveryCommand(store: CommandReader, identity: AttemptIdentity, principal: IntegrationDeliveryRecord['intent']['actor'],
-  command?: IntegrationDeliveryCommand | IntegrationAdoptionCommand) {
+  command?: IntegrationDeliveryCommand | IntegrationAdoptionCommand, reversed?: ReadonlySet<string>) {
   const run = await store.loadRun(identity.scopeId, identity.runId);
   if (!run?.bindings.some(row => sameAttemptIdentity(row.identity, identity))) throw new WorkspacePatchError('PATCH_CONFLICT');
   if (command && !sameAttemptIdentity(command.identity, identity)) throw new WorkspacePatchError('PATCH_CONFLICT');
-  if (!command) { store.assertUndelivered(identity); return; }
+  if (!command) { store.assertUndelivered(identity, reversed); return; }
   if (command.schemaVersion === 1) {
     const input = integrationDeliveryCommandSchema.parse(command);
     const record = await store.loadDelivery(input);
@@ -63,12 +64,14 @@ export class WorkspaceDeliveryApplication {
     private readonly candidate: IntegrationTarget, private readonly target: IntegrationDeliveryTarget,
     private readonly store: IntegrationDeliveryStore, private readonly sessions: SessionVerifier & SessionAuthority,
     private readonly authorization: DispatchIdentityAuthorization, private readonly clock: TrustedClock, private readonly confirmation: EffectConfirmation = unconfirmedEffect, private readonly known: KnownSecretSnapshot = EMPTY_KNOWN_SECRETS) {}
-  private async assertObservation(manifest: IntegrationManifest, patch: WorkspacePatch) {
+  private async assertObservation(manifest: IntegrationManifest, patch: WorkspacePatch, publication: WorkspacePatch) {
     const observed = await this.candidate.observe(patch);
     if (observed.head !== (manifest.schemaVersion === 2 ? manifest.effectiveBaseCommit : patch.baseCommit)) throw new WorkspacePatchError('PATCH_BASE_ADVANCED');
-    if (observed.digest !== manifest.observation) throw new WorkspacePatchError('PATCH_CONFLICT');
+    if (observed.digest !== manifest.observation || this.target.application === 'working-tree'
+      && JSON.stringify((observed.effective?.patch ?? patch).changes) !== JSON.stringify(publication.changes)) throw new WorkspacePatchError('PATCH_CONFLICT');
+    return observed;
   }
-  async deliver(input: unknown, credential?: unknown, first = false) {
+  async deliver(input: unknown, credential?: unknown, first: boolean | ReadonlySet<string> = false) {
     const command = integrationDeliveryCommandSchema.parse(input);
     const verified = await authenticateSession(this.sessions, this.sessions, this.clock, credential, command.identity.scopeId);
     const authorize = () => this.authorization.authorizeIdentity('deliver-integration', command.identity, verified.principal);
@@ -82,10 +85,21 @@ export class WorkspaceDeliveryApplication {
     if (previous?.delivered) return result(previous);
     let publication = previous && await this.target.lockPublication?.(previous.intent.plan);
     try {
-      // A crash after atomic Git publication can settle from exact reference custody, without rebuilding or reapplying.
-      if (previous && await this.target.delivered(previous.intent.plan)) {
-        await authorize(); await assertSessionActive(verified.session, this.sessions, this.clock);
-        return result(await this.store.finishDelivery(previous.intent));
+      // Reconcile only the previously authorized effect. Never apply a missing change during recovery.
+      if (previous) {
+        const { plan, patch } = previous.intent;
+        let written = await this.target.delivered(plan);
+        if (!written && this.target.recoverPublication) {
+          const retained = await this.patches.preview(command.identity, credential);
+          if (JSON.stringify(retained.receipt) !== JSON.stringify(patch)) throw new WorkspacePatchError('PATCH_CORRUPT');
+          await authorize(); await assertSessionActive(verified.session, this.sessions, this.clock);
+          await this.target.recoverPublication(plan, retained.patch);
+          written = await this.target.delivered(plan);
+        }
+        if (written) {
+          await authorize(); await assertSessionActive(verified.session, this.sessions, this.clock);
+          return result(await this.store.finishDelivery(previous.intent));
+        }
       }
       await this.confirmation.assertAvailable();
       const inspected = await this.inspection.inspect({ schemaVersion: 1, identity: command.identity, commandId: command.integrationCommandId }, credential);
@@ -96,27 +110,28 @@ export class WorkspaceDeliveryApplication {
       this.patches.assertScope(applied ? await this.patches.scope(command.identity, applied) : preview.scope); // K6 enforce: refused before the delivery intent or any Git reference is written
       await this.candidate.verify(inspected.manifest, preview.patch);
       if (JSON.stringify(inspected.manifest.patch) !== JSON.stringify(preview.receipt)) throw new WorkspacePatchError('PATCH_CORRUPT');
-      await this.assertObservation(inspected.manifest, preview.patch);
+      await this.assertObservation(inspected.manifest, preview.patch, publicationPatch);
       const run = await this.store.loadRun(command.identity.scopeId, command.identity.runId);
       if (!run) throw new WorkspacePatchError('PATCH_CORRUPT');
+      assertReviewedPatch(run, preview.patch, effective);
       const summary = deliverySummary(run, command.identity, applied ?? preview.patch, this.known);
-      const plan = previous?.intent.plan ?? integrationDeliveryPlanSchema.parse(await this.target.plan(command, inspected.manifest, publicationPatch,
+      const plan = previous?.intent.plan ?? integrationDeliveryPlanSchema.parse(await this.target.plan(command, inspected.manifest, files ? preview.patch : publicationPatch,
         { ...(effective?.merged ? { merged: true } : {}), title: summary.title, acceptance: summary.acceptance, deliveredAtMs: this.clock.sample().wallMs }));
       if (!previous) publication = await this.target.lockPublication?.(plan);
       const confirm = await this.confirmation.confirm({ operation: 'deliver-integration', scopeId: command.identity.scopeId,
         commandId: command.commandId, actor, resource: plan.ref,
         from: plan.schemaVersion === 2 ? plan.effectiveBaseCommit : plan.baseCommit, to: plan.commit,
         runId: command.identity.runId, taskId: command.identity.taskId, ...summary,
-        ...(files ? { changes: patchChangeDigests(preview.patch, 'forward') } : {}) });
+        ...(files ? { changes: patchChangeDigests(publicationPatch, 'forward') } : {}) });
       await authorize(); await assertSessionActive(verified.session, this.sessions, this.clock); await confirm();
       const intent = integrationDeliveryIntentSchema.parse({ schemaVersion: 1, command, manifest: inspected.receipt, patch: preview.receipt, plan, actor });
       const claimed = await this.store.claimDelivery(intent, first);
       if (claimed.delivered) return result(claimed);
       await this.candidate.verify(inspected.manifest, preview.patch);
-      await this.assertObservation(inspected.manifest, preview.patch);
+      const observation = await this.assertObservation(inspected.manifest, preview.patch, publicationPatch);
       await authorize(); await assertSessionActive(verified.session, this.sessions, this.clock);
       await confirm();
-      const setAside = await this.target.publish(plan, inspected.manifest, publicationPatch);
+      const setAside = await this.target.publish(plan, inspected.manifest, publicationPatch, observation);
       return result(await this.store.finishDelivery(intent), setAside);
     } finally { publication?.release(); }
   }

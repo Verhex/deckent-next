@@ -7,7 +7,7 @@ import { validateAuthoredConfigOverlay, assertConfigJsonValue } from './overlay.
 export function planConfigChange(document: Record<string, unknown>, keyPath: string, value: unknown, unset: boolean): Record<string, unknown> {
   const path = configPath(keyPath);
   if (path[0] === 'secrets') throw new ConfigApplicationError('CONFIG_SECRET_SECTION_REFUSED');
-  definitionFor(keyPath); if (!unset) assertConfigJsonValue(value, keyPath); assertSafeKeys(value);
+  const { definition } = definitionFor(keyPath); if (!unset) assertConfigJsonValue(value, keyPath); assertSafeKeys(value);
   const next = structuredClone(document); let target: Record<string, unknown> | unknown[] = next;
   const index = (array: unknown[], part: string, append: boolean) => {
     if (!/^(0|[1-9]\d*)$/.test(part)) throw new ConfigApplicationError('CONFIG_ARRAY_INDEX_INVALID');
@@ -15,16 +15,24 @@ export function planConfigChange(document: Record<string, unknown>, keyPath: str
     if (!Number.isSafeInteger(position) || position < 0 || position > array.length || !append && position === array.length) throw new ConfigApplicationError('CONFIG_ARRAY_INDEX_INVALID');
     return position;
   };
+  let onlyLeaf = path.length > 1;
   for (const part of path.slice(0, -1)) {
     const property = Array.isArray(target) ? index(target, part, false) : part;
     const parent = target as Record<string | number, unknown>, item = parent[property];
     if (item === undefined || item === null) { if (unset) return next; parent[property] = {}; }
     if (!isRecord(parent[property]) && !Array.isArray(parent[property])) throw new ConfigApplicationError('CONFIG_KEY_NOT_OBJECT');
     target = parent[property] as Record<string, unknown> | unknown[];
+    if (unset && (Array.isArray(target) || Object.keys(target).length !== 1)) onlyLeaf = false;
   }
   const last = path.at(-1)!;
   if (Array.isArray(target)) { const position = index(target, last, !unset); if (unset) target.splice(position, 1); else target[position] = structuredClone(value); }
-  else if (unset) delete target[last]; else target[last] = structuredClone(value);
+  else if (!unset) target[last] = structuredClone(value);
+  else if (Object.hasOwn(target, last)) {
+    delete target[last];
+    // The last leaf of a sparse overlay must not leave a section that requires siblings of its own.
+    const root = path[0]!;
+    if (onlyLeaf && !definition.schema.safeParse(document[root]).success) delete next[root];
+  }
   validateAuthoredConfigOverlay(next); return next;
 }
 export function validateConfigLayers(snapshot: ConfigSnapshot, document = snapshot.document) {

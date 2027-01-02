@@ -166,6 +166,15 @@ it('decide without --input: off a terminal (pipe, AI agent) nothing is asked or 
   expect(seen).toEqual([]);
 });
 
+it('F6: an approved setting on the CLI still needs the original command to apply', async () => {
+  const row = approval('setting');
+  const record = { ...row, request: { ...row.request, subject: { kind: 'config-change', action: 'set', layer: 'project', keyPath: 'terminal.theme',
+    commandId: 'cmd', before: '"auto"', after: '"dark"', valueDigest: digest, expectDigest: digest, ruleId: 'company' } } } as ApprovalRecord;
+  const text = await answerOnCard(record, undefined, 'live', { decideApproval: async input => ({ ...record, status: 'decided', revision: 1,
+    decision: { ...approval('setting', { status: 'decided' }).decision, commandId: (input as { commandId: string }).commandId } }) }, async () => 'once', 'en');
+  expect(text).toContain('Run the same command again');
+});
+
 it('names the exact approval to inspect on a lost decision reply', async () => {
   const context = { async decideApproval() { throw Object.assign(new Error(), { code: 'RUNTIME_SERVICE_TRANSPORT' }); } };
   const text = await answerOnCard(approval('wait-4'), undefined, 'live', context, async () => 'once', 'tr');

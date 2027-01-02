@@ -9,7 +9,7 @@ import { createConfiguredConfigApplication, resolveConfiguredConfigPrincipal } f
 import { applyPolicyTemplateInstallation } from '#composition/core/installation/index.js';
 import { agentShellHardFloor } from '#adapters/index.js';
 import { openSqliteLedger } from '#adapters/core/sqlite-ledger/index.js';
-import { type ConfigLoadOptions, getConfigFieldDefault, loadConfig, productResourcePath, resolveProductLayout, prepareProductFile } from '#platform/index.js';
+import { type ConfigLoadOptions, clearConfigCache, getConfigFieldDefault, loadConfig, productResourcePath, resolveProductLayout, prepareProductFile } from '#platform/index.js';
 beforeEach(context => {
   if (process.platform === 'win32') context.skip('LOCAL_OS_PRINCIPAL_UNSUPPORTED: configured policy/integrity flows require a verified POSIX UID; Windows userInfo.uid is -1');
 });
@@ -84,6 +84,65 @@ it('sets a sparse project override over globally declared execution without copy
     await expect(f.app.set({ ...f.command, keyPath: 'execution.docker.memoryBytes', value: -1 })).rejects.toThrow();
     expect(await readFile(f.path, 'utf8')).toBe(before); expect(db.prepare('SELECT count(*) as count FROM audit_events').get()).toEqual(count);
   } finally { db.close(); }
+});
+
+it('rejects the project itself as work target before writing, including a whole execution section', async () => {
+  const f = await setup(), git = { gitExecutable: 'git', timeoutMs: 5000 };
+  await f.app.set({ ...f.command, keyPath: 'execution', value: { git } });
+  const before = await readFile(f.path, 'utf8');
+  const workTargets = { schemaVersion: 1, targets: [{ id: 'target', kind: 'git', path: f.root, baseRef: 'refs/heads/work' }] };
+  for (const [keyPath, value] of [['execution.workTargets', workTargets], ['execution', { git, workTargets }]] as const) {
+    await expect(createConfiguredConfigApplication(f.root, f.options, undefined, { attest: async () => true }).submit('set', { ...f.command, commandId: 'bad-target', keyPath, value })).rejects.toMatchObject({ code: 'WORK_TARGET_IS_PROJECT' });
+    expect(await readFile(f.path, 'utf8')).toBe(before);
+  }
+});
+
+it('removes a project-root work target that both layers hold, one layer at a time', async () => {
+  const f = await setup(), globalPath = join(f.root, 'global/config.json');
+  const execution = { git: { gitExecutable: 'git', timeoutMs: 5000 }, workTargets: { schemaVersion: 1, targets: [{ id: 'target', kind: 'git', path: f.root, baseRef: 'refs/heads/work' }] } };
+  await f.app.set({ ...f.command, keyPath: 'max_workers', value: 2, layer: 'global' });
+  for (const path of [f.path, globalPath]) await writeFile(path, JSON.stringify({ ...JSON.parse(await readFile(path, 'utf8')), execution }));
+  clearConfigCache();
+  const app = createConfiguredConfigApplication(f.root, f.options, undefined, { attest: async () => true });
+  for (const layer of ['project', 'global'] as const) await app.submit('unset', { ...f.command, commandId: 'unset-' + layer, keyPath: 'execution.workTargets', layer });
+  clearConfigCache();
+  expect((await loadConfig(f.root, f.options)).execution?.workTargets).toBeUndefined();
+});
+
+async function globalCommand() {
+  const { configCommand } = await import('#surfaces/core/config/index.js');
+  const { loadConfiguredInstallationIdentity } = await import('#composition/core/scoped-request/index.js');
+  const f = await setup(), global = join(f.root, 'global/config.json');
+  await f.app.set({ ...f.command, keyPath: 'max_workers', value: 2, layer: 'global' });
+  const cli = (...args: string[]) => configCommand(['config', ...args, '--global'], {
+    root: f.root, env: { ...f.options.env, TERM: 'xterm-256color' }, stdin: { isTTY: true }, stdout: { isTTY: true, write() {} },
+    loadInstallationIdentity: loadConfiguredInstallationIdentity, resolveConfigPrincipal: resolveConfiguredConfigPrincipal,
+    configApplication: (root, options) => createConfiguredConfigApplication(root, options, undefined, { attest: async () => true }),
+  });
+  return { ...f, global, cli };
+}
+
+it.each(['execution.workTargets', 'execution'])('CLI repairs a sparse global project-root target with unset %s without allowing it back', async key => {
+  const f = await globalCommand(), workTargets = { schemaVersion: 1, targets: [{ id: 'target', kind: 'git', path: f.root, baseRef: 'refs/heads/work' }] };
+  await f.app.set({ ...f.command, keyPath: 'execution', value: { git: { gitExecutable: 'git' } } });
+  const project = await readFile(f.path, 'utf8');
+  await writeFile(f.global, JSON.stringify({ max_workers: 2, execution: { workTargets } }));
+  await f.cli('unset', key);
+  expect(JSON.parse(await readFile(f.global, 'utf8'))).toMatchObject({ max_workers: 2 });
+  expect((await loadConfig(f.root, { ...f.options, globalOnly: true })).execution).toBeNull();
+  await expect(f.cli('set', 'execution.workTargets', JSON.stringify(workTargets))).rejects.toMatchObject({ code: 'WORK_TARGET_IS_PROJECT' });
+  expect(await readFile(f.path, 'utf8')).toBe(project);
+});
+
+it('CLI edits a sparse global admission overlay and retains its other limits', async () => {
+  const f = await globalCommand();
+  await f.app.set({ ...f.command, keyPath: 'admission', value: { registry: {}, poolId: 'p', ordering: 'input-order', executionSlots: 2, inFlightSlots: 2 } });
+  await f.cli('set', 'admission.graph.maxTasks', '12');
+  await f.cli('set', 'admission.graph.maxEdges', '32');
+  await f.cli('unset', 'admission.graph.maxTasks');
+  expect(JSON.parse(await readFile(f.global, 'utf8')).admission).toEqual({ graph: { maxEdges: 32 } });
+  await f.cli('unset', 'admission.graph.maxEdges');
+  expect((await loadConfig(f.root, { ...f.options, globalOnly: true })).admission).toBeNull();
 });
 
 it('validates sparse discriminated-union overlays against the selected original branch', async () => {

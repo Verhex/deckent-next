@@ -1,5 +1,5 @@
-import { aggregateDelivery, deliverySummary, hasDeliveryReceipt, taskDeliveryOutlook, taskDeliveryStatus } from './result.js';
-import { sameAttemptIdentity } from '#domain/index.js';
+import { aggregateDelivery, deliverySummary, hasDeliveryReceipt, taskDeliveryOutlook } from './result.js';
+import { reviewAllowsDelivery, sameAttemptIdentity } from '#domain/index.js';
 import { workerBillingAxis } from '#engine/core/provider-spend/index.js';
 import { runObservationSchema, runExecutionSlot, derivePoolWait, hasRunReservationRoom } from '#engine/core/runs/index.js';
 import { RUN_OPEN_PHASES, acceptedUnverified, summarizeWorkCosts } from '#domain/index.js';
@@ -170,6 +170,18 @@ function selectBlocker(e: MonitorRunEvidence, scoped: boolean): MonitorBlocker |
   if (snapshot.state.kind === 'parked') return { ...blocker('parked', null, snapshot.state.since, snapshot.state.reason === 'quota-ask' ? 'quota-ask' : snapshot.state.reason === 'quota-exhausted' ? (snapshot.quotaWaits ?? []).some(wait => (snapshot.quotaWaits ?? []).filter(row => row.identity.taskId === wait.identity.taskId).length > wait.maxResumes) ? 'quota-retry-limit' : (snapshot.quotaWaits ?? []).some(wait => wait.resetBoundExceeded || wait.quota.resetsAtMs === null || wait.quota.resetsAtMs <= wait.since) ? 'quota-reset-unknown' : 'quota-exhausted' : snapshot.state.reason === 'environment-not-ready' ? MONITOR_ENVIRONMENT_DETAIL + snapshot.state.failureCode : snapshot.state.reason === 'operator-hold' && snapshot.state.holdSource === 'nervous' && snapshot.state.note ? snapshot.state.note : snapshot.state.failureCode ?? (snapshot.state.reason === 'dependency-failed' && snapshot.progress.some(task => task.notAcceptedReason === 'worker-stalled') ? 'TASK_STALL_RETRY_EXHAUSTED' : snapshot.state.reason)), ...(snapshot.state.reason === 'quota-ask' ? {} : { deadlineMs: snapshot.state.deadline }) };
   if (!snapshot.progress.some(task => RUN_OPEN_PHASES.has(task.phase))) return null;
   if (snapshot.cancelRequested) return blocker('cancellation-pending', null);
+  const candidates = taskBlockers(e);
+  // Without installation occupancy, a ready reservation may be held by the pool.
+  // Preserve higher-priority evidence, but do not claim either progress or a blockage.
+  if (scoped && !e.pool && candidates.some(value => value.detail === 'reservation-pending')
+    && candidates.every(value => MONITOR_BLOCKER_PRECEDENCE.indexOf(value.code) > MONITOR_BLOCKER_PRECEDENCE.indexOf('waiting-pool-slot'))) {
+    return blocker('unknown', null);
+  }
+  const rank = (value: MonitorBlocker) => MONITOR_BLOCKER_PRECEDENCE.indexOf(value.code);
+  return candidates.reduce((best, value) => rank(value) < rank(best) ? value : best);
+}
+export function taskBlockers(e: MonitorRunEvidence): MonitorBlocker[] {
+  const snapshot = e.run.snapshot;
   const ready = readiness(e.run, e.observedAt); const candidates: MonitorBlocker[] = [];
   const conflicting = new Set(excludeConflicting(snapshot.graph, snapshot.progress, snapshot.graph.tasks.map(task => task.id).filter(id => ready.get(id)?.disposition === 'ready')));
   for (const definition of snapshot.graph.tasks) {
@@ -180,14 +192,7 @@ function selectBlocker(e: MonitorRunEvidence, scoped: boolean): MonitorBlocker |
     else if (task.phase === 'awaiting-decision') candidates.push({ ...blocker('awaiting-decision', task.taskId, task.decision!.since, task.decision!.exitEvidenceDeadline !== undefined ? 'worker-exit-reconciliation' : task.decision!.reason), deadlineMs: task.decision!.deadline });
     else if (task.phase === 'pending') candidates.push(pendingBlocker(ready.get(task.taskId)!, e, conflicting));
   }
-  // Without installation occupancy, a ready reservation may be held by the pool.
-  // Preserve higher-priority evidence, but do not claim either progress or a blockage.
-  if (scoped && !e.pool && candidates.some(value => value.detail === 'reservation-pending')
-    && candidates.every(value => MONITOR_BLOCKER_PRECEDENCE.indexOf(value.code) > MONITOR_BLOCKER_PRECEDENCE.indexOf('waiting-pool-slot'))) {
-    return blocker('unknown', null);
-  }
-  const rank = (value: MonitorBlocker) => MONITOR_BLOCKER_PRECEDENCE.indexOf(value.code);
-  return candidates.reduce((best, value) => rank(value) < rank(best) ? value : best);
+  return candidates;
 }
 /** Terminal Runs by their task outcomes (failed › cancelled › accepted); otherwise the blocker's state, where a dependency that can no
  * longer be accepted (failed/cancelled) blocks instead of waits. */
@@ -234,7 +239,7 @@ function deliveryOf(e: MonitorRunEvidence, state: MonitorRunState): Pick<Monitor
   if (!deliveryReceipts && delivery && hasDeliveryReceipt(delivery)) return { deliveryStatus: deliverySummary([{ runDelivery: delivery }]) };
   const { scopeId, runId } = snapshot.identity;
   const parts = snapshot.graph.tasks.flatMap(task => {
-    if (snapshot.progress.find(value => value.taskId === task.id)?.phase !== 'accepted') return [];
+    if (snapshot.progress.find(value => value.taskId === task.id)?.phase !== 'accepted' || !reviewAllowsDelivery(snapshot, task.id)) return [];
     const identity = snapshot.bindings.find(binding => binding.identity.taskId === task.id)?.identity;
     const receipt = deliveryReceipts ? aggregateDelivery(deliveryReceipts.filter(value => identity && value.identity && sameAttemptIdentity(value.identity, identity))) : delivery ?? null;
     const attempt = attemptOf(e.run, task.id);
@@ -247,7 +252,7 @@ function deliveryOf(e: MonitorRunEvidence, state: MonitorRunState): Pick<Monitor
   const outlook = parts.some(part => part.deliveryOutlook === 'patch-not-prepared') ? 'patch-not-prepared'
     : ready.length ? 'awaiting-delivery' : parts.some(part => !part.deliveryOutlook && !hasDeliveryReceipt(part.runDelivery)) ? undefined : 'none';
   return { deliveryStatus: deliverySummary(parts), ...(outlook ? { deliveryOutlook: outlook } : {}),
-    ...(ready.length ? { deliveryPending: ready.some(part => taskDeliveryStatus(part) === 'awaiting-delivery') } : {}),
+    ...(ready.length ? { deliveryPending: ready.some(part => !part.setAside && (!part.runDelivery || ['integrated', 'rolled-back'].includes(part.runDelivery.state))) } : {}),
     ...(outlook === 'awaiting-delivery' && ready.every(part => part.setAside) ? { deliverySetAside: true } : {}) };
 }
 /** The model a worker ran: the sealed usage, else its init, else the requested pin (named honestly: a pin is what was asked for). */

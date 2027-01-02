@@ -7,7 +7,7 @@ import { main } from '../../../src/surfaces/index.js';
 import { unifiedDiff } from '../../../src/adapters/core/workspace-write/index.js';
 import { registerProviderConfig } from '#adapters/index.js';
 import { deliveryAskClient, projectResultBrief, queueTicketCommandIds, targetQueueViewSchema } from '#engine/index.js';
-import { ErrorRegistry, clearConfigCache } from '#platform/index.js';
+import { sha256, ErrorRegistry, clearConfigCache } from '#platform/index.js';
 import { CLI_CATALOG } from '#surfaces/core/cli-kit/index.js';
 import { deliverTask, queueConsentCard, TASK_ACTION_GROUPS, pickTaskTarget, taskActions, taskCommand, taskMenu } from '#surfaces/core/cli-task/index.js';
 import { deliverySummaryFixture } from '../support/delivery-summary-fixture.js';
@@ -655,6 +655,44 @@ it('BeUser M-33: setting a result aside or bringing it back is the person\'s ter
     expect(refused.code).not.toBe(0); expect(refused.err).toContain('AUTHORITY_WITNESS_REQUIRED');
   }
   expect(calls).toEqual([]);
+});
+
+it('shows the same receipt-backed correction on task inspect and refused delivery, never a claim alone', async () => {
+  const root = await project(), digest = 'a'.repeat(64), reason = 'Only order 12 may be voided';
+  const review = { verdict: 'revise', reason, outputDigest: digest };
+  const report = { schemaVersion: 1, kind: 'native-worker-report', status: 'reported',
+    report: { schemaVersion: 1, summary: 'See review', changedFiles: [], checks: [], openIssues: [], review } };
+  const resultBrief = { ...brief('none'), evaluation: { verdict: 'unknown' }, report };
+  const taskBrief = { task: 'Review the candidate independently', criteria: [{ id: 'judge', description: 'Report a verdict',
+    evaluator: { id: 'independent-review', version: 1 } }], contextRefs: [] };
+  const results = [{ criterionId: 'judge', verdict: 'unknown', evidenceIds: ['dispatch-output'],
+    evidenceReferences: [{ id: 'revision-reason', digest: sha256(reason) }, { id: 'reviewed-output', digest }] }];
+  const reviewer = { id: 'check', phase: 'awaiting-decision', decision: { reason: 'evaluation-unknown' }, taskBrief, resultBrief,
+    acceptance: { ...acceptance, outcome: 'awaiting-decision', evaluationId: 'e', review: { authorId: 't' }, results } };
+  const forbidden = vi.fn(() => { throw new Error('unexpected delivery'); });
+  const host = { stdin: { isTTY: true, setRawMode() {} }, stdout: { isTTY: true, write() {} },
+    inspectInventory: forbidden, previewWorkspacePatch: forbidden, checkWorkspaceIntegration: forbidden, prepareWorkspaceIntegration: forbidden,
+    inspectSurfaceRunIds: async () => [LONG], askDelivery: unpermittedAsk, renderUnifiedDiff: unifiedDiff,
+    inspectRun: async () => ({ run: view([{}, reviewer, { id: 'other' }], { state: { kind: 'parked', reason: 'awaiting-decision' } }) }),
+    interactiveDelivery: () => ({ async assertAvailable() {}, async deliver() { throw new Error('unexpected delivery'); } }) };
+  const read = (action: string, task: string, lang: string) => run(['task', action, '--scope', 's', '--run', LONG, '--task', task, '--lang', lang], host, root);
+  for (const lang of ['tr', 'en']) {
+    const shown = await read('inspect', 'check', lang), refused = await read('deliver', 't', lang);
+    expect(shown.code).toBe(0);
+    expect(refused.code).toBe(1);
+    expect(refused.err).toBe('');
+    for (const text of [refused.text, shown.text]) {
+      expect(text).toContain(lang === 'tr' ? 'Düzeltme istendi' : 'Revision requested');
+      expect.soft(text).toContain(reason);
+      expect.soft(text).toMatch(lang === 'tr' ? /kapat.*yeni iş/u : /close.*new job/iu);
+      expect.soft(text).not.toMatch(/Değerlendirme: belirsiz|Evaluation: unknown/u);
+    }
+    expect((await read('deliver', 'other', lang)).text).not.toContain(reason);
+  }
+  expect(forbidden).not.toHaveBeenCalled();
+  results.length = 0;
+  expect((await read('inspect', 'check', 'tr')).text).toContain('Değerlendirme: belirsiz');
+  expect((await read('deliver', 't', 'en')).text).not.toContain(reason);
 });
 
 it('D1 CLI prints each delivery kind truthfully and a denied adoption of delivered files stays exit 78', async () => {

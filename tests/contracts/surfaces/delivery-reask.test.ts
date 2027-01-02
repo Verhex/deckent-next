@@ -18,7 +18,7 @@ import { mountWorkline, settle, until, WORKLINE_TEST_LABELS } from '../support/w
 // the window read before the ticket is no longer the current selection (walk f31d6a2).
 const roots: string[] = [], REF = 'refs/heads/integration', bare = (text: string) => text.replace(/[│┃\s]+/gu, '');
 afterEach(() => { clearConfigCache(); for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
-type Change = Readonly<{ armMs?: number; lang?: 'en' | 'tr'; runsAgain?: () => Promise<boolean>; reattempts?: number; heartbeatMs?: number }>;
+type Change = Readonly<{ conflict?: boolean; armMs?: number; lang?: 'en' | 'tr'; runsAgain?: () => Promise<boolean>; reattempts?: number; heartbeatMs?: number }>;
 async function terminal(change: Change = {}) {
   const root = mkdtempSync(join(tmpdir(), 'deckent-reask-')); roots.push(root); mkdirSync(join(root, '.deckent'));
   writeFileSync(join(root, '.deckent', 'config.json'), JSON.stringify({ targetQueue: { reattempts: change.reattempts ?? 1 }, execution: { docker: { executable: 'docker', imageId: `sha256:${'a'.repeat(64)}`, memoryBytes: 2147483648, pids: 128, cpus: 2,
@@ -32,7 +32,7 @@ async function terminal(change: Change = {}) {
     display: { schemaVersion: 1, labelKey: 'queue.git.target', basisKey: 'queue.git.basis', versionKey: 'queue.git.version', prepareActionKey: 'queue.git.prepare' }, outcome: null, revision: 0, observedAt: 0, freshness: 'last-known', position: 1, responsibility: 'service', basis: null, verification: null, evidenceRefs: [], ...state.ticket });
   const port = terminalDeliveryPort(root, { askDelivery: unpermittedAsk, inspectRun: async () => ({ run: state.run }), inspectInventory: async () => ({ schemaVersion: 1, layout: {}, page: { entries: [{ identity }], nextAfter: null } }),
     previewWorkspacePatch: async () => ({ patch: { changes: [{ path: 'note.txt', before: null, after: { text: 'after\n' } }], baseCommit: 'b'.repeat(40) } }),
-    checkWorkspaceIntegration: async () => { if (state.refused) throw ErrorRegistry.createError('PATCH_BASE_ADVANCED'); return { observation: { source: 'SRC', head: 'b'.repeat(40) }, proposal: 'PROP', scope: { status: 'in-scope' } }; },
+    checkWorkspaceIntegration: async () => { if (change.conflict) throw ErrorRegistry.createError('PATCH_CONFLICT'); if (state.refused) throw ErrorRegistry.createError('PATCH_BASE_ADVANCED'); return { observation: { source: 'SRC', head: 'b'.repeat(40) }, proposal: 'PROP', scope: { status: 'in-scope' } }; },
     prepareWorkspaceIntegration: async () => { throw new Error('must-not-prepare'); }, renderUnifiedDiff: () => '--- a\n+++ b\n@@ -0,0 +1 @@\n+after\n', interactiveDelivery: () => ({ assertAvailable: async () => {}, readDelivery: async () => { throw new Error('no direct send'); } }),
     ...(change.runsAgain ? { workRunsAgain: change.runsAgain } : {}),
     deliveryQueue: { async enqueueTargetQueue(input: { commandId: string }) { made.push(input.commandId); candidate(`candidate-${made.length}`); return view(input.commandId); }, inspectTargetQueue: async (input: { commandId: string }) => ({ schemaVersion: 1, record: view(input.commandId) }), listTargetQueue: async () => ({ schemaVersion: 1, records: [] }) },
@@ -195,4 +195,50 @@ it.each([[false, false], [true, true]] as const)('deckent task deliver on the sa
     await deliverTask(shown.port, target, { locale: 'en', print: (text: string) => { said.push(text); }, ask: async (card: { title: string }) => { cards.push(card.title); return null; } } as never).catch((error: { code: string }) => { said.push(error.code); });
     expect(cards.some(title => title.includes('current base'))).toBe(asks); expect(said.join('\n').includes('does not run this work again')).toBe(!asks); expect(said.includes('PATCH_BASE_ADVANCED')).toBe(!asks); expect(shown.made).toEqual([]);
   } finally { shown.instance.unmount(); }
+});
+
+it('R2: task deliver asks again for the remaining files and reuses both command ids', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'deckent-resume-')); roots.push(root);
+  const identity = { scopeId: 's', runId: 'r', taskId: 'b', attemptId: 'b1', layoutRevision: 'l', generation: 1 };
+  const recovery = { ...identity, commandId: 'held' }, target = { key: 'b', title: 'B', ...identity, recovery };
+  const base = 'b'.repeat(40), after = { text: 'B\n', digest: 'a'.repeat(64), mode: '100644' };
+  const effective = { source: { adapter: { id: 'git', version: 2 } }, baseCommit: base, changes: [{ path: 'b.txt', before: null, after }] };
+  const sent: unknown[] = [];
+  const port = terminalDeliveryPort(root, { askDelivery: unpermittedAsk, inspectRun: async () => ({ run: awaiting() }),
+    inspectInventory: async () => ({ page: { entries: [{ identity }], nextAfter: null } }),
+    previewWorkspacePatch: async () => ({ binding: 'binding', patch: { ...effective, changes: [{ path: 'a.txt', before: null, after }, ...effective.changes] } }),
+    checkWorkspaceIntegration: async () => ({ effective, observation: { source: 'SRC', head: base }, proposal: 'PROP', scope: { status: 'in-scope' } }),
+    prepareWorkspaceIntegration: async () => { throw new Error('must-not-prepare'); }, renderUnifiedDiff: () => '--- a\n+++ b\n@@ -0,0 +1 @@\n+B\n',
+    interactiveDelivery: (answer: (view: unknown) => Promise<string>) => ({ async assertAvailable() {}, async readDelivery() { throw new Error('fresh delivery'); },
+      async reconcileDelivery() { return { state: 'remaining', candidateCommandId: 'original' }; },
+      async deliver(_root: string, command: unknown) {
+        expect(await answer({ operation: 'deliver-integration', ...identity, commandId: 'held', from: base, files: ['b.txt'],
+          changes: [{ path: 'b.txt', before: null, after: after.digest }] })).toBe('yes');
+        sent.push(command); return { plan: { ref: 'ref', commit: 'commit' }, application: 'working-tree' };
+      } }) } as never, { env: homeEnv(join(root, 'home')) })!;
+  for (const choice of ['no', 'yes']) {
+    const cards: string[] = [];
+    await deliverTask(port, target, { locale: 'en', print() {}, async ask(card) { cards.push(JSON.stringify(card)); return cards.length === 1 ? 'yes' : choice; } });
+    expect(cards).toHaveLength(2);
+    expect(cards[1]).toContain('b.txt'); expect(cards[1]).not.toContain('a.txt');
+    expect(sent).toHaveLength(choice === 'no' ? 0 : 1);
+  }
+  expect(sent[0]).toMatchObject({ identity, commandId: 'held', integrationCommandId: 'original' });
+});
+
+it('R2b: task deliver gives a way out of a file conflict in both languages', async () => {
+  for (const locale of ['en', 'tr'] as const) {
+    const message = ErrorRegistry.createError('PATCH_CONFLICT', { locale }).message;
+    const shown = await terminal({ conflict: true, lang: locale });
+    try {
+      const target = awaitingDeliveryTargets([shown.state.run], 'x')[0]!, cards: string[] = [];
+      await expect(deliverTask(shown.port, target, { locale, print() {}, async ask(card) {
+        cards.push(card.body?.[0] ?? ''); return null;
+      } })).rejects.toMatchObject({ code: 'PATCH_CONFLICT' });
+      expect.soft(cards).toEqual([message]);
+      expect(shown.made).toEqual([]);
+    } finally { shown.instance.unmount(); }
+    expect(message).toContain('/do');
+    expect(message).toContain(locale === 'en' ? 'current files' : 'güncel dosyalar');
+  }
 });

@@ -64,7 +64,7 @@ it('keeps coding-tree and isolated BeUser launches behind their own admitted gat
 it('scans after the tree is final and before any connection, supervisor or claim in the gated path', () => {
   const text = files.find(file => file.path === TASK)!.text, at = (needle: string) => { const index = text.indexOf(needle); expect(index, needle).toBeGreaterThan(-1); return index; };
   // R2 (D3a 2026-10-18): the gate runs through scan admission; its scan port is the adapter scan of exactly those views.
-  const gate = at('await enforceAdmittedWorkerTreeGate({ views: workerTreeViews(lease.workspace, readOnlyMounts, start, profile.argv)');
+  const gate = at('await enforceAdmittedWorkerTreeGate({ views: workerTreeViews(lease.workspace, readOnlyMounts, start, profile.argv, profile.nativeSubscription?.promptDelivery)');
   expect(at('await openSealedNativeInput(')).toBeLessThan(at('sealedNodeModules.scanView'));
   expect(at('sealedNodeModules.scanView')).toBeLessThan(gate);
   expect(at('.concat(sealedViews)')).toBeGreaterThan(gate);

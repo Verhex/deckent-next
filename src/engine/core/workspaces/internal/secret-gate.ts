@@ -67,6 +67,16 @@ export async function enforceWorkerTreeGate(scan: WorkerTreeScan, context: Worke
     await recordWorkerTreeExclusions(context.journal, identity, scan.excluded);
     return;
   }
+  const { code, event } = workerTreeRefusalEvent(context, scan);
+  try { await record(event); } finally { await release().catch(() => undefined); }
+  if (scan.status !== 'refused') throw ErrorRegistry.createError(code, { params: { limit: LIMIT_FIELDS[scan.limit], observed: scan.observed, bound: scan.bound } });
+  const shown = scan.findings.slice(0, WORKER_TREE_SHOWN_PATHS);
+  throw ErrorRegistry.createError(code, { params: { count: scan.count, paths: shown.map(finding => `${finding.path} (${finding.rule})`).join(', '),
+    omitted: scan.count - shown.length } });
+}
+
+/** A retained review or answer can be refused before materializing any input files or acquiring a checkout. */
+export function workerTreeRefusalEvent(context: Omit<WorkerTreeGateContext, 'journal'>, scan: Exclude<WorkerTreeScan, { status: 'clean' }>) {
   const refused = scan.status === 'refused', findings = refused ? scan.findings : [];
   const code = refused ? 'WORKER_TREE_SECRET_REFUSED' as const : 'WORKER_TREE_SCAN_INCOMPLETE' as const;
   const { identity, principal } = context;
@@ -75,9 +85,5 @@ export async function enforceWorkerTreeGate(scan: WorkerTreeScan, context: Worke
     subject: { kind: 'worker-tree-refused', runId: identity.runId, taskId: identity.taskId, attemptId: identity.attemptId, code,
       count: refused ? scan.count : 0, findings: findings.slice(0, AUDIT_TRACKED_PATHS_MAX).map(({ path, rule }) => ({ path, rule })),
       limit: refused ? null : scan.limit } };
-  try { await record(event); } finally { await release().catch(() => undefined); }
-  if (!refused) throw ErrorRegistry.createError(code, { params: { limit: LIMIT_FIELDS[scan.limit], observed: scan.observed, bound: scan.bound } });
-  const shown = findings.slice(0, WORKER_TREE_SHOWN_PATHS);
-  throw ErrorRegistry.createError(code, { params: { count: scan.count, paths: shown.map(finding => `${finding.path} (${finding.rule})`).join(', '),
-    omitted: scan.count - shown.length } });
+  return { code, event };
 }

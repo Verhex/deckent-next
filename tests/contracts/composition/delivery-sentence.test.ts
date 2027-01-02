@@ -39,9 +39,9 @@ vi.mock('#adapters/core/local-principal/internal/interactive.js', async original
 const roots: string[] = [];
 afterEach(async () => { vi.restoreAllMocks(); vi.unstubAllEnvs(); clearConfigCache(); await Promise.all(roots.map(root => rm(root, { recursive: true, force: true }))); });
 
-it.skipIf(process.platform !== 'linux').each(['two rounds', 'legacy checks', 'sensitive yes', 'sensitive partial', 'sensitive no', 'preview', 'decline', 'decline and restart', 'batch decline', 'manual after no', 'manual behind a card', 'three behind a card', 'three orders', 'unanswered', 'write failure', 'defaults', 'long checks', 'no system check', 'restart and failure'] as const)('checks delivery orders through the queue host and real Git with %s', async scenario => {
+it.skipIf(process.platform !== 'linux').each(['rollback', 'two rounds', 'legacy checks', 'sensitive yes', 'sensitive partial', 'sensitive no', 'preview', 'decline', 'decline and restart', 'batch decline', 'manual after no', 'manual behind a card', 'three behind a card', 'three orders', 'unanswered', 'write failure', 'defaults', 'long checks', 'no system check', 'restart and failure'] as const)('checks delivery orders through the queue host and real Git with %s', async scenario => {
   tty.open = true;
-  const card = ['preview', 'decline', 'decline and restart', 'batch decline', 'manual after no', 'manual behind a card', 'three behind a card', 'three orders', 'unanswered', 'write failure'].includes(scenario);
+  const card = ['rollback', 'preview', 'decline', 'decline and restart', 'batch decline', 'manual after no', 'manual behind a card', 'three behind a card', 'three orders', 'unanswered', 'write failure'].includes(scenario);
   const rounds = scenario === 'two rounds' || scenario === 'legacy checks', manual = scenario.startsWith('manual');
   const defaults = scenario === 'defaults' || card, absent = scenario === 'no system check', failure = scenario === 'restart and failure';
   for (const [name, value] of Object.entries(process.env)) if (automationMarker({ [name]: value }, getConfigFieldDefault('cli').agentEnvironment)) vi.stubEnv(name, '');
@@ -80,7 +80,7 @@ it.skipIf(process.platform !== 'linux').each(['two rounds', 'legacy checks', 'se
   const store = await openSqliteAttemptStore(path, { busyTimeoutMs: 1000, journalMode: 'wal', durability: 'full' }, { now: Date.now, timeoutMs: 86400000 }, 'forbid', custodyProfiles);
   const separate = scenario === 'three orders', behind = scenario === 'three behind a card' || separate;
   const mixed = scenario.startsWith('sensitive');
-  const ids = rounds ? ['queue-verify-person', 'b', 'd', 'f', 'g'] : mixed ? ['a', 'b', 'd', 'e', 'f'] : behind ? ['a', 'b', 'd', 'f'] : card ? ['a', 'b'] : ['a', 'b', 'c', 'd', 'e'];
+  const ids = scenario === 'rollback' ? ['a'] : rounds ? ['queue-verify-person', 'b', 'd', 'f', 'g'] : mixed ? ['a', 'b', 'd', 'e', 'f'] : behind ? ['a', 'b', 'd', 'f'] : card ? ['a', 'b'] : ['a', 'b', 'c', 'd', 'e'];
   // Replace only the worker process with its retained output. Use real evaluation, acceptance, preparation and Git effects.
   const execute = async (runId: string, file?: string, exitCode = 0) => {
     const identity = { scopeId, runId, taskId: 't', attemptId: 'worker-' + runId, generation: 1, layoutRevision: layout.revision };
@@ -119,14 +119,20 @@ it.skipIf(process.platform !== 'linux').each(['two rounds', 'legacy checks', 'se
     const peer = { pid: process.pid, uid: process.getuid!(), gid: process.getgid!(), assurance: 'linux-so-peercred' as const };
     const words = 'işleri teslim al', signal = new AbortController().signal, request = vi.fn();
     const say = async (turn: string) => {
-      const order = await host.deliverySentence(scopeId, peer, person, words, turn);
+      const order = vi.fn((await host.deliverySentence(scopeId, peer, person, words, turn))!);
       const tool = bindChatOperations()({ projectRoot: project, options, scopeId, person, peer, reference: {} as never, language: 'tr',
         steps: { words, request, deliver: order!, cardWindows: { version: 1, deliveries: true, typedDelivery: true } } });
       expect(await tool.execute({ operation: 'deliveries.open' }, signal, turn)).toMatchObject({ status: 'ok' });
       const line = await tool.openCard!(signal, true);
-      await expect(order!(ids, signal)).rejects.toThrow();
+      if (scenario === 'rollback') expect(order).not.toHaveBeenCalled();
+      else await expect(order(ids, signal)).rejects.toThrow();
       return line;
     };
+    if (scenario === 'defaults') {
+      // A job behind an unanswered card has no Run yet: nothing matches, which is neither a partial nor an ambiguous list.
+      const missing = bindChatOperations()({ projectRoot: project, options, scopeId, person, peer, reference: {} as never, language: 'tr', steps: { words: 'ffffffff işini teslim al', request, deliver: vi.fn(), cardWindows: { version: 1, deliveries: true, typedDelivery: true } } });
+      await missing.execute({ operation: 'deliveries.open' }, signal, 'missing'); expect(await missing.openCard!(signal, true)).toBe('Böyle bir iş bulunamadı ya da iş henüz başlamadı. Bekleyen kart için /approvals açın.');
+    }
     if (rounds) {
       const checks: string[] = [];
       await execute('empty', 'nothing.txt');
@@ -333,6 +339,33 @@ it.skipIf(process.platform !== 'linux').each(['two rounds', 'legacy checks', 'se
       if (scenario === 'decline and restart' || scenario === 'batch decline') await enqueue('b', 'unanswered');
       await prepare('mine');
       const query = { schemaVersion: 1 as const, scopeId, commandId: 'mine' };
+      if (scenario === 'rollback') {
+        await confirm(query, async () => 'yes');
+        const delivered = new Set([queueCommandIds(ticket('a')).delivery]);
+        let sourceCommandId = 'mine';
+        for (const round of [1, 2]) {
+          const undo = 'undo-' + round, again = 'again-' + round;
+          await call('enqueueTargetQueueRollback', { ...query, commandId: undo, sourceCommandId });
+          await confirm({ ...query, commandId: undo }, async () => 'yes');
+          expect(await git(target, 'rev-parse', TARGET)).toBe(base);
+          const runs = await readConfiguredDeliveryRuns(project, scopeId, ['a'], options);
+          expect(runs[0]!.deliveryStatus).toBe('rolled-back');
+          expect(awaitingDeliveryTargets(runs, 'task')).toMatchObject([{ afterRollback: expect.any(String) }]);
+          expect(await say('after-' + undo)).toContain('/deliver');
+          expect(await git(target, 'rev-parse', TARGET)).toBe(base);
+          await enqueue('a', again);
+          await prepare(again);
+          const cards: string[] = [];
+          await confirm({ ...query, commandId: again }, async card => { cards.push(card.operation); return 'yes'; });
+          expect(cards).toEqual(['publish', 'adopt']);
+          delivered.add(queueCommandIds(ticket('a')).delivery);
+          expect(delivered.size).toBe(round + 1);
+          expect(await git(target, 'show', TARGET + ':a.txt')).toBe('test');
+          expect((await readConfiguredDeliveryRuns(project, scopeId, ['a'], options))[0]!.deliveryStatus).toBe('delivered');
+          sourceCommandId = again;
+        }
+        return;
+      }
       if (manual) {
         const original = queueCommandIds(ticket('a'));
         unmark(original.verificationRun);

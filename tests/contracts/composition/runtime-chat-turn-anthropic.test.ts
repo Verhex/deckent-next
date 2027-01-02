@@ -92,6 +92,12 @@ async function runtime(capabilities: readonly string[] = ['tool-calls', 'chat-te
 }
 
 describe.skipIf(process.platform !== 'linux')('agent chat turn with Claude through the runtime service', () => {
+  it('stops a new model turn before the provider request when work secrets cannot be read', async () => {
+    const f = await runtime();
+    await writeFile(join(f.project, '.deck'), 'invalid');
+    await expect(f.client().chatTurn(ask('turn-blocked'), () => undefined)).rejects.toMatchObject({ code: 'DECK_FILE_INVALID' });
+    expect(f.requests).toHaveLength(0);
+  }, 30_000);
   it('streams feature admission on turn stderr through the socket without adding to the model answer', async () => {
     const f = await runtime();
     let limit = 1;

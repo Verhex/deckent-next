@@ -1,3 +1,4 @@
+import { projectJsonStrings, redactWorkText, type KnownSecretSnapshot } from '#platform/index.js';
 import { z } from 'zod';
 import { attemptIdentitySchema, sameAttemptIdentity } from '#domain/index.js';
 import { artifactReceiptSchema, type ArtifactStore } from '#capabilities/index.js';
@@ -46,14 +47,25 @@ export async function verifyRetainedFileReceipts(store: Pick<ArtifactStore, 'rea
     await store.read(output.identity.scopeId, file.receipt);
   }
 }
-export async function retainRecoveredOutput(store: ArtifactStore, request: SandboxRequest, output: { stdout: string; stderr: string }, files: readonly CollectedOutputFile[] = []) {
-  const envelope = outputSchema.parse({ schemaVersion: 1, identity: request.identity, completeness: 'partial', ...output, ...await retainFiles(store, request, files) });
+/** Seal only masked model text, including standalone review verdicts. Never reserialize the verdict or change its digest fields. */
+function workerOutput(stdout: string, known?: KnownSecretSnapshot) {
+  return stdout.split('\n').map(line => {
+    if (!/^\s*\{/u.test(line)) return line;
+    let value;
+    try { value = JSON.parse(line); } catch { return line; }
+    if (value?.kind !== 'native-worker-report' && !(value?.verdict && value.outputDigest)) return line;
+    return projectJsonStrings(line, (text, field) => ['reason', 'question', 'summary', 'sharedNotes', 'openQuestions'].includes(field)
+      ? redactWorkText(text, known) : text);
+  }).join('\n');
+}
+export async function retainRecoveredOutput(store: ArtifactStore, request: SandboxRequest, output: { stdout: string; stderr: string }, files: readonly CollectedOutputFile[] = [], known?: KnownSecretSnapshot) {
+  const envelope = outputSchema.parse({ schemaVersion: 1, identity: request.identity, completeness: 'partial', ...output, stdout: workerOutput(output.stdout, known), ...await retainFiles(store, request, files) });
   return store.put(request.identity.scopeId, new TextEncoder().encode(JSON.stringify(envelope)));
 }
-export async function retainOutput(store: ArtifactStore, request: SandboxRequest, result: SandboxResult, files: readonly CollectedOutputFile[] = []) {
+export async function retainOutput(store: ArtifactStore, request: SandboxRequest, result: SandboxResult, files: readonly CollectedOutputFile[] = [], known?: KnownSecretSnapshot) {
   const output = outputSchema.parse({ schemaVersion: 1, identity: request.identity,
     completeness: files.some(file => file.status !== 'collected') ? 'partial' : result.outputCompleteness,
-    stdout: result.stdout, stderr: result.stderr, ...await retainFiles(store, request, files) });
+    stdout: workerOutput(result.stdout, known), stderr: result.stderr, ...await retainFiles(store, request, files) });
   return store.put(request.identity.scopeId, new TextEncoder().encode(JSON.stringify(output)));
 }
 export async function verifyRetainedOutput(store: ArtifactStore, record: DispatchRecord): Promise<void> {

@@ -640,6 +640,14 @@ upgrades with `deckent policy upgrade --template current --scope <id> --preview`
   When project and global settings are one file, the global layer and its permission apply. A refused or expired approval stays final and
   a given one covers one write; a new request opens only with a new Yes on a card that says so. `n` leaves one decision; Esc or Ctrl+C ends the setup. `--verbose` first prints the signed
   persona and skill texts. `--status [--json]` shows what is there and changes nothing.
+- **Agent work.** `/agents [page]` and `deckent agents [--page N] [--json]` show the recorded selection, task order, waits and
+  scorecards. `deckent agents stats [<id>] [--page N] [--json]` uses the same read. `hidden` flags omissions without a count.
+  CLI JSON and MCP `inspect_agent_stats` responses now use v2. Queries stay at v1. Readers migrating from v1 should
+  use `lastPass.keyCount` in place of `lastPass.keys.length`. The cross-scope `lastPass.position` is no longer returned.
+  Restricted readers get a null `lastPass`. The job limit applies after access checks. Verified approval waits take priority.
+  `scanLimited` flags a partial job list from the first page. Use `/runs` for older jobs and `/approvals` for approvals.
+  `rows.truncated` flags the independent scorecard read limit (`readRowsMax`). `unreadable` reports skipped records, including damaged metrics.
+  For status `catalog-unavailable`, `catalogIssue` is either `key-unavailable` or `integrity`.
 - **Agents and skills.** `deckent agents` lists agents (`inspect <id>`, `skills`, `skill <id>`, `stats [<id>]`); `define --input <file>`
   and `define-skill --input <file>` are cards on your own terminal. MCP `list_agents`, `inspect_agent`, `list_skills`, `inspect_skill`
   and `inspect_agent_stats` are read-only.
@@ -658,9 +666,15 @@ upgrades with `deckent policy upgrade --template current --scope <id> --preview`
 - **Built-in agents.** A release can carry one signed package with deckent's first agents and skills. Installing it takes two decisions of a
   person: trust its publisher in this scope, then install. All of it is written in one step or none of it. This source has no
   publisher key yet, so there is nothing to install. To withdraw trust: `deckent agents revoke-signer <key-id>`; that key cannot be trusted
-  again in the scope. If the installed package's kept copy is missing or altered, `deckent agents setup --status --json` says
+  again in the scope. When a later deckent release carries a later version signed with the same key, `deckent agents setup --status` says so and
+  `deckent agents setup` offers one upgrade card; `--verbose` shows the new texts first. Everything is upgraded in one step or nothing is, and no answer or a refusal leaves the
+  installed version working. Each member gets a new revision: the agent starts again as a candidate, a job that was already accepted ends with its own revision, and earlier revisions, scorecards and receipts stay. The card names the work classes the
+  agent is active for now. An agent that the new version leaves out, or ships as waiting, takes no new job from then on; its record stays, and a later version can bring it back. An earlier version, another publisher key, a
+  withdrawn version or key, and an agent or skill that you changed or retired are refused with the reason. If the installed package's kept copy is missing or altered, `deckent agents setup --status --json` says
   `"storedCopy": "damaged"`, and jobs with its skills do not start. `deckent agents setup` then opens
-  a repair card that puts the same signed copy back; a deckent version with another copy cannot, says so and ends with exit code 1. `"busy"`
+  a repair card that puts the same signed copy back; a deckent version with another copy cannot, says so and ends with exit code 1. `"copies"` lists every installed version's copy; for an earlier
+  version only jobs accepted with it are stopped, the card puts that copy back without changing the installed version, and when this deckent does not hold it, ask for those jobs again. The card names the publisher
+  who signed that copy and a withdrawal since (`repairOf`). A repair that was approved and not done ends with exit code 1 and the reason. `"busy"`
   means another command is using the package store: run it again in a moment. `"unsafe"` means the owner,
   permission or links of a file or folder in the package store are not as required, and `"too-large"` that the copy is over `artifacts.maxBytes`: deckent
   changes nothing and ends with exit code 1. It names a `chmod` command only for one path of your own whose permission alone is wrong (`copyFix`). A job whose
@@ -698,22 +712,26 @@ message. Work in a source checkout that you have reviewed, after `npm ci` and `n
    key id only; note the key id. An existing file is never replaced.
 3. **Make a second copy** of that file on another offline medium of the same kind. The file is not protected by a passphrase, so the medium must be
    encrypted. Disconnect the medium, connect it again and read the copy back: `node scripts/agent-package.mjs public --key <copy>` must print the key id of step 2.
-   A lost key cannot be recovered; the next package then needs a new key, and every person must trust that one.
+   A lost key cannot be recovered; the next package then needs a new key, and every person must trust that one. A scope that has
+   a package signed with the old key cannot upgrade it to a package signed with the new one.
 4. **Read what you sign:** `assets/agent-catalog/first-agents/` (`source.json` and the three `SKILL.md` files).
 5. **Sign:** `node scripts/agent-package.mjs sign --key /media/you/keys/deckent-publisher.pem --name "<publisher name>" --out /tmp/first-agents.bundle.json --values /tmp/first-agents.values.json`
+   If another version ships now, the command first asks you to copy its signed file to `assets/agent-catalog/first-agents-earlier/<version>.bundle.json`; releases ship it, so that
+   a damaged copy can be put back for jobs accepted with that version. Keep these files in the repository. The command adds that version, its publisher and its file digest to
+   `released` in the values file; each earlier version is checked with its own key, so this also works after a key change.
    It writes both files itself (do not redirect with `>`) and replaces neither. To sign again, give new names or remove both old files.
 6. **Check:** `node scripts/agent-package.mjs verify --bundle /tmp/first-agents.bundle.json --record /tmp/first-agents.values.json` must say `"shipped": true`.
 7. **Put the key medium away.** Hand over only the two files of step 5; both are public.
-8. In a normal reviewed change, the bundle becomes `assets/agent-catalog/first-agents.bundle.json`, and `publisher` and `manifestDigest` from the
+8. In a normal reviewed change, the bundle becomes `assets/agent-catalog/first-agents.bundle.json`, and `publisher`, `manifestDigest` and `released` from the
    values file go into `src/engine/core/hub-client/internal/first-agents.json`. After a new build, `node scripts/agent-package.mjs verify` checks the
-   repository, and `node scripts/build-dist.mjs --out .pack/dist` checks it again before it packs. `--out` is needed: after a build `.pack` holds
+   repository, and `node scripts/build-dist.mjs --out .pack/dist` checks it again before it packs. Both stop when a file of a version in `released` is missing, different or a link, or when the folder holds another file; never remove an entry. `--out` is needed: after a build `.pack` holds
    other files, and build-dist does not replace them. If a run stops halfway, remove `.pack/dist` before the next one. Compare the key id with the one you noted in step 2.
 
 **Never sign a published version again.** Raise `version` first, even if only the signature or the publisher name changes: a scope that installed the
 earlier copy answers `conflict` to the new one. Any change to the sources needs a higher `version` in `source.json` and in the product record, and a new signature. If the key leaks, add its
 key id to `revoked.keyIds` in the product record, publish, and start again at step 2.
 That stops new installations and takes the package's agents and skills out of new selection. It does not move a scope that has already
-installed the package to the new one: there the new package answers `conflict`, because the earlier version and its names are in place.
+installed the package to the new one: there the new package answers `conflict`, because the earlier version was signed with the old key.
 
 ## Installation recovery sets
 

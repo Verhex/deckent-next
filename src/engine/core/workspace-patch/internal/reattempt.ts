@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { isCodedError, isConflictEdge, queueApprover, queueServiceActor, sameAttemptIdentity, taskGraphSchema, type AttemptIdentity, type ExecutionProfileDefinition, type VerifiedPrincipal, type RunSnapshot, type TargetQueueRecord, type TargetQueueRequest, type TaskGraph } from '#domain/index.js';
+import { reviewForAuthor, isCodedError, isConflictEdge, queueApprover, queueServiceActor, sameAttemptIdentity, taskGraphSchema, type AttemptIdentity, type ExecutionProfileDefinition, type VerifiedPrincipal, type RunSnapshot, type TargetQueueRecord, type TargetQueueRequest, type TaskGraph } from '#domain/index.js';
 import { verifiedPrincipal } from '#engine/core/authentication/index.js';
 import type { ArtifactStore } from '#capabilities/index.js';
 import type { QueueReattemptView, TargetQueueApplication } from '#engine/core/effect/index.js';
@@ -19,7 +19,7 @@ export function reattemptCommandIds(record: Pick<TargetQueueRecord, 'request'>) 
 /** What the sealed Run alone says: this work ended with settled effects, its worker reaches only its workspace and it takes no other task's inputs. */
 export function workRunsAgain(run: RunSnapshot, taskId: string, effects: (profile: ExecutionProfileDefinition) => ReattemptEffects): boolean {
   const task = run.graph.tasks.find(row => row.id === taskId);
-  return !!task && !task.inputs?.length && settledInWorkspace(run, taskId, run.bindings.find(row => row.identity.taskId === taskId), effects);
+  return !!task && !reviewForAuthor(run.graph, taskId) && !task.inputs?.length && settledInWorkspace(run, taskId, run.bindings.find(row => row.identity.taskId === taskId), effects);
 }
 const settledInWorkspace = (run: RunSnapshot | null, taskId: string, binding: RunSnapshot['bindings'][number] | undefined, effects: (profile: ExecutionProfileDefinition) => ReattemptEffects) => {
   const progress = run?.progress.find(row => row.taskId === taskId), profile = run?.execution.tasks.find(row => row.taskId === taskId)?.profile;
@@ -35,7 +35,7 @@ export function reattemptEligibility(record: TargetQueueRecord, run: RunSnapshot
   const task = run?.graph.tasks.find(row => row.id === taskId), progress = run?.progress.find(row => row.taskId === taskId);
   const binding = run?.bindings.find(row => sameAttemptIdentity(row.identity, request.identity));
   if (record.state !== 'settled' || record.outcome !== 'conflict-needs-reattempt' || record.reason !== 'PATCH_BASE_ADVANCED' || record.batchDigest !== null
-    || request.operation === 'rollback' || !task || progress?.phase !== 'accepted') return 'DELIVERY_REATTEMPT_NOT_ELIGIBLE';
+    || request.operation === 'rollback' || !task || !run || reviewForAuthor(run.graph, taskId) || progress?.phase !== 'accepted') return 'DELIVERY_REATTEMPT_NOT_ELIGIBLE';
   // Uncertain or external effects stay with reconciliation and a human: never a silent second execution.
   if (!settledInWorkspace(run, taskId, binding, effects)) return 'DELIVERY_REATTEMPT_EFFECTS';
   const adopted = (predecessor: string) => {

@@ -1,6 +1,6 @@
 import { redactSensitive, t, terminalSafeText, type Locale } from '#platform/index.js';
 import type { AutonomyEvaluation, DeliverySummary } from '#engine/index.js';
-import { acceptanceEvidenceQualifier } from '#surfaces/core/cli-human/index.js';
+import { acceptanceEvidenceQualifier, safeCell } from '#surfaces/core/cli-human/index.js';
 import { actionLabels, flagLabels, holdReasonLabels, modelVerdictLabels, operationLabels, phaseLabels, sizeLabels, verdictLabels } from './labels.js';
 import limits from './limits.json' with { type: 'json' };
 
@@ -19,7 +19,9 @@ function bound(line: string, max: number): string {
   const chars = [...line];
   return chars.length <= max ? line : `${chars.slice(0, Math.max(1, max - 1)).join('')}…`;
 }
-function evidenceWords(evidence: DeliverySummaryEvidence, locale: Locale): string {
+function evidenceWords(evidence: DeliverySummaryEvidence, locale: Locale, reviewed = false): string {
+  if (reviewed && evidence.length) return evidence.map(row => row.kind === 'exit-code'
+    ? t('cli.human.acceptance.exitCode', {}, locale) : acceptanceEvidenceQualifier([row.evaluator], locale)).join('; ');
   return evidence.length ? acceptanceEvidenceQualifier(evidence.map(row => row.evaluator), locale) : t('delivery.accepted.noEvidence', {}, locale);
 }
 type DeliverySummaryEvidence = DeliverySummary['acceptance']['evidence'];
@@ -28,7 +30,7 @@ export function renderDeliverySummary(summary: DeliverySummary, locale: Locale, 
   const max = Math.max(limits.minLineChars, options.maxLineChars ?? limits.lineChars), lines: string[] = [];
   const target = summary.target.state === 'available' ? safe(summary.target.id) : t('delivery.target.unavailable', {}, locale);
   const omit = new Set(options.omit ?? []);
-  if (!omit.has('title')) lines.push(summary.title.source === 'untitled' ? t('delivery.title.untitled', {}, locale) : t('delivery.title', { title: safe(summary.title.text) }, locale));
+  if (!omit.has('title')) lines.push(summary.title.source === 'untitled' ? t('delivery.title.untitled', {}, locale) : t('delivery.title', { title: safeCell(summary.title.text, undefined, true) }, locale));
   if (!omit.has('operation')) lines.push(operationLabels(locale, target)[summary.operation]);
   const { outcome, change, tests, model, risk, acceptance } = summary;
   lines.push(outcome.state === 'available' ? t('delivery.outcome', { summary: outcome.truncated ? `${safe(outcome.summary)} …` : safe(outcome.summary) }, locale)
@@ -44,12 +46,15 @@ export function renderDeliverySummary(summary: DeliverySummary, locale: Locale, 
       paths: change.outOfScope.length < change.outOfScopeCount ? t('delivery.change.pathsMore', { paths: change.outOfScope.map(safe).join(', '), more: change.outOfScopeCount - change.outOfScope.length }, locale) : change.outOfScope.map(safe).join(', ') }, locale));
     if (change.scope === 'unscoped') lines.push(t('delivery.change.unscoped', {}, locale));
   }
-  const accepted = { verdict: verdictLabels(locale)[acceptance.verdict], criteria: acceptance.criteriaCount, evidence: evidenceWords(acceptance.evidence, locale) };
+  const verdict = acceptance.reviewer && acceptance.verdict === 'accepted-unverified'
+    ? t('delivery.accepted.personReviewed', {}, locale) : verdictLabels(locale)[acceptance.verdict];
+  const accepted = { verdict, criteria: acceptance.criteriaCount, evidence: evidenceWords(acceptance.evidence, locale, !!acceptance.reviewer) };
   lines.push(acceptance.criteriaCount === 1 ? t('delivery.acceptedOne', accepted, locale) : t('delivery.accepted', accepted, locale));
+  if (acceptance.reviewer) lines.push(t('delivery.review.accepted', { reviewer: safe(acceptance.reviewer) }, locale));
   lines.push(tests.worker.state === 'available' ? t('delivery.tests.worker', { passed: tests.worker.passed, failed: tests.worker.failed, notRun: tests.worker.notRun, unknown: tests.worker.unknown }, locale)
     : tests.worker.state === 'withheld' ? t('delivery.tests.worker.withheld', {}, locale) : t('delivery.tests.worker.unavailable', {}, locale));
   lines.push(tests.verification.state === 'available' ? t('delivery.tests.verification', { run: safe(tests.verification.runId),
-    phase: phaseLabels(locale)[tests.verification.phase], evidence: evidenceWords(tests.verification.evidence, locale) }, locale)
+    phase: phaseLabels(locale)[tests.verification.phase], evidence: evidenceWords(tests.verification.evidence, locale, !!acceptance.reviewer) }, locale)
     : tests.verification.state === 'withheld' ? t('delivery.tests.verification.withheld', {}, locale) : t('delivery.tests.verification.unavailable', {}, locale));
   lines.push(model.state === 'available' ? t('delivery.model', { channel: safe(model.requested.channelId), model: safe(model.requested.modelId),
     verdict: modelVerdictLabels(locale, safe(model.requested.channelId))[model.verdict] }, locale) : model.state === 'withheld' ? t('delivery.model.withheld', {}, locale) : t('delivery.model.unavailable', {}, locale));

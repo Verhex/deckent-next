@@ -1,3 +1,4 @@
+import { workTextProtection } from '#composition/core/secrets/index.js';
 import { resolve } from 'node:path';
 import { ArtifactError } from '#capabilities/index.js';
 import { getConfigKnownSecrets, inspectProductDirectory, isAuthorizationRefusal, PERSON_AUTHORIZATION_REFUSALS, type ConfigLoadOptions } from '#platform/index.js';
@@ -40,12 +41,13 @@ export async function describeConfiguredDeliverySummaries(root: string, input: r
           await rights.authorizeIdentity('read-output', identity, c.principal);
           const began = since ??= Date.now(), resolved = await resolveGitWorkTarget(resolve(root), { ...execution, git: cardReadGit(execution.git, began) }, c.layout);
           const target = new GitIntegrationTarget({ ...execution.git, ...resolved.git, workspaceRoot: await inspectProductDirectory(c.layout, 'workspaces') },
-            { ...c.config.artifacts.patchPreview, maxBytes: c.config.artifacts.maxBytes }, undefined, async () => starts, ticket ? 'queue' : undefined);
+            { ...c.config.artifacts.patchPreview, maxBytes: c.config.artifacts.maxBytes }, undefined, async () => starts, ticket ? 'queue' : undefined, { targets: execution.adoption.targets, store: reader });
           const effective = ticket ? await readQueueCandidateEffect(ticket.basis, reader, artifacts, c.config.artifacts.maxBytes, (manifest, stored) => target.effective(manifest, stored, began)) : await target.effective(null, patch, began);
           return effective ? workspacePatchChangeFacts(effective.patch, await patches.scope(identity, effective.patch), ticket?.direction, effective.merged) : 'unread' as const;
         };
         // REVISE 2734 R3: the same scope config snapshot's known secrets mask every card string (the shadow path already carries them).
-        const app = (ticket: Ticket) => new DeliverySummaryApplication({ store: reader, artifacts, runs: new RunPolicyAuthorization({ async load() { return c.document; } }), attempts, known: getConfigKnownSecrets(c.config),
+        const { config, hidden } = await workTextProtection(c, options);
+        const app = (ticket: Ticket) => new DeliverySummaryApplication({ store: reader, artifacts, runs: new RunPolicyAuthorization({ async load() { return c.document; } }), attempts, known: getConfigKnownSecrets(config), hideTitle: Boolean(hidden),
           // No retained patch (or an unreadable one) is no change evidence; a policy refusal stays a refusal (the application shows it as withheld).
           change: async identity => { try { const { patch, scope } = await patches.preview(identity);
             try { const starts = await startsOf(patch); if (starts || ticket !== undefined) return await built(identity, patch, starts, ticket); } catch (error) { return isAuthorizationRefusal((error as { code?: unknown } | null)?.code, { include: PERSON_AUTHORIZATION_REFUSALS }) ? 'refused' : 'unread'; }

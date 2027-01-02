@@ -5,7 +5,7 @@ export { readIdentityProfileConfig, registerProviderConfig, /** @deprecated No i
 export { registerOperationAdapterModule, registerSecretGrantStore, registerSecretStoreBackend, sealExtensionRegistries } from '#adapters/core/extension-registry/index.js';
 export { openServiceLedgerAnchor, withOperationInventory, type OperationInventory, openSqliteAttemptStore, openSqliteInventoryReader, inventoryReadsPerCall, withInventoryReads, upgradeExistingProductLedger, type LedgerUpgrade } from '#adapters/core/attempt-store/index.js';
 export type { SqliteAttemptStore, SqliteInventoryReader, SqliteInventoryOptions } from '#adapters/core/attempt-store/index.js';
-export { readMonitorRunPage, readMonitorStatus, readMonitorLedger, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ readMonitorInstall, prepareMonitorInstall, indexMonitorInstall, stampMonitorInstall, readMonitorRunResults, readRunChanges, listSurfaceRunIds, followLedgerSurface, type MonitorLedgerOptions } from '#adapters/core/monitor-ledger/index.js';
+export { reversedDeliveries, rollbackEvidence, readMonitorRunPage, readMonitorStatus, readMonitorLedger, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ readMonitorInstall, prepareMonitorInstall, indexMonitorInstall, stampMonitorInstall, readMonitorRunResults, readRunChanges, listSurfaceRunIds, followLedgerSurface, type MonitorLedgerOptions } from '#adapters/core/monitor-ledger/index.js';
 export type { SqliteLedgerOptions } from '#adapters/core/sqlite-ledger/index.js';
 export { readScopeCompanies, ledgerIsCurrent, registerLedgerScopes, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ type ScopeRegistration } from '#adapters/core/sqlite-ledger/index.js';
 export { DockerSupervisor, recordedDockerSupervisor, validateDockerSupervisorProfile, recordedWorkerIsolation, validateDockerTaskProfile, resolveDockerTaskProfile, classifyDockerTaskEffects, dockerTaskSilenceDeadline, dockerTaskHiddenPaths, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ DockerTaskProfileError, identifyDockerRequest, runNodeDockerCommand, DockerCommandFailure,
@@ -17,7 +17,7 @@ export type { GitWorkspaceOptions, GitWorkspaceLease } from '#adapters/core/git-
 export { gitSourcePreimageSchema, gitSourceBaseSchema, fingerprintGitSource } from '#adapters/core/git-workspace/index.js';
 export type { /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ GitSourcePreimage, GitSourceBase } from '#adapters/core/git-workspace/index.js';
 export { GitRunWorkspaceProvider } from '#adapters/core/git-workspace/index.js';
-export { gitRefFileSource, gitCommittedInputSource, resolveGitWorkTarget, selectWorkTarget, workTargetRefFileSource } from '#adapters/core/git-workspace/index.js';
+export { gitRefFileSource, gitCommittedInputSource, checkWorkTargetPath, resolveGitWorkTarget, selectWorkTarget, workTargetRefFileSource } from '#adapters/core/git-workspace/index.js';
 export { gitInputMountTracked } from '#adapters/core/git-workspace/index.js';
 export { nativeCodingDependencyLayout } from '#adapters/core/native-coding/index.js';
 export { codingPreparedInput, produceCodingPackageList, openPreparedPackageInput, packageTargetIdentity, writePreparedPackageList } from '#adapters/core/setup-detect-coding/index.js';

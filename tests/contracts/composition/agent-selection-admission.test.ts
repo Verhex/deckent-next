@@ -31,7 +31,7 @@ const graph = { schemaVersion: 4, revision: 1, tasks: [{ id: 't', kind: 'coding'
   workInput: { schemaVersion: 2, task: 'Append the line "done" to note.txt.', scope: { paths: ['note.txt'] }, acceptance: 'note.txt ends with "done".' } }],
   criterionDefinitions: [{ id: 'exit', version: 1, description: 'Accept zero exit', evaluator: { id: 'process-exit', version: 1 }, parameters: { acceptedExitCodes: [0] } }] };
 const witness = { attest: async () => true };
-async function seeded(installed: object = registry) {
+async function seeded(installed: object = registry, deep = false) {
   const project = await mkdtemp(join(tmpdir(), 'dn-agent-admission-')); roots.push(project); const data = join(project, 'd');
   await mkdir(join(project, '.deckent'), { recursive: true }); const options = { env: { HOME: join(project, 'h') } };
   await writeFile(join(project, '.deckent/config.json'), JSON.stringify({ layout: { root: data }, admission: { poolId: 'p', executionSlots: 1, inFlightSlots: 1,
@@ -49,7 +49,7 @@ async function seeded(installed: object = registry) {
   let sequence = 0;
   const command = (fields: Record<string, unknown>) => ({ schemaVersion: 1, commandId: `catalog-${++sequence}`, scopeId: 's', ...fields });
   await applyModelCatalog(project, command({ action: 'register', catalog: await seedCatalog('codex-cli-subscription') }), options);
-  await witnessedModelActivation('applyModelCatalog', project, options, [null, 'gpt-6-luna'].map(modelId =>
+  await witnessedModelActivation('applyModelCatalog', project, options, [null, 'gpt-6-luna', ...(deep ? ['gpt-6.1-sol'] : [])].map(modelId =>
     command({ action: 'activate', channelId: SEED_CHANNEL, modelId, expectedRevision: 0 })));
   const task = (runId: string) => { const db = new DatabaseSync(path, { readOnly: true });
     try { return (JSON.parse(String(db.prepare('SELECT snapshot FROM runs WHERE run_id = ?').get(runId)!['snapshot'])) as { execution: { tasks: Record<string, unknown>[] } }).execution.tasks[0]!; } finally { db.close(); } };
@@ -121,4 +121,26 @@ it('K8: use-for-work previews exact catalog pins, then the admission port rechec
   await writeFile(policyPath, JSON.stringify(policy));
   await withConfiguredRunAdmission(f.project, c, f.options, app => expect(app.create({ schemaVersion: 1, commandId: 'stale-pin', scopeId: 's', runId: 'stale', graph }))
     .rejects.toMatchObject({ code: 'AGENT_USE_PIN_MISMATCH' }), undefined, [pin]);
+});
+
+it('records both agents for an opted-in proposal and replays the same pending card', async () => {
+  const review = { id: 'independent-review', version: 1 };
+  const { REVIEW_WORK_CLASSES } = await import('#domain/index.js');
+  const f = await seeded({ ...registry, workClasses: REVIEW_WORK_CLASSES, kinds: [...registry.kinds, { kind: review.id, profile: registry.kinds[0]!.profile, workspaceDelivery: 'none' }],
+    evaluators: [...registry.evaluators, { ...review, implementation: review }] }, true);
+  for (const workClass of ['small', 'review']) await defineConfiguredAgent(f.project, { schemaVersion: 1, commandId: workClass, scopeId: 's', agentId: workClass, expectedRevision: null,
+    content: { name: workClass, persona: 'Keep the evidence', workClasses: [workClass], skills: [], parentAgentId: null } }, f.options, witness);
+  const proposal = { schemaVersion: 1 as const, commandId: 'p', proposalId: 'p', scopeId: 's', runId: 'proposed', proposer: (({ id, issuer, subject }) => ({ id, issuer, subject }))(readLocalOsIdentity()),
+    source: { kind: 'human' as const }, budgetCeiling: { currency: 'USD', limitMinorUnits: 0 }, requiredPermissions: [], graph };
+  const { parseRunProposalRecord } = await import('#engine/index.js');
+  for (let i = 0; i < 2; i++) {
+    const record = (await proposeRun(f.project, proposal, f.options)).proposal;
+    expect(record).toMatchObject({ status: 'pending', reason: 'RUN_APPROVAL_REQUIRED', binding: { admission: {
+      standingAdmission: false, agents: [{ agentId: 'small' }, { agentId: 'review' }] } } });
+    const pending = (taskId: string) => parseRunProposalRecord({ ...record, approval: { ...record.approval,
+      workerCli: [{ taskId, source: 'recorded', cliVersion: null }] } });
+    const taskId = record.binding.admission!.agents![1]!.taskId;
+    expect(() => pending('unplanned')).toThrow(expect.objectContaining({ code: 'RUN_PROPOSAL_CORRUPT' }));
+    expect(pending(taskId).approval?.workerCli?.[0]?.taskId).toBe(taskId);
+  }
 });

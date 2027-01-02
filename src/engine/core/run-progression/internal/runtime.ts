@@ -51,6 +51,12 @@ export class RunLifecycleRuntimeLoop {
   private async failed(query: ProgressionCursor, error: unknown) {
     const key = this.key(query), revision = error instanceof RunProgressionFailure ? error.revision : null;
     const code = error && typeof error === 'object' && 'code' in error ? error.code : null;
+    // A closed secret source blocks preparation, not the Run itself. The next turn repeats every authorization.
+    if (typeof code === 'string' && /^(?:DECK_FILE_INVALID|SECRET_STORE_(?:CORRUPT|UNSAFE|UNAVAILABLE|TRUST_REQUIRED|BUSY)|SECRET_HELPER_(?:FAILED|TIMEOUT|OUTPUT_LIMIT|DENIED|INVALID)|SECRET_PROJECT_VAULT_(?:CLAIMED|OWNERSHIP_LOST|OWNER_UNOBSERVABLE))$/u.test(code)) {
+      // Even a service tuned to poll every millisecond waits at least the standard polling interval.
+      this.retryNotBefore.set(key, this.now() + Math.max(this.settings.failureBackoffMs, getConfigFieldDefault('runRuntime').pollIntervalMs));
+      await this.report(query, error); return;
+    }
     if (code === 'RUN_PROGRESSION_SESSION_UNVERIFIED') {
       this.suspended.add(key); this.retryNotBefore.set(key, this.now() + this.settings.failureBackoffMs);
       await this.report(query, error); return;

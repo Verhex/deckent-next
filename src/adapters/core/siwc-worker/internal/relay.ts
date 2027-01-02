@@ -87,7 +87,7 @@ type SiwcWorkerRelayInput = {
    * the native Codex worker of this profile runs with. `instructions`: the compiled core prompt for that file. */
   readonly config?: readonly string[]; readonly instructions?: string | null;
   /** The profile asks for the structured final report (native `finalReport`): the turn carries the report schema and the host reads its answer. */
-  readonly finalReport?: boolean;
+  readonly finalReport?: boolean; readonly reviewing?: boolean;
   readonly now?: () => number };
 /**
  * U9-6a/6b/6c host side of one SIWC worker launch. A fresh 0700 directory holds one 0600 UNIX socket that is bind-mounted into exactly one
@@ -118,7 +118,7 @@ export async function openSiwcWorkerRelay(input: SiwcWorkerRelayInput) {
     if (!response.headersSent) response.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' });
     response.end(JSON.stringify({ error: { type: 'deckent_relay_refused', code: reason } }));
   };
-  const turn = createAppServerTurn({ prompt: input.prompt, model: binding.model, version: input.version, ...(input.finalReport ? { outputSchema: finalReportJsonSchema() } : {}), approve: async request => {
+  const turn = createAppServerTurn({ prompt: input.prompt, model: binding.model, version: input.version, ...(input.finalReport ? { outputSchema: finalReportJsonSchema(input.reviewing) } : {}), approve: async request => {
     const accepted = !revoked && await input.live() && await input.approve(request);
     // The decision is durable before the app-server hears it: an unrecorded accept is answered as a decline.
     return await record({ kind: 'approval', reason: `${request.kind}:${accepted ? 'accept' : 'decline'}` }) && accepted && !revoked;

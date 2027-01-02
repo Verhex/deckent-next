@@ -5,9 +5,9 @@ export const securityErrors: ErrorDefinitions = errorTable('security', plainErro
   // SEC-3 (F33): config issue reasons; the text names no reference, secret name or value.
   SECRET_REFERENCE_PROJECT_LAYER: 'config', SECRET_REFERENCE_LEAVES_HOST: 'config',
 }), {
-  // SEC-1 (A48-D5, F32): an authority write without the service-held terminal witness, or from the MCP actor; nothing was written.
-  // alpha.55.1: a protected config root (`config set|unset <key>` on any human surface) names the setting and the person's own terminal.
-  // S-05 (2026-10-27): `models.create-budget|revise-budget|reconcile-spending` (surface) and `manageProviderSpend` (runtime service) name the spend command.
+  WORK_TEXT_SECRET_REFUSED: { category: 'error', render: (p, l) => ({ message: p['field'] === undefined ? t('error.WORK_TEXT_SECRET_REFUSED.recorded', p, l) : p['taskId'] === undefined
+    ? t('error.WORK_TEXT_SECRET_REFUSED.field', p, l) : t('error.WORK_TEXT_SECRET_REFUSED', p, l) }) },
+  // SEC-1: witness refusals name the protected setting or spend command for the person's terminal.
   AUTHORITY_WITNESS_REQUIRED: { category: 'error', render: (p, l) => {
     const config = typeof p['operation'] === 'string' ? /^config (?:set|unset) (\S+)$/u.exec(p['operation']) : null;
     // S-05: a budget change or held-spend reconciliation names the command to run at the person's own terminal.

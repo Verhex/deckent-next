@@ -1,16 +1,22 @@
 import { randomUUID } from 'node:crypto';
-import { constants } from 'node:fs';
+import { constants, lstatSync } from 'node:fs';
 import { link, lstat, mkdir, open, readdir, readlink, rename, unlink, writeFile, type FileHandle } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { z } from 'zod';
 import type { GitWorkspaceOptions } from '#adapters/core/git-workspace/index.js';
 import { withExclusiveFileLock } from '#adapters/core/file-lock/index.js';
 import { makePrivateDirectory, readPrivateFile } from '#platform/index.js';
-import { historyPathSchema, patchDigest, SnapshotBudget, WorkspacePatchError, type IntegrationDeliveryCommand, type IntegrationDeliveryPlan, type IntegrationDeliveryTarget, type IntegrationManifest,
+import { changesOnStarts, historyPathSchema, patchDigest, SnapshotBudget, WorkspacePatchError, type IntegrationDeliveryCommand, type IntegrationDeliveryPlan, type IntegrationDeliveryTarget, type IntegrationManifest, type IntegrationObservation, type PatchStarts,
   type IntegrationCommitMetadata, type PatchFile, type PatchLimits, type WorkspacePatch } from '#engine/index.js';
 import { GitIntegrationDelivery } from './delivery.js';
 import { hashStreaming } from './snapshot.js';
 import format from './working-tree-format.json' with { type: 'json' };
+// A partial or unreadable reversal is not evidence that the original write still stands.
+export function rollbackStarted(root: string, ref: string) {
+  if (!/^refs\/deckent\/deliveries\/[0-9a-f]{64}$/u.test(ref)) return true;
+  try { return !!lstatSync(join(root, format.deliveries, basename(ref) + format.rollback, format.journal), { throwIfNoEntry: false }); }
+  catch { return true; }
+}
 const DIRECTORY = constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW;
 const code = (error: unknown) => (error as { code?: unknown } | null)?.code;
 const unsafe = () => { throw new WorkspacePatchError('PATCH_UNSAFE'); };
@@ -126,7 +132,8 @@ async function record(directory: string, name: string, data: string | Uint8Array
 export class GitWorkingTreeDelivery implements IntegrationDeliveryTarget {
   readonly application = 'working-tree' as const;
   private readonly delegate: GitIntegrationDelivery; private readonly pending: string;
-  constructor(private readonly options: GitWorkspaceOptions, private readonly limits: PatchLimits) { this.delegate = new GitIntegrationDelivery(options); this.pending = join(options.workspaceRoot, format.pending, patchDigest(options.sourceRoot)); }
+  constructor(private readonly options: GitWorkspaceOptions, private readonly limits: PatchLimits,
+    private readonly starts?: (patch: WorkspacePatch) => Promise<PatchStarts | null>) { this.delegate = new GitIntegrationDelivery(options); this.pending = join(options.workspaceRoot, format.pending, patchDigest(options.sourceRoot)); }
   plan(command: IntegrationDeliveryCommand, manifest: IntegrationManifest, patch: WorkspacePatch, metadata: IntegrationCommitMetadata) { return this.delegate.plan(command, manifest, patch, metadata); }
   describe(from: string, to: string) { return this.delegate.describe(from, to); }
   /** The plan's reference names this delivery's private journal (a rollback's: beside it); never written to the person's repository. */
@@ -150,11 +157,88 @@ export class GitWorkingTreeDelivery implements IntegrationDeliveryTarget {
     }
     return journal.data;
   }
-  publish(plan: IntegrationDeliveryPlan, _manifest: IntegrationManifest, patch: WorkspacePatch) {
-    return this.locked(async deadline => await this.delivered(plan) ? [] : this.write(plan, this.journal(plan.ref), patch.changes, deadline));
+  /** Replaying an interrupted delivery must report the original paths before a new observation can hide them. */
+  async recoverPublication(plan: IntegrationDeliveryPlan, patch: WorkspacePatch) {
+    const directory = this.journal(plan.ref), journal = await this.journalAt(directory);
+    if (!journal) return;
+    if (journal.ref !== plan.ref || journal.commit !== plan.commit) throw unsupported(directory);
+    const starts = await this.starts?.(patch); // the same read grants as a fresh observation, including the starts
+    if (journal.state === 'writing') await this.locked(async () => [], directory);
+    if (journal.state !== 'partial' || !Array.isArray(journal.written)) return;
+    const written = new Set(journal.written);
+    if (journal.changes.some(row => written.has(row.path) && (row.before?.permissions !== undefined ||
+      !starts?.written.get(row.path)?.some(file => matchesPatch(file, row.after))))) this.reportPartial(directory, journal);
+  }
+  private reportPartial(directory: string, journal: z.infer<typeof journalSchema>) {
+    if (!Array.isArray(journal.written) || !Array.isArray(journal.kept) || journal.kept.some(path => !historyPathSchema.safeParse(path).success)
+      || journal.setAside?.some(row => !historyPathSchema.safeParse(row.path).success)) throw unsupported(directory);
+    const paths = journal.changes.map(row => row.path), written = new Set(journal.written), done = paths.filter(path => written.has(path));
+    if (written.size !== journal.written.length || done.length !== written.size) throw unsupported(directory);
+    throw this.stopped(paths, done, { journal: directory, kept: journal.kept, setAside: journal.setAside ?? [] });
+  }
+  /** An old preflight recorded only inherited paths as written. An actual take recorded the original permissions. */
+  async remaining(plan: IntegrationDeliveryPlan, patch: WorkspacePatch, present?: ReadonlyMap<string, PatchFile | null>) {
+    const journal = await this.journalAt(this.journal(plan.ref));
+    if (journal?.state !== 'partial' || journal.schemaVersion !== format.journalVersion || journal.ref !== plan.ref || journal.commit !== plan.commit || !Array.isArray(journal.written)
+      || !journal.written.length || journal.setAside?.length || !Array.isArray(journal.kept) || journal.kept.length) return false;
+    const inherited = new Set(journal.written);
+    const pending = journal.changes.filter(row => !inherited.has(row.path));
+    const resume = inherited.size === journal.written.length && pending.length > 0 && pending.length === patch.changes.length && pending.length + inherited.size === journal.changes.length
+      && journal.changes.every(row => !inherited.has(row.path) || row.before?.permissions === undefined
+        && (!present || present.has(row.path) && matchesPatch(row.after, present.get(row.path)!)))
+      && pending.every((row, i) => row.path === patch.changes[i]!.path && matchesPatch(row.before, patch.changes[i]!.before)
+        && matchesPatch(row.after, patch.changes[i]!.after));
+    // A new observation can omit a file written before the crash. Only the journal knows the original two lists.
+    if (!resume) this.reportPartial(this.journal(plan.ref), journal);
+    return resume;
+  }
+  publish(plan: IntegrationDeliveryPlan, _manifest: IntegrationManifest, patch: WorkspacePatch, observation?: IntegrationObservation) {
+    return this.locked(async deadline => {
+      const directory = this.journal(plan.ref), journal = await this.journalAt(directory);
+      if (journal?.state === 'written') return [];
+      const effective = observation?.effective;
+      if (journal && journal.changes.length !== patch.changes.length && (!await this.remaining(plan, patch, effective?.alreadyPresent)
+        || !effective?.alreadyPresent)) throw unsupported(directory);
+      return this.write(plan, directory, patch.changes, deadline, undefined, effective?.alreadyPresent, effective?.permissions);
+    });
+  }
+  async writtenFiles(plan: IntegrationDeliveryPlan) {
+    const directory = this.journal(plan.ref), journal = await this.journalAt(directory);
+    if (journal?.state !== 'written' || journal.ref !== plan.ref || journal.commit !== plan.commit) throw unsupported(directory);
+    return journal.changes;
+  }
+  /** Reconstruct the exact delivery from its private journal, even if the project files have changed since. */
+  async writtenPatch(plan: IntegrationDeliveryPlan, patch: WorkspacePatch): Promise<WorkspacePatch> {
+    const directory = this.journal(plan.ref), saved = await this.writtenFiles(plan);
+    const matches = (changes: WorkspacePatch['changes']) => changes.length === saved.length && changes.every(({ path, before, after }, i) =>
+      saved[i]!.path === path && matchesPatch(saved[i]!.before, before) && matchesPatch(saved[i]!.after, after));
+    if (matches(patch.changes)) return patch;
+    const starts = await this.starts?.(patch);
+    if (!starts?.held?.length) throw unsupported(directory);
+    const paths = new Map(saved.map(row => [row.path, row])), inherited = new Set<string>(), arrived = new Map<string, PatchFile | null>(), reversals = new Map<string, PatchFile | null>();
+    for (const start of starts.held) for (const { path, after } of start.changes) {
+      const row = paths.get(path);
+      if (!row && patch.changes.some(change => change.path === path && matchesPatch(change.after, after))) inherited.add(path);
+      if (row && matchesPatch(row.before, after)) {
+        arrived.set(path, after);
+        const undone = starts.undone?.get(path);
+        if (undone) reversals.set(path, undone.first);
+      }
+    }
+    const changes = changesOnStarts(patch, arrived, reversals).filter(({ path }) => !inherited.has(path));
+    if (!matches(changes)) throw unsupported(directory);
+    return { ...patch, changes };
+  }
+  async rollbackReceipt(plan: IntegrationDeliveryPlan, patch: WorkspacePatch) {
+    const undo = this.journal(plan.ref, format.rollback), previous = await this.journalAt(undo);
+    if (!previous) return null;
+    if (previous.ref !== plan.ref || previous.commit !== plan.commit || previous.changes.length !== patch.changes.length
+      || previous.changes.some(({ path, before, after }, i) => path !== patch.changes[i]!.path
+        || !matchesPatch(before, patch.changes[i]!.after) || !matchesPatch(after, patch.changes[i]!.before))) throw unsupported(undo);
+    return previous.state === 'written' ? (previous.setAside ?? []).map(entry => entry.path) : null;
   }
   /** Puts back what a written delivery replaced: the inverse patch through the same writer (every path must still hold the delivery's `after`). */
-  rollback(plan: IntegrationDeliveryPlan, patch: WorkspacePatch) {
+  rollback(plan: IntegrationDeliveryPlan, patch: WorkspacePatch, settlement?: { replay(): boolean; seal(): void }) {
     return this.locked(async deadline => {
       const directory = this.journal(plan.ref), journal = await this.journalAt(directory);
       if (journal?.state !== 'written') throw new WorkspacePatchError('PATCH_WORKING_TREE_NOT_WRITTEN');
@@ -164,11 +248,19 @@ export class GitWorkingTreeDelivery implements IntegrationDeliveryTarget {
         if (saved.path !== path || !matchesPatch(saved.before, before) || !matchesPatch(saved.after, after)) throw unsupported(directory);
         return { path, before: after, after: before };
       });
-      return this.write(plan, this.journal(plan.ref, format.rollback), inverse, deadline, journal.changes);
+      // Recheck after the card and seal before releasing the checkout. A later delivery can have identical bytes.
+      const previous = await this.rollbackReceipt(plan, patch);
+      if (settlement?.replay()) {
+        if (!previous) throw new WorkspacePatchError('PATCH_CORRUPT');
+        return null;
+      }
+      const written = previous ? null : await this.write(plan, this.journal(plan.ref, format.rollback), inverse, deadline, journal.changes);
+      settlement?.seal();
+      return written;
     });
   }
   /** B1-12 (owner 2026-11-09): one delivery or rollback at a time per checkout, under the shared kernel lock (freed when its holder dies; bounded wait). */
-  private async locked(work: (deadline: number) => Promise<string[]>) {
+  private async locked<T>(work: (deadline: number) => Promise<T>, only?: string) {
     if (process.platform !== 'linux') throw new WorkspacePatchError('PATCH_WORKING_TREE_UNSUPPORTED');
     const locks = join(this.options.workspaceRoot, format.locks), lock = join(locks, patchDigest(this.options.sourceRoot));
     await makePrivateDirectory(locks);
@@ -182,6 +274,7 @@ export class GitWorkingTreeDelivery implements IntegrationDeliveryTarget {
       let stop: unknown = null;
       for (const name of (await readdir(this.pending).catch((error: unknown) => { if (code(error) === 'ENOENT') return [] as string[]; throw unsupported(this.pending); })).filter(name => JOURNAL.test(name))) {
         const directory = join(this.options.workspaceRoot, format.deliveries, name);
+        if (only && only !== directory) continue;
         await this.settle(directory, Date.now() + this.options.timeoutMs).catch((error: unknown) => { stop ??= error; });
         if (await this.journalAt(directory).then(journal => journal?.state !== 'writing', () => false)) await unlink(join(this.pending, name));
       }
@@ -217,7 +310,7 @@ export class GitWorkingTreeDelivery implements IntegrationDeliveryTarget {
     const params = { written: written.join(', '), pending: paths.filter(path => !written.includes(path)).join(', ') }, kept = [...custody.kept, ...custody.setAside.map(entry => entry.path)];
     return kept.length ? new WorkspacePatchError('PATCH_WORKING_TREE_KEPT', undefined, { ...params, kept: kept.join(', ') }) : new WorkspacePatchError('PATCH_WORKING_TREE_PARTIAL', undefined, params);
   }
-  private async write(plan: IntegrationDeliveryPlan, directory: string, changes: WorkspacePatch['changes'], deadline: number, original?: readonly JournalChange[]) {
+  private async write(plan: IntegrationDeliveryPlan, directory: string, changes: WorkspacePatch['changes'], deadline: number, original?: readonly JournalChange[], present?: ReadonlyMap<string, PatchFile | null>, permissions?: ReadonlyMap<string, number>) {
     const carried = (await this.journalAt(directory))?.setAside ?? [], custody: Custody = { journal: directory, kept: [], setAside: [...carried] };
     const root = await open(this.options.sourceRoot, DIRECTORY), read = (path: string) => readTreeFile(root, path, new SnapshotBudget(this.limits, deadline));
     const written: string[] = [], paths = changes.map(change => change.path), custodian = join(this.pending, basename(directory));
@@ -226,11 +319,17 @@ export class GitWorkingTreeDelivery implements IntegrationDeliveryTarget {
     const note = (state: string) => record(directory, format.journal, JSON.stringify({ schemaVersion: format.journalVersion, state, ref: plan.ref,
       commit: plan.commit, paths, written, kept: custody.kept, setAside: custody.setAside, changes: journaled }));
     try {
+      for (const [path, expected] of present ?? []) {
+        const file = await read(path);
+        if (file && file.permissions & 0o7000) throw new WorkspacePatchError('PATCH_UNSAFE');
+        if (!holds(file, observed(expected, permissions?.get(path)))) throw new WorkspacePatchError('PATCH_CONFLICT');
+      }
       const pending = [];
       for (const change of changes) pending.push({ change, file: await read(change.path) });
       if (pending.some(({ file }) => file && file.permissions & 0o7000)) throw new WorkspacePatchError('PATCH_UNSAFE'); // B2-6 (owner 2026-11-09): never a setuid, setgid or sticky file
       const done: string[] = [];
       for (const [index, { change, file }] of pending.entries()) {
+        if (permissions?.has(change.path) && permissions.get(change.path) !== file?.permissions) throw new WorkspacePatchError('PATCH_CONFLICT');
         const saved = original?.[index];
         // Matching bytes and Git mode cannot prove the original permissions, even when rollback would write nothing.
         if (saved?.before && saved.before.permissions === undefined && saved.before.mode !== saved.after?.mode)

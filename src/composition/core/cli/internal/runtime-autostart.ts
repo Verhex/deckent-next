@@ -3,7 +3,7 @@ import { access } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { isCodedError, ErrorRegistry, setupInitStep, CONFIG_ENVIRONMENT_KEYS, serviceEnvironment, getConfigKnownSecrets, prepareProductDirectory, prepareProductFile, prepareProductCompanionPath, productResourcePath, detectServiceManager, serviceManagerRestartCommand, SERVICE_MANAGER_QUERY_BOUNDS, type ServiceManagerUnit, type ConfigLoadOptions } from '#platform/index.js';
-import { launchDetachedRuntimeService, acquireLedgerLock, DOCKER_CLIENT_ENV_NAMES, mcpEnvironmentNames, nativeHomeOverrideNames, readTerminalShellConfig, querySystemdMainPid, openTerminalHistoryFile, openTerminalSessionStore, readTerminalConfig, readLocalOsIdentity, runtimeSocketHealable } from '#adapters/index.js';
+import { checkWorkTargetPath, launchDetachedRuntimeService, acquireLedgerLock, DOCKER_CLIENT_ENV_NAMES, mcpEnvironmentNames, nativeHomeOverrideNames, readTerminalShellConfig, querySystemdMainPid, openTerminalHistoryFile, openTerminalSessionStore, readTerminalConfig, readLocalOsIdentity, runtimeSocketHealable } from '#adapters/index.js';
 import { randomUUID } from 'node:crypto';
 import { createConfiguredRuntimeClient } from '#composition/core/runtime-service/index.js';
 import { grantedMainSecretNames } from '#composition/core/secrets/index.js';
@@ -47,6 +47,7 @@ export async function ensureConfiguredRuntimeService(projectRoot: string, option
   const deadline = budget ?? monotonicDeadline(readTerminalConfig(config as Record<string, unknown>).serviceStartTimeoutMs);
   const startable = startableFor(projectRoot, options), describe = () => describeWithin(client, deadline, startable, versions), first = await describe();
   if (first.descriptor) return readiness('connected', first.descriptor, null, null);
+  await checkWorkTargetPath(projectRoot, config.execution);
   const logPath = await prepareProductFile(config.productLayout, 'runtimeLog');
   try { await access(entry); } catch { throw ErrorRegistry.createError('RUNTIME_AUTOSTART_FAILED', { params: { log: logPath } }); }
   const env = await runtimeServiceEnvironment(projectRoot, options, config);
@@ -130,6 +131,7 @@ export async function restartConfiguredRuntimeService(projectRoot: string, optio
   if (inspected !== undefined && inspected !== first.descriptor.instanceId) throw ErrorRegistry.createError('SERVICE_SHUTDOWN_INSTANCE');
   const managed = await managerOf(first.descriptor.processId); // a service its manager runs is restarted by that manager (stopping it here would race a second launch)
   if (managed) throw ErrorRegistry.createError('RUNTIME_SERVICE_EXTERNALLY_MANAGED', { params: { command: serviceManagerRestartCommand(managed) } });
+  await checkWorkTargetPath(projectRoot, config.execution);
   const stopped = await stopConfiguredRuntimeService(projectRoot, options, 'managed restart onto the current build and configuration', deadline, first.descriptor.instanceId);
   if (stopped.result.waiting) onTurnWait?.(stopped.result.waiting);
   // The old service keeps the grace it started with: a shorter one configured since then must not end the wait for it.

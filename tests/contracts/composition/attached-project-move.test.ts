@@ -16,6 +16,7 @@ import { ADOPT } from '../support/store-interruptions.js';
 import { cli, succeed } from '../support/store-person.js';
 import { attach, installation, PHRASE, storeUpgradeCase, type Installation, type Project } from '../support/store-upgrade.js';
 import { arrive, contentOf, dies, MOVE } from '../support/store-move.js';
+import { interruptedConfigApproval } from '../support/interrupted-config-approval.js';
 
 // An attached project whose source has already been reconciled (registration v3) and that then arrives at the same path in new files. The files are
 // really copied; the machine identity and the device number are the case's own.
@@ -60,6 +61,22 @@ const notices = async (work: () => Promise<unknown>) => {
   try { await work(); } finally { stderr.mockRestore(); } return { told: lines.filter(text => text.includes('rebinding audit record is incomplete')).length };
 };
 const ROW = { class: 'moved', admission: { basis: 'human-tty', witness: null }, transition: 'keep', changedFields: ['attachment.location'], failure: null };
+
+it.skipIf(process.platform !== 'linux')('model use needs a fresh card after a sealed but interrupted settings write on the same lease', async () => {
+  vi.spyOn(principal, 'attestLocalInteractiveTerminal').mockResolvedValue(true);
+  const f = await installation({ files: 'none', ledger: 'new' }), p = await attach(f), path = p.layout.bootstrapConfigPath;
+  await writeFile(path, JSON.stringify({ ...JSON.parse(await readFile(path, 'utf8')), schema_version: 5 }));
+  const options = { env: p.env, force: true }, submit = () => grantConfiguredModelUse(p.root, p.scope, options);
+  let leaseId: string | undefined;
+  const result = await interruptedConfigApproval(p.root, options, p.scope, 'schema_version', submit, async () => {
+    await expect(submit()).rejects.toMatchObject({ code: 'PROJECT_ATTACHMENT_INCOMPLETE' });
+    const lease = (await registration(f)).entries[0]!.modelLease!;
+    leaseId ??= lease.leaseId;
+    expect(lease).toMatchObject({ state: 'pending', leaseId });
+  });
+  expect(result).toMatchObject({ state: 'active', leaseId });
+  expect(JSON.parse(await readFile(path, 'utf8')).schema_version).toBe(6);
+});
 
 describe.skipIf(process.platform !== 'linux')('an attached project that arrives in new files after its source was reconciled', () => {
   it('restart, then a new computer, then another one, then a restart: one command and one card a move, none for the restart; binding and audit stay', async () => {

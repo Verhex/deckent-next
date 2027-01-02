@@ -1,6 +1,6 @@
 import GATE from './gate.json' with { type: 'json' };
 import { posix } from 'node:path';
-import { REDACTION_CONFIG_SECRET, REDACTION_GATE_PATTERNS, REDACTION_PATTERNS } from '#platform/index.js';
+import { escapedJsonFields, REDACTION_CONFIG_SECRET, REDACTION_GATE_PATTERNS, REDACTION_PATTERNS, WORK_TEXT_PATTERNS } from '#platform/index.js';
 import { createGlobMatcher, type RegexRunner } from '#adapters/core/workspace-read/index.js';
 
 /**
@@ -9,7 +9,8 @@ import { createGlobMatcher, type RegexRunner } from '#adapters/core/workspace-re
  * semantics): a pattern that backtracks past the scan deadline ends the scan as `incomplete`, never as a pass.
  */
 export const WORKER_TREE_PATTERN_RULES = Object.freeze([...REDACTION_PATTERNS.filter(row => row.gate === true), ...REDACTION_GATE_PATTERNS]
-  .map(row => Object.freeze({ id: row.id, source: row.source, flags: row.flags.replace('g', '') })));
+  .map(row => Object.freeze({ id: row.id, source: 'locale' in row && row.locale ? '(?!' + row.locale + ')' + row.source : row.source,
+    flags: row.flags.replace('g', '') })));
 const archives = GATE.archives.map(row => ({ kind: row.kind, offset: row.offset, bytes: Buffer.from(row.hex, 'hex') }));
 const config = REDACTION_CONFIG_SECRET, keys = config.keys.join('|');
 const configFiles = config.files.map(glob => createGlobMatcher(glob.toLowerCase()));
@@ -30,7 +31,9 @@ const unescaped = (text: string) => text.replace(/\\u([0-9a-fA-F]{4})|\\x([0-9a-
 export function decodedTexts(bytes: Buffer, dropped = true, wide = bytes.includes(NUL)): readonly string[] {
   const texts = [bytes.toString('utf8')], utf16 = (start: number) => Buffer.from(bytes.subarray(start, bytes.length - ((bytes.length - start) % 2))).toString('utf16le');
   if (wide) texts.push(...dropped ? [withoutNul(bytes).toString('utf8')] : [], utf16(0), utf16(1));
-  return [...new Set([...texts, ...texts.map(unescaped)])];
+  const readings = new Set([...texts, ...texts.map(unescaped)]);
+  for (const text of texts) for (const field of escapedJsonFields(text)) readings.add(field);
+  return [...readings];
 }
 /** The bytes of the NUL-dropping reading: a projection (the reading of a file is the reading of its parts joined), so a window scan streams it apart. */
 export const withoutNul = (bytes: Buffer): Buffer => bytes.includes(NUL) ? Buffer.from(bytes.filter(byte => byte !== NUL)) : bytes;
@@ -80,6 +83,11 @@ export function configSecretHit(text: string): boolean {
   }
   for (const match of text.matchAll(element)) if (!isPlaceholder(match[2] ?? '')) return true;
   return false;
+}
+/** Prompt text shares admission rows but still runs under the scan deadline. */
+export async function workRule(runner: RegexRunner, texts: readonly string[]) {
+  for (const row of WORK_TEXT_PATTERNS) if ((await runner.match(row.source, row.flags, texts)).length) return row.id;
+  return null;
 }
 /** The first content rule any reading matches: a pattern row (in the terminable worker), then `config-secret` for config-like files. */
 const combined = [...new Set(WORKER_TREE_PATTERN_RULES.map(row => row.flags))].map(flags => ({ flags,

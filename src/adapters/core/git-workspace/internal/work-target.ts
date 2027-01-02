@@ -3,8 +3,8 @@ import { lstat, realpath } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import type { z } from 'zod';
-import { deliveryMode, type GIT_EXECUTION_SETTINGS, type WORK_TARGET_SETTINGS } from '#platform/index.js';
-import { assertWorkTarget, type WorkTargetObservation } from '#engine/index.js';
+import { ErrorRegistry, deliveryMode, type GIT_EXECUTION_SETTINGS, type WORK_TARGET_SETTINGS } from '#platform/index.js';
+import { assertWorkTarget, workTargetIsProject, type WorkTargetObservation } from '#engine/index.js';
 import { GIT_LOCAL_ENV, localGitArgs } from './local-git.js';
 const exec = promisify(execFile);
 type GitSettings = z.infer<typeof GIT_EXECUTION_SETTINGS>;
@@ -21,6 +21,12 @@ export function selectWorkTarget(execution: Pick<WorkTargetExecution, 'workTarge
   return execution?.workTargets?.targets[0] ?? null;
 }
 async function canonical(path: string) { try { return await realpath(path); } catch { return null; } }
+// Reject the project even through an alias, without running a proposed Git executable before approval.
+export async function checkWorkTargetPath(projectRoot: string, execution: Pick<WorkTargetExecution, 'workTargets'> | null | undefined) {
+  const target = selectWorkTarget(execution);
+  if (target && workTargetIsProject(await canonical(target.path) ?? target.path, await canonical(projectRoot) ?? projectRoot))
+    throw ErrorRegistry.createError('WORK_TARGET_IS_PROJECT');
+}
 /** Bounded local Git read with the package's network/hook/config denial; failure is an unobserved fact, never a thrown path. */
 async function read(git: WorkTargetExecution['git'], root: string, args: string[]) {
   try {

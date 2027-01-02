@@ -43,11 +43,26 @@ async function catalogFixture() {
 
 describe('terminal read-only management (S09)', () => {
   it('registers /model /usage /doctor /scope with catalog descriptions in both locales', () => {
-    for (const name of ['model', 'usage', 'doctor', 'scope', 'roles']) {
+    for (const name of ['model', 'usage', 'doctor', 'scope', 'roles', 'agents']) {
       const command = WORKLINE_SLASH_COMMANDS.find(entry => entry.name === name);
       expect(command, name).toMatchObject({ descriptionKey: `terminal.slash.${name}` });
       expect(command?.argumentKey).toBeUndefined();
     }
+  });
+
+  it('/agents sends the requested page once through the workline and refuses an invalid page before reading', async () => {
+    const reads: unknown[] = [], title = ['sk', 'SK'].join('-') + ' ve secret=true';
+    const { inspect } = terminalAdminPorts({ ...base, locale: 'en', context: { inspectAgentStats: async (_root, query) => {
+      reads.push(query);
+      return { page: query.page, asOfMs: 0, work: [{ order: 1, runId: 'r', taskId: 't', kind: 'small', phase: 'active', title }], agents: [], workClasses: [], rows: { truncated: false } } as never;
+    } } });
+    const view = await open({ inspect });
+    await type(view, '/agents 2\r');
+    await until(() => view.stdout.text.includes('Agent work · page 2'), 'agent scorecard in the workline');
+    expect(view.stdout.text).toContain(title);
+    await type(view, '/agents 0\r');
+    await until(() => view.stdout.text.includes('Use /agents'), 'invalid page refused');
+    expect(reads).toEqual([{ schemaVersion: 1, scopeId: 's', page: 2, limit: 20 }]);
   });
 
   describe('/roles (M2 follow-up: the models roles show view in the terminal)', () => {
@@ -153,6 +168,9 @@ describe('terminal read-only management (S09)', () => {
     expect(statusCalls).toBe(3); expect(view.stdout.text).not.toContain('STATUS-LINE'); expect(view.stdout.text).not.toContain('STATUS-READ-3');
   });
 
+});
+
+describe('terminal status, usage and scope', () => {
   it('/status without a fresh port keeps the opening line', async () => {
     const view = await open({});
     await type(view, '/status \r');

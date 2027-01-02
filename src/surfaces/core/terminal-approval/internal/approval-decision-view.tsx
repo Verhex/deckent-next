@@ -117,10 +117,10 @@ export function ApprovalDecisionCard({ presentation, work, labels, preview, scop
     choices={permit ? { ...win.choices, once: win.choices.permit } : win.choices} lesserYes={permit ? win.choices.permitAsk : undefined} {...(unavailable ? { unavailable: { label: t('terminal.approval.window.choice.unavailable', {}, work.jobs?.locale), reason: unavailable } } : {})}
     onDecide={decide} />;
 }
-type CancellationCardPresentation = Readonly<{ displayRun: string; displayScope: string; displayRevision: number; displayPhases: string; cancellationRequested: boolean }>;
-export function cancellationCardPresentation(run: RunView): CancellationCardPresentation {
+type CancellationCardPresentation = Readonly<{ warnings: readonly string[]; displayRun: string; displayScope: string; displayRevision: number; displayPhases: string; cancellationRequested: boolean }>;
+export function cancellationCardPresentation(run: RunView, warnings: readonly string[] = []): CancellationCardPresentation {
   const counts = new Map<string, number>(); for (const task of run.tasks) counts.set(task.phase, (counts.get(task.phase) ?? 0) + 1);
-  return { displayRun: run.runId, displayScope: run.scopeId, displayRevision: run.revision, displayPhases: [...counts.entries()].map(([phase, count]) => `${phase}:${count}`).join(' ') || '—', cancellationRequested: run.cancellationRequested };
+  return { warnings, displayRun: run.runId, displayScope: run.scopeId, displayRevision: run.revision, displayPhases: [...counts.entries()].map(([phase, count]) => `${phase}:${count}`).join(' ') || '—', cancellationRequested: run.cancellationRequested };
 }
 /** Cancellation shares the private Provider boundary; the public card receives no transported strings or Run DTO. */
 export function CancellationDecisionCard({ presentation: raw, work, labels, pending, onDecide }: { readonly presentation: CancellationCardPresentation; readonly pending?: boolean; readonly work: ApprovalSurfaceLabels; readonly labels: ApprovalDecisionLabels; readonly onDecide: (yes: boolean) => void }) {
@@ -128,6 +128,7 @@ export function CancellationDecisionCard({ presentation: raw, work, labels, pend
   // T2 integration: the phases read as counts in words (L3 card words) and the title carries the short run id; the full id is a detail line.
   const card = work.workerLine.card, phases = card ? formatTaskPhases(raw.displayPhases, card) : raw.displayPhases;
   return <DecisionCard title={approvalTemplateLine(work.cancelTitle, { run: p(shortId(raw.displayRun)) })} projectedLines={[approvalTemplateLine(work.cancelDetail, { revision: p(String(raw.displayRevision)), scope: p(raw.displayScope), phases: p(phases) }),
+    ...raw.warnings.map(text => approvalTemplateLine(text, {})),
     ...(raw.cancellationRequested ? [approvalTemplateLine(work.cancelAlreadyRequested, {})] : []), ...(work.cancelIdentity ? [approvalTemplateLine(work.cancelIdentity, { run: p(raw.displayRun) })] : [])]}
     decisionLabels={labels} prompt={work.cancelPrompt} pendingText={work.cancelPending} position={work.window.position} {...(pending === undefined ? {} : { pending })} onDecide={yes => onDecide(yes)} />;
 }

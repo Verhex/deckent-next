@@ -90,7 +90,7 @@ export const runExecutionSnapshotSchema = z.strictObject({ schemaVersion: z.lite
     assignment: workerAssignmentSchema.optional(),
     /** Source of the subscription CLI version in the frozen profile. Older tasks carry no source. */
     cliSource: workerCliSourceSchema.optional(),
-    /** S8-1b: the agent the system selected for a work-input task (persona and pinned skills in its prompt); absent = no eligible agent, exact older bytes. */
+    /** S8-1b: the agent the system selected for a classified task (templates also compile persona and skills); absent = no eligible agent, exact older bytes. */
     agent: taskAgentSealSchema.optional() }).readonly()).min(1).readonly(),
   /** R9/C3: the mode shown on the person's plan card, including an AI proposal's verified own-person ceiling (never full access).
    * Absent on older or card-less Runs: current mode alone, as before. Bound in the admission basis the card's approval seals. */

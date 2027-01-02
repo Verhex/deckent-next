@@ -4,7 +4,6 @@ import type { AttemptIdentity } from '#domain/index.js';
 import type { MonitorApproval, MonitorInstall, MonitorPool, MonitorRun, MonitorService, MonitorSnapshot, MonitorWorker } from './contract.js';
 import { monitorQuerySchema, type MonitorQuery } from './contract.js';
 import type { MonitorLedgerAttempt, MonitorLedgerIndex, MonitorLedgerReading, MonitorLedgerRun, MonitorPorts, MonitorTarget } from './evidence.js';
-import { redactSensitive, terminalSafeText } from '#platform/index.js';
 import { MONITOR_DISMISSED_READ, projectMonitorRun } from './derive.js';
 
 /** Finished workers (ledger terminal) shown per install, most recent first by sealed log, else launch grant; open ones are never capped. */
@@ -137,9 +136,9 @@ export class MonitorApplication {
       const id = value.identity;
       const bound = id ? ledger.get(MonitorApplication.attemptKey(id)) : undefined;
       const record = bound?.run, known = bound?.attempt;
-      const task = record?.snapshot.graph.tasks.find(task => task.id === id?.taskId);
-      const input = task?.workInput, text = input?.title ?? input?.task ?? input?.acceptance ?? null;
-      const title = text ? redactSensitive(terminalSafeText(text)).replace(/\s+/g, ' ').trim() || null : null;
+      const taskBrief = record && id ? projectTaskBrief(record.snapshot, id.taskId) : undefined;
+      const text = taskBrief?.title ?? taskBrief?.task ?? taskBrief?.acceptance;
+      const title = text?.replace(/\s+/g, ' ').trim() || null;
       const projected = runs.find(run => run.scopeId === id?.scopeId && run.runId === id?.runId)?.tasks.find(task => task.taskId === id?.taskId);
       const content = known?.content;
       const usageEvidence = value.usageEvidence === 'invalid' || value.usageEvidence === 'unavailable' ? value.usageEvidence : content?.usageEvidence ?? value.usageEvidence;
@@ -149,9 +148,9 @@ export class MonitorApplication {
       return { ...baseValue, provider: value.provider === 'unknown' ? known?.provider ?? value.provider : value.provider,
         ...(value.model ? {} : known?.model ? { model: known.model } : {}),
         ...(usage ? { usage } : {}), ...(usageEvidence ? { usageEvidence } : {}),
-        human: { ...(record && id ? { taskBrief: projectTaskBrief(record.snapshot, id.taskId),
+        human: { ...(record && id && taskBrief ? { taskBrief,
           resultBrief: projectResultBrief(id.attemptId, { verdict: known ? projected?.evaluation.verdict ?? null : null,
-            ...(known && projected?.evaluation.reason ? { reason: projected.evaluation.reason } : {}) }, content?.finalReport ?? null, record.delivery ?? null) } : {}), title, tokenUsageRecorded: usage?.tokenUsageRecorded === true, titleEvidence: !title ? 'missing' : input?.title ? 'title' : input?.task ? 'task' : 'acceptance',
+            ...(known && projected?.evaluation.reason ? { reason: projected.evaluation.reason } : {}) }, content?.finalReport ?? null, record.delivery ?? null, known?.secretRefusal ? { secretRefusal: known.secretRefusal } : {}) } : {}), title, tokenUsageRecorded: usage?.tokenUsageRecorded === true, titleEvidence: !title ? 'missing' : taskBrief?.title ? 'title' : taskBrief?.task ? 'task' : 'acceptance',
           evaluation: known ? projected?.evaluation.verdict ?? null : null,
           ...(known && projected?.evaluation.reason ? { evaluationReason: projected.evaluation.reason } : {}),
           transcript: content?.transcript ?? (!known && id ? past.get(MonitorApplication.attemptKey(id)) : undefined) ?? { state: 'missing', excerpt: [], truncated: false },

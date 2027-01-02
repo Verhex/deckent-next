@@ -197,6 +197,7 @@ export class BrainPlanApplication {
     // A JSON answer cut at the output limit is truncated, not invalid (2026-10-14 finding): the person raises the limit, not the template.
     try { draft = parseBrainDraft(text, this.ports.knownSecrets, { requireCurrentGraph: true, exact }); } catch (error) {
       const failure = error as { code?: unknown; params?: { stage?: unknown } };
+      if (failure.code === 'WORK_TEXT_SECRET_REFUSED') throw error;
       if (failure.code === 'BRAIN_OUTPUT_INVALID' && failure.params?.stage === 'json' && this.ports.stoppedAtLength(result)) throw ErrorRegistry.createError('BRAIN_OUTPUT_TRUNCATED',
         { params: { maxCompletionTokens: typeof outputCap === 'number' ? outputCap : 'unknown' } });
       throw Object.assign(error as object, { [ANSWER]: text });
@@ -322,7 +323,8 @@ export class BrainPlanApplication {
     // Approval-time verification keeps only the selected draft and receipt, without capturing the native result.
     const sourceText = propose ? this.ports.text(result) : null;
     const assertSource = (value: RunProposal, known: KnownSecretSnapshot) => {
-      if (sourceText !== null && redactForRecord(sourceText, known) !== sourceText) throw ErrorRegistry.createError('RUN_PROPOSAL_SOURCE_INVALID');
+      if (sourceText !== null) try { parseBrainDraft(sourceText, known, { exact: true, requireCurrentGraph: true }); }
+      catch { throw ErrorRegistry.createError('RUN_PROPOSAL_SOURCE_INVALID'); }
       assertRunProposalSource(value, receipt, sourceText, known);
     };
     const recorded = await (propose ? propose(proposal, receipt, assertSource, prepared.brainBelowRecommended)

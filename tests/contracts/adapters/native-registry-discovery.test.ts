@@ -36,7 +36,8 @@ it('measures inside the exact local image with isolation and configured bounds, 
 });
 it.each(['context', 'image', 'create', 'start', 'inspect', 'rm'])('refuses %s failure without inventing a version or exposing subprocess output', async action => {
   const f = fixture(action);
-  await expect(detect('claude', settings, f.runner)).rejects.toMatchObject({ code: action === 'rm' ? 'INITIAL_REGISTRY_PROBE_CLEANUP' : 'INITIAL_REGISTRY_CLI_UNAVAILABLE' });
+  await expect(detect('claude', settings, f.runner)).rejects.toMatchObject({ code: action === 'rm' ? 'INITIAL_REGISTRY_PROBE_CLEANUP' : 'INITIAL_REGISTRY_CLI_UNAVAILABLE',
+    ...(action === 'image' ? { params: { reason: 'image', imageId: settings.imageId } } : {}) });
   if (['create', 'start', 'inspect'].includes(action)) expect(f.calls.at(-1)!.args).toContain('rm');
   if (['context', 'image'].includes(action)) expect(f.calls.some(call => call.args.includes('create'))).toBe(false);
 });
@@ -49,7 +50,7 @@ it.each(['', 'unverified', '2.1.285\nsecret', '\u001b[31m2.1.285', 'v'.repeat(12
 it('requires zero container exit status even with a plausible version', async () => {
   const f = fixture();
   await expect(detect('claude', settings, command => command.args.includes('inspect') && command.args.includes('{{.State.ExitCode}}')
-    ? Promise.resolve({ stdout: '17', stderr: '' }) : f.runner(command))).rejects.toMatchObject({ code: 'INITIAL_REGISTRY_CLI_UNAVAILABLE' });
+    ? Promise.resolve({ stdout: '17', stderr: '' }) : f.runner(command))).rejects.toMatchObject({ code: 'INITIAL_REGISTRY_CLI_UNAVAILABLE', params: { imageId: settings.imageId } });
   expect(f.calls.at(-1)!.args).toContain('rm');
 });
 it('refuses a changed Docker daemon between pin measurement and return', async () => {

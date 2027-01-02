@@ -23,7 +23,7 @@ export const configuredSiwcWorkerConnections = (root: string, context: Context, 
  */
 export async function openConfiguredSiwcWorker(root: string, options: ConfigLoadOptions, input: Readonly<{ identity: AttemptIdentity; principal: VerifiedPrincipal;
   connection: Pick<SiwcWorkerConnection, 'connectionId' | 'owner'>; model: string; imageId: string; codexVersion: string; deadlineMs: number;
-  turn: Readonly<{ prompt: string; instructions: string; config: readonly string[]; finalReport: boolean }>;
+  turn: Readonly<{ prompt: string; instructions: string; config: readonly string[]; finalReport: boolean; reviewing?: boolean }>;
   directory: string; fence: () => Promise<boolean>; policyRevision: string; audit: (event: unknown) => Promise<void> }>) {
   const { scopeId } = input.identity, { connectionId, owner } = input.connection;
   const current = async () => { const context = await loadConfiguredScopeContext(root, scopeId, options, 'read');

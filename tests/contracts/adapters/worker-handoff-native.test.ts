@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { DockerSupervisor, FileArtifactStore } from '#adapters/index.js';
 import { nativeCliCommand } from '#adapters/core/native-cli-registry/index.js';
 import { WorkerTranscriptApplication, type DispatchRecord, type SandboxRequest, type SupervisorError } from '#engine/index.js';
-import { attemptIdentitySchema, readWorkerFinalReport, workerReportLimits, type VerifiedPrincipal } from '#domain/index.js';
+import { attemptIdentitySchema, readReviewVerdict, readWorkerFinalReport, workerReportLimits, type VerifiedPrincipal } from '#domain/index.js';
 
 const imageId = process.env.DECKENT_TEST_DOCKER_IMAGE;
 const cleanup: (() => Promise<unknown>)[] = [];
@@ -19,7 +19,7 @@ const note = { toTask: 'next', summary: `Continue ${secret}`, artifacts: [{ name
 const nativeReport = { schemaVersion: 1, summary: 'Done', changedFiles: [], checks: [], openIssues: [], handoff: note, sharedNotes: [secret] };
 
 describe('current standalone producer and retained handoff custody', () => {
-  it.for([['claude', 'valid'], ['codex', 'missing'], ['codex', 'no-handoff'], ['codex', 'codex-handoff'], ['cursor', 'final-text-missing'], ['cursor', 'no-report'], ['claude', 'wrong-context'], ['claude', 'oversized-context']])(
+  it.for([['claude', 'valid'], ['codex', 'missing'], ['codex', 'no-handoff'], ['codex', 'review'], ['codex', 'codex-handoff'], ['cursor', 'final-text-missing'], ['cursor', 'no-report'], ['claude', 'wrong-context'], ['claude', 'oversized-context']])(
     '%s %s uses fresh source without a repository build', async ([provider, mode], context) => {
       // This fixture binds a host POSIX socket into a Linux Docker worker; report rules stay portable in worker-handoff-report.
       const capability: { code: SupervisorError['code']; reason: string } | null = process.platform === 'linux' ? null
@@ -40,7 +40,9 @@ describe('current standalone producer and retained handoff custody', () => {
         : provider === 'codex' ? ['model_instructions_file="/tmp/deckent-prompt/core.txt"', 'project_doc_max_bytes=0', '--', '__DECKENT_TASK_PROMPT__']
           : ['--', '__DECKENT_TASK_PROMPT__'];
       const argv = ['/workspace/native.mjs', ...args];
-      const body = { schemaVersion: 1, channel, core, task, segments: [] };
+      const segments = ['core', 'task', 'scope', 'acceptance'].map(kind => ({ kind, id: kind, version: 1, sha256: hash(kind) }));
+      const body = { schemaVersion: 1, channel, core, task, segments };
+      const review = { verdict: 'accept', outputDigest: hash(task) };
       const delivery = { ...body, sha256: hash(JSON.stringify(body)), argvSha256: hash(JSON.stringify(argv)) };
       const native = `#!/usr/bin/env node
 import { readFileSync } from 'node:fs';
@@ -55,8 +57,10 @@ if (${JSON.stringify(provider === 'claude')}) {
 }
 if (${JSON.stringify(provider === 'codex')}) {
   const schema = JSON.parse(readFileSync(args[args.indexOf('--output-schema')+1], 'utf8'));
+  if (Object.hasOwn(schema.properties, 'review') !== ${JSON.stringify(mode === 'review')}) process.exit(47);
   if (schema.required.length !== Object.keys(schema.properties).length || schema.properties.handoff.anyOf[0].required.length !== Object.keys(schema.properties.handoff.anyOf[0].properties).length) process.exit(46);
 }
+if (${JSON.stringify(mode === 'review')}) console.log(JSON.stringify({type:'item.completed', item:{type:'agent_message', text:JSON.stringify(${JSON.stringify({ ...nativeReport, handoff: null, sharedNotes: [], review: { ...review, patchDigest: null, reason: null } })})}}));
 if (${JSON.stringify(mode === 'valid')}) console.log(JSON.stringify({type:'result', subtype:'success', structured_output:${JSON.stringify(nativeReport)}}));
 if (${JSON.stringify(mode === 'no-handoff' || mode === 'codex-handoff')}) console.log(JSON.stringify({type:'item.completed', item:{type:'agent_message', text:JSON.stringify(${JSON.stringify(mode === 'no-handoff' ? { ...nativeReport, handoff: null, sharedNotes: [] } : { ...nativeReport, handoff: { ...note, toTask: null } })})}}));
 `;
@@ -66,7 +70,7 @@ if (${JSON.stringify(mode === 'no-handoff' || mode === 'codex-handoff')}) consol
         if (request.url === '/events') { request.resume(); response.writeHead(204).end(); return; }
         response.end(JSON.stringify({ schemaVersion: 1, provider, capabilities: nativeCliCommand(provider as 'claude' | 'codex' | 'cursor').capabilities, home: '.fixture', file: 'auth.json', credential: { token: secret }, environment: {},
           limits: { connections: 2, idleMs: 1000 }, preflight: { schemaVersion: 1, cliVersion: 'fixture-1', helpArgs: ['--help'], requiredFlags: ['--print'] },
-          promptDelivery: delivery, dependencyContext, ...(mode === 'no-report' ? {} : { finalReport: { schemaVersion: 1, limits: workerReportLimits } }) }));
+          promptDelivery: delivery, dependencyContext, ...(mode === 'no-report' ? {} : { finalReport: { schemaVersion: 1, reviewing: mode === 'review', limits: workerReportLimits } }) }));
       });
       await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(socketPath, resolve); }); await chmod(socketPath, 0o600);
       cleanup.push(() => new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())));
@@ -89,6 +93,16 @@ if (${JSON.stringify(mode === 'no-handoff' || mode === 'codex-handoff')}) consol
         expect(final).toMatchObject({ status: 'reported', report: { handoff: { summary: 'Continue [REDACTED]', artifacts: note.artifacts, openQuestions: ['Bearer [REDACTED]'] }, sharedNotes: ['[REDACTED]'] } });
         expect(result.stdout).not.toContain(secret); expect(result.stdout).not.toContain('abc.def.ghi');
         if (mode === 'codex-handoff' && final.status === 'reported') expect(final.report.handoff).not.toHaveProperty('toTask');
+      } else if (mode === 'review') {
+        const [first, report, exit] = result.stdout.trim().split('\n');
+        expect(readReviewVerdict(result.stdout)).toEqual(review);
+        for (const invalid of [{ ...receipt, extra: true }, { ...receipt, channel: 'other' }, { ...receipt, taskSha256: 'x' },
+          { ...receipt, segments: [{}] }, { ...receipt, phase: 'failed' }]) {
+          expect(readReviewVerdict([JSON.stringify(invalid), report, exit].join('\n'))).toBeNull();
+        }
+        expect(readReviewVerdict(first!.replace('"phase":', '"phase":"failed","phase":') + '\n' + report + '\n' + exit)).toBeNull();
+        expect(readReviewVerdict(first + '\n' + result.stdout)).toBeNull();
+        expect(readReviewVerdict(first + '\n' + report)).toBeNull();
       } else if (mode === 'no-handoff') {
         expect(final).toMatchObject({ status: 'reported', report: { sharedNotes: [] } });
         if (final.status === 'reported') expect(final.report).not.toHaveProperty('handoff');

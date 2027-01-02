@@ -1,5 +1,5 @@
-import { commandEnvelopeSchema, deriveProposalPermissions, encodeCommandProjection, evaluatePolicy, isAiPrincipal, standingAgentsChanged, standingDecision, AuditError,
-  nativeCliWorkerWrapperSchema, NATIVE_CLI_WORKER_ADAPTER_ID,
+import { assertWorkGraph } from '#capabilities/index.js';
+import { commandEnvelopeSchema, deriveProposalPermissions, encodeCommandProjection, evaluatePolicy, isAiPrincipal, standingAgentsChanged, standingDecision, AuditError, nativeCliWorkerWrapperSchema, NATIVE_CLI_WORKER_ADAPTER_ID,
   type AuthorityAdmission, type AuditRecord, type Policy, type PolicyDecision, type VerifiedPrincipal, type WorkClassRegistry, aiExecutionGap } from '#domain/index.js';
 import { ErrorRegistry, sha256, type TrustedClock, type Locale, type KnownSecretSnapshot } from '#platform/index.js';
 import { AuditApplication, AuthorityDecisionRecords } from '#engine/core/audit/index.js';
@@ -11,8 +11,7 @@ import type { BoundRunAdmission } from './admission.js';
 import { PreviousWorkChanged, previousWorkHistory, workMember, type PreviousWork, type PreviousApprovalStore } from '#engine/core/previous-work/index.js';
 import { renderRunCreateApprovalSummary } from './approval-summary.js';
 /** `askedAtExecution`: tasks whose task restriction requires approval; TaskApprovalAdmission asks for each once, when it runs. Never sealed. */
-export type { PreviousWork };
-export { PreviousWorkChanged } from '#engine/core/previous-work/index.js';
+export { PreviousWorkChanged, type PreviousWork };
 export type RunAdmissionEvaluation = { readonly approvalRequested?: boolean; readonly workUnchanged?: () => () => boolean; readonly previousWork?: (seen: (member: string) => boolean) => readonly PreviousWork[]; readonly policy: Policy; readonly verdict: PolicyDecision; readonly askedAtExecution?: readonly string[] };
 const hash = (tag: string, input: unknown) => sha256(encodeCommandProjection(tag, input));
 /** The admitted input a Run-create approval seals; recomputing it proves the Run is the approved one. */ export const runAdmissionDigest = (command: BoundRunAdmission) => hash('run-admission:1', command);
@@ -38,6 +37,7 @@ export class RunCreationAuthority {
       this.seal(command, principal, { policy, verdict }, null);
       throw new PolicyAuthorizationError('POLICY_DENIED');
     }
+    assertWorkGraph(command.graph, this.presentation.known);
     return { policy, verdict };
   }
   /** A proposal's requirements come from the system, never from the proposer's list (live 2026-10-18: a model's invented entries refused

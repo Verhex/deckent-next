@@ -146,6 +146,20 @@ it('PRE-8 v2: grant/revoke/handover need a person terminal before any handler; s
   expect(seen).toEqual([{ grant: { scopeId: 'scope', name: 'K', action: 'grant' } }, { project: { scopeId: 'scope', name: 'OWN', value: CANARY } }, { list: { scopeId: 'scope', all: false } }]);
 });
 
+it('explains a missing project declaration without echoing the value in either language', async () => {
+  const f = await project('scope');
+  for (const lang of ['tr', 'en']) {
+    const out = screen(), stdin = Object.assign(new PassThrough(), { isTTY: true, setRawMode() { return stdin; } });
+    setImmediate(() => stdin.write(CANARY + '\r'));
+    expect(await main(['secret', 'set', 'OWN', '--project', '--scope', 'scope', '--lang', lang], {
+      root: f.root, env: f.env, stdin, stdout: out.sink, stderr: capture().sink, ...handlers([]),
+      setProjectSecret: async () => ({ name: 'OWN', project: '/p', removed: false, declarationRequired: true }),
+    })).toBe(0);
+    expect.soft(out.text()).toMatch(/saved.*\n.*\.deck.*OWN=project|kaydedildi.*\n.*\.deck.*OWN=project/u);
+    expect(out.text()).not.toContain(CANARY);
+  }
+});
+
 it('U1 main-vault custody refusal is shown before the hidden reader starts or any key is sent', async () => {
   const f = await project('scope'), out = screen(), err = capture(), calls: Call[] = [];
   let raw = 0, prepared = 0;

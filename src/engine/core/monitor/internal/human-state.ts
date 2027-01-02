@@ -73,7 +73,7 @@ export function projectHumanState(subject: HumanStateSubject): HumanState {
       const status = monitorDeliveryStatus(run);
       if (status) {
         if (status === 'none' || status === 'delivered') return plain('done');
-        if (status === 'rolled-back' || status === 'set-aside' || (status === 'partial' && run.deliverySetAside)) return plain('stopped');
+        if (status === 'rolled-back' && !run.deliveryPending || status === 'set-aside' || (status === 'partial' && run.deliverySetAside)) return plain('stopped');
         const decision = status === 'awaiting-delivery' || status === 'reference-only'
           || (run.deliveryPending ?? (status === 'partial' && run.deliveryOutlook === 'awaiting-delivery' && !run.deliverySetAside));
         return Object.freeze({ state: 'held', waitingOn: decision ? 'you' : 'system', reason: decision ? 'awaiting-decision' : 'unknown',

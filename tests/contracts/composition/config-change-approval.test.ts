@@ -1,19 +1,22 @@
 import { terminalApproval } from '../support/terminal-runtime-client.js';
-import { configPanelPort, terminalConfigWrite } from '#surfaces/core/config/index.js';
+import { configCommand, configPanelPort, terminalConfigWrite } from '#surfaces/core/config/index.js';
 import { cachePanelPort } from '#surfaces/core/cli-terminal/index.js';
 import { planConfiguredProfileCache } from '#composition/core/model-connect/index.js';
 import { anthropicPublishedTariff } from '#adapters/core/provider-anthropic-messages/index.js';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { execFile } from 'node:child_process';
+import { dirname, join, resolve } from 'node:path';
+import { promisify } from 'node:util';
 import { tmpdir } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
-import { createConfiguredConfigApplication, resolveConfiguredConfigPrincipal } from '#composition/core/config/index.js';
+import { createConfiguredConfigApplication, projectSettingCommand, resolveConfiguredConfigPrincipal } from '#composition/core/config/index.js';
+import { loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
 import { configuredApproval } from '#composition/core/approvals/index.js';
 import { applyPolicyTemplateInstallation } from '#composition/core/installation/index.js';
 import { openSqliteLedger } from '#adapters/core/sqlite-ledger/index.js';
 import { openLocalIntegrityAuthority, withMcpPrincipal } from '#adapters/index.js';
-import { ModelBindingApplication } from '#engine/index.js';
+import { AuditApplication, ModelBindingApplication } from '#engine/index.js';
 import { approvalSubject, type ApprovalRecord } from '#domain/index.js';
 import { resolveGlobalConfigPaths, clearConfigCache, getConfigFieldDefault, prepareProductFile, productResourcePath, resolveProductLayout, SystemTrustedClock } from '#platform/index.js';
 import { TARGET_SWAPS, targetSwap } from '../support/target-swap.js';
@@ -62,6 +65,153 @@ async function setup(extra: (principals: unknown) => readonly Grant[] = principa
   return { root, options, app, path, command, auditCount, audits, assurance, list, decide, writePolicy };
 }
 const bytesOf = async (path: string) => { try { return await readFile(path, 'utf8'); } catch { return null; } };
+
+describe('resuming a project setting', () => {
+  async function pastWindow(decision: 'unanswered' | 'allow' | 'deny') {
+    const f = await setup(), { scopeId } = f.command, keyPath = 'max_workers', base = 'setup-workers';
+    const submit = (commandId: string) => f.app.submit('set', { ...f.command, keyPath, value: 2, commandId });
+    const first = await submit(base);
+    if (first.status !== 'approval-pending') throw Error('expected pending');
+    if (decision !== 'unanswered') await f.decide(first.approval.approvalId, decision, 'first-decision');
+    const context = await loadConfiguredScopeContext(f.root, scopeId, f.options, 'read');
+    const command = () => projectSettingCommand(context, scopeId, keyPath, base);
+    const now = first.approval.expiresAt + context.config.approvals.requestTtlMs;
+    const clock = vi.spyOn(SystemTrustedClock.prototype, 'sample').mockReturnValue({ wallMs: now, monotonicMs: now });
+    onTestFinished(() => { clock.mockRestore(); });
+    return { ...f, first, command, submit, resume: async () => submit(await command()), before: await bytesOf(f.path) };
+  }
+
+  it.each(['unanswered', 'allow'] as const)('opens one fresh card for simultaneous submissions after unused expiry (%s)', async decision => {
+    const f = await pastWindow(decision);
+    // Both callers choose a command before either opens the replacement.
+    const commands = await Promise.all([f.command(), f.command()]);
+    const results = await Promise.allSettled(commands.map(f.submit));
+    const [second, concurrent] = results.map(result => {
+      if (result.status === 'rejected') throw result.reason;
+      return result.value;
+    });
+    if (second?.status !== 'approval-pending') throw Error('expected replacement');
+    expect(second.commandId).not.toBe(f.first.commandId);
+    expect(second.approval.approvalId).not.toBe(f.first.approval.approvalId);
+    expect(concurrent).toEqual(second);
+    expect(await f.resume()).toEqual(second);
+    expect(await f.list()).toHaveLength(2);
+    expect(await bytesOf(f.path)).toBe(f.before);
+    await f.decide(second.approval.approvalId, 'allow', 'allow-second');
+    expect(await f.resume()).toMatchObject({ status: 'applied', approvalId: second.approval.approvalId });
+    expect(f.audits().filter(row => row.event.subject['kind'] === 'config-change')).toMatchObject([
+      { event: { subject: { approvalId: second.approval.approvalId, commandId: second.commandId } } },
+    ]);
+  });
+
+  it('keeps a denial final even after the window closes', async () => {
+    const f = await pastWindow('deny');
+    await expect(f.resume()).rejects.toMatchObject({ code: 'APPROVAL_DENIED' });
+    expect(await f.list()).toHaveLength(1);
+    expect(await bytesOf(f.path)).toBe(f.before);
+  });
+
+  it('stops before opening a replacement if the expired approval’s audit cannot be read', async () => {
+    const f = await pastWindow('allow');
+    const spy = vi.spyOn(AuditApplication.prototype, 'listKind').mockImplementationOnce(() => { throw Error('audit unavailable'); });
+    try { await expect(f.resume()).rejects.toThrow('audit unavailable'); } finally { spy.mockRestore(); }
+    expect(await f.list()).toHaveLength(1);
+    expect(await bytesOf(f.path)).toBe(f.before);
+  });
+});
+
+describe('config-change approval: one use per decision', () => {
+  it('F6: repeated CLI writes share only the same pending card and its exact continuation', async () => {
+    const f = await setup(), before = await bytesOf(f.path);
+    const ask = async (value: string, ...flags: string[]) => {
+      let output = '';
+      await configCommand(['config', 'set', 'max_workers', value, '--scope', 'installation', '--json', ...flags],
+        { root: f.root, env: f.options.env, configApplication: createConfiguredConfigApplication, resolveConfigPrincipal: resolveConfiguredConfigPrincipal,
+          stdout: { write: (text: string) => { output += text; } } });
+      return JSON.parse(output);
+    };
+    const first = await ask('2'), other = await ask('3');
+    expect(first.status).toBe('approval-pending');
+    expect(other.approval.approvalId).not.toBe(first.approval.approvalId);
+    expect(await ask('2')).toEqual(first);
+    expect(await f.list()).toHaveLength(2);
+    await f.decide(first.approval.approvalId, 'allow', 'allow-cli');
+    expect(await bytesOf(f.path)).toBe(before);
+    const fresh = await ask('2');
+    expect(fresh.approval.approvalId).not.toBe(first.approval.approvalId);
+    expect(await ask('2')).toEqual(fresh);
+    expect(await bytesOf(f.path)).toBe(before);
+    const explicit = await ask('2', '--command-id', 'different-request');
+    expect(explicit.approval.approvalId).not.toBe(first.approval.approvalId);
+    expect(await ask('2', '--command-id', first.commandId, '--expect', first.expect ?? 'absent')).toMatchObject({ approvalId: first.approval.approvalId });
+  });
+
+  it('refuses a spent approval after a byte-for-byte restore, even with a newer request under the same command prefix', async () => {
+    const f = await setup(), input = { ...f.command, commandId: 'same-command', keyPath: 'max_workers', value: 2 };
+    await f.app.set({ ...f.command, commandId: 'seed', keyPath: 'language', value: 'en' });
+    const original = await readFile(f.path), pending = await f.app.submit('set', input);
+    if (pending.status !== 'approval-pending') throw Error('expected pending');
+    await f.decide(pending.approval.approvalId, 'allow', 'approve');
+    expect(await f.app.submit('set', input)).toMatchObject({ status: 'applied', approvalId: pending.approval.approvalId });
+    const count = f.auditCount();
+    await writeFile(f.path, original); clearConfigCache();
+    const app = createConfiguredConfigApplication(f.root, f.options, undefined, { attest: async () => true });
+    const next = await app.submit('set', { ...input, commandId: 'same-command-new' });
+    if (next.status !== 'approval-pending') throw Error('expected new approval');
+    await expect(app.submit('set', input)).rejects.toMatchObject({ code: 'CONFIG_APPROVAL_USED' });
+    const repeat = (lang: string) => promisify(execFile)(process.execPath, [resolve('dist/composition/core/cli/internal/entry.js'),
+      'config', 'set', 'max_workers', '2', '--scope', input.scopeId, '--command-id', input.commandId, '--expect', pending.expect!, '--lang', lang],
+    { cwd: f.root, env: { ...f.options.env, HOME: f.root, NO_COLOR: '1', PATH: process.env.PATH }, timeout: 10_000 });
+    await expect(repeat('en')).rejects.toMatchObject({ code: 78, stderr: expect.stringMatching(/already been used.*new command/u) });
+    await expect(repeat('tr')).rejects.toMatchObject({ code: 78, stderr: expect.stringMatching(/zaten kullanıldı.*yeni bir komutla yeniden isteyin/u) });
+    expect(await readFile(f.path)).toEqual(original); expect(f.auditCount()).toBe(count);
+    await f.decide(next.approval.approvalId, 'allow', 'approve-new');
+    expect(await app.submit('set', { ...input, commandId: next.commandId })).toMatchObject({ status: 'applied', approvalId: next.approval.approvalId });
+  });
+
+  it('an unreadable usage record cannot authorize publication or consume a fresh approval', async () => {
+    const f = await setup(), input = { ...f.command, commandId: 'audit-read', keyPath: 'max_workers', value: 2 };
+    const before = await bytesOf(f.path), pending = await f.app.submit('set', input);
+    if (pending.status !== 'approval-pending') throw Error('expected pending');
+    await f.decide(pending.approval.approvalId, 'allow', 'approve');
+    const count = f.auditCount(), spy = vi.spyOn(AuditApplication.prototype, 'listKind').mockImplementationOnce(() => { throw Error('audit unavailable'); });
+    try { await expect(f.app.submit('set', input)).rejects.toThrow('audit unavailable'); } finally { spy.mockRestore(); }
+    expect(await bytesOf(f.path)).toBe(before); expect(f.auditCount()).toBe(count);
+    expect(await f.app.submit('set', input)).toMatchObject({ status: 'applied', approvalId: pending.approval.approvalId });
+  });
+
+  it('cancellation after the sealed intent leaves the file untouched and the approval spent', async () => {
+    const f = await setup(), input = { ...f.command, keyPath: 'max_workers', value: 2, commandId: 'cancel' };
+    const before = await bytesOf(f.path), pending = await f.app.submit('set', input);
+    if (pending.status !== 'approval-pending') throw Error('expected pending');
+    await f.decide(pending.approval.approvalId, 'allow', 'approve');
+    const controller = new AbortController(), record = AuditApplication.prototype.record;
+    const app = createConfiguredConfigApplication(f.root, { ...f.options, signal: controller.signal }, undefined, { attest: async () => true });
+    const spy = vi.spyOn(AuditApplication.prototype, 'record').mockImplementation(function (this: AuditApplication, event) {
+      const saved = record.call(this, event);
+      if (saved.event.subject.kind === 'config-change') controller.abort();
+      return saved;
+    });
+    try { await expect(app.submit('set', input)).rejects.toMatchObject({ name: 'AbortError' }); } finally { spy.mockRestore(); }
+    expect(await bytesOf(f.path)).toBe(before);
+    expect(f.audits().at(-1)!.event.subject).toMatchObject({ approvalId: pending.approval.approvalId });
+    await expect(f.app.submit('set', input)).rejects.toMatchObject({ code: 'CONFIG_APPROVAL_USED' });
+    expect(await bytesOf(f.path)).toBe(before);
+  });
+
+  it('replays an approved byte-identical unset without a second audit, replacement or backup', async () => {
+    const f = await setup(), input = { ...f.command, commandId: 'unset-absent', keyPath: 'max_workers' };
+    await f.app.set({ ...f.command, commandId: 'seed', keyPath: 'language', value: 'en' });
+    const pending = await f.app.submit('unset', input);
+    if (pending.status !== 'approval-pending') throw Error('expected pending');
+    await f.decide(pending.approval.approvalId, 'allow', 'approve');
+    expect(await f.app.submit('unset', input)).toMatchObject({ status: 'applied', result: { afterDigest: pending.expect } });
+    const count = f.auditCount();
+    expect(await f.app.submit('unset', input)).toMatchObject({ status: 'applied', approvalId: pending.approval.approvalId,
+      result: { beforeDigest: pending.expect, afterDigest: pending.expect, backupPath: null } });
+    expect(f.auditCount()).toBe(count);
+  });
+});
 
 describe('config-change approval: request, decision, apply', () => {
   it('masks a known name in both copies of the stored policy approval before any display cut', async () => {

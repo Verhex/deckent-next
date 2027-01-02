@@ -2,9 +2,11 @@ import { mkdir, lstat, realpath } from 'node:fs/promises';
 import { makePrivateDirectory } from '#platform/index.js';
 import { join } from 'node:path';
 import { GitWorkspaceBroker, runBaseRepository, type GitWorkspaceOptions } from '#adapters/core/git-workspace/index.js';
-import { type PatchStarts, prepareIntegrationSnapshot, workingTreeSource, assertIntegrationBefore, assertIntegrationSnapshot, patchDigest, WorkspacePatchError, type IntegrationIntent, type IntegrationObservation, type IntegrationManifest, type IntegrationTarget, type WorkspacePatch, type PatchLimits } from '#engine/index.js';
+import { sameAttemptIdentity } from '#domain/index.js';
+import { type IntegrationAdoptionStore, type IntegrationDeliveryIntent, type PatchStarts, prepareIntegrationSnapshot, workingTreeSource, assertIntegrationBefore, assertIntegrationSnapshot, patchDigest, WorkspacePatchError, type IntegrationIntent, type IntegrationObservation, type IntegrationManifest, type IntegrationTarget, type WorkspacePatch, type PatchLimits } from '#engine/index.js';
 import { hashAlgorithmOf, readWorkspace, snapshotDigest, SnapshotBudget } from './snapshot.js';
 import { parseBaseListing } from '#engine/index.js';
+import { GitIntegrationAdoption } from './adoption.js';
 import { GitCommand } from './git-command.js';
 import { assertIntegrationBase } from './integration-base.js';
 import { copyPrivateCommit } from './copy-private.js';
@@ -18,10 +20,42 @@ export class GitIntegrationTarget implements IntegrationTarget {
     private readonly prospective?: Readonly<{ commit: string; repository: string }>,
     /** The accepted patches a patch was built on, where its job's permit lets them arrive before it (`permitPatchStarts`); absent = none. */
     private readonly starts?: (patch: WorkspacePatch) => Promise<PatchStarts | null>,
-    private readonly queue?: 'queue') {}
+    private readonly queue?: 'queue',
+    private readonly direct?: { targets: readonly string[]; store: Pick<IntegrationAdoptionStore, 'loadAdoption'> & {
+      deliveredIntents(scope: string, run: string): readonly IntegrationDeliveryIntent[] } }) {}
+  private async current(patch: WorkspacePatch, starts: PatchStarts | null, timeoutMs = this.options.timeoutMs): Promise<IntegrationObservation> {
+    const options = { ...this.options, timeoutMs };
+    if (!this.direct || this.queue || options.baseRef || !starts?.held?.length) return observeIntegration(options, this.limits, patch, starts, this.queue);
+    const { store, targets } = this.direct, { scopeId, runId } = patch.identity;
+    if (workingTreeSource(patch.source)) {
+      const landed = store.deliveredIntents(scopeId, runId).flatMap(({ command, plan }) => {
+        const start = starts.held!.find(row => sameAttemptIdentity(row.identity, command.identity));
+        return start ? [{ start, plan }] : [];
+      });
+      return observeIntegration(options, this.limits, patch, starts, undefined, landed);
+    }
+    // Direct references normally stand on HEAD. Only an allowed, fenced adoption of this exact start identifies another parent.
+    const budget = new SnapshotBudget(this.limits, Date.now() + timeoutMs);
+    let baseRef: string | undefined, tip: string | undefined;
+    for (const ref of targets) {
+      budget.entry(); budget.time();
+      const seen = await new GitIntegrationAdoption({ ...options, timeoutMs: Math.max(1, budget.deadline - Date.now()) }).observe(ref);
+      if (seen.fence?.scopeId !== scopeId) continue;
+      const record = await store.loadAdoption(scopeId, seen.fence.commandId);
+      if (!record?.settled || record.released || record.intent.kind !== 'adopt' || record.intent.targetRef !== ref
+        || record.repository !== seen.repository || record.sequence !== seen.fence.sequence
+        || !starts.held.some(start => sameAttemptIdentity(start.identity, record.intent.command.identity))) continue;
+      if (seen.tip !== record.intent.toCommit || baseRef) throw new WorkspacePatchError('PATCH_BASE_ADVANCED');
+      baseRef = ref; tip = seen.tip;
+    }
+    budget.time();
+    const observed = await observeIntegration({ ...options, timeoutMs: Math.max(1, budget.deadline - Date.now()), ...(baseRef && { baseRef }) }, this.limits, patch, starts);
+    if (baseRef && observed.head !== tip) throw new WorkspacePatchError('PATCH_BASE_ADVANCED');
+    return baseRef ? { ...observed, baseRef } : observed;
+  }
   async observe(patch: WorkspacePatch): Promise<IntegrationObservation> {
-    const starts = await this.starts?.(patch) ?? null, { effective: onTarget, ...current } = await observeIntegration(this.options, this.limits, patch, starts, this.queue);
-    if (!this.prospective) return onTarget ? { ...current, effective: onTarget } : current;
+    const starts = await this.starts?.(patch) ?? null, { effective: onTarget, ...current } = await this.current(patch, starts);
+    if (!this.prospective) return onTarget ? { ...current, effective: starts?.inherited && !onTarget.merged ? { ...onTarget, inherited: starts.inherited } : onTarget } : current;
     const git = new GitCommand({ ...this.options, sourceRoot: this.prospective.repository }); await git.custody();
     const budget = this.budget();
     const effective = await assertIntegrationBase(args => git.raw(args, budget.deadline), patch, this.prospective.commit, budget, starts, this.queue && 'preflight');
@@ -52,7 +86,7 @@ export class GitIntegrationTarget implements IntegrationTarget {
     if (!starts && !manifest && this.queue) return { patch, startsProven: true };
     if (!starts && !(this.queue && manifest?.schemaVersion === 2 && manifest.effectiveBaseCommit !== patch.baseCommit)) return null;
     const budget = since === undefined ? this.budget() : new SnapshotBudget(this.limits, cardReadDeadline(since, this.options.timeoutMs)); budget.time(); const timeoutMs = budget.deadline - Date.now();
-    if (!manifest) return (await observeIntegration({ ...this.options, timeoutMs }, this.limits, patch, starts, this.queue)).effective ?? null;
+    if (!manifest || workingTreeSource(patch.source)) return (await this.current(patch, starts ?? null, timeoutMs)).effective ?? null;
     const { lease, git } = await this.candidate(manifest.command, patch, timeoutMs); if (lease.workspace !== manifest.workspace) throw new WorkspacePatchError('PATCH_CORRUPT');
     return this.onBase(git, patch, manifest.schemaVersion === 2 ? manifest.effectiveBaseCommit : patch.baseCommit, budget, starts);
   }
@@ -80,7 +114,7 @@ export class GitIntegrationTarget implements IntegrationTarget {
     await makePrivateDirectory(parent); await this.directory(parent);
     // Exclusive directory is a second fence against unknown filesystem residue.
     await mkdir(this.location(intent.command), { mode: 0o700 });
-    const actual = await observeIntegration(this.options, this.limits, patch, await this.starts?.(patch) ?? null, this.queue);
+    const actual = await this.current(patch, await this.starts?.(patch) ?? null);
     const lease = await this.broker(intent.command, patch).allocate({ schemaVersion: 1, identity: intent.command.identity, baseCommit: actual.head });
     if (this.prospective) {
       await copyPrivateCommit(this.options, this.prospective.repository, lease.workspace, observation.head, actual.head);

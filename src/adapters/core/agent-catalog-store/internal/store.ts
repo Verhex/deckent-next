@@ -335,9 +335,10 @@ export class SqliteAgentCatalogStore implements AgentCatalogStore {
   close() { this.db.close(); }
 }
 
-/** `write` opens the current ledger without migrating (the service owns backed-up upgrades); `read` opens it read-only and requires the catalog version. */
-export function openSqliteAgentCatalogStore(path: string, options: SqliteLedgerOptions, integrity: IntegrityAuthority, access: 'read' | 'write'): AgentCatalogStore {
+/** `write` opens the current ledger without migrating (the service owns backed-up upgrades); `read` opens it read-only and requires the catalog version.
+ * `snapshot` is a `read` whose every answer until `close` comes from one moment of the ledger: what one decision reads belongs together. */
+export function openSqliteAgentCatalogStore(path: string, options: SqliteLedgerOptions, integrity: IntegrityAuthority, access: 'read' | 'write' | 'snapshot'): AgentCatalogStore {
   if (access === 'write') return new SqliteAgentCatalogStore(openSqliteLedger(path, options, 'forbid'), integrity);
   const db = openLedgerDatabase(path, { readOnly: true, timeout: options.busyTimeoutMs });
-  try { requireLedgerVersion(db, CATALOG_SUGGESTION_LEDGER_VERSION); return new SqliteAgentCatalogStore(db, integrity); } catch (error) { db.close(); throw error; }
+  try { requireLedgerVersion(db, CATALOG_SUGGESTION_LEDGER_VERSION); if (access === 'snapshot') db.exec('BEGIN'); return new SqliteAgentCatalogStore(db, integrity); } catch (error) { db.close(); throw error; }
 }

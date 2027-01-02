@@ -1,15 +1,17 @@
+import { redactWorkText } from '#platform/index.js';
 import { createHash } from 'node:crypto';
 import type { AttemptIdentity } from '#domain/index.js';
 import { RECOVERY_DECISION_SEED, loadRecoveryDecisionRegistry, recoveryNoteText, workerReportLimits, type RunSnapshot } from '#domain/index.js';
 import { HandoffError } from '#engine/core/handoff-observation/index.js';
 import type { TaskHandoffEvidenceStore } from './handoff.js';
-import type { ArtifactStore } from '#capabilities/index.js';
+import { workFields, type ArtifactStore } from '#capabilities/index.js';
 import type { RunStore } from '#engine/core/runs/index.js';
 import type { AttemptStore } from '#engine/core/attempts/index.js';
 import type { RunBoundDispatchStore } from '#engine/core/dispatch/index.js';
 import type { PrincipalVerifier } from '#engine/core/authentication/index.js';
 import { DispatchError, type DispatchIdentityAuthorization } from '#engine/core/dispatch/index.js';
 import { resolveTaskInputs, selectTaskInputArtifact } from './resolve.js';
+import { checkWorkerText, type WorkerTextGuard } from './worker-text.js';
 import { resolveTaskHandoff } from './handoff.js';
 import { resolveTaskPatches } from './patch-start.js';
 import { TaskStartApplication, assertTaskStartContext, type TaskStartContext } from './open.js';
@@ -24,9 +26,10 @@ export async function prepareTaskStart(identity: AttemptIdentity, store: StartSt
 }
 /** Internal continuation of the authenticated open; never a wire-input entry point. */
 export async function prepareOpenedTaskStart(context: TaskStartContext, store: StartStore, artifacts: StartArtifacts,
-  authorization: DispatchIdentityAuthorization, config: StartConfig) {
+  authorization: DispatchIdentityAuthorization, config: StartConfig, agentData?: Uint8Array, guard?: WorkerTextGuard) {
   assertTaskStartContext(context, store, authorization);
   const { identity, run, principal } = context;
+  for (const { field, text } of workFields(run.graph, identity.taskId)) await checkWorkerText(field, text, guard);
   const count = run?.graph.tasks.find(task => task.id === identity.taskId)?.inputs?.length ?? 0;
   if (count > config.artifacts.maxInputs) throw new DispatchError('DISPATCH_ARTIFACT_REQUIRED');
   const declarations = await resolveTaskInputs(context, store, authorization);
@@ -46,16 +49,17 @@ export async function prepareOpenedTaskStart(context: TaskStartContext, store: S
     inputs.push({ ...selected, path: binding.output ? (await artifacts.prepareReadOnlyFile(identity.scopeId, selected.receipt)).path : prepared.path });
   }
   await authorization.authorizeIdentity('execute', identity, principal);
+  const answer = run?.progress.find(task => task.taskId === identity.taskId)?.inputAnswer;
+  await checkWorkerText('inputAnswer.answer', answer?.answer, guard);
   const handoff = await resolveTaskHandoff(context, store, authorization, artifacts, { maxBytes: Math.min(remaining, workerReportLimits.deliveredInputBytes),
-    maxSourceBytes: config.artifacts.maxBytes, maxSharedNotes: workerReportLimits.runSharedNotes, promptBytes: workerReportLimits.promptBytes });
+    maxSourceBytes: config.artifacts.maxBytes, maxSharedNotes: workerReportLimits.runSharedNotes, promptBytes: workerReportLimits.promptBytes }, agentData, guard);
   if (inputs.some(input => input.name === '_handoff') && handoff.files.some(file => file.target.startsWith('/deckent/inputs/_handoff/'))) throw new HandoffError('HANDOFF_INVALID');
   const handoffInputs = [];
   for (const file of handoff.files) handoffInputs.push({ ...file, path: (await artifacts.prepareReadOnlyFile(identity.scopeId, file.receipt)).path });
   await authorization.authorizeIdentity('execute', identity, principal);
   const patches = await resolveTaskPatches(context, store, authorization, artifacts, config.artifacts.maxBytes);
-  const answer = run?.progress.find(task => task.taskId === identity.taskId)?.inputAnswer;
   if (answer && (identity.generation !== answer.source.generation + 1 || identity.attemptId === answer.source.attemptId)) throw new HandoffError('HANDOFF_INVALID');
-  const continuation = answer ? JSON.stringify({ kind: 'human-input-answer', ...answer }) : '';
+  const continuation = answer ? JSON.stringify({ kind: 'human-input-answer', ...answer, question: redactWorkText(answer.question, guard?.known) }) : '';
   const prompt = [handoff.prompt, continuation, recoveryContinuation(run, identity)].filter(Boolean).join('\n');
   if (Buffer.byteLength(prompt) > workerReportLimits.promptBytes) throw new HandoffError('HANDOFF_LIMIT_EXCEEDED');
   if (answer) {
@@ -66,7 +70,7 @@ export async function prepareOpenedTaskStart(context: TaskStartContext, store: S
     const receipt = await artifacts.put(identity.scopeId, bytes);
     handoffInputs.push({ target: '/deckent/inputs/_needs-input.json', receipt, path: (await artifacts.prepareReadOnlyFile(identity.scopeId, receipt)).path });
   }
-  return { declarations, inputs, handoffInputs, patches, events: handoff.events,
+  return { declarations, inputs, handoffInputs, patches, events: handoff.events, ...(handoff.reviewing && { reviewing: true as const }),
     ...(prompt ? { dependencyContext: { text: prompt, sha256: createHash('sha256').update(prompt).digest('hex') } } : {}) };
 }
 /** Owner 2026-11-05 (R9n): the worker learns which of the project's current files its working-tree base withheld (S6 deny, patch exclusion,

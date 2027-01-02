@@ -1,3 +1,4 @@
+import { workSecretContext } from '#composition/core/secrets/index.js';
 import { ACTIVE_WORK_NOTE_MARK as SESSION_NOTE_MARK, CHAT_STOP_NOTE } from '#domain/index.js';
 import { agentToolResult, agentToolArgumentsDigest, uncertainToolRepeat } from '#engine/index.js';
 import { aiProposalRequester, textOnlyModelInvocationRequest, canonicalTurnRequest as canonical, classifyProviderRejection, chatTurnRoundFailureState, fitChatTurnResult, freshModelInvocationCancelled, freshModelInvocationDiagnostic, modelInvocationProfileDigest, isolatesAsSubscription } from '#engine/index.js';
@@ -180,9 +181,8 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
   native?: { readonly profile: import('#domain/index.js').ModelInvocationProfile; readonly execution: NativeAgentExecution; readonly witness: Awaited<ReturnType<typeof loadPeerInvocationContext>>['principal'] }, controller?: AbortController,
   preflightNotice?: string): Promise<ChatTurnResult> {
   const { command, config, reference, profile, capacity } = loaded;
-  const clock = new SystemTrustedClock();
-  // Native execution authenticates the AI actor separately from the person who witnessed the turn.
-  const context = native ? await loadPeerInvocationContext(projectRoot, command.scopeId, options, peer, 'write') : loaded.witness;
+  const clock = new SystemTrustedClock(); // Native execution authenticates the AI actor separately from the person who witnessed the turn.
+  const context = await workSecretContext(native ? await loadPeerInvocationContext(projectRoot, command.scopeId, options, peer, 'write') : loaded.witness, options);
   const fullAccess = command.fullAccess === true;
   if (fullAccess) await admitFullAccess(context, command, clock, !!native);
   const configuredChat = readTerminalChatConfig(config);
@@ -255,7 +255,7 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
     const proposals = workspace ? createMcpProposals({ projectRoot, options, context, scopeId: command.scopeId, turnId: command.turnId, signal, emit: emitApproval,
       proposer: `model ${reference.modelId}`, locale: language }) : null;
     // alpha.64 B + C (owner S4/S5): work and setting proposals, decided and applied as the AI actor in both loops; the person's card decides.
-    const agentProposals = workspace ? createAgentProposals({ projectRoot, options, peer, scopeId: command.scopeId, turnId: command.turnId, signal, locale: language, sameTurn, directWork: workers && !routed, ...(host.proposalViews ? { views: host.proposalViews } : {}),
+    const agentProposals = workspace ? createAgentProposals({ projectRoot, options, peer, known: getConfigKnownSecrets(context.config), scopeId: command.scopeId, turnId: command.turnId, signal, locale: language, sameTurn, directWork: workers && !routed, ...(host.proposalViews ? { views: host.proposalViews } : {}),
       recordWorkIntent: async (id, disposition, reason) => store!.recordWorkIntent(command.scopeId, command.turnId, id, language, disposition,
         disposition && await openLocalIntegrityAuthority(context.layout, context.config.approvals.keyFile).catch(() => undefined), reason),
       emit: event => event.kind === 'work' || event.kind === 'text' ? channel.emit(event) : emitApproval(event),

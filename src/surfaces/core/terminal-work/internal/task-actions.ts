@@ -23,7 +23,7 @@ export async function openTaskAction(action: TaskWindowAction, panel: WorklinePa
   const read = runId === undefined ? null : await (ledger.inspectRunObservation ?? ledger.inspectRun)(runId), run = read?.scopeId === target.scopeId ? read : undefined;
   if (action.action === 'run') {
     // The same read model and window as `/run`: the Run is read again here, so the window never shows a stale strip copy.
-    await panel.pick(execution, run ? { kind: 'job-window', title: runTitle(run, work.jobs!), lines: [...runDetailLines(run, work, await queueRowSummaries(run, ledger.queueSummaryLines)), ...await workerApprovalWaitLines(ledger, run.runId, work)] }
+    await panel.pick(execution, run ? { kind: 'job-window', workTitle: true, title: runTitle(run, work.jobs!), lines: [...runDetailLines(run, work, await queueRowSummaries(run, ledger.queueSummaryLines)), ...await workerApprovalWaitLines(ledger, run.runId, work)] }
       : { kind: 'job-window', title: work.jobs!.runTitle, lines: [{ spans: [span(work.unavailable)] }] }, ['close']);
     return;
   }

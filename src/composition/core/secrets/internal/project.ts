@@ -1,7 +1,7 @@
 import type { ModelInspectionSnapshot } from '#composition/core/model-inspection/index.js';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
-import { bindGlobalFolder, configuredSecretResolver, DeckentError, ErrorRegistry, globalWriterOptions, isCodedError, SystemTrustedClock, withCheckedLock, type ConfigLoadOptions } from '#platform/index.js';
+import { bindGlobalFolder, configuredSecretResolver, withKnownSecretValues, DeckentError, ErrorRegistry, globalWriterOptions, isCodedError, SystemTrustedClock, withCheckedLock, type ConfigLoadOptions } from '#platform/index.js';
 import { admitProjectVault, directoryLocation, FileProjectIdentityStore, handOverProjectVault, inspectProjectVaultHandover, installationSecretRoot,
   localPrincipalChannel, localPrincipalPeer, openLocalIntegrityAuthority, openProjectVaultStore, openSecretGrantStore, openSqliteAuditStore, projectRepository, projectVaultDirectory, readProjectDeck, recordProjectVaultEvidence } from '#adapters/index.js';
 import { assessProjectVaultOwnership, assertPublicSecretName, assertAuthorityWitness, AuditApplication, AuthorityDecisionRecords, SecretStoreAdministration, credentialSourceError, decideCredentialSource, decideProjectVaultHandover, decideSecretGrant,
@@ -17,9 +17,12 @@ const lockMs = (context: ProjectSecretContext) => context.config.configFile.writ
 const envOf = (options: ConfigLoadOptions) => ({ env: options.env ?? process.env, platform: options.platform ?? process.platform });
 /** The machine of the vault's own project (a linked worktree's main working tree). */
 const machineOf = (anchor: ProjectVaultAnchor, options: ConfigLoadOptions) => () => provenInstallationMachine(anchor.projectRoot, anchor.installationId, options);
-const vaultFolder = (options: ConfigLoadOptions) => {
+const hasVaultRoot = (options: ConfigLoadOptions) => {
   const { env, platform } = envOf(options);
-  if (installationSecretRoot(env, platform) === null) throw ErrorRegistry.createError('SECRET_STORE_UNAVAILABLE', { params: { backend: 'project-vault' } });
+  return installationSecretRoot(env, platform) !== null;
+};
+const vaultFolder = (options: ConfigLoadOptions) => {
+  if (!hasVaultRoot(options)) throw ErrorRegistry.createError('SECRET_STORE_UNAVAILABLE', { params: { backend: 'project-vault' } });
   return bindGlobalFolder(options);
 };
 /**
@@ -27,9 +30,16 @@ const vaultFolder = (options: ConfigLoadOptions) => {
  * (one project, one vault, one grant record); any other project to itself. A `.git` file that is not a worktree of its repository (a copied
  * worktree folder) is `SECRET_PROJECT_VAULT_CLAIMED`. Null: the anchor has no installation or project identity yet.
  */
-export async function resolveProjectVaultAnchor(context: ProjectSecretContext, options: ConfigLoadOptions, snapshot?: ModelInspectionSnapshot): Promise<ProjectVaultAnchor | null> {
+export async function resolveProjectVaultAnchor(context: ProjectSecretContext, options: ConfigLoadOptions, snapshot?: ModelInspectionSnapshot, storedOnly = false): Promise<ProjectVaultAnchor | null> {
   const projectRoot = context.config.projectRoot, repository = await projectRepository(projectRoot);
-  if (repository.kind === 'foreign') throw projectVaultClaimed({ projectRoot });
+  if (repository.kind === 'foreign') {
+    // Work checks go on only when no vault was ever written for this project: one that exists, now unreachable, must close them.
+    // A lost repository cannot tell whose vault this worktree shares, so it closes them too.
+    const { installationId, projectId } = context;
+    if (storedOnly && !repository.lost && (installationId === null || projectId === null
+      || !await projectVaultDirectory((await vaultFolder(options)).root, { installationId, projectId }, false))) return null;
+    throw projectVaultClaimed({ projectRoot });
+  }
   let installationId = context.installationId, projectId = context.projectId, dataRoot = context.layout.root, anchorRoot = projectRoot;
   if (repository.kind === 'linked' && repository.mainWorkTree !== null && repository.mainWorkTree !== projectRoot) {
     const main = await (snapshot?.configFor(repository.mainWorkTree) ?? loadComposedConfig(repository.mainWorkTree, { ...options, heal: false }));
@@ -69,15 +79,25 @@ async function secretWriteContext(projectRoot: string, scopeId: string, options:
   return { context, anchor };
 }
 /** The project's vault, read-only (also the inventory's current project): its anchor, directory (null: never written), `.deck`, store and grants. An existing vault of another owner is refused. */
-export async function openProjectSecrets(context: ProjectSecretContext, options: ConfigLoadOptions, snapshot?: ModelInspectionSnapshot) {
-  const anchor = await resolveProjectVaultAnchor(context, options, snapshot);
+export async function openProjectSecrets(context: ProjectSecretContext, options: ConfigLoadOptions, snapshot?: ModelInspectionSnapshot, storedOnly = false) {
+  const anchor = await resolveProjectVaultAnchor(context, options, snapshot, storedOnly);
   if (!anchor) return null;
   const folder = await vaultFolder(options), { root } = folder, directory = await projectVaultDirectory(root, anchor, false);
+  if (storedOnly && !directory) return null;
   if (directory) await admitProjectVault(directory, anchor, false, 0, lockMs(context), undefined, machineOf(anchor, options));
   const text = await readProjectDeck(context.config.projectRoot), { platform } = envOf(options);
   return { anchor, root, directory, deck: text === null ? null : parseDeckDeclarations(text),
     store: directory ? openProjectVaultStore(directory, anchor, folder.env, platform) : null,
     grants: directory ? await openSecretGrantStore(root, anchor, lockMs(context)).read() : null };
+}
+type OpenedProjectSecrets = NonNullable<Awaited<ReturnType<typeof openProjectSecrets>>>;
+function credentialSource(opened: OpenedProjectSecrets, name: string, has: (name: string) => boolean) {
+  const declaration = deckDeclaration(opened.deck, name);
+  return decideCredentialSource({ identified: true, declaration, projectHas: declaration !== 'main' && has(name),
+    granted: opened.grants !== null && findSecretGrant(opened.grants, name) !== null });
+}
+function readCredential(opened: OpenedProjectSecrets, source: 'project' | 'main', name: string, context: ProjectSecretContext, options: ConfigLoadOptions) {
+  return source === 'project' ? opened.store!.get(name) : configuredSecretResolver(context.config, options)(name);
 }
 /**
  * The one provider credential entry point (PRE-8 v2 §1.5): every provider read (model invocation and its invocable-now check, model
@@ -90,18 +110,16 @@ export function projectCredentialResolver(context: ProjectSecretContext, scopeId
     assertPublicSecretName(name);
     const opened = await openProjectSecrets(context, options, snapshot);
     if (!opened) return { decision: decideCredentialSource({ identified: false, declaration: 'undeclared', projectHas: false, granted: false }), opened };
-    const declaration = deckDeclaration(opened.deck, name);
-    const projectHas = declaration !== 'main' && opened.store !== null && (await opened.store.listNames()).includes(name);
-    return { decision: decideCredentialSource({ identified: true, declaration, projectHas, granted: opened.grants !== null && findSecretGrant(opened.grants, name) !== null }), opened };
+    const names = deckDeclaration(opened.deck, name) !== 'main' && opened.store ? await opened.store.listNames() : [];
+    return { decision: credentialSource(opened, name, key => names.includes(key)), opened };
   };
   return Object.freeze({
     async check(name: string) { return (await decide(name)).decision; },
     async resolve(name: string) {
       const { decision, opened } = await decide(name);
       if (decision.source === 'refused') throw credentialSourceError(decision.code, { name, project: opened?.anchor.projectRoot ?? context.config.projectRoot, scopeId });
-      if (decision.source === 'project') return opened!.store!.get(name);
       // An injected resolver may answer without a promise, so the refusal is caught around the await, never on the returned value.
-      try { return await configuredSecretResolver(context.config, options)(name); }
+      try { return await readCredential(opened!, decision.source, name, context, options); }
       catch (error) {
         if (error instanceof DeckentError && error.code === 'SECRET_STORE_TRUST_REQUIRED')
           throw ErrorRegistry.createError(error.code, { params: { ...error.params, scope: scopeId } });
@@ -109,6 +127,64 @@ export function projectCredentialResolver(context: ProjectSecretContext, scopeId
       }
     },
   });
+}
+/**
+ * Only declared project names and this anchor's grants are candidates. The provider reader checks ownership,
+ * shadowing, reserved names and grants. No installation-wide inventory or fallback.
+ */
+export async function workSecretContext<T extends ProjectSecretContext>(context: T, options: ConfigLoadOptions): Promise<T> {
+  const result = await readWorkSecrets(context, options);
+  if ('failure' in result) throw result.failure;
+  return result.context;
+}
+/** Only read projections can proceed without the work text. Never attach the failed lookup or its parameters to a view. */
+export async function workTextProtection(context: ProjectSecretContext, options: ConfigLoadOptions) {
+  const result = await readWorkSecrets(context, options);
+  return 'failure' in result ? { config: context.config, hidden: result.source } : { config: result.context.config };
+}
+async function readWorkSecrets<T extends ProjectSecretContext>(context: T, options: ConfigLoadOptions):
+  Promise<{ context: T } | { failure: DeckentError; source: 'deck' | 'project' | 'main' }> {
+  let source: 'project' | 'main' = 'project';
+  if (!context.config.projectRoot || !hasVaultRoot(options)) return { context }; // No installation folder can hold a vault or grants.
+  try {
+    const opened = await openProjectSecrets(context, options, undefined, true);
+    if (!opened) return { context };
+    const candidates = new Set(opened.grants?.grants.map(grant => grant.name));
+    for (const [name, source] of opened.deck ?? []) if (source === 'project') candidates.add(name);
+    const main: string[] = [], store = opened.store!;
+    const select = (has: (name: string) => boolean) => {
+      const project: string[] = [];
+      for (const name of candidates) {
+        assertPublicSecretName(name);
+        const decision = credentialSource(opened, name, has);
+        if (decision.source === 'project') project.push(name);
+        if (decision.source === 'main') main.push(name);
+      }
+      return project;
+    };
+    const values: string[] = [];
+    if (store.readSelected) values.push(...await store.readSelected(select));
+    else {
+      const names = new Set(await store.listNames());
+      for (const name of select(key => names.has(key))) {
+        const value = await store.get(name);
+        if (value !== undefined) values.push(value);
+      }
+    }
+    if (main.length) {
+      source = 'main';
+      const resolve = configuredSecretResolver(context.config, options);
+      if (resolve.readMany) values.push(...await resolve.readMany(main));
+      else for (const name of main) {
+        const value = await resolve(name);
+        if (value !== undefined) values.push(value);
+      }
+    }
+    return { context: Object.freeze({ ...context, config: withKnownSecretValues(context.config, values) }) };
+  } catch (error) {
+    const failure = error instanceof DeckentError ? error : ErrorRegistry.createError('SECRET_STORE_UNAVAILABLE', { params: { backend: source + '-vault' } });
+    return { failure, source: failure.code === 'DECK_FILE_INVALID' ? 'deck' : source };
+  }
 }
 /** Typed refusal before send (headless, Brain, runtime and terminal turns alike): the decision, never a transport error. */
 export async function assertProjectCredential(context: ProjectSecretContext, scopeId: string, name: string, options: ConfigLoadOptions, snapshot?: ModelInspectionSnapshot): Promise<void> {
@@ -172,7 +248,10 @@ export async function setProjectSecret(projectRoot: string, scopeId: string, nam
     const request = { principal: { issuer: context.principal.issuer, subject: context.principal.subject }, scopeId, name };
     if (value === null) return Object.freeze({ name, project: anchor.projectRoot, removed: await administration.delete(request) });
     await administration.set(request, value);
-    return Object.freeze({ name, project: anchor.projectRoot, removed: false });
+    // A hint after a committed change must never turn a successful write into a failure.
+    const declared = await readProjectDeck(context.config.projectRoot)
+      .then(text => text !== null && deckDeclaration(parseDeckDeclarations(text), name) === 'project').catch(() => false);
+    return Object.freeze({ name, project: anchor.projectRoot, removed: false, ...(!declared && { declarationRequired: true }) });
   } finally { ledger.store.close(); }
 }
 /** `deckent secret handover`: a moved project takes its vault along — an intact record whose owner's data root is gone — or, only on the card that shows it,

@@ -20,6 +20,7 @@ export class WorkspaceIntegrationApplication {
     const { effective, ...observed } = await this.target.observe(preview.patch), observation = Object.freeze(observed);
     // The scope classification is reported, not hashed into the proposal: the mode is configuration and may change between check and prepare.
     return Object.freeze({ schemaVersion: 1 as const, identity: preview.patch.identity, patch: preview.receipt, observation,
+      ...(effective?.inherited && { inherited: effective.inherited }),
       scope: effective ? await this.patches.scope(preview.patch.identity, effective.patch) : preview.scope, ...(effective ? { effective: effective.patch } : {} as { effective?: WorkspacePatch }),
       proposal: proposalCode({ identity: preview.patch.identity, patch: preview.receipt, observation }), application: 'not-applied' as const });
   }

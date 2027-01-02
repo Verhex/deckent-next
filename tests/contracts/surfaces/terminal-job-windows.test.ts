@@ -52,6 +52,15 @@ const open = async (command: string, ledger = ports(), locale: 'en' | 'tr' = 'en
   const view = mountWorkline({ labels, ledger, pollMs: 60_000 }, screen?.columns ?? 100, { rows, ...screen }); mounted.push(view);
   await settle(30); view.stdin.write(`${command}\r`); return view;
 };
+it('shows the accepted ordinary title in the mounted runs picker', async () => {
+  const title = ['sk', 'SK'].join('-') + ' ve secret=true';
+  const job = { ...run, tasks: run.tasks.map(task => ({ ...task, taskBrief: { ...task.taskBrief!, title } })) };
+  for (const extra of [{}, { controlRun: vi.fn() }]) {
+    const view = await open('/runs', ports({ inspectRun: async () => job, ...extra }), 'tr');
+    await until(() => view.stdout.frame.includes('secret='), 'title rendered');
+    expect(view.stdout.frame.split('\n').find(line => line.includes('secret='))).toContain(title);
+  }
+});
 const choose = async (view: ReturnType<typeof mountWorkline>) => { await settle(40); view.stdin.write('\r'); };
 /** Esc closes the window and the composer's own rows end the frame again; a window that was only closed leaves no line. */
 const close = async (view: ReturnType<typeof mountWorkline>) => { const said = captured.entries.length; await settle(40); view.stdin.write(ESC); await until(() => (view.stdout.frame.match(/╭/gu) ?? []).length === 1, 'the window closes'); await settle(40); expect(captured.entries).toHaveLength(said); };

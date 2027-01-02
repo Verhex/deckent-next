@@ -1,7 +1,8 @@
+import { rollbackNotice } from '#surfaces/core/run-result/index.js';
 import { randomUUID } from 'node:crypto';
 import { DeckentError, ErrorRegistry, loadConfig, t, type ConfigLoadOptions, type ExitCode, type Locale } from '#platform/index.js';
 import { displayId, listRunIds, resolveCommandScope, scopeLister, scopeNotice } from '#surfaces/core/cli-human/index.js';
-import { acceptedLabel } from '#surfaces/core/monitor/index.js';
+import { acceptedLabel, revisionText } from '#surfaces/core/monitor/index.js';
 import { runLifecycleCommandSchema, runQuerySchema, type RunView } from '#engine/index.js';
 import { recoveryTargets, awaitingDeliveryTargets, deliveredTargets, resolveLatestAttempt, type TerminalDeliveryPort } from '#surfaces/core/delivery-port/index.js';
 import type { TaskCommandContext } from './context.js';
@@ -173,9 +174,19 @@ export async function deliverRunTask(context: TaskCommandContext, io: TaskMenuIo
   const delivered = deliveredTargets([run], runId);
   const matching = [...recoveryTargets([run], runId), ...delivered, ...awaitingDeliveryTargets([run], runId).filter(target => !delivered.some(value => value.key === target.key))]
     .filter(target => taskId === undefined || target.taskId === taskId);
+  const blocked = rollbackNotice(run, locale, taskId);
+  if (blocked) {
+    print(blocked);
+    if (!matching.length) return 1;
+  }
   if (!matching.length) {
     if (taskId && !run.tasks.some(task => task.id === taskId)) throw ErrorRegistry.createError('ATTEMPT_NOT_FOUND', { params: { run: runId, task: taskId } });
-    print(t('cli.task.deliver.noTarget', { scope: scopeId, run: runId }, locale));
+    const job = { scope: scopeId, run: runId };
+    const revisions = run.tasks.flatMap(task => {
+      if (taskId && taskId !== task.id && taskId !== task.acceptance?.review?.authorId) return [];
+      return revisionText(task.acceptance, task.resultBrief, job, locale) ?? [];
+    });
+    print(revisions.length ? revisions.join('\n') : t('cli.task.deliver.noTarget', job, locale));
     return 1;
   }
   const selected = matching.length === 1 ? matching[0]!.taskId : await ask({

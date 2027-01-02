@@ -1,4 +1,6 @@
 import { AGENT_CATALOG_LIMITS, CatalogEvolutionError, composeCatalogEvolutionRegistry, roleModelKey, type AgentDefinition, type CatalogEvolutionRegistry } from '#domain/index.js';
+import { isCodedError } from '#platform/index.js';
+import type { AgentListing } from '#engine/core/agent-catalog/index.js';
 import { authenticate } from '#engine/core/authentication/index.js';
 import { agentStatsQuerySchema, type AgentStatsKey, type AgentStatsView, type CatalogEvolutionDependencies, type CatalogEvolutionPass, type KeyStats, type ModelFacts } from './contract.js';
 import { catalogEntries, effortRatioMicro, keyStats, rollupStats, type CatalogEntries } from './aggregate.js';
@@ -30,17 +32,34 @@ export class CatalogEvolutionApplication {
     const query = agentStatsQuerySchema.parse(input), principal = await authenticate(this.deps.verifier, credential, query.scopeId);
     await this.deps.authorize('inspect', query.scopeId, principal);
     const registry = composeCatalogEvolutionRegistry(this.deps.overlay), asOfMs = this.deps.now(), scopeId = query.scopeId;
-    const catalog = await this.deps.openCatalog();
+    let catalog: Catalog | undefined, catalogIssue: AgentStatsView['catalogIssue'] = null;
+    let all: readonly AgentDefinition[] = [];
     let store: Awaited<ReturnType<CatalogEvolutionDependencies['openStore']>> | undefined;
     try {
+      try {
+        catalog = await this.deps.openCatalog();
+        all = await catalog.listAgents(scopeId, AGENT_CATALOG_LIMITS.agentsPerScopeMax);
+      } catch (error) {
+        if (isCodedError(error, 'INTEGRITY_KEY_UNAVAILABLE')) catalogIssue = 'key-unavailable';
+        else if (isCodedError(error, 'AGENT_CATALOG_CORRUPT')) catalogIssue = 'integrity';
+        else throw error;
+      }
       store = await this.deps.openStore('read');
-      const rows = await store.recentRows(scopeId, registry.stats.readRowsMax), lastPass = await store.lastPass(scopeId);
-      const entries = catalogEntries(scopeId, rows), detail = query.agentId !== undefined, facts = detail && this.deps.modelFacts ? await this.deps.modelFacts(scopeId) : undefined;
-      const all = await catalog.listAgents(scopeId, AGENT_CATALOG_LIMITS.agentsPerScopeMax), stats = (match: Parameters<typeof keyStats>[3]) => keyStats(entries, registry, asOfMs, match, facts);
-      const chosen = detail ? await catalog.loadAgent(scopeId, query.agentId!) : null;
-      const targets = detail ? (chosen ? [chosen] : []) : all.slice(0, query.limit ?? AGENT_CATALOG_LIMITS.pageMax);
+      if (!this.deps.workAccess) throw new CatalogEvolutionError('CATALOG_EVOLUTION_REGISTRY_UNAVAILABLE');
+      const access = await this.deps.workAccess(scopeId, principal);
+      const { rows, work, pendingPlans, more, hidden, unreadable, scanLimited, emptyCatalog, truncated } = await store.inspectWork(query, access, registry.stats.readRowsMax, asOfMs);
+      const firstSetup = catalogIssue === 'key-unavailable' && emptyCatalog && await this.deps.catalogKeyAbsent?.();
+      if (firstSetup) catalogIssue = null;
+      const pass = access.wholeScope ? await store.lastPass(scopeId) : null;
+      const lastPass = pass && { mode: pass.mode, asOfMs: pass.asOfMs, keyCount: pass.keys.length };
+      const page = query.page ?? 1, limit = query.limit ?? AGENT_CATALOG_LIMITS.pageMax, offset = (page - 1) * limit;
+      const entries = catalogEntries(scopeId, rows), detail = !catalogIssue && query.agentId !== undefined, facts = detail && this.deps.modelFacts ? await this.deps.modelFacts(scopeId) : undefined;
+      const stats = (match: Parameters<typeof keyStats>[3]) => keyStats(entries, registry, asOfMs, match, facts, 0, true);
+      const chosen = detail && catalog ? await catalog.loadAgent(scopeId, query.agentId!) : null;
+      const targets = detail ? (chosen ? [chosen] : []) : all.slice(offset, offset + limit);
+      const listed: AgentListing['standings'][number][] = [];
       const agents = [];
-      for (const agent of targets) {
+      if (catalog) for (const agent of targets) {
         if (agent.scopeId !== scopeId) throw new CatalogEvolutionError('CATALOG_EVOLUTION_CORRUPT');
         const revisions = detail ? [...new Set([agent.revision, ...entries.tasks.flatMap(row => row.agent?.agentId === agent.agentId ? [row.agent.revision] : [])])].sort((a, b) => b - a) : [agent.revision];
         const keys: AgentStatsKey[] = [];
@@ -48,6 +67,10 @@ export class CatalogEvolutionApplication {
           const definition = revision === agent.revision ? agent : await catalog.loadAgent(scopeId, agent.agentId, revision);
           if (!definition || definition.scopeId !== scopeId || definition.revision !== revision) throw new CatalogEvolutionError('CATALOG_EVOLUTION_CORRUPT');
           const standings = await catalog.standings(scopeId, agent.agentId, revision);
+          if (query.listing && revision === agent.revision) for (const row of standings) {
+            if (row.scopeId !== scopeId || row.agentId !== agent.agentId || row.revision !== revision || !agent.content.workClasses.includes(row.workClass)) throw new CatalogEvolutionError('CATALOG_EVOLUTION_CORRUPT');
+            listed.push({ agentId: row.agentId, workClass: row.workClass, standing: row.standing });
+          }
           const seen = entries.tasks.flatMap(row => row.agent?.agentId === agent.agentId && row.agent.revision === revision && row.workClass ? [row.workClass] : []);
           for (const workClass of [...new Set([...definition.content.workClasses, ...seen])].sort()) {
             const own = stats(row => row.workClass === workClass && row.agent?.agentId === agent.agentId && row.agent.revision === revision);
@@ -65,11 +88,15 @@ export class CatalogEvolutionApplication {
           ...(receipts && (receipts.receipts.length || receipts.incomplete) ? { resourceUse: agentResourceTotals(receipts.receipts, sinceMs, asOfMs, agent.revision, receipts.incomplete) } : {}),
           rollup: this.rollup(agent, all, registry, stats) }));
       }
-      const classes = [...new Set(agents.flatMap(row => row.keys.map(key => key.workClass)))].sort();
-      return Object.freeze({ schemaVersion: 1, scopeId, labels: LABELS, mode: this.deps.mode, registry: { ...registryRef(registry), status: registry.status }, asOfMs,
-        rows: { read: rows.length, truncated: rows.length >= registry.stats.readRowsMax }, lastPass, status: detail && !chosen ? 'not-found' : 'ok', agents: Object.freeze(agents),
-        workClasses: Object.freeze(classes.map(workClass => Object.freeze({ workClass, stats: stats(row => row.workClass === workClass) }))) });
-    } finally { try { store?.close(); } finally { catalog.close(); } }
+      const classes = [...new Set(detail ? agents.flatMap(row => row.keys.map(key => key.workClass)) : [
+        ...this.deps.workClasses?.() ?? [], ...all.flatMap(row => row.content.workClasses),
+        ...[...entries.tasks, ...entries.events, ...work].flatMap(row => row.workClass ? [row.workClass] : [])])].sort();
+      const nextPage = more || (!detail && (all.length > offset + limit || classes.length > offset + limit)) ? page + 1 : null;
+      return Object.freeze({ schemaVersion: 2, scopeId, labels: LABELS, mode: this.deps.mode, registry: { ...registryRef(registry), status: registry.status }, asOfMs,
+        page, nextPage, work, ...(pendingPlans ? { pendingPlans } : {}), hidden, unreadable, scanLimited, catalogIssue, ...(query.listing ? { firstSetup: !!firstSetup, listing: { schemaVersion: 1 as const, scopeId, items: targets, standings: listed } } : {}),
+        rows: { read: rows.length, truncated }, lastPass, status: catalogIssue ? 'catalog-unavailable' : detail && !chosen ? 'not-found' : 'ok', agents: Object.freeze(agents),
+        workClasses: Object.freeze((detail ? classes : classes.slice(offset, offset + limit)).map(workClass => Object.freeze({ workClass, stats: stats(row => row.workClass === workClass) }))) });
+    } finally { try { store?.close(); } finally { catalog?.close(); } }
   }
 
   /** Association of each pinned skill of this revision (§4: labelled "not causal"): the rows of every agent revision that pins the exact skill revision. */

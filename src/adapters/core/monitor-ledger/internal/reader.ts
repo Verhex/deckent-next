@@ -2,10 +2,11 @@ import { CONFIG_FIELDS, getConfigFieldDefault, persistedInteger } from '#platfor
 import { verificationPage, CANCELLATION_DELIVERY_LEDGER_VERSION, LEDGER_INSPECTION_LIMITS, ledgerTransaction, openLedgerDatabase, readQuotaHolds, readRunAcceptanceMetrics, readRunAcceptanceEvaluations, CURRENT_LEDGER_VERSION, POOL_CAPACITY_LEDGER_VERSION, POOL_HOLD_LEDGER_VERSION, RUN_LEDGER_VERSION, sqliteFailure, WORKER_EVENT_LOG_LEDGER_VERSION } from '#adapters/core/sqlite-ledger/index.js';
 import type { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
-import { approvalRecordSchema, approvalSubject, attemptIdentitySchema, sameAttemptIdentity, parseModelCatalogModelRecord, parseModelCatalogChannelRecord, readWorkerModelPin, RUN_OPEN_PHASES, loadedRunSchema, taskEvaluationModelSchema, type AttemptIdentity, type WorkerModelView, type RunSnapshot } from '#domain/index.js';
+import { attemptSnapshotSchema, approvalRecordSchema, approvalSubject, attemptIdentitySchema, sameAttemptIdentity, parseModelCatalogModelRecord, parseModelCatalogChannelRecord, readWorkerModelPin, RUN_OPEN_PHASES, loadedRunSchema, taskEvaluationModelSchema, type AttemptIdentity, type WorkerModelView, type RunSnapshot } from '#domain/index.js';
 import type { ArtifactReceipt } from '#capabilities/index.js';
-import { aggregateDelivery, projectRunDelivery, poolCapacityReceiptSchema, runExecutionPolicySchema, AttemptStoreError, handoffEventCommandId, handoffStartRecordSchema, workerTreeExclusionCommandId, workerTreeExclusionRecordSchema, dispatchRecordSchema, executionPoolSchema, measureTaskOccupancy, poolHoldRecordSchema, workerEventLogSchema, sealedWorkerEventLog, MonitorApplication,
+import { attemptClosureCommandId, aggregateDelivery, projectRunDelivery, poolCapacityReceiptSchema, runExecutionPolicySchema, AttemptStoreError, handoffEventCommandId, handoffStartRecordSchema, workerTreeExclusionCommandId, workerTreeExclusionRecordSchema, dispatchRecordSchema, executionPoolSchema, measureTaskOccupancy, poolHoldRecordSchema, workerEventLogSchema, sealedWorkerEventLog, MonitorApplication,
   type MonitorLedgerApproval, type MonitorLedgerAttempt, type MonitorLedgerIndex, type MonitorLedgerPool, type MonitorLedgerReading, type MonitorLedgerRun, type MonitorMap } from '#engine/index.js';
+import type { RollbackEvidence } from './rollback.js';
 import { monitorRunKey, readDeliveryReceipts } from './receipt-observation.js';
 
 // First ledger versions of the optional evidence tables (schema.ts history): intents + evaluation observations, task approvals, their subject kind.
@@ -15,7 +16,7 @@ export interface MonitorAttemptFiles {
   readonly identity: AttemptIdentity; readonly patch?: ArtifactReceipt | null; readonly output: ArtifactReceipt | null; readonly events: ArtifactReceipt | null; readonly workspace: string | null;
   readonly failed: boolean; readonly open: boolean; readonly finished: boolean; readonly sealed: boolean;
   /** The close owner recorded that this Attempt's log could not be verified (a failure row, no events). */
-  readonly unverified?: boolean;
+  readonly unverified?: boolean; readonly secretRefused?: boolean;
 }
 
 const OPEN_PHASES = `(${[...RUN_OPEN_PHASES].map(phase => `'${phase}'`).join(',')})`;
@@ -42,7 +43,7 @@ const recordOnly = (error: unknown) => { if (error && typeof error === 'object' 
  */
 export function readMonitorLedger(path: string, input: MonitorLedgerOptions): MonitorLedgerReading { return scanMonitorLedger(path, input).reading; }
 /** The same read plus the recorded-file locations of every bound attempt (for first failure and recent events, read after the transaction). */
-export function scanMonitorLedger(path: string, input: MonitorLedgerOptions, retained?: RunSnapshot, statusScope?: string): { readonly reading: MonitorLedgerReading; readonly files: readonly MonitorAttemptFiles[] } {
+export function scanMonitorLedger(path: string, input: MonitorLedgerOptions, retained?: RunSnapshot, statusScope?: string, proof?: RollbackEvidence): { readonly reading: MonitorLedgerReading; readonly files: readonly MonitorAttemptFiles[] } {
   const options = optionsSchema.safeParse(input);
   if (typeof path !== 'string' || !path || !options.success) throw new AttemptStoreError('ATTEMPT_STORE_OPTIONS');
   const pinned = retained ? loadedRunSchema.parse(retained) : undefined;
@@ -55,11 +56,11 @@ export function scanMonitorLedger(path: string, input: MonitorLedgerOptions, ret
       return { reading: Object.freeze({ ledgerVersion: version, scopeIds: [], runs: [], approvals: [], pools: [], diagnostics: ['ledger-version-unsupported:' + version] }), files: [] };
     }
     const files: MonitorAttemptFiles[] = [];
-    return { reading: read(db, version, options.data, files, pinned, statusScope), files };
+    return { reading: read(db, version, options.data, files, pinned, statusScope, proof), files };
   }, { mode: 'read' }); } finally { db.close(); }
 }
 
-function read(db: DatabaseSync, version: number, options: z.output<typeof optionsSchema>, files: MonitorAttemptFiles[], pinned?: RunSnapshot, statusScope?: string): MonitorLedgerReading {
+function read(db: DatabaseSync, version: number, options: z.output<typeof optionsSchema>, files: MonitorAttemptFiles[], pinned?: RunSnapshot, statusScope?: string, proof?: RollbackEvidence): MonitorLedgerReading {
   const { maxRuns, run: selected, scope, maxObservationAttempts = getConfigFieldDefault('inspection').workers.maxEntries,
     maxDeliveries = CONFIG_FIELDS.cancellation.schema.unwrap().unwrap().shape.maxAttempts.parse(undefined) } = options;
   const inScope = (glue = 'AND') => scopedTo('scope_id', scope?.scopeIds, glue);
@@ -117,7 +118,7 @@ function read(db: DatabaseSync, version: number, options: z.output<typeof option
     }
   }
   const receiptScopes = status ? scope?.scopeIds.filter(id => id === statusScope) ?? [] : scope?.scopeIds;
-  const runs: MonitorLedgerRun[] = []; const deliveries = readDeliveryReceipts(db, version, receiptScopes, selected),
+  const runs: MonitorLedgerRun[] = []; const deliveries = readDeliveryReceipts(db, version, receiptScopes, selected, proof),
     evaluationRows = batch ? batch.evaluations : evaluated ? new Map([[monitorRunKey(selected.scopeId, selected.runId), evaluated.map(row => ({ commandId: String(row.command_id), command: String(row.command) }))]]) : groupEvaluationRows(db, scope?.scopeIds);
   for (const { row, current, snapshot } of page) {
     try {
@@ -261,7 +262,12 @@ function attempt(db: DatabaseSync, version: number, binding: MonitorLedgerRun['s
   if (treeExclusions && !sameAttemptIdentity(treeExclusions.identity, binding.identity)) throw new Error();
   const pin = readWorkerModelPin(parameters);
   const failed = !!terminal && (terminal.exitCode !== 0 || terminal.signal !== undefined || terminal.interrupted === true);
-  files.push(Object.freeze({ identity: binding.identity, patch: record?.patch ?? null, output: record?.output ?? null, events: sealed?.identity.attemptId === attemptId ? sealed.events : null,
+  const closure = binding.observedKind === 'launch-refused' && db.prepare('SELECT snapshot FROM attempt_receipts WHERE scope_id=? AND command_id=?')
+    .get(scopeId, attemptClosureCommandId('launch-refused', binding.identity));
+  const closed = closure ? attemptSnapshotSchema.parse(json(closure.snapshot)) : null;
+  const result = closed?.lastObservation?.result;
+  const secretRefused = closed && sameAttemptIdentity(closed.identity, binding.identity) && result?.kind === 'launch-refused' && result.code === 'WORKER_TREE_SECRET_REFUSED';
+  files.push(Object.freeze({ identity: binding.identity, ...(secretRefused && { secretRefused }), patch: record?.patch ?? null, output: record?.output ?? null, events: sealed?.identity.attemptId === attemptId ? sealed.events : null,
     workspace: record?.request.workspace ?? null, failed, open: record?.launch === 'granted' && !terminal, finished: !!terminal, sealed: !!sealed, unverified: !!stored && !sealed }));
   const evidenceModel = evaluated ?? (pin ? Object.freeze({ provider: pin.provider, evidenceCapability: pin.evidenceCapability, requested: pin.pin, init: null, usage: null, verdict: 'pending' as const, unexpected: [], evidence: 'none' as const }) : null);
   // Selection belongs to the frozen profile, independently of evaluation/usage evidence. Legacy pins remain absent.

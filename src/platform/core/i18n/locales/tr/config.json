@@ -6,6 +6,7 @@
   "config.approval.summary.unsetEntryAbsent": "kaldırılacak liste öğesi yok: {key} bu katmanda yok ({layer}); ayar değişmeden kalır",
   "config.approval.summary.unsetEntryEmptied": "liste öğesi kaldırılacak: {key} {before} ({layer}); bu katmandaki liste boşalır, bu AI ajan işaretleri artık uygulanmaz: {dropped}",
   "config.approval.summary.unsetEntryEmptiedOther": "liste öğesi kaldırılacak: {key} {before} ({layer}); bu katmandaki liste boşalır. Hangi AI ajan işaretlerinin uygulanacağı, değişiklik uygulandığında diğer katmandaki listeye bağlıdır; bu istek oluşturulduğundaki haliyle o listeye göre uygulanmayacak işaretler: {dropped}",
+  "config.approval.applyNext": "Ayar henüz değişmedi. Aynı komutu yeniden çalıştırın ve deckent config için ilk istekte gösterilen --command-id ve --expect değerlerini ekleyin. /config içinde aynı değeri ve katmanı yeniden seçin.",
   "config.approval.pending": "Hiçbir şey yazılmadı; {id} onayı bekliyor. Ne: {summary}",
   "config.approval.resubmitCli": "Terminalde /approvals ya da deckent approval decide --input <JSON dosyası|-> ile karar verin. Onaydan sonra uygulamak için aynı komutu --command-id {sh_commandId} --expect {sh_expect} ile yeniden çalıştırın.",
   "config.approval.resubmitTerminal": "/approvals ile karar verin. Onaydan sonra /config içinde aynı değeri ve katmanı yeniden seçin (satır kipinde: komutu yineleyin).",
