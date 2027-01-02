@@ -1,0 +1,6 @@
+interface:
+  display_name: "deckent Design Surfaces"
+  short_description: "Design agentic, Desktop, Terminal or governance surfaces"
+  default_prompt: "Use $deckent-design-surfaces to design this deckent surface with truthful state, focus, authority and platform behavior, separating targets from shipped wiring."
+policy:
+  allow_implicit_invocation: true

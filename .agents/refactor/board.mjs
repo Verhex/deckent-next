@@ -77,7 +77,7 @@ function write(file, board, { create = false } = {}) {
   if (Buffer.byteLength(data) > MAX) throw fail('BOARD_FULL');
   writeAtomic(file, data, { create });
 }
-function locked(file, work) {
+export function locked(file, work) {
   const lock = `${file}.lock`;
   try { fs.mkdirSync(lock, { mode: 0o700 }); } catch (error) { if (error.code === 'EEXIST') throw fail('BOARD_LOCKED', 'another writer holds the board lock; retry'); throw error; }
   try { return work(); } finally { fs.rmdirSync(lock); }

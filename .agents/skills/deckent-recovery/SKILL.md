@@ -7,11 +7,11 @@ description: Plan or perform one authorized recovery through typed ports, with e
 
 ## Authority and evidence
 
-Apply `deckent-next-refactor` and relevant `deckent-authority-bootstrap` facts. Require an exact
+Apply `deckent-next-refactor` and its relevant session-start facts. Require an exact
 authorized recovery target/action, observed failure, scope and safety boundary before mutation.
 Reading this skill, an unavailable observation or a legacy receipt grants no recovery authority.
 Current owner dogfood/live limits remain in force; recovery does not enable DOGFOOD or legacy runtime.
-Read-only diagnosis uses `deckent-readonly-audit` or `deckent-observe`.
+Read-only diagnosis uses `deckent-inspect`.
 
 ## Select the existing recovery seam
 

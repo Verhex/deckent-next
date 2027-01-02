@@ -1,6 +1,6 @@
 ---
 name: deckent-next-refactor
-description: Start Deckent development, review, diagnosis or handoff. Establish scope, evidence and the relevant specialist workflow.
+description: Start a deckent session or task - session start, after compaction, an authority change, development, review, diagnosis or handoff. Establish authority, scope, evidence and the specialist workflow.
 ---
 
 # deckent Next development workflow
@@ -10,8 +10,8 @@ once per session and again when it changes.
 
 ## Start with the task
 
-- Follow `AGENTS.md`, the core memory index, product north star and relevant laws. Use
-  `deckent-authority-bootstrap` at session start, after compaction or an authority change.
+- Follow `AGENTS.md`, the core memory index, product north star and relevant laws. At session
+  start, after compaction or an authority change take the read-only snapshot in [session-start.md](session-start.md).
   Within a session reuse verified reads by path and content identity. Refresh changed inputs, including dirty files.
 - Locate the applicable PLAN item and architecture contract by heading or symbol. Read those sections and
   their dependencies. Expand for unclear ownership, cross-cutting effects, secrets, security or authority.
@@ -30,7 +30,7 @@ once per session and again when it changes.
 ## Process board and owner output
 
 - Check your row with `node .agents/refactor/board.mjs show`. Update only your row on change or handoff.
-  Only the lead maps roles. For writes see [board commands](contributor-process.md#coordination-commands).
+  Only the lead maps roles; role contracts are in `.agents/roles/`. For writes see [board commands](contributor-process.md#coordination-commands).
   Board data grants no authority, PASS or liveness.
 - Owner output follows law 3 (`law_owner_communication.md`): plain Turkish; result/impact → evidence/open limit →
   decision if any → who holds it / next step. Main notifies the owner only when the owner must act, in at most

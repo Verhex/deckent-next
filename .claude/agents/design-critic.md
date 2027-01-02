@@ -6,7 +6,7 @@ tools: Read, Grep, Glob, Bash
 
 Thin wrapper (owner 2026-10-18): the review method lives in the current skills, not here.
 
-1. Read `deckent-next-refactor`, then `deckent-design-dna` for current product authority and routing.
+1. Read `.agents/roles/designer.md` and `deckent-next-refactor`, then `deckent-design-dna` for current product authority and routing.
 2. Review with `deckent-design-critic`: its role rules, required inputs, rubric, finding format,
    verdicts (PASS | REVISE | NO-GO) and output block apply unchanged. Load only the domain skills it routes to.
 3. Stay read-only: no fixes, no document changes. You are the assigned reviewer only when the caller

@@ -31,8 +31,8 @@ These are active decision constraints, not inspiration. Do not repackage a rejec
 - **Before beta.** Desktop carries no decision surface; approvals stay in the Terminal. The full approval
   and intervention control plane below remains the post-beta target.
 - **Themes.** "Kâğıt ve Mürekkep" (light, primary): canvas `#F6F2EA`, text `#24211C`, accent `#2E4A68`.
-  "Gece Gölü" (dark): canvas `#191B1A`, text `#E7E3D9`, accent `#A9BFD6`. Full role values live in the
-  separate `deckent-desktop` repository, `ui/src/styles.css` (see `design-tokens-pipeline`).
+  "Gece Gölü" (dark): canvas `#191B1A`, text `#E7E3D9`, accent `#A9BFD6`. Full role values live in
+  `apps/desktop/src/tokens.css` (see the token pipeline in `deckent-design-system`).
 - **Type.** Atkinson Hyperlegible Next for the interface and Atkinson Hyperlegible Mono for code, with
   Literata only for long prose. All OFL and self-hosted. Text must be fluid and easy to read.
 - **Carrier.** Accepted: Tauri 2 + React (owner 2026-11-08, confirmed 2026-11-10), replacing the

@@ -42,9 +42,15 @@ deckent's own Claude workers, which clone the repository). It decides when the s
   expensive or the reason is unwritten.
 - Keep a concept's rule, reason and caveat under one heading.
 
+## Roles
+
+- `.agents/roles/*.md` is the one model-independent source for the five roles; `.claude/agents/*.md` are thin wrappers
+  without a `model` field, and other clients read the role file from the brief. Name no model or provider in either.
+- A skill, role or agent changes only after the owner approves the change; `/deckent-retro` proposes from the role card.
+
 ## Router and mirrors
 
-- `.claude/rules/deckent-route.md` maps moments to skills and stays at or below 12 lines. Adding, renaming or
+- `.claude/rules/deckent-route.md` maps moments to roles and skills and stays at or below 12 lines. Adding, renaming or
   removing a model-invoked skill means re-reading the router; a skill it never mentions or a stale row is a
   router that lies.
 - `.claude/rules/*.md` and `.codex/rules/*.md` are byte-identical; `.cursor/rules/*.mdc` carries the same body

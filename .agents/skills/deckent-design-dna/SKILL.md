@@ -1,6 +1,6 @@
 ---
 name: deckent-design-dna
-description: First stop for deckent product, Desktop, Terminal or Dashboard design, interaction, visual-language or design-system work - routes to the smallest deckent design skill set under current product authority.
+description: First stop for deckent product, Desktop, Terminal or Dashboard design. Holds product authority, the owner's design decisions and the product model (personas, journeys, information architecture), then routes to the design skills.
 ---
 
 
@@ -38,19 +38,19 @@ the reference's reopening rule is satisfied.
 
 Use the smallest sufficient set:
 
-| Problem | Skill |
+| Problem | Read |
 |---|---|
-| Product model, journey, IA, progressive complexity | deckent-product-design |
-| Runs, agents, approvals, autonomy, recovery, evidence | deckent-agentic-ux |
-| Art direction, hierarchy, typography, color, motion | deckent-visual-language |
-| Components, variants, tokens, governance | deckent-design-system |
-| Token source, generation or drift | design-tokens-pipeline |
-| Desktop shell, panes, docking, focus, layouts | deckent-workspace-design |
-| CLI/TUI, streams, keyboard, ANSI degradation | deckent-terminal-design |
-| Installation/company scope, RBAC, policy, audit, secrets, cost | deckent-enterprise-ux |
+| Product model, journey, IA, progressive complexity | [product-model.md](product-model.md) |
+| Runs, agents, approvals, autonomy, recovery, evidence | deckent-design-surfaces: `agentic.md` |
+| Desktop shell, panes, docking, focus, layouts | deckent-design-surfaces: `workspace.md` |
+| CLI/TUI, streams, keyboard, ANSI degradation | deckent-design-surfaces: `terminal.md` |
+| Installation/company scope, RBAC, policy, audit, secrets, cost | deckent-design-surfaces: `governance.md` |
+| Components, variants, tokens, component governance | deckent-design-system |
+| Art direction, hierarchy, typography, color, motion | deckent-design-system: `visual.md` |
+| Token source, generation or drift | deckent-design-system: `tokens.md` |
 | Assigned design review, evidence and remediation criteria | deckent-design-critic |
 
-Do not load every skill by default.
+Do not load every skill or file by default.
 
 ## Non-negotiable product contract
 

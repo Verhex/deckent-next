@@ -1,6 +1,6 @@
 interface:
   display_name: "deckent Outcome Plan"
-  short_description: "Plan one Next outcome, ownership and proof"
-  default_prompt: "Use $deckent-outcome-plan to plan this admitted Next outcome as a bounded DAG, ownership map and exact proof contract."
+  short_description: "Plan one Next outcome, its lanes, ownership and proof"
+  default_prompt: "Use $deckent-outcome-plan to plan this admitted Next outcome as a bounded DAG, ownership map and exact proof contract, or to dispatch and fan in its authorized lanes."
 policy:
   allow_implicit_invocation: true

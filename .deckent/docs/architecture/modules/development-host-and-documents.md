@@ -60,10 +60,10 @@ Undated/truncated recency and absent outcomes remain unknown; agreement is not c
 full curated charter, both abstentions, immutable receipts and product authority stay unchanged. Evaluation freezes
 claim/state/labels and model version; context compaction requires measured quality retention, not automatic promotion.
 Shared content does not prove identical host activation or grant work/runtime authority.
-Owner 2026-10-02: `deckent-authority-bootstrap` remains a separate read-only Next authority/context
-snapshot, refreshed on relevant changes. It checks scope and work ownership; runtime inspection is
+Owner 2026-10-02, placement updated by owner 2027-01-02: the read-only Next authority/context snapshot is
+`session-start.md` in `deckent-next-refactor`, refreshed on relevant changes. It checks scope and work ownership; runtime inspection is
 task-dependent. A reported HOLD neither mutates product state nor blocks unrelated admitted work.
-Owner 2026-10-02: `deckent-readonly-audit` remains a separate bounded Next investigation. It follows
+Owner 2026-10-02, name updated by owner 2027-01-02: `deckent-inspect` is the bounded Next investigation. It follows
 actual wiring and distinguishes source evidence, retained execution proof and current observations.
 Audit findings admit no work; tests, fixes and document/state changes are separate authorized actions.
 Owner 2026-10-02: the standalone `deckent-outcome-ordering` skill is retired; owner-requested ordering
@@ -80,6 +80,11 @@ accepted Desktop/Terminal direction and distinguishes target surfaces from imple
 critic self-review cannot claim independent PASS. Token guidance describes the actual Terminal map,
 writing palette builder and output, without a nonexistent check mode or cross-surface generator.
 These are host instruction decisions within delegated scope, not product authority or implementation.
+Owner 2027-01-02: 26 skills became 16, five roles are defined once in `.agents/roles/` (planner, author, reviewer, walker,
+designer) and the role card `.agents/refactor/role-card.mjs` records rounds, serious findings and late defects per finished job.
+`.claude/agents` holds thin wrappers; other clients read the role file from the brief. The 2026-10-02 separation
+of planning, coordination and observation above now means separate files and duties, not separate skills. Neither roles nor the card select a
+model, grant authority or act as a gate. Record and superseded text: [owner decisions](../../decisions/owner-decisions.md).
 Design reasoning goes into the decision log below, not arbitrary new documents.
 Owner 2026-09-21: `follow-up-works/current-flow.md` is an optional, replaceable development tracker;
 its exact path is admitted by the Markdown gate, excluded from product distribution, and may be deleted.
